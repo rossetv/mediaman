@@ -349,7 +349,7 @@ def load_config() -> Config:
     """Load and validate configuration from environment variables.
 
     Only bootstrap config lives here. All other settings
-    (Plex, Sonarr, Radarr, etc.) are stored in the database
+    (Plex, TMDB, mail, etc.) are stored in the database
     and managed via the Settings UI.
 
     The secret key comes from ``MEDIAMAN_SECRET_KEY`` or from the file

@@ -109,9 +109,8 @@ PINNED_EXTERNAL_HOSTS: frozenset[str] = frozenset(
         # TMDB metadata and posters.
         "api.themoviedb.org",
         "image.tmdb.org",
-        # Poster CDNs: Radarr/Sonarr serve some artwork from Amazon's
-        # image hosts (TMDB cover URLs and IMDb-sourced posters), so the
-        # poster-fetch path must be able to reach them.
+        # Poster CDNs: IMDb-sourced posters are on Amazon's image hosts,
+        # so the poster-fetch path must be able to reach them.
         "m.media-amazon.com",
         "images.amazon.com",
         # OMDb fallback metadata.
@@ -396,7 +395,7 @@ def resolve_safe_outbound_url(
     # expensive DNS lookups, so a refused host fails fast without
     # touching ``socket.getaddrinfo``. We test against the IDN-
     # normalised form so a Unicode lookalike (cyrillic 'а' in
-    # ``radarr.local``) cannot smuggle past an ASCII allowlist entry.
+    # ``plex.local``) cannot smuggle past an ASCII allowlist entry.
     if allowed_hosts is not None and not _host_in_allowlist(normalised, allowed_hosts):
         return False, normalised, None
 

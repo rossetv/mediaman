@@ -567,9 +567,9 @@ CREATE TABLE IF NOT EXISTS engine_plex_scans (
 CREATE INDEX IF NOT EXISTS idx_engine_plex_scans_state ON engine_plex_scans(state);
 CREATE INDEX IF NOT EXISTS idx_engine_plex_scans_requested_at ON engine_plex_scans(requested_at);
 
--- What the engine would have grabbed while it only shadows the arrs, kept to be compared
--- with what they grabbed. The same pick decided again updates its row. The title's
--- outside ids, name and episode numbers are copied in, as the arrs know no engine ids.
+-- What the engine would have grabbed while the gate is shadow. The same pick decided again
+-- updates its row. The title's outside ids, name and episode numbers are copied in, so a row
+-- reads on its own.
 CREATE TABLE IF NOT EXISTS engine_shadow_decisions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     kind TEXT NOT NULL CHECK (kind IN ('movie', 'tv')),

@@ -95,11 +95,12 @@ CREATE TABLE IF NOT EXISTS track_languages (
 
 -- A copy of a movie, an episode or a season asked for from Watch for another audio language, by
 -- the item it was asked from (rating_key; season_key its season's), until Plex has it. service
--- is "radarr" or "sonarr", arr_id the movie or series there; parts is JSON {rating key: part id}
--- of the file in Plex of the item, or of each episode of the season, when it was asked for, so a
--- new one is known; lacked lists the items of them that lacked the language then, so one that has it
--- now came, even where Plex kept its file's id. state is "asked", then "ready" where the new file
--- has the language, "lacks" where it does not, or "gone" where it never came.
+-- is "radarr" for a film or "sonarr" for a series, arr_id its id in the engine; parts is JSON
+-- {rating key: part id} of the file in Plex of the item, or of each episode of the season, when
+-- it was asked for, so a new one is known; lacked lists the items of them that lacked the
+-- language then, so one that has it now came, even where Plex kept its file's id. state is
+-- "asked", then "ready" where the new file has the language, "lacks" where it does not, or
+-- "gone" where it never came.
 CREATE TABLE IF NOT EXISTS language_copies (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     username TEXT NOT NULL REFERENCES admin_users(username) ON DELETE CASCADE,
@@ -124,13 +125,13 @@ CREATE INDEX IF NOT EXISTS idx_language_copies_item ON language_copies(rating_ke
 CREATE INDEX IF NOT EXISTS idx_language_copies_season ON language_copies(season_key);
 
 -- A swap of the file of a film or an episode that cannot play for another copy, one per Plex
--- rating key, asked for by username: what Radarr or Sonarr has it as (service, arr_id, and of an
--- episode the one pressed and every one its file holds), the Plex library to scan once it is
--- in, its height and whether it could not play for its Dolby Vision. step is where the swap is,
--- with reason in a person's words; done_count the replacements completed. Of the copy under
--- way: the marks of the releases grabbed for the title or refused for it, the release, its
--- download, when it was grabbed, the file it replaces (as the swap first saw it), the safety link
--- to that file and the import command.
+-- rating key, asked for by username: what the engine has it as (service and arr_id, as above,
+-- and of an episode the one pressed and every one its file holds), the Plex library to scan
+-- once it is in, its height and whether it could not play for its Dolby Vision. step is where
+-- the swap is, with reason in a person's words; done_count the replacements completed. Of the
+-- copy under way: the marks of the releases grabbed for the title or refused for it, the
+-- release, its download, when it was grabbed, the file it replaces (as the swap first saw it),
+-- the safety link to that file and the import command.
 CREATE TABLE IF NOT EXISTS title_swaps (
     rating_key TEXT PRIMARY KEY,
     username TEXT NOT NULL,
@@ -453,7 +454,8 @@ CREATE TABLE IF NOT EXISTS scheduled_actions (
     removed_files TEXT
 );
 
--- Booked deletions Radarr/Sonarr still has to be told of, by their audit entry.
+-- Booked deletions Radarr/Sonarr was still to be told of when the library moved into the engine,
+-- by their audit entry. Read once, to mark their titles evicted, and kept for a rollback.
 CREATE TABLE IF NOT EXISTS pending_unmonitors (
     audit_id INTEGER PRIMARY KEY,
     radarr_id INTEGER,

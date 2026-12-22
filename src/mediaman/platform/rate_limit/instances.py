@@ -51,7 +51,7 @@ SETTINGS_AUTO_TEST_LIMITER = RateLimiter(
 
 # Manual-scan trigger limiter for /api/scan/trigger and the related
 # admin-initiated scan operations. Manual scans are heavy (Plex
-# round-trips + Sonarr/Radarr fan-out), so a much tighter cap than the
+# round-trips and engine reads), so a much tighter cap than the
 # settings limiter: 3 per minute, 20 per day per actor.
 SCAN_TRIGGER_LIMITER = RateLimiter(max_attempts=3, window_seconds=60, max_per_day=20, key="actor")
 

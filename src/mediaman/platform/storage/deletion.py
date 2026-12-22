@@ -3,9 +3,8 @@
 This module owns the destructive operations that consume the validated
 delete-root allowlist: ``delete_tracked_files`` (an item's own files and
 their sidecars) with ``remove_empty_folders`` (the folders those leave bare),
-used for the titles no Radarr or Sonarr manages, and ``still_on_disk``, which
-tells whether a delete Radarr or Sonarr answered took the files. The allowlist
-*validation* helpers (forbidden-root refusal, atomic symlink check) live in
+and ``still_on_disk``, which tells which files are still there after a delete. The
+allowlist *validation* helpers (forbidden-root refusal, atomic symlink check) live in
 ``_delete_roots``.
 
 Threat model: between the caller's containment check and the actual removal
@@ -130,8 +129,7 @@ def unavailable_folder(path: str, allowed_roots: list[str]) -> str | None:
 def still_on_disk(paths: Collection[str], *, wait_seconds: float) -> list[str]:
     """Return which of *paths* are still on disk once up to *wait_seconds* have passed.
 
-    Radarr removes a movie's folder in the background after it answers its delete, so a
-    file can outlive the call by a moment.
+    A network mount can show a removed file for a moment after its removal.
     """
     deadline = time.monotonic() + wait_seconds
     left = [path for path in paths if os.path.lexists(path)]
