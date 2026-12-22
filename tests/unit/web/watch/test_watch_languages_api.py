@@ -538,6 +538,19 @@ def test_a_season_copy_with_one_download_failed_is_still_on_its_way_by_the_other
     assert [c["status"] for c in _copies(alice)] == ["downloading"]
 
 
+def test_picking_a_copy_the_indexer_no_longer_has_says_so(alice, engine, monkeypatch):
+    def gone(*args, **kwargs):
+        raise ReleaseGone("no")
+
+    _search(alice)
+    monkeypatch.setattr(engine, "grab", gone)
+
+    said = _ask(alice).json()
+
+    # Not "search_again", which the page words as a search too old.
+    assert said["error"] == "gone" and "indexer no longer has" in said["message"]
+
+
 @pytest.mark.parametrize(
     ("refusal", "status"),
     [(ReleaseGone, 409), (Evicted, 409), (GrabRefused, 409), (EngineError, 502)],
