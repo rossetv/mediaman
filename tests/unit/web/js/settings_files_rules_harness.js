@@ -154,6 +154,14 @@ const scenarios = {
       inside: typed('/media/tv/kids'), around: typed('/media'), films: typed('/media/tv', 'movie'),
     };
   },
+  firstUse: () => {
+    unset();
+    const listed = () => F.draft.profiles.filter(F.rules.named).map((p) => p.name);
+    const before = listed();
+    F.saved.libraries = [entry('1', 7), entry('2', 7)];
+    F.draft.libraries = [];
+    return { before, after: listed() };
+  },
   blockedSaves: () => {
     unset();
     const got = {};

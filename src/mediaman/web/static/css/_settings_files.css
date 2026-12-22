@@ -38,7 +38,6 @@
 
 /* the big one */
 .stxf-range { padding: 14px 0; }
-.setg-row + .stxf-range, .setg-fold + .stxf-range { border-top: 1px solid var(--hair); }
 .stxf-meter { margin-top: 18px; -webkit-user-select: none; user-select: none; }
 .stxf-ends { display: flex; justify-content: space-between; gap: 12px; }
 .stxf-end { position: relative; display: flex; flex-direction: column; gap: 1px; min-width: 0; padding: 2px 0; border-radius: var(--r-xs); cursor: pointer; }
@@ -82,7 +81,7 @@
 .stxf-fx b.stxf-warn { color: var(--g-warning-text); }
 
 /* rows of rules */
-.stxf-share { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 12px 0; font-size: 13.5px; line-height: 1.45; color: var(--t2); overflow-wrap: anywhere; }
+.stxf-share { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 12px 0; border-bottom: 1px solid var(--hair); font-size: 13.5px; line-height: 1.45; color: var(--t2); overflow-wrap: anywhere; }
 .stxf-share b { font-weight: 600; color: var(--t1); }
 .stxf-share .btn-test { flex: none; }
 .setg-pg [data-files] .setg-row select.inp { width: 186px; text-overflow: ellipsis; }
@@ -110,7 +109,7 @@
 .stxf-err { padding: 8px 0 10px; font-size: 13px; line-height: 1.4; color: var(--danger-text); overflow-wrap: anywhere; }
 .setg-pg [data-files] .setg-row > div > .inp--fluid { min-height: 40px; font-size: 15px; }
 @keyframes stxf-flash { 0%, 55% { background-color: var(--rgba-accent-bg); box-shadow: 0 0 0 8px var(--rgba-accent-bg); } }
-.stxf-flashed { border-radius: 6px; animation: stxf-flash 1.8s var(--ease-out); }
+.stxf-flashed { border-radius: 6px; animation: stxf-flash calc(var(--dur-draw) * 3) var(--ease-out); }
 
 /* folder */
 .stxf-pick { display: flex; align-items: center; justify-content: space-between; gap: 14px; width: 100%; min-height: 64px; padding: 12px 0; text-align: left; border-radius: 0; }
@@ -157,8 +156,8 @@
 
 @media (hover: hover) {
   .stxf-more:hover > .ico, .stxf-pick:hover > .ico, .stxf-end:hover .ico { color: var(--t1); }
-  .stxf-chip > button:hover, .setg-pg .btn.stxf-del:hover { color: var(--t1); }
-  .setg-pg .btn.stxf-del:hover { background: var(--s3); }
+  .stxf-chip > button:hover { color: var(--t1); }
+  .setg-pg .btn.stxf-del:hover { color: var(--t1); background: var(--s3); }
   .stxf-grip:hover { background: var(--accent-hi); }
 }
 @media (max-width: 699.98px), (pointer: coarse) {

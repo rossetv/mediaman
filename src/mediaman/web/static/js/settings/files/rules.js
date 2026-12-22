@@ -13,6 +13,7 @@
   var CHIPS = 12;
   var SHOWN = 6;
   var MOST_WORDS = 100;
+  var DEFAULTS = { movie: '1080p films', tv: '1080p TV' }; // the server's names for each kind's own
   var LANGUAGES = [['ar', 'Arabic'], ['yue', 'Cantonese'], ['zh', 'Chinese'], ['cs', 'Czech'], ['da', 'Danish'],
     ['nl', 'Dutch'], ['en', 'English'], ['fi', 'Finnish'], ['fr', 'French'], ['de', 'German'], ['el', 'Greek'],
     ['he', 'Hebrew'], ['hi', 'Hindi'], ['hu', 'Hungarian'], ['it', 'Italian'], ['ja', 'Japanese'], ['ko', 'Korean'],
@@ -57,9 +58,17 @@
       !users(profile.id).length && JSON.stringify(fieldsOf(profile)) === profile._blank;
   }
 
+  /* A kind's default rules, unused while a library of that kind has still to take them. */
+  function waiting(profile) {
+    return profile.name === DEFAULTS[profile.kind] && !profile.for_titles && !profile.titles.length && !users(profile.id).length &&
+      F.plex.libraries.some(function (l) {
+        return !saved(l.plex_library_id) && F.libs.rulesKind(l.suggested_kind) === profile.kind;
+      });
+  }
+
   /* Listed with the rules for single titles. A copy made for a library it has left is not. */
   function named(profile) {
-    return !deleted[profile.id] && !own(profile) && !blank(profile) &&
+    return !deleted[profile.id] && !own(profile) && !blank(profile) && !waiting(profile) &&
       !(isNew(profile.id) && profile.for_library && !users(profile.id).length);
   }
 
@@ -70,8 +79,7 @@
 
   /* The rules a library with none yet starts from: its kind's default ones, as the server picks. */
   function starting(kind) {
-    var name = kind === 'movie' ? '1080p films' : '1080p TV';
-    var found = F.data.profiles.filter(function (p) { return p.kind === kind && p.name === name; })[0];
+    var found = F.data.profiles.filter(function (p) { return p.kind === kind && p.name === DEFAULTS[kind]; })[0];
     return fieldsOf(found || FULL_HD);
   }
 

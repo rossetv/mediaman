@@ -111,6 +111,13 @@ def test_looking_at_an_unset_library_leaves_nothing_to_save() -> None:
     assert got["after"] is False
 
 
+def test_the_rules_the_first_library_will_take_are_not_listed_as_spare_ones() -> None:
+    got = _run("firstUse")
+
+    assert got["before"] == []
+    assert got["after"] == ["1080p TV"]
+
+
 def test_a_typed_folder_may_not_nest_in_another_or_hold_both_films_and_shows() -> None:
     got = _run("typedFolder")
 
