@@ -23,7 +23,6 @@ from typing import cast
 
 from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition import build as arr_build
-from mediaman.domain.acquisition import time_left
 from mediaman.domain.acquisition._types import ArrQueueItem, SonarrSeries
 from mediaman.domain.acquisition.base import ArrClient
 from mediaman.domain.acquisition.seasons import (
@@ -43,6 +42,7 @@ from mediaman.domain.acquisition.state import (
     download_state,
 )
 from mediaman.domain.engine.api import EngineUnavailable
+from mediaman.shared.deadline import time_left
 
 logger = logging.getLogger(__name__)
 

@@ -21,7 +21,7 @@ from typing import Literal
 import requests as _requests
 
 from mediaman.domain import arr_or_engine
-from mediaman.domain.acquisition import ArrConfigError, ArrError, answer_within
+from mediaman.domain.acquisition import ArrConfigError, ArrError
 from mediaman.domain.acquisition.add_outcome import movie_add_landed, series_add_landed
 from mediaman.domain.acquisition.base import ArrClient, SearchUnanswered, SeasonsNotListed
 from mediaman.domain.acquisition.build import build_radarr_from_db, build_sonarr_from_db
@@ -59,6 +59,7 @@ from mediaman.domain.media_actions.seasons import (
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.shared.audit import log_audit
+from mediaman.shared.deadline import answer_within
 from mediaman.shared.time import now_utc
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.repository import watch_library as lib

@@ -13,7 +13,6 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 
-from mediaman.domain.acquisition import answer_within
 from mediaman.domain.ai.picks import user_picks
 from mediaman.domain.ai.picks.taste_portrait import updating_by
 from mediaman.domain.auth.middleware import get_current_user
@@ -21,6 +20,7 @@ from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.domain.library.personal import recommendations
 from mediaman.platform.db import get_db
+from mediaman.shared.deadline import answer_within
 from mediaman.shared.settings_reader import get_bool_setting
 from mediaman.shared.time import now_utc
 from mediaman.shared.title_states import ACTION_QUEUED

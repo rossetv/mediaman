@@ -11,7 +11,7 @@ from typing import Literal, cast
 import requests
 from pydantic import BaseModel, ConfigDict, Field
 
-from mediaman.domain.acquisition import ArrError, answer_within
+from mediaman.domain.acquisition import ArrError
 from mediaman.domain.acquisition._sonarr_methods import SeriesChange
 from mediaman.domain.acquisition._types import SonarrSeries
 from mediaman.domain.acquisition.base import ArrClient, SeasonsNotListed
@@ -34,6 +34,7 @@ from mediaman.domain.engine.api import (
 )
 from mediaman.domain.library import catalog as watch_catalog
 from mediaman.platform.http import SafeHTTPError
+from mediaman.shared.deadline import answer_within
 from mediaman.web.repository.season_requests import (
     ShowIds,
     library_seasons,

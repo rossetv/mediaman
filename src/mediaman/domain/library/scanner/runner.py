@@ -22,14 +22,12 @@ from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition.base import ArrError
 from mediaman.domain.acquisition.build import arr_key_unreadable
 from mediaman.domain.acquisition.build import (
-    build_plex_from_db as _build_plex,
-)
-from mediaman.domain.acquisition.build import (
     build_radarr_from_db as _build_radarr,
 )
 from mediaman.domain.acquisition.build import (
     build_sonarr_from_db as _build_sonarr,
 )
+from mediaman.domain.library.metadata.build import build_plex_from_db as _build_plex
 from mediaman.domain.library.scanner import repository
 from mediaman.domain.library.scanner.repository.scheduled_actions import has_pending_unmonitors
 from mediaman.platform.http import SafeHTTPError, SSRFRefused
@@ -373,7 +371,7 @@ def _build_plex_client(conn: sqlite3.Connection, secret_key: str) -> PlexClientB
     etc.) before constructing a ScanEngine.
 
     PlexClient construction is delegated to
-    mediaman.domain.acquisition.build.build_plex_from_db to avoid
+    mediaman.domain.library.metadata.build.build_plex_from_db to avoid
     duplicating the URL/token lookup and decrypt logic. The
     ``PlexClient`` constructor itself revalidates the configured URL,
     so a stored URL that has since started resolving to an internal

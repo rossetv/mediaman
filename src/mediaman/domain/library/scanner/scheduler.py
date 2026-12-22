@@ -274,10 +274,10 @@ def make_daily_picks(conn: sqlite3.Connection, secret_key: str) -> int:
     or the month's AI spending has reached its cap."""
     import requests
 
-    from mediaman.domain.acquisition.build import build_plex_from_db
     from mediaman.domain.ai.budget import paused_until
     from mediaman.domain.ai.client import OpenAIUnavailable
     from mediaman.domain.ai.picks.personal import refresh_people
+    from mediaman.domain.library.metadata.build import build_plex_from_db
     from mediaman.platform.db import is_scan_running
     from mediaman.platform.http import SSRFRefused
     from mediaman.shared.settings_reader import ConfigDecryptError, get_bool_setting

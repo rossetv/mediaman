@@ -17,8 +17,6 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from starlette.responses import Response
 
-from mediaman.domain.acquisition import answer_within
-from mediaman.domain.acquisition.build import build_nzbget_from_db
 from mediaman.domain.auth.middleware import (
     get_current_admin,
     get_current_user,
@@ -26,6 +24,7 @@ from mediaman.domain.auth.middleware import (
 )
 from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.downloads import requested, strip
+from mediaman.domain.downloads.build import build_nzbget_from_db
 from mediaman.domain.downloads.nzbget import NzbgetError
 from mediaman.domain.downloads.queue import VIEWER_OUTAGE, build_downloads_response
 from mediaman.domain.downloads.queue.from_engine import is_engine_id
@@ -37,6 +36,7 @@ from mediaman.domain.media_actions import jobs
 from mediaman.platform.db import get_db
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.rate_limit import RateLimiter
+from mediaman.shared.deadline import answer_within
 from mediaman.shared.time import now_utc, parse_iso_utc
 from mediaman.shared.title_path import title_path
 from mediaman.web.middleware.rate_limit import rate_limit

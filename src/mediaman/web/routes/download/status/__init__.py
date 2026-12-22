@@ -18,15 +18,12 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 
 from mediaman.domain import arr_or_engine
-from mediaman.domain.acquisition import ArrError, answer_within
-from mediaman.domain.acquisition.build import (
-    build_nzbget_from_db,
-    build_radarr_from_db,
-    build_sonarr_from_db,
-)
+from mediaman.domain.acquisition import ArrError
+from mediaman.domain.acquisition.build import build_radarr_from_db, build_sonarr_from_db
 from mediaman.domain.acquisition.finding_copy import fixing_words, is_finding_copy
 from mediaman.domain.auth.middleware import get_optional_user
 from mediaman.domain.auth.password_hash import get_user_role
+from mediaman.domain.downloads.build import build_nzbget_from_db
 from mediaman.domain.downloads.format import (
     attention_reason,
     build_item,
@@ -42,6 +39,7 @@ from mediaman.platform.crypto import generate_poll_token, validate_poll_token
 from mediaman.platform.db import get_db
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.rate_limit import RateLimiter, get_client_ip
+from mediaman.shared.deadline import answer_within
 from mediaman.shared.settings_reader import ConfigDecryptError
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.responses import respond_err

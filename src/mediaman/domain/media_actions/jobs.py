@@ -20,7 +20,6 @@ from typing import cast
 import requests
 
 from mediaman.domain import arr_or_engine
-from mediaman.domain.acquisition.build import build_nzbget_from_db
 from mediaman.domain.acquisition.fetcher._base import is_film_id
 from mediaman.domain.acquisition.import_retry import try_again
 from mediaman.domain.downloads import coming_up as upcoming
@@ -31,6 +30,7 @@ from mediaman.domain.downloads.abandon import (
     abandon_seasons,
     abandon_series,
 )
+from mediaman.domain.downloads.build import build_nzbget_from_db
 from mediaman.domain.downloads.nzbget import NzbgetError
 from mediaman.domain.downloads.queue import (
     VIEWER_OUTAGE,

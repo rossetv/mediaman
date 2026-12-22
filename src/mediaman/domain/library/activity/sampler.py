@@ -305,7 +305,7 @@ class Sampler:
             else:
                 jobs["plex"] = lambda: _read_plex(plex_url, token, hosts, cutoff.session())
 
-        from mediaman.domain.acquisition.build import build_nzbget_from_db
+        from mediaman.domain.downloads.build import build_nzbget_from_db
 
         try:
             client = build_nzbget_from_db(

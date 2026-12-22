@@ -29,7 +29,6 @@ from typing import Annotated, Any, cast
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 
-from mediaman.domain.acquisition import answer_within
 from mediaman.domain.ai.picks.reasons import pick_why
 from mediaman.domain.ai.picks.repository import (
     SuggestionDetail,
@@ -62,6 +61,7 @@ from mediaman.platform.db import get_db
 from mediaman.platform.idle_pool import IdlePool
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.platform.storage import disk_cache
+from mediaman.shared.deadline import answer_within
 from mediaman.shared.format import format_bytes
 from mediaman.shared.time import now_iso, now_utc, parse_iso_utc
 from mediaman.shared.title_path import title_path

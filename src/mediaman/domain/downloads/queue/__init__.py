@@ -27,7 +27,6 @@ import requests
 from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition import _library_hold
 from mediaman.domain.acquisition.base import ArrClient, ArrError
-from mediaman.domain.acquisition.build import build_nzbget_from_db
 from mediaman.domain.acquisition.completion import (
     _reset_unchecked,
     carry_queued_since,
@@ -39,6 +38,7 @@ from mediaman.domain.acquisition.fetcher import _forget_answers, fetch_arr_queue
 from mediaman.domain.acquisition.fetcher._base import is_film_id
 from mediaman.domain.acquisition.search_trigger import maybe_trigger_search
 from mediaman.domain.acquisition.state import series_has_files, series_ready
+from mediaman.domain.downloads.build import build_nzbget_from_db
 from mediaman.domain.downloads.nzbget import NzbgetClient, NzbgetError
 from mediaman.domain.downloads.queue.classify import (
     arr_base_urls as _arr_base_urls,

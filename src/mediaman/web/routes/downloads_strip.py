@@ -12,7 +12,6 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
 from mediaman.domain import arr_or_engine
-from mediaman.domain.acquisition import answer_within
 from mediaman.domain.acquisition.fetcher._base import is_film_id
 from mediaman.domain.acquisition.finding_copy import fixing_words
 from mediaman.domain.acquisition.import_retry import stopped_words
@@ -26,6 +25,7 @@ from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable, T
 from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.platform.db import get_db
+from mediaman.shared.deadline import answer_within
 from mediaman.shared.time import now_utc, parse_iso_utc
 from mediaman.shared.title_path import title_path
 from mediaman.web.repository import watch_library as lib

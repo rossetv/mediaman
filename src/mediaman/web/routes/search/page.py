@@ -9,10 +9,10 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from starlette.responses import Response
 
-from mediaman.domain.acquisition import answer_within
 from mediaman.domain.auth.middleware import get_current_user, resolve_page_session
 from mediaman.domain.library import browse
 from mediaman.platform.db import get_db
+from mediaman.shared.deadline import answer_within
 from mediaman.web.responses import respond_err
 from mediaman.web.routes.watch.pages import watch_shell
 

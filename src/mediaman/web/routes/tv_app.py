@@ -25,7 +25,6 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, ValidationError
 from starlette.responses import Response
 
-from mediaman.domain.acquisition import answer_within
 from mediaman.domain.acquisition.state import waits_its_turn
 from mediaman.domain.auth import tv_viewer
 from mediaman.domain.auth.tv_viewer import Viewer, device_viewer
@@ -34,6 +33,7 @@ from mediaman.domain.library import catalog
 from mediaman.platform.db import get_db
 from mediaman.platform.idle_pool import IdlePool
 from mediaman.platform.rate_limit import RateLimiter
+from mediaman.shared.deadline import answer_within
 from mediaman.shared.settings_reader import plex_is_configured
 from mediaman.web.repository import seen_titles
 from mediaman.web.repository import tv as repo

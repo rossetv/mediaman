@@ -19,9 +19,9 @@ from plexapi.exceptions import PlexApiException
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from mediaman.domain.acquisition.base import ArrError
-from mediaman.domain.acquisition.build import build_plex_from_db
 from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.engine.gate import engine_mode
+from mediaman.domain.library.metadata.build import build_plex_from_db
 from mediaman.platform.db import get_db
 from mediaman.platform.http import SafeHTTPError, SSRFRefused
 from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER

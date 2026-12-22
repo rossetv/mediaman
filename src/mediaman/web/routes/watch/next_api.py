@@ -25,7 +25,6 @@ from typing import Any, cast
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
-from mediaman.domain.acquisition import answer_within
 from mediaman.domain.ai.picks.plays import PlayedTitle, person_plays
 from mediaman.domain.ai.search.taste import search_taste
 from mediaman.domain.auth.middleware import get_current_user
@@ -36,6 +35,7 @@ from mediaman.platform.db import get_db
 from mediaman.platform.idle_pool import IdlePool
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.platform.storage import disk_cache
+from mediaman.shared.deadline import answer_within
 from mediaman.shared.settings_reader import get_bool_setting
 from mediaman.shared.time import now_utc, parse_iso_strict_utc
 from mediaman.web.repository import asked

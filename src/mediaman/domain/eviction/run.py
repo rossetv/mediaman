@@ -31,7 +31,6 @@ from typing import TYPE_CHECKING, Literal, NamedTuple
 from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition.build import (
     arr_key_unreadable,
-    build_plex_from_db,
     build_radarr_from_db,
     build_sonarr_from_db,
 )
@@ -69,6 +68,7 @@ from mediaman.domain.eviction.line import (
 )
 from mediaman.domain.eviction.playing import PlayingNow, playing_now
 from mediaman.domain.library.activity.sources import PlexActivity, PlexSession
+from mediaman.domain.library.metadata.build import build_plex_from_db
 from mediaman.domain.library.scanner.arr_dates import ArrDateCache
 from mediaman.domain.library.scanner.deletions import DeletionExecutor, DeletionResult
 from mediaman.domain.library.scanner.repository.scheduled_actions import (
