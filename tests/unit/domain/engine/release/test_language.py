@@ -306,3 +306,24 @@ def test_a_dub_tag_standing_where_an_episode_title_stands_is_audio(
 def test_capitals_say_dub_when_only_the_series_title_shows_the_name_is_mixed_case() -> None:
     name = "Show.S02E05.A.CATALAN.1080p"
     assert parse_languages(name, len("Show")) == ["ca"]
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("[Grp] Moon Tide - 05 [German][Judas][1080p]", ["de"]),
+        ("[Grp] Moon Tide - 05 [RUS(ext), JAP+Sub] [720p]", ["ru"]),
+        ("[Grp] Moon Tide - 05 [ITA][Funsub][1080p]", ["it"]),
+        ("[Grp] Moon Tide - 05 (French) [Judas] [1080p]", ["fr"]),
+        ("[Grp] Moon Tide - 05 GERMAN Version [1080p]", ["de"]),
+        ("Moon Tide - 01-12 [German][Batch][1080p]", ["de"]),
+        ("Show 2x05 [Spanish][Newpct][720p]", ["es"]),
+        ("Show.2024.05.06.GERMAN.DOKU.1080p.WEB-GRP", ["de"]),
+        ("Movie.2020.1080p.BluRay.DDP5.1x264.GERMAN.Synced-GRP", ["de"]),
+        ("Movie.2020.1080p.BluRay.DDP5.1x264.The.German.Synced-GRP", ["de"]),
+    ],
+)
+def test_a_dub_tag_followed_by_a_word_after_a_loose_episode_marker_is_audio(
+    name: str, expected: list[str]
+) -> None:
+    assert parse_languages(name) == expected

@@ -118,8 +118,11 @@ _MAX_NAME_LENGTH = 512
 
 # An episode marker ends the series title; what follows it up to the first technical tag
 # is the episode's own title, where a language word is a word and not an audio tag.
-_EPISODE_MARKER = re.compile(
-    r"(?<![a-z\d])(?:s\d{1,4}(?:e\d{1,4})+|e\d{1,4}|\d{1,2}(?:x\d{2,3})+"
+_EPISODE_MARKER = re.compile(r"s\d{1,4}(?:e\d{1,4})+|e\d{1,4}")
+# Anime and daily releases tag their dubs straight after these, often with a word behind, so
+# only "the" or "a" makes a language title text after one.
+_LOOSE_MARKER = re.compile(
+    r"(?<![a-z\d])(?:\d{1,2}(?:x(?!26[456])\d{2,3})+"  # "2x05", not "5.1x264"
     r"|(?:19|20)\d\d[ ._-](?:0[1-9]|1[0-2])[ ._-](?:0[1-9]|[12]\d|3[01])"  # a daily show's date
     r"|(?<=[ _.]-[ _.])(?!(?:19|20)\d\d)\d{2,4}(?:v\d)?"  # "Show - 05"
     r")(?![a-z\d])",
@@ -149,8 +152,7 @@ _TECHNICAL_WORDS = frozenset(
         # release flags
         "proper", "repack", "rerip", "internal", "real", "complete", "extended", "uncut",
         "remastered", "limited", "retail", "readnfo", "nfofix", "dirfix", "subforced",
-        "sample", "uncensored", "web", "webdl", "webrip", "hdtv", "bluray", "bdrip", "dvdrip",
-        "remux",
+        "sample", "web", "webdl", "webrip", "hdtv", "bluray", "bdrip", "dvdrip", "remux",
         "bdmux", "satrip", "dvdr", "dvdscr", "hddvd", "bdremux", "webdlrip", "uhdbd", "uhdrip",
         "webhd", "unrated", "directors", "theatrical", "hdlight", "anime", "divx", "dsr",
     }
@@ -211,15 +213,8 @@ def _tag(tokens: list[str], written: list[str], i: int) -> str | None:
     return _CODE_BY_TOKEN.get(token)
 
 
-def _episode_title_span(tokens: list[str], starts: list[int], text: str) -> tuple[int, int]:
-    """The token range holding an episode title, empty when the name has no episode marker.
-
-    *starts* is where each token begins in *text*.
-    """
-    marker = _EPISODE_MARKER.search(text)
-    if marker is None:
-        return 0, 0
-    start = bisect_left(starts, marker.end())
+def _title_span(tokens: list[str], start: int) -> tuple[int, int]:
+    """The token range holding the episode title that follows a marker ending before *start*."""
     while start < len(tokens) and re.fullmatch(r"e\d{1,4}", tokens[start]):
         start += 1
     end = next(
@@ -227,6 +222,24 @@ def _episode_title_span(tokens: list[str], starts: list[int], text: str) -> tupl
         len(tokens),
     )
     return start, end
+
+
+def _episode_title_spans(
+    tokens: list[str], starts: list[int], text: str
+) -> tuple[tuple[int, int], tuple[int, int]]:
+    """The episode title after ``SxxEyy`` or ``Exx``, and after any episode marker.
+
+    Each is a token range, empty without such a marker. *starts* is where each token
+    begins in *text*.
+    """
+    marker = next((i for i, t in enumerate(tokens) if _EPISODE_MARKER.fullmatch(t)), None)
+    if marker is not None:
+        span = _title_span(tokens, marker + 1)
+        return span, span
+    loose = _LOOSE_MARKER.search(text)
+    if loose is None:
+        return (0, 0), (0, 0)
+    return (0, 0), _title_span(tokens, bisect_left(starts, loose.end()))
 
 
 def _is_title_word(tokens: list[str], i: int, title: tuple[int, int]) -> bool:
@@ -247,10 +260,10 @@ def parse_languages(name: str, title_end: int = 0) -> list[str]:
     tag a language word after "the", or a nationality such as "Irish" after "a", is title text,
     unless a dub word is beside it, ``DL`` or ``ML`` follows it, or it is in capitals where the
     name before it is not. A nationality that ends the name after a hyphen is the release group.
-    Any other language word between the two is read as part of an episode title only when an
-    ordinary word follows it, and that word is neither the last nor the group
-    (``S01E04.Japanese.Garden.Party.1080p``). When unsure it counts: a wrong count refuses a
-    good release, a missed dub grabs the wrong one.
+    After ``SxxEyy`` or ``Exx`` only, any other language word there is also read as part of an
+    episode title when an ordinary word follows it, and that word is neither the last nor the
+    group (``S01E04.Japanese.Garden.Party.1080p``). When unsure it counts: a wrong count
+    refuses a good release, a missed dub grabs the wrong one.
     Only the text from ``title_end`` on is read, so a title such as "Quiet Chi Orchard"
     is not taken for a language; 0 reads the whole name. A name over 512 characters is
     refused as untrusted and gives ``["unknown"]``.
@@ -265,7 +278,7 @@ def parse_languages(name: str, title_end: int = 0) -> list[str]:
     tokens = ["dualaudio" if raw[i] == _DUAL else raw[i] for i in keep]
     # A token written after a hyphen is the release group, not a word of an episode title.
     after_hyphen = [matches[i].start() > 0 and text[matches[i].start() - 1] == "-" for i in keep]
-    title_start, title_stop = _episode_title_span(tokens, [matches[i].start() for i in keep], text)
+    sxe_title, any_title = _episode_title_spans(tokens, [matches[i].start() for i in keep], text)
     written = [matches[i].group() for i in keep]
     tags = [_tag(tokens, written, i) for i in range(len(tokens))]
     found: list[str] = []
@@ -286,8 +299,8 @@ def parse_languages(name: str, title_end: int = 0) -> list[str]:
             and not (end + 1 < len(tokens) and tags[end + 1] is not None)
         )
         in_episode_title = (
-            title_start <= i
-            and end < title_stop
+            sxe_title[0] <= i
+            and end < sxe_title[1]
             and end < len(tokens) - 1
             and not after_hyphen[end]
             and _is_plain_word(tokens[end])
@@ -303,7 +316,7 @@ def parse_languages(name: str, title_end: int = 0) -> list[str]:
                 capitals = written[j].isupper() and any(
                     c.islower() for c in name[: title_end + matches[keep[j]].start()]
                 )
-                title_word = not capitals and _is_title_word(tokens, j, (title_start, title_stop))
+                title_word = not capitals and _is_title_word(tokens, j, any_title)
                 if group or title_word:
                     continue
                 if token not in _SUBTITLE_ONLY and code is not None and code not in found:
