@@ -103,8 +103,10 @@ def test_the_top_row_holds_as_many_as_fit_on_one_line_and_the_grid_the_rest(
         capture.close(page)
 
 
-# Keeps, after each frame is painted, how many cards the top row held in it, and the layout shifts
-# the page has made, summed as Chromium scores them (WebKit scores none).
+# Keeps how many cards the top row held in each frame as it was painted, and the layout shifts
+# the page has made, summed as Chromium scores them (WebKit scores none). A frame is read where
+# resize observers are told, after its callbacks and layout and before it is painted: a timer set
+# in the frame can run once an answer has since put cards on the page that no frame has shown.
 _PAINTED = """(() => {
   window.__counts = new Set();
   window.__shifts = 0;
@@ -113,12 +115,21 @@ _PAINTED = """(() => {
       for (const e of list.getEntries()) if (!e.hadRecentInput) window.__shifts += e.value;
     }).observe({ type: 'layout-shift', buffered: true });
   }
-  const look = () => requestAnimationFrame(() => setTimeout(() => {
-    const cards = document.querySelectorAll('.rec-top__card').length;
-    if (cards) window.__counts.add(cards);
-    look();
-  }));
-  look();
+  addEventListener('DOMContentLoaded', () => {
+    // Its width changes every frame, so the observer is told of every frame.
+    const beat = document.body.appendChild(document.createElement('div'));
+    beat.style.position = 'absolute';
+    new ResizeObserver(() => {
+      const cards = document.querySelectorAll('.rec-top__card').length;
+      if (cards) window.__counts.add(cards);
+    }).observe(beat);
+    let turns = 0;
+    const turn = () => {
+      beat.style.width = (++turns % 2 + 1) + 'px';
+      requestAnimationFrame(turn);
+    };
+    turn();
+  });
 })()"""
 
 
