@@ -12,7 +12,7 @@
  *   D.fix.split(address, whole) → {base_url, api_path, api_key} of a pasted API address, or
  *   null for an address to keep as it is; with `whole` any path is taken apart.
  *
- * Load after core.js.
+ * Load after core.js; connect.js, which reads addresses, is used once a field is sent.
  */
 (function () {
   'use strict';
@@ -22,25 +22,14 @@
 
   var esc = D.esc;
 
-  function split(address, whole) {
-    var m = /^(https?:\/\/[^\s\/?#]+)(\/[^\s?#]*)?(?:\?([^\s#]*))?$/i.exec(address);
-    if (!m) return null;
-    var key = m[3] ? new window.URLSearchParams(m[3]).get('apikey') : null;
-    if (m[3] !== undefined && !key) return null;
-    if (!key && !whole) return null;
-    return { base_url: m[1], api_path: m[2] && m[2] !== '/' ? m[2] : '', api_key: key || '' };
-  }
-
-  function badUrl(value) {
-    if (!value) return 'Type the address.';
-    if (!/^https?:\/\//i.test(value)) return 'It starts with http:// or https://.';
-    if (!/^https?:\/\/[^\s\/?#]+/i.test(value) || /\s/.test(value)) return 'That isn’t a whole address.';
-    if (/[?#]/.test(value) && !split(value)) return 'Leave off everything from the question mark.';
-    return '';
-  }
+  function split(address, whole) { return MM.settings.downloadingConnect.split(address, whole); }
 
   var CHECKS = {
-    url: badUrl,
+    url: function (value) {
+      // A pasted API address is taken apart as it is sent, its query with it.
+      var parts = split(value);
+      return MM.settings.downloadingConnect.badUrl(parts ? parts.base_url : value);
+    },
     secret: function (value) { return value ? '' : 'It’s empty. Type or paste it here.'; },
     path: function (value) { return value.charAt(0) === '/' ? '' : 'Type the whole path, starting with a slash.'; }
   };
