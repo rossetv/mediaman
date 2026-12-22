@@ -1519,3 +1519,46 @@ def test_an_upgrade_waits_for_a_held_pack_that_may_be_the_only_way(
     runner.run_next()
 
     assert sorted(_sent(client)) == sorted(sent)
+
+
+@pytest.mark.parametrize(
+    ("posted", "asked"),
+    [
+        (2014, ["Example Film 2014"]),
+        (2015, ["Example Film 2014", "Example Film"]),
+    ],
+    ids=["under its own year", "a year off"],
+)
+def test_a_film_is_asked_for_without_its_year_only_when_the_year_found_nothing(
+    world, posted, asked
+):
+    name = f"Example.Film.{posted}.1080p.BluRay.x264-GRP"
+
+    class _YearWords(_Indexer):
+        def search(self, kind, *, query=None, **kwargs):
+            self.asked.append(query)
+            found = query.rsplit(" ", 1)[-1] == str(posted) or query == "Example Film"
+            return [_item(name, self.id)] if found else []
+
+    profile = world.conn.execute(
+        "INSERT INTO engine_quality_profiles (name, kind, min_quality, cutoff_quality,"
+        " max_quality) VALUES ('Example Film HD', 'movie', 'HDTV-720p', 'Bluray-1080p',"
+        " 'Bluray-1080p')"
+    ).lastrowid
+    movie = store.add_movie(
+        world.conn,
+        tmdb_id=902,
+        title="Example Film",
+        now=ISO,
+        year=2014,
+        profile_id=profile,
+    )
+    world.conn.execute("UPDATE engine_movies SET release_years = '2014,2015'")
+    world.conn.commit()
+    indexer, grabber = _YearWords(), _Grabber()
+    runner = world.runner(world.slots(indexer), grabber, **FAST)
+
+    runner.run_job(search_state.enqueue(world.conn, Unit("movie", movie), "backlog", ISO))
+
+    assert indexer.asked == asked
+    assert [c.name for c, *_ in grabber.calls] == [name]

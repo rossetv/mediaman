@@ -96,6 +96,7 @@ from mediaman.domain.engine.search.queries import (
     movie_query,
     searched_episodes,
     season_queries,
+    yearless_movie_query,
 )
 from mediaman.domain.engine.search.space import free_bytes_for, has_room
 from mediaman.platform.db import get_db
@@ -327,6 +328,14 @@ class SearchRunner:
         found = self._search(requests, pressed=asked)
         if not found.answered:
             return "daily_limit" if asked and self._limits_used_up() else "unavailable"
+        if (
+            unit.kind == "movie"
+            and (again := yearless_movie_query(ctx))
+            and not any(v.accepted for v in self._judge(conn, found.hits, ctx, aired))
+        ):
+            # The year in the words leaves out a post named with the one beside it.
+            more = self._search([again], pressed=asked)
+            found = replace(found, hits=[*found.hits, *more.hits])
         self._keep(unit, found.hits, now)
         hits, stopped = found.hits, frozenset[int]()
         if replacing:

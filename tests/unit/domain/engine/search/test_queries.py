@@ -16,6 +16,7 @@ from mediaman.domain.engine.search.queries import (
     movie_query,
     searched_episodes,
     season_queries,
+    yearless_movie_query,
 )
 
 PROFILE = QualityProfile(
@@ -149,15 +150,15 @@ def test_a_long_anime_season_keeps_every_absolute_number_query_ahead_of_episode_
 
 
 @pytest.mark.parametrize(
-    ("released", "namesakes", "query"),
+    ("released", "namesakes", "without"),
     [
         ({2019, 2020}, set(), "Example Film"),
-        ({2019}, set(), "Example Film 2019"),
-        ({2019, 2020}, {2020}, "Example Film 2019"),
+        ({2019}, set(), None),
+        ({2019, 2020}, {2020}, None),
     ],
 )
-def test_only_a_film_that_may_be_posted_a_year_off_is_asked_for_without_its_year(
-    released, namesakes, query
+def test_only_a_film_that_may_be_posted_a_year_off_has_a_query_without_its_year(
+    released, namesakes, without
 ):
     ctx = TitleContext(
         unit=Unit("movie", 3),
@@ -168,4 +169,6 @@ def test_only_a_film_that_may_be_posted_a_year_off_is_asked_for_without_its_year
         release_years=frozenset(released),
         namesake_years=frozenset(namesakes),
     )
-    assert movie_query(ctx).query == query
+    again = yearless_movie_query(ctx)
+    assert (again and again.query) == without
+    assert movie_query(ctx).query == "Example Film 2019"

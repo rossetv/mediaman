@@ -42,19 +42,25 @@ def searched_episodes(ctx: TitleContext, aired: Collection[int]) -> list[Episode
 
 def movie_query(ctx: TitleContext) -> SearchRequest:
     name = _name(ctx)
-    text = name
-    # A text query names one year at most, so a film that may be posted a year off is asked for
-    # by its name alone.
-    if (
+    text = f"{name} {ctx.year}" if name and ctx.year else name
+    return SearchRequest(SearchKind.MOVIE, ids=_ids(ctx, ("imdbid", "tmdbid")), query=text or None)
+
+
+def yearless_movie_query(ctx: TitleContext) -> SearchRequest | None:
+    """The film asked for by its name alone, where it may be posted a year off and the words
+    with its year would leave that post out; None otherwise. It carries no id, so an indexer
+    that searches by ids is asked by the words too."""
+    name = _name(ctx)
+    if not (
         name
         and ctx.year
-        and not any(
+        and any(
             year_fits(year, ctx.year, ctx.release_years, ctx.namesake_years)
             for year in (ctx.year - 1, ctx.year + 1)
         )
     ):
-        text = f"{name} {ctx.year}"
-    return SearchRequest(SearchKind.MOVIE, ids=_ids(ctx, ("imdbid", "tmdbid")), query=text or None)
+        return None
+    return SearchRequest(SearchKind.MOVIE, query=name)
 
 
 def episode_queries(ctx: TitleContext, episodes: Iterable[Episode]) -> list[SearchRequest]:
