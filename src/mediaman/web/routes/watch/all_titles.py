@@ -74,11 +74,11 @@ _KINDS = {"movie": "Movie", "tv": "TV", "anime": "Anime"}
 type CardsOf = Callable[[list[str]], dict[str, dict[str, Any]]]
 
 #: Where an evicted title still named evicted is on its way back, in order: Download again brings
-#: it to queued at once, then downloading (with a percent from 1), then arriving, when Radarr or
-#: Sonarr has the file and mediaman's library does not yet. Ready is the title no longer named.
+#: it to queued at once, then downloading (with a percent from 1), then arriving, when the
+#: engine has the file and mediaman's library does not yet. Ready is the title no longer named.
 AgainStep = Literal["evicted", "queued", "downloading", "arriving"]
 _STEPS: tuple[AgainStep, ...] = ("evicted", "queued", "downloading", "arriving")
-# What Radarr and Sonarr say of a title, or of a season, that is not on its way.
+# What is said of a title, or of a season, that is not on its way.
 _NOT_ASKED = frozenset({None, "not_asked", "not_out"})
 
 
@@ -100,9 +100,9 @@ class Library:
 
 def again_step(asked: bool, state: str | None, pct: int | None) -> tuple[AgainStep, int | None]:
     """Where an evicted title is on its way back, and the percent of a download: *state* and
-    *pct* are what Radarr or Sonarr says of it (of a season, its status), *asked* whether
+    *pct* are what the engine says of it (of a season, its status), *asked* whether
     somebody has asked for it since. Never ready: a title this is asked of is one the library
-    does not hold, so a file Radarr or Sonarr has is still on its way."""
+    does not hold, so a file the engine has is still on its way."""
     if state in ("in_library", "held"):
         return "arriving", None
     if state == "downloading":
@@ -194,7 +194,7 @@ def evicted_note(
 
 def _show_tmdb_id(e: lib.Evicted, arr: ArrView | None) -> int | None:
     """The TMDB id of the evicted title; of a season removed under its show's TVDB id alone, the
-    one Sonarr holds the show under."""
+    one the engine holds the show under."""
     if e.tmdb_id or e.season_number is None or arr is None or not e.tvdb_id:
         return e.tmdb_id
     return arr.tmdb_id_for_tvdb(e.tvdb_id)
@@ -211,14 +211,9 @@ def _step_of(e: lib.Evicted, arr: ArrView | None) -> tuple[AgainStep, int | None
     status = held.status if held else None
     tmdb_id = _show_tmdb_id(e, arr)
     # The show's own state says nothing of the percent where another season is on disk.
-    if isinstance(arr, EngineView):
-        pct = arr.queue_progress("tv", tmdb_id) if status == "downloading" and tmdb_id else None
-        return again_step(e.asked, status, pct)
-    pct = (
-        arr.caches["sonarr_queue_progress"].get(tmdb_id)
-        if status == "downloading" and tmdb_id
-        else None
-    )
+    pct = None
+    if status == "downloading" and tmdb_id and isinstance(arr, EngineView):
+        pct = arr.queue_progress("tv", tmdb_id)
     return again_step(e.asked, status, pct)
 
 
@@ -243,7 +238,7 @@ def again_request(
 ) -> dict[str, Any] | None:
     """What Download again posts: a film's Re-download, or a show's seasons asked for; None
     without the TMDB id either needs. A show's *tvdb_id* rides beside it, for asking after the
-    seasons where Sonarr's cache cannot map one id to the other."""
+    seasons where the engine cannot map one id to the other."""
     if not tmdb_id:
         return None
     if not seasons:
@@ -350,7 +345,7 @@ def _line(conn: sqlite3.Connection) -> tuple[dict[str, str], dict[str, int]]:
     """By All titles' key, when each title that may be evicted was last touched (a show by its
     latest-touched such season, as the line places it), and what evicting it would free.
 
-    The order is the evictor's, estimated without asking Plex what plays or Radarr and Sonarr
+    The order is the evictor's, estimated without asking Plex what plays or the engine
     what downloads: the evictor asks them before it evicts anything.
     """
     cfg = read_eviction_config(conn)
@@ -381,8 +376,8 @@ def load(
     seen: set[str] | None = None,
     arr: ArrView | None = None,
 ) -> Library:
-    """*seen* is seen_of's answer, when the caller has the reads already; *arr* the Radarr and
-    Sonarr view the evicted titles' steps are read from, without which they are only evicted or
+    """*seen* is seen_of's answer, when the caller has the reads already; *arr* the
+    download view the evicted titles' steps are read from, without which they are only evicted or
     queued."""
     if seen is None:
         seen = lib.seen_refs(conn, username, libraries)
@@ -440,7 +435,7 @@ def _years(
     conn: sqlite3.Connection, films: Sequence[dict[str, Any]], arr: ArrView | None
 ) -> dict[str, int]:
     """The year of each evicted film, by the key it had: from its old library row, or once a
-    scan has pruned that, Radarr's or the one TMDB told before. Nobody is asked."""
+    scan has pruned that, the engine's or the one TMDB told before. TMDB is not asked."""
     if not films:
         return {}
     rows = conn.execute(
@@ -455,10 +450,7 @@ def _years(
 
 
 def _told_year(tmdb_id: int, arr: ArrView | None) -> int | None:
-    if isinstance(arr, EngineView):
-        year = arr.year(tmdb_id)
-    else:
-        year = (arr.caches.get("radarr_movies", {}).get(tmdb_id) or {}).get("year") if arr else None
+    year = arr.year(tmdb_id) if isinstance(arr, EngineView) else None
     if not year:
         try:
             year = (held_details("movie", tmdb_id) or {}).get("year")

@@ -1,9 +1,9 @@
 """Which TMDB titles are already in the library.
 
 A title matches on its TMDB id: the one Plex gave the library item, or for a show the one
-its TVDB id maps to (through Sonarr, or through TMDB itself). Failing that it matches on
-its title and year together, the year read from a "(2005)" in the title or in the folder
-Plex holds it in; without one, an exact title counts only when Radarr or Sonarr reports the
+its TVDB id maps to (through the download engine, or through TMDB itself). Failing that it
+matches on its title and year together, the year read from a "(2005)" in the title or in the
+folder Plex holds it in; without one, an exact title counts only when the engine reports the
 title downloaded and the years, where both are known, are at most one apart, so a remake
 that shares a title is left out of the library rather than hidden.
 """

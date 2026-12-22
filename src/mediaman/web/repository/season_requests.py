@@ -1,4 +1,4 @@
-"""What stands against asking for a season of a show Sonarr tracks, and the record of one asked for."""
+"""What stands against asking for a season of a tracked show, and the record of one asked for."""
 
 from __future__ import annotations
 

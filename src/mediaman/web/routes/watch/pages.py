@@ -24,8 +24,6 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from starlette.responses import Response
 
-from mediaman.domain import arr_or_engine
-from mediaman.domain.acquisition import build as arr_build
 from mediaman.domain.ai.search.taste import search_taste
 from mediaman.domain.auth.middleware import resolve_page_session
 from mediaman.domain.auth.password_hash import get_user_role
@@ -80,7 +78,6 @@ from mediaman.web.routes.poster.title_art import title_art
 from mediaman.web.routes.watch import all_titles, list_page, ratings_warm
 from mediaman.web.routes.watch.card_marks import scored, title_key, tmdb_ref
 from mediaman.web.routes.watch.library_order import library_page
-from mediaman.web.routes.watch.title_seasons import ARR_WAIT_S
 
 router = APIRouter()
 
@@ -212,14 +209,9 @@ def poster_url(key: str) -> str:
 
 
 def can_download(conn: sqlite3.Connection, secret_key: str) -> dict[str, bool]:
-    """Whether films and shows can be downloaded: the engine fetches both while it is on, else
-    Radarr fetches the one and Sonarr the other."""
-    if arr_or_engine.engine_on():
-        return {"movie": True, "show": True}
-    return {
-        "movie": arr_build.build_radarr_from_db(conn, secret_key) is not None,
-        "show": arr_build.build_sonarr_from_db(conn, secret_key) is not None,
-    }
+    """Whether films and shows can be downloaded: the engine fetches both while it is on."""
+    on = engine_mode() == "on"
+    return {"movie": on, "show": on}
 
 
 def safe_origin(value: str | None) -> str | None:
@@ -1384,9 +1376,7 @@ def watch_shell(
                         shows,
                         admin=is_admin,
                         seen=all_titles.seen_of(seen_movies(conn, username) | covered, seen_shows),
-                        arr=catalog.arr_view(
-                            conn, request.app.state.config.secret_key, wait_s=ARR_WAIT_S
-                        )
+                        arr=catalog.arr_view(conn, request.app.state.config.secret_key)
                         if type_ == "evicted"
                         else None,
                     ),
@@ -1435,7 +1425,7 @@ def watch_shell(
             "plex_unreachable": set_up and plex.error is not None,
             "is_admin": is_admin,
             # A title's Manage dialog: an admin's, while the engine is in charge.
-            "manage": is_admin and arr_or_engine.engine_on(),
+            "manage": is_admin and engine_mode() == "on",
             "q": q,
             "tmdb_configured": tmdb_configured,
             "picks_on": picks_on,

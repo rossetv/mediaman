@@ -25,7 +25,6 @@ from mediaman.web.routes.watch.pages import (
     recently_added,
     title_cards,
 )
-from mediaman.web.routes.watch.title_seasons import ARR_WAIT_S
 
 router = APIRouter()
 
@@ -58,9 +57,9 @@ def api_watch_library_row(
     libraries = lib.scanned_library_ids(conn)
     now = now_utc()
     if kind == "library":
-        # Evicted cards say how far each is on its way back, as Radarr and Sonarr have it.
+        # Evicted cards say how far each is on its way back, as the engine has it.
         arr = (
-            catalog.arr_view(conn, request.app.state.config.secret_key, wait_s=ARR_WAIT_S)
+            catalog.arr_view(conn, request.app.state.config.secret_key)
             if type_ == "evicted"
             else None
         )
@@ -93,7 +92,7 @@ def api_watch_again(
     """Where each evicted film and season of these ids is on its way back: films by *movie*,
     shows by *show* (TMDB ids), shows by *tvdb*, each a comma-separated list. One the library
     holds again is not among them, so a title asked after and not answered is back, unless it is
-    a show named in "unresolved", which Sonarr's cache could not tie to the ids its seasons were
+    a show named in "unresolved", which the engine could not tie to the ids its seasons were
     evicted under; one an admin has deleted since is among them, at the step "gone"."""
     movies, shows, tvdbs = _ids(movie), _ids(show), _ids(tvdb)
     if movies is None or shows is None or tvdbs is None:
@@ -101,7 +100,7 @@ def api_watch_again(
     if not (movies or shows or tvdbs):
         return respond_ok({"titles": []})
     conn = get_db()
-    arr = catalog.arr_view(conn, request.app.state.config.secret_key, wait_s=ARR_WAIT_S)
+    arr = catalog.arr_view(conn, request.app.state.config.secret_key)
     show_of_tvdb = {t: s for s in shows if (t := arr.tvdb_id(s))}
     found = lib.evicted_titles(
         conn,

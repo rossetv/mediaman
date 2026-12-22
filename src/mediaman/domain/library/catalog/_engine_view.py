@@ -1,4 +1,4 @@
-"""What the download engine has of each title, in the shape Watch reads Radarr's and Sonarr's.
+"""What the download engine has of each title, as Watch reads it.
 
 Built fresh for each page while the engine is on: the engine answers from memory and its own
 database, so nothing is held here past the page.
@@ -37,7 +37,7 @@ _COMING_IN = (
 
 def season_held(season: SeasonState) -> bool:
     """Whether every episode there should be of the season by now is there: of a wanted
-    season each aired one, of one not wanted every episode, as Sonarr's "on disk" says."""
+    season each aired one, of one not wanted every episode."""
     if season.with_file <= 0:
         return False
     return season.missing == 0 if season.wanted else season.with_file >= season.episodes
@@ -49,8 +49,7 @@ def _key(kind: str, tmdb_id: int) -> TitleKey:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class EngineView(ArrView):
-    """An ``ArrView`` that answers from the engine. ``caches`` are empty, so code still reading
-    them raw finds nothing tracked rather than failing."""
+    """An ``ArrView`` that answers from the engine. ``caches`` stay empty."""
 
     engine: Engine
     _states: dict[TitleKey, TitleState | None] = field(default_factory=dict)
@@ -58,9 +57,6 @@ class EngineView(ArrView):
     # The kinds ("movie", "tv") a read of the engine failed for: a title missing then may still
     # be tracked.
     _unread: set[str] = field(default_factory=set)
-
-    def is_current(self) -> bool:
-        return True
 
     def answers_for(self, kind: str) -> bool:
         """Whether the engine answered for titles of *kind*. Before anything was read, it is
@@ -125,9 +121,6 @@ class EngineView(ArrView):
     def sonarr_tracked(self, tmdb_id: int) -> bool:
         return self.title_state("tv", tmdb_id) is not None
 
-    def sonarr_series_id(self, tmdb_id: int) -> int | None:
-        return None
-
     def year(self, tmdb_id: int) -> int | None:
         try:
             title = self.engine.title_for("movie", tmdb_id=tmdb_id)
@@ -173,7 +166,7 @@ class EngineView(ArrView):
         return ShowSeasons(states, True, wanted, bool(wanted))
 
     def _season_queue(self, tmdb_id: int) -> dict[int, Status]:
-        """What the queue brings of each season of the show, as Sonarr's queue is read."""
+        """What the queue brings of each season of the show."""
         found: dict[int, Status] = {}
         for item in self._items("tv", tmdb_id):
             for number in {e.season for e in item.episodes}:

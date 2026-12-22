@@ -7,8 +7,8 @@ A title is named by a ref: ``movie-<key>`` and ``show-<key>`` for the library,
 recommendation of an old address, opened as the plain title, and ``pick-<id>`` for one of
 the person's own, which no one else has.
 A malformed ref, or a library ref outside the scanned libraries, is a 404. TMDB not set
-up is never an error for the library; Radarr or Sonarr out of reach only leaves out the
-download state.
+up is never an error for the library; a download engine that is off or not answering only
+leaves out the download state.
 """
 
 from __future__ import annotations
@@ -39,6 +39,7 @@ from mediaman.domain.ai.picks.user_picks import fetch_pick
 from mediaman.domain.auth.middleware import get_current_admin, get_current_user
 from mediaman.domain.auth.password_hash import get_user_email, get_user_role
 from mediaman.domain.downloads.notifications import has_unsent_notification
+from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.copies import is_fresh
 from mediaman.domain.eviction.line import ARRIVED_TODAY_FOR, scan_zone
@@ -61,7 +62,6 @@ from mediaman.platform.db import get_db
 from mediaman.platform.idle_pool import IdlePool
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.platform.storage import disk_cache
-from mediaman.shared.deadline import answer_within
 from mediaman.shared.format import format_bytes
 from mediaman.shared.time import now_iso, now_utc, parse_iso_utc
 from mediaman.shared.title_path import title_path
@@ -116,8 +116,6 @@ from mediaman.web.routes.watch.pages import (
     resumable,
 )
 from mediaman.web.routes.watch.title_seasons import (
-    ARR_WAIT_S,
-    begin_arr_view,
     fill_season_status,
     missing_seasons,
 )
@@ -180,8 +178,7 @@ def _tmdb_client(request: Request, conn: sqlite3.Connection) -> TmdbClient | Non
 
 
 def _arr(request: Request, conn: sqlite3.Connection) -> catalog.ArrView:
-    with answer_within():
-        return catalog.arr_view(conn, request.app.state.config.secret_key)
+    return catalog.arr_view(conn, request.app.state.config.secret_key)
 
 
 @router.get("/api/watch/search/tmdb")
@@ -966,7 +963,6 @@ def _show_title(
     out.update(lib.mark_fields(ref, {ref} if counted and counted.watched else set()))
     out["tmdb_ref"] = tmdb_ref(title_key("tv", listed.tmdb_id))
     tmdb_seasons: list[dict[str, Any]] = []
-    arr_view = begin_arr_view(conn, request.app.state.config.secret_key)
     origin = title_path(ref, listed.title)
     progress = seen_titles.with_covered(
         conn, username, libraries, listed.key, show_progress(conn, username, listed.key)
@@ -1050,7 +1046,7 @@ def _show_title(
         tmdb_seasons = fields["tmdb_seasons"]
         if show is not None:
             out["more_seasons"] = missing_seasons(out["seasons"], tmdb_seasons)
-    arr = arr_view()
+    arr = _arr(request, conn)
     fill_season_status(
         out,
         conn,
@@ -1142,10 +1138,9 @@ def _tmdb_title(
 ) -> dict[str, Any]:
     """A TMDB title (*kind* "movie" or "tv"). Raises TmdbUnavailable, and disk_cache.Refused
     when TMDB would be asked and *allow_fetch* says no."""
-    arr = begin_arr_view(conn, request.app.state.config.secret_key)
     fields = catalog.details(client, kind, tmdb_id, allow_fetch=allow_fetch)
     return _title_of_fields(
-        request, conn, username, client, ref, kind, tmdb_id, download_url, fields, arr
+        request, conn, username, client, ref, kind, tmdb_id, download_url, fields
     )
 
 
@@ -1159,14 +1154,12 @@ def _title_of_fields(
     tmdb_id: int,
     download_url: str | None,
     fields: dict[str, Any],
-    begun: Callable[[], catalog.ArrView] | None = None,
 ) -> dict[str, Any]:
-    """The title's answer; *begun* collects the Radarr and Sonarr view begun before TMDB was
-    asked. A slow one does not hold the page: its download state comes on a later answer."""
+    """The title's answer."""
     out = _payload(ref, "movie" if kind == "movie" else "show", client is not None)
     _fill_fields(out, request, conn, kind, tmdb_id, fields)
     secret = request.app.state.config.secret_key
-    arr = begun() if begun else catalog.arr_view(conn, secret, wait_s=ARR_WAIT_S)
+    arr = _arr(request, conn)
     index = catalog.library_index(
         conn, client, lib.scanned_library_ids(conn), lib.library_movies, lib.library_shows
     )
@@ -1426,7 +1419,7 @@ def _evicted_stand_in(
     none: the eviction record and the old library row. None for a title not evicted."""
     if media_type not in ("movie", "tv"):
         return None
-    arr = catalog.arr_view(conn, request.app.state.config.secret_key, wait_s=ARR_WAIT_S)
+    arr = _arr(request, conn)
     tvdb_id = arr.tvdb_id(tmdb_id) if media_type == "tv" else None
     found = [
         e
@@ -1462,7 +1455,6 @@ def _evicted_stand_in(
         tmdb_id,
         None,
         fields,
-        lambda: arr,
     )
 
 
@@ -1669,12 +1661,14 @@ def api_watch_title_collection(
     marks = card_marks(seen_titles.person_marks(conn, username), client)
     cards = scored(conn, [marked(card, marks) for card in found_cards])
     arr = _arr(request, conn)
-    radarr = "not_set_up" if "radarr" in arr.not_set_up else None
-    if radarr is None and not arr.answers_for("movie"):
-        radarr = "unavailable"
+    off = None
+    if engine_mode() != "on":
+        off = "not_set_up"
+    elif not arr.answers_for("movie"):
+        off = "unavailable"
     shown = []
     for film, card in zip(films, cards, strict=True):
-        why_not = _why_not_to_request(card, film["release_date"], radarr)
+        why_not = _why_not_to_request(card, film["release_date"], off)
         shown.append(
             {
                 **card,
@@ -1688,10 +1682,10 @@ def api_watch_title_collection(
 
 
 def _why_not_to_request(
-    card: Mapping[str, object], release_date: str | None, radarr_off: str | None
+    card: Mapping[str, object], release_date: str | None, off: str | None
 ) -> str | None:
-    """Why the film of *card* may not be asked for, or None; *radarr_off* is why Radarr can't
-    take it ("not_set_up", "unavailable"), or None."""
+    """Why the film of *card* may not be asked for, or None; *off* is why nothing can
+    fetch it ("not_set_up", "unavailable"), or None."""
     state = card["download_state"]
     if card["in_library"] or state in (ACTION_IN_LIBRARY, ACTION_PARTIAL):
         return "held"
@@ -1701,7 +1695,7 @@ def _why_not_to_request(
         return "undated"
     if release_date > now_utc().date().isoformat():
         return "unreleased"
-    return radarr_off
+    return off
 
 
 @router.get("/api/watch/title/{ref}/season/{number}")

@@ -1,5 +1,5 @@
 """The "Recommended for you" row of the Watch page as JSON: every batch of picks, each
-pick marked when the library holds it or Radarr/Sonarr is fetching it. The latest batch is the
+pick marked when the library holds it or the engine is fetching it. The latest batch is the
 person's pool, the newest picks of theirs still fresh across batches; it comes in the person's
 order of the day, those new to them first, under one shown large."""
 
@@ -16,11 +16,11 @@ from fastapi.responses import JSONResponse
 from mediaman.domain.ai.picks import user_picks
 from mediaman.domain.ai.picks.taste_portrait import updating_by
 from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.domain.library.personal import recommendations
 from mediaman.platform.db import get_db
-from mediaman.shared.deadline import answer_within
 from mediaman.shared.settings_reader import get_bool_setting
 from mediaman.shared.time import now_utc
 from mediaman.shared.title_states import ACTION_QUEUED
@@ -73,7 +73,7 @@ def _attach_states(
         if state is not None:
             row["download_state"] = state
             row["download_pct"] = pct
-        elif row.get("downloaded_at") and arr.answers_for(media_type) and arr.is_current():
+        elif row.get("downloaded_at") and arr.answers_for(media_type):
             row["downloaded_at"] = None
             stale.append(row["id"])
     user_picks.clear_downloaded(conn, username, stale)
@@ -140,14 +140,12 @@ def _untouched(card: dict[str, object]) -> bool:
 
 
 def _can_fetch(card: dict[str, object], arr: catalog.ArrView) -> bool:
-    """Whether Download can fetch a pick: a TMDB title, its service set up, and not a show
-    Sonarr has already."""
+    """Whether Download can fetch a pick: a TMDB title, downloading on, and not a show
+    tracked already."""
     tmdb_id = card["tmdb_id"]
-    if not isinstance(tmdb_id, int):
+    if not isinstance(tmdb_id, int) or engine_mode() != "on":
         return False
-    if card["kind"] == "movie":
-        return "radarr" not in arr.not_set_up
-    return "sonarr" not in arr.not_set_up and not arr.sonarr_tracked(tmdb_id)
+    return card["kind"] == "movie" or not arr.sonarr_tracked(tmdb_id)
 
 
 def _freshen(
@@ -339,8 +337,7 @@ def api_watch_recommended(
             batches, places[start] if start is not None else chosen, chosen
         )
         parts = [rows]
-    with answer_within():
-        arr = catalog.arr_view(conn, request.app.state.config.secret_key)
+    arr = catalog.arr_view(conn, request.app.state.config.secret_key)
     libraries = lib.scanned_library_ids(conn)
     client = TmdbClient.from_db(conn, request.app.state.config.secret_key)
     index = catalog.library_index(conn, client, libraries, lib.library_movies, lib.library_shows)

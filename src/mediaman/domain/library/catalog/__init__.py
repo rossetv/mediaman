@@ -1,6 +1,6 @@
 """What Watch shows beyond the library: TMDB's discover rows, genres, people and search,
 the TMDB side of a title's detail, which TMDB titles the library already holds, and their
-Radarr and Sonarr download state."""
+download state."""
 
 from __future__ import annotations
 

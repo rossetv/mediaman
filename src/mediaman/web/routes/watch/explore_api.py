@@ -226,7 +226,7 @@ def api_watch_person(
     cards = _credit_cards(request, conn, client, username, found["credits"])
     known_for = [card for card, minor in cards if not minor] or [card for card, _ in cards]
     ordered = [card for card, _ in cards]
-    # What Radarr or Sonarr has and Plex does not yet has nothing to download either.
+    # What the engine has and Plex does not yet has nothing to download either.
     held = [
         card
         for card in ordered
