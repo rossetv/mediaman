@@ -15,8 +15,8 @@ HARNESS = Path(__file__).parent / "js" / "tv_title_page_harness.js"
 FIXTURES = json.loads((Path(__file__).parent / "js" / "title_fixtures.json").read_text())["titles"]
 
 
-def _run(scenario: str, arg: str | int | None = None):
-    args = (scenario,) + ((str(arg),) if arg is not None else ())
+def _run(scenario: str, *more: str | int):
+    args = (scenario, *map(str, more))
     result = run_node(HARNESS, *args, node_args=("--expose-internals",), timeout=60)
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)
@@ -33,6 +33,18 @@ def test_the_button_and_its_line_say_what_the_web_page_does(name: str) -> None:
     else:
         assert out["line"] == "" or out["line"].endswith("left")
     assert out["errors"] == []
+
+
+def test_an_admin_at_the_tv_is_told_what_holds_a_title_up() -> None:
+    admins, viewers = _run("words", "ttl_stuck", "admin"), _run("words", "ttl_stuck")
+    assert (admins["button"], viewers["button"]) == ("Needs you", "Delayed")
+    assert admins["line"] == admins["webLine"] != viewers["line"]
+
+
+@pytest.mark.parametrize("name", ["ttl_none", "ttl_coming", "ttl_here", "ttl_lost", "ttl_room"])
+def test_the_button_has_the_icon_the_web_s_has(name: str) -> None:
+    out = _run("words", name)
+    assert out["icon"] is bool(out["wants"])
 
 
 def test_the_button_is_one_element_from_get_to_play_and_keeps_the_focus() -> None:

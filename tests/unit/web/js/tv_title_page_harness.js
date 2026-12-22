@@ -96,13 +96,14 @@ async function titled(f, { old = false } = {}) {
 
 const SCENARIOS = {
   // The button and the line, and what the shared words make of the same answer for the web.
-  async words(name) {
+  async words(name, who) {
     const f = fixture(name);
+    f.d.admin = who === 'admin';
     const t = await titled(f);
     const W = t.win.MM.title.words;
-    const stand = W.stand(answerOf(f), copy(f.now), false);
-    const line = W.line(answerOf(f), copy(f.now), false);
-    return { ...t.look(), at: t.at(), web: stand.text, webLine: line ? line.text : '', errors: t.errors };
+    const stand = W.stand(answerOf(f), copy(f.now), f.d.admin);
+    const line = W.line(answerOf(f), copy(f.now), f.d.admin);
+    return { ...t.look(), icon: /<path/.test((t.appDoc.querySelector('.tvt-main .tvt-ico') || {}).innerHTML), wants: stand.icon, at: t.at(), web: stand.text, webLine: line ? line.text : '', errors: t.errors };
   },
   // Get to Play: the film is asked for, downloads and arrives, the person watching it all.
   async getToPlay() {
@@ -414,5 +415,5 @@ const SCENARIOS = {
   },
 };
 
-SCENARIOS[process.argv[2]](process.argv[3]).then((out) => process.stdout.write(JSON.stringify(out)),
+SCENARIOS[process.argv[2]](...process.argv.slice(3)).then((out) => process.stdout.write(JSON.stringify(out)),
   (e) => { console.error(e); process.exit(1); });

@@ -26,6 +26,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from starlette.responses import Response
 
 from mediaman.domain.auth import tv_viewer
+from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.auth.tv_viewer import Viewer, device_viewer
 from mediaman.domain.downloads import strip
 from mediaman.domain.library import catalog
@@ -629,7 +630,8 @@ def app_title(request: Request, ref: str, viewer: _ReadsViewer) -> Response:
     if answer.status_code != 200:
         return _relay(request, viewer, answer)
     body = _body(answer)
-    extra: dict[str, Any] = {}
+    # An admin is told what holds a title up, as on Watch.
+    extra: dict[str, Any] = {"admin": get_user_role(get_db(), viewer.username) == "admin"}
     kind, _, key = ref.partition("-")
     if kind in ("movie", "show") and not body.get("backdrop_url"):
         # With no TMDB backdrop, Plex's own: the Watch page's banner shows it too.

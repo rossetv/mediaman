@@ -43,6 +43,18 @@
   var ONCE_OUT = 'It’s looked for by itself once it’s out.';
   var HELD = /^(movie|show)-[0-9]+$/;   // a library title's ref
 
+  // The site's icons a button here may have (templates/_icons.html): a TV of 2016 draws no <use>
+  // without a namespace, and this page has no sprite.
+  var ICONS = {
+    'i-play': '<path d="M187 37C175 30 160 30 148 38C135 45 128 58 128 72V440C128 454 136 467 148 474C160 482 175 482 187 475L523 291C536 284 544 271 544 256C544 241 536 228 523 221L187 37Z"/>',
+    'i-download': '<path d="M352 32C352 14 338 0 320 0C302 0 288 14 288 32V243L247 201C234 189 214 189 201 201C189 214 189 234 201 247L297 343C310 355 330 355 343 343L439 247C451 234 451 214 439 201C426 189 406 189 393 201L352 243V32ZM160 320C125 320 96 349 96 384V416C96 451 125 480 160 480H480C515 480 544 451 544 416V384C544 349 515 320 480 320H433L377 377C345 408 295 408 263 377L207 320H160ZM464 376C477 376 488 387 488 400C488 413 477 424 464 424C451 424 440 413 440 400C440 387 451 376 464 376Z"/>',
+    'i-check': '<path d="M531 70C545 81 548 101 538 115L282 467C276 474 268 479 259 480C249 481 240 477 233 471L105 343C93 330 93 310 105 297C118 285 138 285 151 297L252 399L486 77C497 63 517 60 531 70Z"/>',
+    'i-clock': '<path d="M320 0C461 0 576 115 576 256C576 397 461 512 320 512C179 512 64 397 64 256C64 115 179 0 320 0ZM296 120V256C296 264 300 272 307 276L403 340C414 347 429 344 436 333C443 322 440 307 429 300L344 243V120C344 107 333 96 320 96C307 96 296 107 296 120Z"/>',
+    'i-hard-drive': '<path fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="48" d="M152 96H488L568 288V384C568 402 554 416 536 416H104C86 416 72 402 72 384V288ZM72 288H568"/><path d="M448 328C466 328 480 338 480 352C480 366 466 376 448 376C430 376 416 366 416 352C416 338 430 328 448 328Z"/>',
+    'i-circle-exclamation': '<path d="M320 512C179 512 64 397 64 256C64 115 179 0 320 0C461 0 576 115 576 256C576 397 461 512 320 512ZM320 320C302 320 288 334 288 352C288 370 302 384 320 384C338 384 352 370 352 352C352 334 338 320 320 320ZM320 128C302 128 287 144 289 162L296 266C297 278 307 288 320 288C333 288 343 278 344 266L351 162C353 144 338 128 320 128Z"/>',
+    'i-magnifying-glass': '<path d="M480 208C480 254 465 296 440 331L567 457C579 470 579 490 567 503C554 515 534 515 521 503L395 376C360 401 318 416 272 416C157 416 64 323 64 208C64 93 157 0 272 0C387 0 480 93 480 208ZM272 352C352 352 416 288 416 208C416 128 352 64 272 64C192 64 128 128 128 208C128 288 192 352 272 352Z"/>'
+  };
+
   /* ── what person.js shares ── */
 
   function node(tag, className, text) {
@@ -50,6 +62,18 @@
     if (className) made.className = className;
     if (text !== undefined && text !== null && text !== '') made.textContent = String(text);
     return made;
+  }
+
+  /* The icon *name* before the words of a button; none where it has none. */
+  function icon(button, name, before) {
+    if (button.mmIcon === name) return;
+    button.mmIcon = name;
+    var old = button.querySelector('.tvt-ico');
+    if (old) button.removeChild(old);
+    if (!ICONS[name]) return;
+    var made = node('i', 'tvt-ico');
+    made.innerHTML = '<svg viewBox="0 0 640 512" aria-hidden="true" focusable="false">' + ICONS[name] + '</svg>';
+    button.insertBefore(made, before);
   }
 
   function move(target, how) {
@@ -561,7 +585,7 @@
   /* What stands with how the title does now: the buttons, the line, the seasons. */
   function paint(s) {
     if (!s.parts) return;
-    var stand = W.stand(s.data, s.now, false);
+    var stand = W.stand(s.data, s.now, !!s.data.admin);
     s.playGo = null;
     if (stand.mode === 'play') {
       var key = keyIn(stand.href);
@@ -596,6 +620,7 @@
     var fresh = p.say.mmKind !== undefined && p.say.mmKind !== kind;
     p.say.mmKind = kind;
     var text = s.trying ? 'Trying…' : m.text;
+    icon(b, s.trying ? null : m.icon || null, p.say);
     if (p.say.textContent !== text) p.say.textContent = text;
     if (!fresh) return;
     p.say.className = 'tvt-say';
@@ -611,21 +636,23 @@
   /* The buttons after the first, each there only while it can be pressed. */
   function paintExtras(s, stand) {
     var p = s.parts, d = s.data, want = [p.main];
-    function extra(name, label, go) {
+    function extra(name, label, go, glyph) {
       var made = p.extras[name];
       if (!made) {
         made = p.extras[name] = node('button', 'tvt-btn');
         made.setAttribute('type', 'button');
         made.setAttribute('data-f', '');
         made.mmKey = name;
+        made.mmSay = made.appendChild(node('span', 'tvt-say'));
+        icon(made, glyph || null, made.mmSay);
         made.onclick = TV.safe(go);
       }
-      if (made.textContent !== label) made.textContent = label;
+      if (made.mmSay.textContent !== label) made.mmSay.textContent = label;
       want.push(made);
     }
     if (s.playGo && s.playGo.resume) extra('over', 'Start over', function () { play(s, s.playGo.key, 0); });
     var can = stand.mode === 'play' ? seasonsAsked(s) : [];
-    if (can.length) extra('more', can.length === 1 ? 'Get ' + can[0].name : 'Get more seasons', function () { askMore(s); });
+    if (can.length) extra('more', can.length === 1 ? 'Get ' + can[0].name : 'Get more seasons', function () { askMore(s); }, 'i-download');
     if (stand.mode !== 'play' && s.main.mode !== 'retry' && d.in_library && d.plex_error === 'unreachable') {
       extra('again', 'Try again', function () { retry(s); });
     }
@@ -663,7 +690,7 @@
       text = s.refused.text;
       bad = true;
     } else {
-      var line = W.line(s.data, s.now, false);
+      var line = W.line(s.data, s.now, !!s.data.admin);
       if (line) { text = line.text; bad = line.bad; }
       if (!text && s.playGo) text = s.playGo.left;
     }
@@ -688,7 +715,7 @@
   /* OK on a state: when it can be watched. */
   function whenSaid(s) {
     if (s.now.setup) TV.toast(s.now.setup);
-    else if (s.main.mode === 'stuck') TV.toast('An admin has to sort this one out.');
+    else if (s.main.mode === 'stuck') TV.toast(s.data.admin && W.line(s.data, s.now, true) ? W.line(s.data, s.now, true).text : 'An admin has to sort this one out.');
     else if (s.now.airs) TV.toast(ONCE_OUT);
     else TV.toast(s.data.title + ': ' + s.main.text + '. You can watch it here as soon as it’s ready.');
   }
@@ -885,7 +912,7 @@
   function tileWords(s, season) {
     var n = season.now;
     if (!n) return '';
-    var row = W.season(n, false, s.now);
+    var row = W.season(n, !!s.data.admin, s.now);
     if (row.mark === 'dl') return row.text;
     if (row.mark === 'off' && n.status !== 'not_out') return W.run([n], s.now).text;
     if (n.status === 'held' && n.airs && n.out) return episodesSaid(n.out);
@@ -969,7 +996,7 @@
     choose(s, number);
     if (here(season)) TV.focus.into(s.parts.eps.track, 'down');
     else if (byNumber(seasonsAsked(s), number)) askFor(s, season);
-    else if (season.now) TV.toast(season.name + ': ' + W.season(season.now, false, s.now).text);
+    else if (season.now) TV.toast(season.name + ': ' + W.season(season.now, !!s.data.admin, s.now).text);
   }
 
   function dot(text) { return /[.!?]$/.test(text) ? text : text + '.'; }
@@ -978,11 +1005,11 @@
   function seasonSaid(s, season) {
     var n = season.now;
     if (!n) return 'Not in your library.';
-    var row = W.season(n, false, s.now), said;
+    var row = W.season(n, !!s.data.admin, s.now), said;
     if (n.evicted && row.mark === 'off') said = n.evicted.said;
     else if (n.status === 'not_asked' && !n.refusal && !n.part) said = 'Not here yet.' + (row.text ? ' ' + dot(row.text) : '');
     else said = row.text ? dot(row.text) : '';
-    if (n.part && row.mark === 'lost') said += ' ' + W.told(n.part, false, s.now.outage);
+    if (n.part && row.mark === 'lost') said += ' ' + W.told(n.part, !!s.data.admin, s.now.outage);
     var count = countOf(season);
     if (count && !/\bepisodes?\b/.test(said)) said += ' ' + episodesSaid(count) + '.';
     if (n.status === 'not_out' && n.asked) said += ' ' + ONCE_OUT;
@@ -1266,7 +1293,7 @@
       row.setAttribute('aria-checked', chosen.indexOf(season.number) >= 0 ? 'true' : 'false');
       row.appendChild(node('i', '', '✓'));
       row.appendChild(node('span', '', season.name));
-      row.appendChild(node('small', '', season.now.status === 'not_out' ? W.season(season.now, false, s.now).text
+      row.appendChild(node('small', '', season.now.status === 'not_out' ? W.season(season.now, !!s.data.admin, s.now).text
         : countOf(season) ? episodesSaid(countOf(season)) : ''));
       row.mmNumber = season.number;
       row.onclick = TV.safe(toggle);
@@ -1333,7 +1360,7 @@
       } else if (told && s.parts) {
         // Said under the title, with its button as it was.
         var again = s.main.mode === 'get' && got.retry !== false ? ' Press OK to try again.' : '';
-        s.refused = { text: dot(told.words) + again, mode: W.stand(s.data, s.now, false).mode };
+        s.refused = { text: dot(told.words) + again, mode: W.stand(s.data, s.now, !!s.data.admin).mode };
       }
       if (s.gone) return;
       paint(s);
