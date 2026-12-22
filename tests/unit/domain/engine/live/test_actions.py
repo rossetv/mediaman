@@ -230,7 +230,7 @@ def test_a_new_movie_is_tracked_in_its_library_folder_wanted_and_searched_for(
     assert added.outcome is AddOutcome.ADDED and added.title.key == FILM
     assert added.title.name == "The Glass: Orchard?" and not added.title.anime
     # characters a folder cannot hold are dropped from its name
-    assert added.title.folder == "/media/films/The Glass Orchard (2024)"
+    assert added.title.folder == "/media/films/The Glass Orchard (2024) {tmdb-21}"
     movie = store.get_movie(conn, conn.execute("SELECT id FROM engine_movies").fetchone()[0])
     assert movie["monitored"] == 1 and movie["plex_library_id"] == "lib-movie"
     assert list(press) == [Unit("movie", movie["id"], None)]
@@ -241,7 +241,8 @@ def test_a_new_show_wants_every_season_but_specials_and_the_ones_added_later(
 ):
     added = _add(conn, SHOW, press=press)
 
-    assert added.outcome is AddOutcome.ADDED and added.title.folder == "/media/tv/Harbour Lights"
+    assert added.outcome is AddOutcome.ADDED
+    assert added.title.folder == "/media/tv/Harbour Lights (2020) {tmdb-11}"
     assert _seasons(conn, SHOW) == {0: (False, False), 1: (True, False), 2: (True, False)}
     sid = conn.execute("SELECT id FROM engine_series").fetchone()[0]
     assert store.get_series(conn, sid)["monitor_new"] == "all"
@@ -263,6 +264,24 @@ def test_an_anime_goes_to_the_anime_library_as_an_anime_series(conn, libraries, 
 
     assert added.title.anime and added.title.folder.startswith("/media/anime/")
     assert store.get_series(conn, 1)["series_type"] == "anime"
+
+
+@pytest.mark.parametrize(
+    ("title", "year", "folder"),
+    [
+        ("Harbour Lights (2020)", 2020, "Harbour Lights (2020) {tmdb-11}"),
+        ("Harbour Lights", None, "Harbour Lights {tmdb-11}"),
+        ("é" * 200, 2020, "é" * 119 + " (2020) {tmdb-11}"),
+    ],
+    ids=["a year in its name", "no year known", "too long for a disk"],
+)
+def test_a_new_folder_ends_with_the_year_once_and_the_whole_id(
+    conn, libraries, press, title, year, folder
+):
+    tmdb = Tmdb()
+    tmdb.series_by_id[11] = SeriesInfo(tmdb_id=11, title=title, tvdb_id=99, year=year)
+
+    assert _add(conn, SHOW, press=press, tmdb=tmdb).title.folder == f"/media/tv/{folder}"
 
 
 @pytest.mark.parametrize(

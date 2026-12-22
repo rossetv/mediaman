@@ -1091,6 +1091,12 @@ def test_a_file_plex_cannot_play_is_said_with_no_try_again_unlike_an_outage() ->
     assert "Try again" in out["unreachable"]["labels"]
 
 
+def test_a_file_plex_has_under_another_title_is_said_with_no_try_again() -> None:
+    card, sheet = _run("failed")["another_title"], _run("sheetRefused")["another_title"]
+    assert "Fix Match" in card["line"] and "Try again" not in card["labels"]
+    assert "Fix Match" in sheet and "Try again" not in sheet
+
+
 def test_a_stream_the_tv_gave_up_on_as_it_stopped_coming_is_said_so_not_called_the_tvs() -> None:
     out = _run("failed")
     assert out["cut_off"]["title"] == "This stopped coming to Living room"

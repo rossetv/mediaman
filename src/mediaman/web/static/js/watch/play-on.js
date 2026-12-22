@@ -83,11 +83,12 @@
     track_unavailable: 'Plex can’t play the audio or subtitles chosen.',
     rate_limited: 'Too many tries. Wait a minute, then try again.',
     network_error: 'mediaman didn’t answer. Check that this device is online, then try again.',
+    another_title: 'Plex has this file under the wrong title. An admin can put it right in Plex with Fix Match.',
     unplayable: 'This file can’t play here. Plex can’t play this file.',
     unplayable_dolby_vision_5: 'Its Dolby Vision picture can’t play there, and Plex can’t convert it.',
   };
   /* What no try can mend: no Try again is offered for it. */
-  var FOR_GOOD = { unplayable: 1, unplayable_dolby_vision_5: 1 };
+  var FOR_GOOD = { another_title: 1, unplayable: 1, unplayable_dolby_vision_5: 1 };
 
   var ways = [];
   var listeners = [];

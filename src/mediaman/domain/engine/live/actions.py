@@ -35,7 +35,7 @@ from mediaman.domain.engine.api import (
     UnknownTitle,
 )
 from mediaman.domain.engine.decide.types import Unit
-from mediaman.domain.engine.importing import cleanup
+from mediaman.domain.engine.importing import cleanup, naming
 from mediaman.domain.engine.importing.run import folder_owners, is_not_placed
 from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.live import reads
@@ -500,8 +500,12 @@ def _unevicted(
 
 
 def _folder_name(key: TitleKey, name: str, year: int | None) -> str:
+    """The folder a new title gets, ``Title (Year) {tmdb-id}``: Plex reads the id in braces, and
+    so takes the title for no other of its name."""
     base = " ".join(_UNSAFE_IN_NAME.sub(" ", name).split()).strip(" .") or f"tmdb-{key.tmdb_id}"
-    return f"{base} ({year})" if key.kind == "movie" and year else base
+    shown = f" ({year})" if year and not base.endswith(f"({year})") else ""
+    tail = f"{shown} {{tmdb-{key.tmdb_id}}}"
+    return naming.cut(base, naming.MAX_COMPONENT_BYTES - len(tail)).rstrip(" .") + tail
 
 
 def _create(

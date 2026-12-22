@@ -29,6 +29,7 @@ from starlette.responses import Response, StreamingResponse
 from mediaman.domain.auth._token_hashing import hash_token
 from mediaman.domain.auth.middleware import get_current_user
 from mediaman.domain.auth.session_store import session_idle_ended
+from mediaman.domain.engine.library import plex_match
 from mediaman.domain.library.metadata import subtitle_files
 from mediaman.domain.library.metadata.plex_quality import (
     ORIGINAL,
@@ -234,11 +235,17 @@ def _gone_answer(exc: StreamGone) -> Response:
     return respond_err("replaced", status=410, **({"by": exc.by} if exc.by else {}))
 
 
+class OfAnotherTitle(PlexError):
+    """Plex takes the file for one title, and mediaman fetched it for another."""
+
+
 def plex_failure(exc: PlexError) -> Response:
     if isinstance(exc, PlexItemNotFound):
         return respond_err("not_found", status=404)
     if isinstance(exc, PlexNotConfigured):
         return respond_err("not_set_up", status=503)
+    if isinstance(exc, OfAnotherTitle):
+        return respond_err("another_title", status=422)
     if isinstance(exc, FileUnplayable):
         logger.info("watch.stream: Plex cannot play the file (%s)", exc.cause or "no known cause")
         code = f"unplayable_{exc.cause}" if exc.cause else "unplayable"
@@ -489,8 +496,8 @@ def plan_start(
     *reads_text* keeps where the title's text subtitles are read, for a player that may draw them;
     *draws_text* is whether the player draws them. *audio_id* and *subtitle* (``"off"`` for none)
     are the tracks asked for, as ``pick_tracks`` takes them; TrackUnavailable is raised where the
-    title has no such track. *found* is given the title once it is known to play, before its
-    tracks are read.
+    title has no such track, and OfAnotherTitle where its file is another title's. *found* is given
+    the title once it is known to be a movie or episode there, before its tracks are read.
     """
     mark = manager.selection_mark()
     item = plex.get_item(rating_key, marks=True)
@@ -501,6 +508,10 @@ def plan_start(
     if found is not None:
         found(item)
     node, audio, subtitles = title_tracks(conn, plex, rating_key)
+    part = node.find("Media/Part")
+    path = part.get("file") if part is not None else None
+    if path and plex_match.plays_another_title(conn, item.parent_rating_key or rating_key, path):
+        raise OfAnotherTitle("Plex has the file under another title")
     if (audio_id is not None and audio_id not in {t["id"] for t in audio}) or (
         subtitle not in (None, "off") and subtitle not in {t["id"] for t in subtitles}
     ):

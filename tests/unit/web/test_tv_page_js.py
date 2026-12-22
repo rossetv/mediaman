@@ -1211,6 +1211,11 @@ def test_a_file_plex_cannot_play_says_why_and_offers_no_try_again() -> None:
     assert "Try again" in _run("failsWith", "unreachable")
 
 
+def test_a_file_plex_has_under_another_title_says_so_on_the_tv_with_no_try_again() -> None:
+    said = _run("failsWith", "another_title")
+    assert "Fix Match" in said and "Try again" not in said
+
+
 def _declared(selector: str) -> dict[str, str]:
     """What tv.css declares for *selector* outside any @media, its rules merged in order."""
     out: dict[str, str] = {}

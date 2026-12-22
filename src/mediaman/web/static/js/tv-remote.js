@@ -125,11 +125,12 @@
     track_unavailable: 'Plex can’t play the audio or subtitles chosen.',
     rate_limited: 'Too many tries. Wait a minute.',
     not_set_up: 'Plex isn’t set up.',
+    another_title: 'Plex has this file under the wrong title. An admin can put it right in Plex with Fix Match.',
     unplayable: 'Plex can’t play this file.',
     unplayable_dolby_vision_5: 'Its Dolby Vision picture can’t play on the TV, and Plex can’t convert it.',
   };
   // What no try can mend: no Try again is offered for it.
-  var FOR_GOOD = { unplayable: 1, unplayable_dolby_vision_5: 1 };
+  var FOR_GOOD = { another_title: 1, unplayable: 1, unplayable_dolby_vision_5: 1 };
   var REFUSED = {
     tv_off: 'The TV isn’t answering. Check it still shows mediaman.',
     in_use: 'Someone else is watching on that TV.',
@@ -143,6 +144,7 @@
     track_unavailable: 'Plex can’t play the audio or subtitles chosen.',
     not_found: 'It is no longer in the library.',
     not_set_up: 'Plex isn’t set up.',
+    another_title: 'Plex has this file under the wrong title. An admin can put it right in Plex with Fix Match.',
     unplayable: 'This file can’t play here. Plex can’t play this file.',
     unplayable_dolby_vision_5: 'Its Dolby Vision picture can’t play on the TV, and Plex can’t convert it.',
   };

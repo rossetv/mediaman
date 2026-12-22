@@ -2060,7 +2060,7 @@ const scenarios = {
   },
   async failed() {
     const out = {};
-    for (const error of ['unplayable_dolby_vision_5', 'unreachable', 'cut_off', 'not_coming', 'tv', 'track_unavailable']) {
+    for (const error of ['unplayable_dolby_vision_5', 'another_title', 'unreachable', 'cut_off', 'not_coming', 'tv', 'track_unavailable']) {
       const p = await page();
       await p.open();
       p.api.tvs[0].play = aPlay({ state: 'failed', error });
@@ -2288,7 +2288,7 @@ const scenarios = {
   // The sheet: a TV that refused to start, for a file Plex cannot play and for an outage.
   async sheetRefused() {
     const out = {};
-    for (const error of ['unplayable_dolby_vision_5', 'unreachable']) {
+    for (const error of ['unplayable_dolby_vision_5', 'another_title', 'unreachable']) {
       const p = await page({ sheet: true, tvs: [aTv(), aTv({ id: 8, kind: 'page', name: 'Bedroom', play: null })] });
       await p.open();
       await p.press('#tv-remote [data-play-on]');

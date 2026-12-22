@@ -279,6 +279,7 @@
     not_set_up: { text: "Plex isn’t set up yet.", retry: false },
     too_many_streams: { text: 'You have too many videos playing. Close one and try again.', retry: true },
     rate_limited: { text: 'Too many tries. Wait a moment and try again.', retry: true },
+    another_title: { text: 'Plex has this file under the wrong title, so it isn’t what this page says. An admin can put it right in Plex with Fix Match.', retry: false },
     /* Said by the card of another copy, for whatever the cause. */
     unplayable: { retry: false },
   };

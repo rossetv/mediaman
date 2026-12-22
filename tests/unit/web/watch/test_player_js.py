@@ -697,6 +697,12 @@ def test_play_is_off_under_an_error_no_new_try_can_mend(markup):
     }
 
 
+def test_a_file_plex_has_under_another_title_is_said_once_with_no_try_again(markup):
+    out = run(markup, "another_title")
+    assert "wrong title" in out["text"]
+    assert (out["starts"], out["retry"]) == (1, False)
+
+
 def test_volume_and_mute_carry_to_the_next_video(markup):
     out = run(
         markup,

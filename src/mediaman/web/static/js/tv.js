@@ -2231,6 +2231,7 @@
     rate_limited: 'Too many were started in a short time.<br>Wait a minute, then try again.',
     not_set_up: 'mediaman isn’t connected to Plex.<br>Ask an admin to check Settings.',
     superseded: 'Something else was started meanwhile.<br>Try again.',
+    another_title: 'Plex has this file under the wrong title.<br>An admin can put it right in Plex with Fix Match.',
     unplayable: 'Plex can’t play this file.<br>Choose something else.',
     // Said where nobody is chosen on the TV, which cannot ask for another copy.
     unplayable_dolby_vision_5: 'Its Dolby Vision picture can’t play on this TV, and Plex can’t convert it.<br>' +
@@ -2240,7 +2241,7 @@
     unreachable: 'mediaman couldn’t reach Plex. Your place is kept.<br>Trying again by itself.',
     not_coming: 'mediaman couldn’t get it from Plex. Your place is kept.<br>Trying again by itself.'
   };
-  var FOR_GOOD = { unplayable: 1, unplayable_dolby_vision_5: 1 };
+  var FOR_GOOD = { another_title: 1, unplayable: 1, unplayable_dolby_vision_5: 1 };
 
   /* ── another copy of a file that cannot play, asked for here as on a phone ──
      The words are those of the card on a phone (watch/another-copy.js), which this page cannot load. */
