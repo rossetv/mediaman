@@ -23,6 +23,7 @@
         <span class="su-src-t"><b>Import from Sonarr or Radarr</b><small>Copy your shows and films across, with what you still want. They aren’t changed.</small></span>
         <svg class="ico su-src-go" aria-hidden="true"><use href="#i-chevron-right"/></svg>
       </button>
+      {%- if not move_only %}
       <button type="button" class="su-src-card" data-src="plex">
         <span class="su-src-tiles" aria-hidden="true"><span class="glyph gy-plex"><svg class="logo"><use href="#logo-plex"/></svg></span></span>
         <span class="su-src-t"><b>Adopt from Plex</b><small>Add what is already in the Plex libraries you picked. Plex isn’t changed.</small></span>
@@ -33,10 +34,13 @@
         <span class="su-src-t"><b>Start empty</b><small>Bring nothing in: just say where your folders are. Your library fills as people ask for things.</small></span>
         <svg class="ico su-src-go" aria-hidden="true"><use href="#i-chevron-right"/></svg>
       </button>
+      {%- endif %}
     </div>
 
     <section class="su-src-panel" id="src-arr" aria-labelledby="src-arr-h" hidden>
+      {%- if not move_only %}
       <div class="su-src-top"><button type="button" class="su-link su-src-other" data-src-other><svg class="ico" aria-hidden="true"><use href="#i-chevron-left"/></svg>Other ways</button></div>
+      {%- endif %}
       <h2 class="su-src-h" id="src-arr-h">Import from Sonarr or Radarr</h2>
       <div class="su-src-in">
         <p class="su-hint su-src-keys">Fill in one or both. The keys are used for this import only and are not saved.</p>

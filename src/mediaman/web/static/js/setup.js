@@ -1124,6 +1124,7 @@
         (partialN > partial.length ? '<li class="su-more">and ' + (partialN - partial.length).toLocaleString('en-GB') + ' more</li>' : '') + '</ul></details>';
     }
     var notes = sum.notes || [], notesMore = (sum.notes_total || notes.length) - notes.length;
+    if (done && arr) html += '<p class="su-fine">Now stop Sonarr and Radarr, or they download again what mediaman deletes.</p>';
     notes.forEach(function (n) { html += '<p class="su-fine">' + esc(n) + '</p>'; });
     if (notesMore > 0) html += '<p class="su-fine">and ' + notesMore.toLocaleString('en-GB') + ' more ' + (notesMore === 1 ? 'note' : 'notes') + '</p>';
     if (none) html += '<div class="su-res-acts"><button type="button" class="su-link" id="src-back">' + (src.flow === 'plex' ? 'Back to choose another folder' : 'Back') + '</button></div>';
