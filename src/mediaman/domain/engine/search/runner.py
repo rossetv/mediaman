@@ -376,16 +376,19 @@ class SearchRunner:
         free = free_bytes_for(self._connect(), ctx.unit)
         covered: set[int] = set()
         left = list(ranked)
-        #: Held back for the files they replace, though they also bring something missing.
+        #: Packs held for the files they replace, though they also bring something missing, and
+        #: upgrades of what those hold, which sent first would shut them out.
         held: list[Candidate] = []
+        waiting: list[Candidate] = []
         only_way = False
         while True:
             picks = best_set([c for c in left if not covered & set(_slots(c, ctx))], ctx)
             if not picks:
                 if not held:
                     break
-                # Nothing else brought what these have missing: they are tried again as that.
-                left, held, only_way = held, [], True
+                # Nothing else brought what the packs have missing: they are tried again as the
+                # only way, and after them the upgrades that waited, for what is left.
+                left, held, waiting, only_way = held + waiting, [], [], True
                 continue
             left = [c for c in left if not any(c is p for p in picks)]
             for pick in picks:
@@ -398,6 +401,11 @@ class SearchRunner:
                     continue
                 slots = _slots(pick, ctx)
                 missing = any(s not in ctx.standings for s in slots)
+                if not (only_way or missing) and any(
+                    set(slots) & set(_slots(h, ctx)) for h in held
+                ):
+                    waiting.append(pick)
+                    continue
                 theirs = asked and (missing or not chosen.isdisjoint(slots))
                 try:
                     self._grabber.grab(
@@ -407,7 +415,7 @@ class SearchRunner:
                         replace_existing=any(s in ctx.standings for s in slots),
                         requested_by=requested_by,
                         asked=theirs,
-                        only_way=only_way,
+                        only_way=only_way and missing,
                     )
                 except HeldBack as exc:
                     logger.info("%s was not taken: %s", pick.name, exc)

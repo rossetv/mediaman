@@ -1225,13 +1225,22 @@ BETTER_E01 = "Example.Show.S01E01.1080p.WEB-DL.x264-GRP"
 class _DeadLink(_Indexer):
     """Lists *dead* like the rest, and has no NZB for it."""
 
-    def __init__(self, *names: str, dead: str | None) -> None:
+    def __init__(self, *names: str, dead: str | None, sizes: dict[str, int]) -> None:
         super().__init__(*names)
         self.dead = dead
+        #: The size in GB of the releases that are not the usual 2.
+        self.sizes = sizes
 
     def search(self, kind, **kwargs):
         found = super().search(kind, **kwargs)
-        return [replace(i, link=f"{i.link}&name={i.title}") for i in found]
+        return [
+            replace(
+                i,
+                link=f"{i.link}&name={i.title}",
+                size=self.sizes.get(i.title, 2) * 1024**3,
+            )
+            for i in found
+        ]
 
     def fetch_nzb(self, url: str) -> bytes:
         if url.endswith(f"&name={self.dead}"):
@@ -1239,7 +1248,9 @@ class _DeadLink(_Indexer):
         return NZB
 
 
-def _with_e01_on_disk(world, monkeypatch, *offers: str, free_gb: int = 1, dead: str | None = None):
+def _with_e01_on_disk(
+    world, monkeypatch, *offers: str, free_gb: int = 1, dead: str | None = None, sizes=None
+):
     """A runner that sends real grabs: E01 on file, E02 missing, *free_gb* free on a disk of
     which eviction keeps 20 GB."""
     store.add_episode_file(world.conn, world.episodes[0], "e01.mkv", ISO, quality_name="HDTV-720p")
@@ -1251,7 +1262,7 @@ def _with_e01_on_disk(world, monkeypatch, *offers: str, free_gb: int = 1, dead: 
     world.conn.commit()
     disk = LibraryDisk("/media/tv", ("1",), ("/media/tv",), 1000 * 1024**3, free_gb * 1024**3, True)
     monkeypatch.setattr(allowance, "library_disks", lambda conn: [disk])
-    slots = world.slots(_DeadLink(*offers, dead=dead))
+    slots = world.slots(_DeadLink(*offers, dead=dead, sizes=sizes or {}))
     client = _Client()
     pacer = HostPacer(clock=lambda: 0.0, sleep=lambda _s: None)
     grabber = Grabber(
@@ -1384,3 +1395,26 @@ def test_the_rest_of_a_press_cut_short_takes_no_old_failed_swap_for_asked(world)
 
     later = zip(grabber.calls[pressed:], grabber.asked[pressed:], strict=True)
     assert [asked for (c, _, _), asked in later if c.name == BETTER_E01] == [False]
+
+
+@pytest.mark.parametrize(
+    ("offers", "free_gb", "dead", "sent"),
+    [
+        # An upgrade sent first would shut out the one release with the missing episode.
+        ((PACK, BETTER_E01), 40, None, [PACK]),
+        ((PACK, BETTER_E01, E02), 40, None, [E02, BETTER_E01]),
+        # The pack cannot be had after all: the upgrade that waited for it is held as before.
+        ((PACK, BETTER_E01), 1, PACK, []),
+    ],
+)
+def test_an_upgrade_waits_for_a_held_pack_that_may_be_the_only_way(
+    world, monkeypatch, offers, free_gb, dead, sent
+):
+    runner, client = _with_e01_on_disk(
+        world, monkeypatch, *offers, free_gb=free_gb, dead=dead, sizes={PACK: 80, BETTER_E01: 7}
+    )
+    world.queue()
+
+    runner.run_next()
+
+    assert sorted(_sent(client)) == sorted(sent)
