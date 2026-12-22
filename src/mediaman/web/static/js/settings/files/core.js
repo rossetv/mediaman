@@ -23,7 +23,9 @@
  * Read F.data (the GET body), F.plex (GET /api/engine/libraries), F.saved and F.draft (both
  * {profiles, libraries} as the server has them) afresh each time: a read or a save replaces the
  * objects. To change something, change F.draft and call F.changed(); the bar and the save are
- * core's. New rules: F.addProfile(fields) returns their id. A library set up by the draft is a new
+ * core's. F.save() is the bar's Save for a button in a view: it resolves true once stored, false
+ * where it was not (the bar says why). F.reload() reads again and resolves once that has ended,
+ * well or not. New rules: F.addProfile(fields) returns their id. A library set up by the draft is a new
  * entry in F.draft.libraries. A key starting with _ is never sent. `ids` in redraw('saved') maps
  * the ids of new rules to those the server gave them. F.checks takes functions that return
  * {message, at} to stop a save.
@@ -58,6 +60,7 @@
   var loading = null;
   var failed = false;
   var saving = false;
+  var underWay = null; // the save the bar is on, a Promise of whether it was stored
   var hideTimer = null;
   var lastIn = null;
 
@@ -524,10 +527,10 @@
     return seconds < 5400 ? plural(Math.ceil(seconds / 60), 'minute') : plural(Math.round(seconds / 3600), 'hour');
   }
 
-  function countDown(seconds, fromKeyboard) {
-    if (seconds <= 0) { saving = false; save(fromKeyboard); return; }
+  function countDown(seconds, done) {
+    if (seconds <= 0) { saving = false; done(); return; }
     say('A lot of changes at once', 'Saving in ' + seconds + ' s');
-    setTimeout(function () { countDown(seconds - 1, fromKeyboard); }, 1000);
+    setTimeout(function () { countDown(seconds - 1, done); }, 1000);
   }
 
   // A save leaves nothing in the bar to press: a keyboard's focus goes back where it was working.
@@ -540,20 +543,28 @@
   }
 
   function save(fromKeyboard) {
-    if (saving || !F.saved) return;
+    if (!saving) underWay = send(fromKeyboard);
+    return underWay;
+  }
+
+  function send(fromKeyboard) {
+    if (!F.saved) return Promise.resolve(false);
     for (var i = 0; i < F.checks.length; i++) {
       var no = F.checks[i]();
-      if (no) { fail(no.message, part('[data-save]').textContent, no.at); return; }
+      if (no) { fail(no.message, part('[data-save]').textContent, no.at); return Promise.resolve(false); }
     }
     var sent = clone(F.draft);
     var body = changes(F.saved, sent);
-    if (!body.profiles.length && !body.libraries.length) { changed(); return; }
+    if (!body.profiles.length && !body.libraries.length) { changed(); return Promise.resolve(true); }
     var setup = isSetup(body);
     saving = true;
-    bar.classList.remove('is-error');
+    clearTimeout(hideTimer);
+    bar.classList.remove('is-leaving', 'is-saved', 'is-error');
+    bar.classList.add('on');
     say(setup ? 'Ready to set up' : 'Unsaved changes', part('.stx-save__note').textContent);
     button('Saving…', true);
-    MM.reauth.run(function () { return MM.api.post(API, body); }, { title: 'Confirm it’s you' }).then(function (answer) {
+    tellPage();
+    return MM.reauth.run(function () { return MM.api.post(API, body); }, { title: 'Confirm it’s you' }).then(function (answer) {
       var ids = idsOf(sent, answer);
       F.draft = rebase(sent, F.draft, picked(answer), ids);
       F.data = answer;
@@ -563,21 +574,27 @@
       bar.classList.add('is-saved');
       renderAll('saved', ids);
       nav();
-      if (isDirty()) { changed(); return; }
+      if (isDirty()) { changed(); return true; }
       say('Saved', answer.trial ? 'Nothing is downloaded on trial.' : 'Counts from the next search.');
       button('Saved ✓');
       part('[data-save]').disabled = true;
       part('[data-discard]').hidden = true;
       if (fromKeyboard) giveFocusBack();
       hideTimer = setTimeout(function () { hideBar(); tellPage(); }, SAVED_MS);
+      return true;
     }).catch(function (err) {
       var wait = err && err.status === 429 && err.data && err.data.retry_after;
-      if (wait && wait <= 60) { countDown(Math.ceil(wait), fromKeyboard); return; }
+      if (wait && wait <= 60) {
+        return new Promise(function (done) {
+          countDown(Math.ceil(wait), function () { done(send(fromKeyboard)); });
+        });
+      }
       saving = false;
       if (err && err.error === 'reauth_cancelled') fail('Confirm it’s you to save.', setup ? 'Set Up' : 'Save Settings');
       else if (wait) fail('Too many changes. Try again in ' + howLong(wait) + '.');
       else if (!err || !err.status || err.status >= 500) fail(NO_ANSWER);
       else fail(MM.api.messageOf(err, NO_ANSWER), null, err.data && err.data.at);
+      return false;
     });
   }
 
@@ -590,8 +607,11 @@
 
   /* ── Reading ── */
 
+  /* Settles once the views have redrawn, or the read has failed; the one under way serves them all. */
   function load() {
-    if (loading || saving) return;
+    if (loading) return loading;
+    // A save's answer is a read too, but not of Plex's libraries.
+    if (saving) return underWay.then(load);
     failed = false;
     if (!F.data) renderAll();
     loading = Promise.all([
@@ -613,6 +633,7 @@
       // What was read before stays on show.
       if (!F.data) renderAll();
     });
+    return loading;
   }
 
   /* ── Sending late ── */
@@ -744,6 +765,7 @@
     isDirty: isDirty,
     discard: discard,
     reload: load,
+    save: save,
     addProfile: addProfile,
     profile: function (id) { return profileIn(F.draft.profiles, id); },
     library: function (id) { return libraryIn(F.draft.libraries, id); },
