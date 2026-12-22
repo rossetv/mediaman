@@ -1039,6 +1039,25 @@ def test_stopping_the_search_for_another_copy_keeps_the_upgrade_search_off_the_f
     assert not _swept(conn)
 
 
+def test_a_season_still_wanted_whole_gets_its_later_listed_episodes_though_none_follows_the_show(
+    conn, show, press
+):
+    actions.set_episodes_wanted(
+        conn, "on", SHOW, frozenset({EpisodeRef(1, 2)}), False, now=NOW, press=press,
+        client=None, mapper=MAPPER,
+    )  # fmt: skip
+    actions.unfollow(conn, "on", SHOW)
+
+    store.refresh_episodes(conn, show, [*EPISODES, _ep(1, 3), _ep(2, 2), _ep(3, 1)], STAMP)
+
+    came = {
+        (e["season_number"], e["episode_number"]): bool(e["monitored"])
+        for e in store.list_episodes(conn, show)
+    }
+    assert (came[1, 3], came[2, 2], came[3, 1]) == (False, True, False)
+    assert _seasons(conn, SHOW)[3] == (False, False)
+
+
 def test_stopping_to_follow_a_show_leaves_new_seasons_unwanted_and_the_rest_as_it_was(conn, show):
     before = _seasons(conn, SHOW)
 
