@@ -498,6 +498,9 @@ def _end_keys(
 # was not in it: what is not in the library is known to the download engine alone. Lost with a
 # restart.
 _shown: dict[str, dict[Request, str | None]] = {}
+# The keys of the cards of each person's row as last loaded, with the account they were: the
+# header's strip says how those stand. Lost with a restart, until the row is loaded again.
+_rows: dict[str, tuple[int, tuple[str, ...]]] = {}
 
 
 def remember_shown(
@@ -505,14 +508,43 @@ def remember_shown(
     username: str,
     requests: Iterable[Request],
     shown: Mapping[Request, str | None],
+    cards: Iterable[str] = (),
 ) -> None:
-    """*shown* is of those of the person's *requests* it is known of now. What is remembered of
-    others than *requests*, and of accounts deleted since, is dropped."""
+    """*shown* is of those of the person's *requests* it is known of now, *cards* the keys of
+    the row's cards in order. What is remembered of others than *requests*, and of accounts
+    deleted since, is dropped."""
     earlier = _shown.get(username, {})
     _shown[username] = {r: earlier[r] for r in requests if r in earlier} | dict(shown)
-    accounts = {r["username"] for r in conn.execute("SELECT username FROM admin_users")}
-    for gone in set(_shown) - accounts:
+    accounts = {
+        r["username"]: r["id"] for r in conn.execute("SELECT id, username FROM admin_users")
+    }
+    if username in accounts:
+        _rows[username] = (accounts[username], tuple(cards))
+    for gone in set(_shown) - set(accounts):
         _shown.pop(gone, None)
+        _rows.pop(gone, None)
+
+
+def row_keys(conn: sqlite3.Connection, username: str) -> tuple[str, ...]:
+    """The keys of the cards of *username*'s row as last loaded, in its order."""
+    if (held := _rows.get(username)) is None:
+        return ()
+    # The name may by now be another account's.
+    user = conn.execute("SELECT id FROM admin_users WHERE username = ?", (username,)).fetchone()
+    return held[1] if user is not None and user["id"] == held[0] else ()
+
+
+def listed_episodes(conn: sqlite3.Connection, show_key: str) -> list[tuple[int, int, str]]:
+    """The season, number and rating key of each episode the last scan lists of a show."""
+    rows = conn.execute(
+        "SELECT mi.season_number AS season, json_extract(e.value, '$.number') AS number,"
+        " json_extract(e.value, '$.key') AS key"
+        " FROM media_items mi, json_each(mi.episode_keys) e"
+        " WHERE mi.show_rating_key = ? AND mi.season_number IS NOT NULL"
+        " AND number IS NOT NULL AND key IS NOT NULL ORDER BY season, number",
+        (show_key,),
+    )
+    return [(r["season"], r["number"], str(r["key"])) for r in rows]
 
 
 def has_any(

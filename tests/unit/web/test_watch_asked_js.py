@@ -72,6 +72,10 @@ def test_a_film_that_is_there_is_played_from_its_poster() -> None:
     assert out["playName"] == "Play Film 1"
 
 
+def test_a_show_there_plays_from_its_poster_whether_or_not_the_strip_offers_it() -> None:
+    assert _run("ready_show") == {"unheard": ["/watch/play/21"], "heard": ["/watch/play/21"]}
+
+
 def test_a_poster_fills_as_the_strip_says_and_the_card_keeps_its_place_and_focus() -> None:
     out = _run("filling")
     assert (out["same"], out["focused"]) == (True, True)

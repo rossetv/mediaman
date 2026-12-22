@@ -12,7 +12,7 @@ import sqlite3
 import threading
 import time
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from typing import Any, Literal, NotRequired, TypedDict, cast, get_args
@@ -1032,26 +1032,49 @@ def _tell(
     return cast(Item, seen)
 
 
+def _in_list(
+    row: Row, names: Sequence[str], username: str, begun: set[str], *, admin: bool
+) -> bool:
+    """Whether *row*, asked for by *names*, is one of *username*'s list."""
+    mine = username in names
+    if not admin and (not mine or row.item["group"] == "back"):
+        return False
+    return not (
+        row.item["state"] == "ready"
+        and (not names or (mine and all(key in begun for _, key in row.plays)))
+    )
+
+
+def _told(
+    conn: sqlite3.Connection,
+    found: Built,
+    username: str,
+    *,
+    admin: bool,
+    also: Collection[str] = (),
+) -> list[tuple[Item, bool]]:
+    """The rows of *found* that *username* is told of, in order, each with whether it is one of
+    their list. *also* names rows that are theirs by a record the list does not read."""
+    asked = _asked(conn)
+    keys = [key for row in found.rows for _, key in row.plays]
+    begun, watched = _watched(conn, username, keys)
+    told: list[tuple[Row, Item, bool]] = []
+    for row in found.rows:
+        names = _names(row, asked)
+        listed = _in_list(row, names, username, begun, admin=admin)
+        if row.item["key"] in also and username not in names:
+            names = [*names, username]
+        if listed or _in_list(row, names, username, begun, admin=admin):
+            told.append((row, _tell(row, names, username, watched, admin=admin), listed))
+    told.sort(key=lambda t: _place(t[0], t[1]))
+    return [(item, listed) for _, item, listed in told]
+
+
 def items(conn: sqlite3.Connection, found: Built, username: str, *, admin: bool) -> list[Item]:
     """The rows of *found* that *username* may see, as they are told them, in order. An admin
     sees everybody's and what nobody asked for, and a viewer what they asked for themselves.
     What is ready is told where somebody asked for it, and one's own until it is begun."""
-    asked = _asked(conn)
-    keys = [key for row in found.rows for _, key in row.plays]
-    begun, watched = _watched(conn, username, keys)
-    listed: list[tuple[Row, Item]] = []
-    for row in found.rows:
-        names = _names(row, asked)
-        mine = username in names
-        if not admin and (not mine or row.item["group"] == "back"):
-            continue
-        if row.item["state"] == "ready" and (
-            not names or (mine and all(key in begun for _, key in row.plays))
-        ):
-            continue
-        listed.append((row, _tell(row, names, username, watched, admin=admin)))
-    listed.sort(key=lambda pair: _place(*pair))
-    return [item for _, item in listed]
+    return [item for item, _ in _told(conn, found, username, admin=admin)]
 
 
 def answer(
@@ -1085,11 +1108,22 @@ def _fill(item: Item) -> int:
 
 
 def glance(
-    conn: sqlite3.Connection, secret_key: str, username: str, *, admin: bool
+    conn: sqlite3.Connection,
+    secret_key: str,
+    username: str,
+    *,
+    admin: bool,
+    row: Sequence[str] = (),
 ) -> dict[str, object]:
     """What the header's chip and the home page's row are told: the title that lands first and
-    how many need an admin, and *username*'s own titles, at most twenty."""
-    listed = items(conn, built(conn, secret_key), username, admin=admin)
+    how many need an admin, and *username*'s own titles, at most twenty. *row* is the keys of
+    the cards of their home page's row, in its order: those come first, and count as theirs
+    though no download request holds them."""
+    place = {key: n for n, key in enumerate(row)}
+    told = _told(conn, built(conn, secret_key), username, admin=admin, also=place)
+    listed = [item for item, in_list in told if in_list]
+    own = [i for i, _ in told if i["mine"] and i["group"] != "back"]
+    own.sort(key=lambda i: place.get(i["key"], len(place)))
     way = [i for i in listed if i["group"] == "way"]
     moving = [i for i in way if i["state"] in ("downloading", "almost_ready")]
     first = min(
@@ -1115,9 +1149,8 @@ def glance(
                 "looking": i.get("looking", False),
                 "play": i["play"],
             }
-            for i in listed
-            if i["mine"] and i["group"] != "back"
-        ][:20],
+            for i in own[:20]
+        ],
     }
 
 

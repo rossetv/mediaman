@@ -11,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.downloads import requested
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import TitleKey
 from mediaman.domain.library import catalog as catalog
@@ -25,6 +26,7 @@ from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import asked, ratings
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.watch_progress import MarkTarget, mark_watched
+from mediaman.web.routes import downloads_strip
 from mediaman.web.routes.watch import asked_api
 from tests.helpers.factories import (
     insert_admin_user,
@@ -59,6 +61,7 @@ def _fresh(monkeypatch):
     monkeypatch.setattr(_library, "_tvdb", {})
     monkeypatch.setattr(_library, "_held", {})
     monkeypatch.setattr(asked, "_shown", {})
+    monkeypatch.setattr(asked, "_rows", {})
     monkeypatch.setattr(asked_api, "_LIMITER", RateLimiter(60, 60, key="actor"))
     monkeypatch.setattr(TmdbClient, "from_db", classmethod(lambda *_a, **_k: _NoTmdb()))
 
@@ -74,7 +77,7 @@ def engine(monkeypatch):
 @pytest.fixture
 def client_of(app_factory, conn, engine):
     insert_settings(conn, plex_libraries='["1"]')
-    app = app_factory(asked_api.router, conn=conn)
+    app = app_factory(asked_api.router, downloads_strip.router, conn=conn)
 
     def make(username: str, role: str = "viewer", email: str | None = None) -> TestClient:
         insert_admin_user(conn, username=username, role=role)
@@ -831,6 +834,102 @@ class TestHasAny:
         conn.commit()
         assert _titles(aoife) == []
         assert asked._shown["aoife"] == {}
+
+
+def _own(client) -> list[dict]:
+    """The person's own titles as the header's strip says they stand."""
+    return client.get("/api/downloads/strip").json()["own"]
+
+
+class TestTheStripSaysHowTheRowsTitlesStand:
+    @pytest.fixture(autouse=True)
+    def _no_tmdb(self, monkeypatch):
+        monkeypatch.setattr(TmdbClient, "from_db", classmethod(lambda *_a, **_k: None))
+
+    @pytest.mark.parametrize("role", ["viewer", "admin"])
+    def test_one_asked_for_by_email_alone_is_told_once_the_row_has_shown_it(
+        self, client_of, conn, engine, role
+    ):
+        aoife = client_of("aoife", role, email=ADDRESS)
+        bram = client_of("bram")
+        engine.movie(12, "downloading", pct=40)
+        _ask(conn, "Glass Onion", 12, notified=0)
+
+        assert _titles(aoife) == ["Glass Onion"]
+        assert [(o["key"], o["percent"]) for o in _own(aoife)] == [("movie-12", 40)]
+        assert _titles(bram) == []
+        assert _own(bram) == []
+
+    def test_the_rows_first_twenty_are_the_ones_told_however_long_the_list(
+        self, aoife, conn, engine
+    ):
+        for tmdb_id in range(101, 126):
+            engine.movie(tmdb_id)
+            _ask(conn, f"Film {tmdb_id}", tmdb_id, notified=0)
+            requested.record(conn, "aoife", "movie", tmdb_id, NOW)
+        # One looked for in vain goes to the foot of the list of downloads, not of the row.
+        for tmdb_id in range(101, 106):
+            engine.searched(TitleKey("movie", tmdb_id))
+
+        shown = [i["key"] for i in _body(aoife)["items"]]
+        own = [o["key"] for o in _own(aoife)]
+
+        assert len(own) == 20
+        assert set(own) == set(shown[:20])
+
+    def test_a_new_account_of_an_old_name_is_told_nothing_of_the_old_ones_row(
+        self, client_of, conn, engine
+    ):
+        first = client_of("aoife", email=ADDRESS)
+        engine.movie(12, "downloading", pct=40)
+        _ask(conn, "Glass Onion", 12, notified=0)
+        _body(first)
+        conn.execute("DELETE FROM admin_users WHERE username = 'aoife'")
+        conn.commit()
+
+        assert _own(client_of("aoife")) == []
+
+
+def _played(conn, key, *, watched=0, position=0, show="show"):
+    conn.execute(
+        "INSERT INTO watch_progress (username, rating_key, show_rating_key, position_s,"
+        " duration_s, watched, updated_at) VALUES ('aoife', ?, ?, ?, 1800, ?, ?)",
+        (key, show, position, watched, _ago(days=1).isoformat()),
+    )
+    conn.commit()
+
+
+class TestPlayOnTheRow:
+    @pytest.mark.parametrize(
+        ("played", "play"),
+        [
+            ([], "/watch/play/s1e1"),
+            ([("s1e1", {"watched": 1})], "/watch/play/s1e2"),
+            ([("s1e1", {"watched": 1}), ("s1e2", {"watched": 1})], "/watch/play/s2e1"),
+            ([("s1e2", {"position": 600})], "/watch/play/s1e2?resume=1"),
+        ],
+        ids=["the first", "the next unseen", "into the next season", "the one left part way"],
+    )
+    def test_a_ready_show_plays_the_episode_its_title_page_would(self, aoife, conn, played, play):
+        _season(conn, "s1", "show", 1, "Far Shore", 7700)
+        _season(conn, "s2", "show", 2, "Far Shore", 7700)
+        _ask(conn, "Far Shore", tvdb_id=7700)
+        for key, how in played:
+            _played(conn, key, **how)
+
+        assert [i["play"] for i in _body(aoife)["items"]] == [play]
+
+    def test_a_ready_film_plays_itself_and_a_show_with_no_episode_listed_nothing(self, aoife, conn):
+        _film(conn, "101", "Glass House", 11)
+        _season(conn, "s1", "show", 1, "Far Shore", 7700, episodes=())
+        conn.execute("UPDATE media_items SET episode_keys = NULL WHERE id = 's1'")
+        _ask(conn, "Glass House", 11)
+        _ask(conn, "Far Shore", tvdb_id=7700)
+
+        assert {i["title"]: i["play"] for i in _body(aoife)["items"]} == {
+            "Glass House": "/watch/play/101?resume=1",
+            "Far Shore": None,
+        }
 
 
 @pytest.mark.parametrize(

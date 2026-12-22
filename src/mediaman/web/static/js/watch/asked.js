@@ -29,7 +29,7 @@
   var FILL_MS = 750; // past the colour's run to the top
   var SETTLE_MS = 900; // a card just marked shows its mark before it goes
   // What a card asked for may change without being drawn anew.
-  var LIVE = ['state', 'download_state', 'download_pct', 'started', 'arrived_at', 'ready_note', 'release_date'];
+  var LIVE = ['state', 'download_state', 'download_pct', 'started', 'arrived_at', 'ready_note', 'release_date', 'play'];
   var anchor = core.byId('watch-asked');
 
   var section = null;
@@ -66,11 +66,11 @@
       ['state', 'percent', 'minutes', 'ready', 'of', 'looking', 'play'].forEach(function (name) { v[name] = live[name]; });
       v.fill = live.fill || 0;
       v.day = live.day || item.release_date;
+      // The strip offers only what just came; what is there plays without that.
+      v.play = v.play || item.play;
     } else if (item.state === 'ready') {
       v.fill = 100;
-      // A film is its own play address; a show's next episode is the strip's to say.
-      var film = /^movie-([0-9]+)$/.exec(item.held_ref || '');
-      if (film) v.play = '/watch/play/' + film[1] + '?resume=1';
+      v.play = item.play;
     } else if (item.state === 'arriving') {
       v.state = 'ready';
       v.arriving = true;

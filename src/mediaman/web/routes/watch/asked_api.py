@@ -10,6 +10,7 @@ import sqlite3
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, time, timedelta
+from types import SimpleNamespace
 from typing import Any, Literal, cast, get_args
 
 from fastapi import APIRouter, Depends, Request
@@ -20,6 +21,13 @@ from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.downloads import titles
 from mediaman.domain.engine import api as engine_api
 from mediaman.domain.library import catalog
+from mediaman.domain.library.metadata.plex_watch import (
+    PlexEpisode,
+    PlexItemNotFound,
+    PlexSeason,
+    PlexShow,
+    PlexWatch,
+)
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.domain.setup.progress import setup_note
 from mediaman.platform.db import get_db
@@ -31,14 +39,26 @@ from mediaman.shared.title_states import (
     ACTION_QUEUED,
     ACTION_WAITING_FOR_SPACE,
 )
-from mediaman.web.repository import asked
+from mediaman.web.repository import asked, seen_titles
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.seen_titles import TitleKey, person_marks
-from mediaman.web.repository.watch_progress import get_progress
+from mediaman.web.repository.watch_progress import (
+    get_progress,
+    kept_show_places,
+    show_progress,
+)
 from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes.watch.card_marks import card_marks, scored, title_key
-from mediaman.web.routes.watch.catalog_api import held_fields
-from mediaman.web.routes.watch.pages import movie_subtitle, poster_url, resumable, show_subtitle
+from mediaman.web.routes.watch.catalog_api import _with_kept, held_fields
+from mediaman.web.routes.watch.pages import (
+    _primary_episode,
+    held_show_tmdb_id,
+    movie_subtitle,
+    play_href,
+    poster_url,
+    resumable,
+    show_subtitle,
+)
 
 router = APIRouter()
 
@@ -68,8 +88,8 @@ _ORDER = get_args(State)
 def api_watch_asked(request: Request, username: str = Depends(get_current_user)) -> JSONResponse:
     """``items`` are cards as of a discover row, each with its ``state`` (ready, arriving: there
     but not yet in Plex, downloading, queued or coming), ``started`` and ``arrived_at`` of a
-    ready one, its ``ready_note`` where only some episodes are coming ("1 of 3 episodes is
-    ready"), and ``release_date`` of one that is coming, None when unknown. ``held_ref`` is the
+    ready one, where its poster's ``play`` goes (None when nothing can be played), its
+    ``ready_note`` where only some episodes are coming ("1 of 3 episodes is ready"), and ``release_date`` of one that is coming, None when unknown. ``held_ref`` is the
     library's own title of it, for a season on its way too, or None. ``complete`` is False when
     the download engine is off, starting or did not answer, so that some on their way may be
     missing. ``setup`` says why nothing is searched for while setup is not done, else ""."""
@@ -88,6 +108,7 @@ def api_watch_asked(request: Request, username: str = Depends(get_current_user))
     row = _Row(
         conn,
         username,
+        libraries,
         asked.held_library(conn, username, libraries, index),
         catalog.download_view(),
         held_fields(conn, username, libraries),
@@ -99,15 +120,17 @@ def api_watch_asked(request: Request, username: str = Depends(get_current_user))
         for item in row.items(requests)
     ]
     scored(conn, items)
-    asked.remember_shown(conn, username, requests, row.shown)
+    items = items[:_LIMIT]
+    asked.remember_shown(conn, username, requests, row.shown, [i["key"] for i in items])
     complete = all(row.view.answers_for(kind) for kind in row.asked_of)
-    return respond_ok({"items": items[:_LIMIT], "complete": complete, "setup": setup})
+    return respond_ok({"items": items, "complete": complete, "setup": setup})
 
 
 @dataclass(slots=True)
 class _Row:
     conn: sqlite3.Connection
     username: str
+    libraries: list[str]
     held: asked.Held
     view: catalog.DownloadView
     fields: Callable[[str | None], dict[str, object]]
@@ -154,7 +177,18 @@ class _Row:
             if not {item["key"], item["ref"]} & shown:
                 unique.append(item)
             shown |= {item["key"], item["ref"]}
+        for item in unique[:_LIMIT]:
+            if item["state"] == "ready":
+                item["play"] = self._play(item["held_ref"])
         return unique
+
+    def _play(self, ref: str) -> str | None:
+        kind, _, key = ref.partition("-")
+        if kind == "movie":
+            return play_href(key, resume=True)
+        show = self.held.shows[key]
+        counted = self.held.seen_shows.get(key)
+        return _show_play(self.conn, self.username, self.libraries, show, counted)
 
     def _with_ids(self, request: asked.Request) -> asked.Request:
         """*request* with the TMDB id of its TVDB one, where it lacks it."""
@@ -406,6 +440,50 @@ class _Row:
             "arrived_at": None,
             "release_date": release_date.date().isoformat() if release_date else None,
         }
+
+
+def _show_play(
+    conn: sqlite3.Connection,
+    username: str,
+    libraries: list[str],
+    show: lib.LibraryShow,
+    counted: lib.ShowSeen | None,
+) -> str | None:
+    """Where the main button of the show's title page goes, chosen by the page's own rule from
+    the episodes the last scan lists, so that the row asks Plex nothing; None with none."""
+    placed: dict[str, SimpleNamespace] = {}
+    episodes: dict[str, list[PlexEpisode]] = {}
+    for season, number, key in asked.listed_episodes(conn, show.key):
+        placed[key] = SimpleNamespace(parent_index=season, index=number)
+        if season > 0:
+            episode = PlexEpisode(key, number, "", 0, None, season_index=season)
+            episodes.setdefault(str(season), []).append(episode)
+
+    def get_item(rating_key: str) -> SimpleNamespace:
+        if rating_key not in placed:
+            raise PlexItemNotFound(rating_key)
+        return placed[rating_key]
+
+    progress = seen_titles.with_covered(
+        conn, username, libraries, show.key, show_progress(conn, username, show.key)
+    )
+    kept = kept_show_places(conn, username, show.tvdb_id, held_show_tmdb_id(conn, show))
+    for season_key, listed in episodes.items():
+        _with_kept(progress, kept, listed, int(season_key), show.key)
+    seasons = [
+        PlexSeason(season_key, int(season_key), "", episode_count=len(listed))
+        for season_key, listed in episodes.items()
+    ]
+    # The rule reads no more of Plex and of its show than these two.
+    primary, _season = _primary_episode(
+        cast(PlexWatch, SimpleNamespace(get_item=get_item)),
+        cast(PlexShow, SimpleNamespace(seasons=seasons)),
+        progress,
+        episodes.__getitem__,
+        "",
+        counted,
+    )
+    return primary["href"] if primary else None
 
 
 def _still_wanted(found: engine_api.TitleState, number: int | None) -> bool:
