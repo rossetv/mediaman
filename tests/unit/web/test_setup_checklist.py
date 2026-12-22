@@ -63,6 +63,13 @@ def test_plex_is_not_asked_while_neither_plex_step_is_done() -> None:
     assert {r["text"]: r["why"] for r in out["rows"]}["Download apps"] == "Radarr and Sonarr"
 
 
+def test_with_the_engine_on_the_download_step_names_its_client_and_opens_its_settings() -> None:
+    row = _run("engineTodo")["rows"][3]
+    assert (row["text"], row["link"]) == ("Download client", "#setg-clients")
+    assert "NZBGet" in row["why"]
+    assert "Radarr" not in row["why"] and "Sonarr" not in row["why"]
+
+
 def test_overview_in_the_section_list_counts_the_steps_still_open() -> None:
     out = _run("partly")
     assert (out["badge"], out["badgeLabel"]) == ("3", "Overview, 3 setup steps left")
@@ -131,3 +138,17 @@ def test_extras_go_once_everything_in_them_is_set_up() -> None:
     arr = {"radarr_url": "http://radarr", "radarr_api_key": "k"}
     assert "ov-extras" not in _overview({**paths, **arr})
     assert "Turn on Cleanup" in _overview({**paths, **arr, "eviction_mode": "off"})
+
+
+def test_with_the_engine_on_the_card_is_given_no_stopped_app_to_name() -> None:
+    env = with_app_globals(
+        jinja2.Environment(loader=jinja2.FileSystemLoader(_TEMPLATE_DIR), autoescape=True)
+    )
+    saved = {"radarr_url": "http://radarr.test", "sonarr_url": "http://sonarr.test"}
+    template = env.get_template("settings/_sec_overview.html")
+    on = template.render(settings=saved, engine_on=True)
+    assert 'data-on-apps="NZBGet"' in on
+    assert "data-engine" in on
+    off = template.render(settings=saved, engine_on=False)
+    assert 'data-on-apps="Radarr and Sonarr"' in off
+    assert "data-engine" not in off

@@ -83,7 +83,6 @@ def _judge(
         imdbid=ids.get("imdbid"),
         tmdbid=ids.get("tmdbid"),
         tvmazeid=None,
-        attrs={},
     )
     candidate = build_candidate(item, ctx)
     return evaluate(candidate, ctx, blocklisted=blocklisted, free_bytes=free_bytes)

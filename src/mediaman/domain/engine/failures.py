@@ -203,7 +203,6 @@ def _candidate(entry: dict[str, object], kind: str) -> Candidate:
             imdbid=None,
             tmdbid=None,
             tvmazeid=None,
-            attrs={},
         ),
         indexer_priority=0,
         parsed=parse_release(title, kind),  # type: ignore[arg-type]

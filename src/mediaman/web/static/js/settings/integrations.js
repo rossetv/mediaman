@@ -651,6 +651,15 @@
     init: function () {
       var self = MM.settings.integrations;
 
+      // A service the page marks unused (the engine replaces it) is not checked, counted or shown;
+      // its fields stay in the page, so a save keeps what is stored.
+      document.querySelectorAll('[data-unused]').forEach(function (tile) {
+        var service = tile.getAttribute('data-ov-service');
+        AUTO_CHECKS = AUTO_CHECKS.filter(function (c) { return c.service !== service; });
+        var card = document.getElementById('intg-' + service);
+        if (card) card.hidden = true;
+      });
+
       // An answer that already holds the service's name as a whole word is not given it twice.
       function said(btn, label) {
         var name = serviceName(btn);

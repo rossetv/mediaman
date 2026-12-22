@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import timedelta
 
 import pytest
@@ -153,6 +154,30 @@ def test_picks_of_an_arr_that_cannot_be_read_are_not_shown_as_engine_only(api, c
 
     assert body["arrs"] == {"sonarr": "unreachable", "radarr": "not_set_up"}
     assert body["rows"] == [] and body["total"] == 0
+
+
+def test_with_the_engine_on_the_arrs_are_not_asked_and_nothing_is_logged(
+    app_factory, authed_client, conn, monkeypatch, caplog
+):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    asked = []
+
+    def build(conn, secret_key):
+        asked.append(1)
+        raise ArrError("stopped")
+
+    monkeypatch.setattr(engine_check, "build_sonarr_from_db", build)
+    monkeypatch.setattr(engine_check, "build_radarr_from_db", build)
+    _decided(conn, "tv", "Show.S01E01.1080p.WEB-DL-GRP")
+    client = authed_client(app_factory(router, conn=conn), conn)
+
+    with caplog.at_level("WARNING"):
+        body = client.get("/api/engine/shadow").json()
+
+    assert body["arrs"] == {"sonarr": "not_used", "radarr": "not_used"}
+    assert body["rows"] == [] and body["read_since"] == {}
+    assert asked == []
+    assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
 
 
 def test_engine_picks_older_than_the_history_read_whole_are_left_out(api, conn, monkeypatch):

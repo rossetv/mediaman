@@ -79,7 +79,6 @@ def _item(name: str, indexer_id: int) -> NewznabItem:
         imdbid=None,
         tmdbid=None,
         tvmazeid=None,
-        attrs={},
     )
 
 
@@ -798,6 +797,203 @@ def test_with_nothing_kept_from_a_search_a_failed_download_queues_a_retry_search
 
     assert grabber.calls == []
     assert search_state.waiting_units(world.conn) == {unit}
+
+
+def _another_show(world) -> int:
+    profile = world.conn.execute("SELECT profile_id FROM engine_series").fetchone()[0]
+    series = store.add_series(
+        world.conn, tmdb_id=902, title="Other Show", now=ISO, tvdb_id=4343, profile_id=profile
+    )
+    store.add_episode(world.conn, series, 1, 1, air_date_utc=(NOW - timedelta(days=3)).isoformat())
+    return series
+
+
+def test_past_the_most_releases_kept_the_oldest_title_retries_by_searching_again(
+    world, monkeypatch
+):
+    other_show = _another_show(world)
+    indexer = _Indexer(PACK, "Example.Show.S01.720p.HDTV.x264-OTHER")
+    grabber = _Grabber()
+    runner = world.runner(world.slots(indexer), grabber, **FAST)
+    monkeypatch.setattr(runner_module, "KEPT_HITS", 2)
+    world.queue()
+    assert runner.run_next() == "grabbed"
+    search_state.enqueue(world.conn, Unit("tv", other_show, 1), "backlog", ISO)
+    runner.run_next()
+    state.add_blocklist(
+        world.conn, "tv", world.series, PACK, ISO, guid=_item(PACK, indexer.id).guid
+    )
+    unit = Unit("tv", world.series, 1)
+
+    assert runner.retry_next(unit) == "none_kept"
+
+    assert len(grabber.calls) == 1
+    assert search_state.waiting_units(world.conn) == {unit}
+
+
+def test_releases_kept_six_hours_are_let_go_when_another_title_is_searched(world):
+    other_show = _another_show(world)
+    clock = [NOW]
+    runner = SearchRunner(
+        world.slots(_Indexer(PACK)), world.status, _Grabber(), clock=lambda: clock[0], **FAST
+    )
+    runner.start()
+    world.runners.append(runner)
+    world.queue()
+    runner.run_next()
+    clock[0] = NOW + timedelta(hours=6)
+    search_state.enqueue(world.conn, Unit("tv", other_show, 1), "backlog", clock[0].isoformat())
+
+    runner.run_next()
+
+    assert list(runner._kept) == [("tv", other_show)]
+
+
+def _clocked(world, grabber, *names: str):
+    """A started runner on a clock that the returned list steps, and its indexer's slots."""
+    clock = [NOW]
+    indexer = _Indexer(*names)
+    runner = SearchRunner(
+        world.slots(indexer, daily_query_limit=100),
+        world.status,
+        grabber,
+        clock=lambda: clock[0],
+        **FAST,
+    )
+    runner.start()
+    world.runners.append(runner)
+    return runner, indexer, clock
+
+
+def _retry_job(world):
+    (job,) = world.conn.execute("SELECT * FROM engine_search_jobs WHERE reason = 'retry'")
+    return job
+
+
+def test_a_failed_press_with_nothing_kept_is_searched_again_at_once_and_once(world):
+    grabber = _Grabber()
+    runner, _, clock = _clocked(world, grabber, PACK)
+    unit = Unit("tv", world.series, 1)
+    assert world.finished(runner.press(unit))
+    clock[0] = NOW + timedelta(hours=6)
+
+    assert runner.retry_next(unit, asked=False) == "none_kept"
+
+    assert world.finished(_retry_job(world)["id"])
+    assert runner.run_next() is None
+    assert [origin for _, origin, _ in grabber.calls] == ["press", "retry"]
+
+
+def test_a_search_a_person_waits_for_may_use_what_is_left_for_presses(world):
+    grabber = _Grabber()
+    runner, indexer, _ = _clocked(world, grabber, PACK)
+    for _ in range(80):
+        world.status.record_query(indexer.id)
+
+    runner.retry_next(Unit("tv", world.series, 1))
+
+    assert world.finished(_retry_job(world)["id"])
+    assert len(grabber.calls) == 1
+
+
+def test_a_download_nobody_pressed_for_that_fails_waits_for_the_tick(world):
+    grabber = _Grabber()
+    runner, _, clock = _clocked(world, grabber, PACK)
+    world.queue()
+    assert runner.run_next() == "grabbed"
+    clock[0] = NOW + timedelta(hours=6)
+
+    runner.retry_next(Unit("tv", world.series, 1), asked=False)
+
+    assert _retry_job(world)["started_at"] is None
+    assert runner._running == 0 and not runner._pending
+
+
+def test_another_copy_of_a_file_already_there_is_still_a_replacement_when_searched_again(world):
+    for n, episode in enumerate(world.episodes):
+        store.add_episode_file(world.conn, episode, f"e{n}.mkv", ISO, quality_name="WEBDL-1080p")
+    grabber = _Grabber()
+    runner, _, _ = _clocked(world, grabber, PACK)
+
+    runner.retry_next(Unit("tv", world.series, 1), frozenset(world.episodes))
+
+    assert world.finished(_retry_job(world)["id"])
+    assert [(c.name, replacing) for c, _, replacing in grabber.calls] == [(PACK, True)]
+
+
+def test_results_kept_six_hours_are_let_go_by_a_tick_with_nothing_to_search(world):
+    runner, _, clock = _clocked(world, _Grabber(), PACK)
+    world.queue()
+    runner.run_next()
+    clock[0] = NOW + timedelta(hours=6)
+
+    assert runner.run_next() is None
+
+    assert not runner._kept
+
+
+def _another_copy(world, runner, kept: bool, grabber) -> list[tuple[str, bool]]:
+    """Ask for another copy of episode 2's failed download, from kept results or by a queued
+    search, and return what was grabbed for it as (name, replacing)."""
+    if kept:
+        world.queue()
+        runner.run_next()
+    before = len(grabber.calls)
+    runner.retry_next(Unit("tv", world.series, 1), frozenset({world.episodes[1]}))
+    if not kept:
+        assert world.finished(_retry_job(world)["id"])
+    return [(c.name, replacing) for c, _, replacing in grabber.calls[before:]]
+
+
+def _season_files(world, *qualities: str) -> None:
+    for n, (episode, quality) in enumerate(zip(world.episodes, qualities, strict=True)):
+        store.add_episode_file(world.conn, episode, f"e{n}.mkv", ISO, quality_name=quality)
+
+
+@pytest.mark.parametrize("kept", [True, False], ids=["kept results", "queued search"])
+def test_another_copy_never_replaces_a_file_with_a_worse_one(world, kept):
+    _season_files(world, "Bluray-1080p", "WEBDL-720p")
+    grabber = _Grabber()
+    runner, _, _ = _clocked(world, grabber, E01, E02, "Example.Show.S01.720p.HDTV.x264-GRP")
+
+    assert _another_copy(world, runner, kept, grabber) == []
+
+
+@pytest.mark.parametrize("kept", [True, False], ids=["kept results", "queued search"])
+def test_another_copy_replaces_only_the_episode_whose_download_failed(world, kept):
+    _season_files(world, "WEBDL-720p", "WEBDL-720p")
+    grabber = _Grabber()
+    runner, _, _ = _clocked(
+        world,
+        grabber,
+        "Example.Show.S01E01.720p.WEB-DL.x264-GRP",
+        "Example.Show.S01E02.720p.WEB-DL.x264-GRP",
+    )
+
+    assert _another_copy(world, runner, kept, grabber) == [
+        ("Example.Show.S01E02.720p.WEB-DL.x264-GRP", True)
+    ]
+
+
+@pytest.mark.parametrize("kept", [True, False], ids=["kept results", "queued search"])
+@pytest.mark.parametrize(
+    ("offered", "file"),
+    [
+        ("Example.Show.S01E02.720p.WEB-DL.x264-GRP", {"revision_version": 2}),
+        ("Example.Show.S01E02.FRENCH.720p.WEB-DL.x264-GRP", {"languages": '["English"]'}),
+    ],
+    ids=["older revision", "less wanted language"],
+)
+def test_another_copy_of_the_same_quality_is_never_a_step_down(world, kept, offered, file):
+    world.conn.execute("UPDATE engine_quality_profiles SET preferred_language = 'English'")
+    world.conn.commit()
+    store.add_episode_file(
+        world.conn, world.episodes[1], "e.mkv", ISO, quality_name="WEBDL-720p", **file
+    )
+    grabber = _Grabber()
+    runner, _, _ = _clocked(world, grabber, offered)
+
+    assert _another_copy(world, runner, kept, grabber) == []
 
 
 class _BySeason(_Indexer):

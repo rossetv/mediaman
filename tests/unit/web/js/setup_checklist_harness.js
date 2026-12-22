@@ -15,13 +15,14 @@ const PLEX = {
   libraries: [{ id: '1', type: 'movie', title: 'Films' }, { id: '2', type: 'show', title: 'TV' }, { id: '3', type: 'show', title: 'Anime' }],
 };
 
-async function run(answer, seen, plex) {
+async function run(answer, seen, plex, engine) {
   const doc = makeDocument();
   doc.body.appendChild(build(doc, ['a', { class: 'stx-link', 'data-sec': 'overview' },
     ['span', { class: 'stx-link__text' }, 'Overview'], ['svg', { class: 'stx-link__chev' }]]));
   doc.body.appendChild(build(doc, ['section', {
     'data-setup-checklist': '', hidden: '', 'data-on-user': 'amy', 'data-on-plex-url': 'http://192.168.1.10:32400',
-    'data-on-libraries': '["1", "2"]', 'data-on-apps': 'Radarr and Sonarr', 'data-on-email': 'Mailgun', 'data-on-address': '' },
+    ...(engine ? { 'data-engine': '' } : {}),
+    'data-on-libraries': '["1", "2"]', 'data-on-apps': engine ? 'NZBGet' : 'Radarr and Sonarr', 'data-on-email': 'Mailgun', 'data-on-address': '' },
     ['h3', { 'data-setup-title': '' }, 'Finish setting up'], ['p', { 'data-setup-count': '' }],
     ['progress', { 'data-setup-bar': '' }], ['ul', { 'data-setup-steps': '' }],
     ['div', { 'data-setup-tiles': '', hidden: '' },
@@ -74,6 +75,7 @@ const scenarios = {
   finished: () => run({ ok: true, progress: { steps: steps(), next: null, finished: true } }),
   finishedSeen: () => run({ ok: true, progress: { steps: steps(), next: null, finished: true } }, true),
   undoneSeen: () => run({ ok: true, progress: { steps: steps('done', 'done', 'done', 'done', 'todo'), next: 'email', finished: true } }, true),
+  engineTodo: () => run({ ok: true, progress: { steps: steps('done', 'done', 'done', 'todo'), next: 'apps', finished: false } }, false, PLEX, true),
   viewer: () => run({ ok: true, has_users: true }),
   failed: () => run({ error: true }),
 };

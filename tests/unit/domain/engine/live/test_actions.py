@@ -593,15 +593,15 @@ def test_a_retry_blocklists_the_release_asks_for_the_next_and_returns_its_ref(co
     client = Client([_job("t1")])
     asked = []
 
-    def next_release(unit, replace):
-        asked.append((unit.kind, unit.title_id, replace))
+    def next_release(unit, replacing):
+        asked.append((unit.kind, unit.title_id, replacing))
         _grab(conn, "movie", film, "t2")
 
     new = actions.retry(
         conn, "on", "t1", now=NOW, client=client, mapper=MAPPER, next_release=next_release
     )
 
-    assert new == "t2" and asked == [("movie", film, False)]
+    assert new == "t2" and asked == [("movie", film, frozenset())]
     assert _state(conn, old) == "cancelled" and client.removed == ["t1"]
     assert state.is_blocklisted(conn, "movie", "Rel.1", guid="g-t1")
     # a failure would count toward the cap; a retry does not
@@ -611,16 +611,16 @@ def test_a_retry_blocklists_the_release_asks_for_the_next_and_returns_its_ref(co
     )
 
 
-def test_a_retried_replacement_asks_for_a_replacement(conn, film):
+def test_a_retried_replacement_asks_to_replace_only_what_it_was_for(conn, film):
     _grab(conn, "movie", film, "t1", origin="upgrade")
     asked = []
 
     new = actions.retry(
         conn, "on", "t1", now=NOW, client=None, mapper=MAPPER,
-        next_release=lambda unit, replace: asked.append(replace),
+        next_release=lambda unit, replacing: asked.append(replacing),
     )  # fmt: skip
 
-    assert asked == [True] and new is None
+    assert asked == [frozenset({film})] and new is None
 
 
 def test_a_retry_with_nothing_taken_returns_none_and_one_that_fails_queues_a_search(conn, film):

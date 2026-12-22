@@ -19,12 +19,15 @@ import mediaman
 from mediaman.domain.engine import given_up_mail
 from mediaman.domain.engine.api import TitleKey
 from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.decide import search_state
+from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live import runtime
 from mediaman.domain.engine.live.config import DownloadSetup
 from mediaman.domain.engine.live.ticker import Ticker
+from mediaman.domain.engine.search import runner as runner_module
 from mediaman.domain.engine.search.runner import SearchRunner
 
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
@@ -48,7 +51,6 @@ def _item(name: str, indexer_id: int, **ids) -> NewznabItem:
         categories=(2040,),
         grabs=None,
         tvmazeid=None,
-        attrs={},
         **fields,
     )
 
@@ -561,3 +563,32 @@ def test_an_on_engine_whose_move_of_the_arr_rows_fails_still_starts(
     stopped(world)
 
     assert world.runtime.start() is not None
+
+
+class _IdlePool:
+    """A search pool that notes what it is given and runs none of it."""
+
+    def __init__(self, *_args) -> None:
+        self.given: list[object] = []
+
+    def submit(self, fn, *args):
+        self.given.append(args)
+        raise RuntimeError("this pool takes nothing")
+
+    def shutdown(self, **_kwargs) -> None:
+        pass
+
+
+def test_a_download_that_failed_by_itself_waits_for_the_ticker_to_search_again(
+    conn, monkeypatch, tmp_path
+):
+    pool = _IdlePool()
+    monkeypatch.setattr(runner_module, "DaemonPool", lambda *_args: pool)
+    engine = runtime.Runtime("k" * 64, str(tmp_path))
+    engine.runner = SearchRunner([], None, None, connect=lambda: conn)
+    engine.runner.start()
+
+    engine._retry(Unit("movie", 1))
+
+    assert search_state.waiting_units(conn) == {Unit("movie", 1)}
+    assert pool.given == []

@@ -68,7 +68,6 @@ def _item(title: str) -> NewznabItem:
         imdbid=None,
         tmdbid=None,
         tvmazeid=None,
-        attrs={},
     )
 
 
