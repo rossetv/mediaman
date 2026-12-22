@@ -34,9 +34,9 @@ from mediaman.domain.acquisition.stuck_modes import (
     SETUP,
     WAITING,
     classify,
-    held_for_space,
 )
 from mediaman.domain.downloads.format import attention_reason
+from mediaman.domain.downloads.format._classify import held_for_space
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.disks import LibraryDisk, library_disks
 from mediaman.domain.eviction.incoming import room_is_made_on
