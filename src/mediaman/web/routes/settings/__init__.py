@@ -43,6 +43,8 @@ from mediaman.web.routes.settings.api import MODEL_KEYS
 from mediaman.web.routes.settings.api import router as api_router
 from mediaman.web.routes.settings.engine_check import router as engine_check_router
 from mediaman.web.routes.settings.engine_clients import router as engine_clients_router
+from mediaman.web.routes.settings.engine_doubts import router as engine_doubts_router
+from mediaman.web.routes.settings.engine_files import router as engine_files_router
 from mediaman.web.routes.settings.engine_indexers import router as engine_indexers_router
 from mediaman.web.routes.settings.engine_media import router as engine_media_router
 from mediaman.web.routes.settings.engine_test import router as engine_test_router
@@ -194,5 +196,7 @@ router.include_router(ai_budget_router)
 router.include_router(engine_indexers_router)
 router.include_router(engine_clients_router)
 router.include_router(engine_media_router)
+router.include_router(engine_files_router)
+router.include_router(engine_doubts_router)
 router.include_router(engine_check_router)
 router.include_router(engine_test_router)
