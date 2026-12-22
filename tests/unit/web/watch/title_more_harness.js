@@ -10,7 +10,7 @@ const { makeDocument, settle } = require('../js/fake_dom.js');
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 
 /* *gets*: what each ask of the swap's state answers, in turn (the last for ever). */
-function page({ gets }) {
+function page({ gets, noTracks = false }) {
   const doc = makeDocument();
   doc.hidden = false;
   const opener = doc.body.appendChild(doc.createElement('button'));
@@ -33,6 +33,7 @@ function page({ gets }) {
   ctx.MM.api = {
     poll: (ask) => () => ask(),
     get(url) {
+      if (noTracks && url.includes('/tracks/')) return Promise.reject({ status: 404 });
       if (url.includes('/tracks/')) return Promise.resolve({ audio_tracks: [{ language: 'en' }], subtitle_tracks: subtitles });
       log.push('asked');
       return Promise.resolve(gets[Math.min(state++, gets.length - 1)]);
@@ -133,10 +134,12 @@ const scenarios = {
   async season() {
     const p = page({ gets: [at(null)] });
     await p.openSeason();
+    const lost = page({ gets: [at(null)], noTracks: true });
+    await lost.openSeason();
     const rows = p.rows().map((r) => r.querySelector('b').textContent);
     p.press(p.rows()[0]);
     await settle();
-    return { rows, asked: p.log.filter((x) => x === 'asked').length, log: p.log, given: p.given().wholeSeason };
+    return { rows, lost: lost.subs(), asked: p.log.filter((x) => x === 'asked').length, log: p.log, given: p.given().wholeSeason };
   },
 
   async languages() {

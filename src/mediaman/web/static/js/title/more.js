@@ -263,7 +263,7 @@
       closed: function () { if (!item.season) follower.close(); },
       draw: function (node) {
         var list = el('div', 'play-on__list lp-deeds');
-        list.appendChild(row('i-captions', 'Languages and subtitles', item.season ? 'For all its episodes' : said(m), 'lang', function (b, e) {
+        list.appendChild(row('i-captions', 'Languages and subtitles', item.season && !m.failed ? 'For all its episodes' : said(m), 'lang', function (b, e) {
           /* The chooser takes the sheet's place, and hands the focus back to what opened the sheet. */
           T.sheet.close();
           langs(item, opener, e.detail === 0);

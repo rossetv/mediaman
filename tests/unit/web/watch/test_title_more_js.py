@@ -55,6 +55,7 @@ def test_the_languages_take_the_sheets_place_and_what_they_add_reaches_the_line(
 def test_a_season_has_its_languages_alone_for_all_its_episodes() -> None:
     out = _run("season")
     assert out["rows"] == ["Languages and subtitles"]
+    assert out["lost"] == ["Not found in Plex."]
     # No copy is swapped for a season, so none is asked after.
     assert out["asked"] == 0
     assert out["log"] == ["sheet closed", "chooser by the opener"]
