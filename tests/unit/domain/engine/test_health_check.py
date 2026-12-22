@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import pytest
 
-from mediaman.domain.engine import config_store, health_check
+from mediaman.domain.engine import config_store
 from mediaman.domain.engine.clients.base import DownloadClientError
 from mediaman.domain.engine.clients.nzbget import NzbgetClient
 from mediaman.domain.engine.health_check import engine_problems
 from mediaman.domain.engine.library import store
-from mediaman.domain.setup.progress import download_gaps
 from mediaman.platform.http import SSRFRefused
 
 NOW = "2026-01-01T12:00:00+00:00"
@@ -20,12 +19,6 @@ def _nothing_remembered():
     from mediaman.domain.engine import read_cache
 
     read_cache.forget_all()
-
-
-@pytest.fixture(autouse=True)
-def _set_up(monkeypatch):
-    """Most tests are about something else than unfinished setup."""
-    monkeypatch.setattr(health_check, "download_gaps", lambda conn: [])
 
 
 @pytest.fixture
@@ -39,7 +32,6 @@ def media(tmp_path):
 def test_an_unfinished_setup_names_each_thing_lacking_and_where_to_add_it(
     conn, secret_key, monkeypatch
 ):
-    monkeypatch.setattr(health_check, "download_gaps", download_gaps)
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     problems = engine_problems(conn, secret_key, [])
     assert [p.split(" in Settings, under ")[1] for p in problems] == [
@@ -157,6 +149,8 @@ def test_a_client_that_hangs_is_called_not_answering_within_the_bound(monkeypatc
     import threading
     import time
 
+    from mediaman.domain.engine import health_check
+
     monkeypatch.setattr(health_check, "PROBE_SECONDS", 0.1)
     release = threading.Event()
 
@@ -177,6 +171,8 @@ def test_a_client_that_hangs_is_called_not_answering_within_the_bound(monkeypatc
 def test_callers_close_together_share_one_call_and_its_answer(monkeypatch):
     import threading
     import time
+
+    from mediaman.domain.engine import health_check
 
     monkeypatch.setattr(health_check, "PROBE_SECONDS", 2.0)
     asked: list[int] = []
@@ -218,6 +214,8 @@ def test_callers_close_together_share_one_call_and_its_answer(monkeypatch):
 def test_a_history_setting_that_hangs_is_a_problem_within_the_bound(conn, secret_key, monkeypatch):
     import threading
     import time
+
+    from mediaman.domain.engine import health_check
 
     monkeypatch.setattr(health_check, "PROBE_SECONDS", 0.1)
     release = threading.Event()

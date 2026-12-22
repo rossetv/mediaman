@@ -1114,7 +1114,8 @@
 
     // From the pills Settings' own checks left in the page. A check refused for the rate limit, or not yet
     // answered, says nothing either way; with any such, or Settings not yet loaded, the tile keeps its line.
-    function saySettings() {
+    // Nor is all connected while *missing*, what setup says downloading lacks, holds anything.
+    function saySettings(missing) {
       var tones = {};
       Array.prototype.forEach.call(document.querySelectorAll('[data-conn]'), function (pill) {
         var tone = ['ok', 'err', 'off'].filter(function (t) { return pill.classList.contains(t); })[0] || 'unknown';
@@ -1132,6 +1133,7 @@
         : down ? (down === 1 ? '1 service is not answering' : down + ' services are not answering')
         : !known.length || known.indexOf('unknown') !== -1 ? neutral
         : known.indexOf('ok') === -1 ? 'No services are set up yet'
+        : missing.length ? 'Downloads aren’t set up yet'
         : 'Everything is connected';
       settings.textContent = text;
       settings.classList.toggle('is-bad', !!bad);
@@ -1140,7 +1142,10 @@
     return function () {
       var me = ++asked;
       sayHistory(me);
-      if (settings) saySettings();
+      if (!settings) return;
+      MM.api.get('/api/setup/state').then(function (state) {
+        if (me === asked) saySettings((state.progress && state.progress.missing) || []);
+      }, function () { /* It keeps what it says. */ });
     };
   }
 

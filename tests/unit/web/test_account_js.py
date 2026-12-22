@@ -679,6 +679,11 @@ def test_the_settings_tile_counts_a_refused_key_apart_from_a_service_not_answeri
     assert "refused" in text
 
 
+def test_the_settings_tile_never_says_all_is_connected_while_setup_lacks_something() -> None:
+    text, _bad = _run("tiles")["lacking"]["settings"]
+    assert "Everything" not in text
+
+
 def test_a_service_not_known_to_answer_never_reads_as_everything_connected() -> None:
     out = _run("tiles")
     neutral = ["Libraries and more", False]

@@ -434,10 +434,14 @@ const scenarios = {
     const event = (who, hours, more) => ({ who: { name: who }, fields: [{ key: 'when' }, { key: 'when', at: at(hours) }], line_title: 'Interstellar', ...more });
     const signIn = (who, hours) => event(who, hours, { action: 'sec:login.success', is_security: true, line_title: 'Signed in', action_label: 'security' });
     // `conn` is Settings' pills as its own checks left them ([service, tone]), or null where Settings never loaded.
-    async function hub(items, conn, role = 'admin') {
+    async function hub(items, conn, role = 'admin', missing = []) {
       const asked = [];
       const p = page({
-        get: (url) => { asked.push(url); return Promise.resolve(url.indexOf('/api/history') === 0 ? { items } : { sessions: [] }); },
+        get: (url) => {
+          asked.push(url);
+          if (url === '/api/setup/state') return Promise.resolve({ ok: true, progress: { missing } });
+          return Promise.resolve(url.indexOf('/api/history') === 0 ? { items } : { sessions: [] });
+        },
         post: (url) => { asked.push(url); return Promise.resolve({ ok: true }); },
       }, { tiles: role });
       (conn || []).forEach(([service, tone]) => {
@@ -460,6 +464,7 @@ const scenarios = {
       refused: await hub([], [['plex', 'err'], ['sonarr', 'err is-refused'], ['openai', 'err is-refused'], ['radarr', 'ok']]),
       oneRefused: await hub([], [['plex', 'ok'], ['openai', 'err is-refused']]),
       fine: await hub([event('amy', -30, { action: 'downloaded', action_label: 'downloaded', line_title: 'Weapons' })], [['plex', 'ok'], ['sonarr', 'ok'], ['radarr', 'off']]),
+      lacking: await hub([], [['plex', 'ok']], 'admin', ['indexer']),
       limited: await hub([], [['plex', 'ok'], ['sonarr', 'warn']]),
       testing: await hub([], [['plex', 'ok'], ['sonarr', 'untested']]),
       none: await hub([], [['plex', 'off'], ['sonarr', 'off']]),
