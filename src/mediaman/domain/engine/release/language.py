@@ -112,7 +112,7 @@ _SUBTITLE_WORDS = frozenset(
 # Tags that are subtitles on their own, whatever the surrounding tokens.
 _SUBTITLE_ONLY = frozenset({"vostfr", "subfrench"})
 _MULTI_WORDS = frozenset({"multi", "multiaudio", "multilang", "multilingual", "dualaudio"})
-# Sonarr has no "dual" tag at all; here it counts only as "Dual Audio" or "Dual ENG SPA".
+# Sonarr has no "dual" tag at all; here it counts as "Dual Audio", "Dual ENG SPA" or "DUAL".
 _DUAL = "dual"
 _MAX_NAME_LENGTH = 512
 
@@ -162,6 +162,17 @@ _TECHNICAL_WORDS = frozenset(
 def _is_dual_tag(tokens: list[str], i: int) -> bool:
     nxt = tokens[i + 1] if i + 1 < len(tokens) else ""
     return tokens[i] == _DUAL and (nxt == "audio" or nxt in _CODE_BY_TOKEN)
+
+
+def _is_bare_dual(text: str, matches: list[re.Match[str]], i: int) -> bool:
+    """Whether "DUAL" stands alone, in capitals, with no title's word going on after it."""
+    if matches[i].group() != _DUAL.upper():
+        return False
+    if i + 1 == len(matches):
+        # After a hyphen at the very end it is the release group's name.
+        return not text[: matches[i].start()].endswith("-")
+    nxt = matches[i + 1]
+    return text[nxt.start() - 1] == "-" or not _is_plain_word(nxt.group().lower())
 
 
 def _is_plain_word(token: str) -> bool:
@@ -273,9 +284,17 @@ def parse_languages(name: str, title_end: int = 0) -> list[str]:
     text = name[title_end:]
     matches = list(_TOKEN.finditer(text))
     raw = [m.group().lower() for m in matches]
-    # "dual" is a tag only before an audio word: rewrite it to a multi word, drop it otherwise.
-    keep = [i for i, t in enumerate(raw) if t != _DUAL or _is_dual_tag(raw, i)]
-    tokens = ["dualaudio" if raw[i] == _DUAL else raw[i] for i in keep]
+    # "dual" is a tag before an audio word or as "DUAL": rewrite it to a multi word, else drop it.
+    keep = [
+        i
+        for i, t in enumerate(raw)
+        if t != _DUAL or _is_dual_tag(raw, i) or _is_bare_dual(text, matches, i)
+    ]
+    # A bare "DUAL" says two languages; only "Dual Audio" is read as saying which.
+    tokens = [
+        raw[i] if raw[i] != _DUAL else "dualaudio" if _is_dual_tag(raw, i) else "multi"
+        for i in keep
+    ]
     # A token written after a hyphen is the release group, not a word of an episode title.
     after_hyphen = [matches[i].start() > 0 and text[matches[i].start() - 1] == "-" for i in keep]
     sxe_title, any_title = _episode_title_spans(tokens, [matches[i].start() for i in keep], text)
@@ -326,4 +345,7 @@ def parse_languages(name: str, title_end: int = 0) -> list[str]:
         t == "dl" and (i == 0 or tokens[i - 1] != "web") for i, t in enumerate(tokens)
     ):
         found.append(UNKNOWN)
+    # "Dual Audio" that names neither language is the original one and an English dub.
+    if found == [MULTI] and "dualaudio" in tokens:
+        found.append("en")
     return found or [UNKNOWN]

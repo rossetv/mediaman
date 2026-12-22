@@ -1089,6 +1089,26 @@ def test_a_date_only_refresh_keeps_the_air_time_stored_for_that_day(conn, series
     assert store.list_episodes(conn, series)[0]["air_date_utc"] == stamp
 
 
+def test_the_night_an_episode_aired_is_kept_until_a_source_says_otherwise(conn, series):
+    def days(**given):
+        store.refresh_episodes(conn, series, [_ep(100, 1, 1, **given)], NOW)
+        [row] = store.list_episodes(conn, series)
+        return row["air_date_utc"], row["aired_on"]
+
+    stamp, night, after = "2020-01-06T05:35:00+00:00", "2020-01-05", "2020-01-06"
+    assert days(air_date_utc=stamp) == (stamp, None)
+    assert days(air_date_utc=stamp, aired_on=night) == (stamp, night)
+    # The source that knows the night does not answer, or no longer pairs the episode.
+    assert days(air_date_utc=after) == (stamp, night)
+    assert days(air_date_utc=after, aired_on=None) == (stamp, night)
+    assert days(air_date_utc=after, aired_on=after) == (stamp, after)
+    # The other source's own day, which is what is now unsure.
+    assert days(air_date_utc=after, aired_on=None) == (stamp, None)
+    assert days(air_date_utc="2020-02-02", aired_on="2020-02-02") == ("2020-02-02", "2020-02-02")
+    # Moved, with nothing to say to which night.
+    assert days(air_date_utc="2020-03-03") == ("2020-03-03", None)
+
+
 def test_a_date_only_refresh_replaces_an_air_time_the_date_no_longer_fits(conn, series):
     store.refresh_episodes(
         conn, series, [_ep(100, 1, 1, air_date_utc="2020-01-06T03:30:00+00:00")], NOW

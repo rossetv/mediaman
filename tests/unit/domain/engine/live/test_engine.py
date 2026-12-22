@@ -230,6 +230,23 @@ def test_each_search_in_the_queue_shows_its_progress_as_the_state_store_counts_i
     assert sorted(i.searches for i in items) == [1, 1, 1, 2]
 
 
+def test_a_search_the_daily_limits_stopped_counts_as_none_in_the_queue_and_is_told(conn):
+    (film, _), _ = _missing_titles(conn, 2)
+    unit = Unit("movie", film)
+    _searched(conn, unit, _at(50), started=_at(49), finished=_at(48))
+    _searched(conn, unit, _at(10), started=_at(10), finished=_at(9))
+    conn.execute(
+        "UPDATE engine_search_jobs SET outcome = 'daily_limit' WHERE created_at = ?", (_at(10),)
+    )
+    conn.commit()
+
+    items = _on_engine(conn).queue()
+
+    (item,) = [i for i in items if i.key.tmdb_id == 600]
+    assert (item.searches, item.last_searched_at.isoformat()) == (1, _at(49))
+    assert item.outcome == "daily_limit"
+
+
 def test_the_queue_reads_the_searches_in_as_many_statements_however_many_are_missing(tmp_path):
     from mediaman.platform.db import init_db
 

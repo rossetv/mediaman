@@ -185,14 +185,26 @@ def test_other_failures_are_typed() -> None:
 
 def test_an_airstamp_is_stored_in_utc_and_a_bare_date_stays_a_date() -> None:
     listing = [
-        {"season": 1, "number": 1, "airstamp": "2020-01-05T22:30:00-05:00", "runtime": 42},
+        {"season": 1, "number": 1, "airdate": "2020-01-05", "airtime": "22:30",
+         "airstamp": "2020-01-05T22:30:00-05:00", "runtime": 42},
         {"season": 1, "number": 2, "airdate": "2020-01-12", "airstamp": "bad", "runtime": None},
-    ]
+    ]  # fmt: skip
     client, _ = _client(listing)
     first, second = client.episodes(77)[0].episodes
     assert first.air_date_utc == "2020-01-06T03:30:00+00:00"
+    assert (first.aired_on, second.aired_on) == ("2020-01-05", "2020-01-12")
     assert (first.runtime_minutes, second.runtime_minutes) == (42, None)
     assert second.air_date_utc == "2020-01-12"
+
+
+@pytest.mark.parametrize(
+    ("starts", "after"),
+    [("00:00", True), ("00:35", True), ("05:00", True), ("05:30", False), ("23:35", False),
+     ("", False), (None, False)],
+)  # fmt: skip
+def test_an_episode_that_starts_in_the_small_hours_is_known_for_one(starts, after) -> None:
+    client, _ = _client([{"season": 1, "number": 1, "airdate": "2020-01-05", "airtime": starts}])
+    assert client.episodes(77)[0].episodes[0].after_midnight is after
 
 
 def test_a_show_has_its_average_runtime_else_its_runtime() -> None:

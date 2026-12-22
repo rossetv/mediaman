@@ -843,6 +843,37 @@ def test_a_refused_grab_whose_failure_could_not_be_written_is_failed_by_the_rese
     assert world.conn.execute("SELECT state FROM engine_grabs").fetchone()[0] == "failed"
 
 
+def _deleted_by_hand(world, grabber, ctx, release) -> None:  # type: ignore[no-untyped-def]
+    ref = grabber.grab(Verdict(release), ctx, origin="rss")
+    assert failures.job_deleted(world.conn, world.grab_row(ref)["id"], now=ISO)
+
+
+@pytest.mark.parametrize("origin", ["rss", "backlog", "retry"])
+def test_a_release_deleted_by_hand_is_not_taken_again_by_itself(world, origin) -> None:  # type: ignore[no-untyped-def]
+    grabber, ctx = world.grabber(), world.tv()
+    release = world.release(ctx)
+    _deleted_by_hand(world, grabber, ctx, release)
+
+    # The same name from another indexer is the same release; asked for or not, it stays away.
+    for again in (release, world.release(ctx, on=1)):
+        with pytest.raises(GrabRefused, match="deleted by hand"):
+            grabber.grab(Verdict(again), ctx, origin=origin, asked=True)
+
+    other = world.release(ctx, name="Example.Show.S01E01.720p.WEB-DL-OTHER")
+    assert grabber.grab(Verdict(other), ctx, origin=origin)
+
+
+def test_a_person_gets_a_release_deleted_by_hand_and_it_is_as_any_other_again(world) -> None:  # type: ignore[no-untyped-def]
+    grabber, ctx = world.grabber(), world.tv()
+    release = world.release(ctx)
+    _deleted_by_hand(world, grabber, ctx, release)
+
+    ref = grabber.grab(Verdict(release), ctx, origin="press")
+    state.cancel_grab(world.conn, world.grab_row(ref)["id"], ISO, error="cancelled by request")
+
+    assert grabber.grab(Verdict(release), ctx, origin="backlog")
+
+
 def _blocked(world, ctx: TitleContext, release: Candidate) -> bool:  # type: ignore[no-untyped-def]
     return failures.is_blocked(world.conn, ctx, release, {})
 
