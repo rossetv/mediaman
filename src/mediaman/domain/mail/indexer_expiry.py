@@ -8,7 +8,6 @@ from datetime import date, datetime, timedelta
 from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from mediaman.domain.engine.config_store import EXPIRY_MARKS, EXPIRY_SENT_PREFIX
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.mail.choices import admin_addresses
 from mediaman.domain.mail.email_change import mail_template, send_logged
@@ -36,7 +35,10 @@ def _when(days: int) -> str:
     return {0: "today", 1: "tomorrow"}.get(days, f"in {days} days")
 
 
+# The engine is imported where it is used: an app with the engine off loads none of it.
 def _sent_key(to: str, indexer_id: int, expires_on: str) -> str:
+    from mediaman.domain.engine.config_store import EXPIRY_SENT_PREFIX
+
     return f"{EXPIRY_SENT_PREFIX}{indexer_id}:{expires_on}:{to.lower()}"
 
 
@@ -52,6 +54,8 @@ def _had(conn: sqlite3.Connection, to: str, indexer_id: int, expires_on: str, ma
 def _drop_old_records(conn: sqlite3.Connection, today: date) -> None:
     """Forget who was mailed about a date more than a year past: it is never mailed again, and
     the record holds an address."""
+    from mediaman.domain.engine.config_store import EXPIRY_SENT_PREFIX
+
     # The date follows the colon after the indexer id.
     start = len(EXPIRY_SENT_PREFIX) + 1
     with conn:
@@ -71,6 +75,8 @@ def mail_expiring_indexers(
     # With downloads off there is no Indexers section to act on.
     if engine_mode() == "off":
         return 0
+    from mediaman.domain.engine.config_store import EXPIRY_MARKS
+
     today = today or local_today(conn)
     _drop_old_records(conn, today)
     due = []
