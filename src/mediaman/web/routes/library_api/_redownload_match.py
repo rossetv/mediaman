@@ -1,7 +1,7 @@
 """Shared redownload helper: audit-ID selection.
 
-Used by both the Radarr and Sonarr branches, so it lives in a dependency-free module
-to avoid an import cycle with .redownload.
+Used for films and seasons alike, and dependency-free to avoid an import cycle with
+.redownload.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ def _redownload_audit_id(
 ) -> str:
     """Pick a stable audit-log media_item_id for a redownload.
 
-    Prefers tmdb:<id> (universal across both Arrs), then tvdb:<id>. The
+    Prefers tmdb:<id> (names a film or a show), then tvdb:<id>. The
     prefix makes the column self-describing so the storage panel cannot match an opaque integer
     against unrelated UUIDs. A season appends ``:s<season>`` so one season's re-download is not
     taken for another's.

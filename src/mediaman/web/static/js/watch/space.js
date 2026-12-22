@@ -1324,12 +1324,8 @@
             rest: ' Nothing here is evicted. This is the order it would happen in if it were on.' };
         }
         return { look: 'info', icon: 'i-circle-info', head: 'Automatic eviction is off.',
-          rest: n.no_arr ? ' There is no Radarr or Sonarr set up, so an evicted title could not be downloaded again.'
-            : ' Nothing is evicted to make room, so a download that does not fit waits.',
-          more: n.no_arr ? 'You can still choose to evict, in Cleanup settings.' : '', link: ['Open Cleanup settings', SETTINGS] };
-      case 'no_arr':
-        return { look: 'warn', icon: 'i-triangle-exclamation', head: 'There is no Radarr or Sonarr set up.',
-          rest: ' An evicted title could not be downloaded again, so nothing is evicted.', link: ['Open Cleanup settings', SETTINGS] };
+          rest: ' Nothing is evicted to make room, so a download that does not fit waits.',
+          link: ['Open Cleanup settings', SETTINGS] };
       case 'upgrade':
         return { look: 'info', icon: 'i-circle-info', head: 'Cleanup works differently now.',
           rest: ' Titles are no longer deleted on a date. They stay until a disk needs the room, and then the longest untouched are evicted first.',

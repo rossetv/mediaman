@@ -41,7 +41,6 @@ from mediaman.platform.db import is_scan_running
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import DeletedMedia, record_deleted_media, redownload_tokens
 from mediaman.shared.library_selected import LIBRARY_SELECTED
-from mediaman.shared.time import now_iso, parse_iso_utc
 
 logger = logging.getLogger(__name__)
 
@@ -54,11 +53,8 @@ __all__ = [
     "DELETION_ACTION",
     "ClearedDeletions",
     "DeletionRow",
-    "OldMark",
-    "arr_delete_asked_at",
     "audit_lost_removal",
     "audit_lost_removals",
-    "await_rescan",
     "book_deletion",
     "book_finished_deletions",
     "book_removed_files",
@@ -75,25 +71,20 @@ __all__ = [
     "delete_show_scheduled_deletions",
     "drop_eviction",
     "drop_unstarted_eviction",
-    "fetch_arr_removals",
     "fetch_deletion",
     "fetch_due_deletions_under",
     "fetch_eviction_ids",
     "fetch_gone_library_ids",
     "fetch_kept_show_keys",
     "fetch_media_held_outside_pass",
-    "fetch_old_marks",
     "fetch_pending_deletions",
-    "fetch_pending_rescans",
     "fetch_pending_unmonitors",
     "fetch_protected_media_ids",
     "fetch_stuck_deletions",
     "fetch_tracked_paths_in_folders",
     "fetch_unbooked_media_ids",
-    "finish_unmonitor",
     "forget_finished_evictions",
     "forget_unremoved_files",
-    "has_pending_unmonitors",
     "is_already_scheduled",
     "is_claimed_deletion",
     "is_fully_removed",
@@ -102,18 +93,13 @@ __all__ = [
     "is_show_kept",
     "is_show_kept_pure",
     "mark_delete_status",
-    "mark_for_unmonitor",
-    "mark_unanswered",
-    "record_arr_delete_asked",
     "record_removal_intent",
     "record_removed_files",
     "restore_keeps",
     "save_pruned_keeps",
     "schedule_eviction",
-    "take_back_arr_delete_asked",
     "take_pruned_keeps",
     "tracked_paths",
-    "was_audited_since",
     "was_requested_since",
 ]
 
@@ -126,7 +112,7 @@ class DeletionRow:
     fetch_stuck_deletions so the deletion executor consumes typed
     attributes instead of a raw sqlite3.Row. Both queries select
     the same column set; columns a given query does not logically need
-    (``action`` for the pending path, the *arr ids for the stuck path)
+    (``action`` for the pending path)
     are still selected so the dataclass shape is uniform — the executor
     simply does not read them on that path.
     """
@@ -138,8 +124,6 @@ class DeletionRow:
     file_size_bytes: int | None
     title: str | None
     plex_rating_key: str | None
-    radarr_id: int | None
-    sonarr_id: int | None
     season_number: int | None
     media_type: str | None = None
     tmdb_id: int | None = None
@@ -156,9 +140,6 @@ class DeletionRow:
     # Each tracked path of a removal whose outcome is not recorded, with what told its file
     # apart when the removal began; None for a file that was not there.
     removal_intent: dict[str, list[int] | None] = field(default_factory=dict)
-    # Each tracked path Radarr/Sonarr was asked to delete and not yet seen gone, with what told
-    # its file apart when asked and, last, its size then.
-    arr_removal: dict[str, list[int]] = field(default_factory=dict)
     # Whether the item's Plex library is ticked in Settings.
     library_selected: bool = True
     library_id: str | None = None
@@ -190,7 +171,7 @@ def is_fully_removed(row: DeletionRow) -> bool:
 
 _DELETION_COLUMNS = (
     "sa.id, sa.media_item_id, sa.action, mi.file_path, mi.file_size_bytes, "
-    "mi.title, mi.plex_rating_key, mi.radarr_id, mi.sonarr_id, mi.season_number, "
+    "mi.title, mi.plex_rating_key, mi.season_number, "
     "mi.media_type, mi.tmdb_id, mi.tvdb_id, mi.tracked_files, sa.removed_files, "
     f"{LIBRARY_SELECTED} AS library_selected, CAST(mi.plex_library_id AS TEXT) AS library_id, "
     "mi.show_rating_key"
@@ -202,13 +183,6 @@ _HAS_INTENT = (
     "(sa.removed_files LIKE '%\"intent\"%' "
     "AND CASE WHEN json_valid(sa.removed_files) "
     "THEN json_type(sa.removed_files, '$.intent') IS NOT NULL ELSE 0 END)"
-)
-
-# A delete Radarr/Sonarr was asked for whose files are not all seen gone.
-_HAS_ARR_REMOVAL = (
-    "(sa.removed_files LIKE '%\"arr\"%' "
-    "AND CASE WHEN json_valid(sa.removed_files) "
-    "THEN json_type(sa.removed_files, '$.arr') IS NOT NULL ELSE 0 END)"
 )
 
 
@@ -231,7 +205,6 @@ class _RemovedFiles:
     sizes: dict[str, int] = field(default_factory=dict)
     left: frozenset[str] | None = None
     intent: dict[str, list[int] | None] = field(default_factory=dict)
-    arr: dict[str, list[int]] = field(default_factory=dict)
 
 
 def _parse_removed_files(raw: str | None) -> _RemovedFiles:
@@ -253,7 +226,6 @@ def _parse_removed_files(raw: str | None) -> _RemovedFiles:
         sizes = {}
     left = value.get("left")
     intent = value.get("intent")
-    arr = value.get("arr")
     return _RemovedFiles(
         removed,
         removed_bytes,
@@ -264,15 +236,6 @@ def _parse_removed_files(raw: str | None) -> _RemovedFiles:
         },
         frozenset(p for p in left if isinstance(p, str)) if isinstance(left, list) else None,
         intent if isinstance(intent, dict) else {},
-        {
-            path: mark
-            for path, mark in arr.items()
-            if isinstance(mark, list)
-            and len(mark) == 4
-            and all(isinstance(n, int) and not isinstance(n, bool) for n in mark)
-        }
-        if isinstance(arr, dict)
-        else {},
     )
 
 
@@ -282,7 +245,6 @@ def _removed_json(
     sizes: Mapping[str, int],
     left: Collection[str] | None,
     intent: Mapping[str, list[int] | None] | None = None,
-    arr: Mapping[str, list[int]] | None = None,
 ) -> str:
     record: dict[str, object] = {
         "paths": sorted(paths),
@@ -292,8 +254,6 @@ def _removed_json(
     }
     if intent:
         record["intent"] = intent
-    if arr:
-        record["arr"] = arr
     return json.dumps(record)
 
 
@@ -315,92 +275,8 @@ def record_removal_intent(
                 row.removed_sizes,
                 row.left_paths,
                 intent,
-                row.arr_removal,
             ),
             row.id,
-        ),
-    )
-
-
-def record_arr_delete_asked(
-    conn: sqlite3.Connection, action_id: int, marks: Mapping[str, list[int]]
-) -> None:
-    """Add to the row's record the tracked files Radarr/Sonarr is about to be asked to delete,
-    and, for an eviction, note when it was asked.
-
-    Write it before the request: should the outcome never be recorded, or the files go
-    after it, this is what lets a later pass book them as removed by that delete.
-    """
-    found = conn.execute(
-        "SELECT removed_files FROM scheduled_actions WHERE id = ?", (action_id,)
-    ).fetchone()
-    if found is None:
-        return
-    record = _parse_removed_files(found["removed_files"])
-    conn.execute(
-        "UPDATE scheduled_actions SET removed_files = ? WHERE id = ?",
-        (
-            _removed_json(
-                record.paths,
-                record.removed_bytes,
-                record.sizes,
-                record.left,
-                record.intent,
-                {**record.arr, **marks},
-            ),
-            action_id,
-        ),
-    )
-    if _evicted_for(conn, action_id) is not None:
-        conn.execute(
-            "INSERT OR REPLACE INTO eviction_meta (key, value) VALUES (?, ?)",
-            (f"{_ARR_ASKED_KEY}{action_id}", now_iso()),
-        )
-
-
-def arr_delete_asked_at(conn: sqlite3.Connection, action_id: int, now: str) -> str:
-    """Return when Radarr/Sonarr was last asked to delete the eviction's files.
-
-    One asked before asks were noted is taken as asked at *now*, so its wait starts with the
-    first pass that asks, never at once. Does not commit.
-    """
-    key = f"{_ARR_ASKED_KEY}{action_id}"
-    row = conn.execute("SELECT value FROM eviction_meta WHERE key = ?", (key,)).fetchone()
-    if row is not None:
-        return str(row["value"])
-    conn.execute("INSERT INTO eviction_meta (key, value) VALUES (?, ?)", (key, now))
-    return now
-
-
-def take_back_arr_delete_asked(
-    conn: sqlite3.Connection,
-    action_id: int,
-    paths: Collection[str],
-    earlier: Mapping[str, list[int]],
-) -> None:
-    """Take back the marks record_arr_delete_asked added for *paths*, for a delete that was
-    refused or never sent: each path gets back its mark in *earlier*, or loses its mark.
-    """
-    found = conn.execute(
-        "SELECT removed_files FROM scheduled_actions WHERE id = ?", (action_id,)
-    ).fetchone()
-    if found is None:
-        return
-    record = _parse_removed_files(found["removed_files"])
-    arr = {path: mark for path, mark in record.arr.items() if path not in paths}
-    arr.update({path: earlier[path] for path in paths if path in earlier})
-    conn.execute(
-        "UPDATE scheduled_actions SET removed_files = ? WHERE id = ?",
-        (
-            _removed_json(
-                record.paths,
-                record.removed_bytes,
-                record.sizes,
-                record.left,
-                record.intent,
-                arr,
-            ),
-            action_id,
         ),
     )
 
@@ -408,14 +284,12 @@ def take_back_arr_delete_asked(
 def clear_removal_intent(conn: sqlite3.Connection, action_id: int) -> None:
     """Drop the row's removal intent, for a removal that took no file.
 
-    What earlier passes removed and freed stays, and so do the files Radarr/Sonarr was asked
-    to delete.
+    What earlier passes removed and freed stays.
     """
     conn.execute(
         "UPDATE scheduled_actions SET removed_files = CASE "
         "  WHEN json_array_length(removed_files, '$.paths') > 0 "
         "    OR json_extract(removed_files, '$.bytes') > 0 "
-        "    OR json_type(removed_files, '$.arr') IS NOT NULL "
         "  THEN json_remove(removed_files, '$.intent') END "
         "WHERE id = ? AND json_valid(removed_files) "
         "  AND json_type(removed_files, '$.intent') IS NOT NULL",
@@ -432,18 +306,16 @@ def record_removed_files(
     left: Collection[str],
     *,
     intent: Mapping[str, list[int] | None] | None = None,
-    arr: Mapping[str, list[int]] | None = None,
 ) -> bool:
     """Store what this deletion has removed so far, so a later pass can finish it.
 
     *sizes* gives the tracked size of each removed path that has one; *left*
-    holds the tracked paths still to remove; *arr* those Radarr/Sonarr was asked
-    to delete and that are still to be seen gone; *intent* a removal still to be
+    holds the tracked paths still to remove; *intent* a removal still to be
     settled. Returns False when the row is gone.
     """
     cursor = conn.execute(
         "UPDATE scheduled_actions SET removed_files = ? WHERE id = ?",
-        (_removed_json(paths, removed_bytes, sizes, left, intent, arr), action_id),
+        (_removed_json(paths, removed_bytes, sizes, left, intent), action_id),
     )
     return cursor.rowcount == 1
 
@@ -458,8 +330,6 @@ def _row_to_deletion_row(row: sqlite3.Row) -> DeletionRow:
         file_size_bytes=row["file_size_bytes"],
         title=row["title"],
         plex_rating_key=row["plex_rating_key"],
-        radarr_id=row["radarr_id"],
-        sonarr_id=row["sonarr_id"],
         season_number=row["season_number"],
         media_type=row["media_type"],
         tmdb_id=row["tmdb_id"],
@@ -470,7 +340,6 @@ def _row_to_deletion_row(row: sqlite3.Row) -> DeletionRow:
         removed_sizes=removed.sizes,
         left_paths=removed.left,
         removal_intent=removed.intent,
-        arr_removal=removed.arr,
         library_selected=bool(row["library_selected"]),
         library_id=row["library_id"],
         show_rating_key=row["show_rating_key"],
@@ -494,18 +363,6 @@ def fetch_stuck_deletions(conn: sqlite3.Connection) -> list[DeletionRow]:
     except sqlite3.OperationalError:
         # delete_status column not yet migrated — nothing to do.
         return []
-    return [_row_to_deletion_row(row) for row in rows]
-
-
-def fetch_arr_removals(conn: sqlite3.Connection) -> list[DeletionRow]:
-    """Return the rows with files Radarr/Sonarr was asked to delete and not yet seen gone."""
-    # rationale: the interpolated column list and condition are fixed strings
-    rows = conn.execute(  # nosec B608
-        f"SELECT {_DELETION_COLUMNS} "
-        "FROM scheduled_actions sa "
-        "LEFT JOIN media_items mi ON sa.media_item_id = mi.id "
-        f"WHERE {_HAS_ARR_REMOVAL}"
-    ).fetchall()
     return [_row_to_deletion_row(row) for row in rows]
 
 
@@ -565,14 +422,10 @@ def _fetch_unbooked(conn: sqlite3.Connection) -> list[tuple[DeletionRow, bool]]:
 def fetch_unbooked_media_ids(conn: sqlite3.Connection) -> set[str]:
     """Return the media items whose deletion removed files, or may have, and is not booked yet.
 
-    Includes those deleted through Radarr/Sonarr whose delete intent is open:
-    the reconcile books them from their rows; and the deletions that asked
-    Radarr/Sonarr to delete files not yet seen gone.
+    Includes those whose delete intent is open: the reconcile books them from their rows.
     """
-    # rationale: the interpolated condition is a fixed string
-    begun = conn.execute(  # nosec B608
+    begun = conn.execute(
         "SELECT media_item_id FROM scheduled_actions WHERE delete_status = 'deleting' "
-        f"UNION SELECT sa.media_item_id FROM scheduled_actions sa WHERE {_HAS_ARR_REMOVAL} "
         "UNION SELECT media_item_id FROM delete_intents WHERE completed_at IS NULL"
     )
     return {row["media_item_id"] for row in begun} | {
@@ -590,10 +443,9 @@ def forget_unremoved_files(conn: sqlite3.Connection, media_ids: Collection[str])
     for row, claimed in _fetch_unbooked(conn):
         if claimed or row.action != DELETION_ACTION or row.media_item_id not in media_ids:
             continue
-        asked = {path: mark[-1] for path, mark in row.arr_removal.items()}
         files = [
-            {"path": path, "size": row.removed_sizes.get(path, asked.get(path))}
-            for path in sorted(row.removed_paths | set(asked))
+            {"path": path, "size": row.removed_sizes.get(path)}
+            for path in sorted(row.removed_paths)
         ]
         conn.execute(
             "UPDATE media_items SET tracked_files = ? WHERE id = ?",
@@ -854,8 +706,6 @@ def delete_scheduled_action(conn: sqlite3.Connection, action_id: int) -> None:
 
 # eviction_meta key of a deletion row lined up by the evictor; its value names what the room is for.
 _EVICTION_KEY = "evicting:"
-# eviction_meta key of when Radarr/Sonarr was last asked to delete an eviction's files.
-_ARR_ASKED_KEY = "arr_asked:"
 
 
 def schedule_eviction(
@@ -932,73 +782,11 @@ def fetch_eviction_ids(conn: sqlite3.Connection) -> list[int]:
 
 def forget_finished_evictions(conn: sqlite3.Connection) -> None:
     """Drop what the evictor noted of deletion rows that are gone. Does not commit."""
-    for prefix in (_EVICTION_KEY, _ARR_ASKED_KEY):
-        conn.execute(
-            "DELETE FROM eviction_meta WHERE key LIKE ? AND CAST(substr(key, ?) AS INTEGER) "
-            "NOT IN (SELECT id FROM scheduled_actions)",
-            (f"{prefix}%", len(prefix) + 1),
-        )
-
-
-# eviction_meta key of what Radarr/Sonarr took of an eviction, still to be counted to its day.
-_ARR_FREED_KEY = "arr_freed:"
-
-
-def note_arr_freed(conn: sqlite3.Connection, action_id: int, freed: Mapping[str, int]) -> None:
-    """Note the bytes of each file of an eviction a delete Radarr/Sonarr was asked for took,
-    with when they were seen gone, for the evictor to count to the day once.
-
-    Nothing is noted for a deletion the evictor did not line up. Does not commit.
-    """
-    if _evicted_for(conn, action_id) is None:
-        return
-    key = f"{_ARR_FREED_KEY}{action_id}"
-    row = conn.execute("SELECT value FROM eviction_meta WHERE key = ?", (key,)).fetchone()
-    noted = json.loads(row["value"]) if row else {}
-    seen = now_iso()
-    noted.update({path: [seen, size] for path, size in freed.items()})
     conn.execute(
-        "INSERT OR REPLACE INTO eviction_meta (key, value) VALUES (?, ?)", (key, json.dumps(noted))
+        "DELETE FROM eviction_meta WHERE key LIKE ? AND CAST(substr(key, ?) AS INTEGER) "
+        "NOT IN (SELECT id FROM scheduled_actions)",
+        (f"{_EVICTION_KEY}%", len(_EVICTION_KEY) + 1),
     )
-
-
-def take_arr_freed(
-    conn: sqlite3.Connection, place: Callable[[str], str | None], kept_since: datetime
-) -> list[tuple[str, str, int]]:
-    """Return each noted file Radarr/Sonarr took of an eviction that *place* gives a disk key,
-    as (disk key, seen gone at, bytes), and forget those; the files it cannot place stay noted,
-    until one was seen gone before *kept_since*, too long ago to be counted to its day.
-
-    The notes are read and forgotten under the write lock, held until the caller commits, so a
-    note written meanwhile is neither lost nor taken twice. Does not commit.
-    """
-    if not conn.in_transaction:
-        conn.execute("BEGIN IMMEDIATE")
-    rows = conn.execute(
-        "SELECT key, value FROM eviction_meta WHERE key LIKE ?", (f"{_ARR_FREED_KEY}%",)
-    ).fetchall()
-    taken: list[tuple[str, str, int]] = []
-    for row in rows:
-        left: dict[str, Any] = {}
-        try:
-            for path, (seen, size) in json.loads(row["value"]).items():
-                disk_key = place(str(path))
-                if disk_key is None:
-                    seen_at = parse_iso_utc(str(seen))
-                    if seen_at is not None and seen_at >= kept_since:
-                        left[path] = [seen, size]
-                else:
-                    taken.append((disk_key, str(seen), int(size)))
-        except (ValueError, TypeError, AttributeError):
-            logger.warning("eviction: a malformed note of freed bytes is dropped: %s", row["key"])
-            left = {}
-        if left:
-            conn.execute(
-                "UPDATE eviction_meta SET value = ? WHERE key = ?", (json.dumps(left), row["key"])
-            )
-        else:
-            conn.execute("DELETE FROM eviction_meta WHERE key = ?", (row["key"],))
-    return taken
 
 
 def _evicted_for(conn: sqlite3.Connection, action_id: int) -> str | None:
@@ -1031,73 +819,20 @@ def _audit_removal(
 
 
 def book_deletion(
-    conn: sqlite3.Connection,
-    row: DeletionRow,
-    label: str,
-    space_bytes: int | None,
-    *,
-    unmonitor: bool = False,
+    conn: sqlite3.Connection, row: DeletionRow, label: str, space_bytes: int | None
 ) -> None:
     """Write the ``deleted`` audit entry with its identity row and drop the action row.
 
     A row the evictor lined up is booked ``evicted`` instead, with what the room was for.
-
-    With *unmonitor*, also leave a mark that Radarr/Sonarr is still to be told,
-    which outlives the process. Does not commit: the caller's commit covers
-    every write.
+    Does not commit: the caller's commit covers every write.
     """
-    audit_id = _audit_removal(conn, row, label, space_bytes)
-    if unmonitor:
-        conn.execute(
-            "INSERT INTO pending_unmonitors "
-            "(audit_id, radarr_id, sonarr_id, tracked_files, removed_files) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (
-                audit_id,
-                row.radarr_id,
-                row.sonarr_id,
-                None if row.tracked_files is None else json.dumps(row.tracked_files),
-                _removed_json(row.removed_paths, row.removed_bytes, row.removed_sizes, ()),
-            ),
-        )
+    _audit_removal(conn, row, label, space_bytes)
     delete_scheduled_action(conn, row.id)
-
-
-def mark_for_unmonitor(
-    conn: sqlite3.Connection,
-    audit_id: int,
-    *,
-    radarr_id: int | None,
-    sonarr_id: int | None,
-    tracked_files: list[dict[str, object]] | None,
-) -> None:
-    """Leave the mark ``book_deletion`` leaves for a deletion booked elsewhere, under its
-    ``deleted`` audit entry; one already there stays. Does not commit."""
-    conn.execute(
-        "INSERT OR IGNORE INTO pending_unmonitors "
-        "(audit_id, radarr_id, sonarr_id, tracked_files, removed_files) VALUES (?, ?, ?, ?, NULL)",
-        (
-            audit_id,
-            radarr_id,
-            sonarr_id,
-            None if tracked_files is None else json.dumps(tracked_files),
-        ),
-    )
-
-
-# When a mark's service last gave it no answer; NULL, so first in order, while it never did.
-_UNANSWERED_AT = (
-    "CASE WHEN json_valid(p.removed_files) "
-    "THEN json_extract(p.removed_files, '$.unanswered_at') END"
-)
-
-# The Radarr/Sonarr entry a mark waits to have rescanned; NULL while it is still to be told.
-_RESCAN_ID = "CASE WHEN json_valid(removed_files) THEN json_extract(removed_files, '$.rescan') END"
 
 
 _MARK_COLUMNS = (
     "p.audit_id AS id, a.media_item_id, a.action, NULL AS file_path, "
-    "NULL AS file_size_bytes, d.title, NULL AS plex_rating_key, p.radarr_id, p.sonarr_id, "
+    "NULL AS file_size_bytes, d.title, NULL AS plex_rating_key, "
     "d.season_number, d.media_type, d.tmdb_id, d.tvdb_id, p.tracked_files, p.removed_files, "
     "1 AS library_selected, NULL AS library_id, NULL AS show_rating_key"
 )
@@ -1108,97 +843,10 @@ _MARKS = (
 
 
 def fetch_pending_unmonitors(conn: sqlite3.Connection) -> list[DeletionRow]:
-    """Return each booked deletion Radarr/Sonarr is still to be told of; its ``id`` is its audit's.
-
-    Those never left without an answer come first, then those left so longest ago, so a few
-    that never get one do not hold up the others.
-    """
+    """Return each booked deletion still marked in pending_unmonitors; its ``id`` is its audit's."""
     # rationale: the interpolated expressions are fixed strings
-    rows = conn.execute(  # nosec B608
-        f"SELECT {_MARK_COLUMNS} {_MARKS} "
-        f"WHERE {_RESCAN_ID} IS NULL ORDER BY {_UNANSWERED_AT}, p.audit_id"
-    ).fetchall()
+    rows = conn.execute(f"SELECT {_MARK_COLUMNS} {_MARKS} ORDER BY p.audit_id").fetchall()  # nosec B608
     return [_row_to_deletion_row(row) for row in rows]
-
-
-def has_pending_unmonitors(conn: sqlite3.Connection) -> bool:
-    """Return True while a booked deletion waits to be unmonitored or rescanned."""
-    return conn.execute("SELECT 1 FROM pending_unmonitors LIMIT 1").fetchone() is not None
-
-
-def await_rescan(conn: sqlite3.Connection, audit_id: int, entry_id: int) -> bool:
-    """Leave the mark waiting for a rescan of *entry_id* only; return False if it already is, or is gone."""
-    # rationale: the interpolated condition is a fixed string; every value is bound
-    cursor = conn.execute(  # nosec B608
-        "UPDATE pending_unmonitors SET removed_files = ? "
-        f"WHERE audit_id = ? AND {_RESCAN_ID} IS NULL",
-        (json.dumps({"rescan": entry_id}), audit_id),
-    )
-    return cursor.rowcount == 1
-
-
-def fetch_pending_rescans(conn: sqlite3.Connection, *, movies: bool) -> dict[int, list[int]]:
-    """Return each Radarr (*movies*) or Sonarr entry to rescan, with the marks that wait for it.
-
-    In the order of fetch_pending_unmonitors.
-    """
-    # rationale: the interpolated expressions are fixed strings; every value is bound
-    rows = conn.execute(  # nosec B608
-        f"SELECT p.audit_id, {_RESCAN_ID} AS entry_id FROM pending_unmonitors p "
-        "JOIN deleted_media d ON d.audit_id = p.audit_id "
-        "WHERE entry_id IS NOT NULL AND (d.media_type = 'movie') = ? "
-        f"ORDER BY {_UNANSWERED_AT}, entry_id",
-        (movies,),
-    ).fetchall()
-    entries: dict[int, list[int]] = {}
-    for row in rows:
-        entries.setdefault(row["entry_id"], []).append(row["audit_id"])
-    return entries
-
-
-def mark_unanswered(conn: sqlite3.Connection, audit_id: int) -> None:
-    """Record that the mark got no answer now, so the others go before it the next time."""
-    conn.execute(
-        "UPDATE pending_unmonitors SET removed_files = json_set(removed_files, '$.unanswered_at', ?) "
-        "WHERE audit_id = ? AND json_valid(removed_files)",
-        (now_iso(), audit_id),
-    )
-
-
-class OldMark(NamedTuple):
-    """A mark left too long: its booked deletion, and whether it waited for a rescan only."""
-
-    row: DeletionRow
-    rescan: bool
-
-
-def fetch_old_marks(conn: sqlite3.Connection, booked_before: str) -> list[OldMark]:
-    """Return each mark of a deletion booked before *booked_before*; a row's ``id`` is its audit's."""
-    # rationale: the interpolated fragments are fixed strings; every value is bound
-    rows = conn.execute(  # nosec B608
-        f"SELECT {_MARK_COLUMNS}, {_RESCAN_ID} IS NOT NULL AS rescan {_MARKS} "
-        "WHERE a.created_at < ? ORDER BY p.audit_id",
-        (booked_before,),
-    ).fetchall()
-    return [OldMark(_row_to_deletion_row(row), bool(row["rescan"])) for row in rows]
-
-
-def finish_unmonitor(conn: sqlite3.Connection, audit_id: int) -> bool:
-    """Drop the mark of the deletion booked as *audit_id*; return False if it is already gone."""
-    cursor = conn.execute("DELETE FROM pending_unmonitors WHERE audit_id = ?", (audit_id,))
-    return cursor.rowcount == 1
-
-
-def was_audited_since(
-    conn: sqlite3.Connection, audit_id: int, media_item_id: str, action: str, detail: str
-) -> bool:
-    """Return True if *media_item_id* has an entry of *action* with *detail* later than *audit_id*."""
-    row = conn.execute(
-        "SELECT 1 FROM audit_log "
-        "WHERE media_item_id = ? AND id > ? AND action = ? AND detail = ? LIMIT 1",
-        (media_item_id, audit_id, action, detail),
-    ).fetchone()
-    return row is not None
 
 
 def was_requested_since(conn: sqlite3.Connection, row: DeletionRow) -> bool:
@@ -1414,7 +1062,7 @@ def clear_pending_deletions(
     died as it began is told in the history: nothing records what it took.
 
     A row whose files are all removed has nothing left to cancel: it stays
-    for the next pass to book and unmonitor, counted with those being
+    for the next pass to book, counted with those being
     removed. One with part of its files removed is booked with what it freed
     as it goes.
 
@@ -1473,7 +1121,7 @@ def clear_pending_deletions(
 def book_finished_deletions(conn: sqlite3.Connection) -> int:
     """Book every unclaimed deletion that has removed all its files; return how many.
 
-    Each is booked as an ordinary deletion and left for Radarr/Sonarr to be told. One
+    Each is booked as an ordinary deletion. One
     the removal is running now is left to it, or to recovery.
     """
     with conn:
@@ -1485,7 +1133,5 @@ def book_finished_deletions(conn: sqlite3.Connection) -> int:
         ]
         for row in finished:
             audit_lost_removal(conn, row, booked=True)
-            book_deletion(
-                conn, row, "Deleted (recovered)", row.removed_bytes or None, unmonitor=True
-            )
+            book_deletion(conn, row, "Deleted (recovered)", row.removed_bytes or None)
     return len(finished)

@@ -62,7 +62,7 @@ def api_media_delete(
     username: str = Depends(get_current_admin),
     session_token: str | None = Depends(read_session_token),
 ) -> JSONResponse:
-    """Delete a media item via Radarr/Sonarr; with ``seasons``, other seasons of its show too.
+    """Delete a media item; with ``seasons``, other seasons of its show too.
 
     The checks, their order and the delete are those of `delete_confirm`; a refusal or an
     unconfirmed delete answers with its status and lists the ids already deleted.
