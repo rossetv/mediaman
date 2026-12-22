@@ -34,6 +34,9 @@ MINUTES = {"film": 100, "S1E1": 90, "S1E2": 44, "S2E1": 22, "S1E5": 44}
 MARKS = [".Part.1", ".Part.II", ".1of2", ".cd1", ".DUAL.PT5.1", ".The.Interview", ""]
 POSTINGS = ["", ".PROPER", ".REPACK", ".RERIP", ".REAL.PROPER"]
 GROUPS = ["-GRP", "-OTHER", "-SCENE", "-XYZ"]
+#: Where each group cuts a film or episode in two: no two groups at the same place, as a half of
+#: no telling name that lies alone would else be taken for a second video of the whole.
+CUTS = {"-GRP": 0.38, "-OTHER": 0.42, "-SCENE": 0.46}
 KINDS = ("tv", "movies")
 _ids = itertools.count()
 
@@ -104,6 +107,10 @@ class _World:
         )
         self.now = START
         self.busy = False
+        self.runtimes: dict[str, int | None] = {}
+        self.wrong: set[str] = set()
+        # Whose stored runtime is about that of a half.
+        self.low: set[str] = set()
         self.expected: dict[int, dict[str, int]] = {}
         self.wanted: dict[int, set[str]] = {}
         self.told: dict[int, list[dict]] = {}
@@ -151,11 +158,18 @@ class _World:
         return datetime.fromtimestamp(self.now, UTC).isoformat()
 
     def stored(self, holds: str) -> int | None:
-        """The runtime mediaman knows for it: none, its own, or its slot with the adverts."""
-        self.runtimes = getattr(self, "runtimes", {})
+        """The runtime mediaman knows for it: none, its own, its slot with the adverts, a wrong one
+        no video of it comes near, or one so short that a half runs as long."""
         if holds not in self.runtimes:
             true = MINUTES[holds]
-            self.runtimes[holds] = self.rng.choice([None, true, true, int(true / 0.72)])
+            wrong = int(true * self.rng.uniform(2, 3))
+            low = int(true * self.rng.uniform(0.35, 0.6))
+            stored = self.rng.choice([None, true, true, int(true / 0.72), wrong, low])
+            self.runtimes[holds] = stored
+            if stored == wrong:
+                self.wrong.add(holds)
+            if stored == low:
+                self.low.add(holds)
         return self.runtimes[holds]
 
     def restart(self) -> None:
@@ -189,13 +203,28 @@ class _World:
         return uid
 
     def old_file(self, relative: str, holds: str, *, movie=None, episode=None) -> None:
-        self.write(self.root / relative, 1500, holds, 7200)
+        whole = self.rng.random() < 0.8
+        length = self.length(holds) * (1 if whole else self.rng.uniform(0.38, 0.6))
+        self.write(self.root / relative, 3000, holds, 7200, length=length, whole=whole)
         quality = {"quality_name": "HDTV-720p", "quality_source": "tv", "quality_resolution": 720}
         inside = relative.split("/", 2)[2]
         if movie is not None:
             store.add_movie_file(self.conn, movie, inside, self.iso(), **quality)
         else:
             store.add_episode_file(self.conn, [episode], inside, self.iso(), **quality)
+
+    def length(self, holds: str) -> float:
+        """How long one video of the whole of it runs: not two are cut quite alike."""
+        return MINUTES[holds.split(" ")[0]] * 60 * self.rng.uniform(0.99, 1.01)
+
+    def in_library(self, disk: dict[int, tuple[Path, dict]]) -> dict[bool, set[tuple[str, str]]]:
+        """Which film or episode the library has a whole (True) or a half (False) of."""
+        found: dict[bool, set[tuple[str, str]]] = {True: set(), False: set()}
+        for path, truth in disk.values():
+            if not _downloaded(path):
+                film = path.parent.name if truth["holds"].startswith("film") else ""
+                found[truth["whole"]].add((film, truth["holds"]))
+        return found
 
     def on_disk(self) -> dict[int, tuple[Path, dict]]:
         found = {}
@@ -208,11 +237,14 @@ class _World:
                         found[truth["id"]] = (path, truth)
         return found
 
-    def cover(self, folder: Path, base: str, holds: str, quality: int) -> set[int]:
+    def cover(
+        self, folder: Path, base: str, holds: str, quality: int, group: str, had: bool | None
+    ) -> set[int]:
         """The files of one film or episode in a download, named *base*, in one of the ways a
-        posting may hold it."""
+        posting may hold it; *had* says that the library has the whole of it, to go by, or
+        a half (False)."""
         rng, title = self.rng, holds.split(" ")[0]
-        known, minutes = self.runtimes.get(title) is not None, MINUTES[title]
+        known = self.runtimes.get(title) is not None
         put: list[tuple[str, int, dict]] = []
 
         def name(mark: str, posting: str = "") -> str:
@@ -220,20 +252,30 @@ class _World:
 
         def add(name: str, share: float, size: int = 0, **kw) -> None:
             """A file that runs *share* of what it holds."""
-            length = share * minutes * 60 * rng.uniform(0.97, 1.03)
-            put.append((name, size or rng.randint(600, 2000), {"length": length, **kw}))
+            length = share * self.length(holds)
+            if not kw.get("whole", True) and length < 600:
+                kw["worthless"] = True  # no more than a sample
+            size = size or rng.randint(1200, 4000)
+            # What is a tenth of a bad file is an extra of it, and goes.
+            size = min(size, 2900) if kw.get("bad") else size
+            put.append((name, size, {"length": length, **kw}))
 
         def unreadable() -> None:
             for _name, _size, kw in put:
                 unread = rng.random() < 0.1 and (known or self.unread)
                 kw["length"] = None if unread else kw["length"]
 
-        style = rng.choice(["whole"] * 4 + ["halves"] * 3 + ["bad"])
+        style = rng.choice(["whole"] * 4 + ["halves"] * 3 + ["bad"] + ["short"] * 3)
+        if style == "short" and not (known or (had and not self.unread)):
+            style = "whole"
         if style == "bad":
             add(name(rng.choice(MARKS)), 1, bad=True)
+        elif style == "short":
+            # Alone, under a name that tells nothing.
+            add("x81hd.mkv", CUTS[group] if title in self.wrong else rng.uniform(0.02, 0.6),
+                whole=False)  # fmt: skip
         elif style == "whole":
-            whole = name(rng.choice(MARKS))
-            size = rng.randint(600, 2000)
+            whole, size = name(rng.choice(MARKS)), rng.randint(1200, 4000)
             add(whole, 1, size)
             for share, n in ((0.98, 1), (0.7, 9)):
                 # The same name again, and in another size: that may be another cut.
@@ -253,9 +295,14 @@ class _World:
             marks = [(".cd1", ".cd2"), (".1of2", ".2of2"), (".Part.1", ".Part.2"),
                      (".pt.one", ".pt.two"), (".Part.I", ".Part.II")]  # fmt: skip
             pair = rng.choice([*marks, ("-a", "-b"), ("vid1", "vid2"), ("xs101-1", "xs101-2")])
-            split = rng.uniform(0.45, 0.55) if known else 0.5
-            posting, size = rng.choice(POSTINGS), rng.randint(600, 2000)
-            for mark, share in zip(pair, (split, 1 - split), strict=True):
+            shares = [0.5, 0.5]
+            if known:
+                # Two discs of a longer cut may each run more than half of the runtime.
+                shares = [rng.uniform(0.3, 0.75), rng.uniform(0.3, 0.75)]
+            if known and pair not in marks:
+                shares = [CUTS[group], 1 - CUTS[group]]
+            posting, size = rng.choice(POSTINGS), rng.randint(1200, 4000)
+            for mark, share in zip(pair, shares, strict=True):
                 # With no runtime to go by, only its name or the other half tells one half.
                 bad = rng.random() < 0.15 and (known or pair in marks)
                 near = 0 if known else int(size * rng.uniform(0.8, 1.2))
@@ -264,6 +311,15 @@ class _World:
             if rng.random() < 0.3 and (known or pair in marks):
                 put.pop(rng.randrange(2))
             unreadable()
+        named = all(name.startswith(base) for name, _size, _kw in put)
+        told = known or had or (style == "whole" and had is None)
+        if rng.random() < 0.3 and named and told and title not in self.low:
+            # An extra outside any folder of extras, whose name states the better quality; alone
+            # it could not be told from an episode without its adverts, nor beside the film where
+            # the stored runtime, or the half the library has, is as short.
+            length = self.length(holds) * rng.uniform(0.5, 0.85)
+            put.append((f"{base}.Making.Of.2160p.BluRay-GRP.mkv", 300,
+                        {"length": length, "holds": "something else", "worthless": True}))  # fmt: skip
         return {self.write(folder / name, n, **{"holds": holds, "quality": quality, **kw})
                 for name, n, kw in put}  # fmt: skip
 
@@ -271,17 +327,17 @@ class _World:
         """A download is grabbed and NZBGet finishes, or fails, it."""
         rng, conn = self.rng, self.conn
         res = 1080 if self.twin else rng.choice([1080, 2160])
-        tracking, kw = f"trk-{next(_ids)}", {}
+        group = rng.choice(["-GRP", *CUTS])
         if rng.random() < 0.5:
             _kind, movie, _tmdb, title = rng.choice(self.titles)
             base = title.replace(":", "").replace(" ", ".") + ".2020"
-            name, category, holds = f"{base}.{res}p.WEB-DL-GRP", "mm-movies", f"film {title}"
+            name, category, holds = f"{base}.{res}p.WEB-DL{group}", "mm-movies", f"film {title}"
             kw = {"kind": "movie", "title_id": movie, "movie_id": movie}
             wanted = {base: holds}
         else:
             of = rng.choice([[(1, 1)], [(1, 2)], [(1, 1), (1, 2)], list(self.episodes)])
             base = "Example.Show.S01E01" if of == [(1, 1)] else "Example.Show.S01"
-            name, category = f"{base}.{res}p.WEB-DL-GRP", "mm-tv"
+            name, category = f"{base}.{res}p.WEB-DL{group}", "mm-tv"
             kw = {
                 "kind": "tv",
                 "title_id": self.show,
@@ -295,35 +351,101 @@ class _World:
         )
         if evicted or any(self.better(holds, res * 10) for holds in wanted.values()):
             return  # only an upgrade of what is wanted is ever grabbed
+
+        def fill(folder: Path) -> set[int]:
+            ids: set[int] = set()
+            for base, holds in wanted.items():
+                library, slot = self.in_library(self.on_disk()), (self.film(kw), holds)
+                had = slot in library[True] or (False if slot in library[False] else None)
+                ids |= self.cover(folder, base, holds, res * 10, group, had)
+            shortest = min(MINUTES[holds.split(" ")[0]] for holds in wanted.values()) * 60
+            beside = {
+                "Sample/sample.mkv": {"worthless": True},
+                "Featurettes/Making.Of.mkv": {
+                    "length": rng.uniform(300, 0.85 * shortest), "worthless": True},
+                "Other.Video.mkv": {"length": rng.uniform(700, 1600)}, "disc.iso": {},
+                "film.nrg": {}, "x81hd": {}, ".kept/x.mkv": {}, "pack.rar": {},
+                "VIDEO_TS/VTS_01_1.VOB": {},
+            }  # fmt: skip
+            for extra in rng.sample(sorted(beside), rng.choice([0, 0, 1, 2])):
+                ids.add(self.write(folder / extra, 300, "something else", 0, **beside[extra]))
+            return ids
+
+        asked = {f"S{s}E{e}" for s, e in of} if kw["kind"] == "tv" else {holds}
+        status = JobStatus.FAILED if rng.random() < 0.1 else JobStatus.COMPLETED
+        self.post(name, category, asked, fill, status, **kw)
+
+    def post(self, name, category, asked, fill, status=JobStatus.COMPLETED, **kw) -> bool:
+        """The release *name* is grabbed for *asked*, and its folder filled; False when what it is
+        for is on its way already."""
+        tracking = f"trk-{next(_ids)}"
         try:
             grab = state.begin_grab(
-                conn, tracking_id=tracking, release_title=name, origin="press", now=self.iso(), **kw
-            )
+                self.conn, tracking_id=tracking, release_title=name, origin="press",
+                now=self.iso(), **kw,
+            )  # fmt: skip
         except state.GrabRefused:
-            return
-        state.set_grab_state(conn, grab, "queued", self.iso())
-        top = self.root / category.removeprefix("mm-")
-        folder = _incoming(top) / category / name
-        ids: set[int] = set()
-        for base, holds in wanted.items():
-            ids |= self.cover(folder, base, holds, res * 10)
-        beside = {
-            "Sample/sample.mkv": {"worthless": True},
-            "Featurettes/Making.Of.mkv": {"length": rng.uniform(300, 5000), "worthless": True},
-            "Other.Video.mkv": {"length": rng.uniform(700, 1600)}, "disc.iso": {}, "film.nrg": {}, "x81hd": {}, ".kept/x.mkv": {},
-            "pack.rar": {}, "VIDEO_TS/VTS_01_1.VOB": {},
-        }  # fmt: skip
-        for extra in rng.sample(sorted(beside), rng.choice([0, 0, 1, 2])):
-            ids.add(self.write(folder / extra, 250, "something else", 0, **beside[extra]))
-        self.landed[grab], self.folder[grab] = ids, folder
-        self.wanted[grab] = {f"S{s}E{e}" for s, e in of} if kw["kind"] == "tv" else {holds}
-        status = JobStatus.FAILED if rng.random() < 0.1 else JobStatus.COMPLETED
+            return False
+        state.set_grab_state(self.conn, grab, "queued", self.iso())
+        folder = _incoming(self.root / category.removeprefix("mm-")) / category / name
+        self.landed[grab], self.folder[grab] = fill(folder), folder
+        self.wanted[grab] = asked
         if status is JobStatus.FAILED:
-            self.may_go |= ids  # the client found it damaged
+            self.may_go |= self.landed[grab]  # the client found it damaged
         self.client.finished.append(DownloadJob(
             client_id=str(grab), tracking_id=tracking, name=name, status=status, category=category,
             total_bytes=9, remaining_bytes=0, in_history=True, output_path=f"/dl/{category}/{name}",
         ))  # fmt: skip
+        return True
+
+    def film(self, kw: dict) -> str:
+        """The folder of the film a grab of *kw* is for; none for a show."""
+        return f"Film {kw['movie_id'] - self.titles[0][1]} (2020)" if "movie_id" in kw else ""
+
+    def current(self, kw: dict, holds: str) -> int | None:
+        """The library's file of what a grab of *kw* has as *holds*."""
+        if kw["kind"] == "movie":
+            return store.get_movie(self.conn, kw["movie_id"])["file_id"]
+        episode = self.episodes.get((int(holds[1]), int(holds[3])))
+        return None if episode is None else store.get_episode(self.conn, episode)["file_id"]
+
+    def arrive(self) -> None:
+        """A title whose stored runtime is wrong arrives with the first whole video where the
+        library has one to go by, and else with the second, each by a group of its own."""
+        films = [
+            ("film", holds, "mm-movies", {"kind": "movie", "title_id": movie, "movie_id": movie})
+            for _kind, movie, _tmdb, title in self.titles
+            for holds in [f"film {title}"]
+        ]
+        shows = [
+            (f"S{s}E{e}", f"S{s}E{e}", "mm-tv",
+             {"kind": "tv", "title_id": self.show, "episode_ids": [episode]})
+            for (s, e), episode in self.episodes.items()
+        ]  # fmt: skip
+        for title, holds, category, kw in films + shows:
+            episodes, movie = kw.get("episode_ids", ()), kw.get("movie_id")
+            if title not in self.wrong or store.is_evicted(
+                self.conn, episode_ids=episodes, movie_id=movie
+            ):
+                continue
+            had = self.current(kw, holds)
+            for size, group in ((3001, "-NEWEST"), (3002, "-NEWER")):
+
+                def fill(folder, holds=holds, size=size):
+                    length = self.length(holds)
+                    return {self.write(folder / "x7f3.mkv", size, holds, 30000, length=length)}
+
+                base = "Film.2020" if title == "film" else f"Show.S0{title[1]}E0{title[3]}"
+                name = f"Example.{next(_ids)}.{base}.2160p.BluRay{group}"
+                if not self.post(name, category, {holds}, fill, **kw):
+                    break
+                before = self.on_disk()
+                self.poll()
+                self.check(before)
+                if self.current(kw, holds) != had:
+                    break
+                if (self.film(kw), holds) in self.in_library(before)[True] or group == "-NEWER":
+                    raise _Lost(f"{holds} of a wrong runtime never arrives, {self.grabs()}")
 
     def better(self, holds: str, than: int) -> bool:
         """Whether what is had of *holds* is as good as a release of quality *than*."""
@@ -358,14 +480,26 @@ class _World:
 
     def sure_of(self, grab: int) -> dict[str, int]:
         """What the download holds whole by its length alone, whatever the names say, with the
-        best quality it is there in. A larger file that cannot be read may be the one meant."""
+        best quality it is there in. A larger file that cannot be read may be the one meant. One
+        that runs as long as the runtime less its adverts may be a part, if its name numbers one
+        or another video is there."""
         there = [t | {"size": p.stat().st_size} for p, t in self.on_disk().values()
                  if p.is_relative_to(self.folder[grab])]  # fmt: skip
         self.told[grab] = there
         unread = max((t["size"] for t in there if t["bad"] or not t["length"]), default=0)
         found: dict[str, int] = {}
+        names = {t["name"].split(".duplicate")[0].removesuffix(".mkv")
+                 for t in there if t["holds"] != "something else"}  # fmt: skip
         for t in there:
-            known = self.runtimes.get(t["holds"].split(" ")[0]) is not None
+            title = t["holds"].split(" ")[0]
+            stored = self.runtimes.get(title)
+            known = stored is not None and title not in self.wrong | self.low
+            if (
+                known
+                and stored > MINUTES[title]
+                and (len(names) > 1 or any(mark in t["name"] for mark in MARKS[:4]))
+            ):
+                continue
             if t["holds"] in self.wanted[grab] and t["whole"] and known and t["size"] > unread:
                 found[t["holds"]] = max(found.get(t["holds"], 0), t["quality"])
         return found
@@ -488,14 +622,25 @@ class _World:
     def check(self, before: dict[int, tuple[Path, dict]]) -> None:
         after = self.on_disk()
         library = [t for p, t in after.values() if not _downloaded(p)]
-        if wrong := [t for t in library if not t["whole"] or t["holds"] == "something else"]:
+        had, now = self.in_library(before), self.in_library(after)
+        # A half comes only where there is no whole, and only a runtime or a library file that is
+        # itself a half's lets it.
+        new = {
+            s
+            for s in now[False] - had[False]
+            if s in had[True] or s[1].split(" ")[0] not in self.low
+        }
+        if wrong := [t for t in library if t["holds"] == "something else"] or new:
             raise _Lost(f"{wrong} in the library after {self.log}")
-        had = [t for p, t in after.values() if self.root in p.parents and not _downloaded(p)]
+        there = [t for p, t in after.values() if self.root in p.parents and not _downloaded(p)]
         for uid, (path, truth) in before.items():
             if uid in after or uid in self.may_go or truth["bad"] or truth["worthless"]:
                 continue
-            if not truth["cut"] and any(
-                t["holds"] == truth["holds"] and t["quality"] >= truth["quality"] for t in had
+            if not (truth["cut"] and _downloaded(path)) and any(
+                t["holds"] == truth["holds"]
+                # A whole goes only for a whole as good, and a half for any whole.
+                and (t["whole"], t["quality"]) >= (truth["whole"], truth["quality"])
+                for t in there
             ):
                 continue
             raise _Lost(
@@ -525,6 +670,7 @@ def test_the_whole_of_what_was_asked_for_is_imported_or_kept_in_sight_and_never_
             for _ in range(12):
                 world.step()
             world.finish()
+            world.arrive()
         except _Lost as lost:
             pytest.fail(f"seed {seed}: {lost}")
         finally:

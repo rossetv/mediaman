@@ -20,7 +20,10 @@ from __future__ import annotations
 import re
 
 from mediaman.domain.engine.api import RejectionKind
+from mediaman.domain.engine.decide.candidate import ids_agree
+from mediaman.domain.engine.decide.rank import name_key
 from mediaman.domain.engine.decide.types import Candidate, Reason, Refusal, TitleContext, Verdict
+from mediaman.domain.engine.decide.whose import length_would_tell
 from mediaman.domain.engine.release.parse_movie import normalise_title
 from mediaman.domain.engine.release.parse_tv import normalize_title
 from mediaman.domain.engine.release.parsed import unfit_after
@@ -87,11 +90,13 @@ def _identity(candidate: Candidate, ctx: TitleContext) -> Refusal | None:
         return Refusal(_PROFILE, "its name could not be read", Reason.UNPARSED)
     # An id the indexer tags the post with beats its name either way: it stands in for a
     # name that does not match, and a different one refuses a name that does.
-    ids = _ids_agree(candidate, ctx)
+    ids = ids_agree(candidate.item, ctx.unit.kind, ctx.tmdb_id, ctx.tvdb_id, ctx.imdb_id)
     if ids is None:
         ids = _title_matches(candidate, ctx)
     if not ids:
         return Refusal(_PROFILE, "it is another title", Reason.WRONG_TITLE)
+    if (other := candidate.whose.other) and ctx.show:
+        return Refusal(_PROFILE, f"it is {other.label}, not {ctx.show.label}", Reason.WRONG_TITLE)
     if ctx.unit.kind == "movie":
         return None
     if not candidate.episode_ids:
@@ -123,33 +128,6 @@ def _title_matches(candidate: Candidate, ctx: TitleContext) -> bool:
     if year >= _EARLIEST_YEAR:
         offered |= {t + str(year) for t in offered}
     return bool(known & offered)
-
-
-def _ids_agree(candidate: Candidate, ctx: TitleContext) -> bool | None:
-    """Whether the ids the indexer tags the post with are the title's own: True when one is,
-    False when it carries ids for what the title has ids for and none is, None when no id of a
-    kind both sides have is there to compare.
-
-    For a show only a TVDB id that differs refuses: indexers tag a post of one episode with
-    that episode's own IMDb or TMDB id, which is not the show's.
-    """
-    item = candidate.item
-    tv = ctx.unit.kind == "tv"
-    # (theirs, ours, whether a difference refuses)
-    pairs = [
-        (item.tmdbid, ctx.tmdb_id, not tv),
-        (item.tvdbid, ctx.tvdb_id, True) if tv else (None, None, False),
-        (_imdb_number(item.imdbid), _imdb_number(ctx.imdb_id), not tv),
-    ]
-    compared = [(theirs, ours, refuses) for theirs, ours, refuses in pairs if theirs and ours]
-    if any(theirs == ours for theirs, ours, _ in compared):
-        return True
-    return False if any(refuses for *_, refuses in compared) else None
-
-
-def _imdb_number(imdb_id: str | None) -> int | None:
-    digits = re.fullmatch(r"(?:tt)?0*(\d+)", (imdb_id or "").strip(), re.IGNORECASE)
-    return int(digits.group(1)) if digits else None
 
 
 # --- The release itself ---------------------------------------------------
@@ -233,7 +211,8 @@ def _wanted(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
 
 
 def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
-    """Every file it would replace must be worth replacing (Sonarr's season pack rule "all")."""
+    """Every file it would replace must be worth replacing (Sonarr's season pack rule "all"), and
+    none is by the release it came from, whatever is stored of it: that would bring it back."""
     offered = Standing(
         quality=candidate.quality,
         revision=candidate.revision,
@@ -242,14 +221,23 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
     )
     for slot in _slots(candidate, ctx):
         current = ctx.standings.get(slot)
-        if current is None or (
-            slot not in ctx.stopped
-            and is_upgrade(ctx.merged, current, offered, series_type=ctx.series_type)
-        ):
+        if current is None:
+            continue
+        if current.left_alone:
+            text = "whether the file there is this show's is a person's to say"
+            return [Refusal(RejectionKind.EXISTING_FILE, text, Reason.NOT_AN_UPGRADE)]
+        own = name_key(current.release_name or "") == name_key(candidate.name)
+        stopped = slot in ctx.stopped
+        better = is_upgrade(ctx.merged, current, offered, series_type=ctx.series_type)
+        if better and not stopped and not own and not _cannot_tell(candidate, ctx):
             continue
         text = "it is no better than the file already there"
-        if slot in ctx.stopped:
+        if stopped:
             text = "a person stopped another copy of the file already there"
+        elif own:
+            text = "it is the release the file already there came from"
+        elif better:
+            text = "it may be of another show of that name, which nothing in it would tell"
         elif current.score >= PREFERRED_LANGUAGE_SCORE > offered.score:
             text = "it is not in the preferred language, as the file already there is"
         elif (
@@ -261,6 +249,15 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
             text = "a repack from another group than the file already there"
         return [Refusal(RejectionKind.EXISTING_FILE, text, Reason.NOT_AN_UPGRADE)]
     return []
+
+
+def _cannot_tell(candidate: Candidate, ctx: TitleContext) -> bool:
+    """Whether the release may be a namesake's as well as this show's, and the length of the video
+    would not show it to be the namesake's: no file is given up for one."""
+    if ctx.show is None or not candidate.whose.among:
+        return False
+    places = [(e.season, e.number) for e in ctx.episodes if e.id in candidate.episode_ids]
+    return not length_would_tell(ctx.show, places, candidate.whose.among)
 
 
 def _same_group(a: Standing, b: Standing) -> bool:

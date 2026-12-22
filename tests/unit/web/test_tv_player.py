@@ -206,8 +206,9 @@ def test_a_phone_taking_over_is_told_and_the_tv_comes_back_to_the_same_screen() 
         "<b>tobias</b> sent <em>Dune &#60;Part Two&#62;</em> from their phone"
     )
     # The app's screens are out of the page while the film plays.
-    assert out["during"]["page"] == "tv-page" and not out["during"]["up"]
-    assert out["page"] == "is-app" and out["up"] and out["top"] == "detail"
+    assert "tv-page" in out["during"]["page"].split() and not out["during"]["up"]
+    assert set(out["page"].split()) == {"tv-still", "is-app"}
+    assert out["up"] and out["top"] == "detail"
     assert out["focused"] and out["refocused"] == out["focused"]
 
 

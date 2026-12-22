@@ -322,7 +322,11 @@ def retry(
     for entry in entries:
         guid = entry.get("guid")
         if guid is not None and state.is_blocklisted(
-            conn, row["kind"], str(entry["release_title"]), guid=str(guid)
+            conn,
+            row["kind"],
+            str(entry["release_title"]),
+            guid=str(guid),
+            title_id=row["title_id"],
         ):
             continue
         added.append(
@@ -606,7 +610,13 @@ def _create(
     where = {
         "plex_library_id": library["plex_library_id"],
         "root_folder_id": library["root_folder_id"],
-        "path": _folder_name(key, info.title, info.year),
+        "path": store.free_folder(
+            conn,
+            library["root_folder_id"],
+            _folder_name(key, info.title, info.year),
+            info.year,
+            key.tmdb_id,
+        ),
         "year": info.year,
         "imdb_id": info.imdb_id,
         "original_language": info.original_language,

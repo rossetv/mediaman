@@ -5,10 +5,10 @@ added the job. Names are never trusted for this: two releases can share one, and
 else added has no tracking id at all.
 
 Choosing the files is a pure decision over the files found and how long they run. A video is
-the whole of a film or episode when it runs about as long as that does, whatever its name says,
-and is never taken for it when it does not (Videos.whole). Its name is read only where no length
-can tell, and then any doubt leaves it for a person: half a film filed as the film would replace
-a whole one.
+the whole of a film or episode when it runs nearly as long as that does, whatever its name says,
+and never when it runs far shorter, unless what is known of that is wrong (Videos.whole). In
+between, and where no length can tell, its name and the files beside it count too, and any doubt
+leaves it for a person: half a film filed as the film would replace a whole one.
 
 The extras rules are adapted from Sonarr (https://github.com/Sonarr/Sonarr),
 MediaFiles/DiskScanService.cs, Copyright (c) Team Sonarr, GPL-3.0.
@@ -22,12 +22,22 @@ import sqlite3
 import stat
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from functools import cache
 from pathlib import Path
 
 from mediaman.domain.engine.clients.base import DownloadJob
+from mediaman.domain.engine.decide.whose import (
+    Place,
+    Says,
+    Show,
+    Whose,
+    fits,
+    runs_as,
+    twice,
+    whose_name,
+)
 from mediaman.domain.engine.importing.sample import (
     NotAVideo,
     RuntimeReader,
@@ -36,6 +46,7 @@ from mediaman.domain.engine.importing.sample import (
     read_runtime,
 )
 from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library.namesakes import load_show, namesakes
 from mediaman.domain.engine.release.parse_tv import ParsedSeries, parse_series
 from mediaman.domain.engine.release.parsed import ParsedRelease, parse_release
 from mediaman.domain.engine.release.quality import Kind, rank
@@ -53,6 +64,10 @@ MAX_ENTRIES = 5000
 #: The share of a film's or episode's runtime that a video of the whole of it runs at least. An
 #: episode's runtime is often its slot with the adverts, 60 minutes for 42; a half runs near 50%.
 WHOLE = 0.65
+#: The share from which a video is the whole whatever its name says.
+SURE = 0.9
+#: How near each other the lengths of two videos of the same thing are.
+AGREES = 0.97
 
 _SKIPPED_FOLDERS = frozenset({"@eadir", "plex versions"})
 _EXTRAS_FOLDER = re.compile(
@@ -151,6 +166,10 @@ class GrabMatch:
     titles: tuple[str, ...] = ()
     #: How long the movie runs, in minutes; None when not known.
     minutes: int | None = None
+    #: The other shows known by the show's name and, where there are any, the show itself, with
+    #: what tells their episodes apart.
+    namesakes: tuple[Show, ...] = ()
+    show: Show | None = None
 
 
 @dataclass(frozen=True)
@@ -182,6 +201,14 @@ class Reason(StrEnum):
     DISC = "disc"
     #: Archives the client did not unpack.
     PACKED = "packed"
+    #: Shown by its length to be of another show of the same name: it goes with the folder.
+    OTHER_SHOW = "other_show"
+    #: It may be of another show of the same name.
+    WHOSE = "whose"
+    #: It runs as long as two episodes, and as one of another show of the same name.
+    TWICE = "twice"
+    #: What it would replace is to stay.
+    SPARED = "spared"
 
 
 @dataclass(frozen=True)
@@ -190,6 +217,8 @@ class Chosen:
     #: The episodes the file holds; several for a multi-episode file. Empty for a movie.
     episode_ids: tuple[int, ...] = ()
     movie_id: int | None = None
+    #: How long it runs; None when that cannot be read.
+    seconds: float | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -209,6 +238,9 @@ class Selection:
     skipped: tuple[Left, ...]
     #: The files, chosen or not, that nothing shows to be a video.
     unchecked: frozenset[Path] = frozenset()
+    #: The chosen files that may be another show's of the same name, for all their names and
+    #: lengths say.
+    unproved: frozenset[Path] = frozenset()
 
 
 # === Job match ===
@@ -259,6 +291,7 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
     series = conn.execute(
         "SELECT series_type FROM engine_series WHERE id = ?", (row["title_id"],)
     ).fetchone()
+    others = namesakes(conn, row["title_id"])
     return GrabMatch(
         grab_id,
         "tv",
@@ -284,6 +317,8 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
         ),
         series_type="standard" if series is None else series["series_type"],
         titles=titles,
+        namesakes=others,
+        show=load_show(conn, row["title_id"]) if others else None,
     )
 
 
@@ -432,17 +467,39 @@ def same_size(one: int, other: int) -> bool:
 # === How long each runs ===
 
 
+@dataclass(frozen=True)
+class Elsewhere:
+    """How long the same film, or the same episodes, run elsewhere, in seconds."""
+
+    #: In the library, by the episodes; None when it has none, or that cannot be told.
+    library: Callable[[tuple[int, ...]], float | None] = lambda _ids: None
+    #: In the library and in other downloads, for a file and the episodes it is taken to hold.
+    lengths: Callable[[VideoFile, tuple[int, ...]], Iterable[float]] = lambda _file, _ids: ()
+
+
+NOWHERE = Elsewhere()
+
+
 class Videos:
     """The videos *files* of the download of *grab*, each read once, and what each may be."""
 
-    def __init__(self, files: Sequence[VideoFile], grab: GrabMatch, read: RuntimeReader) -> None:
-        self.files, self._grab = files, grab
+    def __init__(
+        self,
+        files: Sequence[VideoFile],
+        grab: GrabMatch,
+        read: RuntimeReader,
+        elsewhere: Elsewhere = NOWHERE,
+    ) -> None:
+        self.files, self._grab, self._elsewhere = files, grab, elsewhere
         self._kind: Kind = "movie" if grab.kind == "movie" else "tv"
         self._read = read
         self._read_already: dict[Path, float | NotAVideo | None] = {}
+        self.whole = cache(self._whole)
         self.check = cache(self._check)
         self.claim = cache(self._claim_of)
+        self.whose = cache(self._whose_of)
         self._parsed = cache(self._parse)
+        self._series = cache(lambda name: parse_series(name, grab.series_type))
 
     def _length_of(self, path: Path) -> float | None:
         if path not in self._read_already:
@@ -461,6 +518,76 @@ class Videos:
             return self._length_of(file.path) or None
         except NotAVideo:
             return None
+
+    # --- Whose it is, where shows share a name ---
+
+    def other_show(self, file: VideoFile) -> Left | None:
+        """*file* as left out, when it is another show's of the same name or may well be: by its
+        own name or, where that says nothing, by the release's, and by how long it runs. A length
+        alone says nothing while another video in the download runs as this show's does."""
+        ours = self._grab.show
+        if ours is None:
+            return None
+        said = self.whose(file)
+        if said.says is Says.OURS:
+            return None
+        runs = f"it runs {round((self.length(file) or 0) / 60)} minutes"
+        if said.says is Says.OTHER and (other := said.other):
+            by_length = self._runs_as(file, ours, other, named=True)
+            if by_length is Says.OTHER:
+                return Left(file, Reason.OTHER_SHOW, f"{other.label}, not {ours.label}")
+            told = (
+                f"but {runs}, as this does" if by_length is Says.OURS else "and nothing else tells"
+            )
+            return Left(file, Reason.WHOSE, f"its name says {other.label}, {told}")
+        for other in said.among:
+            if any(self._runs_as(f, ours, other) is Says.OURS for f in self.files if f != file):
+                continue
+            if self._runs_as(file, ours, other) is Says.OTHER:
+                return Left(file, Reason.OTHER_SHOW, f"{other.label}, not {ours.label}")
+            mine, theirs = self._places(file)
+            if twice(self.length(file), ours, mine) and fits(self.length(file), other, theirs):
+                why = f"{runs}, so it may hold two episodes, or be {other.label}"
+                return Left(file, Reason.TWICE, why)
+        return None
+
+    def unproved(self, file: VideoFile) -> bool:
+        """Whether neither the names nor the length show *file* to be this show's, where another
+        has its name."""
+        ours, said = self._grab.show, self.whose(file)
+        return ours is not None and not all(
+            self._runs_as(file, ours, other) is Says.OURS for other in said.among
+        )
+
+    def _places(self, file: VideoFile) -> tuple[list[Place], set[Place]]:
+        """Where the episodes *file* is taken to hold are in the show, and where a namesake has
+        those the names give."""
+        ids = self.episodes(file)
+        mine = [(e.season, e.number) for e in self._grab.episodes if not ids or e.id in ids]
+        for parsed in (self._series(file.path.name), self._series(self._grab.release_title)):
+            if theirs := {(s, n) for s in parsed.seasons for n in parsed.episodes}:
+                return mine, theirs
+        return mine, set(mine)
+
+    def _whose_of(self, file: VideoFile) -> Whose:
+        ours, others = self._grab.show, self._grab.namesakes
+        if ours is None:
+            return Whose()
+        places = self._places(file)[0]
+        release = self._series(self._grab.release_title)
+        said = Whose(Says.NOTHING, among=others)
+        if not release.unparsed:
+            said = whose_name(release, ours, places, others)
+        named = self._series(file.path.name)
+        if not named.unparsed:
+            own = whose_name(named, ours, places, others)
+            if own.says in (Says.OURS, Says.OTHER):
+                return own
+        return said
+
+    def _runs_as(self, file: VideoFile, ours: Show, other: Show, *, named: bool = False) -> Says:
+        mine, theirs = self._places(file)
+        return runs_as(self.length(file), ours, mine, other, theirs, named=named)
 
     def _claim_of(self, file: VideoFile) -> tuple[int, ...] | Reason | None:
         """The grab's episodes the file's name gives (see _claim); None for a film's."""
@@ -486,20 +613,85 @@ class Videos:
         known = [minutes for minutes in each if minutes]
         return sum(known) if known and len(known) == len(each) else None
 
-    def whole(self, file: VideoFile) -> bool | None:
-        """Whether *file* runs as long as the whole of what it is taken to hold; None when no
-        runtime is known, or the file's length cannot be read."""
-        minutes, length = self._minutes(file), self.length(file)
-        return length >= WHOLE * 60 * minutes if minutes and length else None
+    def _whole(self, file: VideoFile) -> bool | None:
+        """Whether *file* runs as long as the whole of what it is taken to hold; None when nothing
+        says how long that runs, or the file's length cannot be read.
+
+        One far shorter than what the library has of it never is, as the stored runtime may be
+        wrong. One that runs nearly the longer of the two is, whatever its name says. One that only
+        runs most of that is unless something shows it to be a part (_may_be_whole): an episode
+        without its adverts, or a disc of a longer cut. So is a shorter one that runs as long as
+        the same thing does elsewhere."""
+        expected, length = self._expected(file), self.length(file)
+        if length and length < WHOLE * self._in_library(file):
+            return False
+        if not expected or not length:
+            return None
+        if length >= SURE * expected:
+            return True
+        ids = self.episodes(file)
+        return self._may_be_whole(file) and (
+            length >= WHOLE * expected
+            or any(
+                min(length, other) >= AGREES * max(length, other)
+                for other in self._elsewhere.lengths(file, ids)
+            )
+        )
+
+    def _expected(self, file: VideoFile) -> float | None:
+        """How long the whole of what *file* is taken to hold runs, in seconds: the longer of the
+        stored runtime and the library's file of it, since either may be too short."""
+        ids = self.episodes(file)
+        had = self._elsewhere.library(ids) if ids or self._kind == "movie" else None
+        return max((self._minutes(file) or 0) * 60.0, had or 0.0) or None
+
+    def _in_library(self, file: VideoFile) -> float:
+        """How long the library's files of what *file* is taken to hold run, in seconds: of each
+        episode it has a file of alone, where it has not them all. 0 for none that can be read."""
+        ids, library = self.episodes(file), self._elsewhere.library
+        if self._kind == "movie":
+            return library(ids) or 0.0
+        return library(ids) or sum(library((episode,)) or 0.0 for episode in ids)
+
+    def _may_be_whole(self, file: VideoFile) -> bool:
+        """Whether nothing in the download shows a file whose length can be read to be a part: a
+        part number no title has, or another video of the same thing that is far longer, or not
+        far smaller, which may be its other half unless this is a later posting of it."""
+        length, ids = self.length(file) or 0, self.episodes(file)
+
+        def against(other: VideoFile) -> bool:
+            if self.episodes(other) != ids or copy_name(other) == copy_name(file):
+                return False
+            return length < WHOLE * (self.length(other) or 0) or (
+                other.size * 3 >= file.size
+                and not self._parsed(other).revision < self._parsed(file).revision
+            )
+
+        return not self._numbers_a_part(file) and not any(map(against, self.files))
+
+    def lone_short(self, file: VideoFile) -> bool:
+        """Whether *file* is left for its length alone, so that another of its length would show
+        the stored runtime to be wrong."""
+        return (
+            self.whole(file) is False
+            and self.check(file) is not SampleResult.SAMPLE
+            and self.aside(file) is None
+            and self._may_be_whole(file)
+        )
 
     def short(self, file: VideoFile) -> str:
         """How *file* falls short of the whole, for a person; empty when nothing says it does."""
         if self.whole(file) is not False:
             return ""
-        return f"it runs {round((self.length(file) or 0) / 60)} of {self._minutes(file)} minutes"
+        length = self.length(file) or 0
+        expected = max(self._expected(file) or 0, self._in_library(file))
+        part = ", so it may be only a part" if length >= WHOLE * expected else ""
+        return f"it runs {round(length / 60)} of {round(expected / 60)} minutes{part}"
 
     def _check(self, file: VideoFile) -> SampleResult:
         """Whether *file* runs too short to be anything the grab is for, or is no video."""
+        if self.whole(file):
+            return SampleResult.NOT_SAMPLE
         ids = self.episodes(file)
         episodes = [e for e in self._grab.episodes if e.id in ids] or self._grab.episodes
         known = [e.minutes for e in episodes if e.minutes]
@@ -549,13 +741,15 @@ class Videos:
 
     def _worth(self, file: VideoFile) -> tuple[object, ...]:
         """What orders videos that are each the whole: one that names its episode, then the later
-        posting, one not in a folder of extras, the better quality and the larger."""
+        posting, one not in a folder of extras, the better quality, by the release's name where
+        its own says none, and the larger."""
         parsed = self._parsed(file)
+        release = parse_release(self._grab.release_title, self._kind)
         return (
             self.claim(file) is not None,
             parsed.revision,
             not _EXTRAS_FOLDER.search(file.relative),
-            rank(self._kind, parsed.quality) or 0,
+            rank(self._kind, parsed.quality) or rank(self._kind, release.quality) or 0,
             file.size,
         )
 
@@ -724,7 +918,11 @@ def _grouped(
 
 
 def select_files(
-    files: Sequence[VideoFile], grab: GrabMatch, *, read: RuntimeReader = read_runtime
+    files: Sequence[VideoFile],
+    grab: GrabMatch,
+    *,
+    read: RuntimeReader = read_runtime,
+    elsewhere: Elsewhere = NOWHERE,
 ) -> Selection:
     """Which of a finished job's *files* to import, and the episodes or movie each holds.
 
@@ -739,12 +937,14 @@ def select_files(
     When nothing is chosen, the samples and extras are flagged too, so a job never ends
     with nothing imported and nothing to look at.
     """
-    videos = Videos(files, grab, read)
+    videos = Videos(files, grab, read, elsewhere)
     skipped: list[Left] = []
     flagged: list[Left] = []
     kept: list[VideoFile] = []
     for file in files:
-        if aside := videos.aside(file):
+        if other := videos.other_show(file):
+            flagged.append(other)
+        elif aside := videos.aside(file):
             skipped.append(Left(file, aside))
         elif videos.check(file) is SampleResult.SAMPLE:
             skipped.append(Left(file, Reason.SAMPLE))
@@ -763,11 +963,19 @@ def select_files(
     twice = [f for f in best if any(held[e] > 1 for e in videos.episodes(f))]
     flagged += [Left(f, Reason.SAME_EPISODE) for f in twice]
     chosen = tuple(
-        Chosen(f, videos.episodes(f), grab.movie_id if grab.kind == "movie" else None)
+        Chosen(
+            f,
+            videos.episodes(f),
+            grab.movie_id if grab.kind == "movie" else None,
+            videos.length(f),
+        )
         for f in best
         if f not in twice
     )
     if not chosen:
         return Selection((), tuple(flagged + skipped), ())
     unchecked = (f.path for f in best if videos.check(f) is SampleResult.UNCHECKED)
-    return Selection(chosen, tuple(flagged), tuple(skipped), frozenset(unchecked))
+    unproved = (f.path for f in best if videos.unproved(f))
+    return Selection(
+        chosen, tuple(flagged), tuple(skipped), frozenset(unchecked), frozenset(unproved)
+    )

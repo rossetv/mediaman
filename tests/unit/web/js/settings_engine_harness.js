@@ -34,7 +34,8 @@ async function page(answers) {
   doc.body.appendChild(build(doc, ['div', { class: 'setg-pg' },
     ['div', { id: 'engm-profile-list' }], ['div', { id: 'engm-library-list' }],
     ['div', { id: 'engm-root-list' }], ['div', { id: 'engm-mapping-list' }],
-    ['div', { id: 'engm-naming' }], ['div', { id: 'engm-review-list' }]]));
+    ['div', { id: 'engm-naming' }], ['div', { id: 'engm-review-list' }],
+    ['div', { id: 'engm-others-card' }, ['div', { id: 'engm-others-list' }]]]));
   const heard = [];
   doc.addEventListener = (type, fn) => { if (type === 'mm:you-shown') heard.push(fn); };
   const calls = [];
@@ -320,6 +321,20 @@ const scenarios = {
     await openShow(p);
     await p.press(p.doc.querySelector('#engm-review-list'), 'Keep');
     return { posted: p.calls.filter((c) => c[0] === 'POST') };
+  },
+  async otherShows() {
+    const file = (id, asks) => ({ file_id: id, series_title: 'Example Show', season_number: 1, episode_number: id,
+      title: 'Pilot', reason: 'This is Example Show (2024), not Example Show.', asks });
+    const p = await page({ ...BASE, 'GET /api/engine/numbering-review': { episodes: [], others: [file(1, false), file(2, true)] },
+      'POST /api/engine/other-shows/1': { ok: true }, 'POST /api/engine/other-shows/2': { ok: true } });
+    await p.shown('settings/media');
+    const list = p.doc.querySelector('#engm-others-list');
+    const buttons = () => list.querySelectorAll('.engm-ep').map((li) => li.querySelectorAll('button').map((b) => b.textContent));
+    const before = buttons();
+    await p.press(list, 'Replace');
+    const after = buttons();
+    await p.press(list, 'Keep');
+    return { before, after, left: list.querySelectorAll('.engm-ep').length, posted: p.calls.filter((c) => c[0] === 'POST') };
   },
   async takenNumber() {
     const p = await page({ ...BASE, 'GET /api/engine/numbering-review': { episodes: [EPISODE] },

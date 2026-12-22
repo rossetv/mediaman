@@ -29,7 +29,7 @@ from functools import partial
 from pathlib import Path
 from typing import NamedTuple
 
-from mediaman.domain.engine.api import NO_ROOM, DiskUse
+from mediaman.domain.engine.api import NO_ROOM, DiskUse, OldFile
 from mediaman.domain.engine.clients.base import (
     ClientCategory,
     DownloadClient,
@@ -161,6 +161,7 @@ def still_to_write(
     reads: DiskReads[tuple[DiskUse, ...]] = DiskReads(len(looks))
     # Before the targets: a copy that ends in between then has its target.
     parts = _parts(looks.values())
+    olds = _old_files(conn)
     found: dict[str, tuple[DiskUse, ...] | None] = dict.fromkeys(stuck, ())
     for ref, (grab, steps) in looks.items():
         if grab["root"] not in libraries:
@@ -171,10 +172,73 @@ def still_to_write(
             if steps
             else partial(_client_uses, grab, jobs.get(ref), client, mapper, libraries)
         )
-        found[ref] = reads.read(ref, lambda _ref, measure=measure: measure())  # type: ignore[misc]
+        old = [] if _stays(grab) else olds[grab["id"]]
+        found[ref] = reads.read(
+            ref,
+            lambda _ref, measure=measure, old=old, root=grab["root"], steps=steps: (  # type: ignore[misc]
+                _replacing(measure(), old, root, steps)
+            ),
+        )
     _take_off_parts(looks, found, parts)
     now = _looks(conn)
     return {ref: uses for ref, uses in found.items() if now.get(ref) == every[ref]}
+
+
+def _old_files(conn: sqlite3.Connection) -> dict[int, list[tuple[str, bool]]]:
+    """By grab, the path of each current file of what it brings that is not its own, and whether
+    it holds an episode the grab does not bring."""
+    found: dict[int, list[tuple[str, bool]]] = defaultdict(list)
+    for grab, path, shared in conn.execute(
+        "SELECT g.id, r.path || '/' || t.path || '/' || f.relative_path, 0 FROM engine_grabs g"
+        " JOIN engine_movies t ON g.kind = 'movie' AND t.id = g.title_id"
+        " JOIN engine_movie_files f ON f.id = t.file_id"
+        " JOIN engine_root_folders r ON r.id = t.root_folder_id"
+        f" WHERE g.state IN ({_ACTIVE_MARKS}) AND f.imported_from_grab_id IS NOT g.id"
+        " UNION SELECT g.id, r.path || '/' || t.path || '/' || f.relative_path,"
+        "  EXISTS (SELECT 1 FROM engine_episodes o WHERE o.file_id = f.id AND o.id NOT IN"
+        "   (SELECT episode_id FROM engine_grab_items WHERE grab_id = g.id AND active = 1"
+        "    AND episode_id IS NOT NULL))"
+        " FROM engine_grabs g"
+        " JOIN engine_series t ON g.kind = 'tv' AND t.id = g.title_id"
+        " JOIN engine_grab_items i ON i.grab_id = g.id AND i.active = 1"
+        " JOIN engine_episodes e ON e.id = i.episode_id"
+        " JOIN engine_episode_files f ON f.id = e.file_id"
+        " JOIN engine_root_folders r ON r.id = t.root_folder_id"
+        f" WHERE g.state IN ({_ACTIVE_MARKS}) AND f.imported_from_grab_id IS NOT g.id",
+        (*_ACTIVE, *_ACTIVE),
+    ):
+        if path is not None:
+            found[grab].append((posixpath.normpath(path), bool(shared)))
+    return found
+
+
+def _replacing(
+    uses: tuple[DiskUse, ...],
+    old: Sequence[tuple[str, bool]],
+    root: str,
+    steps: Sequence[sqlite3.Row],
+) -> tuple[DiskUse, ...]:
+    """*uses*, that of the library's disk with those of the *old* files that are there."""
+    if not uses or not old:
+        return uses
+    aside = {s["target_path"]: s["temp_path"] for s in steps if s["temp_path"]}
+    found = []
+    for path, shared in old:
+        # One the new file takes the name of is moved aside just before it does.
+        moved = aside.get(path)
+        try:
+            info = os.lstat(moved if moved and os.path.lexists(moved) else path)
+        except FileNotFoundError:
+            continue
+        doubt = ""
+        if shared:
+            doubt = "it holds an episode that stays"
+        elif not stat.S_ISREG(info.st_mode) or info.st_nlink > 1:
+            doubt = "it is linked"
+        elif not same_mount(posixpath.dirname(path), root):
+            doubt = "it is on another disk"
+        found.append(OldFile(path, info.st_blocks * _BLOCK, doubt))
+    return (replace(uses[0], replaces=tuple(found)), *uses[1:])
 
 
 def library_disks(conn: sqlite3.Connection) -> dict[str, str]:

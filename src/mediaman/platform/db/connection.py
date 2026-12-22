@@ -211,6 +211,11 @@ _ADDED_COLUMNS = (
     # 1 while nothing is to take the file's place by itself: a person stopped a copy of it.
     ("engine_movie_files", "upgrades_stopped", "INTEGER NOT NULL DEFAULT 0"),
     ("engine_episode_files", "upgrades_stopped", "INTEGER NOT NULL DEFAULT 0"),
+    # The show of the same name a file turned out to be of, and what is done about it.
+    ("engine_episode_files", "other_show", "TEXT"),
+    ("engine_episode_files", "other_show_state", "TEXT"),
+    # How long the file runs, read once where that may tell two shows of one name apart.
+    ("engine_episode_files", "length_seconds", "REAL"),
 )
 
 # Not in SCHEMA, which runs before an older table has these columns.
@@ -229,6 +234,8 @@ CREATE INDEX IF NOT EXISTS idx_audit_log_actor_id_created
     ON audit_log(actor_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_audit_log_action_created
     ON audit_log(action, created_at);
+CREATE INDEX IF NOT EXISTS idx_engine_episode_files_other_show
+    ON engine_episode_files(other_show_state) WHERE other_show_state IS NOT NULL;
 CREATE TRIGGER IF NOT EXISTS tv_people_viewer_left
 AFTER DELETE ON tv_people
 BEGIN
