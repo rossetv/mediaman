@@ -107,6 +107,8 @@
 @media (min-width: 900px) {
   .adm-card { display: block; }
   .adm-one { display: none; }
+  /* Under the rating buttons, which stand over it there. */
+  .ttl__main:has(> :is(.rate, .ttl__rate-skel)) + .adm-side { margin-top: 90px; }
 }
 
 /* Up from the foot of a phone, over a dim page, on solid glass as every sheet there. */
