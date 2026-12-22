@@ -15,6 +15,7 @@ from typing import NamedTuple
 
 from mediaman.domain.engine.library import presence
 from mediaman.domain.engine.library.presence import has_titles as has_titles
+from mediaman.domain.library.scanner.repository.settings import read_delete_allowed_roots_setting
 from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.platform.storage.disk_usage import is_same_disk
 from mediaman.platform.storage.mounts import disk_key
@@ -47,6 +48,8 @@ _reads: DiskReads[_Reading | str] = DiskReads(16)
 # the answer holds until the title's files or its last scan change.
 _links: dict[str, tuple[object, bool]] = {}
 _link_reads: DiskReads[bool] = DiskReads(4)
+_now_reads: DiskReads[int] = DiskReads(16, keeps=False)
+_root_reads: DiskReads[bool] = DiskReads(16, keeps=False)
 
 
 def _has_links(path: str) -> bool:
@@ -89,11 +92,33 @@ def linked_titles(
     }
 
 
-def linked_now(disk_key: str, paths: Sequence[str]) -> bool | None:
-    """Whether any of *paths* has other links, read afresh within a deadline; None when it is
-    not read in time."""
-    key = f"{disk_key}\0now\0" + "\0".join(sorted(paths))
-    return _link_reads.read(key, lambda _: _any_linked(paths))
+def frees_now(disk_key: str, paths: Sequence[str]) -> int | None:
+    """The bytes the files at *paths* free if they go now, read afresh within a deadline. None
+    when that is not read in time, or one has another link or lies where mediaman may not write."""
+
+    def read(_: str) -> int:
+        freed = 0
+        for path in dict.fromkeys(paths):
+            try:
+                found = os.lstat(path)
+            except FileNotFoundError:
+                continue
+            if stat.S_ISREG(found.st_mode):
+                if _has_links(path) or not os.access(os.path.dirname(path), os.W_OK | os.X_OK):
+                    raise PermissionError(path)
+                freed += found.st_size
+        return freed
+
+    return _now_reads.read(disk_key, read)
+
+
+def answering_roots(conn: sqlite3.Connection) -> list[str]:
+    """The folders mediaman may delete from but those that hang: every one of them is looked at
+    before a file goes from any, so that one would hold up the evictor on all the disks."""
+    roots = read_delete_allowed_roots_setting(conn, quiet=True)
+    # One that is missing answers too; what lies below it is refused as ever.
+    answers = _root_reads.read_all(dict.fromkeys(roots), lambda root: os.path.isdir(root) or True)
+    return [root for root in roots if answers[root]]
 
 
 @dataclass(frozen=True)

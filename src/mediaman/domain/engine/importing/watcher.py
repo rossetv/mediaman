@@ -10,8 +10,10 @@ job goes to the injected import callable, and once its import is recorded and sa
 in the folder may be missed (run.Folder), the folder and the client's history entry are removed. A failed
 download blocklists its release and grabs the next one (engine.failures), and its folder and
 history entry are removed. A failed download that left a video nobody could place is held
-with its folder, for a person to drop. A job the client reports as deleted by hand cancels a
-grab not yet downloaded. A job the client merely lacks on every read for ``VANISHED_SECONDS``
+with its folder, for a person to drop; one an upgrade nobody asked for left is removed, and so
+are all but the newest ``KEPT_COPIES`` of a film or set of episodes.
+A job the client reports as deleted by hand cancels a grab not yet downloaded.
+A job the client merely lacks on every read for ``VANISHED_SECONDS``
 is no proof of that (its history may have expired while the engine was off, or the client
 restarted empty): its folder is looked for under the client's category folders, and imported
 when found, if the client keeps downloads still on their way elsewhere; otherwise the grab is
@@ -64,6 +66,7 @@ import contextlib
 import functools
 import json
 import logging
+import math
 import os
 import sqlite3
 import threading
@@ -77,7 +80,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
 from mediaman.domain.engine import failures, news_server, restart, state
-from mediaman.domain.engine.api import NO_ROOM
+from mediaman.domain.engine.api import NO_ROOM, TakenOut
 from mediaman.domain.engine.clients.base import (
     ClientCategory,
     DownloadClient,
@@ -89,6 +92,7 @@ from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.failures import (
+    CUT_SHORT,
     NO_VIDEO,
     NOT_A_VIDEO,
     NOTHING_TO_IMPORT,
@@ -100,6 +104,7 @@ from mediaman.domain.engine.importing.run import (
     CANNOT_READ,
     DISK_AWAY,
     KEPT_FOLDERS,
+    KEPT_SQL,
     NOT_AT,
     NOT_UNPACKED,
     Folder,
@@ -153,6 +158,13 @@ RETRY_SECONDS = 5.0
 MAX_RETRY_SECONDS = 600.0
 #: The longest a round waits for a download's files to go.
 REMOVE_SECONDS = 2.0
+#: Seconds before a download the client could not finish, though every disk has room, is tried
+#: again there.
+FINISH_AGAIN_SECONDS = 3600.0
+#: How long the client may keep listing a stopped download it was told to remove, answering all the
+#: while, before it is said to refuse; it is then told again this often.
+REFUSES_SECONDS = 600.0
+ASK_AGAIN_SECONDS = 3600.0
 #: How long the client is read for the job of a send judged lost, though nothing else needs it
 #: read. When it is read later for something else, that job is looked for all the same.
 LATE_SECONDS = 3600.0
@@ -161,6 +173,8 @@ LATE_SECONDS = 3600.0
 STALL_SECONDS = 600.0
 #: Seconds between two runs of the tidy callable.
 TIDY_SECONDS = 3600.0
+#: The most downloads held for a video nobody could place, of one film or set of episodes.
+KEPT_COPIES = 3
 
 #: Why a grab whose job the client no longer lists, and whose folder is not found, is held.
 #: A grab held for it is still followed, and goes on if the client lists its job again.
@@ -187,6 +201,12 @@ _DISK_HOLDS = (
     f"{Failure.TARGET_FOLDER_MISSING}:%",
     f"{CANNOT_READ}: [Errno%",
 )
+# Why a grab failed whose folder holds nothing of worth.
+_NO_WHOLE_VIDEO = (NO_VIDEO, NOT_A_VIDEO, CUT_SHORT)
+# What the client says of a download it had no room to unpack, and of one it may have had none
+# to move or, a 7z, to unpack: of those only the free space tells.
+_UNPACK_FULL = "disk full"
+_MAY_BE_FULL = frozenset({_UNPACK_FULL, "move FAILURE", "unpack FAILURE"})
 
 HandOver = Callable[[DownloadJob, str], "Future[ImportResult]"]
 
@@ -253,6 +273,12 @@ class Watcher:
         self._missing: dict[str, float] = {}
         # Cancelled grabs whose job this process saw removed or gone, by tracking id.
         self._settled: set[str] = set()
+        # Those it was told to remove and still lists, by when it was first told since it last
+        # failed to answer; and those it will not remove, by when it was last told.
+        self._told: dict[str, float] = {}
+        self._refused: dict[str, float] = {}
+        # Held downloads left as they are until the next tidy, by tracking id.
+        self._stuck: set[str] = set()
         # The imports handed over and not yet cleaned up after, by tracking id.
         self._pending: dict[str, tuple[DownloadJob, Future[ImportResult]]] = {}
         # How many imports of a grab have raised in a row, and when it may be handed over next.
@@ -283,6 +309,8 @@ class Watcher:
         self._removals: dict[str, Future[Any]] = {}
         # The disks that did not answer: once one does, what was passed over there is seen to.
         self._silent: set[str] = set()
+        # When the client was last told to finish a grab's download again.
+        self._finished_again: dict[int, float] = {}
         # The finished downloads handed over only to have their folder looked through, and those
         # whose folder could not be judged yet.
         self._looking: set[str] = set()
@@ -298,8 +326,8 @@ class Watcher:
         self._run_tidy(conn)
         marks = ", ".join("?" for _ in _WATCHED)
         grabs = conn.execute(
-            "SELECT id, tracking_id, state, state_since, kind, release_title, client_job_id"
-            " FROM engine_grabs"
+            "SELECT id, tracking_id, state, state_since, kind, release_title, size_bytes,"
+            " client_job_id FROM engine_grabs"
             f" WHERE state IN ({marks}) OR (state = 'held' AND last_error = ?) ORDER BY id",
             (*_WATCHED, MISSING),
         ).fetchall()
@@ -312,16 +340,13 @@ class Watcher:
         if grabs or not self._recovered or stray or self._silent or late_soon:
             found = self._read_client(grabs)
             if found is None:
+                self._told.clear()
                 # The client's word is missing, not the grabs gone: keep asking quickly.
                 busy = sum(grab["state"] in _BUSY for grab in grabs)
             else:
                 queue, read = found
                 if read is not None:
-                    back = {
-                        disk
-                        for disk in list(self._silent)
-                        if not self._removing(disk) and self._answers(disk)
-                    }
+                    back = {disk for disk in list(self._silent) if self._is_back(disk)}
                     self._silent -= back
                     if back or not self._recovered:
                         self._recovered = True
@@ -350,6 +375,7 @@ class Watcher:
         self._retry_no_room(conn, found)
         self._retry_disk(conn, found)
         self._reap()
+        self._drop_kept(conn)
         # A look through old folders may run long, and nothing waits for it.
         return busy > 0 or bool(self._pending.keys() - self._looking)
 
@@ -412,6 +438,8 @@ class Watcher:
         if self._next_tidy is not None and 0 < self._next_tidy - now <= TIDY_SECONDS:
             return  # one further off was set before the clock was set back
         self._next_tidy = now + TIDY_SECONDS
+        # A disk may be back, or a client's job over.
+        self._stuck.clear()
         news_server.try_again(conn, now=_iso(now))
         if self._tidy is not None:
             try:
@@ -439,12 +467,40 @@ class Watcher:
 
     # --- the jobs of cancelled grabs ---------------------------------------------
 
-    def _stray(self, conn: sqlite3.Connection) -> list[tuple[str, str]]:
+    def taken_out(self, conn: sqlite3.Connection, tracking: str) -> TakenOut:
+        """What became of the job of the cancelled grab *tracking*, and so of its files."""
+        if tracking in self._refused:
+            return "refused"
+        there = tracking not in self._settled and any(
+            tracking == each for each, _ in self._cancelled(conn)
+        )
+        return "not yet" if there else "gone"
+
+    def past_is_known(self, conn: sqlite3.Connection) -> bool:
+        """Whether nothing a stopped download left may lie with the client unseen: it has
+        answered, and removed or refused to remove each. So it is with no client set up."""
+        if self._client_for() is None:
+            return True
+        return self._recovered and all(
+            self.taken_out(conn, tracking) != "not yet" for tracking, _ in self._cancelled(conn)
+        )
+
+    def refused(self) -> list[str]:
+        """The cancelled grabs whose job the client will not remove."""
+        return list(self._refused)
+
+    def _cancelled(self, conn: sqlite3.Connection) -> list[tuple[str, str]]:
         since = _iso(self._clock() - restart.STRAY_DAYS * 86400)
+        return restart.stray(conn, since=since)
+
+    def _stray(self, conn: sqlite3.Connection) -> list[tuple[str, str]]:
+        asked_since = self._clock() - ASK_AGAIN_SECONDS
         return [
             (tracking, at)
-            for tracking, at in restart.stray(conn, since=since)
-            if tracking not in self._settled and tracking not in self._pending
+            for tracking, at in self._cancelled(conn)
+            if tracking not in self._settled
+            and tracking not in self._pending
+            and self._refused.get(tracking, asked_since) <= asked_since
         ]
 
     def _sweep(
@@ -458,7 +514,7 @@ class Watcher:
         settled only on a round that read the history too and found its job in neither the
         queue nor the history (a job removed from the queue as it finished turns up in the
         history), and only once its cancel is older than ``SENDING_GRACE``, since an add on
-        its way may still land. A job the client keeps, refused, is not asked about again."""
+        its way may still land. A job the client keeps is asked about again now and then."""
         for tracking, at in stray:
             try:
                 self._sweep_one(conn, tracking, at, queue, history)
@@ -473,16 +529,27 @@ class Watcher:
         queue: dict[str, DownloadJob],
         history: dict[str, DownloadJob] | None,
     ) -> None:
+        now = self._clock()
         job = (history or {}).get(tracking) or queue.get(tracking)
         if job is not None:
             outcome = self._remove(job, "a cancelled grab's download")
-            if outcome in (cleanup.Outcome.REFUSED, cleanup.Outcome.KEPT):
-                self._settled.add(tracking)
+            folder = self._local(job)
+            if outcome is None or (folder is not None and _disk_of(folder) in self._silent):
+                # The client was not told to, for its own silence or its disk's: it refuses nothing.
+                self._told.pop(tracking, None)
+            elif (
+                outcome in (cleanup.Outcome.REFUSED, cleanup.Outcome.KEPT)
+                or now - self._told.setdefault(tracking, now) >= REFUSES_SECONDS
+            ):
+                self._told.pop(tracking, None)
+                self._refused[tracking] = now
             return
         since = parse_iso_utc(at)
-        over = since is None or self._clock() - since.timestamp() >= SENDING_GRACE
+        over = since is None or now - since.timestamp() >= SENDING_GRACE
         if history is not None and over and self._remove_dropped(conn, tracking, since):
             self._settled.add(tracking)
+            self._told.pop(tracking, None)
+            self._refused.pop(tracking, None)
 
     def _late(self, conn: sqlite3.Connection) -> list[sqlite3.Row]:
         return [g for g in restart.late(conn) if g["tracking_id"] not in self._settled]
@@ -535,6 +602,10 @@ class Watcher:
             return True
         try:
             job = self._on_disk(grab)
+            if job is None and any(
+                self._is_away(_disk_of(place)) for _, place in self._places(grab)
+            ):
+                return False
         except DownloadClientError as exc:
             logger.warning("download categories not read: %s", exc)
             return False
@@ -826,6 +897,8 @@ class Watcher:
         return after
 
     def _finished(self, conn: sqlite3.Connection, grab: sqlite3.Row, job: DownloadJob) -> str:
+        if job.status in (JobStatus.FAILED, JobStatus.WARNING) and self._lacked_room(grab, job):
+            return self._hold(conn, grab, f"{Failure.NO_ROOM}: NZBGet says {job.message}")
         if job.status is JobStatus.FAILED:
             if self._fail(conn, grab, job):
                 self._remove(job, "a failed download")
@@ -975,20 +1048,26 @@ class Watcher:
     ) -> None:
         """Hand over again each download held for nothing but want of room, once its folder
         has it. Only sizes are compared until then; a try that fails is made again only with
-        more free than it had. One the client lists no more is settled (_settle_unlisted). The
+        more free than it had. One the client itself had no room to finish is finished there
+        again. One the client lists no more is settled (_settle_unlisted). The
         history is this round's *read* of it, or is read no sooner than ``HISTORY_SECONDS``
         after the last read."""
+        unfinished: list[sqlite3.Row] = []
         due: list[tuple[sqlite3.Row, list[sqlite3.Row], int, bool]] = []
         for grab in conn.execute(
-            "SELECT id, tracking_id, state, kind, release_title, last_error FROM engine_grabs"
-            " WHERE state = 'held' AND our_fault = 1"
-            " AND (last_error LIKE ? OR last_error LIKE ?)",
-            (_NO_ROOM, f"{NOT_FINISHED}%"),
+            "SELECT id, tracking_id, state, kind, release_title, size_bytes, last_error"
+            " FROM engine_grabs WHERE state = 'held' AND our_fault = 1"
+            # The bare word of the client is how an earlier version held one.
+            " AND (last_error LIKE ? OR last_error LIKE ? OR last_error = ?)",
+            (_NO_ROOM, f"{NOT_FINISHED}%", _UNPACK_FULL),
         ).fetchall():
             if grab["tracking_id"] in self._pending:
                 continue
             waiting = _waiting_for_room(conn, grab["id"])
             if waiting is None:
+                continue
+            if not waiting:
+                unfinished.append(grab)
                 continue
             disks = self._disks(conn, grab["tracking_id"], waiting[0]["source_path"])
             if not all(map(self._answers, filter(None, disks))):
@@ -1006,7 +1085,7 @@ class Watcher:
             elif free <= self._tried_at_free.get(grab["id"], -1):
                 continue
             due.append((grab, waiting, free, short))
-        client = self._client_for() if due else None
+        client = self._client_for() if due or unfinished else None
         if client is None:
             return
         if read is not None and read[1] is not None:
@@ -1024,6 +1103,9 @@ class Watcher:
                 self._history_failed_at = now
                 return
             self._history_at = now
+        for grab in unfinished:
+            tracking = grab["tracking_id"]
+            self._finish_again(conn, client, grab, history.get(tracking) or queue.get(tracking))
         for grab, waiting, free, short in due:
             tracking = grab["tracking_id"]
             job = history.get(tracking)
@@ -1205,6 +1287,83 @@ class Watcher:
         library = _disk_of(path)
         return there(conn, library, self._ask("library", library, presence.look, afresh=True))
 
+    def _finish_again(
+        self,
+        conn: sqlite3.Connection,
+        client: DownloadClient,
+        grab: sqlite3.Row,
+        job: DownloadJob | None,
+    ) -> None:
+        """Have the client finish the *job* it had no room to, once there is room."""
+        if job is None:
+            self._say(conn, grab, MISSING)
+            return
+        if job.status in (JobStatus.WARNING, JobStatus.FAILED):
+            now = self._clock()
+            if now - self._finished_again.get(grab["id"], -math.inf) < FINISH_AGAIN_SECONDS:
+                return
+            if not set(job.message.split("; ")) <= _MAY_BE_FULL:
+                return
+            try:
+                # Asked just before: what is moved to a full disk is cut short, and lost.
+                if not self._room_to_finish(client, grab, job):
+                    return
+                client.finish_again(job)
+            except DownloadClientError as exc:
+                logger.warning("%s was not finished again: %s", grab["release_title"], exc)
+                return
+            self._finished_again[grab["id"]] = now
+        # The client is at it again, or done: the grab follows it there.
+        self._move(conn, grab, "downloading")
+
+    def _lacked_room(self, grab: sqlite3.Row, job: DownloadJob) -> bool:
+        """Whether what the client says of the *job* it did not finish comes of a full disk."""
+        said, client = set(job.message.split("; ")), self._client_for()
+        if not said <= _MAY_BE_FULL or _UNPACK_FULL in said or client is None:
+            return said <= _MAY_BE_FULL and _UNPACK_FULL in said
+        try:
+            return self._room_to_finish(client, grab, job) is False
+        except DownloadClientError as exc:
+            logger.warning("download client not read: %s", exc)
+            return False
+
+    def _room_to_finish(
+        self, client: DownloadClient, grab: sqlite3.Row, job: DownloadJob
+    ) -> bool | None:
+        """Whether the folder the client finishes *job* in has room for all of it, and the disk it
+        downloads to, by its own word, as much; None when the folder cannot be read. Raises
+        DownloadClientError."""
+        needed = max(job.total_bytes, grab["size_bytes"] or 0) + ROOM_MARGIN
+        try:
+            dest = next(
+                Path(self._mapper.map(c.dest_dir))
+                for c in client.categories()
+                if c.name == job.category
+            )
+        except (StopIteration, ValueError):
+            return None
+
+        library = _disk_of(str(dest))
+        if self._is_away(library):
+            return False  # what stands there meanwhile is another disk
+
+        def read(_: str) -> int:
+            folder = dest
+            if cleanup.INCOMING in dest.parts and not dest.is_dir():
+                # Made as the first download is finished there.
+                folder = Path(*dest.parts[: dest.parts.index(cleanup.INCOMING)])
+            if not folder.is_dir():
+                raise FileNotFoundError(folder)
+            room = os.statvfs(folder)
+            return room.f_bavail * room.f_frsize
+
+        try:
+            free = self._ask("free", str(dest), read, afresh=True)
+        except OSError:
+            return None
+        own = client.inter_disk()
+        return free >= needed and (own is None or own[1] >= needed)
+
     def _say(self, conn: sqlite3.Connection, grab: sqlite3.Row, reason: str) -> None:
         """Give a held grab another *reason*, which it takes only by way of an import."""
         if grab["last_error"] != reason and self._move(conn, grab, "importing") == "importing":
@@ -1344,6 +1503,21 @@ class Watcher:
             return None, None
 
         return self._looks[disk].read("answers", listed) is not None
+
+    def _is_back(self, disk: str) -> bool:
+        """Whether what lies on *disk* may be removed now."""
+        return not self._removing(disk) and self._answers(disk) and not self._is_away(disk)
+
+    def _is_away(self, folder: str) -> bool:
+        """Whether *folder* is a library's whose disk is away: what stands there is its bare
+        mount point, and no word on the files of the library."""
+        conn = self._connect()
+        if folder not in {root["path"] for root in store.list_root_folders(conn)}:
+            return False
+        try:
+            return presence.is_away(conn, folder, self._ask("library", folder, presence.look))
+        except OSError:
+            return True
 
     def _removing(self, disk: str) -> bool:
         last = self._removals.get(disk)
@@ -1686,6 +1860,97 @@ class Watcher:
             return
         self._hand_over_again(job)
 
+    def _drop_kept(self, conn: sqlite3.Connection) -> None:
+        """Remove the held downloads nobody is to look at: those of an upgrade certainly sent
+        unasked for files there are, and of each film, or set of episodes, all but the newest
+        KEPT_COPIES whose videos are there. In doubt one stays, and only a job in the client's
+        history is ever removed."""
+        rows = conn.execute(
+            # A person's grab never went under 0, also before grabs said who asked.
+            "SELECT g.*, g.origin = 'upgrade' AND g.asked = 0 AND g.priority < 0 AND NOT EXISTS ("
+            " SELECT 1 FROM engine_grab_items i LEFT JOIN engine_movies m ON m.id = i.movie_id"
+            " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
+            " WHERE i.grab_id = g.id AND COALESCE(m.file_id, e.file_id) IS NULL) AS unasked,"
+            " (SELECT GROUP_CONCAT(COALESCE(i.episode_id, i.movie_id)) FROM engine_grab_items i"
+            "  WHERE i.grab_id = g.id) AS items"
+            f" FROM engine_grabs g WHERE {KEPT_SQL} ORDER BY g.id DESC"
+        ).fetchall()
+        groups: dict[tuple[str, frozenset[str]], list[sqlite3.Row]] = {}
+        for grab in rows:
+            of = (grab["kind"], frozenset(str(grab["items"]).split(",")))
+            groups.setdefault(of, []).append(grab)
+        skipped = self._stuck | self._pending.keys()
+        due = []
+        for group in groups.values():
+            fresh = [g for g in group if g["tracking_id"] not in skipped]
+            if len(fresh) > KEPT_COPIES or any(g["unasked"] for g in fresh):
+                due.append(group)
+        client = self._client_for() if due else None
+        if client is None:
+            return
+        try:
+            # The queue first: a job that finishes between the two reads is then in the history.
+            queued = _by_tracking(client.queue())
+            history = _by_tracking(client.history())
+            look = (client, [*queued.values(), *history.values()])
+            for group in due:
+                newer = 0
+                for grab in group:
+                    tracking = grab["tracking_id"]
+                    if tracking in self._pending:
+                        continue
+                    job = None
+                    try:
+                        if tracking not in queued:
+                            job = history.get(tracking) or self._on_disk(grab)
+                        folder = None if job is None else self._local(job)
+                        there = folder and self._ask("videos", folder, _videos_in)
+                    except (_Unreadable, TimeoutError):
+                        there = None
+                    if job is None or folder is None or not there:
+                        self._stuck.add(tracking)
+                        continue
+                    if not grab["unasked"]:
+                        newer += 1
+                        if newer <= KEPT_COPIES:
+                            continue
+                    if not job.client_id:
+                        self._stuck.add(tracking)
+                    elif tracking not in skipped and not self._remove_kept(
+                        conn, grab, job, folder, look
+                    ):
+                        return
+        except DownloadClientError as exc:
+            logger.warning("download client not read: %s", exc)
+
+    def _remove_kept(
+        self,
+        conn: sqlite3.Connection,
+        grab: sqlite3.Row,
+        job: DownloadJob,
+        folder: str,
+        look: tuple[DownloadClient, list[DownloadJob]],
+    ) -> bool:
+        """Remove one held download. False when the client stopped answering."""
+        # Released first: a stop part way then leaves at worst files with no card, which the
+        # next start holds again, and never a card with no files.
+        state.release_kept(conn, grab["id"], _iso(self._clock()))
+        done = self._remove(job, "a kept download", look)
+        try:
+            gone = self._ask("gone", folder, _is_gone, afresh=True)
+        except TimeoutError:
+            gone = False
+        if not gone:
+            # Its files are there, or may be on a disk that is away.
+            state.hold_failed_grab(conn, grab["id"], grab["state_since"], error=grab["last_error"])
+            self._stuck.add(grab["tracking_id"])
+        else:
+            _keep_folder(conn, folder, None)
+            self._unjudged.pop(grab["tracking_id"], None)
+            logger.info("the download kept for %s was removed: %s", grab["release_title"],
+                        grab["last_error"])  # fmt: skip
+        return done is not None
+
     def _remove(
         self,
         job: DownloadJob,
@@ -1701,7 +1966,7 @@ class Watcher:
             return None
         folder = self._local(job)
         disk = None if folder is None else _disk_of(folder)
-        if disk is not None and (self._removing(disk) or not self._answers(disk)):
+        if disk is not None and not self._is_back(disk):
             self._silent.add(disk)
             return cleanup.Outcome.FAILED
         try:
@@ -1794,7 +2059,7 @@ class Watcher:
         if not bad or client is None or job.output_path is None or folder is None:
             return
         disk = _disk_of(folder)
-        if self._removing(disk) or not self._answers(disk):
+        if not self._is_back(disk):
             self._silent.add(disk)
             return
         try:
@@ -1840,7 +2105,7 @@ def _failed_jobs(conn: sqlite3.Connection, history: Mapping[str, DownloadJob]) -
         history[tracking]
         for tracking, error in rows
         if tracking in history
-        and (history[tracking].status is JobStatus.FAILED or error in (NO_VIDEO, NOT_A_VIDEO))
+        and (history[tracking].status is JobStatus.FAILED or error in _NO_WHOLE_VIDEO)
     ]
 
 
@@ -1860,8 +2125,8 @@ def _held_to_retry(
 
 
 def _waiting_for_room(conn: sqlite3.Connection, grab_id: int) -> list[sqlite3.Row] | None:
-    """The import steps of a grab whose file has still to go to its folder; None when there
-    are none, or they are held for more than room."""
+    """The import steps of a grab whose file has still to go to its folder, none where no import
+    has planned it yet; None when they all have gone, or are held for more than room."""
     latest = {
         r["source_path"]: r
         for r in conn.execute(
@@ -1870,6 +2135,8 @@ def _waiting_for_room(conn: sqlite3.Connection, grab_id: int) -> list[sqlite3.Ro
             (grab_id,),
         )
     }
+    if not latest:
+        return []
     left = [r for r in latest.values() if r["step"] not in _PAST_TRANSFER]
     if not left or not all(str(r["error"]).startswith(_NO_ROOM[:-1]) for r in left):
         return None

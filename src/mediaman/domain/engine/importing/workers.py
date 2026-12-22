@@ -25,7 +25,7 @@ from mediaman.domain.engine.daemon_pool import DaemonPool
 from mediaman.domain.engine.importing import disks
 from mediaman.domain.engine.importing.run import Importer, ImportResult, Result
 from mediaman.domain.engine.importing.select import Left
-from mediaman.domain.engine.importing.transfer import Outcome
+from mediaman.domain.engine.importing.transfer import Outcome, transfer
 from mediaman.platform.storage.disk_reads import DiskReads
 
 logger = logging.getLogger(__name__)
@@ -53,7 +53,9 @@ def _key_of(root: str) -> Hashable:
 class ImportWorkers:
     def __init__(self, importer: Importer, transfers: disks.DiskQueues | None = None) -> None:
         self._importer = importer
-        self._transfers = transfers or disks.DiskQueues()
+        self._transfers = transfers or disks.DiskQueues(
+            functools.partial(transfer, note=lambda *part: importer.note_removal(*part))
+        )
         self._lock = threading.Lock()
         self._pools: dict[object, DaemonPool] = {}
         self._waiting: list[tuple[object, Callable[[], ImportResult], Future[ImportResult]]] = []

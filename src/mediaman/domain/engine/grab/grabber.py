@@ -348,6 +348,8 @@ class Grabber:
                 )
         except state.GrabRefused as exc:
             raise GrabRefused(f"{candidate.name}: a download already covers it") from exc
+        if not limited:
+            allowance.make_way(conn, self._clock())
 
         gone: list[Candidate] = []
         try:

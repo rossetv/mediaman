@@ -21,7 +21,7 @@ from mediaman.domain.engine.clients.base import (
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.failures import UNREAD_RUNTIME
-from mediaman.domain.engine.importing import run, select, watcher
+from mediaman.domain.engine.importing import run, sample, select, watcher
 from mediaman.domain.engine.importing.run import (
     KEPT_SQL,
     NO_VIDEO,
@@ -39,7 +39,10 @@ from mediaman.domain.engine.importing.sample import NotAVideo
 from mediaman.domain.engine.importing.transfer import Failed, Failure, transfer
 from mediaman.domain.engine.library import presence, store, wanted
 from mediaman.domain.engine.live import actions
+from mediaman.domain.engine.reasons import plain_reason
+from mediaman.domain.eviction.removed import removals
 from mediaman.platform.storage import TrackedFilesResult, delete_tracked_files
+from tests.helpers.factories import insert_media_item
 
 NOW = "2026-01-01T12:00:00+00:00"
 RELEASE = "Example.Show.S01E01.1080p.WEB-DL.x264-GRP"
@@ -143,6 +146,92 @@ def test_a_new_episode_is_moved_into_the_library_and_recorded_with_its_quality_a
     assert not (job / f"{RELEASE}.mkv").exists()
     assert state.get_grab(conn, gid)["state"] == "imported"
     assert _steps(conn, gid) == ["done"]
+
+
+@pytest.mark.parametrize("why", ["kept", "not listed by Plex"])
+def test_an_old_file_is_deleted_whatever_is_said_of_it_as_the_evictor_counts_on(
+    conn, lib, show, why
+):
+    root, job = lib
+    _, eps = show
+    _old_file(conn, root, [eps[0]], "Season 1/old.mkv")
+    old = root / "Example Show" / "Season 1" / "old.mkv"
+    if why == "kept":
+        insert_media_item(conn, id="s1", file_path=str(old), plex_library_id=1)
+        conn.execute(
+            "INSERT INTO scheduled_actions (media_item_id, action, scheduled_at, token_used)"
+            " VALUES ('s1', 'protected_forever', ?, 1)",
+            (NOW,),
+        )
+        conn.commit()
+    _video(job / f"{RELEASE}.mkv")
+    _grab(conn, [eps[0]])
+
+    assert _importer(conn).import_job(_job(), str(job)).result is Result.IMPORTED
+    assert not old.exists()
+
+
+def _mkv(says: int, holds: int) -> bytes:
+    """A Matroska file whose header says *says* bytes follow, and that holds *holds*."""
+    head = b"\x1a\x45\xdf\xa3\x84mkv!"
+    return head + b"\x18\x53\x80\x67\x01" + says.to_bytes(7, "big") + b"\0" * holds
+
+
+@pytest.mark.parametrize("holds", [3 << 20, 9 << 20], ids=["cut short", "whole"])
+def test_a_video_cut_short_as_it_was_moved_to_a_full_disk_replaces_nothing(
+    conn, lib, show, monkeypatch, holds
+):
+    root, job = lib
+    _, eps = show
+    monkeypatch.setattr(sample, "find_ffmpeg", lambda: "ffmpeg")
+    # Its header still tells the whole length.
+    monkeypatch.setattr(sample, "_ask", lambda _ffmpeg, _path: 3000.0)
+    old = _old_file(conn, root, [eps[0]], "Season 1/old.mkv")
+    source = job / f"{RELEASE}.mkv"
+    _video(source, _mkv(9 << 20, holds))
+    gid = _grab(conn, [eps[0]])
+    again = []
+    importer = _importer(conn, read=sample.read_runtime, next_release=again.append)
+
+    done = importer.import_job(_job(), str(job))
+
+    if holds == 9 << 20:
+        assert done.result is Result.IMPORTED
+        return
+    assert done.result is Result.FAILED and done.folder_removable
+    assert _current(conn, eps[0])["id"] == old
+    assert (root / "Example Show" / "Season 1" / "old.mkv").exists()
+    assert "disk was full" in plain_reason(state.get_grab(conn, gid)["last_error"])
+    # Nothing is wrong with the release, unless it comes cut short again.
+    assert len(again) == 1
+    blocked = "SELECT COUNT(*) FROM engine_blocklist"
+    assert conn.execute(blocked).fetchone()[0] == 0
+    _video(source, _mkv(9 << 20, holds))
+    _grab(conn, [eps[0]], tracking="trk-2")
+    assert importer.import_job(_job(tracking="trk-2"), str(job)).result is Result.FAILED
+    assert conn.execute(blocked).fetchone()[0] == 1
+
+
+def test_a_copy_put_back_is_waited_for_like_any_deleted_file(conn, lib, show, monkeypatch):
+    root, job = lib
+    _, eps = show
+    source = job / f"{RELEASE}.mkv"
+    _video(source, b"x" * 100)
+    _grab(conn, [eps[0]])
+    importer = _importer(conn)
+    record = importer._record
+
+    def evicted_since(conn, grab, title, step, episodes):
+        # As a copy leaves it: the download is still where it was.
+        shutil.copy(step["target_path"], step["source_path"])
+        wanted.mark_evicted(conn, "series", show[0], 1, NOW)
+        return record(conn, grab, title, step, episodes)
+
+    monkeypatch.setattr(importer, "_record", evicted_since)
+    importer.import_job(_job(), str(job))
+
+    [gone] = removals(conn)
+    assert gone.bytes == 100 and not os.path.exists(gone.path) and source.exists()
 
 
 def test_an_upgrade_deletes_the_old_file_only_after_the_new_one_is_recorded(conn, lib, show):
@@ -1702,6 +1791,23 @@ def test_half_a_film_never_replaces_the_whole_one_and_a_person_is_told_why(
     grab = state.get_grab(conn, gid)
     assert is_not_placed(grab["state"], grab["last_error"])
     assert ("runs 50 of 100 minutes" if runtime else "only a part") in grab["last_error"]
+
+
+def test_a_copy_far_shorter_than_the_library_file_is_refused_saying_which_is_longer(
+    conn, library_film
+):
+    movie, old, job = library_film
+    release = "Example.Film.2020.1080p.WEB-DL-GRP"
+    read = _download(job, {f"{release}.mkv": (90, 82)})
+    gid = _grab(conn, movie=movie, release=release)
+
+    def longer(path):
+        return 130 * 60.0 if path == old else read(path)
+
+    _importer(conn, read=longer, minutes=90).import_job(_job(), str(job))
+
+    error = state.get_grab(conn, gid)["last_error"]
+    assert "82 minutes, less than the file in the library (130 minutes)" in error
 
 
 @pytest.mark.parametrize(("proper", "runtime"), [(50, 100), (11, 100), (1, None)])

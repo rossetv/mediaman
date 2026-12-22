@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -12,6 +13,7 @@ from mediaman.domain.engine.clients.base import ClientCategory, DownloadJob, Job
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.importing.run import DISK_AWAY
 from mediaman.domain.engine.library import store
+from mediaman.domain.engine.live import unwritten
 from mediaman.domain.engine.live.unwritten import ClientFolders, still_to_write
 from tests.helpers.mountinfo import container_mounts
 
@@ -179,3 +181,26 @@ def test_a_download_held_for_a_disk_goes_on_by_itself(film, why):
         return sum(use.leaving for use in film.uses("held", error, listed=False))
 
     assert leaving("warned") == 0 < leaving(why)
+
+
+@pytest.mark.parametrize(
+    ("fault", "room"),
+    [(FileNotFoundError, None), (PermissionError, None), (OSError, 0)],
+    ids=["not shared with mediaman", "not to be read", "a disk that fails"],
+)
+def test_a_folder_of_the_clients_that_is_not_seen_holds_back_no_download_but_a_failing_disk_does(
+    monkeypatch, fault, room
+):
+    def stat(path, *args, **kwargs):
+        raise fault(5, "no word on it")
+
+    monkeypatch.setattr(unwritten.os, "stat", stat)
+    client = SimpleNamespace(
+        categories=lambda: [], inter_dir=lambda: "/downloads/inter", inter_disk=lambda: None
+    )
+    unwritten._inter_reads.reset()
+    try:
+        folders = unwritten.read_client(client, PathMapper([]), [])
+        assert unwritten.temp_room(folders, {}) == room
+    finally:
+        unwritten._inter_reads.reset()

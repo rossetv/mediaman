@@ -22,14 +22,16 @@ import re
 import shutil
 import sqlite3
 import stat
+import threading
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
+from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
 from typing import NamedTuple
 
-from mediaman.domain.engine.api import NO_ROOM, DiskUse, OldFile
+from mediaman.domain.engine.api import NO_ROOM, DiskUse, OldFile, Way
 from mediaman.domain.engine.clients.base import (
     ClientCategory,
     DownloadClient,
@@ -43,11 +45,13 @@ from mediaman.domain.engine.importing.run import _old_file_at, is_not_placed, wa
 from mediaman.domain.engine.importing.select import _ARCHIVE
 from mediaman.domain.engine.importing.transfer import ROOM_MARGIN, TEMP_PREFIX
 from mediaman.domain.engine.importing.watcher import _PAST_TRANSFER, NOT_FINISHED
+from mediaman.domain.engine.library import presence
 from mediaman.domain.engine.live.reads import _ACTIVE, _ACTIVE_MARKS
 from mediaman.domain.engine.reasons import plain_reason
 from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.platform.storage.disk_usage import is_same_disk
-from mediaman.platform.storage.mounts import same_mount
+from mediaman.platform.storage.mounts import same_mount, same_source
+from mediaman.shared.time import now_utc, parse_iso_utc
 
 logger = logging.getLogger(__name__)
 
@@ -55,9 +59,19 @@ logger = logging.getLogger(__name__)
 _BLOCK = 512
 # What the client deletes once a download is repaired.
 _REPAIR = re.compile(r"\.(?:par2|sfv)$", re.IGNORECASE)
-# Kept, so that a disk that hangs is waited for once and not by every call.
+# One each for the process, so that a disk that hangs is waited for once and not by every call,
+# and keeps one thread and not one for each try.
 _root_reads: DiskReads[str] = DiskReads(16)
 _inter_reads: DiskReads[bool] = DiskReads(16)
+_temp_reads: DiskReads[int] = DiskReads(4, keeps=False)
+_way_reads: DiskReads[tuple[Way, ...]] = DiskReads(16, keeps=False)
+_part_reads: DiskReads[dict[str, int]] = DiskReads(16, keeps=False)
+_use_reads: DiskReads[bool] = DiskReads(32, keeps=False)
+#: Held while downloads are measured: a read found under way is then one that hangs, never one
+#: another caller began before this one read the free space.
+_measuring = threading.Lock()
+#: A replacement paused for this long is no longer counted on to give its old file's space back.
+_PAUSED_LONG = timedelta(days=3)
 
 # A grab and the latest step of each of its files.
 _Look = tuple[sqlite3.Row, list[sqlite3.Row]]
@@ -79,6 +93,10 @@ class ClientFolders(NamedTuple):
     inter: str
     #: Whether ``inter`` is on the disk of each library root, by its path; None where unknown.
     inter_on: Mapping[str, bool | None]
+    #: Whether mediaman sees ``inter``; where not, the size of its disk and what is free there,
+    #: as the client tells them.
+    seen: bool | None = False
+    told: tuple[int, int] | None = None
 
 
 def read_client(
@@ -88,7 +106,7 @@ def read_client(
     try:
         categories, remote = client.categories(), client.inter_dir()
         inter = mapper.map(remote) if remote else ""
-        seen = bool(inter) and _inter_reads.read(inter, os.path.isdir)
+        seen = _inter_reads.read(inter, _is_seen) if inter else False
         told = client.inter_disk() if inter and not seen else None
     except (DownloadClientError, ValueError) as exc:
         logger.warning("download client folders not read: %s", exc)
@@ -98,25 +116,88 @@ def read_client(
         on[root] = None
         if told is not None or seen:
             on[root] = _inter_reads.read(
-                root, lambda lib: is_same_disk(*(told or _usage(inter)), *_usage(lib))
+                root,
+                lambda lib: is_same_disk(*told, *_usage(lib)) if told else _same_disk(inter, lib),
             )
-    return ClientFolders(categories, inter, on)
+    return ClientFolders(categories, inter, on, seen, told)
 
 
-def temp_disk(
-    client: ClientFolders | None, jobs: Mapping[str, DownloadJob]
-) -> tuple[str, int] | None:
-    """A folder on the disk the client downloads to before it finishes a download in its
-    category's folder, and the bytes still to come there of those it has begun: it writes one at
-    a time, and one that is finished goes from there. None where that is not known."""
-    if client is None or not client.inter:
+def _is_seen(folder: str) -> bool:
+    """Whether mediaman sees *folder*. Raises OSError where its disk fails, which is no word on it."""
+    try:
+        return stat.S_ISDIR(os.stat(folder).st_mode)
+    except (FileNotFoundError, NotADirectoryError, PermissionError):
+        return False
+
+
+def temp_room(client: ClientFolders | None, jobs: Mapping[str, DownloadJob]) -> int | None:
+    """What is free on the disk the client downloads to before it finishes a download elsewhere,
+    less what is still to come there of those it has begun: it writes one at a time, and one that
+    is finished goes from there. None where a library is on that disk, or nothing tells; 0 where
+    it does not answer."""
+    if client is None or not client.inter or any(client.inter_on.values()):
         return None
-    library = next((root for root, on in client.inter_on.items() if on), client.inter)
-    to_come = DiskReads[int](1).read(
-        client.inter,
-        lambda _: sum(max(j.remaining_bytes, 0) for j in jobs.values() if _begun(client, j)),
+    if client.seen is None and client.told is None:
+        return 0
+    if not client.seen and client.told is None:
+        return None
+
+    def read(inter: str) -> int:
+        free = client.told[1] if client.told else free_on(inter)
+        return free - sum(max(j.remaining_bytes, 0) for j in jobs.values() if _begun(client, j))
+
+    return _temp_reads.read(client.inter, read) or 0
+
+
+def way_in(
+    conn: sqlite3.Connection,
+    client: ClientFolders | None,
+    mapper: PathMapper,
+    root: str,
+    category: str,
+) -> tuple[Way, ...] | None:
+    """``Engine.way_in``, for a download the client finishes in its folder for *category*."""
+    if client is None:
+        return None
+    libraries = library_disks(conn)
+    return _way_reads.read(
+        f"{root}\0{category}", lambda _: _way(client, mapper, root, category, libraries)
     )
-    return None if to_come is None else (library, to_come)
+
+
+def _way(
+    client: ClientFolders,
+    mapper: PathMapper,
+    root: str,
+    category: str,
+    libraries: Mapping[str, str],
+) -> tuple[Way, ...]:
+    try:
+        dest = next(mapper.map(c.dest_dir) for c in client.categories if c.name == category)
+    except (StopIteration, ValueError):
+        raise OSError("the download client's folder is not known") from None
+    if not _in_sight(dest):
+        raise FileNotFoundError("the download client's folder is not in sight")
+    home, at = libraries.get(root, root), _library_on(_nearest(dest), libraries)
+    copied = not same_mount(_nearest(dest), root)
+    ends = [home, at] if at else [home]
+    there = [lib for lib in dict.fromkeys([*ends, *client.inter_on]) if lib in libraries.values()]
+
+    def way(lib: str, *, archives: bool, unsure: bool = False) -> Way:
+        # It is unpacked beside its archives, then copied beside what was unpacked.
+        times = max(archives + (lib == at), (lib == home) + (copied and lib == at))
+        margin = ROOM_MARGIN if copied and lib == home else 0
+        return Way(root if lib == home else lib, times, margin, lib != home, unsure)
+
+    on: Mapping[str, bool | None] = client.inter_on if client.inter else {at or "": True}
+    found = [way(lib, archives=on.get(lib) is True) for lib in there]
+    found = [one for one in found if one.times]
+    found += [way(lib, archives=True, unsure=True) for lib in there if on.get(lib, False) is None]
+    if at is None:
+        folder = _nearest(dest)
+        beside = not client.inter or (client.seen and _same_disk(client.inter, folder))
+        found.append(Way(folder, 1 + beside, passing=True, apart=True))
+    return tuple(found)
 
 
 def _begun(client: ClientFolders, job: DownloadJob) -> bool:
@@ -135,8 +216,15 @@ def _usage(folder: str) -> tuple[int, int]:
     return usage.total, usage.free
 
 
+def free_on(folder: str) -> int:
+    """What is free on the disk of *folder*, for one that is not root to use."""
+    room = os.statvfs(folder)
+    return int(room.f_bavail * room.f_frsize)
+
+
 def _same_disk(folder: str, other: str) -> bool:
-    return is_same_disk(*_usage(folder), *_usage(other))
+    """Whether both are on one disk: two of one size may have as much free by chance."""
+    return is_same_disk(*_usage(folder), *_usage(other)) and same_source(folder, other)
 
 
 def still_to_write(
@@ -144,6 +232,7 @@ def still_to_write(
     jobs: Mapping[str, DownloadJob],
     folders: Callable[[], ClientFolders | None],
     mapper: PathMapper,
+    now: datetime | None = None,
 ) -> dict[str, tuple[DiskUse, ...] | None]:
     """By tracking id, what each active download still does to each disk; None where that
     cannot be told, and nothing where it has nothing to do. One that moved on while it was looked
@@ -151,37 +240,72 @@ def still_to_write(
 
     *jobs* are the client's by tracking id, and *folders* where it writes, None when it does not
     answer; it is asked only when a download not yet being imported needs it."""
+    now = now or now_utc()
     libraries = library_disks(conn)
     every = _looks(conn)
     # All of it is here, and nothing imports it by itself.
     stuck = {ref for ref, (g, _) in every.items() if is_not_placed(g["state"], g["last_error"])}
     looks = {ref: look for ref, look in every.items() if ref not in stuck}
     client = folders() if any(not steps for _, steps in looks.values()) else None
-    # A slot for each, so that one that hangs leaves the others theirs.
-    reads: DiskReads[tuple[DiskUse, ...]] = DiskReads(len(looks))
-    # Before the targets: a copy that ends in between then has its target.
-    parts = _parts(looks.values())
     olds = _old_files(conn)
-    found: dict[str, tuple[DiskUse, ...] | None] = dict.fromkeys(stuck, ())
-    for ref, (grab, steps) in looks.items():
-        if grab["root"] not in libraries:
-            found[ref] = None
-            continue
-        measure = (
-            partial(_import_uses, grab, steps, parts, libraries)
-            if steps
-            else partial(_client_uses, grab, jobs.get(ref), client, mapper, libraries)
-        )
-        old = [] if _stays(grab) else olds[grab["id"]]
-        found[ref] = reads.read(
-            ref,
-            lambda _ref, measure=measure, old=old, root=grab["root"], steps=steps: (  # type: ignore[misc]
-                _replacing(measure(), old, root, steps)
-            ),
-        )
+    found: dict[str, tuple[DiskUse, ...] | None] = dict.fromkeys(looks)
+    found.update(dict.fromkeys(stuck, ()))
+    # Those of one library and category are read together: a disk that hangs keeps one thread,
+    # and the others' are read all the same.
+    groups: dict[str, list[tuple[str, Callable[[], tuple[DiskUse, ...]]]]] = defaultdict(list)
+
+    def measure(group: str) -> bool:
+        for ref, uses in groups[group]:
+            with contextlib.suppress(OSError):
+                read[ref] = uses()
+        return True
+
+    with _measuring:
+        # Before the targets: a copy that ends in between then has its target.
+        parts = _parts(looks.values())
+        for ref, (grab, steps) in looks.items():
+            root = grab["root"]
+            if root not in libraries:
+                continue
+            job = jobs.get(ref) or _to_unpack_again(grab, steps)
+            old = [] if _stays(grab) or _long_paused(grab, job, now) else olds[grab["id"]]
+            uses = (
+                partial(_import_uses, grab, steps, parts, libraries)
+                if steps
+                else partial(_client_uses, grab, job, client, mapper, libraries)
+            )
+            groups[f"{root}\0{job.category if job else ''}\0{bool(steps)}"].append(
+                (ref, partial(_replacing, uses, old, root, steps))
+            )
+        read: dict[str, tuple[DiskUse, ...]] = {}
+        _use_reads.read_all(groups, measure)
+        found.update(read.copy())
     _take_off_parts(looks, found, parts)
-    now = _looks(conn)
-    return {ref: uses for ref, uses in found.items() if now.get(ref) == every[ref]}
+    after = _looks(conn)
+    return {ref: uses for ref, uses in found.items() if after.get(ref) == every[ref]}
+
+
+def _to_unpack_again(grab: sqlite3.Row, steps: Sequence[sqlite3.Row]) -> DownloadJob | None:
+    """The client's job of a download held as the client had no room to unpack or move it: it
+    has all of it, and does that again once there is room."""
+    if steps or grab["state"] != "held" or not grab["client_job_id"]:
+        return None
+    if plain_reason(grab["last_error"] or "") != NO_ROOM:
+        return None
+    size = int(grab["size_bytes"] or 0)
+    return DownloadJob(
+        client_id=grab["client_job_id"], tracking_id=grab["tracking_id"],
+        name=str(grab["release_title"] or ""), status=JobStatus.WARNING, category="",
+        total_bytes=size, remaining_bytes=0, in_history=True,
+    )  # fmt: skip
+
+
+def _long_paused(grab: sqlite3.Row, job: DownloadJob | None, now: datetime) -> bool:
+    """Whether the download is paused and has been where it is for days: it may never finish."""
+    if job is None or not (job.status is JobStatus.PAUSED or job.client_paused):
+        return False
+    since = parse_iso_utc(grab["state_since"])
+    return since is None or now - since > _PAUSED_LONG
 
 
 def _old_files(conn: sqlite3.Connection) -> dict[int, list[tuple[str, bool]]]:
@@ -213,12 +337,20 @@ def _old_files(conn: sqlite3.Connection) -> dict[int, list[tuple[str, bool]]]:
 
 
 def _replacing(
-    uses: tuple[DiskUse, ...],
+    measure: Callable[[], tuple[DiskUse, ...]],
     old: Sequence[tuple[str, bool]],
     root: str,
     steps: Sequence[sqlite3.Row],
 ) -> tuple[DiskUse, ...]:
-    """*uses*, that of the library's disk with those of the *old* files that are there."""
+    """What *measure* finds, on the library's disk with those of the *old* files that are there.
+    Where it finds nothing out, as while the client is silent, the old files go all the same once
+    the new ones are in: they are told, of a use that is only guessed."""
+    try:
+        uses = measure()
+    except OSError:
+        if not old:
+            raise
+        uses = (DiskUse(root, 0, guessed=True),)
     if not uses or not old:
         return uses
     aside = {s["target_path"]: s["temp_path"] for s in steps if s["temp_path"]}
@@ -238,14 +370,20 @@ def _replacing(
         elif not same_mount(posixpath.dirname(path), root):
             doubt = "it is on another disk"
         found.append(OldFile(path, info.st_blocks * _BLOCK, doubt))
-    return (replace(uses[0], replaces=tuple(found)), *uses[1:])
+    # The old file makes up for the new one only in the end: until then the disk is not run dry.
+    spare = uses[0].left + ROOM_MARGIN if uses[0].left and any(not f.doubt for f in found) else 0
+    home = replace(uses[0], replaces=tuple(found), at_once=max(uses[0].at_once, spare))
+    return (home, *uses[1:])
 
 
 def library_disks(conn: sqlite3.Connection) -> dict[str, str]:
-    """Each library root that can be read, with the first of those on its disk, which stands for
-    the disk."""
+    """Each library root that is there and can be read, with the first of those on its disk,
+    which stands for the disk."""
     found: dict[str, str] = {}
+    away = presence.away(conn)
     for (root,) in conn.execute("SELECT path FROM engine_root_folders ORDER BY id"):
+        if root in away:
+            continue
         before = dict(found)
         disk = _root_reads.read(root, lambda folder, before=before: _disk_of(folder, before))  # type: ignore[misc]
         if disk is not None:
@@ -265,8 +403,8 @@ def _library_on(folder: str, libraries: Mapping[str, str]) -> str | None:
 
 def _looks(conn: sqlite3.Connection) -> dict[str, _Look]:
     grabs = conn.execute(
-        "SELECT g.id, g.tracking_id, g.kind, g.state, g.release_title, g.size_bytes, g.last_error,"
-        " r.path AS root FROM engine_grabs g"
+        "SELECT g.id, g.tracking_id, g.kind, g.state, g.state_since, g.client_job_id,"
+        " g.release_title, g.size_bytes, g.last_error, r.path AS root FROM engine_grabs g"
         " LEFT JOIN engine_movies m ON g.kind = 'movie' AND m.id = g.title_id"
         " LEFT JOIN engine_series t ON g.kind = 'tv' AND t.id = g.title_id"
         " JOIN engine_root_folders r ON r.id = COALESCE(m.root_folder_id, t.root_folder_id)"
@@ -310,7 +448,10 @@ def _client_uses(
         if where == "downloading":
             raise FileNotFoundError("neither the client nor its folder shows the download")
     here, begun = here or _Files(), here is not None
-    waits = job is not None and not any(here) and not _begun(client, job)
+    # One just sent is not in the client's list as last read.
+    unseen = job is None and where in ("sending", "queued")
+    waits = not any(here) and (unseen or (job is not None and not _begun(client, job)))
+    fetched = over or (job is not None and job.total_bytes > 0 and job.remaining_bytes <= 0)
     home, at = libraries.get(root, root), _library_on(_nearest(dest), libraries)
     renamed = same_mount(_nearest(dest), root)
 
@@ -354,7 +495,7 @@ def _client_uses(
     now = there(home, of=at)
     if renamed:
         left = 0 if over else max(size - now.kept, 0)
-        uses.append(DiskUse(root, left, now.going, left, guessed=home in unsure))
+        uses.append(DiskUse(root, left, now.going, left, guessed=home in unsure, waits=waits))
     else:
         left = here.kept if over else size
         going = 0 if _stays(grab) else sum(now)
@@ -363,7 +504,7 @@ def _client_uses(
         first = max(size - here.kept, 0) if at == home and not over else 0
         before = (sum(inter) if home in on else 0) + (here.going if at == home else 0)
         at_once = max(first + left + ROOM_MARGIN - before, first)
-        uses.append(DiskUse(root, left, going, at_once, guessed=home in unsure))
+        uses.append(DiskUse(root, left, going, at_once, guessed=home in unsure, waits=waits))
         if at and at != home:
             now = there(at, of=at)
             left = 0 if over else max(size - now.kept, 0)
@@ -378,7 +519,7 @@ def _client_uses(
             uses.append(
                 DiskUse(lib, left, going, left, passing=True, guessed=not sure, waits=waits)
             )
-    return tuple(uses)
+    return tuple(replace(use, fetched=fetched) for use in uses)
 
 
 def _stays(grab: sqlite3.Row) -> bool:
@@ -399,7 +540,8 @@ def _finished_folder(
         dests = {
             mapper.map(c.dest_dir)
             for c in client.categories
-            if c.dest_dir.strip() and (job is None or c.name == job.category)
+            # Nothing here keeps the category of one the client no longer has in its queue.
+            if c.dest_dir.strip() and (job is None or job.in_history or c.name == job.category)
         }
     except ValueError as exc:
         raise OSError(f"the download client's folder is unusable: {exc}") from None
@@ -474,15 +616,19 @@ def _blocks(entry: os.DirEntry[str]) -> int:
 
 def _parts(looks: Iterable[_Look]) -> dict[str, int]:
     """By target folder of an import that runs, the bytes in the temp files of copies there."""
-    folders = {
-        posixpath.dirname(step["target_path"])
-        for grab, steps in looks
-        if grab["state"] == "importing"
-        for step in steps
-        if step["step"] not in _PAST_TRANSFER
-    }
-    reads: DiskReads[int] = DiskReads(len(folders))
-    return {f: reads.read(f, _temp_bytes) or 0 for f in folders}
+    by_root: dict[str, set[str]] = defaultdict(set)
+    for grab, steps in looks:
+        if grab["state"] == "importing":
+            by_root[grab["root"]].update(
+                posixpath.dirname(step["target_path"])
+                for step in steps
+                if step["step"] not in _PAST_TRANSFER
+            )
+    read = _part_reads.read_all(by_root, lambda root: {f: _temp_bytes(f) for f in by_root[root]})
+    found = {folder: 0 for folders in by_root.values() for folder in folders}
+    for of_root in read.values():
+        found.update(of_root or {})
+    return found
 
 
 def _temp_bytes(folder: str) -> int:
@@ -523,7 +669,7 @@ def _import_uses(
             spare = ROOM_MARGIN
     uses = [DiskUse(root, left, going.pop(home, 0), left + spare)]
     uses += [DiskUse(lib, 0, bytes_, passing=True) for lib, bytes_ in going.items()]
-    return tuple(uses)
+    return tuple(replace(use, fetched=True) for use in uses)
 
 
 def _take_off_parts(

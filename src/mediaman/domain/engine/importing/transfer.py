@@ -39,6 +39,7 @@ _SAMPLE = 4 << 20
 _CANNOT_SYNC = (errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EACCES, errno.EPERM)
 
 Progress = Callable[[int, int], None]
+Note = Callable[[str, int], object]
 
 logger = logging.getLogger(__name__)
 
@@ -84,13 +85,15 @@ def transfer(
     progress: Progress | None = None,
     copy: bool = True,
     aside: str | None = None,
+    note: Note | None = None,
 ) -> Outcome:
     """Move *src* to *dest*, or with *keep_source* hard-link it there, falling back to a
     checked copy when the two are on different disks, or to NEEDS_COPY without *copy*.
     *progress* gets (bytes done, total) while a copy runs; an exception it raises ends
     the copy and takes the temp file with it. With *aside*, a plain file at *dest* is the
     old file the new one replaces: it is moved to *aside* only just before the new file
-    takes its name, and back if the new file does not."""
+    takes its name, and back if the new file does not. *note* is told the part of a failed copy
+    and its size just before it is removed."""
     try:
         source = os.lstat(src)
         if not stat.S_ISREG(source.st_mode):
@@ -112,7 +115,7 @@ def transfer(
                 raise
             if not copy:
                 return Failed(Failure.NEEDS_COPY, src)
-            return _copy(src, source, dest, progress, aside)
+            return _copy(src, source, dest, progress, aside, note)
         _sync_folder(os.path.dirname(dest))
         return Placed("linked" if keep_source else "renamed")
     except OSError as exc:
@@ -213,7 +216,12 @@ def _put_back(aside: str | None, dest: str) -> None:
 
 
 def _copy(
-    src: str, source: os.stat_result, dest: str, progress: Progress | None, aside: str | None
+    src: str,
+    source: os.stat_result,
+    dest: str,
+    progress: Progress | None,
+    aside: str | None,
+    note: Note | None,
 ) -> Outcome:
     folder = os.path.dirname(dest)
     room = os.statvfs(folder)
@@ -256,6 +264,9 @@ def _copy(
             placed = True
         finally:
             if not placed:
+                with contextlib.suppress(OSError):
+                    if note is not None:
+                        note(temp, os.lstat(temp).st_size)
                 with contextlib.suppress(OSError):
                     os.unlink(temp)
     _sync_folder(folder)

@@ -11,15 +11,17 @@ from datetime import timedelta
 
 import pytest
 
-from mediaman.domain.engine import state
-from mediaman.domain.engine.api import GrabRefused
+from mediaman.domain.engine import current, state
+from mediaman.domain.engine.api import DiskUse, GrabRefused, Landing, TitleKey, Way
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.planner import DueSearch
 from mediaman.domain.engine.decide.types import Unit, Verdict
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.importing.run import not_placed_reason
 from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import presence, store
+from mediaman.domain.engine.live import unwritten
 from mediaman.domain.engine.release import quality as q
 from mediaman.domain.engine.release.upgrade import Standing
 from mediaman.domain.eviction.disks import LibraryDisk
@@ -50,6 +52,25 @@ class Disks(World):
         self.free = {"/media/movies": 1000 * GB, "/media/more": 1000 * GB}
         self.trusted = True
         monkeypatch.setattr(allowance, "library_disks", self.disks)
+        # An engine that measures nothing of its downloads: they count whole.
+        self.engine = FakeEngine(now=NOW)
+        monkeypatch.setattr(self.engine, "still_to_write", dict)
+        monkeypatch.setattr(current, "_published", [self.engine])
+        monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+        monkeypatch.setattr(unwritten, "free_on", self.free_on)
+        monkeypatch.setattr(unwritten, "_usage", lambda path: (10**15, self.free_on(path)))
+        monkeypatch.setattr(
+            unwritten, "same_source", lambda path, other: "more" not in path + other
+        )
+
+    def free_on(self, folder: str) -> int:
+        if not self.trusted:
+            raise OSError("no answer")
+        return self.free[folder.replace("/media/tv", "/media/movies")]
+
+    def goes(self, monkeypatch, *through: Way) -> None:  # type: ignore[no-untyped-def]
+        """Have a new download go through these disks too, beside that of its library."""
+        monkeypatch.setattr(self.engine, "way_in", lambda root, kind: (Way(root), *through))
 
     def disks(self, _conn) -> list[LibraryDisk]:  # type: ignore[no-untyped-def]
         folders = {
@@ -138,6 +159,77 @@ def test_an_upgrade_is_not_sent_into_the_free_space_eviction_keeps(world):
         _take(world, small)
 
 
+def test_an_upgrade_is_not_sent_through_another_librarys_kept_space(world, monkeypatch):
+    film, unpacked_there = _film(world, 1, 30), _film(world, 2, 30)
+    world.goes(monkeypatch, Way("/media/more", passing=True))
+    world.free["/media/more"] = (KEEP_GB + 29) * GB
+    with pytest.raises(GrabRefused):
+        _take(world, film)
+    # Its archives and what is unpacked from them lie there at once.
+    world.goes(monkeypatch, Way("/media/more", times=2, passing=True))
+    world.free["/media/more"] = (KEEP_GB + 59) * GB
+    with pytest.raises(GrabRefused):
+        _take(world, unpacked_there)
+
+    world.free["/media/more"] = (KEEP_GB + 60) * GB
+    _take(world, unpacked_there)
+
+
+def test_an_upgrade_takes_neither_the_queues_room_nor_what_was_made_for_a_wanted_film(
+    world, monkeypatch
+):
+    film = _film(world, 1, 30)
+    _take(world, _episode(world, 1, 20, on_disk=False), origin="press")
+    ((ref,),) = world.conn.execute("SELECT tracking_id FROM engine_grabs").fetchall()
+    # 15 of the episode are on the disk already, and it leaves none of them.
+    uses = {ref: (DiskUse("/media/tv", 5 * GB),)}
+    monkeypatch.setattr(world.engine, "still_to_write", lambda: uses)
+    wanted = Landing("wish", TitleKey("movie", 9), "Wanted", "/media/movies/Wanted", 40 * GB)
+    wishes = [(wanted, (DiskUse("/media/movies", 40 * GB, at_once=40 * GB),))]
+    monkeypatch.setattr(world.engine, "wishes", lambda: wishes)
+
+    world.free["/media/movies"] = (KEEP_GB + 74) * GB
+    with pytest.raises(GrabRefused):
+        _take(world, film)
+    world.free["/media/movies"] = (KEEP_GB + 75) * GB
+    _take(world, film)
+
+
+@pytest.mark.parametrize(("free_gb", "after"), [(59, "cancelled"), (60, "queued")])
+def test_a_wanted_download_takes_the_room_of_an_upgrade_not_begun_before_it_is_sent(
+    world, monkeypatch, free_gb, after
+):
+    upgrade, wanted = _film(world, 1, 30), _episode(world, 1, 30, on_disk=False)
+    store.add_movie_file(world.conn, upgrade[0].unit.title_id, "old.mkv", ISO)
+    world.free["/media/movies"] = (KEEP_GB + free_gb) * GB
+    ref = _take(world, upgrade)
+    assert world.grab_row(ref)["state"] == "queued"
+    waits = (DiskUse("/media/movies", 30 * GB, waits=True),)
+    monkeypatch.setattr(world.engine, "still_to_write", lambda: {ref: waits})
+    seen = []
+    add = world.client.add_nzb
+
+    def add_nzb(*args):
+        seen.append(world.grab_row(ref)["state"])
+        return add(*args)
+
+    monkeypatch.setattr(world.client, "add_nzb", add_nzb)
+    _take(world, wanted)
+
+    assert seen == [after]
+
+
+def test_an_admin_can_be_told_which_libraries_upgrades_wait_for_room(world):
+    world.free["/media/movies"] = KEEP_GB * GB
+    assert allowance.upgrades_waiting(world.conn) == []
+    allowance.note_waiting(world.conn)
+    assert allowance.upgrades_waiting(world.conn) == ["/media/movies", "/media/tv"]
+
+    world.free["/media/movies"] += GB
+    allowance.note_waiting(world.conn)
+    assert allowance.upgrades_waiting(world.conn) == []
+
+
 def test_what_a_person_asks_for_and_what_is_missing_go_to_a_full_disk(world):
     films = [_film(world, n, 30) for n in range(1, 4)]
     world.free["/media/movies"] = 10 * GB
@@ -158,7 +250,7 @@ def test_an_upgrade_waits_while_its_size_or_the_free_space_is_not_known(world):
     world.trusted = False
     with pytest.raises(GrabRefused):
         _take(world, film)
-    # With eviction off the root folder itself is read, and this one is not there.
+    # With eviction off the disk is still read, and still does not answer.
     world.conn.execute("DELETE FROM settings WHERE key = 'eviction_mode'")
     world.conn.commit()
     with pytest.raises(GrabRefused):
@@ -202,12 +294,12 @@ def test_a_press_does_not_wait_for_a_disk_that_hangs_an_upgrade(world, monkeypat
     upgrade, pressed = _film(world, 1, 1), _film(world, 2, 1)
     reading, answers = threading.Event(), threading.Event()
 
-    def hangs(conn):  # type: ignore[no-untyped-def]
+    def hangs(folder):  # type: ignore[no-untyped-def]
         reading.set()
         answers.wait(10)
-        return world.disks(conn)
+        return world.free_on(folder)
 
-    monkeypatch.setattr(allowance, "library_disks", hangs)
+    monkeypatch.setattr(unwritten, "free_on", hangs)
     grabber = world.grabber(connect=get_db)
 
     def take(grab, origin):  # type: ignore[no-untyped-def]
@@ -286,3 +378,24 @@ def test_the_sweep_leaves_a_full_disks_titles_be_and_carries_on_elsewhere(world)
     world.free["/media/movies"] = (KEEP_GB + 1) * GB
     assert DueSearch(full, "cutoff") in planner.due_searches(world.conn, NOW)
     assert search_state.search_progress(world.conn, full).last_searched_at is None
+
+
+def test_an_upgrade_is_not_stopped_nor_said_to_want_room_as_its_librarys_disk_is_away(
+    world, monkeypatch
+):
+    upgrade = _film(world, 1, 30)
+    store.add_movie_file(world.conn, upgrade[0].unit.title_id, "old.mkv", ISO)
+    ref = _take(world, upgrade)
+    waits = (DiskUse("/media/movies", 30 * GB, waits=True),)
+    monkeypatch.setattr(world.engine, "still_to_write", lambda: {ref: waits})
+    # What is found now is the bare mount point, on a small disk.
+    world.free["/media/movies"] = GB
+    bare = presence.Look("/media", False, False, missing=True)
+    monkeypatch.setattr(presence, "look", lambda folder: bare)
+    presence._looks.reset()
+
+    allowance.make_way(world.conn, NOW)
+    allowance.note_waiting(world.conn)
+
+    assert world.grab_row(ref)["state"] == "queued"
+    assert allowance.upgrades_waiting(world.conn) == []

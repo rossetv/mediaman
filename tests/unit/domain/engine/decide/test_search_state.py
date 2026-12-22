@@ -306,9 +306,8 @@ def test_the_backlog_does_not_wait_for_an_indexer_while_all_of_it_waits_for_a_di
 
 
 def test_a_sweep_for_a_library_whose_disk_is_away_keeps_no_other_from_its_turn(
-    conn, movies, library, monkeypatch
+    conn, movies, library
 ):
-    monkeypatch.setattr(search_state.allowance, "_spare_space", lambda conn: lambda unit: 1)
     search_state.enqueue(conn, Unit("movie", movies[0]), "cutoff", T0)
 
     assert _claimed_title(conn, T1) is None

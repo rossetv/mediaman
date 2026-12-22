@@ -98,3 +98,17 @@ def test_a_download_passing_through_another_librarys_disk_counts_there_too():
         4 * GB, True, 6 * GB,
     )  # fmt: skip
     assert not report.by_disk["/media/movies"].landings[0].passing
+
+
+def test_a_download_whose_librarys_disk_is_away_makes_no_room_and_asks_for_none_on_another():
+    away = LibraryDisk("/media/movies", ("1",), ("/media/movies",), 0, 0, False, "empty")
+    shows = LibraryDisk("/media/tv", ("2",), ("/media/tv",), 8000 * GB, 900 * GB, True)
+    passes = {"a": (*_uses(10 * GB), *_uses(4 * GB, 6 * GB, "/tv", passing=True))}
+    held = {"a": {"/media/tv": (6 * GB, 0)}}
+
+    for uses in (passes, {"a": None}):
+        report = foresee_engine({"/movies": [_landing()]}, [away, shows], uses, known=held)
+
+        there = report.by_disk.get("/media/tv", Incoming())
+        assert (there.landings, there.leaving) == ((), 0)
+        assert [c.title for c in report.cannot_tell] == ["Film"]

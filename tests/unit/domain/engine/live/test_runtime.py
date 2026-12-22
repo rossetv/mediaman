@@ -27,6 +27,7 @@ from mediaman.domain.engine.clients.base import (
 )
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.importing import workers
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.indexers.search import IndexerSlot
@@ -36,7 +37,7 @@ from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.ticker import Ticker
 from mediaman.domain.engine.metadata.tmdb import TmdbNotFoundError
 from mediaman.domain.engine.search import runner as runner_module
-from mediaman.domain.engine.search import space
+from mediaman.domain.engine.search import space, wishes
 from mediaman.domain.engine.search.runner import SearchRunner
 from mediaman.platform.db import get_db
 from mediaman.platform.storage import disk_reads
@@ -756,6 +757,20 @@ def test_an_on_engine_with_no_download_client_still_notes_when_it_was_switched_o
     world.runtime.start()
 
     assert _switched_on_at(conn) == NOW.isoformat()
+
+
+def test_an_on_engine_searches_again_what_room_was_made_for_and_notes_whose_upgrades_wait(
+    conn, monkeypatch, tmp_path, stopped
+):
+    done = []
+    monkeypatch.setattr(wishes, "search_again", lambda conn, now: done.append("searched"))
+    monkeypatch.setattr(allowance, "note_waiting", lambda conn: done.append("noted"))
+    world = World(conn, monkeypatch, tmp_path, "on")
+    stopped(world)
+
+    assert world.runtime.start() is not None
+
+    world.wait_for(lambda: set(done) == {"searched", "noted"})
 
 
 def test_a_shadow_engine_does_not_note_a_switch_on(conn, monkeypatch, tmp_path, stopped):
