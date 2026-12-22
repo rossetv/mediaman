@@ -18,7 +18,7 @@ from typing import Literal
 
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth.password_hash import get_user_email, get_user_role
-from mediaman.domain.downloads import requested
+from mediaman.domain.downloads import requested, titles
 from mediaman.domain.downloads.notifications import record_download_notification as _record_dn
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
@@ -559,6 +559,8 @@ def add_title(
             mark=mark,
         )
         result = _told_setup(conn, role, result, kind, tmdb_id)
+        # What was asked for shows at once, not at the list's next build.
+        titles.forget_built()
     except BaseException:
         if limited:
             _release_download(user, tmdb_id, kind, token)
@@ -768,6 +770,7 @@ def redownload(
         via=via,
         secret_key=secret_key,
     )
+    titles.forget_built()
     note = setup_note(conn, role) if result.ok else None
     if note is None:
         return result
