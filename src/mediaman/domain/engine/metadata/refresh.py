@@ -385,6 +385,12 @@ def _read_series(
         tvdb_ids=tvdb_ids,
         anime_entries=_anime_entries(sources, row["tmdb_id"]) if anime else (),
     )
+    if source == "frozen" and plan.unmatched:
+        first = plan.unmatched[0]
+        logger.info(
+            "%s: %d episodes TMDB lists match nothing stored and are left out, such as S%02dE%02d",
+            info.title, len(plan.unmatched), first.season_number, first.episode_number,
+        )  # fmt: skip
     if awaits_xem:
         plan = _without_numbers(plan, frozen=source == "frozen")
     others = _read_namesakes(conn, row["id"], info, tmdb, at)

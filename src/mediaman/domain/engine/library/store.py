@@ -902,7 +902,8 @@ def refresh_episodes(
 
     Numbers (season, episode, absolute, scene) of an episode with a file never change,
     and a moved one is flagged numbering_review. A frozen series' numbers never change
-    at all; only titles and air dates follow the source, and its refresh never deletes
+    at all, but for one the plan marks ``renumbers``, whose number was a guess and which has
+    no file; only titles and air dates follow the source, and its refresh never deletes
     an episode. An item whose ids match no row of a frozen series is added only when it
     is marked ``frozen_new`` (plan_refresh marks a new episode that follows the stored
     ones) and no row holds its number; otherwise it only flags the row at its number.
@@ -992,6 +993,11 @@ def refresh_episodes(
             if frozen:
                 # Filling in an id it lacks renumbers nothing, and ties it on later refreshes.
                 sets |= {k: v for k, v in _given(ep, _ID_FIELDS).items() if row[k] is None}
+                if ep.get("renumbers") and row["file_id"] is None and row["id"] not in held:
+                    # Only a guess is ever put right.
+                    sets |= {"season_number": season, "episode_number": number}
+                    add_season(conn, series_id, season, series["monitor_new"] != "none", now=now)
+                    renumbered = moved
             else:
                 sets |= _given(ep, _ID_FIELDS)
                 if row["file_id"] is None:

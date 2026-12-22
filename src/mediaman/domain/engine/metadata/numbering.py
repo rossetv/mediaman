@@ -458,8 +458,13 @@ def _plan_frozen(
     """scene is given for anime only; unfetched holds the places of the episodes whose
     TVDB id was not fetched; nights says TVmaze was asked for the nights they aired. A new
     regular episode is disputed when TVmaze does not confirm its number or, for anime, when
-    it can get no absolute number of its own."""
+    it can get no absolute number of its own. The new nights of a show stored by the year, which
+    TMDB numbers by the season, are numbered by _nights_by_year."""
     rows = list(stored)
+    by_year = scene is None and _is_stored_by_year(rows, tmdb)
+    # Those whose number was a guess get the right one once it is known.
+    guessed = {r["id"] for r in rows if by_year and tvmaze is not None and _is_a_guess(r)}
+    nightly: list[tuple[EpisodeInfo, Any]] = []
     by_id: dict[tuple[str, int | None], list[Any]] = {}
     by_title: dict[str, list[Any]] = {}
     for row in rows:
@@ -477,6 +482,8 @@ def _plan_frozen(
     items: list[dict[str, Any]] = []
     matched: list[tuple[Place, list[Any]]] = []
     left: list[EpisodeInfo] = []
+    #: The night each stored episode aired, of a show stored by the year.
+    aired: dict[Place, str] = {}
     for ep in _episodes(tmdb.seasons):
         found = by_id.get(("tvdb_episode_id", ep.tvdb_episode_id), []) or by_id.get(
             ("tmdb_episode_id", ep.tmdb_episode_id), []
@@ -484,7 +491,13 @@ def _plan_frozen(
         if not found:
             left.append(ep)
             continue
+        if len(found) == 1 and found[0]["id"] in guessed:
+            used.add(found[0]["id"])
+            nightly.append((ep, found[0]))
+            continue
         matched.append((_place(ep), found))
+        if by_year and ep.aired_on:
+            aired |= dict.fromkeys((_place_of(r) for r in found), ep.aired_on)
         if not all(r["id"] in used for r in found):
             # Another part of an episode the stored numbering keeps as one adds nothing.
             fresh = [r for r in found if r["id"] not in used]
@@ -537,14 +550,143 @@ def _plan_frozen(
             if doubt is not None:
                 item["dispute"] = doubt
             items.append(item)
+        elif by_year and ep.season_number > 0 and (ep.tmdb_episode_id or ep.tvdb_episode_id):
+            nightly.append((ep, None))
         else:
             unmatched.append(ep)
+    if nightly:
+        kept = [r for r in rows if r["id"] not in guessed]
+        added, older = _nights_by_year(nightly, kept, aired, tvmaze)
+        items += added
+        unmatched += older
     return RefreshPlan(
         episodes=tuple(items),
         disputes=(),
         unmatched=tuple(unmatched),
         runtime_minutes=_series_runtime(tmdb, items),
     )
+
+
+def _is_stored_by_year(rows: Sequence[Any], tmdb: SeriesInfo) -> bool:
+    """Whether every regular season stored is a year and TMDB's are not."""
+    stored = {r["season_number"] for r in rows} - {0}
+    listed = _seasons_of(_episodes(tmdb.seasons, regular=True))
+    return (
+        bool(stored and listed)
+        and min(stored) >= _FIRST_YEAR
+        and not all(n >= _FIRST_YEAR for n in listed)
+    )
+
+
+def _is_a_guess(row: Any) -> bool:
+    """Whether a stored episode's number is one _nights_by_year gave for want of TVmaze's, which
+    nothing relies on yet and no person has settled."""
+    return bool(
+        row["season_number"]
+        and row["source_disputed"]
+        and row["review_set_by_refresh"]
+        and row["file_id"] is None
+        and not row["numbering_settled"]
+    )
+
+
+def _nights_by_year(
+    nightly: Sequence[tuple[EpisodeInfo, Any]],
+    rows: Sequence[Any],
+    aired: Mapping[Place, str],
+    tvmaze: Sequence[SeasonInfo] | None,
+) -> tuple[list[dict[str, Any]], list[EpisodeInfo]]:
+    """Items for the new nights of a show stored by the year, and the episodes that are not new.
+
+    *nightly* holds each with its stored row, where one has a guessed number. A night gets the
+    number TVmaze gives the episode of that night, provided it comes after the last one stored
+    before the engine had the show, and TVmaze numbers that season's nights as they are stored.
+    Any other is disputed, under the next number of its year that is no other night's.
+    """
+    # A refresh gives a verdict on each episode it adds; those from before have none.
+    first = [r for r in rows if r["season_number"] and r["source_disputed"] is None] or rows
+    last = max(_place_of(r) for r in first)
+    until = max((_night_of(r, aired) for r in first), default="")
+    listed = _episodes(tvmaze or (), regular=True)
+    numbered = {_place(e): e for e in listed}
+    by_night: dict[str | None, list[EpisodeInfo]] = {}
+    for e in listed:
+        by_night.setdefault(e.aired_on, []).append(e)
+    of_ours = Counter([*aired.values(), *(ep.aired_on for ep, _ in nightly)])
+
+    def agrees(season: int) -> bool:
+        season = season if any(r["season_number"] == season for r in first) else last[0]
+        nights = {p: night for p, night in aired.items() if p[0] == season and p <= last}
+        return bool(nights) and all(
+            place in numbered and numbered[place].aired_on == night
+            for place, night in nights.items()
+        )
+
+    taken = {_place_of(r) for r in rows}
+    seasons = {season for season, _ in taken}
+    items: list[dict[str, Any]] = []
+    older: list[EpisodeInfo] = []
+    for ep, row in sorted(
+        nightly, key=lambda n: (n[0].aired_on or n[0].air_date_utc or "", _place(n[0]))
+    ):
+        night = ep.aired_on or (ep.air_date_utc or "")[:10]
+        if not night or night < until:
+            older.append(ep)
+            continue
+        same = by_night.get(ep.aired_on, []) if ep.aired_on else []
+        if len(same) > 1 or of_ours[ep.aired_on] > 1:
+            same = [e for e in same if _title(e) and _title(e) == _title(ep)]
+        other = same[0] if len(same) == 1 else None
+        year = int(night[:4])
+        doubt = None
+        if other is None:
+            doubt = (
+                "has no one episode of that night" if tvmaze is not None else "was not consulted"
+            )
+        elif not agrees(other.season_number):
+            doubt = "numbers what is stored of that season otherwise"
+        elif (
+            _place(other) <= last
+            or _place(other) in taken
+            or not {other.season_number, other.season_number - 1} & seasons
+        ):
+            doubt = f"gives it {_describe(other)}, which does not follow what is stored"
+        if other is not None and doubt is None:
+            place = _place(other)
+        else:
+            others = numbered if agrees(year) else {}
+            number = max((n for season, n in taken if season == year), default=0) + 1
+            while (year, number) in others:
+                number += 1
+            place = year, number
+        taken.add(place)
+        seasons.add(place[0])
+        known = _with_tvmaze(ep, other)
+        item: dict[str, Any] = {
+            **_ids_and_number(ep),
+            "season_number": place[0],
+            "episode_number": place[1],
+            "title": ep.title,
+            "air_date_utc": known.air_date_utc,
+            "runtime_minutes": known.runtime_minutes,
+            "disputed": doubt is not None,
+        }
+        if tvmaze is not None:
+            item["aired_on"] = ep.aired_on
+        if doubt is not None:
+            item["dispute"] = f"TVmaze {doubt}, so its number is a guess (TMDB: {_describe(ep)})"
+        if row is None:
+            item["frozen_new"] = True
+        else:
+            item |= {"tmdb_episode_id": row["tmdb_episode_id"] or ep.tmdb_episode_id,
+                     "tvdb_episode_id": row["tvdb_episode_id"] or ep.tvdb_episode_id,
+                     "renumbers": True}  # fmt: skip
+        items.append(item)
+    return items, older
+
+
+def _night_of(row: Any, aired: Mapping[Place, str]) -> str:
+    return aired.get(_place_of(row)) or (row["aired_on"] or row["air_date_utc"] or "")[:10]
 
 
 def _unconfirmed(ep: EpisodeInfo, theirs: _Theirs | None, place: Place | None = None) -> str | None:
