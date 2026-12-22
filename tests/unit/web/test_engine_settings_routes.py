@@ -144,7 +144,9 @@ def test_an_expiry_date_is_taken_listed_kept_by_an_edit_and_cleared(
     assert (cleared["expires_on"], cleared["expires_in"]) == (None, None)
 
 
-@pytest.mark.parametrize("bad", ["3 Jan 2028", "2028-02-30", "20280103", "", 1830000000])
+@pytest.mark.parametrize(
+    "bad", ["3 Jan 2028", "2028-02-30", "20280103", "1999-12-31", "", 1830000000]
+)
 def test_a_malformed_expiry_date_is_refused_and_nothing_changes(client, bad):
     created = _new_indexer(client, expires_on="2028-01-03").json()["indexer"]
 

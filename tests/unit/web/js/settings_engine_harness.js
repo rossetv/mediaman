@@ -4,7 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
-const { Node, makeDocument, build, click, settle } = require('./fake_dom.js');
+const { Node, makeDocument, build, click, fire, settle } = require('./fake_dom.js');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 
@@ -102,6 +102,25 @@ const BASE = {
 
 
 const scenarios = {
+  async clearExpiry() {
+    const indexer = { id: 4, name: 'Example', base_url: 'https://indexer.example', api_path: '/api',
+      categories: [], priority: 25, enabled: true, expires_on: '2028-01-03', expires_in: 100 };
+    const p = await page({ 'GET /api/engine/indexers': { indexers: [indexer] } });
+    ['indexer-list', 'btn-add-indexer', 'indexer-add-fold'].forEach((id) => {
+      p.doc.body.appendChild(build(p.doc, ['div', { id }]));
+    });
+    p.MM.settings.rows.openInView = () => {};
+    p.ctx.Event = function (type) { this.type = type; };
+    Node.prototype.dispatchEvent = function (e) { fire(p.doc, this, e.type); };
+    p.load('engine_indexers.js');
+    await p.shown('settings/indexers');
+    click(p.doc, p.doc.querySelector('.eng-edit'));
+    const date = p.doc.querySelectorAll('input').find((i) => i.type === 'date');
+    await p.press(p.doc.querySelector('.eng-date'), 'Clear');
+    return { value: date.value, dateFocused: p.doc.activeElement === date,
+      heldInForm: p.doc.activeElement === p.doc.querySelector('.eng-date') };
+  },
+
   async bodies() {
     const p = await page({});
     const P = p.MM.settings.engineProfiles, M = p.MM.settings.engineMedia;

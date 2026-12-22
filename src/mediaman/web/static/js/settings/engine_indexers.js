@@ -172,8 +172,10 @@
     var empty = button('Clear', 'ghost', function () {
       input.value = '';
       input.dispatchEvent(new Event('input'));
-      input.focus();
+      // Not the field: on a phone that opens the date picker, which fills in today.
+      wrap.focus({ preventScroll: true });
     });
+    wrap.tabIndex = -1;
     empty.setAttribute('aria-label', 'Clear ' + name.toLowerCase());
     function offer() { empty.hidden = !input.value; }
     input.addEventListener('input', offer);

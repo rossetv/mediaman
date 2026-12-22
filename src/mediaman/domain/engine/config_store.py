@@ -27,6 +27,8 @@ MONITOR_NEW = frozenset({"all", "future", "none"})
 CLIENT_KINDS = frozenset({"nzbget"})
 #: The days before an indexer expires on which admins are mailed.
 EXPIRY_MARKS = (30, 14, 7)
+#: ``engine_meta`` keys of the expiry notices sent: prefix, indexer id, date, address.
+EXPIRY_SENT_PREFIX = "expiry_sent:"
 
 # rank(quality_name) -> its place on the quality ladder, or None for a name not on it.
 Rank = Callable[[str], int | None]
@@ -348,19 +350,29 @@ def _shape_indexer(
 def delete_indexer(conn: sqlite3.Connection, indexer_id: int) -> None:
     with write_transaction(conn):
         conn.execute("DELETE FROM engine_indexers WHERE id = ?", (indexer_id,))
+        conn.execute(
+            "DELETE FROM engine_meta WHERE key LIKE ?", (f"{EXPIRY_SENT_PREFIX}{indexer_id}:%",)
+        )
 
 
 def set_indexer_expiry(
     conn: sqlite3.Connection, indexer_id: int, expires_on: date | None, today: date
 ) -> None:
     """Keep the indexer's expiry date, or drop it. A new date starts its notices afresh, less
-    the marks already passed when it is typed; the date it already has changes nothing."""
+    the marks already passed when it is typed; the date it already has changes nothing. A date
+    that was mailed before skips none: who got which notice is on record."""
     text, passed = None, None
     if expires_on is not None:
         text = expires_on.isoformat()
         days = (expires_on - today).days
         passed = min((m for m in EXPIRY_MARKS if days < m), default=None)
     with write_transaction(conn):
+        # Someone's mail may still be waiting for its retry.
+        if conn.execute(
+            "SELECT 1 FROM engine_meta WHERE key LIKE ?",
+            (f"{EXPIRY_SENT_PREFIX}{indexer_id}:{text}:%",),
+        ).fetchone():
+            passed = None
         conn.execute(
             "UPDATE engine_indexers SET expires_on = ?, expiry_notice = ?"
             " WHERE id = ? AND expires_on IS NOT ?",
