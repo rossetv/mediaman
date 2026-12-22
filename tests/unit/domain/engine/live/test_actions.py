@@ -245,6 +245,26 @@ def test_a_new_show_wants_every_season_but_specials_and_the_ones_added_later(
     assert sorted(u.season for u in press) == [1, 2]
 
 
+def test_a_restart_while_a_new_show_is_read_leaves_it_wanted_whole(
+    conn, libraries, press, monkeypatch
+):
+    class Killed(BaseException):
+        pass
+
+    def killed(*_a):
+        raise Killed
+
+    # A killed process cleans nothing up.
+    monkeypatch.setattr(actions.store, "delete_title", lambda *_a: None)
+    with pytest.raises(Killed):
+        _add(conn, SHOW, press=press, refresh=killed)
+
+    Refresher()(conn, "tv", 1, NOW, None)
+
+    rows = conn.execute("SELECT DISTINCT season_number FROM engine_episodes WHERE monitored = 1")
+    assert sorted(r[0] for r in rows) == [1, 2]
+
+
 def test_a_new_show_added_for_some_seasons_wants_those_alone_and_none_added_later(
     conn, libraries, press
 ):

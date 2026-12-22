@@ -555,8 +555,9 @@ def _create(
                 title=info.title,
                 now=stamp,
                 series_type="anime" if anime else "standard",
-                # Nothing is wanted until the episodes are read and the seasons asked for chosen.
-                monitor_new="none",
+                # A whole show is wanted as it is read, so a restart meanwhile loses nothing;
+                # one asked for by season, only once its seasons are chosen.
+                monitor_new="all" if seasons is None else "none",
                 tvdb_id=info.tvdb_id,  # type: ignore[union-attr]
                 **where,
             )
@@ -572,6 +573,9 @@ def _create(
         have = _seasons_of(conn, title_id)
         if seasons is not None and (missing := seasons - have):
             raise ValueError(f"no season {sorted(missing)} of {key}")
+        if key.kind == "tv" and seasons is None and 0 in have:
+            # Specials are no part of the whole show, though reading it so marked their season.
+            wanted.unmonitor(conn, kind, title_id, [0], stamp)
     except BaseException:
         store.delete_title(conn, kind, title_id)
         raise
