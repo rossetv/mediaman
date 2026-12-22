@@ -81,6 +81,21 @@ const ROWS = [
   { id: 'm3', title: 'Glass Harbour', kept: true, keep: MADE },
 ];
 
+/* The server's own words for a delete that left a late file, and for one that did not finish. */
+const CAME = "Deleted 'Copperline'; its files were removed. 1 file that came meanwhile stays: late.mkv";
+const PARTLY = '1 of 2 files were deleted; 1 file is still on disk: copperline.mkv. Press Delete again.';
+
+/* The first card's delete answered with *reply*, the library then listing *after*. */
+async function deleteAnswered(reply, after) {
+  const p = load();
+  p.replies['post /api/media/m1/delete'] = () => reply(p.ctx.MM.api);
+  p.serve(after);
+  press(p, 'id:m1', 'delete');
+  await settle();
+  return { keys: p.rowKeys(), said: p.toasts.map((t) => t.message), errors: p.errors,
+    busy: after === ROWS ? look(p, 'id:m1').busy : null };
+}
+
 /* A card, as watch/search.js builds it. */
 function cardOf(doc, it) {
   return build(doc, ['article', { class: 'watch-card', 'data-keep-id': '' },
@@ -141,6 +156,7 @@ function load(opts = {}) {
       toast: (message, o) => {
         const entry = { message, dialog: (o && o.dialog && o.dialog.id) || null, undo: !!(o && o.action), action: o && o.action, dismissed: false };
         toasts.push(entry);
+        if (o && o.variant === 'error') errors.push(message);
         return entry;
       },
       dismiss: (entry) => { entry.dismissed = true; },
@@ -461,6 +477,17 @@ const scenarios = {
     await settle();
     return { ...look(p, 'id:m1'), keys: p.rowKeys(), errors: p.errors, focus: p.doc.activeElement === more(p, 'id:m1') };
   },
+
+  deleteOfOneAlreadyDeleted: () => deleteAnswered((api) => Promise.reject(
+    new api.APIError('already_deleted', 'It is already deleted.', 409)), ROWS.slice(1)),
+
+  deleteOfOneBeingDeleted: () => deleteAnswered((api) => Promise.reject(
+    new api.APIError('already_deleting', 'It is already being deleted.', 409)), ROWS),
+
+  deleteThatLeftAFileThatCame: () => deleteAnswered(() => Promise.resolve({ ok: true, message: CAME }), ROWS.slice(1)),
+
+  deleteCutShort: () => deleteAnswered((api) => Promise.reject(
+    new api.APIError('delete_unconfirmed', PARTLY, 409)), ROWS),
 
   async deleteCancelled() {
     const p = load();

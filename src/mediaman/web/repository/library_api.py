@@ -14,8 +14,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 
 from mediaman.domain.downloads.notifications import record_download_notification
 from mediaman.domain.library import catalog as watch_catalog
@@ -25,6 +26,7 @@ from mediaman.domain.library.scanner.repository import (
     is_protected,
     is_show_kept_pure,
 )
+from mediaman.platform.db import write_transaction
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.shared.time import now_utc
@@ -277,25 +279,42 @@ def recheck_deletable(conn: sqlite3.Connection, media_id: str) -> None:
     _refuse_if_not_deletable(conn, media_id, row["show_rating_key"])
 
 
-def other_item_uses_paths(conn: sqlite3.Connection, media_id: str, files: Iterable[str]) -> bool:
-    """True when a row other than *media_id* has its ``file_path`` or a tracked file
-    among *files*.
-    """
-    file_set = set(files)
-    if not file_set:
-        return False
-    rows = conn.execute(
-        "SELECT file_path, tracked_files FROM media_items WHERE id != ?", (media_id,)
+def record_files_left(
+    conn: sqlite3.Connection, media_id: str, gone: Collection[str], left: Mapping[str, int]
+) -> None:
+    """Take the files *gone* off the item, for a delete that did not finish, and put those it
+    *left* on it with their sizes."""
+    with write_transaction(conn):
+        row = conn.execute(
+            "SELECT tracked_files FROM media_items WHERE id = ?", (media_id,)
+        ).fetchone()
+        entries = _parse_tracked_files(row["tracked_files"]) if row else None
+        files = {
+            str(Path(path)): entry.get("size")
+            for entry in entries or []
+            if isinstance(path := entry.get("path"), str) and path
+        }
+        files = {path: size for path, size in {**files, **left}.items() if path not in gone}
+        conn.execute(
+            "UPDATE media_items SET tracked_files = ?, file_size_bytes = ? WHERE id = ?",
+            (
+                json.dumps([{"path": path, "size": size} for path, size in files.items()]),
+                sum(size for size in files.values() if isinstance(size, int)),
+                media_id,
+            ),
+        )
+    watch_catalog.clear_library_index()
+
+
+def deleted_before(conn: sqlite3.Connection, media_id: str) -> bool:
+    """Whether the item, not in the library, was deleted or evicted by mediaman."""
+    return (
+        conn.execute(
+            "SELECT 1 FROM audit_log WHERE media_item_id = ? AND action IN ('deleted', 'evicted')",
+            (media_id,),
+        ).fetchone()
+        is not None
     )
-    for row in rows:
-        tracked = _parse_tracked_files(row["tracked_files"]) or []
-        if any(
-            path in file_set
-            for path in [row["file_path"], *(entry.get("path") for entry in tracked)]
-            if isinstance(path, str) and path
-        ):
-            return True
-    return False
 
 
 def finalise_delete_in_tx(
@@ -305,7 +324,7 @@ def finalise_delete_in_tx(
     media_id: str,
     intent_id: int,
     audit_detail: str,
-    actor: str,
+    actor: str | None,
 ) -> None:
     """Run the cleanup transaction: audit, deleted-media identity, prune scheduled_actions,
     drop row, complete the delete intent.
@@ -314,6 +333,9 @@ def finalise_delete_in_tx(
     as already-gone), so the files are gone and the row must go too. All
     writes land in the same commit so a SQLite failure rolls the lot back.
     A delete the intent reconcile already booked is not booked again.
+
+    Raises:
+        NotFound: when the row is gone, booked by another delete or dropped; nothing is booked.
     """
     # Cleanup transaction: ``with conn:`` commits on normal exit and
     # rolls back on exception; BEGIN IMMEDIATE preserves write-lock
@@ -327,6 +349,8 @@ def finalise_delete_in_tx(
         ).fetchone()
         if booked is not None:
             return
+        if conn.execute("SELECT 1 FROM media_items WHERE id = ?", (media_id,)).fetchone() is None:
+            raise NotFound(media_id)
         audit_id = log_audit(
             conn,
             media_id,

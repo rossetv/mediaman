@@ -128,6 +128,19 @@ class TestWholeShow:
         assert sorted(resp.json()["ids"]) == sorted(f"s{n}" for n in range(1, 26))
         assert not any(_row_exists(conn, f"s{n}") for n in range(1, 26))
 
+    @pytest.mark.parametrize("whole", [True, False])
+    def test_the_request_says_whether_the_whole_show_is_meant(
+        self, app_factory, authed_client, conn, whole
+    ):
+        _show(conn, 1)
+        client = authed_client(_app(app_factory, conn), conn)
+
+        with patch.object(delete_route, "_stop_following") as stops:
+            resp = client.post("/api/media/s1/delete", json={"whole_show": True} if whole else None)
+
+        assert resp.status_code == 200
+        assert stops.call_args.args[-1] is whole
+
     def test_a_season_of_another_show_stops_the_whole_request_before_anything_goes(
         self, app_factory, authed_client, conn
     ):
@@ -152,11 +165,16 @@ class TestWholeShow:
 
     def test_a_failure_part_way_says_which_seasons_went(self, app_factory, authed_client, conn):
         _show(conn, 3)
-        conn.execute("UPDATE media_items SET tracked_files = NULL WHERE id = 's3'")
-        conn.commit()
         client = authed_client(_app(app_factory, conn), conn)
+        removals = iter([delete_route.delete_tracked_files] * 2)
 
-        resp = client.post("/api/media/s1/delete", json={"seasons": ["s2", "s3"]})
+        def fails_the_third(*args, **kwargs):
+            for removal in removals:
+                return removal(*args, **kwargs)
+            raise OSError("read-only")
+
+        with patch.object(delete_route, "delete_tracked_files", fails_the_third):
+            resp = client.post("/api/media/s1/delete", json={"seasons": ["s2", "s3"]})
 
         assert resp.status_code == 409
         assert sorted(resp.json()["deleted"]) == ["s1", "s2"]

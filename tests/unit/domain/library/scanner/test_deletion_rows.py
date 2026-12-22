@@ -8,9 +8,9 @@ import pytest
 
 from mediaman.domain.library.scanner.repository.scheduled_actions import (
     claim_due_deletions_under,
+    fetch_others_paths,
     fetch_pending_deletions,
     fetch_stuck_deletions,
-    fetch_tracked_paths_in_folders,
 )
 from mediaman.platform.db import init_db
 from tests.helpers.factories import insert_media_item, insert_scheduled_action
@@ -77,8 +77,8 @@ class TestDeletionRowsCarryTrackedFilesAndIds:
         assert row.tracked_files is None
 
 
-class TestFetchTrackedPathsInFolders:
-    def test_returns_other_items_paths_directly_in_the_folders(self, conn):
+class TestFetchOthersPaths:
+    def test_returns_other_items_paths_beside_the_files_or_of_the_same_name(self, conn):
         _item(conn, "self", [{"path": "/tv/Show/S1/e1.mkv", "size": 1}])
         _item(conn, "same", [{"path": "/tv/Show/S1/e2.mkv", "size": 1}])
         _item(conn, "deeper", [{"path": "/tv/Show/S1/extra/e3.mkv", "size": 1}])
@@ -87,6 +87,6 @@ class TestFetchTrackedPathsInFolders:
         _item(conn, "odd", json.dumps(["/tv/Show/S1/bare.mkv", {"size": 1}]))
         _item(conn, "none", None)
 
-        paths = fetch_tracked_paths_in_folders(conn, {"/tv/Show/S1"}, ["self"])
+        paths = fetch_others_paths(conn, {"/tv/Show/S1/e1.mkv"}, ["self"])
 
-        assert paths == {"/tv/Show/S1/e2.mkv"}
+        assert paths == {"/tv/Show/S1/e2.mkv", "/tv/Show/S10/e1.mkv"}

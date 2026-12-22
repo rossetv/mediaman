@@ -1,5 +1,5 @@
 /* Watch: the Manage dialog of a title, for admins while the download engine is on, on
- * window.MMWatch.manage: the title's quality profile, which seasons and episodes it fetches, its
+ * window.MMWatch.manage: the title's quality rules, which seasons and episodes it fetches, its
  * files, the releases it refuses, and a search at once. The page has the dialog's frame
  * (#manage-overlay) only then; without it nothing here shows.
  *
@@ -171,18 +171,18 @@
 
   function profileSection(data) {
     var sec = section('Quality', 'mg-quality');
-    var label = el('label', 'mg__label', 'Quality profile');
+    var label = el('label', 'mg__label', 'Quality rules');
     label.htmlFor = 'mg-profile';
     var pick = el('select', 'inp mg__select');
     pick.id = 'mg-profile';
     pick.setAttribute('data-mg-key', 'profile');
-    pick.appendChild(option('', 'Library’s profile', data.profile_id == null));
+    pick.appendChild(option('', 'The library’s rules', data.profile_id == null));
     data.profiles.forEach(function (p) {
       pick.appendChild(option(String(p.id), p.name, p.id === data.profile_id));
     });
     pick.addEventListener('change', function () {
       var id = pick.value === '' ? null : Number(pick.value);
-      write(pick, 'profile', { profile_id: id }, 'Quality profile saved.');
+      write(pick, 'profile', { profile_id: id }, 'Quality rules saved.');
     });
     sec.appendChild(label);
     sec.appendChild(pick);

@@ -63,7 +63,8 @@ const FRAGMENTS = {
     view('profile/subtitles/language', 'Subtitle language', [['button', { id: 'lang' }]])],
   '/history': ['div', { 'data-you-group': 'history', 'data-styles': '', 'data-scripts': '/static/js/reauth.js?v=1 /static/js/history.js?v=1' }, view('history', 'History', [], 'wide')],
   '/settings': ['div', { 'data-you-group': 'settings', 'data-styles': '/static/css/password.css?v=1', 'data-scripts': '/static/js/settings.js?v=1' }, view('settings', 'Settings', [['button', { id: 'field' }],
-    ['section', { class: 'stx-sec', 'data-sec': 'integrations', 'data-title': 'Integrations' }]], 'wider')],
+    ['section', { class: 'stx-sec', 'data-sec': 'integrations', 'data-title': 'Integrations' }],
+    ['section', { class: 'stx-sec', 'data-sec': 'files', 'data-title': 'Quality & Files' }]], 'wider')],
 };
 
 function open(url, opts = {}) {
@@ -359,6 +360,36 @@ const scenarios = {
       history: at('/history?action=plays'),
       viewer: at('/settings#setg-users', { viewer: true }),
     };
+  },
+
+  // Quality & Files: the two pages it replaced, and the views below it.
+  async filesPlaces() {
+    const at = (u) => open(u).at();
+    const out = {
+      old: ['/settings/profiles', '/?you=settings/media', '/?you=settings#setg-profiles', '/settings#setg-media'].map(at),
+      kept: ['/?you=settings/files/library-2', '/?you=settings/files/turned/library-2', '/settings/files/doubts'].map(at),
+      unknown: at('/?you=settings/files/nothing'),
+    };
+    for (const wide of [false, true]) {
+      const p = open('/?you=settings', { wide });
+      await p.settle();
+      // The views name themselves (settings/views.js).
+      p.ctx.MM.settings = { files: { title: (path) => 'View ' + path.split('/').pop() } };
+      const bar = () => [p.at(), p.title(), p.$('up-label').textContent];
+      const steps = [];
+      for (const to of ['settings/files', 'settings/files/turned', 'settings/files/turned/library-2']) {
+        p.you.go(to);
+        await p.settle();
+        steps.push(bar());
+      }
+      await p.key('Escape');
+      steps.push(bar());
+      p.you.up();
+      await p.settle();
+      steps.push(bar());
+      out[wide ? 'wide' : 'narrow'] = steps;
+    }
+    return out;
   },
 
   // The weekly email's old address lands on Users, and the bar says so.
