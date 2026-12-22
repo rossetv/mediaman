@@ -30,6 +30,8 @@
     [/^the source gave this number to another episode/, 'The episode guide gave the number to another episode for a while.'],
     [/^the source lists an episode at this number/, 'The episode guide has an episode here that doesn’t fit.'],
     [/^the source listed an episode at this number/, 'The episode guide had an episode here that didn’t fit.'],
+    [/^the source lists a new episode at this number/, 'The episode guide has a new episode here that doesn’t fit.'],
+    [/^a new episode the stored numbering cannot place/, 'A new episode that doesn’t fit your numbers.'],
     [/^another episode shares this one's id/, 'Two episodes share one entry in the episode guide.'],
     [/^the source no longer lists this episode/, 'The episode guide no longer lists it.'],
     [/^the picked episode group leaves this episode out/, 'The episode order picked for the show leaves it out.'],

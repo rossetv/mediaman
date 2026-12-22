@@ -78,8 +78,9 @@ def record_download_notification(
     tvdb_id: int | None = None,
     season_number: int | None = None,
     username: str | None = None,
-) -> None:
+) -> int | None:
     """Insert a pending notification; the library sync sends it once the item is all there.
+    Returns the new row's id, None where one waits already.
 
     A request carries a TMDB id, a TVDB id or both, each in its own column. With a
     *season_number* the notification waits for that season alone. A request that
@@ -91,7 +92,7 @@ def record_download_notification(
     from mediaman.shared.time import now_iso
 
     now = now_iso()
-    conn.execute(
+    cur = conn.execute(
         "INSERT INTO download_notifications "
         "(email, title, media_type, tmdb_id, tvdb_id, service, season_number, notified, "
         "created_at, username) SELECT ?, ?, ?, ?, ?, ?, ?, 0, ?, ? WHERE NOT EXISTS ("
@@ -105,6 +106,7 @@ def record_download_notification(
             *(service, season_number, tmdb_id, tvdb_id, username, email, username, live_since()),
         ),
     )
+    return cur.lastrowid if cur.rowcount else None
 
 
 def requested_tvdb_id(conn: sqlite3.Connection, tmdb_id: int) -> int | None:
@@ -540,6 +542,10 @@ def check_download_notifications(conn: sqlite3.Connection, secret_key: str) -> N
     except EngineUnavailable:
         # Nothing can tell whether a title is there, so nothing is claimed.
         return
+    # Imported here: that module imports this one.
+    from mediaman.domain.media_actions.requests import finish_unread_asks
+
+    finish_unread_asks(conn, engine, secret_key)
     pending = _claim_pending_notifications(conn)
     if not pending:
         return

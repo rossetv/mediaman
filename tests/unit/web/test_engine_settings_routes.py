@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import io
 from datetime import date
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
+import requests
 from fastapi.testclient import TestClient
 
 from mediaman.domain.engine import config_store
@@ -15,6 +18,7 @@ from mediaman.domain.engine.clients.base import ClientCategory, DownloadClientEr
 from mediaman.domain.engine.indexers import check as indexer_check
 from mediaman.domain.engine.indexers.check import IndexerCheck
 from mediaman.domain.mail import indexer_expiry
+from mediaman.platform.http.client import _core
 from mediaman.web.routes.settings import engine_clients, engine_indexers
 from tests.unit.domain.engine.clients.test_checks import StubNzbget
 
@@ -221,6 +225,28 @@ def test_the_indexer_test_uses_the_stored_key_and_never_returns_it(client, monke
     assert resp.json()["ok"] is True
     assert seen == {"key": KEY, "url": "https://idx.example", "categories": [5040]}
     assert KEY not in resp.text
+
+
+@pytest.mark.parametrize("noted", [True, False])
+def test_the_indexer_test_reaches_an_inside_address_only_for_an_inside_indexer(
+    client, conn, monkeypatch, noted
+):
+    asked = []
+
+    def dispatch(caller, method, url, **kwargs):
+        asked.append(url)
+        answer = requests.Response()
+        answer.status_code = 200
+        answer.raw = io.BytesIO(b"<caps><searching/></caps>")
+        answer.close = MagicMock()
+        return answer
+
+    monkeypatch.setattr(_core, "_dispatch", dispatch)
+    indexer_id = _new_indexer(client, base_url="http://10.0.0.5:9117").json()["indexer"]["id"]
+    conn.execute("UPDATE engine_indexers SET inside_address = ?", (noted,))
+    conn.commit()
+    client.post(f"/api/engine/indexers/{indexer_id}/test")
+    assert bool(asked) is noted
 
 
 def test_a_failed_indexer_test_reports_the_message_with_ok_false(client, monkeypatch):

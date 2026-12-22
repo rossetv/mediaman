@@ -92,12 +92,12 @@ def test_a_download_is_noted_with_the_admins_address_where_they_have_one(conn, k
 
 
 @pytest.mark.parametrize("kind", ["movie", "tv"])
-def test_a_title_the_engine_has_is_already_there_and_is_marked(conn, engine, kind):
+def test_a_title_the_engine_has_on_its_way_is_joined_and_marked(conn, engine, kind):
     engine.add_title(_key(kind))
 
     resp = _post_rec(conn, kind)
 
-    assert resp.status_code == 409
+    assert (resp.status_code, resp.json()["ok"]) == (200, True)
     assert _marked(conn)
 
 
