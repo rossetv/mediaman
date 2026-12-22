@@ -117,7 +117,25 @@ class _Adapting:
               addEventListener('waiting', () => console.log('media waiting'), true);
               addEventListener('playing', () => console.log('media playing'), true);
               addEventListener('loadstart', () => console.log('media loadstart'), true);
-              setInterval(() => console.log('tick'), 2000);
+              addEventListener('seeking', (e) => console.log('media seeking ' + e.target.currentTime), true);
+              addEventListener('seeked', (e) => console.log('media seeked ' + e.target.currentTime), true);
+              addEventListener('stalled', () => console.log('media stalled'), true);
+              addEventListener('canplay', () => console.log('media canplay'), true);
+              addEventListener('error', (e) => e.target && e.target.tagName === 'VIDEO' && console.log('media error ' + (e.target.error && e.target.error.code)), true);
+              const ct = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime');
+              Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', {
+                configurable: true, get() { return ct.get.call(this); },
+                set(t) { console.log('set currentTime ' + t + ' from ' + ct.get.call(this)); ct.set.call(this, t); },
+              });
+              const append = SourceBuffer.prototype.appendBuffer;
+              let n = 0;
+              SourceBuffer.prototype.appendBuffer = function (b) { n += 1; if (n < 12) console.log('append ' + n); return append.call(this, b); };
+              setInterval(() => {
+                const v = document.getElementById('v');
+                const r = v && v.buffered, out = [];
+                for (let i = 0; r && i < r.length; i++) out.push(r.start(i).toFixed(2) + '-' + r.end(i).toFixed(2));
+                console.log('tick t=' + (v && v.currentTime.toFixed(3)) + ' seeking=' + (v && v.seeking) + ' ready=' + (v && v.readyState) + ' buf=' + out.join(','));
+              }, 2000);
             })()"""
         )
         self.steps: list = []
