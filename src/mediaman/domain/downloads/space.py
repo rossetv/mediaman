@@ -21,6 +21,7 @@ from mediaman.domain.engine.api import NO_ROOM, Engine, EngineError, TitleKey
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.disks import LibraryDisk, disk_name, library_disks
 from mediaman.domain.eviction.incoming import notice_key, room_is_made_on
+from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.format import format_bytes
 
 WAITING = "waiting"
@@ -100,7 +101,9 @@ class Space:
 
     @cached_property
     def _room_is_made(self) -> bool:
-        return read_eviction_config(self._conn).mode == "on"
+        return read_eviction_config(self._conn).mode == "on" and not library_still_in_arr(
+            self._conn
+        )
 
     @cached_property
     def _folders(self) -> dict[str, str]:

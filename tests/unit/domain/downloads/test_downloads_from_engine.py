@@ -278,6 +278,8 @@ NO_ROOM = "no_room: 5 bytes needed, 1 free"
         # Eviction is on, and the film lands on no disk it makes room on.
         ("on", "elsewhere", NO_ROOM, "needs_attention", None),
         ("on", "movies", "broken", "needs_attention", None),
+        # Sonarr or Radarr is set up and its library was never brought in: nothing is evicted.
+        ("on, not moved in", "movies", NO_ROOM, "needs_attention", None),
     ],
 )
 def test_a_held_download_waits_for_space_only_where_eviction_makes_room_for_it(
@@ -285,6 +287,9 @@ def test_a_held_download_waits_for_space_only_where_eviction_makes_room_for_it(
 ):
     ref = _fill(fake)
     fake.hold(ref, reason)
+    if mode == "on, not moved in":
+        mode = "on"
+        insert_settings(conn, radarr_url="http://radarr.invalid", radarr_api_key="k")
     _eviction(conn, tmp_path, mode, folder)
 
     card = _card(build_downloads_response(conn), FILM)
