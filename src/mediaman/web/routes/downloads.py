@@ -32,6 +32,7 @@ from mediaman.domain.downloads.queue.from_engine import is_engine_id
 from mediaman.domain.downloads.queue.items import DownloadsResponse
 from mediaman.domain.library import catalog
 from mediaman.domain.library.catalog import tmdb_image_url
+from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.domain.media_actions import jobs
 from mediaman.platform.db import get_db
 from mediaman.platform.http import SafeHTTPError
@@ -65,6 +66,9 @@ from mediaman.web.routes.watch.pages import watch_shell
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+# How long a poster lookup of an engine title waits on TMDB; the page waits less (hold_posters).
+_TMDB_TIMEOUT_S = 3.0
 
 
 # One bucket per admin across abandon, resume and try-again, which each call Radarr, Sonarr or NZBGet.
@@ -126,6 +130,26 @@ def _poster(item: dict[str, object], index: catalog.LibraryIndex) -> str:
         ref = None if known else library_title(index, kind, tmdb_id, str(item["title"]))
         poster = known or (title_art(ref.partition("-")[2])["poster_url"] if ref else "")
     return sized_poster(poster, STRIP_DRAWN_WIDTH)
+
+
+def _hold_engine_posters(
+    conn: sqlite3.Connection, secret_key: str, items: list[dict[str, object]]
+) -> None:
+    """Has TMDB asked for the details of the engine's titles that come with no poster and of
+    which none are held, so ``_poster`` finds their posters: the engine keeps no pictures.
+    The page waits for that no longer than ``catalog.hold_posters`` lets it."""
+    wanted: dict[tuple[str, int], dict[str, object]] = {}
+    for item in items:
+        if not is_engine_id(str(item.get("id") or "")) or item.get("poster_url"):
+            continue
+        tmdb_id, kind = tmdb_id_of(item), kind_of(item)
+        if tmdb_id and not held_poster(kind, tmdb_id):
+            wanted[(kind, tmdb_id)] = {"media_type": kind, "id": tmdb_id}
+    if not wanted:
+        return
+    client = TmdbClient.from_db(conn, secret_key, timeout=_TMDB_TIMEOUT_S, retry=False)
+    if client is not None:
+        catalog.hold_posters(client, list(wanted.values()))
 
 
 def _scores(
@@ -213,6 +237,7 @@ def _page_payload(
     )
     every = [*([data["hero"]] if data["hero"] else []), *data["queue"], *data["upcoming"]]
     every += data["recent"]
+    _hold_engine_posters(conn, secret_key, every)
     # The row's own view, as it was last read: the page's poll asks Radarr and Sonarr no more.
     held = catalog.held_arr_view()
     scores = _scores(conn, every, held)

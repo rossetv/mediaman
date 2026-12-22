@@ -164,3 +164,50 @@ def test_on_an_admin_has_the_engine_try_another_copy_of_a_stuck_download(fake, a
 
     assert reply.status_code == 200
     assert [q.release_name for q in fake.queue() if q.key == FILM] == ["Release.Other"]
+
+
+class _InlinePool:
+    """The poster lookups run on the spot, in the caller's thread."""
+
+    def submit(self, fn, *args):
+        from concurrent.futures import Future
+
+        done: Future = Future()
+        done.set_result(fn(*args))
+        return done
+
+
+def test_on_a_title_with_no_held_tmdb_details_gets_its_poster_from_tmdb(
+    fake, admin, monkeypatch, tmp_path
+):
+    from types import SimpleNamespace
+
+    from mediaman.domain.library.catalog import _discover
+    from mediaman.platform.rate_limit import RateLimiter
+    from mediaman.platform.storage import disk_cache
+    from mediaman.web.routes import downloads
+
+    disk_cache.init(tmp_path)
+    asked = []
+
+    def details(media_type, tmdb_id):
+        asked.append((media_type, tmdb_id))
+        return {
+            "id": tmdb_id,
+            "title": "Ember Coast",
+            "poster_path": "/emberCoastPoster01.jpg",
+            "genres": [],
+        }
+
+    tmdb = SimpleNamespace(token="t", details_or_raise=details)
+    monkeypatch.setattr(downloads.TmdbClient, "from_db", lambda *_a, **_k: tmdb)
+    monkeypatch.setattr(_discover, "_POSTER_READS", _InlinePool())
+    monkeypatch.setattr(_discover, "_POSTER_LIMITER", RateLimiter(100, 60, key="actor"))
+    _fill(fake)
+
+    body = admin.get("/api/downloads").json()
+
+    assert "emberCoastPoster01.jpg" in body["hero"]["poster_url"]
+    assert ("movie", FILM.tmdb_id) in asked
+    admin.get("/api/downloads")
+    assert asked.count(("movie", FILM.tmdb_id)) == 1
