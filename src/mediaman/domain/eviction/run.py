@@ -78,7 +78,7 @@ from mediaman.domain.eviction.line import (
     line_for,
     scan_zone,
 )
-from mediaman.domain.eviction.orders import hold, open_orders
+from mediaman.domain.eviction.orders import hold, open_orders, unfinished
 from mediaman.domain.eviction.playing import PlayingNow, playing_now, plex_sessions
 from mediaman.domain.eviction.removed import (
     CLIENT_SILENT,
@@ -917,10 +917,12 @@ def measure_again(conn: sqlite3.Connection, ref: str) -> None:
         logger.info("eviction: what a download has on the disks is not measured: %s", exc)
 
 
-def _take_back(run: _Pass, look: _Look, short: Callable[[_Look], int]) -> _Look:
+def _take_back(
+    run: _Pass, look: _Look, short: Callable[[_Look], int], *, looks_only: bool = False
+) -> _Look:
     """Stop better copies nobody asked for, as few as it takes, before a title goes for want of
-    the room they hold, by what the disk is *short* of; the disk as it then is. A pass that only
-    looks stops none."""
+    the room they hold, by what the disk is *short* of; the disk as it then is. With *looks_only*
+    none is stopped, and it is told as it would be."""
     past: set[str] = set()
     while need := short(look):
         may = [
@@ -934,8 +936,8 @@ def _take_back(run: _Pass, look: _Look, short: Callable[[_Look], int]) -> _Look:
         if one is None or left >= need:
             break
         past.add(one.download_id)
-        if run.looks_only or run.engine.take_back(one.download_id):
-            if not run.looks_only:
+        if looks_only or run.engine.take_back(one.download_id):
+            if not looks_only:
                 logger.info("eviction: the better copy of %s gives up its room", one.title)
             look = look.without(one)
     return look
@@ -1307,7 +1309,12 @@ def _one_pass(
     with conn:
         cleanup_expired_snoozes(conn, now.isoformat())
     orders = open_orders(conn, now)
-    if (cfg.mode == "off" and not orders) or engine_mode() != "on" or library_still_in_arr(conn):
+    rest = unfinished(conn)
+    if (
+        (cfg.mode == "off" and not orders and not rest)
+        or engine_mode() != "on"
+        or library_still_in_arr(conn)
+    ):
         _clear_notices_but_stopped(conn)
         with conn:
             save_there(conn, None)  # not followed meanwhile
@@ -1344,7 +1351,8 @@ def _one_pass(
         logger.warning("eviction: Plex's sessions could not be read; evicting nothing this pass")
         hold(conn, orders, "plex", now)
         return
-    run.finish_left_over(playing, {each.id for order in orders for each in order.titles})
+    ordered = {each.id for order in orders for each in order.titles}
+    run.finish_left_over(playing, ordered | rest)
     if orders:
         # Imported here: it is built from what this module holds.
         from mediaman.domain.eviction.press import carry_out

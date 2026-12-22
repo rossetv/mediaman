@@ -9,7 +9,7 @@ import re
 import shutil
 import sqlite3
 import stat
-from collections.abc import Hashable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, NamedTuple
@@ -51,8 +51,11 @@ _reads: DiskReads[_Reading | str] = DiskReads(16)
 # the answer holds until the title's files or its last scan change.
 _links: dict[str, tuple[object, bool]] = {}
 _link_reads: DiskReads[bool] = DiskReads(4)
-_now_reads: DiskReads[int] = DiskReads(16, keeps=False)
-_stamp_reads: DiskReads[list[Stamp | None]] = DiskReads(16, keeps=False)
+# With each, the paths it is of: another caller may be given the read under way.
+_now_reads: DiskReads[tuple[tuple[str, ...], int]] = DiskReads(16, keeps=False)
+_stamp_reads: DiskReads[tuple[tuple[str, ...], list[Stamp | None]]] = DiskReads(16, keeps=False)
+#: How many reads of a disk's files are waited for before one's own are not read in time.
+_TURNS = 5
 _root_reads: DiskReads[bool] = DiskReads(16, keeps=False)
 
 
@@ -96,11 +99,27 @@ def linked_titles(
     }
 
 
+def _read_of[T](
+    reads: DiskReads[tuple[tuple[str, ...], T]],
+    disk_key: str,
+    paths: Sequence[str],
+    reader: Callable[[Sequence[str]], T],
+) -> T | None:
+    """What *reader* finds of *paths*, by one read of the disk at a time. One already under way may
+    be of another caller's files, and says nothing of these: they are then read after it."""
+    asked = tuple(paths)
+    for _ in range(_TURNS):
+        found = reads.read(disk_key, lambda _: (asked, reader(asked)))
+        if found is None or found[0] == asked:
+            return None if found is None else found[1]
+    return None
+
+
 def frees_now(disk_key: str, paths: Sequence[str]) -> int | None:
     """The bytes the files at *paths* free if they go now, read afresh within a deadline. None
     when that is not read in time, or one has another link or lies where mediaman may not write."""
 
-    def read(_: str) -> int:
+    def read(paths: Sequence[str]) -> int:
         freed = 0
         for path in dict.fromkeys(paths):
             try:
@@ -113,7 +132,7 @@ def frees_now(disk_key: str, paths: Sequence[str]) -> int | None:
                 freed += found.st_size
         return freed
 
-    return _now_reads.read(disk_key, read)
+    return _read_of(_now_reads, disk_key, paths, read)
 
 
 def stamps_now(disk_key: str, paths: Sequence[str]) -> list[Stamp | None] | None:
@@ -121,10 +140,10 @@ def stamps_now(disk_key: str, paths: Sequence[str]) -> list[Stamp | None] | None
     linked, read afresh within a deadline; None for a folder, whose files come and go, and for
     all when they are not read in time."""
 
-    def read(_: str) -> list[Stamp | None]:
+    def read(paths: Sequence[str]) -> list[Stamp | None]:
         return [None if os.path.isdir(path) else file_stamp(path) for path in paths]
 
-    return _stamp_reads.read(disk_key, read)
+    return _read_of(_stamp_reads, disk_key, paths, read)
 
 
 def answering_roots(conn: sqlite3.Connection) -> list[str]:

@@ -259,7 +259,7 @@ class Space:
     def _told(self, ordered: Sequence[Order]) -> dict[str, object] | None:
         """What *ordered*, all of one title, says of its room; None once that is past."""
         going = [order for order in ordered if order.is_open]
-        short = next((order for order in ordered if order.said), None)
+        short = [order for order in ordered if order.said]
         if going or all(order.goes_on(now_utc()) for order in ordered):
             start, togo = sum(o.start for o in ordered), sum(o.need for o in going)
             of = (going or list(ordered))[0]
@@ -270,17 +270,19 @@ class Space:
                 "share": round(100 * max(start - togo, 0) / start) if start else 100,
                 "said": None,
             }
-        if short is None:
+        if not short:
             return None
         return {
-            "disk": disk_name(short.disk, self._disks),
-            "need": short.need,
+            "disk": " and ".join(disk_name(order.disk, self._disks) for order in short),
+            "need": sum(order.need for order in short),
             "togo": None,
             "share": None,
-            "said": short.said,
-            "gone": list(short.gone),
-            "freed": short.freed,
-            "kept_back": [{"title": title, "why": why} for title, why in short.kept_back],
+            "said": short[0].said,
+            "gone": [one for order in short for one in order.gone],
+            "freed": sum(order.freed for order in short),
+            "kept_back": [
+                {"title": title, "why": why} for order in short for title, why in order.kept_back
+            ],
         }
 
     def waits(self, key: TitleKey, title: str, ref: str) -> bool:

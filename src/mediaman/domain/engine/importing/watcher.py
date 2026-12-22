@@ -1068,17 +1068,37 @@ class Watcher:
             return
         self._pending[tracking] = (job, self._hand_over(job, local))
 
+    def _is_anothers_room(
+        self, conn: sqlite3.Connection, grab: sqlite3.Row, *, finished: bool
+    ) -> bool:
+        """Whether *grab* would take the room an admin has titles removed for, for another
+        download; one the client has yet to finish may take it on any disk."""
+        # Imported here: the evictor reads the engine.
+        from mediaman.domain.eviction.orders import is_kept_for_another
+
+        root = conn.execute(
+            "SELECT r.path FROM engine_grabs g"
+            " LEFT JOIN engine_movies m ON g.kind = 'movie' AND m.id = g.title_id"
+            " LEFT JOIN engine_series t ON g.kind = 'tv' AND t.id = g.title_id"
+            " JOIN engine_root_folders r ON r.id = COALESCE(m.root_folder_id, t.root_folder_id)"
+            " WHERE g.id = ?",
+            (grab["id"],),
+        ).fetchone()
+        folder = f"{root[0]}/-" if root and finished else None
+        now = datetime.fromtimestamp(self._clock(), UTC)
+        return is_kept_for_another(conn, folder, grab["tracking_id"], now)
+
     def _retry_no_room(
         self,
         conn: sqlite3.Connection,
         read: tuple[dict[str, DownloadJob], dict[str, DownloadJob] | None] | None,
     ) -> None:
         """Hand over again each download held for nothing but want of room, once its folder
-        has it. Only sizes are compared until then; a try that fails is made again only with
-        more free than it had. One the client itself had no room to finish is finished there
-        again. One the client lists no more is settled (_settle_unlisted). The
-        history is this round's *read* of it, or is read no sooner than ``HISTORY_SECONDS``
-        after the last read."""
+        has it and that room is not being made for another. Only sizes are compared until then;
+        a try that fails is made again only with more free than it had. One the client itself
+        had no room to finish is finished there again. One the client lists no more is settled
+        (_settle_unlisted). The history is this round's *read* of it, or is read no sooner than
+        ``HISTORY_SECONDS`` after the last read."""
         unfinished: list[sqlite3.Row] = []
         due: list[tuple[sqlite3.Row, list[sqlite3.Row], int, bool]] = []
         for grab in conn.execute(
@@ -1091,7 +1111,7 @@ class Watcher:
             if grab["tracking_id"] in self._pending:
                 continue
             waiting = _waiting_for_room(conn, grab["id"])
-            if waiting is None:
+            if waiting is None or self._is_anothers_room(conn, grab, finished=bool(waiting)):
                 continue
             if not waiting:
                 unfinished.append(grab)

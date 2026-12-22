@@ -211,14 +211,21 @@ def claims(
 
 
 def search_again(conn: sqlite3.Connection, now: datetime) -> int:
-    """Queue again, as it was asked for, each search whose release there is room for by now;
-    returns how many."""
+    """Queue again, as it was asked for, each search whose release there is room for by now, that
+    room not being made for another; returns how many."""
+    # Imported here: the evictor reads the engine.
+    from mediaman.domain.eviction.orders import is_kept_for_another
+
     found = waiting(conn, now)
     rooms = Rooms(conn) if found else None
     ready = {}
     for wish in found:
         assert rooms is not None
-        if wish.unit not in ready and has_room(rooms.into(wish.root, wish.library), wish.size):
+        if wish.unit in ready or not has_room(rooms.into(wish.root, wish.library), wish.size):
+            continue
+        ways = rooms.ways(wish.root, wish.library) or ()
+        folders = [wish.folder, *(f"{way.folder}/-" for way in ways if not way.apart)]
+        if not any(is_kept_for_another(conn, folder, wish.ref, now) for folder in folders):
             ready[wish.unit] = wish
     for wish in ready.values():
         search_state.enqueue(

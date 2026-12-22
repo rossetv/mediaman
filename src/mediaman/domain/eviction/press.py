@@ -14,9 +14,10 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import sqlite3
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 
 from mediaman.domain.engine import current
@@ -24,19 +25,22 @@ from mediaman.domain.engine.api import NO_ROOM, QueueItem, QueueStatus, TitleKey
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.copies import check_now
 from mediaman.domain.eviction.disks import LibraryDisk, library_disks, remember_disks, stamps_now
-from mediaman.domain.eviction.incoming import notice_key
+from mediaman.domain.eviction.incoming import _by_path, notice_key
 from mediaman.domain.eviction.line import Candidate, line_for
 from mediaman.domain.eviction.orders import (
     LASTS,
     Order,
     Ordered,
-    end_order,
-    forget_order,
+    by_press,
+    end_orders,
+    forget_orders,
     hold,
     read_orders,
-    save_order,
+    save_orders,
+    unfinished,
+    write_orders,
 )
-from mediaman.domain.eviction.removed import read_there, read_watch, save_watch
+from mediaman.domain.eviction.removed import read_there, read_watch, removals, save_watch
 from mediaman.domain.eviction.run import (
     _DISK_AUDIT_ID,
     _foresee,
@@ -51,7 +55,11 @@ from mediaman.domain.eviction.run import (
     _take_back,
 )
 from mediaman.domain.library.activity.sources import PlexSession
-from mediaman.domain.library.scanner.repository.scheduled_actions import fetch_eviction_ids
+from mediaman.domain.library.scanner.repository.scheduled_actions import (
+    fetch_deletion,
+    fetch_eviction_ids,
+    tracked_paths,
+)
 from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.audit import log_audit
 from mediaman.shared.evicted import not_evicted
@@ -209,6 +217,17 @@ def _needs(
     return _Plan(disk.disk_key, run.keep_free, [*ours, *others])
 
 
+def _all_seen(run: _Pass, refs: Collection[str]) -> bool:
+    """Whether every disk *refs* are still to be written on can be told the room of. A title that
+    went from one of two disks would go for nothing where the other has none."""
+    uses = {**run.engine.still_to_write(), **{one.ref: use for one, use in run.engine.wishes()}}
+    for use in (use for ref in refs for use in uses.get(ref) or () if use.left and use.passing):
+        disk = _by_path(f"{use.folder}/-", run.disks)
+        if disk is None or not disk.trusted or disk.pooled:
+            return False
+    return True
+
+
 # --- what a person is shown ------------------------------------------------------------------
 
 
@@ -262,6 +281,11 @@ def work_out(
             "disk_unknown",
             "mediaman can’t tell how much room it needs on which disk."
             + (" Look for it again first." if searched else ""),
+        )
+    if not _all_seen(run, wanted):
+        raise Refused(
+            "disk_unknown",
+            "It also needs room on a disk mediaman can’t read right now, so nothing is removed.",
         )
     _refuse_disks(conn, on)
     looks: dict[str, _Look] = {}
@@ -359,7 +383,7 @@ def _share(
 ) -> Share | None:
     """The titles that would go from *disk* for *refs*; None where none need."""
     plan = _needs(run, disk, look, refs, held)
-    need = plan.short(_take_back(run, look, plan.short))
+    need = plan.short(_take_back(run, look, plan.short, looks_only=True))
     if not need:
         return None
     while chosen := room.choose(need, whole=True):
@@ -395,22 +419,27 @@ def _size(size: int) -> str:
 
 def place(conn: sqlite3.Connection, shown: Shown, *, by: str, now: datetime) -> None:
     """Order that what was *shown* goes: the evictor's next pass begins it. Commits."""
+    rest = unfinished(conn)
+    before = {order.disk: rest.intersection(order.rest) for order in read_orders(conn)}
     with conn:
         for share in shown.shares:
-            save_order(
+            write_orders(
                 conn,
-                Order(
-                    disk=share.disk.disk_key,
-                    key=shown.key,
-                    title=shown.title,
-                    refs=shown.refs,
-                    plan=shown.digest,
-                    by=by,
-                    at=now,
-                    titles=tuple(one for _, one in share.titles),
-                    start=share.need,
-                    need=share.need,
-                ),
+                [
+                    Order(
+                        disk=share.disk.disk_key,
+                        key=shown.key,
+                        title=shown.title,
+                        refs=shown.refs,
+                        plan=shown.digest,
+                        by=by,
+                        at=now,
+                        titles=tuple(one for _, one in share.titles),
+                        start=share.need,
+                        need=share.need,
+                        rest=tuple(sorted(before.get(share.disk.disk_key, ()))),
+                    )
+                ],
             )
             log_audit(
                 conn,
@@ -426,178 +455,289 @@ def place(conn: sqlite3.Connection, shown: Shown, *, by: str, now: datetime) -> 
 
 def carry_out(run: _Pass, orders: Iterable[Order]) -> None:
     """Remove what the *orders* name, as far as it is still needed and may go."""
-    for order in orders:
-        disk = next((d for d in run.disks if d.disk_key == order.disk), None)
-        if disk is None or not disk.trusted:
-            hold(run.conn, [order], "disk", run.now)
-        else:
-            _carry_out(run, disk, order)
+    for each in by_press(orders):
+        _carry_out(run, each)
         # What went for it is, to the rest of the pass, space on its way like any other.
         run.own.clear()
 
 
-def _carry_out(run: _Pass, disk: LibraryDisk, order: Order) -> None:
-    conn, key = run.conn, disk.disk_key
-    queue = run.queue()
-    held = _short_of_room(queue)
+class _Waits(Exception):
+    """Nothing can go for a press now. *why* is what does not answer, "" where it is only late."""
+
+    def __init__(self, why: str) -> None:
+        super().__init__(why)
+        self.why = why
+
+
+@dataclass
+class _Work:
+    """What one pass does of an order."""
+
+    run: _Pass
+    disk: LibraryDisk
+    order: Order
+    refs: Collection[str]
+    plan: _Plan
+    look: _Look
+    room: _Room
+    #: The disk before anything went this pass, what went since, and what a download that was
+    #: cancelled gives back.
+    start: _Look = field(init=False)
+    back: int = 0
+    #: The disk as it is: ``look`` is as it would be without the better copies that are to give up
+    #: their room, until those are *taken* back.
+    real: _Look = field(init=False)
+    taken: bool = False
+    #: Why each title that stays does, and which can be downloaded again, asked once a pass.
+    stays: dict[str, str] = field(default_factory=dict)
+    found: dict[str, bool] = field(default_factory=dict)
+    ready: list[Candidate] | None = None
+
+    def __post_init__(self) -> None:
+        self.real = self.look
+        self.look = self.start = self._as_it_would_be()
+
+    def _as_it_would_be(self) -> _Look:
+        if self.taken:
+            return self.real
+        return _take_back(self.run, self.real, self.plan.short, looks_only=True)
+
+    @property
+    def covers(self) -> bool:
+        """Whether anything of the order's downloads still has to be written on the disk."""
+        return any(one.download_id in self.refs for one in self.plan.landings)
+
+    @property
+    def need(self) -> int:
+        """The bytes still short, by the start as well: while the space of what went is late, only
+        that tells of it."""
+        if not self.covers:
+            return 0
+        short = min(self.plan.short(self.start) - self.back, self.plan.short(self.look))
+        return max(short, 0)
+
+    @property
+    def left(self) -> int:
+        """The bytes short of what is free by now, whatever is on its way."""
+        return self.plan.short(self.look.unanswered.as_it_is) if self.covers else 0
+
+    def see(self, look: _Look | None) -> None:
+        if look is None:
+            raise _Waits("disk")
+        self.back += self.plan.look_again(look)
+        self.real = look
+        self.look = self._as_it_would_be()
+
+    def take_back(self) -> bool:
+        """Stop the better copies that hold the room, now that a title is to go; whether there
+        was any. Nothing has gone yet."""
+        before, self.taken = self.look is not self.real, True
+        if before:
+            self.look = self.start = _take_back(self.run, self.real, self.plan.short)
+            self.plan.look_again(self.look)
+            self.back = 0
+        return before
+
+
+def _carry_out(run: _Pass, orders: list[Order]) -> None:
+    """Carry out *orders*, those of one press: no title goes from any of their disks unless what
+    was shown can still make the room on each."""
+    conn = run.conn
+    orders = _after_a_crash(conn, orders)
+    held = _short_of_room(run.queue())
     # Releases that wait for room are of the queue only as long as they do.
     waiting = held | {one.ref for one, _ in run.engine.wishes()}
-    refs = [ref for ref in order.refs if ref in waiting]
-    order = _after_a_crash(conn, order)
+    refs = [ref for ref in orders[0].refs if ref in waiting]
     if not refs:
         # It goes on by itself, or nobody wants it any more.
-        forget_order(conn, order)
+        if unfinished(conn).isdisjoint(one for order in orders for one in order.rest):
+            forget_orders(conn, orders)
+        else:
+            end_orders(conn, orders, run.time())
         return
-    look = run.look(disk)
-    if look is None:
-        hold(conn, [order], "disk", run.now)
+    works: list[_Work] = []
+    try:
+        for order in orders:
+            works.append(_begin(run, order, refs, held))
+        rest = [_begin(run, order, refs, held) for order in _elsewhere(run, orders, refs)]
+        if not any(work.covers for work in works):
+            raise _Waits("client")
+        if _is_stopped([*works, *rest]) or not _remove(run, [*works, *rest]):
+            logger.info("eviction: the room asked for %s is not all made", orders[0].title)
+            ended = [_told_short(work) for work in works]
+            also = sum(work.need for work in rest)
+            ended[0] = replace(ended[0], need=ended[0].need + also)
+            end_orders(conn, ended, run.time(), "stayed")
+            return
+    except _Waits as waits:
+        now = {work.order.disk: work.order for work in works}
+        if waits.why:
+            hold(conn, [now.get(order.disk, order) for order in orders], waits.why, run.now)
         return
-    plan = _needs(run, disk, look, refs, held)
-    if not _covers(plan, refs):
-        hold(conn, [order], "client", run.now)
+    done = [replace(work.order, need=work.left, held=None) for work in works]
+    if any(order.need for order in done):
+        save_orders(conn, done)
         return
+    end_orders(conn, done, run.time())
+    if run.cfg.mode == "off":
+        for order in done:
+            save_watch(conn, order.disk, None)  # nothing more goes that it would hold back
+
+
+def _elsewhere(run: _Pass, orders: Sequence[Order], refs: Collection[str]) -> list[Order]:
+    """An order of no title for each other disk that *refs* are to be written on: it had room as
+    the others were pressed for, and nothing may go for them where it has none now."""
+    by_disk = _foresee(run.conn, run.engine, run.disks).by_disk
+    there = {
+        key
+        for key, found in by_disk.items()
+        if any(one.download_id in refs for one in found.landings)
+    }
+    return [
+        replace(orders[0], disk=key, titles=(), start=0, need=0, gone=(), freed=0, going="")
+        for key in sorted(there - {order.disk for order in orders})
+    ]
+
+
+def _begin(run: _Pass, order: Order, refs: Collection[str], held: Collection[str]) -> _Work:
+    """The work on *order*, its disk looked at. Raises _Waits where that cannot be."""
+    disk = next((d for d in run.disks if d.disk_key == order.disk and d.trusted), None)
+    look = run.look(disk) if disk else None
+    if disk is None or look is None or not _all_seen(run, refs):
+        raise _Waits("disk")
     if (
         run.cfg.mode == "off"
-        and (watch := read_watch(conn, key))
+        and (watch := read_watch(run.conn, order.disk))
         and abs(run.time() - watch.since) >= LASTS
     ):
-        save_watch(conn, key, None)  # nobody has followed that space since
-    late, evicted = run.late_space(disk, look)
-    before = _notice(conn, key)
-    stopped = before is not None and before[0] == "stopped"
-    if late == "missing" and not stopped:
-        _stop(run, disk, look, evicted, before)
-    if (late == "missing" or stopped) and plan.short(look):
-        _end_short(run, order, plan.short(look), dict.fromkeys(_ids(order), _NOT_BACK))
-        return
-    if late == "unsure":
-        return
-    look = _take_back(run, look, plan.short)
-    start = look
-    short_at_start = plan.short(start)
-    # What went this pass, and what a download that was cancelled gives back.
-    back = 0
-    room = _Room(run, disk, [])
-    stays: dict[str, str] = {}
-    found: dict[str, bool] = {}
-    # By the start as well: while the space of what went is late, only that tells of it.
-    while need := max(min(plan.short(start) - back, plan.short(look)), 0):
-        ready = _ready(run, disk, order, room, stays, found)
-        if ready is None:
-            hold(conn, [order], "plex", run.now)
-            return
-        if sum(map(room.size, ready)) < need:
-            _end_short(run, order, need, stays)
-            return
-        # Finding copies can take minutes, in which its download may have been cancelled.
-        now = run.look(disk)
-        if now is None:
-            hold(conn, [order], "disk", run.now)
-            return
-        look = now
-        back += plan.look_again(look)
-        if not _covers(plan, refs):
-            break
-        need = max(min(plan.short(start) - back, plan.short(look)), 0)
-        if not need:
-            break
-        candidate = _fewest(room, ready, need)[0]
-        order = replace(order, going=candidate.media_item_id, need=need, held=None)
-        _save(conn, order)
-        freed, after = _go(run, disk, look, candidate, plan, short_at_start)
-        if freed is None:
-            room.stay(candidate)
-            stays.setdefault(candidate.media_item_id, _CANNOT_GO)
-            order = replace(order, going="")
-        else:
-            back += freed
-            order = _went(order, freed)
-        _save(conn, order)
-        if after is None:
-            hold(conn, [order], "disk", run.now)
-            return
-        look = after
-        back += plan.look_again(look)
-    left = plan.short(look.unanswered.as_it_is)
-    if not _covers(plan, refs):
-        left = 0
-    if left or _unfinished(conn, order):
-        _save(conn, replace(order, need=left, held=None))
-        return
-    end_order(conn, replace(order, need=0), run.time())
-    if run.cfg.mode == "off":
-        save_watch(conn, key, None)  # nothing more goes that it would hold back
+        save_watch(run.conn, order.disk, None)  # nobody has followed that space since
+    return _Work(
+        run, disk, order, refs, _needs(run, disk, look, refs, held), look, _Room(run, disk, [])
+    )
 
 
-def _ids(order: Order) -> list[str]:
-    return [one.id for one in order.left]
+def _is_stopped(works: Iterable[_Work]) -> bool:
+    """Whether the space of what went from a disk before, and that is still needed, has not come
+    back. Raises _Waits while that cannot be told."""
+    stopped = late = False
+    for work in works:
+        run, key = work.run, work.order.disk
+        space, evicted = run.late_space(work.disk, work.look)
+        before = _notice(run.conn, key)
+        told = before is not None and before[0] == "stopped"
+        if space == "missing" and not told:
+            _stop(run, work.disk, work.look, evicted, before)
+        if (space == "missing" or told) and work.need:
+            stopped = True
+            work.stays = dict.fromkeys((one.id for one in work.order.left), _NOT_BACK)
+        late = late or (space == "unsure" and work.need > 0)
+    if late and not stopped:
+        raise _Waits("")
+    return stopped
 
 
-def _save(conn: sqlite3.Connection, order: Order) -> None:
-    with conn:
-        save_order(conn, order)
+def _remove(run: _Pass, works: Sequence[_Work]) -> bool:
+    """Remove the titles of *works* one by one, looking at all of them again before each, until
+    every disk has the room; False once what is left could not make it on one of them."""
+    while True:
+        asked = sum(len(work.found) for work in works)
+        for work in works:
+            work.ready = _ready(run, work) if work.need else None
+        if asked != sum(len(work.found) for work in works):
+            continue  # finding copies takes minutes, in which any title may have changed
+        for work in works:
+            work.see(run.look(work.disk))
+        short = [work for work in works if work.need]
+        if any(work.ready is None for work in short):
+            continue  # it has come to need room since
+        if any(sum(map(work.room.size, work.ready or ())) < work.need for work in short):
+            return False
+        held = [work.take_back() for work in works]
+        if any(held):
+            continue  # one may have been past stopping
+        if not short:
+            return True
+        _remove_next(run, short[0])
+
+
+def _remove_next(run: _Pass, work: _Work) -> None:
+    """Remove the next title of *work* there is still need of."""
+    conn, need, room = run.conn, work.need, work.room
+    candidate = _fewest(room, work.ready or (), need)[0]
+    work.order = replace(work.order, going=candidate.media_item_id, need=need, held=None)
+    save_orders(conn, [work.order])
+    freed, after = _go(run, work.disk, work.look, candidate, work.plan, work.plan.short(work.start))
+    if freed is None:
+        room.stay(candidate)
+        work.stays.setdefault(candidate.media_item_id, _CANNOT_GO)
+        work.order = replace(work.order, going="")
+    else:
+        work.back += freed
+        work.order = _went(work.order, freed)
+        if _part_of(conn, candidate.media_item_id) is not None:
+            work.order = replace(work.order, rest=(*work.order.rest, candidate.media_item_id))
+    work.order = replace(work.order, need=work.need)
+    save_orders(conn, [work.order])
+    work.see(after)
 
 
 def _went(order: Order, freed: int) -> Order:
     return replace(order, going="", gone=(*order.gone, order.going), freed=order.freed + freed)
 
 
-def _after_a_crash(conn: sqlite3.Connection, order: Order) -> Order:
-    """*order* with the title a crash came upon as it was being removed told as gone, where it
+def _after_a_crash(conn: sqlite3.Connection, orders: Iterable[Order]) -> list[Order]:
+    """*orders* with the title a crash came upon as it was being removed told as gone, where it
     is."""
-    if not order.going:
-        return order
+    found = [_settled(conn, order) if order.going else order for order in orders]
+    save_orders(conn, found)
+    return found
+
+
+def _settled(conn: sqlite3.Connection, order: Order) -> Order:
     # rationale: the condition is fixed SQL; the id is bound
     there = conn.execute(
         f"SELECT 1 FROM media_items WHERE id = ? AND {not_evicted()}",  # nosec B608
         (order.going,),
     ).fetchone()
-    frees = sum(one.bytes for one in order.titles if one.id == order.going)
-    order = replace(order, going="") if there else _went(order, frees)
-    _save(conn, order)
-    return order
+    if there:
+        gone = _part_of(conn, order.going)
+        if not gone:
+            return replace(order, going="")
+        return replace(_went(order, gone), rest=(*order.rest, order.going))
+    return _went(order, sum(one.bytes for one in order.titles if one.id == order.going))
 
 
-def _covers(plan: _Plan, refs: Collection[str]) -> bool:
-    """Whether anything of *refs* still has to be written on the plan's disk."""
-    return any(one.download_id in refs for one in plan.landings)
+def _part_of(conn: sqlite3.Connection, media_id: str) -> int | None:
+    """The bytes that went of a title whose removal is not finished; None where none is lined
+    up."""
+    for action_id in fetch_eviction_ids(conn):
+        row = fetch_deletion(conn, action_id)
+        if row is not None and row.media_item_id == media_id:
+            files = {os.path.normpath(path) for path in tracked_paths(row) or ()}
+            return sum(
+                one.bytes
+                for one in removals(conn)
+                if os.path.normpath(one.path) in files and not os.path.lexists(one.path)
+            )
+    return None
 
 
-def _unfinished(conn: sqlite3.Connection, order: Order) -> bool:
-    """Whether part of a title that went is still there, for a later pass to finish."""
-    lined_up = fetch_eviction_ids(conn)
-    marks = ",".join("?" * len(lined_up))
-    # rationale: only "?" placeholders are interpolated; every value is bound
-    rows = conn.execute(
-        f"SELECT media_item_id FROM scheduled_actions WHERE id IN ({marks})",  # nosec B608
-        lined_up,
-    )
-    return any(row[0] in order.gone for row in rows)
+def _told_short(work: _Work) -> Order:
+    """The order of *work* with the bytes still missing, and which of its titles stay, and why."""
+    stays = tuple((one.name, work.stays[one.id]) for one in work.order.left if one.id in work.stays)
+    return replace(work.order, need=work.need, kept_back=stays)
 
 
-def _end_short(run: _Pass, order: Order, need: int, stays: Mapping[str, str]) -> None:
-    """End *order* with *need* bytes still missing, and say which of its titles stay, and why."""
-    logger.info("eviction: the room asked for %s is not all made", order.title)
-    kept_back = [(one.name, stays[one.id]) for one in order.left if one.id in stays]
-    end_order(run.conn, replace(order, need=need), run.time(), "stayed", kept_back)
-
-
-def _ready(
-    run: _Pass,
-    disk: LibraryDisk,
-    order: Order,
-    room: _Room,
-    stays: dict[str, str],
-    found: dict[str, bool],
-) -> list[Candidate] | None:
-    """Those of the order's titles that may go this moment, each still as it was shown; *stays*
-    gets why each other one stays. *found* holds which can be downloaded again, asked once a
-    pass. None when what plays, or what the guards need, cannot be told."""
-    conn = run.conn
+def _ready(run: _Pass, work: _Work) -> list[Candidate]:
+    """Those of the titles of *work* that may go this moment, each still as it was shown; its
+    ``stays`` gets why each other one stays. Raises _Waits when what plays, or what the guards
+    need, cannot be told."""
+    conn, disk, order, room = run.conn, work.disk, work.order, work.room
+    stays, found = work.stays, work.found
     while True:
         playing = run.playing()
         if not playing.readable or run.guards is None or run.all_held(disk):
-            return None
+            raise _Waits("plex")
         line = {
             one.media_item_id: one
             for one in line_for(
@@ -629,7 +769,7 @@ def _ready(
                 found[candidate.media_item_id] = check_now(conn, candidate.media_item_id).found
             continue  # that takes a while, in which any of them may have changed
         if room.may_go(ready) is None:
-            return None
+            raise _Waits("plex")
         shown = {one.id: one for one in order.titles}
         for candidate in ready:
             then = shown[candidate.media_item_id]

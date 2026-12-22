@@ -135,7 +135,7 @@ def test_an_admin_sees_what_would_go_has_it_removed_and_the_row_tells_how_it_sta
 
     # The room went to something else before the download noticed it.
     site.set_free(1)
-    site.now += timedelta(minutes=5)
+    site.now += timedelta(minutes=6)
     assert _row(site)["state"] == "needs_attention"
 
 
@@ -273,6 +273,6 @@ def test_activity_says_room_is_made_while_it_is_and_no_longer(site, admin):
     # Until the download has noticed its room, nobody need see to it.
     waits = space.Space(site.conn, current.engine()).waits
     assert waits(TitleKey("movie", 1000), "Amber", "Amber")
-    site.now += timedelta(minutes=5)
+    site.now += timedelta(minutes=6)
     waits = space.Space(site.conn, current.engine()).waits
     assert not waits(TitleKey("movie", 1000), "Amber", "Amber")

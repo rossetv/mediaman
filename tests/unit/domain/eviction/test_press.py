@@ -6,14 +6,20 @@ from __future__ import annotations
 import json
 import os
 import random
+from concurrent.futures import Future
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from mediaman.domain.downloads import space
+from mediaman.domain.downloads.space import Space
 from mediaman.domain.engine.api import QueueItem, QueueStatus, TitleKey
+from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
 from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.importing import watcher
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.search import wishes
@@ -58,6 +64,7 @@ def home(world, monkeypatch):  # noqa: F811
     live = LiveEngine(parts, clock=lambda: world.now)
     monkeypatch.setattr(world.engine, "queue", live.queue)
     monkeypatch.setattr(press, "library_disks", lambda conn: run.library_disks(conn))
+    monkeypatch.setattr(space, "library_disks", lambda conn: run.library_disks(conn))
     monkeypatch.setattr(press, "check_now", lambda conn, media_id: CopyResult(True))
     return world
 
@@ -811,12 +818,10 @@ def test_a_title_a_file_of_which_would_not_go_is_finished_by_a_later_pass(home, 
         patch.setattr(os, "unlink", stuck)
         home.run_pass()
     assert (path.exists(), extra.exists()) == (False, True)
-    assert told(home).is_open
+    assert (told(home).is_open, told(home).said) == (False, "")
 
     home.run_pass()
     assert not extra.exists()
-    home.run_pass()
-    assert (told(home).is_open, told(home).said) == (False, "")
 
 
 def test_nothing_is_read_while_eviction_is_off_and_no_order_is_open(home, monkeypatch):
@@ -890,6 +895,399 @@ def test_a_film_too_big_for_the_space_free_is_looked_for_again_once_its_room_is_
     home.run_pass()
     assert len(shown) == 7 and gone(home) == set(shown)
     assert wishes.search_again(home.conn, home.now) == 1
+
+
+# --- a download that needs room on two disks ---------------------------------------------------
+
+
+@pytest.fixture
+def both(home, search):  # noqa: F811
+    """A film found of 10, downloaded to one library disk and kept on another, each with 1 free
+    and two titles of 6: both of them are needed on each."""
+    film = home.conn.execute("SELECT id FROM engine_movies WHERE tmdb_id = 77").fetchone()[0]
+    home.conn.execute(
+        "UPDATE engine_movies SET root_folder_id = ? WHERE id = ?", (home.root[home.second], film)
+    )
+    home.conn.commit()
+    for library in (home.library, home.library, home.second, home.second):
+        home.title(6, library)
+    for library in (home.library, home.second):
+        home.set_free(1, library)
+    assert search(10) == "no_space"
+    return home
+
+
+FOUND = TitleKey("movie", 77)
+
+
+def test_a_download_through_two_disks_has_room_made_on_both(both):
+    assert set(order(both, FOUND, searched=True)) == {"old1", "old2", "old3", "old4"}
+    both.run_pass()
+    both.run_pass()
+    assert gone(both) == {"old1", "old2", "old3", "old4"}
+    assert [(one.is_open, one.said) for one in read_orders(both.conn)] == [(False, "")] * 2
+    assert wishes.search_again(both.conn, both.now) == 1
+
+
+@pytest.mark.parametrize("last", ["old2", "old4"])
+def test_nothing_is_shown_where_one_of_two_disks_falls_short(both, last):
+    keep_forever(both.conn, last)
+    with pytest.raises(press.Refused) as caught:
+        show(both, FOUND, searched=True)
+    assert caught.value.code == "not_enough"
+
+
+@pytest.mark.parametrize("last", ["old2", "old4"])
+def test_nothing_goes_from_either_disk_once_one_of_them_falls_short(both, last):
+    order(both, FOUND, searched=True)
+    keep_forever(both.conn, last)
+    both.run_pass()
+    both.run_pass()
+
+    assert gone(both) == set()
+    found = read_orders(both.conn)
+    assert [one.said for one in found] == ["stayed", "stayed"]
+    kept_back = [each for one in found for each in one.kept_back]
+    assert kept_back == [(f"Old {last[-1]}", "it was kept meanwhile")]
+
+
+@pytest.mark.parametrize("full", ["library", "second"])
+def test_nothing_goes_when_the_disk_that_had_room_has_none_by_then(both, full):
+    other = both.second if full == "library" else both.library
+    both.set_free(20, getattr(both, full))
+    shown = order(both, FOUND, searched=True)
+    assert len(shown) == 2 and len(read_orders(both.conn)) == 1
+    both.set_free(1, getattr(both, full))
+
+    both.run_pass()
+    both.run_pass()
+    assert gone(both) == set()
+    (found,) = read_orders(both.conn)
+    assert (found.disk, found.said) == (str(other), "stayed")
+    assert found.need == 19 * UNIT, "what is missing on both"
+
+
+def test_nothing_more_goes_from_either_disk_once_one_falls_short_midway(both, monkeypatch):
+    order(both, FOUND, searched=True)
+    evict = run._Pass.evict
+
+    def keeping(self, candidate, detail):
+        freed = evict(self, candidate, detail)
+        keep_forever(both.conn, "old4")
+        return freed
+
+    monkeypatch.setattr(run._Pass, "evict", keeping)
+    both.run_pass()
+    both.run_pass()
+    assert len(gone(both)) == 1
+    assert [one.said for one in read_orders(both.conn)] == ["stayed", "stayed"]
+
+
+@pytest.mark.parametrize("away", ["library", "second"])
+def test_nothing_goes_from_a_disk_while_the_other_does_not_answer(both, monkeypatch, away):
+    order(both, FOUND, searched=True)
+    disks = [both.library_disk(both.library), both.library_disk(both.second)]
+    dead = str(getattr(both, away))
+    monkeypatch.setattr(
+        run,
+        "library_disks",
+        lambda conn: [
+            replace(one, trusted=False, reason=NO_ANSWER) if one.disk_key == dead else one
+            for one in disks
+        ],
+    )
+    both.run_pass()
+    assert gone(both) == set()
+    assert all(one.is_open for one in read_orders(both.conn))
+    both.now += timedelta(minutes=10)
+    both.run_pass()
+    assert gone(both) == set()
+    assert [one.said for one in read_orders(both.conn)] == ["disk", "disk"]
+
+
+@pytest.mark.parametrize("away", ["library", "second"])
+def test_nothing_is_shown_while_one_of_two_disks_does_not_answer(both, monkeypatch, away):
+    disks = [both.library_disk(both.library), both.library_disk(both.second)]
+    dead = str(getattr(both, away))
+    monkeypatch.setattr(
+        run,
+        "library_disks",
+        lambda conn: [
+            replace(one, trusted=False, reason=NO_ANSWER) if one.disk_key == dead else one
+            for one in disks
+        ],
+    )
+    with pytest.raises(press.Refused) as caught:
+        show(both, FOUND, searched=True)
+    assert caught.value.code == "disk_unknown"
+
+
+def test_a_title_kept_while_copies_for_the_other_disk_are_looked_for_holds_both(both, monkeypatch):
+    settings(both, evict_only_recoverable="true")
+    order(both, FOUND, searched=True)
+
+    def keeping(conn, media_id):
+        if media_id in ("old3", "old4"):
+            keep_forever(conn, "old2")
+        return CopyResult(True)
+
+    monkeypatch.setattr(press, "check_now", keeping)
+    both.run_pass()
+    assert gone(both) == set()
+
+
+def test_what_became_of_both_disks_is_told_together(both, monkeypatch):
+    order(both, FOUND, searched=True)
+    evict = run._Pass.evict
+
+    def failing(self, candidate, detail):
+        freed = evict(self, candidate, detail)
+        monkeypatch.setattr(
+            run, "playing_now", lambda conn, read: PlayingNow(frozenset(), frozenset(), False)
+        )
+        return freed
+
+    monkeypatch.setattr(run._Pass, "evict", failing)
+    both.run_pass()
+    both.now += timedelta(minutes=10)
+    both.run_pass()
+    assert len(gone(both)) == 1
+
+    said = Space(both.conn, both.engine).room(FOUND, "Glass Harbour", "x")
+    # Not that Plex kept anything from going: one title went.
+    assert (said["said"], len(said["gone"]), said["freed"]) == ("stayed", 1, 6 * UNIT)
+    # The one is short of 3 more, and the other of the 10 it was.
+    assert said["need"] == 13 * UNIT
+
+
+# --- whose room it is ----------------------------------------------------------------------------
+
+
+@pytest.fixture
+def imports(home, monkeypatch):
+    """A round of the download watcher, over a client that has finished every download: it imports
+    what it hands over. Returns what was imported so far."""
+    done: list[str] = []
+    monkeypatch.setattr(watcher, "ROOM_MARGIN", UNIT)
+    monkeypatch.setattr(
+        watcher.os,
+        "statvfs",
+        lambda path: SimpleNamespace(f_bavail=home.free(path), f_frsize=1),
+    )
+
+    class Client:
+        def queue(self):
+            return []
+
+        def history(self):
+            return [
+                DownloadJob(
+                    client_id=str(grab), tracking_id=ref, name=f"{ref}.1080p-GRP",
+                    status=JobStatus.COMPLETED, category="mm-films", total_bytes=1,
+                    remaining_bytes=0, in_history=True,
+                    output_path=str(home.outside / f"{ref}.1080p-GRP"),
+                )
+                for ref, grab in home.downloads.items()
+            ]  # fmt: skip
+
+        def inter_dir(self):
+            return ""
+
+    def hand_over(job, local):
+        ref = job.tracking_id
+        units = (home.outside / f"{ref}.1080p-GRP" / "0.mkv").stat().st_size // UNIT
+        write(home.library / ref / f"{ref} 0.mkv", units)
+        home.to(ref, "imported")
+        done.append(ref)
+        return Future()
+
+    def once() -> list[str]:
+        # A new watcher, as after a restart: nothing it held in memory says whose the room is.
+        home.conn.execute("UPDATE engine_grabs SET our_fault = 1")
+        home.conn.commit()
+        watcher.Watcher(
+            lambda: home.conn, Client, PathMapper([]), hand_over, clock=home.now.timestamp
+        )._retry_no_room(home.conn, None)
+        return done
+
+    return once
+
+
+@pytest.mark.parametrize("when", ["once it is made", "as it is made"])
+def test_the_room_made_for_one_download_goes_to_no_other(home, imports, monkeypatch, when):
+    for _ in range(6):
+        home.title(4)
+    home.set_free(1)
+    held(home, "Birch", 4)
+    order(home, held(home), "Amber")
+    if when == "as it is made":
+        evict = run._Pass.evict
+
+        def then(self, candidate, detail):
+            freed = evict(self, candidate, detail)
+            imports()
+            return freed
+
+        monkeypatch.setattr(run._Pass, "evict", then)
+    home.run_pass()
+    assert imports() == ["Amber"]
+    assert gone(home) == {"old1", "old2"}
+
+
+@pytest.mark.parametrize("why", ["it was never taken", "nobody carries the order out"])
+def test_room_kept_for_a_download_is_another_ones_after_a_while(home, imports, why):
+    for _ in range(3):
+        home.title(4)
+    home.set_free(1)
+    held(home, "Birch", 4)
+    order(home, held(home), "Amber")
+    if why == "it was never taken":
+        home.run_pass()
+        # Amber cannot take it: its files are gone.
+        home.conn.execute("DELETE FROM engine_import_steps WHERE source_path LIKE '%Amber%'")
+        home.conn.commit()
+    else:
+        home.set_free(5)
+    assert imports() == []
+    home.now += timedelta(minutes=6 if why == "it was never taken" else 60)
+    assert imports() == ["Birch"]
+
+
+def test_room_made_on_one_disk_holds_up_no_import_on_another(home, imports):
+    home.title(9)
+    home.set_free(1)
+    home.set_free(5, home.second)
+    home.download("Birch", 4, copied=True, library=home.second)
+    home.imports("Birch", [4], into=home.second / "Birch", error=NO_ROOM)
+    order(home, held(home), "Amber")
+    home.run_pass()
+    home.conn.execute("DELETE FROM engine_import_steps WHERE source_path LIKE '%Amber%'")
+    home.conn.commit()
+    assert imports() == ["Birch"]
+
+
+def test_the_room_made_for_a_film_found_is_not_searched_for_another(home, search):  # noqa: F811
+    for _ in range(3):
+        home.title(4)
+    home.set_free(1)
+    assert search(6) == "no_space"
+    order(home, FOUND, searched=True)
+    home.run_pass()
+    # As were it made for another release than the one that was found.
+    home.conn.execute("""UPDATE eviction_meta SET value = replace(value, '"wish-', '"other-')""")
+    home.conn.commit()
+    assert wishes.search_again(home.conn, home.now) == 0
+    home.now += timedelta(minutes=6)
+    assert wishes.search_again(home.conn, home.now) == 1
+
+
+def test_no_better_copy_is_stopped_when_what_was_shown_is_no_longer_enough(home):
+    home.title(9)
+    _better(home, "Better", 3)
+    key = held(home)
+    home.set_free(1)
+    order(home, key, "Amber")
+    keep_forever(home.conn, "old1")
+    home.run_pass()
+    state = "SELECT state FROM engine_grabs WHERE tracking_id = 'Better'"
+    assert home.conn.execute(state).fetchone()[0] == "downloading"
+
+
+def test_a_better_copy_is_stopped_before_a_title_goes(home):
+    home.title(9)
+    home.title(9)
+    _better(home, "Better", 10)
+    key = held(home)
+    home.set_free(1)
+    # The 8 of this and the 10 of the better copy would take both.
+    assert order(home, key, "Amber") == ["old1"]
+    home.run_pass()
+    state = "SELECT state FROM engine_grabs WHERE tracking_id = 'Better'"
+    assert home.conn.execute(state).fetchone()[0] == "cancelled"
+    assert gone(home) == {"old1"} and told(home).said == ""
+
+
+@pytest.mark.parametrize("hours", [0, 2])
+def test_a_title_half_gone_at_a_restart_is_finished_once_it_no_longer_plays(
+    home, monkeypatch, hours
+):
+    path = home.title(9)
+    extra = path.with_name("zz.mkv")
+    write(extra, 1)
+    tracks(home.conn, "old1", path, extra)
+    home.set_free(1)
+    order(home, held(home), "Amber")
+    unlink = os.unlink
+
+    def dies(name, **where):
+        if str(name).endswith("zz.mkv"):
+            raise KeyboardInterrupt
+        unlink(name, **where)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "unlink", dies)
+        with pytest.raises(KeyboardInterrupt):
+            home.run_pass()
+    home.conn.rollback()
+    assert (path.exists(), extra.exists()) == (False, True)
+
+    home.playing = frozenset({"old1"})
+    home.run_pass()
+    assert told(home).gone == ("old1",) and extra.exists()
+    # It is not lost with the order: a new one there leaves it to be finished all the same.
+    home.now += timedelta(hours=hours, minutes=11)
+    home.run_pass()
+    home.title(9)
+    home.set_free(1)
+    order(home, held(home, "Birch"), "Birch")
+    home.run_pass()
+    assert extra.exists()
+    home.playing = frozenset()
+    home.now += timedelta(hours=2)
+    home.run_pass()
+    assert not extra.exists()
+    assert home.conn.execute("SELECT COUNT(*) FROM scheduled_actions").fetchone()[0] == 0
+
+
+def test_a_title_half_gone_is_finished_though_its_download_is_cancelled(home, monkeypatch):
+    path = home.title(4)
+    extra = path.with_name("zz.mkv")
+    write(extra, 1)
+    tracks(home.conn, "old1", path, extra)
+    home.title(6)
+    home.set_free(1)
+    order(home, held(home), "Amber")
+    unlink = os.unlink
+
+    def dies(name, **where):
+        if str(name).endswith("zz.mkv"):
+            raise KeyboardInterrupt
+        unlink(name, **where)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "unlink", dies)
+        with pytest.raises(KeyboardInterrupt):
+            home.run_pass()
+    home.conn.rollback()
+    home.playing = frozenset({"old1"})
+    home.to("Amber", "cancelled")
+    home.run_pass()
+    home.playing = frozenset()
+    home.run_pass()
+    assert not extra.exists()
+    assert gone(home) == {"old1"}
+
+
+def test_nothing_goes_while_nothing_tells_what_the_download_still_writes(home, monkeypatch):
+    home.title(9)
+    home.set_free(1)
+    order(home, held(home), "Amber")
+    monkeypatch.setattr(home.engine, "still_to_write", lambda: {"Amber": None})
+    home.run_pass()
+    assert told(home).is_open
+    home.now += timedelta(minutes=10)
+    home.run_pass()
+    assert (gone(home), told(home).said) == (set(), "stayed")
 
 
 # --- whatever happens ----------------------------------------------------------------------------

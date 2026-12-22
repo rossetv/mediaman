@@ -1,7 +1,9 @@
 """What an admin pressed to have removed to make room for a title: the order of one disk.
 
 ``press`` works out what may be shown, and carries an order out in the evictor's own pass; here it
-is kept, and read by whoever tells how it stands. One order a disk, in ``eviction_meta``.
+is kept, and read by whoever tells how it stands. One order a disk, in ``eviction_meta``. A
+download that needs room on two disks has an order on each, of one ``plan``: they stand and end
+together, each step of theirs kept at once, so that no restart parts them.
 """
 
 from __future__ import annotations
@@ -12,6 +14,9 @@ from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
 
+from mediaman.domain.eviction.disks import known_disks
+from mediaman.domain.eviction.incoming import _by_path
+from mediaman.domain.library.scanner.repository.scheduled_actions import fetch_eviction_ids
 from mediaman.shared.time import parse_iso_utc
 
 _KEY = "ordered:"
@@ -20,7 +25,7 @@ LASTS = timedelta(hours=1)
 #: How long it waits for a Plex, a disk or a download client that does not answer.
 _WAITS = timedelta(minutes=10)
 #: How long after the room is there the download may take to go on by itself.
-_GOES_ON = timedelta(minutes=3)
+_GOES_ON = timedelta(minutes=5)
 #: How long what became of it is told.
 _TOLD = timedelta(days=1)
 
@@ -58,6 +63,8 @@ class Order:
     freed: int = 0
     #: The title being removed: found again in a later pass, that removal was cut off.
     going: str = ""
+    #: The titles of this order, or of one before it on the disk, a removal of which took a part.
+    rest: tuple[str, ...] = ()
     #: Since when what it needs to know has not answered.
     held: datetime | None = None
     #: When it ended, and why it fell short: plex or disk where nothing could be removed as that
@@ -86,7 +93,7 @@ def _read(disk: str, value: str) -> Order | None:
         kept = json.loads(value)
         for name in ("at", "held", "ended"):
             kept[name] = parse_iso_utc(kept[name])
-        for name in ("refs", "gone"):
+        for name in ("refs", "gone", "rest"):
             kept[name] = tuple(map(str, kept[name]))
         for name in ("start", "need", "freed"):
             kept[name] = int(kept[name])
@@ -107,56 +114,108 @@ def read_orders(conn: sqlite3.Connection) -> list[Order]:
     return [one for one in found if one is not None]
 
 
-def save_order(conn: sqlite3.Connection, order: Order) -> None:
-    """Keep *order*, in place of any other of its disk. It does not commit."""
-    conn.execute(
+def write_orders(conn: sqlite3.Connection, orders: Iterable[Order]) -> None:
+    """Keep each of *orders*, in place of any other of its disk. It does not commit."""
+    conn.executemany(
         "INSERT OR REPLACE INTO eviction_meta (key, value) VALUES (?, ?)",
-        (_KEY + order.disk, json.dumps(asdict(order), default=datetime.isoformat)),
+        [
+            (_KEY + order.disk, json.dumps(asdict(order), default=datetime.isoformat))
+            for order in orders
+        ],
     )
 
 
-def forget_order(conn: sqlite3.Connection, order: Order) -> None:
-    """Drop *order*, with nothing more to tell of it. Commits."""
+def save_orders(conn: sqlite3.Connection, orders: Iterable[Order]) -> None:
+    """Keep each of *orders*, all at once. Commits."""
     with conn:
-        conn.execute("DELETE FROM eviction_meta WHERE key = ?", (_KEY + order.disk,))
+        write_orders(conn, orders)
 
 
-def end_order(
-    conn: sqlite3.Connection,
-    order: Order,
-    now: datetime,
-    said: str = "",
-    kept_back: Sequence[tuple[str, str]] = (),
+def forget_orders(conn: sqlite3.Connection, orders: Iterable[Order]) -> None:
+    """Drop *orders*, with nothing more to tell of them. Commits."""
+    with conn:
+        conn.executemany(
+            "DELETE FROM eviction_meta WHERE key = ?", [(_KEY + order.disk,) for order in orders]
+        )
+
+
+def end_orders(
+    conn: sqlite3.Connection, orders: Sequence[Order], now: datetime, said: str = ""
 ) -> None:
-    """End *order*, so that nothing more goes for it, and keep what became of it. Commits."""
-    if said and order.gone:
+    """End *orders*, all those of one press, so that nothing more goes for them, and keep what
+    became of them. Commits."""
+    if said and any(order.gone for order in orders):
         said = "stayed"  # the other words say that nothing went
-    ended = replace(order, ended=now, held=None, said=said, kept_back=tuple(kept_back))
-    with conn:
-        save_order(conn, ended)
+    save_orders(conn, [replace(order, ended=now, held=None, said=said) for order in orders])
+
+
+def by_press(orders: Iterable[Order]) -> list[list[Order]]:
+    """*orders*, those of one press together."""
+    found: dict[tuple[str, str], list[Order]] = {}
+    for order in orders:
+        found.setdefault((order.key, order.plan), []).append(order)
+    return list(found.values())
+
+
+def unfinished(conn: sqlite3.Connection) -> set[str]:
+    """The titles of an order, over or not, that part of went and the rest is still to go."""
+    rest = {one for order in read_orders(conn) for one in order.rest}
+    if not rest:
+        return rest
+    lined_up = fetch_eviction_ids(conn)
+    marks = ",".join("?" * len(lined_up))
+    # rationale: only "?" placeholders are interpolated; every value is bound
+    rows = conn.execute(
+        f"SELECT media_item_id FROM scheduled_actions WHERE id IN ({marks})",  # nosec B608
+        lined_up,
+    )
+    return rest.intersection(row[0] for row in rows)
+
+
+def is_kept_for_another(
+    conn: sqlite3.Connection, folder: str | None, ref: str, now: datetime
+) -> bool:
+    """Whether the room on the disk of the engine's title *folder*, None for any disk, is being
+    made as somebody pressed for it, or was just now, and not for *ref*. It is so for a while
+    alone, by when the press was and when the room was there, whoever is there to end it."""
+    for order in read_orders(conn):
+        takes = order.is_open and abs(now - order.at) < LASTS
+        if ref in order.refs or not (takes or order.goes_on(now)):
+            continue
+        disk = _by_path(folder, known_disks(conn)) if folder else None
+        # One that cannot be told may be that disk.
+        if disk is None or disk.disk_key == order.disk:
+            return True
+    return False
 
 
 def hold(conn: sqlite3.Connection, orders: Iterable[Order], why: str, now: datetime) -> None:
-    """Let *orders* wait for what does not answer, *why* being plex, disk or client, and end each
-    that has waited long enough. Commits."""
-    for order in orders:
-        since = order.held or now
+    """Let *orders* wait for what does not answer, *why* being plex, disk or client, and end those
+    that have waited long enough. Commits."""
+    for each in by_press(orders):
+        since = min((order.held for order in each if order.held), default=now)
         if abs(now - since) >= _WAITS:
-            end_order(conn, order, now, why if why in ("plex", "disk") else "stayed")
-        elif order.held is None:
-            with conn:
-                save_order(conn, replace(order, held=now))
+            end_orders(conn, each, now, why if why in ("plex", "disk") else "stayed")
+        else:
+            save_orders(conn, [replace(order, held=since) for order in each])
 
 
 def open_orders(conn: sqlite3.Connection, now: datetime) -> list[Order]:
     """The orders to carry out; ends one pressed too long ago, and forgets what is old."""
     found = []
-    for order in read_orders(conn):
-        if order.ended is not None:
-            if abs(now - order.ended) >= _TOLD:
-                forget_order(conn, order)
-        elif abs(now - order.at) >= LASTS:
-            end_order(conn, order, now, "stayed")
+    kept = read_orders(conn)
+    rest = unfinished(conn) if any(order.rest for order in kept) else set()
+    for each in by_press(kept):
+        going = [order for order in each if order.is_open]
+        old = [
+            order
+            for order in each
+            if order.ended and abs(now - order.ended) >= _TOLD and rest.isdisjoint(order.rest)
+        ]
+        if old:
+            forget_orders(conn, old)
+        if any(abs(now - order.at) >= LASTS for order in going):
+            end_orders(conn, going, now, "stayed")
         else:
-            found.append(order)
+            found += going
     return found
