@@ -12,6 +12,10 @@ from tests.e2e.watch.app import WatchApp
 
 pytestmark = [pytest.mark.e2e]
 
+# The Discover rows have taken their skeletons' places, and every animation with an end has ended.
+_LANDED = """() => !document.querySelector('.watch-discover-skel') && document.getAnimations().every(
+  (a) => a.playState !== 'running' || !Number.isFinite(a.effect.getComputedTiming().endTime))"""
+
 # How wide the storage meter is.
 _METER = "() => document.querySelector('.space-meter').getBoundingClientRect().width"
 
@@ -33,8 +37,10 @@ def _held(browser: Any, app: WatchApp, width: int, url: str) -> tuple[Any, list[
     page.route(url, lambda route: held.append(route))
     with page.expect_request(url):
         page.goto(f"{app.url}/", wait_until="domcontentloaded")
-    # A line's height is its face's: nothing is measured before the faces are in.
+    # A line's height is its face's, and the rows of the answers not held rise into place as they
+    # come: nothing is measured before the faces are in and those rows are at rest.
     page.evaluate("document.fonts.ready.then(() => true)")
+    page.wait_for_function(_LANDED)
     return page, held
 
 
