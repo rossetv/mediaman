@@ -54,6 +54,8 @@ from mediaman.domain.engine.metadata.types import Dispute, EpisodeInfo, SeasonIn
 _GROUP_SOURCE = re.compile(r"tmdb_group:[A-Za-z0-9]+")
 # TMDB keeps the original network's local date, TVmaze a UTC time: a day apart is one airing.
 _AIR_DATE_SLACK_DAYS = 1
+# A season numbered this or later is a year.
+_FIRST_YEAR = 1900
 # A title that says nothing about which episode it is, compared after normalise_alias.
 _PLACEHOLDER_TITLE = re.compile(r"(episode|ep|chapter)?\d*|tba|tbd|untitled")
 
@@ -155,8 +157,7 @@ def plan_refresh(
         if group is None or numbering_source != f"tmdb_group:{group.id}":
             raise ValueError(f"{numbering_source} needs that episode group's order")
         episodes, unplaced = _in_group_order(episodes, group)
-    # Where TVmaze numbers by the year and TMDB by the season, no number can agree or differ.
-    alike = listing is not None and _share_a_season(_seasons_of(episodes), listing)
+    alike = listing is not None and not _one_goes_by_year(_seasons_of(episodes), listing)
     disputes = cross_check(episodes, listing) if listing is not None and alike else []
     disputed = {(d.season_number, d.episode_number): d for d in reversed(disputes)}
 
@@ -469,7 +470,7 @@ def _plan_frozen(
         if name:
             by_title.setdefault(name, []).append(row)
     seasons = _seasons_of(_episodes(tmdb.seasons)) | {r["season_number"] for r in rows}
-    alike = tvmaze is not None and _share_a_season(seasons, tvmaze)
+    alike = tvmaze is not None and not _one_goes_by_year(seasons, tvmaze)
     theirs = None if tvmaze is None else _Theirs(tvmaze, by_number=alike)
     anime = scene is not None
     used: set[int] = set()
@@ -765,9 +766,13 @@ def _seasons_of(episodes: Iterable[EpisodeInfo]) -> set[int]:
     return {e.season_number for e in episodes}
 
 
-def _share_a_season(ours: set[int], theirs: Sequence[SeasonInfo]) -> bool:
-    """Whether a regular season TVmaze has goes by a number of *ours* too."""
-    return not ours.isdisjoint(_seasons_of(_episodes(theirs, regular=True)))
+def _one_goes_by_year(ours: set[int], theirs: Sequence[SeasonInfo]) -> bool:
+    """Whether one of the two numbers all its regular seasons by the year and the other does not,
+    where no number can agree or differ. Any other seasons that never meet are a dispute: a
+    revival may be the first season of one and the fifth of the other."""
+    listed = _seasons_of(_episodes(theirs, regular=True))
+    by_year = [all(n >= _FIRST_YEAR for n in seasons) for seasons in (ours - {0}, listed)]
+    return ours.isdisjoint(listed) and by_year[0] != by_year[1]
 
 
 def _with_nights(tmdb: SeriesInfo, tvmaze: Sequence[SeasonInfo]) -> SeriesInfo:

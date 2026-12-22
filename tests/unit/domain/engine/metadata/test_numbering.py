@@ -831,6 +831,46 @@ def test_sources_that_share_one_season_still_dispute_the_rest():
     assert {(d.season_number, d.episode_number) for d in plan.disputes} >= {(5, 2), (5, 3)}
 
 
+@pytest.mark.parametrize("series_type", ["standard", "anime"])
+@pytest.mark.parametrize(
+    ("season", "first", "year"),
+    [(2, 1, 2020), (2, 2, 2020), (5, 1, 2010), (2021, 1, 2021)],
+    ids=["the same nights", "an episode off", "ten years apart", "both by the year"],
+)
+def test_a_season_the_sources_number_otherwise_is_disputed_unless_one_goes_by_the_year(
+    conn, series_type, season, first, year
+):
+    """A revival is one source's first season and the other's fifth: which is meant, nobody says."""
+    ours = 2020 if season > 1900 else 1
+    tmdb = _series(*(_ep(ours, n, air=f"2020-01-{5 + n:02d}") for n in (1, 2, 3)))
+    tvmaze = _seasons(
+        *(_night(season, n, f"{year}-01-{6 + at:02d}", late=False)
+          for at, n in enumerate(range(first, first + 3)))
+    )  # fmt: skip
+    plan = plan_refresh(tmdb, "tmdb", tvmaze=tvmaze, series_type=series_type)
+    assert {(d.season_number, d.episode_number) for d in plan.disputes} >= {
+        (ours, 1), (ours, 2), (ours, 3)
+    }  # fmt: skip
+    sid = store.add_series(conn, tmdb_id=1, title="Example Show", now=NOW, series_type=series_type)
+    store.refresh_episodes(conn, sid, plan.episodes, NOW)
+    assert [r["numbering_review"] for r in store.list_episodes(conn, sid)] == [1, 1, 1]
+
+
+def test_a_frozen_series_new_episode_is_not_confirmed_by_a_night_of_another_season(conn):
+    tmdb, _ = _by_year(3)
+    sid = store.add_series(
+        conn, tmdb_id=1, title="Example Show", now=NOW, numbering_source="frozen"
+    )
+    for ep in tmdb.seasons[0].episodes[:2]:
+        store.add_episode(conn, sid, 5, ep.episode_number, tmdb_episode_id=ep.tmdb_episode_id,
+                          air_date_utc=ep.air_date_utc, tvdb_episode_id=ep.tmdb_episode_id)  # fmt: skip
+    tvmaze = _seasons(*(_night(2, n, f"2020-01-{5 + n:02d}", late=False) for n in (1, 2, 3)))
+    plan = plan_refresh(tmdb, "frozen", tvmaze=tvmaze, stored=store.list_episodes(conn, sid),
+                        tvdb_ids={(5, n): 500 + n for n in (1, 2, 3)})  # fmt: skip
+    store.refresh_episodes(conn, sid, plan.episodes, NOW)
+    assert store.list_episodes(conn, sid)[2]["numbering_review"] == 1
+
+
 def test_an_anime_gets_no_running_count_from_a_source_it_shares_no_season_with():
     tmdb, tvmaze = _by_year(3)
     plan = plan_refresh(tmdb, "tmdb", tvmaze=tvmaze, series_type="anime")
