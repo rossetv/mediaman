@@ -1176,9 +1176,10 @@ class TestAnOverlappingBatchOwnsWhatItClaimedAgain:
         from unittest.mock import MagicMock
 
         from mediaman.domain.downloads import notifications
+        from mediaman.domain.engine.api import TitleStatus
 
         engine = MagicMock()
-        state = MagicMock(status=notifications.TitleStatus.IN_LIBRARY if there else None)
+        state = MagicMock(status=TitleStatus.IN_LIBRARY if there else None)
         engine.title_for.return_value.key = "film"
         engine.states.return_value = {"film": state}
         notifications._process_one_notification(

@@ -23,8 +23,8 @@ from typing import TYPE_CHECKING, Literal
 import requests
 
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable, Kind, TitleStatus
-from mediaman.domain.library.catalog import season_held
+from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable, Kind
+from mediaman.domain.library.catalog import ready_note
 from mediaman.domain.mail.sending import MailTransportError, describe_refusal
 from mediaman.platform.http import SafeHTTPError
 from mediaman.shared.format import mask_email
@@ -336,9 +336,9 @@ def _fetch_suggestions_batch(
 
 def _engine_ready(
     row: ClaimedNotificationRow, engine: Engine, now_dt: datetime, conn: sqlite3.Connection
-) -> bool | None:
-    """Whether the engine has the title of *row* there: a film in the library; a show's season
-    held; a whole show in the library. One the engine does not track is
+) -> str | Literal[False] | None:
+    """Whether the title of *row*, or its season, is ready, as ``ready_note`` says: the note
+    when it is ("" where nothing was stopped), else False. One the engine does not track is
     not there yet. None when the engine cannot tell: the claim is then released and the row
     backs off."""
     kind: Kind = "movie" if row.service == "radarr" else "tv"
@@ -352,10 +352,8 @@ def _engine_ready(
         return None
     if state is None:
         return False
-    if kind == "tv" and row.season_number is not None:
-        seasons = [s for s in state.seasons if s.number == row.season_number]
-        return bool(seasons) and season_held(seasons[0])
-    return state.status is TitleStatus.IN_LIBRARY
+    note = ready_note(state, row.season_number if kind == "tv" else None)
+    return False if note is None else note
 
 
 def _process_one_notification(
@@ -400,7 +398,7 @@ def _process_one_notification(
         if ready is None:
             return
 
-        if not ready:
+        if ready is False:
             # Item still downloading — release the claim so the next
             # tick of the scheduler can re-evaluate it.  Use a short
             # poll throttle (not the failure backoff) so a long
@@ -429,6 +427,7 @@ def _process_one_notification(
             base_url,
             secret_key,
             conn,
+            ready_note=ready,
         )
         # The claim may be old by now (a long batch, slow lookups): refresh it so
         # reconcile does not free a row whose email is going out.

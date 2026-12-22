@@ -181,7 +181,7 @@
         if (data.state === 'ready') {
           _downloadState = 'ready';
           _stopPolling();
-          setTimeout(function() { show(part('ready'), true); }, DONE_AFTER_MS);
+          setTimeout(function() { showReady(data.ready_note); }, DONE_AFTER_MS);
         }
       })
       .catch(function(err) {
@@ -200,6 +200,15 @@
           MM.dom.setText(stuck, 'Reconnecting…');
         }
       });
+  }
+
+  function showReady(note) {
+    var node = part('ready');
+    if (note) {
+      var line = node.querySelector('.share-done span');
+      line.textContent = note + '. ' + line.textContent;
+    }
+    show(node, true);
   }
 
   function reconnected() {

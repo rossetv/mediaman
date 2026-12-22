@@ -51,6 +51,26 @@ def season_held(season: SeasonState) -> bool:
     return season.missing == 0 if season.wanted else season.with_file >= season.episodes
 
 
+def ready_note(found: TitleState, season_number: int | None) -> str | None:
+    """Whether the title, or its season *season_number*, is ready for whoever asked for it: None
+    when not; else how many episodes are, "" where none were stopped. What the ready mail and the
+    emailed link's status page go by."""
+    seasons = [s for s in found.seasons if season_number is None or s.number == season_number]
+    stopped = sum(s.stopped for s in seasons)
+    if not stopped:
+        if season_number is None:
+            there = found.status is TitleStatus.IN_LIBRARY
+        else:
+            there = bool(seasons) and season_held(seasons[0])
+        return "" if there else None
+    # A season switched off is no part of what was asked for.
+    aired = sum(s.aired for s in seasons if s.wanted)
+    here = aired - stopped
+    if here <= 0 or any(s.missing for s in seasons):
+        return None
+    return f"{here} of {aired} episodes {'is' if here == 1 else 'are'} ready"
+
+
 def _key(kind: str, tmdb_id: int) -> TitleKey:
     return TitleKey("movie" if kind == "movie" else "tv", tmdb_id)
 

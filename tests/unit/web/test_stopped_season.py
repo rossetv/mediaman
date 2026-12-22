@@ -1,14 +1,20 @@
 """A season whose download somebody stopped is told as stopped, not as on its way, wherever it
-is read, and can be asked for again. On the live engine's own state."""
+is read, and can be asked for again; what is here of a partly stopped one is told as ready, by
+how many episodes. On the live engine's own state."""
 
 from __future__ import annotations
 
 from datetime import date, timedelta
-from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
-from mediaman.domain.downloads.notifications import _engine_ready
+from mediaman.domain.downloads import notifications
+from mediaman.domain.downloads._notification_claims import (
+    ClaimedNotificationRow,
+    _claim_pending_notifications,
+)
+from mediaman.domain.downloads._notification_email import get_notification_template
 from mediaman.domain.downloads.queue import from_engine
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EpisodeRef, TitleKey
@@ -26,6 +32,20 @@ from tests.unit.domain.engine.live.test_engine import NOW, _on_engine
 
 SHOW = TitleKey("tv", 700)
 TO_AIR = date(2099, 1, 1)
+
+
+def _row(season_number: int | None) -> ClaimedNotificationRow:
+    return ClaimedNotificationRow(
+        id=1,
+        email="amy@example.com",
+        title="Example Show",
+        media_type="tv",
+        tmdb_id=700,
+        tvdb_id=7000,
+        service="sonarr",
+        season_number=season_number,
+        claimed_at=NOW.isoformat(),
+    )
 
 
 def _stopped(
@@ -70,8 +90,13 @@ def test_every_reader_tells_a_stopped_season_as_not_on_its_way(conn, monkeypatch
     # Only what is still to air is on its way.
     coming = airing and not filed
 
-    # The emailed link's status page, and the page the link opens, which offers Download.
-    assert engine_status(conn, engine, SHOW, 1)["state"] == "stopped"
+    # The mail and the emailed link's status page, for the season and for the whole show.
+    told = "1 of 2 episodes is ready" if filed else False
+    page_says = "ready" if filed else "searching" if airing else "stopped"
+    for number in (1, None):
+        assert notifications._engine_ready(_row(number), engine, NOW, conn) == told
+        assert engine_status(conn, engine, SHOW, number)["state"] == page_says
+    # The page the link opens offers Download.
     assert read_download_state("tv", tmdb_id=700, season_number=1, tvdb_id=None)[0] is None
     # The home page's row of what was asked for.
     title_state = view.state("tv", 700)[0]
@@ -139,8 +164,29 @@ def test_manage_shows_a_partly_stopped_season_as_it_is_stored(conn, monkeypatch)
     assert shown() == (True, [False, False, False])
 
 
-def test_a_partly_stopped_season_is_not_mailed_as_ready(conn, monkeypatch):
+@pytest.mark.parametrize("season", [1, None])
+def test_the_mail_and_the_page_say_how_many_episodes_of_a_partly_stopped_one_are_ready(
+    conn, monkeypatch, season
+):
     engine = _stopped(conn, monkeypatch, filed=1, airing=False, out=3)
-    row = SimpleNamespace(id=1, service="sonarr", tmdb_id=700, tvdb_id=7000, season_number=1)
+    notifications.record_download_notification(
+        conn,
+        email="amy@example.com",
+        title="Example Show",
+        media_type="tv",
+        service="sonarr",
+        tmdb_id=700,
+        season_number=season,
+    )
+    (row,) = _claim_pending_notifications(conn)
+    mailer = MagicMock()
 
-    assert _engine_ready(row, engine, NOW, conn) is False
+    notifications._process_one_notification(
+        conn, row, engine, mailer, get_notification_template(), {}, NOW
+    )
+
+    sent = mailer.send.call_args.kwargs
+    assert "1 of 3 episodes is ready" in sent["subject"]
+    assert "1 of 3 episodes is ready" in sent["html"]
+    page = engine_status(conn, engine, SHOW, season)
+    assert (page["state"], page["ready_note"]) == ("ready", "1 of 3 episodes is ready")

@@ -230,9 +230,12 @@ def build_email_payload(
     base_url: str = "",
     secret_key: str = "",
     conn: sqlite3.Connection | None = None,
+    *,
+    ready_note: str = "",
 ) -> tuple[str, str]:
-    """The subject and HTML of *row*'s ready mail. Its pictures are TMDB's; the mail is text only
-    when TMDB tells nothing of the title."""
+    """The subject and HTML of *row*'s ready mail; *ready_note* says how many episodes are ready
+    where some were stopped. Its pictures are TMDB's; the mail is text only when TMDB tells
+    nothing of the title."""
     title = row.title
     media_type = row.media_type
 
@@ -270,10 +273,11 @@ def build_email_payload(
     subject_title = one_line(title)
     what = f"'{subject_title}' {season_label.lower()}" if season_label else f"'{subject_title}'"
     verb = "are" if row.season_number == 0 else "is"
-    subject = f"{what} {verb} now available to watch"
+    subject = f"{what}: {ready_note}" if ready_note else f"{what} {verb} now available to watch"
     html = template.render(
         title=title,
         season_label=season_label,
+        ready_note=ready_note,
         poster_src=poster_src,
         backdrop_src=backdrop_src,
         meta=meta_ctx,

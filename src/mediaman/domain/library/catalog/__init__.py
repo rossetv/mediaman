@@ -22,7 +22,7 @@ from ._discover import (
     similar,
     tmdb_card,
 )
-from ._engine_view import EngineView, season_held, still_to_air
+from ._engine_view import EngineView, ready_note, season_held, still_to_air
 from ._explore import (
     KNOWN_FOR_LIMIT,
     SORTS,
@@ -106,6 +106,7 @@ __all__ = [
     "people",
     "person",
     "prime_states",
+    "ready_note",
     "search",
     "season",
     "season_held",

@@ -1,7 +1,8 @@
 {%- import "_mail_base.html" as m -%}
 {{ m.head(title ~ " is ready to watch") }}
 <body class="bg" style="margin:0;padding:0;background:#f2f2f4">
-{{ m.pre((season_label ~ " of " if season_label else "") ~ title ~ (" are" if season_label == "Specials" else " is") ~ " in the library. Press play when you are.") }}
+{%- set what = (season_label ~ " of " if season_label else "") ~ title %}
+{{ m.pre((what ~ ": " ~ ready_note if ready_note else what ~ (" are" if season_label == "Specials" else " is") ~ " in the library") ~ ". Press play when you are.") }}
 <table role="presentation" class="bg" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f2f2f4" style="background:#f2f2f4"><tr><td class="wrap" align="center" style="padding:16px 12px 40px">
 <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;border-collapse:separate;{{ m.ff }}">
 {{ m.brand("",site) }}
@@ -17,6 +18,7 @@
 <div class="ok" style="font-size:13px;font-weight:700;letter-spacing:.6px;line-height:18px;text-transform:uppercase;color:#1a7f37">&#10003;&nbsp; Ready to watch</div>
 <div class="t1 h1" style="margin-top:8px;font-size:32px;font-weight:700;letter-spacing:-.7px;line-height:1.12;color:#1d1d1f;{{ m.wrap }}">{{ title }}</div>
 {%- if season_label %}<div class="t1" style="margin-top:6px;font-size:19px;font-weight:600;letter-spacing:-.2px;line-height:24px;color:#1d1d1f;{{ m.wrap }}">{{ season_label }}</div>{% endif -%}
+{%- if ready_note %}<div class="t1" style="margin-top:8px;font-size:16px;font-weight:600;line-height:22px;color:#1d1d1f;{{ m.wrap }}">{{ ready_note }}.</div>{% endif -%}
 {%- set mins = meta.runtime|int %}
 {%- set length = "" if mins <= 0 else mins ~ " min" if mins < 60 else (mins // 60) ~ " h" ~ (" " ~ mins % 60 ~ " min" if mins % 60 else "") %}
 <div class="t2" style="margin-top:8px;font-size:15px;line-height:22px;color:#5f5f66;{{ m.wrap }}">{% for p in (meta.year, meta.media_label, length) if p %}{% if not loop.first %} &middot; {% endif %}{{ p }}{% endfor %}</div>

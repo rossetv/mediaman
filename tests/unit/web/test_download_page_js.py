@@ -278,6 +278,10 @@ def test_a_title_that_becomes_ready_ends_with_the_way_to_watch_it(run: dict) -> 
     assert seen["focus"] == "Ready to watch"
 
 
+def test_a_partly_stopped_download_says_how_many_episodes_are_ready() -> None:
+    assert "9 of 10 episodes are ready" in _run("partly")["words"]
+
+
 def test_a_show_is_watched_by_its_own_address() -> None:
     ready = _run("run", media_type="tv", trailer_key=None)["ready"]
 

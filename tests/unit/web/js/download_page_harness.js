@@ -206,6 +206,15 @@ const SCENARIOS = {
     out.ready = seen(p);
     return out;
   },
+  async partly() {
+    const p = page();
+    p.start();
+    p.payload = { state: 'searching' };
+    await press(p);
+    await p.poll({ ...READY, ready_note: '9 of 10 episodes are ready' });
+    p.later();
+    return seen(p);
+  },
   async attention() {
     const p = page();
     p.start();
