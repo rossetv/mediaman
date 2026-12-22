@@ -36,6 +36,7 @@ from mediaman.domain.engine.clients.checks import CheckResult, Level
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.indexers.newznab import failure_code, plain_failure
 from mediaman.domain.engine.indexers.status import IndexerStatus, IndexerStatusService
+from mediaman.domain.engine.library import presence
 from mediaman.domain.engine.library.store import list_root_folders
 from mediaman.domain.engine.live.config import DbStatusStore
 from mediaman.domain.engine.migrate import rekey
@@ -273,7 +274,9 @@ def find(
         if client
         else []
     )
-    libraries, may_not_delete = _libraries(conn, client, asked, mappings, delete_roots)
+    # Short of ``on`` nothing is downloaded, so no disk is missed.
+    away = presence.disconnected(conn) if mode == "on" else []
+    libraries, may_not_delete = _libraries(conn, client, asked, mappings, delete_roots, away)
     notice = not_moved_over(conn) if mode == "on" else None
     if notice and _kept(conn, "put_away:not_moved_over") == fingerprint(notice):
         notice = None
@@ -438,6 +441,7 @@ def _libraries(
     asked: Asked | None,
     mappings: list[tuple[str, str]],
     delete_roots: list[str],
+    away: list[str],
 ) -> tuple[list[Library], list[tuple[problems.Kind, str]]]:
     """Each kind of library, and the folders mediaman may not delete from. Folders are only
     looked at: none is made or written in."""
@@ -491,8 +495,13 @@ def _libraries(
         trouble: problems.LibraryTrouble | None = None
         path: str | None = None
         dest = ours.get(kind)
+        why = ""
         if own:
-            if missing := [p for p in own if gone(p)]:
+            # What an unplugged disk leaves behind may look like any folder.
+            if unplugged := [p for p in own if p in away]:
+                trouble, path = "library_away", unplugged[0]
+                why = presence.why_away(conn, path)
+            elif missing := [p for p in own if gone(p)]:
                 trouble, path = "folder_missing", missing[0]
             elif answered and names[kind] not in theirs:
                 trouble = "category_missing"
@@ -513,7 +522,7 @@ def _libraries(
                 path = min(silent, key=lambda p: _unanswering.get(p, now))
                 long = now - _unanswering.get(path, now) >= SLOW_AFTER_S
                 trouble = "folder_slow" if long else "folder_checking"
-        fact = problems.LibraryFacts(kind, own[0] if own else None, trouble, path)
+        fact = problems.LibraryFacts(kind, own[0] if own else None, trouble, path, why)
         typed = bool(client and client[f"category_{kind}"])
         libraries.append(Library(own, names[kind], typed, fact))
     may_not_delete = [

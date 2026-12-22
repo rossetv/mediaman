@@ -438,6 +438,13 @@
         acts: [check('all', 'Check again'), go('settings/files', 'Choose folders', 'ghost')]
       });
     },
+    library_away: function (p) {
+      // The server's words name the folder and what brings it back.
+      return folder(p, 'mediaman can’t reach the ' + (kindsOf(p) || 'library') + ' folder', p.text, {
+        todo: p.level === 'warn' ? 'Your other libraries carry on.' : '',
+        acts: [check('all', 'Check again'), go('settings/files', 'Choose folders', 'ghost')]
+      });
+    },
     may_not_delete: function (p) {
       var kinds = cap(kindsOf(p) || 'files');
       var each = foldersOf(p);
@@ -589,6 +596,7 @@
       folder_unseen: 'mediaman can’t see NZBGet’s folder',
       not_writable: 'mediaman can’t write there',
       folder_missing: 'The folder can’t be found',
+      library_away: 'Its folder can’t be reached',
       folder_slow: 'Its disk is slow to answer',
       folder_checking: data.gaveUp ? 'Its disk hasn’t answered' : 'Still being checked',
       may_not_delete: 'Upgrades can’t replace files there'

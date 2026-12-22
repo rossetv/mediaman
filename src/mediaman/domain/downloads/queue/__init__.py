@@ -62,6 +62,7 @@ _HOLDING = frozenset(
         "not_writable",
         "folder_missing",
         "folder_slow",
+        "library_away",
     }
 )
 

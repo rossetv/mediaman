@@ -355,7 +355,7 @@ def test_a_library_folder_that_is_gone_or_may_not_be_deleted_from_is_told(
     (folders / "films").rmdir()
     monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(folders / "downloads"))
     body = _read(api)
-    assert _libraries(body)["movie"]["state"] == "folder_missing"
+    assert _libraries(body)["movie"]["state"] == "library_away"
     refused = next(p for p in body["problems"] if p["code"] == "may_not_delete")
     assert refused["kinds"] == ["movie", "tv"]
 

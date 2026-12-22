@@ -36,6 +36,7 @@ LibraryTrouble = Literal[
     "folder_missing",
     "folder_slow",
     "folder_checking",
+    "library_away",
 ]
 
 #: Every code, with the part of a download it stops and what it is about.
@@ -73,6 +74,7 @@ _CODES: dict[str, tuple[str, str]] = {
     "folder_missing": ("file", "folder"),
     "folder_slow": ("file", "folder"),
     "folder_checking": ("file", "folder"),
+    "library_away": ("file", "folder"),
     "may_not_delete": ("file", "folder"),
     "not_moved_over": ("file", "engine"),
 }
@@ -188,6 +190,8 @@ class LibraryFacts:
     trouble: LibraryTrouble | None = None
     #: The folder in trouble; for ``folder_unseen`` as NZBGet names it.
     path: str | None = None
+    #: For ``library_away``, what a person is told of it.
+    why: str = ""
 
 
 @dataclass(frozen=True)
@@ -525,12 +529,14 @@ def _libraries(libraries: tuple[LibraryFacts, ...]) -> list[Problem]:
     silent = {lib.kind for lib in libraries if lib.folder and lib.trouble in waiting}
     # Nothing can be filed once every library in use is in some trouble, of whatever kind.
     level: Level = "stop" if in_use <= troubled | silent else "warn"
-    by_code: dict[str, list[LibraryFacts]] = {}
+    by_code: dict[tuple[str, str | None], list[LibraryFacts]] = {}
     for lib in libraries:
         if lib.folder and lib.trouble:
-            by_code.setdefault(lib.trouble, []).append(lib)
+            # Each disk that is away is told of by itself: its own folder has to come back.
+            apart_by = lib.path if lib.trouble == "library_away" else None
+            by_code.setdefault((lib.trouble, apart_by), []).append(lib)
     found = []
-    for code, group in by_code.items():
+    for (code, _), group in by_code.items():
         kinds = tuple(lib.kind for lib in group)
         folders = "folder" if len(kinds) == 1 else "folders"
         path = group[0].path
@@ -558,6 +564,7 @@ def _libraries(libraries: tuple[LibraryFacts, ...]) -> list[Problem]:
             "folder_slow": f"The disk of the {words} {folders} is slow to answer, so mediaman"
             f" cannot look at {looked}. Check that the disk is connected and running, then check"
             " again.",
+            "library_away": group[0].why,
             "folder_checking": f"mediaman is still checking the {words} {folders}: the disk"
             f" has not answered for {looked} yet.",
         }[code]

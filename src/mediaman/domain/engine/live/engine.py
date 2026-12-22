@@ -332,12 +332,12 @@ class LiveEngine:
         # A second client saved is nothing wrong, only something Settings can tidy.
         on = self._parts.mode == "on"
         away = presence.disconnected(conn) if on else []
-        # One folder is told of once: that its disk is away says more than that it is missing.
-        shown = [p for p in found.problems if not (p.code == "folder_missing" and p.path in away)]
-        lines = [p.text for p in shown if p.code != "nzbget_second"]
+        lines = [p.text for p in found.problems if p.code != "nzbget_second"]
         if on:
-            lines += [presence.why_away(conn, folder) for folder in away]
-            told = {*away, *(p.path for p in shown if p.code == "not_writable")}
+            # A library's folder is told of among the problems; here are the others.
+            said = {p.path for p in found.problems if p.code == "library_away"}
+            lines += [presence.why_away(conn, folder) for folder in away if folder not in said]
+            told = {*away, *(p.path for p in found.problems if p.code == "not_writable")}
             lines += [
                 presence.UNMARKED.format(folder=folder)
                 for folder in presence.unmarked(conn)

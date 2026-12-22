@@ -43,7 +43,7 @@ const scenarios = {
       spent: notes('', ['indexer_used_up', 'indexer_limited'], true),
       causes: Object.fromEntries(['no_nzbget', 'nzbget_off', 'nzbget_down', 'nzbget_address', 'nzbget_login', 'nzbget_never',
         'nzbget_password_unreadable', 'nzbget_no_history', 'nzbget_paused', 'nzbget_news_server', 'not_started', 'no_indexer',
-        'indexers_off', 'indexer_key', 'no_folders', 'category_missing', 'folder_missing', 'folder_slow', 'folder_unseen',
+        'indexers_off', 'indexer_key', 'no_folders', 'category_missing', 'library_away', 'folder_missing', 'folder_slow', 'folder_unseen',
         'not_writable'].map((code) => [code, notes('', [code], true)[0]])),
       several: notes('client', ['nzbget_login', 'indexers_off', 'folder_missing'], true),
       viewer: notes('', ['indexers_off'], false),

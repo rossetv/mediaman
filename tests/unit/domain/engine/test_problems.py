@@ -89,6 +89,18 @@ CASES = [
     (_trouble("folder_unseen", "/downloads"), "folder_unseen", "warn", None),
     (_trouble("not_writable", "/media/films"), "not_writable", "warn", None),
     (_trouble("folder_missing", "/media/films"), "folder_missing", "warn", None),
+    (
+        replace(
+            FINE,
+            libraries=(
+                replace(MOVIES, trouble="library_away", path="/media/films", why="Gone."),
+                TV,
+            ),
+        ),
+        "library_away",
+        "warn",
+        None,
+    ),
     (_trouble("folder_slow", "/media/films"), "folder_slow", "warn", None),
     (_trouble("folder_checking", "/media/films"), "folder_checking", "warn", None),
     (

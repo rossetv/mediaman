@@ -393,6 +393,7 @@
     folder_unseen: [DOWNLOAD, 'mediaman can’t see NZBGet’s folder.'],
     not_writable: [DOWNLOAD, 'mediaman can’t write to your library folders.'],
     folder_missing: [DOWNLOAD, 'A library folder is missing.'],
+    library_away: [DOWNLOAD, 'A library folder can’t be reached.'],
     folder_slow: [DOWNLOAD, 'The disks of your libraries are slow to answer.']
   };
   // Not set up yet: nothing is wrong.

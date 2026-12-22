@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from mediaman.domain.downloads.queue.from_engine import engine_queue
-from mediaman.domain.engine import state
+from mediaman.domain.engine import config_store, state
 from mediaman.domain.engine.api import (
     UNNAMED_PACKS,
     EngineUnavailable,
@@ -497,6 +497,20 @@ def test_health_names_a_library_folder_whose_disk_is_away_until_it_is_back(conn,
 
     (folder / "Show").mkdir()
     assert presence.AWAY.format(folder=folder) not in engine.health().problems
+
+
+def test_health_says_once_that_the_disk_of_a_chosen_library_is_away(conn, tmp_path):
+    folder = tmp_path / "tv"
+    folder.mkdir()
+    root = store.add_root_folder(conn, "tv", str(folder), NOW.isoformat())
+    config_store.set_library_settings(conn, "1", kind="tv", root_folder_id=root)
+    insert_media_item(conn, id="t", file_path=f"{folder}/Show/s01e01.mkv")
+
+    health = _on(conn, _Client()).health()
+
+    assert health.problems.count(presence.AWAY.format(folder=folder)) == 1
+    codes = [p.code for p in health.found]
+    assert codes.count("library_away") == 1 and "folder_missing" not in codes
 
 
 def test_health_says_a_library_folder_that_was_never_there_cannot_be_found(

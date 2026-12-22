@@ -278,6 +278,7 @@ def test_each_thing_that_stops_all_downloading_has_its_note_naming_the_cause() -
         for line, note in zip(causes.values(), notes["causes"].values(), strict=True)
     )
     assert len(set(causes.values())) == len(causes)
+    assert not [code for code, line in causes.items() if "says why" in line]
     # Two indexers out of searches are one thing.
     assert len(notes["spent"]) == 1
     assert len(notes["several"]) == 3
