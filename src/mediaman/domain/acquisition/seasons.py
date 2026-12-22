@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Collection, Iterable, Mapping
-from dataclasses import dataclass
-from datetime import date
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any, Literal, cast
 
 from mediaman.domain.acquisition._sonarr_methods import SeriesChange
@@ -13,49 +11,15 @@ from mediaman.domain.acquisition._transport import ArrError, SearchUnanswered
 from mediaman.domain.acquisition._types import ArrQueueItem, ArrSeason, SonarrSeries
 from mediaman.domain.acquisition.base import ArrClient
 from mediaman.domain.acquisition.state import _season_has_aired, _season_stats, season_on_disk
-from mediaman.shared.time import now_utc
+from mediaman.domain.library.seasons import SeasonState, ShowSeasons, Status, is_still_to_air
 
 logger = logging.getLogger(__name__)
 
 QueueState = Literal["downloading", "needs_attention", "queued"]
-Status = Literal[
-    "held",
-    "partly_held",
-    "downloading",
-    "needs_attention",
-    "finding_copy",
-    "queued",
-    "asked",
-    "not_asked",
-    "not_out",
-]
 #: (Sonarr series id, season number) -> what the download queue holds of it.
 SeasonQueue = Mapping[tuple[int, int], QueueState]
 
 _COUNTS = ("episodeFileCount", "episodeCount", "totalEpisodeCount")
-
-
-@dataclass(frozen=True, slots=True)
-class SeasonState:
-    status: Status
-    #: Sonarr, as set, fetches what is missing of it.
-    asked: bool
-
-
-@dataclass(frozen=True, slots=True)
-class ShowSeasons:
-    states: dict[int, SeasonState]
-    #: Whether every season Sonarr gave could be read, so that one not in ``states`` is not listed.
-    whole: bool
-    #: The numbers of the seasons Sonarr fetches something of once the show is monitored, and
-    #: whether it is.
-    wanted: frozenset[int]
-    monitored: bool
-
-    def started_with(self, number: int) -> set[int]:
-        """The other seasons Sonarr starts fetching when season *number* is added: it fetches
-        nothing of an unmonitored show, and adding one monitors the show."""
-        return set() if self.monitored else set(self.wanted - {number})
 
 
 def _is_count(value: object) -> bool:
@@ -168,14 +132,6 @@ def is_asked(series: SonarrSeries, season: ArrSeason) -> bool:
     return series.get("monitored") is not False and bool(season.get("monitored"))
 
 
-def is_still_to_air(air_date: str | None) -> bool | None:
-    """Whether what first airs on *air_date* ("2026-01-31") is still to air; None when unknown."""
-    try:
-        return date.fromisoformat(air_date or "") > now_utc().date()
-    except ValueError:
-        return None
-
-
 def _status(
     series: SonarrSeries,
     season: ArrSeason,
@@ -238,11 +194,3 @@ def add_season(
         client.remonitor_season(series_id, number, max_retries=1, guard=guard, change=change)
     except SearchUnanswered:
         logger.warning("sonarr search of series_id=%s season=%s got no answer", series_id, number)
-
-
-def is_refused_start(
-    started: Collection[int], refused: Collection[int], named: Collection[int], *, is_admin: bool
-) -> bool:
-    """Whether adding a season to an unmonitored show is refused for the other seasons *started*
-    with it: for any in *refused*, and for any not *named* unless an admin asks."""
-    return any(n in refused or (n not in named and not is_admin) for n in started)

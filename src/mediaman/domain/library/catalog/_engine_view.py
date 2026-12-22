@@ -11,8 +11,6 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date
 
-from mediaman.domain.acquisition.seasons import SeasonState as ArrSeasonState
-from mediaman.domain.acquisition.seasons import ShowSeasons, Status, is_still_to_air
 from mediaman.domain.engine.api import (
     Engine,
     EngineError,
@@ -23,6 +21,8 @@ from mediaman.domain.engine.api import (
     TitleState,
     TitleStatus,
 )
+from mediaman.domain.library.seasons import SeasonState as PageSeasonState
+from mediaman.domain.library.seasons import ShowSeasons, Status, is_still_to_air
 from mediaman.shared.title_states import ACTION_DOWNLOADING, ACTION_QUEUED
 
 from ._arr import ArrView
@@ -164,7 +164,7 @@ class EngineView(ArrView):
             return None
         in_queue = self._season_queue(tmdb_id)
         states = {
-            s.number: ArrSeasonState(
+            s.number: PageSeasonState(
                 _season_status(s, in_queue.get(s.number), air_dates.get(s.number)), s.wanted
             )
             for s in found.seasons

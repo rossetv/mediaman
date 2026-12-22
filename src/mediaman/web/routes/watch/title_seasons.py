@@ -11,9 +11,9 @@ from typing import Any
 from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition import build as arr_build
 from mediaman.domain.acquisition.finding_copy import finding_seasons
-from mediaman.domain.acquisition.seasons import ShowSeasons, is_refused_start, is_still_to_air
 from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.library import catalog
+from mediaman.domain.library.seasons import ShowSeasons, is_refused_start, is_still_to_air
 from mediaman.web.repository.season_requests import (
     ShowIds,
     library_seasons,

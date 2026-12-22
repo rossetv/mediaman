@@ -19,7 +19,6 @@ from mediaman.domain.acquisition.seasons import (
     SeasonRefused,
     add_season,
     is_asked,
-    is_refused_start,
     readable_seasons,
     show_seasons,
 )
@@ -33,6 +32,7 @@ from mediaman.domain.engine.api import (
     UnknownTitle,
 )
 from mediaman.domain.library import catalog as watch_catalog
+from mediaman.domain.library.seasons import is_refused_start
 from mediaman.platform.http import SafeHTTPError
 from mediaman.shared.deadline import answer_within
 from mediaman.web.repository.season_requests import (

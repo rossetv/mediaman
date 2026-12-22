@@ -27,7 +27,6 @@ from mediaman.domain.acquisition._types import ArrQueueItem, SonarrSeries
 from mediaman.domain.acquisition.base import ArrClient
 from mediaman.domain.acquisition.seasons import (
     SeasonQueue,
-    ShowSeasons,
     queued_seasons,
     readable_queue,
     readable_seasons,
@@ -42,6 +41,7 @@ from mediaman.domain.acquisition.state import (
     download_state,
 )
 from mediaman.domain.engine.api import EngineUnavailable
+from mediaman.domain.library.seasons import ShowSeasons
 from mediaman.shared.deadline import time_left
 
 logger = logging.getLogger(__name__)
