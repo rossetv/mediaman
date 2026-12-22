@@ -248,6 +248,24 @@ def test_a_movie_of_another_year_is_refused_unless_the_indexer_tags_it_with_its_
     assert _judge(name, _movie(), imdbid="0123456").accepted
 
 
+@pytest.mark.parametrize(
+    ("year", "namesakes", "taken"),
+    [
+        (2015, frozenset(), True),
+        (2013, frozenset({2010}), True),
+        (2016, frozenset(), False),
+        (2015, None, False),
+        (2015, frozenset({2015}), False),
+        (2015, frozenset({2016}), False),  # or that one, posted a year early
+    ],
+)
+def test_a_movie_a_year_off_is_taken_only_when_no_namesake_can_be_meant(
+    year, namesakes, taken
+) -> None:
+    name = f"The.Lord.of.Things.{year}.1080p.BluRay.x264-GRP"
+    assert _judge(name, _movie(namesake_years=namesakes)).accepted is taken
+
+
 def test_a_movie_with_its_file_at_the_cutoff_is_not_taken_again() -> None:
     ctx = _movie(standings={7: Standing(q.BLURAY_1080P)})
     verdict = _judge("The.Lord.of.Things.2014.1080p.BluRay.x264-GRP", ctx)
