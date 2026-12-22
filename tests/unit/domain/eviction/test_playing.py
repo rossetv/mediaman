@@ -99,7 +99,8 @@ def test_an_episode_on_a_tv_holds_its_season_and_show(library):
 
 def test_a_plex_session_on_any_client_holds_what_it_plays(library):
     got = _now(library, lambda: [_session(rating_key="11", season_key="s1", show_key="show")])
-    assert got == PlayingNow(frozenset({"s1"}), frozenset({"show"}), True)
+    keys = frozenset({"11", "s1"})
+    assert got == PlayingNow(frozenset({"s1"}), frozenset({"show"}), True, keys)
 
 
 def test_an_episode_plex_has_not_been_scanned_into_a_season_still_holds_its_show(library):
