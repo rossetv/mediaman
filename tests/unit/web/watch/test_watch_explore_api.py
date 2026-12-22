@@ -1,16 +1,17 @@
 """Watch explore JSON: titles by genre and people, for viewers and admins alike."""
 
+# ruff: noqa: F811 - the arr fixture shared from test_watch_catalog_api is taken as an argument
+
 from __future__ import annotations
 
 from datetime import timedelta
-from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.library import catalog as catalog
-from mediaman.domain.library.catalog import _arr, _discover, _explore, _gate, _library, _title_meta
+from mediaman.domain.library.catalog import _discover, _explore, _gate, _library, _title_meta
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.rate_limit import RateLimiter
@@ -25,6 +26,7 @@ from tests.helpers.factories import (
     insert_scheduled_action,
     insert_settings,
 )
+from tests.unit.web.watch.test_watch_catalog_api import arr  # noqa: F401 - arr is a fixture
 
 EXPLORE = "/api/watch/explore"
 PERSON = "/api/watch/person/7"
@@ -32,7 +34,7 @@ PEOPLE_A_DAY = explore_api._PERSON_LIMITER._max_per_day
 
 
 @pytest.fixture(autouse=True)
-def _fresh_state(monkeypatch, tmp_path):
+def _fresh_state(monkeypatch, tmp_path, arr):
     catalog.invalidate()
     disk_cache.init(tmp_path)
     monkeypatch.setattr(disk_cache, "sync", True)
@@ -40,10 +42,7 @@ def _fresh_state(monkeypatch, tmp_path):
     monkeypatch.setattr(_library, "_tvdb", {})
     monkeypatch.setattr(_library, "_held", {})
     monkeypatch.setattr(_library, "sync", True)
-    queue = [{"tmdbId": 13, "hasFile": False, "monitored": True}]
-    radarr = SimpleNamespace(get_movies=lambda: queue, get_queue=list)
-    monkeypatch.setattr(_arr.arr_build, "build_radarr_from_db", lambda *_: radarr)
-    monkeypatch.setattr(_arr.arr_build, "build_sonarr_from_db", lambda *_: None)
+    arr.movie(13)
     for name in ("_EXPLORE_LIMITER", "_PERSON_LIMITER"):
         monkeypatch.setattr(explore_api, name, RateLimiter(60, 60, key="actor"))
     yield
@@ -337,11 +336,8 @@ class TestPerson:
         person = body["person"]
         assert (person["person_id"], person["job"], person["age"]) == (7, "Actor", 70)
 
-    def test_what_only_radarr_has_counts_as_held(self, viewer, tmdb, monkeypatch):
-        radarr = SimpleNamespace(
-            get_movies=lambda: [{"tmdbId": 14, "hasFile": True, "monitored": True}], get_queue=list
-        )
-        monkeypatch.setattr(_arr.arr_build, "build_radarr_from_db", lambda *_: radarr)
+    def test_what_only_the_engine_has_counts_as_held(self, viewer, tmdb, arr):
+        arr.movie(14, "in_library")
         tmdb["/person/7"] = _person(_credit(21, 900), _credit(14, 5), _credit(11, 4))
 
         body = viewer.get(PERSON).json()

@@ -1,6 +1,6 @@
 """The Asked row while the download engine is on."""
 
-# ruff: noqa: F811 - the fixtures shared from the arr tests are taken as arguments
+# ruff: noqa: F811 - the fixtures shared from test_watch_asked_api are taken as arguments
 
 from __future__ import annotations
 
@@ -18,8 +18,7 @@ from tests.unit.web.watch.test_watch_asked_api import (  # noqa: F401 - fixtures
     _fresh,
     aoife,
     client_of,
-    radarr,
-    sonarr,
+    engine,
 )
 
 FILM = TitleKey("movie", 501)
@@ -121,3 +120,14 @@ def test_a_season_the_engine_just_imported_whole_is_arriving(conn, aoife, fake):
     fake.finish(fake.grab(release))
     # There, and not yet in Plex's library.
     assert _by_title(aoife)["Salt Road"]["state"] == "arriving"
+
+
+def test_a_film_whose_download_will_not_import_stays_on_the_row(conn, aoife, fake):
+    _ask(conn, "Paper Lanterns", FILM.tmdb_id)
+    fake.add_title(FILM)
+    fake.offer(_film_release())
+    fake.hold(fake.grab(_film_release()), "No files to import")
+
+    card = _by_title(aoife)["Paper Lanterns"]
+
+    assert (card["state"], card["download_state"]) == ("downloading", "needs_attention")

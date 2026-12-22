@@ -2,6 +2,8 @@
 picks marked with their library or download state, and a 200 whatever state Radarr and Sonarr
 are in."""
 
+# ruff: noqa: F811 - the arr fixture shared from test_watch_catalog_api is taken as an argument
+
 from __future__ import annotations
 
 from datetime import timedelta
@@ -11,7 +13,7 @@ from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.library import catalog as catalog
-from mediaman.domain.library.catalog import _arr, _discover, _library
+from mediaman.domain.library.catalog import _discover, _library
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
@@ -25,7 +27,7 @@ from tests.helpers.factories import (
     insert_scheduled_action,
     insert_settings,
 )
-from tests.unit.web.watch.test_watch_catalog_api import DictCache, FakeArr, FakeTmdb
+from tests.unit.web.watch.test_watch_catalog_api import DictCache, FakeTmdb, arr  # noqa: F401 - arr is a fixture
 
 
 # A pick without a poster is left out of the row, so a pick here has one unless a test says not.
@@ -46,14 +48,6 @@ def _fresh_memo(monkeypatch):
     monkeypatch.setattr(_library, "sync", True)
     yield
     catalog.invalidate()
-
-
-@pytest.fixture
-def arr(monkeypatch):
-    fake = FakeArr()
-    monkeypatch.setattr(_arr.arr_build, "build_radarr_from_db", lambda *_a: fake)
-    monkeypatch.setattr(_arr.arr_build, "build_sonarr_from_db", lambda *_a: fake)
-    return fake
 
 
 def _client(app_factory, conn, role: str) -> TestClient:
@@ -411,7 +405,7 @@ class TestCards:
         insert_media_item(
             conn, id="1", plex_rating_key="1", title="The Thing", file_path="/m/The Thing (1982)/f"
         )
-        arr.movies.append({"tmdbId": 60935, "title": "The Thing", "hasFile": True})
+        arr.movie(60935, "in_library")
         insert_pick(conn, title="The Thing", year=2011, tmdb_id=60935, batch_id="2020-01-01")
         conn.commit()
 
@@ -419,7 +413,7 @@ class TestCards:
 
         assert (item["in_library"], item["library_ref"]) == (False, None)
 
-    def test_a_tv_pick_the_library_holds_but_sonarr_does_not_track_is_in_library(
+    def test_a_tv_pick_the_library_holds_but_the_engine_does_not_track_is_in_library(
         self, viewer, conn
     ):
         insert_media_item(
@@ -474,8 +468,8 @@ class TestCards:
         assert (item["title"], item["tmdb_id"]) == ("No Id", None)
         assert item["ref"].startswith("pick-")
 
-    def test_a_pick_radarr_is_fetching_shows_its_state(self, viewer, conn, arr):
-        arr.add_movie(100, "Arrival")
+    def test_a_pick_the_engine_is_fetching_shows_its_state(self, viewer, conn, arr):
+        arr.movie(100)
         insert_pick(conn, title="Arrival", tmdb_id=100, batch_id="2020-01-01")
         conn.commit()
 
@@ -484,7 +478,9 @@ class TestCards:
         assert item["download_state"] == "queued"
 
     @pytest.mark.parametrize("media_type", ["movie", "tv"])
-    def test_a_down_arr_stack_still_answers_200_without_badges(self, viewer, conn, arr, media_type):
+    def test_an_engine_that_is_down_still_answers_200_without_badges(
+        self, viewer, conn, arr, media_type
+    ):
         arr.down = True
         insert_pick(conn, title="Pick", media_type=media_type, tmdb_id=200, batch_id="2020-01-01")
         conn.commit()
@@ -494,29 +490,7 @@ class TestCards:
         assert item["title"] == "Pick"
         assert item["download_state"] is None
 
-    def test_radarr_and_sonarr_are_read_once_for_every_pick_of_a_request(
-        self, viewer, conn, arr, monkeypatch
-    ):
-        reads = []
-        monkeypatch.setattr(
-            _arr.arr_build, "build_radarr_from_db", lambda *_a: reads.append("radarr") or arr
-        )
-        monkeypatch.setattr(
-            _arr.arr_build, "build_sonarr_from_db", lambda *_a: reads.append("sonarr") or arr
-        )
-        arr.add_movie(100, "Arrival")
-        insert_pick(conn, title="Arrival", tmdb_id=100, batch_id="2020-01-01")
-        insert_pick(conn, title="Show", media_type="tv", tmdb_id=200, batch_id="2020-01-01")
-        conn.commit()
-
-        items = _get(viewer)["items"]
-
-        assert sorted(reads) == ["radarr", "sonarr"]
-        # The picks come in the order of the day's draw, so each is found by its title.
-        states = sorted((i["title"], i["download_state"]) for i in items)
-        assert states == [("Arrival", "queued"), ("Show", None)]
-
-    def test_a_pick_sent_for_download_that_radarr_no_longer_tracks_loses_the_mark(
+    def test_a_pick_sent_for_download_that_the_engine_no_longer_tracks_loses_the_mark(
         self, viewer, conn, arr
     ):
         rec_id = insert_pick(
@@ -530,29 +504,9 @@ class TestCards:
         row = conn.execute("SELECT downloaded_at FROM user_picks WHERE id = ?", (rec_id,))
         assert row.fetchone()[0] is None
 
-    def test_a_view_outdated_by_an_invalidate_does_not_clear_the_mark(
-        self, viewer, conn, arr, monkeypatch
+    def test_with_the_engine_down_a_pick_sent_for_download_still_shows_queued(
+        self, viewer, conn, arr
     ):
-        rec_id = insert_pick(
-            conn, title="Sent", tmdb_id=300, downloaded_at="2020-01-01", batch_id="2020-01-01"
-        )
-        conn.commit()
-        real = catalog.arr_view
-
-        def built_then_invalidated(*args, **kwargs):
-            view = real(*args, **kwargs)
-            catalog.invalidate()
-            return view
-
-        monkeypatch.setattr(catalog, "arr_view", built_then_invalidated)
-
-        (item,) = _get(viewer)["items"]
-
-        assert item["download_state"] == "queued"
-        row = conn.execute("SELECT downloaded_at FROM user_picks WHERE id = ?", (rec_id,))
-        assert row.fetchone()[0] == "2020-01-01"
-
-    def test_with_radarr_down_a_pick_sent_for_download_still_shows_queued(self, viewer, conn, arr):
         arr.down = True
         rec_id = insert_pick(
             conn, title="Sent", tmdb_id=300, downloaded_at="2020-01-01", batch_id="2020-01-01"

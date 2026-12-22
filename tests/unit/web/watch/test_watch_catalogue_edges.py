@@ -1,5 +1,4 @@
-"""Edges of the catalogue: a viewer's HEAD of the front page, the old title addresses, an odd
-Radarr or Sonarr record, and a library search typed out of order or with a year."""
+"""Edges of the catalogue: a viewer's HEAD of the front page, the old title addresses, and a library search typed out of order or with a year."""
 
 from __future__ import annotations
 
@@ -7,7 +6,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.session_store import create_session
-from mediaman.domain.library.catalog import _arr
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.watch import browse_api, pages
 from tests.helpers.factories import insert_admin_user, insert_media_item, insert_settings
@@ -31,28 +29,6 @@ def test_an_old_title_address_moves_for_good(app_factory, conn, path):
 
     assert resp.status_code == 301
     assert resp.headers["location"] == ("/movie/5" if "movie" in path else "/show/5")
-
-
-class _OddRadarr:
-    def get_movies(self):
-        raise TypeError("a record that is not a movie")
-
-    def get_series(self):
-        raise KeyError("id")
-
-    def get_queue(self):
-        return []
-
-
-def test_an_odd_record_leaves_the_service_unanswered(caplog):
-    caches, answered = _arr._radarr(_OddRadarr())
-    sonarr = _arr._sonarr(_OddRadarr())
-
-    assert answered is False
-    assert caches["radarr_movies"] == {}
-    assert sonarr.answered is False
-    assert "Radarr unavailable" in caplog.text
-    assert "Sonarr unavailable" in caplog.text
 
 
 @pytest.fixture

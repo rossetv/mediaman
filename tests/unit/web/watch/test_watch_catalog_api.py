@@ -3,23 +3,25 @@ title's detail and a season's episodes, for viewers and admins alike."""
 
 from __future__ import annotations
 
+import itertools
 import sqlite3
 import sys
-import threading
 import time
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import EngineUnavailable, EpisodeRef, Release, TitleKey
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library import catalog as catalog
-from mediaman.domain.library.catalog import _arr, _discover, _library, _season
+from mediaman.domain.library.catalog import _discover, _library, _season
 from mediaman.domain.library.metadata.plex_watch import PlexUnavailable
 from mediaman.domain.library.metadata.tmdb import TmdbClient
-from mediaman.domain.media_actions import requests as media_requests
 from mediaman.platform.db import get_db
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.rate_limit import RateLimiter
@@ -32,8 +34,7 @@ from mediaman.web.repository.watch_progress import MarkTarget, mark_watched
 from mediaman.web.routes import search as search_routes
 from mediaman.web.routes.recommended import api as recommended_api
 from mediaman.web.routes.search import _enrichment
-from mediaman.web.routes.search import download as search_download
-from mediaman.web.routes.watch import catalog_api, pages, title_seasons
+from mediaman.web.routes.watch import catalog_api, pages
 from tests.helpers.factories import (
     insert_admin_user,
     insert_download_notification,
@@ -161,57 +162,87 @@ class FakeTmdb:
         return self.tvdb_to_tmdb.get(tvdb_id)
 
 
-class FakeArr:
-    """Radarr and Sonarr as the state builders read them; *down* makes them unreachable."""
+class Downloads(FakeEngine):
+    """The engine's fake, told in a line what a page is to show; *down* makes it unreadable."""
 
     def __init__(self) -> None:
-        self.movies: list[dict] = []
-        self.series: list[dict] = []
-        self.queue: list[dict] = []
+        super().__init__(now=datetime.now(UTC))
         self.down = False
+        self._guids = itertools.count(1)
+        self.know_movie(12, "Glass Onion", year=2022)
+        self._know_show(77, 7700)
 
-    def _check(self):
+    def _know_show(self, tmdb_id: int, tvdb_id: int, later: tuple[int, ...] = ()) -> None:
+        past = [self._now.date() - timedelta(days=30)] * 2
+        ahead = [self._now.date() + timedelta(days=30)]
+        seasons = {n: ahead if n in later else past for n in range(1, 5)}
+        self.know_show(tmdb_id, "Far Shore", tvdb_id=tvdb_id, seasons=seasons)
+
+    def _fetch(self, key: TitleKey, state: str, pct: int, episodes=()) -> None:
+        """A download of the title that stands at *state*."""
+        guid = f"g{next(self._guids)}"
+        release = Release(
+            key, guid, 1, "Indexer A", guid, "WEBDL-1080p", 100, 1,
+            episodes=episodes, season_pack=bool(episodes),
+        )  # fmt: skip
+        self.offer(release)
+        ref = self.grab(release)
+        if state == "downloading":
+            self.progress(ref, 100 - pct)
+        elif state == "needs_attention":
+            self.hold(ref, "No files to import")
+        elif state in ("held", "in_library"):
+            self.finish(ref)
+
+    def movie(self, tmdb_id: int = 12, state: str = "asked", *, pct: int = 0) -> None:
+        """A tracked film: "asked" (searched for), "queued", "downloading",
+        "needs_attention" or "in_library"."""
+        if (key := TitleKey("movie", tmdb_id)) not in self._catalog:
+            self.know_movie(tmdb_id, f"Film {tmdb_id}", year=2024)
+        self.add_title(key)
+        if state != "asked":
+            self._fetch(key, state, pct)
+
+    def show(self, tmdb_id: int = 77, *, tvdb_id: int = 7700, seasons=None, pct: int = 50) -> None:
+        """A tracked show, each of *seasons* by its number: "not_asked", "not_out", "asked",
+        "queued", "downloading" or "held"."""
+        seasons = seasons or {}
+        states = dict(seasons)
+        self._know_show(tmdb_id, tvdb_id, tuple(n for n, s in states.items() if s == "not_out"))
+        key = TitleKey("tv", tmdb_id)
+        wanted = {n for n, s in states.items() if s not in ("not_asked",)}
+        self.add_title(key, frozenset(wanted))
+        for number, state in states.items():
+            if state in ("queued", "downloading", "held"):
+                episodes = (EpisodeRef(number, 1), EpisodeRef(number, 2))
+                self._fetch(key, state, pct, episodes)
+
+    def _check(self) -> None:
         if self.down:
-            raise SafeHTTPError(status_code=503, body_snippet="", url="http://arr.invalid")
+            raise EngineUnavailable("down")
 
-    def get_movies(self):
+    def states(self, keys):
         self._check()
-        return list(self.movies)
+        return super().states(keys)
 
-    def get_series(self):
+    def queue(self):
         self._check()
-        return list(self.series)
+        return super().queue()
 
-    def get_series_by_tvdb(self, tvdb_id):
+    def title_for(self, kind, **ids):
         self._check()
-        return next((s for s in self.series if s.get("tvdbId") == tvdb_id), None)
-
-    def get_queue(self):
-        self._check()
-        return list(self.queue)
-
-    def get_movie_by_tmdb(self, tmdb_id):
-        return None
-
-    def add_movie(self, tmdb_id, title):
-        self.movies.append({"tmdbId": tmdb_id, "title": title, "hasFile": False, "monitored": True})
+        return super().title_for(kind, **ids)
 
 
 @pytest.fixture(autouse=True)
 def _fresh_memo(monkeypatch):
-    catalog.invalidate()
     monkeypatch.setattr(_library, "_tvdb", {})
     monkeypatch.setattr(_library, "_held", {})
     monkeypatch.setattr(_library, "sync", True)
-    # A slow runner can outlast the 1 s default; a test that means a short wait sets it.
-    monkeypatch.setattr(title_seasons, "ARR_WAIT_S", 30)
-    monkeypatch.setattr(catalog_api, "ARR_WAIT_S", 30)
     monkeypatch.setattr(_enrichment, "_paused_until", 0.0)
     monkeypatch.setattr(catalog_api, "_title_paused", {})
     monkeypatch.setattr(catalog_api, "_unanswered_streak", 0)
     monkeypatch.setattr(catalog_api, "_outage_until", 0.0)
-    yield
-    catalog.invalidate()
 
 
 @pytest.fixture
@@ -231,10 +262,9 @@ def no_tmdb(monkeypatch):
 
 @pytest.fixture
 def arr(monkeypatch):
-    fake = FakeArr()
-    for module in (_arr.arr_build, media_requests):
-        monkeypatch.setattr(module, "build_radarr_from_db", lambda *_a: fake)
-        monkeypatch.setattr(module, "build_sonarr_from_db", lambda *_a: fake)
+    fake = Downloads()
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [fake])
     return fake
 
 
@@ -326,9 +356,7 @@ class TestSearchTmdb:
         self, viewer, library, tmdb, arr
     ):
         tmdb.search_results.append({"id": 88, "media_type": "tv", "name": "Glass Coast"})
-        arr.series = [
-            {"id": 4, "title": "Glass Coast", "tmdbId": 88, "tvdbId": 8800, "seasons": []}
-        ]
+        arr.show(88, tvdb_id=8800)
         _evict(library, "120", "Glass Onion", tmdb_id=12)
         _evict(library, "130", "Glass Coast", tvdb_id=8800, season=2)
 
@@ -399,7 +427,7 @@ class TestSearchTmdb:
         assert resp.status_code == 502
         assert resp.json()["error"] == "tmdb_request_failed"
 
-    def test_unreachable_arr_still_answers_without_download_state(self, viewer, tmdb, arr):
+    def test_an_engine_that_is_down_still_answers_without_download_state(self, viewer, tmdb, arr):
         arr.down = True
 
         resp = viewer.get("/api/watch/search/tmdb", params={"q": "glass"})
@@ -431,7 +459,7 @@ class TestDiscover:
         assert resp.json()["rows"] == []
 
     def test_rows_mark_what_the_library_holds(self, viewer, tmdb, arr):
-        arr.series = [{"tmdbId": 77, "tvdbId": 5500, "seasons": []}]
+        arr.show(tvdb_id=5500)
 
         rows = {r["id"]: r for r in viewer.get("/api/watch/discover").json()["rows"]}
 
@@ -475,7 +503,7 @@ class TestDiscover:
         now[0] += 2
         assert brand_new_ref() == "movie-120"
 
-    def test_unreachable_arr_still_answers_without_download_state(self, viewer, tmdb, arr):
+    def test_an_engine_that_is_down_still_answers_without_download_state(self, viewer, tmdb, arr):
         arr.down = True
 
         resp = viewer.get("/api/watch/discover")
@@ -1342,80 +1370,31 @@ class TestTmdbTitle:
 
         assert body["evicted"]["step"] == "queued"
 
-    def test_an_evicted_film_waiting_in_radarr_s_queue_is_queued_not_downloading(
+    def test_an_evicted_film_waiting_in_the_queue_is_queued_not_downloading(
         self, viewer, library, tmdb, arr
     ):
         _evict(library, "120", "Glass Onion", tmdb_id=12)
-        arr.add_movie(12, "Glass Onion")
-        arr.queue.append(
-            {
-                "status": "queued",
-                "trackedDownloadState": "downloading",
-                "trackedDownloadStatus": "ok",
-                "size": 1000,
-                "sizeleft": 1000,
-                "movie": {"tmdbId": 12},
-            }
-        )
+        arr.movie(state="queued")
 
         body = viewer.get("/api/watch/title/tmdb-movie-12").json()
 
         assert body["evicted"]["step"] == "queued"
         assert (body["download"]["state"], body["download"]["pct"]) == ("queued", 0)
 
-    def test_an_evicted_season_waiting_in_sonarr_s_queue_is_queued_not_downloading(
+    def test_an_evicted_season_waiting_in_the_queue_is_queued_not_downloading(
         self, viewer, library, tmdb, arr
     ):
         _evict(library, "520", "Far Shore", tmdb_id=77, tvdb_id=7700, season=2)
-        arr.series = [
-            {
-                "id": 9,
-                "tmdbId": 77,
-                "tvdbId": 7700,
-                "monitored": True,
-                "seasons": [
-                    {
-                        "seasonNumber": 2,
-                        "monitored": True,
-                        "statistics": {"totalEpisodeCount": 8, "episodeCount": 8},
-                    }
-                ],
-            }
-        ]
-        arr.queue.append(
-            {
-                "status": "queued",
-                "trackedDownloadState": "downloading",
-                "trackedDownloadStatus": "ok",
-                "size": 1000,
-                "sizeleft": 1000,
-                "series": {"id": 9, "tmdbId": 77},
-                "episode": {"seasonNumber": 2},
-            }
-        )
+        arr.show(seasons={2: "queued"})
 
         body = viewer.get("/api/watch/title/tmdb-tv-77").json()
 
         assert [(s["season"], s["step"]) for s in body["evicted_seasons"]] == [(2, "queued")]
         assert (body["download"]["state"], body["download"]["pct"]) == ("queued", 0)
 
-    def test_an_evicted_season_with_one_episode_downloading_is_downloading(
-        self, viewer, library, tmdb, arr
-    ):
+    def test_an_evicted_season_downloading_is_downloading(self, viewer, library, tmdb, arr):
         _evict(library, "520", "Far Shore", tmdb_id=77, tvdb_id=7700, season=2)
-        arr.series = [{"id": 9, "tmdbId": 77, "tvdbId": 7700, "monitored": True, "seasons": []}]
-        for status, left in (("queued", 1000), ("downloading", 500)):
-            arr.queue.append(
-                {
-                    "status": status,
-                    "trackedDownloadState": "downloading",
-                    "trackedDownloadStatus": "ok",
-                    "size": 1000,
-                    "sizeleft": left,
-                    "series": {"id": 9, "tmdbId": 77},
-                    "episode": {"seasonNumber": 2},
-                }
-            )
+        arr.show(seasons={2: "downloading"})
 
         body = viewer.get("/api/watch/title/tmdb-tv-77").json()
 
@@ -1464,14 +1443,8 @@ class TestTmdbTitle:
         )
         assert (body["watched"], body["mark_key"]) == (False, "100")
 
-    def test_a_show_sonarr_already_tracks_says_so(self, viewer, tmdb, arr):
-        arr.series = [
-            {
-                "tmdbId": 77,
-                "tvdbId": 1,
-                "seasons": [{"seasonNumber": 1, "statistics": {"episodeFileCount": 3}}],
-            }
-        ]
+    def test_a_show_already_tracked_says_so(self, viewer, tmdb, arr):
+        arr.show(tvdb_id=1, seasons={1: "held", 2: "not_asked"})
 
         body = viewer.get("/api/watch/title/tmdb-tv-77").json()
 
@@ -1479,31 +1452,18 @@ class TestTmdbTitle:
         assert body["director"] == "A. Creator"
         assert [(s["number"], s["in_library"]) for s in body["seasons"]] == [(1, True), (2, False)]
 
-    UNMONITORED_SHOW = {
-        "tmdbId": 77,
-        "tvdbId": 1,
-        "monitored": False,
-        "seasons": [
-            {
-                "seasonNumber": 1,
-                "monitored": False,
-                "statistics": {"episodeCount": 8, "episodeFileCount": 0},
-            }
-        ],
-    }
-
-    def test_a_show_sonarr_holds_unmonitored_is_tracked_and_not_queued(self, viewer, tmdb, arr):
-        arr.series = [self.UNMONITORED_SHOW]
+    def test_a_show_tracked_but_not_wanted_is_tracked_and_not_queued(self, viewer, tmdb, arr):
+        arr.show(tvdb_id=1, seasons={1: "not_asked"})
 
         body = viewer.get("/api/watch/title/tmdb-tv-77").json()
 
         assert body["sonarr_tracked"] is True
         assert (body["download"]["state"], body["download"]["answered"]) == (None, True)
 
-    def test_a_pick_sonarr_holds_unmonitored_is_tracked_and_not_queued(
+    def test_a_pick_of_a_show_not_wanted_is_tracked_and_not_queued(
         self, viewer, library, tmdb, arr
     ):
-        arr.series = [self.UNMONITORED_SHOW]
+        arr.show(tvdb_id=1, seasons={1: "not_asked"})
         rec_id = insert_suggestion(library, title="Far Shore", tmdb_id=77, media_type="tv")
 
         body = viewer.get(f"/api/watch/title/rec-{rec_id}").json()
@@ -1511,7 +1471,7 @@ class TestTmdbTitle:
         assert body["sonarr_tracked"] is True
         assert body["download"]["state"] is None
 
-    def test_unreachable_arr_still_answers_without_download_state(self, viewer, tmdb, arr):
+    def test_an_engine_that_is_down_still_answers_without_download_state(self, viewer, tmdb, arr):
         arr.down = True
 
         resp = viewer.get("/api/watch/title/tmdb-movie-12")
@@ -2004,32 +1964,21 @@ class TestTmdbTitle:
 class TestSeasonStatus:
     @staticmethod
     def _series(arr, *seasons, tvdb_id=5500):
-        ids = {"id": 9, "tmdbId": 77, "tvdbId": tvdb_id}
-        arr.series = [{**ids, "monitored": True, "seasons": list(seasons)}]
+        arr.show(tvdb_id=tvdb_id, seasons=dict(seasons))
 
     @staticmethod
     def _season(number, monitored=False):
-        return {
-            "seasonNumber": number,
-            "monitored": monitored,
-            "statistics": {
-                "totalEpisodeCount": 8,
-                # Sonarr gives no airing dates of what is not monitored.
-                **({"previousAiring": "2020-01-01T00:00:00Z"} if monitored else {}),
-            },
-        }
+        return number, "asked" if monitored else "not_asked"
 
     def test_a_library_show_lists_the_seasons_it_lacks_apart_and_what_asks_for_them(
         self, viewer, library, tmdb, plex, arr, monkeypatch
     ):
-        monkeypatch.setattr(title_seasons, "ARR_WAIT_S", 30)
-        monkeypatch.setattr(catalog_api, "ARR_WAIT_S", 30)
         tmdb.tvdb_to_tmdb = {5500: 77}
         tmdb.detail[77]["seasons"] += [
             {"season_number": 3, "episode_count": 8, "air_date": "2020-01-01"},
             {"season_number": 4, "episode_count": 8, "air_date": "2099-01-01"},
         ]
-        self._series(arr, *(self._season(n) for n in (1, 2, 3, 4)))
+        self._series(arr, self._season(1), self._season(2), self._season(3), (4, "not_out"))
 
         body = viewer.get("/api/watch/title/show-500").json()
 
@@ -2045,45 +1994,28 @@ class TestSeasonStatus:
         assert body["download"] is None
         assert [e["number"] for e in body["episodes"]] == [1, 2]
 
-    def test_where_sonarr_is_not_set_up_there_is_no_way_to_ask(
+    def test_with_downloads_switched_off_there_is_no_way_to_ask(
         self, viewer, library, tmdb, plex, arr, monkeypatch
     ):
-        monkeypatch.setattr(title_seasons, "ARR_WAIT_S", 30)
-        monkeypatch.setattr(catalog_api, "ARR_WAIT_S", 30)
         library.execute("UPDATE media_items SET tmdb_id = 77 WHERE id = '501'")
         library.commit()
-        monkeypatch.setattr(arr, "get_series", MagicMock(side_effect=SafeHTTPError(503, "", "")))
-        down = viewer.get("/api/watch/title/show-500").json()
-        assert down["seasons_request"] is not None
+        arr.down = True
+        assert viewer.get("/api/watch/title/show-500").json()["seasons_request"] is not None
 
-        catalog.invalidate()
-        monkeypatch.setattr(_arr.arr_build, "build_sonarr_from_db", lambda *_a: None)
+        monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
         off = viewer.get("/api/watch/title/show-500").json()
 
         assert (off["seasons_request"], off["seasons_pending"]) == (None, False)
 
-    def test_a_library_show_does_not_wait_for_a_slow_sonarr(
+    def test_a_library_show_says_its_states_are_to_come_while_the_engine_starts(
         self, viewer, library, tmdb, plex, arr, monkeypatch
     ):
         library.execute("UPDATE media_items SET tmdb_id = 77 WHERE id = '501'")
         library.commit()
-        page_came, waited_for = threading.Event(), []
+        monkeypatch.setattr(current, "_published", [None])
 
-        def get_series():
-            if not page_came.wait(3):
-                waited_for.append("sonarr")
-            return []
-
-        monkeypatch.setattr(title_seasons, "ARR_WAIT_S", 0.01)
-        monkeypatch.setattr(catalog_api, "ARR_WAIT_S", 0.01)
-        monkeypatch.setattr(arr, "get_series", get_series)
         body = viewer.get("/api/watch/title/show-500").json()
-        page_came.set()
-        for thread in threading.enumerate():
-            if thread.name == "watch-arr":
-                thread.join(5)
 
-        assert waited_for == []
         assert [(s["status"], s["askable"]) for s in body["seasons"]] == [("held", False)] * 2
         assert body["seasons_pending"] is True
 
@@ -2163,8 +2095,7 @@ class TestShowsSonarrDoesNotTrack:
 
 class TestTitleDownload:
     def test_a_download_in_progress_carries_its_percent(self, viewer, tmdb, arr):
-        arr.movies = [{"tmdbId": 12, "hasFile": False, "monitored": True}]
-        arr.queue = [{"movie": {"tmdbId": 12}, "size": 100, "sizeleft": 58}]
+        arr.movie(state="downloading", pct=42)
 
         download = viewer.get("/api/watch/title/tmdb-movie-12").json()["download"]
 
@@ -2174,71 +2105,20 @@ class TestTitleDownload:
             True,
         )
 
-    def test_a_title_radarr_does_not_hold_is_answered_with_no_state(self, viewer, tmdb, arr):
+    def test_a_title_the_engine_does_not_track_is_answered_with_no_state(self, viewer, tmdb, arr):
         download = viewer.get("/api/watch/title/tmdb-movie-12").json()["download"]
 
         assert (download["state"], download["pct"], download["answered"]) == (None, None, True)
 
-    def test_a_film_opens_at_once_while_radarr_hangs_and_a_later_open_has_its_state(
-        self, viewer, tmdb, arr, monkeypatch
+    @pytest.mark.parametrize("ref", ["tmdb-movie-12", "tmdb-tv-77"])
+    def test_no_download_is_offered_with_downloads_switched_off(
+        self, viewer, tmdb, arr, monkeypatch, ref
     ):
-        arr.movies = [{"tmdbId": 12, "hasFile": False, "monitored": True}]
-        released = threading.Event()
-        real = arr.get_movies
-        monkeypatch.setattr(arr, "get_movies", lambda: (released.wait(10), real())[1])
-        monkeypatch.setattr(title_seasons, "ARR_WAIT_S", 0.05)
-        monkeypatch.setattr(catalog_api, "ARR_WAIT_S", 0.05)
-        try:
-            started = time.monotonic()
-            first = viewer.get("/api/watch/title/tmdb-movie-12").json()
-            took = time.monotonic() - started
-        finally:
-            released.set()
-            for thread in threading.enumerate():
-                if thread.name == "watch-arr":
-                    thread.join(5)
-
-        assert took < 5
-        assert first["title"] == "Glass Onion"
-        assert (first["download"]["state"], first["download"]["answered"]) == (None, False)
-        later = viewer.get("/api/watch/title/tmdb-movie-12").json()["download"]
-        assert (later["state"], later["answered"]) == ("queued", True)
-
-    def test_radarr_is_asked_while_tmdb_is(self, viewer, tmdb, arr, monkeypatch):
-        radarr_asked = threading.Event()
-        real_movies, real_details = arr.get_movies, tmdb.details_or_raise
-        overlapped: list[bool] = []
-        monkeypatch.setattr(arr, "get_movies", lambda: (radarr_asked.set(), real_movies())[1])
-
-        def details_or_raise(media_type, tmdb_id):
-            overlapped.append(radarr_asked.wait(2))
-            return real_details(media_type, tmdb_id)
-
-        monkeypatch.setattr(tmdb, "details_or_raise", details_or_raise)
-        download = viewer.get("/api/watch/title/tmdb-movie-12").json()["download"]
-
-        assert overlapped == [True]
-        assert download["answered"] is True
-
-    @pytest.mark.parametrize(
-        ("ref", "unset"),
-        [("tmdb-movie-12", "build_radarr_from_db"), ("tmdb-tv-77", "build_sonarr_from_db")],
-    )
-    def test_no_download_is_offered_where_what_would_fetch_it_is_not_set_up(
-        self, viewer, tmdb, arr, monkeypatch, ref, unset
-    ):
-        monkeypatch.setattr(_arr.arr_build, unset, lambda *_a: None)
+        monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
 
         assert viewer.get(f"/api/watch/title/{ref}").json()["download"] is None
 
-    def test_a_film_is_offered_its_download_without_sonarr(self, viewer, tmdb, arr, monkeypatch):
-        monkeypatch.setattr(_arr.arr_build, "build_sonarr_from_db", lambda *_a: None)
-
-        download = viewer.get("/api/watch/title/tmdb-movie-12").json()["download"]
-
-        assert download["request"]["url"] == "/api/search/download"
-
-    def test_an_unreachable_arr_is_not_answered(self, viewer, tmdb, arr):
+    def test_an_engine_that_is_down_is_not_answered(self, viewer, tmdb, arr):
         arr.down = True
 
         resp = viewer.get("/api/watch/title/tmdb-tv-77")
@@ -2308,7 +2188,7 @@ class TestTitleDownloadNotify:
         assert self._notify(emailed, "tmdb-movie-12") is True
 
     def test_a_show_recorded_by_its_tvdb_id_alone(self, emailed, library, arr):
-        arr.series = [{"tmdbId": 77, "tvdbId": 7700, "seasons": []}]
+        arr.show()
         insert_download_notification(
             library, email=self.OWN, media_type="tv", service="sonarr", tmdb_id=None, tvdb_id=7700
         )
@@ -2367,35 +2247,23 @@ class TestTitleDownloadNotify:
 
     def test_a_refused_download_owes_nothing_and_an_accepted_one_does(self, emailed, library, arr):
         body = {"media_type": "movie", "tmdb_id": 12, "title": "Glass Onion"}
-        arr.get_movie_by_tmdb = lambda _id: {"id": 1, "monitored": True}
+        arr.movie()
         assert emailed.post("/api/search/download", json=body).status_code == 409
         assert self._notify(emailed, "tmdb-movie-12") is False
 
-        arr.get_movie_by_tmdb = lambda _id: None
+        arr.set_wanted(TitleKey("movie", 12), False)
         assert emailed.post("/api/search/download", json=body).status_code == 200
         assert self._notify(emailed, "tmdb-movie-12") is True
         row = library.execute("SELECT username FROM download_notifications").fetchone()
         assert row["username"] == "viewer"
 
 
-class TestDownloadForgetsHeldArrState:
-    @staticmethod
-    def _arr_built(conn, client) -> None:
-        """Wait until any Arr view being built is done, then until the current one is: what the
-        title says is then what the Arr holds, however long a busy machine takes to read it."""
-        with _arr._lock:
-            pending = [future for future, _ in _arr._building.values()] + list(_arr._background)
-        for future in pending:
-            future.exception()
-        catalog.arr_view(conn, client.app.state.config.secret_key)
-
-    def _state(self, conn, client, ref):
-        self._arr_built(conn, client)
+class TestDownloadShowsAtOnce:
+    def _state(self, client, ref):
         return client.get(f"/api/watch/title/{ref}").json()["download"]["state"]
 
     def test_a_search_download_shows_queued_at_once(self, admin, library, tmdb, arr):
-        assert self._state(library, admin, "tmdb-movie-12") is None
-        self._arr_built(library, admin)
+        assert self._state(admin, "tmdb-movie-12") is None
 
         resp = admin.post(
             "/api/search/download",
@@ -2403,49 +2271,16 @@ class TestDownloadForgetsHeldArrState:
         )
         assert resp.status_code == 200
 
-        assert self._state(library, admin, "tmdb-movie-12") == "queued"
+        assert self._state(admin, "tmdb-movie-12") == "queued"
 
     def test_a_recommendation_download_shows_queued_at_once(self, admin, library, tmdb, arr):
         rec_id = insert_suggestion(library, title="Glass Onion", tmdb_id=12)
         ref = f"rec-{rec_id}"
-        assert self._state(library, admin, ref) is None
-        self._arr_built(library, admin)
+        assert self._state(admin, ref) is None
 
         assert admin.post(f"/api/recommended/{rec_id}/download").json()["ok"] is True
 
-        assert self._state(library, admin, ref) == "queued"
-
-    def test_a_search_409_shows_what_the_arr_holds_at_once(self, admin, library, tmdb, arr):
-        search_download._download_dedup.clear()
-        assert self._state(library, admin, "tmdb-movie-12") is None
-        arr.movies = [{"tmdbId": 12, "hasFile": False, "monitored": True}]
-        arr.get_movie_by_tmdb = lambda _id: {"id": 1, "monitored": True}
-        self._arr_built(library, admin)
-
-        resp = admin.post(
-            "/api/search/download",
-            json={"media_type": "movie", "tmdb_id": 12, "title": "Glass Onion"},
-        )
-        assert resp.status_code == 409
-
-        assert self._state(library, admin, "tmdb-movie-12") == "queued"
-
-    def test_a_search_409_for_a_show_shows_what_sonarr_holds_at_once(
-        self, admin, library, tmdb, arr
-    ):
-        search_download._download_dedup.clear()
-        assert self._state(library, admin, "tmdb-tv-77") is None
-        arr.series = [{"tmdbId": 77, "tvdbId": 7700, "seasons": []}]
-        arr.lookup_by_tmdb_id = lambda _id, **_k: [{"tmdbId": 77, "tvdbId": 7700}]
-        self._arr_built(library, admin)
-
-        resp = admin.post(
-            "/api/search/download",
-            json={"media_type": "tv", "tmdb_id": 77, "title": "Far Shore"},
-        )
-        assert resp.status_code == 409
-
-        assert self._state(library, admin, "tmdb-tv-77") == "queued"
+        assert self._state(admin, ref) == "queued"
 
 
 class TestEvictedTitleWithoutTmdb:

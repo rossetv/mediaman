@@ -2,6 +2,8 @@
 visit to visit, those made since the visit before marked new and first, and the rest in an
 order of the day that holds all that day."""
 
+# ruff: noqa: F811 - the arr fixture shared from test_watch_catalog_api is taken as an argument
+
 from __future__ import annotations
 
 import itertools
@@ -10,11 +12,11 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 
 from mediaman.domain.library import catalog as catalog
-from mediaman.domain.library.catalog import _arr, _library
+from mediaman.domain.library.catalog import _library
 from mediaman.web.repository.recommended_visits import choose_spotlight
 from mediaman.web.routes.watch import recommended_api
 from tests.helpers.factories import insert_suggestion
-from tests.unit.web.watch.test_watch_catalog_api import FakeArr
+from tests.unit.web.watch.test_watch_catalog_api import arr  # noqa: F401 - arr is a fixture
 from tests.unit.web.watch.test_watch_recommended_api import (
     _client,
     _get,
@@ -55,14 +57,6 @@ def _fresh_memo(monkeypatch):
     monkeypatch.setattr(_library, "sync", True)
     yield
     catalog.invalidate()
-
-
-@pytest.fixture
-def arr(monkeypatch):
-    fake = FakeArr()
-    monkeypatch.setattr(_arr.arr_build, "build_radarr_from_db", lambda *_a: fake)
-    monkeypatch.setattr(_arr.arr_build, "build_sonarr_from_db", lambda *_a: fake)
-    return fake
 
 
 @pytest.fixture
@@ -138,7 +132,7 @@ class TestSpotlight:
     ):
         insert_user_pick(conn, "viewer", title="Rated", tmdb_id=1, created_at=MADE)
         insert_user_pick(conn, "viewer", title="Fetched", tmdb_id=2, created_at=MADE)
-        arr.movies.append({"tmdbId": 2, "title": "Fetched", "hasFile": False})
+        arr.movie(2)
         insert_user_pick(conn, "viewer", title="Free", tmdb_id=3, created_at=MADE)
         conn.execute(
             "INSERT INTO user_ratings (user_id, media_type, tmdb_id, level, updated_at)"
@@ -153,12 +147,12 @@ class TestSpotlight:
         second = _visit(viewer)
         assert [i["title"] for i in second["items"] if i.get("spotlight")] == ["Free"]
 
-    def test_a_show_sonarr_has_or_a_title_that_cannot_be_fetched_is_never_put_at_the_top(
+    def test_a_show_already_tracked_or_a_title_that_cannot_be_fetched_is_never_put_at_the_top(
         self, viewer, conn, clock, arr, monkeypatch
     ):
         insert_user_pick(conn, "viewer", title="Added", media_type="tv", tmdb_id=1, created_at=MADE)
-        # Unmonitored, so it has no download state: only being tracked marks it.
-        arr.series.append({"tmdbId": 1, "tvdbId": 71, "title": "Added", "monitored": False})
+        # Not wanted, so it has no download state: only being tracked marks it.
+        arr.show(1, tvdb_id=71, seasons={1: "not_asked"})
         insert_user_pick(conn, "viewer", title="No TMDB", tmdb_id=None, created_at=MADE)
         insert_user_pick(conn, "viewer", title="Free", tmdb_id=3, created_at=MADE)
 
@@ -168,9 +162,8 @@ class TestSpotlight:
             clock.step(hours=2)
         assert tops == ["Free"] * 3
 
-        # With Radarr not set up, no film can be fetched, so none is put there.
-        monkeypatch.setattr(_arr.arr_build, "build_radarr_from_db", lambda *_a: None)
-        catalog.invalidate()
+        # With downloads switched off nothing can be fetched, so none is put there.
+        monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
         assert _visit(viewer)["spotlight"] is None
 
     def test_reading_the_picks_again_in_a_visit_keeps_its_spotlight(self, viewer, conn, clock):

@@ -1,11 +1,10 @@
 """Search results, the search detail card and the weekly mail while the download engine is on."""
 
-# ruff: noqa: F811 - the fixtures shared from the arr tests are taken as arguments
+# ruff: noqa: F811 - the fixtures shared from test_browse are taken as arguments
 
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from unittest.mock import patch
 
 import pytest
 
@@ -22,13 +21,6 @@ NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
 PAST = NOW.date() - timedelta(days=3)
 FILM = TitleKey("movie", 501)
 SHOW = TitleKey("tv", 601)
-_ARR = (
-    "mediaman.domain.mail.newsletter.enrich.build_radarr_from_db",
-    "mediaman.domain.mail.newsletter.enrich.build_sonarr_from_db",
-    "mediaman.domain.acquisition.build.build_sonarr_from_db",
-    "mediaman.web.routes.search.detail.build_radarr_from_db",
-    "mediaman.web.routes.search.detail.build_sonarr_from_db",
-)
 
 
 @pytest.fixture(autouse=True)
@@ -36,13 +28,6 @@ def _on(monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     monkeypatch.setattr(current, "_published", [None])
     monkeypatch.setattr(detail, "fetch_ratings", lambda *_a, **_k: {})
-    patches = [patch(target) for target in _ARR]
-    mocks = [p.start() for p in patches]
-    yield
-    for p in patches:
-        p.stop()
-    for mock in mocks:
-        mock.assert_not_called()
 
 
 @pytest.fixture

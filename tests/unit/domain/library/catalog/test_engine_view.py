@@ -7,14 +7,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from mediaman.domain.acquisition import build as arr_build
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineUnavailable, EpisodeRef, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library import catalog
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.seen_titles import PersonMarks
-from mediaman.web.routes.watch import all_titles, explore_api, next_api, title_seasons
+from mediaman.web.routes.watch import all_titles, explore_api, next_api
 
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
 TODAY = NOW.date()
@@ -33,15 +32,6 @@ class _Boom:
 @pytest.fixture(autouse=True)
 def _nothing_published(monkeypatch):
     monkeypatch.setattr(current, "_published", [None])
-
-
-@pytest.fixture
-def no_arr(monkeypatch):
-    """The arr clients built; the view swallows a failing build, so each is noted."""
-    built: list[str] = []
-    monkeypatch.setattr(arr_build, "build_radarr_from_db", lambda *_a: built.append("radarr"))
-    monkeypatch.setattr(arr_build, "build_sonarr_from_db", lambda *_a: built.append("sonarr"))
-    return built
 
 
 @pytest.fixture
@@ -92,33 +82,31 @@ def _grab(engine: FakeEngine, release: Release) -> str:
     return engine.grab(release)
 
 
-@pytest.mark.parametrize("mode", [None, "shadow"])
-def test_off_and_shadow_keep_the_arr_view_and_never_ask_the_engine(monkeypatch, mode):
-    if mode:
-        monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
+@pytest.mark.parametrize("mode", ["off", "shadow"])
+def test_off_and_shadow_show_no_state_and_never_ask_the_engine(monkeypatch, mode):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
     monkeypatch.setattr(current, "_published", [_Boom()])
     view = catalog.held_arr_view()
     assert not isinstance(view, catalog.EngineView)
     assert view.state("movie", FILM.tmdb_id) == (None, None)
+    assert (view.answers_for("movie"), view.starting) == (False, False)
 
 
-def test_while_the_engine_starts_titles_show_no_state_and_no_arr_is_asked(monkeypatch, no_arr):
+def test_while_the_engine_starts_titles_show_no_state_and_the_page_asks_again(monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     view = catalog.arr_view(None, "key")  # type: ignore[arg-type]
     assert view.state("movie", FILM.tmdb_id) == (None, None)
-    assert not view.answers_for("movie")
+    assert (view.answers_for("movie"), view.starting) == (False, True)
     assert not isinstance(catalog.held_arr_view(), catalog.EngineView)
-    assert no_arr == []
 
 
-def test_a_film_downloading_shows_its_percent(fake, no_arr):
+def test_a_film_downloading_shows_its_percent(fake):
     fake.add_title(FILM)
     ref = _grab(fake, _film())
     fake.progress(ref, 1_000, bytes_per_second=10)
     view = catalog.arr_view(None, "key")  # type: ignore[arg-type]
     assert view.state("movie", FILM.tmdb_id) == ("downloading", 75)
     assert view.answers_for("movie")
-    assert no_arr == []
 
 
 def test_a_film_whose_download_waits_its_turn_reads_queued(fake):
@@ -127,6 +115,12 @@ def test_a_film_whose_download_waits_its_turn_reads_queued(fake):
     view = catalog.held_arr_view()
     assert view.waits_its_turn("movie", FILM.tmdb_id)
     assert view.state("movie", FILM.tmdb_id) == ("queued", 0)
+
+
+def test_a_film_held_back_needs_attention(fake):
+    fake.add_title(FILM)
+    fake.hold(_grab(fake, _film()), "No files to import")
+    assert catalog.held_arr_view().state("movie", FILM.tmdb_id) == ("needs_attention", None)
 
 
 def test_a_film_in_the_library_and_one_not_wanted(fake):
@@ -177,13 +171,6 @@ def test_an_engine_that_cannot_be_read_answers_for_nothing(fake, monkeypatch):
     view = catalog.held_arr_view()
     assert view.state("movie", FILM.tmdb_id) == (None, None)
     assert not view.answers_for("movie")
-
-
-def test_a_title_page_while_the_engine_starts_builds_no_arr_client(monkeypatch, no_arr):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    view = title_seasons.begin_arr_view(None, "key")()  # type: ignore[arg-type]
-    assert not view.answers_for("tv")
-    assert no_arr == []
 
 
 def _evicted(season_number: int | None, tmdb_id: int) -> lib.Evicted:

@@ -1,6 +1,8 @@
 """A person's own picks on the Watch page: theirs alone to list, open, download and refresh,
 with no exception for an admin, and the old household picks shown to no one."""
 
+# ruff: noqa: F811 - the arr fixture shared from test_watch_catalog_api is taken as an argument
+
 from __future__ import annotations
 
 import json
@@ -24,9 +26,8 @@ from mediaman.domain.ai.picks import (
 )
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.library import catalog as catalog
-from mediaman.domain.library.catalog import _arr, _discover, _library
+from mediaman.domain.library.catalog import _discover, _library
 from mediaman.domain.library.metadata.tmdb import TmdbClient
-from mediaman.domain.media_actions import requests as requests_service
 from mediaman.platform.http import SafeHTTPError, SSRFRefused
 from mediaman.shared.settings_reader import ConfigDecryptError
 from mediaman.shared.time import now_iso, now_utc
@@ -38,19 +39,10 @@ from mediaman.web.routes.recommended import own
 from mediaman.web.routes.watch import catalog_api, recommended_api
 from tests.helpers import factories
 from tests.helpers.factories import insert_media_item, insert_settings
-from tests.unit.web.watch.test_watch_catalog_api import DictCache, FakeArr, FakeTmdb
+from tests.unit.web.watch.test_watch_catalog_api import DictCache, FakeTmdb, arr  # noqa: F401 - arr is a fixture
 from tests.unit.web.watch.test_watch_recommended_api import insert_user_pick
 
 DAY = "2099-01-02"
-
-
-@pytest.fixture
-def arr(monkeypatch):
-    fake = FakeArr()
-    for module in (_arr.arr_build, requests_service):
-        monkeypatch.setattr(module, "build_radarr_from_db", lambda *_a: fake)
-        monkeypatch.setattr(module, "build_sonarr_from_db", lambda *_a: fake)
-    return fake
 
 
 @pytest.fixture(autouse=True)
@@ -197,7 +189,7 @@ class TestRow:
         insert_user_pick(conn, "amy", batch_id=DAY, because_of='["Secret Film"]')
         assert "Secret Film" not in people["amy"].get("/api/watch/recommended").text
 
-    def test_a_pick_radarr_no_longer_tracks_loses_its_mark_and_no_shared_one_does(
+    def test_a_pick_the_engine_no_longer_tracks_loses_its_mark_and_no_shared_one_does(
         self, people, conn
     ):
         pick = insert_user_pick(conn, "amy", tmdb_id=70, batch_id=DAY, downloaded_at=now_iso())
@@ -383,7 +375,7 @@ class TestDetail:
             missing = getattr(people[other], method)(url.format(pick + 1))
             assert theirs.status_code == missing.status_code == 404
             assert theirs.json() == missing.json()
-        assert arr.movies == []
+        assert arr.title_for("movie", tmdb_id=12) is None
 
     def test_a_library_title_is_no_ai_pick(self, people, conn):
         assert people["amy"].get("/api/watch/title/tmdb-movie-12").json()["ai_pick"] is False
@@ -398,7 +390,7 @@ class TestDownload:
         resp = people["amy"].post(f"/api/watch/picks/{pick}/download")
 
         assert resp.json()["ok"] is True
-        assert [m["tmdbId"] for m in arr.movies] == [12]
+        assert arr.title_for("movie", tmdb_id=12) is not None
         assert user_picks.fetch_pick(conn, "amy", pick).downloaded_at is not None
         assert conn.execute("SELECT downloaded_at FROM suggestions").fetchone()[0] is None
 
@@ -421,7 +413,7 @@ class TestDownload:
     @pytest.mark.parametrize("number", [2**63, 10**30])
     def test_a_number_too_large_for_any_pick_is_refused(self, people, arr, url, number):
         assert people["amy"].post(url.format(number)).status_code == 422
-        assert arr.movies == []
+        assert arr.title_for("movie", tmdb_id=12) is None
 
 
 class TestOldHouseholdPicks:

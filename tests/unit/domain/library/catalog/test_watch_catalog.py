@@ -1,4 +1,4 @@
-"""Watch catalog: library dedupe of TMDB titles, the held Radarr/Sonarr state, TMDB
+"""Watch catalog: library dedupe of TMDB titles, TMDB
 fetches through the cache, and the card and image shapes."""
 
 from __future__ import annotations
@@ -6,12 +6,15 @@ from __future__ import annotations
 import json
 import threading
 import time
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
 
+from mediaman.domain.engine.api import Release, TitleKey
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library import catalog as catalog
-from mediaman.domain.library.catalog import _arr, _discover, _library
+from mediaman.domain.library.catalog import _discover, _library
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.platform.storage import disk_cache
@@ -37,12 +40,9 @@ class DictCache:
 
 @pytest.fixture(autouse=True)
 def _fresh_memo(monkeypatch):
-    catalog.invalidate()
     monkeypatch.setattr(_library, "_tvdb", {})
     monkeypatch.setattr(_library, "_held", {})
     monkeypatch.setattr(_library, "sync", True)
-    yield
-    catalog.invalidate()
 
 
 @pytest.fixture
@@ -52,162 +52,23 @@ def cache(monkeypatch):
     return fake
 
 
-def _radarr(movies=(), queue=()):
-    return SimpleNamespace(get_movies=lambda: list(movies), get_queue=lambda: list(queue))
-
-
-def _sonarr(series=(), queue=()):
-    return SimpleNamespace(get_series=lambda: list(series), get_queue=lambda: list(queue))
-
-
-def _view(movies=None, series=None) -> catalog.ArrView:
-    return catalog.ArrView(
-        {
-            "radarr_movies": movies or {},
-            "radarr_queue_tmdb_ids": set(),
-            "sonarr_series": series or {},
-            "sonarr_queue_tmdb_ids": set(),
-        }
-    )
-
-
-class TestArrMemo:
-    def _count_builds(self, monkeypatch, radarr):
-        builds = []
-
-        def build(conn, secret_key):
-            builds.append(1)
-            return radarr()
-
-        monkeypatch.setattr(_arr.arr_build, "build_radarr_from_db", build)
-        monkeypatch.setattr(_arr.arr_build, "build_sonarr_from_db", lambda *_: None)
-        return builds
-
-    def test_state_is_held_for_thirty_seconds_then_asked_again(self, monkeypatch):
-        builds = self._count_builds(monkeypatch, _radarr)
-        clock = [1000.0]
-
-        catalog.arr_view(None, "k", clock=lambda: clock[0])
-        clock[0] += 29
-        catalog.arr_view(None, "k", clock=lambda: clock[0])
-        assert len(builds) == 1
-
-        clock[0] += 2
-        catalog.arr_view(None, "k", clock=lambda: clock[0])
-        assert len(builds) == 2
-
-    def test_invalidate_makes_the_next_answer_ask_again(self, monkeypatch):
-        movies: list[dict] = []
-        self._count_builds(monkeypatch, lambda: _radarr(movies))
-        assert catalog.arr_view(None, "k").state("movie", 7) == (None, None)
-
-        movies.append({"tmdbId": 7, "hasFile": False, "monitored": True})
-        assert catalog.arr_view(None, "k").state("movie", 7) == (None, None)
-        catalog.invalidate()
-
-        assert catalog.arr_view(None, "k").state("movie", 7) == ("queued", 0)
-
-    def test_the_view_last_built_is_still_held_after_invalidate_until_one_replaces_it(
-        self, monkeypatch
-    ):
-        movies = [{"tmdbId": 7, "hasFile": False, "monitored": True}]
-        self._count_builds(monkeypatch, lambda: _radarr(movies))
-        catalog.arr_view(None, "k")
-
-        catalog.invalidate()
-        assert catalog.held_arr_view().state("movie", 7) == ("queued", 0)
-
-        movies.clear()
-        catalog.arr_view(None, "k")
-        assert catalog.held_arr_view().state("movie", 7) == (None, None)
-
-    def test_a_build_overtaken_by_invalidate_is_not_held(self, monkeypatch):
-        def radarr():
-            if len(builds) == 1:
-                catalog.invalidate()  # a download lands while Radarr is being read
-            return _radarr()
-
-        builds = self._count_builds(monkeypatch, radarr)
-
-        catalog.arr_view(None, "k")
-        catalog.arr_view(None, "k")
-
-        assert len(builds) == 2
-
-    def _blocking_build(self, monkeypatch):
-        started = threading.Event()
-        release = threading.Event()
-
-        def radarr():
-            if len(builds) == 1:
-                started.set()
-                release.wait(5)
-            return _radarr()
-
-        builds = self._count_builds(monkeypatch, radarr)
-        first = threading.Thread(target=lambda: catalog.arr_view(None, "k"), daemon=True)
-        first.start()
-        started.wait(5)
-        return builds, first, release
-
-    def test_callers_during_a_build_wait_for_it_instead_of_building_again(self, monkeypatch):
-        builds, first, release = self._blocking_build(monkeypatch)
-        waiters = [
-            threading.Thread(target=lambda: catalog.arr_view(None, "k"), daemon=True)
-            for _ in range(3)
-        ]
-        for waiter in waiters:
-            waiter.start()
-
-        release.set()
-        for thread in (first, *waiters):
-            thread.join(5)
-
-        assert len(builds) == 1
-
-    def test_a_caller_after_invalidate_does_not_wait_for_the_older_build(self, monkeypatch):
-        builds, first, release = self._blocking_build(monkeypatch)
-        catalog.invalidate()
-
-        catalog.arr_view(None, "k")  # would hang on the blocked build if it waited
-
-        assert len(builds) == 2
-        release.set()
-        first.join(5)
-
-    def test_an_unreachable_radarr_leaves_sonarr_state_standing(self, monkeypatch):
-        def down(*_):
-            raise SafeHTTPError(status_code=503, body_snippet="", url="http://radarr.invalid")
-
-        series = {"tmdbId": 9, "tvdbId": 90, "seasons": []}
-        monkeypatch.setattr(
-            _arr.arr_build,
-            "build_radarr_from_db",
-            lambda *_: SimpleNamespace(get_movies=down, get_queue=down),
-        )
-        monkeypatch.setattr(_arr.arr_build, "build_sonarr_from_db", lambda *_: _sonarr([series]))
-
-        view = catalog.arr_view(None, "k")
-
-        assert view.state("movie", 7) == (None, None)
-        assert view.state("tv", 9) == ("queued", 0)
-
-    def test_queue_progress_is_given_only_while_queued_or_downloading(self):
-        view = catalog.ArrView(
-            {
-                "radarr_movies": {
-                    1: {"tmdbId": 1, "hasFile": False, "monitored": True},
-                    2: {"tmdbId": 2, "hasFile": True},
-                },
-                "radarr_queue_tmdb_ids": {1, 2},
-                "radarr_queue_progress": {1: 42, 2: 100},
-                "sonarr_series": {},
-                "sonarr_queue_tmdb_ids": set(),
-            }
-        )
-
-        assert view.state("movie", 1) == ("downloading", 42)
-        assert view.state("movie", 2) == ("in_library", None)
+def _view(films_held=(), shows=()) -> catalog.ArrView:
+    """The engine's view: the films *films_held* have their file, and the *shows*
+    ((TMDB id, TVDB id)) are tracked."""
+    now = datetime(2026, 3, 10, tzinfo=UTC)
+    engine = FakeEngine(now=now)
+    for tmdb_id in films_held:
+        engine.know_movie(tmdb_id, f"Film {tmdb_id}", year=2024)
+        key = TitleKey("movie", tmdb_id)
+        engine.add_title(key)
+        release = Release(key, f"g{tmdb_id}", 1, "Indexer A", "a.release", "WEBDL-1080p", 1, 1)
+        engine.offer(release)
+        engine.finish(engine.grab(release))
+    for tmdb_id, tvdb_id in shows:
+        aired = [now.date() - timedelta(days=30)]
+        engine.know_show(tmdb_id, f"Show {tmdb_id}", tvdb_id=tvdb_id, seasons={1: aired})
+        engine.add_title(TitleKey("tv", tmdb_id))
+    return catalog.EngineView(engine=engine)
 
 
 class TestLibraryRefOfAnotherTitle:
@@ -218,9 +79,7 @@ class TestLibraryRefOfAnotherTitle:
     )
 
     def test_a_show_of_another_tmdb_id_is_not_the_held_one_by_its_title(self):
-        stats = {"episodeFileCount": 3, "episodeCount": 3, "totalEpisodeCount": 3}
-        season = {"seasonNumber": 1, "monitored": True, "statistics": stats}
-        held = _view(series={6600: {"tmdbId": 6600, "statistics": stats, "seasons": [season]}})
+        held = _view(shows=[(6600, 6601)])
 
         assert self.index.library_ref("tv", 6600, "Glass Coast", held) is None
 
@@ -239,40 +98,40 @@ class TestLibraryRef:
     def test_a_movie_matches_on_its_tmdb_id(self):
         assert self.index.library_ref("movie", 11, "Another Name", _view()) == "movie-100"
 
-    def test_a_show_matches_through_sonarrs_tvdb_id(self):
-        arr = _view(series={77: {"tmdbId": 77, "tvdbId": 5500, "seasons": []}})
+    def test_a_show_matches_through_the_engines_tvdb_id(self):
+        arr = _view(shows=[(77, 5500)])
 
         assert self.index.library_ref("tv", 77, "Renamed", arr) == "show-500"
 
-    def test_a_title_alone_matches_only_when_arr_has_it_downloaded(self):
-        held = _view(movies={12: {"tmdbId": 12, "hasFile": True}})
+    def test_a_title_alone_matches_only_when_the_engine_has_it_downloaded(self):
+        held = _view(films_held=[12])
 
         assert self.index.library_ref("movie", 12, "the glasshouse!", held) == "movie-100"
-        # A remake TMDB knows under the same title, which Radarr does not hold.
+        # A remake TMDB knows under the same title, which the engine does not hold.
         assert self.index.library_ref("movie", 13, "The Glasshouse", _view()) is None
 
-    def test_a_remake_downloaded_in_arr_is_not_the_older_title_it_shares_a_name_with(self):
+    def test_a_remake_downloaded_is_not_the_older_title_it_shares_a_name_with(self):
         index = catalog.LibraryIndex.build(
             [("1", "The Thing", None)], [], ids={"movie-1": (None, 1982)}
         )
-        held = _view(movies={13: {"tmdbId": 13, "hasFile": True}})
+        held = _view(films_held=[13])
 
         assert index.library_ref("movie", 13, "The Thing", held, year=2011) is None
         assert index.library_ref("movie", 13, "The Thing", held, year=1984) is None
-        # With no year on TMDB's side, the title and Arr still match.
+        # With no year on TMDB's side, the title and the engine still match.
         assert index.library_ref("movie", 13, "The Thing", held) == "movie-1"
 
     @pytest.mark.parametrize("year", [1981, 1983])
-    def test_a_title_downloaded_in_arr_matches_when_its_years_are_one_apart(self, year):
+    def test_a_title_downloaded_matches_when_its_years_are_one_apart(self, year):
         index = catalog.LibraryIndex.build(
             [("1", "The Thing", None)], [], ids={"movie-1": (None, 1982)}
         )
-        held = _view(movies={13: {"tmdbId": 13, "hasFile": True}})
+        held = _view(films_held=[13])
 
         assert index.library_ref("movie", 13, "The Thing", held, year=year) == "movie-1"
 
 
-class TestLibraryRefWithoutSonarr:
+class TestLibraryRefWithoutTheEngine:
     def test_a_show_matches_on_the_tmdb_id_its_library_rows_carry(self):
         index = catalog.LibraryIndex.build(
             [], [("500", "Glass Coast", None)], ids={"show-500": (77, None)}

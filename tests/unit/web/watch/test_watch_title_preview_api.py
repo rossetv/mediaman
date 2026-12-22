@@ -1,20 +1,21 @@
 """Watch preview JSON: what the card a title grows into shows, without spending anyone's
 searches or asking Plex for what is already known."""
 
+# ruff: noqa: F811 - the arr fixture shared from test_watch_catalog_api is taken as an argument
+
 from __future__ import annotations
 
 import json
 import shutil
 from dataclasses import replace
 from datetime import timedelta
-from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.library import catalog as catalog
-from mediaman.domain.library.catalog import _arr, _gate, _library
+from mediaman.domain.library.catalog import _gate, _library
 from mediaman.domain.library.metadata.plex_watch import PlexUnavailable
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.platform.http import SafeHTTPError
@@ -37,6 +38,7 @@ from tests.helpers.factories import (
     insert_suggestion,
     insert_user_pick,
 )
+from tests.unit.web.watch.test_watch_catalog_api import arr  # noqa: F401 - arr is a fixture
 from tests.unit.web.watch.test_watch_pages import FakePlex
 
 FILM = {
@@ -71,18 +73,14 @@ class CountingPlex(FakePlex):
 
 
 @pytest.fixture(autouse=True)
-def _fresh_state(monkeypatch, tmp_path):
+def _fresh_state(monkeypatch, tmp_path, arr):
     catalog.invalidate()
     disk_cache.init(tmp_path)
     monkeypatch.setattr(disk_cache, "sync", True)
     monkeypatch.setattr(_library, "_tvdb", {})
     monkeypatch.setattr(_library, "_held", {})
     monkeypatch.setattr(_library, "sync", True)
-    radarr = SimpleNamespace(
-        get_movies=lambda: [{"tmdbId": 13, "hasFile": False, "monitored": True}], get_queue=list
-    )
-    monkeypatch.setattr(_arr.arr_build, "build_radarr_from_db", lambda *_: radarr)
-    monkeypatch.setattr(_arr.arr_build, "build_sonarr_from_db", lambda *_: None)
+    arr.movie(13)
     monkeypatch.setattr(title_preview_api, "_LIMITER", RateLimiter(60, 60, key="actor"))
 
     def spent(*_a):
@@ -398,17 +396,14 @@ class TestLibraryShow:
 
         assert body["evicted_seasons"][0]["for"] == said
 
-    @pytest.mark.parametrize("through", ["sonarr", "library index"])
+    @pytest.mark.parametrize("through", ["engine", "library index"])
     def test_one_known_by_its_tvdb_id_has_tmdbs_words(
-        self, viewer, library, tmdb, plex, monkeypatch, through
+        self, viewer, library, tmdb, plex, arr, through
     ):
         library.execute("UPDATE media_items SET tmdb_id = NULL, tvdb_id = 5500 WHERE id = '501'")
         library.commit()
-        if through == "sonarr":
-            sonarr = SimpleNamespace(
-                get_series=lambda: [{"tmdbId": 77, "tvdbId": 5500}], get_queue=list
-            )
-            monkeypatch.setattr(_arr.arr_build, "build_sonarr_from_db", lambda *_: sonarr)
+        if through == "engine":
+            arr.show(77, tvdb_id=5500)
         else:
             tmdb["/find/5500"] = {"tv_results": [{"id": 77}]}
             # Learnt in the background by the first look at the library's titles.
