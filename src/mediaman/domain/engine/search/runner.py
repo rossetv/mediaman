@@ -377,6 +377,10 @@ class SearchRunner:
         When *asked*, a pick is the person's only if it brings something missing or something of
         *chosen*, what they want another copy of: not the upgrades found beside those."""
         origin = _ORIGINS.get(reason, "backlog")
+        unit = ctx.unit
+        sure_only = reason == "retry" and state.replaces_if_sure(
+            self._connect(), unit.kind, unit.title_id, unit.season
+        )
         ends = self._clock() + timedelta(seconds=GRAB_BUDGET_S) if reason == "press" else None
         grabbed = 0
         unavailable = False
@@ -423,6 +427,7 @@ class SearchRunner:
                         requested_by=requested_by,
                         asked=theirs,
                         only_way=only_way and missing,
+                        sure_only=sure_only,
                     )
                 except HeldBack as exc:
                     logger.info("%s was not taken: %s", pick.name, exc)

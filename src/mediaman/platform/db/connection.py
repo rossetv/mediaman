@@ -205,6 +205,11 @@ _ADDED_COLUMNS = (
     ("engine_indexers", "expiry_notice", "INTEGER"),
     # 1 when a person asked for the download, so that fetching its next copy is theirs too.
     ("engine_grabs", "asked", "INTEGER NOT NULL DEFAULT 0"),
+    # 1 when the download may take a file's place only where it is surely the title's, though a
+    # person asked for it once.
+    ("engine_grabs", "sure_only", "INTEGER NOT NULL DEFAULT 0"),
+    # 1 once the press has been looked at: every later look is the daily one's.
+    ("title_swaps", "looked_at", "INTEGER NOT NULL DEFAULT 0"),
     # The show of the same name a file turned out to be of, and what is done about it.
     ("engine_episode_files", "other_show", "TEXT"),
     ("engine_episode_files", "other_show_state", "TEXT"),

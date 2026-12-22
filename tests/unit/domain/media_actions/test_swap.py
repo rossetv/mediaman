@@ -517,6 +517,34 @@ def test_a_film_whose_file_changed_since_the_press_is_left_with_it_and_not_count
     assert coming(fake) == []
 
 
+def test_only_a_press_takes_a_copy_that_may_be_another_title_of_the_name(monkeypatch, conn, plex):
+    fake = film_engine()
+    pressed_film(monkeypatch, conn, plex, fake)
+    grab = fake.grab
+
+    def in_doubt(found, *, sure_only=False, **how):
+        if sure_only:
+            raise GrabRefused("it may be another title's")
+        return grab(found, **how)
+
+    def down(*_args, **_kw):
+        raise EngineError("down")
+
+    # The first look, the press's own, finds the engine away.
+    monkeypatch.setattr(fake, "grab", down)
+    assert run(conn).step == "retry"
+    monkeypatch.setattr(fake, "grab", in_doubt)
+    old = file_of(fake, FILM)
+
+    swap.look_again(conn, "secret")
+    assert coming(fake) == [] and file_of(fake, FILM) == old
+    assert swap.load(conn, "401").step in swap.AGAIN
+
+    press(conn, arr_id=fake.ids_of(FILM).title)
+    run(conn, follow=False)
+    assert coming(fake) == ["Film.2020.2160p.HDR10"]
+
+
 def test_a_mark_the_engine_did_not_take_is_tried_again_on_the_daily_look(monkeypatch, conn, plex):
     fake = film_engine()
     pressed_film(monkeypatch, conn, plex, fake)

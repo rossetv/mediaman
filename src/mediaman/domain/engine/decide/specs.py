@@ -309,6 +309,13 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
     return []
 
 
+def in_doubt(candidate: Candidate, ctx: TitleContext) -> bool:
+    """Whether the release would take the place of a file though nothing would show it to be this
+    title's, or though that file is a person's to judge."""
+    there = [s for slot in _slots(candidate, ctx) if (s := ctx.standings.get(slot))]
+    return any(s.left_alone for s in there) or (bool(there) and _cannot_tell(candidate, ctx))
+
+
 def _cannot_tell(candidate: Candidate, ctx: TitleContext) -> bool:
     """Whether the release may be a namesake's as well as this title's, and the length of the video
     would not show it to be the namesake's, or is this title's by the indexer's id alone: no file

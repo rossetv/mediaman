@@ -516,7 +516,9 @@ class FakeEngine:
             found.append(replace(release, rejections=self._rejections(release)))
         return tuple(found)
 
-    def grab(self, release: Release, *, replace_existing: bool = False) -> str:
+    def grab(
+        self, release: Release, *, replace_existing: bool = False, sure_only: bool = False
+    ) -> str:
         self._answering()
         tracked = self._tracked(release.key)
         offered = next(

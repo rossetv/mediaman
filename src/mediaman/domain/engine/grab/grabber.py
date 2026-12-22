@@ -47,6 +47,7 @@ from mediaman.domain.engine.clients.base import (
     DownloadNoAnswerError,
     DownloadRefusedError,
 )
+from mediaman.domain.engine.decide.specs import in_doubt
 from mediaman.domain.engine.decide.types import TitleContext, Unit, Verdict
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer, blocked_everywhere, fetch_first
@@ -199,6 +200,7 @@ class Grabber:
         requested_by: int | None = None,
         asked: bool = False,
         only_way: bool = False,
+        sure_only: bool = False,
     ) -> str:
         """Take the verdict's release for the title of *ctx* and return the grab's ref.
 
@@ -207,7 +209,8 @@ class Grabber:
         as ``upgrade``, and a release whose rejections are all ``EXISTING_FILE`` is taken.
         *asked* says a person asked for it, which ``press`` says by itself; unasked, one that
         replaces files is refused (``HeldBack``) while the allowance holds it back.
-        *only_way* says nothing else brought what is missing of it.
+        *only_way* says nothing else brought what is missing of it. With *sure_only* it takes the
+        place of a file only where it is surely the title's, whoever asked.
         A grab the client could not take yet is returned too: it waits for the client.
         Raises ``Evicted``, ``GrabRefused``, ``ReleaseGone`` and ``EngineUnavailable``, the
         last as ``WaitingFull`` when too many grabs already wait for the client.
@@ -225,6 +228,8 @@ class Grabber:
             replace_existing and r.kind is RejectionKind.EXISTING_FILE for r in verdict.rejections
         ):
             raise GrabRefused("; ".join(r.text for r in verdict.rejections))
+        if sure_only and in_doubt(candidate, ctx):
+            raise GrabRefused(f"{candidate.name}: it may be another title's than the file there")
 
         if blocked_everywhere(candidate, self._indexers, self._status):
             raise EngineUnavailable(
@@ -273,6 +278,7 @@ class Grabber:
                     priority=priority,
                     requested_by=requested_by,
                     asked=int(asked),
+                    sure_only=int(sure_only),
                     client_id=target.client_id,
                 )
         except state.GrabRefused as exc:

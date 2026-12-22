@@ -80,7 +80,7 @@ _GRAB_COLUMNS = frozenset(
     {
         "guid", "indexer_id", "client_id", "client_job_id", "size_bytes", "quality_source",
         "quality_resolution", "quality_modifier", "quality_name", "revision_version",
-        "revision_real", "priority", "requested_by", "asked",
+        "revision_real", "priority", "requested_by", "asked", "sure_only",
     }
 )  # fmt: skip
 
@@ -277,11 +277,29 @@ def asked_items(
     """``asked_of`` the movie's, season's or (with no season) show's download that last failed
     or was turned down, when a person asked for it: having another copy fetched is asking. One
     kept for its video failed too. Empty otherwise."""
+    row = _last_turned_down(conn, kind, title_id, season)
+    return asked_of(conn, row["id"]) if row is not None and row["asked"] else frozenset()
+
+
+def replaces_if_sure(
+    conn: sqlite3.Connection, kind: str, title_id: int, season: int | None
+) -> bool:
+    """Whether the download that last failed was to take a file's place only where it was surely
+    the title's, as the next in its place is then."""
+    row = _last_turned_down(conn, kind, title_id, season)
+    return row is not None and bool(row["sure_only"])
+
+
+def _last_turned_down(
+    conn: sqlite3.Connection, kind: str, title_id: int, season: int | None
+) -> sqlite3.Row | None:
     # Imported here: the import writes through this module.
     from mediaman.domain.engine.importing.run import KEPT_SQL
 
-    row = conn.execute(
-        "SELECT g.id, g.asked OR g.state = 'cancelled' FROM engine_grabs g"
+    row: sqlite3.Row | None = conn.execute(
+        "SELECT g.id, g.asked OR g.state = 'cancelled' AS asked,"
+        # One a person turned down is followed by what they asked for.
+        " g.sure_only AND g.state != 'cancelled' AS sure_only FROM engine_grabs g"
         " JOIN engine_grab_items i ON i.grab_id = g.id"
         " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
         " WHERE g.kind = ? AND g.title_id = ?"
@@ -290,7 +308,7 @@ def asked_items(
         " ORDER BY g.state_since DESC, g.id DESC LIMIT 1",
         (kind, title_id, TRIED_ANOTHER, season, season),
     ).fetchone()
-    return asked_of(conn, row[0]) if row is not None and row[1] else frozenset()
+    return row
 
 
 def set_grab_state(

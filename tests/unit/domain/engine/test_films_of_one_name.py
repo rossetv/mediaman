@@ -8,9 +8,10 @@ from pathlib import Path
 
 import pytest
 
-from mediaman.domain.engine.api import RejectionKind, TitleKey
+from mediaman.domain.engine.api import EngineError, GrabRefused, RejectionKind, TitleKey
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.decide.whose import Show
+from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.importing.run import Folder, Result, is_not_placed
 from mediaman.domain.engine.library import namesakes, store
 from tests.unit.domain.engine.test_shows_of_one_name import ISO, World
@@ -243,6 +244,50 @@ def test_a_person_gets_the_other_cut_they_picked(world):
     world.other()
     world.hold()
     assert world.upgrade(SILENT, 130, asked=True)[0].result is Result.IMPORTED
+
+
+@pytest.mark.parametrize(("minutes", "goes"), [(100, True), (96, False), (130, False)])
+def test_a_copy_nobody_asks_for_now_replaces_only_where_it_is_surely_the_film(world, minutes, goes):
+    world.other()
+    world.hold()
+    done, _ = world.upgrade(SILENT, minutes, asked=True, sure_only=True)
+    assert done.result is (Result.IMPORTED if goes else Result.FAILED)
+    assert world.held.exists() is not goes
+
+
+def test_a_copy_nobody_asks_for_now_that_runs_twice_as_long_takes_no_files_place(world):
+    world.hold()
+    done, _ = world.upgrade(SILENT, 210, asked=True, sure_only=True)
+    assert done.result is Result.FAILED and world.held.exists()
+
+
+def test_a_copy_nobody_asks_for_now_is_not_fetched_where_its_length_would_not_tell(world):
+    world.other(97)
+    world.hold()
+    runner, _ = world.runner(SILENT)
+    [release] = runner.search_releases(KEY)
+    verdict, ctx = runner.verdict_for(release, replace_existing=True)
+    grabber = Grabber(object(), {}, world.status, connect=lambda: world.conn)
+
+    def grab(**how):
+        return grabber.grab(verdict, ctx, origin="press", replace_existing=True, **how)
+
+    with pytest.raises(GrabRefused, match="may be another title's"):
+        grab(sure_only=True)
+    # A person's goes on, here to an indexer that is not there.
+    with pytest.raises(EngineError) as refused:
+        grab()
+    assert "another title" not in str(refused.value)
+
+
+def test_the_next_copy_after_one_nobody_asked_for_now_has_to_be_surely_the_films_too(world):
+    world.other()
+    world.hold()
+    runner, grabber = world.runner("Lantern.2019.2160p.WEB-DL.DV.H.265-OTHER")
+    runner.search_releases(KEY)
+    world.upgrade(SILENT, 96, asked=True, sure_only=True)
+    runner.retry_next(world.unit, frozenset({world.film}))
+    assert grabber.sure_only == [True]
 
 
 @pytest.mark.parametrize(("minutes", "result"), [(92, Result.FAILED), (130, Result.IMPORTED)])

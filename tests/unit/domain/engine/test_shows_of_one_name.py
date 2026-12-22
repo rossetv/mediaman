@@ -73,9 +73,11 @@ class _Indexer:
 class _Grabber:
     def __init__(self) -> None:
         self.names: list[str] = []
+        self.sure_only: list[bool] = []
 
-    def grab(self, verdict, _ctx, **_kw):
+    def grab(self, verdict, _ctx, *, sure_only=False, **_kw):
         self.names.append(verdict.candidate.name)
+        self.sure_only.append(sure_only)
         return "ref"
 
 
@@ -173,7 +175,7 @@ class World:
 
     def download(
         self, release, *files, episodes=None, minutes=60, title=None, there=60, tracking="trk",
-        origin="backlog", asked=False, **parts,
+        origin="backlog", asked=False, sure_only=False, **parts,
     ):  # fmt: skip
         """The import of a finished download of *release*, whose *files* run *minutes*, or each as
         long as a dict of them says; what the library has runs *there*."""
@@ -186,6 +188,7 @@ class World:
             title_id=title or self.unit.title_id, release_title=release, origin=origin, now=ISO,
             guid=f"guid-{release}", episode_ids=() if film else episodes or [self.eps[0]],
             movie_id=self.unit.title_id if film else None, asked=int(asked),
+            **({"sure_only": 1} if sure_only else {}),
         )  # fmt: skip
         state.set_grab_state(self.conn, grab, "completed", ISO)
         self.next: list[Unit] = []

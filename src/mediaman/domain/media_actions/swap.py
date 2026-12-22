@@ -11,6 +11,8 @@ A swap's row names the title, its episodes and the file it replaces by the engin
 restart and the daily look carry it on. A swap that found no copy, or found one but could not
 finish, is looked at again daily under the press already given, one title at a time, until it is
 done, the title has had the most replacements, a different copy is in place or the title is gone.
+Nobody asks for what the daily look finds, so it leaves the file alone where a copy may be of another
+title of the name.
 """
 
 from __future__ import annotations
@@ -138,6 +140,8 @@ class Swap:
     sent: Literal["grab", "import", "lost"] | None = None
     mark_pending: bool = False
     sent_at: str | None = None  # when the last import was sent
+    #: The press has been looked at: every later look is the daily one's, which nobody asked for.
+    looked_at: bool = False
 
 
 # A swap with what ``title_swap_marks`` keeps beside it.
@@ -181,6 +185,7 @@ def _from_row(row: sqlite3.Row) -> Swap:
         sent=row["sent"],
         mark_pending=bool(row["mark_pending"]),
         sent_at=row["sent_at"],
+        looked_at=bool(row["looked_at"]),
     )
 
 
@@ -196,7 +201,7 @@ def _save(conn: sqlite3.Connection, swap: Swap, **changes: Any) -> Swap:
         conn.execute(
             "UPDATE title_swaps SET episode_ids = ?, step = ?, reason = ?, done_count = ?,"
             " grabbed = ?, release = ?, download_id = ?, grabbed_at = ?, old_file_id = ?,"
-            " old_path = ?, safety_link = ?, command_id = ?, updated_at = ?"
+            " old_path = ?, safety_link = ?, command_id = ?, updated_at = ?, looked_at = ?"
             " WHERE rating_key = ?",
             (
                 ",".join(str(i) for i in after.episode_ids),
@@ -212,6 +217,7 @@ def _save(conn: sqlite3.Connection, swap: Swap, **changes: Any) -> Swap:
                 after.safety_link,
                 after.command_id,
                 after.updated_at,
+                int(after.looked_at),
                 after.rating_key,
             ),
         )
@@ -408,7 +414,8 @@ def press(conn: sqlite3.Connection, asked: Pressed) -> tuple[Swap, bool]:
             " grabbed_at = CASE WHEN ? THEN title_swaps.grabbed_at END,"
             " old_file_id = CASE WHEN ? THEN title_swaps.old_file_id END,"
             " old_path = CASE WHEN ? THEN title_swaps.old_path END, command_id = NULL,"
-            " pressed_at = excluded.pressed_at, updated_at = excluded.updated_at",
+            " pressed_at = excluded.pressed_at, updated_at = excluded.updated_at,"
+            " looked_at = 0",
             (
                 asked.rating_key,
                 asked.username,
@@ -984,7 +991,7 @@ def _look_engine(
     for release in chosen:
         conn.commit()
         try:
-            ref = engine.grab(release, replace_existing=True)
+            ref = engine.grab(release, replace_existing=True, sure_only=swap.looked_at)
         except (GrabRefused, ReleaseGone):
             logger.info("swap: %s was not taken; the next copy is tried", release.name)
             continue
@@ -1225,7 +1232,7 @@ def _carry(conn: sqlite3.Connection, secret_key: str, rating_key: str, *, follow
     if swap.step in AGAIN:
         # A copy coming is followed again; else another is looked for.
         again: Step = "downloading" if swap.download_id else "looking"
-        swap = _save(conn, swap, step=again, reason=_SAYS[again])
+        swap = _save(conn, swap, step=again, reason=_SAYS[again], looked_at=True)
     # Twice round: a retry of the engine's that is stopped sends the swap back to looking.
     for _ in range(2 * len(UNDER_WAY)):
         if swap.step != "looking" and not follow:

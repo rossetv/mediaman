@@ -1033,7 +1033,7 @@ class Importer:
         little shorter than listed does not, as many a source counts the adverts in. A person who
         asked for the copy has said it is the one."""
         fetched = state.get_grab(conn, grab.grab_id)
-        if not seconds or grab.show is None or (fetched is not None and fetched["asked"]):
+        if not seconds or grab.show is None or _a_person_says(fetched):
             return None
         there = self._library_length(conn, grab, ids)
         if there is None or _near(seconds, there):
@@ -1747,10 +1747,14 @@ def _same_file(src: str, target: str) -> bool:
 
 
 def _grab_for(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
-    """The grab of *job* (``find_grab``); a film's with the other films its release may be of by its
-    name, if any, and the film itself."""
+    """The grab of *job* (``find_grab``), a person's only where they say it is the title's; a film's
+    with the other films its release may be of by its name, if any, and the film itself."""
     grab = find_grab(conn, job)
-    if grab is None or grab.movie_id is None:
+    if grab is None:
+        return None
+    if grab.asked and not _a_person_says(state.get_grab(conn, grab.grab_id)):
+        grab = dataclasses.replace(grab, asked=False)
+    if grab.movie_id is None:
         return grab
     found = namesakes.films(conn, grab.movie_id)
     if len(found) < 2:
@@ -1767,7 +1771,7 @@ def _nothing_tells(conn: sqlite3.Connection, grab: GrabMatch, ids: tuple[int, ..
     """Why a video neither its names nor its length show to be the title's is not to take the place
     of the file there; None where there is no good one, or a person asked for the copy."""
     fetched = state.get_grab(conn, grab.grab_id)
-    if fetched is not None and fetched["asked"]:
+    if _a_person_says(fetched):
         return None
     rows = [_file_row(conn, grab.kind, f) for f in _old_files(conn, grab, ids)]
     if all(row is None or _other_show_state(row) is not None for row in rows):
@@ -1778,6 +1782,11 @@ def _nothing_tells(conn: sqlite3.Connection, grab: GrabMatch, ids: tuple[int, ..
         among = going_by((parsed.title,), grab.show, among) or among
     noun = "film" if grab.kind == "movie" else "episode"
     return f"nothing tells it from {among[0].label}, and the {noun} has a file"
+
+
+def _a_person_says(fetched: sqlite3.Row | None) -> bool:
+    """Whether a person who asked for the download has said by that that it is the title's."""
+    return fetched is not None and bool(fetched["asked"]) and not fetched["sure_only"]
 
 
 def _other_show_state(row: sqlite3.Row) -> str | None:
@@ -1892,7 +1901,8 @@ def _spared(
     if grab.kind == "movie":
         why = None if upgrades else "it was fetched for want of a file, and the film has one"
     else:
-        why = namesakes.spared(conn, row, places, path, upgrades=upgrades, asked=asked)
+        says = _a_person_says(fetched)
+        why = namesakes.spared(conn, row, places, path, upgrades=upgrades, asked=says)
     if why is None and _other_show_state(row) is None and not asked:
         kind: Kind = "movie" if grab.kind == "movie" else "tv"
         there = rank(kind, file_quality(row)) or 0

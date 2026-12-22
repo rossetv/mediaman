@@ -579,7 +579,9 @@ class Engine(Protocol):
         each with its rejections. Grabs nothing. Raises ``EngineUnavailable``."""
         ...
 
-    def grab(self, release: Release, *, replace_existing: bool = False) -> str:
+    def grab(
+        self, release: Release, *, replace_existing: bool = False, sure_only: bool = False
+    ) -> str:
         """Fetch *release* and return the download's ref.
 
         Pass ``replace_existing=True`` when the title or season already has files, an upgrade
@@ -590,6 +592,10 @@ class Engine(Protocol):
         of the one there (see the rules above), and a release whose rejections are all
         ``EXISTING_FILE`` is taken. Raises ``ReleaseGone``, ``Evicted``, ``GrabRefused`` and
         ``EngineUnavailable``.
+
+        *sure_only* says no person asks for it now: it takes the place of a file only where its
+        name and length show it to be this title's and not another's of the name, as an upgrade
+        nobody asked for does. One in doubt is refused, or left for a person once it is down.
         """
         ...
 
