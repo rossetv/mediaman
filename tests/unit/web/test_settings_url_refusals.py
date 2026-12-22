@@ -149,7 +149,7 @@ def test_a_refused_name_does_not_start_a_lookup_thread_per_attempt(monkeypatch) 
         raise AssertionError("a lookup started a new thread pool")
 
     monkeypatch.setattr(socket, "getaddrinfo", unknown)
-    monkeypatch.setattr(core.concurrent.futures, "ThreadPoolExecutor", no_new_pool)
+    monkeypatch.setattr(core, "IdlePool", no_new_pool)
     monkeypatch.setattr(core, "is_safe_outbound_url", lambda _url: False)
     assert core._not_found("no.such.host.invalid") is True
     assert core._not_found("other.host.invalid") is True

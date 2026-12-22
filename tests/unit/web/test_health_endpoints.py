@@ -8,6 +8,8 @@ both come up.
 
 from __future__ import annotations
 
+import threading
+
 import anyio
 import anyio.to_thread
 import httpx
@@ -133,3 +135,28 @@ class TestReadyzInRealApp:
                     return (await client.get("/healthz")).status_code
 
         assert anyio.run(ask) == 200
+
+    def test_healthz_lets_worker_threads_left_idle_end(self, monkeypatch):
+        """AnyIO ends idle workers only when another one is asked for."""
+        from anyio._backends._asyncio import WorkerThread
+
+        from mediaman.main import create_app
+
+        monkeypatch.setattr(WorkerThread, "MAX_IDLE_TIME", 0)
+        together = threading.Barrier(5, timeout=5)
+
+        async def burst_then_ask() -> int:
+            transport = httpx.ASGITransport(create_app())
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                before = set(threading.enumerate())
+                async with anyio.create_task_group() as group:
+                    for _ in range(together.parties):
+                        group.start_soon(anyio.to_thread.run_sync, together.wait)
+                burst = set(threading.enumerate()) - before
+                assert len(burst) == together.parties
+                await client.get("/healthz")
+                for thread in burst:
+                    thread.join(0.5)
+                return sum(thread.is_alive() for thread in burst)
+
+        assert anyio.run(burst_then_ask) == 1

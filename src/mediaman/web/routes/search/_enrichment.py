@@ -12,7 +12,6 @@ from collections.abc import Callable
 from concurrent.futures import (
     CancelledError,
     Future,
-    ThreadPoolExecutor,
     as_completed,
 )
 from datetime import timedelta
@@ -25,6 +24,7 @@ from mediaman.domain.library.catalog import TmdbUnavailable, tmdb_image_url
 from mediaman.domain.library.metadata.omdb import get_omdb_key, lookup_ratings
 from mediaman.platform.db import get_db
 from mediaman.platform.http import SafeHTTPError
+from mediaman.platform.idle_pool import IdlePool
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.platform.storage import disk_cache
 from mediaman.shared.time import now_iso as _now_iso
@@ -82,11 +82,11 @@ def _fetch_discover_shelf(
 
 
 @lru_cache(maxsize=1)
-def _get_executor() -> ThreadPoolExecutor:
+def _get_executor() -> IdlePool:
     """Return the shared ratings-enrichment executor, created on first call; lru_cache avoids
     starting 6 OS threads at import time in every test that imports this module.
     """
-    return ThreadPoolExecutor(max_workers=6, thread_name_prefix="search_enrich")
+    return IdlePool(6, "search_enrich")
 
 
 # /api/search and /api/search/discover query limiter. Both endpoints fan

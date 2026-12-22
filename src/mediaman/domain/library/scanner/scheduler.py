@@ -17,7 +17,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
+from mediaman.platform.idle_pool import IdlePool
+
 if TYPE_CHECKING:
+    from apscheduler.executors.base import BaseExecutor
     from apscheduler.schedulers.background import BackgroundScheduler
     from apscheduler.triggers.cron import CronTrigger
     from apscheduler.triggers.interval import IntervalTrigger
@@ -161,6 +164,17 @@ def _add_library_sync_job(
 
 #: The executor of the jobs that run every minute; see ``start_scheduler``.
 _FAST_EXECUTOR = "fast"
+
+
+def _job_executor(workers: int, name: str) -> BaseExecutor:
+    """An APScheduler executor whose threads end when no job is running."""
+    from apscheduler.executors.pool import BasePoolExecutor
+
+    class _IdleExecutor(BasePoolExecutor):  # type: ignore[misc]  # apscheduler has no types
+        def __init__(self) -> None:
+            super().__init__(IdlePool(workers, name))
+
+    return _IdleExecutor()
 
 
 def _minutely_from(offset: timedelta) -> IntervalTrigger:
@@ -586,8 +600,8 @@ def start_scheduler(
         # so a long scan or sync cannot hold them back.
         _scheduler = BackgroundScheduler(
             executors={
-                "default": {"type": "threadpool", "max_workers": 4},
-                _FAST_EXECUTOR: {"type": "threadpool", "max_workers": 2},
+                "default": _job_executor(4, "scheduler"),
+                _FAST_EXECUTOR: _job_executor(2, "scheduler-fast"),
             }
         )
         _register_scan_jobs(

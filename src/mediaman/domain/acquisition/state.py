@@ -25,7 +25,7 @@ import contextvars
 import logging
 import sqlite3
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import Future, ThreadPoolExecutor, wait
+from concurrent.futures import Future, wait
 from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypedDict
 
 import requests
@@ -39,6 +39,7 @@ from mediaman.domain.acquisition._types import (
     SonarrSeries,
 )
 from mediaman.platform.http import SafeHTTPError
+from mediaman.platform.idle_pool import IdlePool
 from mediaman.shared.title_states import (
     ACTION_DOWNLOADING,
     ACTION_IN_LIBRARY,
@@ -54,8 +55,8 @@ logger = logging.getLogger(__name__)
 
 # Caches are built on _READS and wait on their queue reads, so those need a pool of their own.
 # Each search starts one read per service (Radarr, Sonarr), so four threads cover overlapping ones.
-_READS = ThreadPoolExecutor(max_workers=4, thread_name_prefix="arr-read")
-_QUEUE_READS = ThreadPoolExecutor(max_workers=4, thread_name_prefix="arr-queue")
+_READS = IdlePool(4, "arr-read")
+_QUEUE_READS = IdlePool(4, "arr-queue")
 
 
 class RadarrCaches(TypedDict):

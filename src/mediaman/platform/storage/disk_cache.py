@@ -42,9 +42,11 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future
 from pathlib import Path
 from typing import Any
+
+from mediaman.platform.idle_pool import IdlePool
 
 logger = logging.getLogger(__name__)
 
@@ -73,7 +75,7 @@ _inflight: dict[tuple[str, str], Future[Any]] = {}
 _failed: dict[tuple[str, str], tuple[float, BaseException]] = {}
 # Refreshes waiting for their store's pool.
 _queued: set[tuple[str, str]] = set()
-_pools: dict[str, ThreadPoolExecutor] = {}
+_pools: dict[str, IdlePool] = {}
 
 
 class Refused(Exception):
@@ -456,12 +458,10 @@ def _bare[E: BaseException](exc: E) -> E:
     return clone
 
 
-def _executor(store: str) -> ThreadPoolExecutor:
+def _executor(store: str) -> IdlePool:
     with _guard:
         if store not in _pools:
-            _pools[store] = ThreadPoolExecutor(
-                max_workers=2, thread_name_prefix=f"disk-cache-{store}"
-            )
+            _pools[store] = IdlePool(2, f"disk-cache-{store}")
         return _pools[store]
 
 

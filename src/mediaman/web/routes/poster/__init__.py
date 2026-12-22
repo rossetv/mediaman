@@ -20,7 +20,6 @@ import os
 import threading
 import time
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
 from email.utils import formatdate, parsedate_to_datetime
 from pathlib import Path
 from typing import cast
@@ -36,6 +35,7 @@ from mediaman.platform.crypto import (
     validate_poster_token,
 )
 from mediaman.platform.db import get_db
+from mediaman.platform.idle_pool import IdlePool
 from mediaman.platform.rate_limit import get_client_ip
 from mediaman.platform.rate_limit.instances import (
     POSTER_PUBLIC_LIMITER as _POSTER_PUBLIC_LIMITER,
@@ -104,7 +104,7 @@ _RETRY_AFTER_SECONDS = 24 * 60 * 60
 
 # A picture past its refresh age is served at once and fetched again here, one per cache file
 # at a time, so nobody waits on Plex for a picture already held.
-_REFRESHES = ThreadPoolExecutor(max_workers=2, thread_name_prefix="poster-refresh")
+_REFRESHES = IdlePool(2, "poster-refresh")
 _refreshing: set[Path] = set()
 # When a refresh of each cache file last failed, for _RETRY_AFTER_SECONDS; it is not tried
 # again for that long.

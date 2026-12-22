@@ -21,7 +21,7 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future
 from dataclasses import asdict, replace
 from datetime import datetime, timedelta
 from typing import Annotated, Any, cast
@@ -59,6 +59,7 @@ from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.domain.mail.choices import user_choices
 from mediaman.domain.mail.provider import load_mailer
 from mediaman.platform.db import get_db
+from mediaman.platform.idle_pool import IdlePool
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.platform.storage import disk_cache
 from mediaman.shared.format import format_bytes
@@ -165,7 +166,7 @@ _unanswered_streak = 0
 _outage_until = 0.0
 # A show's Plex reads run on these threads while the request asks TMDB; one read per open, so a
 # few threads cover the opens at once.
-_SHOW_READS = ThreadPoolExecutor(max_workers=4, thread_name_prefix="watch-show")
+_SHOW_READS = IdlePool(4, "watch-show")
 
 
 class _OutsideLibraries(Exception):

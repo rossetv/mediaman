@@ -17,7 +17,7 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import Future, ThreadPoolExecutor, wait
+from concurrent.futures import Future, wait
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any, cast
@@ -33,6 +33,7 @@ from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.platform.crypto import generate_watch_next_cursor, validate_watch_next_cursor
 from mediaman.platform.db import get_db
+from mediaman.platform.idle_pool import IdlePool
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.platform.storage import disk_cache
 from mediaman.shared.settings_reader import get_bool_setting
@@ -89,7 +90,7 @@ _held_lock = threading.Lock()
 _FAILURES = (catalog.TmdbUnavailable, disk_cache.Refused)
 
 # The reads a cold page is sure to make are started together, as many as it may ask TMDB for.
-_READERS = ThreadPoolExecutor(max_workers=_ASKS, thread_name_prefix="watch-next")
+_READERS = IdlePool(_ASKS, "watch-next")
 
 
 @dataclass(frozen=True, slots=True)
