@@ -7,12 +7,15 @@ import json
 import os
 import unicodedata
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
+from mediaman.domain.downloads import titles
 from mediaman.domain.engine import current, state
 from mediaman.domain.engine.api import EngineError, TitleKey
 from mediaman.domain.engine.clients.path_mapping import PathMapper
@@ -28,6 +31,7 @@ from mediaman.domain.media_actions.deletion import (
     DeletePlan,
     DeleteRefused,
     DeleteResult,
+    Shown,
     delete_confirm,
 )
 from mediaman.platform.storage import deletion as storage
@@ -331,6 +335,26 @@ def test_an_episode_that_comes_while_its_season_is_deleted_stays_and_is_told(
     assert os.path.exists(came[0]) and not os.path.exists(first)
     assert "S01E02" in said and world.booked() == 1
     assert world.held() == came  # so that a later delete finds it
+
+
+@both_doors
+def test_a_file_added_and_one_that_took_the_name_of_what_went_are_counted_as_one_kind(
+    world, delete, monkeypatch
+):
+    show = world.show(11, "Salt Road")
+    first = world.episode(show, 1, 1)
+    world.item("s1", [first], tmdb=11, season=1)
+
+    def came():
+        world.write(Path(first), 300)
+        world.episode(show, 1, 2)
+
+    _meanwhile(monkeypatch, came)
+
+    said = delete(world.conn, "s1")
+
+    assert "2 files" in said and "came" in said
+    assert os.path.getsize(first) == 300 and len(world.held()) == 2
 
 
 @both_doors
@@ -803,6 +827,37 @@ def test_a_show_with_another_season_wanted_or_there_stays_followed(world, third)
         assert world.held(3) == [path]
     if third == "downloading":
         assert state.get_grab(world.conn, grab)["state"] == "downloading"
+
+
+@pytest.mark.parametrize("shown", [(1, 200), (1, 100), (2, 100)])
+def test_a_season_is_deleted_only_as_it_was_shown_and_asked_for_again_its_new_file_stays(
+    world, shown
+):
+    show = world.show(11, "Salt Road")
+    path = world.episode(show, 1, 1)
+    world.item("s1", [path], tmdb=11, season=1)
+    build = titles.built_generation()
+
+    said = press(world.conn, "s1", shown={"s1": Shown(*shown)})
+
+    if shown != (1, 100):
+        assert said.startswith("plan_changed") and os.path.exists(path)
+        assert titles.built_generation() == build
+        return
+    assert not os.path.exists(path)
+    assert titles.built_generation() > build, "Downloads reads anew what is on its way"
+    # Asked for again at once: the copy that comes has the name of the one that went.
+    runner = SimpleNamespace(press=lambda *_a, **_k: True)
+    world.engine._parts = replace(world.engine._parts, runner=runner)
+    world.engine.set_wanted(SHOW, True, frozenset({1}))
+    assert world.engine.states([SHOW])[SHOW].seasons[0].wanted
+    world.write(Path(path), 300)
+    store.add_episode_file(world.conn, 1, "Season 01/Salt Road S01E01.mkv", STAMP, size_bytes=300)
+    world.conn.commit()
+    reconcile_pending_delete_intents(
+        world.conn, build_verify_gone(world.conn), delete_roots=world.roots
+    )
+    assert os.path.getsize(path) == 300 and world.held() == [path]
 
 
 def test_a_show_of_one_season_deleted_as_a_whole_is_followed_no_more(world):

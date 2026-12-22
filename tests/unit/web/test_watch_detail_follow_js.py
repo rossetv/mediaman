@@ -45,3 +45,10 @@ def test_a_server_that_never_answers_is_read_a_few_times_and_then_get_is_offered
     # Pressed, it asks as ever and its own error says what failed.
     assert out["posts"] == ["/api/search/download"]
     assert "Radarr did not answer" in out["error"]
+
+
+def test_a_press_in_downloads_has_the_open_title_read_at_once_and_its_own_is_told_once() -> None:
+    out = _run("pressedInDownloads")
+    assert out["before"][1] == 0
+    assert out["after"] == 1
+    assert (out["heard"], out["own"]) == (["title"], 1), "its own telling does not come back to it"

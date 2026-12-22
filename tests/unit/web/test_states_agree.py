@@ -13,7 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.session_store import create_session
-from mediaman.domain.downloads import strip
+from mediaman.domain.downloads import strip, titles
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import NO_ROOM, EpisodeRef, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
@@ -22,9 +22,10 @@ from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
+from mediaman.web.routes import downloads_act
 from mediaman.web.routes.download.status._engine import engine_status
 from mediaman.web.routes.downloads import router as downloads_router
-from mediaman.web.routes.watch import asked_api, catalog_api, title_now
+from mediaman.web.routes.watch import asked_api, catalog_api, manage_api, title_now
 from tests.helpers.factories import insert_admin_user, insert_download_notification
 from tests.unit.web.test_tv_app_routes import (  # noqa: F401 - fixtures
     amy,
@@ -236,7 +237,8 @@ def pages(app_factory, conn, home, amy):
     """A client of the web's pages as the admin, and as amy, whose request it is."""
     insert_admin_user(conn, username="alex", role="admin")
     web = app_factory(
-        catalog_api.router, title_now.router, asked_api.router, downloads_router, conn=conn
+        catalog_api.router, title_now.router, asked_api.router, downloads_router,
+        downloads_act.router, manage_api.router, conn=conn,
     )  # fmt: skip
 
     def client(name: str) -> TestClient:
@@ -323,6 +325,47 @@ def test_no_two_places_disagree_on_a_title(conn, fake, pages, tv, of, state):
     assert {p: w for p, w in said.items() if w not in (word, None)} == {}
     # Where something is on its way or stuck, Downloads lists it.
     assert "Downloads" in said or word in ("off", "here")
+
+
+@pytest.mark.parametrize("press", ["stop", "resume", "look", "switch-off", "switch-on"])
+def test_a_press_is_told_by_the_page_and_the_list_at_once(conn, fake, pages, monkeypatch, press):
+    # One build is held for everybody, and only a press ends it here.
+    monkeypatch.setattr(titles, "HOLD_S", 3600.0)
+    world = World(conn, fake, FILM)
+    if press == "resume":
+        _paused(world)
+    elif press == "switch-on":
+        fake.set_wanted(FILM, False)
+    elif press != "look":
+        _downloading(world)
+    conn.commit()
+    alex = pages("alex")
+
+    def told() -> tuple[dict | None, dict | None]:
+        listed = [i for i in alex.get("/api/downloads").json()["items"] if i["key"] == "movie-501"]
+        item = alex.get("/api/watch/title/tmdb-movie-501/now").json()["item"]
+        # A search adds to the page's alone when it was last looked for.
+        return listed[0] if listed else None, item
+
+    before, build = told(), titles.built_generation()
+    manage = "/api/watch/manage/tmdb-movie-501"
+    url, body = {
+        "stop": ("/api/downloads/movie-501/stop", {}),
+        "resume": ("/api/downloads/movie-501/resume", {}),
+        "look": (f"{manage}/search", {}),
+        "switch-off": (f"{manage}/wanted", {"wanted": False}),
+        "switch-on": (f"{manage}/wanted", {"wanted": True}),
+    }[press]
+    assert alex.post(url, json=body).status_code == 200
+
+    listed, item = told()
+    assert titles.built_generation() != build
+    # The stand-in starts no search of its own.
+    assert (listed, item) != before or press == "look"
+    if press in ("stop", "switch-off"):
+        assert (listed, item) == (None, None)
+    else:
+        assert {k: item[k] for k in listed} == listed
 
 
 def test_a_paused_download_is_told_as_paused_before_one_that_only_waits(conn, fake):

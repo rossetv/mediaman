@@ -1005,6 +1005,17 @@ def _names(row: Row, asked: _Asked) -> list[str]:
     return list(dict.fromkeys(names))
 
 
+def _asked_by_mail(
+    row: Row, names: Sequence[str], username: str, mailed: Mapping[str, bool]
+) -> list[str]:
+    """*names* with *username* too where their ask of the row's title is held only as a mail
+    notice, by what `list_keys` says of them."""
+    anyway = mailed.get(row.item["key"])
+    if anyway or (anyway is False and row.item["group"] == "coming"):
+        return [*names, username]
+    return list(names)
+
+
 def _tell(
     row: Row, names: Sequence[str], username: str | None, watched: set[str], *, admin: bool
 ) -> Item:
@@ -1052,9 +1063,7 @@ def items(conn: sqlite3.Connection, found: Built, username: str, *, admin: bool)
     begun, watched = _watched(conn, username, keys)
     listed: list[tuple[Row, Item]] = []
     for row, names in named:
-        anyway = mailed.get(row.item["key"])
-        if anyway or (anyway is False and row.item["group"] == "coming"):
-            names = [*names, username]
+        names = _asked_by_mail(row, names, username, mailed)
         mine = username in names
         if not admin and (not mine or row.item["group"] == "back"):
             continue
@@ -1166,11 +1175,17 @@ def one(
 ) -> Item | None:
     """The row *key* as *username*, None for whoever holds a link, is told it, whoever asked
     for the title; None when nothing of it is on its way or lately arrived."""
+    # Imported here: what that module reads imports this one.
+    from mediaman.web.repository.asked import list_keys
+
     row = _row_of(found, key)
     if row is None:
         return None
+    names = _names(row, _asked(conn))
+    if username and username not in names:
+        names = _asked_by_mail(row, names, username, list_keys(conn, username, {key}))
     watched = _watched(conn, username, [k for _, k in row.plays])[1] if username else set()
-    return _tell(row, _names(row, _asked(conn)), username, watched, admin=admin)
+    return _tell(row, names, username, watched, admin=admin)
 
 
 def _of_season(row: Row, season: int) -> list[Part]:

@@ -42,6 +42,7 @@ if TYPE_CHECKING:
 
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth._token_hashing import hash_token
+from mediaman.domain.downloads.titles import forget_built
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable, TitleKey
 from mediaman.domain.eviction.playing import playing_now, plex_sessions
@@ -1000,6 +1001,9 @@ def delete_confirm(
             conn, plan, user, via, even_if_playing, secret_key, batch, sent, len(groups), before
         )
     finally:
+        # The list of downloads is told of what went at once, not at its next build.
+        if sent:
+            forget_built()
         # Titles the delete never reached give their slot back; one that was sent keeps it.
         untouched = sum(1 for group in groups if not any(each in sent for each in group))
         for at in reserved[len(reserved) - untouched :]:

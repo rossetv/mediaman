@@ -324,6 +324,22 @@ def test_what_was_just_asked_for_shows_at_once(client, fake, conn, monkeypatch):
     assert (item["state"], item["mine"], item["can"]) == ("searching", True, ["forget"])
 
 
+def test_an_ask_held_only_as_a_mail_notice_is_ones_own_on_the_page_as_in_the_list(
+    client, fake, conn
+):
+    _wanted(fake)
+    insert_download_notification(
+        conn, title="Quarry", tmdb_id=501, username="mia", email="mia@example.com", notified=0
+    )
+    [listed] = titles.items(conn, titles.built(conn, "0" * 64), "mia", admin=False)
+
+    said = {who: _film(client, who)["item"] for who in ("mia", "jo")}
+
+    assert listed["mine"] is True
+    assert (said["mia"]["mine"], said["mia"]["can"]) == (True, listed["can"])
+    assert said["jo"]["mine"] is False
+
+
 # --- a show ------------------------------------------------------------------------------------
 
 

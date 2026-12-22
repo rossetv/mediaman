@@ -23,6 +23,28 @@ const scenarios = {
     return { why: p.text('.ttl__failed-why'), retry: !!p.q('.ttl__failed-actions .watch-btn--grey') };
   },
 
+  // A press in Downloads, then one of the title's own.
+  async pressedInDownloads() {
+    let nows = 0;
+    const d = Object.assign(withDownload({ answered: true }), { now: nowOf({ item: onItsWay('queued') }) });
+    const p = load({ routes: {
+      ['/api/watch/title/' + REF + '/now']: () => { nows++; return Promise.resolve(nowOf({ item: onItsWay('downloading') })); },
+      ['/api/watch/title/' + REF]: () => Promise.resolve(JSON.parse(JSON.stringify(d))),
+    } });
+    p.run();
+    await openCard(p, REF);
+    const heard = [];
+    p.doc.addEventListener('mediaman:poll:now', (e) => heard.push(e.detail.by));
+    const before = [primary(p).text, nows];
+    p.doc.dispatchEvent({ type: 'mediaman:poll:now', detail: { by: 'panel' } });
+    await settle();
+    const after = nows;
+    heard.length = 0;
+    p.ctx.MM.title.page.refresh();
+    await settle();
+    return { before, after, heard, own: nows - after };
+  },
+
   // The downloader slow to answer: nothing to press until it has, however many asks that takes.
   async arrSlow() {
     let asks = 0;

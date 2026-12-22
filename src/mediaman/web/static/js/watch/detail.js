@@ -156,6 +156,11 @@
     if (!telling && reader && cur && cur.ref === e.detail.ref && e.detail.download_state === 'queued') reader.press()();
   });
 
+  /* Something of Downloads was pressed: how the open title stands is read at once. */
+  document.addEventListener('mediaman:poll:now', function (e) {
+    if ((e.detail || {}).by !== 'title' && isOpen && reader) reread();
+  });
+
   /* ── Address ── */
 
   /* A show's address may name the season it opens on: #title=show-1&season=2. */
@@ -2211,12 +2216,17 @@
     changed: function () { drawParts(); },
     // After a change to the title: it is read again, and so is how it stands.
     refresh: function () {
-      var done = reader && reader.press();
-      refresh();
-      if (done) done();
+      reread();
+      document.dispatchEvent(new CustomEvent('mediaman:poll:now', { detail: { by: 'title' } }));
     },
     ask: function (numbers) { return ask(cur, numbers); }
   };
+
+  function reread() {
+    var done = reader && reader.press();
+    refresh();
+    if (done) done();
+  }
 
   function goFor(c) {
     var go = window.MM.title.go.make({
