@@ -1732,7 +1732,7 @@ def _parsed(grab: GrabMatch) -> ParsedRelease:
 
 
 def _parsed_name(grab: GrabMatch, name: str) -> ParsedRelease:
-    return parse_release(name, "movie" if grab.kind == "movie" else "tv")
+    return parse_release(name, "movie" if grab.kind == "movie" else "tv", grab.series_type)
 
 
 def _file_fields(conn: sqlite3.Connection, grab: GrabMatch, size: int) -> dict[str, Any]:
