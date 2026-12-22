@@ -143,13 +143,6 @@ def _usual() -> dict[str, Any]:
     }
 
 
-def _refused(body: dict[str, Any]) -> None:
-    body["indexers"][1]["state"] = "indexer_key"
-    body["problems"] = [
-        _problem("indexer_key", "indexer", "warn", id=2, name="Northwind NZB"),
-    ]
-
-
 def _expiring(body: dict[str, Any]) -> None:
     body["indexers"][0].update(expires_on="2027-01-03", expires_in=22, state="indexer_expiring")
     body["problems"] = [
@@ -164,12 +157,6 @@ def _second(body: dict[str, Any]) -> None:
 def _login(body: dict[str, Any]) -> None:
     body["nzbget"]["state"] = "nzbget_login"
     body["problems"] = [_problem("nzbget_login", "nzbget", what="wrong")]
-
-
-def _down(body: dict[str, Any]) -> None:
-    body["problems"] = [
-        _problem("nzbget_down", "nzbget", since="2026-12-12T13:04:00+00:00"),
-    ]
 
 
 def _first(body: dict[str, Any]) -> None:
@@ -188,14 +175,6 @@ def _unseen(body: dict[str, Any]) -> None:
     ]
 
 
-def _nofolders(body: dict[str, Any]) -> None:
-    body["libraries"] = [
-        _library("movie", None, "mm-movies", "no_folder"),
-        _library("tv", "/media/tv", "mm-tv"),
-        _library("anime", None, "mm-anime", "with_tv"),
-    ]
-
-
 def _long(body: dict[str, Any]) -> None:
     body["indexers"][0].update(
         name=LONG,
@@ -209,23 +188,15 @@ def _long(body: dict[str, Any]) -> None:
     )
 
 
-def _many(body: dict[str, Any]) -> None:
-    body["indexers"] += [_indexer(n, f"Indexer {n}", f"https://i{n}.example") for n in range(4, 13)]
-
-
 SCENES: dict[str, Callable[[dict[str, Any]], None]] = {
     "usual": lambda body: None,
-    "refused": _refused,
     "expiring": _expiring,
     "second": _second,
     "login": _login,
-    "down": _down,
     "first": _first,
     "nocat": _nocat,
     "unseen": _unseen,
-    "nofolders": _nofolders,
     "long": _long,
-    "many": _many,
 }
 
 

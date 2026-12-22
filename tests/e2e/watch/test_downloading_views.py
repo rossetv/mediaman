@@ -149,7 +149,11 @@ def test_a_view_is_opened_by_keyboard_and_back_returns_to_its_row(
     browser: Any, watch_state: WatchApp, size: str
 ) -> None:
     with _opened(browser, watch_state, size, HOME, "usual") as (page, _):
-        for view, title in [("indexer-2", "Northwind NZB"), ("nzbget", "NZBGet"), ("library-tv", "TV")]:
+        for view, title in [
+            ("indexer-2", "Northwind NZB"),
+            ("nzbget", "NZBGet"),
+            ("library-tv", "TV"),
+        ]:
             row = f'[data-downloading] [data-you-go="{HOME}/{view}"]'
             page.focus(row)
             page.keyboard.press("Enter")
@@ -197,9 +201,7 @@ def test_a_refused_save_keeps_what_was_typed_and_returns_to_the_field(
         assert writes == [("PUT", "indexers/1")]
 
 
-def test_the_apps_own_read_draws_nzbget_and_a_library(
-    browser: Any, watch_state: WatchApp
-) -> None:
+def test_the_apps_own_read_draws_nzbget_and_a_library(browser: Any, watch_state: WatchApp) -> None:
     with _opened(browser, watch_state, "laptop", f"{HOME}/nzbget", None) as (page, _):
         expect(page.locator(f"{VIEW} [data-f=url]")).to_have_value("http://nzbget.test:6789")
         expect(page.locator(f"{VIEW} .inp-saved")).to_be_visible()
