@@ -94,6 +94,8 @@ ROOT_MARKER = ".mediaman-root"
 #: How long after an import's last step the sweep still looks at the folders it wrote to.
 SWEEP_DAYS = 14
 
+#: Why a grab failed whose download holds no video, or only samples and extras.
+NO_VIDEO = "the download holds no video to import"
 #: Why a grab whose files are no video failed.
 NOT_A_VIDEO = "the download holds no readable video"
 #: Why a grab is held when nothing says whether its files are good.
@@ -149,10 +151,10 @@ class ImportResult:
 
     @property
     def folder_removable(self) -> bool:
-        """Whether the job's folder and history entry may go: every file is recorded and
-        none was left for a person to look at, or the download held no video at all."""
+        """Whether the job's folder and history entry may go: every file is recorded, or the
+        release failed, and no file was left for a person to look at."""
         if self.result is Result.FAILED:
-            return self.detail == NOT_A_VIDEO
+            return all(left.reason in _WORTHLESS for left in self.flagged)
         return self.result is Result.IMPORTED and all(
             left.reason is Reason.NOT_A_VIDEO for left in self.flagged
         )
@@ -551,8 +553,9 @@ class Importer:
             reasons = {f.reason for f in flagged}
             if Reason.UNKNOWN_RUNTIME in reasons and reasons <= _UNREAD:
                 raise _Hold(UNREAD_RUNTIME)
-            if Reason.NOT_A_VIDEO in reasons and reasons <= _WORTHLESS:
-                raise _NothingToImport(NOT_A_VIDEO, flagged)
+            if reasons <= _WORTHLESS:
+                bad = Reason.NOT_A_VIDEO in reasons
+                raise _NothingToImport(NOT_A_VIDEO if bad else NO_VIDEO, flagged)
             raise _NothingToImport("the download holds nothing to import", flagged)
         title = _title(conn, grab)
         if title is None:

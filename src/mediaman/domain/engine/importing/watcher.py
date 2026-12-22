@@ -61,6 +61,7 @@ from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.grab.grabber import ANIME_CATEGORY, MOVIE_CATEGORY, TV_CATEGORY
 from mediaman.domain.engine.importing import cleanup
 from mediaman.domain.engine.importing.run import (
+    NO_VIDEO,
     NOT_A_VIDEO,
     UNREAD_RUNTIME,
     ImportResult,
@@ -741,8 +742,8 @@ class Watcher:
 
 def _failed_jobs(conn: sqlite3.Connection, history: Mapping[str, DownloadJob]) -> list[DownloadJob]:
     """The jobs, from *history* by tracking id, of grabs recorded as failed for their release
-    because the client failed them or they held no video: their cleanup never ran, or did not
-    work."""
+    because the client failed them or they held no video worth keeping: their cleanup never
+    ran, or did not work."""
     rows = conn.execute(
         "SELECT tracking_id, last_error FROM engine_grabs WHERE state = 'failed' AND our_fault = 0"
     ).fetchall()
@@ -750,7 +751,7 @@ def _failed_jobs(conn: sqlite3.Connection, history: Mapping[str, DownloadJob]) -
         history[tracking]
         for tracking, error in rows
         if tracking in history
-        and (history[tracking].status is JobStatus.FAILED or error == NOT_A_VIDEO)
+        and (history[tracking].status is JobStatus.FAILED or error in (NO_VIDEO, NOT_A_VIDEO))
     ]
 
 

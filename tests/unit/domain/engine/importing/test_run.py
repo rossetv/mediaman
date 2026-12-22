@@ -20,6 +20,7 @@ from mediaman.domain.engine.clients.base import (
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.importing.run import (
+    NO_VIDEO,
     ROOT_MARKER,
     Importer,
     Result,
@@ -376,13 +377,18 @@ def test_a_multi_episode_file_replaces_both_old_files(conn, lib, show):
     assert _steps(conn, gid) == ["done", "done"]
 
 
-def test_a_download_with_no_video_fails_its_grab(conn, lib, show):
+@pytest.mark.parametrize("name", ["readme.txt", "Example.Show.S01E01.exe", "sample.mkv"])
+def test_a_download_with_no_video_or_only_a_sample_fails_and_its_folder_may_go(
+    conn, lib, show, name
+):
     _, job = lib
     _, eps = show
-    (job / "readme.txt").write_text("nothing here")
+    (job / name).write_text("nothing here")
     gid = _grab(conn, [eps[0]])
-    assert _importer(conn).import_job(_job(), str(job)).result is Result.FAILED
-    assert state.get_grab(conn, gid)["state"] == "failed"
+    result = _importer(conn, read=lambda _p: 30.0, runtime_min=45).import_job(_job(), str(job))
+    assert result.result is Result.FAILED and result.folder_removable
+    grab = state.get_grab(conn, gid)
+    assert grab["state"] == "failed" and grab["last_error"] == NO_VIDEO
 
 
 def test_a_download_with_nothing_to_import_blocklists_counts_and_asks_for_the_next(conn, lib, show):
