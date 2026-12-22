@@ -10,15 +10,15 @@ why, and never counts as a search. Writes commit before they return, as the stat
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
-from mediaman.domain.engine.library import presence
-from mediaman.domain.engine.state import SEARCH_REASONS, own_transaction
+from mediaman.domain.engine.library import presence, wanted
+from mediaman.domain.engine.state import SEARCH_REASONS, TRIED_ANOTHER, own_transaction
 from mediaman.shared.time import parse_iso_utc
 
 #: How a search's job is ranked against others waiting. A person's press goes first.
@@ -52,6 +52,11 @@ class SearchProgress:
     searches: int = 0
     #: When the latest of them started.
     last_searched_at: datetime | None = None
+    #: One of them waits or runs now; ``retrying`` when it is for another copy.
+    looking: bool = False
+    retrying: bool = False
+    #: How the latest that ran to its end did; "" where none has.
+    outcome: str = ""
     #: The latest to finish found a release that only lacked room on the disk.
     no_space: bool = False
     #: The latest to finish found only packs left out for their videos' names.
@@ -209,6 +214,33 @@ def claim_next(conn: sqlite3.Connection, now: str) -> sqlite3.Row | None:
             )
 
 
+def end_retries(conn: sqlite3.Connection, kind: str, tmdb_id: int, now: str) -> None:
+    """Close the title's searches for another copy still waiting, unrun: a person stopped
+    them. Nothing takes the place of the files they were for by itself until they are wanted
+    again."""
+    table = "engine_movies" if kind == "movie" else "engine_series"
+    with own_transaction(conn):
+        conn.execute(
+            "UPDATE engine_search_jobs SET finished_at = ?, outcome = ? WHERE kind = ?"  # nosec B608
+            " AND reason = 'retry' AND started_at IS NULL AND finished_at IS NULL"
+            f" AND title_id IN (SELECT id FROM {table} WHERE tmdb_id = ?)",
+            (now, NOT_WANTED, kind, tmdb_id),
+        )
+        grabs = conn.execute(
+            f"SELECT g.id FROM engine_grabs g WHERE g.kind = ? AND g.state = 'cancelled'"  # nosec B608
+            " AND g.origin = 'upgrade' AND g.last_error = ?"
+            f" AND g.title_id IN (SELECT id FROM {table} WHERE tmdb_id = ?)"
+            # Not one whose file a later download took the place of.
+            " AND NOT EXISTS (SELECT 1 FROM engine_grab_items i"
+            " JOIN engine_grab_items j ON j.episode_id = i.episode_id OR j.movie_id = i.movie_id"
+            " JOIN engine_grabs n ON n.id = j.grab_id"
+            " WHERE i.grab_id = g.id AND n.id > g.id AND n.state != 'failed')",
+            (kind, TRIED_ANOTHER, tmdb_id),
+        ).fetchall()
+    for grab in grabs:
+        wanted.stop_upgrades(conn, grab["id"])
+
+
 def other_copy(conn: sqlite3.Connection, kind: str, tmdb_id: int) -> str | None:
     """How a try for another copy of the title stands: ``looking`` while its retry search
     waits or runs, the search's outcome when that is the last search of the title to have
@@ -348,13 +380,23 @@ def search_progress(conn: sqlite3.Connection, unit: Unit) -> SearchProgress:
     season = _season_param(unit)
     start = _window_start(conn, unit)
     jobs = conn.execute(
-        "SELECT created_at, started_at FROM engine_search_jobs WHERE kind = ? AND title_id = ?"
+        "SELECT reason, created_at, started_at, finished_at, outcome FROM engine_search_jobs"
+        " WHERE kind = ? AND title_id = ?"
         " AND (season_number IS ? OR season_number IS NULL)"
         " AND NOT (started_at IS NULL AND finished_at IS NOT NULL)"
         " AND (? IS NULL OR created_at > ?)",
         (unit.kind, unit.title_id, season, *(2 * [None if start is None else start.isoformat()])),
     ).fetchall()
+    return progress_of_jobs(jobs, start)
+
+
+def progress_of_jobs(jobs: Iterable[sqlite3.Row], start: datetime | None) -> SearchProgress:
+    """``SearchProgress`` of a unit's search jobs, those closed unstarted left out, counting
+    those created after *start*."""
     asked, started = [], []
+    ended: list[tuple[str, str]] = []
+    finished: list[tuple[str, str]] = []
+    looking = retrying = False
     for job in jobs:
         created = parse_iso_utc(job["created_at"])
         if created is None or (start is not None and created <= start):
@@ -363,8 +405,21 @@ def search_progress(conn: sqlite3.Connection, unit: Unit) -> SearchProgress:
         ran = parse_iso_utc(job["started_at"])
         if ran is not None:
             started.append(ran)
+        if job["finished_at"] is None:
+            looking = True
+            retrying = retrying or job["reason"] == "retry"
+        else:
+            finished.append((job["finished_at"], str(job["outcome"] or "")))
+            if job["outcome"] != INTERRUPTED:
+                ended.append(finished[-1])
+    last = max(finished, default=("", ""))[1]
     return SearchProgress(
         searching_since=min(asked) if asked else None,
         searches=len(started),
         last_searched_at=max(started) if started else None,
+        looking=looking,
+        retrying=retrying,
+        outcome=max(ended)[1] if ended else "",
+        no_space=last == NO_SPACE,
+        unnamed_packs=last == UNNAMED_PACKS,
     )

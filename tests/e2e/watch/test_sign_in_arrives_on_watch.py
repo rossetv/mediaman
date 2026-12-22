@@ -76,6 +76,34 @@ def test_leaving_watch_after_signing_in_for_a_page_not_opted_in_logs_no_error(
     context.close()
 
 
+def test_leaving_watch_as_the_fade_into_it_ends_logs_no_error(browser, watch_app: WatchApp):
+    context, page, logged = open_logged(browser)
+    # Gone in the same task the fade ends in, one step after the opt-in is let go and before the
+    # page is drawn again, as a tap that lands then: Chromium must already know it was let go.
+    context.add_init_script(
+        """
+        if (location.pathname === '/') {
+            window.addEventListener('pagereveal', (e) => {
+                e.viewTransition.finished
+                    .then(() => {})
+                    .then(() => {
+                        location.href = '/history';
+                        const until = performance.now() + 500;
+                        while (performance.now() < until) { /* no frame meanwhile */ }
+                    });
+            }, { once: true });
+        }"""
+    )
+
+    _sign_in_and_go(context, page, watch_app)
+    page.wait_for_url(watch_app.url + "/history")
+    page.wait_for_function("() => document.title.startsWith('History')")
+    arrival(page, "body")
+
+    assert logged == []
+    context.close()
+
+
 @pytest.mark.parametrize("after_ms", [0, 50, 150])
 def test_leaving_watch_while_it_still_fades_in_after_signing_in_logs_no_error(
     browser, watch_app: WatchApp, after_ms

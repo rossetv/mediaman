@@ -1,0 +1,91 @@
+// Runs the real downloads/say.js over downloads_fixtures.json and prints what it says as JSON.
+// Usage: node downloads_say_harness.js <scenario>
+'use strict';
+process.env.TZ = 'UTC';
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
+const answers = JSON.parse(fs.readFileSync(path.join(__dirname, 'downloads_fixtures.json'), 'utf8'));
+const NOW = Date.UTC(2026, 2, 5, 18);
+
+class Clocked extends Date {
+  constructor(...a) { if (a.length) super(...a); else super(NOW); }
+  static now() { return NOW; }
+}
+// Alone, as the TV app loads it: none of the pages' other scripts, and no locale formats.
+const ctx = vm.createContext({ window: {}, Date: Clocked });
+const SOURCE = fs.readFileSync(path.join(JS, 'downloads/say.js'), 'utf8');
+vm.runInContext('delete Object.assign; delete Date.prototype.toLocaleDateString; delete Date.prototype.toLocaleTimeString;', ctx);
+vm.runInContext(SOURCE, ctx);
+const D = ctx.window.MM.downloads;
+
+const find = (who, key) => answers[who].items.find((i) => i.key === key);
+const all = (who, outage, setup) => Object.fromEntries(answers[who].items.map((i) => [i.key, {
+  say: D.say(i, outage, setup), facts: D.facts(i, outage, setup), why: D.why(i), episodes: D.episodes(i), pill: D.pill(i, outage),
+}]));
+
+const scenarios = {
+  // node's own copy of acorn reads it as ES5.
+  es5: () => {
+    const acorn = require('internal/deps/acorn/acorn/dist/acorn');
+    try { acorn.parse(SOURCE, { ecmaVersion: 5 }); return 'ES5'; } catch (e) { return e.message; }
+  },
+  admin: () => all('admin'),
+  viewer: () => all('viewer'),
+  client: () => all('admin', 'client'),
+  unreached: () => all('admin', 'unreached'),
+  setup: () => all('admin', null, 'Add an indexer in Settings and it starts looking.'),
+  made: () => {
+    const show = find('admin', 'tv-601');
+    const searching = find('admin', 'movie-503');
+    return {
+      // A film or episode in place that Plex does not list yet is never "Ready".
+      arriving: D.say({ ...find('admin', 'movie-510'), arriving: true, play: null }),
+      arrivingPill: D.pill({ ...find('admin', 'movie-510'), arriving: true, play: null }),
+      several: D.episodes({ ...show, episodes: show.episodes.map((e) => (e.n === 5 ? { ...e, state: 'moving' } : e)) }),
+      together: D.episodes({ ...show, episodes: show.episodes.map((e) => ({ ...e, state: 'moving', play: null })) }),
+      // The episodes are of the season that lands first alone.
+      seasons: (() => {
+        const two = { ...show, season: null, seasons: [{ n: 1, missing: 5 }, { n: 2, missing: 8 }] };
+        const as = (state) => ({ ...two, episodes: show.episodes.map((e) => ({ ...e, state: state(e), play: null })) });
+        return {
+          together: D.episodes(as(() => 'moving')),
+          next: D.episodes(two).note,
+          some: D.episodes(as((e) => (e.n < 4 ? 'ready' : 'waits'))).note,
+          sub: D.say({ ...two, play: null }).sub,
+        };
+      })(),
+      one: D.episodes({ ...show, episodes: show.episodes.slice(0, 1) }),
+      long: D.say({ ...find('admin', 'movie-512'), minutes: 1285 }).when,
+      short: D.say({ ...find('admin', 'movie-512'), minutes: 0 }).when,
+      noTime: D.say({ ...find('admin', 'movie-512'), minutes: null, percent: null }),
+      told: Object.fromEntries(['daily_limit', 'unavailable', 'none_found', 'library_away'].map((told) => [told, D.facts({ ...searching, told })])),
+      viewerNoneTaken: D.facts({ ...find('viewer', 'movie-503'), told: 'none_taken' }),
+      plexSilent: D.why({ ...find('admin', 'movie-502'), room: { disk: 'Films', need: 1073741824, said: 'plex' } }),
+      nothing: D.pill(null),
+      held: (() => {
+        const item = { ...find('admin', 'movie-501'), percent: 38, size: { done: 1610612736, total: 4294967296 } };
+        const viewers = { ...find('viewer', 'movie-501'), percent: 38 };
+        return {
+          say: D.say(item), facts: D.facts(item), pills: [D.pill(item).pct, D.pill({ ...item, state: 'paused', stuck: undefined }).pct], viewer: D.say(viewers), viewerFacts: D.facts(viewers),
+          waiting: D.say({ ...find('admin', 'movie-513'), percent: 38 }),
+          paused: D.say({ ...find('admin', 'movie-514'), state: 'paused', percent: 38 }, 'paused'),
+        };
+      })(),
+      better: (() => {
+        const item = { ...find('admin', 'movie-508:better'), state: 'needs_attention', stuck: 'other', why: 'The copy is locked.',
+          percent: null, minutes: null, play: null, can: ['another', 'stop'] };
+        return { say: D.say(item), why: D.why(item), facts: D.facts(item), pill: D.pill(item) };
+      })(),
+      percent: ['movie-512', 'movie-501', 'movie-503', 'tv-601', 'movie-508:better'].map((k) => D.pill(find('admin', k), null, { percent: true }).text),
+      percentOnHold: D.pill(find('admin', 'movie-512'), 'client', { percent: true }).text,
+      noPercent: D.pill({ ...find('admin', 'movie-512'), percent: null }, null, { percent: true }).text,
+      outage: Object.fromEntries(['off', 'starting', 'engine', 'client', 'paused', 'unreached'].map((c) => [c, D.outage(c, true, NOW - 2 * 60000)])),
+      viewerOutage: D.outage('unavailable', false, NOW),
+    };
+  },
+};
+
+process.stdout.write(JSON.stringify(scenarios[process.argv[2]]()));

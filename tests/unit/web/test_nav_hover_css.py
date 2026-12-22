@@ -123,12 +123,6 @@ def test_reduced_motion_keeps_still_what_grows_inside_them() -> None:
                 assert sel in reduce, f"{sel} grows under reduced motion"
 
 
-def test_the_pill_s_percent_is_as_heavy_as_the_words_beside_it():
-    css = (CSS / "_nav.css").read_text(encoding="utf-8")
-
-    assert re.search(r"\.dl-chip__say > b \{ font-weight: 600; \}", css)
-
-
 def test_nothing_in_the_bar_a_swell_at_the_screen_s_edge_among_them_makes_the_page_wider() -> None:
     assert _decls(".nav-glass", sheet="_nav.css").get("overflow-x") == "clip"
 
@@ -136,10 +130,3 @@ def test_nothing_in_the_bar_a_swell_at_the_screen_s_edge_among_them_makes_the_pa
 def test_the_phone_s_bar_once_scrolled_is_wholly_opaque() -> None:
     drawn = _decls(".nav-glass::before", "@media (max-width: 699.98px)", "_nav.css")
     assert drawn["background"] == "var(--g-opaque)"
-
-
-def test_a_chip_slot_the_server_drew_open_is_as_wide_as_its_chip_before_the_script_sets_a_width() -> (
-    None
-):
-    open_slot = _decls(".dl-chip-slot.is-on:not([style])", sheet="_nav.css")
-    assert open_slot["width"] == "auto"

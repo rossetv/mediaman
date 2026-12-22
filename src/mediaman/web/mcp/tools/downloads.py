@@ -19,7 +19,7 @@ from mediaman.web.mcp.caller import current_caller
 from mediaman.web.mcp.registry import ok, page_of, plural, refusal, tool
 from mediaman.web.mcp.tools import _shared
 from mediaman.web.routes._ids import TMDB_ID_MAX
-from mediaman.web.routes.downloads import _ITEM_ACTION_LIMITER
+from mediaman.web.routes.downloads_act import _ITEM_ACTION_LIMITER
 
 _CANCEL = "cancel_download"
 
@@ -65,7 +65,8 @@ def request(
 def queue(page: int = 1, per_page: int = 25) -> CallToolResult:
     """What is downloading now, with progress. Use it for "what's downloading" or "is my movie
     ready yet". An admin sees every download, each with a job_ref for cancel_download and
-    retry_download; anyone else sees only their own, with no job_ref."""
+    retry_download, and those kept for a video nobody could place (kept), which
+    cancel_download removes; anyone else sees only their own, with no job_ref."""
     caller = current_caller()
     data = jobs.queue(get_db(), _shared.config().secret_key, user=caller.username, role=caller.role)
     items: list[dict[str, Any]] = [
@@ -87,7 +88,7 @@ def queue(page: int = 1, per_page: int = 25) -> CallToolResult:
     )
 
 
-@tool(role="any", twin="GET /api/downloads/coming-up", read_only=True)
+@tool(role="any", twin="GET /api/downloads", read_only=True)
 def coming_up(page: int = 1, per_page: int = 25) -> CallToolResult:
     """What is expected out soon (films and episodes not out yet), soonest first. Use it for
     "what's coming up". An admin sees all of it; anyone else only what they asked for."""
@@ -106,9 +107,10 @@ def coming_up(page: int = 1, per_page: int = 25) -> CallToolResult:
     )
 
 
-@tool(role="admin", twin="POST /api/downloads/{dl_id}/abandon", destructive=True)
+@tool(role="admin", twin="POST /api/downloads/{key}/stop", destructive=True)
 def cancel_download(job_ref: str | None = None, code: str | None = None) -> CallToolResult:
-    """Cancel a download that is stuck, has not started or has no_room (admin). Two steps.
+    """Cancel a download that is stuck, has not started or has no_room, or remove a kept one,
+    which deletes its video (admin). Two steps.
     First call with the job_ref from the queue: it returns what would be cancelled and a code.
     Show that to the user and get a clear yes in the chat; only then call again with the code
     (and no job_ref)."""
@@ -126,9 +128,13 @@ def cancel_download(job_ref: str | None = None, code: str | None = None) -> Call
                 _CANCEL, {"job_ref": job_ref, "title": shown["title"]}, str(shown["digest"])
             )
             preview = {k: v for k, v in shown.items() if k != "digest"}
+            asked = (
+                f"Remove '{shown['title']}'? This deletes the video it holds."
+                if shown.get("deletes_video")
+                else f"Cancel '{shown['title']}'?"
+            )
             return ok(
-                f"Cancel '{shown['title']}'? Get a clear yes from the user, then call again "
-                "with this code.",
+                f"{asked} Get a clear yes from the user, then call again with this code.",
                 {"preview": preview, "code": new_code},
             )
         try:
@@ -155,10 +161,17 @@ def cancel_download(job_ref: str | None = None, code: str | None = None) -> Call
         if exc.code == "changed":
             return refusal("That download has changed since the preview. Preview it again.")
         return refusal(exc.message)
-    return ok(f"Cancelled '{title}'.", {"title": title, **done})
+    said = f"Cancelled '{title}'."
+    if "removed" in done:
+        said = (
+            f"Removed '{title}'."
+            if done["removed"]
+            else f"'{title}' is off the list, but its folder couldn’t be removed yet."
+        )
+    return ok(said, {"title": title, **done})
 
 
-@tool(role="admin", twin="POST /api/downloads/{dl_id}/try-again")
+@tool(role="admin", twin="POST /api/downloads/{key}/another")
 def retry_download(job_ref: str) -> CallToolResult:
     """Try a stuck download again, or resume a paused one (admin). One with no_room is replaced
     by another copy, which may be smaller. Use the job_ref from the queue."""

@@ -777,6 +777,16 @@ def remove_blocklist(
         return gone
 
 
+def unblock_reason(conn: sqlite3.Connection, kind: str, title_id: int, reason: str) -> None:
+    """Remove the title's entries made for this *reason*."""
+    _check(kind, _KINDS, "kind")
+    with own_transaction(conn):
+        conn.execute(
+            "DELETE FROM engine_blocklist WHERE kind = ? AND title_id = ? AND reason = ?",
+            (kind, title_id, reason),
+        )
+
+
 # === Search failures ===
 
 

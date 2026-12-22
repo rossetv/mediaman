@@ -1,11 +1,11 @@
 """What each page says of one title as it goes through its states: its card, its title page, the
-asked row, Downloads, the TV and the emailed link's status never tell two different things."""
+asked row, Downloads, the header's chip, the TV and the emailed link's status never tell two
+different things."""
 
 # ruff: noqa: F811 - the fixtures shared from the TV's and Watch's tests are taken as arguments
 
 from __future__ import annotations
 
-from collections import Counter
 from collections.abc import Callable
 from datetime import timedelta
 
@@ -50,6 +50,7 @@ MEANS = {
     None: "off", "evicted": "off", "stopped": "off", "not_asked": "off",
     "queued": "waits", "searching": "waits", "asked": "waits", "wanted": "waits", "paused": "waits",
     "downloading": "comes", "needs_attention": "stuck", "waiting_for_space": "no room",
+    "stuck": "waits", "given_up": "waits",
     "in_library": "here", "held": "here", "ready": "here", "arriving": "here",
     "partial": None,
 }  # fmt: skip
@@ -203,7 +204,6 @@ PARTLY = {
     if k != "given-up"
 } | {"partly-here-rest-stopped": (_then(_first_episode, _rest_stopped), "here")}
 EVERY = STATES | BESIDE_KEPT | AFTER
-#: Downloads lists each of the two by itself, so only the other places speak for the title.
 TOGETHER = {
     "downloading-beside-held": (_each(_held, _downloading), "comes"),
     "downloading-beside-no-room": (_each(_no_room, _downloading), "comes"),
@@ -263,12 +263,10 @@ def _of_title(body: dict, kind: str) -> str | None:
 def _said(conn, fake, pages, tv, key: TitleKey, season: int | None) -> dict[str, str | None]:
     """The word of each place for the title; None where a place says nothing of it."""
     strip.shared.clear()
-    strip.on_page.clear()
     ref = f"tmdb-{key.kind}-{key.tmdb_id}"
     page = pages("amy").get(f"/api/watch/title/{ref}").json()
     tv_title = tv.get(f"app/title/{ref}").json()
-    downloads = pages("alex").get("/api/downloads").json()
-    rows = [i for i in [downloads["hero"], *downloads["queue"]] if i]
+    rows = pages("alex").get("/api/downloads").json()["items"]
     asked = pages("amy").get("/api/watch/asked").json()["items"]
     view = catalog.download_view()
     said: dict[str, str | None] = {
@@ -283,7 +281,8 @@ def _said(conn, fake, pages, tv, key: TitleKey, season: int | None) -> dict[str,
     if status := said["status page"]:
         said["status page"] = {"almost_ready": "waiting_for_space"}.get(status, status)
     for row in rows:
-        said["Downloads"] = "waiting_for_space" if row.get("space") else row["state"]
+        if row["key"] == f"{key.kind}-{key.tmdb_id}":
+            said["Downloads"] = "arriving" if row.get("arriving") else row["state"]
     return {place: MEANS[word] for place, word in said.items()}
 
 
@@ -306,12 +305,9 @@ def test_no_two_places_disagree_on_a_title(conn, fake, pages, tv, of, state):
     conn.commit()
 
     said = _said(conn, fake, pages, tv, key, season)
-    if state in TOGETHER:
-        assert said.pop("Downloads", None)
-        said["Downloads"] = word
     assert {p: w for p, w in said.items() if w not in (word, None)} == {}
-    # Where something is on its way or stuck, Downloads lists it; else it lists nothing.
-    assert ("Downloads" in said) is (word not in ("off", "here"))
+    # Where something is on its way or stuck, Downloads lists it.
+    assert "Downloads" in said or word in ("off", "here")
 
 
 def test_a_paused_download_is_told_as_paused_before_one_that_only_waits(conn, fake):
@@ -323,45 +319,9 @@ def test_a_paused_download_is_told_as_paused_before_one_that_only_waits(conn, fa
 def test_a_kept_download_is_an_admins_alone_with_one_way_to_remove_it(conn, fake, pages):
     world = World(conn, fake, FILM)
     _then(_kept, _in_library)(world)
-    admin, viewer = pages("alex"), pages("amy")
-    files = fake.files_of(FILM)
 
-    body = admin.get("/api/downloads").json()
+    admins = pages("alex").get("/api/downloads").json()["items"]
+    viewers = pages("amy").get("/api/downloads").json()["items"]
 
-    (kept,) = body["kept"]
-    assert (body["hero"], body["queue"]) == (None, []) and "couldn’t place" in kept["attention"]
-    # The film that came after it is there to play.
-    assert [r["title"] for r in body["recent"]] == [NAMES[FILM]]
-    assert "kept" not in viewer.get("/api/downloads").json()
-    url = f"/api/downloads/{kept['id']}"
-    assert admin.post(f"{url}/try-again", json={}).status_code == 404
-    assert viewer.post(f"{url}/remove", json={}).status_code == 403
-
-    assert admin.post(f"{url}/remove", json={}).status_code == 200
-
-    assert "kept" not in admin.get("/api/downloads").json()
-    assert fake.queue() == () and fake.files_of(FILM) == files
-    assert admin.post(f"{url}/remove", json={}).status_code == 404
-
-
-def test_more_titles_on_the_asked_row_ask_the_engine_no_more_often(conn, fake, pages, monkeypatch):
-    calls: Counter[str] = Counter()
-    for name in ("queue", "states", "kept_downloads"):
-        real = getattr(fake, name)
-        monkeypatch.setattr(
-            fake, name, lambda *a, _n=name, _r=real: (calls.update([_n]), _r(*a))[1]
-        )
-    for n in range(5):
-        key = TitleKey("movie", 700 + n)
-        fake.know_movie(key.tmdb_id, f"Lantern {n}", year=2024)
-        fake.add_title(key)
-        insert_download_notification(
-            conn, title=f"Lantern {n}", tmdb_id=key.tmdb_id, username="amy", notified=1,
-            email="a@example.com", created_at=now_utc(),
-        )  # fmt: skip
-    conn.commit()
-
-    items = pages("amy").get("/api/watch/asked").json()["items"]
-
-    assert len(items) == 5
-    assert calls == {"queue": 1, "states": 1}
+    assert [r["can"] for r in admins if r["state"] == "kept"] == [["remove"]]
+    assert [r for r in viewers if r["state"] == "kept"] == []

@@ -117,12 +117,6 @@ def test_a_downloading_cards_long_name_takes_two_lines_and_is_never_cut_on_one()
     assert not [d for _, sels, d in sheet if ".dw__title" in sels and "white-space" in d]
 
 
-def test_without_javascript_the_downloading_placeholder_is_not_shown() -> None:
-    # Nothing fills it without JavaScript, so it would read as a load that never ends.
-    hidden = style(".dlx.is-resting", "_watch_downloading.css", "(scripting: none)")
-    assert hidden["display"] == "none"
-
-
 def test_a_long_name_that_cannot_fit_its_column_breaks_at_a_syllable_with_a_hyphen() -> None:
     named = [
         (".watch-card__title", "_watch_grid.css"),

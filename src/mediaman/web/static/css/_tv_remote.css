@@ -414,6 +414,9 @@ html.has-tv-remote { overflow: hidden; }
 .tv-rem__acts { display: flex; gap: 10px; width: 100%; max-width: 360px; }
 .tv-rem__acts:empty { display: none; }
 .tv-rem__pp { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 50px; padding: 6px 12px; border-radius: var(--r-pill); background: var(--g-s4); font-size: 15px; font-weight: 600; line-height: 1.25; text-wrap: balance; transition: transform var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
+/* Up next has three to a row: each as wide as its words need, and a share of what is left. */
+.tv-rem__panel.is-upnext .tv-rem__acts { gap: 8px; }
+.tv-rem__panel.is-upnext .tv-rem__pp { flex-basis: auto; padding-inline: 8px; }
 @media (hover: hover) {
   .tv-rem__pp:hover { background: var(--g-s5); }
 }

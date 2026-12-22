@@ -6,9 +6,10 @@ talks to Plex. Every read is scoped to one username.
 
 from __future__ import annotations
 
+import json
 import math
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -465,16 +466,33 @@ def kept_show_places(
 ) -> dict[tuple[int, int], KeptProgress]:
     """*username*'s progress set aside from a show's evicted episodes, by (season, episode
     number), for episodes back in the library whose progress the scan has not given back yet."""
-    if not tvdb_id and not tmdb_id:
-        return {}
+    return kept_places_of(conn, username, [(tvdb_id, tmdb_id)])[0]
+
+
+def kept_places_of(
+    conn: sqlite3.Connection, username: str, shows: Sequence[tuple[int | None, int | None]]
+) -> list[dict[tuple[int, int], KeptProgress]]:
+    """``kept_show_places`` of each of *shows*, a TVDB and a TMDB id, read all at once."""
+    found: list[dict[tuple[int, int], KeptProgress]] = [{} for _ in shows]
+    by_tvdb: dict[int, list[int]] = {}
+    by_tmdb: dict[int, list[int]] = {}
+    for place, (tvdb_id, tmdb_id) in enumerate(shows):
+        if tvdb_id:
+            by_tvdb.setdefault(tvdb_id, []).append(place)
+        if tmdb_id:
+            by_tmdb.setdefault(tmdb_id, []).append(place)
+    if not by_tvdb and not by_tmdb:
+        return found
     rows = conn.execute(
         "SELECT rating_key, position_s, duration_s, watched, updated_at, seen_at, season_number,"
-        " episode_number FROM pruned_progress WHERE username = ? AND season_number IS NOT NULL"
-        " AND episode_number IS NOT NULL AND (tvdb_id = ? OR tmdb_id = ?) ORDER BY updated_at",
-        (username, tvdb_id or 0, tmdb_id or 0),
+        " episode_number, tvdb_id, tmdb_id FROM pruned_progress WHERE username = ?"
+        " AND season_number IS NOT NULL AND episode_number IS NOT NULL"
+        " AND (tvdb_id IN (SELECT value FROM json_each(?))"
+        " OR tmdb_id IN (SELECT value FROM json_each(?))) ORDER BY updated_at",
+        (username, json.dumps(list(by_tvdb)), json.dumps(list(by_tmdb))),
     )
-    return {
-        (row["season_number"], row["episode_number"]): KeptProgress(
+    for row in rows:
+        kept = KeptProgress(
             row["rating_key"],
             None,
             None,
@@ -484,8 +502,9 @@ def kept_show_places(
             row["updated_at"],
             row["seen_at"],
         )
-        for row in rows
-    }
+        for place in {*by_tvdb.get(row["tvdb_id"], ()), *by_tmdb.get(row["tmdb_id"], ())}:
+            found[place][row["season_number"], row["episode_number"]] = kept
+    return found
 
 
 def get_progress(
@@ -515,6 +534,21 @@ def show_progress(
         (username, show_rating_key),
     ).fetchall()
     return {row["rating_key"]: _row_to_progress(row) for row in rows}
+
+
+def progress_of_shows(
+    conn: sqlite3.Connection, username: str, show_rating_keys: Collection[str]
+) -> dict[str, dict[str, WatchProgress]]:
+    """``show_progress`` of each of the shows, read at once."""
+    found: dict[str, dict[str, WatchProgress]] = {key: {} for key in show_rating_keys}
+    rows = conn.execute(
+        f"SELECT {_COLUMNS} FROM watch_progress WHERE username = ?"  # nosec B608
+        " AND show_rating_key IN (SELECT value FROM json_each(?))",
+        (username, json.dumps(list(found))),
+    )
+    for row in rows:
+        found[row["show_rating_key"]][row["rating_key"]] = _row_to_progress(row)
+    return found
 
 
 def continue_watching(conn: sqlite3.Connection, username: str) -> list[ContinueCard]:

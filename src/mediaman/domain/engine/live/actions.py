@@ -12,6 +12,7 @@ from __future__ import annotations
 import functools
 import json
 import logging
+import os
 import re
 import sqlite3
 from collections.abc import Callable, Collection
@@ -20,6 +21,7 @@ from typing import TYPE_CHECKING
 
 from mediaman.domain.engine import config_store, failures, state
 from mediaman.domain.engine.api import (
+    STOPPED,
     UNWANTED,
     Added,
     AddOutcome,
@@ -34,6 +36,7 @@ from mediaman.domain.engine.api import (
     UnknownDownload,
     UnknownTitle,
 )
+from mediaman.domain.engine.clients.base import DownloadClientError
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.importing import cleanup
 from mediaman.domain.engine.importing.run import (
@@ -43,6 +46,7 @@ from mediaman.domain.engine.importing.run import (
     waits_for_disk,
 )
 from mediaman.domain.engine.library import store, wanted
+from mediaman.domain.engine.library.namesakes import NOT_THERE_SQL
 from mediaman.domain.engine.live import reads
 from mediaman.domain.engine.metadata.tmdb import TmdbError, TmdbNotFoundError
 from mediaman.domain.engine.reasons import plain_reason
@@ -62,7 +66,7 @@ RefreshTitle = Callable[
     [sqlite3.Connection, str, int, datetime, "RefreshSources"], "RefreshPlan | None"
 ]
 #: Removes cancelled jobs from the download client, on the connection of the thread that runs it.
-Removal = Callable[[sqlite3.Connection], None]
+Removal = Callable[[sqlite3.Connection], object]
 #: Starts a search a person asked for.
 Press = Callable[[Unit], object]
 #: Grabs the next release for a unit, or queues a search when none is taken. The ids are the
@@ -202,13 +206,17 @@ def _remove_jobs(
     client: DownloadClient,
     tracking_ids: list[str],
     mapper: PathMapper,
-) -> None:
+) -> bool:
+    """Remove each job with its folder; whether every one of them went."""
     removed = cleanup.remove_jobs(client, tracking_ids, mapper=mapper, titles=folder_owners(conn))
+    all_gone = True
     for tracking, done in removed.items():
         if done.outcome not in (cleanup.Outcome.REMOVED, cleanup.Outcome.ALREADY_GONE):
+            all_gone = False
             logger.warning(
                 "the job %s was kept after its grab was cancelled: %s", tracking, done.detail
             )
+    return all_gone and bool(tracking_ids)
 
 
 def _download(conn: sqlite3.Connection, ref: str, *, kept: bool = False) -> sqlite3.Row:
@@ -255,14 +263,38 @@ def remove_kept(
     now: datetime,
     client: DownloadClient | None,
     mapper: PathMapper,
-) -> None:
-    """Drop this kept download with its folder. Where the client lists it no more, the watcher
-    removes the folder."""
+) -> bool:
+    """Drop this kept download with its folder; whether the folder has gone now. Where the
+    client lists it no more, the folder is left to the watcher and this is False."""
     _require_on(mode)
     row = _download(conn, ref, kept=True)
+    removals: list[Removal] = []
     _stop_grabs(
-        conn, [row["id"]], now.isoformat(), "removed by request", client=client, mapper=mapper
+        conn,
+        [row["id"]],
+        now.isoformat(),
+        "removed by request",
+        client=client,
+        mapper=mapper,
+        later=removals.append,
     )
+    gone = [removal(conn) for removal in removals]
+    return gone == [True] and not _left_on_disk(client, row["release_title"], mapper)
+
+
+def _left_on_disk(client: DownloadClient | None, name: str, mapper: PathMapper) -> bool:
+    """Whether a folder of this release is still in one of the client's category folders, or
+    that cannot be told. A job the client lists no more takes no folder with it."""
+    if client is None or any(c in name for c in "/\\\0") or name in ("", ".", ".."):
+        return True
+    try:
+        return any(
+            os.path.isdir(mapper.map(f"{category.dest_dir.rstrip('/')}/{name}"))
+            for category in client.categories()
+            if category.dest_dir.strip()
+        )
+    except (DownloadClientError, ValueError):
+        return True
 
 
 def retry(
@@ -273,21 +305,22 @@ def retry(
     now: datetime,
     client: DownloadClient | None,
     mapper: PathMapper,
-    next_release: NextRelease,
+    next_release: NextRelease | None,
     later: Callable[[Removal], None] | None = None,
     disk_missing: Callable[[str], str | None] = lambda _ref: None,
 ) -> str | None:
     """Stop this download, blocklist its release with its twins and fetch the next one for each
-    season or movie it was for. Nothing is counted as a failure. Returns the new download's
-    ref, None when nothing was taken (the unit is searched for then).
+    season or movie it was for, unless *next_release* is None. Nothing is counted as a failure.
+    Returns the new download's ref, None when nothing was taken (the unit is searched for
+    then).
 
-    One held because a disk is away is left as it is, since nothing is wrong with its release:
-    *disk_missing* says what it still lacks (Watcher.disk_missing). While that is a disk this
-    raises ``EngineUnavailable`` with words for a person; once nothing is, the download goes
-    on and its own ref is returned."""
+    One held because a disk is away is left as it is unless it is only to go, since nothing is
+    wrong with its release: *disk_missing* says what it still lacks (Watcher.disk_missing). While
+    that is a disk this raises ``EngineUnavailable`` with words for a person; once nothing is, the
+    download goes on and its own ref is returned."""
     _require_on(mode)
     row = _download(conn, ref)
-    if waits_for_disk(row["state"], row["last_error"]):
+    if next_release and waits_for_disk(row["state"], row["last_error"]):
         missing = disk_missing(ref)
         if missing is None:
             missing = str(row["last_error"])
@@ -303,7 +336,12 @@ def retry(
     entries = failures._blocklist_entries(conn, row)
     # Why it was held says whether what was posted is bad; otherwise only that it was refused.
     held_as = row["last_error"] if row["state"] == "held" else None
-    reason = held_as if held_as in failures.PROVED_BAD else state.TRIED_ANOTHER
+    # Not TRIED_ANOTHER where nothing follows: that says a person waits for another copy.
+    said = state.TRIED_ANOTHER if next_release else STOPPED
+    reason = held_as if held_as in failures.PROVED_BAD else said
+    # What a drop with no next brings of what is missing may be the only copy of it.
+    if not next_release and held_as not in failures.PROVED_BAD and _brings_missing(conn, row["id"]):
+        entries = []
     # Blocklisted first, so a stop from here on cannot leave the release free to be taken again.
     added = []
     for entry in entries:
@@ -334,7 +372,7 @@ def retry(
         conn,
         [row["id"]],
         stamp,
-        state.TRIED_ANOTHER,
+        said,
         client=client,
         mapper=mapper,
         later=later,
@@ -343,6 +381,9 @@ def retry(
         # An import took it meanwhile: what it holds is wanted after all.
         state.remove_blocklist(conn, row["kind"], row["title_id"], added)
         raise AlreadyImporting(f"{ref} is being imported")
+    if next_release is None:
+        wanted.stop_upgrades(conn, row["id"])
+        return None
     replacing: frozenset[int] = frozenset()
     if row["origin"] == "upgrade":
         # A download that also brought something missing was no swap of the rest.
@@ -357,6 +398,21 @@ def retry(
             _search_again(conn, unit, stamp)
         fetched = fetched or _active_ref(conn, unit)
     return fetched
+
+
+def _brings_missing(conn: sqlite3.Connection, grab_id: int) -> bool:
+    """Whether the download is for anything that has no file of its own."""
+    return (
+        conn.execute(
+            "SELECT 1 FROM engine_grab_items i"
+            " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
+            " LEFT JOIN engine_movies m ON m.id = i.movie_id"
+            " WHERE i.grab_id = ? AND (COALESCE(e.file_id, m.file_id) IS NULL"
+            f" OR e.file_id IN ({NOT_THERE_SQL})) LIMIT 1",
+            (grab_id,),
+        ).fetchone()
+        is not None
+    )
 
 
 def _search_again(conn: sqlite3.Connection, unit: Unit, now: str) -> None:
@@ -404,9 +460,10 @@ def set_wanted(
     press: Press,
     client: DownloadClient | None,
     mapper: PathMapper,
+    search: bool = True,
 ) -> None:
-    """Want it again (clearing an eviction, forgetting failed searches, and searching at once)
-    or stop wanting it and cancel its downloads not yet importing."""
+    """Want it again (clearing an eviction, forgetting failed searches, and searching at once
+    unless *search* is False) or stop wanting it and cancel its downloads not yet importing."""
     _require_on(mode)
     row = _tracked(conn, key)
     stamp = now.isoformat()
@@ -416,13 +473,21 @@ def set_wanted(
             wanted.redownload(conn, "movie", row["id"], now=stamp)
         else:
             wanted.redownload_series(conn, row["id"], seasons, stamp)
-        _press(press, _units(key, row, scope))
+        state.unblock_reason(conn, key.kind, row["id"], STOPPED)
+        if search:
+            _press(press, _units(key, row, scope))
         return
     _scope(conn, key, row, seasons, specials=True)
     grabs = wanted.unmonitor(
         conn, _STORE_KIND[key.kind], row["id"], None if key.kind == "movie" else seasons, stamp
     )
     _stop_grabs(conn, grabs, stamp, UNWANTED, client=client, mapper=mapper)
+
+
+def unfollow(conn: sqlite3.Connection, mode: EngineMode, key: TitleKey) -> None:
+    """Stop wanting the seasons the source adds later to a show."""
+    _require_on(mode)
+    wanted.unfollow(conn, _tracked(conn, key)["id"])
 
 
 def set_episodes_wanted(
@@ -436,9 +501,10 @@ def set_episodes_wanted(
     press: Press,
     client: DownloadClient | None,
     mapper: PathMapper,
+    search: bool = True,
 ) -> None:
-    """Want these episodes alone of their seasons and search at once, or stop wanting them
-    and cancel each download every episode of which is now unwanted."""
+    """Want these episodes alone of their seasons and search at once unless *search* is False,
+    or stop wanting them and cancel each download every episode of which is now unwanted."""
     _require_on(mode)
     if key.kind == "movie":
         raise ValueError("a movie has no episodes")
@@ -452,7 +518,9 @@ def set_episodes_wanted(
     except wanted.SeasonEvicted as exc:
         raise Evicted(str(exc)) from None
     if wanted_now:
-        _press(press, _units(key, row, {e.season for e in episodes}))
+        state.unblock_reason(conn, key.kind, row["id"], STOPPED)
+        if search:
+            _press(press, _units(key, row, {e.season for e in episodes}))
         return
     stamp = now.isoformat()
     _stop_grabs(conn, grabs, stamp, UNWANTED, client=client, mapper=mapper)
@@ -481,16 +549,29 @@ def add_title(
         row, created = _create(conn, key, seasons, anime, now, sources, refresh_title)
     scope = _scope(conn, key, row, seasons, specials=seasons is not None)
     outcome = AddOutcome.ADDED if created else _outcome(conn, key, row, scope)
+    followed = not created and _is_followed(conn, key)
     if key.kind == "movie":
         wanted.want(conn, "movie", row["id"])
     else:
         wanted.want(conn, "series", row["id"], scope, follow=seasons is None)
         if follow:
             wanted.follow_later(conn, row["id"])
+    if outcome is not AddOutcome.ALREADY_TRACKED:
+        state.unblock_reason(conn, key.kind, row["id"], STOPPED)
     title = reads.title_for(conn, key.kind, tmdb_id=key.tmdb_id)
     assert title is not None  # it was found or created above
     _press(press, _units(key, row, _unevicted(conn, key, row, scope)))
-    return Added(title, outcome)
+    return Added(title, outcome, _is_followed(conn, key) and not followed)
+
+
+def _is_followed(conn: sqlite3.Connection, key: TitleKey) -> bool:
+    """Whether the seasons the source adds later to a show are wanted."""
+    if key.kind == "movie":
+        return False
+    row = conn.execute(
+        "SELECT monitor_new FROM engine_series WHERE tmdb_id = ?", (key.tmdb_id,)
+    ).fetchone()
+    return row is not None and row["monitor_new"] != "none"
 
 
 def _outcome(
