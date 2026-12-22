@@ -1,4 +1,5 @@
-"""Quality & Files' lists — episodes to check, turned down, finished downloads — run under node
+"""Quality & Files' lists — episodes to check, turned down, finished downloads — and its folder
+block, run under node
 against a small fake DOM, over the page's real core."""
 
 from __future__ import annotations
@@ -144,6 +145,15 @@ def test_a_folder_is_added_only_as_whole_paths_the_server_can_find() -> None:
         "local_prefix": "/data/done",
     }
     assert got["left"] == ""
+
+
+def test_a_typed_folder_is_taken_only_once_the_server_finds_it() -> None:
+    got = _run("folderAdd")
+
+    assert got["nowhere"]["chosen"] is None and "can’t find that folder" in got["nowhere"]["said"]
+    assert got["asleep"]["chosen"] is None and "didn’t answer" in got["asleep"]["said"]
+    assert got["dots"]["chosen"] is None and "“..”" in got["dots"]["said"]
+    assert got["there"] == {"said": "", "chosen": "/media/films"}
 
 
 def test_with_no_download_client_there_is_a_way_to_add_one_and_no_form() -> None:

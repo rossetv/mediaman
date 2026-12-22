@@ -1,5 +1,5 @@
-// Runs Quality & Files' three list views over its real core.js against the small fake DOM and
-// prints one scenario's outcome as JSON. Usage: node settings_files_lists_harness.js <scenario>
+// Runs Quality & Files' three list views and its folder block over its real core.js against the
+// small fake DOM and prints one scenario's outcome as JSON. Usage: node settings_files_lists_harness.js <scenario>
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -7,8 +7,9 @@ const vm = require('vm');
 const { Node, makeDocument, build, click, fire, settle } = require('./fake_dom.js');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
-const SCRIPTS = ['core/later.js', 'settings/views.js', 'settings/files/core.js',
-  'settings/files/doubts.js', 'settings/files/turned.js', 'settings/files/paths.js'];
+const SCRIPTS = ['core/later.js', 'settings/views.js', 'settings/files/core.js', 'settings/files/effect.js',
+  'settings/files/home.js', 'settings/files/folders.js', 'settings/files/doubts.js', 'settings/files/turned.js',
+  'settings/files/paths.js'];
 const SETTLE = '/api/engine/numbering-review/settle';
 
 /* The fake DOM builds no markup from text, and the views are drawn that way. */
@@ -364,6 +365,28 @@ const scenarios = {
   },
 
   /* ── Finished downloads ── */
+
+  async folderAdd() {
+    const look = (where) => 'GET /api/engine/folder?path=' + encodeURIComponent(where);
+    const p = await page('settings/files', { libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: null }],
+      found: [] }, {
+      [look('/media/nowhere')]: { ok: true, found: false },
+      [look('/media/asleep')]: { ok: true, found: null },
+      [look('/media/films')]: { ok: true, found: true },
+    });
+    p.F.register('library', { title: () => '', draw: (v) => v.body.appendChild(p.F.folderBlock('1', true).el) });
+    await p.go('settings/files/library-1');
+    const input = p.top().querySelector('input');
+    const add = async (where) => {
+      input.value = where;
+      fire(p.doc, p.top().querySelector('form'), 'submit');
+      await settle();
+      const err = p.top().querySelector('.stxf-err');
+      return { said: err.hidden ? '' : err.textContent, chosen: p.F.library('1').new_folder || null };
+    };
+    return { nowhere: await add('/media/nowhere'), asleep: await add('/media/asleep'), dots: await add('/media/../films'),
+      there: await add('/media/films/') };
+  },
 
   async pathsRemove() {
     const mapping = { id: 3, client_id: 1, client: 'NZBGet', remote_prefix: '/downloads/done', local_prefix: '/data/done', exists: true };

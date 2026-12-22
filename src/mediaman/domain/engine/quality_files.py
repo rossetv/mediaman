@@ -142,6 +142,15 @@ def _look(conn: sqlite3.Connection, keys: Iterable[str]) -> dict[str, Any]:
     return _disk_reads.read_all(dict.fromkeys(keys), lambda key: _read_folder(key, delete_roots))
 
 
+def typed_folder(conn: sqlite3.Connection, path: str) -> bool | None:
+    """Whether a save would find a folder at a typed *path*; None when its disk does not answer."""
+    if not path.startswith("/") or ".." in path.split("/") or any(ord(c) < 32 for c in path):
+        return False
+    path = os.path.normpath(path)
+    facts = _look(conn, [path])[path]
+    return None if facts is None else bool(facts["exists"])
+
+
 def is_folder(conn: sqlite3.Connection, path: str) -> bool:
     """Whether *path* is a folder here; no for one whose disk does not answer."""
     facts = _look(conn, [path])[path]
@@ -636,11 +645,7 @@ def save(
                 f"root folder must be an absolute path: {path!r}",
                 library=entry["plex_library_id"],
             )
-        if (
-            not path.startswith("/")
-            or any(ord(c) < 32 for c in path)
-            or not is_folder(conn, os.path.normpath(path))
-        ):
+        if not typed_folder(conn, path):
             raise Refused(
                 "not_a_folder",
                 "mediaman can’t find that folder.",

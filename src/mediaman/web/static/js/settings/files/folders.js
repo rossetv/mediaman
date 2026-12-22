@@ -1,7 +1,7 @@
 /**
  * settings/files/folders.js — the folder a library's new titles go to: the one in use with its
- * room and what is wrong with it, the others to choose from and a path typed by hand. A folder
- * chosen here is only added by the save, which is also when the server looks for it.
+ * room and what is wrong with it, the others to choose from and a path typed by hand. A typed
+ * folder is looked for before it is taken; the save adds it.
  *
  *   F.folderBlock(libraryId, open) → {el, sync(), refused(message)}
  */
@@ -31,6 +31,7 @@
   function typed(text, kind) {
     var path = text.trim().replace(/(.)\/+$/, '$1');
     if (path.charAt(0) !== '/') return { error: 'Type the whole path, starting with a slash.' };
+    if (/\/\.\.(\/|$)/.test(path)) return { error: 'Type the path without “..” in it.' };
     var roots = kept().map(function (r) { return { path: r.path, kind: r.kind, id: r.id }; }).concat(
       F.draft.libraries.filter(function (l) { return l.new_folder; }).map(function (l) {
         return { path: l.new_folder, kind: l.kind, id: null };
@@ -143,6 +144,8 @@
     var list = el.querySelector('.stxf-folders');
     var form = el.querySelector('form');
     var input = form.querySelector('input');
+    var addButton = form.querySelector('button');
+    var looking = false;
     var error = el.querySelector('.stxf-err');
     var drawn = {};
 
@@ -215,13 +218,45 @@
       var next = all[(all.indexOf(document.activeElement) + by + all.length) % all.length];
       if (next) next.focus();
     });
+    function refuse(message) {
+      say(message);
+      input.focus();
+    }
+
+    /* The server looks for a folder that is new to the page, so a wrong one is said here and not
+       at the save. */
+    function look(path) {
+      var text = input.value;
+      function done() {
+        looking = false;
+        addButton.disabled = false;
+        addButton.textContent = 'Add';
+      }
+      looking = true;
+      addButton.disabled = true;
+      addButton.innerHTML = '<span class="btn-spinner"></span>Add';
+      MM.api.get('/api/engine/folder?path=' + encodeURIComponent(path)).then(function (got) {
+        done();
+        // Left, or typed over, while it was looked for.
+        if (!el.isConnected || !F.library(id) || input.value !== text) return;
+        if (got.found) choose({ path: path });
+        else {
+          refuse(got.found === null ? 'That disk didn’t answer, so mediaman can’t look for the folder. Try again.'
+            : 'mediaman can’t find that folder. Check the path, and that it is there on the server.');
+        }
+      }, function () {
+        done();
+        refuse('mediaman didn’t answer. Try again.');
+      });
+    }
+
     form.addEventListener('submit', function (e) {
       e.preventDefault();
+      if (looking) return;
       var read = typed(input.value, F.libs.rulesKind(F.library(id).kind));
-      if (read.error) {
-        say(read.error);
-        input.focus();
-      } else choose(read);
+      if (read.error) refuse(read.error);
+      else if (read.root !== undefined) choose(read);
+      else look(read.path);
     });
     input.addEventListener('input', function () { say(''); });
     el.querySelector('[data-state]').addEventListener('click', function (e) {

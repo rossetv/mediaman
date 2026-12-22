@@ -3,6 +3,7 @@ rules that are in use."""
 
 from __future__ import annotations
 
+import threading
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -12,6 +13,7 @@ from mediaman.domain.engine import quality_files
 from mediaman.domain.engine.library import store, wanted
 from mediaman.platform.db.engine_schema import DEFAULT_PROFILE_NAMES
 from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER
+from mediaman.platform.storage import disk_reads
 from mediaman.web.routes.settings import router
 
 NOW = "2026-01-01T12:00:00+00:00"
@@ -296,6 +298,25 @@ def test_the_default_rules_stay_when_the_last_library_leaves_them(api, conn, sha
     assert resp.status_code == 200, resp.text
     # setup finds them by name
     assert shared["both"] in _rules(conn)
+
+
+def test_a_typed_folder_is_looked_for_before_it_is_saved(api, conn, tmp_path, monkeypatch):
+    def found(path):
+        return api.get("/api/engine/folder", params={"path": path}).json()["found"]
+
+    assert found(str(tmp_path)) is True
+    assert found(str(tmp_path / "nowhere")) is False
+    assert found(f"{tmp_path}/sub/..") is False  # a save refuses it
+
+    release = threading.Event()
+    monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.05)
+    monkeypatch.setattr(quality_files, "_read_folder", lambda *_: release.wait(5))
+    try:
+        # A disk that does not answer is said to be that, not a folder that is missing.
+        assert found(str(tmp_path / "asleep")) is None
+    finally:
+        release.set()
+        quality_files._disk_reads.reset()
 
 
 def test_one_save_counts_as_one_change_and_the_limit_says_how_long_to_wait(api, conn):
