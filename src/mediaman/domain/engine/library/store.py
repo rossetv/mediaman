@@ -998,10 +998,14 @@ def refresh_episodes(
             ):
                 sets["monitored"] = 1
             sets["gone_from_source_at"] = None
-            conn.execute(
-                f"UPDATE engine_episodes SET {', '.join(f'{k} = ?' for k in sets)} WHERE id = ?",
-                (*sets.values(), row["id"]),
-            )
+            # Only what differs, so a long show's refresh does not write every row of it.
+            sets = {k: v for k, v in sets.items() if row[k] != v}
+            if sets:
+                columns = ", ".join(f"{k} = ?" for k in sets)
+                conn.execute(
+                    f"UPDATE engine_episodes SET {columns} WHERE id = ?",
+                    (*sets.values(), row["id"]),
+                )
         for row in rows:
             if row["id"] in ambiguous:
                 _flag_shared(conn, row, items)
