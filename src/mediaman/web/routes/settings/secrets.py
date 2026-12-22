@@ -79,6 +79,7 @@ ALL_KEYS: frozenset[str] = (SECRET_FIELDS - _KEPT_SECRETS) | frozenset(
         "keep_signed_in",
         "setup_skipped",
         "setup_finished",
+        "overview_hidden",
     }
 )
 

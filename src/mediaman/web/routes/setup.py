@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+import threading
 from typing import Annotated, cast
 
 import bcrypt
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, ConfigDict, Field
@@ -25,14 +26,15 @@ from mediaman.domain.auth._password_hash_helpers import (
 )
 from mediaman.domain.auth.middleware import (
     LANDING_PATH,
+    get_current_admin,
     get_optional_user_from_token,
     resolve_admin_page_session,
 )
 from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.auth.password_policy import password_issues
-from mediaman.domain.auth.reauth import grant_recent_reauth
+from mediaman.domain.auth.reauth import grant_recent_reauth, has_recent_reauth
 from mediaman.domain.auth.session_store import create_session, keep_signed_in, remembered_until
-from mediaman.domain.setup import code, guard
+from mediaman.domain.setup import code, guard, state
 from mediaman.domain.setup.guard import Refusal
 from mediaman.domain.setup.progress import read_progress
 from mediaman.platform.db import get_db
@@ -42,14 +44,17 @@ from mediaman.shared.settings_reader import get_string_setting
 from mediaman.shared.time import now_iso
 from mediaman.web.cookies import is_request_secure, read_session_token, set_session_cookie
 from mediaman.web.models._common import _MAX_PASSWORD_LEN
+from mediaman.web.repository.settings import write_settings
 from mediaman.web.responses import respond_err, respond_ok
-from mediaman.web.routes import setup_import
+from mediaman.web.routes import setup_import, setup_libraries
+from mediaman.web.routes.setup_plex import _reauth_required
 from mediaman.web.routes.users.passwords import rules_of
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
 router.include_router(setup_import.router)
+router.include_router(setup_libraries.router)
 
 #: Every step of the page, in order. ``source``, bringing a library in, is not counted by
 #: ``read_progress``, so an install set up before it was offered has nothing new left to do.
@@ -82,6 +87,8 @@ _HOST_MESSAGE = (
 )
 
 _LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
+#: Held while setup is finished, so that of two presses one does it and the other finds it done.
+_finish_lock = threading.Lock()
 
 
 class _CodeBody(BaseModel):
@@ -93,6 +100,10 @@ class _AccountBody(_CodeBody):
     username: Annotated[str, Field(max_length=64)]
     password: Annotated[str, Field(max_length=_MAX_PASSWORD_LEN)]
     remember: bool = False
+
+
+class _NoBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
 
 def _cookie_kept(request: Request) -> bool:
@@ -122,14 +133,15 @@ def _refused(why: Refusal) -> Response:
 
 def _checked_code(request: Request, typed: str) -> Response | None:
     """None when *typed* is the live code, otherwise the answer that says why not."""
-    result = code.check(typed, get_client_ip(request, quiet=True))
+    address = get_client_ip(request, quiet=True)
+    result = code.check(typed, address)
     if result == "ok":
         return None
     if result == "spent":
         return _refused("spent")
     if result == "slow":
-        return respond_err("too_many_tries", status=429)
-    return respond_err("wrong_code", status=400, tries_left=code.tries_left())
+        return respond_err("too_many_tries", status=429, retry_after=code.retry_after(address))
+    return respond_err("wrong_code", status=400, tries_left=code.tries_left(address))
 
 
 def _create_first_admin(conn: sqlite3.Connection, username: str, password: str, ip: str) -> bool:
@@ -167,8 +179,9 @@ def setup_state(request: Request) -> Response:
 
     ``refused`` says why an account cannot be made from here now (``taken``, ``away``,
     ``closed``, ``spent``), or is null when it can; opened by a name not allowed, the answer
-    is a 403 ``host`` refusal instead. ``progress`` and ``source`` (how the library step was
-    answered: ``arr``, ``plex``, ``empty``, or null) are there for an admin only.
+    is a 403 ``host`` refusal instead. An admin is also told what each part of setup has, and
+    ``source``, how the library question was answered (``arr``, ``plex``, ``plex_pending``,
+    ``empty`` or null).
     """
     conn = get_db()
     why = guard.refusal(conn, request)
@@ -182,10 +195,11 @@ def setup_state(request: Request) -> Response:
         "cookie_kept": _cookie_kept(request),
         "admin": False,
     }
-    if _signed_in_admin(request, conn) is not None:
-        data["admin"] = True
-        data["progress"] = read_progress(conn)
-        data["source"] = get_string_setting(conn, setup_import.SOURCE_KEY) or None
+    username = _signed_in_admin(request, conn)
+    if username is not None:
+        source = get_string_setting(conn, setup_import.SOURCE_KEY) or None
+        data.update(state.read_state(conn, username, source))
+        data["admin"], data["source"] = True, source
     return respond_ok(data)
 
 
@@ -258,6 +272,69 @@ def setup_account(request: Request, body: _AccountBody) -> Response:
         response, token, secure=is_request_secure(request), ends_at=remembered_until(conn, token)
     )
     return response
+
+
+def _let_waiting_moves_go() -> None:
+    """Stop any move still being checked or waiting to be applied, so its keys are let go."""
+    with setup_import._jobs_lock:
+        for job in setup_import._jobs.values():
+            if job.kind == "arr" and job.state in ("running", "ready"):
+                job.ask_to_stop()
+
+
+def _read_plex_if_due(
+    request: Request, conn: sqlite3.Connection, admin: str, session_token: str | None
+) -> str | None:
+    """Start reading Plex into the library where finishing setup calls for it: the job's id."""
+    source = get_string_setting(conn, setup_import.SOURCE_KEY) or None
+    if not state.reading_due(conn, source):
+        _let_waiting_moves_go()
+        return None
+    ip = get_client_ip(request)
+    try:
+        return setup_import.start_reading(request.app, admin, session_token, ip)
+    # rationale: Plex's client raises many types, and their text can hold the token.
+    except Exception as exc:
+        # Setup still finishes where the reading is noted as owed, as when Plex is off for now.
+        if get_string_setting(conn, setup_import.SOURCE_KEY) != setup_import.PENDING:
+            raise
+        logger.warning("setup.reading_not_started error=%s", type(exc).__name__)
+        return None
+
+
+@router.post("/api/setup/finish")
+def finish_setup(
+    request: Request,
+    body: _NoBody,
+    admin: str = Depends(get_current_admin),
+    session_token: str | None = Depends(read_session_token),
+) -> Response:
+    """End setup for good: ``job`` is the id of the reading of Plex this started, or null.
+
+    What is owed is written before ``setup_finished``, so a failure or a restart between the
+    two leaves setup unfinished and finishing again does the rest.
+    """
+    conn = get_db()
+    if not has_recent_reauth(conn, session_token, admin):
+        return _reauth_required()
+    with _finish_lock:
+        if read_progress(conn)["finished"]:
+            return respond_ok({"job": None})
+        job = _read_plex_if_due(request, conn, admin, session_token)
+        write_settings(
+            conn,
+            body_dict={"setup_finished": True},
+            allowed_keys=("setup_finished",),
+            secret_key=request.app.state.config.secret_key,
+            now=now_iso(),
+            audit={
+                "event": "settings.write",
+                "actor": admin,
+                "ip": get_client_ip(request),
+                "detail": {"keys": ["setup_finished"], "via": "setup"},
+            },
+        )
+    return respond_ok({"job": job})
 
 
 def _render(request: Request, step: str, single: bool, status: int = 200) -> Response:

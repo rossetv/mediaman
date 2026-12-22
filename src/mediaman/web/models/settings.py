@@ -278,6 +278,10 @@ class SettingsUpdate(BaseModel):
         list[Literal["apps", "email", "address"]] | None, Field(max_length=3)
     ] = None
     setup_finished: bool | None = None
+    # What of Overview's "When you like" the admin said they do not need.
+    overview_hidden: Annotated[
+        list[Literal["email", "address", "delete"]] | None, Field(max_length=3)
+    ] = None
 
     # Never stored or read: a settings page left open from an earlier version still sends them.
     older_tvs_enabled: bool | None = None

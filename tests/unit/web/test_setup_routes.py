@@ -173,7 +173,7 @@ def test_state_says_when_the_session_cookie_would_be_dropped(client, setup_code,
 def test_a_wrong_code_says_how_many_tries_are_left(client, setup_code):
     resp = client.post("/api/setup/code", json={"code": "NOTTHEONE"})
     assert resp.status_code == 400
-    assert resp.json()["tries_left"] == code.MAX_WRONG - 1
+    assert resp.json()["tries_left"] == code.MAX_WRONG_PER_ADDRESS - 1
 
 
 def test_the_right_code_is_accepted_however_it_is_typed(client, setup_code):

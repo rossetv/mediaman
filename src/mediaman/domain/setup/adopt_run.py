@@ -1,19 +1,21 @@
-"""Bring the movies and shows Plex already holds into the engine's library, on first run.
+"""The libraries setup connects, and bringing what Plex holds into the engine's library.
 
-Three steps, each its own function so a route can call them in turn:
+Each step is its own function so a route can call them in turn:
 
+* ``library_choices`` offers each film and show library Plex lists, with its kind and folder.
+* ``save_libraries`` keeps the person's choice: which are on, and each one's folder and kind.
+  ``prepare`` does the folder and kind alone, checked as the engine's settings page checks them.
 * ``suggest_libraries`` offers, for each Plex library the install scans, the kind of title it
   holds, read from what the library sync stored, and the folder Plex lists for it.
-* ``prepare`` turns the person's choices into root folders and library settings, checked as the
-  engine's settings page checks them.
 * ``run`` adopts the titles, reporting progress, and answers with a short summary.
 
-All of it writes only the engine's library tables. Nothing is sent to a download client, no
-media file is moved and nothing is written to Plex, whatever the engine's mode.
+All of it writes only settings and the engine's library tables. Nothing is sent to a download
+client, no media file is moved and nothing is written to Plex, whatever the engine's mode.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import posixpath
@@ -27,12 +29,13 @@ from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.library import store
 from mediaman.platform.db import write_transaction
 from mediaman.platform.db.engine_schema import DEFAULT_PROFILE_NAMES
+from mediaman.shared.audit import security_event_or_raise
 from mediaman.shared.settings_reader import get_setting
 from mediaman.shared.time import now_iso
 
 if TYPE_CHECKING:
     from mediaman.domain.engine.metadata.tmdb import TmdbMetadataClient
-    from mediaman.domain.library.metadata.plex import PlexClient
+    from mediaman.domain.library.metadata.plex import PlexClient, PlexLibrarySection
 
 #: ``progress(phase, done, total)``: the phase is ``"sync"`` or ``"adopt"``.
 Progress = Callable[[str, int, int], None]
@@ -41,11 +44,16 @@ Progress = Callable[[str, int, int], None]
 SKIPPED_LISTED = 50
 
 _KINDS = ("movie", "tv", "anime")
+#: The kinds of Plex library mediaman files titles into, and the kind of each unless said.
+_KIND_OF_PLEX_TYPE = {"movie": "movie", "show": "tv"}
+#: What a library first set up here follows by itself: new episodes of shows and no films, so
+#: that reading it in fetches nothing it already holds and nothing old.
+_FOLLOWED = {"movie": "none", "tv": "future", "anime": "future"}
 _SYNCED_KEY = "setup_synced_plex_libraries"
 _LOCATIONS_KEY = "setup_plex_locations"
 
 
-def _chosen_libraries(conn: sqlite3.Connection) -> list[str]:
+def chosen_libraries(conn: sqlite3.Connection) -> list[str]:
     """The Plex libraries the install scans, by id."""
     parsed = get_setting(conn, "plex_libraries", default=[])
     return [str(v) for v in parsed] if isinstance(parsed, list) else []
@@ -94,7 +102,7 @@ def _locations(conn: sqlite3.Connection) -> dict[str, list[str]]:
 def _remember_locations(conn: sqlite3.Connection, sections: list[Any]) -> None:
     """Keep the folders Plex lists for each chosen library; one Plex no longer lists has none."""
     listed = {str(s["id"]): list(s.get("folders") or []) for s in sections}
-    folders = {lib: listed.get(lib, []) for lib in _chosen_libraries(conn)}
+    folders = {lib: listed.get(lib, []) for lib in chosen_libraries(conn)}
     with write_transaction(conn):
         conn.execute(
             "INSERT INTO settings (key, value, encrypted, updated_at) VALUES (?, ?, 0, ?)"
@@ -129,7 +137,7 @@ def suggest_libraries(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     """
     locations = _locations(conn)
     suggestions = []
-    for library in _chosen_libraries(conn):
+    for library in chosen_libraries(conn):
         kind = _library_kind(conn, library)
         if kind is None:
             continue
@@ -145,36 +153,73 @@ def suggest_libraries(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     return suggestions
 
 
+class Refused(ValueError):
+    """A choice of libraries nothing is stored of: *code* says why, *library* at which one."""
+
+    def __init__(self, code: str, message: str, library: str | None = None) -> None:
+        super().__init__(message)
+        self.code, self.library = code, library
+
+
+def _is_folder(path: str) -> bool:
+    return os.path.isdir(path)
+
+
+def _clean_folder(folder: str) -> str:
+    return "/" + "/".join(p for p in folder.split("/") if p not in ("", "."))
+
+
 def _check_choice(choice: dict[str, Any], seen: set[str]) -> tuple[str, str, str]:
     if not isinstance(choice, dict):
-        raise ValueError("Each choice needs a Plex library.")
+        raise Refused("bad_choice", "Each choice needs a Plex library.")
     library = str(choice.get("plex_library") or "")
     kind = choice.get("kind")
     folder = choice.get("folder")
     if not library or len(library) > 64:
-        raise ValueError("Each choice needs a Plex library.")
+        raise Refused("bad_choice", "Each choice needs a Plex library.")
     if library in seen:
-        raise ValueError("A Plex library can be chosen only once.")
+        raise Refused("bad_choice", "A Plex library can be chosen only once.", library)
     if kind not in _KINDS:
-        raise ValueError("Choose whether the library holds movies, TV or anime.")
+        raise Refused(
+            "bad_choice", "Choose whether the library holds movies, TV or anime.", library
+        )
     if not isinstance(folder, str) or not folder.startswith("/"):
-        raise ValueError("Give the full folder, starting with /.")
-    if not os.path.isdir(folder):
-        raise ValueError(f"The folder {folder} does not exist where mediaman runs.")
+        raise Refused("no_folder", "Give the full folder, starting with /.", library)
+    # A name the engine never stores as a folder is refused here, as one that is not there.
+    unstorable = ".." in folder.split("/") or "\\" in folder or not folder.isprintable()
+    if unstorable or not _is_folder(folder):
+        raise Refused(
+            "not_a_folder", f"The folder {folder} does not exist where mediaman runs.", library
+        )
     seen.add(library)
     return library, kind, folder
 
 
-def _root_for(conn: sqlite3.Connection, kind: str, folder: str, now: str) -> int:
+def _checked(choices: Iterable[dict[str, Any]]) -> list[tuple[str, str, str]]:
+    seen: set[str] = set()
+    checked = [_check_choice(c, seen) for c in choices]
+    if not checked:
+        raise Refused("none", "Choose at least one library.")
+    return checked
+
+
+def _root_for(conn: sqlite3.Connection, library: str, kind: str, folder: str, now: str) -> int:
     """The id of the root folder at *folder*, made if need be; it must suit the library's kind."""
     suits = {"movie"} if kind == "movie" else {"tv", "anime"}
-    clean = "/" + "/".join(p for p in folder.split("/") if p not in ("", "."))
+    clean = _clean_folder(folder)
     for root in store.list_root_folders(conn):
         if root["path"].rstrip("/") == clean.rstrip("/"):
             if root["kind"] not in suits:
-                raise ValueError(f"The folder {folder} is already set up for another kind.")
+                raise Refused(
+                    "other_kind",
+                    f"The folder {folder} is already set up for another kind.",
+                    library,
+                )
             return int(root["id"])
-    return store.add_root_folder(conn, kind, folder, now)
+    try:
+        return store.add_root_folder(conn, kind, folder, now)
+    except ValueError as exc:  # the path is checked already: it overlaps another root folder
+        raise Refused("overlap", str(exc), library) from None
 
 
 def _default_profile(conn: sqlite3.Connection, kind: str) -> int | None:
@@ -197,39 +242,140 @@ def prepare(conn: sqlite3.Connection, choices: Iterable[dict[str, Any]]) -> None
     A choice is ``{"plex_library", "kind", "folder"}`` with kind ``movie``, ``tv`` or ``anime``;
     the folder must exist where mediaman runs. A library that has settings keeps its profile and
     monitoring, a missing profile too; only its kind and folder change. A new library is given the
-    default profile of its kind, as is one whose profile does not suit its new kind. Raises
-    ValueError, in plain words, for a choice the engine's settings would refuse.
+    default profile of its kind, as is one whose profile does not suit its new kind, and follows
+    only the new episodes of shows. Raises
+    Refused, a ValueError in plain words, for a choice the engine's settings would refuse.
     """
-    seen: set[str] = set()
-    checked = [_check_choice(c, seen) for c in choices]
-    if not checked:
-        raise ValueError("Choose at least one library.")
-    now = now_iso()
+    checked = _checked(choices)
     with write_transaction(conn):
-        for library, kind, folder in checked:
-            root_id = _root_for(conn, kind, folder, now)
-            current = config_store.get_library_settings(conn, library) or {}
-            before = current.get("kind")
-            # TV and anime libraries both use TV profiles, so a switch between them keeps it.
-            same_profiles = (before == "movie") == (kind == "movie")
-            profile_id = current.get("profile_id")
-            if not before or (profile_id and not same_profiles):
-                profile_id = _default_profile(conn, kind)
-            config_store.set_library_settings(
-                conn,
-                library,
-                kind=kind,
-                root_folder_id=root_id,
-                profile_id=profile_id,
-                series_type_default=(
-                    current["series_type_default"]
-                    if before == kind
-                    else "anime"
-                    if kind == "anime"
-                    else "standard"
-                ),
-                monitor_new=current.get("monitor_new", "all"),
-            )
+        _set_up(conn, checked)
+
+
+def _set_up(conn: sqlite3.Connection, checked: list[tuple[str, str, str]]) -> None:
+    """Write each library's folder and settings; inside the caller's transaction."""
+    now = now_iso()
+    for library, kind, folder in checked:
+        root_id = _root_for(conn, library, kind, folder, now)
+        current = config_store.get_library_settings(conn, library) or {}
+        before = current.get("kind")
+        # TV and anime libraries both use TV profiles, so a switch between them keeps it.
+        same_profiles = (before == "movie") == (kind == "movie")
+        profile_id = current.get("profile_id")
+        if not before or (profile_id and not same_profiles):
+            profile_id = _default_profile(conn, kind)
+        config_store.set_library_settings(
+            conn,
+            library,
+            kind=kind,
+            root_folder_id=root_id,
+            profile_id=profile_id,
+            series_type_default=(
+                current["series_type_default"]
+                if before == kind
+                else "anime"
+                if kind == "anime"
+                else "standard"
+            ),
+            monitor_new=current.get("monitor_new", _FOLLOWED[kind]),
+        )
+
+
+def _take_folders_away(conn: sqlite3.Connection, keep: set[str]) -> None:
+    """Take every library's folder from it, and forget each of those folders that no title is in
+    and that is not one of *keep*: left behind, a folder typed wrong would refuse the right one
+    as overlapping it. Inside the caller's transaction.
+    """
+    held = set()
+    for lib in config_store.list_library_settings(conn):
+        if lib["root_folder_id"] is None:
+            continue
+        held.add(lib["root_folder_id"])
+        config_store.set_library_settings(
+            conn,
+            lib["plex_library_id"],
+            kind=lib["kind"],
+            profile_id=lib["profile_id"],
+            root_folder_id=None,
+            series_type_default=lib["series_type_default"],
+            monitor_new=lib["monitor_new"],
+        )
+    for root in store.list_root_folders(conn):
+        if root["id"] in held and root["path"] not in keep:
+            with contextlib.suppress(store.RootFolderInUse):
+                store.remove_root_folder(conn, root["id"])
+
+
+def save_libraries(
+    conn: sqlite3.Connection, choices: Iterable[dict[str, Any]], *, actor: str, ip: str
+) -> None:
+    """Keep the person's libraries, or change nothing: the *choices*, as ``prepare`` takes them,
+    are the ones that are on, and are ticked to be scanned. Every other library is left with no
+    folder, so nothing new goes there; its titles stay.
+    """
+    checked = _checked(choices)  # the disks are looked at before the write lock is taken
+    ticked = [library for library, _, _ in checked]
+    with write_transaction(conn):
+        _take_folders_away(conn, {_clean_folder(folder) for _, _, folder in checked})
+        _set_up(conn, checked)
+        conn.execute(
+            "INSERT INTO settings (key, value, encrypted, updated_at) VALUES (?, ?, 0, ?)"
+            " ON CONFLICT(key) DO UPDATE SET value = excluded.value,"
+            " updated_at = excluded.updated_at",
+            ("plex_libraries", json.dumps(ticked), now_iso()),
+        )
+        security_event_or_raise(
+            conn,
+            event="settings.write",
+            actor=actor,
+            ip=ip,
+            detail={"keys": ["plex_libraries"], "via": "setup", "libraries": ticked},
+        )
+
+
+def library_choices(
+    conn: sqlite3.Connection, sections: Iterable[PlexLibrarySection]
+) -> list[dict[str, Any]]:
+    """Each film and show library of *sections*, as Plex lists them: what is saved of it, else
+    what Plex says of it.
+
+    ``seen`` says mediaman sees ``folder``; ``on`` that the library is ticked, all of them while
+    none is; ``takes`` that new titles of its kind go into it.
+    """
+    ticked = set(chosen_libraries(conn))
+    saved = {s["plex_library_id"]: s for s in config_store.list_library_settings(conn)}
+    roots = {r["id"]: r["path"] for r in store.list_root_folders(conn)}
+    choices: list[dict[str, Any]] = []
+    for section in sections:
+        if section["type"] not in _KIND_OF_PLEX_TYPE:
+            continue
+        library = str(section["id"])
+        mine = saved.get(library, {})
+        listed = section.get("folders") or []
+        posix = _posix(listed)
+        folder = roots.get(mine.get("root_folder_id")) or next(iter(posix), "")
+        choices.append(
+            {
+                "id": library,
+                "name": section["title"],
+                "kind": mine.get("kind") or _KIND_OF_PLEX_TYPE[section["type"]],
+                "count": section.get("count"),
+                "folder": folder,
+                "plex_folder": (folder and _plex_folder(posix, folder)) or next(iter(listed), ""),
+                "seen": bool(folder) and _is_folder(folder),
+                "on": not ticked or library in ticked,
+            }
+        )
+    # A request goes into the first library of its kind with a folder, in the order of the ids.
+    filed = {lib: s["kind"] for lib, s in saved.items() if s["root_folder_id"] is not None}
+    for choice in choices:
+        if choice["on"]:
+            filed.setdefault(choice["id"], choice["kind"])
+    first: dict[str, str] = {}
+    for library in sorted(filed):
+        first.setdefault(filed[library], library)
+    for choice in choices:
+        choice["takes"] = first.get(choice["kind"]) == choice["id"]
+    return choices
 
 
 def needs_scan(conn: sqlite3.Connection) -> bool:
@@ -238,7 +384,7 @@ def needs_scan(conn: sqlite3.Connection) -> bool:
     synced = _synced(conn)
     known = _locations(conn)
     return any(
-        lib not in known or not _is_scanned(conn, lib, synced) for lib in _chosen_libraries(conn)
+        lib not in known or not _is_scanned(conn, lib, synced) for lib in chosen_libraries(conn)
     )
 
 
@@ -250,7 +396,7 @@ def ensure_scanned(
 
     Raises what Plex raises when it cannot be read.
     """
-    chosen = _chosen_libraries(conn)
+    chosen = chosen_libraries(conn)
     if not needs_scan(conn):
         return
     if progress:

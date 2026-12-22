@@ -1782,6 +1782,12 @@
    "ok": false,
    "error": "busy",
    "message": "mediaman is bringing titles in. Wait for it to finish."
+  },
+  "refused_gone": {
+   "ok": false,
+   "error": "bad_choice",
+   "message": "Plex no longer has this library as it was. Look again.",
+   "at": "2"
   }
  }
 }

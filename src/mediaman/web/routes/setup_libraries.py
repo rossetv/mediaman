@@ -1,0 +1,157 @@
+"""The Plex libraries on the setup page and Settings' Overview: what there is, and which are on.
+
+Plex's token stays here; the page is told names, folders and counts. ``adopt_run`` is imported
+where it is used: it loads the engine, which an app with the engine switched off does not load
+at its start.
+"""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+from typing import TYPE_CHECKING, Annotated
+
+from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.responses import Response
+
+from mediaman.domain.auth.middleware import get_current_admin
+from mediaman.domain.auth.reauth import has_recent_reauth
+from mediaman.domain.engine.gate import engine_mode
+from mediaman.domain.library.metadata.build import build_plex_from_db
+from mediaman.domain.setup.progress import read_progress
+from mediaman.platform.db import get_db
+from mediaman.platform.rate_limit import get_client_ip
+from mediaman.web.cookies import read_session_token
+from mediaman.web.responses import respond_err, respond_ok
+from mediaman.web.routes import setup_import
+from mediaman.web.routes.setup_plex import _reauth_required
+
+if TYPE_CHECKING:
+    from mediaman.domain.library.metadata.plex import PlexLibrarySection
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter()
+
+#: What a person is told for each refusal of their choice.
+_REFUSALS = {
+    "none": "Turn on at least one.",
+    "no_folder": "Enter the folder, starting with /, or turn this library off.",
+    "not_a_folder": "mediaman can’t see this folder.",
+    "other_kind": "This folder is already set up for another kind of library.",
+    "overlap": "This folder is inside another library’s folder, or holds it.",
+    "bad_choice": "Plex no longer has this library as it was. Look again.",
+}
+#: The kinds each type of Plex library may be.
+_SUITS = {"movie": ("movie",), "show": ("tv", "anime")}
+
+
+class _Library(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: Annotated[str, Field(min_length=1, max_length=64)]
+    kind: Annotated[str, Field(max_length=16)]
+    folder: Annotated[str, Field(max_length=4096)]
+
+
+class _Libraries(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    libraries: Annotated[list[_Library], Field(max_length=128)]
+
+
+def _refused(code: str, library: str | None) -> Response:
+    extra = {} if library is None else {"at": library}
+    return respond_err(code, message=_REFUSALS[code], **extra)
+
+
+def _read_plex(
+    conn: sqlite3.Connection, secret_key: str, *, counts: bool
+) -> tuple[str, list[PlexLibrarySection]] | Response:
+    """The Plex server's name and its libraries, or the answer that says why not."""
+    try:
+        plex = build_plex_from_db(conn, secret_key)
+        if plex is None:
+            return respond_err("no_plex", status=409, message="Connect Plex first.")
+        name = str(getattr(plex.server, "friendlyName", "") or "")
+        return name, plex.get_libraries(counts=counts)
+    # rationale: Plex's client raises many types, and their text can hold the token.
+    except Exception as exc:
+        logger.warning("setup_libraries.plex_unread error=%s", type(exc).__name__)
+        return respond_err(
+            "plex_unread",
+            status=502,
+            message="Plex could not be read. Check that it is running, then try again.",
+        )
+
+
+@router.get("/api/setup/libraries", dependencies=[Depends(get_current_admin)])
+def list_libraries(request: Request, counts: bool = False) -> Response:
+    """Each film and show library Plex lists. *counts* asks Plex once more for each library."""
+    from mediaman.domain.setup import adopt_run
+
+    conn = get_db()
+    read = _read_plex(conn, request.app.state.config.secret_key, counts=counts)
+    if isinstance(read, Response):
+        return read
+    server, sections = read
+    return respond_ok({"server": server, "libraries": adopt_run.library_choices(conn, sections)})
+
+
+@router.post("/api/setup/libraries")
+def save_libraries(
+    request: Request,
+    body: _Libraries,
+    admin: str = Depends(get_current_admin),
+    session_token: str | None = Depends(read_session_token),
+) -> Response:
+    """Keep the libraries that are on, with each one's folder and kind, all or none.
+
+    Until setup ends, Plex is then read so that titles it holds are known; ``scan`` is that
+    job's id for the page to poll, or null where none was started.
+    """
+    from mediaman.domain.setup import adopt_run
+
+    conn = get_db()
+    if not has_recent_reauth(conn, session_token, admin):
+        return _reauth_required()
+    if setup_import.bringing_in():
+        return respond_err(
+            "busy",
+            status=409,
+            message="mediaman is bringing titles in. Wait for it to finish.",
+        )
+    read = _read_plex(conn, request.app.state.config.secret_key, counts=False)
+    if isinstance(read, Response):
+        return read
+    server, sections = read
+    types = {str(section["id"]): section["type"] for section in sections}
+    for library in body.libraries:
+        suits = _SUITS.get(types.get(library.id, ""))
+        if suits is None:
+            return _refused("bad_choice", library.id)
+        if library.kind not in suits:
+            return _refused("other_kind", library.id)
+    choices = [
+        {"plex_library": library.id, "kind": library.kind, "folder": library.folder}
+        for library in body.libraries
+    ]
+    try:
+        adopt_run.save_libraries(conn, choices, actor=admin, ip=get_client_ip(request))
+    except adopt_run.Refused as exc:
+        return _refused(exc.code, exc.library)
+    if engine_mode() == "on":
+        from mediaman.domain.engine.importing.run import mark_root
+
+        # As adding a folder under Settings does, so an empty disk of its own counts as mounted.
+        for library in body.libraries:
+            mark_root(library.folder)
+    scan = None
+    if not read_progress(conn)["finished"] and adopt_run.needs_scan(conn):
+        scan, _ = setup_import.start_scan(request.app, admin, session_token)
+    return respond_ok(
+        {
+            "server": server,
+            "libraries": adopt_run.library_choices(conn, sections),
+            "scan": scan,
+        }
+    )
