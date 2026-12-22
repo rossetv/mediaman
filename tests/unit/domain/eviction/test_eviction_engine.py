@@ -133,7 +133,10 @@ def _status(conn, root, *, queue=(), cfg=CHECKED):
 # --- Eviction stays on without Radarr or Sonarr ---------------------------------------------
 
 
-@pytest.mark.parametrize(("mode", "expected"), [(None, ("off", False)), ("on", ("on", True))])
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [(None, ("off", False)), ("shadow", ("off", False)), ("on", ("on", True))],
+)
 def test_with_no_arr_set_up_eviction_stays_on_only_while_the_engine_is(
     conn, monkeypatch, mode, expected
 ):

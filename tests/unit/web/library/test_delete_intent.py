@@ -657,6 +657,12 @@ class TestVerifyGoneOfAnEngineDelete:
 
         assert build_verify_gone(conn, "key")(_intent(conn, "engine", "movie:550:", "m1")) is None
 
+    def test_with_no_files_recorded_it_cannot_tell(self, conn, film):
+        conn.execute("UPDATE media_items SET tracked_files = NULL")
+        conn.commit()
+
+        assert build_verify_gone(conn, "key")(_intent(conn, "engine", "movie:550:", "m1")) is None
+
     def test_with_the_engine_on_radarr_is_never_asked(self, conn, monkeypatch):
         monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
         _insert_movie(conn)

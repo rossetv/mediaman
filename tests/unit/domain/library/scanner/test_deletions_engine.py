@@ -13,8 +13,9 @@ import pytest
 from mediaman.domain import arr_or_engine
 from mediaman.domain.engine.api import EpisodeRef, MediaFile, QueueStatus, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
-from mediaman.domain.library.scanner.deletions import DeletionExecutor
+from mediaman.domain.library.scanner.deletions import ArrTurn, DeletionExecutor, rescan_deleted
 from mediaman.domain.library.scanner.repository.scheduled_actions import (
+    await_rescan,
     has_pending_unmonitors,
     schedule_eviction,
 )
@@ -41,6 +42,17 @@ class _KeepsOne(FakeEngine):
 
     def imported_at(self):
         return {**super().imported_at(), self.kept: NOW}
+
+
+class _Strict(FakeEngine):
+    """An engine that refuses to evict while the caller holds a transaction open, as the live
+    engine does: it writes on the caller thread's own connection."""
+
+    conn = None
+
+    def forget_files(self, key: TitleKey, season: int | None = None) -> tuple[MediaFile, ...]:
+        assert self.conn is not None and not self.conn.in_transaction
+        return super().forget_files(key, season)
 
 
 @pytest.fixture(autouse=True)
@@ -179,7 +191,8 @@ def test_while_the_engine_starts_nothing_is_deleted_and_no_arr_is_asked(conn, ro
 def test_an_evicted_film_is_forgotten_by_the_engine_then_removed_by_mediaman(
     conn, root, monkeypatch
 ):
-    engine = _engine(root)
+    engine = _engine(root, _Strict)
+    engine.conn = conn
     paths = _film(engine)
     _switch_on(monkeypatch, engine)
     action_id = _row(conn, "film", paths)
@@ -298,3 +311,35 @@ def test_a_season_row_with_no_season_number_waits_rather_than_evicting_the_whole
 
     assert all(os.path.exists(p) for p in paths)
     assert not engine.states([SHOW])[SHOW].evicted
+
+
+def test_with_the_engine_on_no_rescan_is_asked_and_the_mark_stays(conn, root, monkeypatch):
+    engine = _engine(root)
+    paths = _film(engine)
+    _switch_on(monkeypatch, engine)
+    _run(conn, _row(conn, "film", paths))
+    (audit_id,) = conn.execute("SELECT audit_id FROM pending_unmonitors").fetchone()
+    await_rescan(conn, audit_id, 11)
+    conn.commit()
+    radarr = MagicMock()
+
+    rescan_deleted(conn, radarr_client=radarr, sonarr_client=None, turn=ArrTurn())
+
+    assert radarr.method_calls == []
+    assert conn.execute("SELECT COUNT(*) FROM pending_unmonitors").fetchone()[0] == 1
+
+
+def test_a_folder_where_a_file_should_be_stops_the_removal_before_anything_is_forgotten(
+    conn, root, monkeypatch
+):
+    engine = _engine(root)
+    _film(engine)
+    _switch_on(monkeypatch, engine)
+    odd = root / "Glass Harbour.mkv"
+    odd.mkdir()
+    action_id = _row(conn, "film", [str(odd)])
+
+    assert _run(conn, action_id)["deleted"] == 0
+
+    assert odd.is_dir()
+    assert engine.files_of(FILM) != ()

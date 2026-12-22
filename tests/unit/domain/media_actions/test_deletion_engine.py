@@ -40,6 +40,17 @@ class _KeepsOne(FakeEngine):
         return {**super().imported_at(), self.kept: NOW}
 
 
+class _Strict(FakeEngine):
+    """An engine that refuses to evict while the caller holds a transaction open, as the live
+    engine does: it writes on the caller thread's own connection."""
+
+    conn = None
+
+    def forget_files(self, key: TitleKey, season: int | None = None) -> tuple[MediaFile, ...]:
+        assert self.conn is not None and not self.conn.in_transaction
+        return super().forget_files(key, season)
+
+
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
     for limiter in (
@@ -213,7 +224,8 @@ def test_while_the_engine_starts_a_delete_says_so_and_changes_nothing(
 
 
 def test_a_film_is_forgotten_by_the_engine_and_its_files_removed(conn, root, monkeypatch, no_arr):
-    engine = _engine(root)
+    engine = _engine(root, _Strict)
+    engine.conn = conn
     paths = _film(engine)
     _switch_on(monkeypatch, engine)
     _item(conn, "m1", paths)
@@ -228,6 +240,8 @@ def test_a_film_is_forgotten_by_the_engine_and_its_files_removed(conn, root, mon
     kind, target, error, confirmed = _intent(conn)
     assert (kind, target, error) == ("engine", f"movie:{FILM.tmdb_id}:", None)
     assert confirmed is not None
+    # Still marked for Radarr/Sonarr, should the engine be switched off again.
+    assert conn.execute("SELECT radarr_id FROM pending_unmonitors").fetchone()[0] == 11
 
 
 def test_a_seasons_files_the_engine_gives_back_go_even_where_plex_lists_fewer(
@@ -311,3 +325,21 @@ def test_a_file_the_engine_keeps_stays_and_the_delete_is_not_booked_however_ofte
     assert os.path.exists(second)
     assert _exists(conn, "s1")
     assert _intent(conn)[2] is not None
+
+
+def test_a_symlink_is_never_removed_nor_its_title_forgotten(conn, root, monkeypatch, no_arr):
+    engine = _engine(root)
+    _film(engine)
+    _switch_on(monkeypatch, engine)
+    target = root / "Glass Harbour.mkv"
+    target.write_bytes(b"x" * 100)
+    link = root / "linked.mkv"
+    link.symlink_to(target)
+    _item(conn, "m1", [str(link)])
+
+    with pytest.raises(DeleteRefused):
+        _delete(conn, "m1")
+
+    assert link.is_symlink()
+    assert target.exists()
+    assert not engine.states([FILM])[FILM].evicted

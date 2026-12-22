@@ -391,7 +391,7 @@ def line_for(
 
     *queue* is Radarr's and Sonarr's queue rows, or with the download engine on its queue;
     None when it could not be read, which holds every title as downloading, as does an engine
-    that is not running yet. Titles known to play are held as playing; when Plex
+    that is not running yet while only titles that can come back are evicted. Titles known to play are held as playing; when Plex
     could not be read none more are, since the figures only estimate and the evictor itself
     stops when sessions cannot be read.
     """
@@ -428,7 +428,7 @@ def line_for(
     whole, parts = _engine_downloads(engine_items)
     on = arr_or_engine.engine_on()
     tracked: set[str] | None = None
-    if on:
+    if on and cfg.evict_only_recoverable:
         try:
             engine = arr_or_engine.engine_or_none()
             tracked = _engine_tracked(engine, rows) if engine is not None else None

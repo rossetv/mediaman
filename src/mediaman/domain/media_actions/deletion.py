@@ -52,6 +52,7 @@ from mediaman.domain.library.scanner.deletions import why_not_deletable
 from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
 from mediaman.domain.library.scanner.repository.scheduled_actions import (
     fetch_tracked_paths_in_folders,
+    mark_for_unmonitor,
 )
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.rate_limit import RateLimiter
@@ -693,6 +694,26 @@ def _run_engine_delete_branch(
     return intent_id, f"Season {season} of {title} deleted; its files were removed"
 
 
+def _mark_for_arrs(conn: sqlite3.Connection, snapshot: MediaDeleteSnapshot, media_id: str) -> None:
+    """Leave the mark a scheduled deletion leaves, so Radarr/Sonarr are told of this delete
+    should the download engine be switched off again."""
+    row = conn.execute(
+        "SELECT id FROM audit_log WHERE media_item_id = ? AND action = 'deleted' "
+        "ORDER BY id DESC LIMIT 1",
+        (media_id,),
+    ).fetchone()
+    if row is None:
+        return
+    with conn:
+        mark_for_unmonitor(
+            conn,
+            row["id"],
+            radarr_id=snapshot.radarr_id,
+            sonarr_id=snapshot.sonarr_id,
+            tracked_files=snapshot.tracked_files,
+        )
+
+
 def _remove_bare_folders(removed: list[str], roots: list[str]) -> None:
     """Remove the folders *removed* left bare, no higher than each file's own folder."""
     try:
@@ -1186,6 +1207,8 @@ def _delete_all(
         _finalise_delete(
             snapshot, conn=conn, media_id=each, intent_id=intent_id, username=username, via=via
         )
+        if engine is not None:
+            _mark_for_arrs(conn, snapshot, each)
         deleted.append(each)
     if len(deleted) > 1:
         through = "" if engine is not None else " through Sonarr"

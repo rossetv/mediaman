@@ -185,7 +185,10 @@ def build_verify_gone(conn: sqlite3.Connection, secret_key: str) -> VerifyGone:
 
     def engine_gone(media_item_id: str) -> bool | None:
         roots = read_delete_allowed_roots_setting(conn, quiet=True)
-        if not roots:
+        row = conn.execute(
+            "SELECT tracked_files FROM media_items WHERE id = ?", (media_item_id,)
+        ).fetchone()
+        if not roots or not (_parse_tracked_files(row["tracked_files"]) if row else None):
             return None
         return not _tracked_file_on_disk(conn, media_item_id, roots)
 

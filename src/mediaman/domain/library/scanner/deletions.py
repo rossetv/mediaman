@@ -499,6 +499,8 @@ def why_not_deletable(path: str, allowed_roots: list[str]) -> str | None:
         return f"{path} is not inside a delete folder"
     if os.path.islink(path):
         return f"{path} is a symlink"
+    if os.path.lexists(path) and not os.path.isfile(path):
+        return f"{path} is not a regular file"
     if not path_on_delete_root_device(path, allowed_roots):
         return f"{path} is on another disk than its delete folder"
     return None
