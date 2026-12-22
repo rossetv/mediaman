@@ -190,6 +190,22 @@ def test_a_redownload_leaves_episodes_the_source_dropped_unmonitored(conn, serie
     assert gone["monitored"] == 0
 
 
+@pytest.mark.parametrize("want_again", ["redownload", "want"])
+def test_asking_again_wants_an_unlisted_episode_that_was_had(conn, series, want_again):
+    had = store.list_episodes(conn, series)[0]["id"]
+    store.add_episode_file(conn, had, "a.mkv", NOW)
+    store.refresh_episodes(conn, series, [_ep(11, 1, 2), _ep(20, 2, 1)], LATER)
+    wanted.mark_evicted(conn, "series", series, 1, LATER)
+    assert had not in _ids(wanted.wanted_episodes(conn, _never))
+    if want_again == "redownload":
+        wanted.redownload(conn, "series", series, 1, now=LATER)
+    else:
+        conn.execute("UPDATE engine_seasons SET evicted_at = NULL")
+        conn.commit()
+        wanted.want(conn, "series", series, [1])
+    assert had in _ids(wanted.wanted_episodes(conn, _never))
+
+
 def test_a_redownload_monitors_a_dropped_episode_a_person_kept(conn, series):
     wanted.mark_evicted(conn, "series", series, 1, LATER)
     store.refresh_episodes(conn, series, [_ep(11, 1, 2), _ep(20, 2, 1)], LATER)

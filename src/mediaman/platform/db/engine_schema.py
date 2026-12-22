@@ -231,7 +231,8 @@ CREATE TABLE IF NOT EXISTS engine_episodes (
     -- The last cross-check of the sources: 1 disputed, 0 agreed, NULL never checked.
     source_disputed INTEGER
         CHECK (source_disputed IN (0, 1)),
-    -- Where the source numbered this episode at the last refresh; NULL until then.
+    -- Where the source numbered this episode at the last refresh; NULL until then, and when
+    -- that refresh did not list it.
     source_season INTEGER,
     source_episode INTEGER,
     -- 1 when a person accepted the episode's numbering; a refresh does not flag it again

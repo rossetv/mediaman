@@ -72,6 +72,15 @@ def _needs_file(
     return below(file_row, profile)
 
 
+# An episode no source listed at the last refresh, and no person kept.
+_UNLISTED = (
+    "(source_season IS NULL AND numbering_settled = 0 AND EXISTS (SELECT 1 FROM engine_series t"
+    " WHERE t.id = engine_episodes.series_id AND t.last_refreshed_at IS NOT NULL))"
+)
+# The episodes asking for a season again wants. One nothing lists and nobody had would be
+# searched for with no end to the request; one already wanted is left as it is.
+_ASKABLE = f"gone_from_source_at IS NULL AND (file_id IS NOT NULL OR NOT {_UNLISTED})"
+
 _EPISODES_FROM = (
     " FROM engine_episodes e"
     " JOIN engine_series s ON s.id = e.series_id"
@@ -197,9 +206,12 @@ def _evict_season(
         " WHERE series_id = ? AND season_number = ?",
         (now, audit_id, series_id, season),
     )
+    # An unlisted episode keeps whether it was had or wanted, which asking again cannot learn
+    # from the source. The season's eviction is what stops any search meanwhile.
     conn.execute(
-        "UPDATE engine_episodes SET monitored = 0, file_id = NULL"
-        " WHERE series_id = ? AND season_number = ?",
+        "UPDATE engine_episodes SET monitored ="
+        f" CASE WHEN {_UNLISTED} THEN monitored OR file_id IS NOT NULL ELSE 0 END,"
+        " file_id = NULL WHERE series_id = ? AND season_number = ?",
         (series_id, season),
     )
 
@@ -280,7 +292,8 @@ def redownload(
 
     Monitors what was evicted, and the series it belongs to (eviction is per season, so
     the series' other seasons keep their own state), and forgets past search failures.
-    Episodes whose number another one now holds stay unmonitored.
+    Episodes whose number another one now holds stay unmonitored, as do ones no source
+    lists that were never had or wanted.
     """
     _table(kind)
     if kind == "series" and season is None:
@@ -311,7 +324,7 @@ def _redownload_season(conn: sqlite3.Connection, series_id: int, season: int, no
     conn.execute("UPDATE engine_series SET monitored = 1 WHERE id = ?", (series_id,))
     conn.execute(
         "UPDATE engine_episodes SET monitored = 1"
-        " WHERE series_id = ? AND season_number = ? AND gone_from_source_at IS NULL",
+        f" WHERE series_id = ? AND season_number = ? AND {_ASKABLE}",
         (series_id, season),
     )
     conn.execute(RESET_ATTEMPTS_SQL, ("tv", series_id, season, now))
@@ -426,7 +439,7 @@ def want(
             if cur.rowcount:
                 conn.execute(
                     "UPDATE engine_episodes SET monitored = 1"
-                    " WHERE series_id = ? AND season_number = ? AND gone_from_source_at IS NULL",
+                    f" WHERE series_id = ? AND season_number = ? AND {_ASKABLE}",
                     (title_id, season),
                 )
         conn.execute("UPDATE engine_series SET monitored = 1 WHERE id = ?", (title_id,))

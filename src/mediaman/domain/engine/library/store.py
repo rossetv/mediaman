@@ -947,8 +947,14 @@ def refresh_episodes(
             if row["id"] in seen:
                 continue
             unplaced = any((c, row[c]) in left_out for c in _ID_COLUMNS)
+            # An evicted season's rows are what tell a reissued episode from a new one.
             if (
-                not (frozen or unplaced or row["numbering_settled"])
+                not (
+                    frozen
+                    or unplaced
+                    or row["numbering_settled"]
+                    or row["season_number"] in evicted
+                )
                 and row["file_id"] is None
                 and row["monitored"]
                 and row["id"] not in held
@@ -985,11 +991,17 @@ def refresh_episodes(
                 monitored=int(monitored),
                 **_given(ep, (*_NUMBER_FIELDS, *_ID_FIELDS, *_INFO_FIELDS)),
             )
-            if ep.get("disputed") is not None:
-                conn.execute(
-                    "UPDATE engine_episodes SET source_disputed = ? WHERE id = ?",
-                    (int(bool(ep["disputed"])), episode_id),
-                )
+            verdict = ep.get("disputed")
+            conn.execute(
+                "UPDATE engine_episodes SET source_season = ?, source_episode = ?,"
+                " source_disputed = ? WHERE id = ?",
+                (
+                    season,
+                    ep["episode_number"],
+                    None if verdict is None else int(bool(verdict)),
+                    episode_id,
+                ),
+            )
             if ep.get("disputed"):
                 _flag_by_refresh(conn, ep.get("dispute") or _DISPUTED, "id = ?", episode_id)
         _place_unlisted(conn, series_id, unlisted, now)
@@ -1008,6 +1020,11 @@ def _place_unlisted(
     ids = {row["id"] for row in unlisted}
     listed = {_place(r): r for r in list_episodes(conn, series_id) if r["id"] not in ids}
     for row in unlisted:
+        conn.execute(
+            "UPDATE engine_episodes SET source_season = NULL, source_episode = NULL"
+            " WHERE id = ? AND numbering_settled = 0",
+            (row["id"],),
+        )
         taker = listed.get(_place(row))
         if taker is None:
             conn.execute(
