@@ -27,7 +27,7 @@ from mediaman.domain.engine.decide.specs import evaluate
 from mediaman.domain.engine.decide.types import Reason, Unit
 from mediaman.domain.engine.importing.run import not_placed_reason
 from mediaman.domain.engine.indexers.newznab import NewznabItem
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.live import actions, reads
 from mediaman.domain.engine.metadata.tmdb import TmdbError, TmdbNotFoundError
 from mediaman.domain.engine.metadata.types import MovieInfo, SeriesInfo
@@ -901,6 +901,31 @@ def test_no_search_fetches_another_copy_after_a_stop_until_a_person_asks_again(
         )  # fmt: skip
         assert bool(press) == (by == "want")
     assert _swept(conn) and not _better_copy(conn)
+
+
+def test_a_film_switched_off_has_its_copies_stopped_until_it_is_wanted_again(conn, film, press):
+    _upgradable(conn, film)
+    assert not wanted.copies_stopped(conn, "movie", film)
+
+    for now_wanted in (False, True):
+        actions.set_wanted(
+            conn, "on", FILM, now_wanted, now=NOW, press=press, client=None, mapper=MAPPER
+        )
+        assert wanted.copies_stopped(conn, "movie", film) is not now_wanted
+
+
+def test_a_season_or_an_episode_switched_off_has_its_own_copies_stopped_alone(conn, show, press):
+    ids = {}
+    for episode in store.list_episodes(conn, show):
+        ids[episode["season_number"], episode["episode_number"]] = episode["id"]
+        store.add_episode_file(conn, episode["id"], f"e{episode['id']}.mkv", STAMP)
+    how = {"now": NOW, "press": press, "client": None, "mapper": MAPPER}
+
+    actions.set_wanted(conn, "on", SHOW, False, frozenset({2}), **how)
+    actions.set_episodes_wanted(conn, "on", SHOW, frozenset({EpisodeRef(1, 2)}), False, **how)
+
+    stopped = {e for e, i in ids.items() if wanted.copies_stopped(conn, "tv", show, [i])}
+    assert stopped == {(2, 1), (1, 2)}
 
 
 @pytest.mark.parametrize("by", ["the season", "the episode"])

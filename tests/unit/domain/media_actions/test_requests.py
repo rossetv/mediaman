@@ -332,6 +332,28 @@ def test_a_whole_show_of_which_only_deleted_seasons_are_missing_is_refused(conn,
     assert _wanted(fake) == {1}
 
 
+def test_a_viewers_ask_for_a_film_that_is_here_does_not_switch_it_back_on(conn, users, fake):
+    _add(conn)
+    _arrive(fake, FILM)
+    fake.set_wanted(FILM, False)
+    asked = []
+    fake.add_title = lambda *a, **k: asked.append(a)
+    assert _add(conn, user="guest").outcome == "already_there"
+    assert asked == []
+
+
+def test_a_viewers_ask_for_a_whole_show_leaves_a_season_that_is_wanted_and_here_alone(
+    conn, users, fake
+):
+    fake.add_title(SHOW, frozenset({1, 2}))
+    _arrive(fake, SHOW, EpisodeRef(1, 1))
+    asked = []
+    add = fake.add_title
+    fake.add_title = lambda key, seasons, **k: asked.append(seasons) or add(key, seasons, **k)
+    assert _show(conn, user="guest").ok
+    assert asked == [frozenset({2, 3})]
+
+
 def test_a_show_all_here_that_an_ask_begins_to_follow_can_have_that_ask_cancelled(
     conn, users, fake
 ):

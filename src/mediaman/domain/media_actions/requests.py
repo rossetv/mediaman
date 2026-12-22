@@ -626,6 +626,10 @@ def _engine_movie(
     key = TitleKey("movie", tmdb_id)
     if refused := removed_film_refusal(conn, engine, title, tmdb_id, role):
         return _no("refused", "removed", refused, 403)
+    state = engine.states([key]).get(key)
+    if role != "admin" and state is not None and state.status is TitleStatus.IN_LIBRARY:
+        # Asked of the engine, it would lift what an admin stopped of it.
+        return _already_there(conn, title, mark)
     with noted_while_read(conn, engine, "movie", tmdb_id, title, notify_email, actor, None):
         added = engine.add_title(key)
     outcome = added.outcome

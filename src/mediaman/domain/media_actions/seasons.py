@@ -134,7 +134,14 @@ def want_whole_show(
     # Season by season, so that what stays out is never wanted; where all of it does, the
     # later seasons are not followed either.
     if not refused_whole and (asked or not seasons):
-        taken = engine.add_title(key, frozenset(asked) - evicted, follow=True)
+        # A season that is wanted and here lacks nothing: asking for it again would only lift
+        # what an admin stopped of it.
+        settled = frozenset(
+            n
+            for n, s in asked.items()
+            if not is_admin and s.wanted and watch_catalog.season_held(s)
+        )
+        taken = engine.add_title(key, frozenset(asked) - evicted - settled, follow=True)
         if taken.began_following:
             started = requested.whole_but(n for n in seasons if n not in started)
     if evicted:

@@ -33,7 +33,7 @@ from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.importing.run import not_placed_reason
 from mediaman.domain.engine.importing.select import SHORTER_THAN_LIBRARY
 from mediaman.domain.engine.indexers.newznab import NewznabIndexerError
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.migrate.rekey import REKEYED_KEY
 from mediaman.domain.eviction.removed import removals
@@ -626,6 +626,21 @@ def test_the_daily_look_does_not_fetch_again_a_film_that_was_removed(monkeypatch
 
     assert after.step == "not_in_arr" and "removed" in after.reason
     assert coming(fake) == []
+
+
+def test_the_daily_look_ends_a_swap_whose_film_a_person_stopped_since(monkeypatch, conn, plex):
+    fake = _waiting(monkeypatch, conn, plex)
+    film = store.add_movie(conn, tmdb_id=FILM.tmdb_id, title="Film", now=NOW.isoformat())
+    conn.execute("UPDATE engine_movies SET id = ?", (fake.ids_of(FILM).title,))
+    conn.commit()
+    film = fake.ids_of(FILM).title
+    store.add_movie_file(conn, film, "Film.mkv", NOW.isoformat())
+    wanted.unmonitor(conn, "movie", film, None, NOW.isoformat())
+
+    after = run(conn)
+
+    assert swap.state(after)["reason"] == "The download was stopped."
+    assert after.step == "not_in_arr" and coming(fake) == []
 
 
 def test_a_film_whose_file_changed_since_the_press_is_left_with_it_and_not_counted(

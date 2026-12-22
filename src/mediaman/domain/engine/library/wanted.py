@@ -338,6 +338,23 @@ def stop_upgrades(conn: sqlite3.Connection, grab_id: int) -> None:
                 )
 
 
+def copies_stopped(
+    conn: sqlite3.Connection, kind: str, title_id: int, episodes: Collection[int] = ()
+) -> bool:
+    """Whether a person stopped another copy of the file of the movie, or of any of these
+    episodes (by id), or switched it off, and nobody has wanted it again since."""
+    marks = ", ".join("?" for _ in episodes)
+    sql = (
+        "SELECT 1 FROM engine_movies m JOIN engine_movie_files f ON f.id = m.file_id"
+        " WHERE m.id = ? AND f.upgrades_stopped = 1"
+        if kind == "movie"
+        else "SELECT 1 FROM engine_episodes e JOIN engine_episode_files f ON f.id = e.file_id"
+        f" WHERE e.series_id = ? AND e.id IN ({marks}) AND f.upgrades_stopped = 1"
+    )
+    ids = () if kind == "movie" else tuple(episodes)
+    return conn.execute(sql, (title_id, *ids)).fetchone() is not None
+
+
 def unfollow(conn: sqlite3.Connection, series_id: int) -> None:
     """The seasons the source adds later are not wanted."""
     with own_transaction(conn):
@@ -451,7 +468,7 @@ def unmonitor(
 ) -> list[int]:
     """Stop wanting a movie, or these seasons of a series (all of them, and the seasons the
     source adds later, when *seasons* is None), in one transaction. Files and any eviction
-    stay as they are, and the search count starts again. Returns the ids of the active grabs,
+    stay as they are, another copy of a file is stopped, and the search count starts again. Returns the ids of the active grabs,
     for the caller to cancel. LookupError for a title or season it does not have."""
     _table(kind)
     with own_transaction(conn):
@@ -462,6 +479,7 @@ def unmonitor(
             if cur.rowcount == 0:
                 raise LookupError(f"no movie {title_id}")
             conn.execute(RESET_ATTEMPTS_SQL, ("movie", title_id, -1, now))
+            conn.execute(_MOVIE_FILES, (1, title_id))
             return _movie_grabs(conn, title_id)
         have = _seasons_of(conn, title_id)
         targets = have if seasons is None else sorted(seasons)
@@ -477,6 +495,9 @@ def unmonitor(
                 (title_id, season),
             )
             conn.execute(RESET_ATTEMPTS_SQL, ("tv", title_id, season, now))
+            conn.execute(
+                _EPISODE_FILES + "series_id = ? AND season_number = ?)", (1, title_id, season)
+            )
         if seasons is None:
             conn.execute("UPDATE engine_series SET monitor_new = 'none' WHERE id = ?", (title_id,))
         return _season_grabs(conn, title_id, targets)
@@ -582,6 +603,7 @@ def set_episodes_wanted(
         marks = ", ".join("?" for _ in chosen)
         if not wanted_now:
             conn.execute(f"UPDATE engine_episodes SET monitored = 0 WHERE id IN ({marks})", chosen)
+            conn.executemany(_EPISODE_FILES + "id = ?)", [(1, episode) for episode in chosen])
             rows = conn.execute(
                 f"SELECT DISTINCT i.grab_id FROM {_ITEMS}"
                 f" WHERE {_HOLDS} AND i.episode_id IN ({marks})"
