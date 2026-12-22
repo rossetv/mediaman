@@ -249,21 +249,25 @@ def test_a_movie_of_another_year_is_refused_unless_the_indexer_tags_it_with_its_
 
 
 @pytest.mark.parametrize(
-    ("year", "namesakes", "taken"),
+    ("year", "released", "namesakes", "taken"),
     [
-        (2015, frozenset(), True),
-        (2013, frozenset({2010}), True),
-        (2016, frozenset(), False),
-        (2015, None, False),
-        (2015, frozenset({2015}), False),
-        (2015, frozenset({2016}), False),  # or that one, posted a year early
+        (2015, {2014, 2015}, set(), True),
+        (2013, {2013, 2014}, {2010}, True),
+        (2015, {2014}, set(), False),  # the film was never released that year
+        (2016, {2014, 2016}, set(), False),
+        (2015, {2015}, None, False),
+        (2015, {2015}, {2015}, False),
+        (2015, {2015}, {2016}, False),  # or that one, posted a year early
     ],
 )
-def test_a_movie_a_year_off_is_taken_only_when_no_namesake_can_be_meant(
-    year, namesakes, taken
+def test_a_movie_a_year_off_is_taken_only_when_it_was_released_then_and_has_no_namesake(
+    year, released, namesakes, taken
 ) -> None:
-    name = f"The.Lord.of.Things.{year}.1080p.BluRay.x264-GRP"
-    assert _judge(name, _movie(namesake_years=namesakes)).accepted is taken
+    ctx = _movie(
+        release_years=frozenset(released),
+        namesake_years=None if namesakes is None else frozenset(namesakes),
+    )
+    assert _judge(f"The.Lord.of.Things.{year}.1080p.BluRay.x264-GRP", ctx).accepted is taken
 
 
 def test_a_movie_with_its_file_at_the_cutoff_is_not_taken_again() -> None:

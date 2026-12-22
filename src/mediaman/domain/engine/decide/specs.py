@@ -103,14 +103,21 @@ def _identity(candidate: Candidate, ctx: TitleContext) -> Refusal | None:
     return None
 
 
-def year_fits(year: int, film_year: int, namesake_years: frozenset[int] | None) -> bool:
+def year_fits(
+    year: int,
+    film_year: int,
+    release_years: frozenset[int],
+    namesake_years: frozenset[int] | None,
+) -> bool:
     """Whether a release named with *year* can be of the film of *film_year*: in its own year,
-    or in the one before or after when *namesake_years*, the years of the other films known by
-    its name, has none within a year of *year*. None says they are not known."""
+    or in the one before or after when that is one of *release_years*, the years of the film's
+    own release dates, and *namesake_years*, the years of the other films known by its name, has
+    none within a year of *year*; None says those are not known."""
     if year == film_year:
         return True
     return (
         abs(year - film_year) == 1
+        and year in release_years
         and namesake_years is not None
         and all(abs(year - other) > 1 for other in namesake_years)
     )
@@ -128,7 +135,11 @@ def _title_matches(candidate: Candidate, ctx: TitleContext) -> bool:
         year = parsed.series.year or 0
     else:
         return False
-    if year >= _EARLIEST_YEAR and ctx.year and not year_fits(year, ctx.year, ctx.namesake_years):
+    if (
+        year >= _EARLIEST_YEAR
+        and ctx.year
+        and not year_fits(year, ctx.year, ctx.release_years, ctx.namesake_years)
+    ):
         return False
     known = {normalise(n) for n in (*ctx.names, *ctx.aliases)} - {""}
     offered = {normalise(t) for t in titles} - {""}
