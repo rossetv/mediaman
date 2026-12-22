@@ -1,10 +1,12 @@
 /**
- * The TV app's title screen: a film or a show, its seasons and episodes, Play, Request and Download
- * again, and its cast, a face opening the person (person.js).
+ * The TV app's title screen: a film or a show, as the web's title page says and does it for a
+ * viewer. One button that turns from Get into Play where it stands, one line under it, a show's
+ * seasons as tiles with what is under them following the focus (its episodes, or how it stands
+ * where it is not here), a panel to ask for several, and the cast, a face opening the person
+ * (person.js).
  *
- * A film or a season evicted to make room keeps its screen as any title not on disk has it, with one
- * line of when and why, and a button anyone may press. The screen then follows it back, read again
- * every few seconds, as Queued, Downloading N% and Ready, until it plays.
+ * The words are js/title/words.js's. How the title stands is its `now`, read again on its own
+ * while it may change and the screen is seen; the whole title only once something has arrived.
  *
  * TV.screen.push('title', {ref, title}): `title` is shown while the title is asked for.
  * TV.detail holds what person.js draws with too: a page that scrolls to the focused row, rows of
@@ -16,6 +18,7 @@
 
   var TV = window.TV = window.TV || {};
   if (!TV.screen || !TV.focus || !TV.rows) return;
+  var W = window.MM.title.words;
 
   var REST_MS = 300;          // focus rests this long on a season before its episodes are asked for
   var LIVE = 10;              // pictures loaded either side of the focus in a row
@@ -23,12 +26,21 @@
   var VIEW_TOP = 150;         // under the top bar
   var VIEW_BOTTOM = 1026;     // above the overscan margin
   var EDGE = 1728;            // a row's width inside the 96 px margins
-  var BIG_LINE = 120;         // taller than one line of an 84 px name (94 px), short of two (181)
+  var LONG_NAME = 30;         // letters past which a title's name is drawn smaller
   var BUSY_MS = 8000;         // a play asked for holds its buttons this long, while the player comes
   var RETRY_MS = 800;         // a Try again shows it is asking at least this long
-  var AGAIN_MS = 5000;        // a title on its way back is read again this often while on screen
+  var SOON_MS = 2000;         // `now` while a search answers a press
+  var MOVING_MS = 5000;       // ... while something downloads or waits its turn
+  var WAITING_MS = 30000;     // ... while something is only looked for
+  var MINUTE_MS = 60000;
+  var STARTING_READS = 5;
+  var MOVING = { downloading: 1, almost_ready: 1, queued: 1, waiting_for_space: 1 };
+  var ROW = 88;               // a season's row in the panel
+  var ROWS = 8;               // rows of the panel in view
   var NO_VIEWER = { viewer_gone: 1, no_viewer: 1 };
   var OFFLINE = 'mediaman is not answering. Check the TV’s connection.';
+  var SHOWS_UP = 'It shows up here when it’s ready.';
+  var ONCE_OUT = 'It’s looked for by itself once it’s out.';
   var HELD = /^(movie|show)-[0-9]+$/;   // a library title's ref
 
   /* ── what person.js shares ── */
@@ -95,7 +107,7 @@
     this.node.className = y < 0 ? 'tvt-page is-deep' : 'tvt-page';
   };
 
-  /* The focused card or tab at the second place of its row; under a pointer the row stays still,
+  /* The focused card or tile at the second place of its row; under a pointer the row stays still,
      even for one cut off at an end: a row moved there would bring the next one under the pointer. */
   function slide(track, item, how) {
     if (how === 'pointer') return;
@@ -150,8 +162,10 @@
     card.classList[hidden && out ? 'add' : 'remove']('is-out');
   }
 
-  /* A row of cards under `heading`, on `page`: {section, track}. `fill(track)` adds the cards. */
-  function strip(page, parent, heading, className) {
+  /* A row of cards under `heading`, on `page`: {section, track}. `fill(track)` adds the cards.
+     `more.still`: a row the screen shows whole without moving; `more.onFocus` is told of the focus
+     too. */
+  function strip(page, parent, heading, className, more) {
     var section = parent.appendChild(node('section', 'tvt-sec' + (className ? ' ' + className : '')));
     if (heading) section.appendChild(node('h2', 'tvt-h', heading));
     var holder = section.appendChild(node('div', 'tvt-strip'));
@@ -164,10 +178,11 @@
     TV.focus.row(track, {
       onFocus: function (item, at, how) {
         // A page moved under a pointer would bring another row under it.
-        if (how !== 'pointer') page.reach(section);
+        if (how !== 'pointer') page.reach(more && more.still ? null : section);
         // The cards about it drawn first: a card far along was out of the layout, with no place.
         wake(track, at);
         slide(track, item, how);
+        if (more && more.onFocus) more.onFocus(item, at, how);
       },
     });
     return { section: section, track: track };
@@ -273,9 +288,10 @@
   var titles = [];   // the title screens open, the top one last
 
   function draw(el, args) {
-    // `pressed`: Re-download pressed for the film; `picked`, for these seasons; each counts as
-    // queued until the server says more. `returned`: the seasons seen to come back, said ready.
-    var s = { el: el, args: args || {}, gone: false, data: null, seasons: {}, pressed: false, picked: {}, returned: {} };
+    var s = {
+      el: el, args: args || {}, gone: false, data: null, now: null, parts: null, season: null,
+      seasons: {}, ahead: {}, turn: 0, presses: 0, pressedAt: 0, starts: 0, failing: 0,
+    };
     el.mmTitle = s;
     titles.push(s);
     open(s);
@@ -289,37 +305,36 @@
     for (var i = titles.length - 1; i >= 0; i--) if (titles[i] === s) titles.splice(i, 1);
   }
 
-  function nameOf(head, name) {
-    // Past about 24 letters a name wraps at 84 px, and two lines of it with a note push the cast row low.
-    var big = name.length <= 24, named = head.appendChild(node('h1', big ? 'tvt-name' : 'tvt-name is-long', name));
-    // Wide letters wrap sooner; read before the first paint, so the name never shows at the big size.
-    if (big && (named.offsetHeight || 0) > BIG_LINE) named.className = 'tvt-name is-long';
-    return named;
+  function top() { return titles[titles.length - 1]; }
+
+  function nameClass(name) { return name.length > LONG_NAME ? 'tvt-name is-long' : 'tvt-name'; }
+
+  /* A head with nothing but the name: while the title is asked for, and where it cannot be read. */
+  function bareHead(s, className) {
+    var head = s.page.node.appendChild(node('div', 'tvt-head tvt-top ' + className + (s.args.kind === 'movie' ? ' is-film' : '')));
+    var lead = head.appendChild(node('div', 'tvt-lead'));
+    var name = String(s.args.title || '');
+    if (name) lead.appendChild(node('h1', nameClass(name), name));
+    return lead;
   }
 
-  function kickOf(kind) { return kind === 'show' ? 'Show' : 'Film'; }
-
   function open(s) {
-    s.bare = false;
+    s.parts = null;
     s.el.textContent = '';
-    s.el.appendChild(node('div', 'tvt-art'));
+    s.art = s.el.appendChild(node('div', 'tvt-art'));
     s.page = new Page(s.el);
-    var head = s.page.node.appendChild(node('div', 'tvt-head is-wait'));
-    // The kicker's line is held so the name does not move down when it arrives; a non-breaking space where the kind is not known yet.
-    head.appendChild(node('div', 'tvt-kick', s.args.kind ? kickOf(s.args.kind) : '\u00a0'));
-    nameOf(head, s.args.title || '');
-    head.appendChild(node('div', 'tvt-bone'));
-    head.appendChild(node('div', 'tvt-bone is-short'));
+    var lead = bareHead(s, 'is-wait');
+    lead.appendChild(node('div', 'tvt-bone'));
+    lead.appendChild(node('div', 'tvt-bone is-short'));
     load(s, false);
   }
 
-  /* Plex asked again; its button is busy until the answer is shown. */
-  function retry(s, btn) {
-    if (s.hold) return;
+  /* Plex asked again; the button is busy until the answer is shown. */
+  function retry(s) {
+    if (s.trying) return;
     s.hold = Date.now() + RETRY_MS;
-    btn.textContent = 'Trying…';
-    btn.className += ' is-busy';
-    s.note.textContent = 'Asking Plex again…';
+    s.trying = true;
+    paint(s);
     load(s, false);
   }
 
@@ -343,6 +358,7 @@
       return;
     }
     s.hold = 0;
+    s.trying = false;
     // An evicted film's old library address answers only where it is now.
     if (ok && held && held !== ref && !got.kind && !got.title) {
       load(s, quiet, held, listed);
@@ -350,124 +366,98 @@
     }
     if (ok) {
       s.args.ref = HELD.test(held) && held === got.ref ? held : ref;
-      // Read again as it comes back, it changes in place where nothing but its way back moved.
-      var shape = quiet && s.data ? shapeOf(s, got) : '';
-      if (shape && shape === shapeOf(s, s.data)) follow(s, got);
-      else fill(s, got);
+      fill(s, got);
       return;
     }
     // The library's title failing, the title opens as it was listed.
     if (listed) { fill(s, listed); return; }
-    // Read again while it comes back, a failure leaves the screen as it is, to be read again later.
+    // Read again behind the screen, a failure leaves it as it is, to be read again later.
     if (quiet) { soon(s); return; }
+    clearTimeout(s.tick);
+    s.parts = null;
+    s.data = null;
     s.page.node.textContent = '';
-    var head = s.page.node.appendChild(node('div', 'tvt-head is-set'));
-    head.appendChild(node('div', 'tvt-kick', s.args.kind ? kickOf(s.args.kind) : '\u00a0'));
-    if (s.args.title) nameOf(head, s.args.title);
+    var lead = bareHead(s, 'is-set');
     var why = got && got.error === 'tmdb_not_configured' ? 'This title cannot be looked up: the film database is not set up.'
       : trouble(status, { gone: 'This title is not here any more.', other: 'This title couldn’t be opened.',
         down: got && got.error === 'tmdb_request_failed' ? '' : 'mediaman or Plex is not answering. Try again soon.' });
-    failed(head, why, function () { open(s); });
+    failed(lead, why, function () { open(s); });
   }
 
-  /* The episode a show's main button plays, or the film; null when nothing can play. */
+  /* What the title's own play is, the episode of a show or the film; null when nothing can play. */
   function playOf(d) {
     var p = d.play;
     if (!p) return null;
     var href = String(p.href || '');
-    var found = /\/watch\/play\/([A-Za-z0-9]+)/.exec(href);
-    var key = p.rating_key || (found && found[1]) || (d.kind === 'movie' && /^movie-/.test(d.library_ref || '') ? d.library_ref.slice(6) : null);
+    var key = p.rating_key || keyIn(href) || (d.kind === 'movie' && /^movie-/.test(d.library_ref || '') ? d.library_ref.slice(6) : null);
     if (!key) return null;
     var resume = /[?&]resume=1/.test(href) || /^Resume/.test(p.label || '');
     return {
-      key: String(key), resume: resume, label: p.label || (resume ? 'Resume' : 'Play'), at: typeof p.kept_place === 'number' ? p.kept_place : null,
-      left: p.minutes_left ? '· ' + minutes(p.minutes_left) + ' left' : '',
+      key: String(key), resume: resume, at: typeof p.kept_place === 'number' ? p.kept_place : null,
+      left: p.minutes_left ? minutes(p.minutes_left) + ' left' : '',
     };
   }
 
+  function keyIn(href) {
+    var found = /\/watch\/play\/([A-Za-z0-9]+)/.exec(href || '');
+    return found ? found[1] : null;
+  }
+
+  /* Where a film was left, remembered from before it was evicted, for the library may not give it
+     back at once; an answer for a film it already held stands: it may have been finished elsewhere. */
+  function remember(s, d) {
+    var gone = d.now && d.now.evicted;
+    if (gone && gone.kept_place > 0) s.kept = gone.kept_place;
+    else if (d.kept_place > 0) s.kept = d.kept_place;
+    else if (s.data && s.data.in_library && d.in_library) s.kept = null;
+  }
+
+  /* The whole title drawn, or drawn over where it stands already. */
   function fill(s, d) {
-    var refresh = Boolean(s.data) && !unplaced() && s.el.contains(TV.focus.current());
-    // Drawn again, the focus goes back to what it was on, found by what it is: a button may have come before it.
-    var key = refresh ? TV.focus.current().mmKey : null, place = refresh ? TV.focus.place() : -1;
-    // A film that was evicted and is back in the library: it says so until its screen is left.
-    var arrived = Boolean(s.data && filmBack(s, s.data) && !filmBack(s, d) && d.kind === 'movie');
-    if (arrived) s.back = true;
-    // Seasons that come back are no longer listed as evicted: they are said ready until the screen is left.
-    var came = s.data ? cameBack(s, s.data, d) : [];
-    for (var c = 0; c < came.length; c++) {
-      s.returned[came[c]] = true;
-      s.picked[came[c]] = false;
-    }
-    // The first season back is the one shown.
-    if (came.length) s.season = came[0];
-    // Where they left a film that is away is remembered, for the library may not give it back at once.
-    if (keptPlace(d)) s.kept = d.evicted.kept_place;
-    else if (typeof d.kept_place === 'number' && d.kept_place > 0) s.kept = d.kept_place;
-    // Once the library answers again with no place, it is that answer that stands: the film may have been finished elsewhere.
-    else if (d.kind === 'movie' && d.in_library && !arrived) s.kept = null;
-    var was = s.art;
+    var at = TV.focus.current();
+    var refresh = Boolean(s.parts && at && s.el.contains(at));
+    var key = refresh ? at.mmKey : null;
+    remember(s, d);
+    // With a press out, what it was answered before it does not count.
+    s.now = (s.presses && s.now) || d.now || { seasons: [] };
+    d.now = s.now;
     s.data = d;
+    s.stale = false;
     s.seasons = {};
     s.ahead = {};
     s.waiting = null;
+    s.failedSeason = null;
+    s.playGo = null;
     s.go = playOf(d);
-    if (s.kept && s.go && !s.go.resume && d.kind === 'movie' && d.in_library) {
-      s.go.resume = true;
-      s.go.label = 'Resume';
-      s.go.at = s.kept;
-      if (d.runtime_min) s.go.left = '· ' + minutes(Math.max(1, Math.round(d.runtime_min - s.kept / 60))) + ' left';
+    var film = d.kind === 'movie';
+    if (film && d.in_library && s.kept) {
+      d.kept_place = s.kept;
+      if (s.go && !s.go.resume) {
+        s.go.resume = true;
+        s.go.at = s.kept;
+        if (d.runtime_min) s.go.left = minutes(Math.max(1, Math.round(d.runtime_min - s.kept / 60))) + ' left';
+      }
     }
-    s.next = d.kind === 'show' && s.go ? s.go.key : null;
-    s.el.textContent = '';
-
-    var backdrop = usable(d.backdrop_url) || usable(d.poster_url);
-    // The same picture drawn again is the one shown, still: a new one would fade in from black.
-    var art = s.art = was && backdrop && was.mmSrc === backdrop ? s.el.appendChild(was) : s.el.appendChild(node('div', 'tvt-art'));
-    if (art !== was) {
-      art.mmSrc = backdrop;
-      TV.rows.standIn(art, d.title || s.args.title, d.kind === 'show');
-      if (backdrop) show(art, backdrop);
-      else art.classList.add('is-none');
-    }
-    s.page = new Page(s.el);
-
-    var head = s.page.node.appendChild(node('div', 'tvt-head is-set'));
-    var kick = kickOf(d.kind);
-    s.kick = head.appendChild(node('div', 'tvt-kick', d.in_library ? kick : kick + ' · Not in your library'));
-    var name = String(d.title || s.args.title || '');
-    // Shown by the CSS once the art is missing or broken, as Home's hero shows one.
-    TV.rows.standIn(head.appendChild(node('span', 'tvt-blank is-none')), name, d.kind === 'show');
-    nameOf(head, name);
-    head.appendChild(facts(d));
-    if (d.overview) head.appendChild(node('p', 'tvt-ov', d.overview));
-    s.note = head.appendChild(node('p', 'tvt-note'));
-    s.note.setAttribute('role', 'status');
-    s.btns = TV.focus.row(head.appendChild(node('div', 'tvt-btns')), { onFocus: function (item, at, how) { if (how !== 'pointer') s.page.reach(null); } });
-
-    var low = s.page.node.appendChild(node('div', 'tvt-low'));
-    var shown = [];
-    for (var i = 0; i < (d.seasons || []).length; i++) if (d.seasons[i].key) shown.push(d.seasons[i]);
-    if (d.kind === 'show' && shown.length) seasons(s, low, withGone(s, d, shown), d);
-    cast(s, low, d.cast || []);
-    // The head rises only where it moves, between the top and the foot; drawn again in place it stays still.
-    var bare = !low.firstChild;
-    s.page.node.className += (bare ? ' is-bare' : '') + (bare !== s.bare ? ' is-rise' : '');
-    s.bare = bare;
-    actions(s);
+    s.next = !film && s.go ? s.go.key : null;
+    if (!s.parts) build(s);
+    identity(s);
+    var list = seasonsOf(s), shown = opened(list);
+    if (s.season === null || !byNumber(list, s.season)) s.season = shown ? shown.number : null;
+    // The episodes of the season Plex's answer is opened on come with it; a partly held one is
+    // asked for, which also tells which are not there.
+    if (shown && shown.selected && !(shown.now && shown.now.status === 'partly_held')) s.seasons[shown.number] = { episodes: d.episodes || [], missing: [] };
+    // Cards drawn from an answer before this one are drawn again from it.
+    if (s.seasons[s.season]) s.drawn = null;
     paint(s);
-    soon(s);
-
-    // Back in the library, the focus leaves the cast it waited on for the film's own buttons, or
-    // goes to the tab of the season back.
-    var same = came.length && refresh ? tabOf(s, came[0]) || s.btns.querySelector('[data-f]')
-      : arrived && refresh ? s.btns.querySelector('[data-f]') : key ? (key === 'again' && castLanding(s)) || keyed(s.el, key) : null;
-    if (same) TV.focus.to(same);
-    else if (refresh && place >= 0) TV.focus.settle(place);
-    else if (unplaced() && titles[titles.length - 1] === s && TV.screen.top() === 'title') {
-      var first = castLanding(s) || s.el.querySelector('[data-f]');
-      if (first) TV.focus.to(first);
+    cast(s, d.cast || []);
+    var now = TV.focus.current();
+    if (refresh) {
+      if (!now || !s.el.contains(now)) TV.focus.to(keyed(s.el, key) || s.parts.main);
+    } else if (unplaced() && top() === s && TV.screen.top() === 'title') {
+      TV.focus.to(s.parts.main);
     }
     TV.screen.ready(s.el);
+    soon(s);
   }
 
   function keyed(el, key) {
@@ -476,8 +466,57 @@
     return null;
   }
 
-  function facts(d) {
-    var line = node('div', 'tvt-meta');
+  /* The screen's parts, made once: what changes is changed in them, so the focus stays. */
+  function build(s) {
+    var film = s.data.kind === 'movie', p = {};
+    s.el.textContent = '';
+    s.art = s.el.appendChild(node('div', 'tvt-art'));
+    s.page = new Page(s.el);
+    p.head = s.page.node.appendChild(node('div', 'tvt-head tvt-top is-set' + (film ? ' is-film' : '')));
+    var said = p.head.appendChild(node('div', 'tvt-lead'));
+    p.name = said.appendChild(node('h1', 'tvt-name'));
+    p.meta = said.appendChild(node('div', 'tvt-meta'));
+    p.about = film ? said.appendChild(node('p', 'tvt-ov')) : null;
+    p.note = said.appendChild(node('p', 'tvt-note'));
+    p.note.setAttribute('role', 'status');
+    p.btns = TV.focus.row(p.head.appendChild(node('div', 'tvt-btns')), {
+      onFocus: function (item, at, how) {
+        if (how !== 'pointer') s.page.reach(null);
+        content(s);
+      },
+    });
+    p.main = p.btns.appendChild(node('button', 'tvt-btn tvt-main'));
+    p.main.setAttribute('type', 'button');
+    p.main.setAttribute('data-f', '');
+    p.main.mmKey = 'main';
+    p.fill = p.main.appendChild(node('i', 'tvt-fill'));
+    p.say = p.main.appendChild(node('span', 'tvt-say'));
+    p.main.onclick = TV.safe(function () { press(s); });
+    p.extras = {};
+    p.blank = p.head.appendChild(node('span', 'tvt-blank is-none'));
+    p.low = s.page.node.appendChild(node('div', 'tvt-low'));
+    p.tiles = strip(s.page, p.low, '', 'is-tiles', { still: true, onFocus: function (item, at, how) { onTile(s, item, how); } });
+    p.tiles.track.mmRow.entry = function () { return tileOf(s, s.season); };
+    p.eps = strip(s.page, p.low, '', 'is-eps', { still: true });
+    p.none = p.low.appendChild(node('section', 'tvt-sec tvt-none'));
+    p.noneName = p.none.appendChild(node('h2'));
+    p.noneSaid = p.none.appendChild(node('p'));
+    hide(p.tiles.section, true);
+    hide(p.eps.section, true);
+    hide(p.none, true);
+    s.parts = p;
+    s.castKey = '';
+    s.drawn = null;
+    s.tileKey = '';
+  }
+
+  function hide(el, yes) {
+    if (yes) el.setAttribute('hidden', '');
+    else el.removeAttribute('hidden');
+  }
+
+  function facts(line, d) {
+    line.textContent = '';
     var add = function (text, className) { if (text) line.appendChild(node('span', className || '', text)); };
     add(d.year ? d.year + (d.year_end ? '–' + d.year_end : '') : '');
     add(d.kind === 'show' ? (d.season_count ? plural(d.season_count, 'season', 'seasons') : '') : d.runtime_min ? minutes(d.runtime_min) : '');
@@ -485,223 +524,120 @@
     add(d.certificate, 'tvt-cert');
     var r = d.ratings || {};
     add(r.imdb ? 'IMDb ' + r.imdb : r.tmdb ? '★ ' + r.tmdb : '');
-    return line;
   }
 
-  /* ── the buttons: play, request, re-download ── */
-
-  /* The title's buttons, drawn again, the focus kept at its place in the row. */
-  function actions(s) {
-    var d = s.data, row = s.btns;
-    var was = indexIn(row, TV.focus.current());
-    row.textContent = '';
-    if (s.go) {
-      var go = s.go;
-      button(row, go.label, go.left, function () { play(s, go.key, go.at); }, 'is-pri');
-      if (go.resume) button(row, 'Start over', '', function () { play(s, go.key, 0); });
-    } else if (d.in_library && d.plex_error === 'unreachable') {
-      // Only Plex not answering can change by asking again.
-      button(row, 'Try again', '', function () { retry(s, this); }, 'is-pri');
+  /* What of the title does not change with how it stands: its pictures, name and facts. */
+  function identity(s) {
+    var d = s.data, p = s.parts, film = d.kind === 'movie';
+    var name = String(d.title || s.args.title || '');
+    var backdrop = usable(d.backdrop_url) || usable(d.poster_url);
+    // The same picture drawn again is the one shown, still: a new one would fade in from black.
+    if (s.art.mmSrc !== backdrop) {
+      var was = s.art;
+      if (was.mmSrc !== undefined) {
+        s.art = s.el.insertBefore(node('div', 'tvt-art'), was);
+        was.parentNode.removeChild(was);
+      }
+      s.art.mmSrc = backdrop;
+      TV.rows.standIn(s.art, name, !film);
+      if (backdrop) show(s.art, backdrop);
+      else s.art.classList.add('is-none');
     }
-    var film = filmBack(s, d), gone = seasonsBack(s, d), going = film || showGoing(gone);
-    var picks = pickable(s), again = null;
-    // Named as any title's button is: what was evicted reads as anything else not on disk.
-    var asks = d.in_library ? 'Download seasons' : 'Request';
-    if (film && film.step === 'evicted') {
-      button(row, 'Request', '', function () { askFilm(s, true); }, 'is-pri tvt-main').mmKey = 'again';
-    } else if (going) {
-      stateIn(row, going, function () { onItsWaySaid(s); });
-    } else if (againNumbers(s, d).length) {
-      // One button for the seasons evicted and those never had: its picker lists them all.
-      again = button(row, asks, '', function () { pickSeasons(s); }, s.go ? 'tvt-main' : 'is-pri tvt-main');
-      again.mmKey = 'again';
+    p.name.textContent = name;
+    p.name.className = nameClass(name);
+    facts(p.meta, d);
+    if (p.about) p.about.textContent = d.overview || '';
+    // A film's poster stands beside its words; a show's only where it has no art (the CSS).
+    var poster = film ? usable(d.poster_url) : null;
+    if (p.blank.mmSrc !== poster) {
+      p.blank.mmSrc = poster;
+      p.blank.textContent = '';
+      p.blank.className = poster ? 'tvt-blank' : 'tvt-blank is-none';
+      if (poster) show(p.blank, poster);
     }
-    var flight = !film && !going && !d.in_library && d.download && d.download.state;
-    // A show whose seasons are all on their way has nothing to press: its state stands in the row,
-    // so that the focus starts on the buttons and not on a face of the cast.
-    var coming = !s.go && !flight && !going && !picks.length ? seasonsComing(d, gone) : '';
-    if (s.asked || flight || coming) {
-      // It takes the focus, so that a button it stands for leaves the focus on the row.
-      row.appendChild(node('span', 'tvt-state', s.asked || (flight ? stateOf(d.download) : coming))).setAttribute('data-f', '');
-    } else if (picks.length && !again) {
-      button(row, asks, '', function () { pickSeasons(s); }, s.go || going ? '' : 'is-pri');
-    } else if (!film && !d.in_library && d.download && d.kind === 'movie') {
-      button(row, 'Request', '', function () { askFilm(s); }, 'is-pri');
+    TV.rows.standIn(p.blank, name, !film);
+  }
+
+  /* What stands with how the title does now: the buttons, the line, the seasons. */
+  function paint(s) {
+    if (!s.parts) return;
+    var stand = W.stand(s.data, s.now, false);
+    s.playGo = null;
+    if (stand.mode === 'play') {
+      var key = keyIn(stand.href);
+      s.playGo = s.go || (key ? { key: key, resume: false, at: null, left: '' } : null);
     }
-    s.quiet = Boolean(s.asked || flight || coming);
-    if (was >= 0) {
-      var items = row.querySelectorAll('[data-f]');
-      var then = castLanding(s) || (items.length ? items[Math.min(was, items.length - 1)] : s.el.querySelector('[data-f]'));
-      if (then) TV.focus.to(then);
+    paintMain(s, mainOf(s, stand));
+    paintExtras(s, stand);
+    paintLine(s, stand);
+    paintTiles(s);
+    content(s);
+  }
+
+  /* The one button: the web's, but that something is always there for the focus to stand on. */
+  function mainOf(s, stand) {
+    if (stand.mode !== 'none') return stand;
+    // Only Plex not answering can change by asking again.
+    if (s.data.in_library && s.data.plex_error === 'unreachable') return { mode: 'retry', text: 'Try again', pct: null };
+    return { mode: 'back', text: 'Back', pct: null };
+  }
+
+  function paintMain(s, m) {
+    var p = s.parts, b = p.main;
+    if (s.main && s.main.mode !== m.mode) b.classList.remove('is-' + s.main.mode);
+    s.main = m;
+    b.classList.add('is-' + m.mode);
+    b.classList[s.trying || (s.asking && m.mode === 'get') ? 'add' : 'remove']('is-busy');
+    if (m.mode === 'off') b.setAttribute('aria-disabled', 'true');
+    else b.removeAttribute('aria-disabled');
+    move(p.fill, 'scaleX(' + (m.pct > 0 ? Math.min(m.pct, 100) / 100 : 0) + ')');
+    // A percent counts up in place; any other change of words rises in.
+    var kind = m.mode + '|' + (m.pct === null ? m.text : '');
+    var fresh = p.say.mmKind !== undefined && p.say.mmKind !== kind;
+    p.say.mmKind = kind;
+    var text = s.trying ? 'Trying…' : m.text;
+    if (p.say.textContent !== text) p.say.textContent = text;
+    if (!fresh) return;
+    p.say.className = 'tvt-say';
+    void p.say.offsetWidth;
+    p.say.className = 'tvt-say is-new';
+  }
+
+  function seasonsAsked(s) {
+    var d = s.data, outage = s.now.outage;
+    return d.kind === 'show' && (d.download || d.seasons_request) && outage !== 'off' ? askable(seasonsOf(s)) : [];
+  }
+
+  /* The buttons after the first, each there only while it can be pressed. */
+  function paintExtras(s, stand) {
+    var p = s.parts, d = s.data, want = [p.main];
+    function extra(name, label, go) {
+      var made = p.extras[name];
+      if (!made) {
+        made = p.extras[name] = node('button', 'tvt-btn');
+        made.setAttribute('type', 'button');
+        made.setAttribute('data-f', '');
+        made.mmKey = name;
+        made.onclick = TV.safe(go);
+      }
+      if (made.textContent !== label) made.textContent = label;
+      want.push(made);
     }
-  }
-
-  /* A film on its way back has nothing to press but its state, so the focus waits on the first
-     face of its cast; null where it has no cast, and the state keeps the focus. */
-  function castLanding(s) {
-    var film = filmBack(s, s.data);
-    return film && film.step !== 'evicted' ? s.el.querySelector('.is-cast [data-f]') : null;
-  }
-
-  function indexIn(row, item) {
-    var items = row.querySelectorAll('[data-f]');
-    for (var i = 0; i < items.length; i++) if (items[i] === item) return i;
-    return -1;
-  }
-
-  var STATES = {
-    downloading: 'Downloading', queued: 'Queued', searching: 'Looking for a copy', stuck: 'Looking for a copy',
-    needs_attention: 'Needs attention', in_library: 'Arriving soon', partial: 'Partly downloaded',
-    asked: 'Asked for', importing: 'Importing', wanted: 'Wanted', waiting_for_space: 'Waiting for space',
-  };
-  var COMING = { downloading: 1, queued: 1, needs_attention: 1, stuck: 1, asked: 1, searching: 1, importing: 1, wanted: 1, waiting_for_space: 1 };
-  function stateOf(dl) {
-    var said = STATES[dl.state] || 'On its way';
-    if (dl.state !== 'downloading' || typeof dl.pct !== 'number') return said;
-    // All of it is in and still in the queue: the import is all that is left.
-    return dl.pct >= 100 ? 'Importing' : said + ' · ' + Math.min(99, Math.round(dl.pct)) + '%';
-  }
-
-  /* What the first of a show's seasons on its way is doing, or '' where none is; a season coming
-     back from an eviction says so as such. */
-  function seasonsComing(d, gone) {
-    var all = d.kind === 'show' ? (d.seasons || []).concat(d.more_seasons || []) : [];
-    for (var i = 0; i < all.length; i++) if (COMING[all[i].status] && !gone[all[i].number]) return STATES[all[i].status];
-    return '';
-  }
-
-  function seasonName(season) { return season.name || (season.number ? 'Season ' + season.number : 'Specials'); }
-
-  /* The first season on its way that has no tab to say so, as 'Season 3 · Downloading'; or ''. */
-  function untabbedComing(d, gone) {
-    var listed = d.seasons || [], keyed = 0;
-    for (var k = 0; k < listed.length; k++) if (listed[k].key) keyed++;
-    var all = d.kind === 'show' ? listed.concat(d.more_seasons || []) : [];
-    for (var i = 0; i < all.length; i++) {
-      // A show of one season has no tabs, only its heading.
-      var tabbed = keyed > 1 && i < listed.length && all[i].key;
-      if (COMING[all[i].status] && !tabbed && !gone[all[i].number]) return seasonName(all[i]) + ' · ' + STATES[all[i].status];
+    if (s.playGo && s.playGo.resume) extra('over', 'Start over', function () { play(s, s.playGo.key, 0); });
+    var can = stand.mode === 'play' ? seasonsAsked(s) : [];
+    if (can.length) extra('more', can.length === 1 ? 'Get ' + can[0].name : 'Get more seasons', function () { askMore(s); });
+    if (stand.mode !== 'play' && s.main.mode !== 'retry' && d.in_library && d.plex_error === 'unreachable') {
+      extra('again', 'Try again', function () { retry(s); });
     }
-    return '';
-  }
-
-  /* Why a library title has no Play, by what Plex answered, as the web's title page says it. */
-  var PLEX_SAYS = {
-    unreachable: 'Plex is not answering, so this can’t play now.',
-    not_set_up: 'Plex isn’t set up yet, so this can’t be played.',
-    gone: 'This is not in the library any more.',
-  };
-
-  function noteOf(s) {
-    var d = s.data;
-    return !s.go && d.in_library && d.plex_error ? PLEX_SAYS[d.plex_error] || PLEX_SAYS.unreachable : '';
-  }
-
-  /* ── what was evicted, and its way back ── */
-
-  // arriving: the file is downloaded and Plex is yet to list it. HELD_BACK: nothing comes in yet,
-  // the one a person most needs to hear of first.
-  var HELD_BACK = ['needs_attention', 'waiting_for_space', 'queued', 'searching'];
-  var ON_WAY_BACK = HELD_BACK.concat('downloading', 'arriving');
-  var BACK_SAYS = {
-    evicted: '', needs_attention: STATES.needs_attention, waiting_for_space: STATES.waiting_for_space, searching: STATES.searching,
-    queued: 'Queued', downloading: 'Downloading', arriving: 'Almost ready', ready: '',
-  };
-
-  /* How much of it is back, from 0 to 1. */
-  function gotOf(back) {
-    if (back.step === 'ready') return 1;
-    return back.step === 'downloading' ? pctOf(back) / 100 : back.step === 'arriving' ? 0.99 : 0;
-  }
-
-  function pctOf(back) {
-    return Math.max(1, Math.min(99, Math.round(typeof back.pct === 'number' ? back.pct : 1)));
-  }
-
-  /* An evicted film's way back as the screen shows it, {step, pct}; null for a film not evicted.
-     A press counts as queued until the server says more. */
-  function filmBack(s, d) {
-    var e = d.kind === 'movie' ? d.evicted : null;
-    if (!e || typeof e !== 'object') return null;
-    var step = BACK_SAYS[e.step] === undefined ? 'evicted' : e.step;
-    return { step: step === 'evicted' && s.pressed ? 'queued' : step, pct: e.pct };
-  }
-
-  /* A show's evicted seasons by number, each {step, pct}, as filmBack. */
-  function seasonsBack(s, d) {
-    var out = {}, list = d.kind === 'show' ? d.evicted_seasons || [] : [];
-    for (var i = 0; i < list.length; i++) {
-      var e = list[i];
-      if (!e || typeof e.season !== 'number') continue;
-      var step = BACK_SAYS[e.step] === undefined ? 'evicted' : e.step;
-      out[e.season] = { step: step === 'evicted' && s.picked[e.season] ? 'queued' : step, pct: e.pct };
+    var row = p.btns, i;
+    for (i = row.children.length - 1; i > 0; i--) {
+      var old = row.children[i];
+      if (want.indexOf(old) >= 0) continue;
+      var had = TV.focus.current() === old;
+      row.removeChild(old);
+      if (had) TV.focus.to(p.main);
     }
-    if (d.kind !== 'show') return out;
-    for (var n in s.returned) if (s.returned.hasOwnProperty(n) && !out[n]) out[n] = { step: 'ready', pct: null };
-    return out;
-  }
-
-  /* The seasons on their way back in `was` that `now` lists as evicted no more: the library holds
-     them again. */
-  function cameBack(s, was, now) {
-    var going = numbersAt(seasonsBack(s, was), ON_WAY_BACK), listed = {}, out = [];
-    var list = now.kind === 'show' ? now.evicted_seasons || [] : [];
-    for (var i = 0; i < list.length; i++) if (list[i]) listed[list[i].season] = true;
-    for (var j = 0; j < going.length; j++) if (!listed[going[j]]) out.push(going[j]);
-    return out;
-  }
-
-  /* The numbers of the seasons of `gone` at one of `steps`, in order. */
-  function numbersAt(gone, steps) {
-    var out = [];
-    for (var n in gone) if (gone.hasOwnProperty(n) && steps.indexOf(gone[n].step) >= 0) out.push(Number(n));
-    return out.sort(function (a, b) { return a - b; });
-  }
-
-  /* Where the seasons on their way back are, together: downloading, at the most of any, else as
-     the first of HELD_BACK any of them is at, else arriving. */
-  function showGoing(gone) {
-    var down = numbersAt(gone, ['downloading']), most = 0;
-    for (var i = 0; i < down.length; i++) most = Math.max(most, pctOf(gone[down[i]]));
-    if (down.length) return { step: 'downloading', pct: most };
-    for (var h = 0; h < HELD_BACK.length; h++) if (numbersAt(gone, [HELD_BACK[h]]).length) return { step: HELD_BACK[h], pct: null };
-    return numbersAt(gone, ['arriving']).length ? { step: 'arriving', pct: null } : null;
-  }
-
-  /* 'Season 3', 'Seasons 2 and 3', 'Seasons 1, 2 and 3'. */
-  function who(numbers) {
-    if (numbers.length === 1) return 'Season ' + numbers[0];
-    return 'Seasons ' + numbers.slice(0, -1).join(', ') + ' and ' + numbers[numbers.length - 1];
-  }
-
-  function isAre(numbers) { return numbers.length === 1 ? ' is' : ' are'; }
-
-  /* The kicker and the line under the title while something was evicted or has just come back:
-     {kick, note, tone}; null where nothing was. The kicker is any title's; while it waits to be
-     downloaded the line says, quietly, when it was evicted and why. */
-  function backWords(s) {
-    var d = s.data, film = filmBack(s, d), kick = kickOf(d.kind) + (d.in_library ? '' : ' · Not in your library');
-    var evicted = { kick: kick, note: d.evicted_note || '', tone: 'is-quiet' };
-    if (film && film.step === 'arriving') return { kick: kick, note: 'Almost ready. It plays here in a moment.', tone: 'is-dl' };
-    if (film && film.step === 'evicted') return evicted;
-    if (film) return { kick: kick, note: (keptPlace(d) ? 'Your place is kept. ' : '') + 'It also shows in Downloads on Home.', tone: 'is-dl' };
-    if (s.back && d.kind === 'movie') return { kick: 'Film', note: placeOf(s), tone: 'is-ok' };
-    var gone = seasonsBack(s, d), out = numbersAt(gone, ['evicted']), going = numbersAt(gone, ON_WAY_BACK);
-    var ready = numbersAt(gone, ['ready']);
-    if (going.length) return { kick: kick, note: who(going) + (going.length === 1 ? ' also shows' : ' also show') + ' in Downloads on Home.', tone: 'is-dl' };
-    if (ready.length) return { kick: kick, note: who(ready) + isAre(ready) + ' ready.', tone: 'is-ok' };
-    return out.length ? evicted : null;
-  }
-
-  function keptPlace(d) { return d.evicted && typeof d.evicted.kept_place === 'number' && d.evicted.kept_place > 0; }
-
-  /* Where a film that came back was left, as its Resume says it. */
-  function placeOf(s) {
-    var p = s.data.play || {}, whole = s.data.runtime_min;
-    if (!s.go || !s.go.resume) return 'Ready to watch.';
-    var n = s.go.at ? Math.max(1, Math.round(s.go.at / 60)) : whole && p.minutes_left ? Math.max(1, Math.round(whole - p.minutes_left)) : 0;
-    if (!n) return 'Ready to watch.';
-    return 'Ready. You were ' + (n < 60 ? plural(n, 'minute', 'minutes') : minutes(n)) + ' in.';
+    for (i = 1; i < want.length; i++) if (row.children[i] !== want[i]) row.insertBefore(want[i], row.children[i] || null);
   }
 
   /* Words that change in place: the new ones rise in, unless they are the first drawn. */
@@ -717,141 +653,133 @@
     el.className = className + ' is-new';
   }
 
-  /* The way back drawn on what is on screen: the kicker and the line. */
-  function paint(s) {
-    var d = s.data, words = backWords(s), plex = noteOf(s);
-    var kick = kickOf(d.kind);
-    say(s.kick, words ? words.kick : d.in_library ? kick : kick + ' · Not in your library', 'tvt-kick');
-    var line = plex || (words ? words.note : s.quiet ? '' : untabbedComing(d, seasonsBack(s, d)));
-    say(s.note, line, 'tvt-note' + (!plex && words && words.tone ? ' ' + words.tone : ''));
-    if (!s.eps || d.kind !== 'show') return;
-    // The words standing where a season with no episodes left would have them.
-    var cards = s.eps.track.children;
-    for (var i = 0; i < cards.length; i++) if (cards[i].mmGone) cards[i].textContent = goneWords(s, s.season);
-  }
-
-  /* What stands in a season's row where it was evicted and Plex has none of its episodes. */
-  function goneWords(s, number) {
-    var gone = seasonsBack(s, s.data)[number], step = gone ? gone.step : 'ready';
-    if (step === 'evicted') return 'Not in your library. Its episodes show here once it is downloaded.';
-    if (step === 'ready') return 'Ready. Its episodes show here once Plex has them.';
-    return 'On its way back. Its episodes show here once it is ready.';
-  }
-
-  /* Where a title on its way back is, as a state in place of its button, with a fill that grows
-     as it downloads. */
-  function stateIn(row, back, go) {
-    var made = row.appendChild(node('span', 'tvt-state tvt-main'));
-    made.setAttribute('data-f', '');
-    // As the button it stands for: drawn again, the focus finds it.
-    made.mmKey = 'again';
-    made.mmFill = made.appendChild(node('i', 'tvt-fill'));
-    made.mmSay = made.appendChild(node('span', 'tvt-say'));
-    made.onclick = TV.safe(go);
-    setState(made, back);
-    return made;
-  }
-
-  function setState(el, back) {
-    var words = back.step === 'downloading' ? 'Downloading ' + pctOf(back) + '%' : back.step === 'ready' ? 'Ready' : BACK_SAYS[back.step];
-    var said = el.mmSay;
-    // The words rise in as the step changes, not as the count goes up.
-    if (said.mmStep !== undefined && said.mmStep !== back.step) {
-      said.className = 'tvt-say';
-      void said.offsetWidth;
-      said.className = 'tvt-say is-new';
+  function paintLine(s, stand) {
+    var text = '', bad = false;
+    // Said until the title stands otherwise than when it was pressed.
+    if (s.refused && s.refused.mode !== stand.mode) s.refused = null;
+    if (s.trying) {
+      text = 'Asking Plex again…';
+    } else if (s.refused) {
+      text = s.refused.text;
+      bad = true;
+    } else {
+      var line = W.line(s.data, s.now, false);
+      if (line) { text = line.text; bad = line.bad; }
+      if (!text && s.playGo) text = s.playGo.left;
     }
-    said.mmStep = back.step;
-    if (said.textContent !== words) said.textContent = words;
-    move(el.mmFill, 'scaleX(' + gotOf(back) + ')');
+    say(s.parts.note, text, 'tvt-note' + (bad ? ' is-err' : ''));
   }
 
-  /* OK on the state: what it stands at, and when it can be watched. */
-  function onItsWaySaid(s) {
-    var d = s.data, title = d.title || s.args.title, film = d.kind === 'movie';
-    var going = film ? [] : numbersAt(seasonsBack(s, d), ON_WAY_BACK);
-    var back = film ? filmBack(s, d) : showGoing(seasonsBack(s, d));
-    if (!back) return;
-    var one = film || going.length === 1, it = one ? 'it' : 'them';
-    var named = film ? title : title + ' · ' + who(going);
-    var said = {
-      needs_attention: named + (one ? ' needs' : ' need') + ' attention. An admin has to sort it out.',
-      waiting_for_space: named + (one ? ' is' : ' are') + ' waiting for space. It carries on by itself once there is room.',
-      searching: 'Looking for a copy of ' + named + '. You can watch ' + it + ' here as soon as ' + (one ? 'it’s' : 'they’re') + ' ready.',
-    }[back.step];
-    TV.toast(said || named + (one ? ' is' : ' are') + ' downloading again. You can watch ' + it + ' here as soon as ' + (one ? 'it’s' : 'they’re') + ' ready.');
+  /* ── its presses ── */
+
+  function press(s) {
+    var mode = s.main.mode;
+    if (mode === 'play') {
+      if (s.playGo) play(s, s.playGo.key, s.playGo.at);
+    } else if (mode === 'get') {
+      if (s.data.kind === 'movie') askFilm(s);
+      else askMore(s);
+    } else if (mode === 'off') readNow(s);
+    else if (mode === 'retry') retry(s);
+    else if (mode === 'back') TV.screen.pop();
+    else whenSaid(s);
   }
 
-  /* Whether anything is on its way back, so that the screen reads it again soon. */
-  function onItsWay(s) {
-    var film = filmBack(s, s.data);
-    if (film) return film.step !== 'evicted';
-    // Saved as in the library before the index lists it: no Play yet, so it is read again until it has one.
-    var dl = s.data.download;
-    if (dl && dl.state === 'in_library' && !s.data.library_ref) return true;
-    var gone = seasonsBack(s, s.data);
-    return numbersAt(gone, ON_WAY_BACK).length > 0;
+  /* OK on a state: when it can be watched. */
+  function whenSaid(s) {
+    if (s.now.setup) TV.toast(s.now.setup);
+    else if (s.main.mode === 'stuck') TV.toast('An admin has to sort this one out.');
+    else if (s.now.airs) TV.toast(ONCE_OUT);
+    else TV.toast(s.data.title + ': ' + s.main.text + '. You can watch it here as soon as it’s ready.');
   }
 
-  function soon(s) {
+  /* ── how it stands, read again ── */
+
+  function seen(s) {
+    var tv = window.MMTV;
+    return top() === s && TV.screen.top() === 'title' && !document.hidden && (!tv || !tv.mode || tv.mode() === 'idle');
+  }
+
+  function looking(x) { return Boolean(x.looking) || (x.state === 'searching' && !x.told); }
+
+  /* What of the title is on its way. */
+  function brought(now) {
+    var all = [now.item, now.copy], out = [], i;
+    for (i = 0; i < now.seasons.length; i++) all.push(now.seasons[i].part);
+    for (i = 0; i < all.length; i++) if (all[i]) out.push(all[i]);
+    return out;
+  }
+
+  /* How long until `now` is read again, or null for never. */
+  function pace(s) {
+    var now = s.now;
+    if (!s.data) return null;
+    if (s.stale) return MOVING_MS;
+    if (now.outage === 'off') return null;
+    if (now.outage === 'starting') return s.starts < STARTING_READS ? SOON_MS : null;
+    // Nothing of it is listed while the downloader is out, wanted or not.
+    if (now.outage === 'engine' || now.outage === 'unavailable') return WAITING_MS;
+    var all = brought(now);
+    if (!all.length) return null;
+    if (Date.now() - s.pressedAt < MINUTE_MS && all.some(looking)) return SOON_MS;
+    return all.some(function (x) { return MOVING[x.state]; }) ? MOVING_MS : WAITING_MS;
+  }
+
+  function wait(s, ms) {
     clearTimeout(s.tick);
-    if (s.gone || !onItsWay(s)) return;
-    s.tick = setTimeout(TV.safe(function () {
-      if (s.gone) return;
-      // Under another screen it waits until it is on top again.
-      if (titles[titles.length - 1] !== s || TV.screen.top() !== 'title') { soon(s); return; }
-      load(s, true);
-    }), AGAIN_MS);
+    if (ms !== null && !s.gone && !s.presses) s.tick = setTimeout(TV.safe(function () { readNow(s); }), ms);
   }
 
-  /* What the screen holds besides the way back: while it is the same, an answer read again
-     changes only that, in place; '' where nothing was evicted. */
-  function shapeOf(s, d) {
-    var film = filmBack(s, d), gone = seasonsBack(s, d), numbers = numbersAt(gone, ON_WAY_BACK.concat('evicted', 'ready'));
-    if (!film && !numbers.length) return '';
-    var go = playOf(d), keys = [];
-    for (var i = 0; i < (d.seasons || []).length; i++) if (d.seasons[i].key) keys.push(d.seasons[i].key);
-    var main = film ? (film.step === 'evicted' ? 'again' : 'state') : showGoing(gone) ? 'state' : againNumbers(s, d).length ? 'again' : '';
-    return JSON.stringify([d.kind, d.ref, d.library_ref, Boolean(d.in_library), go && go.key, go && go.label, main, keys, numbers]);
+  function soon(s) { wait(s, pace(s)); }
+
+  /* Whether something of the title has landed, which is when the whole title is read again. */
+  function landed(was, now) {
+    if (now.library_ref && now.library_ref !== was.library_ref) return true;
+    var had = {}, i;
+    for (i = 0; i < was.seasons.length; i++) had[was.seasons[i].number] = was.seasons[i].have;
+    return now.seasons.some(function (season) { return season.have > had[season.number]; });
   }
 
-  /* An answer read again where only the way back moved. */
-  function follow(s, d) {
-    s.data = d;
-    var main = s.btns.querySelector('.tvt-main');
-    var going = filmBack(s, d) || showGoing(seasonsBack(s, d));
-    if (main && going && main.tagName !== 'BUTTON') setState(main, going);
-    var tabs = s.tabs ? s.tabs.children : [];
-    for (var i = 0; i < tabs.length; i++) {
-      var label = tabLabel(s, tabs[i].mmSeason);
-      if (tabs[i].textContent !== label) tabs[i].textContent = label;
-    }
-    paint(s);
-    soon(s);
-  }
-
-  /* Re-download, pressed for a film: Queued at once, then followed. */
-  function againFilm(s) {
-    var d = s.data, e = d.evicted || {}, body = e.request && e.request.body;
-    if (!body || !body.tmdb_id || s.asking) return;
-    s.asking = true;
-    s.pressed = true;
-    actions(s);
-    paint(s);
-    var title = d.title;
-    TV.api.post('app/redownload', { title: String(body.title || title || '').slice(0, 256), tmdb_id: body.tmdb_id }, function (status, got) {
-      s.asking = false;
-      if (status === 200 && got.ok !== false && !got.setup) {
-        if (!s.gone) soon(s);
+  function readNow(s) {
+    clearTimeout(s.tick);
+    if (s.gone || !s.data || s.presses) return;
+    // Covered, or the TV playing: it waits, and asks nothing.
+    if (!seen(s)) { soon(s); return; }
+    if (s.stale) { load(s, true, s.now.library_ref || s.args.ref); return; }
+    var mine = ++s.turn;
+    var ref = s.data.library_ref || s.data.tmdb_ref || s.args.ref;
+    TV.api.get('app/title/' + encodeURIComponent(ref) + '/now', function (status, got) {
+      if (mine !== s.turn || s.gone || !s.data) return;
+      if (status === 200 && got.ok !== false && got.seasons) {
+        s.failing = 0;
+        take(s, got);
         return;
       }
-      s.pressed = false;
-      if (!(status === 409 && NO_VIEWER[got.error])) {
-        var told = got.setup || (typeof got.message === 'string' && got.message.length < 200 ? got.message : '');
-        TV.toast(status === 0 ? OFFLINE : told || (status === 429 ? 'Too many tries. Wait a moment.' : 'Couldn’t download it. Try again.'));
+      // The title is gone, or not this person's to ask about.
+      if (status >= 400 && status < 500 && status !== 429) return;
+      if (!s.failing) s.failing = Date.now();
+      if (!s.now.lost && Date.now() - s.failing >= MINUTE_MS) {
+        s.now.lost = true;
+        paint(s);
       }
-      if (!s.gone) { actions(s); paint(s); }
+      wait(s, status === 429 ? WAITING_MS : MOVING_MS);
     });
+  }
+
+  function take(s, got) {
+    var was = s.now;
+    if (got.outage !== 'starting') s.starts = 0;
+    else if (++s.starts >= STARTING_READS) got.stalled = true;
+    s.now = got;
+    s.data.now = got;
+    // Something arrived: the whole title says what to do with it, and is drawn with this.
+    if (landed(was, got)) {
+      s.stale = true;
+      load(s, true, got.library_ref || s.args.ref);
+      return;
+    }
+    if (JSON.stringify(was) !== JSON.stringify(got)) paint(s);
+    soon(s);
   }
 
   /* ── play ── */
@@ -875,9 +803,7 @@
     var was = starts;
     TV.api.post('play', { rating_key: key, position_s: from, confirm: Boolean(sure) }, function (status, got) {
       if (status === 200) {
-        s.back = false;
         s.kept = null;
-        s.returned = {};
         setTimeout(TV.safe(function () {
           s.playing = false;
           if (starts === was && !s.gone && window.MMTV.mode() === 'idle') TV.toast(PLAY_TROUBLE.tv_off);
@@ -894,217 +820,368 @@
     });
   }
 
-  /* ── seasons and episodes ── */
+  /* ── seasons ── */
 
-  /* The seasons Plex has, and those evicted that it has no more, in order: each has its tab. */
-  function withGone(s, d, shown) {
-    var gone = numbersAt(seasonsBack(s, d), ON_WAY_BACK.concat('evicted', 'ready')), all = shown.slice(), held = {};
-    for (var i = 0; i < shown.length; i++) held[shown[i].number] = true;
-    var listed = (d.seasons || []).concat(d.more_seasons || []);
-    for (var j = 0; j < gone.length; j++) {
-      if (held[gone[j]]) continue;
-      var found = { number: gone[j], name: 'Season ' + gone[j] };
-      for (var k = 0; k < listed.length; k++) if (listed[k].number === gone[j]) found = listed[k];
-      all.push({ number: found.number, name: found.name, episode_count: found.episode_count, key: null, in_library: false, status: null });
-    }
-    return all.sort(function (a, b) { return a.number - b.number; });
-  }
-
-  /* A season's tab: its name, and where it is, as it comes back or as it is on its way. */
-  function tabLabel(s, season) {
-    var gone = seasonsBack(s, s.data)[season.number];
-    var says = gone ? BACK_SAYS[gone.step] : COMING[season.status] ? STATES[season.status] : '';
-    return seasonName(season) + (says ? ' · ' + says : '');
-  }
-
-  /* A show's seasons as tabs over its episodes; one season alone needs no tab, only its heading. */
-  function seasons(s, low, shown, d) {
-    // Drawn again as it comes back, the season that was on screen stays on it.
-    var was = s.season;
-    s.tabs = null;
-    s.season = null;
-    var picked = shown[0], at = 0;
-    for (var i = 0; i < shown.length; i++) if (shown[i].selected) { picked = shown[i]; at = i; }
-    s.seasons[picked.number] = d.episodes || [];
-    for (var j = 0; j < shown.length; j++) if (shown[j].number === was) { picked = shown[j]; at = j; }
-    if (shown.length > 1) tabsOf(s, low, shown, at);
-    s.eps = strip(s.page, low, '', 'is-eps');
-    choose(s, picked);
-  }
-
-  function tabsOf(s, low, shown, at) {
-    var holder = low.appendChild(node('section', 'tvt-sec is-tabs')).appendChild(node('div', 'tvt-strip'));
-    var tabs = TV.focus.row(holder.appendChild(node('div', 'tvt-slide')).appendChild(node('div', 'tvt-track tvt-tabs')), {
-      onFocus: function (item, at, how) {
-        if (how !== 'pointer') s.page.reach(s.eps.section);
-        slide(tabs, item, how);
-        clearTimeout(s.rest);
-        // A pointer paging the tabs, or resting on one, picks no season: a click or OK does.
-        if (how === 'pointer') return;
-        s.rest = setTimeout(TV.safe(function () {
-          choose(s, shown[at]);
-          askAhead(s, shown[at - 1]);
-          askAhead(s, shown[at + 1]);
-        }), REST_MS);
-      },
-    });
-    s.tabs = tabs;
-    for (var i = 0; i < shown.length; i++) {
-      var tab = button(tabs, tabLabel(s, shown[i]), '', chooser(s, shown[i]), shown[i].watched ? 'tvt-tab is-seen' : 'tvt-tab');
-      tab.mmNumber = shown[i].number;
-      tab.mmSeason = shown[i];
-      tab.mmKey = 'season ' + shown[i].number;
-    }
-    // A pointer pages the tabs as it does a row of cards.
-    tabs.mmPager = TV.rows.pager(holder, tabs, function () { return spread(tabs); }, function () {}, tabs.parentNode);
-    tabs.mmPager.shift(0);
-    if (at > 0) slide(tabs, tabs.children[at], 'key');
-  }
-
-  /* [the mean step from tab to tab, and what is left for the last], so that a page of tabs, which
-     differ in width, ends where the last one does. */
-  function spread(track) {
-    var tabs = track.children, n = tabs.length;
-    if (!n) return [0, 0];
-    var first = tabs[0].offsetLeft || 0, last = tabs[n - 1];
-    var whole = (last.offsetLeft || 0) + (last.offsetWidth || 0) - first;
-    var step = n > 1 ? ((last.offsetLeft || 0) - first) / (n - 1) : whole;
-    return [step, whole - (n - 1) * step];
-  }
-
-  function chooser(s, season) {
-    return function () { clearTimeout(s.rest); choose(s, season); };
-  }
-
-  function choose(s, season) {
-    if (!season || s.season === season.number) return;
-    s.season = season.number;
-    var tabs = s.tabs ? s.tabs.children : [];
-    for (var i = 0; i < tabs.length; i++) tabs[i].classList[tabs[i].mmNumber === season.number ? 'add' : 'remove']('is-on');
-    var heading = s.eps.section.querySelector('.tvt-h') || s.eps.section.insertBefore(node('h2', 'tvt-h'), s.eps.section.firstChild);
-    heading.textContent = (season.name || 'Season ' + season.number) + (season.episode_count ? ' · ' + plural(season.episode_count, 'episode', 'episodes') : '');
-    s.waiting = null;
-    if (s.seasons[season.number]) episodes(s, s.seasons[season.number]);
-    else if (!season.key) goneRow(s, season);
-    else askSeason(s, season);
-    actions(s);
-  }
-
-  /* A season evicted that Plex has no episodes of: why, in their place. */
-  function goneRow(s, season) {
-    var track = s.eps.track, back = track.contains(TV.focus.current());
-    track.textContent = '';
-    track.appendChild(node('p', 'tvt-wait', goneWords(s, season.number))).mmGone = true;
-    ready(track, 0);
-    if (back) TV.focus.to(tabOf(s, season.number) || s.el.querySelector('[data-f]'));
-  }
-
-  function askSeason(s, season) {
-    var track = s.eps.track;
-    // Try again, pressed, goes with the words it stood in: the focus goes back to the season's tab.
-    var back = track.contains(TV.focus.current());
-    track.textContent = '';
-    track.appendChild(node('p', 'tvt-wait', 'Loading the episodes…'));
-    // The last season's row may have been slid along: the words stand at its start.
-    ready(track, 0);
-    if (back) TV.focus.to(tabOf(s, season.number) || s.el.querySelector('[data-f]'));
-    s.waiting = season.number;
-    // Asked ahead and still out: that answer draws it.
-    if (s.ahead[season.number]) return;
-    TV.api.get('app/title/' + encodeURIComponent(s.args.ref) + '/season/' + season.number, function (status, got) {
-      // An answer to a season asked for twice, the first already in, would redraw it from under the focus.
-      if (s.gone || s.season !== season.number || s.seasons[season.number]) return;
-      s.waiting = null;
-      if (status === 200 && got.ok !== false) {
-        s.seasons[season.number] = got.episodes || [];
-        episodes(s, s.seasons[season.number]);
-        return;
+  function seasonsOf(s) {
+    var d = s.data, by = {}, numbers = [], i;
+    function at(number) {
+      if (!by[number]) {
+        by[number] = { number: number, name: number ? 'Season ' + number : 'Specials' };
+        numbers.push(number);
       }
+      return by[number];
+    }
+    if (d.kind !== 'show') return [];
+    var listed = (d.seasons || []).concat(d.more_seasons || []);
+    for (i = 0; i < listed.length; i++) {
+      var one = listed[i];
+      // Plex may give a season no number: there is nothing to ask for its episodes by.
+      if (typeof one.number !== 'number') continue;
+      var season = at(one.number);
+      season.key = one.key;
+      season.selected = one.selected;
+      season.watched = one.watched;
+      season.count = one.episode_count;
+      season.own = one.name && !/^(Season \d+|Specials)$/.test(one.name) ? one.name : '';
+    }
+    for (i = 0; i < s.now.seasons.length; i++) at(s.now.seasons[i].number).now = s.now.seasons[i];
+    // Specials come last.
+    numbers.sort(function (a, b) { return (a || 1e9) - (b || 1e9); });
+    return numbers.map(function (n) { return by[n]; });
+  }
+
+  function byNumber(list, number) {
+    for (var i = 0; i < list.length; i++) if (list[i].number === number) return list[i];
+    return null;
+  }
+
+  /* The season the screen opens on. */
+  function opened(list) {
+    for (var i = 0; i < list.length; i++) if (list[i].selected) return list[i];
+    for (var j = 0; j < list.length; j++) if (list[j].key) return list[j];
+    return list[0] || null;
+  }
+
+  /* Whether it has episodes to show. */
+  function here(season) {
+    var n = season.now;
+    return Boolean(season.key) && !(n && n.have === 0 && n.status !== 'held' && n.status !== 'partly_held');
+  }
+
+  function askable(list) {
+    var out = [];
+    for (var i = 0; i < list.length; i++) if (list[i].number && list[i].now && list[i].now.askable) out.push(list[i]);
+    return out;
+  }
+
+  function countOf(season) {
+    var n = season.now;
+    return (n && (n.all || n.out)) || season.count || 0;
+  }
+
+  function episodesSaid(n) { return plural(n, 'episode', 'episodes'); }
+
+  /* The few words a tile has room for. */
+  function tileWords(s, season) {
+    var n = season.now;
+    if (!n) return '';
+    var row = W.season(n, false, s.now);
+    if (row.mark === 'dl') return row.text;
+    if (row.mark === 'off' && n.status !== 'not_out') return W.run([n], s.now).text;
+    if (n.status === 'held' && n.airs && n.out) return episodesSaid(n.out);
+    return row.text.split(/ · |\. | to make | because /)[0];
+  }
+
+  function tileOf(s, number) {
+    var tiles = s.parts ? s.parts.tiles.track.children : [];
+    for (var i = 0; i < tiles.length; i++) if (tiles[i].mmNumber === number) return tiles[i];
+    return null;
+  }
+
+  function paintTiles(s) {
+    var list = seasonsOf(s), track = s.parts.tiles.track, i;
+    hide(s.parts.tiles.section, !list.length);
+    var key = list.map(function (season) { return season.number; }).join(' ');
+    var redrawn = key !== s.tileKey, held = null;
+    if (redrawn) {
+      held = TV.focus.current();
+      held = held && track.contains(held) ? held.mmNumber : null;
+      s.tileKey = key;
+      track.textContent = '';
+      for (i = 0; i < list.length; i++) tile(s, track, list[i]);
+    }
+    var at = 0;
+    for (i = 0; i < list.length; i++) {
+      var season = list[i], made = track.children[i], small = made.children[1];
+      var said = tileWords(s, season);
+      if (small.textContent !== said) small.textContent = said;
+      made.classList[here(season) ? 'remove' : 'add']('is-away');
+      made.classList[season.watched ? 'add' : 'remove']('is-seen');
+      made.classList[season.number === s.season ? 'add' : 'remove']('is-at');
+      if (season.number === s.season) at = i;
+    }
+    if (!redrawn || !list.length) return;
+    ready(track, at);
+    track.mmLast = at;
+    if (held !== null) TV.focus.to(tileOf(s, held) || s.parts.main);
+  }
+
+  function tile(s, track, season) {
+    var made = track.appendChild(node('button', 'tvt-tile'));
+    made.setAttribute('type', 'button');
+    made.setAttribute('data-f', '');
+    made.appendChild(node('b', '', season.name));
+    made.appendChild(node('small'));
+    made.mmNumber = season.number;
+    made.mmKey = 'season ' + season.number;
+    made.onclick = TV.safe(function () { okTile(s, season.number); });
+  }
+
+  /* A tile the focus rests on is the season shown; a pointer paging the tiles, or resting on one,
+     picks none: a click or OK does. */
+  function onTile(s, item, how) {
+    clearTimeout(s.rest);
+    content(s);
+    if (how === 'pointer') return;
+    s.rest = setTimeout(TV.safe(function () {
+      var list = seasonsOf(s), at = list.indexOf(byNumber(list, item.mmNumber));
+      choose(s, item.mmNumber);
+      askAhead(s, list[at - 1]);
+      askAhead(s, list[at + 1]);
+    }), REST_MS);
+  }
+
+  function choose(s, number) {
+    if (s.season === number) return;
+    s.season = number;
+    s.drawn = null;
+    s.waiting = null;
+    s.failedSeason = null;
+    var tiles = s.parts.tiles.track.children;
+    for (var i = 0; i < tiles.length; i++) tiles[i].classList[tiles[i].mmNumber === number ? 'add' : 'remove']('is-at');
+    content(s);
+  }
+
+  function okTile(s, number) {
+    clearTimeout(s.rest);
+    var season = byNumber(seasonsOf(s), number);
+    if (!season) return;
+    choose(s, number);
+    if (here(season)) TV.focus.into(s.parts.eps.track, 'down');
+    else if (byNumber(seasonsAsked(s), number)) askFor(s, season);
+    else if (season.now) TV.toast(season.name + ': ' + W.season(season.now, false, s.now).text);
+  }
+
+  function dot(text) { return /[.!?]$/.test(text) ? text : text + '.'; }
+
+  /* How a season that has no episodes here stands, and what OK on its tile does. */
+  function seasonSaid(s, season) {
+    var n = season.now;
+    if (!n) return 'Not in your library.';
+    var row = W.season(n, false, s.now), said;
+    if (n.evicted && row.mark === 'off') said = n.evicted.said;
+    else if (n.status === 'not_asked' && !n.refusal && !n.part) said = 'Not here yet.' + (row.text ? ' ' + dot(row.text) : '');
+    else said = row.text ? dot(row.text) : '';
+    if (n.part && row.mark === 'lost') said += ' ' + W.told(n.part, false, s.now.outage);
+    var count = countOf(season);
+    if (count && !/\bepisodes?\b/.test(said)) said += ' ' + episodesSaid(count) + '.';
+    if (n.status === 'not_out' && n.asked) said += ' ' + ONCE_OUT;
+    var at = TV.focus.current();
+    if (at && at === tileOf(s, season.number) && byNumber(seasonsAsked(s), season.number)) {
+      said += ' Press OK to ' + (n.evicted ? 'get it back' : n.status === 'not_out' ? 'get it when it’s out' : 'get it') + '.';
+    }
+    return said;
+  }
+
+  /* What stands under the tiles: the season's episodes, or where it stands. */
+  function content(s) {
+    if (!s.parts) return;
+    var p = s.parts, track = p.eps.track;
+    var season = byNumber(seasonsOf(s), s.season);
+    var away = Boolean(season) && !here(season);
+    hide(p.none, !away);
+    hide(p.eps.section, !season || away);
+    if (away) {
+      var name = season.own || season.name, said = seasonSaid(s, season);
+      if (p.noneName.textContent !== name) p.noneName.textContent = name;
+      if (p.noneSaid.textContent !== said) p.noneSaid.textContent = said;
+    }
+    if (!season || away) {
+      var held = track.contains(TV.focus.current());
+      track.textContent = '';
+      // An answer still out must not draw cards into the row that is hidden.
+      s.drawn = s.waiting = null;
+      if (held) TV.focus.to(tileOf(s, s.season) || p.main);
+      return;
+    }
+    var got = s.seasons[season.number];
+    if (got && s.drawn === season.number) missingSaid(s, season);
+    else if (got) episodes(s, season);
+    else if (s.failedSeason !== season.number) readSeason(s, season);
+  }
+
+  function seasonPath(s, number) { return 'app/title/' + encodeURIComponent(s.args.ref) + '/season/' + number; }
+
+  function kept(got) { return { episodes: got.episodes || [], missing: got.missing || [] }; }
+
+  function readSeason(s, season) {
+    var track = s.parts.eps.track, number = season.number;
+    if (s.waiting === number) return;
+    // Set first: the focus moved below draws the content again, which must not ask twice.
+    s.waiting = number;
+    // Cards of this season already drawn stay until the new ones are in.
+    if (s.drawn !== number) {
+      // Try again, pressed, goes with the words it stood in: the focus goes back to the season's tile.
       var back = track.contains(TV.focus.current());
       track.textContent = '';
+      track.appendChild(node('p', 'tvt-wait', 'Loading the episodes…'));
+      // The last season's row may have been slid along: the words stand at its start.
+      ready(track, 0);
+      s.drawn = number;
+      if (back) TV.focus.to(tileOf(s, number) || s.parts.main);
+    }
+    // Asked ahead and still out: that answer draws it.
+    if (s.ahead[number]) return;
+    var asked = s.ahead;
+    TV.api.get(seasonPath(s, number), function (status, got) {
+      // An answer to a season asked for twice, the first already in, would redraw it from under the focus.
+      if (s.gone || s.ahead !== asked || s.drawn !== number || s.seasons[number]) return;
+      s.waiting = null;
+      if (status === 200 && got.ok !== false) {
+        s.seasons[number] = kept(got);
+        episodes(s, season);
+        return;
+      }
+      s.failedSeason = number;
+      var held = track.contains(TV.focus.current());
+      track.textContent = '';
       // As tall as the episodes would be, so that nothing under it moves.
-      var retry = retryIn(track.appendChild(node('div', 'tvt-wait')), status === 0 ? OFFLINE : 'Couldn’t load this season.',
-        function () { askSeason(s, season); });
-      TV.focus.row(retry.parentNode, { onFocus: function (item, at, how) { if (how !== 'pointer') s.page.reach(s.eps.section); } });
-      if (back) TV.focus.to(retry);
+      var again = retryIn(track.appendChild(node('div', 'tvt-wait')), status === 0 ? OFFLINE : 'Couldn’t load this season.', function () {
+        s.failedSeason = null;
+        s.drawn = null;
+        content(s);
+      });
+      TV.focus.row(again.parentNode, { onFocus: function (item, at, how) { if (how !== 'pointer') s.page.reach(null); } });
+      if (held) TV.focus.to(again);
     });
   }
 
   /* A season beside the one rested on, asked for before the focus comes to it; a failure leaves
      it to be asked again then. */
   function askAhead(s, season) {
-    if (!season || season.in_library === false || s.seasons[season.number] || s.ahead[season.number]) return;
-    var asked = s.ahead;
-    asked[season.number] = true;
-    TV.api.get('app/title/' + encodeURIComponent(s.args.ref) + '/season/' + season.number, function (status, got) {
-      if (s.gone || s.ahead !== asked || s.seasons[season.number]) return;
-      var waited = s.waiting === season.number;
+    if (!season || !here(season) || s.seasons[season.number] || s.ahead[season.number]) return;
+    var asked = s.ahead, number = season.number;
+    asked[number] = true;
+    TV.api.get(seasonPath(s, number), function (status, got) {
+      if (s.gone || s.ahead !== asked || s.seasons[number]) return;
+      var waited = s.waiting === number;
       if (status !== 200 || got.ok === false) {
-        asked[season.number] = false;
+        asked[number] = false;
         // Chosen while it was out: asked again, so that its failure is said where the person is.
-        if (waited) askSeason(s, season);
+        if (waited) { s.waiting = null; content(s); }
         return;
       }
-      s.seasons[season.number] = got.episodes || [];
+      s.seasons[number] = kept(got);
       // Chosen while it was out and still waiting: it stands in for the ask that was not made.
       // Anything else on screen, a Try again or an episode of another season, is left as it is.
       if (waited) {
         s.waiting = null;
-        episodes(s, s.seasons[season.number]);
+        episodes(s, season);
       }
     });
   }
 
-  function tabOf(s, number) {
-    var tabs = s.tabs ? s.tabs.children : [];
-    for (var i = 0; i < tabs.length; i++) if (tabs[i].mmNumber === number) return tabs[i];
-    return null;
-  }
+  /* ── episodes ── */
 
-  function episodes(s, list) {
-    var track = s.eps.track, at = 0;
+  function numbered(e) { return typeof e.number === 'number' ? e.number : 1e9; }
+
+  function episodes(s, season) {
+    var track = s.parts.eps.track, at = 0, i;
+    var held = TV.focus.current();
     // A Try again focused, from an answer that failed before this one, goes with the redraw.
-    var back = track.contains(TV.focus.current());
+    var back = Boolean(held && track.contains(held)), was = back ? held.mmKey : null;
+    var got = s.seasons[season.number];
+    var list = got.episodes.map(function (e) { return { number: e.number, here: e }; })
+      .concat(got.missing.map(function (e) { return { number: e.number, away: e }; }));
+    list.sort(function (a, b) { return numbered(a) - numbered(b); });
     track.textContent = '';
+    s.drawn = season.number;
     if (!list.length) track.appendChild(node('p', 'tvt-wait', 'No episodes here yet.'));
-    for (var i = 0; i < list.length; i++) {
-      var ep = list[i], made = episode(s, track, ep);
-      if (ep.key && ep.key === s.next) {
+    for (i = 0; i < list.length; i++) {
+      var made = list[i].here ? episode(s, track, list[i].here) : missing(s, track, season, list[i].away);
+      if (list[i].here && list[i].here.key && list[i].here.key === s.next) {
         at = i;
         made.mmPic.appendChild(node('span', 'tvt-next', 'Next up'));
       }
     }
+    for (i = 0; was && i < track.children.length; i++) if (track.children[i].mmKey === was) at = i;
     ready(track, at);
-    if (back) TV.focus.to(track.children[at].mmPic ? track.children[at] : tabOf(s, s.season) || s.el.querySelector('[data-f]'));
+    if (list.length) track.mmLast = at;
+    if (back) TV.focus.to(list.length ? track.children[at] : tileOf(s, s.season) || s.parts.main);
+  }
+
+  function episodeName(number) { return number === null || number === undefined ? 'Special' : 'Episode ' + number; }
+
+  function numberOn(pic, number) {
+    if (number !== null && number !== undefined) pic.appendChild(node('span', 'tvt-num', number));
   }
 
   function episode(s, track, ep) {
     var going = ep.state === 'in_progress';
-    var said = going && ep.minutes_left ? minutes(ep.minutes_left) + ' left' : ep.watched ? 'Watched' : ep.minutes ? minutes(ep.minutes) : '';
-    var label = (ep.number !== null && ep.number !== undefined ? 'E' + ep.number : 'Special') + (said ? ' · ' + said : '');
-    var made = card(track, 'wide', ep.thumb_url, label, ep.title || label, ep.title ? label : '', function () {
+    var name = ep.title || episodeName(ep.number);
+    var made = card(track, 'wide', ep.thumb_url, name, name, '', function () {
       if (ep.key) play(s, String(ep.key), going ? (typeof ep.kept_place === 'number' ? ep.kept_place : null) : 0);
     });
-    made.mmKey = 'episode ' + ep.key;
+    made.mmKey = 'episode ' + ep.number;
     TV.rows.standIn(made.mmPic, s.data.title || s.args.title, true);
+    numberOn(made.mmPic, ep.number);
     if (ep.watched) made.mmPic.appendChild(node('span', 'tvt-tick'));
     if (going && ep.progress_pct) {
+      made.className += ' has-bar';
       var bar = made.mmPic.appendChild(node('span', 'tvt-bar')).appendChild(node('i'));
       move(bar, 'scaleX(' + Math.max(0, Math.min(100, ep.progress_pct)) / 100 + ')');
     }
     return made;
   }
 
+  /* An episode that is not here: where it stands, in its picture's place. */
+  function missing(s, track, season, ep) {
+    var made = card(track, 'wide', null, '', ep.title || episodeName(ep.number), '', function () {
+      TV.toast('That one isn’t here yet.');
+    });
+    made.className += ' is-miss';
+    made.mmKey = 'episode ' + ep.number;
+    made.mmEpisode = ep;
+    made.mmSaid = made.mmPic.appendChild(node('span', 'tvt-miss', W.episode(ep, season.now || {}, s.now)));
+    numberOn(made.mmPic, ep.number);
+    return made;
+  }
+
+  function missingSaid(s, season) {
+    var cards = s.parts.eps.track.children;
+    for (var i = 0; i < cards.length; i++) {
+      if (!cards[i].mmEpisode) continue;
+      var said = W.episode(cards[i].mmEpisode, season.now || {}, s.now);
+      if (cards[i].mmSaid.textContent !== said) cards[i].mmSaid.textContent = said;
+    }
+  }
+
   /* ── cast ── */
 
-  function cast(s, low, people) {
-    var faces = [];
-    for (var i = 0; i < people.length && faces.length < 20; i++) if (people[i].person_id && people[i].name) faces.push(people[i]);
+  function cast(s, people) {
+    var faces = [], i;
+    for (i = 0; i < people.length && faces.length < 20; i++) if (people[i].person_id && people[i].name) faces.push(people[i]);
+    var key = faces.map(function (who) { return who.person_id; }).join(' ');
+    if (key === s.castKey) return;
+    s.castKey = key;
+    if (s.parts.cast) s.parts.low.removeChild(s.parts.cast);
+    s.parts.cast = null;
     if (!faces.length) return;
-    var row = strip(s.page, low, 'Cast', 'is-cast');
+    var row = strip(s.page, s.parts.low, 'Cast', 'is-cast', { onFocus: function () { content(s); } });
+    s.parts.cast = row.section;
     // Down from a lone wide button would otherwise land on the face nearest its centre, the second.
     row.track.mmRow.entry = function () { return row.track.querySelector('[data-f]'); };
-    for (var j = 0; j < faces.length; j++) face(row.track, faces[j]);
+    for (i = 0; i < faces.length; i++) face(row.track, faces[i]);
     ready(row.track, 0);
   }
 
@@ -1116,156 +1193,185 @@
     return made;
   }
 
-  /* ── request, and re-download ── */
+  /* ── asking ── */
 
-  /* The seasons that may be asked for; a season evicted is downloaded again instead. */
-  function pickable(s) {
-    var d = s.data, out = [];
-    if (s.asked || (!d.seasons_request && !d.download) || d.kind !== 'show') return out;
-    var all = (d.seasons || []).concat(d.more_seasons || []), gone = seasonsBack(s, d);
-    for (var i = 0; i < all.length; i++) {
-      var one = all[i];
-      if (gone[one.number]) continue;
-      var open = !d.in_library && d.download && (one.status === null || one.status === undefined) && !one.in_library;
-      if (one.askable === true || open) out.push(one);
+  /* Asked first, as the press cannot be taken back here. */
+  function askFilm(s) {
+    var name = s.data.title, evicted = s.now.evicted;
+    TV.dialog({
+      title: evicted ? 'Get it back?' : 'Get ' + (name.length > LONG_NAME ? 'this film' : name) + '?',
+      text: s.now.setup || (s.now.airs ? ONCE_OUT : SHOWS_UP),
+      buttons: [{ label: evicted ? 'Get it back' : 'Get it', go: function () { if (evicted) again(s); else request(s, null); } }, { label: 'Not now' }],
+    });
+  }
+
+  /* One season, asked first. */
+  function askFor(s, season) {
+    var n = season.now, count = countOf(season);
+    TV.dialog({
+      title: 'Get ' + season.name + (n.evicted ? ' back?' : '?'),
+      text: s.now.setup || (n.status === 'not_out' ? ONCE_OUT : (count ? episodesSaid(count) + '. ' : '') + SHOWS_UP),
+      buttons: [{ label: n.evicted ? 'Get it back' : 'Get it', go: function () { request(s, [season.number]); } }, { label: 'Not now' }],
+    });
+  }
+
+  /* A panel of the seasons that may be asked for, ticked and its button in focus, so that OK
+     twice asks. A long show is ticked at its first season alone. */
+  function askMore(s) {
+    var can = seasonsAsked(s);
+    if (!can.length) return;
+    if (can.length === 1) { askFor(s, can[0]); return; }
+    var out = can.filter(function (season) { return season.now.status !== 'not_out'; });
+    var chosen = (out.length > 5 ? [out[0]] : can).map(function (season) { return season.number; });
+    var dim = node('div', 'tvx-dim');
+    var box = dim.appendChild(node('div', 'tvt-pn'));
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
+    box.appendChild(node('h2', '', s.data.in_library ? 'Get more' : 'Get it'));
+    box.appendChild(node('p', '', s.data.title));
+    var list = box.appendChild(node('div', 'tvt-vp')).appendChild(node('div', 'tvt-list'));
+    var above = 0;
+    TV.focus.row(list, {
+      vertical: true,
+      onFocus: function (item, at, how) {
+        // A list moved under a pointer would bring another row under it.
+        if (how === 'pointer') return;
+        above = Math.max(0, Math.min(can.length - ROWS, Math.max(at - (ROWS - 2), Math.min(above, at - 1))));
+        move(list, 'translateY(' + -above * ROW + 'px)');
+      },
+    });
+    var go = TV.focus.row(box.appendChild(node('div', 'tvt-go')));
+    var ask = null;
+    // All of a show not followed yet is asked for whole, so that later seasons come too.
+    var whole = function () { return !s.now.tracked && chosen.length === can.length; };
+    var count = function () {
+      ask.textContent = !chosen.length ? 'Choose at least one' : whole() ? 'Get the whole show'
+        : 'Get ' + (chosen.length === 1 ? byNumber(can, chosen[0]).name : plural(chosen.length, 'season', 'seasons'));
+      ask.classList[chosen.length ? 'remove' : 'add']('is-off');
+      ask.setAttribute('aria-disabled', chosen.length ? 'false' : 'true');
+    };
+    // Pressed, a row is `this`.
+    var toggle = function () {
+      var at = chosen.indexOf(this.mmNumber);
+      if (at >= 0) chosen.splice(at, 1); else chosen.push(this.mmNumber);
+      this.setAttribute('aria-checked', at >= 0 ? 'false' : 'true');
+      count();
+    };
+    for (var i = 0; i < can.length; i++) {
+      var season = can[i];
+      var row = list.appendChild(node('button', 'tvt-k'));
+      row.setAttribute('type', 'button');
+      row.setAttribute('data-f', '');
+      row.setAttribute('role', 'checkbox');
+      row.setAttribute('aria-checked', chosen.indexOf(season.number) >= 0 ? 'true' : 'false');
+      row.appendChild(node('i', '', '✓'));
+      row.appendChild(node('span', '', season.name));
+      row.appendChild(node('small', '', season.now.status === 'not_out' ? W.season(season.now, false, s.now).text
+        : countOf(season) ? episodesSaid(countOf(season)) : ''));
+      row.mmNumber = season.number;
+      row.onclick = TV.safe(toggle);
     }
-    return out;
+    ask = go.appendChild(node('button', 'tvx-btn'));
+    ask.setAttribute('type', 'button');
+    ask.setAttribute('data-f', '');
+    ask.onclick = TV.safe(function () {
+      if (!chosen.length) return;
+      var numbers = whole() ? null : chosen.slice().sort(function (a, b) { return a - b; });
+      TV.close(function () { request(s, numbers); });
+    });
+    count();
+    TV.layer(dim, { focus: can.length });
   }
 
-  /* The seasons evicted and not yet asked for again. */
-  /* The evicted seasons Re-download can ask for: none where the title says too little to ask. */
-  function againNumbers(s, d) {
-    var numbers = numbersAt(seasonsBack(s, d), ['evicted']);
-    return numbers.length && requestBody(d, numbers, true) ? numbers : [];
+  /* 'Season 3', 'Seasons 2 and 3', 'Seasons 1, 2 and 3'. */
+  function who(numbers) {
+    if (numbers.length === 1) return 'Season ' + numbers[0];
+    return 'Seasons ' + numbers.slice(0, -1).join(', ') + ' and ' + numbers[numbers.length - 1];
   }
 
-  function againable(s) {
-    var numbers = againNumbers(s, s.data), out = [];
-    for (var i = 0; i < numbers.length; i++) out.push({ number: numbers[i], name: 'Season ' + numbers[i] });
-    return out;
-  }
-
-  /* What app/request is sent; null when the title says too little to ask for it. Seasons
-     downloaded `again` are watched for again, as they were before they were evicted. */
-  function requestBody(d, numbers, again) {
-    var source = (numbers && d.seasons_request) || (d.download && d.download.request) || {};
+  /* What app/request is sent for the film, or for the seasons `numbers` of the show (null for all
+     of it); null when the title says too little to ask for it. */
+  function requestBody(s, numbers) {
+    var d = s.data, download = d.download || {};
+    var source = (numbers ? d.seasons_request || download.request : download.request || d.seasons_request) || {};
     var given = source.body || {};
     var body = {
       media_type: given.media_type || (d.kind === 'movie' ? 'movie' : 'tv'),
-      tmdb_id: given.tmdb_id || (d.download && d.download.tmdb_id),
+      tmdb_id: given.tmdb_id || download.tmdb_id,
       title: String(given.title || d.title || '').slice(0, 256),
     };
     if (numbers) {
       body.search_seasons = numbers;
-      if (!d.in_library || again) body.monitored_seasons = numbers;
+      // A show not followed yet is followed for these, and for those the library holds.
+      if (!s.now.tracked) {
+        body.monitored_seasons = numbers.concat((d.seasons || []).filter(function (season) {
+          return season.in_library && numbers.indexOf(season.number) < 0;
+        }).map(function (season) { return season.number; }));
+      }
     }
     return body.tmdb_id ? body : null;
   }
 
-  /* Asked first, as any film is; one evicted comes back by Re-download. */
-  function askFilm(s, evicted) {
-    TV.dialog({
-      title: 'Request ' + s.data.title + '?',
-      text: 'mediaman looks for a copy. It shows in Downloads on Home.',
-      buttons: [{ label: 'Request', go: function () { if (evicted) againFilm(s); else request(s, null); } }, { label: 'Cancel' }],
+  /* One press sent: nothing asked before it counts, and how the title stands is read once it is
+     answered. `said(status, got)` gives {words, ok} of the answer, null where nothing is said. */
+  function send(s, path, body, said) {
+    if (s.asking) return;
+    s.asking = true;
+    s.refused = null;
+    s.turn++;
+    s.presses++;
+    clearTimeout(s.tick);
+    paint(s);
+    TV.api.post(path, body, function (status, got) {
+      s.asking = false;
+      s.presses--;
+      s.pressedAt = Date.now();
+      s.starts = 0;
+      var told = said(status, got);
+      if (told && told.ok) {
+        if (told.words) TV.toast(told.words);
+      } else if (told && s.parts) {
+        // Said under the title, with its button as it was.
+        var again = s.main.mode === 'get' && got.retry !== false ? ' Press OK to try again.' : '';
+        s.refused = { text: dot(told.words) + again, mode: W.stand(s.data, s.now, false).mode };
+      }
+      if (s.gone) return;
+      paint(s);
+      readNow(s);
     });
-  }
-
-  /* The season picker, every season in it ticked: those never had and those evicted alike. Asked
-     for with one evicted among them, they are downloaded `again`, all in one request. */
-  function pickSeasons(s) {
-    var gone = againNumbers(s, s.data);
-    var list = pickable(s).concat(againable(s)).sort(function (a, b) { return a.number - b.number; }), chosen = [];
-    if (!list.length) return;
-    var dim = node('div', 'tvx-dim');
-    var box = dim.appendChild(node('div', 'tvx-dlg tvt-pick'));
-    box.setAttribute('role', 'dialog');
-    box.setAttribute('aria-modal', 'true');
-    box.appendChild(node('h2', '', s.data.in_library ? 'Download seasons' : 'Request ' + s.data.title));
-    box.appendChild(node('p', '', 'Choose the seasons to ask for.'));
-    var chips = TV.focus.row(box.appendChild(node('div', 'tvt-chips')));
-    var buttons = TV.focus.row(box.appendChild(node('div', 'tvx-btns')));
-    var ask = null;
-    var count = function () {
-      var n = plural(chosen.length, 'season', 'seasons');
-      ask.textContent = !chosen.length ? 'Choose a season' : 'Ask for ' + n;
-      ask.classList[chosen.length ? 'remove' : 'add']('is-off');
-      ask.setAttribute('aria-disabled', chosen.length ? 'false' : 'true');
-    };
-    // Pressed, a chip is `this`.
-    var toggle = function () {
-      var at = chosen.indexOf(this.mmNumber);
-      if (at >= 0) chosen.splice(at, 1); else chosen.push(this.mmNumber);
-      this.classList[at >= 0 ? 'remove' : 'add']('is-on');
-      count();
-    };
-    for (var i = 0; i < list.length; i++) {
-      var chip = button(chips, seasonName(list[i]), '', toggle, 'tvt-chip is-on');
-      chip.mmNumber = list[i].number;
-      chosen.push(list[i].number);
-    }
-    ask = button(buttons, '', '', function () {
-      if (!chosen.length) return;
-      var numbers = chosen.slice().sort(function (a, b) { return a - b; });
-      var again = numbers.some(function (n) { return gone.indexOf(n) >= 0; });
-      TV.close(function () { if (again) askAgain(s, numbers); else request(s, numbers); });
-    }, 'tvx-btn');
-    button(buttons, 'Cancel', '', function () { TV.close(); }, 'tvx-btn');
-    count();
-    TV.layer(dim, { focus: list.length });
   }
 
   function request(s, numbers) {
-    var body = requestBody(s.data, numbers);
-    if (!body || s.asking) return;
-    s.asking = true;
-    var title = s.data.title;
-    TV.api.post('app/request', body, function (status, got) {
-      s.asking = false;
-      var said = askedOf(status, got, title);
-      if (!said) return;
-      TV.toast(said.words);
-      if (said.state && !s.gone) {
-        s.asked = said.state;
-        actions(s);
-      }
+    var body = requestBody(s, numbers);
+    if (!body) { TV.toast('It can’t be asked for just now.'); return; }
+    var title = s.data.title + (numbers ? ' · ' + who(numbers) : '');
+    send(s, 'app/request', body, function (status, got) { return askedOf(status, got, title); });
+  }
+
+  /* An evicted film comes back by Re-download, which anyone may press. */
+  function again(s) {
+    var asked = s.now.evicted && s.now.evicted.request, body = asked && asked.body;
+    if (!body || !body.tmdb_id) { TV.toast('It can’t be asked for just now.'); return; }
+    send(s, 'app/redownload', { title: String(body.title || s.data.title || '').slice(0, 256), tmdb_id: body.tmdb_id }, function (status, got) {
+      if (status === 200 && got.ok !== false) return { words: got.setup || '', ok: true };
+      if (status === 409 && NO_VIEWER[got.error]) return null;
+      var told = got.setup || (typeof got.message === 'string' && got.message.length < 200 ? got.message : '');
+      return { words: status === 0 ? OFFLINE : told || (status === 429 ? 'Too many tries. Wait a moment.' : 'Couldn’t get it. Try again.') };
     });
   }
 
-  /* Seasons evicted, downloaded again: Queued at once, then followed. */
-  function askAgain(s, numbers) {
-    var body = requestBody(s.data, numbers, true);
-    if (!body || s.asking) return;
-    s.asking = true;
-    for (var i = 0; i < numbers.length; i++) s.picked[numbers[i]] = true;
-    actions(s);
-    follow(s, s.data);
-    var title = s.data.title + ' · ' + who(numbers);
-    TV.api.post('app/request', body, function (status, got) {
-      s.asking = false;
-      var said = askedOf(status, got, title);
-      if (said && said.state) {
-        if (status !== 200 || got.outcome === 'already_asked') TV.toast(said.words);
-        if (!s.gone) soon(s);
-        return;
-      }
-      for (var j = 0; j < numbers.length; j++) s.picked[numbers[j]] = false;
-      if (said) TV.toast(said.words);
-      if (!s.gone) { actions(s); follow(s, s.data); }
-    });
-  }
-
-  /* What came of a request: words for the person, and what the title is now, where it changed. */
+  /* What came of a request: words for the person, and whether the server took it. */
   function askedOf(status, got, title) {
     var sentence = typeof got.message === 'string' && got.message.length < 200 ? got.message : '';
     var outcome = got.outcome;
     if (status === 409 && NO_VIEWER[got.error]) return null;
-    if (got.setup) return { words: got.setup };
-    if (status === 200 && outcome === 'already_asked') return { state: 'Already asked for', words: sentence || title + ' was asked for already.' };
-    if (status === 200) return { state: 'Asked for', words: sentence || title + ' is asked for. It shows in Downloads on Home.' };
-    if (outcome === 'already_downloading') return { state: 'Already downloading', words: title + ' is downloading already.' };
+    if (got.setup) return { words: got.setup, ok: true };
+    if (status === 200) {
+      return { words: sentence || title + (outcome === 'already_asked' ? ' was asked for already.' : ' is asked for. It shows in Downloads on Home.'), ok: true };
+    }
+    if (outcome === 'already_downloading') return { words: title + ' is downloading already.', ok: true };
     if (outcome === 'already_asked' || (!outcome && (status === 409 || (status === 429 && got.duplicate)))) {
-      return { state: 'Already asked for', words: title + ' was asked for already.' };
+      return { words: title + ' was asked for already.', ok: true };
     }
     if (status === 429 && got.error === 'rate_limited') return { words: 'Too many requests from this TV. Wait a moment.' };
     if (outcome === 'over_quota' || status === 429) return { words: sentence || 'You have asked for as many as you may for now.' };
@@ -1277,17 +1383,23 @@
     draw: draw,
     leave: leave,
     key: function (what) {
-      var s = titles[titles.length - 1];
-      if (!s || !s.go || (what !== 'play' && what !== 'playpause')) return false;
-      play(s, s.go.key, s.go.at);
+      var s = top();
+      if (!s || !s.playGo || (what !== 'play' && what !== 'playpause')) return false;
+      play(s, s.playGo.key, s.playGo.at);
       return true;
     },
   });
 
+  // Back from standby, the screen on top is read at once.
+  document.addEventListener('visibilitychange', TV.safe(function () {
+    var s = top();
+    if (s && !document.hidden && pace(s) !== null) readNow(s);
+  }), false);
+
   /* As a film ends, the title beneath shows where it got to. */
   if (window.MMTV && window.MMTV.onPlayEnd) {
     window.MMTV.onPlayEnd(TV.safe(function () {
-      var s = titles[titles.length - 1];
+      var s = top();
       if (s && s.data && TV.screen.top() === 'title' && !unplaced() && s.el.contains(TV.focus.current())) load(s, true);
     }));
   }
