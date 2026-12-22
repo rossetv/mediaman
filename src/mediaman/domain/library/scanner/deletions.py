@@ -81,6 +81,7 @@ from mediaman.platform.storage import (
     remove_empty_folders,
     unavailable_folder,
 )
+from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.audit import log_audit
 from mediaman.shared.delete_root_state import read_delete_root_state, write_delete_root_state
 from mediaman.shared.settings_reader import plex_is_configured
@@ -993,10 +994,17 @@ class DeletionExecutor:
         5. Clean up expired snoozes unless dry-run.
 
         A live pass removes each title's files once the engine has forgotten them; while
-        downloads are switched off or the engine is not running yet it deletes nothing.
+        downloads are switched off, the engine is not running yet, or Sonarr or Radarr still
+        holds the library, it deletes nothing.
         """
         now = now_utc()
         if not self._dry_run:
+            if library_still_in_arr(self._conn):
+                logger.warning(
+                    "engine.delete.library_not_moved_in — Sonarr or Radarr is set up and its "
+                    "library was never brought in; deleting nothing"
+                )
+                return {"deleted": 0, "reclaimed_bytes": 0}
             try:
                 self._engine = current.engine()
             except EngineUnavailable as exc:

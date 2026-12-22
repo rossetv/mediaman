@@ -57,6 +57,7 @@ from mediaman.platform.storage import (
     still_on_disk,
     unavailable_folder,
 )
+from mediaman.shared.arr_move import MOVE_IN_FIRST, library_still_in_arr
 from mediaman.shared.settings_reader import plex_is_configured
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.repository.delete_intents import (
@@ -417,6 +418,11 @@ def _require_admin(role: str) -> None:
         raise DeleteRefused("Only an admin can delete.", status=403, error="forbidden")
 
 
+def _require_moved_in(conn: sqlite3.Connection) -> None:
+    if library_still_in_arr(conn):
+        raise DeleteRefused(MOVE_IN_FIRST, error="library_not_moved_in")
+
+
 def _ids(item_refs: list[str], seasons: list[str]) -> list[str]:
     return list(dict.fromkeys([*item_refs, *seasons]))
 
@@ -610,6 +616,7 @@ def delete_preview(
             password.
     """
     _require_admin(role)
+    _require_moved_in(conn)
     ids = _ids(item_refs, seasons)
     if not ids:
         raise DeleteRefused("Nothing to delete.")
@@ -685,6 +692,7 @@ def delete_confirm(
             delete the other side did not confirm; its *deleted* lists the ids already done.
     """
     _require_admin(role)
+    _require_moved_in(conn)
     limiter = _allowance_limiter(per_user)
     key = _allowance_key(user, session_key, per_user)
     if not plan.ids:
