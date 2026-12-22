@@ -7,6 +7,7 @@ URL that carries it: the messages are written here, not taken from the request.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 
 from mediaman.platform.http import SafeHTTPError
@@ -36,7 +37,7 @@ _UNREACHABLE = (
 )
 _REFUSED = "The indexer refused the API key. Check the key and try again."
 _LIMITED = "The indexer says its request limit is reached. Try again later."
-_SILENT = "The indexer’s site is not answering right now. Try again later."
+_SILENT = "The indexer’s site is not answering. If you changed the address, check it."
 
 
 @dataclass(frozen=True)
@@ -54,7 +55,11 @@ def _kind(categories: list[int]) -> SearchKind:
 
 def _words(exc: NewznabIndexerError, worked: bool) -> str:
     """What a failed test says, each kind of failure in its own words."""
-    code, said = exc.code, str(exc)
+    said = str(exc)
+    # An indexer's own error code reads like an HTTP status (501 is a download limit), so only
+    # a status the message says was one is read as one.
+    status = re.search(r"HTTP (\d+) from", said)
+    code = int(status.group(1)) if status else None
     if code in (401, 403):
         return _REFUSED
     if "(name not found)" in said:

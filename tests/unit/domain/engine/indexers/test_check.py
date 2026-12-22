@@ -64,7 +64,9 @@ def test_a_failure_becomes_a_plain_sentence_without_the_key(error, words):
     ("message", "code", "worked", "words"),
     [
         ("Example: HTTP 522 from the indexer", 522, False, "site is down"),
-        ("Example: HTTP 0 from the indexer (timed out)", 0, True, "not answering right now"),
+        ("Example: HTTP 0 from the indexer (timed out)", 0, True, "changed the address, check it"),
+        ("Example: HTTP 0 from the indexer (no connection)", 0, True, "changed the address"),
+        ("Example: indexer error 501: Download limit reached", 501, True, "limit reached"),
         ("Example: HTTP 0 from the indexer (timed out)", 0, False, "Check the address"),
         ("Example: HTTP 0 from the indexer (name not found)", 0, True, "find the indexer"),
         ("Example: HTTP 0 from the indexer (address refused)", 0, True, "may not connect"),
