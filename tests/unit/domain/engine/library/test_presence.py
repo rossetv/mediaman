@@ -1,0 +1,173 @@
+"""A library whose disk is away is told from a new, empty one, wherever its mount point is left."""
+
+from __future__ import annotations
+
+import threading
+
+import pytest
+
+from mediaman.domain.engine.importing.run import mark_root
+from mediaman.domain.engine.library import presence, store
+from mediaman.platform.storage import disk_reads
+from tests.helpers.factories import insert_media_item
+
+ISO = "2026-03-01T12:00:00+00:00"
+
+
+@pytest.fixture
+def library(conn, tmp_path):
+    """An empty library folder."""
+    folder = tmp_path / "tv"
+    folder.mkdir()
+    store.add_root_folder(conn, "tv", str(folder), ISO)
+    return folder
+
+
+def _unplug(folder, *, incoming):
+    """Leave the empty mount point, with what the download client makes again in it."""
+    kept = folder.with_name("unplugged")
+    folder.rename(kept)
+    folder.mkdir()
+    if incoming:
+        (folder / ".mediaman-incoming" / "mm-tv").mkdir(parents=True)
+    return kept
+
+
+def test_a_new_empty_library_is_there_and_is_marked(conn, library):
+    assert presence.away(conn) == []
+
+    presence.note_seen(conn, mark_root)
+
+    assert (library / presence.MARKER).is_file()
+    assert presence.away(conn) == []
+
+
+@pytest.mark.parametrize("incoming", [False, True])
+def test_an_emptied_library_is_away_without_its_marker_and_there_again_with_it(
+    conn, library, incoming
+):
+    presence.note_seen(conn, mark_root)
+    disk = _unplug(library, incoming=incoming)
+
+    presence.note_seen(conn, mark_root)
+
+    # The mount point left behind is not marked, or it would pass for the library from then on.
+    assert not (library / presence.MARKER).exists()
+    assert presence.away(conn) == [str(library)]
+    library.rename(library.with_name("mount-point"))
+    disk.rename(library)
+    assert presence.away(conn) == []
+
+
+def test_a_marker_on_a_mount_point_does_not_pass_for_a_library_with_titles(conn, library):
+    insert_media_item(conn, id="t", file_path=f"{library}/Show/s01e01.mkv")
+    (library / presence.MARKER).touch()
+    assert presence.away(conn) == [str(library)]
+
+    (library / "Show").mkdir()
+    assert presence.away(conn) == []
+
+
+def test_a_folder_that_is_a_library_again_after_it_was_removed_may_be_new(conn, library):
+    presence.note_seen(conn, mark_root)
+    conn.execute("DELETE FROM engine_root_folders")
+    presence.note_seen(conn, mark_root)
+    (library / presence.MARKER).unlink()
+
+    store.add_root_folder(conn, "tv", str(library), ISO)
+
+    assert presence.away(conn) == []
+
+
+def test_a_library_that_cannot_be_read_is_away(conn, library, monkeypatch):
+    def broken(folder):
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(presence.os, "scandir", broken)
+
+    assert presence.away(conn) == [str(library)]
+
+
+def test_a_folder_that_is_always_slow_to_list_is_there_at_the_next_look(conn, library, monkeypatch):
+    (library / "Show").mkdir()
+    clock = [100.0]
+    monkeypatch.setattr(disk_reads.time, "monotonic", lambda: clock[0])
+    look = presence.look
+
+    def slow(folder):
+        found = look(folder)
+        clock[0] += 3
+        return found
+
+    monkeypatch.setattr(presence, "look", slow)
+    try:
+        assert presence.away(conn) == [str(library)]
+        for read in [t for t in threading.enumerate() if t.name == "disk-read"]:
+            read.join(5)
+        clock[0] += 60  # the ticker comes once a minute
+        assert presence.away(conn) == []
+    finally:
+        presence._looks.reset()
+
+
+def test_a_disk_is_told_of_as_away_only_once_it_has_been_silent_for_longer_than_a_waking_one(
+    conn, library, monkeypatch
+):
+    monkeypatch.setattr(presence._looks, "read_all", lambda folders, read: dict.fromkeys(folders))
+    now = [100.0]
+    monkeypatch.setattr(presence.time, "monotonic", lambda: now[0])
+    try:
+        assert (presence.away(conn), presence.disconnected(conn)) == ([str(library)], [])
+        now[0] += presence.SILENT_S
+        assert presence.disconnected(conn) == [str(library)]
+    finally:
+        presence._silent.clear()
+
+
+def test_an_emptied_library_mediaman_could_not_mark_is_away(conn, library):
+    (library / "Show").mkdir()
+    presence.note_seen(conn, lambda _: False)
+    _unplug(library, incoming=True)
+
+    assert presence.away(conn) == [str(library)]
+
+
+def test_a_library_the_engine_has_files_in_is_not_marked_as_new_when_it_is_found_empty(
+    conn, library
+):
+    """At the first look, before anything was noted, with its disk away."""
+    root = conn.execute("SELECT id FROM engine_root_folders").fetchone()[0]
+    series = store.add_series(conn, tmdb_id=1, title="Show", now=ISO, root_folder_id=root)
+    store.add_episode_file(conn, store.add_episode(conn, series, 1, 1), "e.mkv", ISO)
+
+    presence.note_seen(conn, mark_root)
+
+    assert not (library / presence.MARKER).exists()
+    assert presence.away(conn) == [str(library)]
+
+
+def test_a_new_library_that_cannot_be_marked_is_told_of_until_it_can(conn, library):
+    presence.note_seen(conn, lambda _: False)
+    assert (presence.unmarked(conn), presence.away(conn)) == ([str(library)], [])
+
+    presence.note_seen(conn, mark_root)
+    assert presence.unmarked(conn) == []
+
+
+def test_a_disk_too_slow_to_mark_is_not_told_of_as_one_mediaman_cannot_write_to(conn, library):
+    def slow(folder):
+        raise TimeoutError
+
+    presence.note_seen(conn, slow)
+
+    assert presence.unmarked(conn) == []
+
+
+def test_a_library_folder_that_was_never_there_is_away_until_it_is_made(conn, library):
+    library.rmdir()
+    presence.note_seen(conn, mark_root)
+    assert presence.away(conn) == [str(library)]
+
+    library.mkdir()
+    presence.note_seen(conn, mark_root)
+    assert presence.away(conn) == [] and (library / presence.MARKER).is_file()

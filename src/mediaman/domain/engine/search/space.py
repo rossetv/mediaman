@@ -73,7 +73,9 @@ class Rooms:
         for root, landings in by_root.items():
             for landing in landings:
                 found = uses.get(landing.ref)
-                if landing.unasked and found and all(use.waits for use in found):
+                # One whose library's disk is away gives up no room: nothing tells what is there.
+                there = root in self._disks
+                if there and landing.unasked and found and all(use.waits for use in found):
                     idle = self.idle[landing.ref] = Counter()
                     for use in found:
                         idle[self._disk(use.folder if use.passing else root)] += use.left

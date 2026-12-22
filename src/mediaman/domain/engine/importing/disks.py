@@ -14,14 +14,14 @@ import threading
 from collections.abc import Callable, Hashable
 from concurrent.futures import Future
 
-from mediaman.platform.storage.mounts import disk_key, is_own_mount, same_folder_roots
+from mediaman.platform.storage.mounts import disk_key, same_folder_roots
 
 from .transfer import Outcome, outcome_of_error, transfer
 
 logger = logging.getLogger(__name__)
 
 Transfer = Callable[..., Outcome]
-__all__ = ["Aborted", "DiskQueues", "Job", "disk_key", "is_own_mount", "same_folder_roots"]
+__all__ = ["Aborted", "DiskQueues", "Job", "disk_key", "same_folder_roots"]
 
 
 class Aborted(Exception):

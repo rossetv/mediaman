@@ -76,6 +76,8 @@ UNWANTED = "no longer wanted"
 #: The same of a download a person dropped with nothing fetched in its place; also why a release
 #: so dropped is blocklisted, until a person wants the title again.
 STOPPED = "stopped by request"
+#: The same of a download deleted by hand in the download client.
+DELETED_BY_HAND = "the download was deleted in the download client"
 #: The problem ``health`` names while the whole download client is paused.
 #: What went wrong when an indexer was last asked. ``silent`` is no answer or a server error,
 #: ``fault`` anything else.
@@ -108,6 +110,11 @@ class DailyLimitUsed(EngineUnavailable):
 
     def __init__(self) -> None:
         super().__init__("Every indexer has used up its daily limit. Try again after midnight UTC.")
+
+
+class PickNotServed(EngineUnavailable):
+    """The indexer did not hand over the release a person picked. The message says why in words
+    for them."""
 
 
 class TooManyGone(EngineUnavailable):
@@ -294,6 +301,8 @@ class QueueItem:
     #: the last search found a release the disk has no room for, ``UNNAMED_PACKS`` when what was
     #: found is left out for that.
     attention: str = ""
+    #: Held only while a disk is away: it goes on by itself once that is back.
+    disk_away: bool = False
     #: While searching: since when, how many searches found nothing, and the last one.
     searching_since: datetime | None = None
     searches: int = 0
@@ -729,7 +738,9 @@ class Engine(Protocol):
         ``EngineUnavailable``.
 
         *picked* says a person chose this very release by hand: it is asked for even when so
-        many of the title's releases were just gone that no other would be.
+        many of the title's releases were just gone that no other would be, and though its
+        indexer is resting after a failure. Raises ``PickNotServed`` when the indexer does not
+        hand it over.
         """
         ...
 

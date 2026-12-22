@@ -13,6 +13,8 @@ known. The title's name rides along with every id query, for an indexer that can
 
 from __future__ import annotations
 
+import re
+import unicodedata
 from collections.abc import Collection, Iterable
 from dataclasses import replace
 
@@ -133,6 +135,35 @@ def name_queries(ctx: TitleContext, episodes: Iterable[Episode]) -> list[SearchR
         replace(_tv(ctx, season, numbers[0] if len(numbers) == 1 else None), ids=None)
         for season, numbers in _by_season(episodes)
     ]
+
+
+def other_name_queries(ctx: TitleContext, episodes: Iterable[Episode]) -> list[SearchRequest]:
+    """The movie, or the season of *episodes*, asked for by the first of the other names it is
+    ``known_as``, for posts that do not carry its own; none where no such name could find more. An
+    anime is asked for by the bare name, and one episode of it by its absolute number too."""
+    own = _words(_name(ctx))
+    # Releases are named in Latin letters, and a name that holds every word of the title's own
+    # finds nothing that one does not.
+    other = next((a for a in ctx.known_as if _is_latin(a) and not own <= _words(a)), None)
+    if other is None:
+        return []
+    ctx = replace(ctx, names=(other,))
+    if ctx.series_type == "anime":
+        held = list(episodes)
+        return _anime(ctx, held if len(held) == 1 else [])
+    return name_queries(ctx, episodes)
+
+
+def _plain(name: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFKD", name) if not unicodedata.combining(c))
+
+
+def _words(name: str) -> set[str]:
+    return set(re.findall(r"[^\W_]+", _plain(name).casefold()))
+
+
+def _is_latin(name: str) -> bool:
+    return not any(c.isalpha() and not c.isascii() for c in _plain(name))
 
 
 def _name(ctx: TitleContext) -> str:

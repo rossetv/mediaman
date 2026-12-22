@@ -438,6 +438,20 @@ def test_a_viewers_stuck_title_stands_on_its_way_and_names_no_reason(conn, peopl
     assert "password" not in json.dumps(item)
 
 
+def test_a_download_held_for_an_absent_disk_is_told_as_that_and_offers_no_other_copy(
+    conn, people, fake
+):
+    ref = _download(fake)
+    fake.hold(ref, "the root folder /media/films is not mounted")
+    _ask(conn, "mia", FILM)
+
+    admins, viewers = _one(conn), _one(conn, "mia", admin=False)
+
+    assert (admins["stuck"], viewers["stuck"]) == ("disk", "disk")
+    assert "connected" in admins["why"] and "another" not in admins["can"]
+    assert "/media/films" not in json.dumps(viewers)
+
+
 def _in_plex(conn, key: str, **fields) -> None:
     insert_settings(conn, plex_libraries=json.dumps(["1"]))
     insert_media_item(conn, id=key, plex_rating_key=key, plex_library_id=1, **fields)
