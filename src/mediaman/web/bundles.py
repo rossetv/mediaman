@@ -55,7 +55,6 @@ _BASE_JS = (
     "js/modal-a11y.js",
     "js/ui-feedback.js",
     "js/downloading.js",
-    "js/core/later.js",
     "js/core/reauth.js",
     "js/downloads/say.js",
     "js/downloads/list.js",
