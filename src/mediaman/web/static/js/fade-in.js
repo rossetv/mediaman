@@ -32,6 +32,9 @@
       window.removeEventListener('beforeunload', leave);
       window.removeEventListener('pageshow', back);
       d.adoptedStyleSheets = d.adoptedStyleSheets.filter(function (s) { return s !== sheet; });
+      // Chromium hears the opt-in is gone only as styles are next worked out: worked out now, a
+      // move that commits before the next frame is not taken for an opted-in one.
+      window.getComputedStyle(d.documentElement).getPropertyValue('opacity');
     }
     function stay() {
       window.clearTimeout(leaving);

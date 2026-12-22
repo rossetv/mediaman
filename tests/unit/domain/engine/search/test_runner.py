@@ -36,7 +36,6 @@ from mediaman.domain.engine.search import runner as runner_module
 from mediaman.domain.engine.search import space
 from mediaman.domain.engine.search.runner import SearchRunner
 from mediaman.domain.eviction.disks import LibraryDisk
-from mediaman.domain.media_actions import jobs
 from mediaman.platform.db import get_db
 
 from ..grab.test_nzb_names import HASHES
@@ -1458,7 +1457,6 @@ def test_another_copy_stops_after_three_are_kept_as_parts_until_a_person_asks_ag
         origin="upgrade", now=ISO, episode_ids=[e01],
     )  # fmt: skip
     state.cancel_grab(world.conn, refused, ISO, error=state.TRIED_ANOTHER)
-    monkeypatch.setattr(jobs, "now_utc", lambda: NOW)
 
     runner.retry_next(unit, frozenset({e01}))
     assert world.finished(
@@ -1468,8 +1466,9 @@ def test_another_copy_stops_after_three_are_kept_as_parts_until_a_person_asks_ag
         pass
 
     assert len(client.adds) == 3
-    [row] = jobs.other_copy_rows(world.conn, [], admin=True)
-    assert row["finished"] and row["other_copy"] == "No better copy was found"
+    # What the list's row of a finished try for a better copy is told from.
+    assert [r["tmdb_id"] for r in state.replacements_asked_again(world.conn, ISO)] == [901]
+    assert search_state.other_copy(world.conn, "tv", 901) == "none_taken"
 
     # A release a person picks starts it again.
     pick = next(

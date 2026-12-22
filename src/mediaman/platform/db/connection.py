@@ -184,6 +184,9 @@ _ADDED_COLUMNS = (
     ("download_notifications", "gave_up_at", "TEXT"),
     ("download_notifications", "gave_up_seasons", "TEXT"),
     ("download_notifications", "gave_up_sent_at", "TEXT"),
+    ("user_download_requests", "started", "INTEGER NOT NULL DEFAULT 0"),
+    ("user_download_requests", "started_seasons", "TEXT"),
+    ("user_download_requests", "asked_seasons", "TEXT"),
     # Of a note whose ask the engine may not have taken: the seasons asked, as JSON, null for all.
     ("download_notifications", "unread_ask", "TEXT"),
     # The years of a film's premiere and cinema dates, as "2014,2015"; NULL until a refresh
@@ -218,6 +221,9 @@ _ADDED_COLUMNS = (
     ("engine_indexers", "inside_address", "INTEGER"),
     # 1 when a person asked for the download, so that fetching its next copy is theirs too.
     ("engine_grabs", "asked", "INTEGER NOT NULL DEFAULT 0"),
+    # 1 while nothing is to take the file's place by itself: a person stopped a copy of it.
+    ("engine_movie_files", "upgrades_stopped", "INTEGER NOT NULL DEFAULT 0"),
+    ("engine_episode_files", "upgrades_stopped", "INTEGER NOT NULL DEFAULT 0"),
     # The show of the same name a file turned out to be of, and what is done about it.
     ("engine_episode_files", "other_show", "TEXT"),
     ("engine_episode_files", "other_show_state", "TEXT"),

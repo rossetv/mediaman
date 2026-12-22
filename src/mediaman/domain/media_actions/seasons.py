@@ -5,12 +5,13 @@ from __future__ import annotations
 import logging
 import sqlite3
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from mediaman.domain.auth.password_hash import get_user_role
+from mediaman.domain.downloads import requested
 from mediaman.domain.engine.api import (
     Engine,
     EngineUnavailable,
@@ -70,6 +71,8 @@ class SeasonAnswer:
     status: int
     message: str
     extra: dict[str, object] = field(default_factory=dict)
+    #: The seasons this request switched on: not wanted before, or evicted.
+    started: frozenset[int] = frozenset()
 
 
 def no_season() -> SeasonAnswer:
@@ -87,6 +90,9 @@ class WholeShow:
     status: int
     #: An admin brought back deleted seasons, and nothing stayed out.
     restored: bool
+    #: What this ask is what made wanted, as ``requested.record`` takes it: seasons, and those
+    #: to come where it is what has the show followed.
+    started: frozenset[int] = frozenset()
 
 
 def want_whole_show(
@@ -116,10 +122,17 @@ def want_whole_show(
         not (watch_catalog.season_held(s) or (s.wanted and not s.stopped)) for s in asked.values()
     )
     evicted = frozenset(n for n, s in asked.items() if s.evicted)
+    started = frozenset(
+        n
+        for n, s in asked.items()
+        if (s.evicted or not s.wanted) and not watch_catalog.season_held(s)
+    )
     # Season by season, so that what stays out is never wanted; where all of it does, the
     # later seasons are not followed either.
     if asked or not seasons:
-        engine.add_title(key, frozenset(asked) - evicted, follow=True)
+        taken = engine.add_title(key, frozenset(asked) - evicted, follow=True)
+        if taken.began_following:
+            started = requested.whole_but(n for n in seasons if n not in started)
     if evicted:
         engine.set_wanted(key, True, evicted)
     return WholeShow(
@@ -127,6 +140,7 @@ def want_whole_show(
         " ".join(_sentences(out)),
         next((status for result, status in _REFUSED if result in out.values()), 200),
         restored=is_admin and not out and "removed" in refused.values(),
+        started=started,
     )
 
 
@@ -155,6 +169,7 @@ def add_to_engine_show(
     show = show_ids(conn, key.tmdb_id, tracked.tvdb_id, tracked)
     is_admin = get_user_role(conn, actor) == "admin"
     results: dict[int, Result] = {}
+    started: set[int] = set()
     answering = recording = True
     for number in sorted(set(numbers)):
         if not recording:
@@ -166,6 +181,9 @@ def add_to_engine_show(
         was_removed = season_refusals(conn, show, {number}).get(number) == "removed"
         if result is None and answering:
             result, answering = _want_season(engine, key, seasons[number], stopped)
+            # A wanted season's stopped episodes are not the season: the rest was wanted before.
+            if result == "asked" and (seasons[number].evicted or not seasons[number].wanted):
+                started.add(number)
         result = result or "failed"
         if result in ("asked", "already_asked"):
             try:
@@ -188,8 +206,10 @@ def add_to_engine_show(
                 elif result == "asked":
                     engine.set_wanted(key, False, frozenset({number}))
                 result = refusal
+                started.discard(number)
         results[number] = result
-    return _answer(title, results, {n: s.held for n, s in seasons.items()})
+    answer = _answer(title, results, {n: s.held for n, s in seasons.items()})
+    return replace(answer, started=frozenset(started))
 
 
 def _stopped_episodes(engine: Engine, key: TitleKey, season: SeasonState) -> frozenset[EpisodeRef]:

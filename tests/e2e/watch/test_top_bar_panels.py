@@ -4,12 +4,17 @@ downloads header, and the Activity filters a finger can hit."""
 
 from __future__ import annotations
 
+import json
+import re
+from itertools import pairwise
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from tests.e2e.watch import capture
 from tests.e2e.watch.app import WatchApp
+from tests.e2e.watch.library import GB
 
 pytestmark = pytest.mark.e2e
 
@@ -32,6 +37,11 @@ _STYLE = "([sel, prop]) => getComputedStyle(document.querySelector(sel))[prop]"
 
 PHONES = {"402": (402, 874), "440": (440, 956)}
 
+# A full list, answered to the panel in the app's stead: more rows than a short window holds.
+_LIST = json.loads(
+    (Path(__file__).parents[2] / "unit/web/js/downloads_fixtures.json").read_text(encoding="utf-8")
+)["admin"]
+
 
 def _open(
     browser: Any, app: WatchApp, viewport: str, reduced: bool = False, path: str = "/"
@@ -51,6 +61,7 @@ def _open(
             browser, app.url, viewport=viewport, token=app.token("amy"), reduced=reduced
         )
     page = context.new_page()
+    page.route(re.compile(r"/api/downloads$"), lambda route: route.fulfill(json=_LIST))
     page.goto(f"{app.url}{path}")
     capture.settle(page)
     return page
@@ -77,7 +88,7 @@ _WATCH_SHUT = """wrap => {
   window.__shut = { frames: [], done: false };
   let after = 0;
   const tick = () => {
-    if (!sheet.hasAttribute('open')) {
+    if (!sheet.matches('[open], .is-open')) {
       drawn.length = 0;
       look(sheet, 1);
       window.__shut.frames.push(drawn.slice());
@@ -103,7 +114,7 @@ def _open_you(page: Any) -> None:
 
 def _open_downloads(page: Any) -> None:
     page.click(".dl-chip")
-    page.wait_for_selector(".dl-pop[open]")
+    page.wait_for_selector(".dlp.is-open .dlp-row")
     capture.settle(page)
 
 
@@ -115,7 +126,7 @@ def test_top_bar_the_pane_and_the_downloads_panel_end_where_the_bar_ends(
     try:
         bar = page.evaluate(_RECT, ".nav-end")["right"]
         _open_downloads(page)
-        downloads = page.evaluate(_RECT, ".dl-pop__panel")["right"]
+        downloads = page.evaluate(_RECT, ".dlp__panel")["right"]
         page.keyboard.press("Escape")
         capture.settle(page)
         _open_you(page)
@@ -127,7 +138,7 @@ def test_top_bar_the_pane_and_the_downloads_panel_end_where_the_bar_ends(
         page.evaluate("() => document.querySelector('.you__close').click()")
         capture.settle(page)
         _open_downloads(page)
-        assert page.evaluate(_STYLE, [".dl-pop__panel", "borderTopLeftRadius"]) == "20px"
+        assert page.evaluate(_STYLE, [".dlp__panel", "borderTopLeftRadius"]) == "20px"
     finally:
         page.context.close()
 
@@ -160,13 +171,13 @@ def test_top_bar_the_phone_sheets_fill_the_width_and_sit_on_the_foot(
         width = page.evaluate("() => innerWidth")
         height = page.evaluate("() => innerHeight")
         _open_downloads(page)
-        sheet = page.evaluate(_RECT, ".dl-pop__panel")
-        corners = page.evaluate(_STYLE, [".dl-pop__panel", "borderTopLeftRadius"])
-        bottom_corners = page.evaluate(_STYLE, [".dl-pop__panel", "borderBottomLeftRadius"])
+        sheet = page.evaluate(_RECT, ".dlp__panel")
+        corners = page.evaluate(_STYLE, [".dlp__panel", "borderTopLeftRadius"])
+        bottom_corners = page.evaluate(_STYLE, [".dlp__panel", "borderBottomLeftRadius"])
         assert (sheet["left"], sheet["right"]) == (0, width)
         assert abs(sheet["bottom"] - height) < 0.5
         assert (corners, bottom_corners) == ("20px", "0px")
-        page.click(".dl-pop__close")
+        page.click(".dlp__x")
         capture.settle(page)
         _open_you(page)
         pane = page.evaluate(_RECT, ".you__panel")
@@ -199,7 +210,7 @@ def test_top_bar_fades_under_what_has_scrolled_and_is_gone_at_the_top(
         opacity, tall = veil()
         bar = page.evaluate(_RECT, ".nav-glass")
         assert opacity == "1"
-        # It runs on below the bar, so the page does not end in a hard line under the pills.
+        # It runs on below the bar, so the page does not end in a hard line under the chips.
         assert tall > bar["bottom"] - bar["top"]
         if reduced:
             seconds = page.evaluate(
@@ -245,37 +256,31 @@ def test_top_bar_activity_filters_are_44px_to_a_finger_on_a_phone(
 def test_top_bar_downloads_header_draws_an_edge_only_while_rows_are_under_it(
     browser: Any, watch_state: WatchApp, reduced: bool
 ) -> None:
-    for film in FILMS:
-        watch_state.download(film, "downloading", 30)
     page = _open(browser, watch_state, "1280", reduced)
     try:
         page.set_viewport_size({"width": 1280, "height": 520})
         _open_downloads(page)
         room = page.evaluate(
-            "() => { const l = document.querySelector('.dl-pop__list');"
+            "() => { const l = document.querySelector('.dlp__body');"
             " return l.scrollHeight - l.clientHeight; }"
         )
         assert room > 100
 
-        def edge() -> tuple[str, str]:
-            """The line under the header, and how much of its shade is drawn."""
+        def edge() -> str:
+            """How much of the line under the header is drawn."""
             return page.evaluate(
-                "() => { const h = document.querySelector('.dl-pop__head');"
-                " return [getComputedStyle(h).borderBottomColor,"
-                " getComputedStyle(h, '::after').opacity]; }"
+                "() => getComputedStyle(document.querySelector('.dlp__head'), '::after').opacity"
             )
 
-        assert edge() == ["rgba(0, 0, 0, 0)", "0"]
-        page.evaluate("() => { document.querySelector('.dl-pop__list').scrollTop = 120; }")
-        page.wait_for_selector(".dl-pop__panel.is-scrolled")
+        assert edge() == "0"
+        page.evaluate("() => { document.querySelector('.dlp__body').scrollTop = 120; }")
+        page.wait_for_selector(".dlp.is-scrolled")
         capture.settle(page)
-        line, shade = edge()
-        assert line != "rgba(0, 0, 0, 0)"
-        assert shade == "1"
-        page.evaluate("() => { document.querySelector('.dl-pop__list').scrollTop = 0; }")
-        page.wait_for_selector(".dl-pop__panel:not(.is-scrolled)")
+        assert edge() == "1"
+        page.evaluate("() => { document.querySelector('.dlp__body').scrollTop = 0; }")
+        page.wait_for_selector(".dlp:not(.is-scrolled)")
         capture.settle(page)
-        assert edge() == ["rgba(0, 0, 0, 0)", "0"]
+        assert edge() == "0"
     finally:
         page.context.close()
 
@@ -288,43 +293,43 @@ def test_top_bar_downloads_sheet_has_a_handle_that_drags_it_shut_on_a_phone(
     page = _open(browser, watch_state, "390", reduced)
     try:
         _open_downloads(page)
-        grab = page.locator(".dl-pop__grab")
+        grab = page.locator(".dlp__grab")
         assert grab.is_visible()
         box = grab.bounding_box()
         x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
         handle_top = box["y"]
         # At the sheet's top, inside its 1px edge.
-        assert abs(handle_top - page.evaluate(_RECT, ".dl-pop__panel")["top"]) <= 1
+        assert abs(handle_top - page.evaluate(_RECT, ".dlp__panel")["top"]) <= 1
         # A nudge leaves it open, where it was.
         page.mouse.move(x, y)
         page.mouse.down()
         page.mouse.move(x, y + 12, steps=3)
         page.mouse.up()
         capture.settle(page)
-        assert page.locator(".dl-pop[open]").count() == 1
+        assert page.locator(".dlp.is-open").count() == 1
         assert abs(grab.bounding_box()["y"] - handle_top) < 1
-        # Pulled well down, it follows the finger, then shuts and gives the focus back to the pill.
+        # Pulled well down, it follows the finger, then shuts and gives the focus back to the chip.
         page.mouse.move(x, y)
         page.mouse.down()
         page.mouse.move(x, y + 200, steps=8)
         assert grab.bounding_box()["y"] > handle_top + 150
         if reduced:
-            page.evaluate(_WATCH_SHUT, ".dl-pop")
+            page.evaluate(_WATCH_SHUT, ".dlp")
         page.mouse.up()
         if reduced:
             # Gone from where it was let go, on the first frame: never back at rest, nor fading.
             assert _drawn_after_shut(page) == []
             moving = page.evaluate(
-                "() => document.querySelector('.dl-pop__panel').getAnimations()"
+                "() => document.querySelector('.dlp__panel').getAnimations()"
                 ".filter(a => a.transitionProperty === 'transform').length"
             )
             assert moving == 0
-        page.wait_for_selector(".dl-pop:not([open])", state="attached")
+        page.wait_for_selector(".dlp:not(.is-open)", state="attached")
         assert page.evaluate("() => document.activeElement.classList.contains('dl-chip')")
         # It opens again at rest, not where the drag left it.
         _open_downloads(page)
         assert abs(grab.bounding_box()["y"] - handle_top) < 1
-        assert page.evaluate(_STYLE, [".dl-pop__panel", "opacity"]) == "1"
+        assert page.evaluate(_STYLE, [".dlp__panel", "opacity"]) == "1"
     finally:
         page.context.close()
 
@@ -368,15 +373,15 @@ def test_top_bar_downloads_sheet_shut_with_reduced_motion_is_gone_at_once_and_le
     page = _open(browser, watch_state, "390", reduced=True)
     try:
         _open_downloads(page)
-        panel = page.evaluate(_RECT, ".dl-pop__panel")
-        page.evaluate(_WATCH_SHUT, ".dl-pop")
+        panel = page.evaluate(_RECT, ".dlp__panel")
+        page.evaluate(_WATCH_SHUT, ".dlp")
         if way == "close":
-            page.click(".dl-pop__close")
+            page.click(".dlp__x")
         elif way == "dim":
             page.touchscreen.tap(195, panel["top"] / 2)
         else:
             page.keyboard.press("Escape")
-        page.wait_for_selector(".dl-pop:not([open])", state="attached")
+        page.wait_for_selector(".dlp:not(.is-open)", state="attached")
         assert page.evaluate("() => document.activeElement.classList.contains('dl-chip')")
         # A tap where the sheet stood, straight away, is the page's.
         page.evaluate(
@@ -385,7 +390,7 @@ def test_top_bar_downloads_sheet_shut_with_reduced_motion_is_gone_at_once_and_le
         )
         page.touchscreen.tap(195, (panel["top"] + panel["bottom"]) / 2)
         assert page.evaluate(
-            "() => !!window.__tapped && !document.querySelector('.dl-pop').contains(window.__tapped)"
+            "() => !!window.__tapped && !document.querySelector('.dlp').contains(window.__tapped)"
         )
         assert _drawn_after_shut(page) == []
     finally:
@@ -425,7 +430,7 @@ _SHEETS = {
         ".profile-panel > .profile-handle",
         ".profile-panel",
     ),
-    "downloads": (".dl-chip", ".dl-pop[open]", ".dl-pop__close", ".dl-pop__grab", ".dl-pop__panel"),
+    "downloads": (".dl-chip", ".dlp.is-open", ".dlp__x", ".dlp__grab", ".dlp__panel"),
 }
 
 
@@ -524,12 +529,65 @@ def test_top_bar_downloads_sheet_shut_by_turning_the_phone_gives_the_focus_back_
     try:
         _open_downloads(page)
         assert page.evaluate(
-            "() => document.querySelector('.dl-pop').contains(document.activeElement)"
+            "() => document.querySelector('.dlp').contains(document.activeElement)"
         )
         page.set_viewport_size({"width": 844, "height": 390})
-        page.wait_for_selector(".dl-pop:not([open])", state="attached")
+        page.wait_for_selector(".dlp:not(.is-open)", state="attached")
         page.wait_for_function(
             "() => document.activeElement.classList.contains('dl-chip')", timeout=3000
         )
     finally:
         page.context.close()
+
+
+_BAR = """() => Object.fromEntries(['.brand', '.space-meter', '.dl-chip', '.profile-btn'].map((sel) => {
+  const r = document.querySelector('.nav-glass ' + sel).getBoundingClientRect();
+  return [sel, [r.left, r.top, r.width, r.height]];
+}))"""
+
+
+@pytest.mark.parametrize("available", [5 * GB, 1200 * GB], ids=["5GB", "1.17TB"])
+@pytest.mark.parametrize("width", [320, 390, 1440])
+def test_top_bar_stands_still_as_the_storage_figures_come_and_downloads_opens_from_it(
+    browser: Any, watch_state: WatchApp, width: int, available: int
+) -> None:
+    phone = width < 700
+    context = browser.new_context(
+        viewport={"width": width, "height": 900}, is_mobile=phone, has_touch=phone
+    )
+    context.add_cookies(
+        [{"name": "session_token", "value": watch_state.token("amy"), "url": watch_state.url}]
+    )
+    held: list[Any] = []
+    context.route("**/api/dashboard/stats*", held.append)
+    context.route(re.compile(r"/api/downloads$"), lambda route: route.fulfill(json=_LIST))
+    page = context.new_page()
+    try:
+        with page.expect_request("**/api/dashboard/stats*"):
+            page.goto(f"{watch_state.url}/")
+        page.wait_for_selector(".wbar.is-fit")
+        page.evaluate("() => document.fonts.ready")
+        before = page.evaluate(_BAR)
+        # Side by side in the bar, none over another or past its edge.
+        ends = [(left, left + wide) for left, _, wide, _ in before.values()]
+        assert all(a[1] <= b[0] + 0.5 for a, b in pairwise(ends)), before
+        assert ends[0][0] >= 0 and ends[-1][1] <= width, before
+
+        got = held[0].fetch()
+        body = got.json()
+        body["storage"]["available_bytes"] = available
+        held[0].fulfill(response=got, body=json.dumps(body))
+        page.wait_for_selector(".space-meter:not([aria-busy])")
+        capture.settle(page)
+        after = page.evaluate(_BAR)
+        for part, place in before.items():
+            assert after[part] == pytest.approx(place, abs=1), (part, before, after)
+
+        _open_downloads(page)
+        panel = page.evaluate(_RECT, ".dlp__panel")
+        if phone:
+            assert (panel["left"], panel["right"]) == (0, width)
+        else:
+            assert abs(panel["right"] - page.evaluate(_RECT, ".nav-end")["right"]) < 0.5
+    finally:
+        capture.close(page)
