@@ -140,6 +140,9 @@
 .setg-pg .aio-seg.stx-seg .aio-seg-thumb { width: calc((100% - 2px) / var(--c)); transition: transform var(--dur-slow) var(--ease-out), opacity var(--dur) var(--ease-out); }
 .setg-pg .aio-seg.stx-seg[data-none] .aio-seg-thumb { opacity: 0; }
 .setg-pg .aio-seg.stx-seg .aio-seg-b { padding: 0 8px; }
+/* What a shut fold holds is out of reach of the keyboard too. */
+.setg-pg [data-files] .setg-fold.is-shut > .setg-fold-inner { overflow: hidden; visibility: hidden; }
+.setg-pg [data-files] .setg-fold.is-moving > .setg-fold-inner { visibility: visible; }
 /* A row or card folding away, its height set by the script that takes it out. */
 .stx-leaving { overflow: hidden; pointer-events: none; opacity: 0; min-height: 0 !important; padding-block: 0 !important; margin-block: 0 !important; border-width: 0 !important; transition: height var(--dur-slow) var(--ease-out), padding var(--dur-slow) var(--ease-out), margin var(--dur-slow) var(--ease-out), opacity var(--dur-fast) var(--ease-out); }
 
