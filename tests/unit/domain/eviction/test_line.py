@@ -6,9 +6,11 @@ import json
 import os
 import time
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
+from mediaman.domain.engine import current
 from mediaman.domain.engine.api import QueueItem, QueueStatus, TitleKey
 from mediaman.domain.eviction.config import EvictionConfig
 from mediaman.domain.eviction.disks import LibraryDisk
@@ -37,6 +39,22 @@ CHECKED = EvictionConfig("on", 20, 250, True, True)
 
 def _ago(days: float) -> str:
     return (NOW - timedelta(days=days)).isoformat()
+
+
+class _HoldsEveryTitle:
+    """A running engine that holds every title and downloads nothing."""
+
+    def title_for(self, kind, **_ids):
+        return SimpleNamespace(key=TitleKey(kind, 999_999))
+
+    def states(self, keys):
+        return dict.fromkeys(keys)
+
+
+@pytest.fixture(autouse=True)
+def _downloads_on(monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [_HoldsEveryTitle()])
 
 
 #: The library's folder, where the titles' files are: the test's root.
@@ -701,3 +719,14 @@ def test_a_title_whose_path_goes_round_in_a_loop_of_links_holds_back_only_itself
         "inside": ("outside_folders", None),
         "sound": ("reclaimable", None),
     }
+
+
+@pytest.mark.parametrize("mode", ["off", "shadow"])
+def test_with_downloads_off_no_disk_has_anything_reclaimable(mixed, monkeypatch, mode):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
+    disk = _storage(mixed).disks[0]
+    assert (disk.reclaimable_bytes, disk.available_bytes, disk.held_by) == (
+        0,
+        80 * GB,
+        "downloads_off",
+    )

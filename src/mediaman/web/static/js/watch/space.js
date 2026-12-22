@@ -517,7 +517,8 @@
   /* What is reclaimable and counts towards Available: none with eviction off. */
   function counted() { return idle() ? 0 : stats.storage.reclaimable_bytes; }
 
-  function heldDisks() { return stats.storage.disks.filter(function (d) { return d.held_by; }); }
+  /* The disks said to be left out of the total; with downloads off it is all of them, as the notice says. */
+  function heldDisks() { return stats.storage.disks.filter(function (d) { return d.held_by && d.held_by !== 'downloads_off'; }); }
 
   function diskOf(key) { return stats.storage.disks.filter(function (d) { return d.key === key; })[0] || null; }
 
@@ -1143,6 +1144,7 @@
   /* ── The foot ── */
 
   var RULES = {
+    downloads_off: 'Downloads are off, so nothing is evicted',
     idle: 'Evicts only when a disk needs room',
     off: 'Automatic eviction is off',
     waiting: 'A download is waiting for space'
@@ -1154,7 +1156,8 @@
     var words = f.state === 'stopped' ? 'Eviction stopped on ' + (f.name || f.disk)
       : f.state === 'limit' ? 'Held by today’s limit on ' + (f.name || f.disk)
       : RULES[f.state] || RULES.idle;
-    rule.setAttribute('data-rule', RULES[f.state] || f.state === 'stopped' || f.state === 'limit' ? f.state : 'idle');
+    rule.setAttribute('data-rule', f.state === 'downloads_off' ? 'off'
+      : RULES[f.state] || f.state === 'stopped' || f.state === 'limit' ? f.state : 'idle');
     say(rule.querySelector('.space__rule-say'), words);
   }
 
@@ -1332,6 +1335,9 @@
       case 'cannot_tell':
         return { look: 'warn', icon: 'i-triangle-exclamation', head: 'mediaman can’t tell if ' + (title || 'a download') + ' fits.',
           rest: n.detail ? ' ' + n.detail : '' };
+      case 'downloads_off':
+        return { look: 'warn', icon: 'i-triangle-exclamation', head: 'Downloads are switched off on this server.',
+          rest: ' Nothing is evicted to make room and nothing new is downloaded until they are switched on again.' };
       case 'off':
         if (where === 'reclaimable') {
           return { look: 'info', icon: 'i-circle-info', head: 'Automatic eviction is off.',
@@ -2703,7 +2709,7 @@
     });
     if (!first) arrived.forEach(growIn);
     var dk0 = diskOf(d.key);
-    markFront(list, makingOn(d.key), first, !!dk0 && (dk0.held_by === 'untrusted' || dk0.held_by === 'stopped'));
+    markFront(list, makingOn(d.key), first, !!dk0 && ['untrusted', 'stopped', 'downloads_off'].indexOf(dk0.held_by) >= 0);
     var more = list.nextElementSibling;
     if (more && more.classList.contains('space-more-line')) {
       var shown = {};

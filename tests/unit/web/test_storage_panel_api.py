@@ -17,6 +17,8 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import TitleKey
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.disks import disk_name, library_disks
 from mediaman.domain.eviction.line import GB, eviction_day
@@ -38,6 +40,22 @@ PATHS = [
     "/api/dashboard/heaviest?kind=movie",
     "/api/dashboard/evicted",
 ]
+
+
+class _HoldsEveryTitle:
+    """A running engine that holds every title and downloads nothing."""
+
+    def title_for(self, kind, **_ids):
+        return SimpleNamespace(key=TitleKey(kind, 999_999))
+
+    def states(self, keys):
+        return dict.fromkeys(keys)
+
+
+@pytest.fixture(autouse=True)
+def _downloads_on(monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [_HoldsEveryTitle()])
 
 
 @pytest.fixture
@@ -1159,3 +1177,23 @@ class TestOneReadOfTheDisksAtATime:
 
 def _raise():
     raise OSError("gone")
+
+
+def test_with_downloads_off_the_panel_says_so_and_drops_what_the_last_pass_said(
+    conn, world, get, monkeypatch
+):
+    _film(conn, world, "old-film", 10)
+    for disk, kind in ((world.movies, "waiting"), (world.tv, "stopped")):
+        conn.execute(
+            "INSERT INTO eviction_notices (disk_key, kind, for_title, updated_at)"
+            " VALUES (?, ?, 'A Film', '2026-01-01')",
+            (str(disk), kind),
+        )
+    conn.commit()
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
+
+    stats = get("/api/dashboard/stats")
+
+    assert [n["kind"] for n in stats["notices"]] == ["downloads_off"]
+    assert stats["foot"]["state"] == "downloads_off"
+    assert stats["storage"]["reclaimable_bytes"] == 0

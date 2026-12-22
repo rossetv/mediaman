@@ -18,6 +18,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.eviction.config import EvictionConfig, read_eviction_config
 from mediaman.domain.eviction.disks import (
     LibraryDisk,
@@ -69,6 +70,7 @@ _NOTICE_TABS = {
     "making_room": _BOTH_TABS,
     "waiting": _BOTH_TABS,
     "off": _BOTH_TABS,
+    "downloads_off": _BOTH_TABS,
 }
 
 
@@ -103,7 +105,10 @@ def read_storage(conn: sqlite3.Connection, secret_key: str, cfg: EvictionConfig)
 
 
 def _disk_state(figures: DiskFigures, notice: NoticeRow | None) -> str:
-    """What holds eviction on the disk: untrusted, stopped, limit, making_room, waiting or ok."""
+    """What holds eviction on the disk: downloads_off, untrusted, stopped, limit, making_room,
+    waiting or ok."""
+    if figures.held_by == "downloads_off":
+        return "downloads_off"
     kind = notice.kind if notice else None
     # The notice outlives the disk's reading until the next pass clears it: it stays stopped.
     if not figures.disk.trusted or kind == "untrusted":
@@ -421,23 +426,30 @@ def _notices(
     cfg: EvictionConfig,
     rows: Sequence[NoticeRow],
 ) -> list[dict[str, Any]]:
-    out = _disk_notices(conn, st, cfg, rows) if st else []
-    if st and cfg.mode != "off" and (libraries := libraries_without_folder(conn)):
-        out.append(_notice_dict("no_folder", libraries=libraries))
-    for n in rows:
-        if n.kind == "cannot_tell":
-            out.append(_notice_dict("cannot_tell", title=n.for_title, detail=n.detail))
-    if cfg.mode == "off":
-        out.append(_notice_dict("off"))
+    if cfg.mode != "off" and engine_mode() != "on":
+        # Nothing is evicted, so what a pass last said of the disks no longer holds.
+        out = [_notice_dict("downloads_off")]
+    else:
+        out = _disk_notices(conn, st, cfg, rows) if st else []
+        if st and cfg.mode != "off" and (libraries := libraries_without_folder(conn)):
+            out.append(_notice_dict("no_folder", libraries=libraries))
+        for n in rows:
+            if n.kind == "cannot_tell":
+                out.append(_notice_dict("cannot_tell", title=n.for_title, detail=n.detail))
+        if cfg.mode == "off":
+            out.append(_notice_dict("off"))
     if read_meta(conn, "upgrade_notice") == "pending":
         out.append(_notice_dict("upgrade", called_off=fetch_deletions_called_off(conn)))
     return out
 
 
 def _foot(cfg: EvictionConfig, states: dict[str, str], names: dict[str, str]) -> dict[str, Any]:
-    """What the panel's foot says first: off, a disk stopped or held, a download waiting, else idle."""
+    """What the panel's foot says first: off, downloads off, a disk stopped or held, a download
+    waiting, else idle."""
     if cfg.mode == "off":
         return {"state": "off", "disk": None}
+    if engine_mode() != "on":
+        return {"state": "downloads_off", "disk": None}
     for wanted, name in (
         (("untrusted", "stopped"), "stopped"),
         (("limit",), "limit"),
