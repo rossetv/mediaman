@@ -8,7 +8,6 @@ Covers pure logic in mediaman.domain.downloads.format:
 - classify_movie_upcoming
 - classify_series_upcoming
 
-Also covers completion detection (mediaman.domain.acquisition.completion).
 """
 
 from __future__ import annotations

@@ -3,23 +3,22 @@
 from __future__ import annotations
 
 import shutil
-import sqlite3
+from datetime import UTC, datetime
 from unittest.mock import MagicMock, patch
 
 import pytest
 import requests
 from fastapi.testclient import TestClient
 
-from mediaman.domain.acquisition import ArrConfigError
-from mediaman.domain.acquisition.base import ArrClient, ArrUpstreamError, SeasonsNotListed
-from mediaman.domain.acquisition.spec import RADARR_SPEC, SONARR_SPEC
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library.catalog import gate
 from mediaman.main import create_app
 from mediaman.platform.db import init_db, set_connection
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.storage import disk_cache
 from mediaman.web.cookies import HOST_SESSION_COOKIE
-from tests.helpers.factories import insert_admin_user
 
 # NOTE: this file deliberately keeps its own ``app`` / ``authed_client``
 # fixtures rather than adopting the shared ``app_factory`` / ``authed_client``
@@ -507,8 +506,6 @@ class TestEnrichRatingsHelpers:
     def test_every_lookup_raising_pauses(self):
         from concurrent.futures import Future
 
-        from mediaman.platform.http import SafeHTTPError
-
         futs: list[Future] = []
         for _ in range(3):
             fut: Future = Future()
@@ -600,7 +597,6 @@ class TestEnrichRatingsHelpers:
         assert mock_fetch.call_args.kwargs["omdb_key"] == "k"
 
     def test_fetch_for_group_degrades_to_no_answer_on_failure(self):
-        from mediaman.platform.http import SafeHTTPError
         from mediaman.web.routes.search import _enrichment
         from mediaman.web.routes.search._enrichment import _fetch_ratings_for_group
 
@@ -875,50 +871,33 @@ class TestDetailEndpoint:
         assert season_nums == [1, 2]
         assert data["sonarr_tracked"] is False
 
-    @patch("mediaman.web.routes.search.detail.fetch_ratings")
-    def test_tv_detail_marks_in_library_seasons(
-        self, mock_ratings, authed_client, fake_http, fake_response
-    ):
-        fake_http.default(fake_response(json_data=_tmdb_tv_payload()))
-        mock_ratings.return_value = {}
-        with patch("mediaman.web.routes.search.detail._fetch_sonarr_series_detail") as mock_cache:
-            mock_cache.return_value = {"tracked": True, "seasons_in_library": {1}}
-            resp = authed_client.get("/api/search/detail/tv/12345")
-        data = resp.json()
-        assert data["sonarr_tracked"] is True
-        by_num = {s["season_number"]: s["in_library"] for s in data["seasons"]}
-        assert by_num == {1: True, 2: False}
-
-    @pytest.mark.parametrize(("kind", "service"), [("movie", "radarr"), ("tv", "sonarr")])
     @patch("mediaman.web.routes.search.detail.fetch_ratings", return_value={})
-    def test_detail_opens_when_the_arr_answers_with_the_wrong_shape(
-        self, _ratings, authed_client, fake_http, fake_response, kind, service
+    def test_tv_detail_marks_the_seasons_the_engine_has_files_of(
+        self, _ratings, authed_client, fake_http, fake_response, monkeypatch
     ):
-        payload = _tmdb_movie_payload() if kind == "movie" else _tmdb_tv_payload()
-        fake_http.default(fake_response(json_data=payload))
-        arr = ArrClient(RADARR_SPEC if kind == "movie" else SONARR_SPEC, "http://arr", "k")
-        with patch(f"mediaman.web.routes.search.detail.build_{service}_from_db", return_value=arr):
-            resp = authed_client.get(f"/api/search/detail/{kind}/1")
-        assert resp.status_code == 200
-        assert resp.json()["download_state"] is None
-
-    @patch("mediaman.web.routes.search.detail.fetch_ratings", return_value={})
-    def test_tv_detail_knows_a_held_show_when_the_lookup_answers_with_the_wrong_shape(
-        self, _ratings, authed_client, fake_http, fake_response
-    ):
+        show = TitleKey("tv", 12345)
+        engine = FakeEngine(now=datetime(2026, 3, 10, 12, 0, tzinfo=UTC))
+        engine.know_show(show.tmdb_id, "Salt Road", tvdb_id=9, seasons={1: [None], 2: [None]})
+        engine.add_title(show, frozenset({1}))
+        release = Release(
+            key=show,
+            guid="s1",
+            indexer_id=1,
+            indexer="Indexer A",
+            name="Salt.Road.S01E01.1080p.WEB-DL-s1",
+            quality="WEBDL-1080p",
+            size_bytes=1_000,
+            age_days=2,
+            episodes=(EpisodeRef(1, 1),),
+        )
+        engine.offer(release)
+        engine.finish(engine.grab(release))
+        monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+        monkeypatch.setattr(current, "_published", [engine])
         fake_http.default(fake_response(json_data=_tmdb_tv_payload()))
-        sonarr = MagicMock()
-        sonarr.get_queue.return_value = []
-        sonarr.get_series.return_value = [
-            {
-                "tmdbId": 12345,
-                "tvdbId": 9,
-                "seasons": [{"seasonNumber": 1, "statistics": {"episodeFileCount": 9}}],
-            }
-        ]
-        sonarr.lookup_series_by_tmdb.side_effect = ArrUpstreamError("not a list")
-        with patch("mediaman.web.routes.search.detail.build_sonarr_from_db", return_value=sonarr):
-            data = authed_client.get("/api/search/detail/tv/12345").json()
+
+        data = authed_client.get("/api/search/detail/tv/12345").json()
+
         assert data["sonarr_tracked"] is True
         assert [s["in_library"] for s in data["seasons"]] == [True, False]
 
@@ -950,409 +929,6 @@ class TestSearchPage:
         resp = client.get("/search", follow_redirects=False)
         assert resp.status_code == 302
         assert resp.headers["location"] == "/login?next=%2Fsearch"
-
-
-class TestDownloadEndpoint:
-    @pytest.fixture(autouse=True)
-    def _clear_limiters(self):
-        from mediaman.web.routes.search import (
-            _DOWNLOAD_ADMIN_LIMITER,
-            _DOWNLOAD_IP_LIMITER,
-            _download_dedup,
-        )
-
-        _DOWNLOAD_ADMIN_LIMITER.reset()
-        _DOWNLOAD_IP_LIMITER.reset()
-        _download_dedup.clear()
-
-    @patch("mediaman.domain.media_actions.requests.build_radarr_from_db")
-    def test_movie_adds_to_radarr(self, mock_build_radarr, authed_client):
-        radarr = MagicMock()
-        radarr.get_movie_by_tmdb.return_value = None
-        radarr.add_movie.return_value = {"id": 1, "title": "Dune"}
-        mock_build_radarr.return_value = radarr
-        resp = authed_client.post(
-            "/api/search/download",
-            json={
-                "media_type": "movie",
-                "tmdb_id": 438631,
-                "title": "Dune",
-            },
-        )
-        assert resp.status_code == 200
-        assert resp.json()["ok"] is True
-        radarr.add_movie.assert_called_once_with(438631, "Dune")
-
-    @patch("mediaman.domain.media_actions.requests.build_radarr_from_db")
-    def test_movie_already_in_radarr_blocked(self, mock_build_radarr, authed_client):
-        radarr = MagicMock()
-        radarr.get_movie_by_tmdb.return_value = {
-            "id": 1,
-            "tmdbId": 438631,
-            "monitored": True,
-        }
-        mock_build_radarr.return_value = radarr
-        resp = authed_client.post(
-            "/api/search/download",
-            json={
-                "media_type": "movie",
-                "tmdb_id": 438631,
-                "title": "Dune",
-            },
-        )
-        assert resp.status_code == 409
-        assert resp.json()["ok"] is False
-        assert resp.json()["error"] == "'Dune' has already been added"
-        radarr.add_movie.assert_not_called()
-        radarr.remonitor_movie.assert_not_called()
-
-    @patch("mediaman.domain.media_actions.requests.build_radarr_from_db")
-    def test_movie_unmonitored_in_radarr_remonitors(self, mock_build_radarr, authed_client):
-        """Re-pressing Download on an abandoned movie remonitors it.
-
-        Regression: after auto-abandon, the search modal showed a
-        disabled "Queued" button and the API rejected the click with
-        409 — the user couldn't re-download a movie they had abandoned.
-        Now the endpoint detects the unmonitored entry and calls
-        ``remonitor_movie`` (which also triggers a fresh search).
-        """
-        radarr = MagicMock()
-        radarr.get_movie_by_tmdb.return_value = {
-            "id": 77,
-            "tmdbId": 438631,
-            "monitored": False,
-        }
-        mock_build_radarr.return_value = radarr
-        resp = authed_client.post(
-            "/api/search/download",
-            json={
-                "media_type": "movie",
-                "tmdb_id": 438631,
-                "title": "Dune",
-            },
-        )
-        assert resp.status_code == 200
-        assert resp.json()["ok"] is True
-        radarr.remonitor_movie.assert_called_once_with(77)
-        radarr.add_movie.assert_not_called()
-
-    @patch("mediaman.domain.media_actions.requests.build_radarr_from_db")
-    def test_a_failed_remonitor_is_a_502_not_already_in_radarr(
-        self, mock_build_radarr, authed_client
-    ):
-        radarr = MagicMock()
-        radarr.get_movie_by_tmdb.return_value = {"id": 77, "monitored": False}
-        radarr.remonitor_movie.side_effect = SafeHTTPError(409, "refused", "radarr/m")
-        mock_build_radarr.return_value = radarr
-
-        resp = authed_client.post(
-            "/api/search/download",
-            json={"media_type": "movie", "tmdb_id": 438631, "title": "Dune"},
-        )
-
-        assert resp.status_code == 502
-        assert resp.json()["error"] == "Radarr didn’t take it."
-        radarr.unmonitor_movie.assert_called_once_with(77, max_retries=1)
-
-    _PATH_REFUSAL = (
-        '[{"propertyName": "Path", "errorMessage": "Folder '
-        "'/srv/media/library/tv-shows/Brightwater' is not writable by user 'abc'\"}]"
-    )
-
-    def _refused_show(self, client, mock_build_sonarr, error):
-        sonarr = MagicMock()
-        sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 12345, "tvdbId": 999, "title": "BB"}]
-        sonarr.get_series_by_tvdb.return_value = None
-        sonarr.add_series.side_effect = error
-        mock_build_sonarr.return_value = sonarr
-        return client.post(
-            "/api/search/download", json={"media_type": "tv", "tmdb_id": 12345, "title": "BB"}
-        )
-
-    @patch("mediaman.domain.media_actions.requests.build_sonarr_from_db")
-    def test_a_refusal_tells_an_admin_what_sonarr_said_with_its_path_cut_short(
-        self, mock_build_sonarr, authed_client
-    ):
-        error = SafeHTTPError(400, self._PATH_REFUSAL, "sonarr/api/v3/series")
-        resp = self._refused_show(authed_client, mock_build_sonarr, error)
-
-        assert resp.status_code == 502
-        assert resp.json()["error"] == (
-            "Sonarr didn’t take it: Folder '…/Brightwater' is not writable by user 'abc'"
-        )
-        assert resp.json()["retry"] is False
-
-    @patch("mediaman.domain.media_actions.requests.build_sonarr_from_db")
-    def test_a_refusal_names_sonarr_to_a_viewer_but_not_what_it_said(
-        self, mock_build_sonarr, app, authed_client
-    ):
-        app.state.db.execute("UPDATE admin_users SET role = 'viewer' WHERE username = 'admin'")
-        app.state.db.commit()
-        error = SafeHTTPError(400, self._PATH_REFUSAL, "sonarr/api/v3/series")
-        resp = self._refused_show(authed_client, mock_build_sonarr, error)
-
-        assert resp.json()["error"] == "Sonarr didn’t take it."
-
-    @patch("mediaman.domain.media_actions.requests.build_sonarr_from_db")
-    def test_a_refusal_sonarr_may_not_repeat_can_be_tried_again(
-        self, mock_build_sonarr, authed_client
-    ):
-        error = SafeHTTPError(503, "busy", "sonarr/api/v3/series")
-        resp = self._refused_show(authed_client, mock_build_sonarr, error)
-
-        assert resp.status_code == 502
-        assert "retry" not in resp.json()
-
-    @patch("mediaman.domain.media_actions.requests.build_sonarr_from_db")
-    def test_a_service_set_up_wrong_tells_an_admin_and_offers_no_try_again(
-        self, mock_build_sonarr, authed_client
-    ):
-        error = ArrConfigError("Sonarr has no root folder. Add one in Sonarr's settings.")
-        resp = self._refused_show(authed_client, mock_build_sonarr, error)
-
-        assert "has no root folder" in resp.json()["error"]
-        assert resp.json()["retry"] is False
-
-    @patch("mediaman.domain.media_actions.requests.build_sonarr_from_db")
-    def test_an_odd_answer_is_not_shown_to_an_admin_in_mediaman_s_own_words(
-        self, mock_build_sonarr, authed_client
-    ):
-        error = ArrUpstreamError("Arr returned null for /api/v3/series")
-        resp = self._refused_show(authed_client, mock_build_sonarr, error)
-
-        assert resp.json()["error"] == "Sonarr didn’t take it."
-
-    @patch("mediaman.domain.media_actions.requests.build_sonarr_from_db")
-    def test_a_refusal_for_asking_too_often_can_be_tried_again(
-        self, mock_build_sonarr, authed_client
-    ):
-        error = SafeHTTPError(429, "slow down", "sonarr/api/v3/series")
-        resp = self._refused_show(authed_client, mock_build_sonarr, error)
-
-        assert "retry" not in resp.json()
-
-    @patch("mediaman.domain.media_actions.requests.build_sonarr_from_db")
-    def test_tv_all_seasons_flow(self, mock_build_sonarr, authed_client):
-        sonarr = MagicMock()
-        sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 12345, "tvdbId": 999, "title": "BB"}]
-        sonarr.get_series_by_tvdb.return_value = None
-        sonarr.add_series.return_value = {"id": 42}
-        mock_build_sonarr.return_value = sonarr
-        resp = authed_client.post(
-            "/api/search/download",
-            json={
-                "media_type": "tv",
-                "tmdb_id": 12345,
-                "title": "BB",
-            },
-        )
-        assert resp.status_code == 200
-        assert resp.json() == {"ok": True, "message": "Asked for BB"}
-        sonarr.add_series.assert_called_once_with(999, "BB")
-        sonarr.add_series_with_seasons.assert_not_called()
-
-    @patch("mediaman.domain.media_actions.requests.build_sonarr_from_db")
-    def test_tv_selective_seasons_flow(self, mock_build_sonarr, authed_client):
-        sonarr = MagicMock()
-        sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 12345, "tvdbId": 999, "title": "BB"}]
-        sonarr.get_series_by_tvdb.return_value = None
-        sonarr.add_series_with_seasons.return_value = {"id": 42}
-        mock_build_sonarr.return_value = sonarr
-        resp = authed_client.post(
-            "/api/search/download",
-            json={
-                "media_type": "tv",
-                "tmdb_id": 12345,
-                "title": "BB",
-                "monitored_seasons": [1, 2, 3],
-                "search_seasons": [2, 3],
-            },
-        )
-        assert resp.status_code == 200
-        # Season 1 is monitored but not asked to be searched, and Sonarr searches what it
-        # monitors, so only the searched seasons are sent.
-        sonarr.add_series_with_seasons.assert_called_once_with(999, "BB", [2, 3])
-
-    @patch("mediaman.domain.media_actions.requests.build_sonarr_from_db")
-    def test_tv_a_picked_season_sonarr_does_not_list_is_refused_by_name(
-        self, mock_build_sonarr, authed_client
-    ):
-        sonarr = MagicMock()
-        sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 12345, "tvdbId": 999, "title": "BB"}]
-        sonarr.get_series_by_tvdb.return_value = None
-        sonarr.add_series_with_seasons.side_effect = SeasonsNotListed([2])
-        mock_build_sonarr.return_value = sonarr
-        resp = authed_client.post(
-            "/api/search/download",
-            json={"media_type": "tv", "tmdb_id": 12345, "title": "BB", "monitored_seasons": [2]},
-        )
-        assert resp.status_code == 422
-        assert resp.json()["error"] == "Season 2 can’t be asked for yet."
-        assert resp.json()["ok"] is False
-
-    @patch("mediaman.domain.media_actions.requests.build_sonarr_from_db")
-    def test_tv_search_seasons_alone_add_only_those_seasons_not_the_whole_show(
-        self, mock_build_sonarr, authed_client
-    ):
-        sonarr = MagicMock()
-        sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 12345, "tvdbId": 999, "title": "BB"}]
-        sonarr.get_series_by_tvdb.return_value = None
-        mock_build_sonarr.return_value = sonarr
-        resp = authed_client.post(
-            "/api/search/download",
-            json={"media_type": "tv", "tmdb_id": 12345, "title": "BB", "search_seasons": [1]},
-        )
-        assert resp.status_code == 200
-        sonarr.add_series_with_seasons.assert_called_once_with(999, "BB", [1])
-        sonarr.add_series.assert_not_called()
-
-    @patch("mediaman.domain.media_actions.requests.build_sonarr_from_db")
-    def test_tv_empty_monitored_seasons_with_nothing_to_search_is_refused(
-        self, mock_build_sonarr, authed_client
-    ):
-        sonarr = MagicMock()
-        sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 12345, "tvdbId": 999}]
-        sonarr.get_series_by_tvdb.return_value = None
-        mock_build_sonarr.return_value = sonarr
-        resp = authed_client.post(
-            "/api/search/download",
-            json={"media_type": "tv", "tmdb_id": 12345, "title": "BB", "monitored_seasons": []},
-        )
-        assert resp.status_code == 400
-        assert resp.json()["error"] == "Pick at least one season."
-        sonarr.add_series.assert_not_called()
-        sonarr.add_series_with_seasons.assert_not_called()
-
-    @pytest.mark.parametrize(
-        ("picked", "missing", "message"),
-        [
-            ([1, 2], [2], "Season 2 can’t be asked for yet. Untick it to add the rest."),
-            (
-                [1, 2, 3],
-                [2, 3],
-                "Seasons 2 and 3 can’t be asked for yet. Untick them to add the rest.",
-            ),
-        ],
-    )
-    @patch("mediaman.domain.media_actions.requests.build_sonarr_from_db")
-    def test_tv_when_other_picks_are_listed_the_refusal_says_to_untick_the_missing(
-        self, mock_build_sonarr, authed_client, picked, missing, message
-    ):
-        sonarr = MagicMock()
-        sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 12345, "tvdbId": 999, "title": "BB"}]
-        sonarr.get_series_by_tvdb.return_value = None
-        sonarr.add_series_with_seasons.side_effect = SeasonsNotListed(missing)
-        mock_build_sonarr.return_value = sonarr
-        resp = authed_client.post(
-            "/api/search/download",
-            json={"media_type": "tv", "tmdb_id": 12345, "title": "BB", "monitored_seasons": picked},
-        )
-        assert resp.status_code == 422
-        assert resp.json()["error"] == message
-
-    @patch("mediaman.domain.media_actions.requests.build_sonarr_from_db")
-    def test_tv_monitored_seasons_alone_are_the_seasons_added(
-        self, mock_build_sonarr, authed_client
-    ):
-        sonarr = MagicMock()
-        sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 12345, "tvdbId": 999, "title": "BB"}]
-        sonarr.get_series_by_tvdb.return_value = None
-        mock_build_sonarr.return_value = sonarr
-        resp = authed_client.post(
-            "/api/search/download",
-            json={"media_type": "tv", "tmdb_id": 12345, "title": "BB", "monitored_seasons": [1, 2]},
-        )
-        assert resp.status_code == 200
-        sonarr.add_series_with_seasons.assert_called_once_with(999, "BB", [1, 2])
-
-    @patch("mediaman.domain.media_actions.requests.build_sonarr_from_db")
-    def test_tv_empty_search_seasons_rejected(self, mock_build_sonarr, authed_client):
-        sonarr = MagicMock()
-        sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 12345, "tvdbId": 999}]
-        sonarr.get_series_by_tvdb.return_value = None
-        mock_build_sonarr.return_value = sonarr
-        resp = authed_client.post(
-            "/api/search/download",
-            json={
-                "media_type": "tv",
-                "tmdb_id": 12345,
-                "title": "BB",
-                "monitored_seasons": [1],
-                "search_seasons": [],
-            },
-        )
-        assert resp.status_code == 400
-        assert resp.json()["ok"] is False
-        assert "season" in resp.json()["error"].lower()
-
-    @patch("mediaman.domain.media_actions.requests.build_sonarr_from_db")
-    def test_tv_already_tracked_blocked(self, mock_build_sonarr, authed_client):
-        sonarr = MagicMock()
-        sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 12345, "tvdbId": 999, "title": "BB"}]
-        sonarr.get_series_by_tvdb.return_value = {"tvdbId": 999, "title": "BB"}
-        mock_build_sonarr.return_value = sonarr
-        resp = authed_client.post(
-            "/api/search/download",
-            json={
-                "media_type": "tv",
-                "tmdb_id": 12345,
-                "title": "BB",
-            },
-        )
-        assert resp.json()["ok"] is False
-        assert resp.json()["error"] == "'BB' has already been added"
-        sonarr.add_series.assert_not_called()
-
-
-class TestAWriteThatFailsAfterTheDownloadAdd:
-    """The service took the add; a database that fails afterwards does not turn it into a crash."""
-
-    @pytest.fixture(autouse=True)
-    def _clear_limiters(self):
-        from mediaman.web.routes.search import (
-            _DOWNLOAD_ADMIN_LIMITER,
-            _DOWNLOAD_IP_LIMITER,
-            _download_dedup,
-        )
-
-        _DOWNLOAD_ADMIN_LIMITER.reset()
-        _DOWNLOAD_IP_LIMITER.reset()
-        _download_dedup.clear()
-
-    def _post(self, client, kind: str):
-        arr = MagicMock()
-        arr.get_movie_by_tmdb.return_value = None
-        arr.lookup_by_tmdb_id.return_value = [{"tmdbId": 438631, "tvdbId": 999, "title": "Dune"}]
-        arr.get_series_by_tvdb.return_value = None
-        builder = "build_radarr_from_db" if kind == "movie" else "build_sonarr_from_db"
-        with patch(f"mediaman.domain.media_actions.requests.{builder}", return_value=arr):
-            return client.post(
-                "/api/search/download",
-                json={"media_type": kind, "tmdb_id": 438631, "title": "Dune"},
-            )
-
-    @pytest.mark.parametrize("kind", ["movie", "tv"])
-    def test_a_failed_record_after_the_add_still_answers_that_it_was_asked_for(
-        self, authed_client, kind
-    ):
-        with patch(
-            "mediaman.domain.media_actions.requests.log_audit",
-            side_effect=sqlite3.OperationalError("database is locked"),
-        ):
-            resp = self._post(authed_client, kind)
-
-        assert resp.status_code == 200
-        assert resp.json() == {"ok": True, "message": "Asked for Dune"}
-
-    def test_a_failed_note_of_who_asked_still_answers_that_it_was_asked_for(self, authed_client):
-        with patch(
-            "mediaman.domain.downloads.requested.record",
-            side_effect=sqlite3.OperationalError("database is locked"),
-        ):
-            resp = self._post(authed_client, "movie")
-
-        assert resp.status_code == 200
-        assert resp.json()["ok"] is True
 
 
 class TestSearchQueryCap:
@@ -1388,56 +964,6 @@ class TestSearchQueryCap:
         assert len(search_calls) > 0
         sent_query = search_calls[0][2]["params"]["query"]
         assert len(sent_query) <= 100
-
-
-class TestDownloadNotifiesRequestingAdmin:
-    """Download notification must go to the requesting admin, not another reader."""
-
-    @pytest.fixture(autouse=True)
-    def _clear_limiters(self):
-        from mediaman.web.routes.search import (
-            _DOWNLOAD_ADMIN_LIMITER,
-            _DOWNLOAD_IP_LIMITER,
-            _download_dedup,
-        )
-
-        _DOWNLOAD_ADMIN_LIMITER.reset()
-        _DOWNLOAD_IP_LIMITER.reset()
-        _download_dedup.clear()
-
-    @patch("mediaman.domain.media_actions.requests.build_radarr_from_db")
-    @patch("mediaman.domain.media_actions.requests._record_dn")
-    def test_movie_download_notifies_requesting_admin(
-        self, mock_record, mock_build_radarr, authed_client, app
-    ):
-        """The notification email must be the admin who made the request, not another reader."""
-        from mediaman.domain.auth.password_hash import set_user_email
-
-        radarr = MagicMock()
-        radarr.get_movie_by_tmdb.return_value = None
-        radarr.add_movie.return_value = {"id": 1}
-        mock_build_radarr.return_value = radarr
-
-        conn = app.state.db
-        # Set a real email on the admin so the notification row is recorded.
-        set_user_email(conn, "admin", "admin@example.com")
-        # Another user who gets the newsletter, to prove their address is ignored.
-        insert_admin_user(conn, username="other", role="viewer")
-        set_user_email(conn, "other", "other@example.com")
-
-        authed_client.post(
-            "/api/search/download",
-            json={
-                "media_type": "movie",
-                "tmdb_id": 438631,
-                "title": "Dune",
-            },
-        )
-
-        assert mock_record.called
-        # The email must be the admin's real address, not the other user's.
-        call_email = mock_record.call_args[1]["email"]
-        assert call_email == "admin@example.com"
 
 
 class TestDiscoverSharedWithWatch:

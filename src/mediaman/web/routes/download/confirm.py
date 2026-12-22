@@ -52,10 +52,6 @@ router = APIRouter()
 _DOWNLOAD_LIMITER_GET = RateLimiter(max_attempts=30, window_seconds=60)
 
 
-def drop_arr_cache() -> None:
-    """Does nothing: the page asks the engine for a title's state each time."""
-
-
 def validate_youtube_id(s: str | None) -> str | None:
     if not s:
         return None
