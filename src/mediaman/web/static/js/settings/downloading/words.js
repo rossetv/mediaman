@@ -612,7 +612,9 @@
   function categories(code, message) {
     var known = Object.prototype.hasOwnProperty.call(REFUSALS, code) ? REFUSALS[code]
       : ['The categories weren’t added', '', ['again']];
-    var text = code === 'nzbget_refused' && message ? message.replace(/ ?(Add|or add) (it|the category) by hand\./, '') : known[1];
+    // The page says where it is added by hand.
+    var text = code === 'nzbget_refused' && message
+      ? message.replace(/, or add (it|the category) by hand\./, '.').replace(/ Add (it|the category) by hand\./, '') : known[1];
     return { title: known[0], text: text || message || '', next: known[2], byHand: !!known[3], tone: known[4] || 'care' };
   }
 

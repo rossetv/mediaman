@@ -9,6 +9,7 @@
 
   var D = MM.settings.downloading;
   var W = MM.settings.downloadingWords;
+  var C = MM.settings.downloadingConnect;
   var S = D.sub;
   var BASE = 'settings/downloading';
   var WHY = 'Your password makes sure nobody else can change where your downloads go.';
@@ -112,11 +113,10 @@
       .then(function () {
         return function () { S.check(v, { what: 'nzbget' }); };
       }, function (err) {
-        var first = err && err.status === 422 && err.data && Array.isArray(err.data.detail) && err.data.detail[0];
-        if (!first) throw err;
-        var why = 'The category ' + String(first.msg).replace(/^Value error, /, '').replace(/\.$/, '') + '.';
-        S.refuse(v.body.querySelector('[data-f="cat"]'), why);
-        throw refusal(why);
+        var no = C.refusal(err);
+        if (!no) throw err;
+        S.refuse(v.body.querySelector('[data-f="cat"]'), no.text);
+        throw refusal(no.text);
       });
   }
 

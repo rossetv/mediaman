@@ -350,6 +350,7 @@
     v.id = client ? client.id : null;
     v.tried = {};
     v.said = null;
+    v.refused = null;
     v.fresh = false;
     v.folders = '';
     v.body.innerHTML = '<div class="setg-block dlg dlgf">' + D.head(v, client ? '' : 'The program that does the downloading.') +

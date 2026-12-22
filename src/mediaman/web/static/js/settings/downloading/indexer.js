@@ -265,7 +265,8 @@
     var title = box.querySelector('.dlg-now__t');
     title.textContent = a.title;
     var why = v.said && v.said.key === v.lead ? v.said.text : '';
-    put(box.querySelector('[data-text]'), (a.text || []).filter(Boolean).map(function (text) { return '<p>' + esc(text) + '</p>'; }).join('') +
+    var text = (a.text || []).concat(v.busy && v.busy.note).filter(Boolean);
+    put(box.querySelector('[data-text]'), text.map(function (line) { return '<p>' + esc(line) + '</p>'; }).join('') +
       (why ? '<p class="fld-sub is-err" role="alert">' + esc(why) + '</p>' : ''));
     put(box.querySelector('[data-acts]'), a.acts && a.acts.length
       ? '<div class="dlg-acts">' + a.acts.map(function (act) { return actHtml(v, act); }).join('') + '</div>' : '');
@@ -383,7 +384,8 @@
 
   /* Adds them. A refusal stays as the view's answer until something else is pressed. */
   S.cats = function (v, act, kinds) {
-    v.busy = { act: act, label: 'Adding…' };
+    // NZBGet is restarted and then watched, so the answer is slow to come.
+    v.busy = { act: act, label: 'Adding…', note: 'This can take a minute while NZBGet restarts.' };
     v.said = null;
     v.refused = null;
     S.paint(v);
@@ -696,7 +698,10 @@
             D.reload();
             throw refusal('It has been removed.');
           }
-          throw err;
+          var no = C.refusal(err);
+          if (!no) throw err;
+          S.refuse(field(v, INPUTS[no.field] || 'name'), no.text);
+          throw refusal(no.text);
         });
     }
 

@@ -196,6 +196,14 @@ const scenarios = {
     return { bar: p.bar(), value: p.field('url').value, invalid: p.field('url').getAttribute('aria-invalid'), focused: p.focused(), text: p.text() };
   },
 
+  async refusedName() {
+    const p = await page(INDEXER_PAGE, body(), (method) => (method === 'PUT'
+      ? { status: 422, detail: [{ loc: ['body', 'name'], msg: 'Value error, must be a name without line breaks' }] } : undefined));
+    await p.type('name', 'Renamed');
+    await p.save();
+    return { focused: p.focused(), text: p.text() };
+  },
+
   async wrongFields() {
     const p = await page(INDEXER_PAGE, body());
     await p.type('lg', 'many');

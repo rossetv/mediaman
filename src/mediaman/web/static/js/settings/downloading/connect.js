@@ -16,6 +16,7 @@
  * check did not run. It rejects as MM.api does, or with error 'reauth_cancelled'.
  *
  *   C.nameOf(address, taken)   a name for an indexer, from its address, none of `taken`
+ *   C.refusal(err)             {field, text} of the server's refusal of one field, else null
  *   C.split(address, whole)    {base_url, api_path, api_key} of a pasted API address, or null
  *                              for one to keep as it is; with `whole` any path is taken apart
  *   C.badUrl(value)            why that is no address, '' when it is one
@@ -40,7 +41,8 @@
     base_url: 'The address', url: 'The address', api_path: 'The API path', api_key: 'The key',
     username: 'The user name', password: 'The password', name: 'The name',
     categories: 'The categories', expires_on: 'The date', daily_query_limit: 'The searches a day',
-    daily_grab_limit: 'The downloads a day'
+    daily_grab_limit: 'The downloads a day',
+    category_movie: 'The category', category_tv: 'The category', category_anime: 'The category'
   };
 
   function split(address, whole) {
@@ -220,5 +222,7 @@
     });
   }
 
-  MM.settings.downloadingConnect = { nzbget: nzbget, indexer: indexer, nameOf: nameOf, split: split, badUrl: badUrl };
+  MM.settings.downloadingConnect = {
+    nzbget: nzbget, indexer: indexer, nameOf: nameOf, refusal: refusal, split: split, badUrl: badUrl
+  };
 })();

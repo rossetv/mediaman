@@ -57,6 +57,11 @@ def test_a_refused_save_keeps_the_typed_value_marks_the_field_and_says_why(seen)
     assert why in refused["text"]
 
 
+def test_a_field_the_server_refuses_gets_the_focus_and_its_words(seen) -> None:
+    assert seen["refusedName"]["focused"] == "name"
+    assert "The name must be a name without line breaks." in seen["refusedName"]["text"]
+
+
 def test_a_field_that_cannot_be_right_is_not_sent_and_gets_the_focus(seen) -> None:
     wrong = seen["wrongFields"]
     assert wrong["writes"] == []
