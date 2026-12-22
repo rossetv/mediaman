@@ -1,0 +1,293 @@
+"""The Quality & Files routes: one read, one save that stores all or nothing, and deleting
+rules that are in use."""
+
+from __future__ import annotations
+
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from mediaman.domain.engine import config_store as cs
+from mediaman.domain.engine import quality_files
+from mediaman.domain.engine.library import store, wanted
+from mediaman.platform.db.engine_schema import DEFAULT_PROFILE_NAMES
+from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER
+from mediaman.web.routes.settings import router
+
+NOW = "2026-01-01T12:00:00+00:00"
+URL = "/api/engine/quality-files"
+
+
+@pytest.fixture(autouse=True)
+def _forget_disk_reads():
+    quality_files._disk_reads.reset()
+    yield
+    quality_files._disk_reads.reset()
+
+
+@pytest.fixture
+def api(app_factory, authed_client, conn, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    return authed_client(app_factory(router, conn=conn), conn, with_reauth=True)
+
+
+@pytest.fixture(autouse=True)
+def plex():
+    """Plex with a films library (1), two show libraries (2, 3) and one of music (9)."""
+    client = MagicMock()
+    client.get_libraries.return_value = [
+        {"id": "1", "type": "movie", "title": "Films"},
+        {"id": "2", "type": "show", "title": "TV Shows"},
+        {"id": "3", "type": "show", "title": "Cartoons"},
+        {"id": "9", "type": "artist", "title": "Music"},
+    ]
+    with patch("mediaman.web.routes.settings.engine_media.build_plex_from_db", return_value=client):
+        yield client
+
+
+def _default(conn, kind):
+    return next(p["id"] for p in cs.list_profiles(conn) if p["name"] == DEFAULT_PROFILE_NAMES[kind])
+
+
+def _rules(conn):
+    return {p["id"]: p for p in cs.list_profiles(conn)}
+
+
+def _stored(conn):
+    tables = ("engine_quality_profiles", "engine_library_settings", "engine_root_folders")
+    return {t: [tuple(r) for r in conn.execute(f"SELECT * FROM {t}")] for t in tables}
+
+
+def _setup(library, kind, path, **kw):
+    return {"plex_library_id": library, "kind": kind, "new_folder": str(path), **kw}
+
+
+def test_both_routes_are_absent_while_the_engine_is_off(
+    app_factory, authed_client, conn, monkeypatch
+):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
+    client = authed_client(app_factory(router, conn=conn), conn)
+    assert client.get(URL).status_code == 404
+    assert client.post(URL, json={}).status_code == 404
+
+
+def test_a_first_save_sets_up_libraries_without_leaving_spare_rules(api, conn, tmp_path):
+    for name in ("films", "tv", "cartoons"):
+        (tmp_path / name).mkdir()
+    (tmp_path / "tv" / "Harbour Lights").mkdir()  # a folder with content gets its marker
+
+    resp = api.post(
+        URL,
+        json={
+            "libraries": [
+                _setup("1", "movie", tmp_path / "films"),
+                _setup("2", "tv", tmp_path / "tv"),
+                _setup("3", "tv", tmp_path / "cartoons"),
+            ]
+        },
+    )
+
+    assert resp.status_code == 200, resp.text
+    page = resp.json()
+    rules = {p["id"]: p for p in page["profiles"]}
+    saved = {lib["plex_library_id"]: lib for lib in page["libraries"]}
+    assert saved["1"]["profile_id"] == _default(conn, "movie")
+    assert saved["2"]["profile_id"] == _default(conn, "tv")
+    cartoons = rules[saved["3"]["profile_id"]]
+    assert (cartoons["name"], cartoons["own_of"]) == ("Cartoons", "3")
+    assert len(rules) == 3 and len(page["roots"]) == 3
+    assert [saved[i]["takes_requests"] for i in "123"] == [True, True, False]
+    assert (tmp_path / "tv" / ".mediaman-root").exists()
+    assert page["trial"] is False
+
+
+def test_a_save_refused_at_its_second_change_stores_nothing(api, conn, tmp_path):
+    (tmp_path / "films").mkdir()
+    before = _stored(conn)
+
+    resp = api.post(
+        URL,
+        json={
+            "profiles": [{"key": str(_default(conn, "tv")), "upgrades_allowed": False}],
+            "libraries": [
+                _setup("1", "movie", tmp_path / "films"),
+                _setup("2", "tv", tmp_path / "missing"),
+            ],
+        },
+    )
+
+    assert resp.status_code == 400
+    assert resp.json()["error"] == "not_a_folder"
+    assert resp.json()["at"] == {"library": "2"}
+    assert _stored(conn) == before
+
+
+@pytest.mark.parametrize(
+    ("body", "status", "code", "at"),
+    [
+        (
+            {"profiles": [{"key": "new-1", "kind": "tv", "name": DEFAULT_PROFILE_NAMES["tv"]}]},
+            409, "name_taken", {"profile": "new-1"},
+        ),
+        (
+            {"profiles": [{"key": "1", "max_quality": "SDTV"}]},
+            400, "invalid_profile", {"profile": "1"},
+        ),
+        (
+            {"profiles": [{"key": "new-1", "kind": "tv", "name": " "}]},
+            400, "invalid_profile", {"profile": "new-1"},
+        ),
+        (
+            {"profiles": [{"key": "999", "upgrades_allowed": False}]},
+            404, "not_found", {"profile": "999"},
+        ),
+        (
+            {"libraries": [{"plex_library_id": "2", "kind": "tv"}]},
+            400, "no_folder", {"library": "2"},
+        ),
+        (
+            {"libraries": [{"plex_library_id": "2", "kind": "tv", "root_folder_id": 77}]},
+            404, "not_found", {"library": "2"},
+        ),
+    ],
+)  # fmt: skip
+def test_a_refusal_says_what_is_wrong_and_where(api, conn, body, status, code, at):
+    before = _stored(conn)
+    resp = api.post(URL, json=body)
+    assert (resp.status_code, resp.json()["error"], resp.json()["at"]) == (status, code, at)
+    assert _stored(conn) == before
+
+
+def test_a_library_refuses_rules_and_folders_of_the_other_kind(api, conn, tmp_path):
+    (tmp_path / "films").mkdir()
+    for wrong in (
+        {"profile": str(_default(conn, "movie"))},
+        {"root_folder_id": store.add_root_folder(conn, "movie", str(tmp_path / "films"), NOW)},
+    ):
+        resp = api.post(URL, json={"libraries": [{"plex_library_id": "2", "kind": "tv", **wrong}]})
+        assert resp.json()["error"] == "wrong_kind", resp.text
+    assert cs.list_library_settings(conn) == []
+
+
+@pytest.fixture
+def shared(conn, tmp_path):
+    """Libraries 2 and 3 use the same rules, and one of 3's shows has rules of its own."""
+    root = store.add_root_folder(conn, "tv", str(tmp_path), NOW)
+    both = _default(conn, "tv")
+    cs.update_profile(conn, both, lambda _: 0, refused_terms=["hardsub"], upgrades_allowed=False)
+    own = cs.add_profile(
+        conn, name="Small", kind="tv", min_quality="SDTV", cutoff_quality="SDTV",
+        max_quality="SDTV", for_titles=True, rank=lambda _: 0,
+    )  # fmt: skip
+    for library in ("2", "3"):
+        cs.set_library_settings(conn, library, kind="tv", profile_id=both, root_folder_id=root)
+    for tmdb_id, (title, library, profile) in enumerate(
+        [("Harbour Lights", "2", None), ("Tidewater", "3", None), ("Little Comet", "3", own)]
+    ):
+        show = store.add_series(
+            conn, tmdb_id=tmdb_id, title=title, now=NOW, plex_library_id=library,
+            profile_id=profile,
+        )  # fmt: skip
+        store.add_season(conn, show, 1, True)
+        store.add_episode(conn, show, 1, 1)
+    return {"both": both, "own": own}
+
+
+def _resolved(conn):
+    """The rules each title is judged by, as they read."""
+    rows = _rules(conn)
+    return [
+        {k: v for k, v in rows[r["resolved_profile_id"]].items() if k not in ("id", "name")}
+        for r in wanted.wanted_episodes(conn, lambda *_: False)
+    ]
+
+
+def test_use_its_own_copies_the_rules_so_no_title_changes(api, conn, shared):
+    before = _resolved(conn)
+
+    resp = api.post(
+        URL,
+        json={
+            # the page sends a copy not yet given a name with an empty one
+            "profiles": [{"key": "new-1", "kind": "tv", "for_library": "3", "name": ""}],
+            "libraries": [{"plex_library_id": "3", "profile": "new-1"}],
+        },
+    )
+
+    assert resp.status_code == 200, resp.text
+    rules = {p["id"]: p for p in resp.json()["profiles"]}
+    saved = {lib["plex_library_id"]: lib["profile_id"] for lib in resp.json()["libraries"]}
+    copy = rules[saved["3"]]
+    assert saved["2"] == shared["both"] != saved["3"]
+    assert (copy["name"], copy["own_of"], copy["refused_terms"]) == ("Cartoons", "3", ["hardsub"])
+    assert _resolved(conn) == before
+
+
+def test_a_copy_takes_the_next_free_name_and_only_the_changes_sent(api, conn, shared):
+    cs.add_profile(
+        conn, name="Cartoons", kind="tv", min_quality="SDTV", cutoff_quality="SDTV",
+        max_quality="SDTV", rank=lambda _: 0,
+    )  # fmt: skip
+
+    api.post(
+        URL,
+        json={
+            "profiles": [{"key": "new-1", "for_library": "3", "max_quality": "Bluray-2160p"}],
+            "libraries": [{"plex_library_id": "3", "profile": "new-1"}],
+        },
+    )
+
+    copy = _rules(conn)[cs.get_library_settings(conn, "3")["profile_id"]]
+    assert (copy["name"], copy["max_quality"]) == ("Cartoons 2", "Bluray-2160p")
+    assert _rules(conn)[shared["both"]]["max_quality"] == "Bluray-1080p"
+
+
+def test_new_rules_stay_a_named_set_when_one_library_takes_them(api, conn, shared):
+    resp = api.post(
+        URL,
+        json={
+            "profiles": [{"key": "new-2", "kind": "tv", "name": "Old shows"}],
+            "libraries": [{"plex_library_id": "3", "profile": "new-2"}],
+        },
+    )
+    made = next(p for p in resp.json()["profiles"] if p["name"] == "Old shows")
+    assert (made["for_titles"], made["own_of"], made["libraries"]) == (True, None, ["3"])
+
+
+def test_one_save_counts_as_one_change_and_the_limit_says_how_long_to_wait(api, conn):
+    SETTINGS_WRITE_LIMITER.reset()
+    body = {"profiles": [{"key": str(_default(conn, k)), "upgrades_allowed": False}
+                         for k in ("tv", "movie")]}  # fmt: skip
+    answers = []
+    while (resp := api.post(URL, json=body)).status_code == 200:
+        answers.append(resp)
+    assert len(answers) == 20
+    assert resp.status_code == 429
+    assert resp.json()["retry_after"] == int(resp.headers["Retry-After"]) > 0
+
+
+def test_deleting_rules_in_use_hands_titles_back_and_gives_libraries_their_own(api, conn, shared):
+    both = shared["both"]
+    assert api.delete(f"/api/engine/profiles/{both}").status_code == 409
+
+    assert api.delete(f"/api/engine/profiles/{shared['own']}?let_go=1").json() == {"ok": True}
+    assert api.delete(f"/api/engine/profiles/{both}?let_go=1").json() == {"ok": True}
+
+    rules = _rules(conn)
+    assert both not in rules and shared["own"] not in rules
+    got = [rules[cs.get_library_settings(conn, i)["profile_id"]] for i in ("2", "3")]
+    assert [p["name"] for p in got] == ["TV Shows", "Cartoons"]
+    assert {(p["min_quality"], p["max_quality"]) for p in got} == {("HDTV-720p", "Bluray-1080p")}
+    assert [r[0] for r in conn.execute("SELECT profile_id FROM engine_series")] == [None] * 3
+
+
+def test_rules_a_title_has_nothing_to_fall_back_from_are_not_deleted(api, conn, shared):
+    store.add_movie(conn, tmdb_id=50, title="Salt Road", now=NOW, profile_id=shared["own"])
+    before = _stored(conn)
+
+    resp = api.delete(f"/api/engine/profiles/{shared['own']}?let_go=1")
+
+    assert (resp.status_code, resp.json()["error"]) == (409, "no_library")
+    assert resp.json()["titles"] == ["Salt Road"]
+    assert _stored(conn) == before
+    assert api.delete("/api/engine/profiles/999?let_go=1").status_code == 404
