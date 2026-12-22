@@ -32,6 +32,7 @@ from mediaman.domain.engine.importing.run import not_placed_reason
 from mediaman.domain.engine.importing.select import SHORTER_THAN_LIBRARY
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.migrate.rekey import REKEYED_KEY
+from mediaman.domain.eviction.removed import removals
 from mediaman.domain.media_actions import jobs, swap
 from mediaman.shared.audit import log_audit
 
@@ -988,6 +989,8 @@ def test_the_daily_look_removes_a_spare_link_to_the_library_file_and_keeps_unkno
     assert sorted(os.listdir(safe)) == ["held", "unknown"]
     assert old.read_bytes() == b"old picture"
     assert "not known" in caplog.text
+    # The library keeps the file, so nothing is on its way back.
+    assert removals(conn) == []
 
 
 def test_the_daily_look_leaves_a_spare_link_alone_while_the_swap_of_its_file_runs(
@@ -1081,6 +1084,18 @@ def test_a_spare_link_is_removed_not_put_back_where_the_old_file_is_not_to_come_
 
     assert not old.exists()
     assert os.listdir(safe) == []
+
+
+def test_the_last_link_of_a_swapped_file_is_noted_before_it_goes(conn, old, monkeypatch):
+    press(conn)
+    safe = _spare_of_gone_file(conn, old, monkeypatch)
+    _replaced(conn)
+
+    swap.look_again(conn, "secret")
+
+    # So that the room it gives back is not made a second time by eviction.
+    [noted] = removals(conn)
+    assert (os.path.dirname(noted.path), noted.bytes) == (str(safe), len(b"old picture"))
 
 
 def test_a_spare_link_no_swap_is_known_to_have_made_is_not_put_back(conn, old, monkeypatch, caplog):

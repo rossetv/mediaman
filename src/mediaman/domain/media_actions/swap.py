@@ -57,6 +57,7 @@ from mediaman.domain.engine.api import (
     UnknownDownload,
     UnknownTitle,
 )
+from mediaman.domain.eviction.removed import note_removal
 from mediaman.domain.library.metadata.build import build_plex_from_db
 from mediaman.domain.media_actions.releases import engine_in_place_of
 from mediaman.platform.db import get_db, write_transaction
@@ -611,7 +612,7 @@ def _release(conn: sqlite3.Connection, swap: Swap, *, replaced: bool | None) -> 
     name is empty and mediaman did not delete the title. Where *replaced* is False, what is in
     place lacks some of it: the link stays held if another file has the old file's name."""
     if replaced or not swap.safety_link:
-        _let_go(swap.safety_link)
+        _let_go(conn, swap.safety_link)
         return {"safety_link": None, "sent": None}
     if replaced is False and _another_file_at(swap.old_path, swap.safety_link):
         return {}
@@ -649,10 +650,14 @@ def _delete_roots(conn: sqlite3.Connection) -> list[str]:
     return read_delete_allowed_roots_setting(conn, quiet=True)
 
 
-def _let_go(link: str | None) -> None:
+def _let_go(conn: sqlite3.Connection, link: str | None) -> None:
     if not link:
         return
     try:
+        found = os.lstat(link)
+        # The file's last name: its space is waited for, as that of any library file that goes.
+        if found.st_nlink == 1:
+            note_removal(conn, link, found.st_size)
         os.unlink(link)
     except FileNotFoundError:
         pass
@@ -713,7 +718,7 @@ def _put_back(
     if not path:
         return False
     if os.path.exists(path):
-        _let_go(link)
+        _let_go(conn, link)
         return True
     if not link or not os.path.exists(link):
         return False
@@ -743,7 +748,7 @@ def _hand_back(conn: sqlite3.Connection, swap: Swap) -> dict[str, Any]:
     swap that took the title's file and could not give it back stays marked so."""
     if swap.safety_link:
         if _deleted(conn, swap):
-            _let_go(swap.safety_link)
+            _let_go(conn, swap.safety_link)
         elif not _put_back(conn, swap.safety_link, swap.old_path, _kind(swap), swap.pressed_at):
             return {}
         return {"safety_link": None, "sent": None}
@@ -1476,7 +1481,7 @@ def _settle_spare(
         return _settle_spare_of_gone(conn, link, original, load(conn, made["rating_key"]), roots)
     if os.path.samefile(link, original):
         if path_within_delete_roots(link, roots):
-            _let_go(link)
+            _let_go(conn, link)
     else:
         logger.warning(
             "swap: %s is held by no swap and is not the file at %s now; it is left for a person"
@@ -1505,7 +1510,7 @@ def _settle_spare_of_gone(
         owner.step == "done" and _replaced_now(conn, replace(owner, old_path=original))
     ):
         if path_within_delete_roots(link, roots):
-            _let_go(link)
+            _let_go(conn, link)
     elif _put_back(conn, link, original, _kind(owner), owner.pressed_at):
         logger.warning("swap: %s was put back from %s, which no swap held", original, link)
         return owner.section_id, os.path.dirname(original)
