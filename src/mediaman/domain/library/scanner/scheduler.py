@@ -353,12 +353,12 @@ def _register_maintenance_jobs(
     from mediaman.domain.acquisition.completion import cleanup_recent_downloads
     from mediaman.domain.acquisition.search_trigger import trigger_pending_searches
     from mediaman.domain.acquisition.self_care import look_after_arrs
-    from mediaman.domain.acquisition.swap import look_again
     from mediaman.domain.auth.oauth.store import sweep as sweep_oauth
     from mediaman.domain.library.activity import sample_every
     from mediaman.domain.library.catalog import fill_title_meta
     from mediaman.domain.library.plex_link.sync import read_plays
     from mediaman.domain.mail.ai_budget import mail_budget_levels
+    from mediaman.domain.media_actions.swap import look_again
 
     scheduler.add_job(
         lambda: cleanup_recent_downloads(_open_db_for_job()),

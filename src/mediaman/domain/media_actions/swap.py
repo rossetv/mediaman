@@ -47,7 +47,6 @@ from mediaman.domain.acquisition.build import (
     build_radarr_from_db,
     build_sonarr_from_db,
 )
-from mediaman.domain.acquisition.releases import engine_in_place_of, in_place_of
 from mediaman.domain.downloads import requested
 from mediaman.domain.engine.api import (
     AlreadyImporting,
@@ -70,6 +69,7 @@ from mediaman.domain.engine.api import (
     UnknownTitle,
 )
 from mediaman.domain.eviction.room import available_on
+from mediaman.domain.media_actions.releases import engine_in_place_of, in_place_of
 from mediaman.platform.db import get_db, write_transaction
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.storage import path_within_delete_roots

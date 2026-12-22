@@ -31,8 +31,6 @@ from mediaman.domain.acquisition.build import (
     build_radarr_from_db,
     build_sonarr_from_db,
 )
-from mediaman.domain.acquisition.releases import _copy, _takeable
-from mediaman.domain.acquisition.swap import UNDER_WAY
 from mediaman.domain.engine.api import (
     Engine,
     EngineError,
@@ -41,6 +39,8 @@ from mediaman.domain.engine.api import (
     UnknownTitle,
 )
 from mediaman.domain.eviction.config import read_eviction_config
+from mediaman.domain.media_actions.releases import _copy, _takeable
+from mediaman.domain.media_actions.swap import UNDER_WAY
 from mediaman.platform.http import SafeHTTPError
 from mediaman.shared.time import now_utc, parse_iso_utc
 

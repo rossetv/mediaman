@@ -7,8 +7,8 @@ from __future__ import annotations
 
 import pytest
 
-from mediaman.domain.acquisition import swap
 from mediaman.domain.auth import tv_viewer
+from mediaman.domain.media_actions import swap
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.rate_limit import RateLimiter
 from tests.unit.web.test_tv import clock, lookups, person, plex  # noqa: F401

@@ -13,7 +13,7 @@ import pytest
 import requests
 from plexapi.exceptions import NotFound
 
-from mediaman.domain.acquisition import swap
+from mediaman.domain.media_actions import swap
 from mediaman.platform.http import SafeHTTPError
 from mediaman.shared.audit import log_audit
 

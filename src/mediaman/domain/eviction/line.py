@@ -22,7 +22,6 @@ from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from mediaman.domain import arr_or_engine
-from mediaman.domain.acquisition.swap import UNDER_WAY
 from mediaman.domain.engine.api import Engine, EngineUnavailable, QueueItem, QueueStatus, TitleKey
 from mediaman.domain.eviction.config import EvictionConfig, read_eviction_config
 from mediaman.domain.eviction.copies import hand_picked_ids, is_fresh, lacks_arr_ids
@@ -37,6 +36,7 @@ from mediaman.domain.library.scanner.repository.media_items import read_history_
 from mediaman.domain.library.scanner.repository.rekeyed import is_kept_under_another_key
 from mediaman.domain.library.scanner.repository.scheduled_actions import fetch_arr_removals
 from mediaman.domain.library.scanner.repository.settings import read_delete_allowed_roots_setting
+from mediaman.domain.media_actions.swap import UNDER_WAY
 from mediaman.platform.storage.deletion import (
     path_on_delete_root_device,
     path_within_delete_roots,

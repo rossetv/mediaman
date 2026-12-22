@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from mediaman.domain.acquisition.releases import engine_in_place_of, in_place_of
 from mediaman.domain.engine.api import Release, TitleKey
+from mediaman.domain.media_actions.releases import engine_in_place_of, in_place_of
 
 
 def _release(guid: str, title: str, height: int = 2160, **more) -> dict:

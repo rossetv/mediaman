@@ -471,7 +471,7 @@ def test_the_search_throttle_reaper_first_runs_minutes_after_a_start_not_a_day(m
 def test_swaps_are_looked_at_again_daily_from_an_hour_after_a_start(mock_cls, monkeypatch):
     from datetime import UTC, datetime, timedelta
 
-    from mediaman.domain.acquisition import swap
+    from mediaman.domain.media_actions import swap
 
     mock_instance = MagicMock()
     mock_cls.return_value = mock_instance

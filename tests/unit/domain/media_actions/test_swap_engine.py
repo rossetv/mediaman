@@ -8,12 +8,12 @@ from datetime import UTC, date, datetime
 
 import pytest
 
-from mediaman.domain.acquisition import swap
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EpisodeRef, EventKind, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.migrate.rekey import REKEYED_KEY
-from tests.unit.domain.acquisition.test_swap import FakePlex
+from mediaman.domain.media_actions import swap
+from tests.unit.domain.media_actions.test_swap import FakePlex
 
 NOW = datetime(2026, 3, 2, 12, 0, tzinfo=UTC)
 FILM = TitleKey("movie", 603)

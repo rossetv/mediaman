@@ -28,15 +28,8 @@ from urllib3.exceptions import NewConnectionError
 
 from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition import ArrError
-from mediaman.domain.acquisition import swap as swaps
 from mediaman.domain.acquisition.base import ArrClient
 from mediaman.domain.acquisition.build import build_radarr_from_db, build_sonarr_from_db
-from mediaman.domain.acquisition.releases import (
-    Copy,
-    audio_languages,
-    copies_with,
-    engine_copies_with,
-)
 from mediaman.domain.auth.middleware import get_current_user
 from mediaman.domain.downloads import requested
 from mediaman.domain.engine.api import (
@@ -56,6 +49,13 @@ from mediaman.domain.engine.api import (
 from mediaman.domain.library import catalog as watch_catalog
 from mediaman.domain.library.metadata.plex_stream import get_stream_manager
 from mediaman.domain.library.metadata.plex_watch import PlexError, PlexItem, SubtitleFound
+from mediaman.domain.media_actions import swap as swaps
+from mediaman.domain.media_actions.releases import (
+    Copy,
+    audio_languages,
+    copies_with,
+    engine_copies_with,
+)
 from mediaman.domain.tv.cast.tracks import LANGUAGES, NATIVE_NAMES, Track
 from mediaman.platform.db import get_db
 from mediaman.platform.http import SafeHTTPError
