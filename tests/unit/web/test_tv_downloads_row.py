@@ -62,7 +62,7 @@ def test_a_downloads_card_says_whether_it_downloads_imports_or_waits(
 _SAID = [
     "Downloading",
     "Importing",
-    "Queued",
+    "Up next",
     "Needs attention",
     "Looking for a copy",
     "Wanted",

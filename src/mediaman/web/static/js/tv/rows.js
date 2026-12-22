@@ -33,7 +33,7 @@
   var CARD = { poster: 240, wide: 420 }, SPACE = 28;
   var HEIGHT = { poster: 540, wide: 420 };
   // What a card on its way says it is doing, by its state.
-  var COMING = { downloading: 'Downloading', importing: 'Importing', queued: 'Queued', needs_attention: 'Needs attention', waiting_for_space: 'Waiting for space', searching: 'Looking for a copy', stuck: 'Looking for a copy', wanted: 'Wanted' };
+  var COMING = { downloading: 'Downloading', importing: 'Importing', queued: 'Up next', needs_attention: 'Needs attention', waiting_for_space: 'Waiting for space', searching: 'Looking for a copy', stuck: 'Looking for a copy', wanted: 'Wanted' };
 
   function element(tag, className, text) {
     var node = document.createElement(tag);
