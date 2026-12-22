@@ -1,7 +1,7 @@
 """Outbound poster fetch logic and pure URL/mime helpers.
 
-Threat model: SSRF. An attacker who can influence the stored Plex URL, or inject a
-Radarr/Sonarr poster URL, could point the proxy at an internal metadata endpoint, loopback
+Threat model: SSRF. An attacker who can influence the stored Plex URL, or a poster URL taken
+from outside, could point the proxy at an internal metadata endpoint, loopback
 or a cloud credential service. The first line of defence is here:
 
 * is_valid_rating_key rejects non-numeric and oversized keys before any URL construction or
@@ -26,10 +26,6 @@ import requests
 from fastapi.responses import Response
 
 from mediaman.config import Config
-from mediaman.domain import arr_or_engine
-from mediaman.domain.acquisition import ArrError
-from mediaman.domain.acquisition.build import build_radarr_from_db, build_sonarr_from_db
-from mediaman.domain.downloads.format import extract_poster_url
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.platform.crypto import decrypt_value
 from mediaman.platform.http import (
@@ -40,7 +36,7 @@ from mediaman.platform.http import (
     no_answer,
 )
 from mediaman.shared.format import log_snippet
-from mediaman.web.repository.poster import PosterArrIds, fetch_arr_ids, fetch_plex_credentials
+from mediaman.web.repository.poster import PosterIds, fetch_plex_credentials, fetch_poster_ids
 from mediaman.web.routes.poster.cache import ALLOWED_IMAGE_MIMES
 
 logger = logging.getLogger(__name__)
@@ -160,7 +156,7 @@ def safe_mime(remote_type: str | None) -> str:
 def is_allowed_poster_host(url: str, *, allowed_hosts: frozenset[str]) -> bool:
     """Return True only for HTTPS poster URLs on an allowlisted host.
 
-    The scheme/port guard for the Radarr/Sonarr poster fetch: HTTPS only, port 443 only
+    The scheme/port guard for the fallback poster fetch: HTTPS only, port 443 only
     (parsed.port is None for the implicit port), and a DNS-resolving public-IP check via
     is_safe_outbound_url with strict egress, which catches a rebind returning a private IP
     at request time.
@@ -368,15 +364,14 @@ def fetch_plex_art(
 
 
 def _resolve_tmdb_poster_url(
-    conn: sqlite3.Connection, row: PosterArrIds, config: Config
-) -> tuple[str | None, str | None]:
+    conn: sqlite3.Connection, row: PosterIds, config: Config
+) -> str | None:
     """Look up the TMDB poster URL of a stored media row, by its TMDB id or else its TVDB id;
-    (None, None) when it has neither, TMDB has no poster for it or TMDB cannot be reached.
+    None when it has neither, TMDB has no poster for it or TMDB cannot be reached.
     """
-    title = row.title
     client = TmdbClient.from_db(conn, config.secret_key, timeout=_TMDB_TIMEOUT_SECONDS, retry=False)
     if client is None:
-        return None, title
+        return None
     kind = "movie" if row.media_type == "movie" else "tv"
     try:
         tmdb_id = row.tmdb_id
@@ -384,55 +379,11 @@ def _resolve_tmdb_poster_url(
             tmdb_id = client.find_by_tvdb(row.tvdb_id)
         path = client.poster_path(kind, tmdb_id) if tmdb_id else None
     except (requests.RequestException, SafeHTTPError, ValueError):
-        logger.warning("Failed to look up the TMDB poster for title=%r", title, exc_info=True)
-        return None, title
+        logger.warning("Failed to look up the TMDB poster for title=%r", row.title, exc_info=True)
+        return None
     if not path or not path.startswith("/"):
-        return None, title
-    return f"https://image.tmdb.org/t/p/original{path}", title
-
-
-def _resolve_arr_poster_url(
-    conn: sqlite3.Connection, row: PosterArrIds, config: Config
-) -> tuple[str | None, str | None]:
-    """Look up the Radarr/Sonarr poster URL for a stored media row; (None, None) when the row
-    has no Arr ID or the lookup fails. Network errors are swallowed at warning level and the
-    caller falls back to 404. With the engine on, TMDB is asked instead.
-    """
-    if arr_or_engine.engine_on():
-        return _resolve_tmdb_poster_url(conn, row, config)
-    title = row.title
-    media_type = row.media_type
-    radarr_id = row.radarr_id
-    sonarr_id = row.sonarr_id
-
-    if media_type == "movie":
-        if not radarr_id:
-            logger.info("Poster fallback skipped — no radarr_id stored for media title=%r", title)
-            return None, title
-        radarr_client = build_radarr_from_db(conn, config.secret_key)
-        if not radarr_client:
-            return None, title
-        try:
-            # Single-item lookup — O(1) vs. O(N) full-library scan.
-            movie = radarr_client.get_movie_by_id(radarr_id)
-            return extract_poster_url(movie.get("images")), title
-        except (requests.RequestException, SafeHTTPError, ArrError):
-            logger.warning("Failed to fetch Radarr poster for id=%s", radarr_id, exc_info=True)
-        return None, title
-
-    if not sonarr_id:
-        logger.info("Poster fallback skipped — no sonarr_id stored for media title=%r", title)
-        return None, title
-    sonarr_client = build_sonarr_from_db(conn, config.secret_key)
-    if not sonarr_client:
-        return None, title
-    try:
-        # Single-item lookup — O(1) vs. O(N) full-library scan.
-        series = sonarr_client.get_series_by_id(sonarr_id)
-        return extract_poster_url(series.get("images")), title
-    except (requests.RequestException, SafeHTTPError, ArrError):
-        logger.warning("Failed to fetch Sonarr poster for id=%s", sonarr_id, exc_info=True)
-    return None, title
+        return None
+    return f"https://image.tmdb.org/t/p/original{path}"
 
 
 def _fetch_allowed_poster_bytes(
@@ -446,7 +397,7 @@ def _fetch_allowed_poster_bytes(
     to _POSTER_HTTP.
     """
     if not is_allowed_poster_host(poster_url, allowed_hosts=allowed_hosts):
-        logger.warning("Refusing Radarr/Sonarr poster fetch for disallowed host: %s", poster_url)
+        logger.warning("Refusing poster fetch for disallowed host: %s", poster_url)
         return None, None
     client = http_client if http_client is not None else _POSTER_HTTP
     try:
@@ -454,13 +405,13 @@ def _fetch_allowed_poster_bytes(
         return response.content, safe_mime(response.headers.get("Content-Type"))
     except SafeHTTPError as exc:
         logger.warning(
-            "Arr poster fetch refused/failed: %s (%s): %s",
+            "Poster fetch refused/failed: %s (%s): %s",
             poster_url,
             exc.status_code,
             _log_snippet(exc.body_snippet),
         )
     except requests.RequestException:
-        logger.warning("Failed to fetch arr poster from %s", poster_url, exc_info=True)
+        logger.warning("Failed to fetch poster from %s", poster_url, exc_info=True)
     return None, None
 
 
@@ -474,7 +425,7 @@ def _tmdb_sized(url: str, width: int) -> str | None:
     return f"{found.group(1)}{size}{found.group(2)}"
 
 
-def fetch_arr_poster(
+def fetch_tmdb_poster(
     conn: sqlite3.Connection,
     rating_key: str,
     config: Config,
@@ -482,19 +433,19 @@ def fetch_arr_poster(
     width: int = POSTER_WIDTH,
     http_client: SafeHTTPClient | None = None,
 ) -> tuple[bytes | None, str | None, bool]:
-    """Try to fetch a poster from Radarr/Sonarr TMDB data for a media item, at *width*.
+    """Try to fetch a media item's poster from TMDB, at *width*.
 
-    Uses the stored radarr_id / sonarr_id on the media_items row rather than the title:
+    Uses the stored TMDB or TVDB id on the media_items row rather than the title:
     matching by title would let two items sharing a title poison each other's cached poster.
     Returns (content_bytes, content_type, sized) or (None, None, False), and the caller
-    responds 404 rather than guess a replacement. *sized* is False for a poster from a host
-    that cannot be asked for a size, which comes at whatever size it was uploaded.
+    responds 404 rather than guess a replacement. *sized* is False for a poster whose address
+    takes no size, which comes at whatever size it was uploaded.
     """
-    row = fetch_arr_ids(conn, rating_key)
+    row = fetch_poster_ids(conn, rating_key)
     if not row:
         return None, None, False
 
-    poster_url, _title = _resolve_arr_poster_url(conn, row, config)
+    poster_url = _resolve_tmdb_poster_url(conn, row, config)
     if not poster_url:
         return None, None, False
     sized_url = _tmdb_sized(poster_url, width)
@@ -516,7 +467,7 @@ def resolve_poster_content(
     *,
     fallback_when_unreachable: bool = True,
 ) -> tuple[bytes | None, str, Response | None, bool, bool]:
-    """Fetch poster bytes from Plex at *width*, with Radarr/Sonarr fallback.
+    """Fetch poster bytes from Plex at *width*, with TMDB as the fallback.
 
     Returns (content, content_type, None, sized, outage), *sized* False for a poster that came
     at its uploaded size rather than *width*, *outage* True for one from the fallback while
@@ -525,7 +476,7 @@ def resolve_poster_content(
     asked as *fallback_when_unreachable* is False.
 
     One SafeHTTPClient is built per request and threaded through both Plex and the
-    Arr fallback, so the freshly composed SSRF allowlist reaches every fetch and a
+    fallback, so the freshly composed SSRF allowlist reaches every fetch and a
     misconfigured plex_url cannot mask an allowlist gap.
     """
     now = monotonic()
@@ -543,8 +494,7 @@ def resolve_poster_content(
         return content, content_type, None, True, False
     if unreachable and not fallback_when_unreachable:
         return None, "", unreachable_response(), False, False
-    # Fallback: fetch poster from Radarr/Sonarr via TMDB if Plex has none
-    content, fallback_type, sized = fetch_arr_poster(
+    content, fallback_type, sized = fetch_tmdb_poster(
         conn, rating_key, config, width=width, http_client=poster_client
     )
     if content is not None:

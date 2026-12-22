@@ -101,7 +101,6 @@ def plex(monkeypatch):
             "mediaman.web.routes.poster.fetch.sanitise_plex_url",
             return_value="https://localhost",
         ),
-        patch("mediaman.web.routes.poster._fetch_arr_poster", return_value=(None, None)),
     ):
         yield fake
         fake.hangs.set()
@@ -259,21 +258,19 @@ class TestPlexOutage:
 
 
 @pytest.fixture
-def arr_poster(plex, monkeypatch):
-    """Plex has no poster, and Radarr gives the one whose address is set on the returned list."""
+def fallback_poster(plex, monkeypatch):
+    """Plex has no poster, and TMDB gives the one whose address is set on the returned list."""
     from mediaman.web.routes.poster import fetch as fetch_mod
 
     plex.fails = True
     told = ["https://image.tmdb.org/t/p/original/abc.jpg"]
-    monkeypatch.setattr(fetch_mod, "fetch_arr_ids", lambda _conn, _key: object())
-    monkeypatch.setattr(
-        fetch_mod, "_resolve_arr_poster_url", lambda _conn, _row, _config: (told[0], "A Film")
-    )
+    monkeypatch.setattr(fetch_mod, "fetch_poster_ids", lambda _conn, _key: object())
+    monkeypatch.setattr(fetch_mod, "_resolve_tmdb_poster_url", lambda _conn, _row, _config: told[0])
     monkeypatch.setattr(fetch_mod, "is_allowed_poster_host", lambda _url, **_kw: True)
     return told
 
 
-class TestArrFallbackWidths:
+class TestFallbackWidths:
     @pytest.mark.parametrize(
         ("asked", "size"),
         [
@@ -284,29 +281,29 @@ class TestArrFallbackWidths:
             ("", "w780"),
         ],
     )
-    def test_a_tmdb_poster_from_radarr_is_asked_at_the_size_that_covers_the_width(
-        self, client, plex, arr_poster, asked, size
+    def test_a_tmdb_poster_is_asked_at_the_size_that_covers_the_width(
+        self, client, plex, fallback_poster, asked, size
     ):
         assert _get(client, asked).status_code == 200
         assert plex.urls[-1] == f"https://image.tmdb.org/t/p/{size}/abc.jpg"
 
     def test_a_poster_from_elsewhere_is_not_kept_as_a_small_one(
-        self, client, plex, arr_poster, tmp_path
+        self, client, plex, fallback_poster, tmp_path
     ):
-        arr_poster[0] = "https://m.media-amazon.com/images/abc.jpg"
+        fallback_poster[0] = "https://m.media-amazon.com/images/abc.jpg"
 
         r = _get(client, "&w=100")
 
         assert (r.status_code, r.content) == (200, b"picture")
-        assert plex.urls[-1] == arr_poster[0]
+        assert plex.urls[-1] == fallback_poster[0]
         assert not _cache_file(tmp_path, "12345:w100").exists()
         assert _cache_file(tmp_path, "12345:original").exists()
 
     @pytest.mark.parametrize("asked", ["&w=100", "&w=300", ""])
     def test_a_poster_from_elsewhere_is_served_from_the_cache_at_any_width(
-        self, client, plex, arr_poster, asked
+        self, client, plex, fallback_poster, asked
     ):
-        arr_poster[0] = "https://m.media-amazon.com/images/abc.jpg"
+        fallback_poster[0] = "https://m.media-amazon.com/images/abc.jpg"
         _get(client)
         fetched = len(plex.urls)
 
@@ -316,9 +313,9 @@ class TestArrFallbackWidths:
         assert len(plex.urls) == fetched
 
     def test_an_old_poster_from_elsewhere_is_refreshed_once_not_on_every_hit(
-        self, client, plex, arr_poster, tmp_path
+        self, client, plex, fallback_poster, tmp_path
     ):
-        arr_poster[0] = "https://m.media-amazon.com/images/abc.jpg"
+        fallback_poster[0] = "https://m.media-amazon.com/images/abc.jpg"
         _get(client, "&w=100")
         _age(_cache_file(tmp_path, "12345:original"), 31)
         _get(client, "&w=100")
@@ -332,9 +329,9 @@ class TestArrFallbackWidths:
         assert len(plex.urls) == tried
 
     def test_an_old_plex_poster_plex_no_longer_has_gives_way_to_the_one_from_elsewhere(
-        self, client, plex, arr_poster, tmp_path
+        self, client, plex, fallback_poster, tmp_path
     ):
-        arr_poster[0] = "https://m.media-amazon.com/images/abc.jpg"
+        fallback_poster[0] = "https://m.media-amazon.com/images/abc.jpg"
         plex.fails = False
         plex.body = b"plex"
         _get(client, "&w=100")
@@ -361,9 +358,9 @@ class TestArrFallbackWidths:
         ],
     )
     def test_a_poster_from_elsewhere_got_while_plex_was_down_gives_way_minutes_later(
-        self, client, plex, arr_poster, tmp_path, told, name
+        self, client, plex, fallback_poster, tmp_path, told, name
     ):
-        arr_poster[0] = told
+        fallback_poster[0] = told
         plex.fails, plex.down, plex.body = False, True, b"elsewhere"
         _get(client, "&w=100")
         _later(_cache_file(tmp_path, name), 10 * 60)
@@ -374,9 +371,9 @@ class TestArrFallbackWidths:
         assert _get(client, "&w=100").content == b"plex"
 
     def test_a_poster_from_elsewhere_got_while_plex_was_down_is_kept_by_the_browser_minutes(
-        self, client, plex, arr_poster
+        self, client, plex, fallback_poster
     ):
-        arr_poster[0] = "https://m.media-amazon.com/images/abc.jpg"
+        fallback_poster[0] = "https://m.media-amazon.com/images/abc.jpg"
         plex.fails, plex.down = False, True
 
         answers = [_get(client, "&w=100"), _get(client, "&w=300")]
@@ -384,9 +381,9 @@ class TestArrFallbackWidths:
         assert [r.headers["cache-control"] for r in answers] == ["public, max-age=300"] * 2
 
     def test_plex_s_poster_once_back_replaces_the_outage_one_at_every_width(
-        self, client, plex, arr_poster, tmp_path
+        self, client, plex, fallback_poster, tmp_path
     ):
-        arr_poster[0] = "https://m.media-amazon.com/images/abc.jpg"
+        fallback_poster[0] = "https://m.media-amazon.com/images/abc.jpg"
         plex.fails, plex.down, plex.body = False, True, b"elsewhere"
         _get(client, "&w=100")
         _later(_cache_file(tmp_path, "12345:original"), 10 * 60)
@@ -399,7 +396,7 @@ class TestArrFallbackWidths:
         assert (r.content, r.headers["cache-control"]) == (b"plex", "public, max-age=604800")
 
     def test_a_poster_from_elsewhere_got_while_plex_was_down_is_not_fetched_again_at_once(
-        self, client, plex, arr_poster
+        self, client, plex, fallback_poster
     ):
         plex.fails, plex.down = False, True
         _get(client, "&w=100")
@@ -411,15 +408,15 @@ class TestArrFallbackWidths:
 
         assert len(plex.urls) == fetched
 
-    def test_an_old_plex_poster_is_kept_while_plex_is_down_and_radarr_has_one(
-        self, client, plex, arr_poster, tmp_path
+    def test_an_old_plex_poster_is_kept_while_plex_is_down_and_tmdb_has_one(
+        self, client, plex, fallback_poster, tmp_path
     ):
         plex.fails = False
         plex.body = b"plex"
         _get(client)
         _age(_cache_file(tmp_path, "12345"), 31)
         plex.down = True
-        plex.body = b"radarr"
+        plex.body = b"tmdb"
 
         _get(client)
         _refreshed()
