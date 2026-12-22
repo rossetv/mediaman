@@ -42,6 +42,7 @@ _BASE_CSS = (
     "css/_keep.css",
     "css/_ui_feedback.css",
     "css/_watch.css",
+    "css/_dl_panel.css",
 )
 #: The remote and the Play on sheet borrow the player's controls, so its sheet comes with them.
 _SIGNED_IN_CSS = ("css/_player.css", "css/_tv_remote.css", "css/_play_on.css")
@@ -54,12 +55,18 @@ _BASE_JS = (
     "js/modal-a11y.js",
     "js/ui-feedback.js",
     "js/downloading.js",
-    "js/dl-panel.js",
+    "js/core/later.js",
+    "js/core/reauth.js",
+    "js/downloads/say.js",
+    "js/downloads/list.js",
+    "js/downloads/act.js",
+    "js/downloads/panel.js",
     "js/nav.js",
+    "js/downloads/chip.js",
     "js/ai-budget.js",
     "js/broken-poster.js",
 )
-#: The panes over Watch and the downloads the nav's pill shows, which no signed-out page draws.
+#: The panes over Watch and the downloads the nav's chip opens, which no signed-out page draws.
 _SIGNED_IN_ONLY = {
     "css/_history.css",
     "css/_modal.css",
@@ -73,8 +80,15 @@ _SIGNED_IN_ONLY = {
     "css/_profile.css",
     "css/_profile_plex.css",
     "css/_profile_picture.css",
+    "css/_dl_panel.css",
     "js/downloading.js",
-    "js/dl-panel.js",
+    "js/core/later.js",
+    "js/core/reauth.js",
+    "js/downloads/say.js",
+    "js/downloads/list.js",
+    "js/downloads/act.js",
+    "js/downloads/panel.js",
+    "js/downloads/chip.js",
     "js/ai-budget.js",
 }
 
@@ -137,7 +151,6 @@ _WATCH_JS = (
     "js/watch/preview.js",
 )
 _WATCH_ADMIN_JS = (
-    "js/core/reauth.js",
     "js/watch/admin.js",
     "js/watch/manage.js",
     "js/watch/space.js",

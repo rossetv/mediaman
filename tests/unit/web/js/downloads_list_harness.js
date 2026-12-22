@@ -485,6 +485,12 @@ const scenarios = {
       fire(p.doc, p.doc.body, 'pointerdown');
       opened.outside = { open: p.panel.isOpen(), focus: p.doc.activeElement === p.chip };
       await p.open();
+      // A dialog over the panel, a season picker say, holds it inert: what is pressed is the dialog's.
+      p.q('#dlp').inert = true;
+      fire(p.doc, p.doc.body, 'keydown', { key: 'Escape' });
+      fire(p.doc, p.doc.body, 'pointerdown');
+      opened.covered = p.panel.isOpen();
+      p.q('#dlp').inert = false;
       await p.press(p.q('.dlp-play'));
       opened.played = p.panel.isOpen();
       out[phone ? 'phone' : 'desk'] = opened;

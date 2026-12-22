@@ -66,13 +66,6 @@ def test_a_refusal_is_not_called_signed_out(out) -> None:
     assert out["refused"] == {"asks": 2, "lost": [True, False]}
 
 
-def test_on_the_downloads_page_it_is_told_and_asks_nothing(out) -> None:
-    assert out["fed"] == {
-        "asks": 0,
-        "got": [[1, False], [2, False], [2, True], [0, False]],
-    }
-
-
 def test_a_service_that_does_not_answer_is_named_until_it_answers(out) -> None:
     assert out["outage"] == {"first": "Can't reach Radarr", "after": ""}
 

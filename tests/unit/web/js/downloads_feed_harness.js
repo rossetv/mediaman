@@ -28,7 +28,6 @@ function load(answers, opts = {}) {
   const doc = makeDocument();
   doc.hidden = false;
   doc.body.appendChild(build(doc, ['div', { id: 'watch-page' },
-    ...(opts.fed ? [['script', { id: 'downloads-page-data' }, JSON.stringify({ downloading: opts.fed })]] : []),
     ...(opts.drawn ? [['script', { id: 'watch-page-data' }, JSON.stringify({ downloading: opts.drawn })]] : [])]));
   const p = { doc, asks: 0, aborted: 0, answers: answers.slice(), time: 1000000, got: [] };
   let timers = [];
@@ -136,22 +135,6 @@ const scenarios = {
     const p = load([answer([item('A')]), 403]);
     await p.step(600000);
     return { asks: p.asks, lost: p.lost() };
-  },
-  async fed() {
-    const p = load([answer([item('A')])], { fed: answer([item('A')]), quiet: true });
-    const got = [];
-    p.MM.downloading.subscribe((state) => got.push([state.summary.total, state.lost]));
-    await p.step(600000);
-    p.hide(true);
-    p.hide(false);
-    p.MM.downloading.now();
-    await p.step(600000);
-    p.MM.downloading.hear(answer([item('A'), item('B')]));
-    p.MM.downloading.lose();
-    p.MM.downloading.lose();
-    p.MM.downloading.hear(null);
-    p.MM.downloading.hear(answer([]));
-    return { asks: p.asks, got };
   },
   async outage() {
     const p = load([answer([item('B')], "Can't reach Radarr"), answer([item('B')])]);

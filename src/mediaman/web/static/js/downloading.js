@@ -1,13 +1,12 @@
 /* What is downloading, asked for once per tab for whoever shows it: the
  * Watch page's row and the header's download chip. On MM.downloading:
  *
- *   subscribe(fn)  fn({ summary, items, outage, lost }) now, when something
- *                  is known, and on every answer; returns what ends it.
- *                  The first one starts the asking.
+ *   subscribe(fn)  fn({ summary, items, chip, own, outage, lost }) now, when
+ *                  something is known, and on every answer; returns what ends it.
+ *                  The first one starts the asking. chip and own are the
+ *                  answer's, null and [] where it has none.
  *   last()         the same, or null.
  *   now()          ask soon: something was just asked for.
- *   hear(answer), lose()   on the Downloads page, whose own asking brings the
- *                  answer, without its items, so that nothing is asked here.
  *
  *   importing(state, percent)   all of it is in and the import is all that is
  *                  left, which every page says as "Importing", with no time left.
@@ -42,8 +41,6 @@
   var age = 0; // how old the answer was as it came
   var started = false;
   var ended = false;
-  var island = document.getElementById('downloads-page-data');
-  var fed = !!island;
 
   function tell() {
     readers.slice().forEach(function (fn) {
@@ -60,14 +57,14 @@
   function wait(ms) {
     clearTimeout(timer);
     timer = null;
-    if (fed || ended || document.hidden) return;
+    if (ended || document.hidden) return;
     timer = setTimeout(MM.api.poll(ask), ms);
   }
 
   function take(data) {
     if (!data || !data.summary || !Array.isArray(data.items)) return false;
     age = data.age_ms || 0;
-    state = { summary: data.summary, items: data.items, outage: data.outage || '', soon: data.soon || 0, lost: false };
+    state = { summary: data.summary, items: data.items, chip: data.chip || null, own: data.own || [], outage: data.outage || '', soon: data.soon || 0, lost: false };
     return true;
   }
 
@@ -82,8 +79,6 @@
     state = Object.assign({}, state, { lost: true }, how);
     tell();
   }
-
-  function hear(data) { if (take(data)) tell(); }
 
   function failed(err) {
     if (err && (err.status === 401 || err.status === 403)) {
@@ -130,9 +125,9 @@
     });
   }
 
-  /* The Watch page and Downloads come with the answer they were drawn from. */
+  /* The Watch page comes with the answer it was drawn from. */
   function drawn() {
-    var from = island || document.getElementById('watch-page-data');
+    var from = document.getElementById('watch-page-data');
     try { return JSON.parse(from.textContent).downloading; } catch (e) { return null; }
   }
 
@@ -140,7 +135,6 @@
     started = true;
     // It may be half a minute old, so it is only what is shown first.
     wait(take(drawn()) ? SOON_MS : 0);
-    if (fed) return;
     document.addEventListener('visibilitychange', function () {
       if (document.hidden) {
         wait(0);
@@ -176,8 +170,6 @@
     subscribe: subscribe,
     last: function () { return state; },
     now: now,
-    hear: hear,
-    lose: function () { lose(); },
     label: {
       needs_attention: 'Needs attention',
       waiting_for_space: 'Waiting for space',

@@ -11,6 +11,7 @@
  *                             with how.percent, "34% · 12 min left"
  *   outage(code, admin, asOf) {title, line, retry, link} of the note over the list
  *   gb(bytes)                 "4.4 GB"
+ *   time(minutes)             "<1 min", "12 min", "1 h 5 min", "21 h"
  *
  * *outage* is the answer's, or "unreached" where mediaman itself does not answer and
  * "signedout" where it wants a sign-in.
@@ -57,6 +58,7 @@
     var n = minutes < 60 ? Math.round(minutes) : Math.round(minutes / 5) * 5;
     return n < 60 ? n + ' min' : Math.floor(n / 60) + ' h' + (n % 60 ? ' ' + n % 60 + ' min' : '');
   }
+  D.time = duration;
 
   function two(n) { return n < 10 ? '0' + n : String(n); }
   function clock(date) { var d = new Date(date); return two(d.getHours()) + ':' + two(d.getMinutes()); }
