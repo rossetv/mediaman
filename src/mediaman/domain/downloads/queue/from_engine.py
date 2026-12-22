@@ -20,6 +20,7 @@ from mediaman.domain.downloads.format._types import (
     DownloadItem,
 )
 from mediaman.domain.engine.api import (
+    NO_ROOM,
     CalendarEntry,
     Engine,
     EngineError,
@@ -47,6 +48,9 @@ TRY_ANOTHER = "Waits for you to try another copy"
 #: The same of one kept only for its video, where another copy is coming and where none is.
 TRYING_DELETES = "Trying again deletes the video"
 REMOVING_DELETES = "Removing it deletes the video"
+
+#: What is said of a title still looked for whose copy found the disk has no room for.
+_NO_ROOM_YET = "No room on the disk for the copy found"
 
 _STATES = {
     QueueStatus.SEARCHING: "searching",
@@ -156,6 +160,9 @@ def _searching_card(key: TitleKey, searches: Sequence[QueueItem], now: float) ->
     for q in searches:
         for e in q.episodes:
             by_season[e.season] = by_season.get(e.season, 0) + 1
+    hint = _search_hint(count, last, since, now)
+    if any(q.attention == NO_ROOM for q in searches):
+        hint = f"{_NO_ROOM_YET} · {hint}"
     item = build_item(
         dl_id=_search_id(key),
         title=searches[0].title,
@@ -169,7 +176,7 @@ def _searching_card(key: TitleKey, searches: Sequence[QueueItem], now: float) ->
         search_count=count,
         last_search_ts=last,
         searching_since=since,
-        search_hint=_search_hint(count, last, since, now),
+        search_hint=hint,
         abandon_visible=since > 0 and now - since >= ABANDON_BUTTON_VISIBLE_AFTER_SECONDS,
         stuck_seasons=[
             {"number": n, "missing_episodes": missing} for n, missing in sorted(by_season.items())

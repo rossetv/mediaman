@@ -11,7 +11,7 @@ from mediaman.domain.engine import state
 from mediaman.domain.engine.clients.base import ClientCategory, DownloadJob, JobStatus
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.library import store
-from mediaman.domain.engine.live.unwritten import still_to_write
+from mediaman.domain.engine.live.unwritten import ClientFolders, still_to_write
 from tests.helpers.mountinfo import container_mounts
 
 NOW = "2026-03-01T12:00:00+00:00"
@@ -40,14 +40,17 @@ class _Film:
 
     def left(self, where: str, error: str | None = None, *, listed: bool = True) -> int | None:
         self.conn.execute("UPDATE engine_grabs SET state = ?, last_error = ?", (where, error))
-        job = DownloadJob("1", "ref", NAME, JobStatus.DOWNLOADING, "mm-movies", 10 * K, K, False)
+        job = DownloadJob(
+            "1", "ref", NAME, JobStatus.DOWNLOADING, "mm-movies", 10 * K, 10 * K, False
+        )
         found = still_to_write(
             self.conn,
             {"ref": job} if listed else {},
-            lambda: [ClientCategory("mm-movies", str(self.dest))],
+            lambda: ClientFolders([ClientCategory("mm-movies", str(self.dest))], "", {}),
             PathMapper([]),
         )
-        return found["ref"]
+        uses = found["ref"]
+        return uses and uses[0].left
 
     def step(self, *, aside: Path | None = None, step: str = "transferring") -> None:
         self.conn.execute(
@@ -80,7 +83,7 @@ def test_inside_the_library_what_the_client_wrote_is_taken_off_even_while_it_unp
     _write(film.inside / NAME / "_unpack" / "film.mkv", 5)
 
     assert film.left("downloading") == 3 * K
-    assert film.left("completed") == 0
+    assert film.left("completed", listed=False) == 0
 
 
 def test_a_file_the_client_has_only_set_aside_room_for_is_not_taken_for_written(film):
@@ -91,12 +94,12 @@ def test_a_file_the_client_has_only_set_aside_room_for_is_not_taken_for_written(
     assert film.left("downloading") == 10 * K
 
 
-@pytest.mark.parametrize("where", ["downloading", "completed"])
-def test_on_another_mount_the_whole_download_is_still_to_be_copied(film, where):
+def test_on_another_mount_the_whole_download_is_still_to_be_copied(film):
     film.dest = film.outside
     _write(film.outside / NAME / "film.mkv", 8)
 
-    assert film.left(where) == 10 * K
+    assert film.left("downloading") == 10 * K
+    assert film.left("completed", listed=False) == 8 * K
 
 
 def test_a_planned_copy_needs_its_file_less_the_part_copied_until_it_is_at_its_place(film):
@@ -131,12 +134,15 @@ def test_an_import_on_one_mount_moves_its_file_and_writes_nothing(film):
     assert film.left("importing") == 0
 
 
-def test_a_held_download_keeps_its_claim_until_its_files_are_on_the_disk(film):
+def test_a_held_download_claims_what_the_client_left_of_it_to_copy(film):
     film.inside.mkdir(parents=True)
-    assert film.left("held", "warned") == 10 * K
+    assert not film.left("held", "warned", listed=False)
     _write(film.inside / NAME / "film.mkv", 9)
+    assert film.left("held", "warned", listed=False) == 0
 
-    assert film.left("held", "warned") == 0
+    film.dest = film.outside
+    _write(film.outside / NAME / "film.mkv", 7)
+    assert film.left("held", "warned", listed=False) == 7 * K
 
 
 @pytest.mark.parametrize("fault", ["no folder in sight", "not listed", "unreadable"])
@@ -155,6 +161,6 @@ def test_a_download_that_moves_on_while_it_is_looked_at_is_left_out(film):
 
     def folders():
         film.conn.execute("UPDATE engine_grabs SET state = 'importing'")
-        return [ClientCategory("mm-movies", str(film.inside))]
+        return ClientFolders([ClientCategory("mm-movies", str(film.inside))], "", {})
 
     assert still_to_write(film.conn, {}, folders, PathMapper([])) == {}

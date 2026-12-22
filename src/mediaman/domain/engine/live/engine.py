@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 from mediaman.domain.engine import api
 from mediaman.domain.engine.api import (
     EVENTS_KEPT,
+    NO_ROOM,
     EngineUnavailable,
     EpisodeRef,
     QueueItem,
@@ -31,15 +32,11 @@ from mediaman.domain.engine.api import (
     TitleKey,
     UnknownDownload,
 )
-from mediaman.domain.engine.clients.base import (
-    ClientCategory,
-    DownloadClientError,
-    DownloadJob,
-    JobStatus,
-)
+from mediaman.domain.engine.clients.base import DownloadClientError, DownloadJob, JobStatus
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.importing.run import is_not_placed
+from mediaman.domain.engine.library import store
 from mediaman.domain.engine.library.wanted import (
     _EPISODES_FROM,
     _EPISODES_WHERE,
@@ -106,7 +103,9 @@ class LiveEngine:
         # A client's last answer on whether it is paused, and when (the clock's seconds).
         self._paused_kept: tuple[float, DownloadClient, bool] | None = None
         # A client's folders, None when it did not answer, and until when they are kept.
-        self._folders_kept: tuple[float, DownloadClient, list[ClientCategory] | None] | None = None
+        self._folders_kept: tuple[float, DownloadClient, unwritten.ClientFolders | None] | None = (
+            None
+        )
 
     # --- Settings -------------------------------------------------------------
 
@@ -226,7 +225,7 @@ class LiveEngine:
     def landing_by_disk(self) -> Mapping[str, tuple[api.Landing, ...]]:
         return reads.landing_by_disk(self._conn())
 
-    def still_to_write(self) -> Mapping[str, int | None]:
+    def still_to_write(self) -> Mapping[str, tuple[api.DiskUse, ...] | None]:
         return unwritten.still_to_write(
             self._conn(), self._jobs(), self._folders, self._parts.mapper
         )
@@ -427,8 +426,8 @@ class LiveEngine:
     def _client(self) -> DownloadClient | None:
         return self._parts.client_for()
 
-    def _folders(self) -> list[ClientCategory] | None:
-        """The client's folder of each category, kept a while; None when it does not answer."""
+    def _folders(self) -> unwritten.ClientFolders | None:
+        """Where the client writes, kept a while; None when it does not answer."""
         client = self._client()
         if client is None:
             return None
@@ -436,11 +435,8 @@ class LiveEngine:
         kept = self._folders_kept
         if kept is not None and kept[1] is client and now < kept[0]:
             return kept[2]
-        found = None
-        try:
-            found = client.categories()
-        except DownloadClientError as exc:
-            logger.warning("download client folders not read: %s", exc)
+        roots = [r["path"] for r in store.list_root_folders(self._conn())]
+        found = unwritten.read_client(client, self._parts.mapper, roots)
         until = now + (NO_FOLDERS_KEPT_S if found is None else FOLDERS_KEPT_S)
         self._folders_kept = (until, client, found)
         return found
@@ -555,6 +551,7 @@ class LiveEngine:
                     searching_since=progress.searching_since,
                     searches=progress.searches,
                     last_searched_at=progress.last_searched_at,
+                    attention=NO_ROOM if progress.no_space else "",
                 )
             )
         items.sort(key=lambda i: (i.title, i.key.tmdb_id, i.episodes[:1]))
@@ -636,20 +633,17 @@ def _progress_of(
         if at is not None:
             starts[(r["kind"], r["title_id"])].append((r["season"], at))
     title_ids = sorted({*movies, *shows})
-    jobs: dict[tuple[str, int], list[tuple[int | None, datetime, datetime | None]]] = defaultdict(
-        list
-    )
+    jobs: dict[tuple[str, int], list[tuple[int | None, datetime, sqlite3.Row]]] = defaultdict(list)
     for r in conn.execute(
-        "SELECT kind, title_id, season_number, created_at, started_at FROM engine_search_jobs"
+        "SELECT kind, title_id, season_number, created_at, started_at, finished_at, outcome"
+        " FROM engine_search_jobs"
         " WHERE NOT (started_at IS NULL AND finished_at IS NOT NULL)"
         f" AND title_id IN ({_marks(title_ids)})",
         title_ids,
     ):
         created = parse_iso_utc(r["created_at"])
         if created is not None:
-            jobs[(r["kind"], r["title_id"])].append(
-                (r["season_number"], created, parse_iso_utc(r["started_at"]))
-            )
+            jobs[(r["kind"], r["title_id"])].append((r["season_number"], created, r))
     found = {}
     for unit in units:
         season = unit.season if unit.kind == "tv" else None
@@ -657,17 +651,20 @@ def _progress_of(
             (at for s, at in starts[(unit.kind, unit.title_id)] if season in (None, s)),
             default=None,
         )
-        asked, started = [], []
-        for job_season, created, ran in jobs[(unit.kind, unit.title_id)]:
+        asked, started, ended = [], [], []
+        for job_season, created, job in jobs[(unit.kind, unit.title_id)]:
             if job_season not in (season, None) or (start is not None and created <= start):
                 continue
             asked.append(created)
-            if ran is not None:
+            if (ran := parse_iso_utc(job["started_at"])) is not None:
                 started.append(ran)
+            if job["finished_at"] is not None:
+                ended.append((job["finished_at"], job["outcome"]))
         found[unit] = search_state.SearchProgress(
             searching_since=min(asked, default=None),
             searches=len(started),
             last_searched_at=max(started, default=None),
+            no_space=max(ended, default=("", ""))[1] == search_state.NO_SPACE,
         )
     return found
 

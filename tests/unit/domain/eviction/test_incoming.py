@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import pytest
 
-from mediaman.domain.engine.api import Landing, TitleKey
+from mediaman.domain.engine.api import DiskUse, Landing, TitleKey
 from mediaman.domain.eviction.disks import LibraryDisk
-from mediaman.domain.eviction.incoming import foresee_engine
+from mediaman.domain.eviction.incoming import Incoming, foresee_engine
 
 GB = 10**9
 MOVIES = LibraryDisk("/media/movies", ("1",), ("/media/movies",), 8000 * GB, 900 * GB, True)
@@ -17,11 +17,15 @@ def _landing(ref="a", folder="/movies/Film", bytes_=10 * GB, title="Film"):
 
 
 def _foresee(*landings, disks=(MOVIES,)):
-    return foresee_engine({"/movies": landings}, disks, {x.ref: x.bytes for x in landings})
+    return foresee_engine({"/movies": landings}, disks, {x.ref: _uses(x.bytes) for x in landings})
+
+
+def _uses(left, leaving=0, folder="/movies", **fields):
+    return (DiskUse(folder, left, leaving, left, **fields),)
 
 
 def _bytes_on(report, key="/media/movies"):
-    return sum(landing.bytes for landing in report.by_disk.get(key, ()))
+    return sum(landing.bytes for landing in report.by_disk.get(key, Incoming()).landings)
 
 
 def test_a_folder_under_a_library_folders_own_path_is_on_its_disk():
@@ -68,10 +72,29 @@ def test_a_download_whose_disk_cannot_be_told_costs_nothing_and_is_reported(fold
 
 def test_only_what_is_left_of_each_download_is_asked_for_and_one_begun_goes_first():
     landings = [_landing(ref, title=ref) for ref in ("new", "begun", "written", "gone", "lost")]
-    left = {"new": 10 * GB, "begun": 3 * GB, "written": 0, "lost": None}
+    uses = {
+        "new": _uses(10 * GB),
+        "begun": _uses(3 * GB, leaving=4 * GB),
+        "written": _uses(0),
+        "lost": None,
+    }
 
-    report = foresee_engine({"/movies": landings}, [MOVIES], left)
+    report = foresee_engine({"/movies": landings}, [MOVIES], uses)
 
-    asked = [(x.title, x.bytes) for x in report.by_disk["/media/movies"]]
+    asked = [(x.title, x.bytes) for x in report.by_disk["/media/movies"].landings]
     assert asked == [("begun", 3 * GB), ("new", 10 * GB)]
+    assert report.by_disk["/media/movies"].leaving == 4 * GB
     assert [c.title for c in report.cannot_tell] == ["lost"]
+
+
+def test_a_download_passing_through_another_librarys_disk_counts_there_too():
+    shows = LibraryDisk("/media/tv", ("2",), ("/media/tv",), 8000 * GB, 900 * GB, True)
+    uses = {"a": (*_uses(10 * GB), *_uses(4 * GB, 6 * GB, "/tv", passing=True))}
+
+    report = foresee_engine({"/movies": [_landing()]}, [MOVIES, shows], uses)
+
+    [there] = report.by_disk["/media/tv"].landings
+    assert (there.bytes, there.passing, report.by_disk["/media/tv"].leaving) == (
+        4 * GB, True, 6 * GB,
+    )  # fmt: skip
+    assert not report.by_disk["/media/movies"].landings[0].passing

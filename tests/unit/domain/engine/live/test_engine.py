@@ -542,6 +542,9 @@ def test_the_clients_folders_are_asked_for_once_in_a_while_and_not_again_at_once
                 raise DownloadClientError("connection refused")
             return []
 
+        def inter_dir(self):
+            return ""
+
     root = store.add_root_folder(conn, "movie", "/media/movies", NOW.isoformat())
     film = store.add_movie(conn, tmdb_id=1, title="Glass Harbour", now=NOW.isoformat())
     store.set_title_path(conn, "movie", film, root, "Glass Harbour")

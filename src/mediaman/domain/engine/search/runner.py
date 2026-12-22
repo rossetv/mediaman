@@ -337,7 +337,7 @@ class SearchRunner:
         if not verdicts:
             return "none_found"
         if not ranked:
-            return "none_taken"
+            return _none_taken(verdicts)
         if engine_mode() != "on":
             picks = best_set(ranked, ctx)
             logger.info("shadow: would grab %s", ", ".join(c.name for c in picks))
@@ -512,7 +512,7 @@ class SearchRunner:
             now=now,
         )
         if not ranked:
-            return "none_taken"
+            return _none_taken(verdicts)
         if engine_mode() != "on":
             picks = best_set(ranked, ctx)
             logger.info("shadow: would grab %s", ", ".join(c.name for c in picks))
@@ -711,7 +711,9 @@ class SearchRunner:
         # Only an eviction asks this; where a person waits for a download, the room may be for it.
         hits = self._answered(requests, pressed=self._someone_waits(conn)).hits
         self._keep(ctx.unit, hits, now)
-        return any(_takeable(v, replace_existing=True) for v in self._judge(conn, hits, ctx, aired))
+        # It is asked of titles on a full disk, which their going makes room on.
+        verdicts = self._judge(conn, hits, ctx, aired, any_size=True)
+        return any(_takeable(v, replace_existing=True) for v in verdicts)
 
     def _someone_waits(self, conn: sqlite3.Connection) -> bool:
         """Whether a download a person asked for is under way."""
@@ -881,11 +883,14 @@ class SearchRunner:
         hits: list[SearchHit],
         ctx: TitleContext,
         aired: frozenset[int],
+        *,
+        any_size: bool = False,
     ) -> list[Verdict]:
         """A verdict on each release, once however many queries found it. One with no guid is
         left out: it could be told apart from no other, nor blocklisted. A release that is not a
-        season pack is refused while an episode it holds has not aired."""
-        free = free_bytes_for(conn, ctx.unit)
+        season pack is refused while an episode it holds has not aired. With *any_size* none is
+        refused for want of room."""
+        free = None if any_size else free_bytes_for(conn, ctx.unit)
         bad = failures.bad_uploads(conn, ctx.unit.kind, ctx.unit.title_id)
         verdicts: dict[tuple[int, str], Verdict] = {}
         for hit in hits:
@@ -972,6 +977,15 @@ def _key(c: Candidate) -> tuple[int, str]:
 
 def _hit_key(hit: SearchHit) -> tuple[int, str]:
     return hit.indexer_id, hit.item.guid
+
+
+def _none_taken(verdicts: Iterable[Verdict]) -> str:
+    """How a search that took none of *verdicts* ended: ``NO_SPACE`` when only want of room kept
+    one out."""
+    full = any(
+        v.rejections and all(r.reason is Reason.NO_SPACE for r in v.rejections) for v in verdicts
+    )
+    return search_state.NO_SPACE if full else "none_taken"
 
 
 def _takeable(verdict: Verdict, *, replace_existing: bool) -> bool:

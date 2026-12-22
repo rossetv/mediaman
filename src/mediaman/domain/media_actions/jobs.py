@@ -71,6 +71,7 @@ def forget_built() -> None:
 _NO_COPY = {
     "none_found": "No other copy found yet",
     "none_taken": "No other copy found yet",
+    "no_space": "A copy was found, but there’s no room on the disk for it",
     "grab_failed": "Another copy couldn’t be fetched yet",
     "unavailable": "No indexer could be searched: not answering, or at its daily limit",
     "daily_limit": "Every indexer has used up its daily limit: ask again after midnight UTC",

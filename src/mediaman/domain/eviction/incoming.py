@@ -11,8 +11,8 @@ and as it is written what is left falls with the disk's free space, so no byte c
 from __future__ import annotations
 
 import os
-from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from mediaman.domain.eviction.disks import LibraryDisk
@@ -32,6 +32,19 @@ class Landing:
     key: str = ""
     #: Whether some of it is written already.
     begun: bool = False
+    #: Whether none of it stays on the disk: its library is on another.
+    passing: bool = False
+    #: What must be free at once for it to be written at all.
+    at_once: int = 0
+
+
+@dataclass(frozen=True)
+class Incoming:
+    """What downloads still do to one disk: those with something to write there, and the bytes
+    of any there now that go by themselves."""
+
+    landings: tuple[Landing, ...] = ()
+    leaving: int = 0
 
 
 @dataclass(frozen=True)
@@ -44,7 +57,7 @@ class CannotTell:
 
 @dataclass(frozen=True)
 class IncomingReport:
-    by_disk: Mapping[str, tuple[Landing, ...]]
+    by_disk: Mapping[str, Incoming]
     cannot_tell: tuple[CannotTell, ...]
 
 
@@ -82,67 +95,76 @@ def notice_key(key: engine_api.TitleKey) -> str:
     return f"{key.kind}:{key.tmdb_id}"
 
 
-def room_is_made_on(folder: str, disks: Sequence[LibraryDisk]) -> bool:
-    """Whether room is made for what lands in the engine's title *folder*: it is on a library
-    disk mediaman can read, and not on a pool."""
+def room_disk(folder: str, disks: Sequence[LibraryDisk]) -> LibraryDisk | None:
+    """The disk room can be made on for what lands in the engine's title *folder*: a library
+    disk mediaman can read, and not a pool; None where there is none."""
     disk = _by_path(folder, disks)
-    return disk is not None and disk.trusted and not disk.pooled
+    return disk if disk is not None and disk.trusted and not disk.pooled else None
+
+
+def room_is_made_on(folder: str, disks: Sequence[LibraryDisk]) -> bool:
+    """Whether room is made for what lands in the engine's title *folder*."""
+    return room_disk(folder, disks) is not None
 
 
 def foresee_engine(
     by_root: Mapping[str, Sequence[engine_api.Landing]],
     disks: Sequence[LibraryDisk],
-    left: Mapping[str, int | None],
+    uses: Mapping[str, tuple[engine_api.DiskUse, ...] | None],
 ) -> IncomingReport:
-    """What each disk's downloads have still to write on it, those that have begun first, and
-    the downloads that cannot be told. *by_root* is the download engine's ``landing_by_disk``,
-    and *left* its ``still_to_write``, read after the free space of *disks*."""
+    """What the downloads still do to each disk, those that have begun first, and the downloads
+    of which that cannot be told. *by_root* is the download engine's ``landing_by_disk``, and
+    *uses* its ``still_to_write``."""
     landings: dict[str, list[Landing]] = {}
+    leaving: dict[str, int] = {}
     cannot: list[CannotTell] = []
-    for items in by_root.values():
-        for item in items:
-            bytes_ = left.get(item.ref, 0)
-            if bytes_ == 0:
+    for item in (item for items in by_root.values() for item in items):
+        found = uses.get(item.ref, ())
+        if found is not None and not any(u.left or u.leaving or u.guessed for u in found):
+            continue
+        home = _by_path(item.folder, disks)
+        if why := _untold(home, found):
+            cannot.append(CannotTell(item.title, why))
+        for use in found or ():
+            disk = _by_path(f"{use.folder}/-", disks) if use.passing else home
+            if disk is None or not disk.trusted or disk.pooled:
                 continue
-            disk = _by_path(item.folder, disks)
-            if disk is None:
-                cannot.append(CannotTell(item.title, "it goes to a folder on no library disk"))
-            elif not disk.trusted:
-                cannot.append(CannotTell(item.title, "it goes to a disk mediaman cannot read"))
-            elif disk.pooled:
-                cannot.append(
-                    CannotTell(
-                        item.title,
-                        "it goes to a pooled disk, where mediaman cannot tell which drive it "
-                        "lands on",
+            key = disk.disk_key
+            leaving[key] = leaving.get(key, 0) + use.leaving
+            if use.left:
+                begun = use.left < item.bytes
+                landings.setdefault(key, []).append(
+                    Landing(
+                        item.title, use.left, item.ref, notice_key(item.key), begun,
+                        use.passing, use.at_once,
                     )
-                )
-            elif bytes_ is None:
-                cannot.append(
-                    CannotTell(
-                        item.title,
-                        "mediaman cannot read how much of it is still to come, so it evicts "
-                        "nothing for it",
-                    )
-                )
-            else:
-                landings.setdefault(disk.disk_key, []).append(
-                    Landing(item.title, bytes_, item.ref, notice_key(item.key), bytes_ < item.bytes)
-                )
+                )  # fmt: skip
     return IncomingReport(
         {
-            key: tuple(sorted(items, key=lambda landing: not landing.begun))
-            for key, items in landings.items()
+            key: Incoming(
+                tuple(sorted(landings.get(key, ()), key=lambda landing: not landing.begun)),
+                leaving.get(key, 0),
+            )
+            for key in leaving
         },
         tuple(cannot),
     )
 
 
-def still_landing(landings: Iterable[Landing], left: Mapping[str, int | None]) -> list[Landing]:
-    """*landings* with what each has *left* to write now, without those with nothing left, or
-    of which it cannot be told."""
-    return [
-        replace(landing, bytes=bytes_)
-        for landing in landings
-        if (bytes_ := left.get(landing.download_id))
-    ]
+def _untold(home: LibraryDisk | None, uses: tuple[engine_api.DiskUse, ...] | None) -> str | None:
+    """Why mediaman cannot tell the room a download needs on the disk of its library, *home*;
+    None where it can."""
+    if home is None:
+        return "it goes to a folder on no library disk"
+    if not home.trusted:
+        return "it goes to a disk mediaman cannot read"
+    if home.pooled:
+        return "it goes to a pooled disk, where mediaman cannot tell which drive it lands on"
+    if uses is None:
+        return "mediaman cannot read how much of it is still to come, so it evicts nothing for it"
+    if any(use.guessed for use in uses):
+        return (
+            "mediaman cannot see where NZBGet has put what it has so far, so it evicts nothing"
+            " more for that part"
+        )
+    return None

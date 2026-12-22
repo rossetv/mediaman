@@ -11,7 +11,7 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import EpisodeRef, Landing, QueueStatus, Release, TitleKey
+from mediaman.domain.engine.api import DiskUse, EpisodeRef, Landing, QueueStatus, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.eviction import copies, incoming, run
 from mediaman.domain.eviction.config import EvictionConfig
@@ -124,10 +124,14 @@ def test_an_engine_download_counts_against_the_disk_its_title_folder_is_on(root)
     lost = Landing("ref-2", OTHER, "Paper Lanterns", "/nowhere/Paper Lanterns (2021)", 7)
 
     report = incoming.foresee_engine(
-        {str(root): (landing,), "/nowhere": (lost,)}, [disk], {"ref-1": 5, "ref-2": 7}
+        {str(root): (landing,), "/nowhere": (lost,)},
+        [disk],
+        {"ref-1": (DiskUse(str(root), 5),), "ref-2": (DiskUse("/nowhere", 7),)},
     )
 
-    assert [(x.title, x.bytes) for x in report.by_disk[str(root)]] == [("Glass Harbour", 5)]
+    assert [(x.title, x.bytes) for x in report.by_disk[str(root)].landings] == [
+        ("Glass Harbour", 5)
+    ]
     assert [c.title for c in report.cannot_tell] == ["Paper Lanterns"]
 
 
@@ -403,6 +407,11 @@ def test_an_unfinished_eviction_holds_back_asking_again_on_its_own_disk_alone(
         file_path=f"{stuck}/stuck.mkv",
     )  # fmt: skip
     schedule_eviction(conn, "stuck", "for:Something", NOW.isoformat())
+    # It has removed a file of the title, whose space may not be back yet.
+    conn.execute(
+        "UPDATE scheduled_actions SET removed_files = ?",
+        (json.dumps({"paths": [f"{stuck}/other.mkv"], "bytes": 5}),),
+    )
     conn.commit()
     fake.add_title(OTHER)
     release = _release(OTHER, guid="held")
@@ -412,5 +421,7 @@ def test_an_unfinished_eviction_holds_back_asking_again_on_its_own_disk_alone(
 
     assert _pass(conn)
 
-    rows = conn.execute("SELECT media_item_id FROM audit_log WHERE action = 'evicted'")
+    rows = conn.execute(
+        "SELECT media_item_id FROM audit_log WHERE action = 'evicted' AND media_item_id = 'older'"
+    )
     assert [r[0] for r in rows] == evicted

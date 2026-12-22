@@ -26,6 +26,7 @@ from mediaman.domain.engine.api import (
     AlreadyImporting,
     BlockedRelease,
     CalendarEntry,
+    DiskUse,
     Engine,
     EngineUnavailable,
     EpisodeRef,
@@ -453,8 +454,17 @@ class FakeEngine:
             by_root.setdefault(tracked.root, []).append(landing)
         return {root: tuple(landings) for root, landings in by_root.items()}
 
-    def still_to_write(self) -> Mapping[str, int | None]:
-        return {grab.ref: grab.release.size_bytes for grab in self._grabs.values()}
+    def still_to_write(self) -> Mapping[str, tuple[DiskUse, ...] | None]:
+        return {
+            grab.ref: (
+                DiskUse(
+                    self._titles[grab.release.key].title.folder,
+                    grab.release.size_bytes,
+                    at_once=grab.release.size_bytes,
+                ),
+            )
+            for grab in self._grabs.values()
+        }
 
     def search_now(self, key: TitleKey, seasons: frozenset[int] | None = None) -> bool:
         self._tracked(key)

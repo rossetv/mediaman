@@ -530,7 +530,7 @@ def test_a_release_too_big_for_the_free_space_on_its_disk_is_not_taken(world, mo
     runner = world.runner(world.slots(_Indexer(PACK)), grabber, **FAST)
     world.queue()
 
-    assert runner.run_next() == "none_taken"
+    assert runner.run_next() == "no_space"
     assert grabber.calls == []
 
 
@@ -710,6 +710,13 @@ def test_looking_raises_unavailable_while_the_engine_is_off(world, monkeypatch):
 
 def test_an_evicted_season_can_be_downloaded_again_when_a_release_is_offered(world):
     wanted.mark_evicted(world.conn, "series", world.series, 1, ISO)
+    runner = world.runner(world.slots(_Indexer(PACK)), _Grabber(), **FAST)
+
+    assert runner.can_redownload(TitleKey("tv", 901), 1) is True
+
+
+def test_a_season_can_be_downloaded_again_however_full_its_disk_is(world, monkeypatch):
+    monkeypatch.setattr(runner_module, "free_bytes_for", lambda conn, unit: 0)
     runner = world.runner(world.slots(_Indexer(PACK)), _Grabber(), **FAST)
 
     assert runner.can_redownload(TitleKey("tv", 901), 1) is True

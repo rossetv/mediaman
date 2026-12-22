@@ -249,7 +249,8 @@ class QueueItem:
     added_at: datetime | None = None
     #: The new file will take the place of one the title has.
     replaces_existing: bool = False
-    #: What is wrong, in plain words, when it needs attention.
+    #: What is wrong, in plain words, when it needs attention; while searching, ``NO_ROOM`` when
+    #: the last search found a release the disk has no room for.
     attention: str = ""
     #: A failed download held only so a person sees the video it keeps: nothing more comes of
     #: it, and it holds its title up in nothing.
@@ -330,6 +331,25 @@ class Landing:
     title: str
     folder: str
     bytes: int
+
+
+@dataclass(frozen=True)
+class DiskUse:
+    """What a download still does to one disk, measured from its files."""
+
+    #: A library root on the disk.
+    folder: str
+    #: The bytes it has still to write there.
+    left: int
+    #: The bytes of it there now that go by themselves, as it is unpacked, moved or copied on.
+    leaving: int = 0
+    #: What must be free at once for it to be written: more than ``left`` where a copy needs room
+    #: to spare, less where something of it goes first.
+    at_once: int = 0
+    #: None of it stays there: the title's library is on another disk.
+    passing: bool = False
+    #: Some of what it has written cannot be seen, and is taken to be there already.
+    guessed: bool = False
 
 
 class RejectionKind(StrEnum):
@@ -513,11 +533,11 @@ class Engine(Protocol):
         whole size: ``still_to_write`` says how much of it is to come."""
         ...
 
-    def still_to_write(self) -> Mapping[str, int | None]:
-        """By ref, the bytes each download has still to write on its root folder's disk,
-        measured now from its files; None where that cannot be told. One not in it has nothing
-        to write, or is changing just now. What is written meanwhile may already be taken off,
-        so read the disk's free space before this, never after."""
+    def still_to_write(self) -> Mapping[str, tuple[DiskUse, ...] | None]:
+        """By ref, what each download still does to each disk, measured now from its files;
+        None where that cannot be told. One not in it has nothing to write, or is changing just
+        now. What is written meanwhile is taken off ``left`` already, so read a disk's free
+        space before this; what goes meanwhile is off ``leaving``, so for that read it after."""
         ...
 
     def search_now(self, key: TitleKey, seasons: frozenset[int] | None = None) -> bool:

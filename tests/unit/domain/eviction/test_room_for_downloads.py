@@ -6,21 +6,44 @@ from __future__ import annotations
 import json
 import os
 import random
+import shutil
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from mediaman.domain.downloads.queue.from_engine import engine_queue
 from mediaman.domain.engine import current, state
 from mediaman.domain.engine.api import TitleKey
 from mediaman.domain.engine.clients.base import ClientCategory, DownloadJob, JobStatus
 from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.decide import search_state, specs
+from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.failures import UNREAD_RUNTIME
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.importing.run import NOT_PLACED, Importer
+from mediaman.domain.engine.importing.watcher import (
+    MISSING,
+    NOT_FINISHED,
+    REMOVED_BEFORE_IMPORT,
+)
+from mediaman.domain.engine.indexers.newznab import NewznabItem
+from mediaman.domain.engine.indexers.search import IndexerSlot
+from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live import reads, unwritten
-from mediaman.domain.eviction import run
+from mediaman.domain.engine.live.engine import LiveEngine
+from mediaman.domain.engine.live.runtime import RuntimeParts
+from mediaman.domain.engine.search import space
+from mediaman.domain.engine.search.runner import SearchRunner
+from mediaman.domain.eviction import disks, line, run
 from mediaman.domain.eviction.disks import LibraryDisk
+from mediaman.domain.eviction.line import eviction_day
+from mediaman.domain.eviction.playing import PlayingNow
+from mediaman.domain.library.scanner.repository.scheduled_actions import schedule_eviction
+from mediaman.shared.time import now_utc
 from tests.helpers.factories import insert_media_item, insert_settings
 from tests.helpers.mountinfo import container_mounts
 
@@ -43,53 +66,110 @@ class _Engine(FakeEngine):
 
     def still_to_write(self):
         w = self.world
-        return unwritten.still_to_write(w.conn, w.jobs, lambda: w.categories, PathMapper([]))
+        client = w.client and unwritten.read_client(w.client, PathMapper([]), w.roots)
+        return unwritten.still_to_write(w.conn, w.jobs, lambda: client, PathMapper([]))
+
+
+class _Client:
+    """The download client's settings. *hidden* is the disk of an InterDir mediaman cannot see,
+    which a new client tells of and an old one, *tells* False, does not."""
+
+    def __init__(self, world: World) -> None:
+        self.world = world
+        self.dests = {"mm-movies": world.inside, "mm-films": world.outside}
+        self.inter = ""
+        self.hidden: Path | None = None
+        self.tells = True
+
+    def categories(self):
+        return [ClientCategory(name, str(path)) for name, path in self.dests.items()]
+
+    def inter_dir(self):
+        return self.inter
+
+    def inter_disk(self):
+        return self.world.usage(str(self.hidden)) if self.hidden and self.tells else None
 
 
 class World:
-    """A library disk and a fast disk. *client* is where the download client leaves what it has
-    finished: inside the library, or on the fast disk, from where an import copies."""
+    """A library disk, *library*, of which *beside* is a second mount; another library disk,
+    *second*; and a fast disk that holds no library."""
 
     def __init__(self, conn, base: Path) -> None:
         self.conn = conn
-        self.library, self.fast = base / "media", base / "fast"
+        self.library, self.beside = base / "media", base / "beside"
+        self.second, self.fast = base / "second", base / "fast"
+        self.disks = {
+            self.library: (self.library, self.beside),
+            self.second: (self.second,),
+            self.fast: (self.fast,),
+        }
         self.inside = self.library / ".mediaman-incoming" / "mm-movies"
         self.outside = self.fast / "mm-films"
-        for folder in (self.inside, self.outside):
+        for folder in (self.inside, self.outside, self.beside, self.second):
             folder.mkdir(parents=True)
-        (self.library / "keep.txt").write_text("x")
-        self.categories: list[ClientCategory] | None = [
-            ClientCategory("mm-movies", str(self.inside)),
-            ClientCategory("mm-films", str(self.outside)),
-        ]
+        for library in (self.library, self.second):
+            (library / "keep.txt").write_text("x")
+        self.client: _Client | None = _Client(self)
         self.jobs: dict[str, DownloadJob] = {}
         self.engine = _Engine(now=NOW)
         self.engine.world = self
-        self.root = store.add_root_folder(conn, "movie", str(self.library), ISO)
-        self.capacity = self.titles = 0
+        self.roots = [str(self.library), str(self.second)]
+        self.root = {
+            library: store.add_root_folder(conn, "movie", str(library), ISO)
+            for library in (self.library, self.second)
+        }
+        self.capacity = dict.fromkeys(self.disks, 10**6 * UNIT)
+        #: Bytes of files gone from a disk whose space is not back yet.
+        self.ghosts = dict.fromkeys(self.disks, 0)
+        self.titles = 0
+        self.playing: frozenset[str] = frozenset()
+        self.now = NOW
         self.downloads: dict[str, int] = {}
 
-    def used(self) -> int:
-        found = 0
-        for folder, _, files in os.walk(self.library):
-            found += sum(os.lstat(os.path.join(folder, f)).st_blocks * 512 for f in files)
+    def disk_of(self, path) -> Path:
+        path = str(path)
+        return next(
+            disk
+            for disk, folders in self.disks.items()
+            if any(f"{path}/".startswith(f"{folder}/") for folder in folders)
+        )
+
+    def used(self, disk: Path) -> int:
+        found = self.ghosts[disk]
+        for top in self.disks[disk]:
+            for folder, _, files in os.walk(top):
+                found += sum(os.lstat(os.path.join(folder, f)).st_blocks * 512 for f in files)
         return found
 
-    def free(self, _folder: str = "") -> int:
-        return self.capacity - self.used()
+    def free(self, path="") -> int:
+        disk = self.disk_of(path or self.library)
+        return self.capacity[disk] - self.used(disk)
 
-    def set_free(self, units: int) -> None:
-        self.capacity = self.used() + units * UNIT
+    def usage(self, path: str) -> tuple[int, int]:
+        """A reading that tells the disks apart, which is all it is for."""
+        return 10**12, 10**10 * list(self.disks).index(self.disk_of(path))
 
-    def title(self, units: int = 1) -> Path:
+    def set_free(self, units: int, disk: Path | None = None) -> None:
+        disk = disk or self.library
+        self.capacity[disk] = self.used(disk) + units * UNIT
+
+    def library_disk(self, library: Path) -> LibraryDisk:
+        number = str(1 + self.roots.index(str(library)))
+        folders = (str(library),)
+        return LibraryDisk(str(library), (number,), folders, 10**12, self.free(library), True)
+
+    def title(self, units: int = 1, library: Path | None = None) -> Path:
+        library = library or self.library
         self.titles += 1
         n = self.titles
-        path = self.library / f"Old {n}" / "film.mkv"
+        path = library / f"Old {n}" / "film.mkv"
         write(path, units)
         insert_media_item(
             self.conn,
             id=f"old{n}",
             plex_rating_key=f"old{n}",
+            plex_library_id=1 + self.roots.index(str(library)),
             title=f"Old {n}",
             added_at=(NOW - timedelta(days=900 - n)).isoformat(),
             file_path=str(path),
@@ -104,22 +184,67 @@ class World:
         self.conn.commit()
         return path
 
-    def download(self, ref: str, units: int, *, copied: bool = False) -> int:
-        """A download of *units* the client has just begun; *copied* is one it finishes on the
-        fast disk."""
+    def half_evicted(self, units: int) -> None:
+        """A title of which an eviction removed all but a last file, whose space is not back
+        yet, and which plays now."""
+        path = self.title(units)
+        kept = path.with_name("extra.mkv")
+        write(kept, 1)
+        gone = f"old{self.titles}"
+        schedule_eviction(self.conn, gone, "for:Something", self.now.isoformat())
+        files = [{"path": str(p), "size": n * UNIT} for p, n in ((path, units), (kept, 1))]
+        self.conn.execute(
+            "UPDATE media_items SET tracked_files = ? WHERE id = ?", (json.dumps(files), gone)
+        )
+        self.conn.execute(
+            "UPDATE scheduled_actions SET removed_files = ? WHERE media_item_id = ?",
+            (json.dumps({"paths": [str(path)], "bytes": units * UNIT}), gone),
+        )
+        self.conn.commit()
+        path.unlink()
+        self.ghosts[self.library] += units * UNIT
+        self.playing |= {gone}
+
+    def download(
+        self,
+        ref: str,
+        units: int,
+        *,
+        copied: bool = False,
+        library: Path | None = None,
+        category: str = "",
+        got: int = 0,
+    ) -> int:
+        """A download of *units* the client has begun and has *got* so many of; *copied* is one
+        it finishes on the fast disk."""
         conn = self.conn
         number = 1000 + conn.execute("SELECT COUNT(*) FROM engine_movies").fetchone()[0]
         movie = store.add_movie(conn, tmdb_id=number, title=ref, now=ISO)
-        store.set_title_path(conn, "movie", movie, self.root, ref)
+        store.set_title_path(conn, "movie", movie, self.root[library or self.library], ref)
         grab = state.begin_grab(
             conn, tracking_id=ref, kind="movie", title_id=movie, movie_id=movie,
             release_title=f"{ref}.1080p-GRP", origin="press", now=ISO, size_bytes=units * UNIT,
         )  # fmt: skip
+        return self._listed(
+            ref, grab, units, category or ("mm-films" if copied else "mm-movies"), got
+        )
+
+    def sent(self, ref: str, film: int, size: int) -> None:
+        """The film's release *OFFERED* goes to the client."""
+        grab = state.begin_grab(
+            self.conn, tracking_id=ref, kind="movie", title_id=film, movie_id=film,
+            release_title=OFFERED, origin="press", now=ISO, size_bytes=size,
+        )  # fmt: skip
+        self._listed(ref, grab, size // UNIT, "mm-movies", 0, name=OFFERED)
+
+    def _listed(
+        self, ref: str, grab: int, units: int, category: str, got: int, name: str = ""
+    ) -> int:
         self.downloads[ref] = grab
         self.jobs[ref] = DownloadJob(
-            client_id=str(grab), tracking_id=ref, name=f"{ref}.1080p-GRP",
-            status=JobStatus.DOWNLOADING, category="mm-films" if copied else "mm-movies",
-            total_bytes=units * UNIT, remaining_bytes=1, in_history=False,
+            client_id=str(grab), tracking_id=ref, name=name or f"{ref}.1080p-GRP",
+            status=JobStatus.DOWNLOADING, category=category,
+            total_bytes=units * UNIT, remaining_bytes=(units - got) * UNIT, in_history=False,
         )  # fmt: skip
         self.to(ref, "downloading")
         return grab
@@ -136,14 +261,16 @@ class World:
     def folder(self, ref: str) -> Path:
         return self.inside / f"{ref}.1080p-GRP"
 
-    def imports(self, ref: str, sizes: list[int], *, error: str | None = None) -> list[Path]:
+    def imports(
+        self, ref: str, sizes: list[int], *, error: str | None = None, into: Path | None = None
+    ) -> list[Path]:
         """*ref* has finished on the fast disk, a file of each of *sizes*; its import, planned,
-        has them all to copy. Returns where they go."""
+        has them all to copy, *into* a folder. Returns where they go."""
         targets = []
         for n, units in enumerate(sizes):
             source = self.outside / f"{ref}.1080p-GRP" / f"{n}.mkv"
             write(source, units)
-            targets.append(self.library / ref / f"{n}.mkv")
+            targets.append((into or self.library / ref) / f"{ref} {n}.mkv")
             targets[-1].parent.mkdir(exist_ok=True)
             self.conn.execute(
                 "INSERT INTO engine_import_steps (grab_id, source_path, target_path, step, error,"
@@ -154,23 +281,27 @@ class World:
         self.to(ref, "held" if error else "importing", error)
         return targets
 
-    def evicts(self) -> int:
-        """The units one pass evicts."""
-        before = self._evicted()
+    def evicts(self, library: Path | None = None) -> int:
+        """The units one pass evicts from the disk of *library*."""
+        key = str(library or self.library)
+        before = self._evicted(key)
+        self.run_pass()
+        return self._evicted(key) - before
+
+    def run_pass(self) -> None:
         run._last_in_full = None
         assert run.run_eviction(
             self.conn,
             "secret",
-            now=NOW,
+            now=self.now,
             read_sessions=lambda: [],
-            read_libraries=lambda: {"1": "movie"},
+            read_libraries=lambda: {"1": "movie", "2": "movie"},
             sleep=lambda s: None,
         )
-        return self._evicted() - before
 
-    def _evicted(self) -> int:
+    def _evicted(self, key: str) -> int:
         (found,) = self.conn.execute(
-            "SELECT COALESCE(SUM(evicted_bytes), 0) FROM eviction_days"
+            "SELECT COALESCE(SUM(evicted_bytes), 0) FROM eviction_days WHERE disk_key = ?", (key,)
         ).fetchone()
         return found // UNIT
 
@@ -193,26 +324,32 @@ def world(conn, tmp_path, monkeypatch):
         monkeypatch,
         tmp_path,
         "31 20 0:52 / {base}/media rw - ext4 /dev/one rw",
-        "32 20 0:53 / {base}/fast rw - ext4 /dev/two rw",
+        "32 20 0:52 /beside {base}/beside rw - ext4 /dev/one rw",
+        "33 20 0:53 / {base}/second rw - ext4 /dev/two rw",
+        "34 20 0:54 / {base}/fast rw - ext4 /dev/three rw",
     )
     found = World(conn, Path(base))
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(found.library))
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", ":".join(found.roots))
     monkeypatch.setattr(current, "_published", [found.engine])
     monkeypatch.setattr(run, "_last_in_full", None)
     monkeypatch.setattr(run, "GB", UNIT)
-    monkeypatch.setattr(run, "ROOM_MARGIN", 0)
     monkeypatch.setattr(run, "_SLACK", 0)
     monkeypatch.setattr(run, "_free_now", found.free)
-    library = str(found.library)
+    monkeypatch.setattr(unwritten, "ROOM_MARGIN", UNIT)
+    monkeypatch.setattr(unwritten, "_usage", found.usage)
+    monkeypatch.setattr(
+        run, "playing_now", lambda conn, read: PlayingNow(found.playing, frozenset(), True)
+    )
     monkeypatch.setattr(
         run,
         "library_disks",
-        lambda conn: [LibraryDisk(library, ("1",), (library,), 10**12, found.free(), True)],
+        lambda conn: [found.library_disk(path) for path in (found.library, found.second)],
     )
+    monkeypatch.setattr(disks, "library_disks", run.library_disks)
     insert_settings(
         conn,
-        plex_libraries='["1"]',
+        plex_libraries='["1", "2"]',
         keep_free_gb=str(KEEP),
         eviction_mode="on",
         evict_only_recoverable="false",
@@ -338,7 +475,6 @@ def test_a_download_whose_video_cannot_be_placed_is_made_no_room_for(world):
     for ref in ("Amber", "Birch"):
         world.to(ref, "held", f"{NOT_PLACED}: film.mkv")
 
-    assert world.engine.still_to_write() == {"Amber": 0, "Birch": 0}
     assert world.evicts() == 0
     assert world.notice(str(world.library)) is None
 
@@ -347,91 +483,582 @@ def test_nothing_goes_for_a_download_the_client_says_nothing_of_and_an_admin_is_
     world.title()
     world.set_free(KEEP)
     world.download("Amber", 10)
-    world.categories = None
+    world.client = None
 
     assert world.evicts() == 0
     kind, detail, _ = world.notice(run.CANNOT_TELL_KEY)
     assert kind == "cannot_tell" and detail.startswith("Amber: ")
 
 
-@pytest.mark.parametrize("seed", range(2))
-def test_a_pass_never_evicts_past_what_is_short_by_more_than_one_title(world, monkeypatch, seed):
-    dice = random.Random(seed)
-    left: dict[str, int] = {}
-    writes: dict[str, Path] = {}
-    ballast = world.library / "other.bin"
+def test_a_download_removed_from_the_client_with_no_files_left_claims_nothing(world):
+    for _ in range(10):
+        world.title()
+    world.set_free(KEEP)
+    world.download("Amber", 5)
+    world.download("Birch", 5)
+    world.to("Amber", "held", MISSING)
+    world.to("Birch", "held", REMOVED_BEFORE_IMPORT)
+
+    assert world.evicts() == 0
+
+    world.download("Cedar", 5)
+    world.to("Cedar", "held", MISSING)
+    world.jobs["Cedar"] = _listed_again(world, "Cedar", 5)
+    assert world.evicts() == 5
+
+
+def _listed_again(world, ref, units):
+    return DownloadJob(
+        client_id="1", tracking_id=ref, name=f"{ref}.1080p-GRP", status=JobStatus.DOWNLOADING,
+        category="mm-movies", total_bytes=units * UNIT, remaining_bytes=units * UNIT,
+        in_history=False,
+    )  # fmt: skip
+
+
+def test_what_is_copied_into_a_folder_two_imports_share_is_all_taken_off(world):
+    for _ in range(20):
+        world.title()
+    shared = world.library / "Season 1"
+    world.set_free(KEEP + 11)
+    world.download("Amber", 1, copied=True)
+    world.download("Birch", 10, copied=True)
+    world.imports("Amber", [1], into=shared)
+    world.imports("Birch", [10], into=shared)
+    write(shared / PART, 9)
+
+    # 2 are free beyond what is kept, for the 1 of Amber and the 1 left of Birch.
+    assert world.evicts() == 0
+
+
+@pytest.mark.parametrize("seen", ["seen", "told by the client", "not told"])
+def test_a_download_under_way_on_the_librarys_own_disk_is_made_room_for_once(world, seen):
+    for _ in range(20):
+        world.title()
+    world.set_free(KEEP + 10)
+    client = world.client
+    client.inter = str(world.library / ".inter") if seen == "seen" else "/not/here"
+    client.hidden, client.tells = world.library, seen != "not told"
+    world.download("Amber", 10, got=8)
+    under_way = world.library / ".inter" / f"Amber.1080p-GRP.#{world.downloads['Amber']}"
+    write(under_way / "film.mkv", 8)
+
+    assert world.evicts() == 0
+    told = world.notice(run.CANNOT_TELL_KEY)
+    assert (told is None) is (seen == "seen")
+
+
+def test_archives_on_the_librarys_own_disk_cost_only_the_room_to_unpack_them(world):
+    for _ in range(20):
+        world.title()
+    world.set_free(KEEP + 10)
+    world.client.inter = str(world.library / ".inter")
+    world.download("Amber", 10, got=10)
+    under_way = world.library / ".inter" / f"Amber.1080p-GRP.#{world.downloads['Amber']}"
+    write(under_way / "film.rar", 10)
+
+    # 2 are free, and the film takes 10 before its archives go.
+    assert world.evicts() == 8
+
+
+def test_an_eviction_left_half_done_holds_room_back_a_while_and_says_so(world):
+    for _ in range(20):
+        world.title()
+    world.half_evicted(2)
+    world.set_free(KEEP)
+    world.download("Amber", 5)
+
+    assert world.evicts() == 0
+    assert world.notice(str(world.library))[0] == "making_room"
+
+    world.now += timedelta(minutes=11)
+    assert world.evicts() == 5
+
+
+def test_a_disk_a_download_only_passes_through_loses_nothing_for_what_moves_on(world):
+    for _ in range(10):
+        world.title()
+    world.set_free(KEEP + 1)
+    world.set_free(KEEP + 20, world.second)
+    world.download("Amber", 1, library=world.second)
+    write(world.folder("Amber") / "film.mkv", 1)
+    world.to("Amber", "completed")
+    write(world.library / "other.bin", 2)
+
+    # All but one of what is short goes to the other disk by itself.
+    assert world.evicts() == 1
+
+
+def test_a_disk_too_full_to_unpack_a_download_passing_through_is_made_room_on_for_it(world):
+    for _ in range(10):
+        world.title()
+    world.set_free(6)
+    world.set_free(KEEP + 20, world.second)
+    world.download("Amber", 10, library=world.second)
+
+    assert world.evicts() == 4
+    row = world.conn.execute("SELECT detail FROM audit_log WHERE action = 'evicted'").fetchone()
+    assert row[0] == "for:Amber"
+
+
+@pytest.mark.parametrize("copied", [False, True], ids=["renamed", "copied"])
+def test_only_a_copy_needs_room_beside_its_own_bytes(world, monkeypatch, copied):
+    monkeypatch.setattr(unwritten, "ROOM_MARGIN", 4 * UNIT)
+    for _ in range(10):
+        world.title()
+    world.download("Amber", 3, copied=copied)
+    if copied:
+        world.imports("Amber", [3])
+    world.set_free(KEEP + 3)
+
+    # The copy is refused with less than 7 free, for its 3 and the 4 it leaves.
+    assert world.evicts() == (2 if copied else 0)
+
+
+# --- From asked for to downloaded ----------------------------------------------------------------
+
+
+class _Indexer:
+    """Offers one release of a film, of so many units."""
+
+    def __init__(self, units: int) -> None:
+        self.units = units
+
+    def search(self, kind, **_):
+        return [
+            NewznabItem(
+                title=OFFERED, guid="g", link="https://dl.example.invalid/get",
+                size=self.units * UNIT, pubdate=NOW - timedelta(hours=3), indexer_id=1,
+                categories=(), grabs=None, tvdbid=None, imdbid=None, tmdbid=None, tvmazeid=None,
+            )
+        ]  # fmt: skip
+
+
+class _Grabber:
+    """Sends what it is given to the client, as the grab that is then on its way."""
+
+    def __init__(self, world: World) -> None:
+        self.world = world
+
+    def grab(self, verdict, ctx, **_):
+        self.world.sent("wanted", ctx.unit.title_id, verdict.candidate.size_bytes)
+        return "wanted"
+
+
+OFFERED = "Glass.Harbour.2020.1080p.BluRay.x264-GRP"
+
+
+@pytest.fixture
+def search(world, monkeypatch):
+    """Ask for a film of so many units, the only one the indexer has; how the search ends."""
+    monkeypatch.setattr(space, "MIN_FREE_AFTER_BYTES", 0)
+    monkeypatch.setattr(specs, "MIN_FREE_AFTER_BYTES", 0)
+    monkeypatch.setattr(line, "GB", UNIT)
+    monkeypatch.setattr(
+        space.os,
+        "statvfs",
+        lambda path: SimpleNamespace(f_bavail=world.free(path) // 512, f_frsize=512),
+    )
+    conn = world.conn
+    profile = conn.execute(
+        "INSERT INTO engine_quality_profiles (name, kind, min_quality, cutoff_quality,"
+        " max_quality) VALUES ('Films', 'movie', 'HDTV-720p', 'Bluray-1080p', 'Bluray-1080p')"
+    ).lastrowid
+    film = store.add_movie(
+        conn, tmdb_id=77, title="Glass Harbour", year=2020, now=ISO, profile_id=profile
+    )
+    store.set_title_path(conn, "movie", film, world.root[world.library], "Glass Harbour (2020)")
+    conn.execute("INSERT INTO engine_indexers (name, base_url, api_key, added_at)"
+                 " VALUES ('one', 'https://one.example.invalid', 'x', ?)", (ISO,))  # fmt: skip
+    conn.commit()
+    runners = []
+
+    def ask(units: int) -> str | None:
+        slot = IndexerSlot(id=1, name="one", client=_Indexer(units))
+        status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: NOW)
+        runner = SearchRunner([slot], status, _Grabber(world), clock=lambda: NOW)
+        runner.start()
+        runners.append(runner)
+        return runner.run_job(search_state.enqueue(conn, Unit("movie", film), "press", ISO))
+
+    yield ask
+    for runner in runners:
+        runner.stop()
+
+
+def test_a_film_too_big_for_the_space_free_is_fetched_and_its_room_made(world, search):
     for _ in range(12):
-        world.title(dice.randint(1, 3))
-    world.set_free(KEEP + 6)
+        world.title()
+    world.set_free(KEEP + 1)
 
-    def begin():
+    assert search(10) == "grabbed"
+    assert world.evicts() == 9
+    write(world.inside / OFFERED / "film.mkv", 10)
+    world.to("wanted", "imported")
+    assert world.free() == KEEP * UNIT
+    assert world.evicts() == 0
+
+
+@pytest.mark.parametrize("why", ["eviction is off", "too few titles could go", "today's limit"])
+def test_a_film_no_room_can_be_made_for_is_not_fetched_and_the_person_is_told_why(
+    world, search, why
+):
+    for _ in range(3 if why == "too few titles could go" else 12):
+        world.title()
+    world.set_free(KEEP + 1)
+    if why == "eviction is off":
+        world.conn.execute("UPDATE settings SET value = 'off' WHERE key = 'eviction_mode'")
+    elif why == "today's limit":
+        for key, value in (("daily_limit_on", "true"), ("daily_limit_gb", "10")):
+            world.conn.execute("DELETE FROM settings WHERE key = ?", (key,))
+            insert_settings(world.conn, **{key: value})
+        world.conn.execute(
+            "INSERT INTO eviction_days (disk_key, day, evicted_bytes) VALUES (?, ?, ?)",
+            (str(world.library), eviction_day(now_utc()), 5 * UNIT),
+        )
+    world.conn.commit()
+
+    assert search(10) == "no_space"
+
+    parts = RuntimeParts(
+        mode="on", connect=lambda: world.conn, runner=None, grabber=None, watcher=None,
+        workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
+    )  # fmt: skip
+    items, *_ = engine_queue(LiveEngine(parts, clock=lambda: NOW), NOW)
+    [card] = [item for item in items if item["title"] == "Glass Harbour"]
+    assert card["search_hint"].startswith("No room on the disk")
+
+
+# --- Any order of things -------------------------------------------------------------------------
+
+
+class _Going:
+    """One download on its way, as the steps still to be done for it, each on real files:
+    ``grow`` a file by so many units, ``move`` or ``delete`` one, and what the engine records."""
+
+    def __init__(self, ref: str, library: Path, units: int) -> None:
+        self.ref, self.library, self.units = ref, library, units
+        self.todo: list[list] = []
+        #: Whether it waits for a person, and so claims its room but moves nothing.
+        self.waits = False
+
+
+class Simulation:
+    """Downloads of every kind, driven at random, and what they truly still need of each disk,
+    worked out from the steps left and never from what mediaman measures."""
+
+    def __init__(self, world: World, dice: random.Random) -> None:
+        self.world, self.dice = world, dice
+        self.on: dict[str, _Going] = {}
+        self.copying: dict[Path, str] = {}
+        self.library_of: dict[Path, tuple[Path, int]] = {}
+        client = world.client
+        base = world.fast.parent
+        where = dice.choice(["", "fast", "media", "beside"])
+        self.inter = base / where / ".inter" if where else None
+        if self.inter:
+            self.inter.mkdir()
+            client.inter = str(self.inter)
+            if dice.random() < 0.4:
+                client.inter, client.hidden = "/not/here", self.inter
+                client.tells = dice.random() < 0.7
+        client.dests = {
+            "mm-movies": world.inside,
+            "mm-films": world.outside,
+            "mm-tv": world.beside / "mm-tv",
+            "mm-anime": world.second / ".mediaman-incoming" / "mm-anime",
+        }
+        for path in client.dests.values():
+            path.mkdir(parents=True, exist_ok=True)
+
+    def mount(self, path: Path) -> Path:
+        tops = (top for tops in self.world.disks.values() for top in tops)
+        return next(top for top in tops if path.is_relative_to(top))
+
+    def __str__(self) -> str:
+        uses = self.world.engine.still_to_write()
+        return f"left {[(g.ref, g.todo) for g in self.on.values()]}, measured {uses}"
+
+    # --- what happens
+
+    def begin(self) -> None:
+        world, dice = self.world, self.dice
         ref, units = f"New {len(world.downloads)}", dice.randint(1, 8)
-        copied = dice.random() < 0.5
-        world.download(ref, units, copied=copied)
-        left[ref] = units
-        writes[ref] = world.folder(ref) / "_unpack" / "film.mkv"
-        if copied:
-            (target,) = world.imports(ref, [units])
-            writes[ref] = target.parent / PART
+        library = dice.choice([world.library, world.library, world.second])
+        category = dice.choice(list(world.client.dests))
+        number = world.download(ref, units, library=library, category=category)
+        going = self.on[ref] = _Going(ref, library, units)
+        name = f"{ref}.1080p-GRP"
+        folder = world.client.dests[category] / name
+        first = self.inter / f"{name}.#{number}" if self.inter else folder
+        archived, film = dice.random() < 0.5, folder / "film.mkv"
+        got = first / ("film.rar" if archived else "film.mkv")
+        steps: list[list] = [["grow", got, units, "archive" if archived else "download"]]
+        if archived:
+            steps += [["grow", folder / "_unpack" / "film.mkv", units, ""]]
+            steps += [["move", folder / "_unpack" / "film.mkv", film], ["delete", got]]
+        elif self.inter and self.mount(got) == self.mount(folder):
+            steps += [["move", got, film]]
+        elif self.inter:
+            steps += [["grow", film, units, ""], ["delete", got]]
+        steps += [["record", "completed"]]
+        into = library / dice.choice(["Shared", "Shared", "Shared", ref])
+        target = into / f"{ref} 0.mkv"
+        if self.mount(folder) == library:
+            steps += [["move", film, target]]
+        else:
+            part = into / f".mediaman-part-{number:08d}"
+            steps += [["plan", film, target], ["room", target], ["grow", part, units, ""]]
+            steps += [["move", part, target], ["delete", film]]
+        going.todo = [*steps, ["record", "imported"]]
 
-    def go_on():
-        if not left:
+    def go_on(self) -> None:
+        if moving := [going for going in self.on.values() if not going.waits]:
+            self._step(self.dice.choice(moving))
+
+    def _step(self, going: _Going) -> None:
+        world, step = self.world, going.todo[0]
+        kind, what = step[0], step[1]
+        if kind == "grow":
+            free = max(world.free(what) // UNIT, 0)
+            # A copy is slow, so others come to wait beside it.
+            most = 2 if PART[:15] in what.name else 6
+            units = min(self.dice.randint(1, most), step[2], free)
+            if units:
+                write(what, units)
+            step[2] -= units
+            if step[3] and going.ref in world.jobs:
+                job = world.jobs[going.ref]
+                world.jobs[going.ref] = replace(job, remaining_bytes=step[2] * UNIT)
+            if step[2]:
+                return
+        elif kind == "move":
+            step[2].parent.mkdir(exist_ok=True)
+            what.rename(step[2])
+            if self.copying.get(going.library) == going.ref:
+                del self.copying[going.library]
+                world.conn.execute(
+                    "UPDATE engine_import_steps SET step = 'verified' WHERE grab_id = ?",
+                    (world.downloads[going.ref],),
+                )
+        elif kind == "delete":
+            what.unlink()
+        elif kind == "record":
+            world.to(going.ref, what)
+        elif kind == "plan":
+            world.conn.execute(
+                "INSERT INTO engine_import_steps (grab_id, source_path, target_path, step,"
+                " updated_at) VALUES (?, ?, ?, 'transferring', ?)",
+                (world.downloads[going.ref], str(what), str(step[2]), ISO),
+            )
+            step[2].parent.mkdir(exist_ok=True)
+            world.to(going.ref, "importing")
+        elif self.copying.get(going.library):
+            return  # one copy at a time on a disk
+        elif world.free(what) < (going.units + 1) * UNIT:
+            # Now and then the client has since taken back that it is finished.
+            why = NO_ROOM if self.dice.random() < 0.7 else f"{NOT_FINISHED} (par FAILURE)"
+            world.to(going.ref, "held", why)
             return
-        ref = dice.choice(list(left))
-        units = min(dice.randint(1, 4), left[ref], max(world.free() // UNIT, 0))
-        if units:
-            write(writes[ref], units)
-            left[ref] -= units
-        if not left[ref]:
-            done = world.library / ref / "0.mkv"
-            done.parent.mkdir(exist_ok=True)
-            writes[ref].rename(done)
-            world.to(ref, "imported")
-            del left[ref]
+        else:
+            self.copying[going.library] = going.ref
+            world.to(going.ref, "importing")
+        going.todo.pop(0)
+        if not going.todo:
+            del self.on[going.ref]
 
-    def cancel():
-        if left:
-            ref = dice.choice(list(left))
-            world.to(ref, "cancelled")
-            writes[ref].unlink(missing_ok=True)
-            del left[ref]
+    def _files(self, going: _Going) -> list[Path]:
+        name = f"{going.ref}.1080p-GRP"
+        tops = [*self.world.client.dests.values(), *([self.inter] if self.inter else [])]
+        found = [f for top in tops for f in top.glob(f"{name}*")]
+        return found + [step[1] for step in going.todo if PART[:15] in str(step[1])]
 
-    def fill():
-        write(ballast, min(dice.randint(1, 3), max(world.free() // UNIT, 0)))
+    def _drop(self, going: _Going) -> None:
+        for path in self._files(going):
+            shutil.rmtree(path) if path.is_dir() else path.unlink(missing_ok=True)
+        self.copying = {k: v for k, v in self.copying.items() if v != going.ref}
+        del self.on[going.ref]
 
-    def free():
-        ballast.unlink(missing_ok=True)
+    def cancel(self) -> None:
+        if self.on:
+            going = self.dice.choice(list(self.on.values()))
+            self._drop(going)
+            self.world.to(going.ref, "cancelled")
 
-    def more():
-        world.title(dice.randint(1, 3))
+    def lose(self) -> None:
+        """The client drops a download, its files with it, and says nothing of it."""
+        early = [g for g in self.on.values() if ["record", "completed"] in g.todo]
+        if early:
+            going = self.dice.choice(early)
+            self._drop(going)
+            self.world.to(going.ref, "held", MISSING)
 
-    def restart():
+    def puzzle(self) -> None:
+        """A finished download waits for a person."""
+        done = [g for g in self.on.values() if g.todo[0][0] == "plan"]
+        if done:
+            going = self.dice.choice(done)
+            going.waits = True
+            self.world.to(going.ref, "held", UNREAD_RUNTIME)
+
+    def solve(self) -> None:
+        for going in self.on.values():
+            if going.waits:
+                going.waits = False
+                self.world.to(going.ref, "completed")
+
+    def fill(self) -> None:
+        library = self.dice.choice([self.world.library, self.world.second])
+        free = max(self.world.free(library) // UNIT, 0)
+        write(library / "other.bin", min(self.dice.randint(1, 3), free))
+
+    def clear(self) -> None:
+        (self.dice.choice([self.world.library, self.world.second]) / "other.bin").unlink(
+            missing_ok=True
+        )
+
+    def title(self) -> None:
+        library = self.dice.choice([self.world.library, self.world.second])
+        free = max(self.world.free(library) // UNIT, 0)
+        if units := min(self.dice.randint(1, 3), free):
+            self.library_of[self.world.title(units, library)] = (library, units)
+
+    def half_evict(self) -> None:
+        if self.world.free() > 3 * UNIT:
+            self.world.half_evicted(2)
+
+    def settle(self) -> None:
+        self.world.ghosts = dict.fromkeys(self.world.ghosts, 0)
+
+    def restart(self) -> None:
         run._unanswered.clear()
-        for ref in left:
-            if writes[ref].name == PART and writes[ref].exists():
-                left[ref] += os.path.getsize(writes[ref]) // UNIT
-        Importer(lambda: world.conn, clock=lambda: ISO).sweep_copies()
+        for going in self.on.values():
+            if going.ref in self.copying.values():
+                if going.todo[0][0] == "grow":
+                    going.todo.pop(0)
+                _, part, target = going.todo[0]
+                going.todo[:0] = [["room", target], ["grow", part, going.units, ""]]
+        self.copying.clear()
+        Importer(lambda: self.world.conn, clock=lambda: ISO).sweep_copies()
 
+    # --- what is true
+
+    def short(self, disk: Path, *, foreseen: bool = False) -> int:
+        """The bytes *disk* lacks: for its keep-free amount once all is done, or for a download
+        to be written at all. *foreseen* leaves out that what is still to be downloaded, only to
+        be unpacked or copied from there, will lie beside what is made of it."""
+        world = self.world
+        after, most = 0, 0
+        for going in self.on.values():
+            now, top = 0, 0
+            grown: dict[Path, int] = {}
+            passing = {step[1] for step in going.todo if step[0] == "delete"}
+            for step in going.todo:
+                kind, path = step[0], step[1]
+                here = kind != "record" and world.disk_of(path) == disk
+                if kind == "grow":
+                    to_come = step[2] * UNIT if here else 0
+                    top = max(top, now + to_come)
+                    if foreseen and step[3] and path in passing:
+                        continue
+                    grown[path] = grown.get(path, 0) + step[2] * UNIT
+                    now += to_come
+                elif kind == "room" and here:
+                    top = max(top, now + (going.units + 1) * UNIT)
+                elif kind == "move":
+                    grown[step[2]] = self._size(path) + grown.get(path, 0)
+                elif kind == "delete" and here and not going.waits:
+                    now -= self._size(path) + grown.get(path, 0)
+            # One whose turn to be copied has not come is looked at again when it does.
+            behind = going.todo[0][0] == "room" and going.library in self.copying
+            after, most = after + now, max(most, 0 if foreseen and behind else top)
+        free = world.free(disk)
+        return max(KEEP * UNIT + after - free - world.ghosts[disk], most - free, 0)
+
+    @staticmethod
+    def _size(path: Path) -> int:
+        return path.stat().st_blocks * 512 if path.exists() else 0
+
+
+@pytest.mark.parametrize("seed", range(2))
+def test_whatever_happens_no_title_goes_that_was_not_needed_and_none_waits_untold(
+    world, monkeypatch, seed
+):
+    dice = random.Random(seed)
+    sim = Simulation(world, dice)
+    libraries = (world.library, world.second)
+    for _ in range(14):
+        sim.title()
+    for library in libraries:
+        world.set_free(KEEP + dice.randint(2, 8), library)
     plays = run._Pass.plays
+    there: list[Path] = []
+    short: dict[Path, int] = {}
+
+    def gone() -> dict[Path, int]:
+        found = dict.fromkeys(libraries, 0)
+        for path in there:
+            if not path.exists():
+                library, units = sim.library_of[path]
+                found[library] += units * UNIT
+        return found
+
+    def look() -> None:
+        """Note the most each disk has been short of since the pass began."""
+        for library, bytes_ in gone().items():
+            short[library] = max(short.get(library, 0), bytes_ + sim.short(library))
 
     def plays_meanwhile(self, candidate):
-        if dice.random() < 0.5:
-            dice.choice([go_on, go_on, cancel, free])()
+        if dice.random() < 0.3:
+            dice.choice([sim.go_on, sim.go_on, sim.cancel])()
+            look()
         return plays(self, candidate)
 
-    monkeypatch.setattr(run._Pass, "plays", plays_meanwhile)
-    evicted = 0
-    for _ in range(30):
-        dice.choice([begin, begin, go_on, go_on, go_on, cancel, fill, free, more, restart])()
-        short = KEEP + sum(left.values()) - world.free() // UNIT
-        gone = world.evicts()
-        evicted += gone
-        assert gone < max(short, 0) + 3, (short, gone)
-        assert gone == 0 or short > 0
-        # What the first pass changed on its way may leave a shortage of its own.
-        monkeypatch.setattr(run._Pass, "plays", plays)
-        world.evicts()
-        assert world.evicts() == 0
+    def passes() -> dict[Path, int]:
+        there[:] = [path for path in sim.library_of if path.exists()]
+        short.clear()
+        look()
+        world.run_pass()
+        return gone()
+
+    often = [sim.go_on] * 9 + [sim.begin] * 3
+    rare = [
+        sim.cancel, sim.lose, sim.puzzle, sim.fill, sim.clear, sim.title, sim.title,
+        sim.half_evict, sim.settle, sim.restart, sim.solve,
+    ]  # fmt: skip
+    for turn in range(60):
+        happened = dice.choice(often + rare)
+        happened()
+        world.now += timedelta(minutes=1)
+        if turn % 9 == 8:
+            sim.settle()
         monkeypatch.setattr(run._Pass, "plays", plays_meanwhile)
-        assert (world.notice(str(world.library)) or ["none"])[0] != "stopped"
-    assert evicted
+        went = passes()
+        monkeypatch.setattr(run._Pass, "plays", plays)
+        said = f"{turn} {happened.__name__}: {went} went, {short} short, {sim}"
+        for library in libraries:
+            assert not went[library] or short[library], said
+            assert not went[library] or went[library] < short[library] + 3 * UNIT, said
+            told = world.notice(str(library)) or world.notice(run.CANNOT_TELL_KEY)
+            assert told is None or told[0] != "stopped", said
+        passes()
+        for library in libraries:
+            told = world.notice(str(library)) or world.notice(run.CANNOT_TELL_KEY)
+            assert told or not sim.short(library, foreseen=True), said
+
+    sim.settle()
+    sim.solve()
+    world.playing = frozenset()
+    world.now += timedelta(hours=1)
+    for _ in range(400):
+        if not sim.on:
+            break
+        sim.go_on()
+        if dice.random() < 0.2:
+            passes()
+    passes()
+    assert not any(passes().values())
+    told = [world.notice(key) for key in (*map(str, libraries), run.CANNOT_TELL_KEY)]
+    # One that cannot land waits for room that no title is left to make.
+    assert not sim.on or any(told), str(sim)
+    for library in libraries:
+        assert not sim.short(library) or any(told)
