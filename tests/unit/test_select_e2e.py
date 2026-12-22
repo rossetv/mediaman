@@ -26,6 +26,7 @@ SETUP = f"{E2E}test_setup.py"
 SETTINGS = [
     SETUP,
     f"{E2E}watch/test_settings_ai.py",
+    f"{E2E}watch/test_settings_doubts.py",
     f"{E2E}watch/test_settings_secrets.py",
     f"{E2E}watch/test_storage_panel.py",
 ]
