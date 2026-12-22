@@ -40,6 +40,7 @@ from mediaman.domain.library.scanner.repository.scheduled_actions import (
 from mediaman.domain.library.scanner.repository.settings import read_delete_allowed_roots_setting
 from mediaman.domain.media_actions.swap import UNDER_WAY
 from mediaman.platform.storage.deletion import paths_deletable
+from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.evicted import not_evicted
 from mediaman.shared.format import normalise_media_type
 from mediaman.shared.settings_reader import get_string_setting
@@ -96,8 +97,9 @@ class DiskFigures:
     """One disk's storage.
 
     ``reclaimable_bytes`` is what evicting the line's evictable titles would free, and none while ``held_by`` says why it cannot be made: "untrusted", "stopped" (free space did
-    not rise after an eviction), "limit" (today's limit has stopped eviction), or "downloads_off" (nothing
-    is evicted while downloads are switched off). With ``would_be`` (eviction off) it is only what would
+    not rise after an eviction), "limit" (today's limit has stopped eviction), "downloads_off" (nothing
+    is evicted while downloads are switched off), or "not_moved_in" (nor while Sonarr or Radarr still
+    holds the library). With ``would_be`` (eviction off) it is only what would
     be reclaimable, and ``available_bytes`` is the whole free space; otherwise what free space
     plus reclaimable leaves above the keep-free amount. ``by_kind`` has movie, tv, anime and
     other, the space on the disk no tracked title holds, which is never reclaimable.
@@ -508,6 +510,8 @@ def _figures(
         held_by: str | None = "untrusted"
     elif cfg.mode != "off" and engine_mode() != "on":
         held_by = "downloads_off"
+    elif library_still_in_arr(conn):
+        held_by = "not_moved_in"
     elif conn.execute(
         "SELECT 1 FROM eviction_notices WHERE disk_key = ? AND kind = 'stopped'", (disk.disk_key,)
     ).fetchone():

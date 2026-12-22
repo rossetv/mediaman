@@ -518,8 +518,11 @@
   /* What is reclaimable and counts towards Available: none with eviction off. */
   function counted() { return idle() ? 0 : stats.storage.reclaimable_bytes; }
 
-  /* The disks said to be left out of the total; with downloads off it is all of them, as the notice says. */
-  function heldDisks() { return stats.storage.disks.filter(function (d) { return d.held_by && d.held_by !== 'downloads_off'; }); }
+  /* The disks said to be left out of the total; with downloads off, or the library not brought in,
+     it is all of them, as the notice says. */
+  function heldDisks() {
+    return stats.storage.disks.filter(function (d) { return d.held_by && d.held_by !== 'downloads_off' && d.held_by !== 'not_moved_in'; });
+  }
 
   function diskOf(key) { return stats.storage.disks.filter(function (d) { return d.key === key; })[0] || null; }
 
@@ -1146,6 +1149,7 @@
 
   var RULES = {
     downloads_off: 'Downloads are off, so nothing is evicted',
+    not_moved_in: 'Nothing is evicted until your library is brought in',
     idle: 'Evicts only when a disk needs room',
     off: 'Automatic eviction is off',
     waiting: 'A download is waiting for space'
@@ -1157,7 +1161,7 @@
     var words = f.state === 'stopped' ? 'Eviction stopped on ' + (f.name || f.disk)
       : f.state === 'limit' ? 'Held by today’s limit on ' + (f.name || f.disk)
       : RULES[f.state] || RULES.idle;
-    rule.setAttribute('data-rule', f.state === 'downloads_off' ? 'off'
+    rule.setAttribute('data-rule', f.state === 'downloads_off' || f.state === 'not_moved_in' ? 'off'
       : RULES[f.state] || f.state === 'stopped' || f.state === 'limit' ? f.state : 'idle');
     say(rule.querySelector('.space__rule-say'), words);
   }
@@ -1339,6 +1343,10 @@
       case 'downloads_off':
         return { look: 'warn', icon: 'i-triangle-exclamation', head: 'Downloads are switched off on this server.',
           rest: ' Nothing is evicted to make room and nothing new is downloaded until they are switched on again.' };
+      case 'not_moved_in':
+        return { look: 'warn', icon: 'i-triangle-exclamation', head: 'Your library hasn’t been brought in yet.',
+          rest: ' Sonarr or Radarr is still set up, so nothing is evicted: they would download it again.',
+          link: ['Bring it in, or remove their settings', '/settings/overview'] };
       case 'off':
         if (where === 'reclaimable') {
           return { look: 'info', icon: 'i-circle-info', head: 'Automatic eviction is off.',
@@ -2710,7 +2718,7 @@
     });
     if (!first) arrived.forEach(growIn);
     var dk0 = diskOf(d.key);
-    markFront(list, makingOn(d.key), first, !!dk0 && ['untrusted', 'stopped', 'downloads_off'].indexOf(dk0.held_by) >= 0);
+    markFront(list, makingOn(d.key), first, !!dk0 && ['untrusted', 'stopped', 'downloads_off', 'not_moved_in'].indexOf(dk0.held_by) >= 0);
     var more = list.nextElementSibling;
     if (more && more.classList.contains('space-more-line')) {
       var shown = {};

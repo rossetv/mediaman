@@ -1197,3 +1197,21 @@ def test_with_downloads_off_the_panel_says_so_and_drops_what_the_last_pass_said(
     assert [n["kind"] for n in stats["notices"]] == ["downloads_off"]
     assert stats["foot"]["state"] == "downloads_off"
     assert stats["storage"]["reclaimable_bytes"] == 0
+
+
+@pytest.mark.parametrize("mode", ["on", "off"])
+def test_while_the_library_is_not_moved_in_nothing_is_reclaimable_or_next_to_go(
+    conn, world, get, mode
+):
+    _film(conn, world, "old-film", 10)
+    insert_settings(conn, radarr_url="http://radarr", radarr_api_key="k")
+    conn.execute("UPDATE settings SET value = ? WHERE key = 'eviction_mode'", (mode,))
+    conn.commit()
+
+    stats = get("/api/dashboard/stats")
+    lines = get("/api/dashboard/reclaimable")
+
+    assert stats["storage"]["reclaimable_bytes"] == 0
+    assert [d["held_by"] for d in stats["storage"]["disks"]] == ["not_moved_in"] * 2
+    assert [n["kind"] for n in stats["notices"]] == ["not_moved_in"]
+    assert lines["disks"] == []

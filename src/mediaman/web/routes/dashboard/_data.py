@@ -31,6 +31,7 @@ from mediaman.domain.library.activity import SAMPLER
 from mediaman.domain.library.activity.sources import PlexSession
 from mediaman.platform.storage import get_aggregate_disk_usage
 from mediaman.platform.storage.disk_reads import media_root_reads
+from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.format import format_bytes
 from mediaman.shared.settings_reader import get_media_path as _get_media_path
 from mediaman.shared.settings_reader import plex_is_configured
@@ -71,6 +72,7 @@ _NOTICE_TABS = {
     "waiting": _BOTH_TABS,
     "off": _BOTH_TABS,
     "downloads_off": _BOTH_TABS,
+    "not_moved_in": _BOTH_TABS,
 }
 
 
@@ -105,10 +107,10 @@ def read_storage(conn: sqlite3.Connection, secret_key: str, cfg: EvictionConfig)
 
 
 def _disk_state(figures: DiskFigures, notice: NoticeRow | None) -> str:
-    """What holds eviction on the disk: downloads_off, untrusted, stopped, limit, making_room,
-    waiting or ok."""
-    if figures.held_by == "downloads_off":
-        return "downloads_off"
+    """What holds eviction on the disk: downloads_off, not_moved_in, untrusted, stopped, limit,
+    making_room, waiting or ok."""
+    if figures.held_by in ("downloads_off", "not_moved_in"):
+        return figures.held_by
     kind = notice.kind if notice else None
     # The notice outlives the disk's reading until the next pass clears it: it stays stopped.
     if not figures.disk.trusted or kind == "untrusted":
@@ -429,6 +431,8 @@ def _notices(
     if cfg.mode != "off" and engine_mode() != "on":
         # Nothing is evicted, so what a pass last said of the disks no longer holds.
         out = [_notice_dict("downloads_off")]
+    elif library_still_in_arr(conn):
+        out = [_notice_dict("not_moved_in")]
     else:
         out = _disk_notices(conn, st, cfg, rows) if st else []
         if st and cfg.mode != "off" and (libraries := libraries_without_folder(conn)):
@@ -444,12 +448,14 @@ def _notices(
 
 
 def _foot(cfg: EvictionConfig, states: dict[str, str], names: dict[str, str]) -> dict[str, Any]:
-    """What the panel's foot says first: off, downloads off, a disk stopped or held, a download
-    waiting, else idle."""
+    """What the panel's foot says first: off, downloads off, the library not moved in, a disk
+    stopped or held, a download waiting, else idle."""
     if cfg.mode == "off":
         return {"state": "off", "disk": None}
     if engine_mode() != "on":
         return {"state": "downloads_off", "disk": None}
+    if "not_moved_in" in states.values():
+        return {"state": "not_moved_in", "disk": None}
     for wanted, name in (
         (("untrusted", "stopped"), "stopped"),
         (("limit",), "limit"),
