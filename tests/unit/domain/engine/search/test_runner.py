@@ -227,9 +227,10 @@ def test_a_press_searches_and_grabs_inside_thirty_seconds():
     # One NZB download, redirects included, ends by its one deadline, plus a read that was
     # already waiting then.
     download = NZB_TIMEOUT_S + NZB_READ_TIMEOUT_S
-    # The search, then grabs started within their budget, the last trying copies within its
+    # The search, what it asks when the first answers hold nothing to take, then grabs started within their budget, the last trying copies within its
     # fetch budget and the last copy downloading.
-    worst = runner_module.DEADLINE_S + runner_module.GRAB_BUDGET_S + FETCH_BUDGET_S + download
+    searching = runner_module.DEADLINE_S + runner_module.FURTHER_S
+    worst = searching + runner_module.GRAB_BUDGET_S + FETCH_BUDGET_S + download
     assert worst <= 30
 
 
@@ -700,7 +701,7 @@ def test_a_search_nobody_pressed_for_leaves_a_fifth_of_the_daily_queries_for_pre
     runner = world.runner(slots, _Grabber(), **FAST)
 
     world.queue("backlog")
-    assert runner.run_next() == "unavailable"
+    assert runner.run_next() is None
     assert indexer.asked == []
     world.queue("press")
     assert runner.run_next() == "grabbed"
@@ -1081,16 +1082,16 @@ def test_another_copy_of_the_same_quality_is_never_a_step_down(world, kept, offe
 
 class _BySeason(_Indexer):
     """Answers a season's query with that season's first episode, after ``delay`` or once
-    every call has reached ``gate``."""
+    every call by an id has reached ``gate``."""
 
     def __init__(self, delay: float = 0.0, gate: threading.Barrier | None = None) -> None:
         super().__init__()
         self.delay = delay
         self.gate = gate
 
-    def search(self, kind, *, season=None, **_):
+    def search(self, kind, *, ids=None, season=None, **_):
         self.asked.append((season, None, True))
-        if self.gate is not None:
+        if self.gate is not None and ids:
             self.gate.wait()
         else:
             time.sleep(self.delay)

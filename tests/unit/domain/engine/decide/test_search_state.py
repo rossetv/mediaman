@@ -52,6 +52,22 @@ def test_a_search_is_claimed_by_priority_then_age(conn, movies):
     assert [_claimed_title(conn, T3) for _ in range(4)] == [b, c, a, None]
 
 
+def test_an_old_backlog_search_takes_turns_with_newer_ones_that_rank_higher(conn, movies):
+    old, first, second = movies
+    search_state.enqueue(conn, Unit("movie", old), "backlog", "2026-02-28T23:00:00+00:00")
+    search_state.enqueue(conn, Unit("movie", first), "new_episode", T0)
+    search_state.enqueue(conn, Unit("movie", second), "new_episode", T0)
+    assert [_claimed_title(conn, t) for t in (T1, T2, T3)] == [first, old, second]
+
+
+def test_a_search_put_off_to_a_later_time_waits_for_it_unless_asked_for_sooner(conn, movies):
+    later, sooner = (Unit("movie", m) for m in movies[:2])
+    for unit in (later, sooner):
+        search_state.enqueue(conn, unit, "backlog", T3)
+    search_state.enqueue(conn, sooner, "retry", T1)
+    assert [_claimed_title(conn, t) for t in (T1, T2, T3)] == [movies[1], None, movies[0]]
+
+
 def test_asking_again_keeps_one_waiting_search_and_a_press_lifts_it(conn, movies):
     unit = Unit("movie", movies[0])
     first = search_state.enqueue(conn, unit, "backlog", T0)

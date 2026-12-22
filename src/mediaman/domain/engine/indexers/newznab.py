@@ -19,6 +19,8 @@ import logging
 import re
 import socket
 import threading
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -48,6 +50,12 @@ NZB_READ_TIMEOUT_S = 3.0
 NZB_TIMEOUT_S = 6.0
 
 _NS_NEWZNAB = "{http://www.newznab.com/DTD/2010/feeds/attributes/}"
+
+#: How long capabilities that search by no id are trusted: an indexer that is half up can answer
+#: that way for a while.
+_POOR_CAPS_KEPT_S = 3600.0
+#: How long a search waits for them to be asked for again.
+_CAPS_AGAIN_TIMEOUT_S = 2.0
 
 _TV_CATEGORIES = (5000, 5010, 5020, 5030, 5040, 5045, 5050, 5060, 5090)
 _MOVIE_CATEGORIES = (2000, 2010, 2020, 2030, 2040, 2045, 2050, 2060, 2070, 2080)
@@ -141,6 +149,15 @@ class NewznabItem:
     imdbid: str | None
     tmdbid: int | None
     tvmazeid: int | None
+
+
+class NewznabPage(list[NewznabItem]):
+    """The posts of one answer to a search."""
+
+    #: Where the next page starts; None when this one is the last.
+    next_offset: int | None = None
+    #: Whether one of the title's ids was asked for, not its name.
+    by_id: bool = False
 
 
 def _int(value: str | None) -> int | None:
@@ -305,25 +322,51 @@ def _http_timeout(seconds: float | None) -> tuple[float, float] | None:
 
 
 class NewznabClient:
-    def __init__(self, config: NewznabConfig, *, http: SafeHTTPClient | None = None) -> None:
+    def __init__(
+        self,
+        config: NewznabConfig,
+        *,
+        http: SafeHTTPClient | None = None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
         self._config = config
         self._http = http or _IndexerHTTPClient(config.base_url.rstrip("/"))
+        self._clock = clock
         self._caps: NewznabCaps | None = None
+        #: When to ask for the capabilities again; None while they are good.
+        self._caps_again: float | None = None
         self._caps_lock = threading.Lock()
 
+    def _caps_due(self) -> bool:
+        return self._caps_again is not None and self._clock() >= self._caps_again
+
     def caps(self, *, timeout: float | None = None) -> NewznabCaps:
-        if self._caps is None:
+        if self._caps is None or self._caps_due():
             # A search sends its queries at once: one of them asks, and the rest wait for it.
             if not self._caps_lock.acquire(timeout=-1 if timeout is None else timeout):
                 raise NewznabIndexerError(
                     f"{self._config.name}: no answer from the indexer (timed out)", 0
                 )
             try:
-                if self._caps is None:
-                    self._caps = _parse_caps(self._get_xml({"t": "caps"}, timeout))
+                if self._caps is None or self._caps_due():
+                    caps = self._ask_caps(self._caps, timeout)
+                    poor = caps.tv_search.isdisjoint(_TV_ID_ORDER) or caps.movie_search.isdisjoint(
+                        _MOVIE_ID_ORDER
+                    )
+                    self._caps = caps
+                    self._caps_again = self._clock() + _POOR_CAPS_KEPT_S if poor else None
             finally:
                 self._caps_lock.release()
         return self._caps
+
+    def _ask_caps(self, known: NewznabCaps | None, timeout: float | None) -> NewznabCaps:
+        """The capabilities the indexer gives now, or *known* when it gives none."""
+        if known is None:
+            return _parse_caps(self._get_xml({"t": "caps"}, timeout))
+        try:
+            return _parse_caps(self._get_xml({"t": "caps"}, _CAPS_AGAIN_TIMEOUT_S))
+        except (NewznabError, SafeHTTPRateLimited):
+            return known
 
     def search(
         self,
@@ -337,7 +380,7 @@ class NewznabClient:
         offset: int = 0,
         limit: int = 100,
         timeout: float | None = None,
-    ) -> list[NewznabItem]:
+    ) -> NewznabPage:
         """Search the indexer. *timeout* is the longest to wait on each HTTP call (the read
         timeout, which a server dripping bytes can outlast)."""
         caps = self.caps(timeout=timeout)
@@ -374,7 +417,9 @@ class NewznabClient:
             if episode is not None and "ep" in mode:
                 params["ep"] = str(episode)
 
-        return self._items(params, kind, categories, offset, limit, timeout)
+        page = self._items(params, kind, categories, offset, limit, timeout)
+        page.by_id = usable is not None
+        return page
 
     def rss(
         self, categories: list[int] | None = None, *, limit: int = 100, offset: int = 0
@@ -409,7 +454,7 @@ class NewznabClient:
         offset: int,
         limit: int,
         timeout: float | None = None,
-    ) -> list[NewznabItem]:
+    ) -> NewznabPage:
         if categories is None:
             categories = list(
                 {
@@ -426,7 +471,14 @@ class NewznabClient:
             "extended": "1",
         }
         root = self._get_xml(params, timeout)
-        return [self._parse_item(el) for el in root.iter("item")]
+        page = NewznabPage(self._parse_item(el) for el in root.iter("item"))
+        # Some indexers send fewer than were asked for and say how many there are in all.
+        response = next(root.iter(f"{_NS_NEWZNAB}response"), None)
+        total = _int(response.get("total")) if response is not None else None
+        read = offset + len(page)
+        if page and (len(page) >= limit or (total or 0) > read):
+            page.next_offset = read
+        return page
 
     def _get_xml(self, params: dict[str, str], timeout: float | None = None) -> Element:
         resp = self._get(

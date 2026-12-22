@@ -33,6 +33,9 @@ FAILED = "failed"
 MAX_INTERRUPTIONS = 3
 
 
+#: How a search ends that the indexers' daily limits stopped. It was never made: it counts as no
+#: search.
+DAILY_LIMIT = "daily_limit"
 #: How a search ends that found a release only want of room kept out.
 NO_SPACE = "no_space"
 
@@ -66,7 +69,8 @@ def enqueue(
     """Queue a search for ``unit`` and return its job id.
 
     When one is already waiting for the unit, that job is returned instead, taking this
-    reason and priority when they rank higher.
+    reason and priority when they rank higher. One with a *now* still to come waits until then,
+    or until it is asked for with a higher priority.
     """
     if reason not in SEARCH_REASONS:
         raise ValueError(f"unknown search reason: {reason!r}")
@@ -89,8 +93,9 @@ def enqueue(
         if priority > row["priority"]:
             conn.execute(
                 "UPDATE engine_search_jobs SET reason = ?, priority = ?,"
-                " requested_by = COALESCE(?, requested_by) WHERE id = ?",
-                (reason, priority, requested_by, row["id"]),
+                " requested_by = COALESCE(?, requested_by), created_at = MIN(created_at, ?)"
+                " WHERE id = ?",
+                (reason, priority, requested_by, now, row["id"]),
             )
         return int(row["id"])
 
@@ -152,6 +157,10 @@ def claim_next(conn: sqlite3.Connection, now: str) -> sqlite3.Row | None:
     Searches for what is evicted or no longer wanted are closed on the way, unstarted, as is
     the sweep's for a title no upgrade would be sent for now: one closed unrun does not count
     as a search, so the sweep comes back to it.
+
+    A backlog's search left waiting from before today (UTC) goes next after each search of a
+    higher rank, a person's aside: where the daily limits let few run, new episodes would else
+    use them up day after day.
     """
     # Before the transaction: it reads disks.
     passed_over = _passed_over(conn, datetime.fromisoformat(now))
@@ -159,7 +168,18 @@ def claim_next(conn: sqlite3.Connection, now: str) -> sqlite3.Row | None:
         while True:
             job: sqlite3.Row | None = conn.execute(
                 "SELECT * FROM engine_search_jobs WHERE started_at IS NULL"
-                " AND finished_at IS NULL ORDER BY priority DESC, created_at, id LIMIT 1"
+                " AND finished_at IS NULL AND created_at <= :now"
+                " ORDER BY priority >= :press DESC,"
+                " (priority = :backlog AND created_at < :today AND (SELECT priority"
+                " FROM engine_search_jobs WHERE started_at IS NOT NULL"
+                " ORDER BY started_at DESC, id DESC LIMIT 1) > :backlog) DESC,"
+                " priority DESC, created_at, id LIMIT 1",
+                {
+                    "now": now,
+                    "today": now[: len("YYYY-MM-DD")],
+                    "press": PRIORITIES["press"],
+                    "backlog": PRIORITIES["backlog"],
+                },
             ).fetchone()
             if job is None:
                 return None
@@ -315,15 +335,22 @@ def _window_start(conn: sqlite3.Connection, unit: Unit) -> datetime | None:
 
 def search_progress(conn: sqlite3.Connection, unit: Unit) -> SearchProgress:
     """The searches for a movie, or a season (with those for the whole show), since the unit
-    was last grabbed or its failures reset. A search closed unstarted does not count."""
+    was last grabbed or its failures reset. A search closed unstarted does not count, nor one
+    the daily limits stopped."""
     season = _season_param(unit)
     start = _window_start(conn, unit)
     jobs = conn.execute(
         "SELECT created_at, started_at FROM engine_search_jobs WHERE kind = ? AND title_id = ?"
         " AND (season_number IS ? OR season_number IS NULL)"
-        " AND NOT (started_at IS NULL AND finished_at IS NOT NULL)"
+        " AND NOT (started_at IS NULL AND finished_at IS NOT NULL) AND outcome IS NOT ?"
         " AND (? IS NULL OR created_at > ?)",
-        (unit.kind, unit.title_id, season, *(2 * [None if start is None else start.isoformat()])),
+        (
+            unit.kind,
+            unit.title_id,
+            season,
+            DAILY_LIMIT,
+            *(2 * [None if start is None else start.isoformat()]),
+        ),
     ).fetchall()
     asked, started = [], []
     for job in jobs:
