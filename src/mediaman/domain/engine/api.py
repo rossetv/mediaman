@@ -634,6 +634,17 @@ class Engine(Protocol):
 
     def health(self) -> Health: ...
 
+    def indexer_answered(
+        self, indexer_id: int, reason: str | None = None, retry_after: float | None = None
+    ) -> None:
+        """Keep how a check of an indexer went where its searches are kept: *reason* is why
+        it failed, None for a pass. *retry_after* is the wait a rate limit asked for."""
+        ...
+
+    def client_read_at(self) -> datetime | None:
+        """When the download client's queue was last read; None before the first read."""
+        ...
+
     def episodes(self, key: TitleKey, season: int | None = None) -> tuple[EpisodeState, ...]:
         """Each episode of the show, or of one season, by season and number. ValueError for a
         movie."""

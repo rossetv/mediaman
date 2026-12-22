@@ -542,6 +542,14 @@ class FakeEngine:
     def carry_over(self) -> None:
         """The fake keeps no row by another app's id."""
 
+    def indexer_answered(
+        self, indexer_id: int, reason: str | None = None, retry_after: float | None = None
+    ) -> None:
+        """The fake keeps no status of an indexer."""
+
+    def client_read_at(self) -> datetime | None:
+        return None
+
     def cancel(self, ref: str) -> None:
         grab = self._stoppable(ref)
         del self._grabs[ref]

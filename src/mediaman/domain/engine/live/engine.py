@@ -18,7 +18,7 @@ import sqlite3
 import threading
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING
 
 from mediaman.domain.engine import api
@@ -325,6 +325,16 @@ class LiveEngine:
         return grabber.grab(verdict, ctx, origin="press", replace_existing=replace_existing)
 
     # --- Downloads ----------------------------------------------------------------
+
+    def indexer_answered(
+        self, indexer_id: int, reason: str | None = None, retry_after: float | None = None
+    ) -> None:
+        self._parts.indexer_status.answered(indexer_id, reason, retry_after)
+
+    def client_read_at(self) -> datetime | None:
+        watcher = self._parts.watcher
+        read = None if watcher is None else watcher.last_read()
+        return None if read is None else datetime.fromtimestamp(read[1], UTC)
 
     def carry_over(self) -> None:
         if self._parts.mode != "on":

@@ -25,7 +25,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import cast
 
@@ -105,6 +105,10 @@ class RuntimeParts:
     slots: dict[int, IndexerSlot]
     reload_indexers: Callable[[], None] = _nothing
     reread_tmdb: Callable[[], None] = _nothing
+    #: The indexers' failures, rests and counts, as the searches keep them.
+    indexer_status: IndexerStatusService = field(
+        default_factory=lambda: IndexerStatusService(DbStatusStore())
+    )
 
 
 class _Stopped(Exception):
@@ -303,6 +307,7 @@ class Runtime:
             mapper=mapper,
             slots=slots,
             reload_indexers=reload_indexers,
+            indexer_status=status,
             reread_tmdb=lambda: self._read_tmdb(self._connect()),
         )
 

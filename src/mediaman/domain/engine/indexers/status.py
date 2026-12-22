@@ -150,8 +150,10 @@ class IndexerStatusService:
             level = st.escalation_level
             initial = st.initial_failure
             escalate = True
+            if level == 0 or st.failure_count == 0:
+                initial = now  # the first failure of this outage
             if level == 0:
-                initial, level, escalate = now, 1, False
+                level, escalate = 1, False
             in_startup = self._started + _STARTUP_GRACE > now
             if escalate and not in_startup:
                 level = min(_MAX_LEVEL, level + 1)
@@ -193,6 +195,36 @@ class IndexerStatusService:
         else:  # also inf and nan
             hold = _MAX_RATE_LIMIT_HOLD
         self.record_failure(indexer_id, "rate limited", minimum_backoff=hold)
+
+    def answered(
+        self, indexer_id: int, reason: str | None = None, retry_after: float | None = None
+    ) -> None:
+        """Count the query a check asked and keep how it went: *reason* is why it failed, as
+        a search keeps it, and None for a pass, which ends every failure and rest."""
+        self.record_query(indexer_id)
+        if reason is None:
+            self.clear(indexer_id)
+        elif reason == "rate limited":
+            self.record_rate_limited(indexer_id, retry_after)
+        else:
+            self.record_failure(indexer_id, reason)
+
+    def clear(self, indexer_id: int) -> None:
+        """Forget every failure and rest; the day's counts stay."""
+        with self._lock:
+            st = self.get(indexer_id)
+            self._store.put(
+                indexer_id,
+                replace(
+                    st,
+                    escalation_level=0,
+                    failure_count=0,
+                    initial_failure=None,
+                    most_recent_failure=None,
+                    disabled_until=None,
+                    last_failure_reason=None,
+                ),
+            )
 
     def record_query(self, indexer_id: int) -> None:
         with self._lock:
