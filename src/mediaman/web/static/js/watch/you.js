@@ -6,9 +6,10 @@
  *   MM.you.close()               a Promise of whether the pane goes (false: kept for unsaved changes)
  *   MM.you.up()                  one view back within a section that has views of its own
  *   MM.you.retitle()             the bar again, once such a view knows its name
- *   MM.you.guard(group, {dirty(from, to), discard(), title, body})
+ *   MM.you.guard(group, {dirty(from, to), discard(to), title, body})
  *                                asked before every way out of a view of the group; *to* is the
- *                                path it goes to, null when the pane closes or the page is left
+ *                                path it goes to, null when the pane closes or the page is left.
+ *                                *title* and *body* are words, or give them for *to*
  *   MM.you.insert(html)          puts a group's fragment in the pane and gives back its root
  *   mm:you-shown, mm:you-hidden  on document, with detail {group, view}, view being the path
  *   MMTaste.openCheckin({from, at})
@@ -38,11 +39,12 @@
     'profile/notifications', 'profile/audio', 'profile/subtitles', 'profile/subtitles/language', 'profile/taste',
     'history', 'settings', 'settings/overview', 'settings/general', 'settings/libraries', 'settings/cleanup',
     'settings/integrations', 'settings/tvs', 'settings/users',
-    'settings/indexers', 'settings/clients', 'settings/files', 'settings/engine',
+    'settings/downloading', 'settings/files',
     'settings/integrations/plex', 'settings/integrations/email', 'settings/integrations/ai',
     'settings/integrations/tmdb', 'settings/integrations/omdb', 'settings/integrations/docker'];
   // Quality & Files' views below its own: the ids in them are the server's, or a draft's.
   var FILES_VIEW = /^settings\/files(\/turned)?\/(library-[\w-]{1,64}|rules-\d+)$|^settings\/files\/(new|doubts|turned|paths)$/;
+  var DOWNLOADING_VIEW = /^settings\/downloading\/(indexer-(new|\d{1,18})|nzbget|library-(movie|tv|anime))$/;
   var H_KEYS = ['q', 'user', 'action', 'title', 'since', 'until', 'date', 'page', 'event'];
   var PAGES = { profile: '/account', history: '/history', settings: '/settings' };
   var TITLES = { profile: 'Profile', history: 'History', settings: 'Settings' };
@@ -94,19 +96,23 @@
   function group(p) { return p.split('/')[0]; }
   // Old addresses of sections that moved: each AI provider had a card of its own and both are
   // the AI card now; the weekly email's section is a card in Users; Email lives with the Notification
-  // settings; quality profiles and media management are one section.
+  // settings; quality profiles and media management are one section, and indexers, download
+  // clients and the engine's checks another.
   var MOVED = {
     'settings/integrations/openai': 'settings/integrations/ai',
     'settings/integrations/anthropic': 'settings/integrations/ai',
     'settings/newsletter': 'settings/users',
     'profile/email': 'profile/notifications',
     'settings/profiles': 'settings/files',
-    'settings/media': 'settings/files'
+    'settings/media': 'settings/files',
+    'settings/indexers': 'settings/downloading',
+    'settings/clients': 'settings/downloading',
+    'settings/engine': 'settings/downloading'
   };
   function clean(p) {
     p = String(p || '').replace(/^\/+|\/+$/g, '');
     p = MOVED[p] || p;
-    return PATHS.indexOf(p) === -1 && !FILES_VIEW.test(p) ? 'profile' : p;
+    return PATHS.indexOf(p) === -1 && !FILES_VIEW.test(p) && !DOWNLOADING_VIEW.test(p) ? 'profile' : p;
   }
   function allowed(p) { return admin || group(p) !== 'settings'; }
   function wide() { return wideMq.matches; }
@@ -114,7 +120,8 @@
   /* The place above within a section that has views of its own, else null. */
   function above(p) {
     var x = p.split('/');
-    return section(p) === 'files' && x.length > 2 ? x.slice(0, -1).join('/') : null;
+    var own = section(p) === 'files' || section(p) === 'downloading';
+    return own && x.length > 2 ? x.slice(0, -1).join('/') : null;
   }
   function depth(p) {
     if (group(p) === 'profile') return p.split('/').length - 1;
@@ -211,15 +218,16 @@
     var g = openNow && path ? guards[group(path)] : null;
     if (!g || !g.dirty(path, to)) return true;
     if (asking) return asking;
+    function words(said) { return typeof said === 'function' ? said(to) : said; }
     asking = window.UIFeedback.confirm({
-      title: g.title || 'Discard unsaved changes?',
-      body: g.body || '',
+      title: words(g.title) || 'Discard unsaved changes?',
+      body: words(g.body) || '',
       confirmLabel: 'Discard',
       confirmVariant: 'danger',
       cancelLabel: 'Keep editing'
     }).then(function (yes) {
       asking = null;
-      if (yes) g.discard();
+      if (yes) g.discard(to);
       return yes;
     });
     return asking;
@@ -397,8 +405,8 @@
 
   function titleOf(p) {
     var v = ready[group(p)] ? viewOf(p) : null;
-    var files = window.MM.settings && window.MM.settings.files;
-    if (v && files && above(p) && !wide()) return files.title(p);
+    var frame = above(p) && window.MM.settings && window.MM.settings[section(p)];
+    if (v && frame && !wide()) return frame.title(p);
     // A section stands alone on a narrow pane, so it is named; beside the list, the pane is Settings.
     var sec = v && section(p) && !wide() ? v.querySelector('.stx-sec[data-sec="' + section(p) + '"]') : null;
     return (sec && sec.getAttribute('data-title')) || (v && v.getAttribute('data-title')) || TITLES[group(p)];

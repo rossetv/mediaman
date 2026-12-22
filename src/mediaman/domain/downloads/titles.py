@@ -26,8 +26,8 @@ from mediaman.domain.downloads.space import Space
 from mediaman.domain.downloads.strip import HOLD_S, STUCK_AFTER_SEARCHES
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
-    CLIENT_NOT_ANSWERING,
     CLIENT_PAUSED,
+    MAYBE_ANOTHER,
     NO_ROOM,
     Engine,
     EngineError,
@@ -75,7 +75,7 @@ State = Literal[
 #: What a button of a row does; a row's ``can`` names only what would work now.
 Press = Literal["stop", "another", "smaller", "resume", "look", "room", "remove", "clear", "forget"]
 Kind = Literal["film", "show"]
-Stuck = Literal["room", "paused", "other", "admin"]
+Stuck = Literal["room", "disk", "paused", "other", "admin"]
 
 _GROUPS: tuple[Group, ...] = get_args(Group)
 # Within "way": what moves, then what waits. A viewer's stuck title stands here too.
@@ -92,7 +92,7 @@ _WAY: tuple[State, ...] = (
 )
 _SEARCHED: frozenset[State] = frozenset({"searching", "stuck", "given_up"})
 # Which of a title's stuck parts speaks for it: what only a person can put right first.
-_STUCK: tuple[Stuck, ...] = ("other", "room", "paused")
+_STUCK: tuple[Stuck, ...] = ("other", "room", "disk", "paused")
 
 _STATUS_STATES: Mapping[QueueStatus, State] = {
     QueueStatus.DOWNLOADING: "downloading",
@@ -110,9 +110,11 @@ _TOLD = {
         "none_taken",
         "unnamed_packs",
         "no_space",
+        "unsure_no_space",
         "daily_limit",
         "unavailable",
         "client_busy",
+        "library_away",
         "not_fetched",
         "failed",
         "another",
@@ -122,14 +124,16 @@ _TOLD = {
 # is why: it goes on by itself once the server answers.
 _NOT_SENT = "client_busy"
 _HELD_UP = "news_server"
-# The same of a try for another copy that is over.
+# What is told while a copy that was found waits for a person to say whether it is the title's.
+_IN_DOUBT = "maybe_another"
+# The same as ``_TOLD`` of a try for another copy that is over.
 _TRIED = (
     _TOLD
     | dict.fromkeys(
         ("none_found", "none_taken", "unnamed_packs", "nothing_wanted", "not_wanted"),
         "none_better",
     )
-    | {"error": "unavailable"}
+    | {"error": "unavailable", _IN_DOUBT: _IN_DOUBT}
 )
 
 # The fields every row has, and those a viewer's may have besides ``stuck``.
@@ -289,7 +293,7 @@ def _download_part(
     stuck: Stuck | None = None
     why = ""
     if state == "needs_attention":
-        stuck = "room" if q.attention == NO_ROOM else "other"
+        stuck = "room" if q.attention == NO_ROOM else "disk" if q.disk_away else "other"
         why = "" if stuck == "room" else q.attention
     # While the whole client is paused, none is paused by itself.
     elif state == "paused" and outage != "paused":
@@ -325,6 +329,8 @@ def _search_part(
         "given_up" if q.gave_up else "stuck" if q.searches >= STUCK_AFTER_SEARCHES else "searching"
     )
     told = _HELD_UP if server_down and q.outcome == _NOT_SENT else _TOLD.get(q.outcome, "")
+    if q.attention == MAYBE_ANOTHER and told not in (_HELD_UP, "another", "library_away"):
+        told = _IN_DOUBT
     part = Part(
         state=state,
         episodes=q.episodes,
@@ -678,7 +684,7 @@ def _episodes(
         e.number
         for p in row.parts
         # A download that waits for a person brings nothing yet.
-        if p.download is not None and p.stuck not in ("other", "room")
+        if p.download is not None and p.stuck not in ("other", "room", "disk")
         for e in p.episodes
         if e.season == season
     }
@@ -817,9 +823,14 @@ def _outage(response: DownloadsResponse) -> str:
     said = response["outage"]
     if response["unreachable"]:
         return {DOWNLOADS_OFF: "off", STARTING: "starting"}.get(said, "engine")
-    if CLIENT_NOT_ANSWERING in said:
-        return "client"
-    return "paused" if CLIENT_PAUSED in said else ""
+    if CLIENT_PAUSED in said:
+        return "paused"
+    from mediaman.domain.engine import news_server
+
+    if news_server.PROBLEM in said:
+        return "news_server"
+    # Whatever else the queue names leaves nothing downloading: see its ``_CLIENT_DOWN``.
+    return "client" if said else ""
 
 
 def _room_of(
@@ -875,6 +886,10 @@ def _tried(conn: sqlite3.Connection, now: datetime) -> list[tuple[TitleKey, str,
     found = []
     for r in state.replacements_asked_again(conn, (now - _TRIED_FOR).isoformat()):
         said = search_state.other_copy(conn, r["kind"], r["tmdb_id"]) or ""
+        if _TRIED.get(said) == "none_better" and search_state.keeps_in_doubt(
+            conn, r["kind"], r["tmdb_id"]
+        ):
+            said = _IN_DOUBT
         found.append((TitleKey(r["kind"], r["tmdb_id"]), r["title"], said))
     return found
 
@@ -1046,7 +1061,7 @@ def _tell(
     if item["group"] == "needs":
         seen["group"] = "way"
     if "stuck" in item and "part" not in item:
-        seen["stuck"] = "room" if item["stuck"] == "room" else "admin"
+        seen["stuck"] = item["stuck"] if item["stuck"] in ("room", "disk") else "admin"
     done = item["state"] in ("almost_ready", "ready")
     seen["can"] = ["forget"] if mine and not done else []
     return cast(Item, seen)
@@ -1089,10 +1104,15 @@ def answer(
     """The body of GET /api/downloads: what *username* may see of the list."""
     found = built(conn, secret_key)
     outage = found.outage if admin or not found.outage else "unavailable"
+    stops: Sequence[str] = found.response.get("stops", ())
+    if not admin:
+        # That something is stopped, never which.
+        stops = ["unavailable"] if stops and not outage else []
     body: dict[str, object] = {
         "ok": True,
         "admin": admin,
         "outage": outage or None,
+        "stops": list(stops),
         "setup": setup_note(conn, "admin" if admin else "viewer") or "",
         "items": items(conn, found, username, admin=admin),
     }

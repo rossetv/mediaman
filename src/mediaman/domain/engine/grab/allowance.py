@@ -15,9 +15,10 @@ from collections.abc import Callable, Collection
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
-from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES
-from mediaman.domain.engine.decide.types import Unit
-from mediaman.domain.engine.state import TRIED_ANOTHER, cancel_grab
+from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES, unsure
+from mediaman.domain.engine.decide.types import Candidate, TitleContext, Unit
+from mediaman.domain.engine.library import presence
+from mediaman.domain.engine.state import LET_GO_SQL, TRIED_ANOTHER, cancel_grab
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.disks import library_disks
 from mediaman.domain.eviction.incoming import _by_path
@@ -63,14 +64,39 @@ def held_back(
         return None
     if not size:
         return "its size is not known"
-    if size > (_rooms(conn).for_title(unit) or 0):
+    if size > (spare_room(conn, unit) or 0):
         return "it would leave a disk it goes through too little free space"
     return None
 
 
+def spare_room(conn: sqlite3.Connection, unit: Unit) -> int | None:
+    """The size of the largest release of the title that no other title would go for; None without
+    a library folder."""
+    return _rooms(conn).for_title(unit)
+
+
+def room_for(
+    conn: sqlite3.Connection, ctx: TitleContext, free: int | None
+) -> Callable[[Candidate], int | None]:
+    """Tells how much a release for *ctx* may count on: all that is *free*, or for one that may be
+    another title's only what no title would go for. The disks are read once, and only for such
+    a one."""
+    spare: list[int] = []
+
+    def room(candidate: Candidate) -> int | None:
+        if free is None or not unsure(candidate, ctx):
+            return free
+        if not spare:
+            spare.append((spare_room(conn, ctx.unit) or 0) + MIN_FREE_AFTER_BYTES)
+        return min(free, spare[0])
+
+    return room
+
+
 def sweep_passes_over(conn: sqlite3.Connection, now: datetime) -> Callable[[Unit], bool]:
     """Tells whether the sweep is to leave a unit be, since no upgrade would be sent for it now:
-    a disk it would go through has no space to spare, or too many of its copies have failed lately."""
+    a disk it would go through is away or has no space to spare, or too many of its copies have
+    failed lately."""
     rooms = _rooms(conn)
 
     def passes_over(unit: Unit) -> bool:
@@ -92,7 +118,7 @@ def kept_enough(conn: sqlite3.Connection, unit: Unit) -> frozenset[int]:
 
     rows = conn.execute(
         "SELECT COALESCE(i.episode_id, i.movie_id) AS slot,"
-        f" g.origin = 'upgrade' AND g.asked = 1 AND ({KEPT_SQL}"
+        f" g.origin = 'upgrade' AND g.asked = 1 AND ({KEPT_SQL} OR {LET_GO_SQL}"
         "  OR g.state = 'failed' AND COALESCE(g.last_error, '') = ?) AS part,"
         " g.state = 'imported' OR g.priority = ? OR COALESCE(g.last_error, '') LIKE ? AS begins"
         " FROM engine_grabs g JOIN engine_grab_items i ON i.grab_id = g.id"
@@ -122,7 +148,7 @@ def _failing_seasons(conn: sqlite3.Connection, unit: Unit, now: datetime) -> set
         " JOIN engine_grab_items i ON i.grab_id = g.id"
         " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
         " WHERE g.kind = ? AND g.title_id = ? AND g.origin = 'upgrade' AND g.asked = 0"
-        f" AND (g.state = 'failed' AND g.our_fault = 0 OR {KEPT_SQL})"
+        f" AND (g.state = 'failed' AND g.our_fault = 0 OR {KEPT_SQL} OR {LET_GO_SQL})"
         " AND g.client_job_id IS NOT NULL"
         " AND g.state_since > COALESCE((SELECT a.reset_at FROM engine_wanted_attempts a"
         "  WHERE a.kind = g.kind AND a.title_id = g.title_id"
@@ -188,7 +214,12 @@ def note_waiting(conn: sqlite3.Connection) -> None:
     disks, so it is noted as searches are queued and not each time it is asked."""
     roots = conn.execute("SELECT path, kind FROM engine_root_folders ORDER BY id").fetchall()
     rooms = _rooms(conn) if roots else None
-    full = [row["path"] for row in roots if rooms and rooms.into(row["path"], row["kind"]) <= 0]
+    away = presence.away(conn)  # told of as that, and not as full
+    full = [
+        row["path"]
+        for row in roots
+        if row["path"] not in away and rooms and rooms.into(row["path"], row["kind"]) <= 0
+    ]
     if json.dumps(full) != json.dumps(upgrades_waiting(conn)):
         with conn:
             conn.execute(

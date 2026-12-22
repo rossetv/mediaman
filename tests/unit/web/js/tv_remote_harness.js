@@ -74,6 +74,7 @@ async function page(opts = {}) {
   const doc = makeDocument();
   if (opts.player) parse(doc, '<div id="player"></div>', doc.body);
   parse(doc, TEMPLATE, doc.body);
+  if (opts.admin) doc.body.setAttribute('data-admin', '');
   if (opts.me) doc.querySelector('#tv-mini').setAttribute('data-me', opts.me);
   doc.hidden = false;
   let clock = 1e12;
@@ -898,6 +899,16 @@ function moving(p) {
 }
 
 const scenarios = {
+  // Back over a question of the page's own, with the remote shut and then with it open.
+  async backOverAQuestion() {
+    const p = await page();
+    p.pageState.confirmHeld = true;
+    const ask = async () => { p.win.UIFeedback.confirm({}); p.history.pushState({}); await p.step(-1); return !!p.pageState.answer; };
+    const shut = await ask();
+    await p.open();
+    await p.step(-1);
+    return { shut, open: !!p.pageState.answer };
+  },
   // A click with no press before it, as some screen readers send, acts once the card has settled.
   async unpressed() {
     const p = await page();
@@ -2093,7 +2104,7 @@ const scenarios = {
   },
   async failed() {
     const out = {};
-    for (const error of ['unplayable_dolby_vision_5', 'unreachable', 'cut_off', 'not_coming', 'tv', 'track_unavailable']) {
+    for (const error of ['unplayable_dolby_vision_5', 'another_title', 'unreachable', 'cut_off', 'not_coming', 'tv', 'track_unavailable']) {
       const p = await page();
       await p.open();
       p.api.tvs[0].play = aPlay({ state: 'failed', error });
@@ -2102,6 +2113,7 @@ const scenarios = {
         title: p.card(),
         line: p.$('[data-card-line]').textContent,
         labels: p.acts(),
+        bring: !p.$('[data-bring]').hidden,
         bar: p.bar().says,
         status: p.line(),
       };
@@ -2318,10 +2330,22 @@ const scenarios = {
     out.again = line();
     return out;
   },
+  // The words of the three for an admin: the card, a press refused, and the sheet's say box.
+  async wrongTitleAdmin() {
+    const p = await page({ sheet: true, admin: true, tvs: [aTv({ play: aPlay({ state: 'failed', error: 'another_title' }) }), aTv({ id: 8, kind: 'page', name: 'Bedroom', play: null })] });
+    await p.open();
+    await p.pass(1100);
+    const card = p.$('[data-card-line]').textContent;
+    await p.press('#tv-remote [data-play-on]');
+    p.api.refuse = 'another_title';
+    await p.press('.play-on [data-key="tv-8"]');
+    await p.pass(300); await settle();
+    return { card, sheet: p.$('.play-on__say').textContent, row: p.$('.play-on [data-key="tv-7"] small') && p.$('.play-on [data-key="tv-7"] small').textContent };
+  },
   // The sheet: a TV that refused to start, for a file Plex cannot play and for an outage.
   async sheetRefused() {
     const out = {};
-    for (const error of ['unplayable_dolby_vision_5', 'unreachable']) {
+    for (const error of ['unplayable_dolby_vision_5', 'another_title', 'unreachable']) {
       const p = await page({ sheet: true, tvs: [aTv(), aTv({ id: 8, kind: 'page', name: 'Bedroom', play: null })] });
       await p.open();
       await p.press('#tv-remote [data-play-on]');

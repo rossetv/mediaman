@@ -567,3 +567,12 @@ def test_a_service_tile_on_the_overview_lifts_under_the_pointer_but_not_with_red
         ".setg-pg .ov-svc:hover", PANELS, "(hover: hover) and (prefers-reduced-motion: reduce)"
     )
     assert still["transform"] == "none"
+
+
+def test_overview_counts_the_tiles_painted_elsewhere_and_the_integrations_entry_does_not() -> None:
+    got = _cards("standing")
+
+    services = "All 6 services connected"
+    assert got["asking"] == ["Checking services…", services]
+    assert got["answered"] == ["NZBGet not answering · 7 of 8 connected", services]
+    assert got["leftOut"] == [services, services]

@@ -207,3 +207,7 @@ def test_the_weekly_email_lists_users_who_get_it_and_users_who_turned_it_off() -
     # Select none and Select all never touch a user who turned it off
     assert out["none"] == [False, False, False, False]
     assert out["all"] == [True, True, False, True]
+
+
+def test_an_old_link_shows_downloading_and_a_step_held_back_to_ask_shows_nothing_yet() -> None:
+    assert _run("sectionSteps") == {"old": ["downloading"], "held": ["downloading"]}

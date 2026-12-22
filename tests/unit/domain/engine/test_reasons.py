@@ -7,7 +7,7 @@ import pytest
 from mediaman.domain.engine import restart
 from mediaman.domain.engine.failures import DELETED_BY_HAND
 from mediaman.domain.engine.importing import run, watcher
-from mediaman.domain.engine.indexers.newznab import plain_failure
+from mediaman.domain.engine.indexers.newznab import failure_code, plain_failure
 from mediaman.domain.engine.reasons import plain_reason
 
 
@@ -85,3 +85,24 @@ def test_an_indexer_that_gave_no_answer_is_never_told_as_an_http_status():
     assert plain_reason(kept) == "Example: its site did not answer"
     said = "Example: no answer from the indexer (timed out)"
     assert plain_reason(said) == "Example: its site did not answer"
+
+
+@pytest.mark.parametrize(
+    ("kept", "code"),
+    [
+        ("credentials refused", "key"),
+        ("NewznabIndexerError: Example: HTTP 401 from the indexer", "key"),
+        ("NewznabIndexerError: Example: indexer error 100: nope", "key"),
+        ("NewznabIndexerError: Example: HTTP 0 from the indexer (name not found)", "name"),
+        ("NewznabIndexerError: Example: HTTP 0 from the indexer (address refused)", "refused"),
+        ("NewznabIndexerError: Example: HTTP 404 from the indexer", "path"),
+        ("timeout", "silent"),
+        ("NewznabIndexerError: Example: HTTP 0 from the indexer (no connection)", "silent"),
+        ("NewznabIndexerError: Example: HTTP 522 from the indexer", "silent"),
+        ("rate limited", "limited"),
+        ("NewznabIndexerError: unreadable response (ParseError)", "fault"),
+        ("KeyError: 'title'", "fault"),
+    ],
+)
+def test_a_kept_reason_tells_which_kind_of_failure_it_was(kept, code):
+    assert failure_code(kept) == code

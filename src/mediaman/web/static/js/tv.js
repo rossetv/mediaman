@@ -582,7 +582,7 @@
 
   /* The answer whole: the parts it left out put back from what the TV holds, with the mark they came with. */
   var keptMe = null, keptPlay = null;   // {mark, text}
-  var ME = ['name', 'people', 'avatars', 'viewer', 'hdr_surround'];
+  var ME = ['name', 'people', 'avatars', 'viewer', 'admin', 'hdr_surround'];
   function filled(got) {
     var marks = got.held || {}, i, name, part;
     if ('people' in got) {
@@ -603,7 +603,7 @@
 
   function take(got, wasAway) {
     filled(got);
-    me = { name: got.name, owner: got.owner, people: got.people || [], avatars: got.avatars || {}, viewer: got.viewer || null, hdr_surround: got.hdr_surround !== false };
+    me = { name: got.name, owner: got.owner, people: got.people || [], avatars: got.avatars || {}, viewer: got.viewer || null, admin: got.admin === true, hdr_surround: got.hdr_surround !== false };
     // Original was picked for this TV: the sort it names, or every sort, is tried as it is
     // again, and the next poll says it was forgotten.
     if (got.forget_failed) {
@@ -2241,16 +2241,19 @@
     rate_limited: 'Too many were started in a short time.<br>Wait a minute, then try again.',
     not_set_up: 'mediaman isn’t connected to Plex.<br>Ask an admin to check Settings.',
     superseded: 'Something else was started meanwhile.<br>Try again.',
+    // The words of a phone (watch/another-copy.js).
+    another_title: 'Plex has this file under the wrong title.<br>An admin can put it right in Plex with Fix Match.',
     unplayable: 'Plex can’t play this file.<br>Choose something else.',
     // Said where nobody is chosen on the TV, which cannot ask for another copy.
     unplayable_dolby_vision_5: 'Its Dolby Vision picture can’t play on this TV, and Plex can’t convert it.<br>' +
       'Choose ‘Get another copy’ on your phone or laptop to swap in one that plays.',
   };
+  var WRONG_TITLE_ADMIN = 'Plex has this file under the wrong title.<br>Put it right in Plex with Fix Match.';
   var RETRYING = {
     unreachable: 'mediaman couldn’t reach Plex. Your place is kept.<br>Trying again by itself.',
     not_coming: 'mediaman couldn’t get it from Plex. Your place is kept.<br>Trying again by itself.'
   };
-  var FOR_GOOD = { unplayable: 1, unplayable_dolby_vision_5: 1 };
+  var FOR_GOOD = { another_title: 1, unplayable: 1, unplayable_dolby_vision_5: 1 };
 
   /* ── another copy of a file that cannot play, asked for here as on a phone ──
      The words are those of the card on a phone (watch/another-copy.js), which this page cannot load. */
@@ -2753,12 +2756,12 @@
       // Asked again, Plex would refuse the same tracks: the server plays the usual ones.
       var again = play.error === 'track_unavailable' ? 'Play with my usual tracks' : 'Try again';
       var acts = FOR_GOOD[play.error] ? [['Back', 's']] : [[again, 'r'], ['Back', 's']];
-      var why = WHY[play.error], title = STOPPED[play.error] || (play.error === 'unreachable' ? plexTitle() : 'This can&rsquo;t play here');
+      var why = play.error === 'another_title' && me && me.admin ? WRONG_TITLE_ADMIN : WHY[play.error], title = STOPPED[play.error] || (play.error === 'unreachable' ? plexTitle() : 'This can&rsquo;t play here');
       return page(middle(title, retrying() ? RETRYING[play.error] : askNote || why || WHY.tv, acts));
     },
   };
   var FOCUS = { play: 1, pause: 1 };
-  var STOPPED = { cut_off: 'This stopped coming', not_coming: 'This didn&rsquo;t start' };
+  var STOPPED = { cut_off: 'This stopped coming', not_coming: 'This didn&rsquo;t start', another_title: 'Wrong title in Plex' };
   /* Plex out of reach: a wait while the TV tries again by itself, then as the film went. */
   function plexTitle() {
     if (retrying()) return 'Waiting for Plex';

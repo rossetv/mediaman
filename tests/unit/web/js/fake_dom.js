@@ -5,7 +5,7 @@
 function parseCompound(text) {
   const out = { tag: null, id: null, classes: [], attrs: [], not: [] };
   text = text.replace(/:not\(([^)]*)\)/g, (_all, inner) => { out.not.push(parseCompound(inner)); return ''; });
-  const re = /^([a-z]+)|#([\w-]+)|\.([\w-]+)|\[([\w-]+)(?:="([^"]*)")?\]/gi;
+  const re = /^([a-z][a-z0-9]*)|#([\w-]+)|\.([\w-]+)|\[([\w-]+)(?:="([^"]*)")?\]/gi;
   let m;
   while ((m = re.exec(text))) {
     if (m[1]) out.tag = m[1].toUpperCase();

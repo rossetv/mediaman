@@ -152,7 +152,7 @@ def test_with_no_indexer_a_viewer_is_told_an_admin_has_to_finish_setting_up(conn
     admin = _show(conn)
     assert viewer.ok and viewer.extra["setup"] in viewer.message
     assert "an admin has to finish setting up" in viewer.extra["setup"]
-    assert "no indexer is set up (Settings > Indexers)" in admin.extra["setup"]
+    assert "no indexer is set up (Settings > Downloading)" in admin.extra["setup"]
 
 
 def test_with_no_tmdb_key_a_viewer_is_not_told_downloads_are_unavailable(

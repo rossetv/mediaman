@@ -890,6 +890,8 @@
         TV.stopFirst(got, function () { play(s, key, from, true); });
         return;
       }
+      // The TV's own page says these, and what can be done.
+      if (status === 422 && /^(another_title|unplayable)/.test(got.error || '')) return;
       TV.toast(PLAY_TROUBLE[got.error] || (status === 0 ? OFFLINE : status >= 500 ? 'Plex is not answering. Try again in a moment.' : 'Couldn’t start it. Try again.'));
     });
   }

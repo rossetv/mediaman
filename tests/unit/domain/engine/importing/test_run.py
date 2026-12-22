@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import shutil
@@ -36,12 +37,11 @@ from mediaman.domain.engine.importing.run import (
 )
 from mediaman.domain.engine.importing.sample import NotAVideo
 from mediaman.domain.engine.importing.transfer import Failed, Failure, transfer
-from mediaman.domain.engine.library import store, wanted
+from mediaman.domain.engine.library import presence, store, wanted
 from mediaman.domain.engine.live import actions
 from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.eviction.removed import removals
 from mediaman.platform.storage import TrackedFilesResult, delete_tracked_files
-from mediaman.platform.storage import mounts as mount_table
 from tests.helpers.factories import insert_media_item
 
 NOW = "2026-01-01T12:00:00+00:00"
@@ -915,6 +915,8 @@ def test_a_copy_stays_when_the_library_file_is_gone(conn, lib, show):
 def test_a_root_holding_only_mediamans_own_folders_counts_as_not_mounted(conn, lib, show):
     root, job = lib
     _, eps = show
+    presence.note_seen(conn, mark_root)
+    (root / ".mediaman-root").unlink()
     (root / "Other Show").rmdir()
     (root / ".mediaman-swap").mkdir()
     (root / ".mediaman-part-a1b2c3").write_bytes(b"x")
@@ -1249,16 +1251,9 @@ def test_an_unchecked_file_of_a_pack_that_would_replace_one_does_not_stop_the_ot
     assert (job / names[0]).exists()
 
 
-def _mount_table(monkeypatch, *points):
-    """The mount table lists *points*, each its own mount."""
-    table = [mount_table._Mount(os.path.realpath(p), "0:1", "disk", "/") for p in points]
-    monkeypatch.setattr(mount_table, "_mounts", lambda: table)
-
-
-def test_a_new_empty_root_marked_when_added_takes_its_first_import(conn, tmp_path, monkeypatch):
+def test_a_new_empty_root_marked_when_added_takes_its_first_import(conn, tmp_path):
     root = tmp_path / "new-tv"
     root.mkdir()
-    _mount_table(monkeypatch, "/", root)
     assert mark_root(str(root))
     job = root / ".mediaman-incoming" / "mm-tv" / "job"
     _video(job / f"{RELEASE}.mkv")
@@ -1269,42 +1264,10 @@ def test_a_new_empty_root_marked_when_added_takes_its_first_import(conn, tmp_pat
     assert _importer(conn).import_job(_job(), str(job)).result is Result.IMPORTED
 
 
-@pytest.mark.parametrize("mounts", [(), ("/",)], ids=["no-mount-table", "on-its-parents-mount"])
-@pytest.mark.parametrize("own", [False, True], ids=["empty", "only-mediamans-own"])
-def test_a_folder_without_real_content_that_is_not_its_own_mount_is_never_marked(
-    tmp_path, monkeypatch, mounts, own
-):
+def test_a_missing_root_is_never_marked(tmp_path):
     root = tmp_path / "tv"
-    root.mkdir()
-    if own:
-        (root / ".mediaman-incoming").mkdir()
-    _mount_table(monkeypatch, *mounts)
-    assert not mark_root(str(root))
-    assert not (root / ROOT_MARKER).exists()
-
-
-def test_a_missing_root_is_never_marked(tmp_path, monkeypatch):
-    root = tmp_path / "tv"
-    _mount_table(monkeypatch, "/", root)
     assert not mark_root(str(root))
     assert not root.exists()
-
-
-def test_a_root_with_real_content_is_marked_without_the_mount_table(tmp_path):
-    root = tmp_path / "tv"
-    (root / "Example Show").mkdir(parents=True)
-    assert mark_root(str(root))
-    assert (root / ROOT_MARKER).is_file()
-
-
-def test_a_root_holding_only_mediamans_own_folders_is_marked_when_it_is_its_own_mount(
-    tmp_path, monkeypatch
-):
-    root = tmp_path / "tv"
-    (root / ".mediaman-incoming" / "mm-tv").mkdir(parents=True)
-    _mount_table(monkeypatch, "/", root)
-    assert mark_root(str(root))
-    assert (root / ROOT_MARKER).is_file()
 
 
 def test_a_root_seen_with_content_is_marked_and_counts_as_mounted_once_emptied(conn, lib, show):
@@ -2201,6 +2164,7 @@ def test_a_failed_download_judged_only_later_is_then_held_for_a_person(conn, lib
     _, eps = show
     read = _download(job, {"a.mkv": (90, 22)})
     gid = _grab(conn, [eps[0]])
+    presence.note_seen(conn, lambda _: False)
     (root / "Other Show").rename(root.parent / "away")
     importer = _importer(conn, read=read, minutes=45)
     assert importer.import_job(_job(), str(job)).folder is run.Folder.UNJUDGED
@@ -2518,3 +2482,38 @@ def test_only_a_finished_grab_with_no_step_open_is_a_look_through_its_folder(con
     assert not importer.is_look_over("trk-1")
     importer.import_job(_job(), str(job))
     assert importer.is_look_over("trk-1")
+
+
+@pytest.mark.parametrize("disk", ["sound", "failing"])
+def test_the_old_file_goes_only_once_the_new_one_and_its_folder_are_on_the_disk(
+    conn, film, monkeypatch, disk
+):
+    gid, _movie, _old_id, old, job = film
+    new = (job / f"{FILM}.mkv").stat().st_ino
+    synced: set[int] = set()
+    real = os.fsync
+
+    def fsync(fd):
+        inode = os.fstat(fd).st_ino
+        if disk == "failing" and inode == new:
+            raise OSError(errno.EIO, "Input/output error")
+        real(fd)
+        synced.add(inode)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    at_delete: list[set[int]] = []
+
+    def delete(items, **kw):
+        at_delete.append(set(synced))
+        return delete_tracked_files(items, **kw)
+
+    result = _importer(conn, delete=delete).import_job(_job(), str(job))
+    assert result.result is Result.IMPORTED
+    if disk == "sound":
+        assert {new, old.parent.stat().st_ino} <= at_delete[0] and not result.old_files_waiting
+    else:
+        assert at_delete == [] and result.old_files_waiting
+        assert Path(aside_path(str(old))).read_bytes() == b"old film"
+        monkeypatch.setattr(os, "fsync", real)
+        _importer(conn, delete=delete).resume(gid)
+        assert len(at_delete) == 1 and not Path(aside_path(str(old))).exists()

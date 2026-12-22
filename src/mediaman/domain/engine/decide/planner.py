@@ -112,8 +112,8 @@ def may_air_at(value: str | None) -> datetime | None:
 def wanted_lists(conn: sqlite3.Connection, now: datetime) -> WantedLists:
     """The missing and cutoff-unmet units, a unit with anything missing in the first only.
 
-    An episode whose file is another show's is missing; one whose file may be, or that a person
-    keeps, is in neither.
+    An episode, or a film, whose file is another title's is missing; one whose file may be, or that
+    a person keeps, is in neither, but for one taken as the only file, which a better one replaces.
     An episode that has not aired by ``now``, or has no air date, is not missing yet.
     """
     episodes_active, movies_active = _active_slots(conn)
@@ -127,7 +127,7 @@ def wanted_lists(conn: sqlite3.Connection, now: datetime) -> WantedLists:
             continue
         unit = Unit("tv", row["series_id"], row["season_number"])
         if row["file_id"] is not None and marked.get(row["file_id"]) not in namesakes.NOT_THERE:
-            if row["file_id"] not in marked:
+            if marked.get(row["file_id"]) in (None, namesakes.TAKEN):
                 cutoff.setdefault(unit, []).append(row["id"])
             continue
         air = may_air_at(row["air_date_utc"])
@@ -135,12 +135,14 @@ def wanted_lists(conn: sqlite3.Connection, now: datetime) -> WantedLists:
             continue
         missing.setdefault(unit, []).append(row["id"])
         aired[unit] = max(air, aired.get(unit, air))
+    marked = namesakes.marked(conn, films=True)
     for row in wanted.wanted_movies(conn, below_cutoff):
         if row["id"] in movies_active:
             continue
         unit = Unit("movie", row["id"])
         out[unit] = parse_iso_utc(row["release_date"])
-        (cutoff if row["file_id"] is not None else missing).setdefault(unit, []).append(row["id"])
+        there = row["file_id"] is not None and marked.get(row["file_id"]) not in namesakes.NOT_THERE
+        (cutoff if there else missing).setdefault(unit, []).append(row["id"])
     return WantedLists(
         missing=tuple(
             WantedUnit(u, tuple(s), aired.get(u), out.get(u)) for u, s in missing.items()

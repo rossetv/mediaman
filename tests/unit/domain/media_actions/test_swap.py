@@ -16,14 +16,16 @@ from plexapi.exceptions import NotFound
 
 from mediaman.domain.auth.password_hash import create_user, delete_user
 from mediaman.domain.downloads.queue import build_downloads_response
-from mediaman.domain.engine import current
+from mediaman.domain.engine import current, news_server
 from mediaman.domain.engine import state as engine_state
 from mediaman.domain.engine.api import (
     DailyLimitUsed,
     EngineError,
+    EngineUnavailable,
     EpisodeRef,
     EventKind,
     GrabRefused,
+    PickNotServed,
     Release,
     TitleKey,
 )
@@ -47,6 +49,7 @@ NOW = datetime(2026, 3, 2, 12, 0, tzinfo=UTC)
 FILM = TitleKey("movie", 603)
 OTHER_FILM = TitleKey("movie", 604)
 SHOW = TitleKey("tv", 700)
+_HOUR = timedelta(hours=1)
 
 
 class FakePlex:
@@ -644,6 +647,24 @@ def test_a_film_whose_file_changed_since_the_press_is_left_with_it_and_not_count
     assert coming(fake) == []
 
 
+def test_no_look_of_a_swap_says_a_person_picked_the_copy(monkeypatch, conn, plex):
+    """They pressed for another copy, and never saw which: the engine refuses one in doubt."""
+    fake = film_engine()
+    pressed_film(monkeypatch, conn, plex, fake)
+
+    def in_doubt(_found, *, picked=False, pressed=False, **_how):
+        assert pressed and not picked
+        raise GrabRefused("it may be another title's")
+
+    monkeypatch.setattr(fake, "grab", in_doubt)
+    old = file_of(fake, FILM)
+    run(conn)
+    swap.look_again(conn, "secret")
+
+    assert file_of(fake, FILM) == old
+    assert swap.load(conn, "401").step in swap.AGAIN
+
+
 def test_a_mark_the_engine_did_not_take_is_tried_again_on_the_daily_look(monkeypatch, conn, plex):
     fake = film_engine()
     pressed_film(monkeypatch, conn, plex, fake)
@@ -1178,3 +1199,64 @@ def test_a_new_account_of_a_deleted_name_takes_over_no_swap(monkeypatch, conn, p
     assert conn.execute("SELECT COUNT(*) FROM user_download_requests").fetchone()[0] == 0
     [line] = conn.execute("SELECT detail FROM audit_log WHERE action = 'downloaded'").fetchone()
     assert shown_detail("downloaded", line) == "Asked for a copy of 'Film' without Dolby Vision"
+
+
+def test_a_copy_deleted_by_hand_in_the_client_is_closed_and_waits_for_a_new_press(
+    monkeypatch, conn, plex
+):
+    fake = film_engine()
+    pressed_film(monkeypatch, conn, plex, fake)
+    monkeypatch.setattr(swap, "_sleep", lambda s: fake.delete_in_client(fake.queue()[0].ref))
+    run(conn)
+
+    swap.look_again(conn, "secret")
+
+    after = swap.load(conn, "401")
+    assert after.step == "not_in_arr" and coming(fake) == []
+    # Told as with no swap under way, so that the pages offer one again.
+    assert swap.state(after)["step"] is None
+
+
+def test_a_press_is_not_stopped_by_an_indexer_that_is_resting(monkeypatch, conn, plex):
+    fake = plain_film_engine()
+    fake.offer(release(FILM, "Film.2020.2160p.WEB-A"))
+    # The engine's own way of taking a release, from an indexer that is backing off.
+    world = World(conn)
+    world.status.record_failure(world.indexer_ids[0], "made-up failure", minimum_backoff=_HOUR)
+    ctx = world.movie_ctx()
+    runner = SimpleNamespace(
+        verdict_for=lambda found, **_: (Verdict(world.release(ctx, name=found.name)), ctx)
+    )
+    live = LiveEngine(SimpleNamespace(mode="on", grabber=world.grabber(), runner=runner))
+    monkeypatch.setattr(fake, "grab", live.grab)
+    pressed_film(monkeypatch, conn, plex, fake, dolby_vision=False)
+
+    assert run(conn, follow=False).step == "downloading"
+
+
+@pytest.mark.parametrize(
+    ("refusal", "said"),
+    [
+        (EngineUnavailable(news_server.PROBLEM), "An admin has to look at the downloads first."),
+        # A viewer may read it, so it names no indexer.
+        (
+            PickNotServed("Alpha did not hand over that copy."),
+            "The indexer didn’t hand over that copy.",
+        ),
+    ],
+)
+def test_a_grab_that_could_not_be_made_says_why_and_is_tried_again(
+    monkeypatch, conn, plex, refusal, said
+):
+    fake = film_engine()
+
+    def refuse(*_a, **_k):
+        raise refusal
+
+    monkeypatch.setattr(fake, "grab", refuse)
+    pressed_film(monkeypatch, conn, plex, fake)
+
+    after = run(conn)
+
+    assert after.step == "retry" and said in after.reason
+    assert "mediaman tries again every day" in after.reason

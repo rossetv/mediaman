@@ -18,8 +18,13 @@ from typing import Any
 
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
-from mediaman.domain.engine.library import wanted
-from mediaman.domain.engine.state import SEARCH_REASONS, TRIED_ANOTHER, own_transaction
+from mediaman.domain.engine.library import presence, wanted
+from mediaman.domain.engine.state import (
+    LET_GO_SQL,
+    SEARCH_REASONS,
+    TRIED_ANOTHER,
+    own_transaction,
+)
 from mediaman.shared.time import parse_iso_utc
 
 #: How a search's job is ranked against others waiting. A person's press goes first.
@@ -46,8 +51,12 @@ MAX_INTERRUPTIONS = 3
 DAILY_LIMIT = "daily_limit"
 #: How a search ends that found a release only want of room kept out.
 NO_SPACE = "no_space"
+#: The same of one that may be another title's, which no title goes to make room for.
+UNSURE_NO_SPACE = "unsure_no_space"
 #: The ``engine_meta`` key of the turns the indexers owe, as [indexer id, unit, since when].
 _OWED_KEY = "owed_searches"
+#: What the ``engine_meta`` keys of the backlog's last ask by a name start with, one a unit.
+_BY_NAME = "by_name:"
 #: How a search ends that found, of what is missing, only packs left out for their videos' names.
 UNNAMED_PACKS = "unnamed_packs"
 
@@ -174,6 +183,17 @@ def _passed_over(conn: sqlite3.Connection, now: datetime) -> set[Unit]:
     return {unit for unit in map(_unit, waiting) if passes_over(unit)}
 
 
+def held_for_library(conn: sqlite3.Connection) -> list[int]:
+    """The waiting searches for titles whose library's disk is away: they wait for it. Not the
+    sweep's, which is closed unrun then."""
+    waiting = conn.execute(
+        "SELECT id, kind, title_id FROM engine_search_jobs"
+        " WHERE started_at IS NULL AND finished_at IS NULL AND reason != 'cutoff'"
+    ).fetchall()
+    away = presence.titles_away(conn) if waiting else set()
+    return [job["id"] for job in waiting if (job["kind"], job["title_id"]) in away]
+
+
 def claim_next(
     conn: sqlite3.Connection, now: str, *, backlog: bool = True, first: Unit | None = None
 ) -> sqlite3.Row | None:
@@ -187,11 +207,12 @@ def claim_next(
     With it, one left waiting from before today (UTC) goes next after each search of a higher
     rank, a person's aside: new episodes would else keep it waiting day after day. Of those of
     its rank a sweep's search that has waited ``SWEEP_BEHIND_AT_MOST`` goes ahead, then the
-    search for the unit *first*.
+    search for the unit *first*. One for a library whose disk is away waits.
     """
     at = datetime.fromisoformat(now)
-    # Before the transaction: it reads disks.
+    # Before the transaction: they read disks.
     passed_over = _passed_over(conn, at)
+    held = held_for_library(conn)
     with own_transaction(conn):
         while True:
             job: sqlite3.Row | None = conn.execute(
@@ -200,6 +221,7 @@ def claim_next(
                 " ORDER BY started_at DESC, id DESC LIMIT 1) > :backlog) AS left_behind"
                 " FROM engine_search_jobs WHERE started_at IS NULL AND finished_at IS NULL"
                 " AND (:open OR priority > :backlog)"
+                " AND id NOT IN (SELECT value FROM json_each(:held))"
                 " ORDER BY priority >= :press DESC, left_behind DESC, priority DESC,"
                 " (reason = 'cutoff' AND created_at < :overdue) DESC,"
                 " (kind = :kind AND title_id = :title AND season_number IS :season) DESC,"
@@ -209,6 +231,7 @@ def claim_next(
                     "title": first and first.title_id,
                     "season": first and _season_param(first),
                     "open": backlog,
+                    "held": json.dumps(held),
                     "today": now[: len("YYYY-MM-DD")],
                     "overdue": (at - SWEEP_BEHIND_AT_MOST).isoformat(),
                     "press": PRIORITIES["press"],
@@ -234,6 +257,17 @@ def claim_next(
             )
 
 
+def keeps_in_doubt(conn: sqlite3.Connection, kind: str, tmdb_id: int) -> bool:
+    """Whether a download of the title waits for a person, as it may be another title's."""
+    table = "engine_movies" if kind == "movie" else "engine_series"
+    row = conn.execute(
+        f"SELECT 1 FROM engine_grabs g JOIN {table} t ON t.id = g.title_id"
+        " WHERE g.kind = ? AND t.tmdb_id = ? AND g.state = 'held' AND g.in_doubt = 1 LIMIT 1",
+        (kind, tmdb_id),
+    ).fetchone()
+    return row is not None
+
+
 def sweep_waits(conn: sqlite3.Connection, now: str) -> bool:
     """Whether a sweep's search waits to run. Only the oldest is left waiting: any beside it are
     closed unrun, as they would all run at once when the daily limits let them."""
@@ -253,6 +287,8 @@ def end_retries(conn: sqlite3.Connection, kind: str, tmdb_id: int, now: str) -> 
     """Close the title's searches for another copy still waiting, unrun: a person stopped
     them. Nothing takes the place of the files they were for by itself until they are wanted
     again."""
+    from mediaman.domain.engine.importing.run import KEPT_SQL
+
     table = "engine_movies" if kind == "movie" else "engine_series"
     with own_transaction(conn):
         conn.execute(
@@ -269,7 +305,8 @@ def end_retries(conn: sqlite3.Connection, kind: str, tmdb_id: int, now: str) -> 
             " AND NOT EXISTS (SELECT 1 FROM engine_grab_items i"
             " JOIN engine_grab_items j ON j.episode_id = i.episode_id OR j.movie_id = i.movie_id"
             " JOIN engine_grabs n ON n.id = j.grab_id"
-            " WHERE i.grab_id = g.id AND n.id > g.id AND n.state != 'failed')",
+            " WHERE i.grab_id = g.id AND n.id > g.id AND n.state != 'failed'"
+            f" AND n.id NOT IN (SELECT g.id FROM engine_grabs g WHERE {KEPT_SQL} OR {LET_GO_SQL}))",
             (kind, TRIED_ANOTHER, tmdb_id),
         ).fetchall()
     for grab in grabs:
@@ -428,13 +465,22 @@ def queue_owed(
     conn: sqlite3.Connection, indexers: Collection[int], missing: set[Unit]
 ) -> Unit | None:
     """Queue the backlog's search any of *indexers* has owed the longest and return its unit;
-    None when they owe none. What is no longer *missing* is owed nothing."""
+    None when they owe none. What is no longer *missing* is owed nothing. One for a library whose
+    disk is away stays owed until it is back."""
+    away = presence.titles_away(conn)  # before the transaction: it reads disks
     with own_transaction(conn):
         before = _owed(conn)
         owed = [o for o in before if o[1] in missing]
         if owed != before:
             _keep_owed(conn, owed)
-    first = next(((unit, since) for i, unit, since in owed if i in indexers), None)
+    first = next(
+        (
+            (unit, since)
+            for i, unit, since in owed
+            if i in indexers and (unit.kind, unit.title_id) not in away
+        ),
+        None,
+    )
     if first is None:
         return None
     unit, since = first
@@ -442,13 +488,44 @@ def queue_owed(
     return unit
 
 
-def backlog_waits(conn: sqlite3.Connection, indexer_id: int) -> bool:
-    """Whether a search of the backlog waits for the indexer's turn."""
-    waiting = conn.execute(
-        "SELECT 1 FROM engine_search_jobs WHERE reason = 'backlog' AND started_at IS NULL"
-        " AND finished_at IS NULL LIMIT 1"
+# --- Turns of a title's names ---------------------------------------------
+
+
+def _by_name_key(unit: Unit) -> str:
+    return f"{_BY_NAME}{unit.kind}:{unit.title_id}:{_season_param(unit)}"
+
+
+def last_by_name(conn: sqlite3.Connection, unit: Unit) -> tuple[datetime, bool] | None:
+    """When the backlog last asked for *unit* by a name alone, and whether by its other name, so
+    that its own is next; its first search counts as such a one."""
+    row = conn.execute(
+        "SELECT value FROM engine_meta WHERE key = ?", (_by_name_key(unit),)
     ).fetchone()
-    return waiting is not None or indexer_id in owes_turns(conn)
+    if row is None:
+        return None
+    at, other = json.loads(row[0])
+    return datetime.fromisoformat(at), other
+
+
+def note_by_name(conn: sqlite3.Connection, unit: Unit, now: str, *, other: bool) -> None:
+    with own_transaction(conn):
+        conn.execute(
+            "INSERT INTO engine_meta (key, value) VALUES (?, ?)"
+            " ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            (_by_name_key(unit), json.dumps([now, other])),
+        )
+
+
+def backlog_waits(conn: sqlite3.Connection, indexer_id: int) -> bool:
+    """Whether a search of the backlog waits for the indexer's turn, and not for the disk of its
+    library."""
+    waiting = conn.execute(
+        "SELECT kind, title_id FROM engine_search_jobs WHERE reason = 'backlog'"
+        " AND started_at IS NULL AND finished_at IS NULL"
+    ).fetchall()
+    titles = {(job["kind"], job["title_id"]) for job in waiting}
+    titles |= {(unit.kind, unit.title_id) for i, unit, _ in _owed(conn) if i == indexer_id}
+    return bool(titles and titles - presence.titles_away(conn))
 
 
 def _latest(values: list[str | None]) -> datetime | None:

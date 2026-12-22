@@ -10,6 +10,7 @@ import pytest
 from mediaman.domain.downloads.queue.from_engine import engine_queue
 from mediaman.domain.engine import state
 from mediaman.domain.engine.api import (
+    MAYBE_ANOTHER,
     UNNAMED_PACKS,
     EngineUnavailable,
     EpisodeRef,
@@ -21,13 +22,14 @@ from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.importing.run import not_placed_reason
 from mediaman.domain.engine.importing.watcher import MISSING
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.migrate import rekey
 from mediaman.domain.media_actions import swap
-from tests.helpers.factories import insert_settings
+from tests.helpers.factories import insert_media_item, insert_settings
 
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
 FILM = TitleKey("movie", 501)
@@ -470,14 +472,9 @@ class _Client:
         return self.paused
 
 
-class _QuietRunner(_Runner):
-    def problems(self) -> tuple[str, ...]:
-        return ()
-
-
 def _on(conn, client, watcher=None, clock=lambda: NOW) -> LiveEngine:
     parts = RuntimeParts(
-        mode="on", connect=lambda: conn, runner=_QuietRunner(), grabber=None,  # type: ignore[arg-type]
+        mode="on", connect=lambda: conn, runner=_Runner(), grabber=None,  # type: ignore[arg-type]
         watcher=watcher, workers=None, client_for=lambda: client, mapper=PathMapper([]), slots={},  # type: ignore[arg-type,return-value]
     )  # fmt: skip
     return LiveEngine(parts, clock=clock)
@@ -489,6 +486,44 @@ def test_health_names_a_download_client_that_is_not_answering_at_once(conn, down
 
     problems = _on(conn, _Client(down)).health().problems
     assert (CLIENT_NOT_ANSWERING in problems) is down
+
+
+def test_health_names_a_library_folder_whose_disk_is_away_until_it_is_back(conn, tmp_path):
+    folder = tmp_path / "tv"
+    folder.mkdir()
+    store.add_root_folder(conn, "tv", str(folder), NOW.isoformat())
+    insert_media_item(conn, id="t", file_path=f"{folder}/Show/s01e01.mkv")
+    engine = _on(conn, _Client())
+
+    assert presence.AWAY.format(folder=folder) in engine.health().problems
+
+    (folder / "Show").mkdir()
+    assert presence.AWAY.format(folder=folder) not in engine.health().problems
+
+
+def test_health_says_a_library_folder_that_was_never_there_cannot_be_found(
+    conn, tmp_path, monkeypatch
+):
+    folder = tmp_path / "tv"
+    # Else the folder is also told of as one nothing may be deleted from.
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path))
+    store.add_root_folder(conn, "tv", str(folder), NOW.isoformat())
+    engine = _on(conn, _Client())
+
+    said = [p for p in engine.health().problems if str(folder) in p]
+
+    assert said == [presence.NOT_FOUND.format(folder=folder)]
+
+
+def test_health_names_a_new_library_folder_mediaman_cannot_write_to(conn, tmp_path):
+    folder = tmp_path / "tv"
+    folder.mkdir()
+    store.add_root_folder(conn, "tv", str(folder), NOW.isoformat())
+    presence.note_seen(conn, lambda _: False)
+
+    problems = _on(conn, _Client()).health().problems
+
+    assert presence.UNMARKED.format(folder=folder) in problems
 
 
 def test_health_asks_the_client_nothing_when_the_watcher_read_it_just_now(conn):
@@ -551,6 +586,27 @@ def test_a_client_that_hangs_holds_one_probe_however_often_health_is_asked(conn,
         assert all(CLIENT_NOT_ANSWERING in a for a in answers)
     finally:
         release.set()
+
+
+def test_health_lists_a_grab_held_for_our_fault(conn):
+    conn.execute(
+        "INSERT INTO engine_grabs (tracking_id, kind, title_id, release_title, origin, state,"
+        " state_since, our_fault, last_error, created_at, updated_at)"
+        " VALUES ('t1', 'tv', 1, 'Show.S01E01-GRP', 'rss', 'held', ?, 1, 'no room', ?, ?)",
+        (NOW.isoformat(), NOW.isoformat(), NOW.isoformat()),
+    )
+    problems = _on(conn, _Client()).health().problems
+    assert any("Show.S01E01-GRP" in p and "no room" in p for p in problems)
+
+
+def test_health_asks_for_a_person_where_a_file_may_be_another_shows(conn):
+    series = store.add_series(conn, tmdb_id=1, title="Harbour Lights", now=NOW.isoformat())
+    episode = store.add_episode(conn, series, 1, 1)
+    store.add_episode_file(conn, [episode], "a.mkv", NOW.isoformat())
+    conn.execute("UPDATE engine_episode_files SET other_show_state = 'unsure'")
+    conn.commit()
+    problems = _on(conn, _Client()).health().problems
+    assert any("Harbour Lights" in p and "another show" in p for p in problems)
 
 
 def test_health_says_whose_upgrades_wait_for_room_and_that_it_needs_nobody(conn):
@@ -687,6 +743,32 @@ def test_the_clients_folders_are_asked_for_once_in_a_while_and_not_again_at_once
     assert [int((at - NOW).total_seconds()) for at in asked] == [0, 90, 600]
 
 
+def test_what_is_searched_for_says_that_a_copy_of_it_waits_for_an_admin(conn):
+    stamp = NOW.isoformat()
+    films = [store.add_movie(conn, tmdb_id=n, title=f"Film {n}", now=stamp) for n in (1, 2)]
+    grab = state.begin_grab(
+        conn, tracking_id="t1", kind="movie", title_id=films[0], release_title="Film.1.2019",
+        origin="backlog", now=stamp, movie_id=films[0],
+    )  # fmt: skip
+    state.set_grab_state(conn, grab, "failed", stamp)
+    assert state.hold_failed_grab(conn, grab, stamp, error="its name says", in_doubt=True)
+    # The daily limits stopped the search since: none was made, and the copy still waits.
+    later = (NOW + timedelta(minutes=1)).isoformat()
+    conn.execute(
+        "INSERT INTO engine_search_jobs (kind, title_id, reason, priority, created_at, started_at,"
+        " finished_at, outcome) VALUES ('movie', ?, 'backlog', -50, ?, ?, ?, 'daily_limit')",
+        (films[0], later, later, later),
+    )
+    conn.commit()
+    engine = _on(conn, _Client(), _Watcher(None))
+    assert {q.searches for q in engine.queue() if q.status is QueueStatus.SEARCHING} == {0}
+
+    waiting = {q.title: q.attention for q in engine.queue() if q.status is QueueStatus.SEARCHING}
+    assert waiting == {"Film 1": MAYBE_ANOTHER, "Film 2": ""}
+    cards = {card["title"]: card["search_hint"] for card in engine_queue(engine, NOW)[0]}
+    assert cards["Film 1"].startswith(MAYBE_ANOTHER)
+
+
 def _film(conn, tmdb_id: int = 900, released: str | None = None) -> int:
     movie = store.add_movie(conn, tmdb_id=tmdb_id, title="Example Film", now=_at(100))
     conn.execute("UPDATE engine_movies SET release_date = ? WHERE id = ?", (released, movie))
@@ -770,14 +852,29 @@ def test_the_queue_says_whether_a_search_waits_and_how_the_last_one_ended(
     assert (item.looking, item.outcome) == (waiting, outcome)
 
 
-@pytest.mark.parametrize(("error", "outcome"), [(state.TRIED_ANOTHER, "another"), ("broken", "")])
-def test_a_search_for_a_copy_a_person_turned_down_says_another_is_looked_for(conn, error, outcome):
+@pytest.mark.parametrize(
+    ("error", "doubted_since", "outcome"),
+    [(state.TRIED_ANOTHER, False, "another"), (state.TRIED_ANOTHER, True, "another"),
+     ("broken", False, "")],
+)  # fmt: skip
+def test_a_search_for_a_copy_a_person_turned_down_says_another_is_looked_for(
+    conn, error, doubted_since, outcome
+):
     movie = _film(conn)
     grab = state.begin_grab(
         conn, tracking_id="ref-1", kind="movie", title_id=movie, release_title="x",
         origin="press", now=_at(3), movie_id=movie, size_bytes=4_000,
     )  # fmt: skip
     state.cancel_grab(conn, grab, _at(2), error=error)
+    if doubted_since:
+        doubted = state.begin_grab(
+            conn, tracking_id="ref-2", kind="movie", title_id=movie, release_title="y",
+            origin="backlog", now=_at(2), movie_id=movie, size_bytes=4_000,
+        )  # fmt: skip
+        state.set_grab_state(conn, doubted, "failed", _at(2))
+        state.hold_failed_grab(
+            conn, doubted, _at(2), error=not_placed_reason(1, "its name says"), in_doubt=True
+        )
     search_state.enqueue(conn, Unit("movie", movie), "retry", _at(1))
 
     (item,) = _on_engine(conn).queue()

@@ -38,6 +38,7 @@ _ILLEGAL = str.maketrans(
     {"\\": "+", "/": "+", "<": "", ">": "", "?": "!", "*": "-", "|": "", '"': ""}
 )
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+_UNSAFE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _SPACES = re.compile(r" {2,}")
 #: A trailing "(2)", "Part 2" or "Pt. 2", which a two-part episode adds to a shared title.
 _PART = re.compile(r"\s*(?:\(\d+\)|(?:Part|Pt\.?)\s?\d+)$", re.IGNORECASE)
@@ -124,6 +125,15 @@ def _quality_full(quality: Quality, revision: Revision) -> str:
     if revision.version > 1:
         return f"{quality.name} Proper"
     return quality.name
+
+
+def title_folder(title: str, year: int | None, tmdb_id: int) -> str:
+    """The folder a new title gets, ``Title (Year) {tmdb-id}``: Plex reads the id in braces, and
+    so takes the title for no other of its name."""
+    base = " ".join(_UNSAFE.sub(" ", title).split()).strip(" .") or f"tmdb-{tmdb_id}"
+    shown = f" ({year})" if year and not base.endswith(f"({year})") else ""
+    tail = f"{shown} {{tmdb-{tmdb_id}}}"
+    return cut(base, MAX_COMPONENT_BYTES - len(tail)).rstrip(" .") + tail
 
 
 def series_folder(title: str) -> str:

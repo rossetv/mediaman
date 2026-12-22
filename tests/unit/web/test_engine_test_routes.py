@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import json
 import sys
 
 import pytest
@@ -72,8 +73,8 @@ def started(monkeypatch):
     """Runs started, by their setup; none of them is run."""
     setups = []
 
-    def _start(setup):
-        run = test_run.TestRun(setup)
+    def _start(setup, on_end=None):
+        run = test_run.TestRun(setup, on_end=on_end)
         test_run._runs[run.run_id] = run
         setups.append(setup)
         return run, True
@@ -114,11 +115,24 @@ def test_a_run_is_given_the_searching_indexers_the_client_and_the_library_roots(
     assert [s["state"] for s in status["steps"]] == ["pending"] * 5
 
 
+def test_how_the_last_real_download_went_is_kept_once_it_is_over(client, conn, configured, started):
+    run_id = _start(client).json()["run"]["run_id"]
+    run = test_run.get(run_id)
+    run._code = "disk_full"
+    run.finished = True
+
+    run._on_end(run)
+
+    [value] = conn.execute("SELECT value FROM engine_meta WHERE key = 'last_test_run'").fetchone()
+    kept = json.loads(value)
+    assert (kept["ok"], kept["code"], kept["title"]) == (False, "disk_full", "Example Show")
+
+
 def test_without_an_indexer_the_run_is_refused_in_plain_words(client, started):
     got = _start(client)
 
     assert got.status_code == 422
-    assert "Indexers" in got.json()["message"]
+    assert "indexer" in got.json()["message"]
     assert started == []
 
 

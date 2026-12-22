@@ -13,8 +13,6 @@ from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
 
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
-    CLIENT_NOT_ANSWERING,
-    CLIENT_PAUSED,
     NO_ROOM,
     Engine,
     EngineError,
@@ -43,8 +41,21 @@ VIEWER_OUTAGE = "Downloads aren’t available"
 # What the queue names as not answering while the engine cannot be read.
 ENGINE_NAME = "the download engine"
 ENGINE_DOWN = "Can’t reach the download engine"
-# Of the engine's health, the problems that leave nothing downloading.
-_CLIENT_DOWN = (CLIENT_NOT_ANSWERING, CLIENT_PAUSED)
+# Of the engine's problems, those that leave nothing downloading, by their codes.
+_CLIENT_DOWN = frozenset(
+    {
+        "no_nzbget",
+        "nzbget_off",
+        "nzbget_down",
+        "nzbget_never",
+        "nzbget_address",
+        "nzbget_login",
+        "nzbget_password_unreadable",
+        "nzbget_no_history",
+        "nzbget_paused",
+        "nzbget_news_server",
+    }
+)
 
 
 class DownloadsResponse(TypedDict):
@@ -55,6 +66,8 @@ class DownloadsResponse(TypedDict):
     subtitle: str
     unreachable: list[str]
     outage: str
+    #: The codes of the engine's problems that stop all downloading.
+    stops: list[str]
     #: The speed over everything that downloads, in bytes a second; 0 when not known.
     rate: NotRequired[int]
     #: The failed downloads kept for a video nobody could place; on an admin's page alone.
@@ -98,10 +111,14 @@ def _engine_response(engine: Engine | None, why: str = "") -> DownloadsResponse:
     upcoming: list[DownloadItem] = []
     recent: list[dict[str, object]] = []
     rate, outage, unreachable = 0, why, [ENGINE_NAME] if engine is None else []
+    stops: list[str] = []
     if engine is not None:
         try:
             items, upcoming, recent, rate = engine_queue(engine, now_utc())
-            outage = " ".join(p for p in engine.health().problems if p in _CLIENT_DOWN)
+            found = engine.health().found
+            outage = " ".join(p.text for p in found if p.code in _CLIENT_DOWN)
+            # A missing TMDB key stops only asking for new titles.
+            stops = [p.code for p in found if p.level in ("stop", "setup") and p.code != "no_tmdb"]
         except EngineError:
             logger.warning("Failed to read the download engine's queue", exc_info=True)
             return _engine_response(None, ENGINE_DOWN)
@@ -118,6 +135,7 @@ def _engine_response(engine: Engine | None, why: str = "") -> DownloadsResponse:
         "subtitle": downloads_subtitle((1 if hero else 0) + len(queue), len(upcoming), outage),
         "unreachable": unreachable,
         "outage": outage,
+        "stops": stops,
         "rate": rate,
     }
 

@@ -25,7 +25,7 @@ from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.decide.specs import evaluate
 from mediaman.domain.engine.decide.types import Reason, Unit
-from mediaman.domain.engine.importing.run import not_placed_reason
+from mediaman.domain.engine.importing.run import DISK_AWAY, NOT_AT, not_placed_reason
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live import actions, reads
@@ -238,7 +238,7 @@ def test_a_new_movie_is_tracked_in_its_library_folder_wanted_and_searched_for(
     assert added.outcome is AddOutcome.ADDED and added.title.key == FILM
     assert added.title.name == "The Glass: Orchard?" and not added.title.anime
     # characters a folder cannot hold are dropped from its name
-    assert added.title.folder == "/media/films/The Glass Orchard (2024)"
+    assert added.title.folder == "/media/films/The Glass Orchard (2024) {tmdb-21}"
     movie = store.get_movie(conn, conn.execute("SELECT id FROM engine_movies").fetchone()[0])
     assert movie["monitored"] == 1 and movie["plex_library_id"] == "lib-movie"
     assert list(press) == [Unit("movie", movie["id"], None)]
@@ -249,7 +249,8 @@ def test_a_new_show_wants_every_season_but_specials_and_the_ones_added_later(
 ):
     added = _add(conn, SHOW, press=press)
 
-    assert added.outcome is AddOutcome.ADDED and added.title.folder == "/media/tv/Harbour Lights"
+    assert added.outcome is AddOutcome.ADDED
+    assert added.title.folder == "/media/tv/Harbour Lights (2020) {tmdb-11}"
     assert _seasons(conn, SHOW) == {0: (False, False), 1: (True, False), 2: (True, False)}
     sid = conn.execute("SELECT id FROM engine_series").fetchone()[0]
     assert store.get_series(conn, sid)["monitor_new"] == "all"
@@ -292,10 +293,10 @@ def test_a_new_show_never_gets_the_folder_of_another_of_its_name(conn, libraries
     ]
 
     assert folders == [
-        "/media/tv/Salt Road",
-        "/media/tv/salt road (2021)",
-        "/media/tv/Salt Road {tmdb-13}",
-        "/media/tv/Reed (2021)",
+        "/media/tv/Salt Road (2021) {tmdb-11}",
+        "/media/tv/salt road (2021) {tmdb-12}",
+        "/media/tv/Salt Road (2021) {tmdb-13}",
+        "/media/tv/Reed (2021) {tmdb-14}",
     ]
 
 
@@ -307,6 +308,29 @@ def test_a_new_show_that_plex_has_already_takes_the_folder_it_is_in(conn, librar
     conn.commit()
 
     assert _add(conn, SHOW, press=press).title.folder == "/media/tv/Harbour Lights"
+
+
+def test_a_show_whose_episodes_lie_in_its_own_folder_stays_in_it(conn, libraries, press):
+    insert_media_item(conn, id="s1", media_type="tv_season", file_path="/media/tv/Harbour Lights")
+    conn.execute("UPDATE media_items SET tvdb_id = 99")
+    conn.commit()
+
+    assert _add(conn, SHOW, press=press).title.folder == "/media/tv/Harbour Lights"
+
+
+def test_a_film_plex_has_in_a_folder_with_its_marks_written_otherwise_stays_in_it(
+    conn, libraries, press
+):
+    tmdb = Tmdb()
+    tmdb.movies = {21: MovieInfo(tmdb_id=21, title="Lantern: Rising", year=2021)}
+    path = "/media/films/Lantern - Rising (2021)/film.mkv"
+    insert_media_item(conn, id="f1", media_type="movie", file_path=path)
+    conn.execute("UPDATE media_items SET tmdb_id = 21")
+    conn.commit()
+
+    added = _add(conn, FILM, press=press, tmdb=tmdb)
+
+    assert added.title.folder == "/media/films/Lantern - Rising (2021)"
 
 
 def test_a_new_show_added_for_some_seasons_wants_those_alone_and_none_added_later(
@@ -334,6 +358,24 @@ def test_an_anime_goes_to_the_anime_library_as_an_anime_series(conn, libraries, 
 
     assert added.title.anime and added.title.folder.startswith("/media/anime/")
     assert store.get_series(conn, 1)["series_type"] == "anime"
+
+
+@pytest.mark.parametrize(
+    ("title", "year", "folder"),
+    [
+        ("Harbour Lights (2020)", 2020, "Harbour Lights (2020) {tmdb-11}"),
+        ("Harbour Lights", None, "Harbour Lights {tmdb-11}"),
+        ("é" * 200, 2020, "é" * 119 + " (2020) {tmdb-11}"),
+    ],
+    ids=["a year in its name", "no year known", "too long for a disk"],
+)
+def test_a_new_folder_ends_with_the_year_once_and_the_whole_id(
+    conn, libraries, press, title, year, folder
+):
+    tmdb = Tmdb()
+    tmdb.series_by_id[11] = SeriesInfo(tmdb_id=11, title=title, tvdb_id=99, year=year)
+
+    assert _add(conn, SHOW, press=press, tmdb=tmdb).title.folder == f"/media/tv/{folder}"
 
 
 @pytest.mark.parametrize(
@@ -787,6 +829,62 @@ def test_a_retry_blocklists_the_release_before_anything_that_could_fail(conn, fi
     assert state.is_blocklisted(conn, "movie", "Rel.1", guid="g-t1")
 
 
+def _held(conn, film, why):
+    gid = _grab(conn, "movie", film, "t1", st="held")
+    conn.execute("UPDATE engine_grabs SET last_error = ?, our_fault = 1 WHERE id = ?", (why, gid))
+    conn.commit()
+    return gid
+
+
+@pytest.mark.parametrize(
+    ("held_as", "missing", "told"),
+    [
+        (DISK_AWAY, DISK_AWAY, "disk with the download isn’t connected"),
+        (DISK_AWAY, "the root folder /media is not mounted", "folder /media isn’t connected"),
+        # Where nothing can be looked at, the grab's own word stands.
+        ("the root folder /media is not mounted", None, "folder /media isn’t connected"),
+    ],
+)
+def test_no_other_copy_is_fetched_for_a_download_whose_disk_is_away(
+    conn, film, held_as, missing, told
+):
+    gid = _held(conn, film, held_as)
+    asked = []
+
+    with pytest.raises(EngineUnavailable, match=f"{told}.*by itself"):
+        actions.retry(
+            conn, "on", "t1", now=NOW, client=None, mapper=MAPPER,
+            next_release=lambda *a: asked.append(a), disk_missing=lambda _ref: missing,
+        )  # fmt: skip
+
+    assert _state(conn, gid) == "held" and asked == []
+    assert not state.is_blocklisted(conn, "movie", "Rel.1", guid="g-t1")
+
+
+def test_a_download_whose_disk_is_away_can_be_stopped(conn, film):
+    gid = _held(conn, film, DISK_AWAY)
+
+    actions.retry(
+        conn, "on", "t1", now=NOW, client=None, mapper=MAPPER,
+        next_release=None, disk_missing=lambda _ref: DISK_AWAY,
+    )  # fmt: skip
+
+    assert _state(conn, gid) == "cancelled"
+
+
+def test_another_copy_is_fetched_once_the_disk_is_back_without_the_files(conn, film):
+    gid = _held(conn, film, DISK_AWAY)
+    asked = []
+
+    actions.retry(
+        conn, "on", "t1", now=NOW, client=None, mapper=MAPPER,
+        next_release=lambda *a: asked.append(a), disk_missing=lambda _ref: f"{NOT_AT}/gone",
+    )  # fmt: skip
+
+    assert _state(conn, gid) == "cancelled" and asked
+    assert state.is_blocklisted(conn, "movie", "Rel.1", guid="g-t1")
+
+
 def test_a_download_dropped_with_nothing_to_follow_leaves_the_film_wanted_with_its_file(conn, film):
     store.add_movie_file(conn, film, "f.mkv", STAMP)
     gid = _grab(conn, "movie", film, "t1", origin="upgrade")
@@ -962,6 +1060,57 @@ def test_a_stop_holds_for_episodes_whose_files_are_another_shows(conn, show, pre
         client=None, mapper=MAPPER,
     )  # fmt: skip
     assert searched() == [1]
+
+
+def test_a_stop_holds_for_a_film_whose_file_is_another_films(conn, film, press):
+    store.add_movie_file(conn, film, "Example Film.mkv", STAMP)
+    conn.execute("UPDATE engine_movies SET release_date = '2025-01-01'")
+    conn.execute("UPDATE engine_movie_files SET other_show_state = 'again'")
+    conn.commit()
+    assert len(planner.wanted_lists(conn, NOW).missing) == 1
+
+    _grab(conn, "movie", film, "t1", origin="backlog")
+    actions.retry(conn, "on", "t1", now=NOW, client=None, mapper=MAPPER, next_release=None)
+    assert planner.wanted_lists(conn, NOW).missing == ()
+    # The only copy of the film itself, maybe: nothing keeps it from being taken later.
+    assert not state.is_blocklisted(conn, "movie", "Rel.1", guid="g-t1")
+
+    actions.set_wanted(conn, "on", FILM, True, now=NOW, press=press, client=None, mapper=MAPPER)
+    assert len(planner.wanted_lists(conn, NOW).missing) == 1
+
+
+def test_a_stop_holds_for_a_file_that_may_be_another_films(conn, film):
+    _upgradable(conn, film)
+    conn.execute("UPDATE engine_movie_files SET other_show_state = 'taken'")
+    conn.commit()
+    assert _swept(conn)
+
+    _stop_copy(conn, film)
+
+    assert not _swept(conn) and _better_copy(conn) == {Reason.NOT_AN_UPGRADE}
+
+
+@pytest.mark.parametrize("let_go", [False, True])
+def test_a_copy_kept_in_doubt_takes_no_ones_place_when_the_search_for_another_is_stopped(
+    conn, film, let_go
+):
+    _upgradable(conn, film)
+    _grab(conn, "movie", film, "t1", origin="upgrade")
+    actions.retry(
+        conn, "on", "t1", now=NOW, client=None, mapper=MAPPER,
+        next_release=lambda unit, replacing: search_state.enqueue(conn, unit, "retry", STAMP),
+    )  # fmt: skip
+    doubted = _grab(conn, "movie", film, "t2", origin="upgrade")
+    state.set_grab_state(conn, doubted, "failed", STAMP)
+    state.hold_failed_grab(
+        conn, doubted, STAMP, error=not_placed_reason(1, "its name says"), in_doubt=True
+    )
+    if let_go:
+        state.drop_in_doubt(conn, doubted, STAMP)
+
+    search_state.end_retries(conn, "movie", FILM.tmdb_id, STAMP)
+
+    assert not _swept(conn)
 
 
 def test_stopping_the_search_for_another_copy_keeps_the_upgrade_search_off_the_file(conn, film):

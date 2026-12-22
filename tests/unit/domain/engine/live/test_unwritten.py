@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from mediaman.domain.engine import state
 from mediaman.domain.engine.clients.base import ClientCategory, DownloadJob, JobStatus
 from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.importing.run import DISK_AWAY
 from mediaman.domain.engine.library import store
+from mediaman.domain.engine.live import unwritten
 from mediaman.domain.engine.live.unwritten import ClientFolders, still_to_write
 from tests.helpers.mountinfo import container_mounts
 
@@ -39,6 +42,10 @@ class _Film:
         self.dest = self.inside
 
     def left(self, where: str, error: str | None = None, *, listed: bool = True) -> int | None:
+        uses = self.uses(where, error, listed=listed)
+        return uses and uses[0].left
+
+    def uses(self, where: str, error: str | None, *, listed: bool = True):
         self.conn.execute("UPDATE engine_grabs SET state = ?, last_error = ?", (where, error))
         job = DownloadJob(
             "1", "ref", NAME, JobStatus.DOWNLOADING, "mm-movies", 10 * K, 10 * K, False
@@ -49,8 +56,7 @@ class _Film:
             lambda: ClientFolders([ClientCategory("mm-movies", str(self.dest))], "", {}),
             PathMapper([]),
         )
-        uses = found["ref"]
-        return uses and uses[0].left
+        return found["ref"]
 
     def step(self, *, aside: Path | None = None, step: str = "transferring") -> None:
         self.conn.execute(
@@ -164,3 +170,37 @@ def test_a_download_that_moves_on_while_it_is_looked_at_is_left_out(film):
         return ClientFolders([ClientCategory("mm-movies", str(film.inside))], "", {})
 
     assert still_to_write(film.conn, {}, folders, PathMapper([])) == {}
+
+
+@pytest.mark.parametrize("why", [DISK_AWAY, "the root folder /media is not mounted"])
+def test_a_download_held_for_a_disk_goes_on_by_itself(film, why):
+    film.dest = film.outside
+    _write(film.outside / NAME / "film.mkv", 8)
+
+    def leaving(error):
+        return sum(use.leaving for use in film.uses("held", error, listed=False))
+
+    assert leaving("warned") == 0 < leaving(why)
+
+
+@pytest.mark.parametrize(
+    ("fault", "room"),
+    [(FileNotFoundError, None), (PermissionError, None), (OSError, 0)],
+    ids=["not shared with mediaman", "not to be read", "a disk that fails"],
+)
+def test_a_folder_of_the_clients_that_is_not_seen_holds_back_no_download_but_a_failing_disk_does(
+    monkeypatch, fault, room
+):
+    def stat(path, *args, **kwargs):
+        raise fault(5, "no word on it")
+
+    monkeypatch.setattr(unwritten.os, "stat", stat)
+    client = SimpleNamespace(
+        categories=lambda: [], inter_dir=lambda: "/downloads/inter", inter_disk=lambda: None
+    )
+    unwritten._inter_reads.reset()
+    try:
+        folders = unwritten.read_client(client, PathMapper([]), [])
+        assert unwritten.temp_room(folders, {}) == room
+    finally:
+        unwritten._inter_reads.reset()

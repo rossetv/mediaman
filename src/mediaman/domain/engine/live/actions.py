@@ -13,7 +13,6 @@ import functools
 import json
 import logging
 import os
-import re
 import sqlite3
 from collections.abc import Callable, Collection
 from datetime import datetime
@@ -38,12 +37,20 @@ from mediaman.domain.engine.api import (
 )
 from mediaman.domain.engine.clients.base import DownloadClientError
 from mediaman.domain.engine.decide.types import Unit
-from mediaman.domain.engine.importing import cleanup
-from mediaman.domain.engine.importing.run import folder_owners, is_not_placed
+from mediaman.domain.engine.importing import cleanup, naming
+from mediaman.domain.engine.importing.run import (
+    CANNOT_MARK,
+    DISK_AWAY,
+    FINISH_AWAY,
+    folder_owners,
+    is_not_placed,
+    waits_for_disk,
+)
 from mediaman.domain.engine.library import store, wanted
-from mediaman.domain.engine.library.namesakes import NOT_THERE_SQL
+from mediaman.domain.engine.library.namesakes import FILMS_NOT_THERE_SQL, NOT_THERE_SQL
 from mediaman.domain.engine.live import reads
 from mediaman.domain.engine.metadata.tmdb import TmdbError, TmdbNotFoundError
+from mediaman.domain.engine.reasons import plain_reason
 from mediaman.platform.db import write_transaction
 
 if TYPE_CHECKING:
@@ -70,7 +77,6 @@ NextRelease = Callable[[Unit, frozenset[int]], object]
 _TABLE: dict[Kind, str] = {"tv": "engine_series", "movie": "engine_movies"}
 _STORE_KIND: dict[Kind, str] = {"tv": "series", "movie": "movie"}
 _FINISHED = ("imported", "failed", "cancelled")
-_UNSAFE_IN_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
 
 def _require_on(mode: EngineMode) -> None:
@@ -301,13 +307,32 @@ def retry(
     mapper: PathMapper,
     next_release: NextRelease | None,
     later: Callable[[Removal], None] | None = None,
+    disk_missing: Callable[[str], str | None] = lambda _ref: None,
 ) -> str | None:
     """Stop this download, blocklist its release with its twins and fetch the next one for each
     season or movie it was for, unless *next_release* is None. Nothing is counted as a failure.
     Returns the new download's ref, None when nothing was taken (the unit is searched for
-    then)."""
+    then).
+
+    One held because a disk is away is left as it is unless it is only to go, since nothing is
+    wrong with its release: *disk_missing* says what it still lacks (Watcher.disk_missing). While
+    that is a disk this raises ``EngineUnavailable`` with words for a person; once nothing is, the
+    download goes on and its own ref is returned."""
     _require_on(mode)
     row = _download(conn, ref)
+    if next_release and waits_for_disk(row["state"], row["last_error"]):
+        missing = disk_missing(ref)
+        if missing is None:
+            missing = str(row["last_error"])
+        if not missing:
+            return ref
+        if waits_for_disk("held", missing):
+            words = plain_reason(missing)
+            if missing.endswith(CANNOT_MARK):
+                words += ". It’s added by itself once it can"
+            elif missing not in (DISK_AWAY, FINISH_AWAY):
+                words += ". It’s added by itself once the disk is back"
+            raise EngineUnavailable(words)
     stamp = now.isoformat()
     # Read before the grab ends: the twins come from the searches kept for the title.
     entries = failures._blocklist_entries(conn, row)
@@ -385,7 +410,8 @@ def _brings_missing(conn: sqlite3.Connection, grab_id: int) -> bool:
             " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
             " LEFT JOIN engine_movies m ON m.id = i.movie_id"
             " WHERE i.grab_id = ? AND (COALESCE(e.file_id, m.file_id) IS NULL"
-            f" OR e.file_id IN ({NOT_THERE_SQL})) LIMIT 1",
+            f" OR e.file_id IN ({NOT_THERE_SQL})"
+            f" OR m.file_id IN ({FILMS_NOT_THERE_SQL})) LIMIT 1",
             (grab_id,),
         ).fetchone()
         is not None
@@ -584,11 +610,6 @@ def _unevicted(
     return frozenset(r[0] for r in rows)
 
 
-def _folder_name(key: TitleKey, name: str, year: int | None) -> str:
-    base = " ".join(_UNSAFE_IN_NAME.sub(" ", name).split()).strip(" .") or f"tmdb-{key.tmdb_id}"
-    return f"{base} ({year})" if key.kind == "movie" and year else base
-
-
 def _create(
     conn: sqlite3.Connection,
     key: TitleKey,
@@ -639,7 +660,7 @@ def _create(
                 conn,
                 _STORE_KIND[key.kind],
                 library["root_folder_id"],
-                _folder_name(key, info.title, info.year),
+                naming.title_folder(info.title, info.year, key.tmdb_id),
                 year=info.year,
                 tmdb_id=key.tmdb_id,
                 tvdb_id=tvdb_id,

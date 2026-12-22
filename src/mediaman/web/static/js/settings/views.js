@@ -13,7 +13,8 @@
  *
  * gives {page, bar, init(), renderAll(why, ids), top(), refused(at, message), lost}. `page` is what
  * the views are registered on and drawn with; nothing is drawn until page.data is set, and `lost`
- * set says the read failed. A view's contract is at the top of files/core.js.
+ * set says the read failed. A view's contract is at the top of files/core.js; one may also have
+ * waiting(v), the markup that shows in place of the frame's own until the first read.
  */
 (function () {
   'use strict';
@@ -207,7 +208,7 @@
     function render(v, why, ids) {
       var view = views[v.name];
       if (!page.data) {
-        v.body.innerHTML = waiting(v);
+        v.body.innerHTML = view.waiting && !frame.lost ? view.waiting(v) : waiting(v);
         v.drawn = false;
         return;
       }
@@ -294,14 +295,30 @@
       MM.you.go(path);
     }
 
+    /* The button goes with the press: the focus goes to what takes its place. */
+    function retry() {
+      var top = stack[stack.length - 1];
+      spec.load().then(function () {
+        if (document.activeElement && document.activeElement !== document.body) return;
+        var to = top.body.querySelector('[data-view-retry]') || top.body.querySelector('h2');
+        if (to) to.focus({ preventScroll: true });
+      });
+    }
+
     /* ── The save bar ── */
 
     function part(sel) { return barEl.querySelector(sel); }
 
     function button(label, busy) {
       var b = part('[data-save]');
-      b.textContent = label;
-      if (busy) b.insertAdjacentHTML('afterbegin', '<span class="btn-spinner"></span>');
+      var spinner = b.querySelector('.btn-spinner');
+      var words = b.childNodes[b.childNodes.length - 1];
+      // A field that saves on leaving calls this between the press and the release of this very
+      // button: a node replaced there gets no click, so only the words' own text is changed.
+      if (!words || words.nodeType !== 3) words = b.appendChild(document.createTextNode(''));
+      if (words.textContent !== label) words.textContent = label;
+      if (busy && !spinner) b.insertAdjacentHTML('afterbegin', '<span class="btn-spinner"></span>');
+      else if (!busy && spinner) spinner.remove();
       b.disabled = !!busy;
       part('[data-discard]').hidden = !!busy;
     }
@@ -406,7 +423,7 @@
       root.addEventListener('click', function (e) {
         if (!e.target.closest(mine)) return;
         if (e.target.closest('[data-view-up]')) MM.you.up();
-        else if (e.target.closest('[data-view-retry]')) spec.load();
+        else if (e.target.closest('[data-view-retry]')) retry();
       });
       root.addEventListener('focusin', function (e) {
         if (e.target.closest(mine)) lastIn = e.target;
