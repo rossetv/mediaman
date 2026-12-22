@@ -366,6 +366,17 @@ def test_a_left_over_eviction_with_its_files_on_disk_is_finished_while_room_is_n
     assert [a[1] for a in _audits(conn, "evicted")] == ["evicted"]
 
 
+def test_a_left_over_eviction_with_its_files_on_disk_waits_for_space_just_freed_there(conn, disk):
+    disk.base = 15 * GB
+    film = _movie(conn, disk, "film", days_untouched=900)
+    _left_begun(conn)
+    run._note_removal(conn, str(disk.root), NOW.isoformat())
+
+    _pass(conn, now=NOW + timedelta(minutes=1))
+
+    assert os.path.exists(film)
+
+
 def _searches(monkeypatch) -> list[str]:
     checked = EvictionConfig("on", 20, 250, True, True)
     monkeypatch.setattr(run, "read_eviction_config", lambda conn: checked)
@@ -1405,8 +1416,8 @@ def test_a_download_landing_during_an_eviction_does_not_read_as_no_rise(
     monkeypatch.setattr(run, "_free_now", clock.free)
     evict = run._Pass.evict
 
-    def slow_evict(self, candidate, detail):
-        freed = evict(self, candidate, detail)
+    def slow_evict(self, *asked):
+        freed = evict(self, *asked)
         clock.t += clock.slow  # the delete answers slowly
         if held_open:
             disk.files.clear()  # a program still holds the file: its space stays taken

@@ -95,16 +95,11 @@ def notice_key(key: engine_api.TitleKey) -> str:
     return f"{key.kind}:{key.tmdb_id}"
 
 
-def room_disk(folder: str, disks: Sequence[LibraryDisk]) -> LibraryDisk | None:
-    """The disk room can be made on for what lands in the engine's title *folder*: a library
-    disk mediaman can read, and not a pool; None where there is none."""
-    disk = _by_path(folder, disks)
-    return disk if disk is not None and disk.trusted and not disk.pooled else None
-
-
 def room_is_made_on(folder: str, disks: Sequence[LibraryDisk]) -> bool:
-    """Whether room is made for what lands in the engine's title *folder*."""
-    return room_disk(folder, disks) is not None
+    """Whether room is made for what lands in the engine's title *folder*: it is on a library
+    disk mediaman can read, and not on a pool."""
+    disk = _by_path(folder, disks)
+    return disk is not None and disk.trusted and not disk.pooled
 
 
 def foresee_engine(

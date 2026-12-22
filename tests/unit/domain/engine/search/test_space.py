@@ -90,11 +90,14 @@ def test_a_download_under_way_takes_only_what_it_has_still_to_write(conn, monkey
     sid, eps = _show(conn, 1, tv)
     _grab(conn, sid, eps[:1], 30 * GB, "begun")
     _grab(conn, sid, eps[1:], 20 * GB, "unreadable")
+    other, other_eps = _show(conn, 2, tv)
+    _grab(conn, other, other_eps, 30 * GB, "unpacked")
     uses = {
         "begun": (
             DiskUse("/media/tv", 8 * GB, leaving=3 * GB),
             DiskUse("/media/film", 9 * GB, passing=True),
         ),
+        "unpacked": (DiskUse("/media/tv", 0, leaving=30 * GB),),
         "unreadable": None,
     }
     monkeypatch.setattr(
