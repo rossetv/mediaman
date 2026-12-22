@@ -217,6 +217,10 @@ def test_a_viewer_keeps_their_rows_through_an_outage_that_lists_nothing() -> Non
     assert "Try again" not in out["said"]
 
 
+def test_it_opens_at_its_top_each_time() -> None:
+    assert _run("again") == {"top": 0}
+
+
 def test_before_the_first_answer_it_is_loading_and_with_nothing_it_says_so() -> None:
     out = _run("first")
     assert out["loading"] == 3

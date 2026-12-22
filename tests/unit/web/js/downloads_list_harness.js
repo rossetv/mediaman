@@ -454,6 +454,15 @@ const scenarios = {
     return { rows, after: p.qa('.dlp-row').length, said: p.outage() };
   },
 
+  async again() {
+    const p = page();
+    await p.open();
+    p.q('.dlp__body').scrollTop = 400;
+    p.panel.close(true);
+    await p.open();
+    return { top: p.q('.dlp__body').scrollTop };
+  },
+
   async first() {
     const p = page();
     p.server.wait = true;

@@ -272,6 +272,8 @@
     parts.panel.style.transition = '';
     root.classList.add('is-open');
     draw(true);
+    // From the top each time: it keeps its place only while it is read again.
+    parts.body.scrollTop = 0;
     if (chip) {
       chip.setAttribute('aria-expanded', 'true');
       // It grows out of the chip.
