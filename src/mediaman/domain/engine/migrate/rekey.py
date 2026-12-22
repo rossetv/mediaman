@@ -97,8 +97,9 @@ def problems(conn: sqlite3.Connection) -> list[str]:
         )
         found.append(
             f"{len(names)} swaps for another copy hold a download through Radarr or Sonarr, or"
-            f" the old file ({shown}); go back to the previous version of mediaman, finish or"
-            " cancel them there, then upgrade"
+            f" the old file ({shown}). They cannot be cancelled: go back to the previous version"
+            " of mediaman, run it with MEDIAMAN_ENGINE not set to on until they finish, then"
+            " upgrade"
         )
     if conn.execute("SELECT 1 FROM arr_id_map LIMIT 1").fetchone() is None and _has_rows(conn):
         found.append("the move from Sonarr and Radarr has not run, so there is nothing to key by")
