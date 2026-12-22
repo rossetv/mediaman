@@ -12,7 +12,13 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from typing import Literal
 
-from mediaman.domain.engine.api import CLIENT_NOT_ANSWERING, CLIENT_PAUSED, IndexerFailure
+from mediaman.domain.engine.api import (
+    CLIENT_NOT_ANSWERING,
+    CLIENT_PAUSED,
+    DAILY_LIMIT,
+    INDEXER_DOWN,
+    IndexerFailure,
+)
 
 Level = Literal["setup", "stop", "warn", "wait"]
 State = Literal["ready", "setup", "stop", "care", "trial"]
@@ -68,11 +74,16 @@ _GAPS = {
     "tmdb": "no_tmdb",
 }
 _GAP_TEXTS = {
-    "no_nzbget": "NZBGet isn’t connected, so nothing can be downloaded.",
-    "nzbget_off": "NZBGet is switched off here, so nothing can be downloaded.",
-    "no_indexer": "No indexer is set up, so nothing can be found to download.",
-    "indexers_off": "No indexer is switched on, so nothing can be found to download.",
-    "no_tmdb": "No TMDB key is saved, so no new film or show can be asked for.",
+    "no_nzbget": "No download client is set up, so nothing can be downloaded. Add NZBGet in"
+    " Settings, Downloading.",
+    "nzbget_off": "The download client is switched off, so nothing can be downloaded. Switch it"
+    " on in Settings, Downloading.",
+    "no_indexer": "No indexer is set up, so nothing can be found to download. Add one in"
+    " Settings, Downloading.",
+    "indexers_off": "No indexer is switched on, so nothing can be found to download. Switch one"
+    " on in Settings, Downloading.",
+    "no_tmdb": "No TMDB key is saved, so no new film or show can be added. Save a TMDB API Read"
+    " Token in Settings, under Integrations.",
 }
 #: The indexer troubles that stay until someone does something.
 _NEEDS_SOMEONE = frozenset(
@@ -158,8 +169,8 @@ class Facts:
     #: The engine should be running and is not.
     not_started: bool = False
     #: What setup still lacks, of "client", "client_off", "indexer", "indexer_off" and
-    #: "tmdb"; None when that was not looked at.
-    gaps: tuple[str, ...] | None = None
+    #: "tmdb".
+    gaps: tuple[str, ...] = ()
     #: In the order they are asked.
     indexers: tuple[IndexerFacts, ...] = ()
     #: The download client in use; None when none is switched on.
@@ -175,7 +186,7 @@ class Facts:
 
 def judge(facts: Facts) -> list[Problem]:
     """Every problem the facts show, the one to deal with first at the front."""
-    gaps = [_GAPS[gap] for gap in facts.gaps or ()]
+    gaps = [_GAPS[gap] for gap in facts.gaps]
     found = []
     if facts.not_started:
         found.append(
@@ -192,15 +203,16 @@ def judge(facts: Facts) -> list[Problem]:
     found += _libraries(facts.libraries)
     if facts.may_not_delete:
         kinds = tuple(dict.fromkeys(kind for kind, _ in facts.may_not_delete))
-        path = facts.may_not_delete[0][1]
+        paths = [path for _, path in facts.may_not_delete]
         found.append(
             _problem(
                 "may_not_delete",
                 "warn",
-                f"mediaman may not delete from {path}, so it cannot replace a file there with"
-                " a better one.",
+                f"mediaman may not delete from {', '.join(paths)}, so it cannot replace a file"
+                " there with a better one. Add them to the folders it may delete from"
+                " (MEDIAMAN_DELETE_ROOTS in your container settings).",
                 kinds=kinds,
-                path=path,
+                path=paths[0],
             )
         )
     if facts.not_moved_over:
@@ -228,8 +240,7 @@ def judge(facts: Facts) -> list[Problem]:
 
 
 def state(facts: Facts, problems: Iterable[Problem]) -> State:
-    """The verdict: from the first problem that does not pass by itself. Never "ready" while
-    something was not looked at."""
+    """The verdict: from the first problem that does not pass by itself."""
     if facts.mode == "shadow":
         return "trial"
     for problem in problems:
@@ -237,7 +248,7 @@ def state(facts: Facts, problems: Iterable[Problem]) -> State:
             return "care"
         if problem.level != "wait":
             return problem.level
-    return "care" if facts.gaps is None else "ready"
+    return "ready"
 
 
 def _ordered(problems: list[Problem]) -> list[Problem]:
@@ -357,14 +368,11 @@ def _indexers(indexers: Iterable[IndexerFacts], now: datetime) -> list[Problem]:
                 since = until = None
             elif code == "indexer_used_up":
                 what, since, until = indexer.used_up, None, midnight
-                text = (
-                    f"{name} has used up its daily limit of {what}. It goes on by itself after"
-                    " midnight UTC."
-                )
+                text = DAILY_LIMIT.format(name=name, what=what)
             else:
                 if code == "indexer_address":
                     what = indexer.failure
-                text = f"{name} can’t be used for now: {indexer.why}. It is tried again later."
+                text = INDEXER_DOWN.format(name=name, why=indexer.why)
             found.append(
                 _problem(
                     code,

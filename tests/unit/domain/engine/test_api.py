@@ -47,7 +47,7 @@ from mediaman.domain.engine.api import (
     UnknownTitle,
 )
 from mediaman.domain.engine.clients.base import ClientCategory, DownloadJob, JobStatus
-from mediaman.domain.engine.clients.nzbget import NzbgetClient
+from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetSettings
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.fake import FakeEngine
@@ -58,8 +58,9 @@ from mediaman.domain.engine.importing.run import ROOT_MARKER, Importer
 from mediaman.domain.engine.importing.watcher import Watcher
 from mediaman.domain.engine.indexers.newznab import NewznabIndexerError, NewznabItem
 from mediaman.domain.engine.indexers.search import IndexerSlot
-from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
+from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library import store
+from mediaman.domain.engine.live.config import DbStatusStore
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.live.ticker import queue_due
@@ -250,7 +251,7 @@ class LiveWorld:
         self.client = _Client(downloads, self.offers)
         self.imports: dict[str, tuple[DownloadJob, str, Future]] = {}
         self._library_setup()
-        status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: self.now)
+        status = IndexerStatusService(DbStatusStore(connect), clock=lambda: self.now)
         slots = {1: IndexerSlot(id=1, name="Indexer A", client=self.indexer)}
         grabber = Grabber(
             self.client, slots, status, connect=connect, clock=lambda: self.now,
@@ -273,7 +274,9 @@ class LiveWorld:
             slots=slots,
         )  # fmt: skip
         self.parts = parts
-        self.engine = LiveEngine(parts, clock=lambda: self.now, sources=self.sources)
+        self.engine = LiveEngine(
+            parts, clock=lambda: self.now, sources=self.sources, secret_key="a" * 64
+        )
 
     def _library_setup(self) -> None:
         stamp = NOW.isoformat()
@@ -296,6 +299,7 @@ class LiveWorld:
             (stamp,),
         )
         self.conn.commit()
+        config_store.update_indexer(self.conn, "a" * 64, 1, api_key="k")
         for kind, profile_id in (("movie", 1), ("tv", 2)):
             root = self.library / kind
             root.mkdir(parents=True)
@@ -1039,7 +1043,13 @@ def test_a_shadow_engine_reads_what_the_engine_holds_and_sends_nothing(tmp_path,
             " VALUES ('tmdb_read_token', 't', 0, 'now')"
         )
         live.conn.commit()
-        monkeypatch.setattr(NzbgetClient, "keep_history_days", lambda self: 30)
+        categories = tuple(
+            ClientCategory(name, str(live.library / "tv")) for name in ("mm-movies", "mm-tv")
+        )
+        monkeypatch.setattr(NzbgetClient, "pauses", lambda self: (False, False))
+        monkeypatch.setattr(
+            NzbgetClient, "settings", lambda self: NzbgetSettings(30, categories, False)
+        )
         assert shadow.health().problems == ()
         assert [r.guid for r in shadow.search_releases(SHOW, 2)] == ["s2"]
         assert shadow.can_redownload(SHOW, 2) is True

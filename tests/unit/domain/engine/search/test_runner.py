@@ -1481,16 +1481,13 @@ def test_a_copy_check_may_use_the_whole_limit_while_a_person_waits_for_a_downloa
         assert indexer.asked == []
 
 
-def test_a_used_up_daily_limit_is_said_to_the_admin_and_to_whoever_pressed(world):
+def test_a_used_up_daily_limit_is_said_to_whoever_pressed(world):
     indexer = _Indexer(PACK)
     slots = world.slots(indexer, daily_query_limit=10)
     runner = world.runner(slots, _Grabber(), **FAST)
-    assert runner.problems() == []
     for _ in range(10):
         world.status.record_query(indexer.id)
 
-    (problem,) = runner.problems()
-    assert "Indexer 0" in problem and "daily limit" in problem and "midnight UTC" in problem
     job = world.queue("press")
     assert runner.run_next() == "daily_limit"
     assert world.job(job)["outcome"] == "daily_limit"

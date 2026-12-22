@@ -378,14 +378,9 @@ class _Client:
         return self.paused
 
 
-class _QuietRunner(_Runner):
-    def problems(self) -> tuple[str, ...]:
-        return ()
-
-
 def _on(conn, client, watcher=None, clock=lambda: NOW) -> LiveEngine:
     parts = RuntimeParts(
-        mode="on", connect=lambda: conn, runner=_QuietRunner(), grabber=None,  # type: ignore[arg-type]
+        mode="on", connect=lambda: conn, runner=_Runner(), grabber=None,  # type: ignore[arg-type]
         watcher=watcher, workers=None, client_for=lambda: client, mapper=PathMapper([]), slots={},  # type: ignore[arg-type,return-value]
     )  # fmt: skip
     return LiveEngine(parts, clock=clock)
@@ -459,6 +454,17 @@ def test_a_client_that_hangs_holds_one_probe_however_often_health_is_asked(conn,
         assert all(CLIENT_NOT_ANSWERING in a for a in answers)
     finally:
         release.set()
+
+
+def test_health_lists_a_grab_held_for_our_fault(conn):
+    conn.execute(
+        "INSERT INTO engine_grabs (tracking_id, kind, title_id, release_title, origin, state,"
+        " state_since, our_fault, last_error, created_at, updated_at)"
+        " VALUES ('t1', 'tv', 1, 'Show.S01E01-GRP', 'rss', 'held', ?, 1, 'no room', ?, ?)",
+        (NOW.isoformat(), NOW.isoformat(), NOW.isoformat()),
+    )
+    problems = _on(conn, _Client()).health().problems
+    assert any("Show.S01E01-GRP" in p and "no room" in p for p in problems)
 
 
 def test_health_names_why_the_rows_kept_by_arr_ids_are_not_yet_moved(conn):

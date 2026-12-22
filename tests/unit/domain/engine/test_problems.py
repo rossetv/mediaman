@@ -112,10 +112,6 @@ def test_nothing_wrong_is_told_as_nothing_and_ready():
     assert state(FINE, []) == "ready"
 
 
-def test_it_is_never_ready_while_what_setup_lacks_was_not_looked_at():
-    assert state(replace(FINE, gaps=None), []) != "ready"
-
-
 @pytest.mark.parametrize(
     ("facts", "verdict"),
     [

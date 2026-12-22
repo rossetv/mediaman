@@ -11,18 +11,15 @@ loads none of them.
 
 from __future__ import annotations
 
-import contextlib
-import hashlib
 import json
 import logging
-import os
 import sqlite3
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import Future, wait
-from dataclasses import asdict, replace
-from datetime import date, datetime
+from dataclasses import asdict
+from datetime import datetime
 from functools import partial
-from typing import TYPE_CHECKING, Any, Literal, NamedTuple
+from typing import TYPE_CHECKING, Any, Literal
 
 import requests
 from fastapi import APIRouter, Depends, Request
@@ -37,10 +34,8 @@ from mediaman.platform.db import get_db, write_transaction
 from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
 from mediaman.platform.http import SSRFRefused
 from mediaman.platform.rate_limit.instances import SETTINGS_TEST_LIMITER, SETTINGS_WRITE_LIMITER
-from mediaman.platform.storage.deletion import delete_state
-from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.shared.settings_reader import ConfigDecryptError
-from mediaman.shared.time import now_utc, parse_iso_utc
+from mediaman.shared.time import now_utc
 from mediaman.web.cookies import read_session_token
 from mediaman.web.responses import not_found, respond_err, respond_ok
 from mediaman.web.routes.settings.engine_common import (
@@ -52,16 +47,13 @@ from mediaman.web.routes.settings.engine_common import (
 )
 
 if TYPE_CHECKING:
-    from mediaman.domain.engine.clients.base import ClientCategory
+    from mediaman.domain.engine.api import Engine
+    from mediaman.domain.engine.clients.checks import CheckResult
+    from mediaman.domain.engine.clients.nzbget import NzbgetClient
+    from mediaman.domain.engine.health_check import Asked, Found, Library
     from mediaman.domain.engine.indexers.search import IndexerOutcome, IndexerSlot
     from mediaman.domain.engine.indexers.status import IndexerStatus
-    from mediaman.domain.engine.problems import (
-        IndexerFacts,
-        LibraryFacts,
-        LibraryTrouble,
-        NzbgetAnswer,
-        Problem,
-    )
+    from mediaman.domain.engine.problems import IndexerFacts, Problem
 
 logger = logging.getLogger(__name__)
 
@@ -69,24 +61,11 @@ router = APIRouter(
     prefix="/api/engine", dependencies=[Depends(require_engine), Depends(get_current_admin)]
 )
 
-_KINDS: tuple[Literal["movie", "tv", "anime"], ...] = ("movie", "tv", "anime")
+_KINDS = ("movie", "tv", "anime")
 #: How long one indexer is waited for by a check, and how long the whole check takes at most.
 _INDEXER_S = 10.0
 _CHECK_S = 25.0
 _CHECK_AT_ONCE = 4
-# Whether each folder is there, may be written in and may be deleted from.
-_folder_reads: DiskReads[tuple[bool, bool, bool]] = DiskReads(4)
-
-
-class _Asked(NamedTuple):
-    """What NZBGet said; of its settings only these, as the rest holds its passwords."""
-
-    answer: NzbgetAnswer
-    paused: bool = False
-    history_days: int | None = None
-    categories: tuple[ClientCategory, ...] = ()
-    #: The login is one NZBGet hides its passwords from, which may not change its settings.
-    restricted: bool = False
 
 
 class _Check(BaseModel):
@@ -121,6 +100,9 @@ def check(request: Request, body: _Check, admin: str = Depends(get_current_admin
     refused = throttled(SETTINGS_TEST_LIMITER, admin, "Too many tests.")
     if refused is not None:
         return refused
+    from mediaman.domain.engine import health_check
+    from mediaman.domain.engine.clients.checks import Level
+
     conn = get_db()
     secret_key = request.app.state.config.secret_key
     slots: list[tuple[IndexerSlot, list[int]]] = []
@@ -132,19 +114,28 @@ def check(request: Request, body: _Check, admin: str = Depends(get_current_admin
                 return not_found()
     client = None
     if body.what != "indexer":
-        client, _ = _client_rows(conn, secret_key)
+        client, _ = health_check.client_rows(conn, secret_key)
         if client is not None and (not client["enabled"] or client.get("unreadable")):
             client = None
+    check_client = None if client is None else health_check.client_check(conn, client, client["id"])
 
-    asked, outcomes = _ask_all(client, slots)
+    asked, results, outcomes = _ask_all(client, check_client, slots)
 
-    _record(outcomes)
+    _record(getattr(request.app.state, "engine", None), outcomes)
     checked = [f"indexer-{outcome.indexer_id}" for outcome in outcomes]
     if asked is not None and client is not None:
         checked.insert(0, "nzbget")
         if asked.answer == "ok":
-            _keep(conn, f"client_seen:{client['id']}", json.dumps({"ok_at": _iso(now_utc())}))
-    return respond_ok({**_body(request, asked), "checked": checked})
+            # Slow is only known by trying a rename, so it is kept from the last check.
+            copied = {r.category for r in results if r.level is Level.SLOWER}
+            slow = {
+                kind: "slow"
+                for kind in _KINDS
+                if (client[f"category_{kind}"] or DEFAULT_CATEGORIES[kind]) in copied
+            }
+            seen = {"ok_at": _iso(now_utc()), "kinds": slow}
+            health_check.keep(conn, f"client_seen:{client['id']}", json.dumps(seen))
+    return respond_ok({**_body(request), "checked": checked})
 
 
 @router.post("/downloading/put-away")
@@ -153,10 +144,12 @@ def put_away(request: Request, body: _PutAway, admin: str = Depends(get_current_
     refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
     if refused is not None:
         return refused
+    from mediaman.domain.engine import health_check
+
     conn = get_db()
-    text = _not_moved_over(conn)
+    text = health_check.not_moved_over(conn)
     if text:
-        _keep(conn, f"put_away:{body.code}", _fingerprint(text))
+        health_check.keep(conn, f"put_away:{body.code}", health_check.fingerprint(text))
     return respond_ok(_body(request))
 
 
@@ -199,68 +192,45 @@ def use_client(
 # === The read ===
 
 
-def _body(request: Request, asked: _Asked | None = None) -> dict[str, Any]:
-    """The whole answer. *asked* is what NZBGet has just said, else it is asked here."""
-    from mediaman.domain.engine import problems, test_run
+def _body(request: Request) -> dict[str, Any]:
+    """The whole answer."""
+    from mediaman.domain.engine import health_check, problems, test_run
     from mediaman.domain.mail import indexer_expiry
 
     conn = get_db()
     secret_key = request.app.state.config.secret_key
+    engine = getattr(request.app.state, "engine", None)
     mode = engine_mode()
     now = now_utc()
     today = indexer_expiry.local_today(conn, now)
-
-    client, second = _client_rows(conn, secret_key)
-    seen = _kept_json(conn, f"client_seen:{client['id']}") if client else {}
-    if client is None or not client["enabled"]:
-        asked = None
-    elif asked is None:
-        asked = _ask(client)
-    indexers = _indexers(conn, secret_key, now, today)
-    libraries, library_facts, may_not_delete = _libraries(conn, client, asked, seen)
-    nzbget = None if client is None else _nzbget(conn, client, asked, seen)
-
-    not_moved_over = _not_moved_over(conn)
-    if not_moved_over and _kept(conn, "put_away:not_moved_over") == _fingerprint(not_moved_over):
-        not_moved_over = None
-    facts = problems.Facts(
+    found = health_check.find(
+        conn,
+        secret_key,
+        read_delete_allowed_roots_setting(conn, quiet=True),
         mode=mode,
         now=now,
-        not_started=mode == "on" and getattr(request.app.state, "engine", None) is None,
-        indexers=tuple(fact for _, fact in indexers),
-        nzbget=None
-        if asked is None
-        else problems.NzbgetFacts(
-            asked.answer,
-            worked=nzbget is not None and nzbget["worked"],
-            answered_at=parse_iso_utc(seen.get("ok_at") or ""),
-            paused=asked.paused,
-            history_days=asked.history_days,
-        ),
-        second_client=second is not None,
-        libraries=tuple(library_facts),
-        may_not_delete=tuple(may_not_delete),
-        not_moved_over=not_moved_over,
+        today=today,
+        started=mode != "on" or engine is not None,
+        read_at=None if engine is None else engine.client_read_at(),
     )
-    found = problems.judge(facts)
-
-    if nzbget is not None:
-        nzbget["state"] = next(
-            (p.code for p in found if p.about == "nzbget" and p.level != "wait"),
-            "ok" if nzbget["enabled"] else "off",
-        )
+    keyed = keyed_ids(conn, "engine_indexers", "api_key")
     run = test_run.current()
     return {
         "mode": mode,
-        "state": problems.state(facts, found),
+        "state": problems.state(found.facts, found.problems),
         "now": _iso(now),
         "today": today.isoformat(),
         "email": _can_mail(conn, secret_key),
-        "problems": [_problem_json(p) for p in found],
-        "indexers": [_indexer_json(row, fact, found) for row, fact in indexers],
-        "nzbget": nzbget,
-        "second": None if second is None else {"id": second["id"], "url": second["url"]},
-        "libraries": libraries,
+        "problems": [_problem_json(p) for p in found.problems],
+        "indexers": [
+            _indexer_json(row, status, fact, keyed, now, found.problems)
+            for row, status, fact in found.indexers
+        ],
+        "nzbget": _nzbget_json(conn, found),
+        "second": None
+        if found.second is None
+        else {"id": found.second["id"], "url": found.second["url"]},
+        "libraries": [_library_json(library, found) for library in found.libraries],
         "held": _held(conn),
         "run": None if run is None else run.status(),
         "last_run": _last_run(conn),
@@ -278,87 +248,101 @@ def _problem_json(problem: Problem) -> dict[str, Any]:
     return out
 
 
-def _client_rows(
-    conn: sqlite3.Connection, secret_key: str
-) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """The download client in use, or the first saved one when none is on, and another one.
-    The one in use holds its ``password``, or ``unreadable`` when that cannot be opened."""
-    from mediaman.domain.engine import config_store
-
-    rows = config_store.list_clients(conn, secret_key)
-    if not rows:
-        return None, None
-    client = next((r for r in rows if r["enabled"]), rows[0])
-    second = next((r for r in rows if r["id"] != client["id"]), None)
-    client["has_password"] = client["id"] in keyed_ids(conn, "engine_download_clients", "password")
-    if client["enabled"]:
-        try:
-            opened = config_store.get_client(conn, secret_key, client["id"], with_secret=True)
-            client["password"] = (opened or {}).get("password")
-        except KEY_UNREADABLE:
-            client["unreadable"] = True
-    return client, second
-
-
-def _ask(client: dict[str, Any]) -> _Asked:
-    """Ask the client in use for its status and, once a minute at most, its settings."""
-    from mediaman.domain.engine import read_cache
-    from mediaman.domain.engine.clients.base import DownloadClientError
-    from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetConfig
-    from mediaman.domain.engine.health_check import _bounded
-
-    if client.get("unreadable"):
-        return _Asked("password_unreadable")
-
-    def settings() -> tuple[int, tuple[ClientCategory, ...], bool]:
-        # One read, of which nothing else is kept: it holds every password NZBGet has.
-        config = nzbget._config()
-        return (
-            nzbget._keep_history_days(config),
-            tuple(nzbget._categories(config)),
-            "***" in config.values(),
-        )
-
-    asked = (client["id"], client["url"], client["username"])
-    try:
-        nzbget = NzbgetClient(
-            NzbgetConfig(client["url"], client["username"] or "", client["password"] or "")
-        )
-        paused = _bounded(("downloading_status", *asked), nzbget.downloads_paused)
-        key = ("downloading_settings", *asked)
-        days, categories, restricted = read_cache.remembered(key, partial(_bounded, key, settings))
-    except (DownloadClientError, SSRFRefused, requests.RequestException, ValueError) as exc:
-        # Its kind only: the reply it was made from can hold passwords.
-        logger.info("could not ask the download client: %s", type(exc).__name__)
-        return _Asked("silent")
-    return _Asked("ok", paused, days, categories, restricted)
-
-
-def _nzbget(
-    conn: sqlite3.Connection,
-    client: dict[str, Any],
-    asked: _Asked | None,
-    seen: dict[str, Any],
+def _indexer_json(
+    row: dict[str, Any],
+    status: IndexerStatus,
+    fact: IndexerFacts,
+    keyed: set[int],
+    now: datetime,
+    found: Sequence[Problem],
 ) -> dict[str, Any]:
-    taken = conn.execute(
-        "SELECT 1 FROM engine_grabs WHERE client_id = ? AND client_job_id IS NOT NULL LIMIT 1",
-        (client["id"],),
-    ).fetchone()
+    own = [p for p in found if p.about == "indexer" and p.id == fact.id]
+    # What keeps it from being asked says more than how long it is paid for.
+    own.sort(key=lambda p: p.code in ("indexer_expiring", "indexer_expired"))
+    problem = own[0] if own else None
+    if problem:
+        state = problem.code
+    elif not row["enabled"]:
+        state = "off"
+    elif not fact.in_use:
+        state = "unused"
+    elif not (fact.worked or status.last_search_at or status.last_rss_at):
+        state = "new"
+    else:
+        state = "ok"
+    today_counts = status.count_day == now.date()
+    return {
+        **{k: row[k] for k in ("id", "name", "base_url", "api_path", "categories", "priority")},
+        **{k: bool(row[k]) for k in ("rss_enabled", "search_enabled", "enabled")},
+        **{k: row[k] for k in ("daily_query_limit", "daily_grab_limit", "added_at")},
+        "has_key": fact.id in keyed,
+        "expires_on": row["expires_on"],
+        "expires_in": fact.days,
+        "state": state,
+        "worked": fact.worked,
+        "used": {
+            "searches": status.query_count if today_counts else 0,
+            "downloads": status.grab_count if today_counts else 0,
+        },
+        "searched_at": _iso(status.last_search_at),
+        "read_at": _iso(status.last_rss_at),
+        "since": _iso(problem.since) if problem else None,
+        "until": _iso(problem.until) if problem else None,
+    }
+
+
+def _nzbget_json(conn: sqlite3.Connection, found: Found) -> dict[str, Any] | None:
+    client, asked = found.client, found.asked
+    if client is None:
+        return None
+    state = next(
+        (p.code for p in found.problems if p.about == "nzbget" and p.level != "wait"),
+        "ok" if client["enabled"] else "off",
+    )
+    missing = any(p.code == "category_missing" for p in found.problems)
     return {
         "id": client["id"],
         "url": client["url"],
         "username": client["username"] or "",
         "enabled": bool(client["enabled"]),
-        "has_password": client["has_password"],
+        "has_password": client["id"] in keyed_ids(conn, "engine_download_clients", "password"),
         "priority_user": client["priority_user"],
         "priority_auto": client["priority_auto"],
         **{f"category_{kind}": client[f"category_{kind}"] or "" for kind in _KINDS},
-        "worked": bool(seen) or taken is not None,
-        "answered_at": _iso(parse_iso_utc(seen.get("ok_at") or "")),
+        "state": state,
+        "worked": found.worked,
+        "answered_at": _iso(found.answered_at),
         "history_days": None if asked is None else asked.history_days,
         "under_way": _under_way(conn, client["id"]),
-        "can_add_categories": (asked is not None and asked.answer == "ok" and not asked.restricted),
+        # Asked only when there is something to add.
+        "can_add_categories": missing
+        and asked is not None
+        and not asked.restricted
+        and _new_enough(client),
     }
+
+
+def _nzbget_client(client: dict[str, Any]) -> NzbgetClient:
+    from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetConfig
+
+    return NzbgetClient(
+        NzbgetConfig(client["url"], client["username"] or "", client["password"] or "")
+    )
+
+
+def _new_enough(client: dict[str, Any]) -> bool:
+    """Whether NZBGet is one whose settings can be saved without losing any."""
+    from mediaman.domain.engine import health_check, read_cache
+    from mediaman.domain.engine.clients.base import DownloadClientError
+    from mediaman.domain.engine.clients.nzbget_setup import CategoriesNotAdded, check_version
+
+    key = ("downloading_version", client["id"], client["url"], client["username"])
+    try:
+        box = _nzbget_client(client)
+        read_cache.remembered(key, partial(health_check.bounded, key, partial(check_version, box)))
+    except (CategoriesNotAdded, DownloadClientError, SSRFRefused, requests.RequestException):
+        return False
+    return True
 
 
 def _under_way(conn: sqlite3.Connection, client_id: int) -> int:
@@ -370,292 +354,32 @@ def _under_way(conn: sqlite3.Connection, client_id: int) -> int:
     return int(row[0])
 
 
-# --- Indexers ---
+def _library_json(library: Library, found: Found) -> dict[str, Any]:
+    from mediaman.domain.engine.clients.nzbget_setup import incoming_dest
 
-
-def _used_up(row: dict[str, Any], status: IndexerStatus, today: date) -> str | None:
-    """Which of the indexer's daily limits is used up, "searches" or "downloads"; None for
-    neither. A day is a UTC one."""
-    if status.count_day != today:
-        return None
-    if row["daily_query_limit"] is not None and status.query_count >= row["daily_query_limit"]:
-        return "searches"
-    if row["daily_grab_limit"] is not None and status.grab_count >= row["daily_grab_limit"]:
-        return "downloads"
-    return None
-
-
-def _indexers(
-    conn: sqlite3.Connection, secret_key: str, now: datetime, today: date
-) -> list[tuple[dict[str, Any], IndexerFacts]]:
-    """Each saved indexer as the answer lists it, with its facts, in the order they are asked."""
-    from mediaman.domain.engine import config_store
-    from mediaman.domain.engine.indexers.newznab import plain_failure
-    from mediaman.domain.engine.indexers.status import IndexerStatusService
-    from mediaman.domain.engine.live.config import DbStatusStore
-    from mediaman.domain.engine.problems import IndexerFacts
-
-    kept = IndexerStatusService(DbStatusStore(lambda: conn))
-    keyed = keyed_ids(conn, "engine_indexers", "api_key")
-    rows = config_store.list_indexers(conn, secret_key)
-    out = []
-    for row in sorted(rows, key=lambda r: (r["priority"], r["id"])):
-        indexer_id = row["id"]
-        try:
-            opened = config_store.get_indexer(conn, secret_key, indexer_id, with_secret=True)
-            readable = bool(opened and opened.get("api_key"))
-        except KEY_UNREADABLE:
-            readable = False
-        status = kept.get(indexer_id)
-        worked = status.last_rss_at is not None or config_store.indexer_has_answered(
-            conn, indexer_id
-        )
-        today_counts = status.count_day == now.date()
-        searches = status.query_count if today_counts else 0
-        downloads = status.grab_count if today_counts else 0
-        expires = row["expires_on"]
-        days = (date.fromisoformat(expires) - today).days if expires else None
-        failing = status.failure_count > 0
-        listed = {
-            key: row[key]
-            for key in ("id", "name", "base_url", "api_path", "categories", "priority")
-        }
-        listed.update({key: bool(row[key]) for key in ("rss_enabled", "search_enabled", "enabled")})
-        listed.update(
-            {key: row[key] for key in ("daily_query_limit", "daily_grab_limit", "added_at")}
-        )
-        listed.update(
-            has_key=indexer_id in keyed,
-            expires_on=expires,
-            expires_in=days,
-            worked=worked,
-            used={"searches": searches, "downloads": downloads},
-            searched_at=_iso(status.last_search_at),
-            read_at=_iso(status.last_rss_at),
-        )
-        fact = IndexerFacts(
-            id=indexer_id,
-            name=row["name"],
-            in_use=bool(row["enabled"] and (row["search_enabled"] or row["rss_enabled"])),
-            key_unreadable=not readable,
-            worked=worked,
-            failure="fault" if failing else None,
-            why=plain_failure(status.last_failure_reason or "it failed") if failing else "",
-            since=status.initial_failure if failing else None,
-            until=status.disabled_until if failing else None,
-            used_up=_used_up(row, status, now.date()),
-            days=days,
-        )
-        out.append((listed, fact))
-    return out
-
-
-def _indexer_json(
-    listed: dict[str, Any], fact: IndexerFacts, found: Sequence[Problem]
-) -> dict[str, Any]:
-    own = [p for p in found if p.about == "indexer" and p.id == fact.id]
-    # What keeps it from being asked says more than how long it is paid for.
-    own.sort(key=lambda p: p.code in ("indexer_expiring", "indexer_expired"))
-    problem = own[0] if own else None
-    if problem:
-        state = problem.code
-    elif not listed["enabled"]:
-        state = "off"
-    elif not fact.in_use:
-        state = "unused"
-    elif not (fact.worked or listed["searched_at"] or listed["read_at"]):
-        state = "new"
+    fact = library.fact
+    if fact.folder is None:
+        state = "with_tv" if fact.kind == "anime" else "no_folder"
+    elif fact.trouble:
+        state = fact.trouble
+    elif found.asked is None or found.asked.answer != "ok":
+        state = "unknown"
     else:
-        state = "ok"
+        state = "slow" if found.seen.get("kinds", {}).get(fact.kind) == "slow" else "ok"
     return {
-        **listed,
+        "kind": fact.kind,
+        "folder": fact.folder,
+        "more": max(len(library.folders) - 1, 0),
+        "category": library.category,
+        "own": library.own,
+        "dest_dir": None
+        if fact.folder is None
+        else incoming_dest(fact.folder, library.category, found.mappings),
         "state": state,
-        "since": _iso(problem.since) if problem else None,
-        "until": _iso(problem.until) if problem else None,
     }
-
-
-# --- Libraries ---
-
-
-def _look(delete_roots: list[str], path: str) -> tuple[bool, bool, bool]:
-    return (
-        os.path.isdir(path),
-        os.access(path, os.W_OK | os.X_OK),
-        delete_state(path, delete_roots) == "yes",
-    )
-
-
-def _within(path: str, folders: Iterable[str]) -> bool:
-    path = os.path.normpath(path)
-    for folder in map(os.path.normpath, folders):
-        if path != folder and os.path.commonpath([path, folder]) == folder:
-            return True
-    return False
-
-
-def _as_nzbget(path: str, mappings: Sequence[tuple[str, str]]) -> str:
-    """*path* of this machine as the download client names it, by the longest folder name."""
-    for remote, local in sorted(mappings, key=lambda m: len(m[1].rstrip("/")), reverse=True):
-        local = local.rstrip("/")
-        if path == local or path.startswith(local + "/"):
-            return remote.rstrip("/\\") + path[len(local) :]
-    return path
-
-
-def _libraries(
-    conn: sqlite3.Connection,
-    client: dict[str, Any] | None,
-    asked: _Asked | None,
-    seen: dict[str, Any],
-) -> tuple[list[dict[str, Any]], list[LibraryFacts], list[tuple[Any, str]]]:
-    """Each kind of library as the answer lists it and as a fact, and the folders mediaman may
-    not delete from. Folders are only looked at: none is made or written in."""
-    from mediaman.domain.engine import config_store
-    from mediaman.domain.engine.clients.path_mapping import PathMapper
-    from mediaman.domain.engine.importing.cleanup import INCOMING
-    from mediaman.domain.engine.library.store import list_root_folders
-    from mediaman.domain.engine.problems import LibraryFacts
-
-    roots = list_root_folders(conn)
-    by_id = {r["id"]: r["path"] for r in roots}
-    settings = config_store.list_library_settings(conn)
-    chosen = {
-        kind: list(
-            dict.fromkeys(
-                by_id[s["root_folder_id"]]
-                for s in settings
-                if s["kind"] == kind and s["root_folder_id"] in by_id
-            )
-        )
-        for kind in _KINDS
-    }
-    # What new titles go to first, then the kind's other folders, which titles may be in.
-    folders = {
-        kind: list(dict.fromkeys([*chosen[kind], *(r["path"] for r in roots if r["kind"] == kind)]))
-        if chosen[kind]
-        else []
-        for kind in _KINDS
-    }
-    mappings = (
-        [
-            (m["remote_prefix"], m["local_prefix"])
-            for m in config_store.list_path_mappings(conn, client["id"])
-        ]
-        if client
-        else []
-    )
-    names = {
-        kind: (client[f"category_{kind}"] if client else None) or DEFAULT_CATEGORIES[kind]
-        for kind in _KINDS
-    }
-    answered = asked is not None and asked.answer == "ok"
-    remote = {c.name: c.dest_dir for c in asked.categories} if answered and asked else {}
-    mapper = PathMapper(mappings)
-    local: dict[str, str] = {}
-    for kind in _KINDS:
-        theirs = remote.get(names[kind], "")
-        if theirs.strip():
-            # One that cannot be mapped is no folder of ours, and is told as unseen.
-            with contextlib.suppress(ValueError):
-                local[kind] = mapper.map(theirs)
-
-    looked_at = [r["path"] for r in roots] + [p for f in folders.values() for p in f]
-    delete_roots = read_delete_allowed_roots_setting(conn, quiet=True)
-    looks = _folder_reads.read_all([*looked_at, *local.values()], partial(_look, delete_roots))
-
-    def there(path: str) -> bool:
-        # A disk that does not answer counts as a folder that is not there.
-        look = looks.get(path)
-        return look is not None and look[0]
-
-    def writable(path: str) -> bool:
-        look = looks.get(path)
-        return look is not None and look[1]
-
-    listed, facts = [], []
-    for kind in _KINDS:
-        own = folders[kind]
-        folder = own[0] if own else None
-        trouble: LibraryTrouble | None = None
-        path: str | None = None
-        if folder is not None:
-            dest = local.get(kind)
-            if missing := [p for p in own if not there(p)]:
-                trouble, path = "folder_missing", missing[0]
-            elif answered and names[kind] not in remote:
-                trouble = "category_missing"
-            # NZBGet makes a category's folder only when a download lands, so one that is not
-            # there yet is fine inside a library folder.
-            elif answered and (
-                dest is None or not (there(dest) or _within(dest, filter(there, looked_at)))
-            ):
-                trouble, path = "folder_unseen", remote[names[kind]]
-            elif shut := [p for p in own if not writable(p)]:
-                trouble, path = "not_writable", shut[0]
-            elif dest is not None and there(dest) and not writable(dest):
-                trouble, path = "not_writable", dest
-        if folder is None:
-            state = "with_tv" if kind == "anime" else "no_folder"
-        elif trouble:
-            state = trouble
-        elif not answered:
-            state = "unknown"
-        else:
-            state = "slow" if seen.get("kinds", {}).get(kind) == "slow" else "ok"
-        listed.append(
-            {
-                "kind": kind,
-                "folder": folder,
-                "more": max(len(own) - 1, 0),
-                "category": names[kind],
-                "own": bool(client and client[f"category_{kind}"]),
-                "dest_dir": None
-                if folder is None
-                else _as_nzbget(f"{folder.rstrip('/')}/{INCOMING}/{names[kind]}", mappings),
-                "state": state,
-            }
-        )
-        facts.append(LibraryFacts(kind, folder, trouble, path))
-    may_not_delete = [
-        (r["kind"], r["path"])
-        for r in roots
-        if (look := looks.get(r["path"])) is not None and not look[2]
-    ]
-    return listed, facts, may_not_delete
 
 
 # --- The rest ---
-
-
-def _keep(conn: sqlite3.Connection, key: str, value: str) -> None:
-    with write_transaction(conn):
-        conn.execute("INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)", (key, value))
-
-
-def _kept(conn: sqlite3.Connection, key: str) -> str | None:
-    row = conn.execute("SELECT value FROM engine_meta WHERE key = ?", (key,)).fetchone()
-    return None if row is None else row[0]
-
-
-def _kept_json(conn: sqlite3.Connection, key: str) -> dict[str, Any]:
-    try:
-        value = json.loads(_kept(conn, key) or "{}")
-    except ValueError:
-        return {}
-    return value if isinstance(value, dict) else {}
-
-
-def _fingerprint(text: str) -> str:
-    return hashlib.sha256(text.encode()).hexdigest()
-
-
-def _not_moved_over(conn: sqlite3.Connection) -> str | None:
-    if engine_mode() != "on":
-        return None
-    from mediaman.domain.engine.live.engine import _not_rekeyed
-
-    return " ".join(_not_rekeyed(conn)) or None
 
 
 def _can_mail(conn: sqlite3.Connection, secret_key: str) -> bool:
@@ -704,8 +428,14 @@ def _held(conn: sqlite3.Connection) -> list[dict[str, object]]:
 
 
 def _last_run(conn: sqlite3.Connection) -> dict[str, Any] | None:
-    run = _kept_json(conn, "last_test_run")
-    return {key: run.get(key) for key in ("at", "ok", "seconds", "title", "code")} if run else None
+    row = conn.execute("SELECT value FROM engine_meta WHERE key = 'last_test_run'").fetchone()
+    if row is None:
+        return None
+    try:
+        run = json.loads(row[0])
+    except ValueError:
+        return None
+    return {key: run.get(key) for key in ("at", "ok", "seconds", "title", "code")}
 
 
 def _suggestion(conn: sqlite3.Connection) -> dict[str, str] | None:
@@ -736,7 +466,6 @@ def _to_ask(
     from mediaman.domain.engine.live.config import DbStatusStore
 
     kept = IndexerStatusService(DbStatusStore(lambda: conn))
-    today = now_utc().date()
     out = []
     for row in config_store.list_indexers(conn, secret_key):
         if only is None:
@@ -744,7 +473,11 @@ def _to_ask(
                 continue
             # A rest after a failure is no reason to leave it: finding out is what a check
             # is for.
-            if _used_up(row, kept.get(row["id"]), today):
+            if kept.used_up(
+                row["id"],
+                query_limit=row["daily_query_limit"],
+                grab_limit=row["daily_grab_limit"],
+            ):
                 continue
         elif row["id"] != only:
             continue
@@ -768,10 +501,12 @@ def _to_ask(
 
 def _ask_indexer(slot: IndexerSlot, categories: list[int]) -> IndexerOutcome:
     """One small search, its failure told as the engine's own searches tell theirs."""
-    from mediaman.domain.engine.indexers.check import _QUERY, _kind
+    from mediaman.domain.engine.indexers.check import QUERY, search_kind
     from mediaman.domain.engine.indexers.search import SearchRequest, search_many
 
-    asked = SearchRequest(_kind(categories), query=_QUERY, categories=categories or None, limit=1)
+    asked = SearchRequest(
+        search_kind(categories), query=QUERY, categories=categories or None, limit=1
+    )
     return search_many(
         [slot],
         [asked],
@@ -782,57 +517,59 @@ def _ask_indexer(slot: IndexerSlot, categories: list[int]) -> IndexerOutcome:
 
 
 def _ask_all(
-    client: dict[str, Any] | None, slots: list[tuple[IndexerSlot, list[int]]]
-) -> tuple[_Asked | None, list[IndexerOutcome]]:
+    client: dict[str, Any] | None,
+    check_client: Callable[[], list[CheckResult]] | None,
+    slots: list[tuple[IndexerSlot, list[int]]],
+) -> tuple[Asked | None, list[CheckResult], list[IndexerOutcome]]:
     """Ask them all, a few at once, and give up on what has not answered in time."""
-    from mediaman.domain.engine import read_cache
+    from mediaman.domain.engine import health_check, read_cache
     from mediaman.domain.engine.daemon_pool import DaemonPool
     from mediaman.domain.engine.indexers.search import UNSENT
 
     pool = DaemonPool(_CHECK_AT_ONCE, "downloading-check")
     try:
-        nzbget: Future[_Asked] | None = None
-        if client is not None:
+        answer: Future[Asked] | None = None
+        results: Future[list[CheckResult]] | None = None
+        if client is not None and check_client is not None:
             read_cache.forget_all()  # a check reads the settings as they are now
-            nzbget = pool.submit(_ask, client)
+            answer = pool.submit(health_check.ask, client)
+            results = pool.submit(check_client)
         asked = [pool.submit(_ask_indexer, slot, categories) for slot, categories in slots]
-        done, _ = wait([*asked, *([nzbget] if nzbget else [])], timeout=_CHECK_S)
+        waited: list[Future[Any]] = [*asked, *(f for f in (answer, results) if f is not None)]
+        done, _ = wait(waited, timeout=_CHECK_S)
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
+    checked: list[CheckResult] = []
+    if results is not None and results in done:
+        if failed := results.exception():
+            logger.warning("NZBGet could not be checked: %s", type(failed).__name__)
+        else:
+            checked = results.result()
     outcomes = [future.result() for future in asked if future in done]
     return (
-        nzbget.result() if nzbget is not None and nzbget in done else None,
+        answer.result() if answer is not None and answer in done else None,
+        checked,
         [outcome for outcome in outcomes if outcome.error != UNSENT],
     )
 
 
-def _record(outcomes: Iterable[IndexerOutcome]) -> None:
-    """Keep what a check found where the engine keeps it: a failure as a search's, a pass
-    ending every failure and rest; the day's counts stay."""
+def _record(engine: Engine | None, outcomes: Iterable[IndexerOutcome]) -> None:
+    """Keep what a check found where the engine keeps it, a failure told as a search's."""
     from mediaman.domain.engine.indexers.status import IndexerStatusService
     from mediaman.domain.engine.live.config import DbStatusStore
 
-    store = DbStatusStore()
-    status = IndexerStatusService(store)
+    # The running engine's own word, so a search going now is not written over.
+    answered = (
+        IndexerStatusService(DbStatusStore()).answered
+        if engine is None
+        else engine.indexer_answered
+    )
     for outcome in outcomes:
-        indexer_id = outcome.indexer_id
-        status.record_query(indexer_id)
         if outcome.status == "ok":
-            store.put(
-                indexer_id,
-                replace(
-                    status.get(indexer_id),
-                    escalation_level=0,
-                    failure_count=0,
-                    initial_failure=None,
-                    most_recent_failure=None,
-                    disabled_until=None,
-                    last_failure_reason=None,
-                ),
-            )
+            answered(outcome.indexer_id)
         elif outcome.status == "rate_limited":
-            status.record_rate_limited(indexer_id, outcome.retry_after)
+            answered(outcome.indexer_id, "rate limited", outcome.retry_after)
         else:
             refused = outcome.status == "credentials"
             reason = "credentials refused" if refused else outcome.error or outcome.status
-            status.record_failure(indexer_id, reason)
+            answered(outcome.indexer_id, reason)

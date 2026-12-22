@@ -15,11 +15,13 @@ import requests
 from fastapi.testclient import TestClient
 
 from mediaman.domain.engine import config_store, health_check, read_cache, state
+from mediaman.domain.engine.clients import checks
 from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live.config import DbStatusStore
 from mediaman.web.routes.settings import engine_downloading
 from mediaman.web.routes.settings import router as settings_router
+from tests.helpers.factories import insert_settings
 
 KEY = "indexer-secret-0123"
 PASSWORD = "client-secret-0123"
@@ -40,6 +42,7 @@ class StandIns:
     def __init__(self, fake_response, downloads):
         self._response = fake_response
         self.asked: list[str] = []
+        self.version = "25.4"
         self.status: dict[str, object] = {"DownloadPaused": False}
         self.config = {
             "ControlPassword": PASSWORD,
@@ -81,12 +84,14 @@ class StandIns:
             raise self.broken
         if method == "config" and self.garbled is not None:
             return self._response(content=self.garbled.encode(), text=self.garbled)
-        result = (
-            self.status
-            if method == "status"
-            else [{"Name": name, "Value": value} for name, value in self.config.items()]
-        )
-        return self._response(json_data={"result": result})
+        options = [{"Name": name, "Value": value} for name, value in self.config.items()]
+        results = {
+            "status": self.status,
+            "version": self.version,
+            "history": [],
+            "editqueue": False,
+        }
+        return self._response(json_data={"result": results.get(method, options)})
 
 
 @pytest.fixture(autouse=True)
@@ -112,9 +117,19 @@ def net(fake_http, fake_response, folders):
     stand_ins.release.set()
 
 
+class _Running:
+    """A running engine, as far as the page asks it."""
+
+    def indexer_answered(self, *answer):
+        IndexerStatusService(DbStatusStore()).answered(*answer)
+
+    def client_read_at(self):
+        return None
+
+
 @pytest.fixture
 def api(app_factory, authed_client, conn, net):
-    app = app_factory(settings_router, conn=conn, state_extras={"engine": object()})
+    app = app_factory(settings_router, conn=conn, state_extras={"engine": _Running()})
     return authed_client(app, conn, with_reauth=True)
 
 
@@ -143,6 +158,7 @@ def _library(conn, folders, kind, name):
 @pytest.fixture
 def working(conn, secret_key, folders):
     """One indexer, NZBGet and a library of films and of TV."""
+    insert_settings(conn, tmdb_read_token="tmdb-token")
     ids = {"indexer": _indexer(conn, secret_key), "client": _client(conn, secret_key)}
     _library(conn, folders, "movie", "films")
     _library(conn, folders, "tv", "tv")
@@ -356,6 +372,30 @@ def test_an_engine_that_did_not_start_is_told(app_factory, authed_client, conn, 
     assert (body["state"], _codes(body)) == ("stop", ["not_started"])
 
 
+def test_a_library_whose_files_would_be_copied_is_told_from_the_last_check(
+    api, working, monkeypatch
+):
+    slower = checks.CheckResult(checks.Level.SLOWER, "copied", "mm-tv")
+    monkeypatch.setattr(checks, "check_nzbget", lambda *_args: [slower])
+    assert _libraries(_read(api))["tv"]["state"] == "ok"
+    body = _check(api, what="nzbget")
+    assert (_libraries(body)["tv"]["state"], _libraries(body)["movie"]["state"]) == ("slow", "ok")
+    assert _libraries(_read(api))["tv"]["state"] == "slow"
+
+
+@pytest.mark.parametrize(
+    ("version", "password", "offered"),
+    [("25.4", PASSWORD, True), ("21.1", PASSWORD, False), ("25.4", "***", False)],
+)
+def test_adding_the_categories_is_offered_only_where_it_can_be_done(
+    api, working, net, version, password, offered
+):
+    net.version = version
+    net.config["ControlPassword"] = password
+    net.config["Category2.Name"] = "something-else"
+    assert _read(api)["nzbget"]["can_add_categories"] is offered
+
+
 # --- secrets ---
 
 
@@ -390,7 +430,7 @@ def test_a_check_keeps_a_refusal_as_a_search_would(api, working, net, conn):
     net.refusing.add("one.example")
     body = _check(api)
     assert body["checked"] == ["nzbget", f"indexer-{working['indexer']}"]
-    assert body["indexers"][0]["state"] == "indexer_fault"
+    assert body["indexers"][0]["state"] == "indexer_key"
     kept = config_store.get_indexer_status(conn, working["indexer"])
     assert (kept["last_failure_reason"], kept["query_count"]) == ("credentials refused", 1)
 
@@ -421,7 +461,7 @@ def test_a_check_leaves_out_an_indexer_that_is_used_up_or_switched_off(
     IndexerStatusService(DbStatusStore(lambda: conn)).record_query(full)
     _indexer(conn, secret_key, "off.example", enabled=False)
     _check(api)
-    assert set(net.asked) == {"status", "config", "one.example"}
+    assert [host for host in net.asked if "." in host] == ["one.example", "one.example"]
 
 
 def test_one_indexer_that_hangs_does_not_hold_the_others(
@@ -458,7 +498,7 @@ def test_a_check_of_what_is_not_there_is_refused(api, working, body, status):
 
 def test_a_notice_put_away_comes_back_only_when_it_says_something_else(api, working, monkeypatch):
     said = ["Rows are not moved over: one."]
-    monkeypatch.setattr("mediaman.domain.engine.live.engine._not_rekeyed", lambda conn: said)
+    monkeypatch.setattr(health_check, "not_moved_over", lambda conn: said[0])
     assert _codes(_read(api)) == ["not_moved_over"]
     put = api.post("/api/engine/downloading/put-away", json={"code": "not_moved_over"})
     assert _codes(put.json()) == []

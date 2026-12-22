@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from mediaman.domain.engine import config_store
 from mediaman.domain.engine.clients import checks as client_checks
 from mediaman.domain.engine.clients import nzbget
-from mediaman.domain.engine.clients.base import ClientCategory, DownloadClientError
+from mediaman.domain.engine.clients.base import ClientCategory
 from mediaman.domain.engine.indexers import check as indexer_check
 from mediaman.domain.engine.indexers.check import IndexerCheck
 from mediaman.domain.mail import indexer_expiry
@@ -296,34 +296,30 @@ def test_a_new_address_or_password_for_a_client_needs_a_recent_password_check(cl
     assert _new_client(no_reauth).status_code == 403
 
 
-def _keeping(monkeypatch, days):
-    monkeypatch.setattr(nzbget, "NzbgetClient", lambda config: StubNzbget(keep_history=days))
-
-
-def test_a_client_cannot_be_added_enabled_while_nzbget_keeps_no_history(client, monkeypatch):
-    _keeping(monkeypatch, 0)
-    resp = _new_client(client)
-    assert resp.status_code == 422
-    assert "KeepHistory" in resp.json()["message"]
-    assert client.get("/api/engine/clients").json()["clients"] == []
-    assert _new_client(client, enabled=False).status_code == 201
-
-
-def test_a_client_cannot_be_enabled_later_while_nzbget_keeps_no_history(client, monkeypatch):
-    _keeping(monkeypatch, 0)
-    client_id = _new_client(client, enabled=False).json()["client"]["id"]
-    url = f"/api/engine/clients/{client_id}"
-    assert client.put(url, json={"enabled": True}).status_code == 422
-    assert client.get("/api/engine/clients").json()["clients"][0]["enabled"] is False
-    _keeping(monkeypatch, 7)
-    assert client.put(url, json={"enabled": True}).status_code == 200
-
-
-def test_a_client_that_cannot_be_asked_is_saved_as_before(client, monkeypatch):
-    stub = StubNzbget()
-    stub.broken["keep_history"] = DownloadClientError("connection refused")
-    monkeypatch.setattr(nzbget, "NzbgetClient", lambda config: stub)
+def test_a_client_is_saved_though_nzbget_keeps_no_history_so_the_page_can_say_so(
+    client, monkeypatch
+):
+    monkeypatch.setattr(nzbget, "NzbgetClient", lambda config: StubNzbget(keep_history=0))
     assert _new_client(client).status_code == 201
+    assert client.get("/api/engine/clients").json()["clients"][0]["enabled"] is True
+
+
+@pytest.mark.parametrize(
+    ("change", "kept"),
+    [
+        (lambda client, url: client.put(url, json={"url": "http://other.lan:6789"}), False),
+        (lambda client, url: client.put(url, json={"username": "someone"}), True),
+        (lambda client, url: client.delete(url), False),
+    ],
+)
+def test_what_a_check_kept_of_nzbget_is_dropped_with_its_address(client, conn, change, kept):
+    client_id = _new_client(client).json()["client"]["id"]
+    key = f"client_seen:{client_id}"
+    conn.execute("INSERT INTO engine_meta (key, value) VALUES (?, '{}')", (key,))
+    conn.commit()
+    assert change(client, f"/api/engine/clients/{client_id}").status_code == 200
+    row = conn.execute("SELECT 1 FROM engine_meta WHERE key = ?", (key,)).fetchone()
+    assert (row is not None) is kept
 
 
 def test_a_client_can_be_removed_with_its_path_mappings(client, conn):

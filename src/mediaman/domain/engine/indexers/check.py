@@ -29,7 +29,8 @@ logger = logging.getLogger(__name__)
 
 #: The longest to wait on each of the two calls.
 _TIMEOUT_S = 10.0
-_QUERY = "test"
+#: What a check searches for.
+QUERY = "test"
 
 _UNREACHABLE = (
     "mediaman could not reach the indexer. Check the address, and that the indexer is running "
@@ -46,7 +47,7 @@ class IndexerCheck:
     message: str
 
 
-def _kind(categories: list[int]) -> SearchKind:
+def search_kind(categories: list[int]) -> SearchKind:
     """Movies when every category is a movie one, otherwise TV."""
     if categories and all(2000 <= c < 3000 for c in categories):
         return SearchKind.MOVIE
@@ -88,8 +89,8 @@ def check_indexer(
     try:
         client.caps(timeout=_TIMEOUT_S)
         client.search(
-            _kind(categories),
-            query=_QUERY,
+            search_kind(categories),
+            query=QUERY,
             categories=categories or None,
             limit=1,
             timeout=_TIMEOUT_S,

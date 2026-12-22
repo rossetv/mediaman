@@ -59,6 +59,8 @@ class Level(StrEnum):
 class CheckResult:
     level: Level
     text: str
+    #: The category the line is about, where it is one that works.
+    category: str = ""
 
 
 def check_nzbget(
@@ -176,7 +178,7 @@ def _check_history_kept(client: NzbgetClient) -> CheckResult:
         return CheckResult(Level.OK, f"NZBGet keeps its history for {days} days.")
     return _problem(
         "NZBGet's KeepHistory is 0, so finished downloads vanish before mediaman can import "
-        "them. Set it above 0 in NZBGet under Settings, Incoming NZBs."
+        "them. Set it above 0 in NZBGet under Settings, Download queue."
     )
 
 
@@ -232,6 +234,7 @@ class _Category:
             Level.SLOWER,
             f"{label}: {dest} is on a different disk from {self._root}, so imports will be "
             "copied, which is slower.",
+            self._name,
         )
 
     def _inside_a_root(self, folder: str) -> bool:

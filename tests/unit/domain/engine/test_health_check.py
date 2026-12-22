@@ -1,23 +1,30 @@
-"""The engine's health problems, in plain words."""
+"""What the health check reads, and the problems it makes of it."""
 
 from __future__ import annotations
 
+import threading
+import time
+from datetime import UTC, datetime
+
 import pytest
 
-from mediaman.domain.engine import config_store
-from mediaman.domain.engine.clients.base import DownloadClientError
-from mediaman.domain.engine.clients.nzbget import NzbgetClient
-from mediaman.domain.engine.health_check import engine_problems
+from mediaman.domain.engine import config_store, health_check, read_cache
+from mediaman.domain.engine.clients.base import (
+    DownloadAddressError,
+    DownloadClientError,
+    DownloadLoginError,
+)
+from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetSettings
 from mediaman.domain.engine.library import store
 from mediaman.platform.http import SSRFRefused
 
 NOW = "2026-01-01T12:00:00+00:00"
+NOON = datetime(2026, 1, 1, 12, tzinfo=UTC)
+KEPT = NzbgetSettings(7, (), False)
 
 
 @pytest.fixture(autouse=True)
 def _nothing_remembered():
-    from mediaman.domain.engine import read_cache
-
     read_cache.forget_all()
 
 
@@ -29,151 +36,132 @@ def media(tmp_path):
     return root
 
 
-def test_an_unfinished_setup_names_each_thing_lacking_and_where_to_add_it(
-    conn, secret_key, monkeypatch
-):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    problems = engine_problems(conn, secret_key, [])
-    assert [p.split(" in Settings, under ")[1] for p in problems] == [
-        "Indexers.",
-        "Download clients.",
-        "Integrations.",
-    ]
+@pytest.fixture
+def nzbget(monkeypatch):
+    """An NZBGet that answers; a test changes how."""
+    monkeypatch.setattr(NzbgetClient, "pauses", lambda self: (False, False))
+    monkeypatch.setattr(NzbgetClient, "settings", lambda self: KEPT)
+    return monkeypatch
 
 
-def test_a_root_folder_outside_the_delete_roots_is_named(conn, secret_key, media):
-    store.add_root_folder(conn, "movie", str(media / "movies"), NOW)
-    store.add_root_folder(conn, "tv", str(media / "elsewhere"), NOW)
-
-    problems = engine_problems(conn, secret_key, [str(media / "movies")])
-
-    assert len(problems) == 1 and str(media / "elsewhere") in problems[0]
+def _find(conn, secret_key, delete_roots=()):
+    return health_check.find(conn, secret_key, list(delete_roots), mode="on", now=NOON)
 
 
-def test_every_root_folder_outside_the_delete_roots_is_in_one_message(conn, secret_key, media):
-    store.add_root_folder(conn, "movie", str(media / "movies"), NOW)
-    store.add_root_folder(conn, "tv", str(media / "elsewhere"), NOW)
-
-    (problem,) = engine_problems(conn, secret_key, [str(media.parent / "other")])
-
-    assert str(media / "movies") in problem and str(media / "elsewhere") in problem
-    assert problem.count("MEDIAMAN_DELETE_ROOTS") == 1
+def _problem(conn, secret_key, code, delete_roots=()):
+    [problem] = [p for p in _find(conn, secret_key, delete_roots).problems if p.code == code]
+    return problem
 
 
-def test_a_root_folder_that_is_itself_a_delete_root_is_fine(conn, secret_key, media):
-    store.add_root_folder(conn, "movie", str(media / "movies"), NOW)
-    assert engine_problems(conn, secret_key, [str(media / "movies")]) == []
-
-
-def test_with_no_delete_roots_set_one_problem_says_so(conn, secret_key, media):
-    store.add_root_folder(conn, "movie", str(media / "movies"), NOW)
-    store.add_root_folder(conn, "tv", str(media / "elsewhere"), NOW)
-    (problem,) = engine_problems(conn, secret_key, [])
-    assert "MEDIAMAN_DELETE_ROOTS" in problem
+def _codes(conn, secret_key):
+    return [p.code for p in _find(conn, secret_key).problems]
 
 
 def _nzbget(conn, secret_key, name="Box", enabled=True):
-    config_store.add_client(
+    return config_store.add_client(
         conn, secret_key, kind="nzbget", name=name, url="http://nzbget.example:6789",
         password="pw", enabled=enabled,
     )  # fmt: skip
 
 
-def test_an_nzbget_keeping_no_history_is_a_problem(conn, secret_key, monkeypatch):
+def test_an_unfinished_setup_names_each_thing_lacking(conn, secret_key, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    assert _codes(conn, secret_key) == ["no_nzbget", "no_folders", "no_indexer", "no_tmdb"]
+
+
+def test_something_saved_but_switched_off_is_not_said_to_be_missing(conn, secret_key, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    _nzbget(conn, secret_key, enabled=False)
+    codes = _codes(conn, secret_key)
+    assert "nzbget_off" in codes and "no_nzbget" not in codes
+
+
+def test_every_root_folder_outside_the_delete_roots_is_in_one_problem(conn, secret_key, media):
+    store.add_root_folder(conn, "movie", str(media / "movies"), NOW)
+    store.add_root_folder(conn, "tv", str(media / "elsewhere"), NOW)
+
+    problem = _problem(conn, secret_key, "may_not_delete", [str(media.parent / "other")])
+
+    assert str(media / "movies") in problem.text and str(media / "elsewhere") in problem.text
+    assert problem.text.count("MEDIAMAN_DELETE_ROOTS") == 1
+    assert problem.kinds == ("movie", "tv")
+
+
+def test_a_root_folder_that_is_itself_a_delete_root_is_fine(conn, secret_key, media):
+    store.add_root_folder(conn, "movie", str(media / "movies"), NOW)
+    store.add_root_folder(conn, "tv", str(media / "elsewhere"), NOW)
+
+    problem = _problem(conn, secret_key, "may_not_delete", [str(media / "movies")])
+
+    assert problem.path == str(media / "elsewhere") and problem.kinds == ("tv",)
+
+
+def test_an_nzbget_keeping_no_history_is_a_problem(conn, secret_key, nzbget):
     _nzbget(conn, secret_key)
-    _nzbget(conn, secret_key, name="Off", enabled=False)
-    monkeypatch.setattr(NzbgetClient, "keep_history_days", lambda self: 0)
-    (problem,) = engine_problems(conn, secret_key, [])
-    assert "Box" in problem and "KeepHistory" in problem
+    nzbget.setattr(NzbgetClient, "settings", lambda self: KEPT._replace(history_days=0))
+    assert "KeepHistory" in _problem(conn, secret_key, "nzbget_no_history").text
 
 
-def test_an_nzbget_keeping_history_is_fine(conn, secret_key, monkeypatch):
-    _nzbget(conn, secret_key)
-    monkeypatch.setattr(NzbgetClient, "keep_history_days", lambda self: 7)
-    assert engine_problems(conn, secret_key, []) == []
-
-
-@pytest.mark.parametrize("error", [DownloadClientError("refused"), SSRFRefused("private")])
+@pytest.mark.parametrize(
+    ("error", "code", "what"),
+    [
+        (DownloadClientError("refused"), "nzbget_never", None),
+        (SSRFRefused("private"), "nzbget_never", None),
+        (DownloadLoginError("401"), "nzbget_login", "wrong"),
+        (DownloadLoginError("denied", add_only=True), "nzbget_login", "add_only"),
+        (DownloadAddressError("gone", "name"), "nzbget_address", "name"),
+    ],
+)
 def test_an_nzbget_that_cannot_be_read_is_a_problem_not_an_error(
-    conn, secret_key, monkeypatch, error
+    conn, secret_key, nzbget, error, code, what
 ):
     _nzbget(conn, secret_key)
 
-    def _down(self):
+    def down(self):
         raise error
 
-    monkeypatch.setattr(NzbgetClient, "keep_history_days", _down)
-    (problem,) = engine_problems(conn, secret_key, [])
-    assert "Box" in problem
+    nzbget.setattr(NzbgetClient, "settings", down)
+
+    assert _problem(conn, secret_key, code).what == what
 
 
-def test_a_grab_held_for_our_fault_is_listed(conn, secret_key):
-    conn.execute(
-        "INSERT INTO engine_grabs (tracking_id, kind, title_id, release_title, origin, state,"
-        " state_since, our_fault, last_error, created_at, updated_at)"
-        " VALUES ('t1', 'tv', 1, 'Show.S01E01-GRP', 'rss', 'held', ?, 1, 'no room', ?, ?)",
-        (NOW, NOW, NOW),
-    )
-    (problem,) = engine_problems(conn, secret_key, [])
-    assert "Show.S01E01-GRP" in problem and "no room" in problem
-
-
-def test_nzbget_is_asked_once_for_checks_close_together_and_again_after_a_minute(
-    conn, secret_key, monkeypatch
+def test_nzbgets_settings_are_read_once_for_checks_close_together_and_again_later(
+    conn, secret_key, nzbget
 ):
-    from mediaman.domain.engine import read_cache
-
     _nzbget(conn, secret_key)
     asked = []
-    monkeypatch.setattr(NzbgetClient, "keep_history_days", lambda self: asked.append(1) or 0)
+    nzbget.setattr(NzbgetClient, "settings", lambda self: asked.append(1) or KEPT)
 
-    first = engine_problems(conn, secret_key, [])
-    again = engine_problems(conn, secret_key, [])
-
-    assert first == again and len(first) == 1 and len(asked) == 1
-    monkeypatch.setattr(read_cache, "_now", lambda: read_cache.time.monotonic() + 61)
-    engine_problems(conn, secret_key, [])
+    _find(conn, secret_key)
+    _find(conn, secret_key)
+    assert len(asked) == 1
+    nzbget.setattr(read_cache, "_now", lambda: read_cache.time.monotonic() + 61)
+    _find(conn, secret_key)
     assert len(asked) == 2
 
 
-def _wait_for_probes(health_check) -> None:
+def _wait_for_probes() -> None:
     """Let a stuck call released by the test end, so it holds nothing for the next test."""
-    import time
-
     deadline = time.monotonic() + 5
     while health_check._flights and time.monotonic() < deadline:
         time.sleep(0.01)
 
 
-def test_a_client_that_hangs_is_called_not_answering_within_the_bound(monkeypatch):
-    import threading
-    import time
-
-    from mediaman.domain.engine import health_check
-
+def test_a_client_that_hangs_is_given_up_on_within_the_bound(monkeypatch):
     monkeypatch.setattr(health_check, "PROBE_SECONDS", 0.1)
     release = threading.Event()
 
-    class Hangs:
-        def downloads_paused(self):
-            release.wait(10)
-            return False
-
     started = time.monotonic()
     try:
-        assert health_check.client_paused(Hangs()) is None  # type: ignore[arg-type]
+        with pytest.raises(DownloadClientError):
+            health_check.bounded("hangs", lambda: release.wait(10))
         assert time.monotonic() - started < 2
     finally:
         release.set()
-        _wait_for_probes(health_check)
+        _wait_for_probes()
 
 
 def test_callers_close_together_share_one_call_and_its_answer(monkeypatch):
-    import threading
-    import time
-
-    from mediaman.domain.engine import health_check
-
     monkeypatch.setattr(health_check, "PROBE_SECONDS", 2.0)
     asked: list[int] = []
     waiting: list[int] = []
@@ -187,16 +175,14 @@ def test_callers_close_together_share_one_call_and_its_answer(monkeypatch):
 
     monkeypatch.setattr(health_check, "_Flight", Counted)
 
-    class Slow:
-        def downloads_paused(self):
-            asked.append(1)
-            release.wait(5)
-            return True
+    def slow():
+        asked.append(1)
+        release.wait(5)
+        return True
 
-    client = Slow()
-    answers: list[bool | None] = []
+    answers: list[bool] = []
     callers = [
-        threading.Thread(target=lambda: answers.append(health_check.client_paused(client)))  # type: ignore[arg-type]
+        threading.Thread(target=lambda: answers.append(health_check.bounded("slow", slow)))
         for _ in range(3)
     ]
     for caller in callers:
@@ -211,28 +197,16 @@ def test_callers_close_together_share_one_call_and_its_answer(monkeypatch):
     assert answers == [True, True, True] and len(asked) == 1
 
 
-def test_a_history_setting_that_hangs_is_a_problem_within_the_bound(conn, secret_key, monkeypatch):
-    import threading
-    import time
-
-    from mediaman.domain.engine import health_check
-
-    monkeypatch.setattr(health_check, "PROBE_SECONDS", 0.1)
+def test_a_settings_read_that_hangs_is_a_problem_within_the_bound(conn, secret_key, nzbget):
+    nzbget.setattr(health_check, "PROBE_SECONDS", 0.1)
     release = threading.Event()
     _nzbget(conn, secret_key)
-    monkeypatch.setattr(NzbgetClient, "keep_history_days", lambda self: release.wait(10))
+    nzbget.setattr(NzbgetClient, "settings", lambda self: release.wait(10))
 
     started = time.monotonic()
     try:
-        (problem,) = engine_problems(conn, secret_key, [])
-        assert "Box" in problem and time.monotonic() - started < 2
+        assert "nzbget_never" in _codes(conn, secret_key)
+        assert time.monotonic() - started < 2
     finally:
         release.set()
-        _wait_for_probes(health_check)
-
-
-def test_something_saved_but_switched_off_is_not_said_to_be_missing(conn, secret_key, monkeypatch):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    _nzbget(conn, secret_key, enabled=False)
-    said = " ".join(engine_problems(conn, secret_key, []))
-    assert "download client is switched off" in said and "No download client" not in said
+        _wait_for_probes()
