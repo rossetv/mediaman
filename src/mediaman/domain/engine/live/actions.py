@@ -285,7 +285,11 @@ def retry(
     for entry in entries:
         guid = entry.get("guid")
         if guid is not None and state.is_blocklisted(
-            conn, row["kind"], str(entry["release_title"]), guid=str(guid)
+            conn,
+            row["kind"],
+            str(entry["release_title"]),
+            guid=str(guid),
+            title_id=row["title_id"],
         ):
             continue
         added.append(

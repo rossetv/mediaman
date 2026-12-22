@@ -94,7 +94,7 @@ from mediaman.domain.engine.importing.transfer import (
     same_content,
     transfer,
 )
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.release.parsed import ParsedRelease, parse_release
 from mediaman.domain.engine.release.quality import UNKNOWN, Kind, Revision, rank
 from mediaman.domain.library.scanner._sync_library import mark_replaced
@@ -161,9 +161,9 @@ _GRAB_QUALITY = (
 _WORTHLESS = frozenset({Reason.NOT_A_VIDEO, Reason.SAMPLE, Reason.EXTRA})
 # The most a readable file beside a bad main file ten times its size may be, to be an extra.
 _EXTRA_BYTES = 500 * 1024 * 1024
-#: What may go with a download's folder: files that are no video, samples, extras, and copies of
-#: what the library has.
-GOES = _WORTHLESS | {Reason.DUPLICATE}
+#: What may go with a download's folder: files that are no video, samples, extras, copies of
+#: what the library has, and videos proved to be another show's.
+GOES = _WORTHLESS | {Reason.DUPLICATE, Reason.OTHER_SHOW}
 #: The key in engine_meta of the download folders kept for a video.
 KEPT_FOLDERS = "kept_download_folders"
 # Files that say nothing against the release while another's runtime is not known.
@@ -552,6 +552,7 @@ class Importer:
     ) -> list[Left]:
         """Each file in *folder* that may hold a video, with what lets it go (GOES), or else
         with why the import left it, by *flagged*. A file goes only by proof: it is no video,
+        another show's of the same name,
         too short to be what the grab is for, far smaller than the main video and named as a
         sample or an extra (Videos.aside) or beside a main file that is bad, or in the library.
         Raises _Unjudged when that cannot be told now."""
@@ -596,6 +597,9 @@ class Importer:
         why = {f.file.path: f for f in flagged if f.reason not in GOES}
 
         def goes(file: VideoFile) -> Reason | None:
+            other = look.other_show(file)
+            if other is not None and other.reason is Reason.OTHER_SHOW:
+                return other.reason
             if aside := look.aside(file):
                 return aside
             seen, claim = look.check(file), look.claim(file)
@@ -768,6 +772,11 @@ class Importer:
         """How long the library's files of the episodes *ids*, or of the film, run together; None
         when it has none, they cannot be read, or they hold other episodes too."""
         files = _old_files(conn, grab, ids)
+        if grab.kind == "tv" and any(
+            row is not None and row["other_show_state"] not in (None, namesakes.KEPT)
+            for row in (store.get_episode_file(conn, f) for f in files)
+        ):
+            return None  # another show's, or it may be: it says nothing of this one's length
         title = _title(conn, grab)
         if files and title is not None and not _mounted(title.root):
             raise _Hold(f"the root folder {title.root} is not mounted")
@@ -876,6 +885,8 @@ class Importer:
             reasons = {f.reason for f in flagged}
             if Reason.UNKNOWN_RUNTIME in reasons and reasons <= _UNREAD:
                 raise _Hold(UNREAD_RUNTIME)
+            if other := next((f for f in flagged if f.reason is Reason.OTHER_SHOW), None):
+                raise _NothingToImport(f"{state.OTHER_SHOW}{other.detail}", flagged)
             if _worthless(flagged):
                 bad = Reason.NOT_A_VIDEO in reasons
                 raise _NothingToImport(NOT_A_VIDEO if bad else NO_VIDEO, flagged)

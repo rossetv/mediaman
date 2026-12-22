@@ -28,6 +28,7 @@ from functools import cache
 from pathlib import Path
 
 from mediaman.domain.engine.clients.base import DownloadJob
+from mediaman.domain.engine.decide.whose import Place, Says, Show, Whose, runs_as, whose_name
 from mediaman.domain.engine.importing.sample import (
     NotAVideo,
     RuntimeReader,
@@ -36,6 +37,7 @@ from mediaman.domain.engine.importing.sample import (
     read_runtime,
 )
 from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library.namesakes import load_show, namesakes
 from mediaman.domain.engine.release.parse_tv import ParsedSeries, parse_series
 from mediaman.domain.engine.release.parsed import ParsedRelease, parse_release
 from mediaman.domain.engine.release.quality import Kind, rank
@@ -155,6 +157,10 @@ class GrabMatch:
     titles: tuple[str, ...] = ()
     #: How long the movie runs, in minutes; None when not known.
     minutes: int | None = None
+    #: The other shows known by the show's name and, where there are any, the show itself, with
+    #: what tells their episodes apart.
+    namesakes: tuple[Show, ...] = ()
+    show: Show | None = None
 
 
 @dataclass(frozen=True)
@@ -186,6 +192,10 @@ class Reason(StrEnum):
     DISC = "disc"
     #: Archives the client did not unpack.
     PACKED = "packed"
+    #: Of another show of the same name: it goes with the folder.
+    OTHER_SHOW = "other_show"
+    #: Its name says another show of the same name, and its length this one.
+    WHOSE = "whose"
 
 
 @dataclass(frozen=True)
@@ -263,6 +273,7 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
     series = conn.execute(
         "SELECT series_type FROM engine_series WHERE id = ?", (row["title_id"],)
     ).fetchone()
+    others = namesakes(conn, row["title_id"])
     return GrabMatch(
         grab_id,
         "tv",
@@ -288,6 +299,8 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
         ),
         series_type="standard" if series is None else series["series_type"],
         titles=titles,
+        namesakes=others,
+        show=load_show(conn, row["title_id"]) if others else None,
     )
 
 
@@ -466,7 +479,9 @@ class Videos:
         self.whole = cache(self._whole)
         self.check = cache(self._check)
         self.claim = cache(self._claim_of)
+        self.whose = cache(self._whose_of)
         self._parsed = cache(self._parse)
+        self._series = cache(lambda name: parse_series(name, grab.series_type))
 
     def _length_of(self, path: Path) -> float | None:
         if path not in self._read_already:
@@ -485,6 +500,63 @@ class Videos:
             return self._length_of(file.path) or None
         except NotAVideo:
             return None
+
+    # --- Whose it is, where shows share a name ---
+
+    def other_show(self, file: VideoFile) -> Left | None:
+        """*file* as left out, when it is another show's of the same name or may well be: by its
+        own name or, where that says nothing, by the release's and by how long it runs. A length
+        alone says nothing while another video in the download runs as this show's does."""
+        ours, others = self._grab.show, self._grab.namesakes
+        if ours is None or not others:
+            return None
+        said, by_length = self.whose(file), Says.NOTHING
+        if said.says is Says.OURS:
+            return None
+        known = said.other if said.says is Says.OTHER else None
+        for other in (known,) if known else others:
+            by_length = self._runs_as(file, ours, other)
+            if by_length is Says.OTHER:
+                known = known or other
+                break
+        if known is None:
+            return None
+        minutes = round((self.length(file) or 0) / 60)
+        if said.says is Says.OTHER:
+            if by_length is Says.OURS:
+                why = f"its name says {known.label}, but it runs {minutes} minutes, as this does"
+                return Left(file, Reason.WHOSE, why)
+        elif any(self._runs_as(f, ours, known) is Says.OURS for f in self.files if f != file):
+            return None
+        return Left(file, Reason.OTHER_SHOW, f"{known.label}, not {ours.label}")
+
+    def _places(self, file: VideoFile) -> tuple[list[Place], set[Place]]:
+        """Where the episodes *file* is taken to hold are in the show, and where a namesake has
+        those the names give."""
+        ids = self.episodes(file)
+        mine = [(e.season, e.number) for e in self._grab.episodes if not ids or e.id in ids]
+        for parsed in (self._series(file.path.name), self._series(self._grab.release_title)):
+            if theirs := {(s, n) for s in parsed.seasons for n in parsed.episodes}:
+                return mine, theirs
+        return mine, set(mine)
+
+    def _whose_of(self, file: VideoFile) -> Whose:
+        ours, others = self._grab.show, self._grab.namesakes
+        if ours is None:
+            return Whose()
+        places = self._places(file)[0]
+        release = self._series(self._grab.release_title)
+        said = Whose() if release.unparsed else whose_name(release, ours, places, others)
+        named = self._series(file.path.name)
+        if not named.unparsed:
+            own = whose_name(named, ours, places, others)
+            if own.says in (Says.OURS, Says.OTHER):
+                return own
+        return said
+
+    def _runs_as(self, file: VideoFile, ours: Show, other: Show) -> Says:
+        mine, theirs = self._places(file)
+        return runs_as(self.length(file), ours, mine, other, theirs)
 
     def _claim_of(self, file: VideoFile) -> tuple[int, ...] | Reason | None:
         """The grab's episodes the file's name gives (see _claim); None for a film's."""
@@ -839,7 +911,9 @@ def select_files(
     flagged: list[Left] = []
     kept: list[VideoFile] = []
     for file in files:
-        if aside := videos.aside(file):
+        if other := videos.other_show(file):
+            flagged.append(other)
+        elif aside := videos.aside(file):
             skipped.append(Left(file, aside))
         elif videos.check(file) is SampleResult.SAMPLE:
             skipped.append(Left(file, Reason.SAMPLE))
