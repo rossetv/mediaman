@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import threading
 from types import SimpleNamespace
 
@@ -124,6 +125,24 @@ def test_a_clients_folder_mediaman_does_not_see_leaves_the_librarys_own_room(con
     _through(monkeypatch, "/downloads/unshared")
 
     assert space.free_bytes_for(conn, Unit("tv", sid)) == 500 * GB
+
+
+@pytest.mark.parametrize("error", [errno.EIO, errno.ENOTCONN])
+def test_a_clients_disk_that_fails_has_no_room(conn, monkeypatch, error):
+    sid, _ = _show(conn, 1, store.add_root_folder(conn, "tv", "/media/tv", NOW))
+    _through(monkeypatch, "/downloads/failing")
+    statvfs = space.os.statvfs
+
+    def fails(path):
+        if path == "/downloads/failing":
+            raise OSError(error, "the disk fails")
+        return statvfs(path)
+
+    monkeypatch.setattr(space.os, "statvfs", fails)
+    try:
+        assert space.free_bytes_for(conn, Unit("tv", sid)) == 0
+    finally:
+        space._temp_reads.reset()
 
 
 def test_a_clients_disk_that_does_not_answer_has_no_room(conn, monkeypatch):

@@ -37,7 +37,6 @@ from mediaman.domain.engine.importing.sample import NotAVideo
 from mediaman.domain.engine.importing.transfer import Failed, Failure, transfer
 from mediaman.domain.engine.library import presence, store, wanted
 from mediaman.platform.storage import TrackedFilesResult, delete_tracked_files
-from mediaman.platform.storage import mounts as mount_table
 
 NOW = "2026-01-01T12:00:00+00:00"
 RELEASE = "Example.Show.S01E01.1080p.WEB-DL.x264-GRP"
@@ -1071,16 +1070,9 @@ def test_an_unchecked_file_of_a_pack_that_would_replace_one_does_not_stop_the_ot
     assert (job / names[0]).exists()
 
 
-def _mount_table(monkeypatch, *points):
-    """The mount table lists *points*, each its own mount."""
-    table = [mount_table._Mount(os.path.realpath(p), "0:1", "disk", "/") for p in points]
-    monkeypatch.setattr(mount_table, "_mounts", lambda: table)
-
-
-def test_a_new_empty_root_marked_when_added_takes_its_first_import(conn, tmp_path, monkeypatch):
+def test_a_new_empty_root_marked_when_added_takes_its_first_import(conn, tmp_path):
     root = tmp_path / "new-tv"
     root.mkdir()
-    _mount_table(monkeypatch, "/", root)
     assert mark_root(str(root))
     job = root / ".mediaman-incoming" / "mm-tv" / "job"
     _video(job / f"{RELEASE}.mkv")
@@ -1091,50 +1083,10 @@ def test_a_new_empty_root_marked_when_added_takes_its_first_import(conn, tmp_pat
     assert _importer(conn).import_job(_job(), str(job)).result is Result.IMPORTED
 
 
-@pytest.mark.parametrize("mounts", [(), ("/",)], ids=["no-mount-table", "on-its-parents-mount"])
-@pytest.mark.parametrize("own", [False, True], ids=["empty", "only-mediamans-own"])
-def test_a_folder_without_real_content_that_is_not_its_own_mount_is_never_marked(
-    tmp_path, monkeypatch, mounts, own
-):
+def test_a_missing_root_is_never_marked(tmp_path):
     root = tmp_path / "tv"
-    root.mkdir()
-    if own:
-        (root / ".mediaman-incoming").mkdir()
-    _mount_table(monkeypatch, *mounts)
     assert not mark_root(str(root))
-    assert not (root / ROOT_MARKER).exists()
-
-
-def test_an_empty_folder_a_person_adds_is_marked_though_it_is_no_mount(tmp_path, monkeypatch):
-    root = tmp_path / "anime"
-    root.mkdir()
-    _mount_table(monkeypatch, "/", tmp_path)
-    assert mark_root(str(root), added=True)
-    assert (root / ROOT_MARKER).is_file()
-
-
-def test_a_missing_root_is_never_marked(tmp_path, monkeypatch):
-    root = tmp_path / "tv"
-    _mount_table(monkeypatch, "/", root)
-    assert not mark_root(str(root)) and not mark_root(str(root), added=True)
     assert not root.exists()
-
-
-def test_a_root_with_real_content_is_marked_without_the_mount_table(tmp_path):
-    root = tmp_path / "tv"
-    (root / "Example Show").mkdir(parents=True)
-    assert mark_root(str(root))
-    assert (root / ROOT_MARKER).is_file()
-
-
-def test_a_root_holding_only_mediamans_own_folders_is_marked_when_it_is_its_own_mount(
-    tmp_path, monkeypatch
-):
-    root = tmp_path / "tv"
-    (root / ".mediaman-incoming" / "mm-tv").mkdir(parents=True)
-    _mount_table(monkeypatch, "/", root)
-    assert mark_root(str(root))
-    assert (root / ROOT_MARKER).is_file()
 
 
 def test_a_root_seen_with_content_is_marked_and_counts_as_mounted_once_emptied(conn, lib, show):

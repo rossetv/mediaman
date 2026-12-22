@@ -89,6 +89,7 @@ from mediaman.domain.engine.failures import (
 )
 from mediaman.domain.engine.importing import cleanup
 from mediaman.domain.engine.importing.run import (
+    CANNOT_MARK,
     CANNOT_READ,
     DISK_AWAY,
     KEPT_FOLDERS,
@@ -167,6 +168,7 @@ _DISK_HOLDS = (
     f"{DISK_AWAY}%",
     f"{NOT_AT}%",
     "the root folder % is not mounted",
+    f"the root folder % {CANNOT_MARK}",
     f"{Failure.SOURCE_VANISHED}:%",
     f"{Failure.TARGET_FOLDER_MISSING}:%",
     f"{CANNOT_READ}: [Errno%",

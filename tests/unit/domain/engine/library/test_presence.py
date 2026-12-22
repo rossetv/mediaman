@@ -6,7 +6,6 @@ import threading
 
 import pytest
 
-from mediaman.domain.engine.importing import run
 from mediaman.domain.engine.importing.run import mark_root
 from mediaman.domain.engine.library import presence, store
 from mediaman.platform.storage import disk_reads
@@ -16,9 +15,8 @@ ISO = "2026-03-01T12:00:00+00:00"
 
 
 @pytest.fixture
-def library(conn, tmp_path, monkeypatch):
-    """An empty library folder that is a mount of its own, as every one is in a container."""
-    monkeypatch.setattr(run.disks, "is_own_mount", lambda path: True)
+def library(conn, tmp_path):
+    """An empty library folder."""
     folder = tmp_path / "tv"
     folder.mkdir()
     store.add_root_folder(conn, "tv", str(folder), ISO)
@@ -132,3 +130,34 @@ def test_an_emptied_library_mediaman_could_not_mark_is_away(conn, library):
     _unplug(library, incoming=True)
 
     assert presence.away(conn) == [str(library)]
+
+
+def test_a_library_the_engine_has_files_in_is_not_marked_as_new_when_it_is_found_empty(
+    conn, library
+):
+    """At the first look, before anything was noted, with its disk away."""
+    root = conn.execute("SELECT id FROM engine_root_folders").fetchone()[0]
+    series = store.add_series(conn, tmdb_id=1, title="Show", now=ISO, root_folder_id=root)
+    store.add_episode_file(conn, store.add_episode(conn, series, 1, 1), "e.mkv", ISO)
+
+    presence.note_seen(conn, mark_root)
+
+    assert not (library / presence.MARKER).exists()
+    assert presence.away(conn) == [str(library)]
+
+
+def test_a_new_library_that_cannot_be_marked_is_told_of_until_it_can(conn, library):
+    presence.note_seen(conn, lambda _: False)
+    assert (presence.unmarked(conn), presence.away(conn)) == ([str(library)], [])
+
+    presence.note_seen(conn, mark_root)
+    assert presence.unmarked(conn) == []
+
+
+def test_a_disk_too_slow_to_mark_is_not_told_of_as_one_mediaman_cannot_write_to(conn, library):
+    def slow(folder):
+        raise TimeoutError
+
+    presence.note_seen(conn, slow)
+
+    assert presence.unmarked(conn) == []

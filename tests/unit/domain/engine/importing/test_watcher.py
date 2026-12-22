@@ -2723,7 +2723,7 @@ def test_what_a_hung_disk_kept_from_being_removed_goes_once_it_answers(
 
 
 @pytest.mark.parametrize("holds", [None, ".DS_Store"])
-def test_the_first_download_of_a_new_library_that_is_no_mount_of_its_own_is_imported(
+def test_the_first_download_of_a_new_empty_library_is_imported_once_the_engine_has_looked_at_it(
     conn, films, holds
 ):
     (films.root / "Other Film (2001)").rmdir()
@@ -2731,7 +2731,40 @@ def test_the_first_download_of_a_new_library_that_is_no_mount_of_its_own_is_impo
         (films.root / holds).touch()
     films.download()
     films.rounds()
+    assert _state(conn, films.gid) == "held"
+
+    presence.note_seen(conn, mark_root)
+    films.rounds()
     assert _state(conn, films.gid) == "imported" and films.placed()
+
+
+def test_nothing_is_imported_beneath_a_library_that_was_never_used_before_its_disk_went(
+    conn, films
+):
+    (films.root / "Other Film (2001)").rmdir()
+    presence.note_seen(conn, mark_root)
+    films.unplug()
+    films.root.mkdir()
+    films.download()
+    for _ in range(3):
+        presence.note_seen(conn, mark_root)
+        films.rounds()
+    assert _state(conn, films.gid) == "held" and "connected" in films.why()
+    assert not films.placed()
+
+
+def test_a_download_for_a_new_library_mediaman_cannot_write_to_says_so_and_goes_on_once_it_can(
+    conn, films
+):
+    (films.root / "Other Film (2001)").rmdir()
+    presence.note_seen(conn, lambda _: False)
+    films.download()
+    films.rounds()
+    assert _state(conn, films.gid) == "held" and "write" in films.why()
+
+    presence.note_seen(conn, mark_root)
+    films.rounds()
+    assert _state(conn, films.gid) == "imported"
 
 
 def test_nothing_is_imported_onto_the_bare_mount_point_of_a_library_that_was_there(conn, films):

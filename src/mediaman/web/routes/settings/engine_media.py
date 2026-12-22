@@ -231,7 +231,7 @@ def add_root(body: _RootNew, admin: str = Depends(get_current_admin)) -> JSONRes
     if engine_mode() == "on":
         from mediaman.domain.engine.importing.run import mark_root
 
-        mark_root(body.path, added=True)
+        mark_root(body.path)
     root = next(r for r in store.list_root_folders(conn) if r["id"] == root_id)
     return respond_ok({"root": _root_out(root)}, status=201)
 

@@ -267,11 +267,15 @@ class LiveEngine:
         if self._parts.mode == "on":
             problems.extend(_not_rekeyed(conn))
             # One already told of, as a folder that is missing, is not told of twice.
-            problems.extend(
-                presence.AWAY.format(folder=folder)
-                for folder in presence.disconnected(conn)
-                if not any(folder in said for said in problems)
-            )
+            for line, folders in (
+                (presence.AWAY, presence.disconnected(conn)),
+                (presence.UNMARKED, presence.unmarked(conn)),
+            ):
+                problems.extend(
+                    line.format(folder=folder)
+                    for folder in folders
+                    if not any(folder in said for said in problems)
+                )
         return api.Health((*problems, *self._parts.runner.problems()))
 
     def _paused(self, client: DownloadClient) -> bool | None:

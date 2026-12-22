@@ -412,6 +412,17 @@ def test_health_names_a_library_folder_whose_disk_is_away_until_it_is_back(conn,
     assert presence.AWAY.format(folder=folder) not in engine.health().problems
 
 
+def test_health_names_a_new_library_folder_mediaman_cannot_write_to(conn, tmp_path):
+    folder = tmp_path / "tv"
+    folder.mkdir()
+    store.add_root_folder(conn, "tv", str(folder), NOW.isoformat())
+    presence.note_seen(conn, lambda _: False)
+
+    problems = _on(conn, _Client()).health().problems
+
+    assert presence.UNMARKED.format(folder=folder) in problems
+
+
 def test_health_asks_the_client_nothing_when_the_watcher_read_it_just_now(conn):
     from mediaman.domain.engine.api import CLIENT_NOT_ANSWERING
 

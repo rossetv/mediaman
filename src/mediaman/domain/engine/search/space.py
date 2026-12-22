@@ -58,10 +58,10 @@ def free_bytes_for(conn: sqlite3.Connection, unit: Unit) -> int | None:
 
 def _free_if_seen(folder: str) -> tuple[int | None]:
     """What is free on the disk of *folder*; None in it where mediaman does not see the folder,
-    as where the client's own is not shared with it."""
+    as where the client's own is not shared with it. Any other error is the disk's."""
     try:
         return (_free(folder),)
-    except OSError:
+    except (FileNotFoundError, PermissionError):
         return (None,)
 
 
