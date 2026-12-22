@@ -631,6 +631,54 @@ def test_what_finished_says_when_it_did_and_how_big_its_file_is(services, viewer
     assert (coming["finished_at"], coming["size_bytes"]) == (None, None)
 
 
+def _delete_title(conn, media_type, tmdb_id, title, *, at, season=None):
+    audit_id = conn.execute(
+        "INSERT INTO audit_log (media_item_id, action, created_at) VALUES ('x', 'deleted', ?)",
+        (at.isoformat(),),
+    ).lastrowid
+    conn.execute(
+        "INSERT INTO deleted_media (audit_id, media_type, tmdb_id, season_number, title)"
+        " VALUES (?, ?, ?, ?, ?)",
+        (audit_id, media_type, tmdb_id, season, title),
+    )
+    conn.commit()
+
+
+def _finished_film(services, conn, completed):
+    _as_admin(conn)
+    _queue(services, [_movie(12, "Dry Harbour")])
+    services[0].get_movies.return_value = [
+        _movie(11, "Ember Coast", hasFile=True, movieFile={"size": 1}),
+        _movie(12, "Dry Harbour"),
+    ]
+    conn.execute(
+        "INSERT INTO recent_downloads (dl_id, title, media_type, completed_at)"
+        " VALUES ('radarr:Ember Coast#11', 'Ember Coast', 'movie', ?)",
+        (f"{completed:%Y-%m-%d %H:%M:%S}",),
+    )
+    conn.commit()
+
+
+def test_a_title_deleted_after_its_download_landed_leaves_the_row(services, viewer, conn):
+    completed = now_utc().replace(microsecond=0) - timedelta(minutes=10)
+    _finished_film(services, conn, completed)
+    kept = {i["title"]: i for i in _get(viewer).json()["items"]}["Ember Coast"]
+    assert kept["state"] == "ready" and kept["playable"] is False
+
+    _delete_title(conn, "movie", 11, "Ember Coast", at=completed + timedelta(minutes=5))
+    strip.shared.clear()
+
+    assert "Ember Coast" not in {i["title"] for i in _get(viewer).json()["items"]}
+
+
+def test_a_deletion_before_the_download_landed_does_not_hide_it(services, viewer, conn):
+    completed = now_utc().replace(microsecond=0) - timedelta(minutes=10)
+    _finished_film(services, conn, completed)
+    _delete_title(conn, "movie", 11, "Ember Coast", at=completed - timedelta(days=3))
+
+    assert "Ember Coast" in {i["title"] for i in _get(viewer).json()["items"]}
+
+
 def test_each_download_says_whether_the_person_asking_asked_for_it(services, viewer, conn):
     _as_admin(conn, asked=False)
     conn.execute(

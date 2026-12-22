@@ -204,19 +204,32 @@ def mark_playable(
     arr: catalog.ArrView | None = None,
 ) -> list[StripItem]:
     """*items*, of which one that is done but that the library does not hold yet says it was
-    added, and is not offered to play."""
+    added, and is not offered to play; one whose title was deleted after it was done is left
+    out, as there is nothing to wait for."""
     now = now_utc()
+    shown: list[StripItem] = []
+    for item in items:
+        if item.state == "ready":
+            done = now - timedelta(seconds=strip.READY_S - (item.ready_seconds or 0))
+            if not in_library(conn, index, item.kind, item.tmdb_id, item.title, done, arr):
+                if deleted_since(conn, item, done):
+                    continue
+                item = replace(item, line=strip.WAITING_LINE, playable=False)
+        shown.append(item)
+    return shown
 
-    def waiting(item: StripItem) -> bool:
-        if item.state != "ready":
-            return False
-        done = now - timedelta(seconds=strip.READY_S - (item.ready_seconds or 0))
-        return not in_library(conn, index, item.kind, item.tmdb_id, item.title, done, arr)
 
-    return [
-        replace(item, line=strip.WAITING_LINE, playable=False) if waiting(item) else item
-        for item in items
-    ]
+def deleted_since(conn: sqlite3.Connection, item: StripItem, done: datetime) -> bool:
+    """Whether the whole of *item*'s title was deleted at or after *done*, the time its download
+    was done: by its TMDB id, else by its name."""
+    row = conn.execute(
+        "SELECT MAX(a.created_at) FROM deleted_media d JOIN audit_log a ON a.id = d.audit_id "
+        "WHERE (d.media_type = 'movie') = ? AND d.season_number IS NULL "
+        "AND (d.tmdb_id = ? OR (? IS NULL AND d.title = ? COLLATE NOCASE))",
+        (item.kind == "movie", item.tmdb_id, item.tmdb_id, item.title),
+    ).fetchone()
+    deleted = parse_iso_utc(row[0]) if row and row[0] else None
+    return deleted is not None and deleted >= done
 
 
 def in_library(
