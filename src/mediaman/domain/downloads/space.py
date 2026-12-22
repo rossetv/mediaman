@@ -78,6 +78,12 @@ def _listed(
     ]
 
 
+def limit_goes_on(need: int | None, next_bytes: int | None, daily_limit_gb: int) -> bool:
+    """Whether what today's limit holds back goes on by itself: a whole day's limit is enough,
+    for what is needed and for the next title to go."""
+    return max(need or 0, next_bytes or 0) <= daily_limit_gb * GB
+
+
 class Space:
     """The one rule of who waits for room, for one build of a page: what it takes to tell is
     read at most once, and only when a download asks for it."""
@@ -135,8 +141,9 @@ class Space:
         for the next title to go. A notice that waits is one the evictor cannot cover."""
         if notice.kind == MAKING_ROOM:
             return True
-        most = max(notice.need or 0, notice.next_bytes or 0)
-        return notice.kind == "limit" and most <= self._config.daily_limit_gb * GB
+        return notice.kind == "limit" and limit_goes_on(
+            notice.need, notice.next_bytes, self._config.daily_limit_gb
+        )
 
     def _notice_for(self, key: TitleKey | None, title: str) -> _Notice | None:
         """The notice of the title; of several, one that has no room coming."""
@@ -199,11 +206,11 @@ class Space:
         if not self._room_is_made:
             return []
         rows = self._conn.execute(
-            "SELECT disk_key, kind, need_bytes, for_title, for_key, next_bytes"
+            "SELECT disk_key, kind, need_bytes, for_title, for_key, next_bytes, detail"
             " FROM eviction_notices ORDER BY disk_key"
         ).fetchall()
         said: list[tuple[str | None, str, str, bool]] = []
-        for disk, kind, need, title, key, next_bytes in rows:
+        for disk, kind, need, title, key, next_bytes, detail in rows:
             if kind == MAKING_ROOM:
                 line = f"Making room for {title}" if title else "Making room on a disk"
                 said.append((key, line, "Evicting titles to free space", False))
@@ -227,7 +234,12 @@ class Space:
                     if kind == "stopped"
                     else "mediaman can’t trust a disk: see the Storage tab"
                 )
-                said.append((None, "Eviction has stopped", why, True))
+                line = f"Eviction has stopped on {disk_name(disk, self._disks)}"
+                said.append((None, line, why, True))
+            elif kind == "cannot_tell":
+                # The download goes ahead all the same; one that runs out of room says so itself.
+                why = (detail or "").removeprefix(f"{title}: ")
+                said.append((None, f"mediaman can’t tell if {title} fits", why, False))
         return said
 
     def _to_do(self, notice: _Notice | None) -> str:

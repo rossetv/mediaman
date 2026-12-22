@@ -18,6 +18,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from mediaman.domain.downloads.space import limit_goes_on
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.eviction.config import EvictionConfig, read_eviction_config
 from mediaman.domain.eviction.disks import (
@@ -406,6 +407,12 @@ def _disk_notices(
                     next_bytes=n.next_bytes if n else None,
                     allow_bytes=cfg.daily_limit_gb * GB,
                     allow_gb=cfg.daily_limit_gb,
+                    # A disk held by the limit can have no notice yet, or one that only waits.
+                    goes_on=n is None
+                    or (
+                        n.kind != "waiting"
+                        and limit_goes_on(n.need_bytes, n.next_bytes, cfg.daily_limit_gb)
+                    ),
                 )
             )
         elif state == "waiting" and n:

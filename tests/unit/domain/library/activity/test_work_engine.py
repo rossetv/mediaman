@@ -20,6 +20,7 @@ from mediaman.domain.engine.api import (
     TitleKey,
 )
 from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.eviction.disks import LibraryDisk
 from mediaman.domain.library import activity
 from mediaman.domain.library.activity import _work
 
@@ -203,7 +204,7 @@ def _eviction(conn, kind, *, mode="on", need=10, title="Salt Road", key="tv:601"
         ("waiting", 10, "Salt Road is waiting for space", True),
         ("limit", 10, "Salt Road is held by today’s eviction limit", False),
         ("limit", 10**13, "Salt Road is held by today’s eviction limit", True),
-        ("stopped", None, "Eviction has stopped", True),
+        ("stopped", None, "Eviction has stopped on /media", True),
     ],
 )
 def test_what_eviction_is_at_is_listed_and_says_whether_an_admin_must_act(
@@ -232,3 +233,25 @@ def test_a_download_the_disk_waits_for_an_admin_over_is_said_once(conn, fake):
     lines = [c["line"] for c in _work(conn)["care"]]
 
     assert lines == ["Paper Lanterns is waiting for space"]
+
+
+def test_a_stopped_disk_is_named_as_the_storage_tab_names_it(conn, fake, monkeypatch):
+    disk = LibraryDisk("/media", ("1",), ("/media",), 100, 1, True, label="Films")
+    monkeypatch.setattr("mediaman.domain.downloads.space.library_disks", lambda conn: [disk])
+    _eviction(conn, "stopped", need=None)
+
+    assert [c["line"] for c in _work(conn)["care"]] == ["Eviction has stopped on Films"]
+
+
+def test_a_download_whose_room_cannot_be_told_is_listed_with_the_reason(conn, fake):
+    _eviction(conn, "cannot_tell", need=None, key=None)
+    conn.execute("UPDATE eviction_notices SET detail = 'Salt Road: it goes to a pooled disk'")
+    conn.commit()
+
+    assert _work(conn)["care"] == [
+        {
+            "line": "mediaman can’t tell if Salt Road fits",
+            "why": "it goes to a pooled disk",
+            "needs_you": False,
+        }
+    ]

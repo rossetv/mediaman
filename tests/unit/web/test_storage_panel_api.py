@@ -404,6 +404,8 @@ class TestNotices:
         (limit,) = body["notices"]
         assert (limit["kind"], limit["disk"], limit["allow_gb"]) == ("limit", world.tv, 250)
         assert limit["allow_bytes"] == 250 * GB
+        # More than a whole day's limit: a new day does not cover it.
+        assert limit["goes_on"] is False
         # What is held does not count as available.
         assert body["storage"]["available_bytes"] == 5 * GB + 10 * GB
         assert body["foot"] == {"state": "limit", "disk": world.tv, "name": world.name(world.tv)}
@@ -420,6 +422,7 @@ class TestNotices:
         (limit,) = get("/api/dashboard/stats")["notices"]
 
         assert (limit["kind"], limit["disk"], limit["title"]) == ("limit", world.tv, None)
+        assert limit["goes_on"] is True
 
     def test_a_disk_where_free_space_did_not_rise_says_which_title_was_evicted(
         self, get, conn, world
@@ -1254,6 +1257,15 @@ def test_all_titles_offers_nothing_to_reclaim_and_no_order_while_not_moved_in(co
     assert library.reclaimable == {}
     assert all(t.untouched_at is None for t in library.titles) and library.titles
     assert "brought in" in said["fact"]
+
+
+def test_a_limit_a_new_day_covers_is_told_as_going_on_by_itself(conn, world, get):
+    _film(conn, world, "old-film", 10)
+    _notice(conn, world.movies, "limit", "for:A Film", 6 * GB, "A Film")
+
+    (notice,) = [n for n in get("/api/dashboard/stats")["notices"] if n["kind"] == "limit"]
+
+    assert notice["goes_on"] is True
 
 
 def test_a_limit_notice_says_how_big_the_title_in_the_way_is(conn, world, get):

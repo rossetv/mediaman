@@ -1332,14 +1332,17 @@
             ' the disk keeps free, and nothing there ' + (w.reclaimable_bytes ? 'can be evicted for it now.' : 'is reclaimable.'),
           more: keptOn(d), link: ['See what is kept', '/?all=library&type=kept'] };
       case 'limit':
+        var day = nb(n.allow_gb + ' GB');
+        var needs = title ? ' ' + title + ' needs ' + nb(size(n.need_bytes)) + ' there' : '';
         return { look: 'warn', icon: 'i-triangle-exclamation', head: 'Eviction on ' + d + ' is held by today’s limit.',
-          rest: n.next_bytes ? (title ? ' ' + title + ' needs ' + nb(size(n.need_bytes)) + ' there.' : '') +
-            ' The next title to go is ' + nb(size(n.next_bytes)) + ', more than the ' + nb(n.allow_gb + ' GB') +
+          rest: n.next_bytes ? (needs ? needs + '.' : '') +
+            ' The next title to go is ' + nb(size(n.next_bytes)) + ', more than the ' + day +
             ' a day mediaman may evict from one disk, so it stays.'
-            : title ? ' ' + title + ' needs ' + nb(size(n.need_bytes)) + ' there, more than the ' + nb(n.allow_gb + ' GB') +
-            ' a day mediaman may evict from one disk, so nothing was evicted.'
-            : ' mediaman has evicted the ' + nb(n.allow_gb + ' GB') + ' it may from one disk today.',
-          more: 'It waits until you allow more:', act: ['allow', 'Allow ' + n.allow_gb + ' GB more today'] };
+            : !needs ? ' mediaman has evicted the ' + day + ' it may from one disk today.'
+            : n.goes_on ? needs + ', more than is left of the ' + day + ' mediaman may evict from one disk today.'
+            : needs + ', more than the ' + day + ' a day mediaman may evict from one disk, so nothing was evicted.',
+          more: n.goes_on ? 'It goes on by itself tomorrow, or allow more now:' : 'It waits until you allow more:',
+          act: ['allow', 'Allow ' + n.allow_gb + ' GB more today'] };
       case 'untrusted':
         return { look: 'warn', icon: 'i-triangle-exclamation', head: 'Eviction has stopped on ' + d + '.',
           rest: ' mediaman can’t trust the disk' + (n.reason ? ': ' + n.reason : '') + '.',

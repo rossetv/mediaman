@@ -506,6 +506,18 @@ const scenarios = {
     return { none: await waiting([]), one: await waiting(['Brightwater · Season 2']),
       many: await waiting(['A', 'B', 'C', 'D']) };
   },
+  // A limit a new day covers, and one it does not.
+  async limitWords() {
+    const said = async (goesOn) => {
+      const p = await page((s) => {
+        s.stats.notices = [{ kind: 'limit', tabs: ['storage'], disk: '/media/tv', title: 'The Hollow Archive', need_bytes: 60 * GB, allow_bytes: 250 * GB, allow_gb: 250, goes_on: goesOn }];
+      });
+      await p.open();
+      return p.notices('storage')[0];
+    };
+    return { on: await said(true), held: await said(false) };
+  },
+
   async allow() {
     const p = await page((s) => {
       s.stats.notices = [{ kind: 'limit', tabs: ['storage'], disk: '/media/tv', title: 'The Hollow Archive', need_bytes: 262 * GB, allow_bytes: 250 * GB, allow_gb: 250 }];
