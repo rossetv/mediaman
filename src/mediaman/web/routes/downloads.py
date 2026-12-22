@@ -114,22 +114,23 @@ def _in_library(
 def _poster(
     item: dict[str, object], index: catalog.LibraryIndex, view: catalog.DownloadView
 ) -> str:
-    """Its poster at mediaman's own address, at the size the strip asks for it: TMDB's, the one
-    TMDB told of its title before, or the library's; "" when the app knows none."""
-    poster = tmdb_image_url(item.get("poster_url") or "", "w342")
-    if not poster:
-        tmdb_id, kind = tmdb_id_of(item), kind_of(item)
-        known = held_poster(kind, tmdb_id) if tmdb_id else ""
-        title = str(item["title"])
-        # The library may know a show by its TVDB id alone, and under another name.
-        ref = (
-            None
-            if known
-            else held_ref(index, view, kind, tmdb_id, title)
-            if tmdb_id
-            else library_title(index, kind, tmdb_id, title)
+    """Its poster at mediaman's own address, at the size the strip asks for it: the library's
+    where it holds the title, so the address stays the same as TMDB's details come in; else
+    TMDB's, or the one TMDB told of its title before; "" when the app knows none."""
+    tmdb_id, kind = tmdb_id_of(item), kind_of(item)
+    title = str(item["title"])
+    # The library may know a show by its TVDB id alone, and under another name.
+    ref = (
+        held_ref(index, view, kind, tmdb_id, title)
+        if tmdb_id
+        else library_title(index, kind, tmdb_id, title)
+    )
+    if ref:
+        poster = title_art(ref.partition("-")[2])["poster_url"]
+    else:
+        poster = tmdb_image_url(item.get("poster_url") or "", "w342") or (
+            held_poster(kind, tmdb_id) if tmdb_id else ""
         )
-        poster = known or (title_art(ref.partition("-")[2])["poster_url"] if ref else "")
     return sized_poster(poster, STRIP_DRAWN_WIDTH)
 
 
@@ -361,6 +362,11 @@ def downloads_coming_up(
     ):
         ref = title_ref(index, held, coming.kind, coming.tmdb_id, coming.title)
         year = known_year(coming.kind, coming.tmdb_id)
+        own = (
+            title_art(ref.partition("-")[2])["poster_url"]
+            if ref and catalog.library_href(ref)
+            else ""
+        )
         item: dict[str, object] = {
             "title": coming.title,
             "kind": coming.kind,
@@ -368,13 +374,7 @@ def downloads_coming_up(
             "season": coming.season,
             "episode": coming.episode,
             "poster_url": sized_poster(
-                held_poster(coming.kind, coming.tmdb_id)
-                or (
-                    title_art(ref.partition("-")[2])["poster_url"]
-                    if ref and catalog.library_href(ref)
-                    else ""
-                ),
-                _COMING_DRAWN_WIDTH,
+                own or held_poster(coming.kind, coming.tmdb_id), _COMING_DRAWN_WIDTH
             ),
             "href": title_path(ref, coming.title, year=year) if ref else None,
             "mine": mine,

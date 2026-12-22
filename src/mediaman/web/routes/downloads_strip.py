@@ -294,7 +294,8 @@ def _with_title(
     art = art or item.art_url
     if held is not None:
         own = title_art(held.partition("-")[2])
-        poster = poster or own["poster_url"]
+        # Over TMDB's, so its address stays the same as TMDB's details come in.
+        poster = own["poster_url"]
         # The row draws it about 340 px wide, so the narrower backdrop is enough.
         art = art or f"{own['backdrop_url']}&w=1280"
     poster = poster or _library_poster(index, kind, item.tmdb_id, item.title)

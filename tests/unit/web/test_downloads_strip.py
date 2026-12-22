@@ -134,7 +134,7 @@ def _as_admin(conn, *, asked: bool = True) -> None:
 
 def test_a_viewer_gets_their_own_downloads_with_a_title_to_open(engine, viewer, conn):
     insert_media_item(conn, id="900", title="Dry Harbour", media_type="movie")
-    conn.execute("UPDATE media_items SET tmdb_id = 12")
+    conn.execute("UPDATE media_items SET tmdb_id = 12 WHERE id = '900'")
     conn.execute(
         "INSERT INTO settings (key, value, updated_at) VALUES ('plex_libraries', '[1]', '2026-01-01')"
     )
@@ -263,6 +263,25 @@ def test_a_title_with_no_picture_gets_those_tmdb_told_of(engine, viewer, asked):
         "/art/b.jpg",
     )
     assert ember["small_poster_url"] == "/api/watch/img/tmdb/w185/a.jpg"
+
+
+def test_a_title_the_library_holds_has_the_library_s_poster_though_tmdb_told_of_one(
+    engine, viewer, conn, asked
+):
+    """Its address then stays the same as TMDB's details come in, and no tile empties."""
+    held, _ids = asked
+    held[12] = held[13] = {"poster_url": "/api/watch/img/tmdb/w342/a.jpg"}
+    _coming_soon(engine, 13, "Salt Road")
+    insert_media_item(conn, id="901", title="Salt Road", media_type="movie")
+    conn.execute("UPDATE media_items SET tmdb_id = 13 WHERE id = '901'")
+
+    strip_poster = _held_harbour(engine, viewer, conn)["poster_url"]
+    page = viewer.get("/api/downloads").json()
+    listed = _by_title([page["hero"], *page["queue"]])
+    (coming,) = viewer.get("/api/downloads/coming-up").json()["items"]
+
+    assert strip_poster == listed["Dry Harbour"]["poster_url"] == "/api/poster/900?w=360"
+    assert coming["poster_url"].startswith("/api/poster/901?")
 
 
 def test_only_what_is_shown_is_looked_up(engine, viewer, asked):
@@ -400,7 +419,7 @@ def _every_state(engine, conn):
     engine.add_title(TitleKey("movie", 14))
     engine.hold(_download(engine, 15, "Grey Pier"), "No files found")
     insert_media_item(conn, id="900", title="Dry Harbour", media_type="movie")
-    conn.execute("UPDATE media_items SET tmdb_id = 12")
+    conn.execute("UPDATE media_items SET tmdb_id = 12 WHERE id = '900'")
     conn.execute(
         "INSERT INTO settings (key, value, updated_at) VALUES ('plex_libraries', '[1]', '2026-01-01')"
     )
@@ -669,7 +688,7 @@ def test_a_film_not_out_yet_keeps_its_request_open(engine, viewer, conn):
 def _held_harbour(engine, viewer, conn) -> dict:
     """The strip's item of a film the library holds."""
     insert_media_item(conn, id="900", title="Dry Harbour", media_type="movie")
-    conn.execute("UPDATE media_items SET tmdb_id = 12")
+    conn.execute("UPDATE media_items SET tmdb_id = 12 WHERE id = '900'")
     conn.execute(
         "INSERT INTO settings (key, value, updated_at) VALUES ('plex_libraries', '[1]', '2026-01-01')"
     )
