@@ -140,8 +140,6 @@ def _download_card(q: QueueItem) -> DownloadItem:
         attention=q.attention,
     )
     if state == "needs_attention":
-        # What an admin does about it is try another copy.
-        item["attention_hint"] = ""
         item["stopped"] = TRY_ANOTHER
     return _with_id(item, q.key)
 

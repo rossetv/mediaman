@@ -2,13 +2,7 @@
 
 from __future__ import annotations
 
-from mediaman.domain.downloads.format._classify import is_passing_hold
-from mediaman.domain.downloads.format._types import (
-    WAITING_TO_IMPORT,
-    DownloadItem,
-    attention_hint,
-    state_label,
-)
+from mediaman.domain.downloads.format._types import DownloadItem, state_label
 
 
 def build_item(
@@ -31,17 +25,11 @@ def build_item(
     added_at: float = 0.0,
     searching_since: float = 0.0,
     search_hint: str = "",
-    arr_link: str = "",
-    arr_source: str = "",
     abandon_visible: bool = False,
     stuck_seasons: list[dict[str, int]] | None = None,
-    arr_id: int = 0,
     kind: str = "",
     label: str = "",
     attention: str = "",
-    retry_key: str = "",
-    title_folder: str = "",
-    attention_reasons: list[str] | None = None,
     minutes_left: int | None = None,
 ) -> DownloadItem:
     """Build a simplified download item for the API response.
@@ -50,9 +38,7 @@ def build_item(
     the fallback before the first search (first 5 minutes, or after a restart).
     searching_since is when the current search began, 0 where that is not known.
     label is what to call it where its title does not tell it from another.
-    attention is what Radarr or Sonarr says is wrong with one that needs attention.
     abandon_visible is a server-side threshold check so the frontend needs no logic.
-    title_folder is the title's folder in Radarr or Sonarr, for the server alone.
     """
     if stuck_seasons is None:
         stuck_seasons = []
@@ -62,9 +48,7 @@ def build_item(
         "media_type": media_type,
         "poster_url": poster_url,
         "state": state,
-        "state_label": WAITING_TO_IMPORT
-        if state == "almost_ready" and is_passing_hold(attention)
-        else state_label(state),
+        "state_label": state_label(state),
         "progress": progress,
         "eta": eta,
         "minutes_left": minutes_left,
@@ -79,24 +63,13 @@ def build_item(
         "added_at": added_at,
         "searching_since": searching_since,
         "search_hint": search_hint,
-        "arr_link": arr_link,
-        "arr_source": arr_source,
         "abandon_visible": abandon_visible,
         "stuck_seasons": stuck_seasons,
-        "arr_id": arr_id,
         "kind": kind,
         "label": label,
         "attention": attention if state == "needs_attention" else "",
-        "attention_hint": attention_hint(arr_source, attention)
-        if state == "needs_attention"
-        else "",
+        "attention_hint": "",
     }
-    if retry_key:
-        item["retry_key"] = retry_key
-    if title_folder:
-        item["title_folder"] = title_folder
-    if attention_reasons and state == "needs_attention":
-        item["attention_reasons"] = attention_reasons
     return item
 
 

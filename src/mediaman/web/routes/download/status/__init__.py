@@ -223,7 +223,7 @@ def download_status(
         result = _UNKNOWN_ITEM
     if not username or get_user_role(conn, username) != "admin":
         # What is wrong with a download is an admin's to read and act on.
-        result = {**result, "arr_source": "", "attention": "", "attention_hint": ""}
+        result = {**result, "attention": "", "attention_hint": ""}
 
     # Renew only while the download is unfinished and the chain is under 24
     # hours old, so a held token cannot be kept alive forever; an unknown

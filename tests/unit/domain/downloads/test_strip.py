@@ -8,7 +8,6 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from mediaman.domain.downloads import strip
-from mediaman.domain.downloads.format import eta_minutes
 from mediaman.domain.downloads.queue import VIEWER_OUTAGE
 from mediaman.domain.downloads.strip import Answer, Shared, Strip, StripItem, collect, payload
 
@@ -89,11 +88,9 @@ def test_a_stuck_one_says_when_it_is_searched_for_again():
     assert _one(stuck).line == "next attempt in ~4h"
 
 
-@pytest.mark.parametrize(
-    ("remain_mb", "minutes"), [(0.5, 0), (14 * 60, 14), (65 * 60, 65), (0, None)]
-)
-def test_the_time_left_is_the_one_the_downloads_page_gives(remain_mb, minutes):
-    assert _one(_raw(minutes_left=eta_minutes(remain_mb, 1024 * 1024))).minutes_left == minutes
+@pytest.mark.parametrize("minutes", [0, 14, 65, None])
+def test_the_time_left_is_the_one_the_downloads_page_gives(minutes):
+    assert _one(_raw(minutes_left=minutes)).minutes_left == minutes
 
 
 def test_the_item_on_top_of_the_downloads_page_is_in_the_row_too():

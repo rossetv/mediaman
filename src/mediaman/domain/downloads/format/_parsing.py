@@ -5,25 +5,12 @@ from __future__ import annotations
 import re
 import unicodedata
 
-from mediaman.shared.format import minutes_left, time_left
-
-_SERIES_MARKER = re.compile(r"\bS\d{2}(?:E\d{1,3})?\b", flags=re.IGNORECASE)
 _TOKEN_PAT = re.compile(
     r"\b(?:(?:19|20)\d{2}|2160p|1080p|720p|480p|4K|UHD|HDR|BDRip|BluRay|WEB[-]?DL|"
     r"WEBRip|WEB|HDTV|DVDRip|BRRip|Remux|AMZN|NF|DSNP|HMAX|x264|x265|h264|h265|"
     r"HEVC|AAC|DTS|TrueHD|Atmos|DDP|DD5|AC3|FLAC|S\d{2}E?\d{0,2})\b",
     flags=re.IGNORECASE,
 )
-
-
-def looks_like_series_nzb(nzb_name: str) -> bool:
-    """Return True when an NZB filename carries a SxxExx / Sxx marker.
-
-    Used to stop a movie-kind arr item from greedily claiming a TV episode
-    NZB via the loose substring title match (e.g. Radarr movie "The Great
-    Escape" would otherwise steal NZBs for the "The Great" TV series).
-    """
-    return bool(_SERIES_MARKER.search(nzb_name or ""))
 
 
 def parse_clean_title(nzb_name: str) -> str:
@@ -91,25 +78,3 @@ def format_relative_time(ts: float, now: float) -> str:
     if delta < 86400:
         return f"{delta // 3600}h ago"
     return f"{delta // 86400}d ago"
-
-
-def format_episode_label(season: int | None, episode: int | None) -> str:
-    if season is None:
-        return ""
-    label = f"S{season:02d}"
-    if episode is not None:
-        label += f"E{episode:02d}"
-    return label
-
-
-def eta_minutes(remain_mb: float, download_rate: int) -> int | None:
-    """Minutes left of *remain_mb* at *download_rate* bytes a second; None when not known."""
-    if download_rate > 0 and remain_mb > 0:
-        return minutes_left(remain_mb * 1024 * 1024 / download_rate)
-    return None
-
-
-def format_eta(remain_mb: float, download_rate: int) -> str:
-    """The time left of *remain_mb* at *download_rate*, in words; "" when not known."""
-    minutes = eta_minutes(remain_mb, download_rate)
-    return "" if minutes is None else time_left(minutes)

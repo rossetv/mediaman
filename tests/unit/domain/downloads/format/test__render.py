@@ -14,7 +14,7 @@ from mediaman.domain.downloads.format import (
 class TestBuildItem:
     def _item(self, **kwargs) -> dict:
         defaults = {
-            "dl_id": "radarr:Dune",
+            "dl_id": "engine:Dune",
             "title": "Dune",
             "media_type": "movie",
             "poster_url": "",
@@ -33,12 +33,8 @@ class TestBuildItem:
             assert field in item
 
     def test_id_equals_dl_id(self):
-        item = self._item(dl_id="radarr:Dune")
-        assert item["id"] == "radarr:Dune"
-
-    def test_optional_arr_link_default_empty(self):
-        item = self._item()
-        assert item["arr_link"] == ""
+        item = self._item(dl_id="engine:Dune")
+        assert item["id"] == "engine:Dune"
 
     def test_optional_search_count_default_zero(self):
         item = self._item()
@@ -49,11 +45,6 @@ class TestBuildItem:
         assert item["title"] == "Oppenheimer"
         assert item["progress"] == 75
         assert item["state"] == "almost_ready"
-
-    def test_arr_link_stored(self):
-        item = self._item(arr_link="http://radarr.local/movie/dune", arr_source="Radarr")
-        assert item["arr_link"] == "http://radarr.local/movie/dune"
-        assert item["arr_source"] == "Radarr"
 
 
 class TestBuildEpisodeSummary:
@@ -99,7 +90,7 @@ class TestBuildEpisodeSummary:
 
 class TestSelectHero:
     def _dl_item(self, *, state="downloading", progress=0, title="Item"):
-        return {"id": f"radarr:{title}", "title": title, "state": state, "progress": progress}
+        return {"id": f"engine:{title}", "title": title, "state": state, "progress": progress}
 
     def test_empty_list_returns_none_and_empty(self):
         hero, rest = select_hero([])
@@ -131,9 +122,9 @@ class TestSelectHero:
     def test_the_last_top_card_stays_on_top_while_it_is_coming_in(self):
         a = self._dl_item(state="downloading", title="A")
         z = self._dl_item(state="almost_ready", title="Z")
-        assert select_hero([a, z], kept="radarr:Z")[0] is z
+        assert select_hero([a, z], kept="engine:Z")[0] is z
         z["state"] = "searching"
-        assert select_hero([a, z], kept="radarr:Z")[0] is a
+        assert select_hero([a, z], kept="engine:Z")[0] is a
 
     def test_first_item_wins_when_nothing_downloading(self):
         a = self._dl_item(state="searching", progress=0, title="A")

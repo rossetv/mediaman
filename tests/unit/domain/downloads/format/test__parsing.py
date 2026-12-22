@@ -2,36 +2,11 @@
 
 from __future__ import annotations
 
-import pytest
-
 from mediaman.domain.downloads.format import (
-    format_episode_label,
-    format_eta,
     format_relative_time,
-    looks_like_series_nzb,
     normalise_for_match,
     parse_clean_title,
 )
-
-
-class TestLooksLikeSeriesNzb:
-    def test_s01e01_pattern_detected(self):
-        assert looks_like_series_nzb("Breaking.Bad.S01E01.720p") is True
-
-    def test_season_only_s03_detected(self):
-        assert looks_like_series_nzb("The.Wire.S03.720p") is True
-
-    def test_movie_nzb_not_detected(self):
-        assert looks_like_series_nzb("Dune.2021.1080p.BluRay") is False
-
-    def test_empty_string_returns_false(self):
-        assert looks_like_series_nzb("") is False
-
-    def test_none_returns_false(self):
-        assert looks_like_series_nzb(None) is False
-
-    def test_case_insensitive_detection(self):
-        assert looks_like_series_nzb("show.s01e05.WEB-DL") is True
 
 
 class TestParseCleanTitle:
@@ -115,39 +90,3 @@ class TestFormatRelativeTime:
     def test_days_ago(self):
         now = 1_000_000
         assert format_relative_time(now - 86400, now) == "1d ago"
-
-
-class TestFormatEpisodeLabel:
-    def test_season_and_episode(self):
-        assert format_episode_label(1, 2) == "S01E02"
-
-    def test_season_only_when_episode_none(self):
-        assert format_episode_label(3, None) == "S03"
-
-    def test_none_season_returns_empty(self):
-        assert format_episode_label(None, 5) == ""
-
-    def test_double_digit_values_zero_padded(self):
-        assert format_episode_label(10, 15) == "S10E15"
-
-
-class TestFormatEta:
-    def test_zero_rate_returns_empty(self):
-        assert format_eta(remain_mb=1000, download_rate=0) == ""
-
-    def test_zero_remaining_returns_empty(self):
-        assert format_eta(remain_mb=0, download_rate=1_000_000) == ""
-
-    # Worded as the rest of mediaman words a time left ("1 h 5 min left" on a card).
-    @pytest.mark.parametrize(
-        ("remain_mb", "said"),
-        [
-            (1, "<1m left"),
-            (60, "1 min left"),
-            (3600, "1 h left"),
-            (3900, "1 h 5 min left"),
-        ],
-    )
-    def test_the_time_left_is_worded_as_everywhere_else(self, remain_mb, said):
-        # At 1 MiB/s, a MiB a second.
-        assert format_eta(remain_mb=remain_mb, download_rate=1_048_576) == said

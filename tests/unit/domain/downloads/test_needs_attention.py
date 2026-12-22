@@ -1,5 +1,5 @@
-"""A download that came in but cannot be imported without a person: how its reason reads, what
-the strip makes of it, and what a viewer is told."""
+"""A download that came in but cannot be imported without a person: what the strip makes of it,
+and what a viewer is told."""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from mediaman.domain.downloads.format import attention_reason
 from mediaman.domain.downloads.queue import build_downloads_response
 from mediaman.domain.downloads.strip import Answer, Strip, collect, payload
 from mediaman.domain.engine import current
@@ -15,37 +14,6 @@ from mediaman.domain.engine.api import Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 
 _NOW = datetime(2026, 5, 4, 12, 0, tzinfo=UTC)
-_WHY = "No files found are eligible for import in /downloads/Alone.S12"
-# As it is shown: with no path on the server in it.
-_SHOWN = "No files found are eligible for import"
-
-
-def _record(**over: object) -> dict[str, object]:
-    """A queue record of a download that cannot be imported."""
-    return {
-        "title": "Alone.S12.1080p.WEB-DL",
-        "statusMessages": [{"title": "Alone.S12.1080p.WEB-DL", "messages": [_WHY]}],
-        "errorMessage": "Unpack: SUCCESS, Move: SUCCESS",
-    } | over
-
-
-class TestReason:
-    def test_the_first_status_message_is_the_reason(self):
-        assert attention_reason(_record()) == _SHOWN
-
-    def test_the_error_message_stands_in_only_where_there_is_no_status_message(self):
-        assert attention_reason(_record(statusMessages=[])) == ("Unpack: SUCCESS, Move: SUCCESS")
-
-    def test_a_status_message_title_that_is_the_release_name_is_no_reason(self):
-        record = _record(statusMessages=[{"title": "Alone.S12.1080p.WEB-DL"}])
-        assert attention_reason({**record, "errorMessage": ""}) == ""
-
-    def test_a_long_reason_is_cut_to_one_short_line(self):
-        long = "word " * 200
-        reason = attention_reason(_record(statusMessages=[{"messages": [long]}]))
-        assert len(reason) <= 160
-        assert reason.endswith("…")
-        assert "  " not in reason
 
 
 class TestStrip:
