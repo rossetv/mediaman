@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.state import SEARCH_REASONS, own_transaction
 from mediaman.shared.time import parse_iso_utc
 
@@ -22,6 +23,8 @@ PRIORITIES = {"press": 100, "new_episode": 50, "retry": 0, "cutoff": -50, "backl
 #: Outcomes of a search closed when claimed, without running.
 EVICTED = "evicted"
 NOT_WANTED = "not_wanted"
+#: A sweep's search closed unrun: the day's amount for upgrades is used up.
+HELD_BACK = "held_back"
 #: Outcome of a search its process stopped part-way through.
 INTERRUPTED = "interrupted"
 #: Outcome of a search closed after its process stopped part-way through it too many times.
@@ -124,7 +127,9 @@ def _unwanted(conn: sqlite3.Connection, job: sqlite3.Row) -> str | None:
 def claim_next(conn: sqlite3.Connection, now: str) -> sqlite3.Row | None:
     """Start the waiting search that ranks first and return its job row; None when none waits.
 
-    Searches for what is evicted or no longer wanted are closed on the way, unstarted.
+    Searches for what is evicted or no longer wanted are closed on the way, unstarted, as is
+    the sweep's while no more may be downloaded for it: one closed unrun does not count as a
+    search, so the sweep comes back to it.
     """
     with own_transaction(conn):
         while True:
@@ -135,6 +140,8 @@ def claim_next(conn: sqlite3.Connection, now: str) -> sqlite3.Row | None:
             if job is None:
                 return None
             why = _unwanted(conn, job)
+            if job["reason"] == "cutoff" and allowance.used_up(conn, datetime.fromisoformat(now)):
+                why = why or HELD_BACK
             if why is None:
                 conn.execute(
                     "UPDATE engine_search_jobs SET started_at = ? WHERE id = ?", (now, job["id"])

@@ -28,6 +28,7 @@ from datetime import UTC, date, datetime, timedelta
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.profiles import below_cutoff
 from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.library import wanted
 from mediaman.shared.time import parse_iso_utc
 
@@ -213,7 +214,7 @@ def _cutoff_due(
         if (t := parse_iso_utc(created)) is not None and t > since
     )
     room = CUTOFF_PER_HOUR - recent
-    if room <= 0:
+    if room <= 0 or allowance.used_up(conn, now):
         return []
     ready: list[tuple[datetime | None, Unit]] = []
     for item in items:

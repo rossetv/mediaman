@@ -92,9 +92,12 @@ class _Grabber:
         self.full = set(full)
         self.each = each
         self.calls: list = []
+        #: Whether each call said a person asked for it.
+        self.asked: list[bool] = []
 
-    def grab(self, verdict, ctx, *, origin, replace_existing=False, requested_by=None):
+    def grab(self, verdict, ctx, *, origin, replace_existing=False, requested_by=None, asked=False):
         self.calls.append((verdict.candidate, origin, replace_existing))
+        self.asked.append(asked)
         if self.each is not None:
             self.each()
         if verdict.candidate.name in self.gone:
@@ -448,7 +451,25 @@ def test_a_press_out_of_time_with_nothing_grabbed_queues_a_retry_for_the_rest(wo
     world.queue("press")
     assert runner.run_next() == "out_of_time"
     assert [c.name for c, _, _ in grabber.calls] == [E01]
-    assert search_state.claim_next(world.conn, now[0].isoformat())["reason"] == "retry"
+    job = search_state.claim_next(world.conn, now[0].isoformat())
+    assert job["reason"] == "retry"
+    # The retry is still the person's: what it grabs is not held to the amount for upgrades.
+    now[0] = NOW
+    grabber.gone.clear()
+    runner._execute(world.conn, job, now[0])
+    assert grabber.asked[-1] is True
+
+
+@pytest.mark.parametrize("asked", [True, False])
+def test_a_retry_says_whether_a_person_asked_for_it(world, asked):
+    grabber = _Grabber()
+    runner = world.runner(world.slots(_Indexer(PACK)), grabber, **FAST)
+    world.queue()
+    runner.run_next()
+
+    runner.retry_next(Unit("tv", world.series, 1), asked=asked)
+
+    assert grabber.asked == [False, asked]
 
 
 def test_a_search_with_more_queries_than_it_may_send_keeps_the_first(world, monkeypatch):

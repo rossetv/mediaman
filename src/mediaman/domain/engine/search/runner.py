@@ -369,9 +369,7 @@ class SearchRunner:
             for pick in picks:
                 if ends is not None and self._clock() >= ends:
                     logger.info("the press ran out of time before %s; queued a retry", pick.name)
-                    search_state.enqueue(
-                        self._connect(), ctx.unit, "retry", self._clock().isoformat()
-                    )
+                    self._queue_retry(ctx.unit, self._clock(), frozenset(), asked=asked)
                     return "grabbed" if grabbed else "out_of_time"
                 if not has_room(free, pick.size_bytes):
                     logger.info("%s was not taken: the picks before it leave no room", pick.name)
@@ -384,6 +382,7 @@ class SearchRunner:
                         origin=origin,
                         replace_existing=any(s in ctx.standings for s in slots),
                         requested_by=requested_by,
+                        asked=asked,
                     )
                 except (GrabRefused, ReleaseGone) as exc:
                     logger.info("%s was not taken: %s", pick.name, exc)
