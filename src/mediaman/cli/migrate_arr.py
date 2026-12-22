@@ -185,6 +185,11 @@ def _undo_rekey(db_path: Path, *, apply: bool) -> None:
         print(f"{table}: {count} rows keyed by Sonarr and Radarr ids again")
     for line in done.unmatched:
         print(f"No Sonarr or Radarr id for {line}; kept, naming nothing.")
+    if done.retried:
+        print(
+            f"{len(done.retried)} swaps the engine was downloading for are tried again through"
+            f" Sonarr or Radarr: {', '.join(done.retried)}."
+        )
     if done.switch_cleared:
         print(
             "The engine no longer counts as switched on: --refresh may run before the next switch."

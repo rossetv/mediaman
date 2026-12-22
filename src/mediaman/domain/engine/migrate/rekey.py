@@ -12,17 +12,20 @@ should the switch be rolled back.
 It runs once, when the engine is switched on, after the migration has filled
 ``arr_id_map``: the arr code still in charge before that reads these rows by arr ids. It
 refuses only while a swap holds something in the arr: a download sent, or the old file held
-by a safety link. A swap waiting or to be tried again, a title still to be marked to refuse
-Dolby Vision and a language copy asked for are carried over like the rest: none holds a
-download mediaman follows through the arr. A run after one that finished changes nothing.
+by a safety link; those finish with the engine in shadow or off. A swap waiting or to be
+tried again and a title still to be marked to refuse Dolby Vision are carried over like the
+rest. So is a language copy asked for: no row records its download in the arr, which the
+arr finishes on its own, and the copy settles from what Plex then holds. A run after one
+that finished changes nothing.
 A row whose id the map lacks is kept, its id negated so that it never names an engine row,
 and listed in what comes back.
 
 ``undo_rekey`` turns the rows back to arr ids through the same map, for a rollback to the
 arrs, clears the mark so that the next start switched on carries them over again, and lets
-the library be refreshed from the arrs before then. It refuses while a swap holds a
-download of the engine's. An engine id the map lacks (a title the engine added itself) is
-negated and listed. The titles evicted for booked deletions stay evicted: the arrs have
+the library be refreshed from the arrs before then. A swap the engine was downloading for
+is put back to be tried again, through the arr: with the engine off nothing would follow
+that download, and the engine keeps the old file until the new one is in. An engine id the
+map lacks (a title the engine added itself) is negated and listed. The titles evicted for booked deletions stay evicted: the arrs have
 their own record of those.
 
 A negated id means one thing in each state, as the run that made it left it: carried over,
@@ -52,6 +55,8 @@ _SWAP_NOT_OVER = ("looking", "downloading", "replacing", "waiting", "retry")
 _SWAP_SENT = ("downloading", "replacing")
 # How many swaps a refusal names before it counts the rest.
 _NAMED = 3
+# A swap's reason once the engine's download for it is let go, as the swaps word a retry.
+_NOT_FOLLOWED = "The download didn’t finish. mediaman tries again every day."
 _TITLE_KIND = {"radarr": "movie", "sonarr": "series"}
 _FILE_KIND = {"radarr": "moviefile", "sonarr": "episodefile"}
 
@@ -81,33 +86,37 @@ class Rekeyed:
 
 def problems(conn: sqlite3.Connection) -> list[str]:
     """Why the rows cannot be carried over now, in plain words; empty when they can."""
-    found = _under_way(conn, "Radarr or Sonarr")
+    found = []
+    names = _holding(conn)
+    if names:
+        shown = ", ".join(names[:_NAMED]) + (
+            f" and {len(names) - _NAMED} more" if len(names) > _NAMED else ""
+        )
+        found.append(
+            f"{len(names)} swaps for another copy hold a download through Radarr or Sonarr, or"
+            f" the old file ({shown}); set MEDIAMAN_ENGINE to shadow until they finish, then"
+            " switch it on again"
+        )
     if conn.execute("SELECT 1 FROM arr_id_map LIMIT 1").fetchone() is None and _has_rows(conn):
         found.append("the move from Sonarr and Radarr has not run, so there is nothing to key by")
     return found
 
 
-def _under_way(conn: sqlite3.Connection, through: str) -> list[str]:
-    """The swaps holding a download sent through *through*, or the old file by a safety
-    link, which a change of keys would lose track of."""
-    not_over = ", ".join("?" for _ in _SWAP_NOT_OVER)
-    sent = ", ".join("?" for _ in _SWAP_SENT)
-    names = [
+_HOLDING = (
+    f"step IN ({', '.join('?' * len(_SWAP_NOT_OVER))}) AND (step IN"
+    f" ({', '.join('?' * len(_SWAP_SENT))}) OR download_id IS NOT NULL OR safety_link IS NOT NULL)"
+)
+
+
+def _holding(conn: sqlite3.Connection) -> list[str]:
+    """The names of the swaps holding a download sent, or the old file by a safety link,
+    which a change of keys would lose track of."""
+    return [
         row[0]
         for row in conn.execute(
-            f"SELECT name FROM title_swaps WHERE step IN ({not_over}) AND (step IN ({sent})"
-            " OR download_id IS NOT NULL OR safety_link IS NOT NULL) ORDER BY name",
+            f"SELECT name FROM title_swaps WHERE {_HOLDING} ORDER BY name",
             (*_SWAP_NOT_OVER, *_SWAP_SENT),
         )
-    ]
-    if not names:
-        return []
-    shown = ", ".join(names[:_NAMED]) + (
-        f" and {len(names) - _NAMED} more" if len(names) > _NAMED else ""
-    )
-    return [
-        f"{len(names)} swaps for another copy hold a download through {through} or the old"
-        f" file ({shown}); let them finish first"
     ]
 
 
@@ -146,12 +155,14 @@ class Unkeyed:
     """What ``undo_rekey`` did: *not_rekeyed* when the rows were never carried over, so
     none was changed; else each table's row count, and each engine id the map lacked.
     *switch_cleared* when the engine no longer counts as ever switched on, so the library
-    may be refreshed from the arrs again."""
+    may be refreshed from the arrs again. *retried* names the swaps the engine was
+    downloading for, put back to be tried again."""
 
     not_rekeyed: bool = False
     rows: dict[str, int] = field(default_factory=dict)
     unmatched: list[str] = field(default_factory=list)
     switch_cleared: bool = False
+    retried: list[str] = field(default_factory=list)
 
 
 ENGINE_ON = "the engine is switched on; set MEDIAMAN_ENGINE to shadow or off and restart first"
@@ -165,7 +176,7 @@ def undo_rekey(conn: sqlite3.Connection, *, refuse_on: bool = True) -> Unkeyed:
     Raises:
         RekeyRefused, changing nothing: *refuse_on* and the engine is switched on, which
             would read the rows by engine ids meanwhile and carry them over again at its
-            next start, or a swap holds a download of the engine's.
+            next start.
     """
     done = Unkeyed()
     if refuse_on and engine_mode() == "on":
@@ -177,9 +188,12 @@ def undo_rekey(conn: sqlite3.Connection, *, refuse_on: bool = True) -> Unkeyed:
         if not _finished(conn):
             done.not_rekeyed = True
             return done
-        found = _under_way(conn, "the download engine")
-        if found:
-            raise RekeyRefused(found)
+        done.retried = _holding(conn)
+        conn.execute(
+            "UPDATE title_swaps SET step = 'retry', reason = ?, release = NULL,"
+            f" download_id = NULL, grabbed_at = NULL, command_id = NULL WHERE {_HOLDING}",
+            (_NOT_FOLLOWED, *_SWAP_NOT_OVER, *_SWAP_SENT),
+        )
         done.rows["language_copies"] = _unkey_language_copies(conn, done.unmatched)
         done.rows["title_swaps"] = _unkey_title_swaps(conn, done.unmatched)
         conn.execute("DELETE FROM engine_meta WHERE key = ?", (REKEYED_KEY,))

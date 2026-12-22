@@ -119,7 +119,7 @@ def test_it_refuses_while_a_swap_holds_something_in_the_arr_and_changes_nothing(
     setup(conn)
     with pytest.raises(RekeyRefused) as refused:
         rekey(conn, now=NOW)
-    assert "Film A" in str(refused.value)
+    assert "Film A" in str(refused.value) and "shadow" in str(refused.value)
     assert conn.execute("SELECT arr_id FROM title_swaps UNION ALL SELECT arr_id FROM"
                         " language_copies").fetchall()[0][0] == 1  # fmt: skip
     assert conn.execute("SELECT 1 FROM engine_meta WHERE key = 'arr_rekeyed_at'").fetchone() is None
@@ -293,28 +293,33 @@ def test_a_row_the_engine_keyed_itself_is_kept_naming_no_arr_title(conn, ids, mo
     assert done.unmatched == [f"language_copies 1 arr_id={added}"]
 
 
-@pytest.mark.parametrize(
-    ("mode", "setup"),
-    [
-        ("on", lambda c: None),
-        ("shadow", lambda c: _swap(c, "rk-9", "radarr", 1, step="downloading")),
-    ],
-    ids=["engine-on", "swap-under-way"],
-)
-def test_undoing_is_refused_while_the_engine_or_a_swap_still_uses_the_rows(
-    conn, ids, monkeypatch, mode, setup
-):
+def test_undoing_is_refused_while_the_engine_is_on(conn, ids, monkeypatch):
     films, *_ = ids
     _copy(conn, "radarr", films[0])
     rekey(conn, now=NOW)
-    setup(conn)
-    monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     before = _rows(conn)
 
     with pytest.raises(RekeyRefused):
         undo_rekey(conn)
 
     assert _rows(conn) == before and _rekeyed(conn) is not None
+
+
+def test_a_swap_the_engine_was_downloading_for_is_tried_again_through_the_arr(
+    conn, ids, monkeypatch
+):
+    films, *_ = ids
+    rekey(conn, now=NOW)
+    _swap(conn, "rk-9", "radarr", films[1], step="downloading", download_id="trk-1",
+          name="Film A")  # fmt: skip
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
+
+    done = undo_rekey(conn)
+
+    row = conn.execute("SELECT step, download_id, arr_id FROM title_swaps").fetchone()
+    assert tuple(row) == ("retry", None, films[0])
+    assert done.retried == ["Film A"]
 
 
 def test_undoing_before_any_rekey_changes_nothing(conn, ids, monkeypatch):
@@ -376,8 +381,7 @@ def test_a_refused_undo_keeps_the_engine_counted_as_switched_on(conn, ids, monke
 
     _switched_on(conn)
     rekey(conn, now=NOW)
-    _swap(conn, "rk-9", "radarr", 1, step="downloading")
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
 
     with pytest.raises(RekeyRefused):
         undo_rekey(conn)
