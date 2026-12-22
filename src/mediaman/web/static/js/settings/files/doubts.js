@@ -504,8 +504,9 @@
       if (ids.length) {
         send(F.plural(ids.length, 'number') + ' kept', payload.filter(function (show) { return show.answers.length; }), ids);
       }
-      paint();
+      // To the top while the long list is still there, so the pane sees the scroll.
       if (view) view.el.scrollTop = 0;
+      paint();
     }, function (err) {
       free();
       back();
