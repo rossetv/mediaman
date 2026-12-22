@@ -109,6 +109,10 @@
     'settings/clients': 'settings/downloading',
     'settings/engine': 'settings/downloading'
   };
+  // Overview's rows have addresses of their own, which open Overview.
+  ['plex', 'tmdb', 'library', 'nzbget', 'indexer', 'email', 'address', 'delete'].forEach(function (row) {
+    MOVED['settings/overview/' + row] = 'settings/overview';
+  });
   function clean(p) {
     p = String(p || '').replace(/^\/+|\/+$/g, '');
     p = MOVED[p] || p;

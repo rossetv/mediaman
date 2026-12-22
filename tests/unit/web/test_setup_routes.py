@@ -18,6 +18,7 @@ from mediaman.domain.setup import code, guard
 from mediaman.platform.db import init_db
 from mediaman.web.cookies import HOST_SESSION_COOKIE, _secure_cookie_override
 from mediaman.web.routes import setup as setup_routes
+from mediaman.web.routes.watch.pages import settings_section_valid
 
 _PASSWORD = "correct horse battery 1"
 _HOME = ("10.0.0.5", 50000)
@@ -138,6 +139,10 @@ def test_each_old_address_leads_to_the_row_it_is_now(app, conn, step, unfinished
 
     assert _to(before) == ((302, unfinished) if unfinished else (200, None))
     assert _to(after) == (302, finished)
+    # No address it leads to is one Settings has no page at.
+    for target in (unfinished, finished):
+        if target and target.startswith("/settings/"):
+            assert settings_section_valid(*target.removeprefix("/settings/").split("/")), target
 
 
 # What the page may offer
