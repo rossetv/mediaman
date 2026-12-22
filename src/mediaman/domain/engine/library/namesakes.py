@@ -574,10 +574,11 @@ def _has_that_itself(
     path: str | Path,
 ) -> bool:
     """``has_its_own`` of what the *names* of a file, this show's at *places*, give. By a day that
-    may be one off nobody can tell which episode the other show is to have."""
+    is not surely the one it aired, nobody can tell which episode the other show is to have."""
     there = places_in(other, names, places)
     by_day = next((n.air_date for n in names if n.air_date or n.episodes), None)
-    if by_day and not all(other.episodes.get(p, Told(sure=False)).sure for p in there):
+    aired = [other.episodes.get(p, Told()) for p in there]
+    if by_day and not all(t.sure and (t.aired or "")[:10] == str(by_day) for t in aired):
         return False
     return has_its_own(conn, other, there, path)
 

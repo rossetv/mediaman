@@ -130,17 +130,44 @@ def test_a_file_goes_only_where_the_other_show_has_its_own_of_that_very_night(
         assert spared == [None, "it is the only copy the other show has"]
 
 
-@pytest.mark.parametrize(("sure", "state"), [(True, None), (False, namesakes.LACKS)])
-def test_a_night_the_other_show_was_not_on_is_no_reason_to_replace_a_file(world, sure, state):
-    world.add_ours()
-    world.add_other(LONG_THAT_NIGHT, sure=sure)
+def _off_that_night(world):
+    """The other show was not on that night, and what it showed the night before may be posted
+    under it."""
     world.conn.execute("DELETE FROM engine_episodes WHERE id = ?", (world.new_eps[THEIRS - 1],))
     world.conn.commit()
+
+
+@pytest.mark.parametrize("guest", ["", "Bob.Someone"])
+def test_a_night_of_the_others_posted_a_day_late_takes_no_good_files_place(world, guest):
+    world.add_ours({OURS: "Ada Example"})
+    world.add_other({}, titles={THEIRS - 1: "Bob Someone"})
+    _off_that_night(world)
+    there = world.file(world.old, [world.eps[OURS - 1]], None, quality="WEBDL-720p")
+    late = _name(rest=guest)
+    assert world.search(late, reason="cutoff") == []
+    done, file = world.tonight(late, "a.mkv")
+    assert (done.folder, file) == (Folder.KEPT, there)
+
+
+def test_a_night_of_the_others_posted_a_day_late_is_not_filed_where_its_length_tells(world):
+    world.add_ours()
+    world.add_other(LONG_THAT_NIGHT)
+    _off_that_night(world)
+    _, file = world.tonight(_name(), "a.mkv", minutes=60)
+    assert file is None
+
+
+@pytest.mark.parametrize("sure", [True, False])
+def test_a_night_the_other_show_was_not_on_is_no_reason_to_replace_a_file(world, sure):
+    world.add_ours()
+    world.add_other(LONG_THAT_NIGHT, sure=sure)
+    _off_that_night(world)
     before = world.new_eps[THEIRS - 2]
     world.file(world.new, [before], None, name="own.mkv")
     file = world.file(world.old, [world.eps[OURS - 1]], _name())
     world.look(minutes=60)
-    assert world.state_of(file) == state
+    assert world.state_of(file) == namesakes.LACKS
+    assert world.search(_name(rest="Ada.Example"), reason="backlog") == []
 
 
 @pytest.mark.parametrize(

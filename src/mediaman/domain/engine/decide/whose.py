@@ -149,12 +149,9 @@ class Show:
         return {int(d[:4]) for d in dates if d and _YEAR.match(d)}
 
     def on_day(self, day: date) -> set[Place]:
-        """Its episodes that aired that day, or may have: a day off it where that is unsure."""
-        return {
-            place
-            for place, told in self.episodes.items()
-            if (at := _day(told.aired)) and abs((at - day).days) <= (0 if told.sure else 1)
-        }
+        """Its episodes that aired that day, or a day off it: many are posted under the next."""
+        aired = {place: _day(told.aired) for place, told in self.episodes.items()}
+        return {place for place, at in aired.items() if at and abs((at - day).days) <= 1}
 
     def night(self, day: date) -> frozenset[Place]:
         """The one of ``on_day`` that aired nearest that day."""
