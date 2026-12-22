@@ -297,8 +297,8 @@ def test_a_title_held_for_room_reads_as_coming_in_only_where_room_is_on_its_way(
     for key in (FILM, SHOW):
         conn.execute(
             "INSERT INTO eviction_notices (disk_key, kind, for_title, for_key)"
-            " VALUES (?, 'waiting', 'x', ?)",
+            " VALUES (?, 'limit', 'x', ?)",
             (f"/{key.kind}", f"{key.kind}:{key.tmdb_id}"),
         )
     conn.commit()
-    assert said() == (("downloading", 100), "downloading")
+    assert said() == (("waiting_for_space", None), "waiting_for_space")

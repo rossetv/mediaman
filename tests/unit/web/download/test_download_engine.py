@@ -297,7 +297,7 @@ def test_the_poll_tells_a_film_held_for_room_as_the_downloads_list_does(
         conn = get_db()
         conn.execute(
             "INSERT INTO eviction_notices (disk_key, kind, for_title, for_key)"
-            " VALUES ('/library/movies', 'waiting', 'Paper Lanterns', 'movie:501')"
+            " VALUES ('/library/movies', 'limit', 'Paper Lanterns', 'movie:501')"
         )
         conn.commit()
 

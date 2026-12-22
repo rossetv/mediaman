@@ -276,10 +276,12 @@ def _engine_reader(
         entries = [q for q in queue if ours(q.episodes)]
         if entries:
             held = [q for q in entries if q.status is QueueStatus.NEEDS_ATTENTION]
-            # One that waits for room on its way is being imported, not stuck.
+            # One that waits for room on its way is not stuck.
             if not all(q.attention == NO_ROOM and space.waits(q.key, q.title, q.ref) for q in held):
                 return "stuck", _engine_progress(entries), None
-            if held or any(q.status is QueueStatus.IMPORTING for q in entries):
+            if held:
+                return "waiting_for_space", _engine_progress(entries), None
+            if any(q.status is QueueStatus.IMPORTING for q in entries):
                 return "importing", _engine_progress(entries), None
             left = [q.seconds_left for q in entries if q.seconds_left]
             return "downloading", _engine_progress(entries), round(max(left) / 60) if left else None

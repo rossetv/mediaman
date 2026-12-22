@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from mediaman.domain.downloads import coming_up, strip
+from mediaman.domain.downloads import coming_up, space, strip
 from mediaman.domain.downloads import queue as dl_queue
 from mediaman.domain.downloads.notifications import check_download_notifications
 from mediaman.domain.downloads.queue import ENGINE_DOWN, build_downloads_response
@@ -23,6 +23,7 @@ from mediaman.domain.engine.api import (
     TitleKey,
 )
 from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.eviction.disks import LibraryDisk
 from mediaman.domain.media_actions import jobs
 from tests.helpers.factories import (
     insert_download_notification,
@@ -233,15 +234,62 @@ def _film_on_the_page_and_row(conn):
     return card, item
 
 
-def test_a_download_the_evictor_has_no_room_for_waits_for_space(conn, fake):
-    _fill(fake)
-    _notice(conn, "waiting")
+@pytest.mark.parametrize(
+    ("kind", "need", "state", "hint"),
+    [
+        (
+            "waiting",
+            5 << 30,
+            "needs_attention",
+            "Needs 5 GB on /mnt/films. Nothing there is reclaimable. Free space there, or try"
+            " another copy.",
+        ),
+        (
+            "limit",
+            5 << 30,
+            "almost_ready",
+            "Needs 5 GB on /mnt/films. Today’s limit there is reached.",
+        ),
+        (
+            # More than a whole day's limit: no day makes that much room by itself.
+            "limit",
+            900 << 30,
+            "needs_attention",
+            "Needs 900 GB on /mnt/films. Today’s limit there is reached. Allow more today, or try"
+            " another copy.",
+        ),
+    ],
+)
+def test_a_held_download_waits_for_space_only_where_the_evictors_notice_has_room_coming(
+    conn, fake, kind, need, state, hint
+):
+    ref = _fill(fake)
+    fake.hold(ref, NO_ROOM)
+    _notice(conn, kind)
+    conn.execute("UPDATE eviction_notices SET need_bytes = ?", (need,))
+    conn.commit()
 
     card, item = _film_on_the_page_and_row(conn)
 
-    assert (card["state"], card["space"]) == ("almost_ready", "waiting")
-    assert card["attention_hint"] == "Needs 5 GB on /mnt/films. Nothing there is reclaimable."
-    assert (item.space, item.line) == ("waiting", "Waiting for space")
+    assert (card["state"], card["attention_hint"]) == (state, hint)
+    assert (item.line == "Waiting for space") is (state == "almost_ready")
+
+
+def test_a_disk_eviction_stopped_on_is_not_mistaken_for_another_of_its_folders_name(
+    conn, fake, monkeypatch
+):
+    folders = ("/library/movies", "/mnt/other/movies")
+    disks = [LibraryDisk(f, ("1",), (f,), 100, 1, True) for f in folders]
+    monkeypatch.setattr(space, "library_disks", lambda conn: disks)
+    insert_settings(conn, eviction_mode="on")
+    conn.execute(
+        "INSERT INTO eviction_notices (disk_key, kind) VALUES ('/library/movies', 'stopped')"
+    )
+    conn.commit()
+    ref = _fill(fake)
+    fake.hold(ref, NO_ROOM)
+
+    assert _card(build_downloads_response(conn), FILM)["state"] == "needs_attention"
 
 
 def test_a_download_the_evictor_is_making_room_for_says_so(conn, fake):
@@ -355,14 +403,14 @@ def test_stopping_a_held_episode_stops_that_episode_alone(conn, fake):
         # A show of the film's name, and another film of it, are not the film.
         ("Ember Coast", "tv:501", None),
         ("Ember Coast", "movie:999", None),
-        ("Another Name", "movie:501", "waiting"),
+        ("Another Name", "movie:501", "making_room"),
         # Written without a key, a notice is matched by its title.
-        ("Ember Coast", None, "waiting"),
+        ("Ember Coast", None, "making_room"),
     ],
 )
 def test_a_notice_marks_the_title_it_is_for_by_kind_and_id(conn, fake, title, key, space):
     _fill(fake)
-    _notice(conn, "waiting", title=title)
+    _notice(conn, "making_room", title=title)
     conn.execute("UPDATE eviction_notices SET for_key = ?", (key,))
     conn.commit()
 
@@ -371,7 +419,7 @@ def test_a_notice_marks_the_title_it_is_for_by_kind_and_id(conn, fake, title, ke
 
 def test_a_download_the_notice_lists_as_waiting_is_matched_by_its_key_too(conn, fake):
     _fill(fake)
-    listed = {"title": "Ember Coast", "key": "movie:999", "kind": "waiting", "need": 1}
+    listed = {"title": "Ember Coast", "key": "movie:999", "kind": "limit", "need": 1}
     _notice(conn, "waiting", title="")
     conn.execute("UPDATE eviction_notices SET held = ?", (json.dumps([listed]),))
     conn.commit()

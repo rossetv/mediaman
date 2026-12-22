@@ -100,7 +100,7 @@ def test_a_download_waiting_for_room_that_is_on_its_way_needs_nobody(conn, fake,
         fake.hold(fake.grab(release), "no_room: 9 bytes needed, 1 free")
     conn.execute(
         "INSERT INTO eviction_notices (disk_key, kind, for_title, for_key, updated_at)"
-        " VALUES ('/media', 'waiting', 'Salt Road', 'tv:601', '2026-03-10')"
+        " VALUES ('/media', 'making_room', 'Salt Road', 'tv:601', '2026-03-10')"
     )
     conn.commit()
     # A running engine also names each held download among its problems.

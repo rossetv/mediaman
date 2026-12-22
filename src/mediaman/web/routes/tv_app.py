@@ -33,6 +33,7 @@ from mediaman.platform.db import get_db
 from mediaman.platform.idle_pool import IdlePool
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.shared.settings_reader import plex_is_configured
+from mediaman.shared.title_states import ACTION_WAITING_FOR_SPACE
 from mediaman.web.repository import seen_titles
 from mediaman.web.repository import tv as repo
 from mediaman.web.repository import watch_library as lib
@@ -259,6 +260,7 @@ _COMING = (
     "importing",
     "queued",
     "needs_attention",
+    "waiting_for_space",
     "searching",
     "stuck",
     "wanted",
@@ -266,6 +268,11 @@ _COMING = (
 
 #: (state, percent) of each title the downloads strip holds, by its refs.
 Held = dict[str, tuple[str, int]]
+
+
+def _strip_state(state: object, space: object) -> str:
+    """The state the strip says of a download, one that waits for room told as that."""
+    return ACTION_WAITING_FOR_SPACE if space else str(state)
 
 
 def _strip_held(request: Request) -> Held:
@@ -277,7 +284,7 @@ def _strip_held(request: Request) -> Held:
         return {}
     held: Held = {}
     for item in answer.strip.items:
-        said = (item.state, item.percent)
+        said = (_strip_state(item.state, item.space), item.percent)
         if item.tmdb_id:
             held[f"tmdb-{'movie' if item.kind == 'movie' else 'tv'}-{item.tmdb_id}"] = said
         if item.ref:
@@ -297,7 +304,7 @@ def _strip_seasons(request: Request) -> dict[str, tuple[str, int, tuple[int, ...
         if item.seasons:
             for ref in (f"tmdb-tv-{item.tmdb_id}" if item.tmdb_id else "", item.ref):
                 if ref:
-                    held[ref] = (item.state, item.percent, item.seasons)
+                    held[ref] = (_strip_state(item.state, item.space), item.percent, item.seasons)
     return held
 
 
@@ -364,7 +371,7 @@ def _card(
         state, done = _held_as(raw["download_state"], raw.get("download_pct"), refs, strip_held)
     else:
         # The Downloads row's own cards are the strip's.
-        state, done = raw.get("state"), raw.get("percent")
+        state, done = _strip_state(raw.get("state"), raw.get("space")), raw.get("percent")
     year = raw.get("year")
     poster = raw.get("poster_url")
     if isinstance(poster, str):
@@ -719,7 +726,8 @@ def _outcome(body: _DownloadRequest, answer: Response) -> str:
             and view.waits_its_turn(kind, body.tmdb_id)
         ):
             state = "downloading"
-        return "already_downloading" if state == "downloading" else "already_asked"
+        coming = state in ("downloading", ACTION_WAITING_FOR_SPACE)
+        return "already_downloading" if coming else "already_asked"
     if answer.status_code == 429:
         return "already_asked" if _body(answer).get("duplicate") else "over_quota"
     return "refused"

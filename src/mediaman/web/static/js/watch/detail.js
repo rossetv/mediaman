@@ -2808,7 +2808,7 @@
   /* A whole percent, 100 only once all of it is in: 99.5 still says Downloading 99%. */
   function wholePct(raw) { return raw >= 100 ? 100 : Math.max(0, Math.min(99, Math.round(raw))); }
 
-  function inFlight(k) { return k.state === 'queued' || k.state === 'downloading' || k.state === 'needs_attention'; }
+  function inFlight(k) { return /^(queued|downloading|needs_attention|waiting_for_space)$/.test(k.state || ''); }
 
   function inGrace(k) { return !!k.sentAt && Date.now() - k.sentAt < DOWNLOAD_GRACE_MS; }
 
@@ -2971,6 +2971,11 @@
       if (rec && d.download && d.download.mail) under.appendChild(emailHint(d));
       return;
     }
+    if (k.state === 'waiting_for_space') {
+      actions.appendChild(statePill('dl-state--queued', withSeasons(window.MM.downloading.label.waiting_for_space, d), 'i-clock'));
+      followNote(under, 'It carries on by itself once there is room. ');
+      return;
+    }
     if (k.state === 'queued' && back) {
       actions.appendChild(statePill('dl-state--queued', 'Queued', 'i-clock'));
       againNote(under, d);
@@ -3130,7 +3135,7 @@
 
   /* ── A show's seasons: the state of each, and asking for more ── */
 
-  var ON_THE_WAY = { downloading: 1, needs_attention: 1, queued: 1, asked: 1 };
+  var ON_THE_WAY = { downloading: 1, needs_attention: 1, waiting_for_space: 1, queued: 1, asked: 1 };
   var REFUSED = { removed: 'Deleted', not_listed: 'Can’t be asked for yet' };
 
   function held(s) { return s.status ? s.status === 'held' : !!s.in_library; }
@@ -3160,6 +3165,7 @@
     function lead(text, after) { return after ? text + ' · ' + after : text; }
     if (held(s)) return { name: 'held', icon: 'i-check', text: 'In library' };
     if (s.status === 'needs_attention') return { name: 'queued', icon: 'i-triangle-exclamation', text: window.MM.downloading.label.needs_attention };
+    if (s.status === 'waiting_for_space') return { name: 'queued', icon: 'i-clock', text: window.MM.downloading.label.waiting_for_space };
     var e = evictedSeason(d, s);
     if (e) {
       // On its way back it says each step once; a percent only from 1, once it is known.
@@ -4135,6 +4141,9 @@
       // 'unknown' is a download that could not be read: no news, so nothing changes.
       if (r.state === 'ready') {
         k.state = 'in_library';
+        k.pct = null;
+      } else if (r.space) {
+        k.state = 'waiting_for_space';
         k.pct = null;
       } else if (r.state === 'downloading' || r.state === 'almost_ready') {
         k.state = 'downloading';

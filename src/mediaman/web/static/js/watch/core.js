@@ -50,6 +50,10 @@
       look = 'i-clock';
       kind = 'queued';
       text = window.MM.downloading.label.queued;
+    } else if (state === 'waiting_for_space') {
+      look = 'i-clock';
+      kind = 'queued';
+      text = window.MM.downloading.label.waiting_for_space;
     } else if (state === 'needs_attention') {
       look = 'i-triangle-exclamation';
       kind = 'queued';

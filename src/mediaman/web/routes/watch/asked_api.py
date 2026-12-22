@@ -28,6 +28,7 @@ from mediaman.shared.title_states import (
     ACTION_NEEDS_ATTENTION,
     ACTION_PARTIAL,
     ACTION_QUEUED,
+    ACTION_WAITING_FOR_SPACE,
 )
 from mediaman.web.repository import asked
 from mediaman.web.repository import watch_library as lib
@@ -56,6 +57,8 @@ _READY_WITHIN = timedelta(days=14)
 _RELEASES_AHEAD = timedelta(days=400)
 
 State = Literal["ready", "arriving", "downloading", "queued", "coming"]
+# The states of the engine's under which a title has a download.
+_FETCHED = (ACTION_DOWNLOADING, ACTION_NEEDS_ATTENTION, ACTION_WAITING_FOR_SPACE)
 # Where each state comes in the row.
 _ORDER = get_args(State)
 
@@ -222,7 +225,7 @@ class _Row:
             state = _engine_season_state(found, request.season, state)
         if state in (ACTION_IN_LIBRARY, ACTION_PARTIAL):
             return ("arriving" if self._just_came(view, request, kind, tmdb_id) else None), None
-        if state in (ACTION_DOWNLOADING, ACTION_NEEDS_ATTENTION):
+        if state in _FETCHED:
             return "downloading", None
         if state != ACTION_QUEUED:
             return None, None
@@ -376,7 +379,7 @@ def _engine_season_state(
         return None
     if catalog.season_held(season):
         return ACTION_IN_LIBRARY
-    if state in (ACTION_DOWNLOADING, ACTION_NEEDS_ATTENTION):
+    if state in _FETCHED:
         return state
     return ACTION_QUEUED if season.wanted else None
 

@@ -13,6 +13,7 @@ Status = Literal[
     "partly_held",
     "downloading",
     "needs_attention",
+    "waiting_for_space",
     "queued",
     "asked",
     "not_asked",

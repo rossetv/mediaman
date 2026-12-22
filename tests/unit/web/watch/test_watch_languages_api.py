@@ -689,9 +689,9 @@ def test_a_copy_held_for_room_that_is_on_its_way_reads_as_importing(alice, conn,
 
     conn.execute(
         "INSERT INTO eviction_notices (disk_key, kind, for_title, for_key)"
-        " VALUES ('/tv', 'waiting', 'x', ?)",
+        " VALUES ('/tv', 'limit', 'x', ?)",
         (f"tv:{key.tmdb_id}",),
     )
     conn.commit()
 
-    assert [c["status"] for c in _copies(alice)] == ["importing"]
+    assert [c["status"] for c in _copies(alice)] == ["waiting_for_space"]

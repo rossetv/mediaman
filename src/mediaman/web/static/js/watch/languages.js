@@ -233,6 +233,7 @@
       if (c.status === 'downloading') return 'On its way';
       if (c.status === 'importing') return 'Almost in · being put in place';
       if (c.status === 'stuck') return 'Stuck · mediaman won’t put it in place';
+      if (c.status === 'waiting_for_space') return window.MM.downloading.label.waiting_for_space;
       if (c.status === 'failed') return 'Didn’t download · look for another';
       if (c.status === 'lacks') return 'Came without it · look again';
       return 'Asked for · waiting to start';

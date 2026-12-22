@@ -185,6 +185,7 @@
       var state = d.download_state;
       if (state === 'queued' || state === 'needs_attention') settled('Queued', 'i-clock');
       else if (state === 'downloading') settled('Downloading', 'i-clock');
+      else if (state === 'waiting_for_space') settled(window.MM.downloading.label.waiting_for_space, 'i-clock');
       else if (state === 'in_library' || state === 'partial') settled('Ready to watch', 'i-circle-check');
       else read();
     }

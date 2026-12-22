@@ -20,7 +20,7 @@ from starlette.responses import Response
 
 from mediaman.app import _TEMPLATE_DIR
 from mediaman.domain.auth import tv_viewer
-from mediaman.domain.downloads import strip
+from mediaman.domain.downloads import requested, strip
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
@@ -866,3 +866,20 @@ def test_a_poster_standing_in_for_its_width_is_not_kept_by_the_tv_for_a_day(
     resp = tv.client.get(address)
 
     assert (resp.status_code, resp.headers["Cache-Control"]) == (200, "private, no-cache")
+
+
+def test_a_download_waiting_for_room_says_so_on_the_tv(tv, home, conn, engine):
+    requested.record(conn, "amy", "movie", DUNE.tmdb_id, now_utc())
+    ref = _grabbed(engine)
+    engine.hold(ref, "no_room: 1000 bytes needed, 0 free")
+    conn.execute(
+        "INSERT INTO eviction_notices (disk_key, kind, for_title, for_key, updated_at)"
+        " VALUES ('/library/movies', 'making_room', 'Dune', ?, '2026-01-01')",
+        (f"movie:{DUNE.tmdb_id}",),
+    )
+    conn.commit()
+
+    rows = {row["id"]: row for row in tv.get("app/home").json()["rows"]}
+
+    assert [c["state"] for c in rows["downloads"]["items"]] == ["waiting_for_space"]
+    assert tv.post("app/request", _DUNE).json()["outcome"] == "already_downloading"

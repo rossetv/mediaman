@@ -48,6 +48,7 @@
 {%- macro action(p) -%}
 {%- if p.download_state == "in_library" %}{{ state("In the library","#30d158") }}
 {%- elif p.download_state == "downloading" %}{{ state("Downloading","#2997ff") }}
+{%- elif p.download_state == "waiting_for_space" %}{{ state("Waiting for space","#ff9f0a") }}
 {%- elif p.download_state == "queued" %}{{ state("Queued","#ff9f0a") }}
 {%- elif p.download_state == "needs_attention" %}{{ state("Needs attention","#ff453a") }}
 {%- elif p.download_url %}{{ pill(p.download_url,"Download",cta,"#ffffff",14,8,16,p.title) }}{% endif -%}

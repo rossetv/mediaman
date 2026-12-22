@@ -76,7 +76,7 @@
     if (scores) poster.appendChild(scores);
     poster.appendChild(core.posterTitle(item.title));
     // One on its way back from an eviction says how its download stands, as any download's card does.
-    if (item.download_state === 'queued' || item.download_state === 'downloading') {
+    if (/^(queued|downloading|waiting_for_space)$/.test(item.download_state || '')) {
       poster.appendChild(core.stateBadge(item.download_state, item.download_pct, false));
     }
     if (item.progress_pct) {

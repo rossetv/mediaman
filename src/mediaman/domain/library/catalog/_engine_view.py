@@ -27,7 +27,11 @@ from mediaman.domain.engine.api import (
 from mediaman.domain.library.seasons import SeasonState as PageSeasonState
 from mediaman.domain.library.seasons import ShowSeasons, Status, is_still_to_air
 from mediaman.platform.db import get_db
-from mediaman.shared.title_states import ACTION_DOWNLOADING, ACTION_QUEUED
+from mediaman.shared.title_states import (
+    ACTION_DOWNLOADING,
+    ACTION_QUEUED,
+    ACTION_WAITING_FOR_SPACE,
+)
 
 from ._view import DownloadView
 
@@ -120,7 +124,7 @@ class EngineView(DownloadView):
                 i for i in self._items(kind, tmdb_id) if i.status is QueueStatus.NEEDS_ATTENTION
             ]
             if held and all(self._waits_for_room(i) for i in held):
-                return ACTION_DOWNLOADING, 100  # which a page says as "Importing"
+                return ACTION_WAITING_FOR_SPACE, None
         if status not in (ACTION_QUEUED, ACTION_DOWNLOADING):
             return status, None
         if status == ACTION_DOWNLOADING and self.waits_its_turn(kind, tmdb_id):
@@ -128,8 +132,8 @@ class EngineView(DownloadView):
         return status, found.progress or 0
 
     def _waits_for_room(self, item: QueueItem) -> bool:
-        """Whether *item* is held for want of room that is on its way: the download is then told
-        as coming in, as the Downloads list tells it."""
+        """Whether *item* is held for want of room that is on its way: it is then told as
+        waiting for space, as the Downloads list tells it."""
         if item.status is not QueueStatus.NEEDS_ATTENTION or item.attention != NO_ROOM:
             return False
         if not self._space:
@@ -205,7 +209,10 @@ class EngineView(DownloadView):
                 elif item.status is QueueStatus.NEEDS_ATTENTION and not self._waits_for_room(item):
                     if found.get(number) != "downloading":
                         found[number] = "needs_attention"
-                elif item.status in _COMING_IN or item.status is QueueStatus.NEEDS_ATTENTION:
+                elif item.status is QueueStatus.NEEDS_ATTENTION:
+                    if found.get(number) not in ("downloading", "needs_attention"):
+                        found[number] = "waiting_for_space"
+                elif item.status in _COMING_IN:
                     found[number] = "downloading"
         return found
 
