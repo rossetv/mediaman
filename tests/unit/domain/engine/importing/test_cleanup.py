@@ -17,8 +17,8 @@ from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.importing.cleanup import (
     MIN_TEMP_AGE,
     Outcome,
-    remove_failed_folder,
     remove_history,
+    remove_job,
     remove_job_folder,
     sweep_temp,
 )
@@ -208,19 +208,6 @@ def test_a_category_folder_that_is_not_there_is_not_reported_gone(tmp_path):
     assert result.outcome is Outcome.FAILED
 
 
-def test_a_failed_folder_stays_until_its_release_is_blocklisted(lib, mapper):
-    job = lib / ".mediaman-incoming" / "mm-tv" / "Some.Show.S01E02"
-    path = f"{ROOT}/Some.Show.S01E02"
-
-    kept = remove_failed_folder(path, category_root=ROOT, mapper=mapper, blocklisted=False)
-    assert kept.outcome is Outcome.KEPT
-    assert job.is_dir()
-
-    removed = remove_failed_folder(path, category_root=ROOT, mapper=mapper, blocklisted=True)
-    assert removed.outcome is Outcome.REMOVED
-    assert not job.exists()
-
-
 # === Client history ===
 
 
@@ -233,6 +220,9 @@ class _Client:
         if self.error:
             raise self.error
         self.removed.append(job)
+
+    def inter_dir(self):
+        return "/downloads/intermediate"
 
 
 _JOB = DownloadJob("7", "track-1", "Some.Show.S01E02", JobStatus.COMPLETED, "mm-tv", 1, 0, True)
@@ -257,6 +247,43 @@ def test_history_with_no_answer_is_a_failure_not_a_removal():
     client = _Client(DownloadNoAnswerError("timed out"))
 
     assert remove_history(client, _JOB, recorded=True).outcome is Outcome.FAILED
+
+
+def _failed_job(path, **kw):
+    fields = {"in_history": True, "output_path": path, "removal_deletes_files": True}
+    return DownloadJob("7", "t", "x", JobStatus.FAILED, "mm-tv", 1, 0, **{**fields, **kw})
+
+
+def test_a_failed_job_the_client_left_in_its_own_folder_is_deleted_by_the_client(lib, mapper):
+    client = _Client()
+    job = _failed_job("/downloads/intermediate/Some.Show.S01E02.#7")
+
+    done = remove_job(client, job, category_root=ROOT, mapper=mapper)
+
+    assert done.outcome is Outcome.REMOVED and client.removed == [job]
+
+
+@pytest.mark.parametrize(
+    ("path", "deletes"),
+    [
+        ("/downloads/intermediate/Some.Show.S01E02.#7", False),
+        ("/downloads/intermediate/Some.Show.S01E02.#8", True),
+        ("/downloads/intermediate/..#7", True),
+        ("/downloads/Some Show (2020)", True),
+        ("/downloads/Some Show (2020)/Some.Show.S01E02.#7", True),
+    ],
+    ids=["client keeps the files", "another job", "climbs out", "library", "library, own name"],
+)
+def test_the_client_is_never_asked_to_delete_a_folder_that_is_not_surely_the_jobs_own(
+    lib, mapper, path, deletes
+):
+    client = _Client()
+    job = _failed_job(path, removal_deletes_files=deletes)
+
+    done = remove_job(client, job, category_root=ROOT, mapper=mapper)
+
+    assert done.outcome is Outcome.REFUSED and client.removed == []
+    assert _media(lib).exists()
 
 
 # === Temp files ===

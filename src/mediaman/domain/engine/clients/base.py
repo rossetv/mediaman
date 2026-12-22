@@ -62,6 +62,9 @@ class DownloadJob:
     #: The whole client is paused, so the job does not move whatever its own status says.
     #: Queue only.
     client_paused: bool = False
+    #: Removing the job makes the client delete the folder it wrote the job into, files and
+    #: all. History only.
+    removal_deletes_files: bool = False
 
     @property
     def progress(self) -> float:
@@ -100,7 +103,8 @@ class DownloadClient(Protocol):
     def remove(self, job: DownloadJob) -> None:
         """Delete the job from the client's queue or history.
 
-        Files on disk are the caller's job: the client does not promise to delete them.
+        The client deletes the job's files only where the job's ``removal_deletes_files``
+        says so; otherwise files on disk are the caller's to remove.
         """
         ...
 

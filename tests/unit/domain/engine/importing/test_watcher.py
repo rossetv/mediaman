@@ -259,6 +259,83 @@ def test_a_failed_download_loses_its_folder_and_its_history_entry(conn, lib, cli
     assert not folder.exists() and client.removed == [failed]
 
 
+def _left_in_intermediate(tracking="trk-1", client_id="7", **kw):
+    fields = {"status": JobStatus.FAILED, "removal_deletes_files": True}
+    return _job(
+        tracking, in_history=True, client_id=client_id, message="unpack FAILURE",
+        output_path=f"/downloads/intermediate/Example.Movie.#{client_id}", **{**fields, **kw},
+    )  # fmt: skip
+
+
+def test_a_failed_download_mediaman_cannot_reach_is_removed_by_the_client_after_the_retry(
+    conn, client, make
+):
+    gid = _grab(conn)
+    _at(conn, gid, "downloading")
+    client.finished = [_left_in_intermediate()]
+    removed_at_retry = []
+    make(next_release=lambda _unit: removed_at_retry.append(list(client.removed))).poll()
+    assert _state(conn, gid) == "failed"
+    assert removed_at_retry == [[]] and client.removed == client.finished
+
+
+def test_a_failed_cleanup_leaves_the_retry_standing_and_is_not_tried_every_round(
+    conn, client, make
+):
+    gid = _grab(conn)
+    _at(conn, gid, "downloading")
+    client.finished = [_left_in_intermediate()]
+    tries, asked = [], []
+
+    def refuse(job):
+        tries.append(job)
+        raise DownloadClientError("no answer")
+
+    client.remove = refuse
+    w = make(next_release=asked.append)
+    for _ in range(3):
+        w.poll()
+        w.clock[0] += watcher.HISTORY_SECONDS
+    assert _state(conn, gid) == "failed"
+    assert len(asked) == 1 and len(tries) == 1
+
+
+def _ended_grab(conn, tracking, tmdb_id, *path, **last):
+    movie = store.add_movie(conn, tmdb_id=tmdb_id, title=tracking, now=NOW)
+    gid = state.begin_grab(
+        conn, tracking_id=tracking, kind="movie", title_id=movie, release_title=tracking,
+        origin="press", now=EARLIER, movie_id=movie,
+    )  # fmt: skip
+    for step in path[:-1]:
+        state.set_grab_state(conn, gid, step, EARLIER)
+    state.set_grab_state(conn, gid, path[-1], EARLIER, **last)
+    return gid
+
+
+def test_the_first_round_removes_the_failed_downloads_an_earlier_process_left_and_no_other(
+    conn, client, make
+):
+    _ended_grab(conn, "trk-failed", 11, "queued", "failed")
+    _ended_grab(conn, "trk-retried", 12, "queued", "failed")
+    _ended_grab(conn, "trk-held", 13, "downloading", "held", error="disk full", our_fault=True)
+    _ended_grab(conn, "trk-imported", 14, "completed", "importing", "imported")
+    failed = _left_in_intermediate("trk-failed", "1")
+    client.finished = [
+        failed,
+        _done(tracking="trk-retried", client_id="2"),
+        _left_in_intermediate("trk-held", "3"),
+        _left_in_intermediate("trk-imported", "4"),
+        _left_in_intermediate("someone-elses", "5"),
+        _left_in_intermediate(None, "6"),
+    ]
+    w = make()
+    w.poll()
+    assert client.removed == [failed]
+    w.clock[0] += watcher.HISTORY_SECONDS
+    w.poll()
+    assert client.removed == [failed]  # once, at the first round only
+
+
 def test_a_failed_download_outside_its_category_keeps_its_folder_and_history_entry(
     conn, lib, client, make
 ):

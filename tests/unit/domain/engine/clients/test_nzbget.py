@@ -274,6 +274,25 @@ class TestHistory:
         assert job.status is JobStatus.FAILED
         assert not job.our_fault
 
+    @pytest.mark.parametrize(
+        ("over", "deletes"),
+        [
+            ({"ParStatus": "FAILURE"}, True),
+            ({"UnpackStatus": "FAILURE"}, True),
+            ({"UnpackStatus": "PASSWORD"}, True),
+            ({"DeleteStatus": "HEALTH"}, True),
+            ({}, False),
+            ({"DeleteStatus": ""}, False),
+            ({"MarkStatus": "BAD"}, False),
+            ({"ParStatus": "MANUAL"}, False),
+            ({"UnpackStatus": "SPACE"}, False),
+        ],
+    )
+    def test_a_job_says_whether_nzbget_deletes_its_files_with_its_entry(
+        self, client, rpc, over, deletes
+    ):
+        assert one_history(client, rpc, **over).removal_deletes_files is deletes
+
     def test_a_failed_post_processing_script_is_our_fault_not_the_releases(self, client, rpc):
         job = one_history(client, rpc, ScriptStatus="FAILURE")
         assert job.status is JobStatus.WARNING

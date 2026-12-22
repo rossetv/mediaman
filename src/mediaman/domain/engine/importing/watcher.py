@@ -13,10 +13,11 @@ history entry are removed. A job the client reports as deleted by hand cancels a
 downloaded. A job the client merely lacks on every read for ``VANISHED_SECONDS`` is no proof
 of that (its history may have expired while the engine was off, or the client restarted
 empty): its folder is looked for under the client's category folders, and imported when
-found, if the client keeps downloads still on their way elsewhere; otherwise the grab is held for the admin, and taken up again if the job comes back.
-The job of a title evicted
-meanwhile, a send that landed after the eviction among them, is removed with its folder and
-its grab cancelled, and so is the job of an import an eviction stopped.
+found, if the client keeps downloads still on their way elsewhere; otherwise the grab is
+held for the admin, and taken up again if the job comes back. Failed downloads an earlier
+process left in the client are removed once, on the first round that reads its history. The
+job of a title evicted meanwhile, a send that landed after the eviction among them, is
+removed with its folder and its grab cancelled, and so is the job of an import an eviction stopped.
 
 After a restart (engine.restart), a grab an earlier process left in ``sending`` is adopted
 when the client has its job, and handled as above when the client keeps lacking it, except
@@ -164,6 +165,7 @@ class Watcher:
         ).fetchall()
         stray = self._stray(conn)
         busy = 0
+        left: list[DownloadJob] = []
         if grabs or not self._recovered or stray:
             found = self._read_client(grabs)
             if found is None:
@@ -173,6 +175,7 @@ class Watcher:
                 queue, read = found
                 if not self._recovered and read is not None:
                     self._recovered = True
+                    left = _failed_jobs(conn, read)
                     for job in restart.uncleaned(conn, read):
                         self._clean_up_after(job)
                 self._sweep(stray, queue, read)
@@ -191,6 +194,9 @@ class Watcher:
                     busy += after in _BUSY
                 watched = {grab["tracking_id"] for grab in grabs}
                 self._missing = {t: at for t, at in self._missing.items() if t in watched}
+        for job in left:
+            if self._remove(job, "a failed download") is None:
+                break  # the client stopped answering
         self._reap()
         return busy > 0 or bool(self._pending)
 
@@ -530,7 +536,7 @@ class Watcher:
                 conn, grab["id"], reason, now=_iso(self._clock()), next_release=self._next_release
             )
             if failed is not None:
-                self._remove(job, "a failed download", failed=True)
+                self._remove(job, "a failed download")
             return self._state_of(conn, grab)
         if job.status is JobStatus.WARNING:
             return self._hold(conn, grab, job.message or "the download finished with a warning")
@@ -698,12 +704,9 @@ class Watcher:
             return
         self._clean_up_after(job)
 
-    def _remove(
-        self, job: DownloadJob, what: str, *, failed: bool = False
-    ) -> cleanup.Outcome | None:
-        """Remove the job from the client with its folder, by cleanup.remove_job; a *failed*
-        one (its release blocklisted) by cleanup.remove_failed_folder, and one found on disk
-        and not in the client loses only its folder. Returns how it went; None when the
+    def _remove(self, job: DownloadJob, what: str) -> cleanup.Outcome | None:
+        """Remove the job from the client with its folder, by cleanup.remove_job; one found on
+        disk and not in the client loses only its folder. Returns how it went; None when the
         client could not be asked."""
         client = self._client_for()
         if client is None:
@@ -713,30 +716,29 @@ class Watcher:
         except DownloadClientError as exc:
             logger.warning("download categories not read: %s", exc)
             return None
-        if failed or not job.client_id:
-            if job.output_path is None:
-                done = cleanup.Cleaned(cleanup.Outcome.ALREADY_GONE)
-            elif root is None:
-                done = cleanup.Cleaned(cleanup.Outcome.REFUSED, f"no folder for {job.category}")
-            elif failed:
-                done = cleanup.remove_failed_folder(
-                    job.output_path, category_root=root, mapper=self._mapper, blocklisted=True
-                )
-            else:
-                done = cleanup.remove_job_folder(
-                    job.output_path, category_root=root, mapper=self._mapper
-                )
-            # The history entry says where the folder was: it goes only once the folder has.
-            if job.client_id and done.outcome in (
-                cleanup.Outcome.REMOVED,
-                cleanup.Outcome.ALREADY_GONE,
-            ):
-                done = cleanup.remove_history(client, job, recorded=True)
-        else:
+        if job.client_id:
             done = cleanup.remove_job(client, job, category_root=root, mapper=self._mapper)
+        elif job.output_path is None:
+            done = cleanup.Cleaned(cleanup.Outcome.ALREADY_GONE)
+        elif root is None:
+            done = cleanup.Cleaned(cleanup.Outcome.REFUSED, f"no folder for {job.category}")
+        else:
+            done = cleanup.remove_job_folder(
+                job.output_path, category_root=root, mapper=self._mapper
+            )
         if done.outcome not in (cleanup.Outcome.REMOVED, cleanup.Outcome.ALREADY_GONE):
             logger.warning("the job of %s was kept: %s", what, done.detail)
         return done.outcome
+
+
+def _failed_jobs(conn: sqlite3.Connection, history: Mapping[str, DownloadJob]) -> list[DownloadJob]:
+    """The failed jobs, from *history* by tracking id, of grabs recorded as failed for their
+    release: their cleanup never ran, or did not work."""
+    rows = conn.execute(
+        "SELECT tracking_id FROM engine_grabs WHERE state = 'failed' AND our_fault = 0"
+    ).fetchall()
+    jobs = [history[t] for (t,) in rows if t in history]
+    return [job for job in jobs if job.status is JobStatus.FAILED]
 
 
 def _stand_in(tracking_id: str) -> DownloadJob:

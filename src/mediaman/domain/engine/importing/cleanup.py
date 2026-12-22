@@ -5,6 +5,9 @@ media. A job folder is removed only when it lies strictly inside its category's 
 folder, and that folder must itself be ``<library>/.mediaman-incoming/<category>``: a
 category mapped onto the library proper, or a path that climbs out, is refused before
 anything is touched. Symlinks are never followed out of the incoming folder.
+
+A failed job stays in the client's own folder for unfinished downloads, which mediaman need
+not be able to reach: the client is asked to delete that one, with its history entry.
 """
 
 from __future__ import annotations
@@ -18,7 +21,7 @@ import stat
 from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from mediaman.domain.engine.clients.base import (
     DownloadClient,
@@ -80,15 +83,36 @@ def remove_job(
 ) -> Cleaned:
     """Remove a job nobody wants any more from the client, with its folder: a finished job's
     folder first, by remove_job_folder's guards, and its history entry only once the folder
-    is gone, since the entry says where the folder was. *category_root* is the category's
-    DestDir, None when the client did not give one."""
-    if job.in_history and job.output_path is not None:
+    is gone, since the entry says where the folder was. A folder the client deletes with the
+    entry (see _client_deletes) is left to it. *category_root* is the category's DestDir,
+    None when the client did not give one."""
+    try:
+        by_client = _client_deletes(client, job)
+    except DownloadClientError as exc:
+        return Cleaned(Outcome.FAILED, str(exc))
+    if job.in_history and job.output_path is not None and not by_client:
         if category_root is None:
             return Cleaned(Outcome.REFUSED, f"the client gives no folder for {job.category}")
         folder = remove_job_folder(job.output_path, category_root=category_root, mapper=mapper)
         if folder.outcome not in (Outcome.REMOVED, Outcome.ALREADY_GONE):
             return folder
     return remove_history(client, job, recorded=True)
+
+
+def _client_deletes(client: DownloadClient, job: DownloadJob) -> bool:
+    """Whether the client deletes the job's folder with its history entry, and the folder is
+    surely the job's own: ``<InterDir>/<name>.#<job id>``, as NZBGet names one no other job
+    shares. A folder anywhere else could be a category mapped onto the library."""
+    if not job.removal_deletes_files or not job.output_path:
+        return False
+    folder = PurePosixPath(job.output_path)
+    inter = client.inter_dir()
+    return (
+        bool(inter)
+        and folder.parent == PurePosixPath(inter)
+        and folder.name.endswith(f".#{job.client_id}")
+        and folder.name != f"..#{job.client_id}"
+    )
 
 
 def remove_jobs(
@@ -117,16 +141,6 @@ def remove_jobs(
                 client, job, category_root=roots.get(job.category), mapper=mapper
             )
     return done
-
-
-def remove_failed_folder(
-    path: str, *, category_root: str, mapper: PathMapper, blocklisted: bool
-) -> Cleaned:
-    """Remove a failed job's folder, only once its release is *blocklisted*, so the same
-    release is not fetched again; the guards are those of remove_job_folder."""
-    if not blocklisted:
-        return Cleaned(Outcome.KEPT, "the release is not blocklisted")
-    return remove_job_folder(path, category_root=category_root, mapper=mapper)
 
 
 def remove_job_folder(path: str, *, category_root: str, mapper: PathMapper) -> Cleaned:
