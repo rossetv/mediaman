@@ -1293,7 +1293,7 @@ class TestSafetyRefusalAudit:
             "SELECT action, detail FROM audit_log WHERE media_item_id='m1'"
         ).fetchall()
         assert [r["action"] for r in rows] == ["delete_refused"]
-        assert "strict descendant" in rows[0]["detail"]
+        assert "is not inside a delete folder" in rows[0]["detail"]
         assert (root / "movie.mkv").exists()
 
 
@@ -1914,7 +1914,7 @@ class TestTrackedFiles:
         assert not (root / "Movie.mkv").exists()
         assert (root / "Movie.en.srt").exists()
 
-    def test_a_tracked_file_another_item_also_tracks_stays_and_the_item_waits(
+    def test_a_tracked_file_another_item_also_tracks_stays_and_the_item_closes_without_it(
         self, conn, tmp_path, monkeypatch
     ):
         root = self._root(tmp_path, monkeypatch, "movies")
@@ -1928,11 +1928,10 @@ class TestTrackedFiles:
         result = DeletionExecutor(conn=conn).execute()
 
         assert (root / "Movie" / "Movie.mkv").exists()
-        assert result == {"deleted": 0, "reclaimed_bytes": 0}
-        assert self._status(conn, "m1") == ("scheduled_deletion", "pending")
-        assert _audits(conn, "m1") == ["delete_incomplete"]
+        assert result == {"deleted": 1, "reclaimed_bytes": 0}
+        assert self._status(conn, "m1") is None
+        assert _audits(conn, "m1") == ["deleted"]
 
-    @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores folder permissions")
     def test_a_file_that_cannot_be_removed_leaves_the_item_pending_with_the_bytes_freed(
         self, conn, tmp_path, monkeypatch
     ):
@@ -1945,11 +1944,16 @@ class TestTrackedFiles:
         _insert_media(conn, file_path=str(free / "Movie - cd1.mkv"))
         _track(conn, "m1", free / "Movie - cd1.mkv", locked / "Movie - cd2.mkv")
         _insert_pending_deletion(conn)
-        locked.chmod(0o555)
-        try:
-            result = DeletionExecutor(conn=conn).execute()
-        finally:
-            locked.chmod(0o755)
+        real = storage._unlink_regular_file
+
+        def unlink(target, roots):
+            if target == locked / "Movie - cd2.mkv":
+                raise OSError("device busy")
+            return real(target, roots)
+
+        monkeypatch.setattr(storage, "_unlink_regular_file", unlink)
+
+        result = DeletionExecutor(conn=conn).execute()
 
         assert (locked / "Movie - cd2.mkv").exists()
         assert result == {"deleted": 0, "reclaimed_bytes": 4}

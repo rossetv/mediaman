@@ -81,20 +81,26 @@ def two_parts(conn, tmp_path, monkeypatch):
     return cd1, cd2
 
 
-def _pass_with_cd2_locked(conn, cd2):
-    cd2.parent.chmod(0o555)
-    try:
+def _pass_with_cd2_stuck(conn, cd2, monkeypatch):
+    """A pass in which cd2 fails as it is removed, which no check before the removal can tell."""
+    real = storage._unlink_regular_file
+
+    def unlink(target, roots):
+        if target == cd2:
+            raise OSError("device busy")
+        return real(target, roots)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, "_unlink_regular_file", unlink)
         return DeletionExecutor(conn=conn).execute()
-    finally:
-        cd2.parent.chmod(0o755)
 
 
 class TestRemovalOverTwoPasses:
     def test_a_file_removed_by_an_earlier_pass_counts_as_removed_and_the_item_closes(
-        self, conn, two_parts
+        self, conn, two_parts, monkeypatch
     ):
         cd1, cd2 = two_parts
-        _pass_with_cd2_locked(conn, cd2)
+        _pass_with_cd2_stuck(conn, cd2, monkeypatch)
         assert not cd1.exists() and _status(conn) == "pending"
 
         result = DeletionExecutor(conn=conn).execute()
@@ -105,10 +111,10 @@ class TestRemovalOverTwoPasses:
         assert len(_actions(conn, "deleted")) == 1
 
     def test_the_deleted_row_carries_the_bytes_of_every_pass_and_the_incomplete_row_none(
-        self, conn, two_parts
+        self, conn, two_parts, monkeypatch
     ):
         _, cd2 = two_parts
-        first = _pass_with_cd2_locked(conn, cd2)
+        first = _pass_with_cd2_stuck(conn, cd2, monkeypatch)
         second = DeletionExecutor(conn=conn).execute()
 
         assert (first["reclaimed_bytes"], second["reclaimed_bytes"]) == (4, 1)
@@ -132,11 +138,10 @@ class TestRemovalOverTwoPasses:
                 raise OSError("stale handle")
             return real_resolve(self, strict=strict)
 
-        monkeypatch.setattr(storage, "_unlink_regular_file", unlink)
-        monkeypatch.setattr(Path, "resolve", resolve)
-        DeletionExecutor(conn=conn).execute()
-        monkeypatch.undo()
-        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(cd1.parent.parent))
+        with monkeypatch.context() as patch:
+            patch.setattr(storage, "_unlink_regular_file", unlink)
+            patch.setattr(Path, "resolve", resolve)
+            DeletionExecutor(conn=conn).execute()
 
         assert not cd1.exists() and cd2.exists()
         assert _actions(conn, "delete_failed_permanent") == []
@@ -188,10 +193,10 @@ class TestRecoveryProof:
         assert len(_actions(conn, "delete_awaiting_scan")) == 1
 
     def test_files_this_deletion_recorded_removing_are_booked_with_the_recorded_bytes(
-        self, conn, two_parts
+        self, conn, two_parts, monkeypatch
     ):
         cd1, cd2 = two_parts
-        _pass_with_cd2_locked(conn, cd2)
+        _pass_with_cd2_stuck(conn, cd2, monkeypatch)
         cd2.unlink()
         (cd2.parent / "poster.jpg").write_bytes(b"p")
         conn.execute(
@@ -222,13 +227,12 @@ class TestCrashAfterRemoval:
         def crash(*args, **kwargs):
             raise _Crash
 
-        monkeypatch.setattr(DeletionExecutor, "_settle", crash)
-        with pytest.raises(_Crash):
-            DeletionExecutor(conn=conn).execute()
+        with monkeypatch.context() as patch:
+            patch.setattr(DeletionExecutor, "_settle", crash)
+            with pytest.raises(_Crash):
+                DeletionExecutor(conn=conn).execute()
         # The process dies: whatever it had not committed is lost.
         conn.rollback()
-        monkeypatch.undo()
-        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(root))
         assert not cd1.exists() and not cd2.exists()
 
         DeletionExecutor(conn=conn).execute()
