@@ -2405,6 +2405,14 @@ def test_an_evicted_season_the_reply_lists_only_as_evicted_is_a_chip_that_can_be
     assert out["go"] == "Download 1 season"
 
 
+def test_seasons_coming_back_that_wait_for_space_are_said_so_on_the_button_together() -> None:
+    assert _evicted("seasonsWaitForSpace") == {
+        "waiting": "Waiting for space",
+        "queued": "Waiting for space",
+        "downloading": "Downloading 40%",
+    }
+
+
 def test_a_show_with_every_season_evicted_does_not_say_none_are_picked() -> None:
     out = _evicted("allEvictedSummary")
     assert out["chips"] == [["1", "8 episodes", True], ["2", "8 episodes", True]]

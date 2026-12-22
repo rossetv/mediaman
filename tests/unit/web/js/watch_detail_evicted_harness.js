@@ -423,6 +423,30 @@ const scenarios = {
 
   async seasonsBackNoEmail() { return scenarios.seasonsBack('none'); },
 
+  // Seasons on their way back that the library show says together: all held for room, one of
+  // them still queued, and one still downloading.
+  async seasonsWaitForSpace() {
+    const out = {};
+    for (const [name, other] of [['waiting', 'waiting_for_space'], ['queued', 'queued'], ['downloading', 'downloading']]) {
+      const season = (number, status) => ({ number, name: 'Season ' + number, episode_count: 8, in_library: status === 'held', selected: false,
+        key: status === 'held' ? '30' + number : null, watched: false, status, asked: true, askable: false, refusal: null });
+      const gone = (n, step) => ({ season: n, at: '2026-11-21T03:10:00+00:00', size: '9.0 GB', for: 'To make room for Brightwater', step,
+        pct: step === 'downloading' ? 40 : null });
+      const show = base({ ref: 'show-300', kind: 'show', in_library: true, library_ref: 'show-300', title: 'The Long Coast',
+        play: { label: 'Play', href: '/watch/play/41', progress_pct: null, minutes_left: null }, seasons_pending: false, episodes: [],
+        seasons_request: { url: '/api/search/download', body: { media_type: 'tv', tmdb_id: 90, title: 'The Long Coast' } },
+        seasons: [season(1, 'held')], more_seasons: [season(2, 'waiting_for_space'), season(3, other)], download: { mail: 'on' },
+        evicted_seasons: [gone(2, 'queued'), gone(3, other === 'downloading' ? 'downloading' : 'queued')] });
+      const p = load({ routes: { '/api/watch/title/show-300': () => Promise.resolve(JSON.parse(JSON.stringify(show))) } });
+      p.run();
+      p.ctx.MMWatch.detail.open('show-300', { title: 'The Long Coast' });
+      await settle();
+      const go = p.q('.season-pick__go');
+      out[name] = go.hidden ? null : go.textContent;
+    }
+    return out;
+  },
+
   // A show not in the library with Season 1 evicted and Season 2 never had: its Download is drawn,
   // and the line under it says when and why.
   async partlyEvicted() {

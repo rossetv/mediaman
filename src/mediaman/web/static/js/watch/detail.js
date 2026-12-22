@@ -3521,19 +3521,22 @@
     core.fadeIn(line);
   }
 
-  /* Of a show in the library, its evicted seasons on their way back, together: Queued, or
-     Downloading with the percent they have come to; null when none is. */
+  /* Of a show in the library, its evicted seasons on their way back, together: Downloading with
+     the percent they have come to, else Waiting for space where any is held for room, which says
+     why it is not coming in, else Queued; null when none is. */
   function wayBack(d) {
     if (!d.in_library) return null; // a show with nothing on disk says it at the top
+    var waits = window.MM.downloading.label.waiting_for_space;
     var going = allSeasons(d).filter(function (s) { return evictedSeason(d, s); }).map(function (s) { return seasonState(d, s); })
-      .filter(function (st) { return st.text === 'Queued' || st.name === 'coming'; });
+      .filter(function (st) { return st.text === 'Queued' || st.text === waits || st.name === 'coming'; });
     if (!going.length) return null;
     var pcts = going.filter(function (st) { return st.pct; }).map(function (st) { return st.pct; });
     if (pcts.length) {
       var pct = Math.max(1, Math.round(pcts.reduce(function (a, b) { return a + b; }, 0) / pcts.length));
       return { state: 'downloading', pct: pct, text: pct >= 100 ? 'Almost ready' : 'Downloading ' + pct + '%' };
     }
-    return going.some(function (st) { return st.name === 'coming'; }) ? { state: 'downloading', text: 'Downloading' } : { state: 'queued', text: 'Queued' };
+    if (going.some(function (st) { return st.name === 'coming'; })) return { state: 'downloading', text: 'Downloading' };
+    return { state: 'queued', text: going.some(function (st) { return st.text === waits; }) ? waits : 'Queued' };
   }
 
   /* *within*: what stands below is slid by the caller. */
