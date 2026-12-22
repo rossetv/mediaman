@@ -84,15 +84,20 @@ WAITING_LIMIT = timedelta(hours=1)
 GONE_FOR = timedelta(days=7)
 #: The blocklist's reason for one.
 GONE = "the release is gone"
-#: Gone releases of so many different titles from one indexer, with none fetched between, say
-#: that its download path is broken. One title's releases can all be dead.
+#: Gone releases of so many different titles from one indexer, within GONE_WITHIN and with none
+#: fetched between, say that its download path is broken. One title's releases can all be dead.
 GONE_IN_A_ROW = 3
+#: A broken path fails every grab as it comes, so it shows within one round of searches;
+#: releases taken down are found hours or days apart.
+GONE_WITHIN = timedelta(hours=1)
+#: An indexer that said so many of one title's releases are gone within GONE_WITHIN is asked for
+#: no more of them for now: a broken one is not asked for a whole list.
+GONE_PER_TITLE = 5
 #: How long such an indexer is then left alone.
 BROKEN_HOLD = timedelta(hours=1)
 #: The blocklist's reason for what such an indexer said is gone: off again once it serves an
-#: NZB, and after SUSPECT_FOR if it serves none. Longer than the planner's longest wait.
+#: NZB, else after GONE_FOR like the rest.
 SUSPECT = "the release is gone, as the indexer's others are"
-SUSPECT_FOR = timedelta(days=2)
 
 
 class WaitingFull(EngineUnavailable):
@@ -181,8 +186,9 @@ class Grabber:
         self._waiting: dict[int, _Waiting] = {}
         #: Waiting grabs the client is known to hold, which only their state write is owed.
         self._in_client: set[int] = set()
-        #: By indexer, the title of each guid it said is gone since it last served an NZB.
-        self._gone_in_a_row: dict[int, dict[str, tuple[str, int]]] = {}
+        #: By indexer, the title of each guid it lately said is gone, and when, since it last
+        #: served an NZB.
+        self._gone_in_a_row: dict[int, dict[str, tuple[tuple[str, int], datetime]]] = {}
         self._lock = threading.Lock()
         #: Held from the look at whether an upgrade may be sent until its grab is written.
         self._record_lock = threading.Lock()
@@ -261,6 +267,11 @@ class Grabber:
             raise EngineUnavailable(
                 f"{candidate.name}: every indexer that offers it is backing off or over its"
                 " daily grab limit"
+            )
+        if self._asked_enough(unit, candidate):
+            raise EngineUnavailable(
+                f"{candidate.name}: too many releases of the title are gone from its indexers;"
+                " tried again later"
             )
 
         with self._lock:
@@ -582,9 +593,9 @@ class Grabber:
 
     def _remember_gone(self, conn: sqlite3.Connection, unit: Unit, copy: Candidate) -> None:
         with self._lock:
-            streak = self._gone_in_a_row.setdefault(copy.indexer_id, {})
-            streak[copy.guid] = (unit.kind, unit.title_id)
-            broken = len(set(streak.values())) >= GONE_IN_A_ROW
+            streak = self._lately_gone(copy.indexer_id)
+            streak[copy.guid] = ((unit.kind, unit.title_id), self._clock())
+            broken = len({title for title, _ in streak.values()}) >= GONE_IN_A_ROW
             guids = tuple(streak)
         try:
             state.add_blocklist(
@@ -604,6 +615,25 @@ class Grabber:
         except Exception:
             # Not remembered, it is only asked for once more.
             logger.exception("blocklisting %s, which is gone, failed", copy.name)
+
+    def _lately_gone(self, indexer_id: int) -> dict[str, tuple[tuple[str, int], datetime]]:
+        """What the indexer said is gone within ``GONE_WITHIN``; call with the lock held."""
+        since = self._clock() - GONE_WITHIN
+        streak = self._gone_in_a_row.get(indexer_id, {})
+        lately = {guid: seen for guid, seen in streak.items() if seen[1] > since}
+        self._gone_in_a_row[indexer_id] = lately
+        return lately
+
+    def _asked_enough(self, unit: Unit, candidate: Candidate) -> bool:
+        """Whether every indexer that offers the release has lately said ``GONE_PER_TITLE`` of
+        the title's releases are gone."""
+        title = (unit.kind, unit.title_id)
+        with self._lock:
+            return all(
+                [t for t, _ in self._lately_gone(c.indexer_id).values()].count(title)
+                >= GONE_PER_TITLE
+                for c in (candidate, *candidate.fallbacks)
+            )
 
     def _rest_broken(
         self, conn: sqlite3.Connection, indexer_id: int, guids: tuple[str, ...]
@@ -639,15 +669,8 @@ class Grabber:
         conn = self._connect()
         with state.own_transaction(conn):
             conn.execute(
-                "DELETE FROM engine_blocklist WHERE reason IN (?, ?) AND created_at < ?"
-                " OR reason = ? AND created_at < ?",
-                (
-                    GONE,
-                    failures.SKIPPED,
-                    (self._clock() - GONE_FOR).isoformat(),
-                    SUSPECT,
-                    (self._clock() - SUSPECT_FOR).isoformat(),
-                ),
+                "DELETE FROM engine_blocklist WHERE reason IN (?, ?, ?) AND created_at < ?",
+                (GONE, SUSPECT, failures.SKIPPED, (self._clock() - GONE_FOR).isoformat()),
             )
 
     def _now(self) -> str:

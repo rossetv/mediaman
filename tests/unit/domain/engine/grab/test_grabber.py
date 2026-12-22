@@ -969,3 +969,72 @@ def test_gone_releases_with_a_fetch_between_them_rest_no_indexer(world):
         g.grab(Verdict(titles[2][1]), titles[2][0], origin="backlog")
     assert not world.status.is_blocked(alpha)
     assert all(_blocked(world, ctx, release) for ctx, release in titles)
+
+
+def _copies(world, ctx: TitleContext, count: int) -> list[Candidate]:  # type: ignore[no-untyped-def]
+    """Releases of one title, best first."""
+    return [world.release(ctx, name=f"Example.Show.S01E01.1080p.WEB-DL-G{n}") for n in range(count)]
+
+
+def test_one_title_does_not_rest_a_rested_indexer_again_and_reaches_its_live_release(world):
+    world.status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: world.now)
+    alpha = world.indexer_ids[0]
+    gone = NewznabIndexerError("gone", 404)
+    world.sources[alpha].answers = [gone] * 6 + [NZB]
+    g, titles = world.grabber(), _three_titles(world)
+    for ctx, release in titles:
+        with pytest.raises(ReleaseGone):
+            g.grab(Verdict(release), ctx, origin="backlog")
+    world.now = NOW + timedelta(days=1)
+    ctx = world.tv()
+    *dead, live = _copies(world, ctx, 4)
+    for release in dead:
+        with pytest.raises(ReleaseGone):
+            g.grab(Verdict(release), ctx, origin="backlog")
+    g.grab(Verdict(live), ctx, origin="backlog")
+    assert not world.status.is_blocked(alpha)
+
+
+def test_gone_releases_of_titles_hours_apart_rest_no_indexer(world):
+    world.status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: world.now)
+    alpha = world.indexer_ids[0]
+    world.sources[alpha].answers = [NewznabIndexerError("gone", 404)] * 3
+    g = world.grabber()
+    for n, (ctx, release) in enumerate(_three_titles(world)):
+        world.now = NOW + timedelta(hours=2 * n)
+        with pytest.raises(ReleaseGone):
+            g.grab(Verdict(release), ctx, origin="backlog")
+    assert not world.status.is_blocked(alpha)
+
+
+def test_what_a_rested_indexer_said_is_gone_stays_blocklisted_for_the_full_week(world):
+    alpha = world.indexer_ids[0]
+    world.sources[alpha].answers = [NewznabIndexerError("gone", 404)] * 3
+    g, titles = world.grabber(), _three_titles(world)
+    for ctx, release in titles:
+        with pytest.raises(ReleaseGone):
+            g.grab(Verdict(release), ctx, origin="backlog")
+    world.now = NOW + timedelta(days=6)
+    g.resend_waiting()
+    assert all(_blocked(world, ctx, release) for ctx, release in titles)
+    world.now = NOW + timedelta(days=8)
+    g.resend_waiting()
+    assert not any(_blocked(world, ctx, release) for ctx, release in titles)
+
+
+def test_an_indexer_is_not_asked_for_a_titles_whole_list_of_gone_releases(world):
+    alpha = world.indexer_ids[0]
+    source = world.sources[alpha]
+    source.answers = [NewznabIndexerError("gone", 404)] * 6
+    g, ctx = world.grabber(), world.tv()
+    releases = _copies(world, ctx, 7)
+    for release in releases[:5]:
+        with pytest.raises(ReleaseGone):
+            g.grab(Verdict(release), ctx, origin="backlog")
+    for release in releases[5:]:
+        with pytest.raises(EngineUnavailable):
+            g.grab(Verdict(release), ctx, origin="backlog")
+    assert len(source.links) == 5 and not _blocked(world, ctx, releases[5])
+    world.now = NOW + timedelta(hours=2)
+    with pytest.raises(ReleaseGone):
+        g.grab(Verdict(releases[5]), ctx, origin="backlog")
