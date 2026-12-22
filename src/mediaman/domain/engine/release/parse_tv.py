@@ -59,16 +59,20 @@ _TITLE = r"(?P<title>.+?)"
 _SEP = r"(?:[-_\W](?<![()\[!]))+"
 _BR = r"^\[(?P<subgroup>[^\]]+?)\][-_. ]?"
 _NUM = r"\d{2,4}(?:\.\d{1,2})?"
-_NUM_OR_RANGE = _NUM + r"(?:[-_. ]*-[-_. ]*\d{2,3}(?:\.\d{1,2})?)?"
-# A range written tight ("13-24"), or spaced with only tags after it: in "05 - 100 Days" the
-# second number starts a title.
-_TIGHT_RANGE = (
-    _NUM + r"(?:[-~]\d{2,4}(?![\dip])|[-_. ]*[-~][-_. ]*\d{2,4}(?=(?:v\d+)?[-_. ]*(?:[\[(]|$)))?"
+# A range is written tight ("13-24"), or spaced with only tags after it: in "05 - 100 Nights"
+# the second number starts a title.
+_NUM_OR_RANGE = (
+    _NUM
+    + r"(?:(?:[-~]\d{2,4}(?![\dip])|[-_. ]*[-~][-_. ]*\d{2,4}(?:\.\d{1,2})?"
+    + r"(?=(?:v\d+)?[-_. ]*(?:[\[(]|$|(?:batch|end|fin|complete|bd|bluray|web|hevc|aac|flac|multi|dual)"
+    + r"(?![a-z])))))?"
 )
 # The tags, not more of the title, follow.
 _BEFORE_TAGS = r"(?=(?:v\d+)?[-_. ]*(?:[\[(]|$))"
 # One episode number, then any more joined by "E", "-E", "-" (a range) or "x".
 # A "-NN" continuation is not an episode when a letter follows ("-2HD", "-1x06").
+# The last of a range of episodes ("EP01-EP10", "Ep01-12").
+_TO_EPISODE = r"(?:-(?:Ep?[ ._]?)?\d{1,4}(?![\da-z]))?"
 _EP_TAIL = r"(?:(?:-?[ex]\d{1,3}(?!\d)|[-_. ]e\d{1,3}(?!\d)|-\d{1,3}(?![\da-z])))*"
 _SEASON_WORD = r"(?:S|Seasons?|Series|Saison|Stagione|Temporada)"
 # Two or more seasons: "01-03", "S01.S02", "1.to.3", "1 and 2".
@@ -163,9 +167,19 @@ _EXPLICIT_S = (
     _Pattern(
         _rx(  # S1.Ep1, S01.Ep.01, S1-E1
             r"^" + _TITLE + r"(?:\W|_)+S(?P<season>(?<!\d)\d{1,2})(?!\d)(?:\W|_)?Ep?[ ._]?"
-            r"(?P<eps>(?<!\d)\d{1,2}(?!\d))"
+            r"(?P<eps>(?<!\d)\d{1,2}(?!\d)" + _TO_EPISODE + r")"
         ),
         False,
+    ),
+)
+
+_EPISODE_IN_BRACKETS = (
+    _Pattern(
+        _rx(  # Title S2 [05]
+            r"^" + _TITLE + r"[-_. ]+(?:S|Season[-_. ]?)(?P<season>\d{1,2})[-_. ]*"
+            r"\[(?P<abs>\d{2,3})(?:v\d+)?\]"
+        ),
+        True,
     ),
 )
 
@@ -195,7 +209,7 @@ _EXPLICIT_X = (
         False,
     ),
 )
-_EXPLICIT = _REPEATED + _SXE + _EXPLICIT_S + _EXPLICIT_X
+_EXPLICIT = _REPEATED + _SXE + _EXPLICIT_S + _EPISODE_IN_BRACKETS + _EXPLICIT_X
 
 # ---- season packs -----------------------------------------------------------
 _PACKS = (
@@ -303,7 +317,9 @@ _BRACKET = (
             _BR
             + _TITLE
             + r"[-_. ]+(?:Episode|Episodio|Ep)[-_. ]*"
-            + r"(?P<abs>\d{1,4}(?:\.\d{1,2})?(?:-\d{2,4})?)(?!\d)"
+            + r"(?P<abs>\d{1,4}(?:\.\d{1,2})?"
+            + _TO_EPISODE
+            + r")(?!\d)"
         ),
         True,
     ),
@@ -321,13 +337,13 @@ _BRACKET = (
     ),
     _Pattern(
         _rx(  # [G] Title 100 Days 05 (tags), 13-24
-            _BR + _TITLE + r"[-_. ]+(?P<abs>" + _TIGHT_RANGE + r")" + _BEFORE_TAGS
+            _BR + _TITLE + r"[-_. ]+(?P<abs>" + _NUM_OR_RANGE + r")" + _BEFORE_TAGS
         ),
         True,
     ),
     _Pattern(
         _rx(  # [G] Title 05
-            _BR + _TITLE + r"[-_. ]+(?P<abs>" + _TIGHT_RANGE + r")(?:v\d+)?(?![\dip])"
+            _BR + _TITLE + r"[-_. ]+(?P<abs>" + _NUM_OR_RANGE + r")(?:v\d+)?(?![\dip])"
         ),
         True,
     ),
@@ -340,20 +356,20 @@ _ABSOLUTE_DASH = (
             r"^"
             + _TITLE
             + r"[-_. ]+(?:S|Season[-_. ]?)(?P<season>\d{1,2})[-_. ]+-[-_. ]+(?P<abs>"
-            + _TIGHT_RANGE
+            + _NUM_OR_RANGE
             + r")(?:v\d+)?(?![\dip])"
         ),
         True,
     ),
     _Pattern(
         _rx(  # Title - 100 Days - 12 (tags)
-            r"^" + _TITLE + r"[-_. ]-[-_. ]+(?P<abs>" + _TIGHT_RANGE + r")" + _BEFORE_TAGS
+            r"^" + _TITLE + r"[-_. ]-[-_. ]+(?P<abs>" + _NUM_OR_RANGE + r")" + _BEFORE_TAGS
         ),
         True,
     ),
     _Pattern(
         _rx(  # Title - 12
-            r"^" + _TITLE + r"[-_. ]-[-_. ]+(?P<abs>" + _TIGHT_RANGE + r")(?:v\d+)?(?![\dip])"
+            r"^" + _TITLE + r"[-_. ]-[-_. ]+(?P<abs>" + _NUM_OR_RANGE + r")(?:v\d+)?(?![\dip])"
         ),
         True,
     ),
@@ -363,7 +379,8 @@ _ABSOLUTE_DASH = (
             + _TITLE
             + r"[-_. ]+(?:(?:Episode|Episodio|Ep)[-_. ]*|E)(?P<abs>"
             + _NUM
-            + r"(?:-\d{2,4})?)(?!\d)"
+            + _TO_EPISODE
+            + r")(?!\d)"
         ),
         True,
     ),
@@ -395,6 +412,7 @@ _ANIME_ORDER = (
     + _REPEATED
     + _SXE
     + _EXPLICIT_S
+    + _EPISODE_IN_BRACKETS
     + _ABSOLUTE_DASH
     + _EXPLICIT_X
     + _PACKS

@@ -195,8 +195,18 @@ _FILMS = [
     ("1080p.BluRay.Includes.Bonus.Disc.x264", "", "ok"),
     ("1080p.BluRay.REMUX + All Extras", "", "ok"),
     ("1080p.BluRay + The Extras", "", "ok"),
-    ("1080p.BluRay.x264.DTS.Bonus.Features", "", "ok"),
-    ("Anniversary.Edition.Bonus.1080p.BluRay", "", "ok"),
+    ("1080p.BluRay.x264.DTS.Bonus.Features", "", "unfit"),
+    ("Anniversary.Edition.Bonus.1080p.BluRay", "", "unfit"),
+    ("1080p.BluRay.Extras", "", "unfit"),
+    ("1080p.BluRay.Extras.Only", "", "unfit"),
+    ("1080p.BluRay.Featurettes", "", "unfit"),
+    ("1080p.BluRay.Behind.the.Scenes", "", "unfit"),
+    ("1080p.BluRay.Deleted.Scenes", "", "unfit"),
+    ("1080p.BluRay.Making.Of", "", "unfit"),
+    ("1080p.BluRay.Interviews", "", "unfit"),
+    ("1080p.BluRay.Gag.Reel", "", "unfit"),
+    ("1080p.BluRay.Bonus", "", "unfit"),
+    ("1080p.BluRay.All.Extras", "", "unfit"),
     ("1080p.BluRay.Bonus.Disc.x264", "", "unfit"),
     ("1080p.WEB-DL.Trailer", "", "unfit"),
     ("Gag.Reel.1080p.BluRay", "", "unfit"),
@@ -321,6 +331,7 @@ _WORDY_FILMS = [
     ("The French Dispatch", 2021, "The.French.Dispatch.2021.1080p.WEB-DL-GRP"),
     ("The Polish Wedding", 2021, "The.Polish.Wedding.2021.1080p.WEB-DL-GRP"),
     ("Dr PL", 2021, "Dr.PL.2021.1080p.WEB-DL-GRP"),
+    ("The Interviews", 2021, "The.Interviews.2021.1080p.BluRay.x264-GRP"),
 ]
 
 
@@ -382,6 +393,9 @@ _SINGLES = [
     ("1080p.HC.WEBRip", "", "unfit"),
     ("HC.720p.HDTV.x264", "", "unfit"),
     ("HC.ENG.1080p.WEBRip", "", "unfit"),
+    ("Pilot.HSBS.1080p", "", "unfit"),
+    ("Pilot.Half-SBS.1080p", "", "unfit"),
+    ("Pilot.HOU.1080p", "", "unfit"),
     ("KORSUB.1080p.WEB-DL", "", "unfit"),
     ("3D.1080p.BluRay", "", "unfit"),
     ("SUBPACK.1080p.WEB-DL", "", "unfit"),
@@ -422,7 +436,7 @@ _PACKS = [
     ("1080p.BluRay.HC", "", "unfit"),
     ("with.all.Extras.1080p.BluRay", "", "ok"),
     ("+.Specials.1080p.BluRay", "", "ok"),
-    ("1080p.BluRay.DTS.Bonus.Features", "", "ok"),
+    ("1080p.BluRay.DTS.Bonus.Features", "", "unfit"),
     ("Gag.Reel.1080p.BluRay", "", "unfit"),
     ("Bloopers.1080p.BluRay", "", "unfit"),
     ("Interviews.1080p.BluRay", "", "unfit"),
@@ -593,6 +607,44 @@ def test_a_season_and_number_with_one_reading_is_taken(episodes, number, taken):
     ctx = _show("Sora no Uta", episodes, anime=True)
     verdict = _verdict(f"[GRP] Sora no Uta {number} [1080p][WEB-DL]", ctx)
     assert (_outcome(verdict), verdict.candidate.episode_ids) == ("ok", taken)
+
+
+@pytest.mark.parametrize(
+    ("title", "name", "outcome"),
+    [
+        ("Night Harbor", "Night.Harbor.S02.1080p.BluRay.Extras-GRP", "unfit"),
+        ("Night Harbor", "Night.Harbor.S02.720p.BluRay.Featurettes-GRP", "unfit"),
+        ("Night Harbor", "Night.Harbor.S02.1080p.BluRay+Extras-GRP", "ok"),
+        ("Moon Tide", "[Group] Moon Tide S02 [BD 1080p][Extras]", "unfit"),
+        ("Night Harbor", "Night.Harbor.S02E05.Pilot.HSBS.1080p", "unfit"),
+        ("Night Harbor", "Night.Harbor.S02E05.Pilot.Half-SBS.1080p", "unfit"),
+    ],
+)
+def test_a_season_or_episode_by_its_whole_name(title, name, outcome):
+    assert _outcome(_verdict(name, _show(title, _seasons(8, 8), season=2))) == outcome
+
+
+@pytest.mark.parametrize(
+    ("title", "name", "anime", "held"),
+    [
+        ("Moon Tide", "[Group] Moon Tide - 05 - 100 Nights [1080p]", True, "5"),
+        ("Moon Tide", "[Group] Moon Tide - 01-12 [1080p]", True, "1-12"),
+        ("Moon Tide", "[Group] Moon Tide - 01 - 12 [1080p]", True, "1-12"),
+        ("Moon Tide", "[Group] Moon Tide - 01 - 12 Batch [1080p]", True, "1-12"),
+        ("Moon Tide", "[Group] Moon Tide S2 - 05 - 100 Nights [1080p]", True, "105"),
+        ("Moon Tide", "Moon Tide S2 [05] [1080p]", True, "105"),
+        ("Moon Tide", "Moon Tide S2 [05] [1080p]", False, "105"),
+        ("Night Harbor", "Night.Harbor.S02.EP01-EP10.1080p", False, "101-110"),
+        ("Night Harbor", "Night.Harbor.S02.EP01-10.1080p", False, "101-110"),
+        ("Moon Tide", "[Group] Moon Tide EP01-EP10 [1080p]", True, "1-10"),
+    ],
+)
+def test_how_many_episodes_a_name_holds(title, name, anime, held):
+    """*held* is the ids of the first and last, of two seasons of 100: 105 is the second's fifth."""
+    episodes = tuple(Episode(n, 1 + n // 101, (n - 1) % 100 + 1, absolute=n) for n in range(1, 201))
+    ids = _candidate(name, _show(title, episodes, anime=anime)).episode_ids
+    first, _, last = held.partition("-")
+    assert ids == tuple(range(int(first), int(last or first) + 1))
 
 
 # --- The indexer's id stands for the name -------------------------------------

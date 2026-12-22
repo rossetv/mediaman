@@ -39,13 +39,6 @@ _EXTRAS = _tags(
     r"|interviews?|behind[-_. ]the[-_. ]scenes|deleted[-_. ]scenes|making[-_. ]of"
     r"|special[-_. ]features"
 )
-# A release that says these is nothing else, wherever it says them.
-_ONLY_THAT = re.compile(r"trailers?|teaser|bonus[-_. ]dis[ck]", re.I)
-# Once these have described the film or season, extras named after them come with it.
-_DESCRIBED = _tags(
-    r"\d{3,4}[pi]|4k|uhd|blu-?ray|web(?:-?dl|-?rip)?|hdtv|bdrip|brrip|dvdrip|remux|[xh]\.?26[45]"
-    r"|hevc|avc|dts(?:-?hd)?|ddp?(?:\d\.\d)?|aac(?:\d\.\d)?|ac3|truehd|atmos|flac|edition"
-)
 _WORD_BEFORE = re.compile(r"([a-z0-9]+)[-_. ]+$", re.I)
 _INCLUDED = re.compile(r"[-_. ]*incl", re.I)
 # Not "PT.5.1", which is Portuguese audio.
@@ -128,11 +121,12 @@ def _in_episode_title(tail: str, tag: re.Match[str], *, may_end_one: bool) -> bo
 
 
 def _is_extras(tail: str) -> bool:
+    """Whether a word for extras stands alone, not as something that comes with the rest."""
     # Only the first tag is asked: "Plus Bonus Features and Trailers" is one list.
     extra = _EXTRAS.search(tail)
-    if not extra or BESIDE.search(tail, 0, extra.start()) or _INCLUDED.match(tail, extra.end()):
-        return False
-    return bool(_ONLY_THAT.fullmatch(extra[0])) or not _DESCRIBED.search(tail, 0, extra.start())
+    return extra is not None and not (
+        BESIDE.search(tail, 0, extra.start()) or _INCLUDED.match(tail, extra.end())
+    )
 
 
 def _unfit(tail: str, series: ParsedSeries | None) -> str | None:
@@ -144,7 +138,9 @@ def _unfit(tail: str, series: ParsedSeries | None) -> str | None:
         (_THREE_D, "it is a 3D copy", True),
     ):
         for tag in pattern.finditer(tail):
-            if not (episode and _in_episode_title(tail, tag, may_end_one=may_end_one)):
+            # Of the 3D tags only the bare one is a word a title could hold.
+            word = episode and (pattern is _HARDCODED or tag[0].lower() == "3d")
+            if not (word and _in_episode_title(tail, tag, may_end_one=may_end_one)):
                 return why
     if episode:
         return None
