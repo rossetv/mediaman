@@ -121,7 +121,7 @@ class NewznabConfig:
     name: str
     id: int
     api_path: str = "/api"
-    #: Whether the saved address led to this machine or its network when that was first told;
+    #: Whether the saved address led to this machine or its network when it was first asked;
     #: None while it is not known yet.
     inside_address: bool | None = None
 

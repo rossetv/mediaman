@@ -813,3 +813,14 @@ def test_an_indexer_settled_as_public_stays_so(monkeypatch: pytest.MonkeyPatch) 
         with pytest.raises(NewznabIndexerError):
             client.rss()
     assert (hit, noted) == ([], [False])
+
+
+def test_a_bare_name_with_a_public_answer_is_asked_but_not_settled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A stopped container's name can be answered by a wildcard of the DNS search domain.
+    _names(monkeypatch, ("93.184.216.34",))
+    _lan_transport(monkeypatch, {"http://indexer:9117/api": _wire(_answer().encode())})
+    noted: list[bool] = []
+    assert _unsettled_client("http://indexer:9117", noted).rss() == []
+    assert noted == []
