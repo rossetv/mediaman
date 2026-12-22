@@ -1421,8 +1421,6 @@ def watch_shell(
             "watch_error": None if set_up else "not_set_up",
             "plex_unreachable": set_up and plex.error is not None,
             "is_admin": is_admin,
-            # A title's Manage dialog: an admin's, while the engine is in charge.
-            "manage": is_admin and engine_mode() == "on",
             "q": q,
             "tmdb_configured": tmdb_configured,
             "picks_on": picks_on,

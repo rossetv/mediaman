@@ -130,7 +130,6 @@ RINGS = {
     "_watch_explore.css": 4,
     "_watch_grid.css": 4,
     "_watch_lead.css": 2,
-    "_watch_manage.css": 1,
     "_watch_next.css": 2,
     "_watch_search.css": 8,
     "_watch_space.css": 11,

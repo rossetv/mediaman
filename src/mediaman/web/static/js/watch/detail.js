@@ -5301,12 +5301,6 @@
       foot.appendChild(skel('skel--pill'));
       card.aside.appendChild(foot);
     }
-    if (manageButton()) card.aside.appendChild(skel('skel--pill ttl-facts__manage'));
-  }
-
-  /* The Manage button of the title on show, where the download engine manages it for an admin. */
-  function manageButton() {
-    return window.MMWatch.manage ? window.MMWatch.manage.button(cur.ref) : null;
   }
 
   function renderFacts(fresh) {
@@ -5342,8 +5336,6 @@
     if (cur.factsError) aside.appendChild(factsErrorLine());
     var foot = f && factsFooter(f);
     if (foot) aside.appendChild(foot);
-    var manage = f && manageButton();
-    if (manage) aside.appendChild(manage);
     if (old) {
       // What stands below glides to its place if the box is not as tall as it was.
       var below = followers(lead).filter(function (n) { return n.getClientRects().length; });
