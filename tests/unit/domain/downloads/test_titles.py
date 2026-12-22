@@ -541,3 +541,14 @@ def test_what_was_deleted_since_it_arrived_is_not_listed(conn, people, fake):
     fake.forget_files(FILM)
 
     assert _listed(conn) == []
+
+
+def test_two_films_of_one_name_are_told_apart_by_their_years_the_kept_one_too(conn, people, fake):
+    other = TitleKey("movie", 602)
+    fake.know_movie(other.tmdb_id, "Ember Coast", year=1998)
+    _kept(fake)
+    fake.add_title(other)
+
+    named = {(i["state"], i["title"]) for i in _listed(conn)}
+
+    assert named >= {("kept", "Ember Coast (2024)"), ("searching", "Ember Coast (1998)")}

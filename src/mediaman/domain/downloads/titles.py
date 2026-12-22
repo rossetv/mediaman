@@ -509,7 +509,7 @@ def _kept_row(card: Mapping[str, object]) -> Row:
     """The row of a failed download kept for a video nobody could place."""
     (q,) = cast("tuple[QueueItem]", card["q"])
     kind: Kind = "film" if q.key.kind == "movie" else "show"
-    title = str(card.get("label") or card["title"])
+    title = str(card["title"])
     item = _blank(f"kept:{q.ref}", kind, title, "back", "kept")
     item["can"] = ["remove"]
     item["size"] = {"done": None, "total": q.size_bytes}
@@ -559,8 +559,9 @@ def gather(
     better: defaultdict[TitleKey, list[Part]] = defaultdict(list)
     names: dict[TitleKey, str] = {}
 
+    # By the plain name: years are told apart once, over every row (_labelled).
     def name(media: TitleKey, card: Mapping[str, object]) -> None:
-        names[media] = str(card.get("label") or card["title"])
+        names[media] = str(card["title"])
 
     hero = response["hero"]
     for card in [*([hero] if hero else []), *response["queue"]]:
@@ -771,17 +772,23 @@ def _dress(
 
 
 def _labelled(conn: sqlite3.Connection, engine: Engine, rows: Sequence[Row]) -> list[Row]:
-    """*rows* with a film named by its year too where another has its title."""
+    """*rows*, kept downloads among them, with a film named by its year too where another has
+    its title."""
+
+    def film_of(row: Row) -> int | None:
+        media = row.media or (row.downloads[0].key if row.downloads else None)
+        return media.tmdb_id if media is not None and media.kind == "movie" else None
+
     cards = [
-        {"tmdb_id": row.media.tmdb_id, "media_type": "movie", "title": row.item["title"]}
+        {"tmdb_id": tmdb_id, "media_type": "movie", "title": row.item["title"]}
         for row in rows
-        if row.media is not None and row.media.kind == "movie"
+        if (tmdb_id := film_of(row)) is not None
     ]
     label_films(conn, engine, cast("Any", cards))
     labels = {c["tmdb_id"]: c["label"] for c in cards if "label" in c}
     return [
-        replace(row, item=cast(Item, {**row.item, "title": labels[row.media.tmdb_id]}))
-        if row.media is not None and row.media.kind == "movie" and row.media.tmdb_id in labels
+        replace(row, item=cast(Item, {**row.item, "title": labels[tmdb_id]}))
+        if (tmdb_id := film_of(row)) in labels
         else row
         for row in rows
     ]
