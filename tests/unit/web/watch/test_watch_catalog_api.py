@@ -1111,7 +1111,9 @@ class TestSeasonDescriptions:
     def test_a_season_of_a_show_known_by_its_tvdb_id_alone_waits_for_nobody(
         self, viewer, library, tmdb, arr, plex, monkeypatch
     ):
-        monkeypatch.setattr(catalog_api, "_arr", lambda *_a: pytest.fail("Sonarr waited for"))
+        monkeypatch.setattr(
+            catalog_api.catalog, "download_view", lambda: pytest.fail("the engine was asked")
+        )
         monkeypatch.setattr(tmdb, "find_by_tvdb", lambda *_a: pytest.fail("TMDB waited for"))
 
         season = viewer.get("/api/watch/title/show-500/season/1").json()
@@ -1448,7 +1450,7 @@ class TestTmdbTitle:
 
         body = viewer.get("/api/watch/title/tmdb-tv-77").json()
 
-        assert body["sonarr_tracked"] is True
+        assert body["show_tracked"] is True
         assert body["director"] == "A. Creator"
         assert [(s["number"], s["in_library"]) for s in body["seasons"]] == [(1, True), (2, False)]
 
@@ -1457,7 +1459,7 @@ class TestTmdbTitle:
 
         body = viewer.get("/api/watch/title/tmdb-tv-77").json()
 
-        assert body["sonarr_tracked"] is True
+        assert body["show_tracked"] is True
         assert (body["download"]["state"], body["download"]["answered"]) == (None, True)
 
     def test_a_pick_of_a_show_not_wanted_is_tracked_and_not_queued(
@@ -1468,7 +1470,7 @@ class TestTmdbTitle:
 
         body = viewer.get(f"/api/watch/title/rec-{rec_id}").json()
 
-        assert body["sonarr_tracked"] is True
+        assert body["show_tracked"] is True
         assert body["download"]["state"] is None
 
     def test_an_engine_that_is_down_still_answers_without_download_state(self, viewer, tmdb, arr):

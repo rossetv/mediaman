@@ -869,7 +869,7 @@ class TestDetailEndpoint:
         assert data["runtime"] == 42
         season_nums = [s["season_number"] for s in data["seasons"]]
         assert season_nums == [1, 2]
-        assert data["sonarr_tracked"] is False
+        assert data["show_tracked"] is False
 
     @patch("mediaman.web.routes.search.detail.fetch_ratings", return_value={})
     def test_tv_detail_marks_the_seasons_the_engine_has_files_of(
@@ -898,7 +898,7 @@ class TestDetailEndpoint:
 
         data = authed_client.get("/api/search/detail/tv/12345").json()
 
-        assert data["sonarr_tracked"] is True
+        assert data["show_tracked"] is True
         assert [s["in_library"] for s in data["seasons"]] == [True, False]
 
     def test_rejects_invalid_media_type(self, authed_client):

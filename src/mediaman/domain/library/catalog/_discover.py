@@ -25,11 +25,11 @@ from mediaman.platform.idle_pool import IdlePool
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.platform.storage import disk_cache
 
-from ._arr import ArrView
 from ._dedupe import LibraryIndex
 from ._gate import TmdbBusy, TmdbDown, TmdbUnavailable, gate
 from ._shape import discover_card, tmdb_id_of, tmdb_image_url, tmdb_kind, tmdb_rating
 from ._title import tmdb_fields
+from ._view import DownloadView
 
 logger = logging.getLogger(__name__)
 
@@ -489,9 +489,9 @@ def hold_posters(
     wait(jobs, timeout=_POSTER_WAIT_S)
 
 
-def prime_states(arr: ArrView, items: Iterable[Mapping[str, Any]]) -> None:
+def prime_states(view: DownloadView, items: Iterable[Mapping[str, Any]]) -> None:
     """Read ahead, in one ask, the download state of every title of the TMDB list *items*."""
-    arr.prime(
+    view.prime(
         (kind, tmdb_id)
         for item in items
         if (kind := tmdb_kind(item)) is not None and (tmdb_id := tmdb_id_of(item)) is not None
@@ -499,7 +499,7 @@ def prime_states(arr: ArrView, items: Iterable[Mapping[str, Any]]) -> None:
 
 
 def tmdb_card(
-    item: Mapping[str, Any], index: LibraryIndex, arr: ArrView
+    item: Mapping[str, Any], index: LibraryIndex, view: DownloadView
 ) -> dict[str, object] | None:
     """The card of one TMDB list or search item; None for a person or a malformed item."""
     kind = tmdb_kind(item)
@@ -508,7 +508,7 @@ def tmdb_card(
         return None
     title = str(item.get("title") or item.get("name") or "")
     year = year_of(item.get("release_date") or item.get("first_air_date"))
-    state, pct = arr.state(kind, tmdb_id)
+    state, pct = view.state(kind, tmdb_id)
     poster = item.get("poster_path")
     if not poster:
         # A list can lack a poster that the title's page, once read, has.
@@ -520,7 +520,7 @@ def tmdb_card(
         year=year,
         poster_url=tmdb_image_url(poster, "w342"),
         rating=tmdb_rating(item.get("vote_average")),
-        library_ref=index.library_ref(kind, tmdb_id, title, arr, year=year),
+        library_ref=index.library_ref(kind, tmdb_id, title, view, year=year),
         download_state=state,
         download_pct=pct,
     )

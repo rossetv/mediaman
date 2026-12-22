@@ -949,7 +949,7 @@
     if (!d.download) return null;
     var state = stateOf(p);
     if (state) return pill(state);
-    if (d.sonarr_tracked) return pill('Already added');
+    if (d.show_tracked) return pill('Already added');
     var seasons = wanted(d);
     if (seasons && !seasons.length) return pill('Ready to watch');
     if (!d.download.request) return null;

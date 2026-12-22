@@ -51,14 +51,17 @@ Fit = Callable[[dict[str, object], datetime | None], float]
 
 
 def _attach_states(
-    conn: sqlite3.Connection, rows: list[dict[str, object]], arr: catalog.ArrView, username: str
+    conn: sqlite3.Connection,
+    rows: list[dict[str, object]],
+    view: catalog.DownloadView,
+    username: str,
 ) -> None:
     """Mark each pick with its download state and percent done. A pick marked as sent
     for download that the service, set up and answering, no longer tracks loses the
     mark here and in the database, so it stops showing as queued. A view that an
     invalidate has outdated heals nothing: the flag may have been set since."""
     stale: list[object] = []
-    arr.prime(
+    view.prime(
         (media_type, tmdb_id)
         for row in rows
         if isinstance(tmdb_id := row.get("tmdb_id"), int)
@@ -69,11 +72,11 @@ def _attach_states(
         media_type = row.get("media_type")
         if not isinstance(tmdb_id, int) or tmdb_id <= 0 or media_type not in ("movie", "tv"):
             continue
-        state, pct = arr.state(media_type, tmdb_id)
+        state, pct = view.state(media_type, tmdb_id)
         if state is not None:
             row["download_state"] = state
             row["download_pct"] = pct
-        elif row.get("downloaded_at") and arr.answers_for(media_type):
+        elif row.get("downloaded_at") and view.answers_for(media_type):
             row["downloaded_at"] = None
             stale.append(row["id"])
     user_picks.clear_downloaded(conn, username, stale)
@@ -82,7 +85,7 @@ def _attach_states(
 def _card(
     row: dict[str, object],
     index: catalog.LibraryIndex,
-    arr: catalog.ArrView,
+    view: catalog.DownloadView,
     held: Callable[[str | None], dict[str, object]],
     marks: CardMarks,
 ) -> dict[str, object]:
@@ -96,7 +99,7 @@ def _card(
     year = row.get("year")
     if isinstance(tmdb_id, int) and tmdb_id > 0:
         library_ref = index.library_ref(
-            kind, tmdb_id, title, arr, year=year if isinstance(year, int) else None
+            kind, tmdb_id, title, view, year=year if isinstance(year, int) else None
         )
     if state is None and row.get("downloaded_at"):
         state = ACTION_QUEUED
@@ -139,20 +142,20 @@ def _untouched(card: dict[str, object]) -> bool:
     )
 
 
-def _can_fetch(card: dict[str, object], arr: catalog.ArrView) -> bool:
+def _can_fetch(card: dict[str, object], view: catalog.DownloadView) -> bool:
     """Whether Download can fetch a pick: a TMDB title, downloading on, and not a show
     tracked already."""
     tmdb_id = card["tmdb_id"]
     if not isinstance(tmdb_id, int) or engine_mode() != "on":
         return False
-    return card["kind"] == "movie" or not arr.sonarr_tracked(tmdb_id)
+    return card["kind"] == "movie" or not view.show_tracked(tmdb_id)
 
 
 def _freshen(
     conn: sqlite3.Connection,
     username: str,
     pairs: list[tuple[dict[str, object], dict[str, object]]],
-    arr: catalog.ArrView,
+    view: catalog.DownloadView,
     *,
     visit: bool,
     seen: bool,
@@ -167,7 +170,9 @@ def _freshen(
         visits.title_key(row.get("media_type"), row.get("tmdb_id"), str(card["pick_ref"]))
         for row, card in pairs
     ]
-    free = [i for i, (_row, card) in enumerate(pairs) if _untouched(card) and _can_fetch(card, arr)]
+    free = [
+        i for i, (_row, card) in enumerate(pairs) if _untouched(card) and _can_fetch(card, view)
+    ]
     if visit:
 
         def best(since: datetime | None) -> list[str]:
@@ -337,7 +342,7 @@ def api_watch_recommended(
             batches, places[start] if start is not None else chosen, chosen
         )
         parts = [rows]
-    arr = catalog.arr_view(conn, request.app.state.config.secret_key)
+    view = catalog.download_view()
     libraries = lib.scanned_library_ids(conn)
     client = TmdbClient.from_db(conn, request.app.state.config.secret_key)
     index = catalog.library_index(conn, client, libraries, lib.library_movies, lib.library_shows)
@@ -346,8 +351,8 @@ def api_watch_recommended(
     marks = card_marks(own, client)
     parted: list[list[tuple[dict[str, object], dict[str, object]]]] = []
     for rows in parts:
-        _attach_states(conn, rows, arr, username)
-        pairs = [(row, _card(row, index, arr, held, marks)) for row in rows]
+        _attach_states(conn, rows, view, username)
+        pairs = [(row, _card(row, index, view, held, marks)) for row in rows]
         pairs = [(row, card) for row, card in pairs if card["poster_url"]]
         if flat or (chosen == latest and not parted):
             # The person's pool of picks, and the list of every pick, leave out what the library
@@ -371,7 +376,7 @@ def api_watch_recommended(
 
     if chosen == latest and (start is None or places[start] == chosen):
         fresh, tops, since = _freshen(
-            conn, username, parted[0], arr, visit=visit, seen=seen, fit=fit
+            conn, username, parted[0], view, visit=visit, seen=seen, fit=fit
         )
         payload["spotlight"] = tops[0] if tops else None
         payload["top_picks"] = tops

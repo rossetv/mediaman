@@ -29,7 +29,7 @@ class TestStrip:
         engine.hold(engine.queue()[0].ref, "Not an upgrade")
         monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
         monkeypatch.setattr(current, "_published", [engine])
-        return build_downloads_response(None, "k")
+        return build_downloads_response(None)
 
     def _shown(self, data, *, admin: bool) -> dict[str, object]:
         strip = Strip(tuple(collect(data, (), _NOW)))

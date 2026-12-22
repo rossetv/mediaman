@@ -5,7 +5,6 @@ its soonest. Only read, and held a while for everybody, as a calendar changes by
 from __future__ import annotations
 
 import logging
-import sqlite3
 import threading
 import time
 from collections.abc import Callable, Iterable
@@ -47,8 +46,6 @@ _held: tuple[date, float, list[Coming]] | None = None
 
 
 def soon(
-    conn: sqlite3.Connection,
-    secret_key: str,
     *,
     today: date,
     clock: Callable[[], float] = time.monotonic,

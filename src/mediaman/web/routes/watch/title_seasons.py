@@ -40,7 +40,7 @@ def missing_seasons(
 def fill_season_status(
     out: dict[str, Any],
     conn: sqlite3.Connection,
-    arr: catalog.ArrView,
+    view: catalog.DownloadView,
     username: str,
     *,
     tmdb_id: int | None,
@@ -51,9 +51,9 @@ def fill_season_status(
     """Give each season of the show *out* its status, and *out* what asks for more of them."""
     seasons: list[dict[str, Any]] = [*out["seasons"], *out["more_seasons"]]
     air_dates = {s["number"]: s.get("air_date") for s in tmdb_seasons}
-    tmdb_id = tmdb_id or (arr.tmdb_id_for_tvdb(tvdb_id) if tvdb_id else None)
-    tvdb_id = tvdb_id or (arr.tvdb_id(tmdb_id) if tmdb_id else None)
-    tracked = arr.show_seasons(tmdb_id, tvdb_id, air_dates)
+    tmdb_id = tmdb_id or (view.tmdb_id_for_tvdb(tvdb_id) if tvdb_id else None)
+    tvdb_id = tvdb_id or (view.tvdb_id(tmdb_id) if tmdb_id else None)
+    tracked = view.show_seasons(tmdb_id, tvdb_id, air_dates)
     show = ShowIds(tmdb_id, tvdb_id, out["title"])
     numbers = {s["number"] for s in seasons}
     refused, evicted = season_standing(conn, show, numbers | (tracked.wanted if tracked else set()))
@@ -62,7 +62,7 @@ def fill_season_status(
     removed |= evicted & numbers
     in_plex = library_seasons(conn, show) - removed | {s["number"] for s in seasons if s["key"]}
     is_admin = get_user_role(conn, username) == "admin"
-    answered = arr.answers_for("tv")
+    answered = view.answers_for("tv")
     for season in seasons:
         number = season["number"]
         state = tracked.states.get(number) if tracked else None
@@ -88,7 +88,7 @@ def fill_season_status(
     # Already added.
     out["download_again"] = _all_evicted(tracked is not None, seasons, evicted)
     # An engine still starting will have the states when asked for again.
-    out["seasons_pending"] = arr.starting
+    out["seasons_pending"] = view.starting
     # An admin is told before they ask; a viewer may not ask.
     if is_admin and tracked is not None and not tracked.monitored:
         out["also_starts"] = sorted(tracked.wanted)

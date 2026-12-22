@@ -73,7 +73,7 @@ def test_the_detail_card_of_a_show_says_which_seasons_the_engine_holds(conn, sec
     _season_one_in(fake)
     data = {"name": "Salt Road", "seasons": [{"season_number": 1}, {"season_number": 2}]}
     card = detail.build_card(conn, secret_key, "tv", SHOW.tmdb_id, data)
-    assert card["sonarr_tracked"] is True
+    assert card["show_tracked"] is True
     assert [s["in_library"] for s in card["seasons"]] == [True, False]
     assert card["download_state"] == "partial"
 

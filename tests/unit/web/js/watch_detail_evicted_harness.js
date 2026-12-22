@@ -156,7 +156,7 @@ const scenarios = {
     const gone = (step, pct) => ({ season: 2, at: '2026-11-21T03:10:00+00:00', size: '29.3 GB', for: 'To make room for Brightwater', step, pct });
     const show = (again, step, pct, status, dl) => base({ ref: 'tmdb-tv-17503', kind: 'show', title: 'Cobblestone Kings', download_again: again,
       evicted_note: step === 'evicted' ? 'Season 2 was evicted on 21 November to make room for Brightwater.' : null,
-      sonarr_tracked: true, seasons_request: ask, seasons_pending: false, more_seasons: [], evicted_seasons: step === 'ready' ? [] : [gone(step, pct)],
+      show_tracked: true, seasons_request: ask, seasons_pending: false, more_seasons: [], evicted_seasons: step === 'ready' ? [] : [gone(step, pct)],
       seasons: [{ number: 2, name: 'Season 2', episode_count: 8, in_library: status === 'held', selected: false, key: null, watched: false,
         status, asked: status !== 'not_asked', askable: status === 'not_asked', refusal: null }],
       download: Object.assign({ answered: true, mail: 'on', service: 'sonarr', tmdb_id: 17503, request: ask }, dl) });
@@ -430,7 +430,7 @@ const scenarios = {
     const season = (n) => ({ number: n, name: 'Season ' + n, episode_count: 8, in_library: false, selected: false, key: null, watched: false,
       status: 'not_asked', asked: false, askable: true, refusal: null });
     const gone = { season: 1, at: '2026-11-21T03:10:00+00:00', size: '9.0 GB', for: 'To make room for Brightwater', step: 'evicted', pct: null };
-    const show = base({ ref: 'tmdb-tv-90', kind: 'show', title: 'The Long Coast', download_again: false, sonarr_tracked: false, seasons_request: ask,
+    const show = base({ ref: 'tmdb-tv-90', kind: 'show', title: 'The Long Coast', download_again: false, show_tracked: false, seasons_request: ask,
       seasons_pending: false, seasons: [season(1), season(2)], more_seasons: [], evicted_seasons: [gone],
       evicted_note: 'Season 1 was evicted on 21 November to make room for Brightwater.',
       download: { state: null, pct: null, answered: true, service: 'sonarr', tmdb_id: 90, request: ask } });
@@ -464,7 +464,7 @@ const scenarios = {
     const gone = (n) => ({ season: n, at: '2026-11-21T03:10:00+00:00', size: '9.0 GB', for: 'To make room for Brightwater', step: 'evicted', pct: null });
     const season = (n) => ({ number: n, name: 'Season ' + n, episode_count: 8, in_library: false, selected: false, key: null, watched: false,
       status: 'not_asked', asked: false, askable: true, refusal: null });
-    const show = base({ ref: 'tmdb-tv-17509', kind: 'show', title: 'Northern Line', download_again: true, sonarr_tracked: true, seasons_request: ask,
+    const show = base({ ref: 'tmdb-tv-17509', kind: 'show', title: 'Northern Line', download_again: true, show_tracked: true, seasons_request: ask,
       seasons_pending: false, seasons: [season(1), season(2)], more_seasons: [], evicted_seasons: [gone(1), gone(2)], evicted_note: SHOW_NOTE,
       download: { state: null, pct: null, answered: true, service: 'sonarr', tmdb_id: 17509, request: ask } });
     const p = load({ routes: { '/api/watch/title/tmdb-tv-17509': () => Promise.resolve(JSON.parse(JSON.stringify(show))) } });
@@ -480,7 +480,7 @@ const scenarios = {
     const gone = (n, step) => ({ season: n, at: '2026-11-21T03:10:00+00:00', size: '9.0 GB', for: 'To make room for Brightwater', step, pct: null });
     const season = (n) => ({ number: n, name: 'Season ' + n, episode_count: 8, in_library: false, selected: false, key: null, watched: false,
       status: 'not_asked', asked: false, askable: true, refusal: null });
-    const show = (second) => base({ ref: 'tmdb-tv-17509', kind: 'show', title: 'Northern Line', download_again: second === 'evicted', sonarr_tracked: true,
+    const show = (second) => base({ ref: 'tmdb-tv-17509', kind: 'show', title: 'Northern Line', download_again: second === 'evicted', show_tracked: true,
       seasons_request: ask, seasons_pending: false, seasons: [season(1), season(2)], more_seasons: [],
       evicted_seasons: [gone(1, 'evicted'), gone(2, second)],
       evicted_note: second === 'evicted' ? SHOW_NOTE : 'Season 1 was evicted on 21 November to make room for Brightwater.',

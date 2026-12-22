@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 
 from mediaman.domain.auth.middleware import get_current_user
 from mediaman.domain.library import browse
-from mediaman.domain.library.catalog import held_arr_view, tmdb_image_url
+from mediaman.domain.library.catalog import download_view, tmdb_image_url
 from mediaman.domain.library.metadata.omdb import fetch_ratings
 from mediaman.domain.library.metadata.tmdb import vote_of, year_of
 from mediaman.platform.db import get_db
@@ -119,7 +119,7 @@ def _build_detail_payload(
 def _build_seasons_block(
     data: dict[str, Any], show: _ShowDetail
 ) -> tuple[bool, list[dict[str, object]]]:
-    """Build the TV-only (sonarr_tracked, seasons) pair, dropping season zero (specials)."""
+    """Build the TV-only (show_tracked, seasons) pair, dropping season zero (specials)."""
     seasons_in_lib = show["seasons_in_library"]
     seasons = [
         {
@@ -148,15 +148,15 @@ def build_card(
     title = data.get("title") or data.get("name") or ""
     ratings = fetch_ratings(title, year, media_type, conn=conn, secret_key=secret_key)
 
-    view = held_arr_view()
+    view = download_view()
     state, _pct = view.state(media_type, tmdb_id)
     out = _build_detail_payload(data, media_type, tmdb_id, ratings, state)
     if media_type == "tv":
         show: _ShowDetail = {
-            "tracked": view.sonarr_tracked(tmdb_id),
+            "tracked": view.show_tracked(tmdb_id),
             "seasons_in_library": view.seasons_with_files(tmdb_id),
         }
-        out["sonarr_tracked"], out["seasons"] = _build_seasons_block(data, show)
+        out["show_tracked"], out["seasons"] = _build_seasons_block(data, show)
     return out
 
 

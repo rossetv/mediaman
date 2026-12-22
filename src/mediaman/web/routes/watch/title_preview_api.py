@@ -43,7 +43,6 @@ from mediaman.web.repository.watch_progress import get_progress, show_progress
 from mediaman.web.responses import not_found, respond_err, respond_ok
 from mediaman.web.routes.watch.catalog_api import (
     REF_RE,
-    _arr,
     _fill_fields,
     _OutsideLibraries,
     _payload,
@@ -166,7 +165,7 @@ def _library_title(
         )
 
     known = False
-    tmdb_id = _tmdb_id(request, conn, client, libraries, ref, listed) if client else None
+    tmdb_id = _tmdb_id(conn, client, libraries, ref, listed) if client else None
     if client is not None and tmdb_id is not None:
         # Without TMDB, Plex has the words.
         with contextlib.suppress(catalog.TmdbUnavailable):
@@ -183,7 +182,6 @@ def _library_title(
 
 
 def _tmdb_id(
-    request: Request,
     conn: sqlite3.Connection,
     client: TmdbClient,
     libraries: list[str],
@@ -196,7 +194,7 @@ def _tmdb_id(
         return listed.tmdb_id or own
     if own or not listed.tvdb_id:
         return own
-    found = _arr(request, conn).tmdb_id_for_tvdb(listed.tvdb_id)
+    found = catalog.download_view().tmdb_id_for_tvdb(listed.tvdb_id)
     if found is not None:
         return found
     index = catalog.library_index(conn, client, libraries, lib.library_movies, lib.library_shows)
@@ -347,8 +345,8 @@ def _trimmed(out: dict[str, Any]) -> dict[str, Any]:
     trimmed["seasons"] = [{f: s[f] for f in _SEASON_FIELDS} for s in out["seasons"]]
     if out["download"] is not None:
         trimmed["download"] = {f: out["download"][f] for f in _DOWNLOAD_FIELDS}
-    if "sonarr_tracked" in out:
-        trimmed["sonarr_tracked"] = out["sonarr_tracked"]
+    if "show_tracked" in out:
+        trimmed["show_tracked"] = out["show_tracked"]
     return trimmed
 
 

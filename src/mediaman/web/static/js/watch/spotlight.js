@@ -135,7 +135,7 @@
       var dl = d && d.download;
       if (!dl || d.in_library) { settled('Ready to watch', 'i-circle-check'); return; }
       if (dl.state === 'queued' || dl.state === 'downloading') { settled(dl.state === 'queued' ? 'Queued' : 'Downloading', 'i-clock'); return; }
-      if (d.sonarr_tracked) { settled('Already added', 'i-circle-check'); return; }
+      if (d.show_tracked) { settled('Already added', 'i-circle-check'); return; }
       if (!dl.request) { settled('Not available', 'i-circle-info'); return; }
       if (many(d)) face(b, 'Pick seasons', 'i-download');
       b.removeAttribute('aria-disabled');

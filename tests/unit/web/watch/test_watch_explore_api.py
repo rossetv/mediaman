@@ -35,7 +35,6 @@ PEOPLE_A_DAY = explore_api._PERSON_LIMITER._max_per_day
 
 @pytest.fixture(autouse=True)
 def _fresh_state(monkeypatch, tmp_path, arr):
-    catalog.invalidate()
     disk_cache.init(tmp_path)
     monkeypatch.setattr(disk_cache, "sync", True)
     monkeypatch.setattr(_explore, "_tiles_asked", {})
@@ -45,8 +44,6 @@ def _fresh_state(monkeypatch, tmp_path, arr):
     arr.movie(13)
     for name in ("_EXPLORE_LIMITER", "_PERSON_LIMITER"):
         monkeypatch.setattr(explore_api, name, RateLimiter(60, 60, key="actor"))
-    yield
-    catalog.invalidate()
 
 
 @pytest.fixture

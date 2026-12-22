@@ -98,39 +98,35 @@ def add_to_engine_show(
     is_admin = get_user_role(conn, actor) == "admin"
     results: dict[int, Result] = {}
     answering = recording = True
-    try:
-        for number in sorted(set(numbers)):
-            if not recording:
-                results[number] = "failed"
-                continue
-            result = _judge_engine_season(conn, show, seasons.get(number), number, is_admin)
-            was_removed = season_refusals(conn, show, {number}).get(number) == "removed"
-            if result is None and answering:
-                result, answering = _want_season(engine, key, seasons[number])
-            result = result or "failed"
-            if result in ("asked", "already_asked"):
-                try:
-                    refusal = record_season(
-                        conn,
-                        show,
-                        title=title,
-                        number=number,
-                        actor=actor,
-                        email=email,
-                        added=result == "asked",
-                        was_removed=was_removed,
-                    )
-                except sqlite3.Error:
-                    logger.exception("Season %s of %s could not be recorded", number, show)
-                    result, refusal, recording = "unrecorded", None, False
-                if refusal is not None:
-                    if result == "asked":
-                        engine.set_wanted(key, False, frozenset({number}))
-                    result = refusal
-            results[number] = result
-    finally:
-        # A failed season may have been added too.
-        watch_catalog.invalidate()
+    for number in sorted(set(numbers)):
+        if not recording:
+            results[number] = "failed"
+            continue
+        result = _judge_engine_season(conn, show, seasons.get(number), number, is_admin)
+        was_removed = season_refusals(conn, show, {number}).get(number) == "removed"
+        if result is None and answering:
+            result, answering = _want_season(engine, key, seasons[number])
+        result = result or "failed"
+        if result in ("asked", "already_asked"):
+            try:
+                refusal = record_season(
+                    conn,
+                    show,
+                    title=title,
+                    number=number,
+                    actor=actor,
+                    email=email,
+                    added=result == "asked",
+                    was_removed=was_removed,
+                )
+            except sqlite3.Error:
+                logger.exception("Season %s of %s could not be recorded", number, show)
+                result, refusal, recording = "unrecorded", None, False
+            if refusal is not None:
+                if result == "asked":
+                    engine.set_wanted(key, False, frozenset({number}))
+                result = refusal
+        results[number] = result
     return _answer(title, results)
 
 

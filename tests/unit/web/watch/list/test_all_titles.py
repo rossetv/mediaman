@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.session_store import create_session
-from mediaman.domain.library.catalog import ArrView, EngineView
+from mediaman.domain.library.catalog import DownloadView, EngineView
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.web.cookies import HOST_SESSION_COOKIE
@@ -456,12 +456,11 @@ def test_no_card_names_the_disk_an_eviction_kept_free(titled, read, conn):
     assert "/media/movies" not in json.dumps(film)
 
 
-class _Arr:
-    """Radarr's word on a film: its download state and percent."""
+class _FilmState:
+    """A view that knows one thing of a film: its download state and percent."""
 
     def __init__(self, state, pct=None):
         self.answer = (state, pct)
-        self.caches = {}
 
     def prime(self, _keys):
         pass
@@ -482,7 +481,9 @@ def test_an_evicted_card_says_how_its_download_stands_as_any_title_s_does(
     titled, viewer, conn, monkeypatch, state, pct, badge
 ):
     _evict(conn, "70", "Windward", tmdb_id=44)
-    monkeypatch.setattr(library_row_api.catalog, "arr_view", lambda *_a, **_k: _Arr(state, pct))
+    monkeypatch.setattr(
+        library_row_api.catalog, "download_view", lambda *_a, **_k: _FilmState(state, pct)
+    )
 
     (card,) = viewer.get(f"{ROW}?type=evicted").json()["items"]
 
@@ -515,7 +516,7 @@ def test_a_film_back_under_its_old_key_after_its_eviction_is_on_disk_again(title
     assert "The Amber Garden" in _names(read("type=movies")["items"])
 
 
-def _tracking_view(*, downloading: bool) -> ArrView:
+def _tracking_view(*, downloading: bool) -> DownloadView:
     """The engine tracking Northern Line (TMDB 9, TVDB 90): Season 2 on disk, Season 1 not, and
     with *downloading* coming in, 40% done."""
     engine = Downloads()
@@ -529,7 +530,7 @@ def test_a_season_evicted_under_its_tvdb_id_alone_opens_its_show_through_the_eng
 ):
     _evict(conn, "72", "Northern Line", tvdb_id=90, season=1)
     view = _tracking_view(downloading=False)
-    monkeypatch.setattr(library_row_api.catalog, "arr_view", lambda *_a, **_k: view)
+    monkeypatch.setattr(library_row_api.catalog, "download_view", lambda *_a, **_k: view)
 
     (card,) = viewer.get(f"{ROW}?type=evicted").json()["items"]
 
@@ -540,7 +541,7 @@ def test_a_season_evicted_under_its_tvdb_id_alone_opens_its_show_through_the_eng
 def test_a_season_on_its_way_back_says_how_far_its_download_is(titled, viewer, conn, monkeypatch):
     _evict(conn, "72", "Northern Line", tvdb_id=90, season=1)
     view = _tracking_view(downloading=True)
-    monkeypatch.setattr(library_row_api.catalog, "arr_view", lambda *_a, **_k: view)
+    monkeypatch.setattr(library_row_api.catalog, "download_view", lambda *_a, **_k: view)
 
     (card,) = viewer.get(f"{ROW}?type=evicted").json()["items"]
 
@@ -553,8 +554,8 @@ def test_a_season_of_a_show_the_library_still_holds_opens_the_show_it_holds(
     _season(conn, "502", "500", "Dunmarrow", number=2)
     conn.execute("UPDATE media_items SET tvdb_id = 90, tmdb_id = 9 WHERE show_rating_key = '500'")
     _evict(conn, "72", "Dunmarrow", tvdb_id=90, season=3)
-    empty = ArrView()
-    monkeypatch.setattr(library_row_api.catalog, "arr_view", lambda *_a, **_k: empty)
+    empty = DownloadView()
+    monkeypatch.setattr(library_row_api.catalog, "download_view", lambda *_a, **_k: empty)
 
     (card,) = viewer.get(f"{ROW}?type=evicted").json()["items"]
 

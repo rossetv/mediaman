@@ -351,7 +351,7 @@ function one(number, status, over) {
 
 /* A show Sonarr has, with seasons in every state. */
 function asked(ref, download) {
-  return Object.assign({}, TV_DL, { ref, sonarr_tracked: true, seasons_request: ASK, seasons_pending: false, more_seasons: [],
+  return Object.assign({}, TV_DL, { ref, show_tracked: true, seasons_request: ASK, seasons_pending: false, more_seasons: [],
     download: Object.assign({}, TV_DL.download, download),
     seasons: [one(1, 'downloading', { asked: true }), one(2, 'queued', { asked: true }), one(3, 'partly_held', { askable: true }), one(4, 'not_asked', { askable: true })] });
 }
@@ -2151,10 +2151,10 @@ const scenarios = {
       return Object.assign(out, { reopened: primary(p).text, reopenedEvents: p.events.slice(out.events.length) });
     };
     const dl = (state, pct) => Object.assign({}, TV_DL, {
-      sonarr_tracked: true, download: Object.assign({}, TV_DL.download, { state, pct, answered: true }),
+      show_tracked: true, download: Object.assign({}, TV_DL.download, { state, pct, answered: true }),
     });
     return {
-      tracked: await run(Object.assign({}, TV_DL, { sonarr_tracked: true })),
+      tracked: await run(Object.assign({}, TV_DL, { show_tracked: true })),
       queued: await run(dl('queued', 0)),
       downloading: await run(dl('downloading', 40)),
       allThere: await run(dl('in_library', null)),
@@ -2413,7 +2413,7 @@ const scenarios = {
     first.run();
     first.ctx.MMWatch.detail.open('tmdb-tv-90', {});
     await settle();
-    first.routes['/api/watch/title/tmdb-tv-90'] = Object.assign({}, TV_DL, { sonarr_tracked: true });
+    first.routes['/api/watch/title/tmdb-tv-90'] = Object.assign({}, TV_DL, { show_tracked: true });
     click(first.doc, first.q('[data-ttl-act="primary"]'));
     await settle();
     // Refused in part while the title is closed, and whole.
@@ -2635,7 +2635,7 @@ const scenarios = {
       const after = p.q('.ttl__askseasons').parentNode.appendChild(p.doc.createElement('section'));
       after.className = 'ttl__after';
       const under = p.q('[data-ttl-part="under"]');
-      p.routes['/api/watch/title/tmdb-tv-90'] = Object.assign({}, TV_DL, { overview: 'By the sea.', seasons_pending: false, sonarr_tracked: true, seasons: [1, 2, 3].map((n) => one(n, 'asked', { asked: true })) });
+      p.routes['/api/watch/title/tmdb-tv-90'] = Object.assign({}, TV_DL, { overview: 'By the sea.', seasons_pending: false, show_tracked: true, seasons: [1, 2, 3].map((n) => one(n, 'asked', { asked: true })) });
       Node.prototype.getBoundingClientRect = function () {
         const base = this === p.ttl() ? 0 : this.closest('.ttl__actions') ? (past ? -100 : 100) : 300 + (under.hidden ? 0 : 35) +
           // The list grows too.
@@ -2754,7 +2754,7 @@ const scenarios = {
     // The same of a show not in the library, whose title the poll reads, or a download just refused.
     const outside = async (poll) => {
       const old = Object.assign({}, TV_DL, { seasons_request: ASK, seasons_pending: false, more_seasons: [], seasons: [one(1, 'asked', { asked: true }), one(2, 'not_asked', { askable: true })] });
-      const tracked = Object.assign({}, old, { sonarr_tracked: true });
+      const tracked = Object.assign({}, old, { show_tracked: true });
       const now = Object.assign({}, tracked, { seasons: [one(1, 'asked', { asked: true }), one(2, 'asked', { asked: true })] });
       let read = () => Promise.resolve(copy(old));
       let gets = null;
@@ -2869,7 +2869,7 @@ const scenarios = {
 
   async tvBlocked() {
     const p = load({ routes: {
-      '/api/watch/title/tmdb-tv-90': Object.assign({}, TV_DL, { sonarr_tracked: true }),
+      '/api/watch/title/tmdb-tv-90': Object.assign({}, TV_DL, { show_tracked: true }),
       '/api/watch/title/tmdb-tv-91': Object.assign({}, TV_DL, { ref: 'tmdb-tv-91', seasons: tvSeasons([1, 2, 3]) }),
     } });
     p.run();

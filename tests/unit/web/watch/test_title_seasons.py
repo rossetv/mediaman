@@ -29,7 +29,7 @@ def _sonarr_season(number, files=0, total=8, monitored=False):
 def _view(*seasons, answering=True):
     """What the engine says of the show tracking *seasons*; not *answering*, a view of nothing."""
     if not answering:
-        return catalog.ArrView()
+        return catalog.DownloadView()
     now = datetime.now(UTC)
     engine = FakeEngine(now=now)
     if not seasons:
@@ -219,7 +219,7 @@ def test_the_seasons_only_tmdb_knows_of_come_beside_plexs_and_have_a_status_too(
 def test_a_page_says_when_the_states_are_still_to_come(people):
     ready, early = _page(1), _page(1)
     _fill(people, ready, _view())
-    _fill(people, early, catalog.ArrView(starting=True))
+    _fill(people, early, catalog.DownloadView(starting=True))
 
     assert (ready["seasons_pending"], early["seasons_pending"]) == (False, True)
 

@@ -74,7 +74,6 @@ class CountingPlex(FakePlex):
 
 @pytest.fixture(autouse=True)
 def _fresh_state(monkeypatch, tmp_path, arr):
-    catalog.invalidate()
     disk_cache.init(tmp_path)
     monkeypatch.setattr(disk_cache, "sync", True)
     monkeypatch.setattr(_library, "_tvdb", {})
@@ -88,8 +87,6 @@ def _fresh_state(monkeypatch, tmp_path, arr):
 
     monkeypatch.setattr(catalog_api, "lookup_ratings", spent)
     monkeypatch.setattr(catalog_api._QUERY_LIMITER, "check", spent)
-    yield
-    catalog.invalidate()
 
 
 @pytest.fixture

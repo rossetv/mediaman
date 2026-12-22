@@ -10,7 +10,7 @@ submodules:
 
 * personal    — what one person's mail holds.
 * summary     — a person's own picks.
-* enrich      — per-card Arr download-state annotation.
+* enrich      — per-card download-state annotation.
 * recipients  — who gets it, each copy, and the send loop.
 * render      — Jinja2 env, size fitting, subject line.
 

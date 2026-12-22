@@ -42,12 +42,9 @@ def insert_pick(conn, **fields) -> int:
 
 @pytest.fixture(autouse=True)
 def _fresh_memo(monkeypatch):
-    catalog.invalidate()
     monkeypatch.setattr(_library, "_tvdb", {})
     monkeypatch.setattr(_library, "_held", {})
     monkeypatch.setattr(_library, "sync", True)
-    yield
-    catalog.invalidate()
 
 
 def _client(app_factory, conn, role: str) -> TestClient:

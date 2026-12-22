@@ -208,7 +208,7 @@ def poster_url(key: str) -> str:
     return f"/api/poster/{key}"
 
 
-def can_download(conn: sqlite3.Connection, secret_key: str) -> dict[str, bool]:
+def can_download() -> dict[str, bool]:
     """Whether films and shows can be downloaded: the engine fetches both while it is on."""
     on = engine_mode() == "on"
     return {"movie": on, "show": on}
@@ -1376,9 +1376,7 @@ def watch_shell(
                         shows,
                         admin=is_admin,
                         seen=all_titles.seen_of(seen_movies(conn, username) | covered, seen_shows),
-                        arr=catalog.arr_view(conn, request.app.state.config.secret_key)
-                        if type_ == "evicted"
-                        else None,
+                        view=catalog.download_view() if type_ == "evicted" else None,
                     ),
                     lambda refs: dict(zip(refs, cards_of([by_ref[r] for r in refs]), strict=True)),
                     type_=type_,
@@ -1408,7 +1406,7 @@ def watch_shell(
     # lately, and would open the row on titles long gone, then shut it at the first poll.
     seeded = None if downloading_as_of else downloading
     library_total = sum(count_titles(conn).values()) if is_admin else len(titles)
-    downloads_on = can_download(conn, request.app.state.config.secret_key)
+    downloads_on = can_download()
     return _render(
         request,
         "watch.html",

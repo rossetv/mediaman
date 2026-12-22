@@ -52,7 +52,7 @@ def cache(monkeypatch):
     return fake
 
 
-def _view(films_held=(), shows=()) -> catalog.ArrView:
+def _view(films_held=(), shows=()) -> catalog.DownloadView:
     """The engine's view: the films *films_held* have their file, and the *shows*
     ((TMDB id, TVDB id)) are tracked."""
     now = datetime(2026, 3, 10, tzinfo=UTC)
@@ -99,9 +99,9 @@ class TestLibraryRef:
         assert self.index.library_ref("movie", 11, "Another Name", _view()) == "movie-100"
 
     def test_a_show_matches_through_the_engines_tvdb_id(self):
-        arr = _view(shows=[(77, 5500)])
+        held = _view(shows=[(77, 5500)])
 
-        assert self.index.library_ref("tv", 77, "Renamed", arr) == "show-500"
+        assert self.index.library_ref("tv", 77, "Renamed", held) == "show-500"
 
     def test_a_title_alone_matches_only_when_the_engine_has_it_downloaded(self):
         held = _view(films_held=[12])

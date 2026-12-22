@@ -751,20 +751,3 @@ def _reset_tmdb_gate():
     from mediaman.domain.library.catalog._gate import gate
 
     gate.reset()
-
-
-@pytest.fixture(autouse=True)
-def _reset_watch_arr_state():
-    """Forget the Arr view held by the Watch catalog, and any build in flight."""
-    from mediaman.domain.library.catalog import _arr
-
-    def reset() -> None:
-        with _arr._lock:
-            _arr._memo.clear()
-            _arr._building.clear()
-            _arr._background.clear()
-            _arr._generation[0] = 0
-
-    reset()
-    yield
-    reset()

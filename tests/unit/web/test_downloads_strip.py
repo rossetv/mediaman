@@ -14,7 +14,7 @@ from mediaman.domain.downloads.strip import StripItem
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineError, EpisodeRef, QueueStatus, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
-from mediaman.domain.library.catalog import LibraryIndex, clear_library_index, invalidate
+from mediaman.domain.library.catalog import LibraryIndex, clear_library_index
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.middleware.viewer_guard import ViewerGuardMiddleware
@@ -35,7 +35,6 @@ def engine(monkeypatch):
         strip.on_page.clear()
         coming_up.forget()
         clear_library_index()
-        invalidate()
 
     clear()
     fake = FakeEngine(now=now_utc() - timedelta(minutes=1))

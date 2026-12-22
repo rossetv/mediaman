@@ -103,11 +103,11 @@ def _in_library(
     conn: sqlite3.Connection,
     item: dict[str, object],
     index: catalog.LibraryIndex,
-    arr: catalog.ArrView | None,
+    view: catalog.DownloadView | None,
 ) -> bool:
     """Whether the title of a recent download is there to play."""
     done = parse_iso_utc(str(item.get("completed_at") or "")) or now_utc()
-    return in_library(conn, index, kind_of(item), tmdb_id_of(item), str(item["title"]), done, arr)
+    return in_library(conn, index, kind_of(item), tmdb_id_of(item), str(item["title"]), done, view)
 
 
 def _poster(item: dict[str, object], index: catalog.LibraryIndex) -> str:
@@ -173,7 +173,7 @@ def _scores(
 _BUILT_HOLD_S = strip.HOLD_S
 
 
-def _built(request: Request, conn: sqlite3.Connection, secret_key: str) -> DownloadsResponse:
+def _built(request: Request, conn: sqlite3.Connection) -> DownloadsResponse:
     """The queue as built within the last few seconds, for every caller of the app, else built
     anew: each build asks the engine. A copy, as the callers reshape it. A build
     that began before an item was acted on is answered to its own caller and not held."""
@@ -181,7 +181,7 @@ def _built(request: Request, conn: sqlite3.Connection, secret_key: str) -> Downl
     generation = jobs.built_generation()
     held = getattr(request.app.state, "downloads_built", None)
     if held is None or held[2] != generation or started - held[0] >= _BUILT_HOLD_S:
-        held = (started, build_downloads_response(conn, secret_key), generation)
+        held = (started, build_downloads_response(conn), generation)
         if jobs.built_generation() == generation:
             request.app.state.downloads_built = held
     return copy.deepcopy(held[1])
@@ -225,7 +225,7 @@ def _page_payload(
     every += data["recent"]
     _hold_posters(conn, secret_key, every)
     # The library's own view, as it was last read.
-    held = catalog.held_arr_view()
+    held = catalog.download_view()
     scores = _scores(conn, every)
 
     def shown(item: dict[str, object]) -> dict[str, object]:
@@ -251,9 +251,9 @@ def _page_payload(
     }
     # Films' years are asked for only when one is among them.
     films = any(kind_of(item) == "movie" for item in page["recent"])
-    arr = catalog.arr_view(conn, secret_key) if films else None
+    view = catalog.download_view() if films else None
     for item in page["recent"]:
-        if not _in_library(conn, item, index, arr):
+        if not _in_library(conn, item, index, view):
             item["readiness"] = "unknown"
     if not admin and data["outage"]:
         page["outage"], page["unreachable"] = VIEWER_OUTAGE, []
@@ -278,14 +278,12 @@ def _http(exc: jobs.JobError) -> HTTPException:
     return HTTPException(status_code=_STATUS[exc.code], detail=exc.message)
 
 
-def _lookup_dl_item(
-    conn: sqlite3.Connection, secret_key: str, dl_id: str
-) -> dict[str, object] | None:
+def _lookup_dl_item(conn: sqlite3.Connection, dl_id: str) -> dict[str, object] | None:
     """Find the queue item a page showed as *dl_id* in a freshly built response, never trusting
     stale client-side state. Raises 503 when the queue cannot be read.
     """
     try:
-        return jobs.find_item(build_downloads_response(conn, secret_key), dl_id)
+        return jobs.find_item(build_downloads_response(conn), dl_id)
     except jobs.JobError as exc:
         raise _http(exc) from exc
 
@@ -314,7 +312,7 @@ def downloads_api(
     if soon:
         return JSONResponse({"soon": _is_coming_soon(conn, config.secret_key, soon)})
     is_admin = get_user_role(conn, username) == "admin"
-    built = _built(request, conn, config.secret_key)
+    built = _built(request, conn)
     data, ring = _page_payload(conn, config.secret_key, username, built, admin=is_admin)
     jobs.scope(conn, data, username, admin=is_admin)
     return JSONResponse({**data, "strip": ring})
@@ -338,7 +336,7 @@ def downloads_coming_up(
     secret_key = request.app.state.config.secret_key
     admin = get_user_role(conn, username) == "admin"
     index = library_of(conn, secret_key)
-    held = catalog.held_arr_view()
+    held = catalog.download_view()
     items: list[dict[str, object]] = []
     for coming, mine, others in jobs.visible_coming(
         conn,
@@ -391,7 +389,7 @@ def downloads_abandon(
     """
     conn = get_db()
     try:
-        item = _lookup_dl_item(conn, request.app.state.config.secret_key, dl_id)
+        item = _lookup_dl_item(conn, dl_id)
         if item is None:
             raise HTTPException(status_code=404, detail="It’s no longer in the queue.")
         try:
@@ -415,7 +413,7 @@ def downloads_resume(
     paused by itself."""
     conn = get_db()
     try:
-        item = _lookup_dl_item(conn, request.app.state.config.secret_key, dl_id)
+        item = _lookup_dl_item(conn, dl_id)
         if item is None:
             raise HTTPException(status_code=404, detail="It’s no longer in the queue.")
         try:
@@ -441,7 +439,7 @@ def downloads_try_again(
     no longer listed, 409 when it needs none."""
     conn = get_db()
     try:
-        item = _lookup_dl_item(conn, request.app.state.config.secret_key, dl_id)
+        item = _lookup_dl_item(conn, dl_id)
         if item is None:
             raise HTTPException(status_code=404, detail="It’s no longer in the queue.")
         try:

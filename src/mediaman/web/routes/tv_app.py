@@ -697,7 +697,7 @@ def app_unkeep(
     return _relay(request, viewer, api_watch_unkeep(body, username=viewer.username))
 
 
-def _outcome(request: Request, body: _DownloadRequest, answer: Response) -> str:
+def _outcome(body: _DownloadRequest, answer: Response) -> str:
     """What became of a request: queued, already_asked, already_downloading, season_leaving,
     over_quota or refused."""
     told = _body(answer)
@@ -709,7 +709,7 @@ def _outcome(request: Request, body: _DownloadRequest, answer: Response) -> str:
     if answer.status_code == 409 and "leaving" in results:
         return "season_leaving"
     if answer.status_code == 409:
-        view = catalog.arr_view(get_db(), request.app.state.config.secret_key)
+        view = catalog.download_view()
         kind = "movie" if body.media_type == "movie" else "show"
         state, _pct = view.state(kind, body.tmdb_id)
         # One waiting its turn reads Queued on Watch, but the TV says it is on its way.
@@ -735,7 +735,7 @@ def app_request(
     if isinstance(viewer, Response):
         return viewer
     answer = api_download(body, request, username=viewer.username)
-    outcome = _outcome(request, body, answer)
+    outcome = _outcome(body, answer)
     if outcome == "queued":
         tv_viewer.audit(
             request,

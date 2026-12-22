@@ -47,7 +47,6 @@ DAY = "2099-01-02"
 
 @pytest.fixture(autouse=True)
 def _world(monkeypatch, arr):
-    catalog.invalidate()
     monkeypatch.setattr(_library, "_tvdb", {})
     monkeypatch.setattr(_library, "_held", {})
     monkeypatch.setattr(_library, "sync", True)
@@ -55,8 +54,6 @@ def _world(monkeypatch, arr):
     monkeypatch.setattr(TmdbClient, "from_db", lambda *_a, **_k: tmdb)
     monkeypatch.setattr(_discover, "_cache", lambda: DictCache())
     monkeypatch.setattr(catalog_api, "lookup_ratings", lambda *_a, **_k: {})
-    yield
-    catalog.invalidate()
 
 
 @pytest.fixture

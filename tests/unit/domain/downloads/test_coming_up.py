@@ -35,7 +35,7 @@ def _film(engine, tmdb_id, title, days):
 
 
 def _read(*, now=0.0, today=TODAY):
-    return coming_up.soon(None, "k", today=today, clock=lambda: now)
+    return coming_up.soon(today=today, clock=lambda: now)
 
 
 def test_each_title_comes_once_at_its_soonest_and_in_date_order(engine):

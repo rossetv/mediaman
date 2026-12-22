@@ -35,7 +35,6 @@ NO_ANSWER = [429, 500, requests.ConnectTimeout("slow"), ValueError("html")]
 
 @pytest.fixture(autouse=True)
 def _fresh_state(monkeypatch, tmp_path, arr):
-    catalog.invalidate()
     catalog.gate.reset()
     disk_cache.init(tmp_path)
     monkeypatch.setattr(disk_cache, "_failed", {})
@@ -46,7 +45,6 @@ def _fresh_state(monkeypatch, tmp_path, arr):
     monkeypatch.setattr(catalog_api, "_COLLECTION_LIMITER", RateLimiter(60, 60, key="actor"))
     arr.movie(13)
     yield
-    catalog.invalidate()
     catalog.gate.reset()
 
 

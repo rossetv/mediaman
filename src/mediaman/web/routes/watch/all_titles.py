@@ -20,7 +20,7 @@ from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.disks import library_disks
 from mediaman.domain.eviction.line import line_for
 from mediaman.domain.eviction.playing import playing_now
-from mediaman.domain.library.catalog import ArrView, EngineView, held_details
+from mediaman.domain.library.catalog import DownloadView, EngineView, held_details
 from mediaman.shared.format import format_bytes
 from mediaman.shared.settings_reader import plex_is_configured
 from mediaman.shared.time import now_iso, now_utc, parse_iso_utc
@@ -192,37 +192,37 @@ def evicted_note(
     return " ".join(lines + (["Your place is kept."] if kept else []))
 
 
-def _show_tmdb_id(e: lib.Evicted, arr: ArrView | None) -> int | None:
+def _show_tmdb_id(e: lib.Evicted, view: DownloadView | None) -> int | None:
     """The TMDB id of the evicted title; of a season removed under its show's TVDB id alone, the
     one the engine holds the show under."""
-    if e.tmdb_id or e.season_number is None or arr is None or not e.tvdb_id:
+    if e.tmdb_id or e.season_number is None or view is None or not e.tvdb_id:
         return e.tmdb_id
-    return arr.tmdb_id_for_tvdb(e.tvdb_id)
+    return view.tmdb_id_for_tvdb(e.tvdb_id)
 
 
-def _step_of(e: lib.Evicted, arr: ArrView | None) -> tuple[AgainStep, int | None]:
-    if arr is None:
+def _step_of(e: lib.Evicted, view: DownloadView | None) -> tuple[AgainStep, int | None]:
+    if view is None:
         return again_step(e.asked, None, None)
     if e.season_number is None:
-        state, pct = arr.state("movie", e.tmdb_id) if e.tmdb_id else (None, None)
+        state, pct = view.state("movie", e.tmdb_id) if e.tmdb_id else (None, None)
         return again_step(e.asked, state, pct)
-    seasons = arr.show_seasons(e.tmdb_id, e.tvdb_id, {})
+    seasons = view.show_seasons(e.tmdb_id, e.tvdb_id, {})
     held = seasons.states.get(e.season_number) if seasons else None
     status = held.status if held else None
-    tmdb_id = _show_tmdb_id(e, arr)
+    tmdb_id = _show_tmdb_id(e, view)
     # The show's own state says nothing of the percent where another season is on disk.
     pct = None
-    if status == "downloading" and tmdb_id and isinstance(arr, EngineView):
-        pct = arr.queue_progress("tv", tmdb_id)
+    if status == "downloading" and tmdb_id and isinstance(view, EngineView):
+        pct = view.queue_progress("tv", tmdb_id)
     return again_step(e.asked, status, pct)
 
 
 def evicted_fields(
-    e: lib.Evicted, arr: ArrView | None, keep_free_gb: int, *, admin: bool = False
+    e: lib.Evicted, view: DownloadView | None, keep_free_gb: int, *, admin: bool = False
 ) -> dict[str, Any]:
     """One evicted film or season as a title's page says it: when and what for, its size then
     (to an *admin* alone), and its step on the way back."""
-    step, pct = _step_of(e, arr)
+    step, pct = _step_of(e, view)
     return {
         "season": e.season_number,
         "at": e.evicted_at,
@@ -256,11 +256,13 @@ def _show_of(e: lib.Evicted) -> object:
     return e.tvdb_id or (f"tmdb:{e.tmdb_id}" if e.tmdb_id else e.title.casefold())
 
 
-def evicted_groups(evicted: Sequence[lib.Evicted], arr: ArrView | None) -> list[dict[str, Any]]:
+def evicted_groups(
+    evicted: Sequence[lib.Evicted], view: DownloadView | None
+) -> list[dict[str, Any]]:
     """The evicted titles as cards show them, newest first: each film alone, a show's seasons
     together. ``step`` is the least far on of its seasons."""
-    if arr is not None:
-        arr.prime(
+    if view is not None:
+        view.prime(
             ("movie" if e.season_number is None else "tv", e.tmdb_id) for e in evicted if e.tmdb_id
         )
     groups: dict[object, list[lib.Evicted]] = {}
@@ -270,13 +272,13 @@ def evicted_groups(evicted: Sequence[lib.Evicted], arr: ArrView | None) -> list[
     out = []
     for members in groups.values():
         first = members[0]
-        step, pct = min((_step_of(e, arr) for e in members), key=lambda s: _STEPS.index(s[0]))
+        step, pct = min((_step_of(e, view) for e in members), key=lambda s: _STEPS.index(s[0]))
         seasons = sorted(e.season_number for e in members if e.season_number is not None)
         out.append(
             {
                 "kind": first.kind,
                 "title": first.title,
-                "tmdb_id": next((t for e in members if (t := _show_tmdb_id(e, arr))), None),
+                "tmdb_id": next((t for e in members if (t := _show_tmdb_id(e, view))), None),
                 "tvdb_id": first.tvdb_id,
                 "media_key": first.media_key,
                 "seasons": seasons,
@@ -374,15 +376,15 @@ def load(
     *,
     admin: bool,
     seen: set[str] | None = None,
-    arr: ArrView | None = None,
+    view: DownloadView | None = None,
 ) -> Library:
-    """*seen* is seen_of's answer, when the caller has the reads already; *arr* the
+    """*seen* is seen_of's answer, when the caller has the reads already; *view* the
     download view the evicted titles' steps are read from, without which they are only evicted or
     queued."""
     if seen is None:
         seen = lib.seen_refs(conn, username, libraries)
     held = _held(movies, shows)
-    evicted = _evicted_cards(conn, libraries, shows, arr)
+    evicted = _evicted_cards(conn, libraries, shows, view)
     if not admin:
         return Library(list(held.values()), seen, None, evicted)
     rows = {display_key(r): r for r in fetch_display_rows(conn)}
@@ -432,7 +434,7 @@ _BADGE_OF: dict[str, str] = {
 
 
 def _years(
-    conn: sqlite3.Connection, films: Sequence[dict[str, Any]], arr: ArrView | None
+    conn: sqlite3.Connection, films: Sequence[dict[str, Any]], view: DownloadView | None
 ) -> dict[str, int]:
     """The year of each evicted film, by the key it had: from its old library row, or once a
     scan has pruned that, the engine's or the one TMDB told before. TMDB is not asked."""
@@ -444,13 +446,17 @@ def _years(
     )
     years: dict[str, int] = {r["id"]: r["year"] for r in rows if r["year"]}
     for g in films:
-        if g["media_key"] not in years and g["tmdb_id"] and (year := _told_year(g["tmdb_id"], arr)):
+        if (
+            g["media_key"] not in years
+            and g["tmdb_id"]
+            and (year := _told_year(g["tmdb_id"], view))
+        ):
             years[g["media_key"]] = year
     return years
 
 
-def _told_year(tmdb_id: int, arr: ArrView | None) -> int | None:
-    year = arr.year(tmdb_id) if isinstance(arr, EngineView) else None
+def _told_year(tmdb_id: int, view: DownloadView | None) -> int | None:
+    year = view.year(tmdb_id) if isinstance(view, EngineView) else None
     if not year:
         try:
             year = (held_details("movie", tmdb_id) or {}).get("year")
@@ -463,16 +469,16 @@ def _evicted_cards(
     conn: sqlite3.Connection,
     libraries: list[str],
     shows: Sequence[lib.LibraryShow],
-    arr: ArrView | None,
+    view: DownloadView | None,
 ) -> list[dict[str, Any]]:
     """The cards of the Evicted filter, newest first, each as an ordinary title's: it opens its
     title's page, a show's own where the library still holds some of it, and says how its
     download stands while it comes back."""
-    groups = evicted_groups(lib.evicted_titles(conn, libraries), arr)
+    groups = evicted_groups(lib.evicted_titles(conn, libraries), view)
     by_ids = {("tvdb", s.tvdb_id): s for s in shows if s.tvdb_id} | {
         ("tmdb", s.tmdb_id): s for s in shows if s.tmdb_id
     }
-    years = _years(conn, [g for g in groups if not g["seasons"]], arr)
+    years = _years(conn, [g for g in groups if not g["seasons"]], view)
     cards = []
     for g in groups:
         show = bool(g["seasons"])

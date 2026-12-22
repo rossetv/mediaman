@@ -83,7 +83,7 @@ def api_watch_asked(request: Request, username: str = Depends(get_current_user))
         conn,
         username,
         asked.held_library(conn, username, libraries, index),
-        catalog.arr_view(conn, secret_key),
+        catalog.download_view(),
         held_fields(conn, username, libraries),
     )
     marks = card_marks(person_marks(conn, username), client)
@@ -93,7 +93,7 @@ def api_watch_asked(request: Request, username: str = Depends(get_current_user))
     ]
     scored(conn, items)
     asked.remember_shown(conn, username, requests, row.shown)
-    complete = all(row.arr.answers_for(kind) for kind in row.asked_of)
+    complete = all(row.view.answers_for(kind) for kind in row.asked_of)
     return respond_ok({"items": items[:_LIMIT], "complete": complete})
 
 
@@ -102,7 +102,7 @@ class _Row:
     conn: sqlite3.Connection
     username: str
     held: asked.Held
-    arr: catalog.ArrView
+    view: catalog.DownloadView
     fields: Callable[[str | None], dict[str, object]]
     now: datetime = field(default_factory=now_utc)
     #: The kinds of title the engine was asked about.
@@ -116,7 +116,7 @@ class _Row:
     def items(self, requests: Sequence[asked.Request]) -> list[dict[str, Any]]:
         """A card per title, in the best state of any of its requests."""
         known = [self._with_ids(r) for r in requests]
-        self.arr.prime((r.kind, r.tmdb_id) for r in known if r.kind and r.tmdb_id)
+        self.view.prime((r.kind, r.tmdb_id) for r in known if r.kind and r.tmdb_id)
         titles = [self._title_of(r) for r in known]
         refs = [
             title if title and self.held.is_there(title, request.season) else None
@@ -136,7 +136,7 @@ class _Row:
             if item is not None:
                 items.append(item)
             # Missing while its service does not answer, it may still be on its way.
-            if item or ref or (request.kind and self.arr.answers_for(request.kind)):
+            if item or ref or (request.kind and self.view.answers_for(request.kind)):
                 self.shown[asked_for] = item["state"] if item else self.shown.get(asked_for)
         # A title may be known by its own ref in one request and by TMDB's in another.
         shown: set[str] = set()
@@ -151,7 +151,7 @@ class _Row:
         """*request* with the TMDB id of its TVDB one, where it lacks it."""
         if request.tmdb_id or not request.tvdb_id:
             return request
-        return replace(request, tmdb_id=self.arr.tmdb_id_for_tvdb(request.tvdb_id))
+        return replace(request, tmdb_id=self.view.tmdb_id_for_tvdb(request.tvdb_id))
 
     def _title_of(self, request: asked.Request) -> str | None:
         """The library title of what was asked for, with its season or without, or None."""
@@ -163,7 +163,7 @@ class _Row:
                 request.kind,
                 request.tmdb_id,
                 request.title or str(found.get("title") or ""),
-                self.arr,
+                self.view,
                 year=year if isinstance(year, int) else None,
                 tvdb_id=request.tvdb_id,
             )
@@ -175,7 +175,7 @@ class _Row:
         if ref is not None:
             watched = self.held.is_watched(ref, request.season)
             return None if over or watched else self._ready(ref, request)
-        if request.kind and not request.tmdb_id and isinstance(self.arr, catalog.EngineView):
+        if request.kind and not request.tmdb_id and isinstance(self.view, catalog.EngineView):
             if over:
                 return None
             return {**self._requested_card(request, request.kind), "held_ref": title}
@@ -191,11 +191,11 @@ class _Row:
 
     def _entry(self, kind: str, tmdb_id: int) -> Mapping[str, Any]:
         """The engine's name and year of the title; empty where it has none."""
-        if not isinstance(self.arr, catalog.EngineView):
+        if not isinstance(self.view, catalog.EngineView):
             return {}
         if (kind, tmdb_id) not in self._titles:
             try:
-                title = self.arr.engine.title_for(
+                title = self.view.engine.title_for(
                     "movie" if kind == "movie" else "tv", tmdb_id=tmdb_id
                 )
             except engine_api.EngineError:
@@ -209,37 +209,37 @@ class _Row:
     ) -> tuple[State | None, datetime | None]:
         """The state of a title the library lacks, and when one that is not out is. None when
         nothing fetches it: cancelled, given up on or deleted."""
-        arr = self.arr
-        if not isinstance(arr, catalog.EngineView):
+        view = self.view
+        if not isinstance(view, catalog.EngineView):
             return None, None
         kind = "movie" if request.kind == "movie" else "tv"
-        state, _pct = arr.state(kind, tmdb_id)
+        state, _pct = view.state(kind, tmdb_id)
         # One waiting its turn is on its way: its card says Queued, but it is no longer to come.
-        if state == ACTION_QUEUED and arr.waits_its_turn(kind, tmdb_id):
+        if state == ACTION_QUEUED and view.waits_its_turn(kind, tmdb_id):
             state = ACTION_DOWNLOADING
-        found = arr.title_state(kind, tmdb_id)
+        found = view.title_state(kind, tmdb_id)
         if kind == "tv" and request.season is not None:
             state = _engine_season_state(found, request.season, state)
         if state in (ACTION_IN_LIBRARY, ACTION_PARTIAL):
-            return ("arriving" if self._just_came(arr, request, kind, tmdb_id) else None), None
+            return ("arriving" if self._just_came(view, request, kind, tmdb_id) else None), None
         if state in (ACTION_DOWNLOADING, ACTION_NEEDS_ATTENTION):
             return "downloading", None
         if state != ACTION_QUEUED:
             return None, None
         if kind == "movie":
-            out = self._release_of(arr, engine_api.TitleKey("movie", tmdb_id))
+            out = self._release_of(view, engine_api.TitleKey("movie", tmdb_id))
             return ("coming", out) if out is not None else ("queued", None)
         coming, airs = catalog.still_to_air(found.seasons if found else (), request.season)
         if not coming:
             return "queued", None
         return "coming", datetime.combine(airs, time(), UTC) if airs else None
 
-    def _release_of(self, arr: catalog.EngineView, key: engine_api.TitleKey) -> datetime | None:
+    def _release_of(self, view: catalog.EngineView, key: engine_api.TitleKey) -> datetime | None:
         """When the film comes out, if that is still to come."""
         if self._releases is None:
             today = self.now.date()
             try:
-                entries = arr.engine.calendar(today, (self.now + _RELEASES_AHEAD).date())
+                entries = view.engine.calendar(today, (self.now + _RELEASES_AHEAD).date())
             except engine_api.EngineError:
                 entries = ()
             self._releases = {
@@ -250,12 +250,12 @@ class _Row:
         return self._releases.get(key)
 
     def _just_came(
-        self, arr: catalog.EngineView, request: asked.Request, kind: str, tmdb_id: int
+        self, view: catalog.EngineView, request: asked.Request, kind: str, tmdb_id: int
     ) -> bool:
         """Whether Plex may still be about to list what the engine has."""
         key = engine_api.TitleKey("movie" if kind == "movie" else "tv", tmdb_id)
         try:
-            files = arr.engine.files_of(key, request.season if kind == "tv" else None)
+            files = view.engine.files_of(key, request.season if kind == "tv" else None)
         except (engine_api.EngineError, ValueError):
             files = ()
         if files:
@@ -342,7 +342,7 @@ class _Row:
         entry = self._entry(kind, tmdb_id)
         details = catalog.held_details(kind, tmdb_id) or {}
         year = entry.get("year") or details.get("year")
-        download_state, download_pct = self.arr.state(kind, tmdb_id)
+        download_state, download_pct = self.view.state(kind, tmdb_id)
         ref = f"tmdb-{kind}-{tmdb_id}"
         return {
             **catalog.discover_card(

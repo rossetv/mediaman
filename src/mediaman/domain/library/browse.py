@@ -89,7 +89,7 @@ def _decorate(rows: list[dict[str, object]], conn: sqlite3.Connection, config: C
 
 def _download_states(rows: list[dict[str, object]]) -> None:
     """Stamp what the engine has of each row; no state while it is off or starting."""
-    view = watch_catalog.held_arr_view()
+    view = watch_catalog.download_view()
     view.prime((str(r["media_type"]), t) for r in rows if isinstance(t := r.get("tmdb_id"), int))
     for r in rows:
         tmdb_id = r.get("tmdb_id")

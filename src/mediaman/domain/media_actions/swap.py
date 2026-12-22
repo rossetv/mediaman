@@ -1033,9 +1033,6 @@ def _finish_engine(
     if file and folder:
         _scan(conn, secret_key, swap.section_id, folder)
         _wait_for_plex(conn, secret_key, swap, file)
-    from mediaman.domain.library import catalog as watch_catalog
-
-    watch_catalog.invalidate()
     return _save(
         conn,
         swap,

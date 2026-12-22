@@ -109,7 +109,7 @@ def find_item(payload: DownloadsResponse, dl_id: str) -> dict[str, object] | Non
 
 def _lookup(conn: sqlite3.Connection, secret_key: str, job_ref: str) -> dict[str, object]:
     dl_id = _open(job_ref)
-    item = find_item(build_downloads_response(conn, secret_key), dl_id)
+    item = find_item(build_downloads_response(conn), dl_id)
     if item is None:
         raise JobError("gone", "It’s no longer in the queue.")
     return item
@@ -180,7 +180,7 @@ def queue(conn: sqlite3.Connection, secret_key: str, *, user: str, role: str) ->
     job_ref (an admin's only), title, kind, year, progress, state, mine and, for an admin,
     asked_by."""
     admin = role == "admin"
-    data = build_downloads_response(conn, secret_key)
+    data = build_downloads_response(conn)
     every = [*([data["hero"]] if data["hero"] else []), *data["queue"], *data["upcoming"]]
     facts: dict[int, tuple[str | None, int | None]] = {}
     for item in every:
@@ -241,7 +241,7 @@ def visible_coming(
     for it and the names of the others who did."""
     asked = requested.askers(conn)
     found = []
-    for coming in upcoming.soon(conn, secret_key, today=today):
+    for coming in upcoming.soon(today=today):
         if (coming.kind, coming.tmdb_id) in waiting:
             continue
         names = asked.get((coming.kind, coming.tmdb_id), [])

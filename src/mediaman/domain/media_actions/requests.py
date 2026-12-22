@@ -513,9 +513,6 @@ def add_title(
             requested.record_ask(conn, user, kind, tmdb_id, now_utc(), via=via)
         except sqlite3.Error:
             logger.exception("Who asked for '%s' could not be recorded", title)
-    # A 409 says the title is on its way already: the held view may not yet show it.
-    if result.ok or result.status == 409:
-        watch_catalog.invalidate()
     return result
 
 

@@ -2819,7 +2819,7 @@
     // Until the server has said whether it holds the title, Download could ask for what it already has.
     if (d.download.answered === false && !cur.arrQuiet) return false;
     if (d.kind === 'movie') return true;
-    return (!d.sonarr_tracked || !!d.download_again) && !allHeld(d);
+    return (!d.show_tracked || !!d.download_again) && !allHeld(d);
   }
 
   function allHeld(d) {
@@ -3039,7 +3039,7 @@
       return;
     }
     var tv = d.kind !== 'movie';
-    if (k.tracked || (tv && d.sonarr_tracked && !d.download_again)) {
+    if (k.tracked || (tv && d.show_tracked && !d.download_again)) {
       actions.appendChild(statePill('dl-state--done', 'Already added', 'i-circle-check'));
       return;
     }
@@ -3787,7 +3787,7 @@
       });
     } else {
       d.seasons = data.seasons;
-      d.sonarr_tracked = data.sonarr_tracked;
+      d.show_tracked = data.show_tracked;
     }
     d.more_seasons = data.more_seasons;
     d.seasons_pending = data.seasons_pending;

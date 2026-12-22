@@ -192,7 +192,6 @@ def model(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _world(monkeypatch):
-    catalog.invalidate()
     _title_meta.clear_held()
     catalog.gate.reset()
     monkeypatch.setattr(_library, "_held", {})
@@ -207,8 +206,6 @@ def _world(monkeypatch):
     monkeypatch.setattr(answers, "CHECKERS", 1)
     monkeypatch.setattr(openai_client, "_refused_key", None)
     monkeypatch.setattr(openai_client, "_refused_at", 0.0)
-    yield
-    catalog.invalidate()
 
 
 @pytest.fixture

@@ -25,7 +25,7 @@ from mediaman.domain.library.seasons import SeasonState as PageSeasonState
 from mediaman.domain.library.seasons import ShowSeasons, Status, is_still_to_air
 from mediaman.shared.title_states import ACTION_DOWNLOADING, ACTION_QUEUED
 
-from ._arr import ArrView
+from ._view import DownloadView
 
 _COMING_IN = (
     QueueStatus.DOWNLOADING,
@@ -48,8 +48,8 @@ def _key(kind: str, tmdb_id: int) -> TitleKey:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class EngineView(ArrView):
-    """An ``ArrView`` that answers from the engine. ``caches`` stay empty."""
+class EngineView(DownloadView):
+    """A ``DownloadView`` that answers from the engine."""
 
     engine: Engine
     _states: dict[TitleKey, TitleState | None] = field(default_factory=dict)
@@ -118,7 +118,7 @@ class EngineView(ArrView):
         found = self.title_state(kind, tmdb_id)
         return found.progress if found is not None else None
 
-    def sonarr_tracked(self, tmdb_id: int) -> bool:
+    def show_tracked(self, tmdb_id: int) -> bool:
         return self.title_state("tv", tmdb_id) is not None
 
     def year(self, tmdb_id: int) -> int | None:

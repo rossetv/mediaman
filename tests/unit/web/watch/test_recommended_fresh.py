@@ -51,12 +51,9 @@ def clock(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _fresh_memo(monkeypatch):
-    catalog.invalidate()
     monkeypatch.setattr(_library, "_tvdb", {})
     monkeypatch.setattr(_library, "_held", {})
     monkeypatch.setattr(_library, "sync", True)
-    yield
-    catalog.invalidate()
 
 
 @pytest.fixture

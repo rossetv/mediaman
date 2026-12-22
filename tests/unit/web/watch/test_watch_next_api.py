@@ -36,7 +36,6 @@ NEXT = "/api/watch/next"
 
 @pytest.fixture(autouse=True)
 def _fresh_state(monkeypatch, tmp_path):
-    catalog.invalidate()
     disk_cache.init(tmp_path)
     monkeypatch.setattr(disk_cache, "sync", True)
     monkeypatch.setattr(disk_cache, "_failed", {})
@@ -44,8 +43,6 @@ def _fresh_state(monkeypatch, tmp_path):
     monkeypatch.setattr(_library, "_held", {})
     monkeypatch.setattr(_library, "sync", True)
     monkeypatch.setattr(next_api, "_held", {})
-    yield
-    catalog.invalidate()
 
 
 class _NoOpenAI:

@@ -34,7 +34,7 @@ def engine(monkeypatch):
 def test_a_lookup_that_leads_to_an_action_refuses_when_the_engine_just_failed(
     conn, engine, monkeypatch
 ):
-    shown = build_downloads_response(conn, KEY)["hero"]["id"]
+    shown = build_downloads_response(conn)["hero"]["id"]
 
     def fail(*_a, **_k):
         raise EngineError("down")
@@ -42,6 +42,6 @@ def test_a_lookup_that_leads_to_an_action_refuses_when_the_engine_just_failed(
     monkeypatch.setattr(engine, "queue", fail)
 
     with pytest.raises(HTTPException) as caught:
-        _lookup_dl_item(conn, KEY, shown)
+        _lookup_dl_item(conn, shown)
 
     assert caught.value.status_code == 503

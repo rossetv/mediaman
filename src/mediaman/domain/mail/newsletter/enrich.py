@@ -11,7 +11,7 @@ def _annotate_rec_download_states(rec_items: list[NewsletterRecItem]) -> None:
     """Annotate recommendation items in place with their download state (in_library, partial,
     downloading, needs_attention or queued); items without tmdb_id are skipped.
     """
-    view = catalog.held_arr_view()
+    view = catalog.download_view()
     for item in rec_items:
         tmdb_id = item.get("tmdb_id")
         if not tmdb_id:

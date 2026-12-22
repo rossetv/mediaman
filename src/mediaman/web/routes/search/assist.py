@@ -50,7 +50,7 @@ from mediaman.web.repository.watch_progress import continue_watching
 from mediaman.web.responses import not_found, rate_limited, respond_err, respond_ok
 from mediaman.web.routes._ids import TMDB_ID_MAX, RowId
 from mediaman.web.routes.watch.card_marks import CardMarks, card_marks, marked, scored, tmdb_ref
-from mediaman.web.routes.watch.catalog_api import _arr, held_fields
+from mediaman.web.routes.watch.catalog_api import held_fields
 from mediaman.web.routes.watch.pages import (
     can_download,
     play_href,
@@ -671,7 +671,7 @@ def _answer(
         )
     stored = _fetch(conn, user_id, kind, key)
     if stored is not None and not fresh:
-        return _done(request, conn, client, user_id, username, stored, base or stored)
+        return _done(conn, client, user_id, username, stored, base or stored)
     # After the kept answers, which cost nothing: only a new ask is refused.
     if (paused := _paused(conn)) is not None:
         return paused
@@ -786,14 +786,14 @@ def api_run(
         if partial:
             # What is checked already shows while the rest is; chips and other searches after.
             some = {"titles": partial, "chips": [], "instead": []}
-            shown = _shown(request, conn, client, username, some, some)
+            shown = _shown(conn, client, username, some, some)
             stage |= {k: shown[k] for k in ("owned", "others", "lead")}
         return respond_ok({"status": status, "run_id": run_id, **stage, **_left(conn, user_id)})
     stored = _fetch(conn, user_id, asked.kind, asked.key)
     if stored is None:
         return not_found()
     base = _fetch(conn, user_id, asked.kind, asked.base)
-    return _done(request, conn, client, user_id, username, stored, base or stored)
+    return _done(conn, client, user_id, username, stored, base or stored)
 
 
 @router.delete("/api/search/assist/runs/{run_id}")
@@ -810,7 +810,6 @@ def api_stop(run_id: RowId, username: str = Depends(get_current_user)) -> JSONRe
 
 
 def _done(
-    request: Request,
     conn: sqlite3.Connection,
     client: TmdbClient,
     user_id: int,
@@ -820,12 +819,11 @@ def _done(
 ) -> JSONResponse:
     """The stored answer as it stands now: what the library holds may have changed since, and
     so may the person's ratings. The chips are those of *base*, the answer before narrowing."""
-    shown = _shown(request, conn, client, username, stored, base)
+    shown = _shown(conn, client, username, stored, base)
     return respond_ok({**shown, **_left(conn, user_id)})
 
 
 def _shown(
-    request: Request,
     conn: sqlite3.Connection,
     client: TmdbClient,
     username: str,
@@ -834,7 +832,7 @@ def _shown(
 ) -> dict[str, Any]:
     libraries = lib.scanned_library_ids(conn)
     index = _index(conn, client)
-    arr = _arr(request, conn)
+    view = catalog.download_view()
     held = held_fields(conn, username, libraries)
     own = person_marks(conn, username)
     marks = card_marks(own, client)
@@ -857,7 +855,7 @@ def _shown(
             if (level := own.levels.get((t["media_type"], t["tmdb_id"]), 0)) != -2
         ]
         found = [
-            _card(t, index, arr, held, marks, anime_shows)
+            _card(t, index, view, held, marks, anime_shows)
             for _, t in sorted(kept, key=lambda k: k[0])
         ]
         return [c for c in found if c is not None]
@@ -904,7 +902,7 @@ def _placed(stored: dict[str, Any], listed: list[dict[str, object]]) -> dict[str
 def _card(
     title: dict[str, Any],
     index: catalog.LibraryIndex,
-    arr: catalog.ArrView,
+    view: catalog.DownloadView,
     held: Callable[[str | None], dict[str, object]],
     marks: CardMarks,
     anime_shows: Callable[[], frozenset[str]],
@@ -919,7 +917,7 @@ def _card(
             "vote_average": title["vote_average"],
         },
         index,
-        arr,
+        view,
     )
     if card is None:
         return None
@@ -1028,15 +1026,15 @@ def api_tonight_elsewhere(
     except catalog.TmdbUnavailable:
         shelves = []
     index = _index(conn, client)
-    arr = _arr(request, conn)
+    view = catalog.download_view()
     cards: dict[tuple[str, int], dict[str, object]] = {}
     picks: list[dict[str, object]] = []
     listed: list[dict[str, object]] = []
     pending = [(i, picks) for i in _picks(conn, username, own)] + [(i, listed) for i in shelves]
     catalog.hold_posters(client, [i for i, _ in pending])
-    catalog.prime_states(arr, [i for i, _ in pending])
+    catalog.prime_states(view, [i for i, _ in pending])
     for item, into in pending:
-        card = catalog.tmdb_card(item, index, arr)
+        card = catalog.tmdb_card(item, index, view)
         # Downloaded and on its way to the library is the library's already.
         if card is None or card["in_library"] or card.get("download_state") in _HELD:
             continue
@@ -1045,7 +1043,7 @@ def api_tonight_elsewhere(
             continue
         cards[key] = card
         into.append({"id": key[1], "media_type": key[0]})
-    can = can_download(conn, _secret(request))
+    can = can_download()
     marks = card_marks(own, client)
     found = tonight.elsewhere(
         client, picks, listed, _enjoyed(conn, user_id, plays, own.levels), minutes

@@ -4,7 +4,6 @@ download state."""
 
 from __future__ import annotations
 
-from ._arr import ArrView, arr_view, held_arr_view, invalidate
 from ._collection import film_collection
 from ._dedupe import LibraryIndex, SeenTitles, folder_year, library_ids, normalise_title
 from ._discover import (
@@ -56,6 +55,7 @@ from ._title_meta import (
     library_people,
     library_titles,
 )
+from ._view import DownloadView, download_view
 
 __all__ = [
     "GENRES",
@@ -66,8 +66,8 @@ __all__ = [
     "SHELVES",
     "SORTS",
     "TYPES",
-    "ArrView",
     "Coverage",
+    "DownloadView",
     "EngineView",
     "Genre",
     "LibraryIndex",
@@ -79,25 +79,23 @@ __all__ = [
     "TmdbDown",
     "TmdbUnavailable",
     "age",
-    "arr_view",
     "clear_library_index",
     "decades",
     "details",
     "discover_card",
     "discover_page",
     "discover_shelves",
+    "download_view",
     "explore_page",
     "fill_title_meta",
     "film_collection",
     "folder_year",
     "gate",
     "genre_posters",
-    "held_arr_view",
     "held_details",
     "held_shelves",
     "held_tmdb_id_for_tvdb",
     "hold_posters",
-    "invalidate",
     "library_href",
     "library_ids",
     "library_index",

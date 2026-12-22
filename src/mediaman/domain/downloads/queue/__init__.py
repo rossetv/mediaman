@@ -119,9 +119,7 @@ def _engine_response(engine: Engine | None, why: str = "") -> DownloadsResponse:
     }
 
 
-def build_downloads_response(
-    conn: sqlite3.Connection, secret_key: str, *, steady: bool = True
-) -> DownloadsResponse:
+def build_downloads_response(conn: sqlite3.Connection) -> DownloadsResponse:
     """The download queue: {"hero", "queue", "upcoming", "recent", "subtitle", "unreachable",
     "outage", "rate"}. While the engine cannot be asked, because downloads are switched off, it
     is starting or it cannot be read, the queue is empty and outage says why."""

@@ -121,7 +121,7 @@ def _card(data, key: TitleKey) -> dict:
 def test_on_the_queue_lists_the_engines_downloads_searches_coming_and_recent(conn, fake):
     ref = _fill(fake)
 
-    data = build_downloads_response(conn, KEY)
+    data = build_downloads_response(conn)
 
     film = data["hero"]
     assert film["id"] == f"engine:{ref}" and film["state"] == "downloading"
@@ -144,7 +144,7 @@ def test_on_a_whole_download_client_pause_is_told_as_an_outage_but_not_as_unreac
     _fill(fake)
     fake.pause_client()
 
-    data = build_downloads_response(conn, KEY)
+    data = build_downloads_response(conn)
 
     assert data["outage"] and data["unreachable"] == []
 
@@ -162,7 +162,7 @@ class _Down:
 def test_on_an_engine_that_cannot_be_read_gives_an_empty_queue_it_names(conn, on, monkeypatch):
     monkeypatch.setattr(current, "_published", [_Down()])
 
-    data = build_downloads_response(conn, KEY)
+    data = build_downloads_response(conn)
 
     assert data["hero"] is None and data["outage"] == ENGINE_DOWN and data["unreachable"]
 
@@ -171,11 +171,11 @@ def test_on_an_item_gone_while_the_download_client_is_paused_is_gone(conn, fake)
     _fill(fake)
     fake.pause_client()
 
-    assert jobs.find_item(build_downloads_response(conn, KEY), "engine:dl-999") is None
+    assert jobs.find_item(build_downloads_response(conn), "engine:dl-999") is None
 
 
 def test_on_while_starting_the_queue_is_empty_and_says_the_engine_is_starting(conn, on):
-    data = build_downloads_response(conn, KEY)
+    data = build_downloads_response(conn)
 
     assert data["hero"] is None and data["queue"] == [] and data["upcoming"] == []
     assert data["outage"] == current.STARTING
@@ -190,7 +190,7 @@ def test_with_downloads_switched_off_the_page_says_so_and_never_asks_the_engine(
     monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
     monkeypatch.setattr(current, "_published", [_Boom()])
 
-    data = build_downloads_response(conn, KEY)
+    data = build_downloads_response(conn)
 
     assert data["hero"] is None and data["queue"] == []
     assert data["outage"] == data["subtitle"] == current.DOWNLOADS_OFF
@@ -201,7 +201,7 @@ def test_with_downloads_switched_off_the_page_says_so_and_never_asks_the_engine(
 
 def test_on_the_strip_tells_the_engines_titles_by_name_and_id(conn, fake):
     _fill(fake)
-    data = build_downloads_response(conn, KEY)
+    data = build_downloads_response(conn)
 
     # Just after the film was imported, while it is told as ready.
     items = {i.tmdb_id: i for i in strip.collect(data, (), NOW + timedelta(seconds=30))}
@@ -222,7 +222,7 @@ def _notice(conn, kind, *, title="Ember Coast"):
 
 
 def _film_on_the_page_and_row(conn):
-    data = build_downloads_response(conn, KEY)
+    data = build_downloads_response(conn)
     card = _card(data, FILM)
     (item,) = [i for i in strip.collect(data, (), LATER) if i.tmdb_id == FILM.tmdb_id]
     return card, item
@@ -259,7 +259,7 @@ def test_only_a_download_held_for_want_of_room_is_told_as_waiting_for_space(
     ref = _fill(fake)
     fake.hold(ref, reason)
 
-    card = _card(build_downloads_response(conn, KEY), FILM)
+    card = _card(build_downloads_response(conn), FILM)
 
     assert card.get("space") == space
     assert card["state"] == ("almost_ready" if space else "needs_attention")
@@ -270,7 +270,7 @@ def test_only_a_download_held_for_want_of_room_is_told_as_waiting_for_space(
 
 def test_on_abandon_stops_wanting_only_the_chosen_stuck_season(conn, fake):
     _fill(fake)
-    item = jobs.find_item(build_downloads_response(conn, KEY), f"engine:search-tv-{SHOW.tmdb_id}")
+    item = jobs.find_item(build_downloads_response(conn), f"engine:search-tv-{SHOW.tmdb_id}")
 
     done = jobs.cancel_item(conn, item, user="admin", via="web", seasons=[1])
 
@@ -282,7 +282,7 @@ def test_on_abandon_stops_wanting_only_the_chosen_stuck_season(conn, fake):
 def test_on_abandon_refuses_a_season_that_is_not_stuck(conn, fake):
     _one_season_held(fake)
     fake.advance(LATER - NOW)
-    item = jobs.find_item(build_downloads_response(conn, KEY), f"engine:search-tv-{SHOW.tmdb_id}")
+    item = jobs.find_item(build_downloads_response(conn), f"engine:search-tv-{SHOW.tmdb_id}")
 
     with pytest.raises(jobs.JobError) as refused:
         jobs.cancel_item(conn, item, user="admin", via="web", seasons=[1])
@@ -295,7 +295,7 @@ def test_on_try_again_has_the_engine_fetch_another_copy_of_one_that_needs_a_pers
     ref = _fill(fake)
     fake.offer(_release(FILM, "Ember.Coast.Other.1080p"))
     fake.hold(ref, "the download is broken")
-    card = _card(build_downloads_response(conn, KEY), FILM)
+    card = _card(build_downloads_response(conn), FILM)
     assert card["state"] == "needs_attention" and card["stopped"] == TRY_ANOTHER
     assert card["attention_hint"] == ""
 
@@ -308,7 +308,7 @@ def test_on_try_again_has_the_engine_fetch_another_copy_of_one_that_needs_a_pers
 def test_on_resume_goes_on_with_a_download_paused_by_itself(conn, fake):
     ref = _fill(fake)
     fake.pause(ref)
-    card = _card(build_downloads_response(conn, KEY), FILM)
+    card = _card(build_downloads_response(conn), FILM)
 
     jobs.resume_item(card)
 
@@ -316,7 +316,7 @@ def test_on_resume_goes_on_with_a_download_paused_by_itself(conn, fake):
 
 
 def test_on_while_starting_an_action_answers_that_the_engine_is_starting(conn, on):
-    payload = build_downloads_response(conn, KEY)
+    payload = build_downloads_response(conn)
 
     with pytest.raises(jobs.JobError) as refused:
         jobs.find_item(payload, "engine:dl-1")
@@ -334,7 +334,7 @@ def test_on_coming_up_reads_the_engines_calendar(conn, fake):
     fake.add_title(SOON)
     fake.add_title(SHOW)
 
-    found = coming_up.soon(conn, KEY, today=NOW.date())
+    found = coming_up.soon(today=NOW.date())
 
     assert [(c.kind, c.tmdb_id, c.date, c.season, c.episode) for c in found] == [
         ("tv", SHOW.tmdb_id, "2026-12-09", 1, 1),
@@ -346,29 +346,29 @@ def test_on_a_calendar_that_cannot_be_read_is_asked_again_soon(conn, on, monkeyp
     monkeypatch.setattr(current, "_published", [_Down()])
     clock = [0.0]
 
-    assert coming_up.soon(conn, KEY, today=NOW.date(), clock=lambda: clock[0]) == []
+    assert coming_up.soon(today=NOW.date(), clock=lambda: clock[0]) == []
     fake = FakeEngine(now=NOW)
     fake.know_movie(SOON.tmdb_id, "Far Lantern", year=2027, release_date=date(2026, 12, 20))
     fake.add_title(SOON)
     current.publish(fake)
     clock[0] = coming_up.RETRY_S + 1
 
-    assert coming_up.soon(conn, KEY, today=NOW.date(), clock=lambda: clock[0])
+    assert coming_up.soon(today=NOW.date(), clock=lambda: clock[0])
 
 
 def test_on_while_starting_coming_up_is_empty_and_asked_again_soon(conn, on):
     clock = [0.0]
 
-    assert coming_up.soon(conn, KEY, today=NOW.date(), clock=lambda: clock[0]) == []
+    assert coming_up.soon(today=NOW.date(), clock=lambda: clock[0]) == []
     fake = FakeEngine(now=NOW)
     fake.know_movie(SOON.tmdb_id, "Far Lantern", year=2027, release_date=date(2026, 12, 20))
     fake.add_title(SOON)
     current.publish(fake)
     clock[0] = coming_up.RETRY_S + 1
 
-    assert [
-        c.tmdb_id for c in coming_up.soon(conn, KEY, today=NOW.date(), clock=lambda: clock[0])
-    ] == [SOON.tmdb_id]
+    assert [c.tmdb_id for c in coming_up.soon(today=NOW.date(), clock=lambda: clock[0])] == [
+        SOON.tmdb_id
+    ]
 
 
 # --- The ready mail -----------------------------------------------------------------------
@@ -490,6 +490,6 @@ def test_a_film_out_today_is_still_looked_for_not_coming_up(conn, fake):
     fake.advance(timedelta(hours=2))
 
     assert [c["tmdb_id"] for c in engine_cards(fake, NOW.date())] == [SOON.tmdb_id]
-    data = build_downloads_response(conn, KEY)
+    data = build_downloads_response(conn)
     assert _card(data, SOON)["state"] == "searching"
     assert data["upcoming"] == []

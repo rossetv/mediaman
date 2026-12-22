@@ -39,7 +39,6 @@ from mediaman.domain.engine.api import (
     TitleKey,
     UnknownTitle,
 )
-from mediaman.domain.library import catalog as watch_catalog
 from mediaman.domain.library.metadata.plex_stream import get_stream_manager
 from mediaman.domain.library.metadata.plex_watch import PlexError, PlexItem, SubtitleFound
 from mediaman.domain.media_actions import swap as swaps
@@ -728,5 +727,4 @@ def _asked(
             f"Asked for a copy of '{name}' with {LANGUAGES[body.language]} audio by {username}",
             actor=username,
         )
-    watch_catalog.invalidate()
     return respond_ok({"copies": _copies(conn, username, item, audio)})
