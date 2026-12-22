@@ -1331,7 +1331,7 @@
             (w.free_bytes > w.keep_free_bytes ? 'barely more than' : 'no more than') + ' the ' + nb(size(w.keep_free_bytes)) +
             // A disk held for today counts nothing as reclaimable, whatever is on it.
             ' the disk keeps free, and nothing there ' + (w.reclaimable_bytes || w.held_by === 'limit' ? 'can be evicted for it now.' : 'is reclaimable.'),
-          more: keptOn(d), link: ['See what is kept', '/?all=library&type=kept'] };
+          more: keptOn(n.disk), link: ['See what is kept', '/?all=library&type=kept'] };
       case 'limit':
         var day = nb(n.allow_gb + ' GB');
         var needs = title ? ' ' + title + ' needs ' + nb(size(n.need_bytes)) + ' there' : '';

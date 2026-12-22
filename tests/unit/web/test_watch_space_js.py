@@ -144,6 +144,11 @@ def test_a_wait_on_a_disk_held_for_today_does_not_say_nothing_there_is_reclaimab
     assert "is waiting for space" in out and "is reclaimable" not in out
 
 
+def test_a_wait_says_what_is_kept_on_a_disk_that_has_a_name():
+    out = _run("waitingWhileHeld")
+    assert "on TV & Anime" in out and "2 shows there are kept." in out
+
+
 def test_allow_posts_the_disk_and_its_answer_stays_once_the_limit_has_gone():
     out = _run("allow")
     assert "Allow 250 GB more today" in out["before"][0]

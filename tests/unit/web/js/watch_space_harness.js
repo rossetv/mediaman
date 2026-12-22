@@ -523,7 +523,7 @@ const scenarios = {
   async waitingWhileHeld() {
     const p = await page((s) => {
       Object.assign(s.stats.storage.disks[1], { held_by: 'limit', reclaimable_bytes: 0 });
-      s.stats.notices = [{ kind: 'waiting', tabs: ['storage'], disk: s.stats.storage.disks[1].key, title: 'The Hollow Archive', need_bytes: 33 * GB }];
+      s.stats.notices = [{ kind: 'waiting', tabs: ['storage'], disk: s.stats.storage.disks[1].key, name: 'TV & Anime', title: 'The Hollow Archive', need_bytes: 33 * GB }];
     });
     await p.open();
     return p.notices('storage')[0];
