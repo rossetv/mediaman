@@ -511,13 +511,11 @@ def _days(count: int) -> str:
 
 def _libraries(libraries: tuple[LibraryFacts, ...]) -> list[Problem]:
     in_use = {lib.kind for lib in libraries if lib.folder}
-    # A disk that has not answered may yet, so it counts for nothing here: only when no
-    # library folder answers at all is that told as more than a warning.
     waiting = ("folder_slow", "folder_checking")
     troubled = {lib.kind for lib in libraries if lib.folder and lib.trouble not in (None, *waiting)}
     silent = {lib.kind for lib in libraries if lib.folder and lib.trouble in waiting}
-    # Nothing can be filed once every library in use is in some trouble.
-    level: Level = "stop" if in_use <= troubled else "warn"
+    # Nothing can be filed once every library in use is in some trouble, of whatever kind.
+    level: Level = "stop" if in_use <= troubled | silent else "warn"
     by_code: dict[str, list[LibraryFacts]] = {}
     for lib in libraries:
         if lib.folder and lib.trouble:
@@ -552,6 +550,7 @@ def _libraries(libraries: tuple[LibraryFacts, ...]) -> list[Problem]:
         }[code]
         stops = level
         if code == "folder_slow":
+            # A disk may yet answer: it stops only when no library folder answers at all.
             stops = "stop" if in_use <= silent else "warn"
         elif code == "folder_checking":
             stops = "warn"

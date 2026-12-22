@@ -425,11 +425,18 @@
     };
   }
 
+  /* Whether a disk that has not answered may yet take what *p* says cannot be filed. */
+  function mayAnswer(p, data) {
+    return p.code === 'folder_slow' || (p.at === 'file' && (data.problems || []).some(function (q) {
+      return q.code === 'folder_slow' || q.code === 'folder_checking';
+    }));
+  }
+
   /* The line above a lead's title. */
   function lead(p, data) {
     if (p.code === 'folder_checking') return ['care', 'Still checking'];
     // A disk may yet answer, so it is not said that nothing can download.
-    if (p.code === 'folder_slow' && p.level === 'stop') return ['care', 'Needs a look'];
+    if (p.level === 'stop' && mayAnswer(p, data)) return ['care', 'Needs a look'];
     if (p.level === 'setup') return ['go', 'Not ready yet'];
     if (p.level === 'warn') return ['care', 'Downloading works, but'];
     if (p.level !== 'stop') return ['care', 'Needs a look'];
@@ -451,7 +458,8 @@
     var words = make(p, data, opts || {});
     return Object.assign({
       text: '', todo: '', brief: '', short: '', nav: words.title, form: null, acts: [], to: placeOf(p),
-      tone: p.code === 'folder_slow' ? 'care' : p.level === 'stop' ? 'bad' : p.level === 'warn' ? 'care' : 'off',
+      tone: p.level === 'stop' ? (mayAnswer(p, data) ? 'care' : 'bad')
+        : p.code === 'folder_slow' || p.level === 'warn' ? 'care' : 'off',
       lead: lead(p, data)
     }, words);
   }

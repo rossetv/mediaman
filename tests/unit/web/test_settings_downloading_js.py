@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from mediaman.domain.engine.problems import CODES, Facts, LibraryFacts, judge
+from mediaman.domain.engine.problems import CODES, Facts, LibraryFacts, judge, state
 
 HARNESS = Path(__file__).parent / "js" / "settings_downloading_harness.js"
 
@@ -273,16 +273,20 @@ def test_a_saved_field_that_was_not_checked_is_said_to_be(seen) -> None:
 WORDS = Path(__file__).parents[3] / "src/mediaman/web/static/js/settings/downloading/words.js"
 
 
-def _headline(found) -> str:
-    """The line the card puts above its title for *found*, the page's own."""
+def _headline(found, *others) -> str:
+    """The line the card puts above its title for *found*, the page's own, beside *others*."""
     script = (
         "global.window = global; require(process.argv[1]);"
         "const W = MM.settings.downloadingWords;"
-        "console.log(W.problem(JSON.parse(process.argv[2]), {}).lead[1])"
+        "const all = JSON.parse(process.argv[2]);"
+        "console.log(W.problem(all[0], {problems: all}).lead[1])"
     )
-    problem = {"code": found.code, "level": found.level, "kinds": list(found.kinds)}
+    problems = [
+        {"code": p.code, "level": p.level, "at": p.at, "kinds": list(p.kinds)}
+        for p in (found, *others)
+    ]
     result = subprocess.run(
-        ["node", "-e", script, str(WORDS), json.dumps(problem)],
+        ["node", "-e", script, str(WORDS), json.dumps(problems)],
         capture_output=True,
         text=True,
         check=True,
@@ -303,3 +307,16 @@ def test_with_no_library_folder_answering_the_card_does_not_say_downloading_work
     [found] = judge(Facts("on", datetime(2026, 1, 1, tzinfo=UTC), libraries=libraries))
 
     assert _headline(found) == headline
+
+
+@pytest.mark.parametrize("tv", ["folder_slow", "folder_checking"])
+def test_with_every_library_stuck_for_one_reason_or_another_the_card_says_needs_a_look(tv):
+    libraries = (
+        LibraryFacts("movie", "/media/films", "folder_missing", "/media/films"),
+        LibraryFacts("tv", "/media/tv", tv, "/media/tv"),
+    )
+    facts = Facts("on", datetime(2026, 1, 1, tzinfo=UTC), libraries=libraries)
+    found = judge(facts)
+
+    assert state(facts, found) == "stop"
+    assert _headline(*found) == "Needs a look"
