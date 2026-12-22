@@ -24,7 +24,12 @@ from typing import NamedTuple
 from mediaman.domain.engine.importing.cleanup import INCOMING
 from mediaman.platform.http import SafeHTTPError
 
-from .base import DownloadClientError, DownloadLoginError, DownloadRefusedError
+from .base import (
+    DownloadClientError,
+    DownloadLoginError,
+    DownloadNoAnswerError,
+    DownloadRefusedError,
+)
 from .nzbget import RENAME_OPTION, NzbgetClient, renames
 from .path_mapping import PathMapper
 
@@ -34,6 +39,8 @@ logger = logging.getLogger(__name__)
 Option = tuple[str, str]
 
 _LOCK = threading.Lock()
+#: The settings before a save, and as sent, while that save may have left the file broken off.
+_unsettled: tuple[list[Option], list[Option]] | None = None
 #: How long a restarted NZBGet is given to come back with the change.
 _COME_BACK_SECONDS = 30
 #: How long a restarted NZBGet is watched for a pause: it replays its scheduled tasks only once it
@@ -47,8 +54,17 @@ _READ_SECONDS = 5
 _MIN_VERSION = (25, 4)
 _PAUSES = ("DownloadPaused", "PostPaused", "ScanPaused")
 #: Written as a comment ahead of the new lines: NZBGet appends them straight after the file's
-#: last line, and would lose the first in a comment that ends without a line break.
-_COMMENT: Option = ("# saved by mediaman", "")
+#: last line, which may be a comment, or spaces alone, that ends without a line break.
+_COMMENT: Option = ("\n# saved by mediaman", "")
+#: Saved over a file broken off inside a name. NZBGet keeps a line with no "=" but does not list
+#: it, and pauses over it at each start. The first makes an option of it, one that a save without
+#: it takes out; the second, once listed, shows that the first was written whole.
+_MENDING: list[Option] = [(":", ""), ("mediaman:", "")]
+#: What an earlier save can have left as an option: the comment joined to a last line of spaces,
+#: which NZBGet does not know and pauses over, and the two above.
+_LEFTOVERS = frozenset({"# saved by mediaman", ":", "mediaman:"})
+#: What Docker images can have NZBGet start with, whatever its settings file says.
+_START_OPTIONS = frozenset({"controlusername", "controlpassword"})
 _CATEGORY_LINE = re.compile(r"category(\d+)\.", re.IGNORECASE)
 #: What a new name or folder may not hold: control characters, what NZBGet cannot send back,
 #: and the ``${`` it expands.
@@ -65,6 +81,8 @@ class SetupNotDone(Exception):
     ``nzbget_busy``: something is downloading or being unpacked;
     ``nzbget_paused``: NZBGet is paused, and a restart would end the pause;
     ``nzbget_unloaded``: a user name or password was saved that NZBGet has not loaded;
+    ``nzbget_start_options``: NZBGet runs with another login than its file holds, most likely
+    given to it as it starts, which no restart ends;
     ``nzbget_refused``: the file cannot be saved back unchanged, or NZBGet did not save it;
 
     ``nzbget_changed``: someone else saved the settings meanwhile; theirs are left as they are;
@@ -175,16 +193,18 @@ def _change(
         try:
             check_version(client)
             _check_idle(client)
-            before = _load(client)
+            _settle(client)
+            read = _load(client)
+            before = [option for option in read if option[0].strip() not in _LEFTOVERS]
             running = _options(client, "config")
             change = plan(before, running)
             if change is None:
                 return False
-            if any(value == "***" for _, value in before):
+            if any(value == "***" for _, value in read):
                 raise _login()
-            if change.options != before:
+            if change.options != read:
                 _check_goes_back_unchanged(client, before, running)
-                _write(client, before, change.options)
+                _write(client, read, before, change.options)
         except DownloadClientError as exc:
             if isinstance(exc, DownloadLoginError):
                 raise _login() from None
@@ -279,21 +299,30 @@ def _check_goes_back_unchanged(
             "or do it by hand."
         )
     loaded = {name.lower(): value for name, value in running}
-    if any(
-        ("password" in name.lower() or "username" in name.lower())
-        and loaded.get(name.lower()) != value
+    unlike = {
+        name.lower()
         for name, value in options
-    ):
+        if ("password" in name.lower() or "username" in name.lower())
+        and loaded.get(name.lower()) != value
+    }
+    if unlike - _START_OPTIONS:
         raise SetupNotDone(
             "nzbget_unloaded",
             "NZBGet has saved settings it has not loaded yet. Restart NZBGet, then try again, "
             "or do it by hand.",
         )
+    if unlike:
+        raise SetupNotDone(
+            "nzbget_start_options",
+            "NZBGet runs with another login than its settings file holds, as it does when Docker "
+            "gives it one. mediaman leaves such a file alone. Do it by hand.",
+        )
 
 
 def _holds_non_ascii(client: NzbgetClient) -> bool:
     """Whether the settings file holds anything but plain ASCII, which alone is sure to go
-    back as it is. NZBGet reads a byte that is not ASCII together with those after it, so the
+    back as it is: NZBGet lists the one byte of a Latin-1 "é" and the two of a UTF-8 one alike.
+    It reads a byte that is not ASCII together with those after it, so the
     text may decode to anything, ASCII too; in the reply as it is sent, though, each is a
     ``\\u`` escape or a byte of its own. Bytes it drops at the very end of a value cannot be
     seen."""
@@ -352,7 +381,7 @@ def _new_lines(options: list[Option], wanted: Mapping[str, str]) -> tuple[list[s
 
 def _save(client: NzbgetClient, options: list[Option]) -> None:
     """Raises DownloadClientError unless NZBGet says it wrote the file."""
-    entries = [{"Name": name, "Value": value} for name, value in [_COMMENT, *options]]
+    entries = [{"Name": name, "Value": value} for name, value in options]
     # NZBGet keeps one byte of a "\u00e9", so text goes as UTF-8, and it reads the two
     # fields of an entry by position: Name, then Value.
     body = json.dumps({"method": "saveconfig", "params": [entries]}, ensure_ascii=False)
@@ -360,45 +389,78 @@ def _save(client: NzbgetClient, options: list[Option]) -> None:
         raise DownloadRefusedError("NZBGet did not run saveconfig")
 
 
-def _write(client: NzbgetClient, before: list[Option], sent: list[Option]) -> None:
-    """Save *sent* and read it back; put *before* back if the save left the file damaged."""
+def _settle(client: NzbgetClient) -> None:
+    """Put back what an earlier save may have left broken off, before anything is made of it."""
+    global _unsettled
+    if _unsettled is None:
+        return
+    before, sent = _unsettled
+    found = _read_back(client)
+    if not found:
+        raise _unsure()
+    # Equal to *before* it may still end in a piece of a name, which is not listed.
+    if found != sent and (_shortened(found, before) or _shortened(found, sent)):
+        _put_back(client, before)
+    _unsettled = None
+
+
+def _write(
+    client: NzbgetClient, read: list[Option], before: list[Option], sent: list[Option]
+) -> None:
+    """Save *sent* over the file that holds *read*, and read it back; put *before* back if the
+    save left the file broken off."""
+    global _unsettled
     # A save from NZBGet's own page, or a download, may have arrived since the file was read.
     _check_idle(client)
-    if _load(client) != before:
+    if _load(client) != read:
         raise _changed(
             "NZBGet's settings were saved by someone else just now, so nothing was changed. "
             "Try again."
         )
     failure: DownloadClientError | None = None
+    _unsettled = before, sent
     try:
-        _save(client, sent)
+        _save(client, [_COMMENT, *sent])
     except DownloadClientError as exc:
         failure = exc
     after = _read_back(client)
+    if after is None:
+        raise _unsure()
     if after == sent:  # written, whether or not the answer arrived
+        _unsettled = None
         return
-    if after == before:
+    if after == read and failure and not isinstance(failure, DownloadNoAnswerError):
+        _unsettled = None
         if isinstance(failure, DownloadLoginError):
             raise _login()
         raise _refused(
             "NZBGet did not save the change, so nothing was changed. Check that NZBGet may "
             "write its settings file."
         )
-    if after is None:
-        raise _unsure()
-    if after and not _cut_inside_an_option(after, sent):
+    if after and after != read and not _shortened(after, sent):
+        _unsettled = None
         raise _changed(
             "NZBGet's settings are not as mediaman saved them, perhaps because someone else "
             "changed them, so they were left as they are. Check them in NZBGet."
         )
     # NZBGet is not restarted: it goes on with the settings it has in memory.
+    _put_back(client, before)
+    _unsettled = None
+    raise _refused(
+        "NZBGet did not save the settings as they were sent, so they were put back as they "
+        "were. Check that its disk is not full."
+    )
+
+
+def _put_back(client: NzbgetClient, options: list[Option]) -> None:
+    """Save *options* over a file that was broken off, leaving nothing of the break."""
     with contextlib.suppress(DownloadClientError):
-        _save(client, before)
-    if _read_back(client) == before:
-        raise _refused(
-            "NZBGet did not save the settings as they were sent, so they were put back as they "
-            "were."
-        )
+        _save(client, [*_MENDING, *options])
+    if _MENDING[-1] in (_read_back(client) or []):
+        with contextlib.suppress(DownloadClientError):
+            _save(client, options)
+        if _read_back(client) == options:
+            return
     raise _unsure()
 
 
@@ -406,8 +468,9 @@ def _unsure() -> SetupNotDone:
     logger.error("NZBGet's settings may be damaged after saving them")
     return SetupNotDone(
         "nzbget_unsure",
-        "NZBGet may not have saved its settings properly. Open its Settings and check them "
-        "before you restart it.",
+        "NZBGet may not have saved its settings properly, perhaps for want of disk space. Try "
+        "again, which puts them back first, or open its Settings and check them before you "
+        "restart it.",
     )
 
 
@@ -426,18 +489,17 @@ def _read_back(client: NzbgetClient) -> list[Option] | None:
         time.sleep(1)
 
 
-def _cut_inside_an_option(found: list[Option], sent: list[Option]) -> bool:
-    """Whether *found* is *sent* broken off part way through a value. Broken off between two
-    options it may as well be someone's own change."""
-    if not 0 < len(found) <= len(sent):
+def _shortened(found: list[Option], whole: list[Option]) -> bool:
+    """Whether *found* is what NZBGet lists of a file of *whole* broken off somewhere."""
+    if not 0 < len(found) <= len(whole):
         return False
     last = len(found) - 1
     name, value = found[last]
+    # The first byte alone of an accented letter is listed as another letter.
+    if value and not value[-1].isascii():
+        value = value[:-1]
     return (
-        found[:last] == sent[:last]
-        and name == sent[last][0]
-        and value != sent[last][1]
-        and sent[last][1].startswith(value)
+        found[:last] == whole[:last] and name == whole[last][0] and whole[last][1].startswith(value)
     )
 
 

@@ -16,7 +16,7 @@ from mediaman.domain.engine.clients.nzbget_setup import (
     stop_renaming,
 )
 
-SECRETS = ("news-stand-in", "control-stand-in", "token-stand-in")
+SECRETS = ("news-stand-in", "control-stand-in", "token-stand-in", "start-stand-in")
 
 #: An option in every kind of line NZBGet may hold, and a last line with no line break.
 CONFIG = (
@@ -39,7 +39,7 @@ CONFIG = (
 WANTED = {"mm-tv": "/srv/médias/tv/.mediaman-incoming/mm-tv"}
 
 ADDED = (
-    "# saved by mediaman=\n"
+    "\n# saved by mediaman=\n"
     "Category2.Name=mm-tv\n"
     "Category2.DestDir=/srv/médias/tv/.mediaman-incoming/mm-tv\n"
 ).encode()
@@ -112,6 +112,8 @@ class StandInNzbget:
         self.version = "26.3"
         #: Options NZBGet has a value of its own for while its file has none.
         self.defaults = {b"RenameAfterUnpack": b"yes"}
+        #: Options given on its command line, which count over the file at every start.
+        self.start_options: dict[bytes, bytes] = {}
         #: Flags of ``status`` set after a restart, by a scheduled task, a bad setting or a
         #: person, and how many reads of the status come first.
         self.pauses_on_start: tuple[str, ...] = ()
@@ -142,7 +144,12 @@ class StandInNzbget:
         own = {name.lower(): name for name in options}
         for name, value in _trimmed_options(self.file, b"\r"):
             options[own.get(name.lower(), name)] = value
-        return list(options.items())
+        return list((options | self.start_options).items())
+
+    def errors(self) -> list[bytes]:
+        """The lines it cannot read, over which it pauses everything at each start."""
+        lines = [x for x in self.file.split(b"\n") if x.strip(b" ") and not x.startswith(b"#")]
+        return [x for x in lines if not re.match(rb"([\w.]+|[^=]*:[^=]*)=", x)]
 
     def after(self, method, change):
         """Run *change* once, right after the first *method* call has been answered."""
@@ -199,6 +206,8 @@ class StandInNzbget:
         assert method == "reload", method
         self._running = self._start()
         self.status = dict.fromkeys(self.status, 0)
+        if self.errors():
+            self.status |= dict.fromkeys(("DownloadPaused", "PostPaused", "ScanPaused"), True)
         self._reads_to_pause = self.pause_after_reads
         self._down = 10**6 if self.down_for is None else self.down_for
         return self._reply(b"true")
@@ -259,6 +268,7 @@ class _Clock:
 def clock(monkeypatch):
     fake = _Clock()
     monkeypatch.setattr(nzbget_setup, "time", fake)
+    monkeypatch.setattr(nzbget_setup, "_unsettled", None)
     return fake
 
 
@@ -450,23 +460,75 @@ def _damaged_once(nzbget, damage):
     nzbget.damage = first
 
 
-def test_a_save_cut_inside_an_option_is_put_back_without_a_restart(client, nzbget):
-    _damaged_once(nzbget, lambda data: data[: data.index(b"/srv/m") + 3])
+@pytest.mark.parametrize(
+    "cut",
+    [
+        b"Category2.DestDir=/srv/m\xc3",
+        b"Category2.DestDir=/sr",
+        b"\nCategory2.Name=mm-tv\n",
+        b"\nCategory2.Name=mm-tv\nCategory2.De",
+        b"saved by mediaman=\nCateg",
+        b"saved by med",
+        b"\nControlPassword=control-stand-in\n",
+        b"\nControlPassword=control-st",
+    ],
+    ids=[
+        "inside a letter",
+        "inside a value",
+        "between two options",
+        "inside a name",
+        "inside the first new name",
+        "inside the comment",
+        "between two old options",
+        "inside an old value",
+    ],
+)
+def test_a_save_cut_short_is_put_back_with_no_trace_and_no_restart(client, nzbget, cut):
+    _damaged_once(nzbget, lambda data: data[: data.index(cut) + len(cut)])
 
     error = refusal(client)
 
     assert error.code == "nzbget_refused" and "put back" in str(error)
     assert _trimmed_options(nzbget.file, b"\n") == _trimmed_options(CONFIG, b"\n")
     assert "reload" not in nzbget.methods
+    assert nzbget.errors() == []
+
+    assert add_categories(client, WANTED) == ["mm-tv"]
 
 
-def test_options_missing_from_the_end_may_be_someones_and_are_left(client, nzbget):
-    _damaged_once(nzbget, lambda data: data[: data.index(b"Category2.DestDir")])
+def test_a_cut_that_cannot_be_mended_is_mended_by_the_next_press_that_can(client, nzbget):
+    room = len(CONFIG) + len(b"\n# saved by mediaman=\nCateg")
+    nzbget.damage = lambda data: data[:room]
 
-    assert refusal(client).code == "nzbget_changed"
-    assert nzbget.methods.count("saveconfig") == 1
-    assert b"Category2.DestDir" not in nzbget.file
+    for _press in range(2):
+        assert refusal(client).code == "nzbget_unsure"
     assert "reload" not in nzbget.methods
+
+    nzbget.damage = lambda data: data
+    assert add_categories(client, WANTED) == ["mm-tv"]
+    assert nzbget.errors() == []
+
+
+def test_a_cut_not_seen_for_nzbgets_silence_is_put_back_before_any_restart(client, nzbget):
+    _holds(nzbget, CONFIG.replace(b"\nDestDir=", b"\nRenameAfterUnpack=yes\nDestDir="))
+    _damaged_once(nzbget, lambda data: data[: data.index(b"ControlUsername")])
+    nzbget.after("saveconfig", lambda: setattr(nzbget, "_down", 10**6))
+    assert refused(lambda: stop_renaming(client)).code == "nzbget_unsure"
+    nzbget._down = 0
+
+    assert stop_renaming(client) is True
+
+    assert set(_trimmed_options(CONFIG, b"\n")) < set(_trimmed_options(nzbget.file, b"\n"))
+
+
+def test_settings_someone_mended_after_a_cut_are_left_as_theirs(client, nzbget):
+    nzbget.after("saveconfig", lambda: setattr(nzbget, "_down", 10**6))
+    assert refusal(client).code == "nzbget_unsure"
+    nzbget._down = 0
+    _holds(nzbget, theirs := CONFIG.replace(b"news.example", b"other.example"))
+
+    assert add_categories(client, WANTED) == ["mm-tv"]
+    assert nzbget.file == theirs + ADDED
 
 
 def test_nzbget_silent_after_the_save_is_written_to_no_more(client, nzbget):
@@ -569,6 +631,24 @@ def test_a_login_saved_but_not_loaded_is_not_saved_over(client, nzbget, name):
     assert "saveconfig" not in nzbget.methods
 
 
+@pytest.mark.parametrize("name", [b"ControlUsername", b"ControlPassword"])
+def test_a_login_from_nzbgets_start_options_is_named_and_not_written(client, nzbget, name):
+    nzbget.start_options = {name: b"start-stand-in"}
+    nzbget._running = nzbget._start()
+
+    assert refusal(client).code == "nzbget_start_options"
+    assert nzbget.file == CONFIG
+    assert not {"saveconfig", "reload"} & set(nzbget.methods)
+
+
+def test_a_password_not_loaded_is_told_before_a_login_from_the_start_options(client, nzbget):
+    nzbget.start_options = {b"ControlPassword": b"start-stand-in"}
+    nzbget._running = nzbget._start()
+    nzbget.file = CONFIG.replace(b"Server1.Password=", b"Server1.Password=changed-")
+
+    assert refusal(client).code == "nzbget_unloaded"
+
+
 @pytest.mark.parametrize(
     "version", ["25.3", "21.1", "16.4", "25.4-testing-20250101", "testing", ""]
 )
@@ -635,7 +715,7 @@ def test_nzbget_not_back_within_thirty_seconds_is_said_with_the_file_saved(clien
 # --- the renaming after unpacking ---
 
 RENAMING = CONFIG.replace(b"\nDestDir=", b"\nrenameafterunpack=Yes\nDestDir=")
-SAVED = b"# saved by mediaman=\n"
+SAVED = b"\n# saved by mediaman=\n"
 
 
 def _holds(nzbget, data: bytes) -> None:
@@ -710,6 +790,32 @@ def test_a_restart_that_leaves_the_renaming_on_is_not_taken_as_done(client, nzbg
 
     assert refused(lambda: stop_renaming(client)).code == "nzbget_not_back"
     assert b"RenameAfterUnpack=no\n" in nzbget.file
+
+
+# --- a last line of spaces alone, with no line break ---
+
+CHANGES = [lambda client: add_categories(client, {"mm-tv": "/srv/tv"}), stop_renaming]
+
+
+@pytest.mark.parametrize("change", CHANGES, ids=["add", "stop renaming"])
+def test_the_new_lines_stay_apart_from_a_last_line_of_spaces(client, nzbget, change):
+    _holds(nzbget, CONFIG + b"\n   ")
+
+    assert change(client)
+
+    assert nzbget.file.startswith(CONFIG + b"\n   " + SAVED)
+    assert nzbget.errors() == []
+
+
+@pytest.mark.parametrize("change", CHANGES, ids=["add", "stop renaming"])
+def test_a_comment_of_ours_joined_to_such_a_line_is_taken_out(client, nzbget, change):
+    ours = b"RenameAfterUnpack=no\nCategory2.Name=mm-tv\nCategory2.DestDir=/srv/tv\n"
+    nzbget.file = CONFIG + b"\n   # saved by mediaman=\n" + ours
+
+    assert change(client)
+
+    assert nzbget.errors() == []
+    assert ours in nzbget.file
 
 
 def test_no_value_of_a_setting_is_logged(client, nzbget, caplog):
