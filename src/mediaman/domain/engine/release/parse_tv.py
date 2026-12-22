@@ -489,6 +489,11 @@ _BATCH_WORDS = frozenset(
     {"batch", "end", "fin", "dualaudio", "completed", "final", "finale", "tv", "ova", "ovas"}
     | {"oad", "special", "specials", "uncensored", "raw", "hi10", "hi10p", "hi444pp"}
 )
+# Tags that open a title's compound too rarely to count: after one, a hyphen leads to the group.
+_NEVER_IN_TITLE = frozenset(
+    {"completed", "batch", "dubbed", "uncensored", "remux", "bluray", "bdrip", "dvdrip", "hdtv"}
+    | {"web", "webdl", "webrip"}
+)
 _REPEATED_EPISODE = re.compile(r"[ex](\d{1,3})(?!\d)", _I)
 _REPEATED_SEASON = re.compile(r"(?<![a-z\d])s?(\d{1,4})(?=[ex]\d)", _I)
 _NUMBER = re.compile(r"([^\d]*)(\d+)(\.\d+)?")
@@ -564,9 +569,11 @@ def _is_tag(word: str) -> bool:
 
 def _without_group(word: str) -> str:
     """The last word of a name without the group on it ("BD-GRP"), when it is a tag: not
-    a compound such as "Web-Slinger", both halves capitalised as a title's are."""
+    a compound such as "Real-Time", both halves capitalised as a title's are."""
     head, _, group = word.rpartition("-")
-    compound = all(part.isalpha() and part.istitle() for part in (head, group))
+    compound = head.lower() not in _NEVER_IN_TITLE and all(
+        part.isalpha() and part.istitle() for part in (head, group)
+    )
     return head if head and not compound and _is_tag(head) else word
 
 

@@ -12,6 +12,7 @@ Codes are the ones mediaman uses (``mediaman.domain.tv.cast.tracks.LANGUAGES``):
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 
 #: Returned when the name tags no audio language: the caller treats the release as being in
 #: the title's original language.
@@ -97,7 +98,7 @@ _CAPITAL_TAGS = frozenset({"PL", "CZ", "SK"})
 _DUB_WORDS = frozenset({"dub", "dubbed", "dubbing", "dabing", "lektor"})
 # A short code and a word for dubbing written as one ("SKDUB", "CZDABING").
 _CODE_BY_TOKEN |= {s + word: code for s, code in _SHORT_CODES.items() for word in _DUB_WORDS}
-# Nationalities that titles and group names hold far more often than releases tag a dub in them.
+# Nationalities that group names, and titles after "the" or "a", hold more often than a dub tag.
 _TITLE_NATIONALITIES = frozenset({"brazilian", "catalan", "georgian", "irish", "persian"})
 # What may follow the release group at the end of a name.
 _AFTER_GROUP = re.compile(
@@ -117,7 +118,13 @@ _MAX_NAME_LENGTH = 512
 
 # An episode marker ends the series title; what follows it up to the first technical tag
 # is the episode's own title, where a language word is a word and not an audio tag.
-_EPISODE_MARKER = re.compile(r"s\d{1,4}(?:e\d{1,4})+|e\d{1,4}")
+_EPISODE_MARKER = re.compile(
+    r"(?<![a-z\d])(?:s\d{1,4}(?:e\d{1,4})+|e\d{1,4}|\d{1,2}(?:x\d{2,3})+"
+    r"|(?:19|20)\d\d[ ._-](?:0[1-9]|1[0-2])[ ._-](?:0[1-9]|[12]\d|3[01])"  # a daily show's date
+    r"|(?<=[ _.]-[ _.])(?!(?:19|20)\d\d)\d{2,4}(?:v\d)?"  # "Show - 05"
+    r")(?![a-z\d])",
+    re.I,
+)
 _EPISODE_TITLE_END = re.compile(
     r"\d{3,4}[pi]|[248]k|(?:19|20)\d{2}|dl|proper|repack|real|rerip|internal|web|webdl|webrip"
     r"|hdtv|pdtv|sdtv|bluray|bdrip|brrip|dvdrip|dvd|hdrip|remux|x26[45]|h26[45]|hevc|avc|xvid"
@@ -142,7 +149,8 @@ _TECHNICAL_WORDS = frozenset(
         # release flags
         "proper", "repack", "rerip", "internal", "real", "complete", "extended", "uncut",
         "remastered", "limited", "retail", "readnfo", "nfofix", "dirfix", "subforced",
-        "sample", "web", "webdl", "webrip", "hdtv", "bluray", "bdrip", "dvdrip", "remux",
+        "sample", "uncensored", "web", "webdl", "webrip", "hdtv", "bluray", "bdrip", "dvdrip",
+        "remux",
         "bdmux", "satrip", "dvdr", "dvdscr", "hddvd", "bdremux", "webdlrip", "uhdbd", "uhdrip",
         "webhd", "unrated", "directors", "theatrical", "hdlight", "anime", "divx", "dsr",
     }
@@ -203,12 +211,15 @@ def _tag(tokens: list[str], written: list[str], i: int) -> str | None:
     return _CODE_BY_TOKEN.get(token)
 
 
-def _episode_title_span(tokens: list[str]) -> tuple[int, int]:
-    """The token range holding an episode title, empty when the name has no episode marker."""
-    marker = next((i for i, t in enumerate(tokens) if _EPISODE_MARKER.fullmatch(t)), None)
+def _episode_title_span(tokens: list[str], starts: list[int], text: str) -> tuple[int, int]:
+    """The token range holding an episode title, empty when the name has no episode marker.
+
+    *starts* is where each token begins in *text*.
+    """
+    marker = _EPISODE_MARKER.search(text)
     if marker is None:
         return 0, 0
-    start = marker + 1
+    start = bisect_left(starts, marker.end())
     while start < len(tokens) and re.fullmatch(r"e\d{1,4}", tokens[start]):
         start += 1
     end = next(
@@ -221,9 +232,9 @@ def _episode_title_span(tokens: list[str]) -> tuple[int, int]:
 def _is_title_word(tokens: list[str], i: int, title: tuple[int, int]) -> bool:
     """Whether a language token is only a word of the episode's title ("S02E05.The.Irish")."""
     beside = (_DUB_WORDS | {"audio"}).intersection(tokens[max(i - 1, 0) : i + 2])
-    if not title[0] <= i < title[1] or beside:
+    if not title[0] <= i < title[1] or beside or tokens[i + 1 : i + 2] in (["dl"], ["ml"]):
         return False
-    return tokens[i] in _TITLE_NATIONALITIES or tokens[i - 1] == "the"
+    return tokens[i - 1] == "the" or (tokens[i - 1] == "a" and tokens[i] in _TITLE_NATIONALITIES)
 
 
 def parse_languages(name: str, title_end: int = 0) -> list[str]:
@@ -232,12 +243,14 @@ def parse_languages(name: str, title_end: int = 0) -> list[str]:
     ``["unknown"]`` when it tags none. A multi-audio or dual-audio tag adds ``"multi"``.
     A language written as a subtitle (``ENG.SUBS``, ``Sub.French``, ``VOSTFR``) is not audio.
     A lone German tag with ``DL`` adds ``"unknown"``: the original audio is on the release too.
-    Between an episode marker and the first technical tag a language word after "the", and a
-    nationality such as "Irish", is title text unless a dub word is beside it; a nationality
-    that ends the name after a hyphen is the release group. Any other language word there is
-    read as part of an episode title only when an ordinary word follows it, and that word is
-    neither the last nor the group (``S01E04.Japanese.Garden.Party.1080p``). When unsure it
-    counts: a wrong count refuses a good release, a missed dub grabs the wrong one.
+    Between an episode marker (``S02E05``, ``2x05``, a date, ``- 05``) and the first technical
+    tag a language word after "the", or a nationality such as "Irish" after "a", is title text,
+    unless a dub word is beside it, ``DL`` or ``ML`` follows it, or it is in capitals where the
+    name before it is not. A nationality that ends the name after a hyphen is the release group.
+    Any other language word between the two is read as part of an episode title only when an
+    ordinary word follows it, and that word is neither the last nor the group
+    (``S01E04.Japanese.Garden.Party.1080p``). When unsure it counts: a wrong count refuses a
+    good release, a missed dub grabs the wrong one.
     Only the text from ``title_end`` on is read, so a title such as "Quiet Chi Orchard"
     is not taken for a language; 0 reads the whole name. A name over 512 characters is
     refused as untrusted and gives ``["unknown"]``.
@@ -252,7 +265,7 @@ def parse_languages(name: str, title_end: int = 0) -> list[str]:
     tokens = ["dualaudio" if raw[i] == _DUAL else raw[i] for i in keep]
     # A token written after a hyphen is the release group, not a word of an episode title.
     after_hyphen = [matches[i].start() > 0 and text[matches[i].start() - 1] == "-" for i in keep]
-    title_start, title_stop = _episode_title_span(tokens)
+    title_start, title_stop = _episode_title_span(tokens, [matches[i].start() for i in keep], text)
     written = [matches[i].group() for i in keep]
     tags = [_tag(tokens, written, i) for i in range(len(tokens))]
     found: list[str] = []
@@ -287,7 +300,11 @@ def parse_languages(name: str, title_end: int = 0) -> list[str]:
                     and after_hyphen[j]
                     and _AFTER_GROUP.fullmatch(text, matches[keep[j]].end())
                 )
-                if group or _is_title_word(tokens, j, (title_start, title_stop)):
+                capitals = written[j].isupper() and any(
+                    c.islower() for c in name[: title_end + matches[keep[j]].start()]
+                )
+                title_word = not capitals and _is_title_word(tokens, j, (title_start, title_stop))
+                if group or title_word:
                     continue
                 if token not in _SUBTITLE_ONLY and code is not None and code not in found:
                     found.append(code)

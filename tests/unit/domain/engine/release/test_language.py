@@ -235,6 +235,13 @@ def test_subtitle_words_between_language_runs_in_an_episode_title_keep_the_first
         "Made.Up.Show.S02E05.A.Catalan.1080p.WEB-GRP",
         "Made.Up.Show.S02E05.The.Irish-GRP",
         "Made.Up.Show.S02E05.The.French.1080p.WEB-GRP",
+        "Made.Up.Show.S02E05.Tale.Of.The.Irish.1080p.WEB-GRP",
+        "MADE.UP.SHOW.S02E05.THE.IRISH.1080p.WEB-GRP",
+        "made.up.show.s02e05.the.french.1080p.web-grp",
+        "Made.Up.Show.2x05.The.Irish",
+        "Made.Up.Show.2024.05.06.The.Irish",
+        "[Grp] Made Up Show - 05 The Irish [1080p]",
+        "[Grp]_Made_Up_Show_-_05v2_The_Irish_[1080p]",
         "Made.Up.Show.S02E05.1080p.WEB.H264-Irish",
         "Fake.Movie.2020.1080p.WEB.H264-Irish",
         "Fake.Movie.2020.1080p.WEB.H264-Irish[rarbg].mkv",
@@ -269,3 +276,33 @@ def test_a_nationality_beside_a_dub_word_or_among_the_tags_is_audio(
 )
 def test_a_short_code_and_a_dub_word_written_as_one_are_audio(tag: str, code: str) -> None:
     assert parse_languages(f"Fake.Movie.2020.1080p.{tag}-GRP") == [code]
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("Show.S02E05.Some.Title.CATALAN.1080p.WEB-GRP", ["ca"]),
+        ("Show.S02E05.PERSIAN.1080p", ["fa"]),
+        ("Show.S02E05.CATALAN.HDTV", ["ca"]),
+        ("Show.S02E05.Title.BRAZILIAN.720p", ["pt"]),
+        ("Show.S02E05.Some.Title.Irish.1080p.WEB-GRP", ["ga"]),
+        ("Show.S02E05.Georgian.720p.WEB-GRP", ["ka"]),
+        ("Show.S02E05.What.Is.The.FRENCH.1080p", ["fr"]),
+        ("Show.S02E05.Enter.The.GERMAN.DL.1080p", ["de", UNKNOWN]),
+        ("Show.S02E05.Enter.The.German.DL.1080p", ["de", UNKNOWN]),
+        ("Show.S02E05.Enter.The.French.ML.1080p", ["fr"]),
+        ("Show.S02E05.Find.A.CATALAN.1080p", ["ca"]),
+        ("Show.2x05.What.Is.The.FRENCH.1080p", ["fr"]),
+        ("Show.S02E05.Part.A.German.1080p", ["de"]),
+        ("[Grp] Show - 05 GERMAN Uncensored [1080p]", ["de"]),
+    ],
+)
+def test_a_dub_tag_standing_where_an_episode_title_stands_is_audio(
+    name: str, expected: list[str]
+) -> None:
+    assert parse_languages(name) == expected
+
+
+def test_capitals_say_dub_when_only_the_series_title_shows_the_name_is_mixed_case() -> None:
+    name = "Show.S02E05.A.CATALAN.1080p"
+    assert parse_languages(name, len("Show")) == ["ca"]

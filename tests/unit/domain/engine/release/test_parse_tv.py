@@ -401,6 +401,12 @@ def test_html_entities_in_the_title_are_decoded(name):
         "WEB-DL-GRP",
         "x265-GRP[720p]",
         "Hi10P-GRP",
+        "Completed-Judas",
+        "Batch-Judas",
+        "Web-Judas",
+        "Remux-Judas",
+        "Bluray-Judas",
+        "Dubbed-Judas",
     ],
 )
 def test_a_range_from_a_later_episode_is_read_before_a_lone_tag(tags):
@@ -409,7 +415,7 @@ def test_a_range_from_a_later_episode_is_read_before_a_lone_tag(tags):
 
 
 @pytest.mark.parametrize(
-    "title", ["Final Days", "TV Dinner", "Web-Slinger", "Proper-Manners", "Jean-Paul"]
+    "title", ["Final Days", "TV Dinner", "Real-Time", "Proper-Manners", "Jean-Paul"]
 )
 def test_a_number_that_opens_an_episode_title_ends_no_range(title):
     assert parse_series(f"Moon Tide - 07 - 10 {title}", "anime").absolute_episodes == (7,)
