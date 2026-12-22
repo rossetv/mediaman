@@ -1,0 +1,475 @@
+"""The presses on a row of Downloads: each acts on the row as it is now, once, and only for
+whoever may."""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+
+from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.downloads import coming_up, requested, strip, titles
+from mediaman.domain.downloads.queue import _reset_previous_queue
+from mediaman.domain.downloads.titles import forget_built, reset
+from mediaman.domain.engine import current, state
+from mediaman.domain.engine.api import (
+    NO_ROOM,
+    EngineError,
+    EpisodeRef,
+    QueueStatus,
+    Release,
+    TitleKey,
+    TitleStatus,
+)
+from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.engine.library import store
+from mediaman.domain.library.catalog import clear_library_index
+from mediaman.domain.media_actions import requests as media_requests
+from mediaman.platform.crypto import generate_download_token
+from mediaman.shared.time import now_utc
+from mediaman.web.cookies import HOST_SESSION_COOKIE
+from mediaman.web.repository import asked
+from mediaman.web.routes import downloads_act
+from mediaman.web.routes.download import reset_used_tokens, submit
+from tests.helpers.factories import insert_download_notification
+
+FILM, SHOW = TitleKey("movie", 501), TitleKey("tv", 601)
+
+
+@pytest.fixture
+def fake(monkeypatch):
+    def clear():
+        _reset_previous_queue()
+        strip.shared.clear()
+        coming_up.forget()
+        clear_library_index()
+        forget_built()
+        reset()
+        reset_used_tokens()
+        submit._DOWNLOAD_LIMITER_POST.reset()
+        for limiter in (downloads_act._ITEM_ACTION_LIMITER, downloads_act._FORGET_LIMITER):
+            limiter.reset()
+
+    clear()
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    engine = FakeEngine(now=now_utc() - timedelta(hours=1))
+    engine.know_movie(FILM.tmdb_id, "Ember Coast", year=2025)
+    aired = date(2025, 1, 1)
+    engine.know_show(
+        SHOW.tmdb_id, "Salt Road", tvdb_id=901, seasons={1: [aired] * 2, 2: [aired] * 2}
+    )
+    monkeypatch.setattr(current, "_published", [engine])
+    yield engine
+    clear()
+
+
+@pytest.fixture
+def client(app_factory, conn):
+    # Not create_user: hashing a password takes a second.
+    conn.executemany(
+        "INSERT INTO admin_users (username, password_hash, role, email, created_at)"
+        " VALUES (?, 'x', ?, ?, '2026-01-01')",
+        [
+            (n, r, f"{n}@example.com")
+            for n, r in (("alex", "admin"), ("sam", "viewer"), ("maya", "viewer"))
+        ],
+    )
+    conn.commit()
+    app = app_factory(downloads_act.router, conn=conn)
+
+    def signed_in(name: str) -> TestClient:
+        made = TestClient(app)
+        made.cookies.set(HOST_SESSION_COOKIE, create_session(conn, name))
+        return made
+
+    return signed_in
+
+
+@pytest.fixture
+def admin(client):
+    return client("alex")
+
+
+def _release(key: TitleKey, guid: str, *episodes: EpisodeRef, size: int = 4096) -> Release:
+    return Release(key, guid, 1, "Indexer A", guid, "WEBDL-1080p", size, 1, episodes=episodes)
+
+
+def _downloading(engine: FakeEngine, release: Release) -> str:
+    engine.offer(release)
+    return engine.grab(release)
+
+
+def _press(client: TestClient, key: str, press: str, **body: object):
+    return client.post(f"/api/downloads/{key}/{press}", json=body)
+
+
+def _keys(reply) -> list[str]:
+    assert reply.status_code == 200, reply.text
+    return [item["key"] for item in reply.json()["items"]]
+
+
+def _refused(reply) -> tuple[int, str]:
+    return reply.status_code, reply.json()["error"]
+
+
+def _queued(engine: FakeEngine) -> list[tuple[str, QueueStatus]]:
+    return [(q.release_name, q.status) for q in engine.queue()]
+
+
+def _seasons_still_to_come(engine: FakeEngine) -> set[int]:
+    return {e.season for q in engine.queue() for e in q.episodes}
+
+
+# --- Stop -----------------------------------------------------------------------------------
+
+
+def test_stop_stops_wanting_a_film_and_a_second_press_finds_it_gone(fake, admin):
+    fake.add_title(FILM)
+
+    assert "movie-501" not in _keys(_press(admin, "movie-501", "stop"))
+
+    assert fake.states([FILM])[FILM].status is TitleStatus.NOT_WANTED
+    assert _refused(_press(admin, "movie-501", "stop")) == (404, "gone")
+
+
+def test_stop_of_one_season_leaves_the_others_wanted(fake, admin):
+    fake.add_title(SHOW)
+
+    _keys(_press(admin, "tv-601", "stop", seasons=[1]))
+
+    assert _seasons_still_to_come(fake) == {2}
+
+
+def test_stop_of_a_season_the_row_does_not_list_does_nothing(fake, admin):
+    fake.add_title(SHOW)
+
+    assert _refused(_press(admin, "tv-601", "stop", seasons=[7])) == (409, "changed")
+    assert _seasons_still_to_come(fake) == {1, 2}
+
+
+def test_stop_of_a_show_with_nothing_here_stops_following_it(fake, admin):
+    fake.add_title(SHOW)
+
+    _keys(_press(admin, "tv-601", "stop"))
+    fake.add_episodes(SHOW.tmdb_id, 3, [date(2025, 2, 1)])
+
+    assert fake.queue() == ()
+
+
+def test_stop_of_a_show_partly_here_keeps_later_episodes_coming(fake, admin):
+    fake.add_title(SHOW)
+    fake.finish(_downloading(fake, _release(SHOW, "one", EpisodeRef(1, 1))))
+
+    _keys(_press(admin, "tv-601", "stop"))
+    assert fake.queue() == ()
+    fake.add_episodes(SHOW.tmdb_id, 3, [date(2025, 2, 1)])
+
+    assert _seasons_still_to_come(fake) == {3}
+
+
+def test_stop_is_refused_while_all_of_it_is_being_imported(fake, admin):
+    fake.add_title(FILM)
+    fake.downloaded(_downloading(fake, _release(FILM, "one")))
+
+    assert _refused(_press(admin, "movie-501", "stop")) == (409, "importing")
+    assert fake.states([FILM])[FILM].status is not TitleStatus.NOT_WANTED
+
+
+# --- Resume, Look now, another copy, Remove ------------------------------------------------
+
+
+def test_resume_goes_on_with_a_paused_download_once(fake, admin):
+    fake.add_title(FILM)
+    fake.pause(_downloading(fake, _release(FILM, "one")))
+
+    _keys(_press(admin, "movie-501", "resume"))
+
+    assert _queued(fake)[0][1] is not QueueStatus.PAUSED
+    assert _refused(_press(admin, "movie-501", "resume")) == (409, "changed")
+
+
+def test_resume_is_refused_while_the_whole_download_program_is_paused(fake, admin):
+    fake.add_title(FILM)
+    fake.pause(_downloading(fake, _release(FILM, "one")))
+    fake.pause_client()
+
+    assert _refused(_press(admin, "movie-501", "resume")) == (409, "client_paused")
+
+
+def test_look_now_searches_once_however_often_it_is_pressed(fake, admin, monkeypatch):
+    fake.add_title(FILM)
+    fake.searched(FILM)
+    searched = []
+
+    def search_now(key: TitleKey) -> bool:
+        searched.append(key)
+        fake.searched(key, looking=True)  # as the engine tells it while its search runs
+        return True
+
+    monkeypatch.setattr(fake, "search_now", search_now)
+
+    _keys(_press(admin, "movie-501", "look"))
+    _keys(_press(admin, "movie-501", "look"))
+
+    assert searched == [FILM]
+
+
+def test_another_copy_takes_the_place_of_a_stuck_download_once(fake, admin):
+    fake.add_title(FILM)
+    fake.hold(_downloading(fake, _release(FILM, "one")), "the download is broken")
+    fake.offer(_release(FILM, "two"))
+
+    _keys(_press(admin, "movie-501", "another"))
+
+    assert [name for name, _ in _queued(fake)] == ["two"]
+    assert _refused(_press(admin, "movie-501", "another")) == (409, "not_stuck")
+
+
+@pytest.mark.parametrize(("size", "left"), [(9000, "held"), (2000, "small")])
+def test_a_smaller_copy_drops_the_held_one_only_when_there_is_one(fake, admin, size, left):
+    fake.add_title(FILM)
+    fake.hold(_downloading(fake, _release(FILM, "held")), NO_ROOM)
+    fake.offer(_release(FILM, "small" if left == "small" else "bigger", size=size))
+
+    reply = _press(admin, "movie-501", "another", smaller=True)
+
+    assert [name for name, _ in _queued(fake)] == [left]
+    if left == "held":
+        assert _refused(reply) == (409, "none_smaller")
+
+
+def test_remove_drops_a_kept_download_with_its_folder(fake, admin):
+    fake.add_title(FILM)
+    ref = _downloading(fake, _release(FILM, "one"))
+    fake.fail_unplaced(ref)
+
+    assert f"kept:{ref}" not in _keys(_press(admin, f"kept:{ref}", "remove"))
+
+    assert fake.kept_downloads() == ()
+
+
+def test_clear_takes_away_the_row_of_a_finished_try_for_another_copy(fake, admin, conn):
+    stamp = now_utc().isoformat()
+    movie = store.add_movie(conn, tmdb_id=FILM.tmdb_id, title="Ember Coast", now=stamp)
+    store.add_movie_file(conn, movie, "Ember Coast.mkv", stamp)
+    grab = state.begin_grab(
+        conn, tracking_id="t1", kind="movie", title_id=movie, release_title="one",
+        origin="upgrade", now=stamp, movie_id=movie,
+    )  # fmt: skip
+    state.set_grab_state(conn, grab, "cancelled", stamp, error=state.TRIED_ANOTHER)
+    conn.execute(
+        "INSERT INTO engine_search_jobs (kind, title_id, reason, priority, created_at,"
+        " finished_at, outcome) VALUES ('movie', ?, 'retry', 1, ?, ?, 'none_taken')",
+        (movie, stamp, stamp),
+    )
+    conn.commit()
+
+    assert "movie-501:tried" not in _keys(_press(admin, "movie-501:tried", "clear"))
+
+    assert _refused(_press(admin, "movie-501:tried", "clear")) == (404, "gone")
+
+
+# --- what any press refuses -----------------------------------------------------------------
+
+
+def test_a_press_while_the_queue_cannot_be_read_says_so_and_not_that_it_is_gone(
+    fake, admin, monkeypatch
+):
+    fake.add_title(FILM)
+
+    def fail() -> None:
+        raise EngineError("down")
+
+    monkeypatch.setattr(fake, "queue", fail)
+
+    assert _refused(_press(admin, "movie-501", "stop")) == (503, "unavailable")
+
+
+def test_presses_sent_too_often_are_refused_with_how_long_to_wait(fake, admin):
+    allowed = downloads_act._ITEM_ACTION_LIMITER._max_attempts
+    assert {_press(admin, "movie-9", "resume").status_code for _ in range(allowed)} == {404}
+
+    reply = _press(admin, "movie-9", "resume")
+
+    assert _refused(reply) == (429, "too_many_requests") and reply.json()["retry_after"] > 0
+
+
+@pytest.mark.parametrize("press", ["stop", "another", "resume", "look", "clear", "remove"])
+def test_only_an_admin_may_press_what_acts_on_the_downloads(fake, client, press):
+    fake.add_title(FILM)
+
+    assert _press(client("sam"), "movie-501", press).status_code == 403
+    assert fake.states([FILM])[FILM].status is not TitleStatus.NOT_WANTED
+
+
+# --- Cancel request -------------------------------------------------------------------------
+
+
+def _asked(conn, name: str, *, started: bool) -> None:
+    requested.record(conn, name, "movie", FILM.tmdb_id, now_utc(), started=started)
+    insert_download_notification(
+        conn,
+        title="Ember Coast",
+        tmdb_id=FILM.tmdb_id,
+        username=name,
+        email=f"{name}@example.com",
+        created_at=now_utc(),
+    )
+
+
+def _mails_owed(conn) -> list[str]:
+    rows = conn.execute("SELECT email FROM download_notifications WHERE notified = 0 ORDER BY id")
+    return [r[0] for r in rows]
+
+
+def _wanted(engine: FakeEngine) -> bool:
+    return engine.states([FILM])[FILM].status is not TitleStatus.NOT_WANTED
+
+
+def test_a_cancelled_request_stops_what_it_started_and_no_mail_follows(fake, client, conn):
+    fake.add_title(FILM)
+    _asked(conn, "sam", started=True)
+
+    assert "movie-501" not in _keys(_press(client("sam"), "movie-501", "forget"))
+
+    assert not _wanted(fake)
+    assert _mails_owed(conn) == []
+    assert asked.requests_of(conn, "sam") == []
+
+
+def test_asking_again_after_cancelling_lists_it_again(fake, client, conn):
+    fake.add_title(FILM)
+    _asked(conn, "sam", started=True)
+    _keys(_press(client("sam"), "movie-501", "forget"))
+
+    _asked(conn, "sam", started=False)
+
+    assert [r.tmdb_id for r in asked.requests_of(conn, "sam")] == [FILM.tmdb_id]
+
+
+def test_the_title_goes_on_while_another_asked_and_stops_when_they_cancel_too(fake, client, conn):
+    fake.add_title(FILM)
+    _asked(conn, "sam", started=True)
+    _asked(conn, "maya", started=False)
+
+    _keys(_press(client("sam"), "movie-501", "forget"))
+    assert _wanted(fake) and _mails_owed(conn) == ["maya@example.com"]
+
+    _keys(_press(client("maya"), "movie-501", "forget"))
+    assert not _wanted(fake)
+
+
+def test_a_mail_still_owed_to_a_stranger_keeps_the_title_going(fake, client, conn):
+    fake.add_title(FILM)
+    _asked(conn, "sam", started=True)
+    insert_download_notification(
+        conn,
+        title="Ember Coast",
+        tmdb_id=FILM.tmdb_id,
+        email="stranger@example.com",
+        created_at=now_utc(),
+    )
+
+    _keys(_press(client("sam"), "movie-501", "forget"))
+
+    assert _wanted(fake)
+    assert _mails_owed(conn) == ["stranger@example.com"]
+
+
+def test_a_title_no_request_started_is_never_stopped(fake, client, conn):
+    fake.add_title(SHOW)
+    requested.record(conn, "sam", "tv", SHOW.tmdb_id, now_utc())
+
+    assert "tv-601" not in _keys(_press(client("sam"), "tv-601", "forget"))
+
+    assert _seasons_still_to_come(fake) == {1, 2}
+
+
+def test_cancelling_another_s_request_answers_as_a_title_that_is_not_there(fake, client, conn):
+    fake.add_title(FILM)
+    _asked(conn, "maya", started=True)
+    sam = client("sam")
+
+    theirs = _press(sam, "movie-501", "forget")
+    made_up = _press(sam, "movie-999", "forget")
+
+    assert (theirs.status_code, theirs.json()) == (made_up.status_code, made_up.json())
+    assert theirs.status_code == 404 and _wanted(fake)
+    assert _mails_owed(conn) == ["maya@example.com"]
+
+
+# --- which ask started a title --------------------------------------------------------------
+
+
+def _started(conn) -> list[int]:
+    return [r[0] for r in conn.execute("SELECT started FROM user_download_requests")]
+
+
+@pytest.mark.parametrize(("there", "started"), [(False, 1), (True, 0)])
+def test_an_ask_is_noted_as_having_started_a_title_only_where_it_did(
+    fake, client, conn, there, started
+):
+    if there:
+        fake.add_title(FILM)
+
+    media_requests.add_title(
+        conn, kind="movie", tmdb_id=FILM.tmdb_id, seasons=None, user="sam", via="web",
+        title="Ember Coast", secret_key="k" * 64, limited=False,
+    )  # fmt: skip
+
+    assert _started(conn) == [started]
+
+
+@pytest.mark.parametrize(("there", "started"), [(False, 1), (True, 0)])
+def test_an_emailed_link_is_noted_the_same_way(
+    fake, client, conn, app_factory, secret_key, there, started
+):
+    if there:
+        fake.add_title(FILM)
+    token = generate_download_token(
+        email="sam@example.com", action="download", title="Ember Coast", media_type="movie",
+        tmdb_id=FILM.tmdb_id, recommendation_id=None, secret_key=secret_key,
+    )  # fmt: skip
+
+    TestClient(app_factory(submit.router, conn=conn)).post(f"/download/{token}")
+
+    assert _started(conn) == [started]
+
+
+@pytest.mark.parametrize("by", ["the app", "an emailed link"])
+def test_a_new_ask_is_on_the_list_at_once(
+    fake, client, conn, app_factory, secret_key, by, monkeypatch
+):
+    monkeypatch.setattr(titles, "HOLD_S", 60.0)
+
+    def listed() -> list[str]:
+        answer = titles.answer(conn, secret_key, "alex", admin=True)
+        return [item["key"] for item in answer["items"]]
+
+    assert listed() == []
+
+    if by == "the app":
+        media_requests.add_title(
+            conn, kind="movie", tmdb_id=FILM.tmdb_id, seasons=None, user="sam", via="web",
+            title="Ember Coast", secret_key=secret_key, limited=False,
+        )  # fmt: skip
+    else:
+        token = generate_download_token(
+            email="sam@example.com", action="download", title="Ember Coast", media_type="movie",
+            tmdb_id=FILM.tmdb_id, recommendation_id=None, secret_key=secret_key,
+        )  # fmt: skip
+        TestClient(app_factory(submit.router, conn=conn)).post(f"/download/{token}")
+
+    assert listed() == ["movie-501"]
+
+
+def test_a_finished_request_is_kept_a_day_so_what_is_ready_is_still_the_asker_s(client, conn):
+    at = now_utc()
+    requested.record(conn, "sam", "movie", FILM.tmdb_id, at - timedelta(hours=1))
+    requested.settle(conn, [], at)
+
+    requested.settle(conn, [], at + timedelta(hours=23))
+    assert len(_started(conn)) == 1
+    requested.settle(conn, [], at + timedelta(hours=25))
+    assert _started(conn) == []

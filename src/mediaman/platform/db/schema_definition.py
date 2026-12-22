@@ -915,10 +915,21 @@ CREATE TABLE IF NOT EXISTS user_download_requests (
     media_type TEXT NOT NULL CHECK (media_type IN ('movie', 'tv')),
     tmdb_id INTEGER NOT NULL,
     requested_at TEXT NOT NULL,
-    done_at TEXT
+    done_at TEXT,
+    -- 1 when this ask is what made the title wanted, so that taking it back may stop it.
+    started INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_user_download_requests_title
     ON user_download_requests(media_type, tmdb_id);
+
+-- What a person took back: their asks of the title from before then are no longer theirs.
+CREATE TABLE IF NOT EXISTS cancelled_requests (
+    user_id INTEGER NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
+    media_type TEXT NOT NULL CHECK (media_type IN ('movie', 'tv')),
+    tmdb_id INTEGER NOT NULL,
+    cancelled_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, media_type, tmdb_id)
+);
 
 CREATE TABLE IF NOT EXISTS recent_downloads (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

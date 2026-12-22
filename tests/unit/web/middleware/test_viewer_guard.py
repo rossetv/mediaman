@@ -46,13 +46,11 @@ def test_a_viewer_is_redirected_from_an_admin_page_to_watch(guarded_app, conn, v
     assert reached == []
 
 
-def test_a_viewer_cannot_abandon_a_download(guarded_app, conn, viewer_client):
+def test_a_viewer_cannot_stop_a_download(guarded_app, conn, viewer_client):
     app, reached = guarded_app
     client = viewer_client(app, conn)
 
-    resp = client.post(
-        "/api/downloads/1/abandon", json={"kind": "movie", "seasons": []}, headers=_ORIGIN
-    )
+    resp = client.post("/api/downloads/movie-1/stop", json={}, headers=_ORIGIN)
 
     assert (resp.status_code, resp.json()) == (403, {"error": "forbidden"})
     assert reached == []

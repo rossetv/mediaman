@@ -20,6 +20,7 @@ from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth.password_hash import get_user_email, get_user_role
 from mediaman.domain.downloads import requested
 from mediaman.domain.downloads.notifications import record_download_notification as _record_dn
+from mediaman.domain.downloads.titles import forget_built
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     Added,
@@ -96,6 +97,8 @@ class AddResult:
     status: int = 200
     reason: str | None = None
     extra: Mapping[str, object] = field(default_factory=dict)
+    #: This ask is what made the title wanted.
+    started: bool = False
 
 
 @dataclass(frozen=True)
@@ -372,7 +375,7 @@ def _engine_movie(
         # Pressing Download on a film left unwanted wants it again.
         engine.set_wanted(key, True)
     _record_engine_add(conn, title, "movie", tmdb_id, None, notify_email, actor, via, mark)
-    return _added(title)
+    return replace(_added(title), started=True)
 
 
 def _engine_show(
@@ -414,7 +417,7 @@ def _engine_show(
         return _already_there(conn, title, mark)
     tvdb_id = added.title.tvdb_id
     _record_engine_add(conn, title, "tv", tmdb_id, tvdb_id, notify_email, actor, via, mark)
-    return _added(title)
+    return replace(_added(title), started=True)
 
 
 def _added_detail(title: str, kind: str, actor: str, via: str, tmdb_id: int) -> str:
@@ -567,9 +570,12 @@ def add_title(
         _release_download(user, tmdb_id, kind, token)
     if result.ok or (ask_held and result.status == 409):
         try:
-            requested.record_ask(conn, user, kind, tmdb_id, now_utc(), via=via)
+            requested.record_ask(
+                conn, user, kind, tmdb_id, now_utc(), via=via, started=result.started
+            )
         except sqlite3.Error:
             logger.exception("Who asked for '%s' could not be recorded", title)
+        forget_built()
     return result
 
 
@@ -656,7 +662,7 @@ def _engine_redownload_movie(
         service="radarr",
         tmdb_id=tmdb_id,
     )
-    requested.record_ask(conn, username, "movie", tmdb_id, now_utc(), via=via)
+    requested.record_ask(conn, username, "movie", tmdb_id, now_utc(), via=via, started=True)
     return Result(True, message)
 
 
@@ -721,7 +727,9 @@ def _engine_redownload_season(
         tvdb_id=tvdb_id,
         season_number=season_number,
     )
-    requested.record_ask(conn, username, "tv", key.tmdb_id, now_utc(), via=via)
+    requested.record_ask(
+        conn, username, "tv", key.tmdb_id, now_utc(), via=via, started=tracked is None
+    )
     return Result(True, message)
 
 
@@ -768,6 +776,8 @@ def redownload(
         via=via,
         secret_key=secret_key,
     )
+    if result.ok:
+        forget_built()
     note = setup_note(conn, role) if result.ok else None
     if note is None:
         return result
