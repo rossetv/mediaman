@@ -1,0 +1,271 @@
+"""Two films share a name and a year, or a name one of them is only known by: whichever way a
+release comes to one, it is not taken when it is the other's, and no file the library has goes for
+one that nothing tells apart."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from mediaman.domain.engine.api import RejectionKind, TitleKey
+from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.decide.whose import Show
+from mediaman.domain.engine.importing.run import Folder, Result, is_not_placed
+from mediaman.domain.engine.library import namesakes, store
+from tests.unit.domain.engine.test_shows_of_one_name import ISO, World
+
+KEY = TitleKey("movie", 801)
+SILENT = "Lantern.2019.2160p.WEB-DL.H.265-GRP"
+HELD = "Lantern.2019.1080p.WEB-DL.H.264-GRP"
+
+
+class Films(World):
+    """The film Lantern (2019), 100 minutes, is wanted."""
+
+    def __init__(self, conn, monkeypatch, tmp_path) -> None:
+        super().__init__(conn, monkeypatch, tmp_path)
+        films = tmp_path / "films"
+        (films / "Another Film").mkdir(parents=True)
+        self.film_profile = conn.execute(
+            "INSERT INTO engine_quality_profiles (name, kind, min_quality, cutoff_quality,"
+            " max_quality) VALUES ('Films', 'movie', 'HDTV-720p', 'Bluray-2160p', 'Bluray-2160p')"
+        ).lastrowid
+        conn.commit()
+        self.films = store.add_root_folder(conn, "movie", str(films), ISO)
+        self.film = self.add("Lantern", 801, 2019, 100)
+        self.unit = Unit("movie", self.film)
+        self.tags = {"categories": (2040,)}
+
+    def add(self, title, tmdb_id, year, minutes, *, path=None):
+        film = store.add_movie(
+            self.conn, tmdb_id=tmdb_id, title=title, now=ISO, year=year, runtime_minutes=minutes,
+            profile_id=self.film_profile, root_folder_id=self.films, imdb_id=f"tt0000{tmdb_id}",
+            path=path or f"{title} [{tmdb_id}]",
+        )  # fmt: skip
+        self.conn.commit()
+        return film
+
+    def other(self, minutes=92, *, title="Lantern", year=2019):
+        """The other film, in the library, which nothing is wanted of."""
+        other = self.add(title, 802, year, minutes)
+        self.conn.execute("UPDATE engine_movies SET monitored = 0 WHERE id = ?", (other,))
+        self.conn.commit()
+        return other
+
+    def outside(self, minutes=92):
+        """The other film, which the library lacks, as a refresh learns of it."""
+        film = Show("Lantern", 2019, minutes, tmdb_id=802, film=True)
+        namesakes.learn_films(self.conn, self.film, [namesakes.as_kept(film, ended=True)], ISO)
+        self.conn.commit()
+
+    def hold(self, release=HELD, quality="WEBDL-1080p"):
+        """The library has a good file of the film."""
+        folder = Path(store.get_title_path(self.conn, "movie", self.film))
+        folder.mkdir(parents=True)
+        self.held = folder / "old.mkv"
+        self.held.write_bytes(b"what is there")
+        return store.add_movie_file(
+            self.conn, self.film, "old.mkv", ISO, quality_name=quality, release_title=release
+        )
+
+    def upgrade(self, release, minutes, **how):
+        return self.download(release, "a.mkv", minutes=minutes, there=100, origin="upgrade", **how)
+
+
+@pytest.fixture
+def world(conn, monkeypatch, tmp_path):
+    w = Films(conn, monkeypatch, tmp_path)
+    yield w
+    for runner in w.runners:
+        runner.stop()
+
+
+def _known(world, how, minutes):
+    if how == "in the library":
+        world.other(minutes)
+    elif how == "outside it":
+        world.outside(minutes)
+    else:
+        other = world.other(minutes, title="The Lighthouse Keeper")
+        store.add_alias(world.conn, "movie", other, "Lantern", "tmdb")
+
+
+# --- Search, feed and a person's pick ----------------------------------------
+
+
+@pytest.mark.parametrize("how", ["in the library", "outside it", "by an alias"])
+@pytest.mark.parametrize(("minutes", "taken"), [(92, True), (97, False), (None, False)])
+def test_a_good_file_is_put_at_risk_only_where_the_other_films_length_would_show(
+    world, how, minutes, taken
+):
+    _known(world, how, minutes)
+    world.hold()
+    expected = [SILENT] if taken else []
+    assert world.search(SILENT, reason="cutoff") == expected
+    assert world.feed(SILENT) == expected
+
+
+def test_a_film_with_no_file_still_gets_a_release_that_tells_nothing(world):
+    world.other(97)
+    assert world.search(SILENT) == [SILENT] == world.feed(SILENT)
+
+
+@pytest.mark.parametrize("year", [1982, 2016])
+def test_a_remake_years_apart_holds_no_release_of_its_year_back(world, year):
+    world.other(100, year=year)
+    world.hold()
+    assert world.search(SILENT, reason="cutoff") == [SILENT] == world.feed(SILENT)
+    assert world.upgrade(SILENT, 130)[0].result is Result.IMPORTED
+
+
+def test_a_release_tagged_as_the_other_film_is_refused(world):
+    world.other()
+    world.conn.execute("UPDATE engine_movies SET imdb_id = NULL WHERE id = ?", (world.film,))
+    world.conn.commit()
+    world.tags["imdbid"] = "0000802"
+    assert world.search(SILENT) == [] == world.feed(SILENT)
+
+
+def test_the_films_own_id_does_not_put_its_file_at_risk(world):
+    world.other(97)
+    world.tags["tmdbid"] = 801
+    assert world.search(SILENT) == [SILENT]
+    world.hold()
+    assert world.search(SILENT, reason="cutoff") == []
+
+
+def test_a_person_may_pick_a_release_that_tells_nothing(world):
+    world.other(97)
+    world.hold()
+    runner, _ = world.runner(SILENT)
+    [release] = runner.search_releases(KEY)
+    assert [r.kind for r in release.rejections] == [RejectionKind.EXISTING_FILE]
+    assert release.takeable(replace_existing=True)
+
+
+# --- What is no release of the film ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Lantern.2.2021.1080p.WEB-DL.H.264-GRP",
+        "Lantern.II.2019.1080p.WEB-DL.H.264-GRP",
+        "Lantern.1982.1080p.WEB-DL.H.264-GRP",
+        "Other.Film.2007.1080p.WEB-DL.H.264-GRP",
+        "Lantern.Trilogy.2019.1080p.WEB-DL.H.264-GRP",
+        "Lantern.Trilogy.2015-2019.1080p.WEB-DL.H.264-GRP",
+        "Lantern.Street.2020.1080p.WEB-DL.H.264-GRP",
+        "Lantern.2019.S01E05.1080p.WEB-DL.H.264-GRP",
+    ],
+)
+def test_the_films_id_does_not_make_another_titles_release_its_own(world, name):
+    world.tags["tmdbid"] = 801
+    assert world.search(name) == [] == world.feed(name)
+    assert world.runner(name)[0].search_releases(KEY) == ()
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Laterne.2019.GERMAN.DL.1080p.WEB-DL.H.264-GRP",
+        "La.Linterna.2020.SPANISH.1080p.WEB-DL.H.264-GRP",
+        "Lantern.The.Last.Keeper.2019.1080p.WEB-DL.H.264-GRP",
+        "Lantern.2020.1080p.WEB-DL.H.264-GRP",
+    ],
+)
+def test_an_id_stands_in_for_a_name_that_contradicts_nothing(world, name):
+    world.tags["tmdbid"] = 801
+    assert world.search(name) == [name] == world.feed(name)
+
+
+@pytest.mark.parametrize("part", ["S01E05", "S01", "1x05", "Season.1"])
+def test_an_episode_of_a_show_is_not_taken_for_the_film_of_its_name(world, part):
+    name = f"Lantern.2019.{part}.1080p.WEB-DL.H.264-GRP"
+    assert world.search(name) == [] == world.feed(name)
+
+
+def test_a_codec_written_after_the_channels_numbers_no_episode(world):
+    name = "Lantern.2019.1080p.BluRay.DD5.1x264-GRP"
+    assert world.search(name) == [name]
+
+
+def test_a_film_that_has_a_season_in_its_name_is_found(world):
+    film = world.add("Fishing Season 2", 803, 2008, 80)
+    world.unit = Unit("movie", film)
+    name = "Fishing.Season.2.2008.1080p.WEB-DL.H.264-GRP"
+    assert world.search(name) == [name]
+
+
+# --- A finished download ------------------------------------------------------
+
+
+@pytest.mark.parametrize("how", ["in the library", "outside it", "by an alias"])
+@pytest.mark.parametrize("asked", [False, True])
+def test_a_download_that_runs_as_the_other_film_takes_no_files_place(world, how, asked):
+    _known(world, how, 92)
+    world.hold()
+    done, grab = world.upgrade(SILENT, 92, asked=asked)
+    assert (done.result, done.folder) == (Result.FAILED, Folder.MAY_GO)
+    assert world.held.exists()
+    assert "(2019, 92 minutes), not Lantern (2019, 100 minutes)" in grab["last_error"]
+    assert world.next == [Unit("movie", world.film)]
+
+
+@pytest.mark.parametrize(
+    ("other", "minutes"),
+    [
+        (97, 100),  # both run alike
+        (92, 96),  # neither's, or this one's sped up
+        (92, 130),  # another cut, of which film nobody can tell
+    ],
+)
+def test_a_download_nothing_tells_apart_is_left_for_a_person_and_the_file_stays(
+    world, other, minutes
+):
+    world.other(other)
+    world.hold()
+    done, grab = world.upgrade(SILENT, minutes)
+    assert done.result is Result.FAILED and done.folder is Folder.KEPT
+    assert world.held.exists() and (world.job / "a.mkv").exists()
+    assert is_not_placed(grab["state"], grab["last_error"])
+
+
+def test_a_download_that_runs_as_the_film_takes_its_files_place(world):
+    world.other()
+    world.hold()
+    assert world.upgrade(SILENT, 101)[0].result is Result.IMPORTED
+    assert not world.held.exists()
+
+
+def test_a_person_gets_the_other_cut_they_picked(world):
+    world.other()
+    world.hold()
+    assert world.upgrade(SILENT, 130, asked=True)[0].result is Result.IMPORTED
+
+
+@pytest.mark.parametrize(("minutes", "result"), [(92, Result.FAILED), (130, Result.IMPORTED)])
+def test_a_film_with_no_file_gets_a_download_no_length_speaks_against(world, minutes, result):
+    world.other()
+    done, _ = world.download(SILENT, "a.mkv", minutes=minutes)
+    assert done.result is result
+
+
+@pytest.mark.parametrize(("minutes", "goes"), [(100, True), (80, False)])
+def test_a_picked_release_by_a_name_nobody_knows_has_to_run_as_the_film_does(world, minutes, goes):
+    world.hold()
+    done, grab = world.upgrade("Laterne.2019.GERMAN.2160p.WEB-DL.H.265-GRP", minutes, asked=True)
+    assert done.result is (Result.IMPORTED if goes else Result.FAILED)
+    assert world.held.exists() is not goes
+    if not goes:
+        assert is_not_placed(grab["state"], grab["last_error"])
+        assert "its name says Laterne" in grab["last_error"]
+
+
+def test_a_film_with_no_folder_gets_one_with_its_year_and_id(world):
+    world.conn.execute("UPDATE engine_movies SET path = NULL WHERE id = ?", (world.film,))
+    world.conn.commit()
+    assert world.download(SILENT, "a.mkv", minutes=100)[0].result is Result.IMPORTED
+    folder = Path(store.get_title_path(world.conn, "movie", world.film))
+    assert folder.name == "Lantern (2019) {tmdb-801}"

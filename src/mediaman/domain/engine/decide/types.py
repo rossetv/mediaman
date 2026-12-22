@@ -72,9 +72,9 @@ class TitleContext:
     episodes: tuple[Episode, ...] = ()
     #: Episodes XEM has yet to number for releases: none is taken for one by season and episode.
     awaiting_xem: frozenset[int] = frozenset()
-    #: The show with what tells its episodes from another's; None for a movie.
+    #: The show with what tells its episodes from another's, or the film with its length.
     show: Show | None = None
-    #: The other shows known by its name.
+    #: The other shows, or films of about its year, known by a name of it.
     namesakes: tuple[Show, ...] = ()
     #: Slots wanted in the library, with a file or not.
     wanted: frozenset[int] = frozenset()
@@ -99,7 +99,7 @@ class Candidate:
     episode_ids: tuple[int, ...] = ()
     #: When the indexer says it was posted, ISO 8601 in UTC; None when it does not say.
     published_at: str | None = None
-    #: Whether it is the title's, or another show's of the same name.
+    #: Whether it is the title's, or another's of the same name.
     whose: Whose = field(default_factory=Whose)
     #: The same post on other indexers, best first, to fetch when this one fails.
     fallbacks: tuple[Candidate, ...] = field(default=(), repr=False)

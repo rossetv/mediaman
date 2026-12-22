@@ -147,8 +147,11 @@ def _movie(conn: sqlite3.Connection, unit: Unit) -> TitleContext:
     active = conn.execute(
         "SELECT 1 FROM engine_grab_items WHERE active = 1 AND movie_id = ? LIMIT 1", (slot,)
     ).fetchone()
+    film, *others = namesakes.films(conn, slot)
     return replace(
         base,
+        show=film,
+        namesakes=tuple(others),
         wanted=frozenset({slot}) if movie["monitored"] and not evicted else frozenset(),
         evicted=frozenset({slot}) if evicted else frozenset(),
         standings=standings,
@@ -238,7 +241,7 @@ def _series(conn: sqlite3.Connection, unit: Unit, now: datetime) -> TitleContext
     return replace(
         base,
         tvdb_id=series["tvdb_id"],
-        show=namesakes.show_of(series, rows),
+        show=namesakes.show_of(series, rows, base.aliases),
         namesakes=namesakes.namesakes(conn, unit.title_id),
         series_type=cast(SeriesType, series["series_type"]),
         # The first season is numbered alike by the sources and by releases. A frozen series

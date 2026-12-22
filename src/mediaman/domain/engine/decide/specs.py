@@ -18,12 +18,13 @@ there is ``EXISTING_FILE``: everything else stops a grab with ``replace_existing
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 
 from mediaman.domain.engine.api import RejectionKind
 from mediaman.domain.engine.decide.candidate import ids_agree
 from mediaman.domain.engine.decide.rank import name_key
 from mediaman.domain.engine.decide.types import Candidate, Reason, Refusal, TitleContext, Verdict
-from mediaman.domain.engine.decide.whose import length_would_tell
+from mediaman.domain.engine.decide.whose import Show, length_would_tell, names_another, same_words
 from mediaman.domain.engine.release.parse_movie import normalise_title
 from mediaman.domain.engine.release.parse_tv import normalize_title
 from mediaman.domain.engine.release.parsed import unfit_after
@@ -42,6 +43,12 @@ _RAW_DISC = (
     re.compile(r"(?:(?:480|720|1080|2160)[ip]|)[-_. ]full[-_. ]Blu-?ray", re.I),
     re.compile(r"\d?x?M?DVD-?[R59](?:[ ._]|$)", re.I),
     re.compile(r"\b(?:BR[-_. ]?DISK|BDMV|(?:BD|UHD)[-_. ]?(?:25|50|66|100))\b", re.I),
+)
+
+#: What numbers an episode, wherever it stands, and a season, after a year.
+_EPISODE = re.compile(r"(?<![a-z0-9])S\d{1,3}[-_. ]?E\d{1,4}(?!\d)", re.I)
+_SEASON = re.compile(
+    r"(?<![a-z0-9])(?:S\d{2}|\d{1,2}x(?!26[456])\d{2,3}|Season[-_. ]?\d{1,2})(?![a-z0-9])", re.I
 )
 
 _PROFILE = RejectionKind.PROFILE
@@ -88,11 +95,15 @@ def _identity(candidate: Candidate, ctx: TitleContext) -> Refusal | None:
     parsed = candidate.parsed
     if parsed.unparsed:
         return Refusal(_PROFILE, "its name could not be read", Reason.UNPARSED)
-    # An id the indexer tags the post with beats its name either way: it stands in for a
-    # name that does not match, and a different one refuses a name that does.
-    ids = ids_agree(candidate.item, ctx.unit.kind, ctx.tmdb_id, ctx.tvdb_id, ctx.imdb_id)
+    if parsed.movie is not None and _is_an_episode(candidate, ctx):
+        return Refusal(_PROFILE, "it is of a show, not the film", Reason.WRONG_TITLE)
+    # An id the indexer tags the post with stands in for a name we do not know, unless that is
+    # plainly another title's, and a different one refuses a name that matches.
+    ids = _tagged(candidate, ctx)
     if ids is None:
         ids = _title_matches(candidate, ctx)
+    elif ids:
+        ids = not _names_another(candidate, ctx)
     if not ids:
         return Refusal(_PROFILE, "it is another title", Reason.WRONG_TITLE)
     if (other := candidate.whose.other) and ctx.show:
@@ -106,6 +117,56 @@ def _identity(candidate: Candidate, ctx: TitleContext) -> Refusal | None:
     if season is not None and season not in seasons:
         return Refusal(_PROFILE, f"it is not of season {season}", Reason.WRONG_SEASON)
     return None
+
+
+def _tagged(candidate: Candidate, ctx: TitleContext) -> bool | None:
+    return ids_agree(candidate.item, ctx.unit.kind, ctx.tmdb_id, ctx.tvdb_id, ctx.imdb_id)
+
+
+def _is_an_episode(candidate: Candidate, ctx: TitleContext) -> bool:
+    """Whether a name read as a film's numbers an episode or a season, which none of the film's
+    own does."""
+    movie, name = candidate.parsed.movie, candidate.parsed.name
+    after = name[name.rfind(str(movie.year)) :] if movie and movie.year else ""
+    if not (_EPISODE.search(name) or _SEASON.search(after)):
+        return False
+    return not any(rx.search(n) for n in (*ctx.names, *ctx.aliases) for rx in (_EPISODE, _SEASON))
+
+
+def _names_another(candidate: Candidate, ctx: TitleContext) -> bool:
+    """Whether the name of a release tagged with the title's id is another title's all the same,
+    by its year or its words: indexers tag many a post by a name that is only like it."""
+    series = candidate.parsed.series
+    titles, year = _titles_and_year(candidate)
+    known = (*ctx.names, *ctx.aliases)
+    if same_words((f"{t} {year}" for t in titles), known):
+        return False  # the title ends in a number that reads as a year
+    seasons = tuple(series.seasons) if series is not None else ()
+    ours = ctx.show or Show(ctx.names[0], ctx.year)
+    if year >= _EARLIEST_YEAR and not (
+        ours.near(year, seasons)
+        and (year == ctx.year or not any(o.year == year for o in candidate.whose.among))
+    ):
+        return True
+    if _name_known(candidate, ctx):
+        return False
+    foreign = any(code not in ("en", "unknown") for code in candidate.languages)
+    dated = year >= _EARLIEST_YEAR and year == ctx.year
+    return all(names_another(t, known, dated=dated, foreign=foreign) for t in titles)
+
+
+def _name_known(candidate: Candidate, ctx: TitleContext) -> bool:
+    """Whether the release goes by a name of the title, whatever its year."""
+    return _title_matches(candidate, replace(ctx, year=None)) or same_words(
+        _titles_and_year(candidate)[0], (*ctx.names, *ctx.aliases)
+    )
+
+
+def _titles_and_year(candidate: Candidate) -> tuple[tuple[str, ...], int]:
+    movie, series = candidate.parsed.movie, candidate.parsed.series
+    if movie is not None:
+        return (movie.title, *movie.alternative_titles), movie.year
+    return ((series.title,), series.year or 0) if series is not None else ((), 0)
 
 
 def _title_matches(candidate: Candidate, ctx: TitleContext) -> bool:
@@ -234,7 +295,7 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
         if own:
             text = "it is the release the file already there came from"
         elif better:
-            text = "it may be of another show of that name, which nothing in it would tell"
+            text = "it may be another title, which nothing in it would tell"
         elif current.score >= PREFERRED_LANGUAGE_SCORE > offered.score:
             text = "it is not in the preferred language, as the file already there is"
         elif (
@@ -249,8 +310,11 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
 
 
 def _cannot_tell(candidate: Candidate, ctx: TitleContext) -> bool:
-    """Whether the release may be a namesake's as well as this show's, and the length of the video
-    would not show it to be the namesake's: no file is given up for one."""
+    """Whether the release may be a namesake's as well as this title's, and the length of the video
+    would not show it to be the namesake's, or is this title's by the indexer's id alone: no file
+    is given up for one."""
+    if _tagged(candidate, ctx) and not _name_known(candidate, ctx):
+        return True
     if ctx.show is None or not candidate.whose.among:
         return False
     places = [(e.season, e.number) for e in ctx.episodes if e.id in candidate.episode_ids]

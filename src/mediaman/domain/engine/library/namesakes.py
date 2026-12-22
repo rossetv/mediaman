@@ -1,10 +1,11 @@
-"""The shows of one name: which they are, and the files of one that lie under another.
+"""The titles of one name: which they are, and the files of one show that lie under another.
 
-Two shows are namesakes when their names are the same once folded, a year or a country in brackets
-aside. Those in the library are found among its titles; those outside it are learned from the
+Two shows are namesakes when a name of one, its title or an alias, is one of the other's once folded,
+a year or a country in brackets aside, and so are two films of about the same year. Those in the library are found among its titles; those outside it are learned from the
 metadata source with a title's refresh, and kept with what tells their episodes apart. Both are
 kept in ``engine_meta``, one row for a series, so a search reads one row and no title is compared
-with every other.
+with every other. A film's namesakes in the library are looked for among the films of its years as it
+is asked for.
 
 ``look_over`` finds the files that are another show's (``decide.whose``), however they came in. One
 whose length shows it, and which the other show has a copy of its own of, counts as no file: the
@@ -32,6 +33,7 @@ from mediaman.domain.engine.decide.whose import (
     Show,
     Told,
     fits,
+    going_by,
     name_of,
     runs_as,
     twice,
@@ -45,6 +47,7 @@ from mediaman.domain.engine.state import own_transaction
 logger = logging.getLogger(__name__)
 
 _KEY = "namesakes:"
+_FILM_KEY = "film_namesakes:"
 #: In engine_meta, the last file whose length a look read: the next goes on after it, so that files
 #: that cannot be read never keep the others waiting.
 _READ_UP_TO = "namesakes_read_up_to"
@@ -80,23 +83,36 @@ _SHOWN_SQL = "other_show_state IN ('replace', 'asked', 'lacks', 'outside', 'leng
 # --- Which shows are namesakes --------------------------------------------
 
 
-def _kept(conn: sqlite3.Connection, series_id: int) -> dict[str, Any]:
+def _kept(conn: sqlite3.Connection, title_id: int, key: str = _KEY) -> dict[str, Any]:
     row = conn.execute(
-        "SELECT value FROM engine_meta WHERE key = ?", (f"{_KEY}{series_id}",)
+        "SELECT value FROM engine_meta WHERE key = ?", (f"{key}{title_id}",)
     ).fetchone()
     return json.loads(row[0]) if row else {}
 
 
-def _keep(conn: sqlite3.Connection, series_id: int, kept: dict[str, Any]) -> None:
+def _keep(conn: sqlite3.Connection, title_id: int, kept: dict[str, Any], key: str = _KEY) -> None:
     conn.execute(
         "INSERT INTO engine_meta (key, value) VALUES (?, ?)"
         " ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-        (f"{_KEY}{series_id}", json.dumps(kept, ensure_ascii=False)),
+        (f"{key}{title_id}", json.dumps(kept, ensure_ascii=False)),
     )
 
 
-def show_of(series: sqlite3.Row, episodes: Iterable[sqlite3.Row]) -> Show:
-    """A series of the library with its *episodes*, as ``whose`` compares shows."""
+def _aliases(conn: sqlite3.Connection, kind: str, title_id: int) -> tuple[str, ...]:
+    return tuple(
+        row[0]
+        for row in conn.execute(
+            "SELECT DISTINCT alias FROM engine_title_aliases WHERE kind = ? AND title_id = ?",
+            (kind, title_id),
+        )
+    )
+
+
+def show_of(
+    series: sqlite3.Row, episodes: Iterable[sqlite3.Row], names: tuple[str, ...] = ()
+) -> Show:
+    """A series of the library with its *episodes*, known by *names* too, as ``whose`` compares
+    shows."""
     told: dict[Place, Told] = {}
     for e in episodes:
         place = (e["season_number"], e["episode_number"])
@@ -112,12 +128,56 @@ def show_of(series: sqlite3.Row, episodes: Iterable[sqlite3.Row]) -> Show:
         tvdb_id=series["tvdb_id"],
         imdb_id=series["imdb_id"],
         series_id=series["id"],
+        names=names,
+    )
+
+
+def film_of(movie: sqlite3.Row, names: tuple[str, ...]) -> Show:
+    """A film of the library, known by *names* too, as ``whose`` compares films."""
+    return Show(
+        title=movie["title"],
+        year=movie["year"],
+        minutes=movie["runtime_minutes"],
+        tmdb_id=movie["tmdb_id"],
+        imdb_id=movie["imdb_id"],
+        names=names,
+        film=True,
+    )
+
+
+def films(conn: sqlite3.Connection, movie_id: int) -> tuple[Show, ...]:
+    """The film, then the others known by one of its names, those in the library first, whose year
+    is near enough for a release to be of either; empty for no such film."""
+    movie = store.get_movie(conn, movie_id)
+    if movie is None:
+        return ()
+    ours = film_of(movie, _aliases(conn, "movie", movie_id))
+    here = [
+        film_of(row, _aliases(conn, "movie", row["id"]))
+        for row in conn.execute(
+            "SELECT * FROM engine_movies WHERE id != :id"
+            " AND (:year IS NULL OR year IS NULL OR year BETWEEN :year - 2 AND :year + 2)"
+            " ORDER BY id",
+            {"id": movie_id, "year": movie["year"]},
+        ).fetchall()
+    ]
+    names = (ours.title, *ours.names)
+    held = {film.tmdb_id for film in here}
+    others = map(_told, _kept(conn, movie_id, _FILM_KEY).get("others", ()))
+    return (
+        ours,
+        *(film for film in here if film.goes_by(names)),
+        *(film for film in others if film.tmdb_id not in held and film.goes_by(names)),
     )
 
 
 def load_show(conn: sqlite3.Connection, series_id: int) -> Show | None:
     series = store.get_series(conn, series_id)
-    return None if series is None else show_of(series, store.list_episodes(conn, series_id))
+    if series is None:
+        return None
+    return show_of(
+        series, store.list_episodes(conn, series_id), _aliases(conn, "series", series_id)
+    )
 
 
 def namesakes(conn: sqlite3.Connection, series_id: int) -> tuple[Show, ...]:
@@ -130,14 +190,26 @@ def namesakes(conn: sqlite3.Connection, series_id: int) -> tuple[Show, ...]:
 
 def _told(other: dict[str, Any]) -> Show:
     episodes = {(s, n): Told(title, aired, m) for s, n, title, aired, m in other["episodes"]}
-    ids = (other[k] for k in ("tmdb_id", "tvdb_id", "imdb_id"))
-    return Show(other["title"], other["year"], other["minutes"], episodes, *ids)
+    return Show(
+        title=other["title"],
+        year=other["year"],
+        minutes=other["minutes"],
+        episodes=episodes,
+        tmdb_id=other["tmdb_id"],
+        tvdb_id=other["tvdb_id"],
+        imdb_id=other["imdb_id"],
+        # One kept before its other names and films were has neither.
+        names=tuple(other.get("names", ())),
+        film=other.get("film", False),
+    )
 
 
-def learned(conn: sqlite3.Connection, series_id: int) -> tuple[str | None, dict[int, Any]]:
-    """When the source was last asked for the series' namesakes, and those it gave that the
-    library lacks, as they are kept, by TMDB id."""
-    kept = _kept(conn, series_id)
+def learned(
+    conn: sqlite3.Connection, title_id: int, *, film: bool = False
+) -> tuple[str | None, dict[int, Any]]:
+    """When the source was last asked for the namesakes of the series, or the *film*, and those it
+    gave that the library lacked, as they are kept, by TMDB id."""
+    kept = _kept(conn, title_id, _FILM_KEY if film else _KEY)
     return kept.get("asked"), {other["tmdb_id"]: other for other in kept.get("others", ())}
 
 
@@ -150,6 +222,8 @@ def as_kept(show: Show, *, ended: bool) -> dict[str, Any]:
         "title": show.title,
         "year": show.year,
         "minutes": show.minutes,
+        "names": list(show.names),
+        "film": show.film,
         "ended": ended,
         "episodes": [[*place, t.title, t.aired, t.minutes] for place, t in show.episodes.items()],
     }
@@ -165,12 +239,34 @@ def learn(
     link(conn)
 
 
+def learn_films(
+    conn: sqlite3.Connection, movie_id: int, others: Sequence[dict[str, Any]], now: str
+) -> None:
+    """Keep what the source gave of the film's namesakes."""
+    _keep(conn, movie_id, {"asked": now, "others": list(others)}, _FILM_KEY)
+
+
+def films_asked(conn: sqlite3.Connection) -> set[int]:
+    """The films whose namesakes the source was asked for."""
+    keys = conn.execute(
+        "SELECT key FROM engine_meta WHERE key >= ? AND key < ?", (_FILM_KEY, _FILM_KEY[:-1] + ";")
+    )
+    return {int(key.removeprefix(_FILM_KEY)) for (key,) in keys}
+
+
 def link(conn: sqlite3.Connection) -> list[int]:
     """Note which shows of the library share a name; returns every series with a namesake, in the
     library or outside it. Writes only what changed."""
-    named: dict[str, list[int]] = defaultdict(list)
-    for row in conn.execute("SELECT id, title FROM engine_series ORDER BY id"):
-        named[name_of(row["title"])].append(row["id"])
+    named: dict[str, set[int]] = defaultdict(set)
+    known: dict[int, set[str]] = defaultdict(set)
+    for series_id, name in conn.execute(
+        "SELECT id, title FROM engine_series UNION"
+        " SELECT title_id, alias FROM engine_title_aliases WHERE kind = 'series'"
+        " AND title_id IN (SELECT id FROM engine_series)"
+    ):
+        if folded := name_of(name):
+            named[folded].add(series_id)
+            known[series_id].add(folded)
     kept = {
         int(key.removeprefix(_KEY)): json.loads(value)
         for key, value in conn.execute(
@@ -179,14 +275,13 @@ def link(conn: sqlite3.Connection) -> list[int]:
         )
     }
     found = []
-    for same in named.values():
-        for series_id in same:
-            was = kept.get(series_id, {})
-            library = [i for i in same if i != series_id]
-            if was.get("library", []) != library:
-                _keep(conn, series_id, {**was, "library": library})
-            if library or was.get("others"):
-                found.append(series_id)
+    for series_id in sorted(known):
+        was = kept.get(series_id, {})
+        library = sorted(set().union(*(named[n] for n in known[series_id])) - {series_id})
+        if was.get("library", []) != library:
+            _keep(conn, series_id, {**was, "library": library})
+        if library or was.get("others"):
+            found.append(series_id)
     return found
 
 
@@ -270,8 +365,10 @@ def _files_in_question(conn: sqlite3.Connection, series_id: int) -> list[_File]:
             continue
         places = frozenset(at)
         named, proved = None, False
-        among = tuple(o for o in others if o.may_have(places))
         release = parse_series(row["release_title"] or "", series["series_type"])
+        # A file nobody knows the release of is named by this show's title when it is filed.
+        by = ours.title if release.unparsed else release.title
+        among = tuple(o for o in going_by((by,), ours, others) if o.may_have(places))
         own = parse_series(posixpath.basename(row["relative_path"]), series["series_type"])
         if not release.unparsed:
             said = whose_name(release, ours, places, others)

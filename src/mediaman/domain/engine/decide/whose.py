@@ -10,6 +10,10 @@ A year after the episode's number is often the year it aired, or the year a disc
 only one that fits another show of the name speaks for that show; one that fits none makes the name
 doubtful, no more. A name that says two things at once says nothing. A name alone refuses a release,
 which costs a search; no file is given up for one (``runs_as``).
+
+Two titles share a name where one is known by it and the other is too, by an alias of either as by
+its own title, so what counts is the name a release goes by (``going_by``). Two films of one name
+and year are told apart by an id and their length alone.
 """
 
 from __future__ import annotations
@@ -23,6 +27,7 @@ from enum import Enum, auto
 from functools import cached_property
 
 from mediaman.domain.engine.release.language import is_release_word, names_a_language
+from mediaman.domain.engine.release.parse_movie import normalise_title
 from mediaman.domain.engine.release.parse_tv import ParsedSeries, normalize_title
 from mediaman.domain.engine.release.quality_parse import is_release_tag
 
@@ -35,6 +40,9 @@ _SHORT, _LONG = 0.65, 1.5
 _FITS = (0.8, 1.2)
 #: How many times an episode's length a file runs that holds it and the next.
 _TWICE = (1.8, 2.2)
+#: How far the length of a film's video is from the film's, as a share of it, to be that film, and
+#: not to be another: one sped up for television runs 4% shorter.
+_FILM, _FILM_APART = 0.03, 0.05
 #: An episode may be posted this long before the date a source gives for it.
 _EARLY = timedelta(days=2)
 
@@ -78,16 +86,42 @@ class Show:
     imdb_id: str | None = None
     #: The engine's row; None for a show that is not in the library.
     series_id: int | None = None
+    #: What else it is known by.
+    names: tuple[str, ...] = ()
+    #: A film, which *minutes* is the length of, and which has no episodes.
+    film: bool = False
 
     @property
     def label(self) -> str:
-        """Its name with its year, as a person is told of it."""
+        """Its name with its year, as a person is told of it, and a film's length, which may be
+        all that tells it from another of its name and year."""
         name = plain_name(self.title)
-        return f"{name} ({self.year})" if self.year else name
+        told = [str(self.year)] if self.year else []
+        if self.film and self.minutes:
+            told.append(f"{self.minutes} minutes")
+        return f"{name} ({', '.join(told)})" if told else name
+
+    @cached_property
+    def _called(self) -> frozenset[str]:
+        return frozenset(map(self._fold, (self.title, *self.names))) - {""}
+
+    def _fold(self, name: str) -> str:
+        return film_name_of(name) if self.film else name_of(name)
+
+    def goes_by(self, names: Iterable[str]) -> bool:
+        """Whether it is known by one of *names*."""
+        return not self._called.isdisjoint(map(self._fold, names))
+
+    def near(self, year: int, seasons: Collection[int] = ()) -> bool:
+        """Whether *year* is its own or one its episodes of *seasons* aired in, give or take one."""
+        own = self._years(seasons) | ({self.year} if self.year else set())
+        return not own or min(abs(year - y) for y in own) < 2
 
     def runs(self, places: Collection[Place]) -> int | None:
-        """The minutes the episodes at *places* run together; None when one's are not known. A
-        special runs any length, so the show's says nothing of it."""
+        """The minutes the episodes at *places*, or the film, run together; None when one's are not
+        known. A special runs any length, so the show's says nothing of it."""
+        if self.film:
+            return self.minutes
         each = [
             self.episodes.get(place, Told()).minutes or (self.minutes if place[0] else None)
             for place in places
@@ -156,6 +190,18 @@ def name_of(title: str) -> str:
     return normalize_title(plain_name(title))
 
 
+def film_name_of(title: str) -> str:
+    """The same for films."""
+    return normalise_title(plain_name(title))
+
+
+def going_by(names: Collection[str], ours: Show, others: Iterable[Show]) -> tuple[Show, ...]:
+    """Those of *others* that a release named one of *names* may be of. Only a name *ours* is known
+    by and another is not says that it is not the other's."""
+    known = ours.goes_by(names)
+    return tuple(o for o in others if not known or o.goes_by(names))
+
+
 #: Who a year or a title in a name may be of: this show, the namesake at that place less one, or
 #: no show known by the name.
 _OURS, _NO_ONE = 0, -1
@@ -171,6 +217,9 @@ def whose_name(
 ) -> Whose:
     """Whose a release or file of that name is: of *ours*, where it holds *places*, or of one of
     *namesakes*. *posted* is when it was posted, an ISO 8601 time."""
+    if ours.film:
+        return Whose(Says.NOTHING, among=tuple(namesakes))
+    namesakes = going_by((parsed.title,), ours, namesakes)
     words = [] if _GROUP_ONLY.fullmatch(parsed.after) else _words(parsed.after)
     if not namesakes and not any(_YEAR.fullmatch(w) for w, _ in words):
         return Whose()
@@ -210,6 +259,60 @@ def whose_name(
     if said == {_OURS} or not here:
         return Whose()
     return Whose(Says.NOTHING, leans, here)
+
+
+def whose_film(names: Collection[str], year: int, ours: Show, namesakes: Iterable[Show]) -> Whose:
+    """Whose a film's release of *names* and *year*, 0 for none, is, by them: of *ours*, or of one
+    of *namesakes* as well. A film is posted under the year of any of its releases, so one a year
+    off may be meant too."""
+    among = tuple(o for o in going_by(names, ours, namesakes) if not year or o.near(year))
+    return Whose(Says.NOTHING, among=among) if among else Whose()
+
+
+#: What many a title is called with, which says nothing of which it is, and what a pack is.
+_SMALL = frozenset(
+    {"for", "with", "from", "der", "die", "das", "den", "des", "und", "les", "los"}
+    | {"las", "una", "uno", "del", "von", "que"}
+)
+_COUNTRIES = frozenset({"us", "usa", "uk", "au", "nz", "ca"})
+_PACKS = frozenset(
+    {"duology", "trilogy", "quadrilogy", "tetralogy", "anthology", "collection", "boxset"}
+)
+_NUMBERS = {
+    word: str(number)
+    for words in (
+        ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"),
+        ("", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"),
+    )
+    for number, word in enumerate(words, 1)
+    if word
+}
+
+
+def _name_words(name: str) -> frozenset[str]:
+    """The words of a title that tell it from others, its numbers as figures."""
+    words = frozenset(_NUMBERS.get(f, f) for _, f in _words(plain_name(name)))
+    return words - _COUNTRIES or words
+
+
+def same_words(titles: Iterable[str], names: Iterable[str]) -> bool:
+    """Whether one of *titles* is one of *names* but for a country or an article."""
+    return not {_name_words(t) for t in titles}.isdisjoint(map(_name_words, names))
+
+
+def names_another(title: str, names: Iterable[str], *, dated: bool, foreign: bool) -> bool:
+    """Whether *title*, which a release tagged with a title's id goes by, is another's than the one
+    known by *names*: a sequel, a pack, or a title that only has a word in common with it. One that
+    has nothing in common may be its name in another language. *dated* says the release has the
+    title's year, and *foreign* that it is in another language."""
+    theirs, ours = _name_words(title), [_name_words(n) for n in names]
+    known = frozenset().union(*ours)
+    if any(w.isdigit() or w in _PACKS for w in theirs - known):
+        return True
+    # All of the name with more words after it is mostly the same title, posted in full.
+    longer = any(o and (o <= theirs or theirs <= o) for o in ours)
+    kin = longer or any(len(w) > 2 and w not in _SMALL for w in theirs & known)
+    return kin and not (dated and (longer or foreign))
 
 
 def _by_title(
@@ -300,11 +403,17 @@ def runs_as(
     where a length is not known or fits both or neither.
 
     One twice as long as an episode may hold the next one too. That is OTHER only where its name is
-    the other show's as well (*named*)."""
+    the other show's as well (*named*). A film's length is known to the minute, so little tells it
+    from another film's; one that is neither's, as another cut is, says nothing."""
     expected, rival = ours.runs(places), other.runs(theirs or places)
     if not seconds or not expected or not rival:
         return Says.NOTHING
     minutes = seconds / 60
+    if ours.film:
+        for one, two, says in ((expected, rival, Says.OURS), (rival, expected, Says.OTHER)):
+            if _off(minutes, one) <= _FILM and _off(minutes, two) > _FILM_APART:
+                return says
+        return Says.NOTHING
     fits_ours = _SHORT <= minutes / expected <= _LONG
     fits_other = fits(seconds, other, theirs or places)
     if fits_ours == fits_other:
@@ -312,6 +421,10 @@ def runs_as(
     if fits_ours:
         return Says.OURS
     return Says.OTHER if named or not twice(seconds, ours, places) else Says.NOTHING
+
+
+def _off(minutes: float, whole: int) -> float:
+    return abs(minutes - whole) / whole
 
 
 def fits(seconds: float | None, show: Show, places: Collection[Place]) -> bool:
@@ -330,11 +443,11 @@ def twice(seconds: float | None, ours: Show, places: Collection[Place]) -> bool:
 
 def length_would_tell(ours: Show, places: Collection[Place], others: Iterable[Show]) -> bool:
     """Whether a video of any of *others* would be known for one by how long it runs, whichever of
-    the episodes at *places* it were taken for."""
+    the episodes at *places* it were taken for, or for the film."""
     return all(
         runs_as((other.runs([place]) or 0) * 60.0, ours, [place], other) is Says.OTHER
         for other in others
-        for place in places
+        for place in ([(1, 1)] if ours.film else places)
     )
 
 

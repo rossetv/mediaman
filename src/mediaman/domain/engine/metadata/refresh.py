@@ -37,17 +37,18 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from mediaman.domain.engine.decide.whose import Show, Told, name_of, plain_name
+from mediaman.domain.engine.decide.whose import Show, Told, film_name_of, name_of, plain_name
 from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.metadata import schedule
 from mediaman.domain.engine.metadata.anime_lists import AnimeEntry, AnimeLists
 from mediaman.domain.engine.metadata.numbering import RefreshPlan, plan_refresh
 from mediaman.domain.engine.metadata.tmdb import (
+    NamedTitle,
     TmdbAuthError,
     TmdbError,
     TmdbMetadataClient,
@@ -85,8 +86,11 @@ _NAMES_EVERY = timedelta(days=1)
 #: How often, and for how long after cinemas, a film with no known home release date is asked.
 _HOME_DATE_EVERY = timedelta(days=1)
 _HOME_DATE_AWAITED = timedelta(days=365)
-#: How often TMDB is asked for the shows of a series' name.
+#: How often TMDB is asked for the titles of a title's name.
 _NAMESAKES_EVERY = timedelta(days=30)
+#: How many of a title's other names are asked for beside its own: the shortest are the likeliest
+#: to be another title's too, and each is a call.
+_OTHER_NAMES = 3
 #: The most of them kept, and the share of the series' own popularity one has at least: many a
 #: known show shares its name with shows nobody posts.
 _NAMESAKES = 4
@@ -168,6 +172,11 @@ def refresh_title(
             if kind == "series"
             else sources.tmdb.movie(row["tmdb_id"])
         )
+        films = (
+            _read_films(conn, title_id, read, sources.tmdb, at)
+            if isinstance(read, MovieInfo)
+            else None
+        )
     except TmdbAuthError:
         sources.paused_until = at + _AUTH_PAUSE
         _failed(sources, key, at, "TMDB refused the read token")
@@ -187,6 +196,8 @@ def refresh_title(
                 _write_series(conn, title_id, read, stamp)
             else:
                 _write_movie(conn, title_id, read, stamp)
+                if films is not None:
+                    namesakes.learn_films(conn, title_id, films, stamp)
     except (sqlite3.Error, LookupError, ValueError) as exc:
         _failed(sources, key, at, f"the write failed ({type(exc).__name__}: {exc})")
         return None
@@ -232,8 +243,11 @@ def _paused(sources: RefreshSources, at: datetime) -> bool:
 def _due(
     conn: sqlite3.Connection, at: datetime, limit: int, sources: RefreshSources
 ) -> list[tuple[str, int]]:
-    """The first *limit* due titles, never-refreshed first, then the longest ago."""
+    """The first *limit* due titles, never-refreshed first, then the longest ago; a slot left
+    over goes to a film that is due only to have the films of its name asked for, once."""
     found: list[tuple[str, str, int]] = []
+    unasked: list[tuple[str, str, int]] = []
+    asked = namesakes.films_asked(conn)
     recent = _recent_episodes(conn, at)
     awaited = _keys(conn, _XEM_AWAITED)
     for row in conn.execute("SELECT id, last_refreshed_at, status FROM engine_series"):
@@ -244,7 +258,9 @@ def _due(
         ):
             found.append((row["last_refreshed_at"] or "", "series", row["id"]))
     dated = _keys(conn, _HOME_DATE_KNOWN)
-    for row in conn.execute("SELECT id, last_refreshed_at, release_date FROM engine_movies"):
+    for row in conn.execute(
+        "SELECT id, last_refreshed_at, release_date, monitored FROM engine_movies"
+    ):
         if _skip(sources, ("movie", row["id"]), row["last_refreshed_at"], at):
             continue
         # The stored date is the home release where one is known, so the schedule reads it as
@@ -260,8 +276,10 @@ def _due(
             and _awaits_home_date(row["last_refreshed_at"], row["release_date"], at)
         ):
             found.append((row["last_refreshed_at"] or "", "movie", row["id"]))
-    found.sort()
-    return [(kind, title_id) for _, kind, title_id in found[:limit]]
+        elif row["monitored"] and row["id"] not in asked:
+            unasked.append((row["last_refreshed_at"] or "", "movie", row["id"]))
+    due = [*sorted(found), *sorted(unasked)]
+    return [(kind, title_id) for _, kind, title_id in due[:limit]]
 
 
 def awaits_xem(conn: sqlite3.Connection, series_id: int) -> bool:
@@ -400,23 +418,14 @@ def _read_namesakes(
     if asked is not None and _when(asked) > at - _NAMESAKES_EVERY:
         return None
     try:
-        found = tmdb.named(plain_name(info.title))
-        least = next((_POPULAR * s.popularity for s in found if s.tmdb_id == info.tmdb_id), 0.0)
-        name = name_of(info.title)
-        same = [
-            s.tmdb_id
-            for s in sorted(found, key=lambda s: -s.popularity)
-            if s.tmdb_id != info.tmdb_id
-            # One with no date has not aired, so nothing is posted of it.
-            and s.year is not None
-            and s.popularity >= least
-            and name in map(name_of, s.names)
-        ][:_NAMESAKES]
+        same = {s.tmdb_id: s.names for s in _of_one_name(info, tmdb.named, name_of)}
         held = {r[0] for r in conn.execute("SELECT tmdb_id FROM engine_series")} if same else set()
         seasons = [s.season_number for s in info.seasons]
         return tuple(
-            known[i] if known.get(i, {}).get("ended") else _namesake(tmdb.some_seasons(i, seasons))
-            for i in same
+            {**known[i], "names": list(names)}
+            if known.get(i, {}).get("ended")
+            else _namesake(tmdb.some_seasons(i, seasons), names)
+            for i, names in same.items()
             if i not in held
         )
     except TmdbError as exc:
@@ -424,7 +433,64 @@ def _read_namesakes(
         return None
 
 
-def _namesake(info: SeriesInfo) -> dict[str, Any]:
+def _of_one_name(
+    info: SeriesInfo | MovieInfo,
+    ask: Callable[[str], Iterable[NamedTitle]],
+    fold: Callable[[str], str],
+) -> list[NamedTitle]:
+    """The other titles known by a name of *info*'s, the most popular first: its own name and a few
+    of its others are asked for, a call each."""
+    others = {fold(t.title): plain_name(t.title) for t in info.alt_titles if t.title.isascii()}
+    others = {k: n for k, n in others.items() if k not in ("", fold(info.title))}
+    names = [plain_name(info.title), *sorted(others.values(), key=len)[:_OTHER_NAMES]]
+    found = {title.tmdb_id: title for name in names for title in ask(name)}
+    own = found.pop(info.tmdb_id, None)
+    least = _POPULAR * own.popularity if own else 0.0
+    wanted = set(map(fold, names))
+    same = [
+        title
+        for title in sorted(found.values(), key=lambda t: -t.popularity)
+        # One with no date is not out yet, so nothing is posted of it.
+        if title.year is not None
+        and title.popularity >= least
+        and not wanted.isdisjoint(map(fold, title.names))
+    ]
+    return same[:_NAMESAKES]
+
+
+def _read_films(
+    conn: sqlite3.Connection, movie_id: int, info: MovieInfo, tmdb: TmdbMetadataClient, at: datetime
+) -> tuple[dict[str, Any], ...] | None:
+    """The other films of the film's name and about its year, with how long each runs. Asked for
+    with a refresh, as a series' are, and None as for those."""
+    asked, known = namesakes.learned(conn, movie_id, film=True)
+    if asked is not None and _when(asked) > at - _NAMESAKES_EVERY:
+        return None
+    year = info.year
+    if year is None:
+        return ()
+    try:
+        same = _of_one_name(info, lambda name: tmdb.named_films(name, year), film_name_of)
+        return tuple(
+            known[film.tmdb_id]
+            if known.get(film.tmdb_id, {}).get("minutes")
+            else _film(tmdb.movie(film.tmdb_id), film.names)
+            for film in same
+        )
+    except TmdbError as exc:
+        logger.warning("the films named as movie %d could not be read: %s", movie_id, exc)
+        return None
+
+
+def _film(info: MovieInfo, names: tuple[str, ...]) -> dict[str, Any]:
+    film = Show(
+        info.title, info.year, info.runtime_minutes, tmdb_id=info.tmdb_id, imdb_id=info.imdb_id,
+        names=(*names, *(t.title for t in info.alt_titles)), film=True,
+    )  # fmt: skip
+    return namesakes.as_kept(film, ended=True)
+
+
+def _namesake(info: SeriesInfo, names: tuple[str, ...]) -> dict[str, Any]:
     episodes = {
         (e.season_number, e.episode_number): Told(e.title, e.air_date_utc, e.runtime_minutes)
         for season in info.seasons
@@ -432,7 +498,7 @@ def _namesake(info: SeriesInfo) -> dict[str, Any]:
     }
     show = Show(
         info.title, info.year, info.runtime_minutes, episodes,
-        info.tmdb_id, info.tvdb_id, info.imdb_id,
+        info.tmdb_id, info.tvdb_id, info.imdb_id, names=names,
     )  # fmt: skip
     return namesakes.as_kept(show, ended=(info.status or "").lower() in schedule.ENDED)
 

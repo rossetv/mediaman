@@ -109,7 +109,7 @@ def plain_reason(reason: str) -> str:
     if reason.startswith(OTHER_SHOW):
         return f"This is {reason.removeprefix(OTHER_SHOW)}"
     if reason.startswith(MAYBE_OTHER_SHOW):
-        return f"This may be another show: {reason.removeprefix(MAYBE_OTHER_SHOW)}"
+        return f"This may be another title: {reason.removeprefix(MAYBE_OTHER_SHOW)}"
     if reason.startswith("the root folder ") and reason.endswith(" is not mounted"):
         folder = reason.removeprefix("the root folder ").removesuffix(" is not mounted")
         return f"The library folder {folder} isn’t connected"

@@ -126,8 +126,8 @@ class FindResult:
 
 
 @dataclass(frozen=True, slots=True)
-class NamedSeries:
-    """A series a search by name gives."""
+class NamedTitle:
+    """A series or a film a search by name gives."""
 
     tmdb_id: int
     names: tuple[str, ...]
@@ -273,14 +273,26 @@ class TmdbMetadataClient:
             found[(season, number)] = _positive(ids["tvdb_id"])
         return found
 
-    def named(self, name: str) -> tuple[NamedSeries, ...]:
+    def named(self, name: str) -> tuple[NamedTitle, ...]:
         """The series a search for *name* gives first, one page of it: a call."""
         found = self._get("/search/tv", {"query": name, "include_adult": "false"})
+        return self._named(found, "name", "first_air_date")
+
+    def named_films(self, name: str, year: int) -> tuple[NamedTitle, ...]:
+        """The films released anywhere in *year* that a search for *name* gives first, one page of
+        it: a call."""
+        found = self._get(
+            "/search/movie", {"query": name, "include_adult": "false", "year": str(year)}
+        )
+        return self._named(found, "title", "release_date")
+
+    @staticmethod
+    def _named(found: Mapping[str, Any], name: str, dated: str) -> tuple[NamedTitle, ...]:
         return tuple(
-            NamedSeries(
+            NamedTitle(
                 tmdb_id,
-                tuple(n for n in map(_text, (r.get("name"), r.get("original_name"))) if n),
-                year_of(r.get("first_air_date")),
+                tuple(n for n in map(_text, (r.get(name), r.get(f"original_{name}"))) if n),
+                year_of(r.get(dated)),
                 float(p) if isinstance(p := r.get("popularity"), int | float) else 0.0,
             )
             for r in dicts_in(found, "results")

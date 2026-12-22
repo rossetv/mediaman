@@ -458,6 +458,21 @@ def test_a_search_by_name_gives_each_shows_names_year_and_popularity():
     assert http.get.call_count == 1
 
 
+def test_a_search_for_films_by_name_asks_for_those_released_in_a_year():
+    def route(path, params):
+        assert (path, params["query"], params["year"]) == ("/search/movie", "Lantern", "2019")
+        return {
+            "results": [
+                {"id": 7, "title": "Lantern", "original_title": "Laterne", "popularity": 3,
+                 "release_date": "2018-12-30"},
+            ]
+        }  # fmt: skip
+
+    client, _ = _client(route)
+    [film] = client.named_films("Lantern", 2019)
+    assert (film.names, film.year) == (("Lantern", "Laterne"), 2018)
+
+
 def test_some_seasons_of_a_series_are_one_call_and_those_it_lacks_are_empty():
     def route(path, params):
         assert _appends(params) == ["external_ids", "season/1", "season/4"]
