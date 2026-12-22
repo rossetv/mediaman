@@ -231,7 +231,10 @@ def _series(conn: sqlite3.Connection, unit: Unit, now: datetime) -> TitleContext
             wanted.add(row["id"])
         file = files.get(row["file_id"])
         if file is not None and file["other_show_state"] not in namesakes.NOT_THERE:
-            standings[row["id"]] = file_standing(file, base.merged, base.original_language)
+            standings[row["id"]] = replace(
+                file_standing(file, base.merged, base.original_language),
+                left_alone=file["other_show_state"] is not None,
+            )
     return replace(
         base,
         tvdb_id=series["tvdb_id"],

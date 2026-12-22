@@ -121,7 +121,7 @@ def _wanted(
 
 def wanted_episodes(conn: sqlite3.Connection, below_cutoff: BelowCutoff) -> list[sqlite3.Row]:
     """Monitored episodes of monitored, non-evicted seasons with no file or a file below cutoff;
-    one that is another show's (``namesakes.not_there``) counts as none.
+    one that is another show's (``namesakes.NOT_THERE``) counts as none.
 
     Each row is the episode's, plus resolved_profile_id and resolved_overrides.
     """

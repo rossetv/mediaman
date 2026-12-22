@@ -1014,6 +1014,6 @@ def test_an_adopted_file_that_is_another_shows_of_the_same_name_is_found(conn, r
     path = Path(store.get_title_path(conn, "series", file["series_id"])) / file["relative_path"]
     path.parent.mkdir(parents=True)
     path.write_bytes(b"video")
-    namesakes.look_over(conn, read=lambda _path: None)
+    namesakes.look_over(conn, read=lambda _path: 2700.0)
     [row] = {r["other_show"] for r in namesakes.files_of_others(conn)}
     assert row == "Harbour Lights (2024)"

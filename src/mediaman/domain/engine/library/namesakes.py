@@ -6,10 +6,11 @@ metadata source with a title's refresh, and kept with what tells their episodes 
 kept in ``engine_meta``, one row for a series, so a search reads one row and no title is compared
 with every other.
 
-``look_over`` finds the files whose release name proves them another show's (``decide.whose``),
-however they came in. Such a file counts as no file: the right copy is searched for as a missing
-one is, and replaces it when it is imported; until then it stays. Where there is a doubt nothing
-is done until a person settles it.
+``look_over`` finds the files that are another show's (``decide.whose``), however they came in. One
+whose length shows it, and which the other show has a copy of its own of, counts as no file: the
+right copy is searched for as a missing one is, and replaces it when it is imported; until then it
+stays. A name proves nothing by itself, since a disc may carry any year: whatever its length does
+not settle is left as it is, neither searched for nor replaced, until a person says.
 """
 
 from __future__ import annotations
@@ -17,9 +18,11 @@ from __future__ import annotations
 import json
 import logging
 import os
+import posixpath
 import sqlite3
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -28,34 +31,49 @@ from mediaman.domain.engine.decide.whose import (
     Says,
     Show,
     Told,
+    fits,
     name_of,
     runs_as,
+    twice,
     whose_name,
 )
 from mediaman.domain.engine.importing.sample import NotAVideo, RuntimeReader, read_runtime
 from mediaman.domain.engine.library import store
-from mediaman.domain.engine.release.parse_tv import parse_series
+from mediaman.domain.engine.release.parse_tv import ParsedSeries, parse_series
 from mediaman.domain.engine.state import own_transaction
 
 logger = logging.getLogger(__name__)
 
 _KEY = "namesakes:"
+#: In engine_meta, the last file whose length a look read: the next goes on after it, so that files
+#: that cannot be read never keep the others waiting.
+_READ_UP_TO = "namesakes_read_up_to"
 #: The most files whose length one look reads; the rest wait for the next.
 READS_PER_LOOK = 20
 
-# What is known of a file of another show (engine_episode_files.other_show_state).
-#: The right copy is looked for, and replaces it.
+# What is known of a file that is, or may be, another show's (other_show_state).
+#: Its length shows it, and the other show has its own: the right copy is looked for, and replaces it.
 REPLACE = "replace"
-#: The other show is in the library without this episode: a person says what is done.
+#: Its length shows it, and it is the only copy of it the other show has in the library.
 LACKS = "lacks"
-#: Its name says another show, its length this one: a person says what is done.
+#: Its name says another show, its length this one.
 LENGTH = "length"
+#: Its name says this show, its length another.
+RUNS = "runs"
+#: Its name says another show, and its length says nothing.
+UNSURE = "unsure"
+#: It runs as long as two episodes of this show, and as one of the other.
+DOUBLE = "double"
 #: A person wants it replaced, and a person wants it kept.
 ASKED, KEPT = "asked", "kept"
-#: The files that count as none.
+#: The files that count as none. Every other marked file is only replaced when a person asks.
 NOT_THERE = (REPLACE, ASKED)
-_IN_DOUBT = (LACKS, LENGTH)
 NOT_THERE_SQL = "SELECT id FROM engine_episode_files WHERE other_show_state IN ('replace', 'asked')"
+#: Those a person decides on.
+IN_DOUBT = (LACKS, LENGTH, RUNS, UNSURE, DOUBLE)
+_SHOWN_SQL = (
+    "other_show_state IN ('replace', 'asked', 'lacks', 'length', 'runs', 'unsure', 'double')"
+)
 
 
 # --- Which shows are namesakes --------------------------------------------
@@ -174,94 +192,239 @@ def link(conn: sqlite3.Connection) -> list[int]:
 # --- Files of another show ------------------------------------------------
 
 
+@dataclass(frozen=True)
+class _File:
+    """A file of a show with namesakes, one of which may have such an episode."""
+
+    row: sqlite3.Row
+    path: Path
+    ours: Show
+    places: frozenset[Place]
+    #: Where a namesake has what the names give.
+    theirs: frozenset[Place]
+    #: The show a name says it is of; None where none says any.
+    named: Show | None
+    #: The shows it may be of where no name says so.
+    among: tuple[Show, ...]
+    #: Whether its release name proves it this show's.
+    proved: bool
+
+
 def look_over(
     conn: sqlite3.Connection,
     *,
     read: RuntimeReader = read_runtime,
     should_stop: Callable[[], bool] = lambda: False,
 ) -> int:
-    """Look at the files of every show with a namesake, by their stored release names, and note
-    those of another show; returns how many are new. A file newly found has its length read, at
-    most ``READS_PER_LOOK`` in one look. Where no show has a namesake no file is looked at."""
+    """Look at the files of every show with a namesake and note those that are another show's, or
+    may be; returns how many are new. How long one runs is read once and kept, at most
+    ``READS_PER_LOOK`` files a look; one that cannot be read, or whose disk is away, waits for a
+    later look. Where no show has a namesake no file is looked at."""
     with own_transaction(conn):
         shows = link(conn)
-    new = 0
+    files: list[_File] = []
     for series_id in shows:
-        if should_stop() or new >= READS_PER_LOOK:
+        if should_stop():
+            return 0
+        files += _files_in_question(conn, series_id)
+    lengths = _read_lengths(conn, files, read, should_stop)
+    new = 0
+    for file in files:
+        if should_stop():
             break
-        new += _look_at(conn, series_id, read, READS_PER_LOOK - new)
+        was = file.row["other_show_state"]
+        length = file.row["length_seconds"] or lengths.get(file.row["id"])
+        if length is None:
+            continue
+        other, now = _judge(conn, file, length)
+        label = None if other is None else other.label
+        if (now, label) != (was, file.row["other_show"]):
+            _note(conn, file.row["id"], label, now)
+            if was is None:
+                new += 1
+                logger.info("%s may be of %s: %s", file.row["release_title"], label, now)
     return new
 
 
-def _look_at(conn: sqlite3.Connection, series_id: int, read: RuntimeReader, reads: int) -> int:
-    series = store.get_series(conn, series_id)
-    ours = load_show(conn, series_id)
+def _files_in_question(conn: sqlite3.Connection, series_id: int) -> list[_File]:
+    """The show's files a length could show to be another's, or must clear of it, but for those a
+    person has settled. One no length would tell anything of has its mark taken off."""
+    series, ours = store.get_series(conn, series_id), load_show(conn, series_id)
     others = namesakes(conn, series_id)
-    if series is None or ours is None or not others:
-        return 0
-    files: dict[int, tuple[sqlite3.Row, list[Place]]] = {}
+    folder = store.get_title_path(conn, "series", series_id)
+    if series is None or ours is None or folder is None or not others:
+        return []
+    held: dict[int, tuple[sqlite3.Row, set[Place]]] = {}
     for row in conn.execute(
         "SELECT f.*, e.season_number, e.episode_number FROM engine_episodes e"
         " JOIN engine_episode_files f ON f.id = e.file_id WHERE e.series_id = ?",
         (series_id,),
     ):
-        files.setdefault(row["id"], (row, []))[1].append(
+        held.setdefault(row["id"], (row, set()))[1].add(
             (row["season_number"], row["episode_number"])
         )
-    folder = store.get_title_path(conn, "series", series_id)
-    new = 0
-    for file_id, (row, places) in files.items():
-        was = row["other_show_state"]
-        if was in (ASKED, KEPT) or not row["release_title"]:
+    found = []
+    for file_id, (row, at) in held.items():
+        if row["other_show_state"] in (ASKED, KEPT):
             continue
-        parsed = parse_series(row["release_title"], series["series_type"])
-        found = whose_name(parsed, ours, places, others)
-        if found.says is not Says.OTHER or found.other is None:
-            if was:
-                _note(conn, file_id, None, None)
-            continue
-        other = found.other
-        theirs = {(s, n) for s in parsed.seasons for n in parsed.episodes} or set(places)
-        now = REPLACE if _has_its_own(conn, other, theirs) else LACKS
-        if was is None:
-            if new >= reads:
-                continue
-            path = None if folder is None else Path(folder, row["relative_path"])
-            if path is None or not os.path.isfile(path):
-                continue  # its disk may be away: it is looked at again
-            new += 1
-            if runs_as(_length(read, path), ours, places, other, theirs) is Says.OURS:
-                now = LENGTH
-            logger.info("%s is of %s, not %s", row["release_title"], other.label, ours.label)
-        elif was == LENGTH:
-            continue
-        if (now, other.label) != (was, row["other_show"]):
-            _note(conn, file_id, other.label, now)
-    return new
+        places = frozenset(at)
+        named, proved = None, False
+        among = tuple(o for o in others if o.may_have(places))
+        release = parse_series(row["release_title"] or "", series["series_type"])
+        own = parse_series(posixpath.basename(row["relative_path"]), series["series_type"])
+        if not release.unparsed:
+            said = whose_name(release, ours, places, others)
+            named = said.other if said.says is Says.OTHER else None
+            proved = said.says is Says.OURS
+        if named is None and not own.unparsed:
+            # A file is mostly named by this show's own episodes when it is filed, so its name
+            # says something only where it speaks for another show.
+            said = whose_name(own, ours, places, others)
+            named = said.other if said.says is Says.OTHER else None
+        path = Path(folder, row["relative_path"])
+        file = _File(row, path, ours, places, _numbers(release, own, places), named, among, proved)
+        if named is not None or any(_differ(file, other) for other in among):
+            found.append(file)
+        elif row["other_show_state"] is not None:
+            _note(conn, file_id, None, None)
+    return found
 
 
-def _length(read: RuntimeReader, path: Path) -> float | None:
-    try:
-        return read(path)
-    except NotAVideo:
-        return None
+def _numbers(
+    release: ParsedSeries, own: ParsedSeries, places: frozenset[Place]
+) -> frozenset[Place]:
+    for parsed in (release, own):
+        if given := frozenset((s, n) for s in parsed.seasons for n in parsed.episodes):
+            return given
+    return places
 
 
-def _has_its_own(conn: sqlite3.Connection, other: Show, places: Collection[Place]) -> bool:
-    """Whether the other show misses nothing if the file goes: it is not in the library, or has a
-    file of its own of each episode."""
+def _differ(file: _File, other: Show) -> bool:
+    """Whether the other show's episode runs so differently that a length would tell."""
+    theirs = (other.runs(file.theirs) or 0) * 60.0
+    return runs_as(
+        theirs, file.ours, file.places, other, file.theirs, named=True
+    ) is Says.OTHER or twice(theirs, file.ours, file.places)
+
+
+def _read_lengths(
+    conn: sqlite3.Connection,
+    files: Iterable[_File],
+    read: RuntimeReader,
+    should_stop: Callable[[], bool],
+) -> dict[int, float]:
+    """How long the files run that no look has read yet, a few of them, kept for good."""
+    unread = sorted(
+        (f for f in files if f.row["length_seconds"] is None and f.path.is_file()),
+        key=lambda f: f.row["id"],
+    )
+    if not unread:
+        return {}
+    row = conn.execute("SELECT value FROM engine_meta WHERE key = ?", (_READ_UP_TO,)).fetchone()
+    last = int(row[0]) if row else 0
+    found: dict[int, float] = {}
+    for file in sorted(unread, key=lambda f: f.row["id"] <= last)[:READS_PER_LOOK]:
+        if should_stop():
+            break
+        last = file.row["id"]
+        try:
+            length = read(file.path)
+        except NotAVideo:
+            length = None
+        if length:
+            found[last] = length
+    with own_transaction(conn):
+        conn.executemany(
+            "UPDATE engine_episode_files SET length_seconds = ? WHERE id = ?",
+            [(length, file_id) for file_id, length in found.items()],
+        )
+        conn.execute(
+            "INSERT INTO engine_meta (key, value) VALUES (?, ?)"
+            " ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            (_READ_UP_TO, str(last)),
+        )
+    return found
+
+
+def _judge(conn: sqlite3.Connection, file: _File, length: float) -> tuple[Show | None, str | None]:
+    """The other show a file of that *length* is of, or may be, and what is done about it."""
+
+    def by_length(other: Show, *, named: bool) -> Says:
+        return runs_as(length, file.ours, file.places, other, file.theirs, named=named)
+
+    def known(other: Show) -> tuple[Show, str]:
+        own = has_its_own(conn, other, file.theirs, file.path)
+        return other, REPLACE if own else LACKS
+
+    if file.named is not None:
+        says = by_length(file.named, named=True)
+        if says is Says.OTHER:
+            return known(file.named)
+        return file.named, LENGTH if says is Says.OURS else UNSURE
+    for other in file.among:
+        if by_length(other, named=False) is Says.OTHER:
+            return (other, RUNS) if file.proved else known(other)
+    if not file.proved and twice(length, file.ours, file.places):
+        for other in file.among:
+            if fits(length, other, file.theirs):
+                return other, DOUBLE
+    return None, None
+
+
+def has_its_own(
+    conn: sqlite3.Connection, other: Show, places: Collection[Place], path: str | Path
+) -> bool:
+    """Whether the other show misses nothing if the file at *path* goes: it is not in the library,
+    or has on its disk, for each episode, a file that is not that very one."""
+    if not places:
+        return False
     if other.series_id is None:
         return True
-    held = {
-        (r[0], r[1])
-        for r in conn.execute(
-            "SELECT e.season_number, e.episode_number FROM engine_episodes e"
-            " JOIN engine_episode_files f ON f.id = e.file_id"
-            " WHERE e.series_id = ? AND f.other_show_state IS NULL",
-            (other.series_id,),
-        )
-    }
+    folder = store.get_title_path(conn, "series", other.series_id)
+    if folder is None:
+        return False
+    gone = os.path.realpath(path)
+    held = set()
+    for season, number, relative in conn.execute(
+        "SELECT e.season_number, e.episode_number, f.relative_path FROM engine_episodes e"
+        " JOIN engine_episode_files f ON f.id = e.file_id"
+        " WHERE e.series_id = ? AND COALESCE(f.other_show_state, 'kept') = 'kept'",
+        (other.series_id,),
+    ):
+        if (season, number) in places:
+            own = os.path.join(folder, relative)
+            if os.path.isfile(own) and os.path.realpath(own) != gone:
+                held.add((season, number))
     return held.issuperset(places)
+
+
+def spared(
+    conn: sqlite3.Connection,
+    row: sqlite3.Row,
+    places: Collection[Place],
+    path: str | Path,
+    *,
+    upgrades: bool,
+    asked: bool,
+) -> str | None:
+    """Why the file of *row*, at *places*, is not to go for the copy that would replace it; None
+    when it may. Asked again just before anything is done, as what was so when the copy was fetched
+    may be so no more. *upgrades* says the copy was fetched as a better one than that file, not for
+    want of one, and *asked* that a person asked for it."""
+    state = row["other_show_state"]
+    if state == ASKED:
+        return None
+    if state == REPLACE:
+        others = namesakes(conn, row["series_id"])
+        other = next((o for o in others if o.label == row["other_show"]), None)
+        if other is not None and has_its_own(conn, other, places, path):
+            return None
+        return "it is the only copy the other show has"
+    if state is None:
+        return None if upgrades else "it was fetched for want of a file, and the episode has one"
+    if upgrades and asked:
+        return None
+    return "a person keeps it" if state == KEPT else "whose it is is a person's to say"
 
 
 def _note(conn: sqlite3.Connection, file_id: int, show: str | None, how: str | None) -> None:
@@ -272,13 +435,19 @@ def _note(conn: sqlite3.Connection, file_id: int, show: str | None, how: str | N
         )
 
 
-def not_there(conn: sqlite3.Connection) -> frozenset[int]:
-    """The ids of the files that count as none, being another show's."""
-    return frozenset(row[0] for row in conn.execute(NOT_THERE_SQL))
+def marked(conn: sqlite3.Connection) -> dict[int, str]:
+    """What is known of each file that is another show's, or may be, by its id."""
+    return {
+        row[0]: row[1]
+        for row in conn.execute(
+            "SELECT id, other_show_state FROM engine_episode_files"
+            " WHERE other_show_state IS NOT NULL"
+        )
+    }
 
 
 def files_of_others(conn: sqlite3.Connection) -> list[sqlite3.Row]:
-    """The episodes whose file is another show's, for an admin, by show and number. ``wanted`` says
+    """The episodes whose file is another show's, or may be, for an admin, by show and number. ``wanted`` says
     whether the right copy is searched for."""
     return conn.execute(
         "SELECT f.id AS file_id, f.other_show, f.other_show_state, f.release_title,"
@@ -288,7 +457,7 @@ def files_of_others(conn: sqlite3.Connection) -> list[sqlite3.Row]:
         " FROM engine_episode_files f JOIN engine_episodes e ON e.file_id = f.id"
         " JOIN engine_series s ON s.id = e.series_id"
         " JOIN engine_seasons n ON n.series_id = e.series_id AND n.season_number = e.season_number"
-        " WHERE f.other_show_state IN ('replace', 'asked', 'lacks', 'length')"
+        f" WHERE f.{_SHOWN_SQL}"
         " ORDER BY s.title, s.id, e.season_number, e.episode_number"
     ).fetchall()
 
@@ -298,8 +467,7 @@ def settle(conn: sqlite3.Connection, file_id: int, *, replace: bool) -> None:
     or it stays and is not asked about again. Raises LookupError when it is no such file."""
     with own_transaction(conn):
         changed = conn.execute(
-            "UPDATE engine_episode_files SET other_show_state = ? WHERE id = ?"
-            " AND other_show_state IN ('replace', 'asked', 'lacks', 'length')",
+            f"UPDATE engine_episode_files SET other_show_state = ? WHERE id = ? AND {_SHOWN_SQL}",
             (ASKED if replace else KEPT, file_id),
         ).rowcount
     if not changed:

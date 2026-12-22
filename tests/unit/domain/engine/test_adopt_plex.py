@@ -732,6 +732,6 @@ def test_an_adopted_file_that_is_another_shows_of_the_same_name_is_found(conn, l
     assert adopt_from_plex(conn, plex, FakeTmdb(series=_info()), now=NOW).adopted
 
     store.add_series(conn, tmdb_id=8, title="Example Show (2024)", now=NOW, year=2024)
-    namesakes.look_over(conn, read=lambda _path: None)
+    namesakes.look_over(conn, read=lambda _path: 2700.0)
     [found] = namesakes.files_of_others(conn)
     assert (found["other_show"], found["episode_number"]) == ("Example Show (2024)", 1)

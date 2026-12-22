@@ -208,6 +208,8 @@ _ADDED_COLUMNS = (
     # The show of the same name a file turned out to be of, and what is done about it.
     ("engine_episode_files", "other_show", "TEXT"),
     ("engine_episode_files", "other_show_state", "TEXT"),
+    # How long the file runs, read once where that may tell two shows of one name apart.
+    ("engine_episode_files", "length_seconds", "REAL"),
 )
 
 # Not in SCHEMA, which runs before an older table has these columns.

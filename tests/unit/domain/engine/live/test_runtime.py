@@ -869,8 +869,11 @@ def test_the_files_the_library_holds_are_looked_over_as_the_engine_starts(
         conn, [episode], "a.mkv", NOW.isoformat(),
         release_title="Harbour.Lights.S01E01.2024.2160p.WEB-DL-GRP",
     )  # fmt: skip
+    # How long it runs is known, as no real video lies here.
+    conn.execute("UPDATE engine_episode_files SET length_seconds = 3300")
+    conn.commit()
     (tmp_path / "shows" / "Harbour Lights").mkdir(parents=True)
     (tmp_path / "shows" / "Harbour Lights" / "a.mkv").write_bytes(b"video")
 
     assert world.runtime.start() is not None
-    world.wait_for(lambda: store.get_episode_file(conn, wrong)["other_show_state"] == "lacks")
+    world.wait_for(lambda: store.get_episode_file(conn, wrong)["other_show_state"] == "unsure")
