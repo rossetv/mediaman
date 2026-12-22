@@ -49,8 +49,8 @@ class RekeyRefused(RuntimeError):
 class Rekeyed:
     """What a run did. *unmatched* names each id the map lacked, as ``table key column=id``;
     *old_files_gone* counts the finished swaps whose replaced file, gone since, was negated
-    without being listed. *grabs* are the active grabs of the titles evicted, for the caller
-    to cancel."""
+    without being listed. *grabs* are the active grabs of every title a booked deletion
+    names, evicted by this run or an earlier one, for the caller to cancel."""
 
     already_done: bool = False
     rows: dict[str, int] = field(default_factory=dict)
@@ -88,13 +88,18 @@ def rekey(conn: sqlite3.Connection, *, now: str) -> Rekeyed:
     done = Rekeyed()
     if _finished(conn):
         done.already_done = True
+        # A crash after the run but before the caller cancelled them leaves them going.
+        done.grabs = _grabs(conn, _booked(conn, Rekeyed()))
         return done
     found = problems(conn)
     if found:
         raise RekeyRefused(found)
     # Each eviction commits on its own and skips a title already evicted, so a run cut short
-    # here does them again harmlessly.
-    _evict_unmonitored(conn, now, done)
+    # here does them again harmlessly; the grabs are read afresh for every title, so its
+    # grabs are handed back all the same.
+    booked = _booked(conn, done)
+    _evict(conn, booked, now, done)
+    done.grabs = _grabs(conn, booked)
     with own_transaction(conn):
         if _finished(conn):
             done.already_done = True
@@ -189,17 +194,25 @@ def _title_swaps(conn: sqlite3.Connection, done: Rekeyed) -> int:
     return len(rows)
 
 
-def _evict_unmonitored(conn: sqlite3.Connection, now: str, done: Rekeyed) -> None:
-    """Mark evicted each title a booked deletion the arr was never told of names, unless it
-    already is. The title is found by its arr id through the map, else by the TMDB or TVDB
-    id the deletion recorded; one found neither way is listed instead."""
+def _booked(conn: sqlite3.Connection, done: Rekeyed) -> list[tuple[str, int, int | None, int]]:
+    """Each title a booked deletion the arr was never told of names, as (kind, engine id,
+    season, audit id). The title is found by its arr id through the map, else by the TMDB or
+    TVDB id the deletion recorded; a deletion found neither way, or with no record of what
+    was deleted, is listed in *done* instead."""
     rows = conn.execute(
-        "SELECT p.audit_id, p.radarr_id, p.sonarr_id, d.media_type, d.season_number,"
-        " d.tmdb_id, d.tvdb_id FROM pending_unmonitors p"
-        " JOIN deleted_media d ON d.audit_id = p.audit_id ORDER BY p.audit_id"
+        "SELECT p.audit_id, p.radarr_id, p.sonarr_id, d.audit_id AS recorded, d.media_type,"
+        " d.season_number, d.tmdb_id, d.tvdb_id FROM pending_unmonitors p"
+        " LEFT JOIN deleted_media d ON d.audit_id = p.audit_id ORDER BY p.audit_id"
     ).fetchall()
+    found = []
     for row in rows:
         where = f"pending_unmonitors {row['audit_id']}"
+        if row["recorded"] is None:
+            done.unmatched.append(
+                f"{where} radarr_id={row['radarr_id']} sonarr_id={row['sonarr_id']}"
+                " with no record of what was deleted"
+            )
+            continue
         movie = row["media_type"] == "movie"
         if movie:
             title = _title(conn, "radarr", "movie", row["radarr_id"], "engine_movies",
@@ -214,7 +227,20 @@ def _evict_unmonitored(conn: sqlite3.Connection, now: str, done: Rekeyed) -> Non
                 f" tmdb_id={row['tmdb_id']} tvdb_id={row['tvdb_id']} season={season}"
             )
             continue
-        if movie:
+        found.append(("movie" if movie else "series", title, None if movie else season,
+                      row["audit_id"]))  # fmt: skip
+    return found
+
+
+def _evict(
+    conn: sqlite3.Connection,
+    booked: list[tuple[str, int, int | None, int]],
+    now: str,
+    done: Rekeyed,
+) -> None:
+    """Mark evicted each title of *booked*, unless it already is."""
+    for kind, title, season, audit_id in booked:
+        if kind == "movie":
             evicted = conn.execute(
                 "SELECT 1 FROM engine_movies WHERE id = ? AND evicted_at IS NOT NULL", (title,)
             ).fetchone()
@@ -225,11 +251,28 @@ def _evict_unmonitored(conn: sqlite3.Connection, now: str, done: Rekeyed) -> Non
                 (title, season),
             ).fetchone()
         if evicted is None:
-            done.grabs += wanted.mark_evicted(
-                conn, "movie" if movie else "series", title, None if movie else season, now,
-                audit_id=row["audit_id"],
-            )  # fmt: skip
+            wanted.mark_evicted(conn, kind, title, season, now, audit_id=audit_id)
             done.evicted += 1
+
+
+def _grabs(conn: sqlite3.Connection, booked: list[tuple[str, int, int | None, int]]) -> list[int]:
+    """The active grabs of the movies and seasons of *booked*."""
+    found: set[int] = set()
+    for kind, title, season, _ in booked:
+        if kind == "movie":
+            rows = conn.execute(
+                "SELECT grab_id FROM engine_grab_items WHERE active = 1 AND movie_id = ?",
+                (title,),
+            )
+        else:
+            rows = conn.execute(
+                "SELECT i.grab_id FROM engine_grab_items i"
+                " JOIN engine_episodes e ON e.id = i.episode_id"
+                " WHERE i.active = 1 AND e.series_id = ? AND e.season_number = ?",
+                (title, season),
+            )
+        found.update(r[0] for r in rows)
+    return sorted(found)
 
 
 def _title(

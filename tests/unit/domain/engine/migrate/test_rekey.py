@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import pytest
 
+from mediaman.domain.engine import state
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.migrate import id_map
+from mediaman.domain.engine.migrate import rekey as rekey_module
 from mediaman.domain.engine.migrate.rekey import RekeyRefused, problems, rekey
 
 NOW = "2026-02-01T12:00:00+00:00"
@@ -162,3 +164,36 @@ def test_a_deletion_with_no_arr_id_finds_its_film_by_its_tmdb_id(conn, ids):
     _unmonitor(conn, 1, "movie", tmdb_id=12)
     rekey(conn, now=NOW)
     assert store.is_evicted(conn, movie_id=films[1])
+
+
+def test_a_booked_deletion_with_no_deletion_record_is_listed_not_dropped(conn, ids):
+    films, *_ = ids
+    conn.execute("INSERT INTO pending_unmonitors (audit_id, radarr_id) VALUES (9, ?)", (films[0],))
+    conn.commit()
+    done = rekey(conn, now=NOW)
+    assert any("pending_unmonitors 9" in line for line in done.unmatched)
+
+
+def _grab_of(conn, movie_id):
+    return state.begin_grab(
+        conn, tracking_id=f"trk-{movie_id}", kind="movie", title_id=movie_id,
+        release_title="Film.2020.1080p", origin="press", now=NOW, movie_id=movie_id,
+    )  # fmt: skip
+
+
+def test_a_run_cut_short_after_its_evictions_still_hands_back_the_grabs_to_cancel(
+    conn, ids, monkeypatch
+):
+    films, *_ = ids
+    grab = _grab_of(conn, films[1])
+    _unmonitor(conn, 1, "movie", radarr_id=films[0])
+
+    def cut(*_args):
+        raise RuntimeError("stopped")
+
+    monkeypatch.setattr(rekey_module, "_language_copies", cut)
+    with pytest.raises(RuntimeError):
+        rekey(conn, now=NOW)
+    monkeypatch.undo()
+
+    assert rekey(conn, now=NOW).grabs == [grab]
