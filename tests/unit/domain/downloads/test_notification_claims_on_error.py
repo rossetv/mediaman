@@ -111,11 +111,11 @@ def test_an_error_after_one_email_went_out_frees_only_the_rest_and_sends_none_tw
     real = notifications._build_email_payload
     calls = []
 
-    def payload(row, *args):
+    def payload(row, *args, **kwargs):
         calls.append(row.id)
         if len(calls) == 2:
             raise KeyError("poster")
-        return real(row, *args)
+        return real(row, *args, **kwargs)
 
     monkeypatch.setattr(notifications, "_build_email_payload", payload)
     with pytest.raises(KeyError):
