@@ -396,6 +396,20 @@
 
   function tmdbRef(item) { return item && TMDB_RE.test(item.tmdb_ref || '') ? item.tmdb_ref : ''; }
 
+  var LIBRARY_RE = /^(movie|show)-[0-9]+$/;
+
+  function idOf(item, field, re) { return re.test(item[field] || '') ? item[field] : re.test(item.ref || '') ? item.ref : ''; }
+
+  /* Whether *a* and *b* are one title by their ids: a TMDB ref on each side, else a library
+     ref on each. Null where they share neither, which leaves it to their names. */
+  function sameById(a, b) {
+    var x = idOf(a, 'tmdb_ref', TMDB_RE), y = idOf(b, 'tmdb_ref', TMDB_RE);
+    if (x && y) return x === y;
+    x = idOf(a, 'library_ref', LIBRARY_RE);
+    y = idOf(b, 'library_ref', LIBRARY_RE);
+    return x && y ? x === y : null;
+  }
+
   function markOf(item) {
     var mark = item && item.mark_kind + '/' + item.mark_key;
     return mark && MARK_RE.test(mark) ? mark : tmdbRef(item);
@@ -806,6 +820,7 @@
     seasonsText: seasonsText,
     sheetPull: sheetPull,
     markOf: markOf,
+    sameById: sameById,
     caption: caption,
     watchedBadge: watchedBadge,
     scores: scores,

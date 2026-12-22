@@ -799,13 +799,15 @@ const scenarios = {
   async download() {
     const h = load();
     const said = [];
-    h.doc.addEventListener('mm:title-changed', (e) => said.push([e.detail.ref, e.detail.download_state]));
+    const films = [];
+    h.doc.addEventListener('mm:title-changed', (e) => { said.push([e.detail.ref, e.detail.download_state]); films.push(e.detail.tmdb_ref); });
     await h.rest('outside');
+    h.doc.getElementById('outside').setAttribute('data-tmdb-ref', 'tmdb-movie-9');
     const go = h.pv().querySelector('.pv__first');
     go.click();
     go.click();
     await h.pass(50);
-    return { posts: h.posts, said, now: h.text('.pv__first') };
+    return { posts: h.posts, said, films, now: h.text('.pv__first') };
   },
   async downloadKept() {
     const h = load({ post: 409, setup: 'It can’t be searched for yet.' });

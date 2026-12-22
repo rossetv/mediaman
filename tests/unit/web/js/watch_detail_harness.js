@@ -2153,6 +2153,18 @@ const scenarios = {
     return { movie: await each(MOVIE_DL, 'tmdb-movie-77'), show: await each(TV_DL, 'tmdb-tv-90') };
   },
 
+  // A pick's ref says nothing of which title it is: what the page tells of it does.
+  async eventOfAPickNamesItsTitle() {
+    const p = load({ routes: { '/api/watch/title/rec-5': Object.assign({}, REC_DL, { tmdb_ref: 'tmdb-movie-78' }) },
+      posted: { '/api/recommended/5/download': () => Promise.resolve({ ok: true }) } });
+    p.run();
+    p.ctx.MMWatch.detail.open('rec-5', {});
+    await settle();
+    click(p.doc, p.q('[data-ttl-act="primary"]'));
+    await settle();
+    return p.events.map((e) => [e.ref, e.tmdb_ref]);
+  },
+
   // A pick accepted, or refused and asked again, while another title is open: the event names its own
   // title, and reopening it tells its cards again.
   async eventAfterAnotherOpened() {

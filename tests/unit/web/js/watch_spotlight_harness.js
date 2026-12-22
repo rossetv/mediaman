@@ -36,8 +36,10 @@ function load(opts = {}) {
   const sights = [];
   const asked = [];
   const toasts = [];
+  const told = [];
   const ctx = {
-    document: Object.assign(doc, { dispatchEvent: () => {} }), CustomEvent: class {}, console, JSON, Array, Object, String, Promise,
+    document: Object.assign(doc, { dispatchEvent: (e) => told.push(e.detail) }),
+    CustomEvent: class { constructor(type, init) { this.detail = init.detail; } }, console, JSON, Array, Object, String, Promise,
     WeakMap, WeakSet, Date, Error, Map, Set, parseInt, parseFloat, encodeURIComponent,
     Math: Object.assign(Object.create(Math), { random: opts.seed ? seeded(opts.seed) : () => 0.999999 }),
     setTimeout: () => 0, clearTimeout: () => {},
@@ -59,7 +61,7 @@ function load(opts = {}) {
   ctx.MMWatch.detail = { open: (ref) => opened.push(ref) };
   const box = ctx.MMWatch.spotlight.node(opts.items || [pick(1), pick(2), pick(3)]);
   if (box) doc.body.appendChild(box);
-  return { ctx, doc, box, observers, watching, sights, asked, opened, toasts };
+  return { ctx, doc, box, observers, watching, sights, asked, opened, toasts, told };
 }
 
 /* What the hero shows and says: the pick shown, whether it turns and is held, and its words. */
@@ -85,6 +87,39 @@ function filled(p) {
 }
 
 const scenarios = {
+  // Another film of the pick's name, kind and year leaves it be; the pick's own film under another
+  // ref settles it, and so does its name where the event has no id.
+  async namesakes() {
+    const hero = () => {
+      const p = load({ items: [pick(1)] });
+      const get = p.box.querySelector('.rec-spot__get');
+      const send = (over) => p.doc.listeners['mm:title-changed'].forEach((fn) => fn({ detail:
+        { download_state: 'in_library', title: 'Pick 1', kind: 'movie', year: 2024, ...over } }));
+      return { get, send, ready: () => get.textContent === 'Ready to watch' };
+    };
+    let p = hero();
+    p.send({ ref: 'tmdb-movie-9' });
+    const otherRef = p.ready();
+    p.send({ ref: 'pick-7', tmdb_ref: 'tmdb-movie-9' });
+    const otherPick = p.ready();
+    p.send({ ref: 'movie-100', tmdb_ref: 'tmdb-movie-1', title: 'Renamed' });
+    const same = p.ready();
+    p = hero();
+    p.send({ ref: 'pick-7' });
+    return { otherRef, otherPick, same, noId: p.ready() };
+  },
+
+  // What it tells the page of a title it queued.
+  async tellsOfItsTitle() {
+    const p = load({ items: [pick(1)] });
+    const get = p.box.querySelector('.rec-spot__get');
+    get.wake();
+    await settle();
+    fire(p.doc, get, 'click');
+    await settle();
+    return p.told.map((d) => d.tmdb_ref);
+  },
+
   // What the preview says is already asked for is not offered again.
   async alreadyAsked() {
     const out = {};

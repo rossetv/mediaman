@@ -2611,3 +2611,7 @@ def test_seasons_taken_before_setup_is_finished_read_as_asked_for_and_not_as_a_s
     out = _run("setupAfterwards")
     assert out["chip"] == "Asked for"
     assert "searched for yet" in out["said"] and not out["good"]
+
+
+def test_a_pick_queued_from_its_page_is_told_with_its_tmdb_title() -> None:
+    assert _run("eventOfAPickNamesItsTitle") == [["rec-5", "tmdb-movie-78"]]

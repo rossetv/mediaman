@@ -186,7 +186,13 @@ def test_a_film_downloaded_elsewhere_is_no_longer_missing() -> None:
 
 
 def test_the_title_on_show_is_told_by_its_own_ref_too() -> None:
-    assert _run("pick") == {"refs": ["tmdb-movie-2", "rec-9"]}
+    film = "tmdb-movie-2"
+    assert _run("pick") == {"refs": [film, "rec-9"], "films": [film, film]}
+
+
+def test_a_namesake_of_another_id_got_elsewhere_leaves_the_film_missing() -> None:
+    three, two = "Download the missing 3", "Download the missing 2"
+    assert _run("namesake") == [three, three, three, two]
 
 
 def test_a_title_closed_under_the_dialog_does_not_take_the_focus_back() -> None:
