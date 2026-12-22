@@ -400,7 +400,7 @@ def test_cleanup_says_nothing_is_evicted_until_the_library_is_brought_in() -> No
     env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
     page = env.get_template("settings/_sec_cleanup.html")
 
-    waiting = page.render(settings={}, engine_on=True, move_in_path="/setup/source?single=1")
+    waiting = page.render(settings={}, engine_on=True, move_in_path="/setup/source")
 
     assert "until your library is brought in" in waiting
     assert "until your library is brought in" not in page.render(settings={}, engine_on=True)
@@ -435,7 +435,7 @@ def test_overview_offers_a_way_to_end_a_move_that_holds_deleting(saved, way_out)
     env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
     page = env.get_template("settings/_sec_overview.html")
 
-    card = page.render(settings={}, move_in_path="/setup/source?single=1", arr_saved=saved)
+    card = page.render(settings={}, move_in_path="/setup/source", arr_saved=saved)
 
     assert "Not everything Sonarr or Radarr holds has been brought" in card
     assert "still set up" not in card and way_out in card

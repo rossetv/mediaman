@@ -211,6 +211,7 @@
     var f = found(data);
     var shut = f.in.some(function (p) { return p.code !== 'nzbget_paused'; });
     var unseen = f.cats.filter(function (p) { return p.code === 'folder_unseen' && p.path; })[0];
+    var unfiled = f.cats.filter(function (p) { return p.code === 'no_folders'; })[0];
     var kinds = f.cats.reduce(function (all, p) { return p.code === 'category_missing' ? all.concat(p.kinds) : all; }, []);
     /* The other name of a folder first: mediaman adds no category until it can read them. */
     var can = kinds.length > 0 && client.can_add_categories && !unseen;
@@ -253,13 +254,21 @@
       press = ['Adding…', 'Add the categories?', function () { return MM.api.post(API + '/categories', { kinds: kinds }); }];
       acts = primary('Set it up for me') + again;
       after = 'NZBGet restarts.';
+    } else if (unfiled) {
+      /* The folders are those of Plex's libraries, so they are put right in the Plex row. */
+      acts = '<button type="button" class="btn btn--primary btn--lg" data-plex data-first>' +
+        (unfiled.what === 'plex' ? 'Connect Plex' : 'Choose their folders') + '</button>' + again + login;
     } else {
       acts = '<button type="button" class="btn btn--primary btn--lg" data-go="checking" data-first>Check again</button>' + login;
     }
 
     var forget;
     return {
-      wire: function (form) { if (unseen) forget = ui.draft(form, 'folder ' + unseen.path); },
+      wire: function (form) {
+        if (unseen) forget = ui.draft(form, 'folder ' + unseen.path);
+        var plex = form.querySelector('[data-plex]');
+        if (plex) plex.addEventListener('click', function () { ctx.show('plex'); });
+      },
       html: (d.note ? ui.msg(esc(d.note), '', 'warn') : '') + list(lines) +
         (can ? '<details class="fold-more"><summary>I’d rather do it myself' + ui.icon('i-chevron-down') + '</summary><div class="fs-tell">' + byHand(data) + '</div></details>' : '') +
         '<p class="fs-bad" role="alert"></p>' +

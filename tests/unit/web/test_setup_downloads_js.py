@@ -123,3 +123,10 @@ def test_what_was_typed_for_nzbget_or_an_indexer_is_still_there_after_another_ro
 
 def test_the_folder_typed_for_nzbgets_name_is_still_there_after_another_row():
     assert _out()["typedFolder"] == "/media/films"
+
+
+def test_with_no_folders_to_file_into_the_first_button_leads_to_the_plex_row():
+    out = _out()["noFolders"]
+    assert out["plex"]["acts"] == ["Connect Plex", "Check again", "Change the login"]
+    assert out["libraries"]["acts"][0] == "Choose their folders"
+    assert out["plex"]["shown"] == out["libraries"]["shown"] == ["plex"]

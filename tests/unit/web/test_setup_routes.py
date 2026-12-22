@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import threading
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -72,15 +73,24 @@ def _users(conn):
 # The page
 
 
-def test_with_no_users_the_welcome_step_is_served(client):
+def _to(resp):
+    return resp.status_code, resp.headers.get("location")
+
+
+def test_with_no_users_the_page_is_served_with_no_inline_script(client):
     resp = client.get("/setup")
+
     assert resp.status_code == 200
-    assert 'data-step="welcome"' in resp.text
+    assert 'id="fs-door"' in resp.text
+    scripts = re.findall(r"<script\b([^>]*)>", resp.text)
+    # The CSP allows no inline script; a block of data is none.
+    assert all("src=" in a or "application/json" in a for a in scripts), scripts
+    assert any("/static/bundle/setup.js" in attributes for attributes in scripts)
 
 
-def test_with_no_users_a_later_step_goes_back_to_the_start(client):
-    resp = client.get("/setup/plex")
-    assert (resp.status_code, resp.headers["location"]) == (302, "/setup")
+@pytest.mark.parametrize("step", ["welcome", "account", "plex", "done"])
+def test_with_no_users_every_old_address_leads_to_the_start(client, step):
+    assert _to(client.get(f"/setup/{step}")) == (302, "/setup")
 
 
 def test_an_unknown_step_is_not_found(client):
@@ -94,41 +104,40 @@ def test_once_someone_has_an_account_nobody_signed_in_is_sent_to_sign_in(client,
     assert resp.headers["location"].startswith("/login")
 
 
-@pytest.mark.parametrize("step", ["plex", "libraries", "apps", "email", "address", "done"])
-def test_a_viewer_cannot_reach_an_admin_step(app, conn, step):
-    resp = _signed_in(app, conn, "bob", "viewer").get(f"/setup/{step}")
-    assert (resp.status_code, resp.headers["location"]) == (303, "/")
-
-
-def test_an_admin_reaches_a_step_on_its_own(app, conn):
-    resp = _signed_in(app, conn, "amy", "admin").get("/setup/email?single=1")
-    assert resp.status_code == 200
-    assert 'data-step="email"' in resp.text
-    assert "data-single" in resp.text
+@pytest.mark.parametrize("path", ["/setup", "/setup/plex", "/setup/email"])
+def test_a_viewer_cannot_reach_setup(app, conn, path):
+    assert _to(_signed_in(app, conn, "bob", "viewer").get(path)) == (303, "/")
 
 
 @pytest.mark.parametrize(
-    ("query", "back"), [("single=1", "/settings/overview"), ("single=1&back=watch", "/")]
+    ("step", "unfinished", "finished"),
+    [
+        (None, None, "/"),
+        ("welcome", "/setup", "/"),
+        ("account", "/setup", "/"),
+        ("done", "/setup", "/"),
+        ("plex", "/setup#plex", "/settings/overview/plex"),
+        ("libraries", "/setup#plex", "/settings/overview/plex"),
+        ("source", "/setup#library", "/settings/overview/library"),
+        ("apps", "/setup#nzbget", "/settings/overview/nzbget"),
+        ("email", "/settings/overview/email", "/settings/overview/email"),
+        ("address", "/settings/overview/address", "/settings/overview/address"),
+    ],
 )
-def test_a_step_on_its_own_goes_back_where_it_was_opened_from(app, conn, query, back):
-    resp = _signed_in(app, conn, "amy", "admin").get(f"/setup/plex?{query}")
-    assert f'data-return="{back}"' in resp.text
-    assert f'class="su-link su-single-back" href="{back}"' in resp.text
+def test_each_old_address_leads_to_the_row_it_is_now(app, conn, step, unfinished, finished):
+    admin = _signed_in(app, conn, "amy", "admin")
+    path = f"/setup/{step}" if step else "/setup"
 
-
-def test_an_admin_is_sent_to_the_first_step_not_done(app, conn):
-    resp = _signed_in(app, conn, "amy", "admin").get("/setup")
-    assert resp.headers["location"] == "/setup/plex"
-
-
-def test_once_setup_is_finished_an_admin_goes_to_watch(app, conn):
+    before = admin.get(path)
     with conn:
         conn.execute(
             "INSERT INTO settings (key, value, encrypted, updated_at) "
             "VALUES ('setup_finished', 'true', 0, '2026-01-01T00:00:00+00:00')"
         )
-    resp = _signed_in(app, conn, "amy", "admin").get("/setup")
-    assert resp.headers["location"] == "/"
+    after = admin.get(path)
+
+    assert _to(before) == ((302, unfinished) if unfinished else (200, None))
+    assert _to(after) == (302, finished)
 
 
 # What the page may offer
@@ -373,32 +382,14 @@ def test_a_start_with_users_opens_nothing(monkeypatch, tmp_path):
 # The two settings
 
 
-def test_skips_and_finishing_are_saved_and_read_as_progress(app_factory, authed_client, conn):
-    from mediaman.web.routes.settings import router as settings_router
-
-    app = app_factory(settings_router, setup_routes.router, conn=conn)
-    admin = authed_client(app, conn, with_reauth=True)
-    resp = admin.put("/api/settings", json={"setup_skipped": ["apps"], "setup_finished": True})
-    assert resp.status_code == 200
-    progress = admin.get("/api/setup/state").json()["progress"]
-    assert {s["name"]: s["state"] for s in progress["steps"]}["apps"] == "skipped"
-    assert progress["finished"] is True
-
-
-@pytest.mark.parametrize(("value", "status"), [(False, 422), (True, 403)])
-def test_setup_cannot_be_reopened_or_ended_without_a_password(
-    app_factory, authed_client, conn, value, status
+@pytest.mark.parametrize("body", [{"setup_finished": True}, {"setup_skipped": ["apps"]}])
+def test_the_settings_save_cannot_end_setup_or_skip_a_part_of_it(
+    app_factory, authed_client, conn, body
 ):
     from mediaman.web.routes.settings import router as settings_router
 
-    admin = authed_client(app_factory(settings_router, conn=conn), conn)
-    assert admin.put("/api/settings", json={"setup_finished": value}).status_code == status
-    saved = conn.execute("SELECT 1 FROM settings WHERE key = 'setup_finished'").fetchone()
+    admin = authed_client(app_factory(settings_router, conn=conn), conn, with_reauth=True)
+
+    assert admin.put("/api/settings", json=body).status_code == 422
+    saved = conn.execute("SELECT 1 FROM settings WHERE key LIKE 'setup_%'").fetchone()
     assert saved is None
-
-
-def test_a_required_step_cannot_be_saved_as_skipped(app_factory, authed_client, conn):
-    from mediaman.web.routes.settings import router as settings_router
-
-    admin = authed_client(app_factory(settings_router, conn=conn), conn)
-    assert admin.put("/api/settings", json={"setup_skipped": ["plex"]}).status_code == 422

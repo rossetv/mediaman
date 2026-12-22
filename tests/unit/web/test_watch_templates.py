@@ -397,9 +397,7 @@ def test_with_scripts_on_the_backdrop_waits_to_be_known_for_a_wide_picture() -> 
 def test_not_set_up_links_to_plex_setup_for_admins_only() -> None:
     admin = _watch(watch_error="not_set_up", is_admin=True)
     viewer = _watch(watch_error="not_set_up", is_admin=False)
-    assert (
-        "Plex isn’t set up yet." in admin and 'href="/setup/plex?single=1&amp;back=watch"' in admin
-    )
+    assert "Plex isn’t set up yet." in admin and 'href="/setup/plex"' in admin
     assert "Plex isn’t set up yet." in viewer and "/setup" not in viewer
 
 

@@ -11,7 +11,7 @@ import json
 import sqlite3
 
 #: The page that brings a library in, also once setup has finished.
-MOVE_IN_PATH = "/setup/source?single=1"
+MOVE_IN_PATH = "/setup/source"
 
 #: The audit events of an import: its start, written only for an app none of whose titles is
 #: here yet, and its end, which says ``failed`` where it stopped part-way.

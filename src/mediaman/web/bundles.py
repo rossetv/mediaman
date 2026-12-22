@@ -184,6 +184,10 @@ BUNDLES: dict[str, tuple[str, ...]] = {
     "setup.js": (
         "js/core/reauth.js",
         "js/password-form.js",
+        # What the parts say of downloading, and how they save it, is Downloading's own.
+        "js/downloads/say.js",
+        "js/settings/downloading/words.js",
+        "js/settings/downloading/connect.js",
         "js/setup/state.js",
         "js/setup/ui.js",
         "js/setup/plex.js",

@@ -201,3 +201,14 @@ def test_a_bundle_given_other_files_is_served_at_a_new_version(version, monkeypa
 
 def test_the_setup_checklist_is_in_no_bundle_so_only_the_settings_pane_loads_it():
     assert not any("js/settings/setup-checklist.js" in files for files in BUNDLES.values())
+
+
+def test_setup_loads_the_words_of_downloads_before_the_parts_that_speak_them():
+    files = BUNDLES["setup.js"]
+    for needed, part in (
+        ("js/downloads/say.js", "js/setup/title.js"),
+        ("js/settings/downloading/words.js", "js/settings/downloading/connect.js"),
+        ("js/settings/downloading/connect.js", "js/setup/nzbget.js"),
+        ("js/settings/downloading/connect.js", "js/setup/indexer.js"),
+    ):
+        assert files.index(needed) < files.index(part), (needed, part)

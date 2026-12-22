@@ -18,6 +18,12 @@ body { font-size: 1rem; }
 @media (max-width: 639.98px), (pointer: coarse) { :where(.fs-solo, .fs-setup) .setg-pg .inp { font-size: max(16px, calc(16rem / 17)); } }
 .fs-card :is(.pwd-why, .pwd-aside, .pwd-rules li) { font-size: calc(13rem / 17); }
 .fs-card .err-msg { font-size: calc(15rem / 17); }
+.reauth-sheet .reauth-title { font-size: calc(22rem / 17); }
+.reauth-sheet .reauth-desc { font-size: calc(14rem / 17); }
+.reauth-sheet .reauth-field-lbl, .reauth-sheet .reauth-msg, .reauth-sheet .btn { font-size: calc(12rem / 17); }
+.reauth-sheet .btn { white-space: normal; }
+.reauth-sheet .inp { font-size: calc(14rem / 17); }
+@media (max-width: 639.98px), (pointer: coarse) { .reauth-sheet .inp { font-size: max(16px, calc(16rem / 17)); } }
 [hidden].fs-solo, [hidden].fs-setup, .fs-want[hidden] { display: none; }
 /* Leaving says each thing lost on its own line. */
 .ui-confirm-body { white-space: pre-line; }

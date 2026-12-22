@@ -56,21 +56,21 @@ router = APIRouter()
 router.include_router(setup_import.router)
 router.include_router(setup_libraries.router)
 
-#: Every step of the page, in order. ``source``, bringing a library in, is not counted by
-#: ``read_progress``, so an install set up before it was offered has nothing new left to do.
-PAGE_STEPS = (
-    "welcome",
-    "account",
-    "plex",
-    "libraries",
-    "source",
-    "apps",
-    "email",
-    "address",
-    "done",
-)
-#: The steps that make the first account, open only while there are no users.
-_FIRST_STEPS = ("welcome", "account")
+#: The addresses the page's steps once had, still in bookmarks and pages left open, each with
+#: the row it is now; "" for the steps that are no row.
+_OLD_STEPS = {
+    "welcome": "",
+    "account": "",
+    "plex": "plex",
+    "libraries": "plex",
+    "source": "library",
+    "apps": "nzbget",
+    "email": "email",
+    "address": "address",
+    "done": "",
+}
+#: The rows that are on Settings' Overview alone.
+_OVERVIEW_ONLY = ("email", "address")
 #: Long enough for the whole setup, so its saves of addresses and keys ask for no password.
 SETUP_REAUTH_SECONDS = 1800
 
@@ -320,64 +320,45 @@ def finish_setup(
     return respond_ok({"job": job})
 
 
-def _render(request: Request, step: str, single: bool, status: int = 200) -> Response:
+def _render(request: Request, status: int = 200) -> Response:
     templates = cast(Jinja2Templates, request.app.state.templates)
-    from_watch = request.query_params.get("back") == "watch"
-    return templates.TemplateResponse(
-        request,
-        "setup.html",
-        {
-            "step": step,
-            "steps": PAGE_STEPS,
-            "single": single,
-            # After setup only the move from Sonarr and Radarr can still start.
-            "move_only": read_progress(get_db())["finished"],
-            # A step on its own goes back to the page that opened it.
-            "back": ("/", "Watch") if from_watch else ("/settings/overview", "Overview"),
-        },
-        status_code=status,
-    )
+    return templates.TemplateResponse(request, "setup_list.html", {}, status_code=status)
 
 
 @router.get("/setup")
 def setup_page(request: Request) -> Response:
-    return _setup_step(request, None)
+    """With no users, the page that makes the first account; then, for an admin only, the list
+    of what mediaman needs, or Watch once setup is finished."""
+    conn = get_db()
+    if not guard.has_users(conn):
+        # The page holds nothing private; its script asks for the state, hears the refusal and
+        # says how to open mediaman instead.
+        return _render(request, 200 if guard.host_allowed(request) else 403)
+    resolved = resolve_admin_page_session(request)
+    if isinstance(resolved, RedirectResponse):
+        return resolved
+    if read_progress(conn)["finished"]:
+        return RedirectResponse(LANDING_PATH, status_code=302)
+    return _render(request)
 
 
 @router.get("/setup/{step}")
-def setup_step_page(request: Request, step: str) -> Response:
-    if step not in PAGE_STEPS:
+def old_setup_step(request: Request, step: str) -> Response:
+    """Where an address of the earlier page leads now."""
+    if step not in _OLD_STEPS:
         raise HTTPException(status_code=404)
-    return _setup_step(request, step)
-
-
-def _setup_step(request: Request, step: str | None) -> Response:
-    """With no users, the first steps; then, for an admin only, the step asked for.
-
-    ``/setup`` itself, and the first steps once an account exists, go to the first step neither
-    done nor skipped, or to Watch once setup is finished. ``?single=1`` is one step on its own.
-    """
     conn = get_db()
     if not guard.has_users(conn):
-        if not guard.host_allowed(request):
-            # The page holds nothing private; its script asks for the state, hears the
-            # refusal and says how to open mediaman instead.
-            return _render(request, "welcome", False, status=403)
-        if step is None or step in _FIRST_STEPS:
-            return _render(request, step or "welcome", False)
         return RedirectResponse("/setup", status_code=302)
     resolved = resolve_admin_page_session(request)
     if isinstance(resolved, RedirectResponse):
         return resolved
-    if step is None or step in _FIRST_STEPS:
-        progress = read_progress(conn)
-        if progress["finished"]:
-            return RedirectResponse(LANDING_PATH, status_code=302)
-        target = progress["next"] or "done"
-        # The library step is not in the progress, so it comes up here until it is answered.
-        if PAGE_STEPS.index(target) > PAGE_STEPS.index("source") and not get_string_setting(
-            conn, SOURCE_KEY
-        ):
-            target = "source"
-        return RedirectResponse(f"/setup/{target}", status_code=302)
-    return _render(request, step, request.query_params.get("single") == "1")
+    row = _OLD_STEPS[step]
+    finished = read_progress(conn)["finished"]
+    if row in _OVERVIEW_ONLY or (row and finished):
+        target = f"/settings/overview/{row}"
+    elif finished:
+        target = LANDING_PATH
+    else:
+        target = f"/setup#{row}" if row else "/setup"
+    return RedirectResponse(target, status_code=302)

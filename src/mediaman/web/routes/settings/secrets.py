@@ -77,8 +77,6 @@ ALL_KEYS: frozenset[str] = (SECRET_FIELDS - _KEPT_SECRETS) | frozenset(
         "ai_phrases",
         "google_cast_enabled",
         "keep_signed_in",
-        "setup_skipped",
-        "setup_finished",
         "overview_hidden",
     }
 )
@@ -119,8 +117,6 @@ SENSITIVE_KEYS: frozenset[str] = frozenset(
         "evict_only_recoverable",
         "google_cast_enabled",
         "keep_signed_in",
-        # Ending setup lets mediaman search and delete by itself.
-        "setup_finished",
     }
     | SECRET_FIELDS
 )

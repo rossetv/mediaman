@@ -662,7 +662,7 @@ def test_a_plex_adoption_reports_its_phase_by_name_for_the_page_to_word(
     assert _until(_job(job_id), "done")
 
 
-def test_starting_empty_records_it_and_setup_moves_past_the_library_step(client_for, conn):
+def test_starting_empty_records_it_as_the_librarys_answer(client_for, conn):
     for key, value in (("plex_url", "u"), ("plex_token", "t"), ("plex_libraries", '["1"]')):
         conn.execute(
             "INSERT INTO settings (key, value, encrypted, updated_at) VALUES (?, ?, 0, '2026')",
@@ -670,12 +670,10 @@ def test_starting_empty_records_it_and_setup_moves_past_the_library_step(client_
         )
     conn.commit()
     client = client_for()
-    assert client.get("/setup").headers["location"] == "/setup/source"
 
     assert client.post("/api/setup/import/empty").status_code == 204
 
     assert _setting(conn, "setup_source") == "empty"
-    assert client.get("/setup").headers["location"] == "/setup/apps"
     assert client.get("/api/setup/state").json()["source"] == "empty"
 
 

@@ -41,7 +41,7 @@ def test_available_is_free_above_keep_free_plus_reclaimable_everywhere():
 def test_with_plex_not_set_up_the_pane_sends_an_admin_to_set_it_up():
     assert _run("plexNotSetUp") == {
         "words": "Then this shows how full your disks are.",
-        "link": ["Set up Plex", "/setup/plex?single=1&back=watch"],
+        "link": ["Set up Plex", "/setup/plex"],
     }
 
 

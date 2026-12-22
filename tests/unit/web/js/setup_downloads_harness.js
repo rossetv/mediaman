@@ -224,6 +224,20 @@ async function typedFolder() {
   return t.field('path').value;
 }
 
+// NZBGet is well, and there is no folder yet to file into: the way on is the Plex row.
+async function noFolders() {
+  const out = {};
+  for (const what of ['plex', 'libraries']) {
+    const t = await open('nzbget', downloading([problem('no_folders', { about: 'library', level: 'setup', what })]));
+    const shown = [];
+    t.ctx.show = (name) => shown.push(name);
+    const acts = t.words();
+    await t.press('[data-plex]');
+    out[what] = { acts, shown };
+  }
+  return out;
+}
+
 // What the part's row says while its check is out, and once it has ended badly.
 async function checking() {
   let end;
@@ -258,7 +272,7 @@ async function checking() {
 
 (async () => {
   const out = {};
-  for (const run of [fourChecks, setItUp, refusedLogin, saveThatFails, otherNames, pasted, refusedKey, removal, typedAndLeft, typedFolder, checking]) {
+  for (const run of [fourChecks, setItUp, refusedLogin, saveThatFails, otherNames, pasted, refusedKey, removal, typedAndLeft, typedFolder, noFolders, checking]) {
     out[run.name] = await run();
   }
   process.stdout.write(JSON.stringify(out));
