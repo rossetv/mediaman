@@ -210,6 +210,8 @@ class TitleState:
     progress: int | None
     #: Empty for a movie.
     seasons: tuple[SeasonState, ...] = ()
+    #: The title's year, None where its source gives none.
+    year: int | None = None
 
 
 class QueueStatus(StrEnum):

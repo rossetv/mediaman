@@ -829,7 +829,7 @@ class FakeEngine:
             status = TitleStatus.IN_LIBRARY
         else:
             status = TitleStatus.NOT_WANTED
-        return TitleState(key, status, bool(tracked.evicted), progress, seasons)
+        return TitleState(key, status, bool(tracked.evicted), progress, seasons, tracked.title.year)
 
     def _season(self, key: TitleKey, number: int) -> SeasonState:
         tracked = self._titles[key]

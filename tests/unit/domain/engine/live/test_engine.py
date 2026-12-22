@@ -42,6 +42,9 @@ class _Runner:
     def retry_later(self, unit, replacing=frozenset(), *, first=None) -> None:
         self.pressed.append(unit)
 
+    def problems(self) -> list[str]:
+        return []
+
 
 @pytest.fixture
 def shadow(conn):

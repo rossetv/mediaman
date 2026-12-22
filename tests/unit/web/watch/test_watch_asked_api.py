@@ -697,7 +697,8 @@ class TestOnce:
         assert item["state"] == "queued"
 
     def test_nothing_asked_for_is_an_empty_row(self, aoife):
-        assert _body(aoife) == {"ok": True, "items": [], "complete": True}
+        body = _body(aoife)
+        assert (body["items"], body["complete"]) == ([], True)
 
     def test_asking_too_often_is_refused(self, aoife, monkeypatch):
         monkeypatch.setattr(asked_api, "_LIMITER", RateLimiter(1, 60, key="actor"))

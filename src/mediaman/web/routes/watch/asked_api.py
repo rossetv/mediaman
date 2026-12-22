@@ -10,15 +10,18 @@ import sqlite3
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, time, timedelta
-from typing import Any, Literal, get_args
+from typing import Any, Literal, cast, get_args
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
 from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.auth.password_hash import get_user_role
+from mediaman.domain.downloads import titles
 from mediaman.domain.engine import api as engine_api
 from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.domain.setup.progress import setup_note
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.shared.time import now_utc, parse_iso_strict_utc, parse_iso_utc
@@ -69,14 +72,15 @@ def api_watch_asked(request: Request, username: str = Depends(get_current_user))
     ready"), and ``release_date`` of one that is coming, None when unknown. ``held_ref`` is the
     library's own title of it, for a season on its way too, or None. ``complete`` is False when
     the download engine is off, starting or did not answer, so that some on their way may be
-    missing."""
+    missing. ``setup`` says why nothing is searched for while setup is not done, else ""."""
     if not _LIMITER.check(username):
         return respond_err("too_many_requests", status=429)
     conn = get_db()
+    setup = setup_note(conn, get_user_role(conn, username)) or ""
     requests = asked.requests_of(conn, username)
     if not requests:
         asked.remember_shown(conn, username, requests, {})
-        return respond_ok({"items": [], "complete": True})
+        return respond_ok({"items": [], "complete": True, "setup": setup})
     secret_key = request.app.state.config.secret_key
     libraries = lib.scanned_library_ids(conn)
     client = TmdbClient.from_db(conn, secret_key)
@@ -87,6 +91,7 @@ def api_watch_asked(request: Request, username: str = Depends(get_current_user))
         asked.held_library(conn, username, libraries, index),
         catalog.download_view(),
         held_fields(conn, username, libraries),
+        lambda: titles.built(conn, secret_key),
     )
     marks = card_marks(person_marks(conn, username), client)
     items = [
@@ -96,7 +101,7 @@ def api_watch_asked(request: Request, username: str = Depends(get_current_user))
     scored(conn, items)
     asked.remember_shown(conn, username, requests, row.shown)
     complete = all(row.view.answers_for(kind) for kind in row.asked_of)
-    return respond_ok({"items": items[:_LIMIT], "complete": complete})
+    return respond_ok({"items": items[:_LIMIT], "complete": complete, "setup": setup})
 
 
 @dataclass(slots=True)
@@ -106,6 +111,8 @@ class _Row:
     held: asked.Held
     view: catalog.DownloadView
     fields: Callable[[str | None], dict[str, object]]
+    #: The list of downloads, which says how far each has come.
+    listed: Callable[[], titles.Built]
     now: datetime = field(default_factory=now_utc)
     #: The kinds of title the engine was asked about.
     asked_of: set[str] = field(default_factory=set)
@@ -353,6 +360,15 @@ class _Row:
             "release_date": None,
         }
 
+    def _percent(self, kind: asked.Kind, tmdb_id: int, season: int | None) -> int | None:
+        """How far the title, or its season *season*, has come, as the list of downloads says."""
+        found = self.listed()
+        key = f"{'movie' if kind == 'movie' else 'tv'}-{tmdb_id}"
+        if kind == "tv" and season is not None:
+            part = titles.parts(found, key).get(season, {})
+            return cast("int | None", part.get("percent"))
+        return next((r.item["percent"] for r in found.rows if r.item["key"] == key), None)
+
     def _on_its_way_card(
         self,
         request: asked.Request,
@@ -365,9 +381,9 @@ class _Row:
         entry = self._entry(kind, tmdb_id)
         details = catalog.held_details(kind, tmdb_id) or {}
         year = entry.get("year") or details.get("year")
-        pct = None
-        if brought == ACTION_DOWNLOADING and isinstance(self.view, catalog.EngineView):
-            pct = self.view.queue_progress(kind, tmdb_id)
+        pct = (
+            self._percent(kind, tmdb_id, request.season) if brought == ACTION_DOWNLOADING else None
+        )
         ref = f"tmdb-{kind}-{tmdb_id}"
         return {
             **catalog.discover_card(
