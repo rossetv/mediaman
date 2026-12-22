@@ -257,7 +257,8 @@ async function page(opts = {}) {
       over: () => cast.over,
       on(fn) { cast.change = fn; },
       play: () => paused(false),
-      pause: () => paused(true),
+      // As the sender's: at an end a pause holds the count.
+      pause: () => { if (cast.now.state !== 'upnext') return paused(true); note('pause'); cast.now.upnext_in_s = null; cast.change(null); },
       seek(s) { note('seek', Math.round(s)); cast.now.position_s = s; },
       setVolume(v) { note('volume', v); cast.now.volume = v; },
       setMuted(m) { note('mute', m); cast.now.muted = m; },
@@ -1598,6 +1599,38 @@ const scenarios = {
     out.sent = p.sent();
     return out;
   },
+  async holdUpnext() {
+    const p = await page();
+    await p.open();
+    p.api.tvs[0].play = aPlay({ state: 'upnext', upnext_in_s: 8, next: NEXT });
+    await p.pass(1100);
+    const counting = p.acts();
+    p.$('[data-card-actions]').children[1].focus();
+    await p.pressText('Pause');
+    p.api.tvs[0].play = aPlay({ state: 'upnext', upnext_in_s: null, next: NEXT });
+    await p.pass(1100);
+    const out = { counting, held: p.card(), acts: p.acts(), when: p.$('[data-card]').textContent.includes('Starts by itself'), focus: p.doc.activeElement.textContent };
+    await p.pressText('Play now');
+    out.sent = p.sent();
+    return out;
+  },
+  async castHold() {
+    const p = await page({ tvs: [], cast: { now: aCast() } });
+    await p.open();
+    Object.assign(p.cast.now, { state: 'upnext', upnext_in_s: 8, next: { rating_key: '9002', label: 'S1 · E5 — Windfall' } });
+    p.cast.change(null);
+    await p.pressText('Pause');
+    await p.pass(100);
+    return { card: p.card(), acts: p.acts(), did: p.cast.did };
+  },
+  async castEndsAtGap() {
+    const p = await page({ tvs: [], cast: { now: aCast({ missing: 'Episode 5 isn’t here.' }) } });
+    await p.open();
+    p.cast.now.position_s = 2880;
+    p.cast.end('ended');
+    await p.pass(1100);
+    return { card: p.card(), line: p.$('[data-card-line]').textContent };
+  },
   async still() {
     const p = await page();
     await p.open();
@@ -2425,6 +2458,13 @@ const scenarios = {
     p.api.tvs[0].play = aPlay({ state: 'upnext', upnext_in_s: null });
     await p.pass(1100);
     return out.concat(p.$('[data-play]').querySelector('use').getAttribute('href'));
+  },
+  async missingEpisode() {
+    const p = await page();
+    await p.open();
+    p.api.tvs[0].play = aPlay({ state: 'upnext', upnext_in_s: null, missing: 'Episode 4 isn’t here.', next: NEXT });
+    await p.pass(1100);
+    return p.$('[data-card-line]').textContent;
   },
   async takenOptions() {
     const chapters = [{ title: 'One', start_s: 0, end_s: 9 }, { title: 'Two', start_s: 100, end_s: 200 }];
