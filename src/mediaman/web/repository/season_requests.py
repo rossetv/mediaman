@@ -153,17 +153,15 @@ def record_season(
     email: str | None,
     added: bool,
     was_removed: bool,
-    started: Collection[int] = (),
 ) -> Refusal | None:
     """Record the season *actor* asked for, or answer which deletion of it has begun since: one
-    recorded as asked for after its deletion would be left monitored by that. One scheduled for
+    recorded as asked for after its deletion would be left wanted by that. One scheduled for
     deletion meanwhile is as if it had been after.
 
-    The download is audited when they *added* it, with the seasons *started* by it, and else when
-    it has no line yet since it was last deleted: one added whose answer, or line, was lost. It is
-    named by its show's id and its number, as a re-download is, so a deletion of another season
-    of the show is not taken for one asked for again. *was_removed* says that the season had been
-    deleted when it was asked for.
+    The download is audited when they *added* it, and else when it has no line yet since it was
+    last deleted: one added whose answer, or line, was lost. It is named by its show's id and its
+    number, as a re-download is, so a deletion of another season of the show is not taken for one
+    asked for again. *was_removed* says that the season had been deleted when it was asked for.
     """
     with conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -173,13 +171,9 @@ def record_season(
             return "removed"
         latest = _last_deletions(conn, show)
         deleted = max(latest.get(number, 0), latest.get(None, 0))
-        detail = f"Added season {number} of '{title}' to Sonarr by {actor}"
-        if started:
-            detail += "; the show was unmonitored, so this also started season " + ", ".join(
-                str(n) for n in sorted(started)
-            )
+        detail = f"Added season {number} of '{title}' by {actor}"
         if not added:
-            detail = f"Asked for season {number} of '{title}' by {actor}; Sonarr had it monitored"
+            detail = f"Asked for season {number} of '{title}' by {actor}; it was wanted already"
         if added or not _downloaded_since(conn, show, number, deleted):
             log_audit(conn, f"tvdb:{show.tvdb_id}:s{number}", "downloaded", detail, actor=actor)
         record_download_notification(
@@ -194,30 +188,3 @@ def record_season(
             username=actor,
         )
     return None
-
-
-def record_started(
-    conn: sqlite3.Connection,
-    show: ShowIds,
-    *,
-    title: str,
-    number: int,
-    actor: str,
-    started: Collection[int],
-    certain: bool,
-) -> None:
-    """Record the seasons that started though the one *actor* asked for was not added: the show
-    was monitored for it, and could not be put back. Not *certain*, they only may have."""
-    names = ", ".join(str(n) for n in sorted(started))
-    with conn:
-        log_audit(
-            conn,
-            f"show:{show.tvdb_id}",
-            "downloaded",
-            f"Started season {names} of '{title}' in Sonarr by {actor}; "
-            f"season {number} was not added, but the show was monitored for it"
-            if certain
-            else f"May have started season {names} of '{title}' in Sonarr by {actor}; "
-            f"season {number} was not added, and whether the show was monitored for it is not known",
-            actor=actor,
-        )

@@ -141,8 +141,7 @@ def test_the_named_seasons_are_added_audited_and_mailed_for_one_by_one(
     assert _results(resp) == {1: "already_asked", 2: "asked", 3: "asked"}
     assert _wanted(engine) == {1, 2, 3}
     assert _audit(db) == [
-        (f"tvdb:{TVDB}:s{n}", f"Added season {n} of 'Glass Coast' to Sonarr by amy", "amy")
-        for n in (2, 3)
+        (f"tvdb:{TVDB}:s{n}", f"Added season {n} of 'Glass Coast' by amy", "amy") for n in (2, 3)
     ]
     assert _mails(db)[-2:] == [("amy", "amy@example.com", n, TVDB) for n in (2, 3)]
 
