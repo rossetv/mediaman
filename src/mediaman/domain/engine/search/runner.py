@@ -25,7 +25,8 @@ leave the links out, as they carry the indexer's key), so a failed download's ne
 grabbed by ``retry_next``, and a release a person picked is judged by ``verdict_for``, without
 asking the indexers again. After a restart nothing is kept, and a retry search is queued
 instead. When a person waits for that search (they asked for another copy, or for the
-download that failed), it starts at once as a press does, and may use the whole daily budget.
+download that failed, or it is the rest of their press), it starts at once as a press does, and
+may use the whole daily budget.
 Who waits is remembered in memory only, so after a restart it waits for its turn.
 """
 
@@ -397,7 +398,10 @@ class SearchRunner:
             for pick in picks:
                 if ends is not None and self._clock() >= ends:
                     logger.info("the press ran out of time before %s; queued a retry", pick.name)
-                    self._queue_retry(ctx.unit, self._clock(), frozenset(), asked=asked, rest=True)
+                    job_id = self._queue_retry(
+                        ctx.unit, self._clock(), frozenset(), asked=asked, rest=True
+                    )
+                    self._start_now(job_id)  # the person waits for it as for the press
                     return "grabbed" if grabbed else "out_of_time"
                 if not has_room(free, pick.size_bytes):
                     logger.info("%s was not taken: the picks before it leave no room", pick.name)

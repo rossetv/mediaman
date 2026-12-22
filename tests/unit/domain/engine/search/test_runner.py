@@ -420,7 +420,9 @@ def test_at_most_two_pressed_searches_run_at_once(world, monkeypatch):
     assert (len(done), most[0]) == (5, 2)
 
 
-def test_a_press_starts_no_grab_once_its_grab_budget_is_spent(world):
+def test_a_press_starts_no_grab_once_its_grab_budget_is_spent(world, monkeypatch):
+    # No worker starts the rest of the press beside what is claimed here.
+    monkeypatch.setattr(runner_module, "JOB_WORKERS", 0)
     now = [NOW]
 
     def spend() -> None:
@@ -438,7 +440,7 @@ def test_a_press_starts_no_grab_once_its_grab_budget_is_spent(world):
     assert [c.name for c, _, _ in grabber.calls] == [E01]
 
 
-def test_a_press_out_of_time_with_nothing_grabbed_queues_a_retry_for_the_rest(world):
+def test_a_press_out_of_time_searches_for_the_rest_at_once_as_the_persons(world):
     now = [NOW]
 
     def spend() -> None:
@@ -453,13 +455,12 @@ def test_a_press_out_of_time_with_nothing_grabbed_queues_a_retry_for_the_rest(wo
 
     world.queue("press")
     assert runner.run_next() == "out_of_time"
-    assert [c.name for c, _, _ in grabber.calls] == [E01]
-    job = search_state.claim_next(world.conn, now[0].isoformat())
-    assert job["reason"] == "retry"
-    # The retry is still the person's: what it grabs is not held to the amount for upgrades.
-    now[0] = NOW
-    grabber.gone.clear()
-    runner._execute(world.conn, job, now[0])
+    rest = world.conn.execute("SELECT MAX(id) FROM engine_search_jobs").fetchone()[0]
+    assert world.job(rest)["reason"] == "retry"
+    # Nobody claims it: it runs by itself.
+    assert world.finished(rest)
+    assert E02 in [c.name for c, _, _ in grabber.calls]
+    # Still the person's: what it grabs is not held to the amount for upgrades.
     assert grabber.asked[-1] is True
 
 
@@ -1467,7 +1468,9 @@ def test_fetching_again_a_failed_pack_a_person_asked_for_upgrades_nothing_on_fil
     assert list(_sent(client)) == [E02]
 
 
-def test_the_rest_of_a_press_cut_short_takes_no_old_failed_swap_for_asked(world):
+def test_the_rest_of_a_press_cut_short_takes_no_old_failed_swap_for_asked(world, monkeypatch):
+    # No worker starts the rest of the press beside what is claimed here.
+    monkeypatch.setattr(runner_module, "JOB_WORKERS", 0)
     store.add_episode_file(world.conn, world.episodes[0], "e01.mkv", ISO, quality_name="HDTV-720p")
     swap = state.begin_grab(
         world.conn, tracking_id="swap", kind="tv", title_id=world.series, release_title=E01,
@@ -1484,6 +1487,7 @@ def test_the_rest_of_a_press_cut_short_takes_no_old_failed_swap_for_asked(world)
     runner = SearchRunner(slots, world.status, grabber, clock=lambda: now[0], **FAST)
     runner.start()
     world.runners.append(runner)
+
     world.queue("press")
     runner.run_next()
     pressed = len(grabber.calls)
