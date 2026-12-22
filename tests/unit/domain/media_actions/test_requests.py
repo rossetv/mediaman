@@ -501,3 +501,12 @@ def test_a_bring_back_says_why_it_cannot_be_searched_for(conn, users, fake):
     _drop_the_indexer(conn)
     result = _again(conn, tmdb_id=FILM.tmdb_id)
     assert result.ok and result.setup is not None and result.setup in result.message
+
+
+def test_a_missing_tmdb_key_does_not_hold_back_a_title_already_tracked(conn, users, fake):
+    fake.add_title(FILM)
+    fake.forget_files(FILM)
+    conn.execute("DELETE FROM settings WHERE key = 'tmdb_read_token'")
+    conn.commit()
+    result = _again(conn, tmdb_id=FILM.tmdb_id)
+    assert (result.ok, result.setup) == (True, None)
