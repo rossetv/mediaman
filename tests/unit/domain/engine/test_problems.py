@@ -256,6 +256,10 @@ def test_kinds_with_the_same_trouble_are_one_problem():
         ("D:\\Downloads\\films", "d:\\downloads\\tv", "D:\\Downloads", False),
         ("/incoming", "/share/tv", "/incoming", True),
         ("C:\\films", "C:\\tv", "C:\\films", True),
+        ("/mnt/disk1/films", "/mnt/disk2/tv", "/mnt/disk1/films", True),
+        ("/media/films", "/media/tv", "/media/films", True),
+        ("/mnt/user/films", "/mnt/user/tv", "/mnt/user/films", True),
+        ("/mnt/downloads/films", "/mnt/downloads/tv", "/mnt/downloads", False),
     ],
 )
 def test_unseen_folders_are_asked_about_once_by_the_folder_they_share(movies, tv, asked, each):

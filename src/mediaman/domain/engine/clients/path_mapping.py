@@ -20,15 +20,21 @@ def _segments(path: str, windows: bool) -> list[str]:
     return [s for s in re.split(r"[\\/]+" if windows else r"/+", path) if s]
 
 
+#: Folders that hold far more than downloads, so one name for them would cover too much.
+_BROAD = (["home"], ["media"], ["mnt"], ["mnt", "user"], ["srv"], ["volumes"])
+
+
 def shared_folder(paths: Sequence[str]) -> str | None:
     """The folder that holds every one of *paths*, to map as one; None when they share no more
-    than a root or a drive."""
+    than a root, a drive or a folder as broad as ``/mnt``."""
     windows = _is_windows(paths[0])
     try:
         shared = (ntpath if windows else posixpath).commonpath(paths)
     except ValueError:  # another drive or network share, or a path that is not whole
         return None
-    return shared if len(_segments(shared, windows)) > windows else None
+    parts = _segments(shared, windows)
+    broad = not windows and [part.lower() for part in parts] in _BROAD
+    return shared if len(parts) > windows and not broad else None
 
 
 class PathMapper:
