@@ -28,6 +28,7 @@ from mediaman.domain.engine.release.parse_movie import normalise_title
 from mediaman.domain.engine.release.parse_tv import normalize_title
 from mediaman.domain.engine.release.parsed import unfit_after
 from mediaman.domain.engine.release.profile import PREFERRED_LANGUAGE_SCORE, QualityProfile
+from mediaman.domain.engine.release.quality_parse import is_show_disc
 from mediaman.domain.engine.release.upgrade import Standing, is_upgrade
 
 _MB = 1024 * 1024
@@ -149,8 +150,12 @@ def _profile_rejection(
     series = candidate.parsed.series
     special = series is not None and series.is_special
     runtime = None
-    if ctx.runtime_minutes and not special:
-        runtime = ctx.runtime_minutes * max(1, len(candidate.episode_ids))
+    if not special:
+        # Each episode's own length, else the show's: a double-length finale is twice the size.
+        places = [(e.season, e.number) for e in ctx.episodes if e.id in candidate.episode_ids]
+        runtime = ctx.show.runs(places) if ctx.show else None
+        if runtime is None and ctx.runtime_minutes:
+            runtime = ctx.runtime_minutes * max(1, len(candidate.episode_ids))
     return profile.rejection(
         candidate.parsed.name,
         candidate.quality,
@@ -163,7 +168,14 @@ def _profile_rejection(
 
 
 def _raw_disc(candidate: Candidate) -> list[Refusal]:
-    if any(rx.search(candidate.name) for rx in _RAW_DISC):
+    series = candidate.parsed.series
+    # A disc holds several episodes, so one that is named alone is a file, however it is tagged.
+    several = series is not None and not (
+        series.episodes or series.absolute_episodes or series.part
+    )
+    if any(rx.search(candidate.name) for rx in _RAW_DISC) or (
+        several and is_show_disc(candidate.name)
+    ):
         return [Refusal(_PROFILE, "it is a raw Blu-ray or DVD disc", Reason.PROFILE)]
     return []
 

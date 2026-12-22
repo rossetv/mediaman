@@ -11,6 +11,7 @@ from mediaman.domain.engine.api import RejectionKind, Release, TitleKey
 from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.decide.specs import evaluate
 from mediaman.domain.engine.decide.types import Episode, Reason, TitleContext, Unit, Verdict
+from mediaman.domain.engine.decide.whose import Show, Told
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.release import quality as q
 from mediaman.domain.engine.release.profile import QualityProfile
@@ -282,3 +283,65 @@ def test_an_anime_v2_replaces_only_its_own_groups_file(file_group, taken) -> Non
 def test_a_release_of_unknown_size_passes_the_size_limit() -> None:
     sized = TV_PROFILE.merged({"min_mb_per_minute": 1})
     assert _judge(EPISODE, _tv(profile=sized, merged=sized, runtime_minutes=45), size=0).accepted
+
+
+# Anything any quality allows, so that only the disc rule can refuse.
+_ANY_QUALITY = QualityProfile(
+    kind="tv", min_quality=q.SDTV, max_quality=q.REMUX_2160P, cutoff=q.BLURAY_1080P
+)
+
+
+@pytest.mark.parametrize(
+    ("name", "disc"),
+    [
+        ("Example.Show.S01.1080p.BluRay.AVC.DTS-HD.MA.5.1-GRP", True),
+        ("Example.Show.S01.COMPLETE.BLURAY-GRP", True),
+        ("Example.Show.S01.D1.1080p.BluRay.AVC-GRP", True),
+        ("Example.Show.S01.2160p.UHD.BluRay.HEVC.TrueHD-GRP", True),
+        ("Example.Show.S01.1080p.BluRay.REMUX.AVC.DTS-HD.MA.5.1-GRP", False),
+        ("Example.Show.S01.1080p.BluRay.x264.DTS-HD.MA-GRP", False),
+        ("Example.Show.S01.Complete.1080p.BluRay.10bit.DDP5.1-GRP", False),
+        ("[Grp] Example Show S1 [BD 1080p AVC]", False),
+        ("[Grp] Example Show S1 (Blu-ray 1080p AVC FLAC)", False),
+        # A disc holds several episodes: one named alone is a remux that does not say so.
+        ("Example.Show.S01E02.1080p.BluRay.AVC.DTS-HD.MA.5.1-GRP", False),
+    ],
+)
+def test_a_shows_raw_disc_set_is_refused(name, disc) -> None:
+    ctx = _tv(
+        profile=_ANY_QUALITY,
+        merged=_ANY_QUALITY,
+        series_type="anime" if name.startswith("[") else "standard",
+    )
+    assert _reasons(_judge(name, ctx)) == ({Reason.PROFILE} if disc else set())
+
+
+@pytest.mark.parametrize(
+    ("tags", "taken"),
+    [
+        ("MULTi.VF.VOSTFR", False),
+        ("FRENCH", False),
+        ("DUAL", True),
+        ("Dual.Audio", True),
+        ("MULTi", True),
+    ],
+)
+def test_a_show_in_japanese_wanted_in_english_takes_only_what_may_hold_english(tags, taken) -> None:
+    profile = TV_PROFILE.merged(
+        {"preferred_language": "en", "refuse_without_preferred_language": True}
+    )
+    ctx = _tv(profile=profile, merged=profile, original_language="ja")
+    assert _judge(f"Example.Show.S01E02.{tags}.1080p.WEB-DL-GRP", ctx).accepted is taken
+
+
+@pytest.mark.parametrize(("number", "taken"), [(2, True), (3, False)])
+def test_an_episode_with_its_own_length_is_sized_by_it(number, taken) -> None:
+    sized = TV_PROFILE.merged({"max_mb_per_minute": 50})
+    show = Show(
+        "Example Show",
+        minutes=45,
+        episodes={(1, 2): Told(minutes=90), (1, 3): Told()},
+    )
+    ctx = _tv(profile=sized, merged=sized, runtime_minutes=45, show=show)
+    verdict = _judge(f"Example.Show.S01E0{number}.1080p.WEB-DL-GRP", ctx, size=3600 * MB)
+    assert verdict.accepted is taken

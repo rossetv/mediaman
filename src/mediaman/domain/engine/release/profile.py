@@ -173,10 +173,18 @@ def validate_override(profile: QualityProfile, override: Mapping[str, Any]) -> N
 def _has_language(languages: list[str], code: str, original: str | None) -> bool | None:
     """Whether the release carries ``code`` audio; None when it does not say and cannot be inferred.
 
-    An untagged release is in the title's original language; a multi-audio one is taken to hold it.
+    An untagged release is in the title's original language. A multi-audio one holds what it names
+    and the original; naming nothing but that, it may hold any other, though English is not
+    taken for granted.
     """
-    if code in languages or MULTI in languages:
+    if code in languages:
         return True
+    if MULTI in languages:
+        if code == original:
+            return True
+        if set(languages) - {MULTI, UNKNOWN, original}:
+            return None if original is None else False
+        return None if code == "en" else True
     if UNKNOWN in languages:
         return None if original is None else original == code
     return False

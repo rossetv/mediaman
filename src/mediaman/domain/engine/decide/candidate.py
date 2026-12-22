@@ -16,10 +16,16 @@ from datetime import UTC, datetime
 
 from mediaman.domain.engine.api import Kind
 from mediaman.domain.engine.decide.types import Candidate, Episode, TitleContext
-from mediaman.domain.engine.decide.whose import Says, Whose, whose_name
+from mediaman.domain.engine.decide.whose import Says, Whose, plain_name, whose_name
 from mediaman.domain.engine.indexers.newznab import NewznabItem
-from mediaman.domain.engine.release.parse_tv import ParsedSeries
+from mediaman.domain.engine.release.parse_tv import ParsedSeries, normalize_title
 from mediaman.domain.engine.release.parsed import parse_release
+
+# A later season the parser gives no number to: one said mid-title, a final one, a sequel's numeral.
+_UNSURE_SEASON = re.compile(
+    r"(?i:\bseason[ ]?\d|\b(?:\d+(?:st|nd|rd|th)|second|third|fourth|fifth|final)[ ]+season\b)"
+    r"| (?:II|III|IV)$"
+)
 
 
 def build_candidate(
@@ -28,9 +34,10 @@ def build_candidate(
     parsed = parse_release(item.title, ctx.unit.kind, ctx.series_type)
     series = parsed.series
     episode_ids: tuple[int, ...] = ()
-    if series is not None and not series.unparsed:
-        episode_ids = _episode_ids(series, ctx.episodes, anime=ctx.series_type == "anime")
-        if series.seasons:
+    anime = ctx.series_type == "anime"
+    if series is not None and not series.unparsed and not _unsure(series, ctx, anime=anime):
+        episode_ids = _episode_ids(series, ctx.episodes, anime=anime)
+        if series.seasons or series.part:
             episode_ids = tuple(i for i in episode_ids if i not in ctx.awaiting_xem)
     posted = iso_utc(item.pubdate)
     return Candidate(
@@ -98,6 +105,21 @@ def iso_utc(when: datetime | None) -> str | None:
     return when.astimezone(UTC).isoformat() if when is not None else None
 
 
+def _unsure(series: ParsedSeries, ctx: TitleContext, *, anime: bool) -> bool:
+    """Whether the name leaves open which episodes its numbers are.
+
+    A part counts the show's episodes only right after the show's name: an id does not tell it
+    from a part of a story. An anime's title may say a later season without saying which, and its
+    numbers would be read as the first one's; a show whose own name says so is not doubted.
+    """
+    own = {normalize_title(plain_name(n)) for n in ctx.names}
+    if series.part:
+        return series.normalized_title not in own | {normalize_title(a) for a in ctx.aliases}
+    if not anime or series.seasons or not _UNSURE_SEASON.search(series.title):
+        return False
+    return series.normalized_title not in own
+
+
 def _episode_ids(
     series: ParsedSeries, episodes: tuple[Episode, ...], *, anime: bool
 ) -> tuple[int, ...]:
@@ -115,10 +137,22 @@ def _episode_ids(
         found = [e for e in episodes if _scene_season(e) in series.seasons]
     elif series.seasons:
         found = _in_season(series.seasons[0], series.episodes, episodes)
+    elif series.part:
+        found = _part(series.part, series.parts, episodes)
     else:
         found = []
     unique = {e.id: e for e in found}
     return tuple(e.id for e in sorted(unique.values(), key=lambda e: (e.season, e.number)))
+
+
+def _part(number: int, count: int | None, episodes: tuple[Episode, ...]) -> list[Episode]:
+    """A miniseries' part: the episode of that number, where the show has a single season and it
+    holds as many episodes as the name counts."""
+    regular = [e for e in episodes if e.season > 0]
+    seasons = {e.season for e in regular}
+    if len(seasons) != 1 or (count and count != len(regular)) or number > len(regular):
+        return []
+    return _in_season(seasons.pop(), (number,), episodes)
 
 
 def _scene_season(episode: Episode) -> int:

@@ -237,3 +237,19 @@ def test_min_equal_to_cutoff_is_accepted() -> None:
 
 def test_multi_with_no_preferred_language_scores_zero() -> None:
     assert _tv().language_score(["multi"], "ja") == 0
+
+
+@pytest.mark.parametrize(
+    ("languages", "original", "preferred", "score"),
+    [
+        (["multi", "fr"], "ja", "en", -100),
+        (["multi", "fr"], "en", "en", 100),
+        (["multi", "fr"], None, "en", 0),
+        (["multi", "ja"], "ja", "en", 0),
+        (["multi"], "ja", "en", 0),
+        (["multi"], "en", "en", 100),
+        (["multi"], "ja", "fr", 100),
+    ],
+)
+def test_multi_holds_what_it_names_and_the_original(languages, original, preferred, score) -> None:
+    assert _tv(preferred_language=preferred).language_score(languages, original) == score

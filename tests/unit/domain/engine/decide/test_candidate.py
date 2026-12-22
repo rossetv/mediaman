@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from unittest.mock import MagicMock
 
 import pytest
@@ -133,3 +134,74 @@ def test_an_anime_release_is_read_by_its_absolute_number_scene_first() -> None:
     )
     candidate = build_candidate(_item("[Grp] Example Show - 17 [1080p]"), _ctx(episodes, "anime"))
     assert candidate.episode_ids == (2,)
+
+
+# Two seasons of twelve, numbered through as anime releases number them.
+_TWO_SEASONS = tuple(
+    Episode(100 * season + n, season, n, absolute=12 * (season - 1) + n)
+    for season in (1, 2)
+    for n in range(1, 13)
+)
+
+
+@pytest.mark.parametrize(
+    ("name", "ids"),
+    [
+        ("[Grp] Example Show - 05 [1080p]", (105,)),
+        ("[Grp] Example Show 2nd Season - 05 [1080p]", (205,)),
+        ("[Grp] Example Show (2nd Season) - 05 [1080p]", (205,)),
+        ("[Grp] Example Show Second Season - 05 [1080p]", (205,)),
+        ("[Grp] Example Show 2nd Season - 17 [1080p]", (205,)),
+        ("[Grp] Example Show 2nd Season 05 [1080p]", (205,)),
+        ("[Grp] Example Show S2 05 [1080p]", (205,)),
+        ("Example Show 2nd Season - 05 [1080p]", (205,)),
+        ("[Grp] Example Show 2nd Season (01-12) [1080p]", tuple(range(201, 213))),
+        ("[Grp] Example Show 3rd Season - 05 [1080p]", ()),
+        ("[Grp] Example Show 2nd Season Part 2 - 05 [1080p]", ()),
+        ("[Grp] Example Show Final Season - 05 [1080p]", ()),
+        ("[Grp] Example Show II - 05 [1080p]", ()),
+    ],
+)
+def test_an_anime_name_that_says_a_season_is_never_read_as_another(name, ids) -> None:
+    assert build_candidate(_item(name), _ctx(_TWO_SEASONS, "anime")).episode_ids == ids
+
+
+def test_a_numeral_that_is_part_of_the_shows_own_name_is_no_season() -> None:
+    ctx = replace(_ctx(_TWO_SEASONS, "anime"), names=("Example Show II",))
+    candidate = build_candidate(_item("[Grp] Example Show II - 05 [1080p]"), ctx)
+    assert candidate.episode_ids == (105,)
+
+
+_MINISERIES = (Episode(1, 0, 1), *(Episode(100 + n, 1, n) for n in range(1, 11)))
+
+
+@pytest.mark.parametrize(
+    ("name", "episodes", "ids"),
+    [
+        ("Example.Show.5of10.1080p.WEB-DL-GRP", _MINISERIES, (105,)),
+        ("Example Show (5 of 10) 1080p WEB-DL-GRP", _MINISERIES, (105,)),
+        ("Example.Show.Part.5.1080p.WEB-DL-GRP", _MINISERIES, (105,)),
+        ("Example.Show.5of8.1080p.WEB-DL-GRP", _MINISERIES, ()),
+        ("Example.Show.Part.11.1080p.WEB-DL-GRP", _MINISERIES, ()),
+        # A year after the part is how a film in parts is posted.
+        ("Example.Show.Part.2.2010.1080p.BluRay.x264-GRP", _MINISERIES, ()),
+        # Portuguese audio.
+        ("Example.Show.PT.5.1.1080p.WEB-DL-GRP", _MINISERIES, ()),
+        ("Example.Show.Part.2.1080p.WEB-DL-GRP", _TWO_SEASONS, ()),
+    ],
+)
+def test_a_miniseries_part_is_read_only_where_one_season_holds_it(name, episodes, ids) -> None:
+    assert build_candidate(_item(name), _ctx(episodes)).episode_ids == ids
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Example.Show.Chapter.3.Part.2.1080p.WEB-DL-GRP",
+        "Example.Show.2026.12.01.Part.2.1080p.WEB-DL-GRP",
+    ],
+)
+def test_an_id_does_not_make_a_storys_part_an_episode(name) -> None:
+    ctx = replace(_ctx(_MINISERIES), tvdb_id=5001)
+    candidate = build_candidate(replace(_item(name), tvdbid=5001), ctx)
+    assert candidate.episode_ids == ()

@@ -33,7 +33,10 @@ def test_audio_language_tags(name: str, expected: list[str]) -> None:
         ("Fake.Movie.2020.MULTi.1080p.BluRay-GRP", [MULTI]),
         ("Fake.Movie.2020.MULTi.VFF.1080p-GRP", [MULTI, "fr"]),
         ("Fake.Movie.2020.Multi-Audio.1080p-GRP", [MULTI]),
-        ("Fake.Movie.2020.Dual.Audio.1080p-GRP", [MULTI]),
+        # Dual audio that names neither language is the original one and an English dub.
+        ("Fake.Movie.2020.Dual.Audio.1080p-GRP", [MULTI, "en"]),
+        ("Fake.Movie.2020.DUAL.1080p-GRP", [MULTI, "en"]),
+        ("Fake.Movie.2020.1080p.WEB.DUAL-GRP", [MULTI, "en"]),
         ("Fake.Movie.2020.DUAL.ENG.SPA.1080p-GRP", [MULTI, "en", "es"]),
     ],
 )
@@ -76,7 +79,13 @@ def test_only_the_text_after_the_title_is_read() -> None:
 
 
 @pytest.mark.parametrize(
-    "name", ["Fake.Movie.2020.Dual.1080p-GRP", "Fake.Movie.2020.Dual.Brown.1080p"]
+    "name",
+    [
+        "Fake.Movie.2020.Dual.1080p-GRP",
+        "Fake.Movie.2020.Dual.Brown.1080p",
+        "Fake.Movie.2020.DUAL.Brown.1080p",
+        "Fake.Movie.2020.DUAL.Subs.1080p",
+    ],
 )
 def test_a_lone_dual_is_not_multi(name: str) -> None:
     assert parse_languages(name) == [UNKNOWN]

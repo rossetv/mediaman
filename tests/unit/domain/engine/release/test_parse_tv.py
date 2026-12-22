@@ -382,3 +382,16 @@ def test_a_repeated_chain_fills_the_range_only_under_a_hundred_episodes_apart():
 )
 def test_html_entities_in_the_title_are_decoded(name):
     assert parse_series(name).title == "Quiet Orchard & Brook"
+
+
+@pytest.mark.parametrize(
+    ("name", "title"),
+    [
+        ("[Grp] Example Show S2 05 [1080p]", "Example Show"),
+        ("[Grp] Example Show 2nd Season 05 [1080p]", "Example Show 2nd Season"),
+    ],
+)
+def test_an_episode_after_a_season_with_no_dash_is_not_a_season_pack(name, title) -> None:
+    parsed = parse_series(name, "anime")
+    assert (parsed.title, parsed.seasons, parsed.episodes) == (title, (2,), (5,))
+    assert not parsed.is_full_season
