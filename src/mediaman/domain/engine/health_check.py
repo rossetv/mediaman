@@ -229,9 +229,15 @@ def find(
     in_use = client if client is not None and client["enabled"] else None
     asked = ask(client, paused) if paused is not None or in_use is not None else None
     seen = kept_json(conn, f"client_seen:{client['id']}") if client else {}
+    since = config_store.changed_at(conn, "client", client["id"]) if client else ""
+    # A read made before the address or login changed proves nothing of them.
+    if read_at is not None and since and read_at <= (parse_iso_utc(since) or read_at):
+        read_at = None
     checked_at = parse_iso_utc(seen.get("ok_at") or "")
     answered_at = max((t for t in (checked_at, read_at) if t is not None), default=None)
-    worked = answered_at is not None or (client is not None and _has_taken(conn, client["id"]))
+    worked = answered_at is not None or (
+        client is not None and _has_taken(conn, client["id"], since)
+    )
     indexers = _indexers(conn, secret_key, now, today or now.date())
     mappings = (
         [
@@ -281,11 +287,12 @@ def find(
     )
 
 
-def _has_taken(conn: sqlite3.Connection, client_id: int) -> bool:
-    """Whether the client ever took a download."""
+def _has_taken(conn: sqlite3.Connection, client_id: int, since: str) -> bool:
+    """Whether the client took a download after *since*."""
     row = conn.execute(
-        "SELECT 1 FROM engine_grabs WHERE client_id = ? AND client_job_id IS NOT NULL LIMIT 1",
-        (client_id,),
+        "SELECT 1 FROM engine_grabs WHERE client_id = ? AND client_job_id IS NOT NULL"
+        " AND created_at > ? LIMIT 1",
+        (client_id, since),
     ).fetchone()
     return row is not None
 

@@ -38,7 +38,7 @@ from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
 from mediaman.platform.http import SSRFRefused
 from mediaman.platform.rate_limit.instances import SETTINGS_TEST_LIMITER, SETTINGS_WRITE_LIMITER
 from mediaman.shared.settings_reader import ConfigDecryptError
-from mediaman.shared.time import now_utc
+from mediaman.shared.time import now_iso, now_utc
 from mediaman.web.cookies import read_session_token
 from mediaman.web.responses import not_found, respond_err, respond_ok
 from mediaman.web.routes.settings.engine_common import (
@@ -150,6 +150,9 @@ def check(request: Request, body: _Check, admin: str = Depends(get_current_admin
     asked, results, outcomes = _ask_all(client, check_client, slots)
 
     _record(getattr(request.app.state, "engine", None), outcomes)
+    for outcome in outcomes:
+        if outcome.status == "ok":
+            health_check.keep(conn, f"indexer_seen:{outcome.indexer_id}", now_iso())
     answered = {outcome.indexer_id for outcome in outcomes}
     checked = [f"indexer-{indexer_id}" for indexer_id in wanted if indexer_id in answered]
     unchecked = [f"indexer-{indexer_id}" for indexer_id in wanted if indexer_id not in answered]

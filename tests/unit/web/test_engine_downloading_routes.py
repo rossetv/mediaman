@@ -494,6 +494,34 @@ def test_a_check_leaves_out_an_indexer_that_is_used_up_or_switched_off(
     assert [host for host in net.asked if "." in host] == ["one.example", "one.example"]
 
 
+def test_a_check_right_after_a_new_key_says_the_key_is_wrong_not_that_the_site_changed_it(
+    api, working, conn, secret_key, net
+):
+    _grab(conn, working["client"])
+    conn.execute("UPDATE engine_grabs SET indexer_id = ?", (working["indexer"],))
+    conn.commit()
+    config_store.update_indexer(
+        conn, secret_key, working["indexer"], api_key="typo", enabled=False
+    )
+    net.refusing.add("one.example")
+    body = _check(api, what="indexer", id=working["indexer"])
+    [failed] = body["failed"]
+    assert (failed["code"], failed["worked"], failed["id"]) == (
+        "indexer_key",
+        False,
+        working["indexer"],
+    )
+    assert body["problems"] != body["failed"]
+
+
+def test_a_passed_check_proves_a_new_address_again(api, working, conn, secret_key):
+    config_store.update_indexer(
+        conn, secret_key, working["indexer"], base_url="https://moved.example"
+    )
+    assert not _read(api)["indexers"][0]["worked"]
+    assert _check(api, what="indexer", id=working["indexer"])["indexers"][0]["worked"]
+
+
 def test_an_indexer_that_asked_to_be_left_alone_is_not_asked_and_says_until_when(
     api, working, conn, net
 ):

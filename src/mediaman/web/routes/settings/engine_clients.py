@@ -17,7 +17,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from starlette.responses import Response
 
 from mediaman.domain.auth.middleware import get_current_admin
-from mediaman.platform.db import get_db, write_transaction
+from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit.instances import SETTINGS_TEST_LIMITER, SETTINGS_WRITE_LIMITER
 from mediaman.web.cookies import read_session_token
 from mediaman.web.responses import not_found, respond_err, respond_ok
@@ -94,12 +94,6 @@ def _one(conn: sqlite3.Connection, secret_key: str, client_id: int) -> dict[str,
 
 def _bad(message: str) -> JSONResponse:
     return respond_err("invalid", status=422, message=message)
-
-
-def _forget_seen(conn: sqlite3.Connection, client_id: int) -> None:
-    """Drop what a check kept of the client at the address it had."""
-    with write_transaction(conn):
-        conn.execute("DELETE FROM engine_meta WHERE key = ?", (f"client_seen:{client_id}",))
 
 
 def _without_nulls(fields: dict[str, Any]) -> str | None:
@@ -182,8 +176,6 @@ def update_client(
         config_store.update_client(conn, secret_key, client_id, password=password, **fields)
     except KeyError:
         return not_found()
-    if fields.get("url", current["url"]) != current["url"]:
-        _forget_seen(conn, client_id)
     return respond_ok({"client": _one(conn, secret_key, client_id)})
 
 
@@ -200,7 +192,6 @@ def delete_client(
     if config_store.get_client(conn, request.app.state.config.secret_key, client_id) is None:
         return not_found()
     config_store.delete_client(conn, client_id)
-    _forget_seen(conn, client_id)
     logger.info("engine.client_removed id=%d", client_id)
     return respond_ok()
 

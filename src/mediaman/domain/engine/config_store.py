@@ -18,7 +18,7 @@ from typing import Any
 
 from mediaman.platform.crypto import decrypt_value, encrypt_value
 from mediaman.platform.db import write_transaction
-from mediaman.shared.time import parse_iso_utc
+from mediaman.shared.time import now_iso, parse_iso_utc
 
 PROFILE_KINDS = frozenset({"movie", "tv"})
 LIBRARY_KINDS = frozenset({"movie", "tv", "anime"})
@@ -29,6 +29,9 @@ CLIENT_KINDS = frozenset({"nzbget"})
 EXPIRY_MARKS = (30, 14, 7)
 #: ``engine_meta`` keys of the expiry notices sent: prefix, indexer id, date, address.
 EXPIRY_SENT_PREFIX = "expiry_sent:"
+# What an indexer (``indexer``) or a download client (``client``) has shown, as ``engine_meta``
+# keys ``<which>_changed:<id>``, when its address or login last changed, and
+# ``<which>_seen:<id>``, what a check found since then.
 
 # rank(quality_name) -> its place on the quality ladder, or None for a name not on it.
 Rank = Callable[[str], int | None]
@@ -317,12 +320,28 @@ def update_indexer(
     api_key: str | None = None,
     **changes: Any,
 ) -> None:
-    """Change an indexer; without a new *api_key* the stored one is kept."""
+    """Change an indexer; without a new *api_key* the stored one is kept. With a new address,
+    path or key, nothing it did before counts for it any more, and its failures and rest
+    are forgotten."""
     _unknown(changes, _INDEXER_FIELDS)
     with write_transaction(conn):
+        before = _row(
+            conn, "SELECT base_url, api_path FROM engine_indexers WHERE id = ?", indexer_id
+        )
         _update(conn, "engine_indexers", indexer_id, _prepare(changes))
         if api_key is not None:
             _seal(conn, secret_key, "engine_indexers", "api_key", indexer_id, api_key)
+        if before and (
+            api_key is not None or any(changes.get(k, v) != v for k, v in before.items())
+        ):
+            _start_over(conn, "indexer", indexer_id)
+            conn.execute(
+                "UPDATE engine_indexer_status SET escalation_level = 0, failure_count = 0,"
+                " initial_failure = NULL, most_recent_failure = NULL, disabled_until = NULL,"
+                " last_failure_reason = NULL, last_rss_at = NULL, last_search_at = NULL"
+                " WHERE indexer_id = ?",
+                (indexer_id,),
+            )
 
 
 def get_indexer(
@@ -353,6 +372,7 @@ def delete_indexer(conn: sqlite3.Connection, indexer_id: int) -> None:
         conn.execute(
             "DELETE FROM engine_meta WHERE key LIKE ?", (f"{EXPIRY_SENT_PREFIX}{indexer_id}:%",)
         )
+        _forget(conn, "indexer", indexer_id)
 
 
 def set_indexer_expiry(
@@ -400,16 +420,46 @@ def _status_text(value: Any) -> Any:
     return value
 
 
+def _start_over(conn: sqlite3.Connection, which: str, row_id: int) -> None:
+    """Note that the address or login changed now: what came before proves nothing of it."""
+    _forget(conn, which, row_id)
+    conn.execute(
+        "INSERT INTO engine_meta (key, value) VALUES (?, ?)",
+        (f"{which}_changed:{row_id}", now_iso()),
+    )
+
+
+def _forget(conn: sqlite3.Connection, which: str, row_id: int) -> None:
+    conn.execute(
+        "DELETE FROM engine_meta WHERE key IN (?, ?)",
+        (f"{which}_changed:{row_id}", f"{which}_seen:{row_id}"),
+    )
+
+
+def changed_at(conn: sqlite3.Connection, which: str, row_id: int) -> str:
+    """When the address or login last changed, as ISO 8601; "" when it never has."""
+    key = f"{which}_changed:{row_id}"
+    row = _row(conn, "SELECT value FROM engine_meta WHERE key = ?", key)
+    return "" if row is None else row["value"]
+
+
 def indexer_has_answered(conn: sqlite3.Connection, indexer_id: int) -> bool:
-    """Whether a release was ever grabbed from the indexer, or one of its releases is still
-    kept from a search: its address has worked."""
+    """Whether the indexer has worked at its present address and key: a check of it passed, or
+    a release was grabbed from it or is still kept from a search, since they last changed."""
+    since = changed_at(conn, "indexer", indexer_id)
     return (
         _row(
             conn,
-            "SELECT 1 FROM engine_grabs WHERE indexer_id = ? UNION ALL"
-            " SELECT 1 FROM engine_release_candidates WHERE indexer_id = ? LIMIT 1",
+            "SELECT 1 FROM engine_meta WHERE key = ? UNION ALL"
+            " SELECT 1 FROM engine_grabs WHERE indexer_id = ? AND created_at > ? UNION ALL"
+            " SELECT 1 FROM engine_release_candidates c"
+            " JOIN engine_search_jobs j ON j.id = c.search_job_id"
+            " WHERE c.indexer_id = ? AND j.created_at > ? LIMIT 1",
+            f"indexer_seen:{indexer_id}",
             indexer_id,
+            since,
             indexer_id,
+            since,
         )
         is not None
     )
@@ -484,14 +534,23 @@ def update_client(
     password: str | None = None,
     **changes: Any,
 ) -> None:
-    """Change a client; without a new *password* the stored one is kept."""
+    """Change a client; without a new *password* the stored one is kept. With a new address
+    or login, nothing it did before counts for it any more."""
     _unknown(changes, _CLIENT_FIELDS)
     if "kind" in changes:
         _check(changes["kind"], CLIENT_KINDS, "client kind")
     with write_transaction(conn):
+        before = _row(
+            conn, "SELECT url, username FROM engine_download_clients WHERE id = ?", client_id
+        )
         _update(conn, "engine_download_clients", client_id, _prepare(changes))
         if password is not None:
             _seal(conn, secret_key, "engine_download_clients", "password", client_id, password)
+        if before and (
+            password is not None
+            or any((changes.get(k, v) or "") != (v or "") for k, v in before.items())
+        ):
+            _start_over(conn, "client", client_id)
 
 
 def get_client(
@@ -517,6 +576,7 @@ def list_clients(
 def delete_client(conn: sqlite3.Connection, client_id: int) -> None:
     with write_transaction(conn):
         conn.execute("DELETE FROM engine_download_clients WHERE id = ?", (client_id,))
+        _forget(conn, "client", client_id)
 
 
 # === Remote path mappings ===

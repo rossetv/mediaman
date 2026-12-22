@@ -17,7 +17,9 @@ from mediaman.domain.engine.clients.base import (
     DownloadLoginError,
 )
 from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetSettings
+from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library import store
+from mediaman.domain.engine.live.config import DbStatusStore
 from mediaman.platform.http import SSRFRefused
 
 NOW = "2026-01-01T12:00:00+00:00"
@@ -238,3 +240,67 @@ def test_a_disk_that_does_not_answer_in_time_is_not_known_and_never_missing(
     assert found.libraries[0].fact.unsure
     with_nothing_else_wrong = replace(found.facts, gaps=())
     assert problems.state(with_nothing_else_wrong, []) == "care"
+
+
+def _grab_taken(conn, indexer_id, client_id):
+    conn.execute(
+        "INSERT INTO engine_grabs (tracking_id, kind, title_id, release_title, origin, state,"
+        " state_since, indexer_id, client_id, client_job_id, created_at, updated_at)"
+        " VALUES ('old', 'tv', 1, 'Show.S01E01-GRP', 'rss', 'imported', ?, ?, ?, '7', ?, ?)",
+        (NOW, indexer_id, client_id, NOW, NOW),
+    )
+    conn.commit()
+
+
+@pytest.mark.parametrize(
+    ("change", "proven"),
+    [
+        ({"base_url": "https://typo.example"}, False),
+        ({"api_path": "/typo"}, False),
+        ({"api_key": "another"}, False),
+        ({"base_url": "https://idx.example", "priority": 3}, True),
+    ],
+)
+def test_what_an_indexer_did_at_its_old_address_or_key_does_not_count_at_a_new_one(
+    conn, secret_key, change, proven
+):
+    indexer = config_store.add_indexer(
+        conn, secret_key, name="A", base_url="https://idx.example", api_key="k", now=NOW
+    )
+    _grab_taken(conn, indexer, None)
+    kept = IndexerStatusService(DbStatusStore(lambda: conn))
+    kept.record_query(indexer)
+    kept.record_rss(indexer)
+    kept.record_failure(indexer, "timeout")
+
+    config_store.update_indexer(conn, secret_key, indexer, **change)
+
+    [(_, status, fact)] = _find(conn, secret_key).indexers
+    assert fact.worked is proven
+    assert (status.failure_count > 0, status.disabled_until is not None) == (proven, proven)
+    assert status.query_count == 1
+
+
+@pytest.mark.parametrize(
+    ("change", "proven"),
+    [
+        ({"url": "http://typo.example:6789"}, False),
+        ({"username": "typo"}, False),
+        ({"password": "typo"}, False),
+        ({"priority_user": 10}, True),
+    ],
+)
+def test_what_nzbget_did_before_its_address_or_login_changed_does_not_count(
+    conn, secret_key, nzbget, change, proven
+):
+    client = _nzbget(conn, secret_key)
+    _grab_taken(conn, None, client)
+    health_check.keep(conn, f"client_seen:{client}", '{"ok_at": "2026-01-01T11:00:00+00:00"}')
+    read_before = datetime(2026, 1, 1, 11, 30, tzinfo=UTC)
+
+    config_store.update_client(conn, secret_key, client, **change)
+
+    found = health_check.find(
+        conn, secret_key, [], mode="on", now=NOON, read_at=read_before
+    )
+    assert found.worked is proven and (found.answered_at is not None) is proven
