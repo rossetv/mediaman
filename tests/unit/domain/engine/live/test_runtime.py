@@ -586,6 +586,7 @@ from mediaman.domain.engine.indexers.search import IndexerSlot, SearchRequest, s
 from mediaman.domain.engine.live.runtime import Runtime
 from mediaman.domain.engine.search.runner import SearchRunner
 from mediaman.platform.db import init_db
+from tests.helpers.factories import insert_settings
 
 never = threading.Event()
 busy = threading.Barrier(5, timeout=10)
@@ -711,7 +712,7 @@ def _asked_copy(conn) -> None:
         " 'asked')",
         (ISO,),
     )
-    conn.commit()
+    insert_settings(conn, radarr_url="http://radarr", radarr_api_key="k")
 
 
 def test_an_on_engine_that_cannot_move_the_arr_rows_yet_still_starts(
