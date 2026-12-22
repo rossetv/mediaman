@@ -59,11 +59,17 @@
   font-size: 11px; font-weight: 600; line-height: 18px;
   background: var(--rgba-warning-bg); color: var(--g-warning-text);
 }
+.setg-pg .eng-tag--err { background: var(--rgba-danger-bg); color: var(--danger-text); }
+/* When an indexer runs out, under how it is doing. */
+.setg-pg .eng-expiry { display: inline-block; margin-top: 4px; font-size: 12px; }
 
 /* The form in place: under its row, or at the top of the list for a new one. */
 .setg-pg .eng-li > .setg-fold { margin-left: 52px; }
 .setg-pg .eng-form .fld-row + .fld-row { margin-top: 14px; }
 .setg-pg .eng-form .inp { width: 100%; }
+/* An empty date field has no height of its own on iOS. */
+.setg-pg .eng-form input[type="date"].inp { flex: 1; min-height: 40px; }
+.setg-pg .eng-date { display: flex; align-items: center; gap: 8px; max-width: 300px; }
 .setg-pg .eng-form .eng-row--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 @media (max-width: 639.98px) {
   .setg-pg .eng-form .eng-row--3 { grid-template-columns: 1fr; }

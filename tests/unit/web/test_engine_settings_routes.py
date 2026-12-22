@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from types import SimpleNamespace
 
 import pytest
@@ -13,6 +14,7 @@ from mediaman.domain.engine.clients import nzbget
 from mediaman.domain.engine.clients.base import ClientCategory, DownloadClientError
 from mediaman.domain.engine.indexers import check as indexer_check
 from mediaman.domain.engine.indexers.check import IndexerCheck
+from mediaman.domain.mail import indexer_expiry
 from mediaman.web.routes.settings import engine_clients, engine_indexers
 from tests.unit.domain.engine.clients.test_checks import StubNzbget
 
@@ -123,6 +125,33 @@ def test_an_empty_or_absent_key_keeps_the_stored_one(client, conn, secret_key):
     assert client.put(url, json={"api_key": "new-key-9"}).json()["indexer"]["has_key"] is True
     row = config_store.get_indexer(conn, secret_key, indexer_id, with_secret=True)
     assert row["api_key"] == "new-key-9"
+
+
+def test_an_expiry_date_is_taken_listed_kept_by_an_edit_and_cleared(
+    client, conn, secret_key, monkeypatch
+):
+    monkeypatch.setattr(indexer_expiry, "local_today", lambda conn: date(2027, 12, 24))
+    created = _new_indexer(client, expires_on="2028-01-03").json()["indexer"]
+    assert (created["expires_on"], created["expires_in"]) == ("2028-01-03", 10)
+    url = f"/api/engine/indexers/{created['id']}"
+    # Typed with 10 days left: the 30 and 14 day notices are behind it.
+    assert config_store.get_indexer(conn, secret_key, created["id"])["expiry_notice"] == 14
+
+    edited = client.put(url, json={"priority": 3}).json()["indexer"]
+    assert edited["expires_on"] == "2028-01-03"
+
+    cleared = client.put(url, json={"expires_on": None}).json()["indexer"]
+    assert (cleared["expires_on"], cleared["expires_in"]) == (None, None)
+
+
+@pytest.mark.parametrize("bad", ["3 Jan 2028", "2028-02-30", "20280103", "", 1830000000])
+def test_a_malformed_expiry_date_is_refused_and_nothing_changes(client, bad):
+    created = _new_indexer(client, expires_on="2028-01-03").json()["indexer"]
+
+    resp = client.put(f"/api/engine/indexers/{created['id']}", json={"expires_on": bad})
+
+    assert resp.status_code == 422
+    assert client.get("/api/engine/indexers").json()["indexers"][0]["expires_on"] == "2028-01-03"
 
 
 def test_a_daily_limit_can_be_cleared_with_null(client):
