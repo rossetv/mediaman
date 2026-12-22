@@ -303,22 +303,23 @@
     });
     q('stop').addEventListener('change', function () { change(F.bars.move(rules(), list, 'cutoff_quality', +q('stop').value)); sync(); });
     q('lang').addEventListener('change', function () { change(languagePatch(q('lang').value)); });
-    var NOT_A_SIZE = 'That isn’t a size, so the limit stays as it was. Type a number of GB, or leave it empty for any.';
     each('[data-size]', function (input) {
       var field = input.getAttribute('data-size');
       var was = rules()[field]; // the limit as the typing began
+      var none = (field === 'max_mb_per_min' ? 'Largest' : 'Smallest') +
+        ' file: that isn’t a size, so it stays as it was. Type a number of GB, or leave it empty for any.';
       input.addEventListener('focus', function () { was = rules()[field]; });
       input.addEventListener('input', function () {
         var saved = savedIn(F.saved.profiles, 'id', spec.pid());
         var mb = typedMb(input.value, kind, saved ? saved[field] : null);
         // "0" and "0." may yet become a size: they are only called none when the field is left.
-        notSize = mb === undefined && !/^\s*0*[.,]?0*\s*$/.test(input.value) ? NOT_A_SIZE : '';
+        notSize = mb === undefined && !/^\s*0*[.,]?0*\s*$/.test(input.value) ? none : '';
         var patch = {};
         patch[field] = mb === undefined ? was : mb;
         change(patch);
       });
       input.addEventListener('blur', function () {
-        if (typedMb(input.value, kind, null) === undefined) notSize = NOT_A_SIZE;
+        if (typedMb(input.value, kind, null) === undefined) notSize = none;
         sync();
       });
     });

@@ -165,7 +165,8 @@ def test_a_size_that_is_no_size_keeps_the_limit_there_was_and_says_so() -> None:
 
     for kept in (got["letters"], got["slipped"], got["nothing"]):
         assert (kept["limit"], kept["shown"]) == (100, "11.7")
-        assert "isn’t a size" in kept["said"]
+        # One line serves both sizes, so it names the one that was wrong.
+        assert kept["said"].startswith("Largest file: that isn’t a size")
     assert (got["half"]["limit"], got["half"]["said"]) == (0.5 * 1024 / 120, "")
     assert (got["cleared"]["limit"], got["cleared"]["said"]) == (None, "")
 
