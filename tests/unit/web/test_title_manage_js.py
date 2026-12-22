@@ -12,7 +12,11 @@ from tests.helpers.node_batch import run_node
 
 HARNESS = Path(__file__).parent / "js" / "title_manage_harness.js"
 DELETE = "POST /api/media/4401/delete"
-BOTH = {"seasons": ["4403"]}
+GB = 1073741824
+BOTH = {
+    "seasons": ["4403"],
+    "shown": {"4401": {"season": 1, "bytes": 10 * GB}, "4403": {"season": 3, "bytes": 30 * GB}},
+}
 
 
 def _run(scenario: str):
@@ -97,6 +101,53 @@ def test_a_title_that_changed_under_the_question_has_nothing_but_what_was_named_
     assert out == {"kept": [], "renumbered": [], "gone": [], "showKept": [], "another": []}
 
 
+def test_what_changed_in_the_library_is_asked_about_anew_and_never_deleted_by_itself() -> None:
+    out = _run("libraryChanged")
+    asked = out["bigger"]
+    assert asked["asked"][0] == "Delete Season 1 and Season 3 of Harbour Lights?"
+    assert "changed since you were asked" in asked["asked"][1]
+    assert "about 60 GB" in asked["asked"][1], "what it holds now"
+    assert (asked["focus"], asked["sent"], asked["refreshed"]) == ("Cancel", 1, 1)
+    assert asked["shown"] == [{"season": 3, "bytes": 30 * GB}, {"season": 3, "bytes": 50 * GB}]
+    assert asked["after"] == ["Gone"]
+    for name in ("kept", "another", "unread"):
+        assert (out[name]["asked"], out[name]["sent"]) == (None, 1), name
+        assert "nothing was deleted" in out[name]["toasts"][0], name
+
+
+def test_the_server_is_told_what_the_question_said_not_what_was_read_since() -> None:
+    assert _run("shownIsWhatWasAsked") == [BOTH["shown"], BOTH["shown"]]
+
+
+def test_a_film_that_changed_is_asked_about_anew() -> None:
+    out = _run("filmChanged")
+    assert "about 40 GB" in out["again"][1]
+    assert out["before"] == 1
+    assert [s["bytes"] for s in out["shown"]] == [9 * GB, 40 * GB]
+    assert out["toasts"] == ["Gone"]
+
+
+def test_a_season_deleted_from_all_titles_is_held_to_what_its_row_said() -> None:
+    assert _run("oneSeasonFromTheOldList") == [
+        [DELETE, {"shown": {"4401": {"season": 1, "bytes": 10 * GB}}}]
+    ]
+
+
+def test_a_season_whose_size_is_not_read_yet_is_not_asked_about() -> None:
+    assert _run("beforeItIsRead") == {"out": {"ok": False}, "asked": None, "sent": []}
+
+
+def test_a_title_with_nothing_to_manage_has_no_list() -> None:
+    assert _run("nothingToManage") == {"starting": True, "reading": False, "known": False}
+
+
+def test_a_title_the_engine_does_not_track_has_its_size_and_no_files_to_open() -> None:
+    out = _run("notTracked")
+    assert "DIV On disk9.0 GB" in out["texts"]
+    assert "Not set" not in out["sum"]
+    assert out["pick"] == "What the library usesNot set"
+
+
 def test_a_tick_is_of_the_season_not_of_its_place_in_the_list() -> None:
     assert _run("ticksFollowTheSeason") == {"go": "Choose what to delete", "dead": "true"}
 
@@ -106,7 +157,9 @@ def test_a_film_is_asked_about_by_name_with_what_comes_free() -> None:
     assert out["question"][0] == "Delete Quarry?"
     assert "about 9 GB" in out["question"][1]
     assert out["focus"] == "Cancel"
-    assert out["sent"] == [["POST /api/media/501/delete", None]]
+    assert out["sent"] == [
+        ["POST /api/media/501/delete", {"shown": {"501": {"season": None, "bytes": 9 * GB}}}]
+    ]
     assert out["toasts"] == ["Deleted ‘Quarry’; its files were removed"]
 
 
@@ -172,6 +225,7 @@ def test_allow_all_allows_the_copies_shown_and_no_other() -> None:
         "Harbour.Lights.1080p-EXAMPLE",
         "All of Season 3",
     ]
+    assert "Not known" not in out["unknown"]
     assert out["left"] == 2
     assert out["sent"] == [{"ids": [17]}, {"ids": [18, 19]}]
 

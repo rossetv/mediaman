@@ -26,6 +26,7 @@
   var icon = MM.dom.icon;
   var DAY_MS = 864e5;
   var PICKED_MS = 200;  // the tick is seen before the sheet goes on
+  var NOT_SET = 'Not set'; // the library's profile where none is chosen
   var KEEPS = [[0, 'Not kept'], [7, '7 days'], [30, '30 days'], [90, '90 days'], ['forever', 'Forever']];
 
   /* What is only so on this page, of the title on show. */
@@ -147,6 +148,9 @@
       out.push(opens(row('quality', 'Quality', profileName(e), '', function (b) { open(qualityView(), b); }), 'quality'));
       if (e.files) {
         out.push(opens(row('files', 'On disk', f.size || many(e.files, 'file'), '', function (b) { open(show ? seasonsView() : filesView(null), b); }), 'files'));
+      } else if (isHere()) {
+        // The engine does not track it: only the library's size is known.
+        out.push(el('div', 'yo-row adm-row', [label('On disk'), el('span', 'yo-row__value', f.size)]));
       }
       if (waits(now)) out.push(lookRow(now));
       if (!show && now.item && now.item.can.indexOf('stop') !== -1) out.push(fetchRow(now.item.key));
@@ -257,20 +261,22 @@
 
   function summary() {
     var e = engine();
-    return [e && profileName(e), isHere() && (isKept() ? facts().keep.label : 'Not kept'), e && e.refused && many(e.refused, 'refused copy', 'refused copies')]
+    return [e && profileName(e) !== NOT_SET && profileName(e), isHere() && (isKept() ? facts().keep.label : 'Not kept'), e && e.refused && many(e.refused, 'refused copy', 'refused copies')]
       .filter(Boolean).join(' · ');
   }
 
   function draw(host) {
     var f = T.page.facts();
-    host.hidden = f === null;
+    var list = f && rows();
+    // Nothing to look after yet, as while the engine starts and all there is of the title is a wish.
+    host.hidden = f === null || (!!list && !list.length);
     if (host.hidden) return;
     host.classList.add('adm-side');
     host.setAttribute('aria-label', 'Manage');
     sheet.redraw(host, function (node) {
-      var list = f ? rows() : f === false ? [el('div', 'yo-row adm-row', [label('Couldn’t load this.'), button('yo-mini', 'Try again', 'retry', function () { T.page.refresh(); })])]
-        : [0, 1, 2, 3].map(function () { return el('span', 'yo-row adm-row', el('span', 'skel skel--line')); });
-      node.appendChild(el('div', 'adm-card', [el('h2', 'yo-group__head', 'Only admins see this'), group(list, { 'aria-busy': f === undefined ? 'true' : null })]));
+      var shown = list || (f === false ? [el('div', 'yo-row adm-row', [label('Couldn’t load this.'), button('yo-mini', 'Try again', 'retry', function () { T.page.refresh(); })])]
+        : [0, 1, 2, 3].map(function () { return el('span', 'yo-row adm-row', el('span', 'skel skel--line')); }));
+      node.appendChild(el('div', 'adm-card', [el('h2', 'yo-group__head', 'Only admins see this'), group(shown, { 'aria-busy': f === undefined ? 'true' : null })]));
       if (!f) return;
       node.appendChild(opens(button('adm-one', [
         el('span', 'adm-one__ico', icon('i-sliders')),
@@ -280,7 +286,10 @@
     });
   }
 
-  var manageView = { id: 'manage', wide: 400, title: function () { return 'Manage'; }, draw: function (node) { node.appendChild(group(rows())); } };
+  var manageView = { id: 'manage', wide: 400, title: function () { return 'Manage'; }, draw: function (node) {
+    var list = rows();
+    node.appendChild(list.length ? group(list) : note('Nothing to manage right now.', true));
+  } };
 
   /* Keeps, deletes and their Undos say here that they are done, wherever they were pressed. */
   document.addEventListener('mm:watch-admin', function (e) {
@@ -362,7 +371,7 @@
         var e = engine();
         if (!e) return;
         var others = e.profiles.filter(function (p) { return p.name !== e.library_profile || p.id === e.profile_id; });
-        node.appendChild(radios('Quality', [[null, e.library_profile, 'What the library uses']].concat(others.map(function (p) { return [p.id, p.name]; })),
+        node.appendChild(radios('Quality', [e.library_profile === NOT_SET ? [null, 'What the library uses', NOT_SET] : [null, e.library_profile, 'What the library uses']].concat(others.map(function (p) { return [p.id, p.name]; })),
           e.profile_id, setProfile));
         var set = e.profiles.filter(function (p) { return p.name === profileName(e); })[0];
         node.appendChild(note(!e.files ? 'Used from the next search on.'
@@ -530,8 +539,8 @@
   }
 
   function refusedName(r) {
+    if (isShow() ? r.season === null : !r.quality) return r.release;
     if (!isShow()) return quality(r.quality);
-    if (r.season === null) return r.release;
     var name = r.season === 0 ? 'Specials' : 'Season ' + r.season;
     return r.episodes.length ? name + ', ' + episodes(r.episodes).replace(/^E/, 'e') : 'All of ' + name;
   }
@@ -542,7 +551,7 @@
     words.classList.toggle('is-open', on);
     var b = button('rf__t', [
       el('b', '', refusedName(r)),
-      el('small', '', [r.why, isShow() && quality(r.quality).split(',')[0], MM.dom.day(r.at)].filter(Boolean).join(' · ')),
+      el('small', '', [r.why, isShow() && r.quality && quality(r.quality).split(',')[0], MM.dom.day(r.at)].filter(Boolean).join(' · ')),
       words
     ], 'refused-' + r.id, function () {
       on = openRow[r.id] = !openRow[r.id];
@@ -571,7 +580,7 @@
     var d = facts().actions.delete;
     if (!d) return;
     opener.focus({ preventScroll: true });
-    admin.confirmDelete(d.id, d.title, { kind: 'movie', body: admin.goesBody(facts().size_bytes), started: sheet.close });
+    admin.confirmDelete(d.id, d.title, { kind: 'movie', body: admin.goesBody(facts().size_bytes), bytes: facts().size_bytes, started: sheet.close });
   }
 
   /* The seasons held, to tick: a kept one cannot be. */

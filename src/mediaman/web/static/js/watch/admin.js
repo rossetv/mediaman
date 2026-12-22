@@ -1168,10 +1168,14 @@
   function deleteSeasons(showRk, title, seasons, opener) {
     var ids = seasons.map(function (s) { return String(s.id); });
     var names = seasonNames(seasons.map(function (s) { return s.number; }));
-    var many = seasons.length > 1;
     if (!ids.length) return Promise.resolve(CANCELLED);
     if (_keepChains[chainKeyFor(showRk, title)] || ids.some(function (id) { return _busy[id]; })) {
       window.UIFeedback.toast(STILL_SAVING);
+      return Promise.resolve(REFUSED);
+    }
+    var onIt = seasons.map(function (s) { return onPage(s.id); });
+    if (onIt.indexOf(null) !== -1) {
+      window.UIFeedback.toast('This title is still being read. Try again in a moment.');
       return Promise.resolve(REFUSED);
     }
     var detail = { action: 'delete', id: ids[0], ids: ids, showRk: showRk };
@@ -1180,46 +1184,74 @@
       giveBack(opener);
       return out;
     }
+    function changed(why) {
+      window.UIFeedback.error(why);
+      emit('done', Object.assign({}, detail, { action: 'changed' }));
+      return done(REFUSED);
+    }
     takeFocus(opener);
-    var bytes = ids.reduce(function (sum, id) { return sum + ((onPage(id) || {}).bytes || 0); }, 0);
     ids.forEach(function (id) { _busy[id] = 'delete'; });
-    return window.UIFeedback.confirm({
-      title: 'Delete ' + names + ' of ' + title + '?',
-      body: goesBody(bytes, many),
-      confirmLabel: 'Delete',
-      confirmVariant: 'danger'
-    }).then(function (ok) {
-      if (!ok) return done(CANCELLED);
-      if (!stillAsNamed(seasons)) {
-        window.UIFeedback.error(title + ' changed while this was open, so nothing was deleted.');
-        emit('done', Object.assign({}, detail, { action: 'changed' }));
-        return done(REFUSED);
-      }
-      ids.forEach(retireToast);
-      emit('busy', detail);
-      return postDelete(ids[0], ids.slice(1)).then(function (data) {
-        emit('done', detail);
-        window.UIFeedback.toast(data.message || 'Deleted ' + names + ' of ' + title + '.', { variant: 'success' });
-        return done(DONE);
-      }, function (err) {
-        if (backedOut(err)) {
-          emit('failed', detail);
-          return done(CANCELLED);
-        }
-        var went = (err.data && err.data.deleted) || [];
-        var unknown = err.error === 'network_error' || (err.status >= 500 && !(err.data && err.data.message));
-        var gone = seasons.filter(function (s) { return went.indexOf(String(s.id)) !== -1; });
-        var left = seasons.filter(function (s) { return gone.indexOf(s) === -1; });
-        var why = MM.api.messageOf(err, 'The title may have changed: look at it again.');
-        function named(list) { return seasonNames(list.map(function (s) { return s.number; })); }
-        window.UIFeedback.error(unknown ? 'mediaman didn’t answer, so ' + names + ' may or may not be gone. Look at what is here before you try again.'
-          : gone.length ? named(gone) + ' of ' + title + (gone.length > 1 ? ' were' : ' was') + ' deleted. ' + named(left) + (left.length > 1 ? ' were' : ' was') + ' not: ' + why.replace(/[;.] nothing was deleted/i, '').replace(/\.?$/, '.')
-          : 'Couldn’t delete ' + names + ' of ' + title + '. ' + why);
-        /* However it went, the title is read again: some of it may be gone. */
-        emit('done', gone.length || unknown ? detail : Object.assign({}, detail, { action: 'changed' }));
-        return done(REFUSED);
+    /* *items*: the seasons as they are shown in this question. */
+    function ask(items, again) {
+      return window.UIFeedback.confirm({
+        title: 'Delete ' + names + ' of ' + title + '?',
+        body: (again ? CHANGED_SINCE + ' ' : '') + goesBody(items.reduce(function (sum, i) { return sum + i.bytes; }, 0), items.length > 1),
+        confirmLabel: 'Delete',
+        confirmVariant: 'danger'
+      }).then(function (ok) {
+        if (!ok) return done(CANCELLED);
+        if (!stillAsNamed(seasons)) return changed(title + ' changed while this was open, so nothing was deleted.');
+        ids.forEach(retireToast);
+        emit('busy', detail);
+        return postDelete(ids[0], ids.slice(1), items).then(function (data) {
+          emit('done', detail);
+          window.UIFeedback.toast(data.message || 'Deleted ' + names + ' of ' + title + '.', { variant: 'success' });
+          return done(DONE);
+        }, function (err) {
+          if (backedOut(err)) {
+            emit('failed', detail);
+            return done(CANCELLED);
+          }
+          if (err.error !== 'plan_changed') return failed(err);
+          return readAgain(items, showRk).then(function (now) {
+            if (!now) return changed(CHANGED_SINCE + ' Look at ' + title + ' again.');
+            emit('done', Object.assign({}, detail, { action: 'changed' }));
+            return ask(now, true);
+          });
+        });
       });
-    });
+    }
+    function failed(err) {
+      var went = (err.data && err.data.deleted) || [];
+      var unknown = err.error === 'network_error' || (err.status >= 500 && !(err.data && err.data.message));
+      var gone = seasons.filter(function (s) { return went.indexOf(String(s.id)) !== -1; });
+      var left = seasons.filter(function (s) { return gone.indexOf(s) === -1; });
+      var why = MM.api.messageOf(err, 'The title may have changed: look at it again.');
+      function named(list) { return seasonNames(list.map(function (s) { return s.number; })); }
+      if (!gone.length && !unknown) return changed('Couldn’t delete ' + names + ' of ' + title + '. ' + why);
+      window.UIFeedback.error(unknown ? 'mediaman didn’t answer, so ' + names + ' may or may not be gone. Look at what is here before you try again.'
+        : named(gone) + ' of ' + title + (gone.length > 1 ? ' were' : ' was') + ' deleted. ' + named(left) + (left.length > 1 ? ' were' : ' was') + ' not: ' + why.replace(/[;.] nothing was deleted/i, '').replace(/\.?$/, '.'));
+      /* Some of it may be gone: the title is read again. */
+      emit('done', detail);
+      return done(REFUSED);
+    }
+    return ask(seasons.map(function (s, i) { return { id: String(s.id), number: s.number, bytes: onIt[i].bytes || 0 }; }), false);
+  }
+
+  var CHANGED_SINCE = 'The library has changed since you were asked, so nothing was deleted.';
+
+  /* The *items* ({id, number, bytes}) as the library has them now; null where one of them is gone, is
+     kept, is another season, or cannot be read. */
+  function readAgain(items, showRk) {
+    return MM.api.get(showRk ? '/api/show/' + encodeURIComponent(showRk) + '/seasons'
+      : '/api/watch/admin/title/movie-' + encodeURIComponent(items[0].id)).then(function (data) {
+      if (!showRk) return data.actions.delete ? [{ id: items[0].id, number: null, bytes: data.size_bytes }] : null;
+      var now = items.map(function (i) {
+        var s = data.seasons.filter(function (x) { return String(x.id) === i.id; })[0];
+        return s && !s.kept && s.season_number === i.number ? { id: i.id, number: i.number, bytes: s.file_size_bytes } : null;
+      });
+      return data.show_kept || now.indexOf(null) !== -1 ? null : now;
+    }).catch(function () { return null; });
   }
 
   function stillAsNamed(seasons) {
@@ -1256,11 +1288,20 @@
   /* POSTs the delete of one item, and with it of the *others*, seasons of the same show, after the person
      has confirmed it. A few deletes in a day ask for the password again, and a title that plays now is
      deleted only after a second yes. Rejects with reauth_cancelled or delete_declined (see backedOut)
-     when either is turned down. */
-  function postDelete(mediaId, others) {
+     when either is turned down. *items* ({id, number, bytes}, number null for a film) are what the
+     person was shown as they were asked: with them the server deletes nothing that is no longer
+     that, and refuses with plan_changed. */
+  function postDelete(mediaId, others, items) {
     var url = '/api/media/' + encodeURIComponent(mediaId) + '/delete';
+    var what = {};
+    if (others && others.length) what.seasons = others;
+    if (items) {
+      what.shown = {};
+      items.forEach(function (i) { what.shown[i.id] = { season: i.number, bytes: i.bytes }; });
+    }
     function send(more) {
-      var body = others && others.length ? Object.assign({ seasons: others }, more) : more;
+      var body = Object.assign({}, what, more);
+      if (!Object.keys(body).length) body = undefined;
       return MM.reauth.run(function () { return MM.api.post(url, body); }, DELETE_PASSWORD);
     }
     return send().catch(function (err) {
@@ -1277,9 +1318,10 @@
     });
   }
 
-  /* opts: {kind: 'movie'|'season', size, showRk, started, body}, started being called once the
-     person has confirmed, and body the question's words in place of kind's and size's.
-     Resolves true once the item is gone. */
+  /* opts: {kind: 'movie'|'season', size, showRk, started, body, number, bytes}, started being called
+     once the person has confirmed, and body the question's words in place of kind's and size's. With
+     bytes, the size they are shown, and number, a season's, it is deleted only while it still is
+     that; else they are asked anew. Resolves true once the item is gone. */
   function confirmDelete(mediaId, title, opts) {
     opts = opts || {};
     var id = mediaId == null ? '' : String(mediaId);
@@ -1289,31 +1331,41 @@
       return Promise.resolve(false);
     }
     var detail = { action: 'delete', id: id, showRk: opts.showRk || '' };
-    return window.UIFeedback.confirm({
-      title: 'Delete ' + (title || 'this item') + '?',
-      body: opts.body || deleteBody(opts),
-      confirmLabel: 'Delete',
-      confirmVariant: 'danger'
-    }).then(function (ok) {
-      if (!ok || _busy[id]) return false;
-      if (opts.started) opts.started();
-      _busy[id] = 'delete';
-      retireToast(id);
-      emit('busy', detail);
-      return postDelete(id)
-        .then(function (data) {
+    function failed(why) {
+      window.UIFeedback.error("Couldn’t delete " + (title || 'the item') + '. ' + why);
+      return false;
+    }
+    function ask(items, body) {
+      return window.UIFeedback.confirm({
+        title: 'Delete ' + (title || 'this item') + '?',
+        body: body,
+        confirmLabel: 'Delete',
+        confirmVariant: 'danger'
+      }).then(function (ok) {
+        if (!ok || _busy[id]) return false;
+        if (opts.started) opts.started();
+        _busy[id] = 'delete';
+        retireToast(id);
+        emit('busy', detail);
+        return postDelete(id, null, items).then(function (data) {
           delete _busy[id];
           emit('done', detail);
           window.UIFeedback.toast((data && data.message) || 'Deleted ' + (title || 'the item') + '.', { variant: 'success' });
           return true;
         }, function (err) {
           delete _busy[id];
-          notSaved(detail, !!err && err.error === 'kept');
+          var changed = !!err && err.error === 'plan_changed';
+          notSaved(detail, changed || (!!err && err.error === 'kept'));
           if (backedOut(err)) return false;
-          window.UIFeedback.error("Couldn’t delete " + (title || 'the item') + '. ' + MM.api.messageOf(err, 'Try again.'));
-          return false;
+          if (!changed) return failed(MM.api.messageOf(err, 'Try again.'));
+          return readAgain(items, opts.showRk).then(function (now) {
+            return now ? ask(now, CHANGED_SINCE + ' ' + goesBody(now[0].bytes)) : failed(CHANGED_SINCE);
+          });
         });
-    });
+      });
+    }
+    return ask(typeof opts.bytes === 'number' ? [{ id: id, number: typeof opts.number === 'number' ? opts.number : null, bytes: opts.bytes }] : null,
+      opts.body || deleteBody(opts));
   }
 
   /* The per-season Delete list for a grouped show. Nothing is deleted from
@@ -1372,7 +1424,7 @@
         del.addEventListener('click', function () {
           del.focus(); // Safari does not focus a button that is clicked, so a cancel would lose the place
           confirmDelete(String(s.id), title + ' — ' + name.textContent,
-            { kind: 'season', size: s.file_size, showRk: showRk, started: function () { _seasonDeleteModal.close(); } });
+            { kind: 'season', size: s.file_size, number: s.season_number, bytes: s.file_size_bytes, showRk: showRk, started: function () { _seasonDeleteModal.close(); } });
         });
         row.appendChild(del);
       }

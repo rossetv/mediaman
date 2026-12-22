@@ -7,6 +7,7 @@ const path = require('path');
 const { Node, makeDocument, click, fire, settle } = require('./fake_dom.js');
 
 Node.prototype.removeChild = function (c) { c.remove(); return c; };
+Node.prototype.replaceChildren = function (...cs) { this.textContent = ''; this.append(...cs); };
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 const FIXTURES = JSON.parse(fs.readFileSync(path.join(__dirname, 'title_fixtures.json'), 'utf8'));
@@ -156,6 +157,7 @@ const scenarios = {
     const p = show();
     const out = [];
     for (const numbers of [[0], [0, 1, 2], [4, 1, 2, 3, 0], [9, 1, 2, 3, 5]]) {
+      p.page.f = showFacts([0, 1, 2, 3, 4, 5, 9].map((n) => season(n)));
       p.win.MMWatch.admin.deleteSeasons('1234', 'Harbour Lights', numbers.map((n) => ({ id: String(4400 + n), number: n })), p.row('delete'));
       await p.wait(400);
       out.push(p.question()[0]);
@@ -229,6 +231,79 @@ const scenarios = {
     await twoAsked(p);
     await p.answer(true);
     return { toasts: p.toasts(), refreshed: p.page.refreshed, sent: p.writes().length };
+  },
+  async libraryChanged() {
+    const out = {};
+    const seasons = (three) => ({ show_title: 'Harbour Lights', show_kept: null, seasons: [
+      { id: '4401', season_number: 1, kept: false, keep: null, file_size_bytes: 10 * 1073741824 }, { id: '4403', season_number: 3, kept: false, keep: null, file_size_bytes: 50 * 1073741824, ...three }] });
+    const reads = { bigger: [200, seasons()], kept: [200, seasons({ kept: true, keep: FOREVER })], another: [200, seasons({ season_number: 2 })], unread: [500, { ok: false }] };
+    for (const name of Object.keys(reads)) {
+      const p = show();
+      p.replies[DEL('4401')] = [[409, { ok: false, error: 'plan_changed', message: 'This changed since it was shown' }], [200, { ok: true, message: 'Gone' }]];
+      p.replies['GET /api/show/1234/seasons'] = [reads[name]];
+      await twoAsked(p);
+      await p.answer(true);
+      const o = out[name] = { asked: p.question(), focus: p.focus(), sent: p.writes().length, toasts: p.toasts(), refreshed: p.page.refreshed };
+      if (!p.confirm()) continue;
+      await p.answer(true);
+      Object.assign(o, { shown: p.writes().map((c) => c[1].shown['4403']), after: p.toasts() });
+    }
+    return out;
+  },
+  async shownIsWhatWasAsked() {
+    const p = show();
+    p.replies[DEL('4401')] = [[409, { ok: false, error: 'playing', playing: true, message: 'Playing' }], [200, { ok: true, message: 'Gone' }]];
+    await twoAsked(p);
+    // Read again while the question is open: what is sent is still what it said.
+    p.page.f = showFacts([season(1), season(2), { ...season(3), bytes: 99 }]);
+    p.page.changed();
+    await p.answer(true);
+    await p.answer(true);
+    return p.writes().map((c) => c[1].shown);
+  },
+  async filmChanged() {
+    const p = film();
+    p.replies[DEL('501')] = [[409, { ok: false, error: 'plan_changed', message: 'Changed' }], [200, { ok: true, message: 'Gone' }]];
+    p.replies['GET /api/watch/admin/title/movie-501'] = [[200, { ...filmFacts(), size_bytes: 40 * 1073741824 }]];
+    await p.press(p.row('delete'));
+    await p.answer(true);
+    const again = p.question();
+    const before = p.writes().length;
+    await p.answer(true);
+    return { again, before, shown: p.writes().map((c) => c[1].shown['501']), toasts: p.toasts() };
+  },
+  async oneSeasonFromTheOldList() {
+    const p = show();
+    p.replies['GET /api/show/1234/seasons'] = [[200, { show_title: 'Harbour Lights', show_kept: null, seasons: [{ id: '4401', season_number: 1, title: 'Season 1', kept: false, keep: null, file_size: '10 GB', file_size_bytes: 10737418240 }] }]];
+    p.win.MMWatch.admin.pickSeasonDelete('1234', 'Harbour Lights', 1);
+    await p.wait(1);
+    await p.press(p.doc.querySelector('#season-delete-list button'));
+    await p.answer(true);
+    return p.writes();
+  },
+  async beforeItIsRead() {
+    const p = show();
+    p.page.f = undefined;
+    const out = await p.win.MMWatch.admin.deleteSeasons('1234', 'Harbour Lights', [{ id: '4401', number: 1 }], p.row('delete'));
+    return { out, asked: p.question(), sent: p.writes() };
+  },
+  async nothingToManage() {
+    const p = load('ttl_starting', { ...filmToCome(), engine: null });
+    const starting = p.host.hidden;
+    p.page.f = undefined;
+    p.page.changed();
+    const reading = p.host.hidden;
+    p.page.f = filmToCome();
+    p.page.changed();
+    return { starting, reading, known: p.host.hidden };
+  },
+  async notTracked() {
+    const p = film();
+    Object.assign(p.page.f.engine, { files: 0, refused: 0, library_profile: 'Not set', profiles: [] });
+    p.page.changed();
+    const texts = p.host.querySelectorAll('.adm-card .adm-row').map((r) => r.tagName + ' ' + r.textContent);
+    await p.press(p.row('quality'));
+    return { texts, sum: p.host.querySelector('.adm-one').textContent, pick: p.row('pick-null', p.sheet()).textContent };
   },
   async changedUnderTheQuestion() {
     const out = {};
@@ -364,13 +439,14 @@ const scenarios = {
   async allow() {
     const p = show();
     const one = FIXTURES.refused.items[0];
-    p.replies['GET /api/watch/manage/show-1234/refused'] = [[200, { items: [one, { ...one, id: 18, season: null, episodes: [], release: 'Harbour.Lights.1080p-EXAMPLE' }, { ...one, id: 19, episodes: [] }] }]];
+    p.replies['GET /api/watch/manage/show-1234/refused'] = [[200, { items: [one, { ...one, id: 18, season: null, episodes: [], release: 'Harbour.Lights.1080p-EXAMPLE' }, { ...one, id: 19, episodes: [], quality: '' }] }]];
     await p.press(p.row('refused'));
     const names = p.sheet().querySelectorAll('.rf__t b').map((b) => b.textContent);
+    const unknown = p.row('refused-19', p.sheet()).querySelector('small').textContent;
     await p.press(p.row('allow-17', p.sheet()));
     const left = p.sheet().querySelectorAll('.rf__t b').length;
     await p.press(p.row('allow-all', p.sheet()));
-    return { names, left, focus: p.focus(), sent: p.writes().map((c) => c[1]), text: p.sheet().querySelector('.tl-view').textContent };
+    return { names, unknown, left, focus: p.focus(), sent: p.writes().map((c) => c[1]), text: p.sheet().querySelector('.tl-view').textContent };
   },
   async look() {
     const p = load('ttl_lost', filmToCome());
