@@ -1496,6 +1496,13 @@ const PLAYER = {
     await cannotPlay(t, 'unplayable');
     return { buttons: t.buttons() };
   },
+  // mediaman gave up on the copies that came: the offer says so.
+  async anotherCopyGaveUp() {
+    const t = await inApp({}, { id: 1, name: 'maren' });
+    t.answers['app/another-copy/101'] = { ok: true, step: null, reason: 'No copy that came could be used.', tried: true, gave_up: true };
+    await cannotPlay(t, 'unplayable');
+    return { says: t.says(), buttons: t.buttons() };
+  },
   // A film whose swap is done and has had the most replacements, and still cannot play: it opens on the limit.
   async anotherCopyAtLimit() {
     const t = await inApp({}, { id: 1, name: 'maren' });
