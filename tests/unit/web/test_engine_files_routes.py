@@ -289,9 +289,7 @@ def test_the_default_rules_stay_when_the_last_library_leaves_them(api, conn, sha
     resp = api.post(
         URL,
         json={
-            "libraries": [
-                {"plex_library_id": i, "profile": str(shared["own"])} for i in ("2", "3")
-            ]
+            "libraries": [{"plex_library_id": i, "profile": str(shared["own"])} for i in ("2", "3")]
         },
     )
 
