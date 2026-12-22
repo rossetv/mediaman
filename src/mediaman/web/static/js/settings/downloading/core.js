@@ -85,6 +85,11 @@
     });
   }
 
+  /* Whether *q* still concerns the folder *path*; another folder's trouble is no refusal. */
+  function asksFor(q, path) {
+    return q.path === path || (q.folders || []).some(function (f) { return f[1] === path; });
+  }
+
   /* ── The draft and its bar ── */
 
   function isDirty() { return !!draft && JSON.stringify(draft.read()) !== draft.was; }
@@ -109,6 +114,8 @@
   function why(err) {
     if (err && err.error === 'reauth_cancelled') return 'Confirm it’s you to save.';
     if (err && err.status === 429) return 'Too many changes at once. Wait a minute, then try again.';
+    // As api.js's toast for it says.
+    if (err && err.status === 401) return 'Your session has expired. Log in again in a new tab, then save.';
     if (!err || !err.status || err.status >= 500) return NO_ANSWER;
     return MM.api.messageOf(err, NO_ANSWER);
   }
@@ -162,6 +169,7 @@
     init: init,
     reload: load,
     act: act,
+    asksFor: asksFor,
     edit: edit,
     drop: drop,
     discard: discard,

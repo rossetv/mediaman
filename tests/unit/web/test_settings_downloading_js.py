@@ -64,6 +64,26 @@ def test_a_last_real_download_that_failed_is_said(seen) -> None:
     assert "18 December, didn’t work" in seen["verdicts"]["failedRun"]["card"]
 
 
+def test_a_warning_leaves_the_real_download_and_the_check_at_hand(seen) -> None:
+    warned = dict(seen["verdicts"]["warned"]["buttons"])
+    assert "btn--ghost" in warned["Try a real download"]
+    assert "btn--ghost" in warned["Check now"]
+    # A card that already checks everything is not given a second button for it.
+    undeletable = [label for label, _ in seen["verdicts"]["undeletable"]["buttons"]]
+    assert undeletable == ["Check again", "Try a real download"]
+
+
+def test_folders_that_may_not_be_deleted_from_are_all_named_with_the_setting(seen) -> None:
+    card = seen["verdicts"]["undeletable"]["card"]
+    assert "/media/films" in card and "/media/tv" in card
+    assert "MEDIAMAN_DELETE_ROOTS" in card and "restart" in card
+
+
+def test_adding_categories_says_that_nzbget_restarts_while_it_is_under_way(seen) -> None:
+    assert "while NZBGet restarts" in seen["refused"]["underWay"]
+    assert "while NZBGet restarts" not in seen["refused"]["busy"]["card"]
+
+
 def test_a_refused_key_stays_in_its_field_with_the_reason(seen) -> None:
     refused = seen["key"]["no"]
     assert refused["value"] == "wrong-key"
@@ -137,6 +157,8 @@ def test_renewing_from_29_february_gives_the_28th_and_undo_sends_the_old_date(se
         {"expires_on": "2028-02-29"},
     ]
     assert seen["renew"]["said"] == "Paid until 28 February 2029."
+    # The keyboard is left on the card that took the pressed Undo's place.
+    assert seen["renew"]["focused"] == "dlg-now__t"
 
 
 def test_a_check_refused_as_too_many_says_so_and_can_be_pressed_again(seen) -> None:
@@ -189,7 +211,8 @@ def test_a_refused_add_of_categories_is_told_in_the_pages_words(seen) -> None:
 
 
 def test_a_refusal_is_gone_after_a_look_at_another_page(seen) -> None:
-    assert seen["refused"]["left"]["buttons"] == ["Add it for me", "Show me how"]
+    buttons = seen["refused"]["left"]["buttons"]
+    assert buttons == ["Add it for me", "Show me how", "Try a real download", "Check now"]
 
 
 def test_a_refusal_that_is_only_done_by_hand_leads_to_the_library(seen) -> None:
@@ -208,7 +231,7 @@ def test_switching_nzbgets_renaming_off_says_what_it_does_first_and_is_sent(seen
     assert offered["title"] == "NZBGet can lose episodes from a season pack"
     assert "Downloading works, but" in offered["card"]
     assert "writes NZBGet’s settings and restarts NZBGet" in offered["card"]
-    assert offered["buttons"] == ["Switch it off for me", "Open NZBGet"]
+    assert offered["buttons"][:2] == ["Switch it off for me", "Open NZBGet"]
     assert seen["renaming"]["sent"] == [["POST", "/api/engine/downloading/stop-renaming"]]
     assert seen["renaming"]["done"]["title"] == "Ready to download"
 
@@ -216,7 +239,7 @@ def test_switching_nzbgets_renaming_off_says_what_it_does_first_and_is_sent(seen
 def test_where_nzbgets_renaming_can_only_be_switched_off_by_hand_the_card_says_where(seen) -> None:
     for shown in (seen["renaming"]["byHand"], seen["renaming"]["old"]):
         assert "set RenameAfterUnpack to no" in shown["card"]
-        assert shown["buttons"] == ["Check again", "Open NZBGet"]
+        assert shown["buttons"][:2] == ["Check again", "Open NZBGet"]
 
 
 def test_a_refused_switch_off_takes_the_place_of_its_own_problem_only(seen) -> None:

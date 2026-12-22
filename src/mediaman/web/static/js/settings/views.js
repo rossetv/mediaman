@@ -295,6 +295,16 @@
       MM.you.go(path);
     }
 
+    /* The button goes with the press: the focus goes to what takes its place. */
+    function retry() {
+      var top = stack[stack.length - 1];
+      spec.load().then(function () {
+        if (document.activeElement && document.activeElement !== document.body) return;
+        var to = top.body.querySelector('[data-view-retry]') || top.body.querySelector('h2');
+        if (to) to.focus({ preventScroll: true });
+      });
+    }
+
     /* ── The save bar ── */
 
     function part(sel) { return barEl.querySelector(sel); }
@@ -407,7 +417,7 @@
       root.addEventListener('click', function (e) {
         if (!e.target.closest(mine)) return;
         if (e.target.closest('[data-view-up]')) MM.you.up();
-        else if (e.target.closest('[data-view-retry]')) spec.load();
+        else if (e.target.closest('[data-view-retry]')) retry();
       });
       root.addEventListener('focusin', function (e) {
         if (e.target.closest(mine)) lastIn = e.target;

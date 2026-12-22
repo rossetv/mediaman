@@ -156,6 +156,9 @@
         return function () {
           S.paint(v);
           S.top(v);
+          // Where it still does not work, the card that says so takes the Save button's place.
+          var title = D.data.nzbget.state !== 'ok' && v.body.querySelector('[data-own] .dlg-now__t');
+          if (title) title.focus({ preventScroll: true });
         };
       });
     }, function (err) {

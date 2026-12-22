@@ -203,7 +203,7 @@
     return {
       // A field stays while the problem changes under it, as long as it is the same one.
       key: form ? [p.about, p.id, form.field, form.label].join('|') : key,
-      head: headHtml(words.lead, words.title, [words.text, todo], said && said.key === key ? said.text : ''),
+      head: headHtml(words.lead, words.title, [words.text, todo, busy && busy.note], said && said.key === key ? said.text : ''),
       fix: form && {
         id: 'dlg-fix', field: form.field, label: form.label, value: form.value, help: form.help, submit: form.submit,
         scheme: form.save === 'nzbget_url' ? 'http' : form.save === 'indexer_url' ? 'https' : null,
@@ -244,6 +244,11 @@
     }
     if (need.length) {
       card = leadCard(data, need[0]);
+      if (need[0].level === 'warn') {
+        // Its own "Check again" stands for "Check now": two would read as one said twice.
+        var checks = card.acts.some(function (act) { return act[0] === 'check:all' || act[0] === 'check:nzbget'; });
+        card.acts = card.acts.concat([['test', 'Try a real download', 'ghost']], checks ? [] : [['check:all', 'Check now', 'ghost']]);
+      }
     } else if (busy && busy.check && busy.check.what === 'all') {
       card = {
         key: 'checking',
@@ -473,7 +478,7 @@
       if (why) why = 'Saved, but not checked. ' + why;
       else if (unchecked) why = 'Saved, but it couldn’t be checked just now. Try again in a minute.';
       var still = problems(data).filter(function (q) {
-        if (q.about !== p.about || q.id !== p.id) return false;
+        if (q.about !== p.about || q.id !== p.id || !D.asksFor(q, p.path)) return false;
         var now = W.problem(q, data).form;
         return !!now && now.field === form.field;
       })[0];
@@ -492,11 +497,11 @@
   }
 
   /* A press on a button of the card, until its answer is painted. */
-  function working(act, label, what, request, confirm, done) {
+  function working(act, label, what, request, confirm, done, note) {
     var lead = problems(D.data).filter(function (p) { return p.level !== 'wait'; })[0];
     var key = lead ? keyOf(lead) : null;
     var refusal = change.refused;
-    busy = { act: act, label: label, check: what };
+    busy = { act: act, label: label, check: what, note: note };
     said = null;
     paint();
     request(confirm).then(function () {
@@ -535,7 +540,7 @@
         // Some are refused with the change saved: null has the page read again.
         return null;
       });
-    }), words(what.title));
+    }), words(what.title), null, what.note);
   }
 
   function check(arg, el) {
@@ -573,7 +578,8 @@
           action: {
             label: 'Undo',
             onClick: function () {
-              save(put(url, { expires_on: was }), null, words('Save the date?')).then(function () { paint(); }, failed);
+              // The pressed Undo has gone with its toast: the card's title takes the focus.
+              save(put(url, { expires_on: was }), null, words('Save the date?')).then(function () { paint(true); }, failed);
             }
           }
         });
@@ -652,6 +658,7 @@
     waiting: waiting,
     draw: function (v) {
       var waited = !!v.body.querySelector('[aria-busy]');
+      var held = waited ? v.body.querySelector('.dlg-now').offsetHeight : 0;
       view = v;
       D.run.changed = function () { paint(); };
       v.body.innerHTML = shell(v);
@@ -661,6 +668,7 @@
         if (el && el.getAttribute('aria-disabled') !== 'true') press(el);
       });
       paint();
+      if (held) grow(part('now'), held);
     },
     redraw: function () { paint(); }
   });

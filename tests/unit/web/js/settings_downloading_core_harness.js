@@ -160,6 +160,14 @@ const scenarios = {
     return { shows: p.input().value, bar: p.bar(), dirty: p.D.isDirty(), stepped: p.stepped };
   },
 
+  async sessionEnded() {
+    const p = await page({ [SAVE]: { status: 401, message: 'Not authenticated' } });
+    await p.open();
+    await p.type('http://two.example');
+    await p.press('save');
+    return p.bar();
+  },
+
   async leftWhileSaving() {
     let refuse;
     const p = await page({ [SAVE]: () => new Promise((_, reject) => { refuse = reject; }) });

@@ -348,7 +348,8 @@ const scenarios = {
       return { before, title: p.title(), own: p.own(), acts: Array.from(p.top().querySelectorAll('[data-own] .btn')).map((b) => b.textContent), p };
     };
     const out = {};
-    for (const code of ['nzbget_old', 'nzbget_refused', 'nzbget_busy', 'nzbget_unsure', 'nzbget_left_paused', 'nzbget_new_code']) {
+    for (const code of ['nzbget_old', 'nzbget_refused', 'nzbget_start_options', 'nzbget_busy', 'nzbget_unloaded', 'nzbget_unsure',
+      'nzbget_left_paused', 'nzbget_new_code']) {
       const got = await run(TV, code, 409);
       out[code] = { title: got.title, own: got.own, acts: got.acts };
     }
@@ -407,6 +408,52 @@ const scenarios = {
       out[kind] = { own: p.own(), category: !!p.$('[data-f="cat"]') };
     }
     return out;
+  },
+
+  // What a library's own page says of a problem that covers several libraries.
+  async ownFolder() {
+    const films = Object.assign({}, LIBRARY, { kind: 'movie', folder: '/media/films' });
+    const folders = [['movie', '/media/films'], ['tv', '/media/tv']];
+    const two = [films, LIBRARY];
+    const undeletable = await page(TV, body({
+      problems: [problem('may_not_delete', { level: 'warn', about: 'folder', kinds: ['movie', 'tv'], path: '/media/films', folders })],
+      libraries: two,
+    }));
+    const unseen = await page(TV, body({
+      problems: [problem('folder_unseen', {
+        kinds: ['movie', 'tv'], path: '/incoming', folders: [['movie', '/incoming'], ['tv', '/share/tv']],
+      })],
+      libraries: two.map((l) => Object.assign({}, l, { state: 'folder_unseen' })),
+    }));
+    return { undeletable: undeletable.own(), unseen: unseen.own() };
+  },
+
+  async retry() {
+    let failing = true;
+    const p = await page('settings/downloading', body(),
+      (method, url) => (failing && url === '/api/engine/downloading' ? { status: 500 } : undefined));
+    await p.press('[data-view-retry]');
+    const again = p.focused();
+    failing = false;
+    // A browser drops the focus of a button that goes; the fake does not.
+    p.doc.activeElement = p.doc.body;
+    await p.press('[data-view-retry]');
+    return { again, loaded: p.focused() };
+  },
+
+  async wrongPassword() {
+    const wrong = body({
+      problems: [problem('nzbget_login', { what: 'wrong' })], nzbget: Object.assign({}, CLIENT, { state: 'nzbget_login' }),
+    });
+    const p = await page(NZBGET, body(), (method, url) => {
+      if (method === 'PUT') return { ok: true, client: {} };
+      return /\/check$/.test(url) ? wrong : undefined;
+    });
+    await p.type('key', 'wrong');
+    // The password box gives the focus back to the Save button, which by then takes none.
+    p.doc.activeElement = p.doc.body;
+    await p.save();
+    return { title: p.title(), focused: p.focused() };
   },
 
   async gone() {

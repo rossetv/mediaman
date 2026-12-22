@@ -274,7 +274,7 @@ def test_a_failed_download_whose_folder_is_gone_cleans_up_without_a_problem(down
     run.run()
 
     step = run.status()["steps"][test_run.CLEAN]
-    assert step == {"name": "Clean up", "state": "ok", "text": "Removed the NZBGet job."}
+    assert step == {"name": "Clear it all away", "state": "ok", "text": "Removed the NZBGet job."}
     assert client.removed
 
 

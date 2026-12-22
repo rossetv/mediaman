@@ -90,6 +90,10 @@ def test_every_root_folder_outside_the_delete_roots_is_in_one_problem(conn, secr
     assert str(media / "movies") in problem.text and str(media / "elsewhere") in problem.text
     assert problem.text.count("MEDIAMAN_DELETE_ROOTS") == 1
     assert problem.kinds == ("movie", "tv")
+    assert problem.folders == (
+        ("movie", str(media / "movies")),
+        ("tv", str(media / "elsewhere")),
+    )
 
 
 def test_a_root_folder_that_is_itself_a_delete_root_is_fine(conn, secret_key, media):

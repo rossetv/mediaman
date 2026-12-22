@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import ntpath
+import posixpath
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 
 _WINDOWS = re.compile(r"^(?:[A-Za-z]:|\\)")
 
@@ -16,6 +18,17 @@ def _segments(path: str, windows: bool) -> list[str]:
     # A backslash separates segments only in a Windows-style path; in a POSIX one it is
     # part of a name.
     return [s for s in re.split(r"[\\/]+" if windows else r"/+", path) if s]
+
+
+def shared_folder(paths: Sequence[str]) -> str | None:
+    """The folder that holds every one of *paths*, to map as one; None when they share no more
+    than a root or a drive."""
+    windows = _is_windows(paths[0])
+    try:
+        shared = (ntpath if windows else posixpath).commonpath(paths)
+    except ValueError:  # another drive or network share, or a path that is not whole
+        return None
+    return shared if len(_segments(shared, windows)) > windows else None
 
 
 class PathMapper:

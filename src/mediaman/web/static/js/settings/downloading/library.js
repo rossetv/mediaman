@@ -28,6 +28,12 @@
     })[0];
   }
 
+  /* A problem of several libraries as this one's page tells it: its own folders only. */
+  function ownOf(p, kind) {
+    var own = (p.folders || []).filter(function (f) { return f[0] === kind; });
+    return own.length ? Object.assign({}, p, { kinds: [kind], folders: own, path: own[0][1] }) : p;
+  }
+
   /* NZBGet has no category for it: what adding one does is said before it is done. */
   function missing(a, p, word) {
     var can = !!(D.data.nzbget && D.data.nzbget.can_add_categories);
@@ -54,7 +60,7 @@
     if (S.refused(v)) return S.refusedAnswer(v, ', as below.');
     var p = troubleOf(v.arg);
     if (p) {
-      var a = S.fromProblem(v, p);
+      var a = S.fromProblem(v, ownOf(p, v.arg));
       // Its dot says what its row in the list says.
       a.tone = W.libraryLine(lib, D.data)[0] === 'bad' ? 'bad' : 'care';
       // The way there is this page.

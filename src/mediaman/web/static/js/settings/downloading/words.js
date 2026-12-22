@@ -393,10 +393,14 @@
     },
     may_not_delete: function (p) {
       var kinds = cap(kindsOf(p) || 'files');
+      // TV and anime may share one.
+      var each = (p.folders || []).map(function (f) { return f[1]; })
+        .filter(function (path, i, all) { return all.indexOf(path) === i; });
+      var paths = list(each) || p.path || 'the folder';
       return folder(p, kinds + ' can’t be replaced with better ones',
-        'mediaman may add to ' + (p.path || 'the folder') + ' but not delete from it, so upgrades stop there.', {
-          brief: 'mediaman may not delete from ' + (p.path || 'the folder') + '.',
-          todo: 'Give it the right to write to that folder where mediaman is installed, then restart it.',
+        'mediaman may add to ' + paths + ' but not delete from ' + (each.length > 1 ? 'them' : 'it') + ', so upgrades stop there.', {
+          brief: 'mediaman may not delete from ' + paths + '.',
+          todo: 'Add ' + paths + ' to MEDIAMAN_DELETE_ROOTS where mediaman is set up on your server, then restart it.',
           acts: [check('all', 'Check again')]
         });
     },
@@ -628,12 +632,16 @@
     nzbget_paused: ['NZBGet is paused',
       'mediaman has to restart it for this, which would end the pause. Resume it, then try again.', ['resume', 'again']],
     nzbget_unloaded: ['NZBGet has settings it has not loaded',
-      'Nothing was changed. Reload it in NZBGet, then try again.', ['again', 'visit']],
+      'Nothing was changed. Reload it in NZBGet, then try again, or do it by hand.', ['again', 'visit'], true],
+    nzbget_start_options: ['NZBGet’s login is not the one in its settings file',
+      'Most likely Docker gives NZBGet its login as it starts. mediaman leaves such a file alone, so nothing was changed.',
+      ['check', 'visit'], true],
     nzbget_changed: ['Someone saved NZBGet’s settings just now',
       'mediaman left theirs as they are. Look at them in NZBGet, then try again.', ['again', 'visit']],
     nzbget_unsure: ['Check NZBGet’s settings before you restart it',
-      'They may not have been saved properly. Open its Settings and look them over, the news servers first. ' +
-      'Do not restart NZBGet until they are right.', ['visit'], false, 'bad'],
+      'They may not have been saved properly, perhaps for want of disk space. Try again: mediaman puts them back first. ' +
+      'Or open its Settings and look them over, the news servers first. Do not restart NZBGet until they are right.',
+      ['again', 'visit'], false, 'bad'],
     nzbget_restart: ['Saved. NZBGet needs a restart',
       'Restart NZBGet when nothing is downloading, then check again.', ['check', 'visit']],
     nzbget_not_back: ['Saved, but NZBGet hasn’t come back',

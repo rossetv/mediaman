@@ -348,7 +348,7 @@
       if (refused) return refused;
       v.fresh = !skipped;
       var still = problems().filter(function (q) {
-        if (q.about !== p.about || q.id !== p.id) return false;
+        if (q.about !== p.about || q.id !== p.id || !D.asksFor(q, p.path)) return false;
         var now = W.problem(q, D.data).form;
         return !!now && now.field === form.field;
       })[0];
@@ -390,15 +390,17 @@
   /* A change of NZBGet's settings: the categories of *kinds* added or, with none named, its
      renaming switched off. */
   S.change = function (kinds) {
-    return kinds ? { label: 'Adding…', title: 'Add the categories?', send: function () { return MM.api.post(API + '/categories', { kinds: kinds }); } }
+    var change = kinds ? { label: 'Adding…', title: 'Add the categories?', send: function () { return MM.api.post(API + '/categories', { kinds: kinds }); } }
       : { label: 'Switching off…', title: 'Switch it off?', send: function () { return MM.api.post(API + '/stop-renaming', {}); } };
+    // NZBGet is restarted and then watched, so the answer is slow to come.
+    change.note = 'This can take a minute while NZBGet restarts.';
+    return change;
   };
 
   /* Makes it. A refusal stays as the view's answer until something else is pressed. */
   function make(v, act, kinds) {
     var change = S.change(kinds);
-    // NZBGet is restarted and then watched, so the answer is slow to come.
-    v.busy = { act: act, label: change.label, note: 'This can take a minute while NZBGet restarts.' };
+    v.busy = { act: act, label: change.label, note: change.note };
     v.said = null;
     v.refused = null;
     S.paint(v);

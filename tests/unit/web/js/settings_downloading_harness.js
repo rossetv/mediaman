@@ -153,9 +153,16 @@ const scenarios = {
         problem('indexer_key', { level: 'warn' }), problem('indexer_down', { level: 'wait' })]),
       waiting: body([problem('indexer_down', { level: 'wait' })]),
       failedRun: body([], { last_run: { at: '2026-12-18T09:00:00+00:00', ok: false } }),
+      warned: body([problem('indexer_expiring', { level: 'warn', days: 9 })]),
+      undeletable: body([problem('may_not_delete', {
+        level: 'warn', kinds: ['movie', 'tv'], path: '/media/films', folders: [['movie', '/media/films'], ['tv', '/media/tv']],
+      })]),
     })) {
       const p = await page(data);
-      out[name] = { title: p.title(), card: p.card().textContent, rows: p.texts('.dlg-also__t') };
+      out[name] = {
+        title: p.title(), card: p.card().textContent, rows: p.texts('.dlg-also__t'),
+        buttons: Array.from(p.all('[data-now] .btn')).map((b) => [b.textContent, b.getAttribute('class')]),
+      };
     }
     return out;
   },
@@ -240,9 +247,12 @@ const scenarios = {
     const p = await page(due, (method) => (method === 'PUT' ? { ok: true, indexer: {} } : undefined));
     await p.press('[data-act="renew:1"]');
     const toast = p.seen.toasts[0];
+    // The pressed Undo goes with its toast, so the focus is nowhere.
+    p.doc.activeElement = p.doc.body;
     toast.action.onClick();
     await settle();
-    return { puts: p.writes(), said: toast.message, undo: toast.action.label };
+    const focused = p.doc.activeElement.getAttribute('class');
+    return { puts: p.writes(), said: toast.message, undo: toast.action.label, focused };
   },
 
   async throttled() {
@@ -257,8 +267,12 @@ const scenarios = {
     const paused = body([problem('nzbget_paused')]);
     let answer;
     let after = missing;
+    let underWay;
     const p = await page(missing, (method, url) => {
-      if (/\/categories$/.test(url)) return { ok: false, error: answer, message: 'Server words.', status: 502 };
+      if (/\/categories$/.test(url)) {
+        underWay = underWay || p.card().textContent;
+        return { ok: false, error: answer, message: 'Server words.', status: 502 };
+      }
       return url.indexOf('/api/engine/downloading') === 0 ? after : undefined;
     });
     const shown = () => ({
@@ -272,6 +286,7 @@ const scenarios = {
       return shown();
     };
     const out = { busy: await add('nzbget_busy') };
+    out.underWay = underWay;
     await p.show('settings/general');
     await p.show('settings/downloading');
     out.left = shown();

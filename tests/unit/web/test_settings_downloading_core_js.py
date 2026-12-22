@@ -50,6 +50,13 @@ def test_a_refused_save_says_why_and_keeps_what_was_typed() -> None:
     }
 
 
+def test_a_save_after_the_session_ended_says_how_to_go_on() -> None:
+    said, note = _run("sessionEnded")
+
+    assert said == "Not saved"
+    assert "Log in again in a new tab" in note
+
+
 def test_a_save_that_fails_after_the_view_was_left_is_still_told() -> None:
     assert _run("leftWhileSaving") == {"toasts": 1, "bar": None}
 

@@ -86,11 +86,11 @@ Folder = Literal["removed", "gone", "left", "unseen"]
 
 FIND, SEND, DOWNLOAD, IMPORT, CLEAN = range(5)
 _STEP_NAMES = (
-    "Find a small release",
+    "Find a small one",
     "Send it to NZBGet",
     "Download it",
-    "Import it into a test folder",
-    "Clean up",
+    "File it in a test folder",
+    "Clear it all away",
 )
 
 #: How an upload whose articles are gone is told.

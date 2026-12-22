@@ -186,7 +186,7 @@ def test_the_page_of_an_indexer_that_is_gone_goes_back(seen) -> None:
 
 
 def test_a_refusal_no_retry_can_mend_points_to_adding_by_hand(seen) -> None:
-    for code in ("nzbget_old", "nzbget_refused"):
+    for code in ("nzbget_old", "nzbget_refused", "nzbget_start_options"):
         refused = seen["refusals"][code]
         assert "by hand, as below" in refused["own"]
         assert refused["acts"] == ["Check again", "Open NZBGet"]
@@ -198,8 +198,11 @@ def test_each_other_refusal_offers_its_own_next_step(seen) -> None:
     refusals = seen["refusals"]
     assert refusals["nzbget_busy"]["acts"] == ["Try again"]
     assert refusals["nzbget_left_paused"]["acts"] == ["Resume", "Open NZBGet"]
-    assert refusals["nzbget_unsure"]["acts"] == ["Open NZBGet"]
+    assert refusals["nzbget_unsure"]["acts"] == ["Try again", "Open NZBGet"]
     assert "Do not restart NZBGet" in refusals["nzbget_unsure"]["own"]
+    # A reload may not help, so the steps by hand are there beside another try.
+    assert refusals["nzbget_unloaded"]["acts"] == ["Try again", "Open NZBGet"]
+    assert "by hand, as below" in refusals["nzbget_unloaded"]["own"]
     assert "Server words for it." in refusals["nzbget_new_code"]["own"]
 
 
@@ -236,3 +239,18 @@ def test_a_view_never_says_checked_of_what_the_check_did_not_get_to(seen) -> Non
         assert "Checked just now" not in skipped[name]["card"]
         assert "ot checked" in skipped[name]["toasts"][0], name
     assert "Still no answer" not in skipped["site"]["card"]
+
+
+def test_a_library_s_page_names_only_its_own_folder(seen) -> None:
+    own = seen["ownFolder"]
+    assert "/media/tv" in own["undeletable"] and "/media/films" not in own["undeletable"]
+    assert "What mediaman calls /share/tv" in own["unseen"]
+
+
+def test_try_again_leaves_the_keyboard_on_what_took_the_button_s_place(seen) -> None:
+    assert seen["retry"] == {"again": "Try again", "loaded": "Downloading"}
+
+
+def test_a_wrong_nzbget_password_leaves_the_keyboard_on_what_says_so(seen) -> None:
+    wrong = seen["wrongPassword"]
+    assert wrong["focused"] == wrong["title"] == "NZBGet refuses the login"

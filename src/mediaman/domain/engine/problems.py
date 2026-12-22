@@ -19,6 +19,7 @@ from mediaman.domain.engine.api import (
     INDEXER_DOWN,
     IndexerFailure,
 )
+from mediaman.domain.engine.clients.path_mapping import shared_folder
 
 Level = Literal["setup", "stop", "warn", "wait"]
 State = Literal["ready", "setup", "stop", "care", "trial"]
@@ -123,6 +124,8 @@ class Problem:
     what: str | None = None
     path: str | None = None
     days: int | None = None
+    #: Each library's own folder, where the problem has several and ``path`` names only one.
+    folders: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -237,6 +240,7 @@ def judge(facts: Facts) -> list[Problem]:
                 " (MEDIAMAN_DELETE_ROOTS in your container settings).",
                 kinds=kinds,
                 path=paths[0],
+                folders=facts.may_not_delete,
             )
         )
     if facts.not_moved_over:
@@ -303,10 +307,25 @@ def _problem(
     what: str | None = None,
     path: str | None = None,
     days: int | None = None,
+    folders: tuple[tuple[str, str], ...] = (),
 ) -> Problem:
     at, about = _CODES[code]
     return Problem(
-        code, level, at, about, text, id, name, kinds, worked, since, until, what, path, days
+        code,
+        level,
+        at,
+        about,
+        text,
+        id,
+        name,
+        kinds,
+        worked,
+        since,
+        until,
+        what,
+        path,
+        days,
+        folders,
     )
 
 
@@ -499,6 +518,14 @@ def _libraries(libraries: tuple[LibraryFacts, ...]) -> list[Problem]:
         folders = "folder" if len(kinds) == 1 else "folders"
         path = group[0].path
         words = " and ".join(_KIND_WORDS[kind] for kind in kinds)
+        apart: tuple[tuple[str, str], ...] = ()
+        if code == "folder_unseen" and len(group) > 1:
+            # One question for the folder they share; with none, each library's page asks its own.
+            theirs = [lib.path or "" for lib in group]
+            if shared := shared_folder(theirs):
+                path = shared
+            else:
+                apart = tuple(zip(kinds, theirs, strict=True))
         text = {
             "category_missing": f"NZBGet has no category for {words}. Add it in NZBGet under"
             " Settings, Categories.",
@@ -511,7 +538,6 @@ def _libraries(libraries: tuple[LibraryFacts, ...]) -> list[Problem]:
             f" cannot look at {path}. Check that the disk is connected and running, then check"
             " again.",
         }[code]
-        found.append(
-            _problem(code, "warn" if code == "folder_slow" else level, text, kinds=kinds, path=path)
-        )
+        stops: Level = "warn" if code == "folder_slow" else level
+        found.append(_problem(code, stops, text, kinds=kinds, path=path, folders=apart))
     return found

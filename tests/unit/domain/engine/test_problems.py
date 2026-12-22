@@ -249,6 +249,29 @@ def test_kinds_with_the_same_trouble_are_one_problem():
     assert problem.kinds == ("movie", "tv")
 
 
+@pytest.mark.parametrize(
+    ("movies", "tv", "asked", "each"),
+    [
+        ("/downloads/films", "/downloads/tv", "/downloads", False),
+        ("D:\\Downloads\\films", "d:\\downloads\\tv", "D:\\Downloads", False),
+        ("/incoming", "/share/tv", "/incoming", True),
+        ("C:\\films", "C:\\tv", "C:\\films", True),
+    ],
+)
+def test_unseen_folders_are_asked_about_once_by_the_folder_they_share(movies, tv, asked, each):
+    facts = replace(
+        FINE,
+        libraries=(
+            replace(MOVIES, trouble="folder_unseen", path=movies),
+            replace(TV, trouble="folder_unseen", path=tv),
+        ),
+    )
+    [problem] = judge(facts)
+    assert problem.path == asked
+    # With nothing shared, a library's own page needs to know which folder is its own.
+    assert problem.folders == ((("movie", movies), ("tv", tv)) if each else ())
+
+
 def test_a_name_no_longer_found_is_not_blamed_on_an_address_that_has_worked():
     assert [(p.code, p.what) for p in judge(_nzbget("name"))] == [("nzbget_down", None)]
     [problem] = judge(_indexer(failure="name", why="its address can’t be found"))
