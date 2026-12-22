@@ -1,5 +1,6 @@
-// Runs Quality & Files' three list views and its folder block over its real core.js against the
-// small fake DOM and prints one scenario's outcome as JSON. Usage: node settings_files_lists_harness.js <scenario>
+// Runs Quality & Files' three list views, its folder block and its rules card over its real core.js
+// against the small fake DOM and prints one scenario's outcome as JSON.
+// Usage: node settings_files_lists_harness.js <scenario>
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -8,7 +9,7 @@ const { Node, makeDocument, build, click, fire, settle } = require('./fake_dom.j
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 const SCRIPTS = ['core/reauth.js', 'core/later.js', 'settings/views.js', 'settings/files/core.js', 'settings/files/effect.js',
-  'settings/files/home.js', 'settings/files/folders.js', 'settings/files/doubts.js', 'settings/files/turned.js',
+  'settings/files/meter.js', 'settings/files/rules.js', 'settings/files/home.js', 'settings/files/folders.js', 'settings/files/doubts.js', 'settings/files/turned.js',
   'settings/files/paths.js'];
 const SETTLE = '/api/engine/numbering-review/settle';
 
@@ -131,8 +132,6 @@ async function page(view, data, answers) {
   ctx.MM.reauth.openModal = (how) => dialogs.push(how);
   const F = ctx.MM.settings.files;
   F.qualityName = (name) => ({ 'WEBDL-2160p': '4K streaming', SDTV: 'SD TV recording' }[name] || name);
-  // The rules page's own name for rules: a library's go by the library's.
-  F.rules = { label: (profile) => (profile.id === 9 ? 'Cartoons' : profile.name) };
   F.register('home', { title: () => '', draw() {} });
   ['library', 'rules'].forEach((name) => F.register(name, { title: () => name, draw: (v) => { seen.opened.push([v.path, v.state]); } }));
   F.init();
@@ -357,12 +356,42 @@ const scenarios = {
         item({ kind: 'tv', title: 'Lantern Street', year: null, season: 3, episode: 12, quality: 'SDTV', size_bytes: 0,
           library: null, profile_id: 9, rule: 'terms', word: 'hardsub' }),
         item({ rule: 'a_new_rule' }),
-        item({ library: null, profile_id: 9, rule: 'lo' }),
+        item({ library: null, profile_id: 7, rule: 'lo' }),
       ] },
     });
     const rows = p.text('.yo-row__label');
     await p.press(p.top().querySelectorAll('button[data-rules]')[1]);
     return { rows, opened: p.opened, raw: p.doc.body.textContent.includes('2160p.WEB-DL') };
+  },
+
+  /* ── The rules card ── */
+
+  // A size that is no size: what becomes of the limit there was.
+  async sizeTyped() {
+    const profile = { id: 7, name: 'Films rules', kind: 'movie', min_quality: 'HDTV-720p', cutoff_quality: 'Bluray-1080p',
+      max_quality: 'Bluray-1080p', upgrades_allowed: true, upgrade_revisions: true, dolby_vision_allowed: true,
+      preferred_language: null, prefer_original_language: false, refuse_without_preferred: false, refused_terms: [],
+      min_mb_per_min: null, max_mb_per_min: 100, titles: [], for_titles: true };
+    const quality = (name, tier, low, high) => ({ name, tier, mb_min: [low, high] });
+    const p = await page('settings/files', { profiles: [profile], stock: [],
+      qualities: { movie: [quality('HDTV-720p', 1, 14, 32), quality('Bluray-1080p', 2, 40, 125)], tv: [] } }, {});
+    p.F.register('library', { title: () => '', draw: (v) => v.body.appendChild(p.F.rulesCard({ pid: () => 7 }).el) });
+    await p.go('settings/files/library-1');
+    const input = p.top().querySelector('[data-size="max_mb_per_min"]');
+    const err = p.top().querySelector('[data-sizeerr]');
+    const type = (...texts) => {
+      input.focus();
+      fire(p.doc, input, 'focus');
+      texts.forEach((text) => {
+        input.value = text;
+        fire(p.doc, input, 'input');
+      });
+      input.blur();
+      fire(p.doc, input, 'blur');
+      return { limit: p.F.profile(7).max_mb_per_min, shown: input.value, said: err.hidden ? '' : err.textContent };
+    };
+    return { letters: type('a', 'ab', 'abc'), slipped: type('4', '4x'), nothing: type('0'), half: type('0', '0.', '0.5'),
+      cleared: type('') };
   },
 
   /* ── Finished downloads ── */

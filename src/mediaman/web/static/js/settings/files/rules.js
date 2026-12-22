@@ -93,11 +93,13 @@
     return String(Math.round(gb * (gb < 1 ? 100 : 10)) / (gb < 1 ? 100 : 10));
   }
 
-  /* MB a minute of what is typed in GB; the stored value where the text still says it. */
+  /* MB a minute of what is typed in GB, null for nothing typed (any size) and undefined for what
+     is no size; the stored value where the text still says it. */
   function typedMb(text, kind, stored) {
-    var clean = text.replace(',', '.').replace(/[^\d.]/g, '');
-    var gb = parseFloat(clean);
-    if (!(gb > 0)) return null;
+    var clean = text.trim().replace(/\s*gb$/i, '').replace(',', '.');
+    if (!clean) return null;
+    var gb = /^(\d+\.?\d*|\.\d+)$/.test(clean) ? parseFloat(clean) : 0;
+    if (!(gb > 0)) return undefined;
     return clean === shownGb(stored, kind) ? stored : gb * 1024 / MINUTES[kind];
   }
 
@@ -252,6 +254,7 @@
     var allChips = false;
     var drawn = null;
     var first = true;
+    var notSize = ''; // said once something typed as a size was none
 
     function drawChips(added) {
       var terms = rules().refused_terms;
@@ -300,15 +303,24 @@
     });
     q('stop').addEventListener('change', function () { change(F.bars.move(rules(), list, 'cutoff_quality', +q('stop').value)); sync(); });
     q('lang').addEventListener('change', function () { change(languagePatch(q('lang').value)); });
+    var NOT_A_SIZE = 'That isn’t a size, so the limit stays as it was. Type a number of GB, or leave it empty for any.';
     each('[data-size]', function (input) {
       var field = input.getAttribute('data-size');
+      var was = rules()[field]; // the limit as the typing began
+      input.addEventListener('focus', function () { was = rules()[field]; });
       input.addEventListener('input', function () {
         var saved = savedIn(F.saved.profiles, 'id', spec.pid());
+        var mb = typedMb(input.value, kind, saved ? saved[field] : null);
+        // "0" and "0." may yet become a size: they are only called none when the field is left.
+        notSize = mb === undefined && !/^\s*0*[.,]?0*\s*$/.test(input.value) ? NOT_A_SIZE : '';
         var patch = {};
-        patch[field] = typedMb(input.value, kind, saved ? saved[field] : null);
+        patch[field] = mb === undefined ? was : mb;
         change(patch);
       });
-      input.addEventListener('blur', sync);
+      input.addEventListener('blur', function () {
+        if (typedMb(input.value, kind, null) === undefined) notSize = NOT_A_SIZE;
+        sync();
+      });
     });
     q('lift').addEventListener('click', function () { change({ max_mb_per_min: null }); });
     q('allow').addEventListener('click', function () { change({ refused_terms: without(rules().refused_terms) }); });
@@ -488,7 +500,7 @@
       var min = profile.min_mb_per_min;
       var max = profile.max_mb_per_min;
       var bad = min !== null && max !== null && min > max;
-      var wrong = bad ? 'The smallest is bigger than the largest.' : typing ? tight : '';
+      var wrong = bad ? 'The smallest is bigger than the largest.' : notSize || (typing ? tight : '');
       q('sizeerr').hidden = !wrong;
       q('sizeerr').textContent = wrong;
       each('[data-size]', function (input) { input.setAttribute('aria-invalid', String(bad)); });

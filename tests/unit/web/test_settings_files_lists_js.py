@@ -117,8 +117,8 @@ def test_a_turned_down_copy_names_the_rule_and_opens_the_rules_that_judged_it() 
     assert "Better than the highest for Films" in got["rows"][0]
     assert "refused word: “hardsub”" in got["rows"][1]
     assert "The rules for Films don’t take it" in got["rows"][2]
-    # Rules of a title's own go by the name the rules page gives them.
-    assert "Below the lowest for Cartoons" in got["rows"][3]
+    # A title given a library's rules is told of them by the library's name.
+    assert got["rows"][3].endswith("Below the lowest for Films")
     # A title with rules of its own opens those, not its library.
     assert got["opened"] == [["settings/files/turned/rules-9", {"rule": "terms"}]]
     assert got["raw"] is False
@@ -158,6 +158,16 @@ def test_a_typed_folder_is_taken_only_once_the_server_finds_it() -> None:
     assert got["asleep"]["chosen"] is None and "didn’t answer" in got["asleep"]["said"]
     assert got["dots"]["chosen"] is None and "“..”" in got["dots"]["said"]
     assert got["there"] == {"said": "", "chosen": "/media/films"}
+
+
+def test_a_size_that_is_no_size_keeps_the_limit_there_was_and_says_so() -> None:
+    got = _run("sizeTyped")
+
+    for kept in (got["letters"], got["slipped"], got["nothing"]):
+        assert (kept["limit"], kept["shown"]) == (100, "11.7")
+        assert "isn’t a size" in kept["said"]
+    assert (got["half"]["limit"], got["half"]["said"]) == (0.5 * 1024 / 120, "")
+    assert (got["cleared"]["limit"], got["cleared"]["said"]) == (None, "")
 
 
 def test_checking_again_says_when_a_folder_is_still_missing() -> None:
