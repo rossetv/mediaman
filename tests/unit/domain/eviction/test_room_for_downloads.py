@@ -2573,6 +2573,27 @@ def test_two_missed_looks_a_day_apart_are_no_disk_away_for_a_day(world, monkeypa
     assert world.evicts() == 0
 
 
+def test_the_hours_mediaman_is_off_neither_count_as_a_disk_away_nor_begin_them_anew(
+    world, monkeypatch
+):
+    _lies_on_the_way(world, monkeypatch)
+    assert world.evicts() == 0
+    _second(world, monkeypatch, EMPTY)
+
+    def looks(hours: int) -> int:
+        went = 0
+        for _ in range(hours):
+            world.now += timedelta(hours=1)
+            went += world.evicts()
+        return went
+
+    assert world.evicts() == 0
+    assert looks(14) == 0
+    world.now += timedelta(hours=9)  # off for the night
+    assert looks(10) == 0  # the first of them ends the night
+    assert looks(1) == 10
+
+
 def test_a_look_the_engine_alone_missed_costs_no_title(world, monkeypatch):
     """The evictor found the disk the download lies on, the engine's own look at it did not."""
     _lies_on_the_way(world, monkeypatch)

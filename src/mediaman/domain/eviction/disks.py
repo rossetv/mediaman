@@ -141,7 +141,7 @@ class LibraryDisk:
     reason: str | None = None
     pooled: bool = False
     label: str = ""
-    #: Untrusted at every look for ``LONG_AWAY``, as ``remember_disks`` tells it.
+    #: Untrusted at every look, for ``LONG_AWAY`` in all, as ``remember_disks`` tells it.
     long_away: bool = False
 
     @property
@@ -331,8 +331,8 @@ def library_disks(conn: sqlite3.Connection) -> list[LibraryDisk]:
 
 #: After this long away, what waits for a disk is no longer expected to move on soon.
 LONG_AWAY = timedelta(days=1)
-#: Looks further apart than this, as while mediaman was off, do not make one absence.
-_ONE_ABSENCE = timedelta(hours=1)
+#: The time between looks further apart than this, as while mediaman was off, does not count.
+_UNWATCHED = timedelta(hours=1)
 #: The ``eviction_meta`` key of the disks as the evictor last read them.
 _KNOWN_KEY = "disks"
 
@@ -369,12 +369,13 @@ def remember_disks(
 
 def _away_since(before: Mapping[str, str | None], now: datetime) -> datetime:
     """Since when a disk found away *now* has been so at every look, *before* being what was kept
-    of the last one."""
+    of the last one; moved on by the time in which nobody looked."""
     since = parse_iso_utc(before.get("away_since"))
     looked = parse_iso_utc(before.get("looked_at"))
-    if since is None or looked is None or not timedelta(0) <= now - looked <= _ONE_ABSENCE:
+    if since is None or looked is None or now < looked:
         return now
-    return since
+    gap = now - looked
+    return since + gap if gap > _UNWATCHED else since
 
 
 def _remembered(conn: sqlite3.Connection) -> list[dict[str, Any]]:
