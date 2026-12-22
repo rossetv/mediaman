@@ -38,7 +38,9 @@
   var WHY = {
     none_found: 'No copy found', hand_picked: 'Hand-picked copy', error: 'Couldn’t check',
     later_season_stays: 'A later season stays', hardlinked: 'Hardlinked: removing it frees no space',
-    unchecked: 'Not checked yet', not_tracked: 'Not in the download list'
+    unchecked: 'Not checked yet', not_tracked: 'Not in the download list',
+    // A copy check saved before an upgrade can still say this, until it is checked again.
+    not_in_arr: 'Not in the download list'
   };
   var SHOW = 5; // rows of each disk's line
   var HEAVIEST = 8;
@@ -1848,8 +1850,7 @@
     not_reclaimable: ['Not reclaimable', 'space-tag--not'], reclaimable: ['Reclaimable', 'space-tag--room']
   };
 
-  function whyWords(code, kind) {
-    if (code === 'not_in_arr') return kind === 'movie' ? 'Not in Radarr' : 'Not in Sonarr';
+  function whyWords(code) {
     return WHY[code] || (code === 'playing' ? 'Being watched now' : 'Can’t be downloaded again');
   }
 
@@ -1863,7 +1864,7 @@
     var bits = [];
     if (item.seasons) bits.push(plural(item.seasons, 'season'));
     if (item.tag === 'arrived_today') bits.push('Stays at least a day');
-    else if (item.tag === 'not_reclaimable') bits.push(whyWords(item.why, item.kind));
+    else if (item.tag === 'not_reclaimable') bits.push(whyWords(item.why));
     else bits.push(item.last_watched_at ? 'Watched ' + ago(item.last_watched_at) : 'Never watched');
     bits.forEach(function (b) { add(sub, el('span', '', b)); });
     var line = el('span', 'space-line');
@@ -2651,7 +2652,7 @@
     var words = el('div', 'space-item__text');
     var when = el('small', 'space-item__when');
     var w = el('span');
-    add(w, el('span', 'space-tag space-tag--not', it.status === 'unchecked' ? WHY.unchecked : whyWords(it.reason, it.kind)));
+    add(w, el('span', 'space-tag space-tag--not', it.status === 'unchecked' ? WHY.unchecked : whyWords(it.reason)));
     if (it.copy_found_at || it.reason === 'none_found') w.append(text('\u00a0·\u00a0Checked ' + ago(it.copy_found_at || it.untouched_at || it.added_at)));
     add(when, MM.dom.icon('i-lock'), w);
     var name = it.title;
