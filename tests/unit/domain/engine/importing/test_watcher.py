@@ -661,7 +661,9 @@ def test_a_job_the_client_keeps_lacking_holds_its_grab_instead_of_grabbing_again
     w.clock[0] += watcher.VANISHED_SECONDS
     w.poll()
     assert _state(conn, gid) == "held"
-    assert failures.held_problems(conn) == (f"Example.Movie is held: {watcher.MISSING}",)
+    assert failures.held_problems(conn) == (
+        "Example.Movie is held: The download disappeared from NZBGet and its files weren’t found",
+    )
 
 
 def test_a_grab_held_for_a_missing_job_goes_on_when_the_client_lists_it_again(conn, client, make):
