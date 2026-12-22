@@ -93,12 +93,13 @@ def test_picks_are_not_embedded_in_the_page_so_their_text_never_reaches_the_mark
     assert "Fish &" not in resp.text and "<b>bold</b>" not in resp.text
 
 
-def test_an_admin_s_page_comes_with_its_storage_meter_drawn_and_a_viewer_s_with_none(
-    app_factory, conn, monkeypatch, tmp_path
+def test_an_admin_s_page_is_drawn_without_reading_the_storage_and_a_viewer_s_has_no_meter(
+    app_factory, conn, monkeypatch
 ):
-    monkeypatch.delenv("MEDIAMAN_DELETE_ROOTS", raising=False)
-    # No media folder, whatever the machine running this has at the default path.
-    monkeypatch.setattr(dashboard_data, "_get_media_path", lambda: str(tmp_path / "none"))
+    def read(*_a, **_k):
+        raise AssertionError("the page waited for the disks")
+
+    monkeypatch.setattr(dashboard_data, "available", read)
     insert_admin_user(conn, username="admin", role="admin")
     insert_admin_user(conn, username="viewer", role="viewer")
     conn.commit()
@@ -110,8 +111,7 @@ def test_an_admin_s_page_comes_with_its_storage_meter_drawn_and_a_viewer_s_with_
     client = TestClient(app)
     client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "admin"))
     meter = re.search(r'<button type="button" class="space-meter[^>]*>', client.get("/").text)
-    # Its figure and marks are there from the first frame, not filled in after the page loads.
-    assert meter and "aria-busy" not in meter[0] and 'aria-label="Storage"' in meter[0]
+    assert meter and 'aria-busy="true"' in meter[0]
 
     client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "viewer"))
     assert "space-meter" not in client.get("/").text

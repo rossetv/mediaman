@@ -74,7 +74,6 @@ from mediaman.web.repository.watch_progress import (
     seen_movies,
     show_progress,
 )
-from mediaman.web.routes.dashboard import meter_stats
 from mediaman.web.routes.downloads_strip import payload_for
 from mediaman.web.routes.poster.title_art import title_art
 from mediaman.web.routes.watch import all_titles, list_page, ratings_warm
@@ -1447,9 +1446,6 @@ def watch_shell(
             "grid": grid,
             "library_types": [t for t in all_titles.TYPES if is_admin or not t[2]],
             "library_total": library_total,
-            "space_stats": meter_stats(conn, request.app.state.config.secret_key)
-            if is_admin
-            else None,
             "page_data": {
                 "is_admin": is_admin,
                 "tmdb_configured": tmdb_configured,

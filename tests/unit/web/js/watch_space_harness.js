@@ -315,13 +315,6 @@ async function stoppedDisk(rise) {
 }
 
 const scenarios = {
-  async meterDrawn() {
-    const given = JSON.parse(process.argv[3]);
-    const p = await page((s) => { s.stats = given; });
-    const m = p.$('meter');
-    return m.childNodes.map(shape).concat([[m.className, m.getAttribute('aria-label'), m.hasAttribute('aria-busy')]]);
-  },
-
   // The lines that join their parts with a dot, as they are drawn: no-break spaces left in.
   async dotLines() {
     const p = await page();

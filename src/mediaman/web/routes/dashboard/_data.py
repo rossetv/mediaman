@@ -30,7 +30,6 @@ from mediaman.domain.eviction.line import GB, KINDS, Candidate, DiskFigures, Sto
 from mediaman.domain.eviction.playing import playing_now
 from mediaman.domain.library.activity import SAMPLER
 from mediaman.domain.library.activity.sources import PlexSession
-from mediaman.platform.db import get_db
 from mediaman.platform.storage import get_aggregate_disk_usage
 from mediaman.platform.storage.disk_reads import media_root_reads
 from mediaman.shared.format import format_bytes
@@ -46,7 +45,6 @@ from mediaman.web.repository.dashboard import (
     read_meta,
     sum_reclaimed_bytes,
 )
-from mediaman.web.routes.dashboard import _held
 
 logger = logging.getLogger(__name__)
 
@@ -87,27 +85,11 @@ def _sessions(conn: sqlite3.Connection, secret_key: str) -> Callable[[], Sequenc
     return read
 
 
-class StorageUnread(Exception):
-    """The disks have not answered yet, and nothing was read of them before."""
-
-
-def read_storage(
-    secret_key: str, cfg: EvictionConfig, *, first_wait: float | None = None
-) -> tuple[Storage, bool]:
-    """Every library disk's figures and line, and whether they were read now: else they are the
-    last known. Raises StorageUnread when nothing is known within *first_wait* seconds (``_held.FIRST_WAIT_S``)."""
-
-    def read() -> Storage:
-        # On a thread of its own, so with its own connection. Downloads under way are not read
-        # from Radarr and Sonarr: this estimates, and they are read fresh at the moment anything
-        # is evicted.
-        conn = get_db()
-        return available(conn, playing=playing_now(conn, _sessions(conn, secret_key)), cfg=cfg)
-
-    st, fresh = _held.held.get(cfg, read, first_wait)
-    if st is None:
-        raise StorageUnread
-    return st, fresh
+def read_storage(conn: sqlite3.Connection, secret_key: str, cfg: EvictionConfig) -> Storage:
+    """Every library disk's figures and line, read now."""
+    # Downloads under way are not read from Radarr and Sonarr: this estimates, and they are
+    # read fresh at the moment anything is evicted.
+    return available(conn, playing=playing_now(conn, _sessions(conn, secret_key)), cfg=cfg)
 
 
 def _disk_state(figures: DiskFigures, notice: NoticeRow | None) -> str:
@@ -508,24 +490,12 @@ def _last_evicted(conn: sqlite3.Connection, disks: Sequence[LibraryDisk]) -> dic
     }
 
 
-def meter_stats(conn: sqlite3.Connection, secret_key: str) -> dict[str, object] | None:
-    """``space_stats`` for a page being drawn; None when nothing is known yet, for the page to
-    draw the meter as loading and ask for the figures itself."""
-    try:
-        return space_stats(conn, secret_key, first_wait=_held.WAIT_S)
-    except StorageUnread:
-        return None
-
-
-def space_stats(
-    conn: sqlite3.Connection, secret_key: str, *, first_wait: float | None = None
-) -> dict[str, object]:
-    """What the storage panel and the meter that opens it show. ``stale`` says the figures are
-    the last known, with newer ones being read. Raises StorageUnread as ``read_storage`` does."""
+def space_stats(conn: sqlite3.Connection, secret_key: str) -> dict[str, object]:
+    """What the storage panel and the meter that opens it show."""
     cfg = read_eviction_config(conn)
     rows = fetch_notices(conn)
     plex_configured = plex_is_configured(conn)
-    st, fresh = read_storage(secret_key, cfg, first_wait=first_wait)
+    st = read_storage(conn, secret_key, cfg)
     if st.disks:
         states = disk_states(st, rows)
         storage = _figures_of(st, titles_of(st), states)
@@ -537,7 +507,6 @@ def space_stats(
     reclaimed = sum_reclaimed_bytes(conn)
     return {
         "mode": cfg.mode,
-        "stale": not fresh,
         "storage": storage,
         "notices": notices,
         "foot": _foot(cfg, states, {d.disk.disk_key: d.disk.name for d in st.disks}),

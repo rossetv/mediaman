@@ -4,41 +4,10 @@
    watch/space.js fills both once the page has loaded. #}
 {% from "_components.html" import icon %}
 
-{# A size as watch/space.js writes it: "1.17 TB", "58.4 TB", "201 TB", "445 GB", "20.5 GB". #}
-{% macro amount(n) -%}
-{%- set gb = (n or 0) / 1073741824 -%}
-{%- set tb = gb / 1024 -%}
-{%- if tb >= 1000 -%}{%- set pb = tb / 1024 -%}{%- if pb >= 99.95 -%}{{ pb|round|int }}{%- elif pb >= 9.995 -%}{{ ("%.1f"|format(pb)).rstrip("0").rstrip(".") }}{%- else -%}{{ ("%.2f"|format(pb)).rstrip("0").rstrip(".") }}{%- endif %}&nbsp;PB
-{%- elif gb >= 1000 and tb >= 99.95 -%}{{ tb|round|int }}&nbsp;TB
-{%- elif gb >= 1000 and tb >= 9.995 -%}{{ ("%.1f"|format(tb)).rstrip("0").rstrip(".") }}&nbsp;TB
-{%- elif gb >= 1000 -%}{{ ("%.2f"|format(tb)).rstrip("0").rstrip(".") }}&nbsp;TB
-{%- elif gb >= 100 -%}{{ gb|round|int }}&nbsp;GB
-{%- else -%}{{ ("%.1f"|format(gb)).rstrip("0").rstrip(".") }}&nbsp;GB
-{%- endif -%}
-{%- endmacro %}
-
-{# Opens the panel. Drawn from *stats* (/api/dashboard/stats) as watch/space.js draws it, so the
-   first frame is the last and nothing beside it moves; without them, a placeholder. #}
-{% macro meter(stats=none) -%}
-{%- if not stats -%}
+{# Opens the panel. A placeholder, so the page never waits for the disks: watch/space.js asks for
+   the figures once the page has loaded and draws them in. #}
+{% macro meter() -%}
 <button type="button" class="space-meter" data-space-open="storage" aria-haspopup="dialog" aria-expanded="false" aria-controls="space" aria-busy="true" aria-label="Storage, loading"><span class="skel space-meter__skel"></span></button>
-{%- else -%}
-{%- set s = stats.storage -%}
-{%- if not s.readable or not s.total_bytes -%}
-{%- set unset = stats.show_storage and not s.disks -%}
-{%- set text = "Storage" if not stats.show_storage else "Not set up" if unset else "Can’t read storage" -%}
-<button type="button" class="space-meter{% if text != 'Storage' %} space-meter--off{% endif %}" data-space-open="storage" aria-haspopup="dialog" aria-expanded="false" aria-controls="space" aria-label="{{ text if text == 'Storage' else 'Storage, not set up' if unset else 'Storage: the disks can’t be read' }}">
-{{- icon("i-hard-drive") -}}
-<span class="space-meter__free">{{ text if text == "Storage" or unset else "Can’t read" }}{% if not unset and text != "Storage" %}<span class="space-meter__word"> storage</span>{% endif %}</span></button>
-{%- else -%}
-{%- set counted = 0 if s.would_be else s.reclaimable_bytes -%}
-<button type="button" class="space-meter{% if s.level %} space-meter--{{ s.level }}{% endif %}" data-space-open="storage" aria-haspopup="dialog" aria-expanded="false" aria-controls="space" aria-label="Storage: {{ amount(s.available_bytes) }} available of {{ amount(s.total_bytes) }}: {{ amount(s.free_bytes) }} free and {{ amount(counted) }} reclaimable">
-{{- "" -}}
-<span class="space-meter__bar"><span class="space-meter__held" style="--held: {{ 1 - s.free_bytes / s.total_bytes }}"></span><span class="space-meter__fill" style="--used: {{ [0, 1 - (s.free_bytes + counted) / s.total_bytes]|max }}"></span></span>
-{{- "" -}}
-<span class="space-meter__free"><span class="space-count">{{ amount(s.available_bytes) }}</span><span class="space-meter__word"> available</span></span></button>
-{%- endif -%}
-{%- endif -%}
 {%- endmacro %}
 
 {% macro tab(id, label, count=false) -%}

@@ -1395,7 +1395,8 @@ def test_the_storage_figures_say_when_no_disk_is_set_up_or_cannot_be_read() -> N
     assert out["none"]["big"] == "Not set up" and out["none"]["segments"] == []
     assert out["none"]["strip"] == [] and out["none"]["nowKey"] is None
     for case in ("unreadable", "failed"):
-        assert out[case]["big"] == "—" and "Couldn’t read the disks" in out[case]["words"], case
+        assert "Couldn’t read the disks" in out[case]["big"], case
+        assert "Couldn’t read the disks" in out[case]["words"], case
     # with no folder per library the media folder is shown, and nothing is said to be reclaimable
     folder = out["folder"]
     assert _plain(folder["big"]) == "45 GB available of 0.98 TB"
@@ -1405,16 +1406,16 @@ def test_the_storage_figures_say_when_no_disk_is_set_up_or_cannot_be_read() -> N
     assert [t.split(" ")[0] for _, t in folder["nowKey"]] == ["Stays", "Free"]
 
 
-def test_the_storage_figures_load_until_the_disks_answer_and_follow_the_last_known_ones() -> None:
-    seen = [[_plain(big), *rest] for big, *rest in _run("storageAsksAgain")]
-    # nothing known yet: still loading, and asked again; then the last known, asked again; then
-    # the new ones, which a later ask that fails leaves on show
-    assert seen == [
-        ["Reading", True, True, 1],
-        ["10 GB available of 100 GB", False, False, 1],
-        ["20 GB available of 100 GB", False, False, 0],
-        ["20 GB available of 100 GB", False, False, 0],
+def test_storage_figures_that_did_not_come_can_be_asked_for_again() -> None:
+    out = _run("storageTriedAgain")
+    assert out["failed"][:2] == ["Couldn’t read the disks.", True]
+    assert out["failed"][2] == "Couldn’t read the disks. Try again" and out["cards"] == [
+        "Try again"
     ]
+    # pressed: loading again on both, until the figures come; and nothing asks by itself
+    assert out["asking"] == ["Reading the disks…", False, "Reading the disks…", [True, True], 0]
+    assert _plain(out["came"][0]) == "20 GB available of 100 GB"
+    assert out["came"][3:] == [[False, False], 0]
 
 
 def test_the_side_list_line_follows_the_eviction_switch_and_discard() -> None:
