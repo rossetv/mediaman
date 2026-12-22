@@ -63,7 +63,7 @@
     var live = own[item.key];
     var v = { kind: item.kind === 'movie' ? 'film' : 'show', state: item.state, fill: 0, day: item.release_date, setup: setup };
     if (live) {
-      ['state', 'percent', 'minutes', 'ready', 'of', 'looking', 'play'].forEach(function (name) { v[name] = live[name]; });
+      ['state', 'percent', 'minutes', 'ready', 'of', 'several', 'looking', 'play'].forEach(function (name) { v[name] = live[name]; });
       v.fill = live.fill || 0;
       v.day = live.day || item.release_date;
       // The strip offers only what just came; what is there plays without that.
@@ -99,7 +99,8 @@
       if (days !== null) return ['Arrived ' + (days === 0 ? 'today' : days === 1 ? 'yesterday' : days + ' days ago'), true];
       return [item.started ? 'Started' : 'Ready to watch'];
     }
-    if (v.play) return [v.ready > 0 && v.ready < v.of ? v.ready + ' of ' + v.of + ' ready' : 'Ready to watch'];
+    // Of several seasons coming, one's count would pass for the show's.
+    if (v.play) return [v.several ? 'Some ready' : v.ready > 0 && v.ready < v.of ? v.ready + ' of ' + v.of + ' ready' : 'Ready to watch'];
     if (v.unsure) return [outage ? 'On hold' : 'On its way'];
     var text = window.MM.downloads.pill(v, outage).text;
     return [text === 'Looking for a copy' ? 'Looking' : text];

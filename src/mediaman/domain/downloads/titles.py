@@ -1156,6 +1156,8 @@ def glance(
                 "fill": _fill(i),
                 "ready": i["ready"],
                 "of": i["of"],
+                # Of a show with no one season to name, ready and of count the first to land alone.
+                "several": i["kind"] == "show" and i["season"] is None,
                 "day": i.get("day"),
                 "looking": i.get("looking", False),
                 "play": i["play"],
