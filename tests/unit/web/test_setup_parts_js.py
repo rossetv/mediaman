@@ -1,0 +1,197 @@
+"""The Plex, TMDB and library parts of setup (static/js/setup/), driven as a person would."""
+
+from __future__ import annotations
+
+import json
+from functools import cache
+from pathlib import Path
+
+from tests.helpers.node_batch import run_node
+
+HARNESS = Path(__file__).parent / "js" / "setup_parts_harness.js"
+
+
+@cache
+def _out():
+    result = run_node(HARNESS)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_signing_in_opens_plex_from_the_press_itself_and_sends_the_new_tab_there():
+    seen = _out()["twoServers"]
+    assert seen["openedBeforeAsking"] is True
+    assert seen["sentTo"] == ["https://app.plex.tv/auth#x"]
+
+
+def test_a_chosen_server_that_does_not_answer_is_named_and_another_can_be_chosen():
+    seen = _out()["twoServers"]
+    assert seen["choose"] == {
+        "stage": "servers",
+        "picks": ["Attic BoxVersion 1.41.0", "Shed Server"],
+    }
+    assert seen["refused"] == {"stage": "servers", "said": "Shed Server didn’t answer", "picks": 2}
+    assert seen["chosen"] == [{"server": 1}, {"server": 0}]
+    assert seen["after"] == "libs"
+
+
+def test_a_blocked_pop_up_is_said_where_the_sign_in_was_pressed():
+    seen = _out()["blocked"]
+    assert seen["stage"] == "ask"
+    assert "stopped the Plex page from opening" in seen["words"]
+
+
+def test_a_refused_token_saves_nothing_and_keeps_the_address():
+    refused = _out()["byAddress"]["refused"]
+    assert refused == {"invalid": True, "address": "192.168.1.20:32400", "saves": 0}
+
+
+def test_a_checked_address_and_token_are_saved_and_the_token_leaves_the_page():
+    seen = _out()["byAddress"]
+    assert seen["saved"] == [{"plex_url": "http://192.168.1.20:32400", "plex_token": "the-token"}]
+    assert (seen["tokenLeft"], seen["stage"]) == ("", "libs")
+
+
+def test_a_folder_mediaman_cannot_see_is_asked_for_before_anything_is_saved():
+    seen = _out()["lostFolder"]
+    assert seen["refused"] == {"invalid": True, "sent": 0}
+    assert seen["sent"] == [
+        {
+            "libraries": [
+                {"id": "1", "kind": "movie", "folder": "/media/films"},
+                {"id": "2", "kind": "anime", "folder": "/media/telly"},
+            ]
+        }
+    ]
+    assert seen["off"] == "false"
+    assert seen["done"] == [["plex", "Attic Box is connected"]]
+
+
+def test_the_line_over_the_libraries_says_where_new_titles_will_go():
+    seen = _out()["lostFolder"]
+    assert seen["lead"] == "New films go to Films, new shows to Telly."
+    assert seen["changed"] == "New films go to Films, new anime to Telly."
+
+
+def test_a_folder_the_server_refuses_is_said_under_its_library_with_nothing_else_lost():
+    seen = _out()["overlap"]
+    assert (seen["field"], seen["invalid"]) == ("/media/films", True)
+    assert "inside another library" in seen["why"]
+    assert (seen["typed"], seen["done"]) == ("/media/telly", [])
+
+
+def test_a_name_from_plex_is_shown_as_words_and_never_as_markup():
+    assert _out()["namesAreWords"] == {"images": 0, "name": "<img src=x>"}
+
+
+def test_the_short_tmdb_key_is_refused_without_asking_tmdb():
+    short = _out()["pastedToken"]["short"]
+    assert "API Read Access Token" in short["why"]
+    assert short["checks"] == 0
+
+
+def test_a_pasted_tmdb_token_is_checked_then_saved_and_leaves_the_page():
+    seen = _out()["pastedToken"]
+    body = {"tmdb_read_token": seen["token"]}
+    assert seen["checked"] == [body]
+    assert seen["saved"] == [body]
+    assert seen["left"] == ""
+    assert seen["done"] == [["tmdb", "Titles and posters are ready"]]
+
+
+def test_a_token_tmdb_refuses_is_not_saved_and_stays_to_be_put_right():
+    assert _out()["refusedToken"] == {"kept": True, "invalid": True, "saves": 0, "done": []}
+
+
+def test_a_token_typed_by_hand_is_checked_only_once_entered():
+    assert _out()["typedToken"] == {"typing": 0, "entered": 1}
+
+
+def test_the_library_part_opens_at_what_the_job_or_else_the_saved_state_says():
+    assert _out()["whereItOpens"] == {
+        "checking": "checking",
+        "ready": "ready",
+        "moving": "moving",
+        "moved": "moved",
+        "adopting": "adopting",
+        "cancelledHalfway": "stopped",
+        "aDayLaterPartly": "stopped",
+        "aDayLaterMoved": "moved",
+        "readStillOwed": "unread",
+        "empty": "empty",
+        "onlyAScan": "ask",
+        "elsewhere": "elsewhere",
+        "moveClosed": "unread",
+    }
+
+
+def test_the_keys_of_sonarr_and_radarr_leave_the_page_as_soon_as_they_are_taken():
+    taken = _out()["refusedKey"]["taken"]
+    assert taken["sent"] == [{"sonarr": {"url": "http://192.168.1.20:8989", "key": "key-one"}}]
+    assert (taken["keyLeft"], taken["stage"]) == ("", "checking")
+
+
+def test_a_refused_key_brings_the_addresses_back_and_never_the_key():
+    seen = _out()["refusedKey"]
+    assert (seen["stage"], seen["address"], seen["key"]) == ("form", "192.168.1.20:8989", "")
+    assert seen["invalid"] is True
+    assert "refused this key" in seen["why"]
+
+
+def test_a_folder_of_theirs_that_is_not_found_holds_the_move_until_it_is_named():
+    seen = _out()["lostRoot"]
+    assert seen["lost"]["blocked"] is True
+    # A folder no title is in is neither asked about nor listed.
+    assert seen["lost"]["asked"] == 1
+    assert "/old" not in seen["lost"]["words"]
+    assert "/media/anime" not in seen["lost"]["words"]
+    assert seen["relative"] == {"invalid": True, "sent": 0}
+    assert seen["sent"] == [{"root_map": "/movies=/media/films\n/tv=/media/telly"}]
+
+
+def test_folders_the_check_refuses_come_back_as_typed_with_the_reason_under_the_one_it_names():
+    assert _out()["refusedFolder"] == {
+        "stage": "ready",
+        "typed": ["/media/films", "/media/telly"],
+        "under": [False, True],
+        "why": "/media/telly is not a folder.",
+    }
+
+
+def test_a_stopped_move_waits_for_the_job_to_end_and_says_what_came_over():
+    seen = _out()["stopped"]
+    assert seen["at"] == "412 of 1,326"
+    assert (seen["cancels"], seen["waiting"], seen["stage"]) == (1, "moving", "stopped")
+    assert "412 titles came over and stay" in seen["words"]
+
+
+def test_a_move_an_app_broke_off_says_what_came_over_and_how_to_get_the_rest():
+    assert _out()["brokeOff"] == {
+        "head": "Sonarr stopped answering",
+        "said": "Sonarr could not be reached (ConnectionError) after 3 tries."
+        " 412 titles came over and stay. Try again to add the rest.",
+    }
+
+
+def test_titles_left_behind_are_counted_and_named_with_the_servers_reason():
+    seen = _out()["leftBehind"]
+    assert seen["title"] == "Brought over. 3 titles stay behind"
+    assert "The Lantern KeepersTMDB has no such film" in seen["words"]
+    assert "and 2 more" in seen["words"]
+    assert seen["other"] == "Bring over from Sonarr too"
+
+
+def test_saved_addresses_and_keys_are_used_without_showing_a_key_field():
+    seen = _out()["savedKeys"]
+    assert seen == {"sent": [{"saved": True}], "stage": "checking", "keyFields": 0}
+
+
+def test_without_sonarr_or_radarr_the_reading_of_plex_starts_and_the_row_shuts():
+    seen = _out()["noOldApps"]
+    assert seen == {"sent": [{}], "done": [["library", None]]}
+
+
+def test_plex_is_not_read_before_its_libraries_have_folders():
+    seen = _out()["plexNotReady"]
+    assert seen["disabled"] is True
+    assert "folders first" in seen["words"]
