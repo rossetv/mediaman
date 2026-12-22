@@ -200,6 +200,7 @@ def test_a_number_the_said_season_has_counts_within_it(name, ids) -> None:
 
 
 _SECOND = tuple(range(201, 213))
+_ONE_SEASON_ANIME = tuple(Episode(100 + n, 1, n, absolute=n) for n in range(1, 13))
 
 
 @pytest.mark.parametrize(
@@ -227,6 +228,45 @@ _SECOND = tuple(range(201, 213))
 )
 def test_a_short_season_before_more_words_is_that_season(name, ids) -> None:
     assert build_candidate(_item(name), _ctx(_TWO_SEASONS, "anime")).episode_ids == ids
+
+
+@pytest.mark.parametrize(
+    "words",
+    "OVA,The Movie,OAD,SP,PV,Recap,Mini Anime,Specials,NCOP,NCED,Trailer,Preview".split(",")
+    # Nor any word that is not known to leave the number the season's.
+    + ["Petit"],
+)
+@pytest.mark.parametrize("name", ["[Grp] Example Show S2 {} - 01", "Example Show II {} - 01"])
+def test_a_number_after_words_that_name_no_episode_is_no_episode(words, name) -> None:
+    ctx = _ctx(_TWO_SEASONS, "anime")
+    assert build_candidate(_item(f"{name.format(words)} [1080p]"), ctx).episode_ids == ()
+
+
+@pytest.mark.parametrize("part", ["Pt. 2", "Pt 2", "P2", "Second Half", "2nd Half", "2nd Cour"])
+@pytest.mark.parametrize("name", ["[Grp] Example Show S2 {}", "Example Show S2 {}"])
+def test_every_way_of_saying_a_part_is_one(part, name) -> None:
+    ctx = _ctx(_TWO_SEASONS, "anime")
+    name = name.format(part)
+    assert build_candidate(_item(f"{name} - 05 [1080p]"), ctx).episode_ids == ()
+    assert build_candidate(_item(f"{name} - 17 [1080p]"), ctx).episode_ids == (205,)
+
+
+@pytest.mark.parametrize(
+    ("name", "ids"),
+    [
+        ("[Grp] Example Show S2P2 - 05 [1080p]", ()),
+        ("Example Show S2P2 - 17 [1080p]", (205,)),
+        ("[Grp] Example Show S02E05 - The Movie Special [1080p]", (205,)),
+    ],
+)
+def test_a_part_written_onto_the_season_and_an_episode_named_in_full_are_read(name, ids) -> None:
+    assert build_candidate(_item(name), _ctx(_TWO_SEASONS, "anime")).episode_ids == ids
+
+
+def test_a_numeral_an_alias_holds_is_no_season_the_show_lacks() -> None:
+    ctx = replace(_ctx(_ONE_SEASON_ANIME, "anime"), aliases=("Kaze Stories II",))
+    candidate = build_candidate(_item("[Grp] Kaze Stories II - 05 [1080p]"), ctx)
+    assert candidate.episode_ids == (105,)
 
 
 @pytest.mark.parametrize(

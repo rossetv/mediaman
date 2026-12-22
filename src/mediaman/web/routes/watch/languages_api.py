@@ -706,7 +706,8 @@ def get_copy(
         )
     except PickNotServed as exc:
         _keep_found(key, everything)
-        return respond_err("unreachable", status=502, message=f"{exc} Nothing was asked for.")
+        said = str(exc) if is_admin(request) else swaps.NOT_HANDED_OVER
+        return respond_err("unreachable", status=502, message=f"{said} Nothing was asked for.")
     except EngineError as exc:
         _keep_found(key, everything)
         logger.warning("watch.languages: the copy could not be asked for", exc_info=True)

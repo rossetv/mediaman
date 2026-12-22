@@ -576,19 +576,29 @@ def test_a_copy_the_engine_does_not_take_is_not_kept(alice, engine, monkeypatch,
         assert _ask(alice).status_code == 200
 
 
+@pytest.mark.parametrize(
+    ("role", "said"),
+    [
+        ("admin", "Alpha did not hand over that copy."),
+        ("viewer", "The indexer didn’t hand over that copy."),
+    ],
+)
 def test_a_picked_copy_the_indexer_did_not_hand_over_says_why_and_is_kept(
-    alice, engine, monkeypatch
+    alice, engine, conn, monkeypatch, role, said
 ):
     def refuse(*args, **kwargs):
-        raise PickNotServed("Indexer did not hand over that copy.")
+        raise PickNotServed("Alpha did not hand over that copy.")
+
+    conn.execute("UPDATE admin_users SET role = ? WHERE username = 'alice'", (role,))
+    conn.commit()
 
     grab = engine.grab
     _search(alice)
     monkeypatch.setattr(engine, "grab", refuse)
 
-    said = _ask(alice).json()
+    message = _ask(alice).json()["message"]
 
-    assert said["message"] == "Indexer did not hand over that copy. Nothing was asked for."
+    assert message == f"{said} Nothing was asked for."
     monkeypatch.setattr(engine, "grab", grab)
     assert _ask(alice).status_code == 200
 

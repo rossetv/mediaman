@@ -643,7 +643,8 @@ class Videos:
         ):
             return _claim(series, self._grab.episodes)
         if read.unsure:
-            return self._settled(read.season)
+            # A special is none of the episodes, though the grab holds only one.
+            return Reason.NOT_IN_GRAB if series.is_special else self._settled(read.season)
         ids = read.episode_ids
         if ids and set(ids) <= {e.id for e in self._grab.episodes}:
             return ids

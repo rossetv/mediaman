@@ -1116,7 +1116,11 @@ def test_a_press_is_not_stopped_by_an_indexer_that_is_resting(monkeypatch, conn,
     ("refusal", "said"),
     [
         (EngineUnavailable(news_server.PROBLEM), "An admin has to look at the downloads first."),
-        (PickNotServed("Indexer did not hand over that copy."), "did not hand over that copy."),
+        # A viewer may read it, so it names no indexer.
+        (
+            PickNotServed("Alpha did not hand over that copy."),
+            "The indexer didn’t hand over that copy.",
+        ),
     ],
 )
 def test_a_grab_that_could_not_be_made_says_why_and_is_tried_again(

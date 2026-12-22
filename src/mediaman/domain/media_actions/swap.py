@@ -791,6 +791,8 @@ _NO_SEARCH = "mediaman couldn’t search for a copy just now."
 _LIMIT_USED = "Every indexer has used up its daily limit."
 _COPIES_GONE = "Several copies were tried and couldn’t be fetched."
 _STOPPED = "The download was stopped."
+#: Said to a viewer of a copy an indexer did not hand over: the engine's words name it.
+NOT_HANDED_OVER = "The indexer didn’t hand over that copy."
 # Said of a grab while NZBGet's news server gives nothing: a viewer may read it.
 _HELD_UP = "An admin has to look at the downloads first."
 _ENDS = (EventKind.IMPORTED, EventKind.FAILED, EventKind.CANCELLED)
@@ -1050,7 +1052,7 @@ def _why_not_grabbed(exc: EngineError) -> str:
     if isinstance(exc, TooManyGone):
         return _COPIES_GONE
     if isinstance(exc, PickNotServed):
-        return str(exc)
+        return NOT_HANDED_OVER
     return _HELD_UP if str(exc) == news_server.PROBLEM else _NO_SEARCH
 
 

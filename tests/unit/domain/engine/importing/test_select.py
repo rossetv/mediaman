@@ -692,3 +692,25 @@ def test_one_episode_with_a_short_season_before_more_words_is_no_seasons_pack() 
     grab = _tv("[Grp] Example Show S2 Part 2 - 17", _eps((2, 5)), "anime")
     selection = select_files(files, grab, read=_reader({}))
     assert _summary(selection)[0] == {"abc.mkv": (100,)}
+
+
+def test_a_special_beside_a_seasons_pack_takes_no_episode_from_it(conn) -> None:
+    season = [(2, n) for n in range(1, 14)]
+    names = [f"Example Show S2 - {n:02}" for n in range(1, 14)]
+    special = "Example Show S2 OVA - 01"
+
+    chosen, flagged = _anime_pack(conn, season, [*names, special])
+
+    assert chosen == {name: [place] for name, place in zip(names, season, strict=True)}
+    assert flagged == {special: Reason.NOT_IN_GRAB}
+
+
+@pytest.mark.parametrize("name", ["Example Show S2 OVA - 01", "Example Show S2 Specials - 01"])
+def test_a_special_is_never_taken_for_the_one_episode_grabbed(conn, name) -> None:
+    assert _anime_pack(conn, [(2, 1)], [name]) == ({}, {name: Reason.NOT_IN_GRAB})
+
+
+def test_a_second_cours_files_counted_through_the_show_are_filed(conn) -> None:
+    names = ["Example Show S2 2nd Cour - 14", "Example Show S2 2nd Cour - 15"]
+    chosen, _ = _anime_pack(conn, [(2, 2), (2, 3)], names)
+    assert chosen == {names[0]: [(2, 2)], names[1]: [(2, 3)]}

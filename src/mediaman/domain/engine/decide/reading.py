@@ -25,18 +25,33 @@ _LATER_SEASON = re.compile(
     r"(?i:\bseason[ ]?(?P<number>\d{1,2})"
     r"|\b(?:(?P<nth>\d+)(?:st|nd|rd|th)|(?P<word>second|third|fourth|fifth)|final)[ ]+season\b)"
     r"| (?P<numeral>II|III|IV)(?![\w'])"
-    r"| [Ss](?P<short>\d{1,2})(?![\w'])(?![-~+&.]?[Ss]\d)"
+    r"| [Ss](?P<short>\d{1,2})(?:(?![\w'])|(?=[Pp]\d))(?![-~+&.]?[Ss]\d)"
 )
-# A title that says a part, whose numbers may start again.
-_PARTED = re.compile(r"(?i)\b(?:part|cour)\b")
+# What says a part of a season, whose numbers may start again: "Part 2", "Pt. 2", "P2", "2nd Cour".
+_PART = (
+    r"(?:(?:\d+(?:st|nd|rd|th)|first|second|third|final)[-_. ]+)?(?<![a-z])(?:part|cour|pt|p(?=\d)"
+    r"|(?<=1st[-_. ])half|(?<=2nd[-_. ])half|(?<=first[-_. ])half|(?<=second[-_. ])half)"
+    r"(?![a-z])(?:\.?[-_ ]*(?:\d+|ii|iii|iv)(?![a-z\d]))?"
+)
+_PARTED = re.compile(f"(?i){_PART}")
+# Between a season and a number, only nothing, a part or an arc's title leave the number an
+# episode's: any other words may name a special, an extra or a spin-off numbered on its own.
+_ARC = re.compile(r"(?i)\b(?:arc|hen)$")
+# Words that name a special, whose number is no episode's.
+_SPECIAL = re.compile(
+    r"(?i)(?<![a-z])(?:specials?|sp|ova|ovd|oad|movie|gekijouban|pv|recap|mini[-_. ]?anime"
+    r"|nc(?:op|ed)|trailer|preview)(?![a-z])"
+)
 # The words and the episode's number that follow what reads as a season's pack: "Part 2 - 05",
 # "Some Arc 05". A number with no dash is zero-padded and comes last, unlike a tag's.
 _LOOSE_NUMBER = re.compile(
     r"(?i)^(?P<words>[^\[(]*?)(?:[-_. ]+-[-_. ]+(?P<dashed>\d{1,3})(?:v\d+)?(?![\dipkb]|\.\d)(?!\s*[-~]\s*\d)"
     r"|[-_. ]+(?P<padded>0\d{1,2})(?:v\d+)?[-_. ]*(?=[\[(]|$))"
 )
-# What makes the number after it no episode's: a part's, a disc's, or a range's first.
-_NUMBERS_ELSE = re.compile(r"(?i)(?:\b(?:part|cour|vol|volume|disc)\.?|\d{2})$")
+# What makes the number after it no episode's: a disc's or a range's first, and, with no dash
+# between them, a part's.
+_NUMBERS_ELSE = re.compile(r"(?i)(?:\b(?:vol|volume|disc)\.?|\d{2})$")
+_PART_BEFORE = re.compile(r"(?i)\b(?:part|cour|pt)\.?$")
 _SEASON_WORDS = {"second": 2, "third": 3, "fourth": 4, "fifth": 5, "ii": 2, "iii": 3, "iv": 4}
 # What a season still being listed may yet gain: a cour.
 _COUR = 13
@@ -70,54 +85,80 @@ def read_series(
     if series.unparsed:
         return Reading(series, (), False, None)
     season = series.seasons[0] if len(series.seasons) == 1 else None
-    # Whether a season is said that the numbers may not count within, and its number.
-    doubted, number, parted = False, None, False
-    loose = _loose_number(series) if anime else None
-    if loose:
+    also = {normalize_title(a) for a in aliases}
+    # The words between a later season and an episode's number, and the season's number.
+    words, number, said = None, None, None
+    if loose := _loose_number(series) if anime else None:
         # "S2 Part 2 - 05" reads as the season's pack: the number makes it one episode of it.
         words, episode = loose
-        doubted = parted = bool(_PARTED.search(words))
         number = season
         series = replace(
-            series,
-            seasons=() if parted else series.seasons,
-            episodes=() if parted else (episode,),
-            absolute_episodes=(episode,),
-            is_full_season=False,
+            series, episodes=(episode,), absolute_episodes=(episode,), is_full_season=False
         )
-    elif anime and not (series.seasons or series.part) and (said := _later_season(series, own)):
-        doubted, number = True, _season_number(said)
-        parted = bool(_PARTED.search(series.title))
-        if number and series.absolute_episodes and not parted:
-            # A number beside a numbered season is read as one beside "S2".
-            series = replace(series, seasons=(number,), episodes=series.absolute_episodes)
+    elif (
+        anime
+        and not (series.seasons or series.part)
+        and (said := _later_season(series, own, also, episodes))
+    ):
+        words, number = series.title[said.end() :], _season_number(said)
         listed = max(map(scene_season, episodes), default=0)
         season = listed if number is None else number
+    parted = special = unknown = False
+    if words is not None:
+        special = bool(_SPECIAL.search(words))
+        rest = _PARTED.sub(" ", words).strip(" -_.:,()[]~")
+        unknown = bool(rest) and not _ARC.search(rest)
+        parted = bool(_PARTED.search(series.title if said else words))
+        if special or unknown or parted:
+            # The number is not simply the season's.
+            series = replace(
+                series,
+                seasons=(),
+                episodes=(),
+                is_special=series.is_special or special,
+            )
+        elif said and number and series.absolute_episodes:
+            # A number beside a numbered season is read as one beside "S2".
+            series = replace(series, seasons=(number,), episodes=series.absolute_episodes)
     if series.part:
         # A part counts the show's episodes only right after the show's name: an id does not
         # tell it from a part of a story.
-        unsure = series.normalized_title not in own | {normalize_title(a) for a in aliases}
+        unsure = series.normalized_title not in own | also
+    elif words is None or series.seasons:
+        unsure = False
     else:
-        unsure = doubted and not series.seasons and _open(series, number, episodes)
+        unsure = special or unknown or _open(series, number, episodes)
     ids = () if unsure else _episode_ids(series, episodes, anime=anime)
     return Reading(series, ids, unsure, season)
 
 
-def _later_season(series: ParsedSeries, own: set[str]) -> re.Match[str] | None:
-    """The words of the title that say a later season, and are not the show's own name."""
+def _later_season(
+    series: ParsedSeries, own: set[str], aliases: set[str], episodes: tuple[Episode, ...]
+) -> re.Match[str] | None:
+    """The words of the title that say a later season, and are not the show's name: its own,
+    or, for a season the show does not have, one of its other names."""
     said = _LATER_SEASON.search(series.title)
     if series.normalized_title in own or said is None:
         return None
-    return None if normalize_title(series.title[: said.end()]) in own else said
+    named = {series.normalized_title, normalize_title(series.title[: said.end()])}
+    if named & own:
+        return None
+    number = _season_number(said)
+    lacked = number is not None and not any(scene_season(e) == number for e in episodes)
+    return None if lacked and named & aliases else said
 
 
 def _loose_number(series: ParsedSeries) -> tuple[str, int] | None:
     """The words and the episode's number that follow the one season *series* reads as a pack of;
     None where it is no pack, or no episode's number follows."""
-    if not (series.is_full_season and len(series.seasons) == 1):
+    # "S2 Specials - 01" reads as neither pack nor episode: it is a special's number.
+    bare = series.is_special and not (series.episodes or series.absolute_episodes)
+    if not ((series.is_full_season or bare) and len(series.seasons) == 1):
         return None
     found = _LOOSE_NUMBER.match(series.after)
     if found is None or _NUMBERS_ELSE.search(found["words"]):
+        return None
+    if found["padded"] and _PART_BEFORE.search(found["words"]):
         return None
     return found["words"], int(found["dashed"] or found["padded"])
 
