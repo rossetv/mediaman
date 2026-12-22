@@ -337,7 +337,7 @@ mediaman deletes only inside the folders you name, as the container sees them, `
 | Most to evict in a day | 250 GB | Per disk. A download needing more waits; an admin can press Allow more today in the storage panel. Can be switched off. |
 | Only evict what can be downloaded again | On | Skips titles your indexers no longer have, or with a hand-picked copy |
 
-Libraries on one disk share one line and one keep-free amount; each disk keeps its own free space. When a download cannot be covered, it waits, and its card says Waiting for space; the same happens when mediaman cannot tell which disk it will land on or cannot trust a disk (an unplugged drive, say). Admins see this in the storage panel, opened from the meter on Watch.
+Libraries on one disk share one line and one keep-free amount; each disk keeps its own free space. When a download cannot be covered, it waits, and its card says Waiting for space; the same happens when mediaman cannot tell which disk it will land on or cannot trust a disk (an unplugged drive, say). Admins see this in the storage panel, opened from the meter on Watch. A film larger than the free space is fetched only once its room has been made. Better copies mediaman fetches by itself never evict anything: they wait until the disk has room to spare. If a disk has not given the space back ten minutes after an eviction (a snapshot can hold it), nothing more goes from it until it does.
 
 Only admins keep or delete a title.
 

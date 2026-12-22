@@ -14,6 +14,7 @@ from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     GOES_ON,
     NO_ROOM,
+    ROOM_GOES_ON,
     Engine,
     EngineError,
     EngineUnavailable,
@@ -60,7 +61,7 @@ def _read_engine(conn: sqlite3.Connection, engine: Engine) -> _Work:
         if p.code == "folder_checking" or (p.level == "wait" and p.code != "not_moved_over")
     }
     care: list[dict[str, object]] = [
-        {"line": p, "needs_you": not (p in passing or p.endswith(GOES_ON))}
+        {"line": p, "needs_you": not (p in passing or p.endswith((GOES_ON, ROOM_GOES_ON)))}
         for p in health.problems
         if p not in held
     ]

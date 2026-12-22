@@ -443,6 +443,10 @@ class NzbgetClient:
     def resume(self, job: DownloadJob) -> None:
         self._edit_group(job, "GroupResume")
 
+    def finish_again(self, job: DownloadJob) -> None:
+        if self.call("editqueue", ["HistoryProcess", 0, "", [int(job.client_id)]]) is not True:
+            raise DownloadNoMatchError("NZBGet did not run HistoryProcess")
+
     def _edit_group(self, job: DownloadJob, command: str) -> None:
         if job.in_history:
             raise DownloadClientError(f"NZBGet cannot {command} a job already in its history")

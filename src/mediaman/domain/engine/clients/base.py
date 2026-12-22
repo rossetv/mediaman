@@ -147,6 +147,11 @@ class DownloadClient(Protocol):
         reached or does not run the call, and for a job already in its history."""
         ...
 
+    def finish_again(self, job: DownloadJob) -> None:
+        """Unpack and move a job of the history once more, as one that had no room for it.
+        Raises DownloadClientError when the client cannot be reached or does not do it."""
+        ...
+
     def version(self) -> str: ...
 
     def downloads_paused(self) -> bool:
