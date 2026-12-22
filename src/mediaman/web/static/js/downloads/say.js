@@ -234,9 +234,12 @@
     if (item.stuck === 'paused') text = 'Paused in the download program.';
     else if (item.stuck !== 'room') text = item.why || 'It stopped and can’t go on by itself.';
     else if (room.said) text = shortfall(room);
-    else if (!known(room.need)) text = 'There’s no room for it on ' + disk + '.';
-    else if (item.told === 'no_space') text = 'The copy found needs ' + D.gb(room.need) + ' more on ' + disk + '.';
-    else text = (room.disk || 'The disk') + ' is full. This one needs ' + D.gb(room.need) + ' more.';
+    else {
+      if (!known(room.need)) text = 'There’s no room for it on ' + disk + '.';
+      else if (item.told === 'no_space') text = 'The copy found needs ' + D.gb(room.need) + ' more on ' + disk + '.';
+      else text = (room.disk || 'The disk') + ' is full. This one needs ' + D.gb(room.need) + ' more.';
+      text += ' It goes on by itself once there is room.';
+    }
     return item.part ? item.part + ': ' + text : text;
   };
 

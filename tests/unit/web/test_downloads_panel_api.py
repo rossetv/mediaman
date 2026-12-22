@@ -10,7 +10,9 @@ from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.downloads.strip import Answer, Strip
+from mediaman.domain.downloads.titles import forget_built
 from mediaman.domain.engine import current
+from mediaman.domain.engine.api import NO_ROOM, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
@@ -45,6 +47,24 @@ def test_only_an_admin_is_told_the_speed(client, me, admin):
 
     assert (body["ok"], body["admin"], body["outage"], body["items"]) == (True, admin, None, [])
     assert ("rate" in body) is admin
+
+
+def test_a_title_waiting_for_room_offers_no_press_to_make_it(client, monkeypatch):
+    engine = FakeEngine(now=now_utc())
+    film = TitleKey("movie", 501)
+    engine.know_movie(film.tmdb_id, "Ember Coast", year=2025)
+    engine.add_title(film)
+    release = Release(film, "held", 1, "Indexer A", "held", "WEBDL-1080p", 4096, 1)
+    engine.offer(release)
+    engine.hold(engine.grab(release), NO_ROOM)
+    monkeypatch.setattr(current, "_published", [engine])
+    forget_built()
+
+    (item,) = client("alex").get("/api/downloads").json()["items"]
+    forget_built()
+
+    assert item["stuck"] == "room"
+    assert "room" not in item["can"] and "smaller" in item["can"]
 
 
 def test_a_title_s_page_is_told_whether_it_is_coming_soon_whoever_asked_for_it(client):

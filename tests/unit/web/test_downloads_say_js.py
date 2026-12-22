@@ -71,7 +71,8 @@ def test_a_stuck_title_gives_an_admin_the_reason_with_the_disk_and_what_stayed()
     whys = {key: told["why"] for key, told in _run("admin").items() if told["why"]}
     assert whys == {
         "movie-501": "The download is password protected",
-        "movie-502": "Films is full. This one needs 24 GB more.",
+        "movie-502": "Films is full. This one needs 24 GB more. "
+        "It goes on by itself once there is room.",
         "tv-602": "Paused in the download program.",
         "tv-603": "Episode 2: The copy is locked with a password",
         "movie-506": "Two went, 13 GB. Hollow Summer stays: it was kept meanwhile. "
