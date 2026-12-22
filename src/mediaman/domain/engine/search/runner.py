@@ -757,12 +757,11 @@ class SearchRunner:
 
     def _someone_waits(self, conn: sqlite3.Connection) -> bool:
         """Whether a download a person asked for is under way."""
-        under_way = conn.execute(
-            "SELECT 1 FROM engine_grabs g"
-            " JOIN engine_grab_items i ON i.grab_id = g.id AND i.active = 1"
-            " WHERE g.origin = 'press' OR g.asked = 1 LIMIT 1"
-        )
-        return under_way.fetchone() is not None
+        row = conn.execute(
+            "SELECT 1 FROM engine_grabs g JOIN engine_grab_items i ON i.grab_id = g.id"
+            " AND i.active = 1 WHERE g.origin = 'press' OR g.asked = 1 LIMIT 1"
+        ).fetchone()
+        return row is not None
 
     def _looking(
         self, key: TitleKey, season: int | None

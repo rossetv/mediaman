@@ -237,7 +237,9 @@ def _cutoff_due(
     recent = sum(
         1
         for (created,) in conn.execute(
-            "SELECT created_at FROM engine_search_jobs WHERE reason = 'cutoff' AND created_at > ?",
+            # One closed unstarted asked no indexer.
+            "SELECT created_at FROM engine_search_jobs WHERE reason = 'cutoff' AND created_at > ?"
+            " AND (started_at IS NOT NULL OR finished_at IS NULL)",
             (since.isoformat(),),
         )
         if (t := parse_iso_utc(created)) is not None and t > since
