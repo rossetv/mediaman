@@ -72,10 +72,26 @@ const scenarios = {
       limited: problem('indexer_used_up', { id: 4, what: 'searches' }),
       other: problem('indexer_key', { id: 9 }),
     })) {
-      const run = load(checked(data({ problems: [p], indexers: [INDEXER] }), made));
+      const run = load(checked(data({ failed: [p], indexers: [INDEXER] }), made));
       out[name] = short(await run.C.indexer({ address: 'https://example.test', key: 'k' }, data()));
     }
     return out;
+  },
+
+  // Down, but only to be waited for, as far as the page's own list goes.
+  async waiting() {
+    const run = load(checked(data({ failed: [problem('indexer_down', { id: 4, level: 'wait' })], indexers: [INDEXER] }), made));
+    return short(await run.C.indexer({ address: 'https://example.test', key: 'k' }, data()));
+  },
+
+  async skipped() {
+    const limited = problem('indexer_limited', { id: 4, level: 'wait', until: '2026-12-22T14:00:00+00:00' });
+    const site = load(checked(data({ unchecked: ['indexer-4'], failed: [limited], indexers: [INDEXER], now: '2026-12-22T13:12:00+00:00' }), made));
+    const client = load(checked(data({ unchecked: ['nzbget'], nzbget: CLIENT })));
+    return {
+      site: short(await site.C.indexer({ address: 'https://example.test', key: 'k' }, data())),
+      client: short(await client.C.nzbget({ password: 'pw' }, data({ nzbget: CLIENT }))),
+    };
   },
 
   async kept() {
@@ -86,10 +102,10 @@ const scenarios = {
   },
 
   async client() {
-    const fresh = load(checked(data({ problems: [problem('nzbget_login', { what: 'wrong' })], nzbget: CLIENT }),
+    const fresh = load(checked(data({ failed: [problem('nzbget_login', { what: 'wrong' })], nzbget: CLIENT }),
       (method, url) => (url === '/api/engine/clients' ? { ok: true, client: { id: 2 }, status: 201 } : undefined)));
     const added = await fresh.C.nzbget({ url: 'nzbget.test:6789', username: '', password: 'pw' }, data());
-    const change = load(checked(data({ problems: [problem('nzbget_never')], nzbget: CLIENT })));
+    const change = load(checked(data({ failed: [problem('nzbget_never')], nzbget: CLIENT })));
     const moved = await change.C.nzbget({ url: 'http://other.test:6789', more: { enabled: true } }, data({ nzbget: CLIENT }));
     return { added: short(added), post: fresh.seen.requests[0], moved: short(moved), put: change.seen.requests[0], asked: change.seen.asked };
   },

@@ -7,6 +7,7 @@ The real script runs under node with no page.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -18,7 +19,12 @@ HARNESS = Path(__file__).parent / "js" / "settings_downloading_connect_harness.j
 @pytest.fixture(scope="module")
 def seen():
     result = subprocess.run(
-        ["node", str(HARNESS)], capture_output=True, text=True, check=False, timeout=30
+        ["node", str(HARNESS)],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, "TZ": "UTC"},
+        timeout=30,
     )
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)
@@ -110,3 +116,17 @@ def test_a_check_that_could_not_run_still_tells_what_was_saved(seen) -> None:
     assert unchecked["result"]["checked"] is False
     assert "Too many tests." in unchecked["result"]["text"]
     assert unchecked["indexers"] == 1
+
+
+def test_what_does_not_work_is_told_even_where_it_is_only_to_be_waited_for(seen) -> None:
+    waiting = seen["waiting"]
+    assert waiting["field"] == "address"
+    assert "isn’t answering" in waiting["text"]
+
+
+def test_what_the_check_did_not_get_to_is_never_taken_as_working(seen) -> None:
+    site, client = seen["skipped"]["site"], seen["skipped"]["client"]
+    assert site["checked"] is False and client["checked"] is False
+    assert "not checked" in site["text"] and "not checked" in client["text"]
+    assert "14:00" in site["text"]
+    assert site["field"] is None

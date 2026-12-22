@@ -284,6 +284,23 @@ const scenarios = {
     return out;
   },
 
+  // A check the server did not get to: of everything, of one asked again, and after a field.
+  async skipped() {
+    const shown = (p) => ({ card: p.card().textContent, toasts: p.seen.toasts.map(String) });
+    const all = await page(body([]), (method, url) => (/\/check$/.test(url) ? body([], { unchecked: ['nzbget'] }) : undefined));
+    await all.press('[data-act="check:all"]');
+    const down = body([problem('indexer_down')]);
+    const until = problem('indexer_down', { until: '2026-12-22T14:00:00+00:00' });
+    const site = await page(down, (method, url) => (/\/check$/.test(url)
+      ? Object.assign({}, down, { unchecked: ['indexer-1'], failed: [until] }) : undefined));
+    await site.press('[data-act="check:indexer:1"]');
+    const fix = await page(body([problem('nzbget_login')]), (method, url) => (/\/check$/.test(url)
+      ? body([], { unchecked: ['nzbget'] }) : undefined));
+    await fix.type('new-password');
+    await fix.submit();
+    return { all: shown(all), site: shown(site), fix: shown(fix) };
+  },
+
   async held() {
     const p = await page(body([], { held: [
       { kind: 'tv', title: 'Harbour Lights', episodes: ['S06E01', 'S06E04', 'S06E06', 'S06E09', 'S06E12'], reason: 'The disk was full' },

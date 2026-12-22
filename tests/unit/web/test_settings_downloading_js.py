@@ -201,3 +201,20 @@ def test_a_refusal_outlasts_the_read_after_it_until_the_next_step_is_taken(seen)
     assert refused["paused"]["title"] == "Added, but NZBGet is paused"
     assert refused["paused"]["rows"] == []
     assert refused["resumed"]["title"] == "Ready to download"
+
+
+def test_a_check_of_everything_that_skipped_something_does_not_say_all_answers(seen) -> None:
+    card = seen["skipped"]["all"]["card"]
+    assert "Everything answers" not in card
+    assert "Checked just now" not in card
+    assert "Not everything could be checked" in card
+
+
+def test_a_press_on_what_was_not_asked_does_not_say_it_still_does_not_answer(seen) -> None:
+    site = seen["skipped"]["site"]
+    assert "Still no answer" not in site["card"]
+    assert "Not checked" in site["toasts"][0] and "14:00" in site["toasts"][0]
+
+
+def test_a_saved_field_that_was_not_checked_is_said_to_be(seen) -> None:
+    assert "not checked" in seen["skipped"]["fix"]["toasts"][0]

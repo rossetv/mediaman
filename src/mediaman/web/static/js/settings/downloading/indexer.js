@@ -306,6 +306,7 @@
   /* The answer's field: resolves with why the value was not taken, or with nothing. */
   function send(v, p, form, value) {
     var sent;
+    var skipped = false; // saved, with the check not run or not got to it
     if (form.save === 'mapping') {
       sent = D.act(function () {
         return MM.api.post('/api/engine/path-mappings', { client_id: D.data.nzbget.id, remote_prefix: p.path, local_prefix: value })
@@ -313,7 +314,12 @@
             // Saved, whatever becomes of the check: the frame then reads the page again.
             return MM.api.post(API + '/check', { what: 'nzbget' }).catch(function () { return got; });
           });
-      }, form.confirm).then(function () { return ''; }, function (err) {
+      }, form.confirm).then(function () {
+        var why = C.missed(D.data, { what: 'nzbget' });
+        if (why) window.UIFeedback.error('Saved, but not checked. ' + why);
+        skipped = !!why;
+        return '';
+      }, function (err) {
         if (err && err.error === 'not_a_folder') return 'mediaman can’t find that folder. Check the path, and that mediaman can open it.';
         throw err;
       });
@@ -333,13 +339,14 @@
         // Nothing was saved: the server or the field's own check refused it.
         if (result.id === null) return result.text;
         if (!result.checked) window.UIFeedback.error(result.text);
+        skipped = !result.checked;
         return S.show(result.data).then(function () { return ''; });
       });
     }
     v.said = null;
     return sent.then(function (refused) {
       if (refused) return refused;
-      v.fresh = true;
+      v.fresh = !skipped;
       var still = problems().filter(function (q) {
         if (q.about !== p.about || q.id !== p.id) return false;
         var now = W.problem(q, D.data).form;
@@ -347,7 +354,7 @@
       })[0];
       S.paint(v);
       if (!still) { say(v); return ''; }
-      return W.problem(still, D.data).form.again;
+      return skipped ? '' : W.problem(still, D.data).form.again;
     });
   }
 
@@ -365,9 +372,12 @@
         throw err;
       });
     }, { title: 'Check now?', descText: WHY }).then(function () {
+      var why = C.missed(D.data, what);
+      if (why) window.UIFeedback.error('Not checked. ' + why);
       v.checking = false;
-      v.fresh = true;
-      if (lead && stands(lead)) v.tried[lead] = true;
+      v.fresh = !why;
+      // Not asked, so it has not failed to answer again.
+      if (!why && lead && stands(lead)) v.tried[lead] = true;
       S.paint(v);
       say(v);
     }, function (err) {

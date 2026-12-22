@@ -13,13 +13,16 @@
  * In the answer `data` is read again, `id` is null where nothing was saved, `field` names the
  * input that is wrong (null when none is) and `text` says what is the matter ('' when all works).
  * `needsPath` says the site answers but has no API at that path. `checked` is false where the
- * check did not run. It rejects as MM.api does, or with error 'reauth_cancelled'.
+ * check did not run, or did not get to this one. It rejects as MM.api does, or with error
+ * 'reauth_cancelled'.
  *
  *   C.nameOf(address, taken)   a name for an indexer, from its address, none of `taken`
  *   C.refusal(err)             {field, text} of the server's refusal of one field, else null
  *   C.split(address, whole)    {base_url, api_path, api_key} of a pasted API address, or null
  *                              for one to keep as it is; with `whole` any path is taken apart
  *   C.badUrl(value)            why that is no address, '' when it is one
+ *   C.missed(data, what)       why the check just answered did not get to *what*, given as it
+ *                              was asked for; '' where it did
  *
  * Load after core/api.js, core/reauth.js and words.js.
  */
@@ -117,16 +120,24 @@
     });
   }
 
-  function problemsOf(data, about, id) {
-    return (data.problems || []).filter(function (p) {
-      return p.about === about && p.level !== 'wait' && p.code !== 'indexer_expiring' &&
-        p.code !== 'indexer_expired' && (id === undefined || p.id === id);
-    });
+  /* What the check found not working of the thing asked for, whatever its level. */
+  function failed(data, what) {
+    return (data.failed || []).filter(function (p) {
+      return p.about === what.what && (what.what !== 'indexer' || p.id === what.id);
+    })[0];
   }
 
-  function said(p, data) {
+  /* With *wait*, also what happens next and when. */
+  function said(p, data, wait) {
     var words = MM.settings.downloadingWords.problem(p, data);
-    return words.title + '. ' + words.text;
+    return [words.title + '.', words.text, wait ? words.todo : ''].filter(Boolean).join(' ');
+  }
+
+  function missed(data, what) {
+    var thing = what.what === 'indexer' ? 'indexer-' + what.id : what.what;
+    if ((data.unchecked || []).indexOf(thing) === -1) return '';
+    var p = failed(data, what);
+    return p ? said(p, data, true) : 'It couldn’t be checked just now. Try again in a minute.';
   }
 
   /* Which input of NZBGet's a problem is about; null where what was typed is not at fault. */
@@ -144,11 +155,18 @@
   }
 
   function judged(result, about, fieldOf) {
-    var p = result.checked && problemsOf(result.data, about, about === 'indexer' ? result.id : undefined)[0];
+    if (!result.checked) return result;
+    var what = { what: about, id: result.id };
+    var p = failed(result.data, what);
     if (p) {
       result.field = fieldOf(p);
       result.text = said(p, result.data);
       result.needsPath = result.field === 'path';
+    }
+    var why = missed(result.data, what);
+    if (why) {
+      result.checked = false;
+      result.text = UNCHECKED + why;
     }
     return result;
   }
@@ -223,6 +241,7 @@
   }
 
   MM.settings.downloadingConnect = {
-    nzbget: nzbget, indexer: indexer, nameOf: nameOf, refusal: refusal, split: split, badUrl: badUrl
+    nzbget: nzbget, indexer: indexer, nameOf: nameOf, refusal: refusal, split: split, badUrl: badUrl,
+    missed: missed
   };
 })();

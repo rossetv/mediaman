@@ -170,7 +170,8 @@
     var unheard = waits.filter(function (p) { return p.code !== 'nzbget_second' && (p.at === 'find' || p.at === 'get'); });
     var text = [];
     if (checked === data) {
-      text.push('Checked just now.' + (unheard.length ? '' : ' Everything answers.'));
+      text.push((data.unchecked || []).length ? 'Not everything could be checked just now.'
+        : 'Checked just now.' + (unheard.length ? '' : ' Everything answers.'));
     } else if (!last) {
       var asked = data.indexers.every(function (i) { return i.state !== 'new'; });
       var heard = !unheard.length && asked && data.nzbget && data.nzbget.answered_at;
@@ -437,6 +438,9 @@
     return function () { return MM.api.put(url, body); };
   }
 
+  /* Why the check just answered did not get to *what*; '' where it did. */
+  function missed(what) { return MM.settings.downloadingConnect.missed(D.data, what); }
+
   /* The card's field: resolves with why the value was not taken, or with nothing. */
   function send(p, form, value) {
     var client = D.data.nzbget || {};
@@ -465,14 +469,22 @@
     var unchecked = false;
     return save(write, what, form.confirm, function () { unchecked = true; }).then(function () {
       var data = D.data;
+      var why = missed(what);
+      if (why) why = 'Saved, but not checked. ' + why;
+      else if (unchecked) why = 'Saved, but it couldn’t be checked just now. Try again in a minute.';
       var still = problems(data).filter(function (q) {
         if (q.about !== p.about || q.id !== p.id) return false;
         var now = W.problem(q, data).form;
         return !!now && now.field === form.field;
       })[0];
       paint();
-      if (!still) { say(part('now').querySelector('.dlg-now__t').textContent); return ''; }
-      return unchecked ? 'Saved, but it couldn’t be checked just now. Try again in a minute.' : W.problem(still, data).form.again;
+      if (!still) {
+        // With its field gone, a toast says it.
+        if (why) window.UIFeedback.error(why);
+        say(part('now').querySelector('.dlg-now__t').textContent);
+        return '';
+      }
+      return why || W.problem(still, data).form.again;
     }, function (err) {
       if (err && err.error === 'not_a_folder') return 'mediaman can’t find that folder. Check the path, and that mediaman can open it.';
       throw err;
@@ -491,8 +503,11 @@
       busy = null;
       // The next step taken, the refusal shown before it has been read.
       if (cats.refused === refusal) cats.refused = null;
+      var why = what ? missed(what) : '';
+      if (why) window.UIFeedback.error('Not checked. ' + why);
       var stays = key && problems(D.data).some(function (p) { return keyOf(p) === key; });
-      if (stays) tried[key] = true; else delete tried[key];
+      // What leads and was not asked has not failed to answer again.
+      if (stays && !(what && missed({ what: lead.about, id: lead.id }))) tried[key] = true; else delete tried[key];
       if (done) done();
       paint();
       var title = part('now') && part('now').querySelector('.dlg-now__t');

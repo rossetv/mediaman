@@ -219,3 +219,11 @@ def test_a_second_press_of_adding_waits_for_the_first_ones_result(seen) -> None:
 
 def test_a_pause_that_resume_does_not_end_offers_no_resume(seen) -> None:
     assert seen["refusals"]["post"]["acts"] == ["Open NZBGet", "Check again"]
+
+
+def test_a_view_never_says_checked_of_what_the_check_did_not_get_to(seen) -> None:
+    skipped = seen["skipped"]
+    for name in ("client", "site", "fix"):
+        assert "Checked just now" not in skipped[name]["card"]
+        assert "ot checked" in skipped[name]["toasts"][0], name
+    assert "Still no answer" not in skipped["site"]["card"]

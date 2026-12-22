@@ -247,7 +247,8 @@ const scenarios = {
   },
 
   async addRefused() {
-    const added = body({ indexers: [INDEXER, Object.assign({}, INDEXER, { id: 4, name: 'Lantern' })], problems: [problem('indexer_key', { id: 4, name: 'Lantern' })] });
+    const wrong = problem('indexer_key', { id: 4, name: 'Lantern' });
+    const added = body({ indexers: [INDEXER, Object.assign({}, INDEXER, { id: 4, name: 'Lantern' })], problems: [wrong], failed: [wrong] });
     const p = await page(ADD, body(), (method, url) => {
       if (method === 'POST' && url === '/api/engine/indexers') return { ok: true, indexer: { id: 4 }, status: 201 };
       return /\/check$/.test(url) ? added : undefined;
@@ -272,7 +273,7 @@ const scenarios = {
     const run = async (problems) => {
       const p = await page(NZBGET, body({ nzbget: null }), (method, url) => {
         if (method === 'POST' && url === '/api/engine/clients') return { ok: true, client: { id: 2 }, status: 201 };
-        return /\/check$/.test(url) ? body({ problems }) : undefined;
+        return /\/check$/.test(url) ? body({ problems, failed: problems }) : undefined;
       });
       await p.type('url', 'nzbget.test:6789');
       await p.type('user', 'mediaman');
@@ -362,6 +363,25 @@ const scenarios = {
     await nz.p.press('[data-act="check:nzbget"]');
     out.onNzbget.after = nz.p.title();
     return out;
+  },
+
+  // A check the server did not get to: NZBGet, then an indexer that asked to be left alone.
+  async skipped() {
+    const read = (p) => ({
+      card: p.doc.querySelector('[data-own]').textContent, toasts: p.seen.toasts.map(String),
+    });
+    const client = await page(NZBGET, body(), (m, url) => (/\/check$/.test(url) ? body({ unchecked: ['nzbget'] }) : undefined));
+    await client.press('[data-own] [data-act="check:nzbget"]');
+    const down = body({ problems: [problem('indexer_down')], indexers: [Object.assign({}, INDEXER, { state: 'indexer_down' })] });
+    const until = problem('indexer_down', { until: '2026-12-22T14:00:00+00:00' });
+    const site = await page('settings/downloading/indexer-1', down,
+      (m, url) => (/\/check$/.test(url) ? Object.assign({}, down, { unchecked: ['indexer-1'], failed: [until] }) : undefined));
+    await site.press('[data-own] [data-act="check:indexer:1"]');
+    const login = body({ problems: [problem('nzbget_login', { what: 'wrong' })] });
+    const fix = await page(NZBGET, login, (m, url) => (/\/check$/.test(url) ? body({ unchecked: ['nzbget'] }) : undefined));
+    fix.$('.dlg-fix .inp').value = 'new-password';
+    await fix.submit('.dlg-fix');
+    return { client: read(client), site: read(site), fix: read(fix) };
   },
 
   async unfiled() {
