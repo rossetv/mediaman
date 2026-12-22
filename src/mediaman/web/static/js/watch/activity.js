@@ -1270,8 +1270,13 @@
         a.append(icon('i-chevron-right'));
         titles.append(add(el('li'), a));
       });
-      if (o.more > 0) titles.append(el('li', 'act-work__more', 'and ' + o.more + ' more'));
       li.append(titles);
+    }
+    if (o.all) {
+      var all = el('a', 'act-work__all', o.all[0]);
+      all.setAttribute('href', o.all[1]);
+      all.append(icon('i-chevron-right'));
+      li.append(all);
     }
     if (o.bar !== undefined) {
       var line = el('span', 'act-line');
@@ -1302,8 +1307,8 @@
       var key = 'care:' + c.line + (c.why || '');
       list.push(c.needs_you
         // One with a page that puts it right opens it.
-        ? { key: key, icon: 'i-triangle-exclamation', cls: 'act-work--warn' + (c.to ? ' act-work--open' : ''), name: c.line, sub: 'Needs you' + (c.why ? '\u00a0·\u00a0' + c.why : ''), needs: true, href: c.to }
-        : { key: key, icon: 'i-rotate-right', name: c.line, sub: c.why });
+        ? { key: key, icon: 'i-triangle-exclamation', cls: 'act-work--warn' + (c.to ? ' act-work--open' : ''), name: c.line, sub: 'Needs you' + (c.why ? '\u00a0·\u00a0' + c.why : ''), needs: true, href: c.to, all: c.more }
+        : { key: key, icon: 'i-rotate-right', name: c.line, sub: c.why, all: c.more });
     });
     var found = Object.keys(wk.searching || {}).reduce(function (s, k) { return s + wk.searching[k]; }, 0);
     if (found) {
@@ -1312,7 +1317,9 @@
       var only = found === 1 ? titles[0] : null;
       list.push({ key: 'search', icon: 'i-magnifying-glass', cls: only ? 'act-work--open' : '',
         name: only ? 'Searching for ' : 'Searching for ' + plural(found, 'title'),
-        opens: only, titles: !only && titles.length ? titles : null, more: found - titles.length });
+        opens: only, titles: !only && titles.length ? titles : null,
+        // Downloads lists every search.
+        all: titles.length && found > titles.length ? ['and ' + (found - titles.length) + ' more', '/downloads'] : null });
     }
     if (wk.scanning) list.push({ key: 'scan', icon: 'i-rotate-right', name: 'Scanning the library', sub: 'Reading what is on the disks', state: 'Scanning', stateCls: 'is-busy' });
     if (!list.length) list.push({ key: 'calm', icon: 'i-circle-check', cls: 'act-work--calm', name: 'Nothing to do right now', sub: 'Downloads and searches show here as they start' });

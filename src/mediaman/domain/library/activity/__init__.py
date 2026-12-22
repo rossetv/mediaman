@@ -22,7 +22,7 @@ from mediaman.domain.engine.api import (
 from mediaman.domain.library.activity import history
 from mediaman.domain.library.activity.sampler import LIVE_EVERY, SAMPLER, Reading, Sampler
 from mediaman.platform.db import is_scan_running
-from mediaman.shared.time import parse_iso_utc
+from mediaman.shared.time import now_utc, parse_iso_utc
 
 logger = logging.getLogger(__name__)
 
@@ -42,8 +42,9 @@ _engine_error = ""
 
 def _read_engine(conn: sqlite3.Connection, engine: Engine) -> _Work:
     """The care lines, the searches counted by what is searched for, movies and shows, and the
-    first few of those titles. A download that waits for room on its way (domain.downloads.space)
-    needs nobody."""
+    first few of those titles. A film not out yet is not searched for in vain, so is left out. A
+    download that waits for room on its way (domain.downloads.space) needs nobody."""
+    from mediaman.domain.downloads.queue.from_engine import not_out_yet
     from mediaman.domain.downloads.space import NO_ROOM_WORDS, Space
     from mediaman.domain.engine.failures import held_problems
     from mediaman.domain.eviction.incoming import notice_key
@@ -55,18 +56,25 @@ def _read_engine(conn: sqlite3.Connection, engine: Engine) -> _Work:
         for p in engine.health().problems
         if p not in held
     ]
-    space = Space(conn, engine)
+    space = Space(conn, engine, stored=True)
     disks = space.disk_lines()
     # Two disks can say the same; each line once.
-    care.extend(
-        {"line": line, "why": why, "needs_you": needs, **({"to": to} if to else {})}
-        for line, why, needs, to in dict.fromkeys(said[1:] for said in disks)
-    )
-    asked = {key for key, _line, _why, needs, _to in disks if key and needs}
+    for said in dict.fromkeys(line._replace(key=None) for line in disks):
+        entry = {"line": said.line, "why": said.why, "needs_you": said.needs_you}
+        if said.to:
+            entry["to"] = said.to
+        if said.see_all:
+            entry["more"] = [said.see_all, "/storage"]
+        care.append(entry)
+    asked = {line.key for line in disks if line.key and line.needs_you}
     searching: dict[str, set[int]] = {}
     named: dict[str, str] = {}  # the title of each search, by its ref
-    for item in engine.queue():
+    queue = engine.queue()
+    coming = not_out_yet(engine, queue, now_utc().date())
+    for item in queue:
         if item.status is QueueStatus.SEARCHING:
+            if item.key in coming:
+                continue
             kind = "movies" if item.key.kind == "movie" else "shows"
             searching.setdefault(kind, set()).add(item.key.tmdb_id)
             named.setdefault(f"tmdb-{item.key.kind}-{item.key.tmdb_id}", item.title)
@@ -77,8 +85,8 @@ def _read_engine(conn: sqlite3.Connection, engine: Engine) -> _Work:
                 if space.waits(item.key, item.title, item.ref) or notice_key(item.key) in asked:
                     continue
                 why = NO_ROOM_WORDS
-            said = f"{item.title} needs attention" + (f": {why}" if why else "")
-            care.append({"line": said, "needs_you": True})
+            line = f"{item.title} needs attention" + (f": {why}" if why else "")
+            care.append({"line": line, "needs_you": True})
     titles = [{"ref": ref, "title": title} for ref, title in list(named.items())[:_LISTED]]
     return care, {k: len(v) for k, v in sorted(searching.items())}, titles
 

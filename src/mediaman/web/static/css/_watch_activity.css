@@ -303,7 +303,7 @@
 .act-work + .act-work { border-top: 1px solid var(--hair); }
 .act-work > .act-line { grid-column: 2 / -1; margin-top: -2px; }
 .act-work__ic { display: grid; place-items: center; width: 34px; height: 34px; border-radius: var(--r-md); background: var(--s3); font-size: 14px; color: var(--t2); }
-.act-work__text { min-width: 0; }
+.act-work__text { min-width: 0; overflow-wrap: anywhere; }
 .act-work__text b { display: block; font-size: 14px; font-weight: 500; line-height: 1.35; }
 .act-work__text small { display: block; font-size: 12px; line-height: 1.4; color: var(--t3); }
 .act-work__state { align-self: start; padding-top: 1px; font-size: 13px; color: var(--t2); white-space: nowrap; text-align: right; }
@@ -323,13 +323,15 @@
 .act-work__title > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .act-work__title > .ico { flex: none; font-size: 11px; color: var(--t3); }
 .act-work__title:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; }
-.act-work__more { padding: 2px 8px 0; font-size: 12px; color: var(--t3); }
+.act-work__all { grid-column: 2 / -1; position: relative; justify-self: start; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; margin: -8px -8px -4px; padding: 4px 8px; border-radius: var(--r-md); font-size: 13px; color: var(--t2); }
+.act-work__all > .ico { font-size: 11px; color: var(--t3); }
+.act-work__all:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; }
 
 /* A gentle lift under the pointer. */
 @media (hover: hover) {
   .act-tile:hover, .act-res:hover { background: var(--s3); transform: translateY(-1px); }
-  .act-row:hover, .act-work__title:hover { background: var(--s2); }
-  .act-work__title:hover { color: var(--t1); }
+  .act-row:hover, .act-work__title:hover, .act-work__all:hover { background: var(--s2); }
+  .act-work__title:hover, .act-work__all:hover { color: var(--t1); }
   .act-work__open:hover::after { background: color-mix(in srgb, var(--t1) 5%, transparent); }
   .act-grow:hover { transform: translateY(-1px); }
 }
@@ -337,7 +339,7 @@
 /* ── The foot ── */
 .space__foot .act-foot { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; }
 .space__foot .act-foot[hidden] { display: none; }
-.act-foot__live { display: inline-flex; align-items: center; gap: 9px; min-width: 0; font-size: 12px; color: var(--t2); }
+.act-foot__live { display: inline-flex; align-items: center; gap: 9px; min-width: 0; font-size: 12px; color: var(--t2); white-space: nowrap; }
 .act-foot__who { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; font-size: 12px; color: var(--t3); white-space: nowrap; }
 .act-foot__who > .ico { font-size: 11px; }
 .act-pulse { position: relative; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--success); }
@@ -345,6 +347,12 @@
 .act-foot.is-stale .act-pulse { background: var(--warning); }
 .act-foot.is-stale .act-pulse::after { content: none; }
 .act-foot.is-stale .act-foot__live { color: var(--g-warning-text); }
+/* One row on a narrow phone, where what has gone wrong needs the whole of it. */
+@media (max-width: 379.98px) { .act-foot.is-stale .act-foot__who { display: none; } }
+@media (max-width: 339.98px) {
+  .space__foot .act-foot { gap: 8px; }
+  .act-foot__live, .act-foot__who { font-size: 11px; }
+}
 @keyframes act-pulse { from { transform: scale(1); opacity: .6; } to { transform: scale(2.6); opacity: 0; } }
 
 /* Placeholders, before the first answer. */

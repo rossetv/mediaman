@@ -41,6 +41,7 @@ from mediaman.domain.eviction.disks import (
     has_titles,
     library_disks,
     linked_now,
+    remember_disks,
 )
 from mediaman.domain.eviction.incoming import (
     CannotTell,
@@ -1084,6 +1085,7 @@ def _one_pass(
         _clear_notices_but_stopped(conn)
         return
     disks = library_disks(conn)
+    remember_disks(conn, disks)
     try:
         engine = current.engine()
         queue: Sequence[QueueItem] = engine.queue()

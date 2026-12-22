@@ -18,7 +18,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from mediaman.domain.downloads.space import limit_goes_on
+from mediaman.domain.downloads.space import disk_state, limit_goes_on
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.eviction.config import EvictionConfig, read_eviction_config
 from mediaman.domain.eviction.disks import (
@@ -26,7 +26,15 @@ from mediaman.domain.eviction.disks import (
     disk_name,
     libraries_without_folder,
 )
-from mediaman.domain.eviction.line import GB, KINDS, Candidate, DiskFigures, Storage, available
+from mediaman.domain.eviction.line import (
+    GB,
+    KINDS,
+    Candidate,
+    DiskFigures,
+    Storage,
+    available,
+    left_today,
+)
 from mediaman.domain.eviction.playing import playing_now
 from mediaman.domain.library.activity import SAMPLER
 from mediaman.domain.library.activity.sources import PlexSession
@@ -37,6 +45,7 @@ from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.format import format_bytes
 from mediaman.shared.settings_reader import get_media_path as _get_media_path
 from mediaman.shared.settings_reader import plex_is_configured
+from mediaman.shared.time import now_utc
 from mediaman.web.repository.dashboard import (
     NoticeRow,
     fetch_deletions_called_off,
@@ -112,19 +121,14 @@ def read_storage(conn: sqlite3.Connection, secret_key: str, cfg: EvictionConfig)
 
 
 def _disk_state(figures: DiskFigures, notice: NoticeRow | None) -> str:
-    """What holds eviction on the disk: downloads_off, not_moved_in, untrusted, stopped, limit,
-    making_room, waiting or ok."""
+    """What holds eviction on the disk: downloads_off, not_moved_in, or its ``disk_state``."""
     if figures.held_by in ("downloads_off", "not_moved_in"):
         return figures.held_by
-    kind = notice.kind if notice else None
-    # The notice outlives the disk's reading until the next pass clears it: it stays stopped.
-    if not figures.disk.trusted or kind == "untrusted":
-        return "untrusted"
-    if kind == "stopped":
-        return "stopped"
-    if figures.held_by == "limit" or kind == "limit":
-        return "limit"
-    return kind if kind in ("making_room", "waiting") else "ok"
+    return disk_state(
+        notice.kind if notice else None,
+        trusted=figures.disk.trusted,
+        limit_reached=figures.held_by == "limit",
+    )
 
 
 def disk_states(st: Storage, notices: Iterable[NoticeRow]) -> dict[str, str]:
@@ -407,12 +411,10 @@ def _disk_notices(
                     next_bytes=n.next_bytes if n else None,
                     allow_bytes=cfg.daily_limit_gb * GB,
                     allow_gb=cfg.daily_limit_gb,
-                    # A disk held by the limit can have no notice yet, or one that only waits.
+                    left_bytes=left_today(conn, key, cfg, now_utc()),
+                    # A disk held by the limit can have no notice yet.
                     goes_on=n is None
-                    or (
-                        n.kind != "waiting"
-                        and limit_goes_on(n.need_bytes, n.next_bytes, cfg.daily_limit_gb)
-                    ),
+                    or limit_goes_on(n.need_bytes, n.next_bytes, cfg.daily_limit_gb),
                 )
             )
         elif state == "waiting" and n:

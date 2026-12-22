@@ -1280,3 +1280,32 @@ def test_a_limit_notice_says_how_big_the_title_in_the_way_is(conn, world, get):
     (notice,) = [n for n in get("/api/dashboard/stats")["notices"] if n["kind"] == "limit"]
 
     assert (notice["need_bytes"], notice["next_bytes"]) == (6 * GB, 900 * GB)
+
+
+def _used_today(conn, disk, gb):
+    conn.execute(
+        "INSERT INTO eviction_days (disk_key, day, evicted_bytes) VALUES (?, ?, ?)",
+        (disk, eviction_day(datetime.now(UTC)), gb * GB),
+    )
+    conn.commit()
+
+
+def test_a_wait_no_allowance_would_end_stays_a_wait_once_today_is_used_up(conn, world, get):
+    _film(conn, world, "old-film", 10)
+    _notice(conn, world.movies, "waiting", "for:A Film", 33 * GB, "A Film")
+    _used_today(conn, world.movies, 250)
+
+    body = get("/api/dashboard/stats")
+
+    assert [n["kind"] for n in body["notices"]] == ["waiting"]
+    assert body["foot"]["state"] == "waiting"
+
+
+def test_a_limit_notice_says_what_is_left_of_todays_allowance(conn, world, get):
+    _film(conn, world, "old-film", 10)
+    _notice(conn, world.movies, "limit", "for:A Film", 33 * GB, "A Film")
+    _used_today(conn, world.movies, 238)
+
+    (notice,) = [n for n in get("/api/dashboard/stats")["notices"] if n["kind"] == "limit"]
+
+    assert notice["left_bytes"] == 12 * GB

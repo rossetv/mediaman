@@ -23,7 +23,7 @@ from mediaman.domain.engine.api import (
 )
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.eviction import run as eviction_run
-from mediaman.domain.eviction.disks import LibraryDisk
+from mediaman.domain.eviction.disks import LibraryDisk, remember_disks
 from mediaman.domain.eviction.incoming import foresee_engine
 from mediaman.domain.library import activity
 from mediaman.domain.library.activity import _work
@@ -201,24 +201,30 @@ def _eviction(conn, kind, *, mode="on", need=10, title="Salt Road", key="tv:601"
     conn.commit()
 
 
+_KEPT = "/?all=library&type=kept"
+
+
 @pytest.mark.parametrize(
-    ("kind", "need", "line", "needs_you"),
+    ("kind", "need", "line", "needs_you", "to"),
     [
-        ("making_room", 10, "Making room for Salt Road", False),
-        ("waiting", 10, "Salt Road is waiting for space", True),
-        ("limit", 10, "Salt Road is held by today’s eviction limit", False),
-        ("limit", 10**13, "Salt Road is held by today’s eviction limit", True),
-        ("stopped", None, "Eviction has stopped on /media", True),
+        ("making_room", 10, "Making room for Salt Road", False, None),
+        ("waiting", 10, "Salt Road is waiting for space", True, _KEPT),
+        ("limit", 10, "Salt Road is held by today’s eviction limit", False, None),
+        ("limit", 10**13, "Salt Road is held by today’s eviction limit", True, "/storage"),
+        ("stopped", None, "Eviction has stopped on /media", True, "/storage"),
+        ("untrusted", None, "Eviction has stopped on /media", True, "/storage"),
     ],
 )
-def test_what_eviction_is_at_is_listed_and_says_whether_an_admin_must_act(
-    kind, need, line, needs_you, conn, fake
+def test_what_eviction_is_at_is_listed_and_a_row_that_needs_an_admin_leads_to_where_it_is_done(
+    kind, need, line, needs_you, to, conn, fake
 ):
     _eviction(conn, kind, need=need)
 
     [said] = _work(conn)["care"]
 
-    assert (said["line"], said["needs_you"]) == (line, needs_you)
+    assert (said["line"], said["needs_you"], said.get("to")) == (line, needs_you, to)
+    # What is done by hand is said with where.
+    assert kind != "waiting" or "Kept" in said["why"]
 
 
 def test_a_notice_left_from_before_eviction_was_switched_off_is_not_listed(conn, fake):
@@ -239,9 +245,12 @@ def test_a_download_the_disk_waits_for_an_admin_over_is_said_once(conn, fake):
     assert lines == ["Paper Lanterns is waiting for space"]
 
 
-def test_a_stopped_disk_is_named_as_the_storage_tab_names_it(conn, fake, monkeypatch):
-    disk = LibraryDisk("/media", ("1",), ("/media",), 100, 1, True, label="Films")
-    monkeypatch.setattr("mediaman.domain.downloads.space.library_disks", lambda conn: [disk])
+def _known(folder="/media", *, label="Films", trusted=True):
+    return LibraryDisk(folder, ("1",), (folder,), 100, 1, trusted, label=label)
+
+
+def test_a_stopped_disk_is_named_as_the_storage_tab_names_it(conn, fake):
+    remember_disks(conn, [_known()])
     _eviction(conn, "stopped", need=None)
 
     assert [c["line"] for c in _work(conn)["care"]] == ["Eviction has stopped on Films"]
@@ -265,11 +274,76 @@ def test_only_a_download_whose_room_an_admin_can_put_right_needs_them(conn, fake
     )
     eviction_run._note_cannot_tell(conn, report.cannot_tell)
 
-    said = [(c["line"], c["needs_you"], c.get("to")) for c in _work(conn)["care"]]
+    care = _work(conn)["care"]
+    said = [(c["line"], c["needs_you"], c.get("to")) for c in care]
 
+    # A reason reads as a sentence of its own, and fits one title or several.
+    assert all(c["why"][0].isupper() and " it " not in f" {c['why']} " for c in care)
+    # The titles a line only counts are opened on the Storage tab, which lists each.
+    assert [c.get("more") for c in care] == [None, None, ["See all 2", "/storage"]]
     libraries = "/settings#setg-libraries"
     assert said == [
         ("mediaman can’t tell if Paper Lanterns fits", True, libraries),
         ("mediaman can’t tell if Heron Lake fits", True, libraries),
         ("mediaman can’t tell if Salt Road and 1 more fit", False, None),
     ]
+
+
+def test_a_poll_names_and_judges_each_disk_without_reading_one(conn, fake, monkeypatch):
+    def read(conn):
+        raise AssertionError("a poll read the disks")
+
+    monkeypatch.setattr("mediaman.domain.downloads.space.library_disks", read)
+    remember_disks(conn, [_known(label="TV"), _known("/library/movies")])
+    fake.add_title(FILM)
+    release = Release(FILM, "g", 1, "Indexer A", "Paper.Lanterns", "WEBDL-1080p", 1_000, 2)
+    fake.offer(release)
+    fake.hold(fake.grab(release), "no_room: 9 bytes needed, 1 free")
+    _eviction(conn, "stopped", need=None)
+
+    lines = [c["line"] for c in _work(conn)["care"]]
+
+    # The held film waits for room on its own disk, so only the other disk's line is said.
+    assert lines == ["Eviction has stopped on TV"]
+
+
+def test_a_stopped_disk_that_can_no_longer_be_read_sends_nobody_to_check_it_again(conn, fake):
+    remember_disks(conn, [_known(trusted=False)])
+    _eviction(conn, "stopped", need=None)
+
+    [said] = _work(conn)["care"]
+
+    assert "Check the disk again" not in said["why"] and "trust" in said["why"]
+
+
+def test_a_daily_limit_used_up_with_nothing_held_is_listed_as_the_storage_tab_shows_it(
+    conn, fake, monkeypatch
+):
+    monkeypatch.setattr("mediaman.domain.downloads.space.now_utc", lambda: NOW, raising=False)
+    remember_disks(conn, [_known()])
+    conn.execute(
+        "INSERT INTO settings (key, value, encrypted, updated_at)"
+        " VALUES ('eviction_mode', 'on', 0, '2026-03-10')"
+    )
+    conn.execute(
+        "INSERT INTO eviction_days (disk_key, day, evicted_bytes) VALUES ('/media', ?, ?)",
+        (NOW.date().isoformat(), 250 << 30),
+    )
+    conn.commit()
+
+    said = [(c["line"], c["needs_you"]) for c in _work(conn)["care"]]
+
+    assert said == [("Today’s eviction limit is reached", False)]
+
+
+def test_films_not_out_yet_are_neither_named_nor_counted(conn, fake, monkeypatch):
+    monkeypatch.setattr(activity, "now_utc", lambda: NOW, raising=False)
+    fake.know_movie(502, "Cold Harbour", year=2026, release_date=date(2026, 4, 1))
+    fake.know_movie(503, "Far Orchard", year=2027)
+    for tmdb_id in (FILM.tmdb_id, 502, 503):
+        fake.add_title(TitleKey("movie", tmdb_id))
+
+    work = _work(conn)
+
+    assert work["searching"] == {"movies": 1}
+    assert [t["title"] for t in work["searching_titles"]] == ["Paper Lanterns"]

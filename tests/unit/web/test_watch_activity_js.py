@@ -265,10 +265,16 @@ def test_the_search_row_names_the_first_titles_counts_the_rest_and_opens_them():
         ["Heron Lake", "tmdb-movie-11", "/#title=tmdb-movie-11"],
         ["The Long Coast", "tmdb-tv-22", "/#title=tmdb-tv-22"],
         ["Kestrel Point", "tmdb-movie-33", "/#title=tmdb-movie-33"],
+        # The rest are opened where every search is listed.
+        ["and 4 more", None, "/downloads"],
     ]
     assert out["one"]["first"] == "Searching for The Long Coast"
     assert out["one"]["links"] == [["The Long Coast", "tmdb-tv-22", "/#title=tmdb-tv-22"]]
     assert out["unnamed"] == {"first": "Searching for 3 titles", "links": []}
+
+
+def test_a_line_that_counts_titles_leads_to_all_of_them():
+    assert _run("seeAll") == [["See all 12", "/storage"]]
 
 
 def test_a_title_to_press_is_not_redrawn_while_a_download_moves_on():
@@ -434,7 +440,7 @@ def test_a_paint_that_throws_shows_the_graphs_broken_logs_once_and_the_asking_go
 def test_a_401_handed_back_stops_the_asking_and_says_signed_out_not_unreachable():
     out = _run("signedOut")
     assert (out["asked"], out["waiting"]) == (0, 0)
-    assert out["foot"] == "Signed out\u00a0·\u00a0sign in again to see it live"
+    assert out["foot"] == "Signed out\u00a0·\u00a0sign in again"
     assert out["graph"] is True  # what was drawn stays; no failure screen over it
 
 
@@ -442,7 +448,7 @@ def test_a_401_before_anything_has_come_takes_the_skeleton_down_and_says_signed_
     out = _run("signedOutFirst")
     assert out["skeleton"] is False
     assert out["say"].startswith("Signed out")
-    assert out["foot"] == "Signed out\u00a0·\u00a0sign in again to see it live"
+    assert out["foot"] == "Signed out\u00a0·\u00a0sign in again"
 
 
 def test_the_asking_goes_on_after_a_fetch_that_fails_before_the_first_answer_and_after():

@@ -154,18 +154,16 @@ def _untold(
     """Why mediaman cannot tell the room a download needs on the disk of its library, *home*,
     and whether an admin can put that right; None where it can tell."""
     if home is None:
-        return "it goes to a folder on no library disk", True
+        return "Going to a folder on no library disk", True
     if not home.trusted:
-        return "it goes to a disk mediaman cannot read", True
+        return "Going to a disk mediaman cannot read", True
     if home.pooled:
-        return "it goes to a pooled disk, where mediaman cannot tell which drive it lands on", False
+        why = "Going to a pooled disk, where mediaman cannot tell which drive each file lands on"
+        return why, False
     if uses is None:
-        why = "mediaman cannot read how much of it is still to come, so it evicts nothing for it"
+        why = "The size still to come cannot be read, so nothing is evicted to make room"
         return why, False
     if any(use.guessed for use in uses):
-        return (
-            "mediaman cannot see where NZBGet has put what it has so far, so it evicts nothing"
-            " more for that part",
-            False,
-        )
+        why = "What NZBGet has downloaded cannot be found, so no more is evicted for that part"
+        return why, False
     return None

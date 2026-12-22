@@ -634,6 +634,15 @@ const scenarios = {
     return { many, one, unnamed, moved, stayed: !!link && p.one('#space-activity .act-work a') === link && taken === 0 };
   },
 
+  // A line that counts titles it does not name.
+  async seeAll() {
+    const care = [{ line: 'mediaman can’t tell if Heron Lake and 11 more fit', why: 'Going to a pooled disk', needs_you: false, more: ['See all 12', '/storage'] }];
+    const p = await page({ live: { work: { searching: {}, scanning: false, ai: null, care } } });
+    await p.open();
+    const row = p.doc.querySelectorAll('#space-activity .act-work').find((li) => /can’t tell/.test(li.textContent));
+    return row.querySelectorAll('a').map((a) => [a.textContent, a.getAttribute('href')]);
+  },
+
   // A line with its reason, and two seasons of one show that say the same; then a third line comes.
   async alike() {
     const care = [{ line: 'Salt Road needs attention', needs_you: true }, { line: 'Salt Road needs attention', needs_you: true },

@@ -132,6 +132,16 @@ def test_a_limit_hold_says_whether_it_goes_on_by_itself_or_waits_for_the_admin()
     assert "more than a day" not in out["on"] and "more than the 250 GB" not in out["on"]
     assert "It waits until you allow more" in out["held"] and "by itself" not in out["held"]
     assert "Allow 250 GB more today" in out["on"] and "Allow 250 GB more today" in out["held"]
+    # What is left today is told, not the whole day's allowance.
+    assert "needs 60 GB there, more than the 12 GB left" in out["on"]
+    assert "nothing is left of today’s limit" in out["spent"]
+    assert "Only 12 GB of today’s limit is left" in out["short"] and "needs 5 GB" in out["short"]
+    assert "more than the 250 GB a day" in out["held"]
+
+
+def test_a_wait_on_a_disk_held_for_today_does_not_say_nothing_there_is_reclaimable():
+    out = _run("waitingWhileHeld").replace("\u00a0", " ")
+    assert "is waiting for space" in out and "is reclaimable" not in out
 
 
 def test_allow_posts_the_disk_and_its_answer_stays_once_the_limit_has_gone():
