@@ -39,6 +39,13 @@ def _movie(conn, n, *, quality=None, **fields):
     return mid
 
 
+def _on_a_readable_disk(conn, tmp_path):
+    """The sweep leaves a title be whose disk it cannot read."""
+    root = store.add_root_folder(conn, "movie", str(tmp_path), _iso(NOW))
+    conn.execute("UPDATE engine_movies SET root_folder_id = ?, path = title", (root,))
+    conn.commit()
+
+
 def _units(items):
     return {i.unit: i.slots for i in items}
 
@@ -155,9 +162,12 @@ def test_due_searches_wait_for_the_first_step_after_airing_and_skip_queued_units
     assert DueSearch(just_aired, "new_episode") in planner.due_searches(conn, NOW + 5 * MINUTE)
 
 
-def test_the_cutoff_sweep_takes_one_an_hour_oldest_first_and_none_searched_this_week(conn):
+def test_the_cutoff_sweep_takes_one_an_hour_oldest_first_and_none_searched_this_week(
+    conn, tmp_path
+):
     profile = _profile(conn, "movie", "Bluray-1080p")
     movies = [_movie(conn, n, quality="HDTV-720p", profile_id=profile) for n in range(3)]
+    _on_a_readable_disk(conn, tmp_path)
     for movie, ago in ((movies[0], timedelta(days=2)), (movies[1], timedelta(days=8)),
                        (movies[2], timedelta(days=9))):  # fmt: skip
         job = search_state.enqueue(conn, Unit("movie", movie), "cutoff", _iso(NOW - ago))
@@ -176,9 +186,10 @@ def test_the_cutoff_sweep_takes_one_an_hour_oldest_first_and_none_searched_this_
     ]
 
 
-def test_a_cutoff_unmet_unit_is_swept_again_only_a_week_after_its_last_search(conn):
+def test_a_cutoff_unmet_unit_is_swept_again_only_a_week_after_its_last_search(conn, tmp_path):
     profile = _profile(conn, "movie", "Bluray-1080p")
     unit = Unit("movie", _movie(conn, 1, quality="HDTV-720p", profile_id=profile))
+    _on_a_readable_disk(conn, tmp_path)
     job = search_state.enqueue(conn, unit, "cutoff", _iso(NOW - timedelta(hours=2)))
     conn.execute(
         "UPDATE engine_search_jobs SET started_at = created_at, finished_at = created_at"

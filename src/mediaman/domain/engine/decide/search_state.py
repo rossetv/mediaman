@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.state import SEARCH_REASONS, own_transaction
 from mediaman.shared.time import parse_iso_utc
 
@@ -22,6 +23,8 @@ PRIORITIES = {"press": 100, "new_episode": 50, "retry": 0, "cutoff": -50, "backl
 #: Outcomes of a search closed when claimed, without running.
 EVICTED = "evicted"
 NOT_WANTED = "not_wanted"
+#: A sweep's search closed unrun: no upgrade would be sent for its title now.
+HELD_BACK = "held_back"
 #: Outcome of a search its process stopped part-way through.
 INTERRUPTED = "interrupted"
 #: Outcome of a search closed after its process stopped part-way through it too many times.
@@ -127,11 +130,31 @@ def _unwanted(conn: sqlite3.Connection, job: sqlite3.Row) -> str | None:
     return NOT_WANTED
 
 
+def _unit(job: sqlite3.Row) -> Unit:
+    return Unit(job["kind"], job["title_id"], job["season_number"])
+
+
+def _passed_over(conn: sqlite3.Connection, now: datetime) -> set[Unit]:
+    """The units with a sweep's search waiting that the sweep is now to leave be."""
+    waiting = conn.execute(
+        "SELECT kind, title_id, season_number FROM engine_search_jobs"
+        " WHERE reason = 'cutoff' AND started_at IS NULL AND finished_at IS NULL"
+    ).fetchall()
+    if not waiting:
+        return set()
+    passes_over = allowance.sweep_passes_over(conn, now)
+    return {unit for unit in map(_unit, waiting) if passes_over(unit)}
+
+
 def claim_next(conn: sqlite3.Connection, now: str) -> sqlite3.Row | None:
     """Start the waiting search that ranks first and return its job row; None when none waits.
 
-    Searches for what is evicted or no longer wanted are closed on the way, unstarted.
+    Searches for what is evicted or no longer wanted are closed on the way, unstarted, as is
+    the sweep's for a title no upgrade would be sent for now: one closed unrun does not count
+    as a search, so the sweep comes back to it.
     """
+    # Before the transaction: it reads disks.
+    passed_over = _passed_over(conn, datetime.fromisoformat(now))
     with own_transaction(conn):
         while True:
             job: sqlite3.Row | None = conn.execute(
@@ -141,6 +164,8 @@ def claim_next(conn: sqlite3.Connection, now: str) -> sqlite3.Row | None:
             if job is None:
                 return None
             why = _unwanted(conn, job)
+            if job["reason"] == "cutoff" and _unit(job) in passed_over:
+                why = why or HELD_BACK
             if why is None:
                 conn.execute(
                     "UPDATE engine_search_jobs SET started_at = ? WHERE id = ?", (now, job["id"])

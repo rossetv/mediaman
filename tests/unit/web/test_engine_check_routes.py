@@ -35,7 +35,10 @@ def test_a_visitor_without_a_session_is_refused(app_factory, conn, monkeypatch):
     assert client.get("/api/engine/health").status_code == 401
 
 
-def test_health_says_held_downloads_once_by_title_not_by_release_name(api, conn):
+def test_health_says_held_downloads_once_by_title_not_by_release_name(api, conn, monkeypatch):
+    from mediaman.domain.engine import health_check
+
+    monkeypatch.setattr(health_check, "download_gaps", lambda conn: [])
     show = store.add_series(conn, tmdb_id=9, title="Example Show", now="2026-01-01T00:00:00+00:00")
     for n, reason in enumerate(("no room", "no room", "no folder"), start=1):
         episode = store.add_episode(conn, show, 1, n)

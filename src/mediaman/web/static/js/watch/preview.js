@@ -1001,18 +1001,21 @@
     }
     p.sending = true;
     p.actions.querySelector('.pv__first').setAttribute('aria-disabled', 'true');
-    MM.api.post(url, payload).then(function () {
+    MM.api.post(url, payload).then(function (r) {
+      if (r && r.setup) { core.toast(r.setup, { variant: 'info', duration: 10000 }); return; }
       core.toast(d.title + ' is queued.', { variant: 'success' });
       d.download.state = 'queued';
     }, function (err) {
       unkeep(p.card.ref);
       if (p.card.pick) unkeep(p.card.pick);
+      var setup = err && err.data && err.data.setup;
+      if (setup && err.status === 409) { core.toast(d.title + ' was asked for already. ' + setup, { variant: 'info', duration: 10000 }); return; }
       var already = err && err.status === 409;
       // A 4xx but 429 is final: no try again, and a viewer is not told which service refused.
       var final = err && err.status >= 400 && err.status < 500 && err.status !== 429;
       var why = core.viewerRefusal(err) || (final && !seesReasons ? 'It can’t be added right now.' : MM.api.messageOf(err, final ? '' : 'Try again.'));
-      core.toast(already ? MM.api.messageOf(err, d.title + ' has already been added.') : 'Couldn’t add ' + d.title + '.' + (why ? ' ' + why : ''), { variant: already ? 'info' : 'error' });
-      if (err && err.status === 409) d.download.state = 'queued';
+      core.toast(already ? MM.api.messageOf(err, d.title + ' has already been added.') : 'Couldn’t add ' + d.title + '.' + (why ? ' ' + why : ''), { variant: already ? 'info' : 'error', duration: setup ? 10000 : 0 });
+      if (already) d.download.state = 'queued';
     }).then(function () {
       p.sending = false;
       if (d.download.state !== 'queued') {

@@ -32,6 +32,12 @@ _SHOW = 136315
 
 
 @pytest.fixture(autouse=True)
+def _set_up(monkeypatch):
+    """The words asserted are those of a finished setup."""
+    monkeypatch.setattr("mediaman.domain.setup.progress.download_gaps", lambda conn: [])
+
+
+@pytest.fixture(autouse=True)
 def engine(monkeypatch):
     fake = FakeEngine(now=datetime(2026, 3, 10, 12, 0, tzinfo=UTC))
     fake.know_movie(_FILM, "Inception", year=2010)

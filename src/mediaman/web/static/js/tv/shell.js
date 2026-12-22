@@ -502,10 +502,12 @@
     if (words && words.nodeType) { toastNode.textContent = ''; toastNode.appendChild(words); }
     else if (isHtml) toastNode.innerHTML = words;
     else toastNode.textContent = words;
-    toastNode.className = 'tvx-toast on' + (kind ? ' ' + kind : '');
+    // A sentence too long for one line takes two, and stays long enough to read.
+    var long = typeof words === 'string' && words.length > 90;
+    toastNode.className = 'tvx-toast on' + (kind ? ' ' + kind : '') + (long ? ' long' : '');
     clearTimeout(toastTimer);
     // Where it stands stays as it goes: it leaves from there.
-    toastTimer = setTimeout(function () { toastNode.className = toastNode.className.replace(' on', ''); }, TOAST_MS);
+    toastTimer = setTimeout(function () { toastNode.className = toastNode.className.replace(' on', ''); }, long ? 10000 : TOAST_MS);
   };
 
   /* ── keys ── */

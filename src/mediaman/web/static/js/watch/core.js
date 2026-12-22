@@ -186,6 +186,7 @@
   }
 
   function viewerRefusal(err) {
+    if (err && err.data && err.data.setup) return err.data.setup;
     if (isAdmin() || !err || !(err.status >= 500)) return null;
     return err.data && err.data.retry === false ? 'It can’t be added right now.' : 'Try again later.';
   }

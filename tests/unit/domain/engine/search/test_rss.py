@@ -257,7 +257,15 @@ def test_a_post_that_shares_the_cursors_moment_is_still_read_once(world):
     assert [g["release_title"] for g in world.grabs()] == [E01, E02]
 
 
-def test_an_upgrade_is_grabbed_as_one_at_low_priority(world):
+def _on_a_readable_disk(world, tmp_path) -> None:
+    """An upgrade waits while the free space of its disk cannot be read."""
+    root = store.add_root_folder(world.conn, "tv", str(tmp_path), ISO)
+    world.conn.execute("UPDATE engine_series SET root_folder_id = ?, path = 'show'", (root,))
+    world.conn.commit()
+
+
+def test_an_upgrade_is_grabbed_as_one_at_low_priority(world, tmp_path):
+    _on_a_readable_disk(world, tmp_path)
     store.add_episode_file(world.conn, world.episodes[0], "e01.mkv", ISO, quality_name="HDTV-720p")
     assert world.loop(world.indexers(_Indexer(_item(E01, 0)))).poll() == 1
     assert world.client.adds == [(E01, "mm-tv", -50)]
@@ -647,7 +655,8 @@ def test_a_release_too_big_for_the_free_space_on_its_root_is_not_grabbed(world, 
     assert world.loop(world.indexers(feed)).poll() == 0
 
 
-def test_a_proper_from_the_same_group_is_grabbed_for_a_file_already_at_the_cutoff(world):
+def test_a_proper_from_the_same_group_is_grabbed_for_a_file_already_at_the_cutoff(world, tmp_path):
+    _on_a_readable_disk(world, tmp_path)
     for n, episode in enumerate(world.episodes, 1):
         store.add_episode_file(
             world.conn, episode, f"e0{n}.mkv", ISO, quality_name="WEBDL-1080p", release_group="GRP"

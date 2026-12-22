@@ -17,7 +17,7 @@ import pytest
 
 import mediaman
 from mediaman.domain.engine import config_store, given_up_mail, state
-from mediaman.domain.engine.api import EngineUnavailable, TitleKey, UnknownTitle
+from mediaman.domain.engine.api import EngineUnavailable, GrabRefused, TitleKey, UnknownTitle
 from mediaman.domain.engine.clients.base import DownloadClientError, DownloadJob, JobStatus
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
@@ -405,9 +405,18 @@ def test_a_client_that_keeps_no_history_is_sent_nothing_until_one_that_does_is_s
 
     world.clients[MOVED] = kept = _Client()
     config_store.update_client(conn, "k" * 64, world.client_id, url=MOVED)
-    engine.grab(episode)
+    # The engine's own first search may still be under way, and sends the release as soon as it
+    # can: then the press is refused, and either way it goes out once.
+    refused = ""
+    try:
+        engine.grab(episode)
+    except GrabRefused as exc:
+        refused = str(exc)
 
-    assert "add_nzb" in kept.calls and "add_nzb" not in world.client.calls
+    assert not refused or "a download already covers it" in refused
+    world.wait_for(lambda: "add_nzb" in kept.calls)
+    assert kept.calls.count("add_nzb") == 1 and "add_nzb" not in world.client.calls
+    assert len(_grabs(conn)) == 1
 
 
 def test_an_indexer_change_is_taken_up_as_soon_as_the_engine_is_told(

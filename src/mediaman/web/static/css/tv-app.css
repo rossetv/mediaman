@@ -195,6 +195,7 @@ html.tv-ptr .tva-bar.is-root .tva-back { opacity: 0; visibility: hidden; }
   -webkit-transition: opacity .2s, visibility .2s, -webkit-transform .25s cubic-bezier(.32, .72, 0, 1);
   transition: opacity .2s, visibility .2s, transform .25s cubic-bezier(.32, .72, 0, 1); }
 .tvx-toast.on { opacity: 1; visibility: visible; -webkit-transform: translate(-50%, 0); transform: translate(-50%, 0); }
+.tvx-toast.long { width: 1400px; white-space: normal; text-align: center; border-radius: 48px; }
 .tvx-toast b { font-weight: 700; }
 .tvx-toast em { font-style: normal; font-weight: 600; color: #a6d2ff; }
 @supports (--a: 0) {

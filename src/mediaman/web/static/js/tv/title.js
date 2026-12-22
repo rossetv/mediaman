@@ -841,13 +841,13 @@
     var title = d.title;
     TV.api.post('app/redownload', { title: String(body.title || title || '').slice(0, 256), tmdb_id: body.tmdb_id }, function (status, got) {
       s.asking = false;
-      if (status === 200 && got.ok !== false) {
+      if (status === 200 && got.ok !== false && !got.setup) {
         if (!s.gone) soon(s);
         return;
       }
       s.pressed = false;
       if (!(status === 409 && NO_VIEWER[got.error])) {
-        var told = typeof got.message === 'string' && got.message.length < 200 ? got.message : '';
+        var told = got.setup || (typeof got.message === 'string' && got.message.length < 200 ? got.message : '');
         TV.toast(status === 0 ? OFFLINE : told || (status === 429 ? 'Too many tries. Wait a moment.' : 'Couldn’t download it. Try again.'));
       }
       if (!s.gone) { actions(s); paint(s); }
@@ -1260,6 +1260,7 @@
     var sentence = typeof got.message === 'string' && got.message.length < 200 ? got.message : '';
     var outcome = got.outcome;
     if (status === 409 && NO_VIEWER[got.error]) return null;
+    if (got.setup) return { words: got.setup };
     if (status === 200 && outcome === 'already_asked') return { state: 'Already asked for', words: sentence || title + ' was asked for already.' };
     if (status === 200) return { state: 'Asked for', words: sentence || title + ' is asked for. It shows in Downloads on Home.' };
     if (outcome === 'already_downloading') return { state: 'Already downloading', words: title + ' is downloading already.' };

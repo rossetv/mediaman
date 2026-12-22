@@ -679,6 +679,11 @@ def test_the_settings_tile_counts_a_refused_key_apart_from_a_service_not_answeri
     assert "refused" in text
 
 
+def test_the_settings_tile_never_says_all_is_connected_while_setup_lacks_something() -> None:
+    text, _bad = _run("tiles")["lacking"]["settings"]
+    assert "Everything" not in text
+
+
 def test_a_service_not_known_to_answer_never_reads_as_everything_connected() -> None:
     out = _run("tiles")
     neutral = ["Libraries and more", False]
@@ -737,3 +742,7 @@ def test_connected_apps_are_listed_and_revoked_one_by_one_down_to_the_empty_line
     assert out["one"]["rows"] == 1 and out["one"]["toasts"] == ["Disconnected Claude on iPhone."]
     assert out["last"] == ["Nothing connected. Add mediaman in Claude to see it here."]
     assert "disconnect Claude on iPhone" in out["words"]["descText"]
+
+
+def test_the_settings_tile_still_says_a_service_is_down_when_setup_cannot_be_read() -> None:
+    assert _run("tiles")["stateDown"]["settings"] == ["1 service is not answering", True]

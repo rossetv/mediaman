@@ -125,14 +125,9 @@ class XemClient:
             )
         return tuple(found)
 
-    def names(self, tvdb_id: int) -> tuple[AltTitle, ...]:
-        """Every scene name XEM has for a TVDB series; a name that applies to one season
-        carries it. An unknown series gives an empty tuple. Each call reads every series'
-        names, so a caller wanting several series reads ``all_names`` once instead."""
-        return self.all_names().get(tvdb_id, ())
-
     def all_names(self) -> dict[int, tuple[AltTitle, ...]]:
-        """The scene names of every series XEM knows, by TVDB id, from one call."""
+        """The scene names of every series XEM knows, by TVDB id, from one call; a name that
+        applies to one season carries it."""
         payload = self._get(
             "/map/allNames", {"origin": "tvdb", "seasonNumbers": 1, "defaultNames": 1}
         )
