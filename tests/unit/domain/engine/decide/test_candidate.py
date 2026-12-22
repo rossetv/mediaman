@@ -166,13 +166,33 @@ _TWO_SEASONS = tuple(
         ("[Grp] Example Show II - 12 [1080p]", ()),
         ("[Grp] Example Show III - 13 [1080p]", ()),
         ("[Grp] Example Show IV - 14 [1080p]", ()),
-        # Which season is the final one is not known, so neither is what its numbers count.
+        # A final season's number that could yet count within it is unclear.
         ("[Grp] Example Show Final Season - 13 [1080p]", ()),
         ("[Grp] Example Show (The Final Season) - 17 [1080p]", ()),
     ],
 )
 def test_an_anime_name_that_says_a_season_is_never_read_as_another(name, ids) -> None:
     assert build_candidate(_item(name), _ctx(_TWO_SEASONS, "anime")).episode_ids == ids
+
+
+def _numbered_through(*sizes: int) -> tuple[Episode, ...]:
+    places = [(season, n) for season, size in enumerate(sizes, 1) for n in range(1, size + 1)]
+    return tuple(Episode(100 * s + n, s, n, absolute=i) for i, (s, n) in enumerate(places, 1))
+
+
+@pytest.mark.parametrize(
+    ("sizes", "name", "ids"),
+    [
+        # Taken where the number is past anything the last season could still hold.
+        ((12, 12, 12), "[Grp] Example Show Final Season - 26 [1080p]", (302,)),
+        ((12, 12, 12), "[Grp] Example Show (The Final Season) - 36 [1080p]", (312,)),
+        ((12, 12, 12), "[Grp] Example Show Final Season - 25 [1080p]", ()),
+        ((40, 12), "[Grp] Example Show Final Season - 30 [1080p]", ()),
+    ],
+)
+def test_a_final_season_takes_only_a_number_counted_through_the_show(sizes, name, ids) -> None:
+    ctx = _ctx(_numbered_through(*sizes), "anime")
+    assert build_candidate(_item(name), ctx).episode_ids == ids
 
 
 def test_a_numeral_that_is_part_of_the_shows_own_name_is_no_season() -> None:

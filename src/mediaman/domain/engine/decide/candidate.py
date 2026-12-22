@@ -29,6 +29,8 @@ _UNSURE_SEASON = re.compile(
     r"| (?P<numeral>II|III|IV)$"
 )
 _SEASON_WORDS = {"second": 2, "third": 3, "fourth": 4, "fifth": 5, "ii": 2, "iii": 3, "iv": 4}
+# What a season still being listed may yet gain: a cour.
+_COUR = 13
 
 
 def build_candidate(
@@ -121,8 +123,9 @@ def _unsure(series: ParsedSeries, ctx: TitleContext, *, anime: bool) -> bool:
 
     A part counts the show's episodes only right after the show's name: an id does not tell it
     from a part of a story. An anime's title may say a later season that its numbers do not count
-    within: they are read through the show only where that lands in the season said, and never
-    where the title does not give its number. A show whose own name says so is not doubted.
+    within: they are read through the show only where that lands in the season said. A final
+    season is the last one listed, and only for numbers too high to count within it. A show
+    whose own name says so is not doubted.
     """
     own = _own_names(ctx)
     if series.part:
@@ -135,6 +138,11 @@ def _unsure(series: ParsedSeries, ctx: TitleContext, *, anime: bool) -> bool:
     digits = said["number"] or said["nth"]
     word = (said["word"] or said["numeral"] or "").lower()
     season = int(digits) if digits else _SEASON_WORDS.get(word)
+    if season is None:
+        season = max(map(_scene_season, ctx.episodes), default=0)
+        listed = sum(_scene_season(e) == season for e in ctx.episodes)
+        if min(series.absolute_episodes, default=0) <= listed + _COUR:
+            return True
     return any(_scene_season(e) != season for e in _through(series, ctx.episodes))
 
 
