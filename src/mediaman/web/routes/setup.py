@@ -36,7 +36,7 @@ from mediaman.domain.auth.reauth import grant_recent_reauth, has_recent_reauth
 from mediaman.domain.auth.session_store import create_session, keep_signed_in, remembered_until
 from mediaman.domain.setup import code, guard, state
 from mediaman.domain.setup.guard import Refusal
-from mediaman.domain.setup.progress import read_progress
+from mediaman.domain.setup.progress import SOURCE_KEY, read_progress
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import get_client_ip, peer_is_trusted, trusted_proxies
 from mediaman.shared.audit import security_event_or_raise
@@ -197,7 +197,7 @@ def setup_state(request: Request) -> Response:
     }
     username = _signed_in_admin(request, conn)
     if username is not None:
-        source = get_string_setting(conn, setup_import.SOURCE_KEY) or None
+        source = get_string_setting(conn, SOURCE_KEY) or None
         data.update(state.read_state(conn, username, source))
         data["admin"], data["source"] = True, source
     return respond_ok(data)
@@ -278,7 +278,7 @@ def _read_plex_if_due(
     request: Request, conn: sqlite3.Connection, admin: str, session_token: str | None
 ) -> str | None:
     """Start reading Plex into the library where finishing setup calls for it: the job's id."""
-    source = get_string_setting(conn, setup_import.SOURCE_KEY) or None
+    source = get_string_setting(conn, SOURCE_KEY) or None
     if not state.reading_due(conn, source):
         setup_import.let_waiting_moves_go()
         return None
@@ -376,7 +376,7 @@ def _setup_step(request: Request, step: str | None) -> Response:
         target = progress["next"] or "done"
         # The library step is not in the progress, so it comes up here until it is answered.
         if PAGE_STEPS.index(target) > PAGE_STEPS.index("source") and not get_string_setting(
-            conn, setup_import.SOURCE_KEY
+            conn, SOURCE_KEY
         ):
             target = "source"
         return RedirectResponse(f"/setup/{target}", status_code=302)
