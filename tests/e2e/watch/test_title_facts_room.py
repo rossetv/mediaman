@@ -21,8 +21,9 @@ _PLACES = """() => {
     && a.effect.getTiming().iterations !== Infinity)) return null;
   const sheet = ttl.querySelector('.ttl__sheet').getBoundingClientRect().top;
   const top = (s) => { const n = ttl.querySelector(s); return n ? n.getBoundingClientRect().top - sheet : null; };
+  const left = (s) => { const n = ttl.querySelector(s); return n ? n.getBoundingClientRect().left : null; };
   return { seasons: top('.ttl__seasons'), episode: top('.sl__s.is-open .watch-eprow'),
-    cast: top('.ttl__castsec'), busy: !!ttl.querySelector('.adm-card [aria-busy="true"]') };
+    cast: top('.ttl__castsec'), more: left('.sl__s.is-open .st .ep-more'), busy: !!ttl.querySelector('.adm-card [aria-busy="true"]') };
 }"""
 
 
@@ -80,7 +81,7 @@ def test_nothing_below_an_admin_s_facts_moves_when_they_come(
         held[0].fulfill(response=held[0].fetch())
         after = _at_rest(page, "!p.busy")
 
-        for part in ("seasons", "episode", "cast"):
+        for part in ("seasons", "episode", "cast", "more"):
             if before[part] is not None:
                 assert after[part] == pytest.approx(before[part], abs=0.5), (part, before, after)
     finally:

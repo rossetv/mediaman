@@ -124,6 +124,7 @@ button.sl__open:active::after { background: rgb(255 255 255 / .06); }
   .st { row-gap: 4px; }
   .st__f { min-height: 44px; }
   .st__acts { width: 100%; margin: 0; }
+  .st__acts > .ep-more { margin-left: auto; }
   .st-b { flex: 1; min-height: 36px; padding-inline: 8px; }
   .sl-find { order: 3; flex: 1 1 100%; }
   .sl-find input { font-size: 16px; min-height: 44px; }

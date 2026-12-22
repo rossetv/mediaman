@@ -547,10 +547,12 @@
     var miss = now.all !== null && now.all !== undefined && now.have < now.all;
     var on = !!row && wanted(null, s, row.wanted);
     var parts = [];
+    var held = here && (at(s.number).data || {}).episodes || [];
     // The row's place, held till an admin's facts say what it offers.
     if (page().admin && page().facts() === undefined && here) {
       parts.push(['wait-fetch', function () { return el('span', 'st__f is-wait', el('span', 'tog')); }, function () {}]);
-      parts.push(['wait-acts', function () { return el('span', 'st__acts is-wait', el('span', 'yo-mini st-b', '\u00a0')); }, function () {}]);
+      // Its episodes' own press holds the line of buttons by itself.
+      if (!held.length) parts.push(['wait-acts', function () { return el('span', 'st__acts is-wait', el('span', 'yo-mini st-b', '\u00a0')); }, function () {}]);
     }
     if (engine && row && now.refusal !== 'not_listed' && !now.evicted && (miss || upgrades())) {
       parts.push(['fetch', function () {
@@ -577,7 +579,6 @@
       acts.push('keep');
       if (!kept) acts.push('delete');
     }
-    var held = here && (at(s.number).data || {}).episodes || [];
     if (held.length) acts.push('more');
     if (acts.length) {
       parts.push(['acts', function () { return el('span', 'st__acts'); }, function (span) {
