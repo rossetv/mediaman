@@ -8,7 +8,8 @@
  *
  * `data` is the body of GET /api/engine/downloading. A saved NZBGet, or an indexer's `id`, is
  * changed, else one is added; only what differs is sent, and a value left out or empty keeps the
- * saved one. `more` holds other fields of the record to save with it.
+ * saved one. `more` holds other fields of the record to save with it. An indexer's name that was
+ * made from its address follows a new address until the indexer has worked.
  *
  * In the answer `data` is read again, `id` is null where nothing was saved, `field` names the
  * input that is wrong (null when none is) and `text` says what is the matter ('' when all works).
@@ -83,6 +84,15 @@
     var name = base;
     for (var n = 2; used.indexOf(name.toLowerCase()) !== -1; n++) name = base + ' ' + n;
     return name;
+  }
+
+  /* The name to give *row* at its new *address*, or null to leave it: only one made from the
+     address it had, of a site that has not answered there, is replaced. */
+  function renamed(row, address, rows) {
+    var taken = rows.filter(function (i) { return i !== row; }).map(function (i) { return i.name; });
+    if (row.worked || row.name !== nameOf(row.base_url, taken)) return null;
+    var name = nameOf(address, taken);
+    return name === row.name ? null : name;
   }
 
   function answer(data, more) {
@@ -233,6 +243,8 @@
       write = function () { return MM.api.post(INDEXERS, body); };
       words = { title: 'Add this indexer?', descText: 'Your password makes sure nobody else can add one.' };
     } else if (Object.keys(body).length) {
+      var name = row && body.base_url && !body.name ? renamed(row, body.base_url, rows) : null;
+      if (name) body.name = name;
       write = function () { return MM.api.put(INDEXERS + '/' + typed.id, body); };
     }
     return save(write, { what: 'indexer', id: typed.id }, words, data).then(function (result) {

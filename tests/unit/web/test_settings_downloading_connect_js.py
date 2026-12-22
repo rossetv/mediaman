@@ -59,6 +59,17 @@ def test_a_name_comes_from_the_address_and_a_taken_one_is_numbered(seen) -> None
     assert seen["names"] == ["Lantern", "Lantern 3", "10.0.0.7", "Indexer"]
 
 
+def test_a_name_made_from_the_address_follows_a_corrected_one_until_it_has_worked(seen) -> None:
+    assert seen["renamed"] == {
+        "slip": "Lantern",
+        "numbered": "Lantern 2",
+        "typed": None,
+        "retyped": "Mine",
+        "worked": None,
+        "sameName": None,
+    }
+
+
 def test_what_the_check_finds_names_the_input_that_is_wrong(seen) -> None:
     refused = seen["refused"]
     assert {name: found["field"] for name, found in refused.items()} == {

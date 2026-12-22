@@ -63,6 +63,27 @@ const scenarios = {
     ];
   },
 
+  // The name each change of an address sends along, by the row it is made to.
+  async renamed() {
+    const sent = async (row, typed, others = []) => {
+      const rows = [Object.assign({ id: 4, worked: false }, row)].concat(others);
+      const p = load(checked(data({ indexers: rows })));
+      await p.C.indexer(Object.assign({ id: 4 }, typed), data({ indexers: rows }));
+      return p.seen.requests[0][2].name || null;
+    };
+    const slip = { name: 'Lantren', base_url: 'https://lantren.test' };
+    const right = { address: 'https://lantern.test' };
+    return {
+      slip: await sent(slip, right),
+      numbered: await sent({ name: 'Lantren 2', base_url: 'https://lantren.test' }, right,
+        [{ id: 1, name: 'Lantren' }, { id: 2, name: 'Lantern' }]),
+      typed: await sent({ name: 'My site', base_url: 'https://lantren.test' }, right),
+      retyped: await sent(slip, Object.assign({ more: { name: 'Mine' } }, right)),
+      worked: await sent(Object.assign({ worked: true }, slip), right),
+      sameName: await sent(slip, { address: 'http://lantren.test' }),
+    };
+  },
+
   async refused() {
     const out = {};
     for (const [name, p] of Object.entries({
