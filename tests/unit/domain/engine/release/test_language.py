@@ -223,3 +223,49 @@ def test_a_language_tag_followed_by_the_group_after_a_hyphen_is_audio() -> None:
 
 def test_subtitle_words_between_language_runs_in_an_episode_title_keep_the_first_run() -> None:
     assert parse_languages("Made.Up.Show.S01E01.ENG.SUBS.FRE.Wedding.1080p-GRP") == ["en"]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Made.Up.Show.S02E05.The.Irish.1080p.WEB-GRP",
+        "Made.Up.Show.S02E05.The.Georgian.720p.WEB-GRP",
+        "Made.Up.Show.S02E05.The.Persian.HDTV-GRP",
+        "Made.Up.Show.S02E05.The.Brazilian.1080p.WEB-GRP",
+        "Made.Up.Show.S02E05.A.Catalan.1080p.WEB-GRP",
+        "Made.Up.Show.S02E05.The.Irish-GRP",
+        "Made.Up.Show.S02E05.The.French.1080p.WEB-GRP",
+        "Made.Up.Show.S02E05.1080p.WEB.H264-Irish",
+        "Fake.Movie.2020.1080p.WEB.H264-Irish",
+        "Fake.Movie.2020.1080p.WEB.H264-Irish[rarbg].mkv",
+    ],
+)
+def test_a_nationality_in_an_episode_title_or_a_group_name_is_not_audio(name: str) -> None:
+    assert parse_languages(name) == [UNKNOWN]
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("Made.Up.Show.S02E05.Irish.Dubbed.1080p.WEB-GRP", ["ga"]),
+        ("Made.Up.Show.S02E05.Persian.Audio.1080p.WEB-GRP", ["fa"]),
+        ("Made.Up.Show.S02E05.DUB.Catalan.1080p.WEB-GRP", ["ca"]),
+        ("Made.Up.Show.S02E05.1080p.WEB.Georgian-GRP", ["ka"]),
+        ("Made.Up.Show.S02E05.720p.BRAZILIAN.WEB-GRP", ["pt"]),
+        ("Made.Up.Show.S02E05.The.French.Dubbed.1080p.WEB-GRP", ["fr"]),
+        ("Fake.Movie.2020.Irish.1080p.WEB-GRP", ["ga"]),
+        ("Irish", ["ga"]),
+    ],
+)
+def test_a_nationality_beside_a_dub_word_or_among_the_tags_is_audio(
+    name: str, expected: list[str]
+) -> None:
+    assert parse_languages(name) == expected
+
+
+@pytest.mark.parametrize(
+    ("tag", "code"),
+    [("SKDUB", "sk"), ("SKDABING", "sk"), ("UADUB", "uk"), ("CZDUBBED", "cs")],
+)
+def test_a_short_code_and_a_dub_word_written_as_one_are_audio(tag: str, code: str) -> None:
+    assert parse_languages(f"Fake.Movie.2020.1080p.{tag}-GRP") == [code]

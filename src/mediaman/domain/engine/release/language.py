@@ -44,7 +44,7 @@ _ALIASES: dict[str, tuple[str, ...]] = {
     "nl": ("dutch", "flemish"),
     "ru": ("russian", "rus"),
     # "lektor" is the Polish word for a voice-over track.
-    "pl": ("polish", "pol", "pldub", "pldubbed", "dubpl", "lektor", "lektorpl", "pllek", "lekpl"),
+    "pl": ("polish", "pol", "dubpl", "lektor", "lektorpl", "pllek", "lekpl"),
     "ja": ("japanese", "jap", "jpn"),
     "ko": ("korean", "kor"),
     "zh": ("chinese", "mandarin", "chi", "chs", "cht"),
@@ -54,7 +54,7 @@ _ALIASES: dict[str, tuple[str, ...]] = {
     "da": ("danish", "dan"),
     "fi": ("finnish", "fin"),
     "no": ("norwegian", "nor"),
-    "cs": ("czech", "cze", "czdub", "dabing", "czdabing"),
+    "cs": ("czech", "cze", "dabing"),
     "hu": ("hungarian", "hun"),
     "tr": ("turkish", "tur"),
     "el": ("greek", "ell"),
@@ -95,6 +95,14 @@ _CODE_BY_TOKEN |= {t + "dub": code for t, code in _CODE_BY_TOKEN.items() if len(
 _SHORT_CODES = {"pl": "pl", "cz": "cs", "sk": "sk", "ua": "uk"}
 _CAPITAL_TAGS = frozenset({"PL", "CZ", "SK"})
 _DUB_WORDS = frozenset({"dub", "dubbed", "dubbing", "dabing", "lektor"})
+# A short code and a word for dubbing written as one ("SKDUB", "CZDABING").
+_CODE_BY_TOKEN |= {s + word: code for s, code in _SHORT_CODES.items() for word in _DUB_WORDS}
+# Nationalities that titles and group names hold far more often than releases tag a dub in them.
+_TITLE_NATIONALITIES = frozenset({"brazilian", "catalan", "georgian", "irish", "persian"})
+# What may follow the release group at the end of a name.
+_AFTER_GROUP = re.compile(
+    r"(?:[ ._]*\[[^\[\]]*\])*(?:\.(?:mkv|mp4|m4v|avi|ts|m2ts|nzb|torrent))?", re.I
+)
 
 # Tags that make a language a subtitle, not audio, when they sit next to it.
 _SUBTITLE_WORDS = frozenset(
@@ -210,16 +218,26 @@ def _episode_title_span(tokens: list[str]) -> tuple[int, int]:
     return start, end
 
 
+def _is_title_word(tokens: list[str], i: int, title: tuple[int, int]) -> bool:
+    """Whether a language token is only a word of the episode's title ("S02E05.The.Irish")."""
+    beside = (_DUB_WORDS | {"audio"}).intersection(tokens[max(i - 1, 0) : i + 2])
+    if not title[0] <= i < title[1] or beside:
+        return False
+    return tokens[i] in _TITLE_NATIONALITIES or tokens[i - 1] == "the"
+
+
 def parse_languages(name: str, title_end: int = 0) -> list[str]:
     """The audio languages a release name tags, in the order named, without repeats.
 
     ``["unknown"]`` when it tags none. A multi-audio or dual-audio tag adds ``"multi"``.
     A language written as a subtitle (``ENG.SUBS``, ``Sub.French``, ``VOSTFR``) is not audio.
     A lone German tag with ``DL`` adds ``"unknown"``: the original audio is on the release too.
-    Between an episode marker and the first technical tag a language word is read as part of
-    an episode title only when an ordinary word follows it, and that word is neither the
-    last nor the group (``S01E04.Japanese.Garden.Party.1080p``). When unsure it counts: a wrong
-    count refuses a good release, a missed dub grabs the wrong one.
+    Between an episode marker and the first technical tag a language word after "the", and a
+    nationality such as "Irish", is title text unless a dub word is beside it; a nationality
+    that ends the name after a hyphen is the release group. Any other language word there is
+    read as part of an episode title only when an ordinary word follows it, and that word is
+    neither the last nor the group (``S01E04.Japanese.Garden.Party.1080p``). When unsure it
+    counts: a wrong count refuses a good release, a missed dub grabs the wrong one.
     Only the text from ``title_end`` on is read, so a title such as "Quiet Chi Orchard"
     is not taken for a language; 0 reads the whole name. A name over 512 characters is
     refused as untrusted and gives ``["unknown"]``.
@@ -262,7 +280,15 @@ def parse_languages(name: str, title_end: int = 0) -> list[str]:
             and _is_plain_word(tokens[end])
         )
         if not is_subs and not in_episode_title:
-            for token, code in zip(tokens[i:end], tags[i:end], strict=True):
+            for j in range(i, end):
+                token, code = tokens[j], tags[j]
+                group = (
+                    token in _TITLE_NATIONALITIES
+                    and after_hyphen[j]
+                    and _AFTER_GROUP.fullmatch(text, matches[keep[j]].end())
+                )
+                if group or _is_title_word(tokens, j, (title_start, title_stop)):
+                    continue
                 if token not in _SUBTITLE_ONLY and code is not None and code not in found:
                     found.append(code)
         i = end
