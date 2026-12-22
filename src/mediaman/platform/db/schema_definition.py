@@ -778,6 +778,7 @@ CREATE TABLE IF NOT EXISTS plex_plays (
     PRIMARY KEY (username, history_key)
 );
 CREATE INDEX IF NOT EXISTS idx_plex_plays_user_viewed ON plex_plays(username, viewed_at);
+CREATE INDEX IF NOT EXISTS idx_plex_plays_user_title ON plex_plays(username, rating_key);
 
 -- How a person rated a title: -2, -1, 1 or 2. The title's name is for the AI, which knows no ids.
 CREATE TABLE IF NOT EXISTS user_ratings (
@@ -916,8 +917,10 @@ CREATE TABLE IF NOT EXISTS user_download_requests (
     tmdb_id INTEGER NOT NULL,
     requested_at TEXT NOT NULL,
     done_at TEXT,
-    -- 1 when this ask is what made the title wanted, so that taking it back may stop it.
-    started INTEGER NOT NULL DEFAULT 0
+    -- 1 when this ask is what made something wanted, so that taking it back may stop it:
+    -- of a show the seasons in started_seasons (a JSON list), else the whole title.
+    started INTEGER NOT NULL DEFAULT 0,
+    started_seasons TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_user_download_requests_title
     ON user_download_requests(media_type, tmdb_id);

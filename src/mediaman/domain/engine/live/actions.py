@@ -12,6 +12,7 @@ from __future__ import annotations
 import functools
 import json
 import logging
+import os
 import re
 import sqlite3
 from collections.abc import Callable, Collection
@@ -34,6 +35,7 @@ from mediaman.domain.engine.api import (
     UnknownDownload,
     UnknownTitle,
 )
+from mediaman.domain.engine.clients.base import DownloadClientError
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.importing import cleanup
 from mediaman.domain.engine.importing.run import folder_owners, is_not_placed
@@ -65,6 +67,8 @@ NextRelease = Callable[[Unit, frozenset[int]], object]
 _TABLE: dict[Kind, str] = {"tv": "engine_series", "movie": "engine_movies"}
 _STORE_KIND: dict[Kind, str] = {"tv": "series", "movie": "movie"}
 _FINISHED = ("imported", "failed", "cancelled")
+#: Why a download ended that was dropped with nothing fetched in its place.
+STOPPED = "stopped by request"
 _UNSAFE_IN_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
 
@@ -254,7 +258,7 @@ def remove_kept(
     mapper: PathMapper,
 ) -> bool:
     """Drop this kept download with its folder; whether the folder has gone now. Where the
-    client lists it no more, the watcher removes the folder."""
+    client lists it no more, the folder is left to the watcher and this is False."""
     _require_on(mode)
     row = _download(conn, ref, kept=True)
     removals: list[Removal] = []
@@ -268,7 +272,22 @@ def remove_kept(
         later=removals.append,
     )
     gone = [removal(conn) for removal in removals]
-    return gone == [True]
+    return gone == [True] and not _left_on_disk(client, row["release_title"], mapper)
+
+
+def _left_on_disk(client: DownloadClient | None, name: str, mapper: PathMapper) -> bool:
+    """Whether a folder of this release is still in one of the client's category folders, or
+    that cannot be told. A job the client lists no more takes no folder with it."""
+    if client is None or any(c in name for c in "/\\\0") or name in ("", ".", ".."):
+        return True
+    try:
+        return any(
+            os.path.isdir(mapper.map(f"{category.dest_dir.rstrip('/')}/{name}"))
+            for category in client.categories()
+            if category.dest_dir.strip()
+        )
+    except (DownloadClientError, ValueError):
+        return True
 
 
 def retry(
@@ -279,12 +298,13 @@ def retry(
     now: datetime,
     client: DownloadClient | None,
     mapper: PathMapper,
-    next_release: NextRelease,
+    next_release: NextRelease | None,
     later: Callable[[Removal], None] | None = None,
 ) -> str | None:
     """Stop this download, blocklist its release with its twins and fetch the next one for each
-    season or movie it was for. Nothing is counted as a failure. Returns the new download's
-    ref, None when nothing was taken (the unit is searched for then)."""
+    season or movie it was for, unless *next_release* is None. Nothing is counted as a failure.
+    Returns the new download's ref, None when nothing was taken (the unit is searched for
+    then)."""
     _require_on(mode)
     row = _download(conn, ref)
     stamp = now.isoformat()
@@ -292,7 +312,9 @@ def retry(
     entries = failures._blocklist_entries(conn, row)
     # Why it was held says whether what was posted is bad; otherwise only that it was refused.
     held_as = row["last_error"] if row["state"] == "held" else None
-    reason = held_as if held_as in failures.PROVED_BAD else state.TRIED_ANOTHER
+    # Not TRIED_ANOTHER where nothing follows: that says a person waits for another copy.
+    said = state.TRIED_ANOTHER if next_release else STOPPED
+    reason = held_as if held_as in failures.PROVED_BAD else said
     # Blocklisted first, so a stop from here on cannot leave the release free to be taken again.
     added = []
     for entry in entries:
@@ -319,7 +341,7 @@ def retry(
         conn,
         [row["id"]],
         stamp,
-        state.TRIED_ANOTHER,
+        said,
         client=client,
         mapper=mapper,
         later=later,
@@ -328,6 +350,8 @@ def retry(
         # An import took it meanwhile: what it holds is wanted after all.
         state.remove_blocklist(conn, row["kind"], row["title_id"], added)
         raise AlreadyImporting(f"{ref} is being imported")
+    if next_release is None:
+        return None
     replacing: frozenset[int] = frozenset()
     if row["origin"] == "upgrade":
         # A download that also brought something missing was no swap of the rest.

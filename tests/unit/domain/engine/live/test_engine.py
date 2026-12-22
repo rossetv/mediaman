@@ -18,6 +18,7 @@ from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.importing.watcher import MISSING
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
@@ -686,4 +687,21 @@ def test_a_download_being_checked_and_unpacked_shows_as_importing(conn, finishin
 
     (item,) = LiveEngine(parts, clock=lambda: NOW).queue()
 
-    assert (item.status, item.asked) == (status, True)
+    assert (item.status, item.asked, item.stoppable) == (status, True, True)
+
+
+@pytest.mark.parametrize(
+    ("reason", "percent"), [("The download is password protected", 100), (MISSING, 0)]
+)
+def test_a_held_download_the_client_no_longer_queues_had_finished(conn, reason, percent):
+    movie = _film(conn)
+    grab = state.begin_grab(
+        conn, tracking_id="ref-1", kind="movie", title_id=movie, release_title="x",
+        origin="press", now=_at(3), movie_id=movie, size_bytes=4_000,
+    )  # fmt: skip
+    state.set_grab_state(conn, grab, "downloading", _at(2))
+    state.set_grab_state(conn, grab, "held", _at(1), error=reason, our_fault=True)
+
+    (item,) = _on_engine(conn).queue()
+
+    assert item.progress == percent

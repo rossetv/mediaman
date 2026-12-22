@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict
 from starlette.responses import Response
 
 from mediaman.domain.auth.middleware import get_current_admin
+from mediaman.domain.downloads import requested
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     Engine,
@@ -260,6 +261,9 @@ def manage_wanted(ref: str, body: _Wanted, admin: str = Depends(get_current_admi
         return not_found()
     except EngineUnavailable as exc:
         return respond_err("engine_unavailable", status=503, message=str(exc))
+    if body.wanted:
+        of = None if body.season is None else frozenset({body.season})
+        requested.disclaim(conn, title.key.kind, title.key.tmdb_id, of)
     return _answer(conn, engine, title)
 
 

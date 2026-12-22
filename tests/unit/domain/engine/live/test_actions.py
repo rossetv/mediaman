@@ -21,6 +21,7 @@ from mediaman.domain.engine.api import (
 from mediaman.domain.engine.clients.base import ClientCategory, DownloadJob, JobStatus
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.importing.run import not_placed_reason
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live import actions, reads
 from mediaman.domain.engine.metadata.tmdb import TmdbError, TmdbNotFoundError
@@ -696,3 +697,37 @@ def test_a_retry_blocklists_the_release_before_anything_that_could_fail(conn, fi
         actions.retry(conn, "on", "t1", now=NOW, client=None, mapper=MAPPER, next_release=stopped)
 
     assert state.is_blocklisted(conn, "movie", "Rel.1", guid="g-t1")
+
+
+def test_a_download_dropped_with_nothing_to_follow_leaves_the_film_wanted_with_its_file(conn, film):
+    store.add_movie_file(conn, film, "f.mkv", STAMP)
+    gid = _grab(conn, "movie", film, "t1", origin="upgrade")
+    client = Client([_job("t1")])
+
+    actions.retry(conn, "on", "t1", now=NOW, client=client, mapper=MAPPER, next_release=None)
+
+    movie = store.get_movie(conn, film)
+    assert movie["monitored"] == 1 and movie["file_id"] is not None
+    assert _state(conn, gid) == "cancelled" and client.removed == ["t1"]
+    assert state.get_grab(conn, gid)["last_error"] == "stopped by request"
+    assert state.is_blocklisted(conn, "movie", "Rel.1", guid="g-t1")
+    assert conn.execute("SELECT COUNT(*) FROM engine_search_jobs").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize(("folder_left", "gone"), [(True, False), (False, True)])
+def test_a_kept_download_the_client_lists_no_more_has_gone_only_with_its_folder(
+    conn, film, tmp_path, folder_left, gone
+):
+    gid = _grab(conn, "movie", film, "t1", "held")
+    reason = not_placed_reason(10)
+    conn.execute("UPDATE engine_grabs SET last_error = ? WHERE id = ?", (reason, gid))
+    conn.commit()
+    video = tmp_path / "Rel.1" / "video.mkv"
+    if folder_left:
+        video.parent.mkdir()
+        video.write_bytes(b"x")
+    client = Client(root=str(tmp_path))
+
+    removed = actions.remove_kept(conn, "on", "t1", now=NOW, client=client, mapper=MAPPER)
+
+    assert removed is gone and video.exists() is folder_left

@@ -288,6 +288,8 @@ def _download_part(
     elif state == "paused" and outage != "paused":
         stuck = "paused"
     started = state in ("downloading", "paused", "almost_ready")
+    # One held or waiting may have fetched any of it, and says so where it has.
+    started = started or (state in ("needs_attention", "waiting_for_space") and q.progress > 0)
     seconds = q.seconds_left if state == "downloading" and not outage else None
     left = min(max(q.remaining_bytes, 0), q.size_bytes)
     size: Size | None = None
@@ -356,10 +358,12 @@ def _can(state: State, parts: Sequence[Part], *, outage: str, makes_room: bool) 
         can.append("another")
     if outage != "paused" and any(p.state == "paused" for p in downloads):
         can.append("resume")
-    if state in _SEARCHED and any(p.search for p in parts) and not any(p.looking for p in parts):
+    # A search that found no room is looked for again once there is some.
+    searched = any(p.search and (state in _SEARCHED or p.stuck == "room") for p in parts)
+    if searched and not any(p.looking for p in parts):
         can.append("look")
-    # What is being put in its place can no longer be stopped.
-    if any(p.state != "almost_ready" for p in parts):
+    # What is being put in its place can no longer be stopped; what is still unpacked can.
+    if any(p.state != "almost_ready" or (p.download and p.download.finishing) for p in parts):
         can.append("stop")
     return can
 
@@ -1134,7 +1138,8 @@ def glance(
     return {
         "chip": {
             "next": first and {k: first[k] for k in ("state", "percent", "minutes")},
-            "needs": sum(i["group"] == "needs" for i in listed),
+            # A better copy that needs a person keeps its place in the background.
+            "needs": sum(i["group"] == "needs" or "stuck" in i for i in listed),
         },
         "own": [
             {

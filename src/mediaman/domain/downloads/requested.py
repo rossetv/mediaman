@@ -8,6 +8,7 @@ for by anybody, so it is nobody's either.
 
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
 from collections.abc import Iterable, Mapping
@@ -38,12 +39,14 @@ def record(
     now: datetime,
     *,
     started: bool = False,
+    seasons: frozenset[int] | None = None,
 ) -> None:
     """Note that *username* asked for the title ("movie" or "tv"); a second ask while the first
-    is open changes nothing. *started* says this ask is what made the title wanted. A note that
-    cannot be written is logged and let go: the ask it follows has been made."""
+    is open adds only what it started. *started* says this ask is what made something wanted:
+    of a show the *seasons*, else the whole title. A note that cannot be written is logged and
+    let go: the ask it follows has been made."""
     try:
-        _record(conn, username, media_type, tmdb_id, now, started)
+        _record(conn, username, media_type, tmdb_id, now, seasons if started else frozenset())
     except sqlite3.Error:
         logger.warning("Failed to note a download request as %s's", username, exc_info=True)
 
@@ -57,14 +60,37 @@ def record_ask(
     via: str = "web",
     *,
     started: bool = False,
+    seasons: frozenset[int] | None = None,
 ) -> None:
     """As record, for an ask *username* made themselves, which is their use of mediaman; not
     for one made for them, such as a swap mediaman carries on by itself. *via* says which door
     the ask came through; it is logged, as the request row has no place for it."""
     if via != "web":
         logger.info("download ask recorded user=%s type=%s via=%s", username, media_type, via)
-    record(conn, username, media_type, tmdb_id, now, started=started)
+    record(conn, username, media_type, tmdb_id, now, started=started, seasons=seasons)
     mark_active(conn, username, now)
+
+
+# What an ask switched on, and so what taking it back may switch off: these seasons of a show,
+# none of them when empty, the whole title when None.
+_Claim = frozenset[int] | None
+
+
+def _claim(started: int, seasons: str | None) -> _Claim:
+    if not started:
+        return frozenset()
+    return None if seasons is None else frozenset(json.loads(seasons))
+
+
+def _join(one: _Claim, other: _Claim) -> _Claim:
+    return None if one is None or other is None else one | other
+
+
+def _set_claim(conn: sqlite3.Connection, row_id: int, claim: _Claim) -> None:
+    conn.execute(
+        "UPDATE user_download_requests SET started = ?, started_seasons = ? WHERE id = ?",
+        (claim != frozenset(), json.dumps(sorted(claim)) if claim else None, row_id),
+    )
 
 
 def _record(
@@ -73,7 +99,7 @@ def _record(
     media_type: str,
     tmdb_id: int,
     now: datetime,
-    started: bool,
+    claim: _Claim,
 ) -> None:
     with conn:
         conn.execute(
@@ -83,13 +109,44 @@ def _record(
             " AND r.media_type = ?2 AND r.tmdb_id = ?3 AND r.done_at IS NULL)",
             (username, media_type, tmdb_id, now.isoformat()),
         )
-        if started:
-            conn.execute(
-                "UPDATE user_download_requests SET started = 1 WHERE media_type = ?"
-                " AND tmdb_id = ? AND done_at IS NULL"
-                " AND user_id = (SELECT id FROM admin_users WHERE username = ?)",
-                (media_type, tmdb_id, username),
-            )
+        row = conn.execute(
+            "SELECT r.id, r.started, r.started_seasons FROM user_download_requests r"
+            " JOIN admin_users u ON u.id = r.user_id WHERE u.username = ? AND r.media_type = ?"
+            " AND r.tmdb_id = ? AND r.done_at IS NULL",
+            (username, media_type, tmdb_id),
+        ).fetchone()
+        if row is not None:
+            _set_claim(conn, row[0], _join(_claim(row[1], row[2]), claim))
+
+
+def disclaim(
+    conn: sqlite3.Connection, media_type: str, tmdb_id: int, seasons: frozenset[int] | None = None
+) -> None:
+    """An admin wants the title, or these *seasons* of it, for themselves: no open request
+    stops it when it is taken back."""
+    with write_transaction(conn):
+        rows = conn.execute(
+            "SELECT id, started, started_seasons FROM user_download_requests"
+            " WHERE media_type = ? AND tmdb_id = ? AND done_at IS NULL AND started = 1",
+            (media_type, tmdb_id),
+        ).fetchall()
+        for row_id, started, held in rows:
+            claim = _claim(started, held)
+            # Of a whole title's claim, which seasons are left is not known: all of it goes.
+            left = frozenset() if seasons is None or claim is None else claim - seasons
+            _set_claim(conn, row_id, left)
+
+
+def took_back(
+    conn: sqlite3.Connection, username: str, media_type: str, tmdb_id: int
+) -> datetime | None:
+    """When *username* last took back their request of the title; None when they never did."""
+    row = conn.execute(
+        "SELECT c.cancelled_at FROM cancelled_requests c JOIN admin_users u ON u.id = c.user_id"
+        " WHERE u.username = ? AND c.media_type = ? AND c.tmdb_id = ?",
+        (username, media_type, tmdb_id),
+    ).fetchone()
+    return None if row is None else parse_iso_utc(row[0])
 
 
 def forget(
@@ -99,10 +156,11 @@ def forget(
     tmdb_id: int,
     tvdb_id: int | None,
     now: datetime,
-) -> bool:
+) -> frozenset[int] | None:
     """Take back *username*'s request of the title: it is no longer theirs, and no mail of it
-    follows. True when the title should stop being fetched: a request of theirs started it and
-    nobody else waits for it. Where somebody does, the start passes to them."""
+    follows. Returns what should stop being fetched with it: what their requests switched on,
+    where nobody else waits for the title, as these seasons (none when empty) or, when None,
+    the whole title. Where somebody does wait, it passes to them."""
     # Imported here: what that module reads imports this one.
     from mediaman.web.repository import asked
 
@@ -110,12 +168,14 @@ def forget(
     with write_transaction(conn):
         user = conn.execute("SELECT id FROM admin_users WHERE username = ?", (username,)).fetchone()
         if user is None:
-            return False
+            return frozenset()
         theirs = (
             " FROM user_download_requests WHERE user_id = ? AND media_type = ? AND tmdb_id = ?"
             " AND done_at IS NULL"
         )
-        started = conn.execute(f"SELECT MAX(started){theirs}", (user[0], *title)).fetchone()[0]
+        claim: _Claim = frozenset()
+        for row in conn.execute(f"SELECT started, started_seasons{theirs}", (user[0], *title)):
+            claim = _join(claim, _claim(*row))
         conn.execute(f"DELETE{theirs}", (user[0], *title))
         asked.close_notices(conn, username, media_type, tmdb_id, tvdb_id, now)
         conn.execute(
@@ -125,17 +185,15 @@ def forget(
             (user[0], *title, now.isoformat()),
         )
         heir = conn.execute(
-            "SELECT id FROM user_download_requests WHERE media_type = ? AND tmdb_id = ?"
-            " AND done_at IS NULL ORDER BY requested_at, id LIMIT 1",
+            "SELECT id, started, started_seasons FROM user_download_requests"
+            " WHERE media_type = ? AND tmdb_id = ? AND done_at IS NULL"
+            " ORDER BY requested_at, id LIMIT 1",
             title,
         ).fetchone()
         if heir is not None:
-            if started:
-                conn.execute(
-                    "UPDATE user_download_requests SET started = 1 WHERE id = ?", (heir[0],)
-                )
-            return False
-        return bool(started) and not asked.mail_owed(conn, media_type, tmdb_id, tvdb_id)
+            _set_claim(conn, heir[0], _join(_claim(heir[1], heir[2]), claim))
+            return frozenset()
+        return frozenset() if asked.mail_owed(conn, media_type, tmdb_id, tvdb_id) else claim
 
 
 def owner_of(conn: sqlite3.Connection, email: str | None) -> str | None:

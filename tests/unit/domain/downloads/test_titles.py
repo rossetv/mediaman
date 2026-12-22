@@ -157,6 +157,45 @@ def test_a_title_stands_where_its_one_state_puts_it_with_the_presses_that_work(
     assert (item["group"], item["can"]) == (group, can)
 
 
+def test_what_is_still_being_unpacked_reads_almost_ready_and_can_be_stopped(conn, people, fake):
+    fake.unpacking(_download(fake))
+
+    item = _one(conn)
+
+    assert (item["state"], item["can"]) == ("almost_ready", ["stop"])
+
+
+def test_a_held_title_says_how_much_of_it_came(conn, people, fake):
+    ref = _download(fake)
+    fake.progress(ref, 1000)
+    fake.hold(ref, "The download is password protected")
+
+    item = _one(conn)
+
+    assert (item["percent"], item["size"]) == (75, {"done": 3000, "total": 4000})
+
+
+def test_a_better_copy_that_needs_a_person_is_counted_by_the_chip(conn, people, fake):
+    fake.finish(_download(fake))
+    better = _release(FILM, "Better")
+    fake.offer(better)
+    fake.hold(fake._start(better, replace_existing=True), "The download is password protected")
+
+    assert titles.glance(conn, KEY, "alex", admin=True)["chip"]["needs"] == 1
+
+
+def test_what_a_person_played_is_looked_up_by_the_titles_listed(conn, people):
+    seen: list[str] = []
+    conn.set_trace_callback(seen.append)
+    titles._watched(conn, "alex", ["8101", "8102"])
+    conn.set_trace_callback(None)
+    (plays,) = [sql for sql in seen if "plex_plays" in sql]
+
+    plan = " ".join(str(row[-1]) for row in conn.execute(f"EXPLAIN QUERY PLAN {plays}"))
+
+    assert "rating_key=?" in plan
+
+
 def test_a_title_not_yet_searched_for_stands_among_what_is_on_its_way(conn, people, fake):
     _searched(0)(fake)
 
@@ -281,7 +320,7 @@ def test_a_better_copy_nobody_asked_for_has_a_row_of_its_own(asked, keys):
 @pytest.mark.parametrize(
     ("waiting", "state", "group", "can"),
     [
-        (False, "needs_attention", "needs", ["room", "stop"]),
+        (False, "needs_attention", "needs", ["room", "look", "stop"]),
         (True, "waiting_for_space", "way", ["stop"]),
     ],
 )
@@ -509,6 +548,8 @@ def test_a_long_list_costs_no_more_statements_than_a_short_one(conn, people, fak
             fake.add_title(TitleKey("movie", n))
             _ask(conn, "mia", TitleKey("movie", n))
         _listed(conn)
+        # The build is what costs: one held would be read without it.
+        titles.forget_built()
         seen: list[str] = []
         conn.set_trace_callback(seen.append)
         assert len(_listed(conn)) >= count

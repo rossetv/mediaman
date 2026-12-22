@@ -268,6 +268,13 @@ class QueueItem:
     outcome: str = ""
     next_search_at: datetime | None = None
     gave_up: bool = False
+    #: Shown as importing, but it is the download client that still repairs or unpacks it.
+    finishing: bool = False
+
+    @property
+    def stoppable(self) -> bool:
+        """Whether it can still be stopped: only once it is being imported it cannot."""
+        return self.status is not QueueStatus.IMPORTING or self.finishing
 
     @property
     def progress(self) -> int:
@@ -603,9 +610,10 @@ class Engine(Protocol):
         again by a later search. To stop for good, use ``set_wanted(False)``. Raises ``UnknownDownload`` and ``AlreadyImporting``."""
         ...
 
-    def retry(self, ref: str) -> str | None:
+    def retry(self, ref: str, *, fetch_next: bool = True) -> str | None:
         """Stop this download, blocklist its release and fetch the next one the engine would
-        take for the same episodes or movie, as a replacement where the download was one.
+        take for the same episodes or movie, as a replacement where the download was one;
+        without *fetch_next* nothing is fetched in its place.
         Not counted as a failed download. Returns the new download's ref, None when it is not
         taken yet (it is looked for in the background) or nothing else is offered. Raises
         ``UnknownDownload``, ``AlreadyImporting`` and ``EngineUnavailable``."""

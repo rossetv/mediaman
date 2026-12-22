@@ -130,6 +130,11 @@ class _Grab:
     speed: int = 0
     #: A person asked for this very download.
     asked: bool = False
+    finishing: bool = False
+
+    @property
+    def stoppable(self) -> bool:
+        return self.status is not QueueStatus.IMPORTING or self.finishing
 
     @property
     def slots(self) -> tuple[Slot, ...]:
@@ -241,6 +246,12 @@ class FakeEngine:
         """The download finished and its import began."""
         grab = self._download(ref)
         grab.status, grab.remaining, grab.speed = QueueStatus.IMPORTING, 0, 0
+        grab.finishing = False
+
+    def unpacking(self, ref: str) -> None:
+        """All of it is fetched, and the download client is repairing or unpacking it."""
+        self.downloaded(ref)
+        self._grabs[ref].finishing = True
 
     def hold(self, ref: str, reason: str) -> None:
         grab = self._download(ref)
@@ -448,6 +459,7 @@ class FakeEngine:
                 and any(s in self._titles[grab.release.key].files for s in grab.slots),
                 attention=grab.attention,
                 asked=grab.asked,
+                finishing=grab.finishing,
             )
             for grab in grabs.values()
         ]
@@ -573,13 +585,17 @@ class FakeEngine:
         del self._grabs[ref]
         self._emit(EventKind.CANCELLED, grab, reason="cancelled")
 
-    def retry(self, ref: str) -> str | None:
+    def retry(self, ref: str, *, fetch_next: bool = True) -> str | None:
         self._answering()
         grab = self._stoppable(ref)
         del self._grabs[ref]
         key = grab.release.key
-        self._block_release(grab.release, "tried another release")
+        self._block_release(
+            grab.release, "tried another release" if fetch_next else "stopped by request"
+        )
         self._emit(EventKind.CANCELLED, grab, reason="tried again with another release")
+        if not fetch_next:
+            return None
         if grab.replace_existing:
             started = [
                 self._start(r, replace_existing=True, asked=True) for r in self._replacements(grab)
@@ -689,7 +705,7 @@ class FakeEngine:
         if not wanted:
             tracked.unwanted |= episodes
             for ref, grab in list(self._grabs.items()):
-                if grab.release.key != key or grab.status is QueueStatus.IMPORTING:
+                if grab.release.key != key or not grab.stoppable:
                     continue
                 if set(grab.slots) & episodes and all(
                     not self._wants(tracked, s) for s in grab.slots if s is not None
@@ -778,7 +794,7 @@ class FakeEngine:
 
     def _stoppable(self, ref: str) -> _Grab:
         grab = self._download(ref)
-        if grab.status is QueueStatus.IMPORTING:
+        if not grab.stoppable:
             raise AlreadyImporting(f"{ref} is being imported")
         return grab
 
@@ -972,7 +988,7 @@ class FakeEngine:
             if grab.release.key == key and any(_unit(s) in units for s in grab.slots):
                 del self._kept[ref]
         for ref, grab in list(self._grabs.items()):
-            if grab.release.key != key or grab.status is QueueStatus.IMPORTING:
+            if grab.release.key != key or not grab.stoppable:
                 continue
             if any(_unit(s) in units for s in grab.slots):
                 del self._grabs[ref]

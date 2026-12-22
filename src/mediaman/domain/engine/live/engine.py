@@ -36,6 +36,7 @@ from mediaman.domain.engine.clients.base import DownloadClientError, DownloadJob
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.importing.run import KEPT_SQL
+from mediaman.domain.engine.importing.watcher import MISSING, REMOVED_BEFORE_IMPORT
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.library.wanted import (
     _EPISODES_FROM,
@@ -357,7 +358,7 @@ class LiveEngine:
             mapper=self._parts.mapper,
         )
 
-    def retry(self, ref: str) -> str | None:
+    def retry(self, ref: str, *, fetch_next: bool = True) -> str | None:
         # The download client may be slow, so the old job is removed by the search that fetches
         # the next one, before it does. Were this process to stop first, the watcher removes it.
         removals: list[actions.Removal] = []
@@ -373,8 +374,9 @@ class LiveEngine:
             now=self._clock(),
             client=self._client(),
             mapper=self._parts.mapper,
-            next_release=next_release,
-            later=removals.append,
+            next_release=next_release if fetch_next else None,
+            # With no search to follow, the old job is removed at once.
+            later=removals.append if fetch_next else None,
         )
         # The next one is fetched in the background: it has no ref yet.
         return None
@@ -512,12 +514,14 @@ class LiveEngine:
             size = g["size_bytes"] or 0
             job = jobs.get(g["tracking_id"])
             held = episodes[g["id"]]
+            status = self._status(g, job)
             items.append(
                 QueueItem(
                     ref=g["tracking_id"],
                     key=key,
                     title=name,
-                    status=self._status(g, job),
+                    status=status,
+                    finishing=status is QueueStatus.IMPORTING and bool(job and job.finishing),
                     episodes=tuple(e for e, _ in held),
                     episode_titles=tuple(t for _, t in held),
                     release_name=g["release_title"],
@@ -769,8 +773,15 @@ def _not_rekeyed(conn: sqlite3.Connection) -> list[str]:
 
 
 def _remaining(grab: sqlite3.Row, job: DownloadJob | None) -> int:
-    """What is left to fetch: nothing once downloaded, and all of it before the client says."""
+    """What is left to fetch: nothing once downloaded, and all of it before the client says. A
+    download held with no job in the queue had finished, unless it is its files that are gone."""
     if grab["state"] in ("completed", "importing"):
+        return 0
+    if (
+        grab["state"] == "held"
+        and job is None
+        and grab["last_error"] not in (MISSING, REMOVED_BEFORE_IMPORT)
+    ):
         return 0
     return (grab["size_bytes"] or 0) if job is None else job.remaining_bytes
 
