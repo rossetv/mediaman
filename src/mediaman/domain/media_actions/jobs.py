@@ -157,6 +157,7 @@ def other_copy_rows(
         said = "" if key in listed else _other_copy(conn, key, replacing=True)
         if not said:
             continue
+        listed.add(key)  # one row a title, however many of its replacements were asked again
         media = "movie" if key.kind == "movie" else "series"
         row = build_item(
             dl_id=f"engine:replace-{key.kind}-{key.tmdb_id}",

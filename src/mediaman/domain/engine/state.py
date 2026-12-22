@@ -401,16 +401,22 @@ def cancel_grab(conn: sqlite3.Connection, grab_id: int, now: str, *, error: str)
 
 def replacements_asked_again(conn: sqlite3.Connection, since: str) -> list[sqlite3.Row]:
     """The titles (kind, tmdb_id, title) whose replacement of a file a person had another copy
-    looked for, at or after *since*, with no grab of theirs since that got to the client."""
+    looked for, at or after *since*: while the movie or an episode it was for still has a file,
+    and no grab of those since got to the client."""
     return conn.execute(
         "SELECT g.kind, t.tmdb_id, t.title FROM engine_grabs g JOIN ("
         " SELECT 'movie' AS kind, id, tmdb_id, title FROM engine_movies UNION ALL"
         " SELECT 'tv', id, tmdb_id, title FROM engine_series"
         ") t ON t.kind = g.kind AND t.id = g.title_id"
         " WHERE g.state = 'cancelled' AND g.origin = 'upgrade' AND g.last_error = ?"
-        " AND g.state_since >= ? AND NOT EXISTS (SELECT 1 FROM engine_grabs n"
-        " WHERE n.kind = g.kind AND n.title_id = g.title_id AND n.id > g.id"
-        " AND n.state != 'failed')",
+        " AND g.state_since >= ? AND EXISTS (SELECT 1 FROM engine_grab_items i"
+        " LEFT JOIN engine_movies m ON m.id = i.movie_id"
+        " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
+        " WHERE i.grab_id = g.id AND COALESCE(m.file_id, e.file_id) IS NOT NULL)"
+        " AND NOT EXISTS (SELECT 1 FROM engine_grab_items i"
+        " JOIN engine_grab_items j ON j.episode_id = i.episode_id OR j.movie_id = i.movie_id"
+        " JOIN engine_grabs n ON n.id = j.grab_id"
+        " WHERE i.grab_id = g.id AND n.id > g.id AND n.state != 'failed')",
         (TRIED_ANOTHER, since),
     ).fetchall()
 
