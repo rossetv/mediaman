@@ -81,6 +81,7 @@ SEARCH_EVERY_S = 60.0
 QUEUE_EVERY_S = 300.0
 REFRESH_EVERY_S = 300.0
 SETTINGS_EVERY_S = 300.0
+LEFTOVERS_EVERY_S = 60.0
 LIBRARIES_EVERY_S = 300.0
 PRUNE_EVERY_S = 3600.0
 #: The anime list fetches itself only when a week old, so a daily ask is enough.
@@ -139,6 +140,10 @@ class RuntimeParts:
     categories: Mapping[str, str] = field(default_factory=lambda: DEFAULT_CATEGORIES)
     reload_indexers: Callable[[], None] = _nothing
     reread_tmdb: Callable[[], None] = _nothing
+    #: The indexers' failures, rests and counts, as the searches keep them.
+    indexer_status: IndexerStatusService = field(
+        default_factory=lambda: IndexerStatusService(DbStatusStore())
+    )
 
 
 class _Stopped(Exception):
@@ -188,6 +193,8 @@ class Runtime:
         # The settings routes and the ticker both bring the indexers up to date.
         self._reload_lock = threading.Lock()
         self._tmdb_token = ""
+        # A title added and the refresh job both take up a newly saved TMDB token.
+        self._tmdb_lock = threading.Lock()
         #: The metadata clients, one set for the run: the refresh job and the facade share it.
         self.sources = RefreshSources(
             tmdb=None, tvmaze=TvmazeClient(), xem=XemClient(), anime=AnimeLists(data_dir)
@@ -331,6 +338,14 @@ class Runtime:
             daemon=True,
         )
         self._launch(leftovers.start, lambda: None)
+
+        def test_leftovers() -> None:
+            # What a test could not remove from NZBGet while it did not answer.
+            if test_run.cleanup_due() and (now := saved.setup() if mode == "on" else None):
+                test_run.retry_cleanup(
+                    self._data_dir, now.client, now.mapper, media_roots(self._connect())
+                )
+
         if mode == "on":
             # Before any search: it says which libraries are there.
             self.ticker.register(
@@ -339,6 +354,7 @@ class Runtime:
                 lambda: presence.note_seen(self._connect(), mark_root),
             )
         self._register_jobs(runner, reload_indexers)
+        self.ticker.register("test-leftovers", LEFTOVERS_EVERY_S, test_leftovers)
         self._launch(self.ticker.start, lambda: self.ticker.stop(timeout=2))
         return RuntimeParts(
             mode=mode,
@@ -352,6 +368,7 @@ class Runtime:
             slots=slots,
             categories=categories,
             reload_indexers=reload_indexers,
+            indexer_status=status,
             reread_tmdb=lambda: self._read_tmdb(self._connect()),
         )
 
@@ -447,12 +464,14 @@ class Runtime:
 
     def _read_tmdb(self, conn: sqlite3.Connection) -> None:
         """Make the TMDB client again when the saved token has changed; none once cleared."""
-        token = get_string_setting(
-            conn, "tmdb_read_token", secret_key=self._secret_key, default=""
-        ).strip()
-        if token != self._tmdb_token:
-            self._tmdb_token = token
-            self.sources.tmdb = TmdbMetadataClient(token) if token else None
+        # Held over the read too, so a caller never passes on a token whose client is not yet in.
+        with self._tmdb_lock:
+            token = get_string_setting(
+                conn, "tmdb_read_token", secret_key=self._secret_key, default=""
+            ).strip()
+            if token != self._tmdb_token:
+                self.sources.tmdb = TmdbMetadataClient(token) if token else None
+                self._tmdb_token = token
 
     def _retry_soon(self, unit: Unit) -> None:
         """Grab the next release for a failed download on a thread of its own, since the

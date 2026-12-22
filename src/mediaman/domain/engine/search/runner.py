@@ -54,8 +54,6 @@ from datetime import UTC, datetime, timedelta
 
 from mediaman.domain.engine import failures, shadow, state
 from mediaman.domain.engine.api import (
-    DAILY_LIMIT,
-    INDEXER_DOWN,
     DailyLimitUsed,
     EngineUnavailable,
     EpisodeRef,
@@ -85,7 +83,6 @@ from mediaman.domain.engine.decide.types import (
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.grabber import Grabber, HeldBack, LibraryAway, WaitingFull
-from mediaman.domain.engine.indexers.newznab import plain_failure
 from mediaman.domain.engine.indexers.search import (
     REFUSED,
     UNSENT,
@@ -99,6 +96,7 @@ from mediaman.domain.engine.indexers.search import (
 )
 from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.release.quality import UNKNOWN
+from mediaman.domain.engine.release.upgrade import gives_up_language
 from mediaman.domain.engine.search import turned_down, wishes
 from mediaman.domain.engine.search.context import (
     NoProfile,
@@ -107,10 +105,11 @@ from mediaman.domain.engine.search.context import (
     load_context,
     unit_for,
 )
-from mediaman.domain.engine.search.further import Further
+from mediaman.domain.engine.search.further import MAX_MORE, MORE_FOR_ROOM, Further
 from mediaman.domain.engine.search.queries import (
     episode_queries,
     movie_query,
+    other_name_queries,
     searched_episodes,
     season_queries,
     yearless_movie_query,
@@ -134,6 +133,9 @@ FURTHER_S = 3.0
 #: Of this many searches of a title nobody waits for, the first two look further, and only the
 #: second by the name: most titles are found without, or by nobody.
 FURTHER_EVERY = 4
+#: How long after its last turn a title of a long backlog is asked for by a name again; about as
+#: long as its searches are remembered.
+NAME_AGAIN = planner.JOB_KEPT_FOR
 #: A press starts no new grab once it has been grabbing this long; see ``FETCH_BUDGET_S``.
 GRAB_BUDGET_S = 4.0
 #: Pressed searches run side by side, up to this many; the queries come most useful first, and
@@ -427,13 +429,17 @@ class SearchRunner:
             if not episodes:
                 return "nothing_wanted"
             requests = episode_queries(ctx, episodes)
-        kept_out = self._out_of_turn() if job["reason"] in _SPREAD else frozenset[int]()
+        # Titles may have gone for this: it is asked for every way it can have been found.
+        roomy = wishes.with_room_now(conn, unit, job["id"])
+        spread = job["reason"] in _SPREAD and not roomy
+        kept_out = self._out_of_turn() if spread else frozenset[int]()
         found, left_out = self._search(requests, pressed=asked, kept_out=kept_out), False
         if found.answered:
             searches = search_state.search_progress(conn, unit).searches
             found, left_out = self._look_further(
                 conn, found, ctx, aired, episodes, replacing=replacing, asked=asked,
                 searches=searches, parts=job["reason"] == "press" and engine_mode() == "on",
+                backlog=job["reason"] == "backlog", roomy=roomy,
             )  # fmt: skip
             if again := self._beside_its_year(conn, found.hits, ctx, aired):
                 # Unanswered, it leaves the film not fully looked for, which is not "nothing found".
@@ -499,7 +505,7 @@ class SearchRunner:
             tried = [v for v in tried if not self._deleted(conn, v.candidate, ctx)]
         # What only want of room kept out is kept for longer: room is made for it, where what is
         # taken before it is held for room too.
-        short = _short_of_room(tried, ctx, aired, now)
+        short = _short_of_room(conn, tried, ctx, aired, now)
         self._record(
             conn,
             job["id"],
@@ -782,8 +788,8 @@ class SearchRunner:
     ) -> bool:
         """Whether the engine grabs the verdict's release: by the normal rules, where the
         files of *replacing* count as absent unless the release is a step down from them:
-        a lower quality, or the same with a lower revision or language score. A file whose
-        quality cannot be ranked stays."""
+        a lower quality, the same with a lower revision or language score, or one that gives up
+        the preferred language. A file whose quality cannot be ranked stays."""
         if verdict.accepted:
             return True
         candidate = verdict.candidate
@@ -803,6 +809,7 @@ class SearchRunner:
                 or offered is None
                 or there is None
                 or offered < there
+                or gives_up_language(file, score)
                 or (offered == there and (candidate.revision < file.revision or score < file.score))
             ):
                 kept[slot] = file
@@ -1114,25 +1121,38 @@ class SearchRunner:
         replacing: frozenset[int] = frozenset(),
         searches: int = 0,
         parts: bool = False,
+        backlog: bool = False,
+        roomy: frozenset[int] = frozenset(),
     ) -> tuple[_Found, bool]:
         """*found* with what further queries bring for what has no file and no release to take
         yet: of *episodes*, or the film. Better copies of files there are not looked for further.
 
         A search a person waits for keeps to about its own time. With *parts* it stops as soon
-        as there is anything to take, and the second value says whether there was more to ask."""
-        turn = searches % FURTHER_EVERY
+        as there is anything to take, and the second value says whether there was more to ask.
+        For any of *roomy*, found before and with room only now, every way is asked at once."""
         slots = {e.id for e in episodes} if ctx.unit.kind == "tv" else {ctx.unit.title_id}
         needed = {
             s
             for s in slots
             if s not in ctx.awaiting_xem and (s not in ctx.standings or s in replacing)
         }
-        if not needed or not (asked or searches <= 1 or turn in (1, 2)):
+        if not needed:
+            return found, False
+        turn = searches % FURTHER_EVERY
+        if roomy := roomy & needed:
+            needed = set(roomy)
+        own = other = asked or bool(roomy)
+        if not own:
+            own, other = self._by_name(conn, ctx, episodes, turn, backlog=backlog)
+        if not (own or other or searches <= 1 or turn == 1):
             return found, False
         there = _file_sources(conn, ctx.unit) if replacing else set()
         ends = max(found.ends, time.monotonic() + FURTHER_S)
         first = SearchResult(found.hits, found.outcomes)
-        plan = Further(ctx, found.calls, first, turn=searches, names=asked or turn == 2)
+        plan = Further(
+            ctx, found.calls, first, turn=searches, names=own, other_names=other,
+            most=MORE_FOR_ROOM if roomy else MAX_MORE,
+        )  # fmt: skip
         fresh = found.hits
         while plan.calls([e for e in episodes if e.id in needed]):
             takes = {
@@ -1164,26 +1184,38 @@ class SearchRunner:
             )
         return found, False
 
+    def _by_name(
+        self,
+        conn: sqlite3.Connection,
+        ctx: TitleContext,
+        episodes: Sequence[Episode],
+        turn: int,
+        *,
+        backlog: bool,
+    ) -> tuple[bool, bool]:
+        """Whether a search nobody waits for asks by the title's own name, and by its other one.
+
+        The backlog asks by them in turns, never by both, so that new episodes keep their share
+        of the day. A long backlog comes back to a title so seldom that its searches are
+        forgotten before they count up to a turn: then it has one ``NAME_AGAIN`` after its last."""
+        due = turn == 2
+        if not backlog or not other_name_queries(ctx, episodes):
+            return due, False
+        last = search_state.last_by_name(conn, ctx.unit)
+        now = self._clock()
+        if not (due or last is None or now - last[0] >= NAME_AGAIN):
+            return False, False
+        # A first search only starts the count, after which the title's own name comes first.
+        asks = due or last is not None
+        other = last is not None and not last[1]
+        search_state.note_by_name(conn, ctx.unit, now.isoformat(), other=other or not asks)
+        return asks and not other, other
+
     @staticmethod
     def _deleted(conn: sqlite3.Connection, candidate: Candidate, ctx: TitleContext) -> bool:
         """Whether a person deleted the release in the download client: only a press takes it."""
         unit = ctx.unit
         return failures.deleted_by_hand(conn, unit.kind, unit.title_id, candidate.name)
-
-    def problems(self) -> list[str]:
-        """Each indexer not asked for now, after failing or at a daily limit, in plain words
-        for an admin."""
-        now = self._clock()
-        found = []
-        for slot in self._indexers:
-            if used := self._used_up(slot):
-                found.append(DAILY_LIMIT.format(name=slot.name, what=used))
-                continue
-            status = self._status.get(slot.id)
-            if status.disabled_until is not None and status.disabled_until > now:
-                why = plain_failure(status.last_failure_reason or "it failed")
-                found.append(INDEXER_DOWN.format(name=slot.name, why=why))
-        return found
 
     def _used_up(self, slot: IndexerSlot, *, pressed: bool = True) -> str | None:
         return self._status.used_up(
@@ -1470,10 +1502,14 @@ def _only_unnamed_packs(
 
 
 def _short_of_room(
-    verdicts: Iterable[Verdict], ctx: TitleContext, aired: frozenset[int], now: datetime
+    conn: sqlite3.Connection,
+    verdicts: Iterable[Verdict],
+    ctx: TitleContext,
+    aired: frozenset[int],
+    now: datetime,
 ) -> list[Candidate]:
-    """What the search would take of what is out and missing, were there room: what takes the place of a
-    file only where nothing else brings it."""
+    """What the search would take of what is out and missing, were there room: what takes the place
+    of a file, be it another show's, only where nothing else brings it."""
     found = [
         v.candidate
         for v in verdicts
@@ -1484,7 +1520,9 @@ def _short_of_room(
             for s in _slots(v.candidate, ctx)
         )
     ]
-    fills = [c for c in found if ctx.standings.keys().isdisjoint(_slots(c, ctx))]
+    others = allowance.with_another_shows_file(conn, {i for c in found for i in c.episode_ids})
+    there = ctx.standings.keys() | others
+    fills = [c for c in found if there.isdisjoint(_slots(c, ctx))]
     return best_set(rank(fills or found, ctx, now=now), ctx)
 
 

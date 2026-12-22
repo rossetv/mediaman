@@ -2,20 +2,24 @@ from __future__ import annotations
 
 import base64
 import json
+import socket
 
 import pytest
 import requests
 from urllib3.exceptions import MaxRetryError, NewConnectionError
 
 from mediaman.domain.engine.clients.base import (
+    DownloadAddressError,
     DownloadClientError,
     DownloadJob,
+    DownloadLoginError,
     DownloadNoAnswerError,
     DownloadNoMatchError,
     DownloadRefusedError,
     JobStatus,
 )
 from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetConfig
+from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.http.client import _core as http_core
 
 
@@ -590,6 +594,84 @@ class TestConfigAndTest:
         fake_http.default(fake_response(json_data={"error": {"message": "denied"}}))
         with pytest.raises(DownloadClientError):
             client.version()
+
+
+def test_categories_end_at_the_first_number_with_no_line_as_nzbget_reads_them(client, rpc):
+    rpc.results["config"] = [
+        {"Name": "Category1.DestDir", "Value": "/unnamed"},
+        {"Name": "Category2.Name", "Value": "tv"},
+        {"Name": "Category4.Name", "Value": "never-read"},
+    ]
+    assert [c.name for c in client.categories()] == ["tv"]
+
+
+@pytest.mark.parametrize(
+    ("values", "restricted"), [(["secret-value", "30"], False), (["***", "30"], True)]
+)
+def test_the_settings_read_keeps_no_value_but_tells_a_restricted_login(
+    client, rpc, values, restricted
+):
+    rpc.results["config"] = [
+        {"Name": "ControlPassword", "Value": values[0]},
+        {"Name": "KeepHistory", "Value": values[1]},
+    ]
+    settings = client.settings()
+    assert (settings.history_days, settings.restricted) == (30, restricted)
+    assert "secret-value" not in repr(settings)
+
+
+@pytest.mark.parametrize(
+    ("value", "renames"),
+    [("yes", True), ("On", True), ("no", False), ("OFF", False), (None, False)],
+)
+def test_the_renaming_after_unpacking_is_read_as_nzbget_reads_it(client, rpc, value, renames):
+    options = [] if value is None else [{"Name": "RenameAfterUnpack", "Value": value}]
+    rpc.results["config"] = options
+    assert client.settings().renames is renames
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_a_login_turned_away_is_told_from_a_client_that_does_not_answer(
+    client, fake_http, fake_response, status
+):
+    fake_http.default(fake_response(status=status))
+    with pytest.raises(DownloadLoginError) as refused:
+        client.downloads_paused()
+    assert not refused.value.add_only
+
+
+def test_a_call_an_add_only_login_may_not_make_says_so(client, fake_http, fake_response):
+    fake_http.default(fake_response(json_data={"error": {"message": "Access denied"}}))
+    with pytest.raises(DownloadLoginError) as refused:
+        client.downloads_paused()
+    assert refused.value.add_only
+
+
+@pytest.mark.parametrize(("found", "what"), [(False, "name"), (True, "refused")])
+def test_an_address_nothing_may_be_sent_to_says_which_way(client, monkeypatch, found, what):
+    def refuse(*_args, **_kwargs):
+        raise SafeHTTPError(0, "refused by SSRF guard", "nzbget.example.invalid/jsonrpc")
+
+    def look_up(*_args, **_kwargs):
+        if not found:
+            raise OSError("no such name")
+        return []
+
+    monkeypatch.setattr(client._http, "post", refuse)
+    monkeypatch.setattr(socket, "getaddrinfo", look_up)
+    with pytest.raises(DownloadAddressError) as refused:
+        client.version()
+    assert refused.value.what == what
+
+
+@pytest.mark.parametrize("method", ["keep_history_days", "version"])
+def test_an_error_reply_to_a_read_of_the_settings_is_not_quoted(
+    client, fake_http, fake_response, method
+):
+    fake_http.default(fake_response(status=400, text="ControlPassword=secret-value"))
+    with pytest.raises(DownloadClientError) as failed:
+        getattr(client, method)()
+    assert ("secret-value" in str(failed.value)) is (method == "version")
 
 
 @pytest.mark.parametrize(

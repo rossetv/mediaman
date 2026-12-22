@@ -237,15 +237,15 @@ In NZBGet:
 
 - **Login.** The control or restricted login, not the add-only one.
 - **KeepHistory** above 0, and unpacking on.
-- **Categories.** `mm-movies`, `mm-tv` and, for anime, `mm-anime`, or your own names given on the download client, each with its `DestDir` inside that library's folder, at `.mediaman-incoming/<category>`: for example `/media/films/.mediaman-incoming/mm-movies`.
+- **RenameAfterUnpack** off, or a season pack can lose episodes. On NZBGet 25.4 or newer, Settings → Downloading offers to switch it off.
+- **Categories.** `mm-movies`, `mm-tv` and, for anime, `mm-anime`, or your own names, set for each kind of library under Settings → Downloading, each with its `DestDir` inside that library's folder, at `.mediaman-incoming/<category>`: for example `/media/films/.mediaman-incoming/mm-movies`. On NZBGet 25.4 or newer, that page can add missing ones for you.
 
 NZBGet and mediaman see the library folders under the same paths, and user 1000 can write in them and in what NZBGet puts there. Downloads are then renamed into place, not copied. If NZBGet must see them elsewhere, give both paths under Settings → Quality & Files → Finished downloads.
 
 Then, in Settings:
 
-1. **Download clients**: add NZBGet with its categories and press Test, unless you already did on the setup step Downloads. The storage panel's Activity tab reads it too.
-2. **Indexers**: add each Newznab indexer's URL and API key. Priority 1 is searched first. Type an expiry date and mediaman emails the admins 30, 14 and 7 days before it, once [email is set up](#email).
-3. **Quality & Files**: open each Plex library and set the folder its new titles go in, the lowest and highest quality worth having, and where upgrades stop. Language, file sizes and refused words are optional. Nothing downloads for a library until it is set up.
+1. **Downloading**: connect NZBGet, unless you did on the setup step Downloads (the storage panel's Activity tab reads it too), and add each Newznab indexer by its URL and API key. Give an indexer its expiry date and mediaman emails the admins 30, 14 and 7 days before it, once [email is set up](#email). **Try a real download** on the same page proves the whole way.
+2. **Quality & Files**: open each Plex library and set the folder its new titles go in, the lowest and highest quality worth having, and where upgrades stop. Language, file sizes and refused words are optional. Nothing downloads for a library until it is set up.
 
 ## Moving from Sonarr or Radarr
 
@@ -538,7 +538,7 @@ With `HTTPS_PROXY` set, list Plex and NZBGet in `NO_PROXY`. SMTP connects direct
 | Signing in brings the sign-in page back | The cookie needs https: see [Sign in](#sign-in) |
 | Every request is refused | `MEDIAMAN_ALLOWED_HOSTS` does not hold the name you use |
 | `/readyz` answers 503 | The key is not this database's, or the scheduler has not started |
-| Nothing downloads | No TMDB token, indexer or NZBGet (press their Test buttons), or a library not set up under Quality & Files |
+| Nothing downloads | No TMDB token, indexer or NZBGet (Settings → Downloading says which), or a library not set up under Quality & Files |
 | Nothing is evicted | `MEDIAMAN_DELETE_ROOTS` unset; no library folder under Libraries & Paths; a folder refused (the log says which); Automatic eviction Off; or no title can be downloaded again |
 | The video stalls behind a proxy | It buffers: see [Https](#https-and-a-reverse-proxy) |
 | One person's wrong passwords stop every device signing in, and the log says every client comes from one address | All devices arrive as that address. If it is your proxy, put it in `MEDIAMAN_TRUSTED_PROXIES`; with no proxy and a container on a bridge network, run it with `network_mode: host` |

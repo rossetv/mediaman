@@ -18,11 +18,19 @@ there is ``EXISTING_FILE``: everything else stops a grab with ``replace_existing
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 
-from mediaman.domain.engine.api import RejectionKind
+from mediaman.domain.engine.api import Kind, RejectionKind
 from mediaman.domain.engine.decide.candidate import ids_agree, imdb_number
 from mediaman.domain.engine.decide.rank import name_key
-from mediaman.domain.engine.decide.types import Candidate, Reason, Refusal, TitleContext, Verdict
+from mediaman.domain.engine.decide.types import (
+    Candidate,
+    KnownName,
+    Reason,
+    Refusal,
+    TitleContext,
+    Verdict,
+)
 from mediaman.domain.engine.decide.whose import length_would_tell
 from mediaman.domain.engine.release.parse_movie import ParsedMovie, normalise_title
 from mediaman.domain.engine.release.parse_tv import normalize_title
@@ -36,7 +44,7 @@ _MB = 1024 * 1024
 SAMPLE_MAX_BYTES = 70 * _MB
 #: What must stay free on the disk once the release has landed.
 MIN_FREE_AFTER_BYTES = 100 * _MB
-_EARLIEST_YEAR = 1800
+EARLIEST_YEAR = 1800
 # Sonarr's and Radarr's raw disc names, and the disc tags their TV quality parser does not read.
 _RAW_DISC = (
     re.compile(r"dis[ck][-_. ]\d+[-_. ](?:(?:480|720|1080|2160)[ip][-_. ])?Blu-?ray", re.I),
@@ -76,6 +84,17 @@ def evaluate(
     if free_bytes is not None and free_bytes - candidate.size_bytes < MIN_FREE_AFTER_BYTES:
         found.append(Refusal(_PROFILE, "not enough free space to import it", Reason.NO_SPACE))
     return Verdict(candidate, tuple(found))
+
+
+def faults(candidate: Candidate) -> list[Refusal]:
+    """What refuses the release for any title and profile: a raw disc, a copy that is not the
+    picture asked for, a sample."""
+    unfit = candidate.parsed.unfit
+    return [
+        *_raw_disc(candidate),
+        *([Refusal(_PROFILE, unfit, Reason.UNFIT)] if unfit else []),
+        *_sample(candidate),
+    ]
 
 
 def _slots(candidate: Candidate, ctx: TitleContext) -> tuple[int, ...]:
@@ -129,8 +148,30 @@ def year_fits(
     )
 
 
+def names_meant(
+    found: Iterable[KnownName], kind: Kind, year: int, season: int | None
+) -> set[KnownName]:
+    """Of the names *found* under the name of a release, those it can mean by its *year* (0 for
+    none) and *season*. It is of a title for certain only where all of them are that title's."""
+    found = {n for n in found if n.season is None or n.season == season}
+    named = {n for n in found if year < EARLIEST_YEAR or n.year is None or n.year == year}
+    # No title of that year: a film may be posted a year off, which the decision rules on.
+    return named or {n for n in found if kind == "movie" and n.year and abs(n.year - year) == 1}
+
+
+def _is_anothers(alias: str, ctx: TitleContext, year: int, season: int | None) -> bool:
+    """Whether a release of that name may be another title's of the library."""
+    others = ctx.shared.get(alias)
+    if not others:
+        return False
+    ours = KnownName(ctx.unit.kind, ctx.unit.title_id, ctx.year)
+    meant = names_meant({ours, *others}, ctx.unit.kind, year, season)
+    return {n.title_id for n in meant} != {ours.title_id}
+
+
 def _title_matches(candidate: Candidate, ctx: TitleContext) -> bool:
     parsed = candidate.parsed
+    season = None
     if parsed.movie is not None:
         normalise = normalise_title
         titles = (parsed.movie.title, *parsed.movie.alternative_titles)
@@ -139,19 +180,23 @@ def _title_matches(candidate: Candidate, ctx: TitleContext) -> bool:
         normalise = normalize_title
         titles = (parsed.series.title,)
         year = parsed.series.year or 0
+        if len(parsed.series.seasons) == 1:
+            season = parsed.series.seasons[0]
     else:
         return False
+    by_id = parsed.movie is not None and _names_the_film(parsed.movie, ctx)
     if (
-        year >= _EARLIEST_YEAR
+        year >= EARLIEST_YEAR
         and ctx.year
         and not year_fits(year, ctx.year, ctx.release_years, ctx.namesake_years)
-        and not (parsed.movie is not None and _names_the_film(parsed.movie, ctx))
+        and not by_id
     ):
         return False
-    known = {normalise(n) for n in (*ctx.names, *ctx.aliases)} - {""}
+    aliases = (a for a in ctx.aliases if by_id or not _is_anothers(a, ctx, year, season))
+    known = {normalise(n) for n in (*ctx.names, *aliases)} - {""}
     offered = {normalise(t) for t in titles} - {""}
     # A title known with its year in it ("Example Show (2019)") is named that way too.
-    if year >= _EARLIEST_YEAR:
+    if year >= EARLIEST_YEAR:
         offered |= {t + str(year) for t in offered}
     return bool(known & offered)
 

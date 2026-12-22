@@ -12,15 +12,14 @@ import stat
 from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
-from mediaman.domain.engine.library import presence
-from mediaman.domain.engine.library.presence import has_titles as has_titles
 from mediaman.domain.library.scanner.repository.settings import read_delete_allowed_roots_setting
 from mediaman.platform.storage.deletion import Stamp, file_stamp
 from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.platform.storage.disk_usage import is_same_disk
 from mediaman.platform.storage.mounts import disk_key
+from mediaman.shared.evicted import has_titles as has_titles
 from mediaman.shared.settings_reader import get_setting
 from mediaman.shared.time import now_utc, parse_iso_utc
 
@@ -34,6 +33,9 @@ MOUNTS = "/proc/mounts"
 # Filesystems that spread one folder over several drives, so where a new file lands is
 # the pool's choice ("fuse." prefixes are dropped before the lookup).
 _POOLS = frozenset({"mergerfs", "shfs", "unionfs", "unionfs-fuse", "aufs", "mhddfs"})
+
+if TYPE_CHECKING:
+    from mediaman.domain.engine.library import presence
 
 
 class _Reading(NamedTuple):
@@ -254,6 +256,9 @@ def _read(folder: str) -> _Reading | str:
     """The disk behind *folder*, or why it cannot be trusted."""
     if not os.path.isdir(folder):
         return "the folder is missing"
+    # Imported where used: with downloads off the app loads no engine code as it starts.
+    from mediaman.domain.engine.library import presence
+
     try:
         look = presence.look(folder)
     except OSError:
@@ -334,6 +339,8 @@ def library_disks(conn: sqlite3.Connection) -> list[LibraryDisk]:
     # Devices cannot tell an unplugged volume's empty mount point from a folder eviction
     # emptied: the records can, for a title eviction took is marked as evicted while an
     # unplugged drive's titles are still there. The folder may be a link to where they are recorded.
+    from mediaman.domain.engine.library import presence
+
     for folder, found in list(readings.items()):
         if isinstance(found, _Reading) and presence.is_away(conn, folder, found.look):
             readings[folder] = "the folder is empty"

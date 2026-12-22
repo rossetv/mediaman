@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from mediaman.domain.engine import test_run
 from mediaman.domain.engine.clients.base import (
     DownloadClientError,
     DownloadJob,
+    DownloadLoginError,
     DownloadRefusedError,
     JobStatus,
 )
@@ -72,7 +74,7 @@ def _read(**fields):
         "MarkStatus": "NONE",
         "SuccessArticles": 100,
     } | fields
-    client._call_list = lambda *_a, **_k: [entry]
+    client.call_list = lambda *_a, **_k: [entry]
     return client.history()[0]
 
 
@@ -193,6 +195,46 @@ def test_the_picks_are_the_smallest_releases_of_the_title_that_are_under_the_cap
     assert pick_releases(hits[3:-1], "Example Show", "tv") == []
 
 
+@pytest.mark.parametrize(
+    ("kind", "refused", "film_or_episode"),
+    [
+        ("movie", "Example.Show.2019.Trailer.1080p.WEB.h264-GRP", "Example.Show.2019.720p.WEB-GRP"),
+        ("tv", "Example.Show.S01E02.SUBPACK.720p.WEB-GRP", SMALL),
+        ("tv", "Example.Show.S01E02.720p.WEB.h264-GRP.sample", SMALL),
+        ("tv", "Example.Show.S01.D01.COMPLETE.BLURAY-GRP", SMALL),
+        ("tv", "Example.Show.S01E01.Trailer.1080p.WEB-GRP", SMALL),
+        ("tv", "Example.Show.S01E01.Extras.1080p-GRP", SMALL),
+        ("tv", "Example.Show.S01E01.SRT", SMALL),
+        ("tv", "Example.Show.S01E01.VobSub.1080p.WEB-GRP", SMALL),
+        ("movie", "Example.Show.2019.English.Subtitles", "Example.Show.2019.720p.WEB-GRP"),
+        ("movie", "Example.Show.2019.SRT", "Example.Show.2019.720p.WEB-GRP"),
+        ("movie", "Example.Show.2019.VobSub-GRP", "Example.Show.2019.720p.WEB-GRP"),
+    ],
+)
+def test_what_no_search_would_take_is_not_picked(kind, refused, film_or_episode):
+    hits = [_hit(refused, 15 * MB), _hit(film_or_episode, 50 * MB)]
+    picked = [h.item.title for h in pick_releases(hits, "Example Show", kind)]
+    assert picked == [film_or_episode]
+
+
+def test_a_post_too_small_for_a_video_is_not_picked_whatever_quality_it_names():
+    hits = [
+        _hit("Example.Show.S01E01.1080p.WEB.h264-GRP", 9 * MB),
+        _hit("Example.Show.S01E02.1080p.WEB.h264-GRP", 10 * MB),
+    ]
+    picked = [h.item.title for h in pick_releases(hits, "Example Show", "tv")]
+    assert picked == ["Example.Show.S01E02.1080p.WEB.h264-GRP"]
+
+
+def test_a_large_sample_is_not_picked_nor_is_a_title_with_such_a_word_refused():
+    hits = [
+        _hit("Trailer.Sample.S01E01.Sample.1080p.WEB-GRP", 90 * MB),
+        _hit("Trailer.Sample.S01E02.1080p.WEB-GRP", 95 * MB),
+    ]
+    picked = [h.item.title for h in pick_releases(hits, "Trailer Sample", "tv")]
+    assert picked == ["Trailer.Sample.S01E02.1080p.WEB-GRP"]
+
+
 def test_a_run_imports_into_its_own_folder_then_removes_the_job_and_every_folder(
     download, work, monkeypatch
 ):
@@ -273,7 +315,7 @@ def test_a_failed_download_whose_folder_is_gone_cleans_up_without_a_problem(down
     run.run()
 
     step = run.status()["steps"][test_run.CLEAN]
-    assert step == {"name": "Clean up", "state": "ok", "text": "Removed the NZBGet job."}
+    assert step == {"name": "Clear it all away", "state": "ok", "text": "Removed the NZBGet job."}
     assert client.removed
 
 
@@ -287,7 +329,7 @@ def test_a_folder_mediaman_cannot_see_is_called_neither_there_nor_gone(tmp_path,
 
 
 def _releases(*sizes):
-    return [_item(f"Example.Show.S01E0{n}.720p.WEB.h264-GRP", n * MB) for n in sizes]
+    return [_item(f"Example.Show.S01E0{n}.720p.WEB.h264-GRP", 10 * n * MB) for n in sizes]
 
 
 def test_a_damaged_upload_is_cleaned_up_and_the_next_release_is_tried(download, work):
@@ -300,7 +342,7 @@ def test_a_damaged_upload_is_cleaned_up_and_the_next_release_is_tried(download, 
     assert client.added == [items[0].title, items[1].title]
     assert len({j.tracking_id for j in client.removed}) == 2
     found = run.status()["steps"][test_run.FIND]["text"]
-    assert "The first upload was damaged, trying another" in found and items[1].title in found
+    assert "The first upload was damaged, trying another: Example Show, S1 E" in found
 
 
 def test_after_three_damaged_uploads_the_run_says_another_title_may_work(download, work):
@@ -704,3 +746,168 @@ def test_a_test_started_while_the_start_still_clears_waits_before_it_sends(
         clearing.join(5)
     running.join(5)
     assert client.added == [SMALL]
+
+
+def test_a_finished_run_says_what_it_found_how_long_it_took_and_tells_its_end(download, work):
+    now = [100.0]
+    ended = []
+    run = TestRun(
+        _setup(_Nzbget(download), work),
+        clock=lambda: now[0],
+        sleep=lambda s: now.__setitem__(0, now[0] + s),
+        on_end=lambda done: ended.append(done.status()),
+    )
+    now[0] += 160
+    run.run()
+
+    status = run.status()
+    assert status["found"] == {
+        "title": "Example Show",
+        "season": 1,
+        "episode": 1,
+        "size_bytes": 50 * MB,
+        "indexer": "Example indexer",
+    }
+    assert (status["code"], status["tries"], status["seconds"], status["done"]) == (
+        None,
+        1,
+        160,
+        None,
+    )
+    assert ended == [status]
+
+
+def test_a_download_under_way_says_how_far_it_is(download, work):
+    seen = []
+    client = _Nzbget(download, finish=False)
+    now = [0.0]
+
+    def sleep(seconds):
+        seen.append(run.status()["done"])
+        now[0] += seconds
+
+    run = TestRun(_setup(client, work), clock=lambda: now[0], sleep=sleep, timeout_s=5)
+    run.run()
+
+    assert seen[0] == 0.0 and run.status()["code"] == "too_long"
+
+
+@pytest.mark.parametrize(
+    ("bad", "code"),
+    [
+        ({n: {**HEALTH, "SuccessArticles": 0} for n in range(3)}, "news_server"),
+        (dict.fromkeys(range(3), HEALTH), "bad_uploads"),
+        ({0: {"UnpackStatus": "SPACE"}}, "disk_full"),
+        ({0: {"MoveStatus": "FAILURE"}}, "not_moved"),
+    ],
+)
+def test_why_a_run_did_not_work_is_told_by_its_code(download, work, bad, code):
+    items = _releases(1, 2, 3)
+    client = _Nzbget(download, bad={items[n].title: fields for n, fields in bad.items()})
+    run = TestRun(_setup(client, work, items=items))
+    run.run()
+
+    assert run.status()["code"] == code, _texts(run)
+
+
+def test_nothing_small_and_files_left_behind_have_codes_of_their_own(download, work, tmp_path):
+    empty = TestRun(_setup(_Nzbget(download), work, items=[_item(SMALL, SIZE_CAP * 2)]))
+    empty.run()
+    left = TestRun(_setup(_Nzbget(download), work, roots=[str(tmp_path / "nzbget")]))
+    left.run()
+
+    assert (empty.status()["code"], left.status()["code"]) == ("nothing_small", "left_behind")
+
+
+def test_a_refused_login_is_said_and_not_told_as_nzbget_not_answering(download, work):
+    class _Refuses(_Nzbget):
+        def add_nzb(self, *args):
+            raise DownloadLoginError("401")
+
+    run = TestRun(_setup(_Refuses(download), work))
+    run.run()
+
+    text = run.status()["steps"][test_run.SEND]["text"]
+    assert "login" in text and "reached" not in text
+    assert run.status()["code"] == "other"
+
+
+class _Away(_Nzbget):
+    """An NZBGet that will not give up a job while *fault* is set."""
+
+    fault: Exception | None = DownloadClientError("connection refused")
+
+    def remove(self, job):
+        if self.fault:
+            raise self.fault
+        super().remove(job)
+
+
+def _left(download, work, now):
+    """A run whose job NZBGet would not give up, at *now*."""
+    client = _Away(download)
+    TestRun(_setup(client, work), clock=lambda: now[0]).run()
+    return client
+
+
+def _retry(client, work, now):
+    roots = [str(work.parent / "library")]
+    test_run.retry_cleanup(str(work), client, PathMapper([]), roots, clock=lambda: now[0])
+
+
+def test_a_job_a_run_left_is_tried_again_ever_more_rarely_and_said_once(
+    download, work, monkeypatch, caplog
+):
+    monkeypatch.setattr(test_run, "_owed", None)
+    now = [1000.0]
+    client = _left(download, work, now)
+    assert not test_run.cleanup_due(now[0] + 59) and test_run.cleanup_due(now[0] + 60)
+
+    waits = []
+    caplog.clear()
+    for _ in range(8):
+        now[0] += 4000
+        _retry(client, work, now)
+        waits.append(next(w for w in (60, 120, 240, 480, 960, 1920, 3600)
+                          if test_run.cleanup_due(now[0] + w)))  # fmt: skip
+    assert waits == [120, 240, 480, 960, 1920, 3600, 3600, 3600]
+    assert caplog.records == []
+
+    client.fault = None
+    now[0] += 4000
+    _retry(client, work, now)
+    assert [job.category for job in client.removed] == [test_run.CATEGORY]
+    assert not test_run.cleanup_due(now[0] + 10**6)
+
+
+def test_a_refused_login_is_never_tried_again_by_itself(download, work, monkeypatch):
+    monkeypatch.setattr(test_run, "_owed", None)
+    now = [1000.0]
+    client = _left(download, work, now)
+    client.fault = DownloadLoginError("401")
+
+    now[0] += 4000
+    _retry(client, work, now)
+
+    assert not test_run.cleanup_due(now[0] + 10**6)
+
+
+@pytest.mark.parametrize(
+    ("fault", "tried_again"),
+    [(DownloadClientError("connection refused"), True), (DownloadLoginError("401"), False)],
+)
+def test_a_start_that_finds_nzbget_not_up_yet_looks_again_for_what_a_restart_left(
+    download, work, monkeypatch, fault, tried_again
+):
+    monkeypatch.setattr(test_run, "_owed", None)
+
+    class _NotUp(_Nzbget):
+        def history(self):
+            raise fault
+
+    roots = [str(work.parent / "library")]
+    started = time.monotonic()
+    test_run.clear_leftovers(str(work), _NotUp(download), PathMapper([]), roots)
+
+    assert not test_run.cleanup_due(started + 59)
+    assert test_run.cleanup_due(time.monotonic() + 60) is tried_again

@@ -15,7 +15,7 @@ from datetime import timedelta
 from typing import Protocol, cast, runtime_checkable
 from urllib.parse import urlsplit
 
-from mediaman.domain.engine.api import EngineUnavailable, ReleaseGone
+from mediaman.domain.engine.api import DAILY_LIMIT, EngineUnavailable, PickNotServed, ReleaseGone
 from mediaman.domain.engine.decide.types import Candidate
 from mediaman.domain.engine.indexers.newznab import (
     NewznabError,
@@ -23,6 +23,7 @@ from mediaman.domain.engine.indexers.newznab import (
     NewznabNotNzbError,
     NewznabRateLimitedError,
     NewznabRedirectRefusedError,
+    plain_failure,
 )
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService
@@ -87,6 +88,7 @@ def fetch_first(
     *,
     clock: Callable[[], float] = time.monotonic,
     on_gone: Callable[[Candidate], object] = lambda _copy: None,
+    picked: bool = False,
 ) -> Fetched:
     """The NZB of *candidate*, else of the first of its fallbacks that serves one.
 
@@ -95,6 +97,9 @@ def fetch_first(
     configured, and ``EngineUnavailable`` when any could not be asked or did not answer,
     or ``FETCH_BUDGET_S`` ran out before the copies left were tried. *on_gone* is told of each
     copy whose indexer said it no longer has it, however the fetch ends.
+
+    A release a person *picked* is asked for from an indexer that is backing off too, whose rest
+    neither ends nor grows by the answer; what keeps it from them is told as ``PickNotServed``.
     """
     gone: list[str] = []
     unavailable: list[str] = []
@@ -107,7 +112,11 @@ def fetch_first(
         if slot is None:
             gone.append(f"indexer {copy.indexer_id} is not configured")
             continue
-        if _blocked(slot, status):
+        resting = _blocked(slot, status)
+        if resting and picked and _over_limit(slot, status):
+            unavailable.append(DAILY_LIMIT.format(name=slot.name, what="downloads"))
+            continue
+        if resting and not picked:
             unavailable.append(f"{slot.name} is backing off or over its daily grab limit")
             continue
         host = _host(copy.item.link)
@@ -115,18 +124,24 @@ def fetch_first(
         try:
             nzb = cast(NzbSource, slot.client).fetch_nzb(copy.item.link)
         except (NewznabError, SafeHTTPRateLimited) as exc:
-            is_gone, why = _failure(exc, slot, status)
-            (gone if is_gone else unavailable).append(f"{slot.name}: {why}")
+            is_gone, why = _failure(exc, slot, None if resting else status)
+            said = f"{slot.name}: {why}"
+            if picked and not is_gone:
+                said = f"{slot.name} did not hand over that copy: {plain_failure(why.removeprefix('failed: '))}."
+            (gone if is_gone else unavailable).append(said)
             # A page that is not an NZB may be a passing fault of the indexer's: only its own
             # word that the release is not there is one to remember.
             if is_gone and isinstance(exc, NewznabIndexerError):
                 on_gone(copy)
             logger.info("no NZB of %s from %s (%s): %s", copy.name, slot.name, host, why)
             continue
-        status.record_success(slot.id)
+        if not resting:
+            status.record_success(slot.id)
         status.record_grab(slot.id)
         logger.info("fetched the NZB of %s from %s (%s)", copy.name, slot.name, host)
         return Fetched(copy, nzb)
+    if unavailable and picked:
+        raise PickNotServed(" ".join(unavailable))
     if unavailable:
         raise EngineUnavailable("; ".join(unavailable + gone))
     raise ReleaseGone("; ".join(gone))
@@ -138,15 +153,17 @@ def blocked_everywhere(
     """Whether every configured indexer that offers *candidate* is backing off or over its
     daily grab limit, so a fetch now cannot succeed."""
     offered = [c.indexer_id for c in (candidate, *candidate.fallbacks)]
-    return none_may_serve(offered, indexers, status)
+    configured = any(_slot(indexer_id, indexers) for indexer_id in offered)
+    return configured and none_may_serve(offered, indexers, status)
 
 
 def none_may_serve(
     offered: Iterable[int], indexers: Mapping[int, IndexerSlot], status: IndexerStatusService
 ) -> bool:
-    """``blocked_everywhere`` for the release that the indexers *offered* have."""
+    """Whether each of the indexers *offered* is backing off, over its daily grab limit, switched
+    off or no longer configured."""
     slots = [s for indexer_id in offered if (s := _slot(indexer_id, indexers))]
-    return bool(slots) and all(_blocked(s, status) for s in slots)
+    return all(_blocked(s, status) for s in slots)
 
 
 def _slot(indexer_id: int, indexers: Mapping[int, IndexerSlot]) -> IndexerSlot | None:
@@ -160,26 +177,35 @@ def _blocked(slot: IndexerSlot, status: IndexerStatusService) -> bool:
     return status.is_blocked(slot.id, grab_limit=slot.daily_grab_limit)
 
 
+def _over_limit(slot: IndexerSlot, status: IndexerStatusService) -> bool:
+    return bool(status.used_up(slot.id, query_limit=None, grab_limit=slot.daily_grab_limit))
+
+
 def _failure(
-    exc: NewznabError | SafeHTTPRateLimited, slot: IndexerSlot, status: IndexerStatusService
+    exc: NewznabError | SafeHTTPRateLimited, slot: IndexerSlot, status: IndexerStatusService | None
 ) -> tuple[bool, str]:
-    """Whether the failure says the release is gone, and why, in words that hold no link."""
+    """Whether the failure says the release is gone, and why, in words that hold no link. It is
+    held against the indexer in *status*, where given."""
     if isinstance(exc, NewznabRedirectRefusedError):
         why = f"redirected to {exc.host or 'no host'}, outside its own domain"
-        status.record_failure(slot.id, f"NZB fetch {why}", minimum_backoff=REDIRECT_HOLD)
+        if status is not None:
+            status.record_failure(slot.id, f"NZB fetch {why}", minimum_backoff=REDIRECT_HOLD)
         return False, why
     if isinstance(exc, SafeHTTPRateLimited):
-        status.record_rate_limited(slot.id, exc.retry_after)
+        if status is not None:
+            status.record_rate_limited(slot.id, exc.retry_after)
         return False, "rate limited"
     if isinstance(exc, NewznabRateLimitedError):
-        status.record_rate_limited(slot.id, None)
+        if status is not None:
+            status.record_rate_limited(slot.id, None)
         return False, "request limit reached"
     if isinstance(exc, NewznabNotNzbError):
         return True, "it did not serve an NZB"
     if isinstance(exc, NewznabIndexerError) and exc.code in _GONE_CODES:
         return True, f"the release is gone ({exc.code})"
     why = f"failed: {scrub_urls(str(exc))[:200]}"
-    status.record_failure(slot.id, f"NZB fetch {why}")
+    if status is not None:
+        status.record_failure(slot.id, f"NZB fetch {why}")
     return False, why
 
 

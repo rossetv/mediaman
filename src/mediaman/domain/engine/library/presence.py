@@ -17,7 +17,7 @@ from collections.abc import Callable, Iterable
 from typing import NamedTuple
 
 from mediaman.platform.storage.disk_reads import DiskReads
-from mediaman.shared.evicted import not_evicted
+from mediaman.shared.evicted import has_titles
 
 #: The file importing.run's ``mark_root`` leaves in a library folder.
 MARKER = ".mediaman-root"
@@ -77,20 +77,6 @@ def look(folder: str) -> Look:
     except (FileNotFoundError, NotADirectoryError):
         return Look(real, False, False, missing=True)
     return Look(real, False, marked)
-
-
-def has_titles(conn: sqlite3.Connection, *folders: str) -> bool:
-    """Whether mediaman records a title still there, not evicted, stored in any of *folders*."""
-    for folder in set(folders):
-        base = folder.rstrip("/")
-        found = conn.execute(
-            "SELECT 1 FROM media_items WHERE (file_path = ? OR substr(file_path, 1, ?) = ?) "
-            f"AND {not_evicted()} LIMIT 1",
-            (folder, len(base) + 1, base + "/"),
-        ).fetchone()
-        if found:
-            return True
-    return False
 
 
 def is_away(conn: sqlite3.Connection, folder: str, seen: Look) -> bool:

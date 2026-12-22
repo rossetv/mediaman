@@ -159,16 +159,183 @@ _TWO_SEASONS = tuple(
         ("[Grp] Example Show 3rd Season - 05 [1080p]", ()),
         ("[Grp] Example Show 2nd Season Part 2 - 05 [1080p]", ()),
         ("[Grp] Example Show Final Season - 05 [1080p]", ()),
-        ("[Grp] Example Show II - 05 [1080p]", ()),
-        # A number past the first season's last counts through the show, whatever season is meant.
-        ("[Grp] Example Show (The Final Season) - 17 [1080p]", (205,)),
-        ("[Grp] Example Show Final Season - 22 [1080p]", (210,)),
-        ("[Grp] Example Show IV - 14 [1080p]", (202,)),
-        ("[Grp] Example Show II - 12 [1080p]", ()),
+        ("[Grp] Example Show II - 05 [1080p]", (205,)),
+        ("[Grp] Example Show II - Subtitle Arc - 05 [1080p]", (205,)),
+        ("[Grp] Example Show III Subtitle Arc - 05 [1080p]", ()),
+        ("[Grp] Example Show IV - Subtitle Arc - 14 [1080p]", ()),
+        ("[Grp] Example Show Part II - 05 [1080p]", ()),
+        # A number counted through the show is read only where it lands in the season said.
+        ("[Grp] Example Show II - 14 [1080p]", (202,)),
+        ("[Grp] Example Show 2nd Season Part 2 - 17 [1080p]", (205,)),
+        ("[Grp] Example Show II - 12 [1080p]", (212,)),
+        ("[Grp] Example Show III - 13 [1080p]", ()),
+        ("[Grp] Example Show IV - 14 [1080p]", ()),
+        # A final season's number that could yet count within it is unclear.
+        ("[Grp] Example Show Final Season - 13 [1080p]", ()),
+        ("[Grp] Example Show (The Final Season) - 17 [1080p]", ()),
     ],
 )
 def test_an_anime_name_that_says_a_season_is_never_read_as_another(name, ids) -> None:
     assert build_candidate(_item(name), _ctx(_TWO_SEASONS, "anime")).episode_ids == ids
+
+
+def _numbered_through(*sizes: int) -> tuple[Episode, ...]:
+    places = [(season, n) for season, size in enumerate(sizes, 1) for n in range(1, size + 1)]
+    return tuple(Episode(100 * s + n, s, n, absolute=i) for i, (s, n) in enumerate(places, 1))
+
+
+@pytest.mark.parametrize(
+    ("name", "ids"),
+    [
+        ("[Grp] Example Show II - 14 [1080p]", (214,)),
+        ("[Grp] Example Show II (13-24) [1080p]", tuple(range(213, 225))),
+        ("[Grp] Example Show II - 30 [1080p]", (218,)),
+        # A part may count its own episodes, so a number the season also has is unclear.
+        ("[Grp] Example Show 2nd Season Part 2 - 14 [1080p]", ()),
+    ],
+)
+def test_a_number_the_said_season_has_counts_within_it(name, ids) -> None:
+    ctx = _ctx(_numbered_through(12, 24), "anime")
+    assert build_candidate(_item(name), ctx).episode_ids == ids
+
+
+_SECOND = tuple(range(201, 213))
+_ONE_SEASON_ANIME = tuple(Episode(100 + n, 1, n, absolute=n) for n in range(1, 13))
+
+
+@pytest.mark.parametrize(
+    ("name", "ids"),
+    [
+        # A number the season also has is unclear beside a part, and never the first season's.
+        ("[Grp] Example Show S2 Part 2 - 05 [1080p]", ()),
+        ("Example Show S2 Part 2 - 05 [1080p]", ()),
+        ("Example Show S02 Cour 2 - 05 [1080p]", ()),
+        ("[Grp] Example Show Season 2 Part 2 - 05 [1080p]", ()),
+        ("[Grp] Example Show S2 Part 2 - 17 [1080p]", (205,)),
+        ("Example Show S2 Part 2 - 17 [1080p]", (205,)),
+        # So is one beside an arc, which may start its numbers again.
+        ("[Grp] Example Show S2 - Subtitle Arc - 05 [1080p]", ()),
+        ("Example Show S02 Subtitle Arc - 05 [1080p]", ()),
+        ("[Grp] Example Show S2 - Subtitle Arc 05 [1080p]", ()),
+        ("[Grp] Example Show S2 - Subtitle Arc - 05 1080p WEB", ()),
+        ("[Grp] Example Show 2nd Season Subtitle Arc - 05 [1080p]", ()),
+        ("[Grp] Example Show S2 - Subtitle Arc - 17 [1080p]", (205,)),
+        ("Example Show S3 Subtitle Arc - 05 [1080p]", ()),
+        # No number of an episode follows these: the season's pack still.
+        ("[Grp] Example Show S2 - Subtitle Arc [1080p]", _SECOND),
+        ("[Grp] Example Show S2 Subtitle Arc (01-12) [1080p]", _SECOND),
+        ("Example.Show.S2.Subtitle.Arc.1080p.WEB-GRP", _SECOND),
+        ("[Grp] Example Show S2 (01-12) [1080p]", _SECOND),
+        ("[Grp] Example Show S2 [BD 1080p FLAC 2.0]", _SECOND),
+        ("[Grp] Example Show S2 1080p WEB H.264", _SECOND),
+        ("Example.Show.S2.1080p.WEB.H.264-ARC", _SECOND),
+        ("[Grp] Example Show S2 Vol. 02 [BD]", _SECOND),
+    ],
+)
+def test_a_short_season_before_more_words_is_that_season(name, ids) -> None:
+    assert build_candidate(_item(name), _ctx(_TWO_SEASONS, "anime")).episode_ids == ids
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        *("OVA", "The Movie", "OAD", "SP", "PV", "Recap", "Mini Anime", "Specials"),
+        *("NCOP", "NCED", "Trailer", "Preview"),
+        # Nor any word that is not known to leave the number the season's.
+        "Petit",
+    ],
+)
+@pytest.mark.parametrize("name", ["[Grp] Example Show S2 {} - 01", "Example Show II {} - 01"])
+def test_a_number_after_words_that_name_no_episode_is_no_episode(words, name) -> None:
+    ctx = _ctx(_TWO_SEASONS, "anime")
+    assert build_candidate(_item(f"{name.format(words)} [1080p]"), ctx).episode_ids == ()
+
+
+@pytest.mark.parametrize("part", ["Pt. 2", "Pt 2", "P2", "Second Half", "2nd Half", "2nd Cour"])
+@pytest.mark.parametrize("name", ["[Grp] Example Show S2 {}", "Example Show S2 {}"])
+def test_every_way_of_saying_a_part_is_one(part, name) -> None:
+    ctx = _ctx(_TWO_SEASONS, "anime")
+    name = name.format(part)
+    assert build_candidate(_item(f"{name} - 05 [1080p]"), ctx).episode_ids == ()
+    assert build_candidate(_item(f"{name} - 17 [1080p]"), ctx).episode_ids == (205,)
+
+
+@pytest.mark.parametrize(
+    ("name", "ids"),
+    [
+        ("[Grp] Example Show S2P2 - 05 [1080p]", ()),
+        ("Example Show S2P2 - 17 [1080p]", (205,)),
+        ("[Grp] Example Show S02E05 - The Movie Special [1080p]", (205,)),
+    ],
+)
+def test_a_part_written_onto_the_season_and_an_episode_named_in_full_are_read(name, ids) -> None:
+    assert build_candidate(_item(name), _ctx(_TWO_SEASONS, "anime")).episode_ids == ids
+
+
+@pytest.mark.parametrize(
+    ("episodes", "name"),
+    [
+        (_ONE_SEASON_ANIME, "[Grp] Kaze Stories II - 05 [1080p]"),
+        (_ONE_SEASON_ANIME, "[Grp] Kaze Stories II (01-12) [1080p]"),
+        (_TWO_SEASONS, "[Grp] Kaze Stories III - 17 [1080p]"),
+    ],
+)
+@pytest.mark.parametrize("known_as", ["name", "alias"])
+def test_a_numeral_after_a_name_of_the_show_is_a_season_whatever_its_aliases_say(
+    episodes, name, known_as
+) -> None:
+    sequels = ("Kaze Stories II", "Kaze Stories III")
+    ctx = replace(_ctx(episodes, "anime"), names=("Kaze Stories",), aliases=sequels)
+    if known_as == "alias":
+        ctx = replace(ctx, names=("Wind Tales",), aliases=("Kaze Stories", *sequels))
+    assert build_candidate(_item(name), ctx).episode_ids == ()
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Example.Show.S02.Subtitle.Arc.1080p.WEB-DL-GRP",
+        "[Grp] Example Show S2 - Subtitle Arc [1080p]",
+        "[Grp] Example Show (Season 2 Subtitle Arc) [1080p]",
+    ],
+)
+def test_a_seasons_pack_named_for_its_arc_is_the_whole_season(name) -> None:
+    ctx = _ctx(_numbered_through(12, 13), "anime")
+    assert build_candidate(_item(name), ctx).episode_ids == tuple(range(201, 214))
+
+
+def test_a_numeral_an_alias_holds_is_no_season_the_show_lacks() -> None:
+    ctx = replace(_ctx(_ONE_SEASON_ANIME, "anime"), aliases=("Kaze Stories II",))
+    candidate = build_candidate(_item("[Grp] Kaze Stories II - 05 [1080p]"), ctx)
+    assert candidate.episode_ids == (105,)
+
+
+@pytest.mark.parametrize(
+    ("title", "name"),
+    [
+        ("Example Show II", "[Grp] Example Show II - Subtitle Arc - 05 [1080p]"),
+        ("Example Show V", "[Grp] Example Show V - 05 [1080p]"),
+        ("Example Show S2", "Example Show S2 Subtitle Arc - 05 [1080p]"),
+    ],
+)
+def test_a_numeral_of_the_shows_own_name_is_no_season_before_a_subtitle(title, name) -> None:
+    ctx = replace(_ctx(_TWO_SEASONS, "anime"), names=(title,))
+    assert build_candidate(_item(name), ctx).episode_ids == (105,)
+
+
+@pytest.mark.parametrize(
+    ("sizes", "name", "ids"),
+    [
+        # Taken where the number is past anything the last season could still hold.
+        ((12, 12, 12), "[Grp] Example Show Final Season - 26 [1080p]", (302,)),
+        ((12, 12, 12), "[Grp] Example Show (The Final Season) - 36 [1080p]", (312,)),
+        ((12, 12, 12), "[Grp] Example Show Final Season - 25 [1080p]", ()),
+        ((40, 12), "[Grp] Example Show Final Season - 30 [1080p]", ()),
+    ],
+)
+def test_a_final_season_takes_only_a_number_counted_through_the_show(sizes, name, ids) -> None:
+    ctx = _ctx(_numbered_through(*sizes), "anime")
+    assert build_candidate(_item(name), ctx).episode_ids == ids
 
 
 def test_a_numeral_that_is_part_of_the_shows_own_name_is_no_season() -> None:

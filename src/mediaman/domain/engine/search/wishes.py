@@ -29,12 +29,24 @@ from mediaman.domain.engine.library.wanted import (
     _MOVIES_WHERE,
 )
 from mediaman.domain.engine.search.context import aired_ids
-from mediaman.domain.engine.search.space import Rooms, has_room, needed
+from mediaman.domain.engine.search.space import Rooms, free_bytes_for, has_room, needed
 
 #: How long what such a search found is kept, and room is made for it: past the start of the next
 #: day, when the daily eviction limit begins again.
 KEPT = timedelta(days=1)
 
+# That a release was kept out for want of room.
+_LACKED_ROOM = 'c.rejection LIKE \'%"reason": "no_space"%\''
+# How a search ends that was not made to its end, or could not send what it found.
+_CUT_SHORT = (
+    "unavailable",
+    search_state.DAILY_LIMIT,
+    search_state.INTERRUPTED,
+    "error",
+    "client_busy",
+    "library_away",
+    "not_fetched",
+)
 # The last search of each unit, of those that ended for want of room.
 _WAITING = (
     "SELECT j.*, c.rank, MAX(c.size_bytes) AS size, c.parsed FROM engine_search_jobs j"
@@ -42,7 +54,7 @@ _WAITING = (
     # Nothing goes for a better copy nobody asked for.
     " WHERE j.outcome = ? AND j.reason != 'cutoff' AND c.rank IS NOT NULL AND c.expires_at > ?"
     # Nor for one there was room for: it was not taken for something else.
-    ' AND c.rejection LIKE \'%"reason": "no_space"%\''
+    f" AND {_LACKED_ROOM}"
     " AND NOT EXISTS (SELECT 1 FROM engine_search_jobs l WHERE l.kind = j.kind"
     "  AND l.title_id = j.title_id AND l.started_at IS NOT NULL AND l.id > j.id"
     # A search of the whole show and one of a season may have found the same release.
@@ -208,6 +220,34 @@ def claims(
         )
         out.append((Landing(wish.ref, wish.key, wish.title, wish.folder, wish.size), uses))
     return tuple(out)
+
+
+def with_room_now(conn: sqlite3.Connection, unit: Unit, job_id: int) -> frozenset[int]:
+    """What the releases bring (episodes, or the film) that the last search of the unit before
+    *job_id* found and only room kept out, and that there is room for by now: titles may have gone
+    for them. None once a search since could have had them."""
+    marks = ", ".join("?" for _ in _CUT_SHORT)
+    last = conn.execute(
+        # rationale: only "?" placeholders are interpolated; every value is bound
+        "SELECT id, outcome FROM engine_search_jobs WHERE kind = ? AND title_id = ?"  # nosec B608
+        " AND (season_number IS ? OR season_number IS NULL) AND id < ? AND started_at IS NOT NULL"
+        f" AND COALESCE(outcome, '') NOT IN ('', {marks}) ORDER BY id DESC LIMIT 1",
+        (unit.kind, unit.title_id, unit.season, job_id, *_CUT_SHORT),
+    ).fetchone()
+    if last is None or last["outcome"] != search_state.NO_SPACE:
+        return frozenset()
+    found = conn.execute(
+        "SELECT size_bytes, parsed FROM engine_release_candidates c WHERE search_job_id = ?"
+        f" AND rank IS NOT NULL AND {_LACKED_ROOM}",
+        (last["id"],),
+    ).fetchall()
+    free = free_bytes_for(conn, unit) if found else None
+    return frozenset(
+        slot
+        for row in found
+        if has_room(free, row["size_bytes"] or 0)
+        for slot in json.loads(row["parsed"] or "{}").get("episode_ids") or [unit.title_id]
+    )
 
 
 def search_again(conn: sqlite3.Connection, now: datetime) -> int:

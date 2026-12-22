@@ -22,6 +22,7 @@ from mediaman.domain.engine.api import (
     TitleKey,
 )
 from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.engine.problems import Problem
 from mediaman.domain.eviction import removed
 from mediaman.domain.eviction import run as eviction_run
 from mediaman.domain.eviction.disks import LibraryDisk, remember_disks
@@ -186,6 +187,19 @@ def test_a_used_up_daily_limit_is_told_as_needing_nobody(conn, fake, monkeypatch
     monkeypatch.setattr(fake, "health", lambda: Health((line,)))
 
     assert _work(conn)["care"] == [{"line": line, "needs_you": False}]
+
+
+def test_a_problem_that_passes_by_itself_needs_nobody(conn, fake, monkeypatch):
+    waiting = Problem("indexer_down", "wait", "find", "indexer", "Indexer A is away for now.")
+    stuck = Problem("indexer_key", "warn", "find", "indexer", "Indexer B refused its key.")
+    # Waits, and only a person ends it.
+    rows = Problem("not_moved_over", "wait", "file", "engine", "Rows are not moved over.")
+    checking = Problem("folder_checking", "warn", "file", "folder", "Still checking a folder.")
+    said = (waiting, stuck, rows, checking)
+    health = Health(tuple(p.text for p in said), said)
+    monkeypatch.setattr(fake, "health", lambda: health)
+
+    assert [line["needs_you"] for line in _work(conn)["care"]] == [False, True, True, False]
 
 
 def _eviction(conn, kind, *, mode="on", need=10, title="Salt Road", key="tv:601"):

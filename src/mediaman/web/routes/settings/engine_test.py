@@ -7,8 +7,9 @@ loads none of them.
 
 from __future__ import annotations
 
+import json
 import logging
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
@@ -18,6 +19,7 @@ from starlette.responses import Response
 from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit.instances import SETTINGS_TEST_LIMITER
+from mediaman.shared.time import now_iso
 from mediaman.web.responses import not_found, respond_err, respond_ok
 from mediaman.web.routes.settings.engine_common import (
     KEY_UNREADABLE,
@@ -25,6 +27,9 @@ from mediaman.web.routes.settings.engine_common import (
     require_engine,
     throttled,
 )
+
+if TYPE_CHECKING:
+    from mediaman.domain.engine.test_run import TestRun
 
 logger = logging.getLogger(__name__)
 
@@ -63,9 +68,9 @@ def _setup(request: Request, body: _Start) -> Any:
         logger.warning("a saved key of the engine could not be opened for a test run")
         return _not_ready(KEY_UNREADABLE_WORDS)
     if not indexers:
-        return _not_ready("No indexer is set up for searching. Add one under Indexers.")
+        return _not_ready("No indexer is set up for searching. Add one in Settings, Downloading.")
     if download is None:
-        return _not_ready("No download client is turned on. Add NZBGet under Download clients.")
+        return _not_ready("No download client is turned on. Add NZBGet in Settings, Downloading.")
     return test_run.Setup(
         title=body.title,
         kind=body.kind,
@@ -75,6 +80,24 @@ def _setup(request: Request, body: _Start) -> Any:
         roots=media_roots(conn),
         work_dir=config.data_dir,
     )
+
+
+def _keep_last_run(run: TestRun) -> None:
+    """Keep how the last real download went, for the page after a restart. Called on the
+    run's own thread."""
+    from mediaman.domain.engine import health_check
+
+    status = run.status()
+    found = status["found"]
+    kept = {
+        "at": now_iso(),
+        # Files left behind are told, and the download still worked.
+        "ok": status["code"] in (None, "left_behind"),
+        "seconds": status["seconds"],
+        "title": found["title"] if isinstance(found, dict) else status["title"],
+        "code": status["code"],
+    }
+    health_check.keep(get_db(), "last_test_run", json.dumps(kept))
 
 
 @router.post("")
@@ -99,7 +122,7 @@ def start_test_run(
     setup = _setup(request, body)
     if isinstance(setup, JSONResponse):
         return setup
-    run, started = test_run.start(setup)
+    run, started = test_run.start(setup, _keep_last_run)
     if not started:
         return respond_err(
             "running", status=409, message="A test is already running.", run=run.status()
@@ -111,7 +134,10 @@ def start_test_run(
 @router.get("/{run_id}")
 def engine_run_status(run_id: str, admin: str = Depends(get_current_admin)) -> Response:
     """``{"ok": true, "run": {"run_id", "title", "kind", "running",
-    "steps": [{"name", "state": "pending" | "running" | "ok" | "problem", "text"}]}}``."""
+    "steps": [{"name", "state": "pending" | "running" | "ok" | "problem", "text"}],
+    "code", "done", "tries", "seconds", "found"}}``. ``code`` says why a run that ended did not
+    work, ``done`` the share of the download that is in, ``found`` the title, season, episode,
+    size and indexer of what was found."""
     from mediaman.domain.engine import test_run
 
     run = test_run.get(run_id)

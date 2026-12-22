@@ -898,6 +898,16 @@ function moving(p) {
 }
 
 const scenarios = {
+  // Back over a question of the page's own, with the remote shut and then with it open.
+  async backOverAQuestion() {
+    const p = await page();
+    p.pageState.confirmHeld = true;
+    const ask = async () => { p.win.UIFeedback.confirm({}); p.history.pushState({}); await p.step(-1); return !!p.pageState.answer; };
+    const shut = await ask();
+    await p.open();
+    await p.step(-1);
+    return { shut, open: !!p.pageState.answer };
+  },
   // A click with no press before it, as some screen readers send, acts once the card has settled.
   async unpressed() {
     const p = await page();
