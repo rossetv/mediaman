@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import Release, TitleKey
+from mediaman.domain.engine.fake import FakeEngine
 from tests.helpers.factories import insert_download_notification, insert_settings
 
 
@@ -34,20 +38,39 @@ def conn(tmp_path, monkeypatch):
     conn.close()
 
 
+def _publish_two_films(monkeypatch, gate=None):
+    """The engine on, holding both films; with *gate*, a lookup waits for it."""
+    engine = FakeEngine(now=datetime.now(UTC))
+    for tmdb_id in (1, 2):
+        key = TitleKey("movie", tmdb_id)
+        engine.know_movie(tmdb_id, f"Film {tmdb_id}", year=2025)
+        engine.add_title(key)
+        engine.offer(
+            Release(key, f"film-{tmdb_id}", 1, "Indexer A", f"Film.{tmdb_id}", "1080p", 1000, 1)
+        )
+    engine.run_searches()
+    for item in engine.queue():
+        engine.finish(item.ref)
+    if gate is not None:
+        real = engine.title_for
+
+        def title_for(*args, **kwargs):
+            gate.wait(10)
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(engine, "title_for", title_for)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [engine])
+
+
 @pytest.fixture
 def mailgun(monkeypatch):
-    """Radarr says both films are there; the fake Mailgun records each email it is given."""
-    radarr = MagicMock()
-    radarr.get_movies.return_value = [
-        {"tmdbId": 1, "hasFile": True},
-        {"tmdbId": 2, "hasFile": True},
-    ]
+    """The engine holds both films; the fake Mailgun records each email it is given."""
+    _publish_two_films(monkeypatch)
     client = MagicMock()
     client.sent = []
     client.send.side_effect = lambda to, subject, html: client.sent.append(subject)
     monkeypatch.setattr("mediaman.domain.mail.mailgun.MailgunClient", lambda *a, **kw: client)
-    monkeypatch.setattr("mediaman.domain.acquisition.build.build_radarr_from_db", lambda *a: radarr)
-    monkeypatch.setattr("mediaman.domain.acquisition.build.build_sonarr_from_db", lambda *a: None)
     return client
 
 
@@ -88,11 +111,11 @@ def test_an_error_after_one_email_went_out_frees_only_the_rest_and_sends_none_tw
     real = notifications._build_email_payload
     calls = []
 
-    def payload(row, *args):
+    def payload(row, *args, **kwargs):
         calls.append(row.id)
         if len(calls) == 2:
             raise KeyError("poster")
-        return real(row, *args)
+        return real(row, *args, **kwargs)
 
     monkeypatch.setattr(notifications, "_build_email_payload", payload)
     with pytest.raises(KeyError):
@@ -123,14 +146,7 @@ def test_being_told_to_end_frees_the_emails_a_tick_claimed_and_none_is_sent_twic
 
     db_path = conn.execute("PRAGMA database_list").fetchone()["file"]
     gate = threading.Event()
-
-    def movies():
-        gate.wait(10)
-        return [{"tmdbId": 1, "hasFile": True}, {"tmdbId": 2, "hasFile": True}]
-
-    radarr = MagicMock()
-    radarr.get_movies.side_effect = movies
-    monkeypatch.setattr("mediaman.domain.acquisition.build.build_radarr_from_db", lambda *a: radarr)
+    _publish_two_films(monkeypatch, gate)
     manager = SimpleNamespace(
         reap=lambda: 0, tidy_orphans=lambda: 0, stop_all=lambda: None, save_places=lambda: None
     )

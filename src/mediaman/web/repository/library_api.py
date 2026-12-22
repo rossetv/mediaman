@@ -58,8 +58,8 @@ class DeletionRunning(Exception):
 class MediaDeleteSnapshot:
     """Captured media_items row used to drive the delete flow.
 
-    The snapshot is taken under a write-locked transaction so the external
-    Radarr/Sonarr call can run without holding a SQLite lock. Every
+    The snapshot is taken under a write-locked transaction so the
+    delete can run without holding a SQLite lock. Every
     identifier the cleanup transaction needs is denormalised here so the
     delete path never re-reads the row after the lock has been released.
     """
@@ -68,8 +68,6 @@ class MediaDeleteSnapshot:
     media_type: str
     file_path: str | None
     file_size_bytes: int | None
-    radarr_id: int | None
-    sonarr_id: int | None
     season_number: int | None
     plex_rating_key: str | None
     show_rating_key: str | None
@@ -238,7 +236,7 @@ def snapshot_media_for_delete(conn: sqlite3.Connection, media_id: str) -> MediaD
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
             "SELECT id, title, media_type, file_path, file_size_bytes, "
-            "radarr_id, sonarr_id, season_number, plex_rating_key, show_rating_key, "
+            "season_number, plex_rating_key, show_rating_key, "
             "tmdb_id, tvdb_id, tracked_files "
             "FROM media_items WHERE id = ?",
             (media_id,),
@@ -251,8 +249,6 @@ def snapshot_media_for_delete(conn: sqlite3.Connection, media_id: str) -> MediaD
             media_type=row["media_type"],
             file_path=row["file_path"],
             file_size_bytes=row["file_size_bytes"],
-            radarr_id=row["radarr_id"],
-            sonarr_id=row["sonarr_id"],
             season_number=row["season_number"],
             plex_rating_key=row["plex_rating_key"],
             show_rating_key=row["show_rating_key"],
@@ -263,10 +259,10 @@ def snapshot_media_for_delete(conn: sqlite3.Connection, media_id: str) -> MediaD
 
 
 def recheck_deletable(conn: sqlite3.Connection, media_id: str) -> None:
-    """Check again, just before the Radarr/Sonarr delete, that nothing now forbids it.
+    """Check again, just before the delete, that nothing now forbids it.
 
-    A keep or a deletion run may have started while the item was being
-    checked against Radarr/Sonarr.
+    A keep or a deletion run may have started while the item's files were
+    being checked.
 
     Raises:
         NotFound: when the row is gone.
@@ -281,58 +277,24 @@ def recheck_deletable(conn: sqlite3.Connection, media_id: str) -> None:
     _refuse_if_not_deletable(conn, media_id, row["show_rating_key"])
 
 
-def tracked_files_of_same_title(
-    conn: sqlite3.Connection,
-    media_id: str,
-    *,
-    tmdb_id: int | None = None,
-    tvdb_id: int | None = None,
-    season_number: int | None = None,
-) -> list[list[dict[str, object]]]:
-    """Return the tracked files of each other row with the same TMDB id (a movie) or
-    the same TVDB id and season (a season) as *media_id*.
-    """
-    if tmdb_id is not None:
-        rows = conn.execute(
-            "SELECT tracked_files FROM media_items "
-            "WHERE id != ? AND media_type = 'movie' AND tmdb_id = ?",
-            (media_id, tmdb_id),
-        ).fetchall()
-    else:
-        rows = conn.execute(
-            "SELECT tracked_files FROM media_items "
-            "WHERE id != ? AND tvdb_id = ? AND season_number = ?",
-            (media_id, tvdb_id, season_number),
-        ).fetchall()
-    return [_parse_tracked_files(row["tracked_files"]) or [] for row in rows]
-
-
-def other_item_uses_paths(
-    conn: sqlite3.Connection,
-    media_id: str,
-    *,
-    folders: Iterable[str] = (),
-    files: Iterable[str] = (),
-) -> bool:
+def other_item_uses_paths(conn: sqlite3.Connection, media_id: str, files: Iterable[str]) -> bool:
     """True when a row other than *media_id* has its ``file_path`` or a tracked file
-    equal to one of *files*, or at or inside one of *folders*.
+    among *files*.
     """
-    folder_list = [f.rstrip("/") for f in folders if f.rstrip("/")]
     file_set = set(files)
-    if not folder_list and not file_set:
+    if not file_set:
         return False
     rows = conn.execute(
         "SELECT file_path, tracked_files FROM media_items WHERE id != ?", (media_id,)
     )
     for row in rows:
         tracked = _parse_tracked_files(row["tracked_files"]) or []
-        for path in [row["file_path"], *(entry.get("path") for entry in tracked)]:
-            if not isinstance(path, str) or not path:
-                continue
-            if path in file_set or any(
-                path == folder or path.startswith(folder + "/") for folder in folder_list
-            ):
-                return True
+        if any(
+            path in file_set
+            for path in [row["file_path"], *(entry.get("path") for entry in tracked)]
+            if isinstance(path, str) and path
+        ):
+            return True
     return False
 
 
@@ -348,7 +310,7 @@ def finalise_delete_in_tx(
     """Run the cleanup transaction: audit, deleted-media identity, prune scheduled_actions,
     drop row, complete the delete intent.
 
-    Called after the external Radarr/Sonarr delete succeeds (or is detected
+    Called after the delete succeeds (or is detected
     as already-gone), so the files are gone and the row must go too. All
     writes land in the same commit so a SQLite failure rolls the lot back.
     A delete the intent reconcile already booked is not booked again.
@@ -410,7 +372,7 @@ def record_redownload(
     """Persist the audit row and download-notification claim for a redownload.
 
     Audit and notification rows are written under a single commit so the
-    user-facing "added to Radarr/Sonarr" response is never returned with
+    user-facing "added" response is never returned with
     only half of the bookkeeping landed. With no *email* there is nowhere to
     send the notice, so only the audit row is written.
     """

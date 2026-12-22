@@ -44,6 +44,12 @@ EVENTS_KEPT = timedelta(days=30)
 #: The problem ``health`` names for an indexer left alone after failing, given its name and
 #: why it failed.
 INDEXER_DOWN = "{name} can’t be used for now: {why}. It is tried again later."
+#: What a download's ``attention`` says while it is held for want of room on its library disk;
+#: the engine imports it once there is room.
+NO_ROOM = "The library disk is full"
+#: The reason of a ``CANCELLED`` event of a download stopped as its title, or what it was for of
+#: it, is no longer wanted.
+UNWANTED = "no longer wanted"
 #: The problem ``health`` names while the whole download client is paused.
 CLIENT_PAUSED = (
     "The download client is paused, so nothing downloads. Resume downloads in the download client."
@@ -167,6 +173,7 @@ class Added:
 @dataclass(frozen=True)
 class SeasonState:
     number: int
+    #: As it is set: the season, and its show, are switched on.
     wanted: bool
     evicted: bool
     episodes: int
@@ -175,6 +182,11 @@ class SeasonState:
     #: Aired, wanted and without a file.
     missing: int
     next_airing: date | None
+    #: Of a wanted season: aired episodes without a file that were stopped.
+    stopped: int
+    #: Wanted, and not given up: False where episodes were stopped and no other is to be had,
+    #: now or later. What is told of a season being on its way goes by this.
+    active: bool
 
 
 @dataclass(frozen=True)
@@ -291,6 +303,8 @@ class CalendarEntry:
     #: An episode's air date, or a movie's release date.
     date: date
     episode: EpisodeRef | None = None
+    #: The episode's name; "" for a movie or where the source has none.
+    episode_title: str = ""
 
 
 @dataclass(frozen=True)
@@ -508,6 +522,12 @@ class Engine(Protocol):
         ``EXISTING_FILE`` is taken. Raises ``ReleaseGone``, ``Evicted``, ``GrabRefused`` and
         ``EngineUnavailable``.
         """
+        ...
+
+    def carry_over(self) -> None:
+        """Move the rows mediaman keyed by Sonarr and Radarr ids over to the engine's, as a
+        start does, once what held it back may be gone: an import, or their settings removed.
+        Changes nothing where they are moved already or cannot be yet."""
         ...
 
     def cancel(self, ref: str) -> None:

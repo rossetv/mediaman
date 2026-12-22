@@ -212,3 +212,14 @@ def test_menus_are_watched_only_while_it_turns_and_again_once_played() -> None:
     assert out["played"]["observe"] == 2 * out["start"]["observe"]
     assert out["heldByMenu"] is True
     assert out["reduced"]["observe"] == 0
+
+
+def test_a_pick_already_asked_for_says_how_it_is_getting_on_and_cannot_be_asked_again() -> None:
+    out = _run("alreadyAsked")
+
+    assert out == {
+        "queued": ["Queued", "true"],
+        "needs_attention": ["Queued", "true"],
+        "downloading": ["Downloading", "true"],
+        "waiting_for_space": ["Waiting for space", "true"],
+    }

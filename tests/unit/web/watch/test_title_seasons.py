@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library import catalog as catalog
-from mediaman.web.routes.watch.title_seasons import (
-    begin_arr_view,
-    fill_season_status,
-    missing_seasons,
-)
+from mediaman.web.routes.watch.title_seasons import fill_season_status, missing_seasons
 from tests.helpers.factories import (
     insert_admin_user,
     insert_audit_log,
@@ -20,36 +18,42 @@ from tests.helpers.factories import (
     insert_settings,
 )
 
-AIRED = {"previousAiring": "2020-01-01T00:00:00Z"}
+SHOW = TitleKey("tv", 77)
 
 
 def _sonarr_season(number, files=0, total=8, monitored=False):
-    return {
-        "seasonNumber": number,
-        "monitored": monitored,
-        "statistics": {
-            "episodeFileCount": files,
-            "episodeCount": total if monitored else files,
-            "totalEpisodeCount": total,
-            # Sonarr gives no airing dates of what is not monitored.
-            **(AIRED if monitored else {}),
-        },
+    """Season *number* of *total* episodes, *files* of them on disk; *monitored* wants it."""
+    return number, files, total, monitored
+
+
+def _view(*seasons, answering=True):
+    """What the engine says of the show tracking *seasons*; not *answering*, a view of nothing."""
+    if not answering:
+        return catalog.DownloadView()
+    now = datetime.now(UTC)
+    engine = FakeEngine(now=now)
+    if not seasons:
+        return catalog.EngineView(engine=engine)
+    aired = now.date() - timedelta(days=30)
+    dates = {
+        number: [aired if monitored or files else None] * total
+        for number, files, total, monitored in seasons
     }
-
-
-def _view(*seasons, answering=True, monitored=True, odd=()):
-    ids = {"id": 9, "tmdbId": 77, "tvdbId": 5500}
-    series = {**ids, "monitored": monitored, "seasons": list(seasons)}
-    return catalog.ArrView(
-        {
-            "radarr_movies": {},
-            "radarr_queue_tmdb_ids": set(),
-            "sonarr_series": {77: series} if seasons else {},
-            "sonarr_queue_tmdb_ids": set(),
-        },
-        frozenset({"sonarr"} if answering else ()),
-        odd_shows=frozenset(odd),
-    )
+    engine.know_show(SHOW.tmdb_id, "Glass Coast", tvdb_id=5500, seasons=dates)
+    engine.add_title(SHOW, frozenset(dates))
+    for number, files, _total, monitored in seasons:
+        if files:
+            episodes = tuple(EpisodeRef(number, n) for n in range(1, files + 1))
+            guid = f"s{number}"
+            release = Release(
+                SHOW, guid, 1, "Indexer A", guid, "WEBDL-1080p", 100, 1,
+                episodes=episodes, season_pack=True,
+            )  # fmt: skip
+            engine.offer(release)
+            engine.finish(engine.grab(release))
+        if not monitored:
+            engine.set_wanted(SHOW, False, frozenset({number}))
+    return catalog.EngineView(engine=engine)
 
 
 def _page(*numbers, held=()):
@@ -67,6 +71,11 @@ def _page(*numbers, held=()):
         "more_seasons": [],
         "seasons_request": None,
     }
+
+
+@pytest.fixture(autouse=True)
+def _on(monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
 
 
 @pytest.fixture
@@ -111,7 +120,7 @@ def test_a_tracked_show_says_what_can_be_asked_for(people):
     }
 
 
-def test_a_show_sonarr_does_not_track_can_be_asked_for_all_of(people):
+def test_a_show_not_tracked_can_be_asked_for_all_of(people):
     page = _page(1, 2, 3)
     page["seasons"][1]["episode_count"] = 0
     tmdb = [{"number": 1, "air_date": "2020-01-01"}, {"number": 3, "air_date": "2099-01-01"}]
@@ -133,53 +142,7 @@ def test_an_unmonitored_season_is_out_or_not_as_tmdb_dates_it(people):
     assert [found[1][0], found[2][0]] == ["not_asked", "not_out"]
 
 
-@pytest.mark.parametrize(
-    ("username", "deleted", "refusal"),
-    [
-        ("amy", None, "show_unmonitored"),
-        ("boss", None, None),
-        # It would be fetched again.
-        ("boss", 1, "show_unmonitored"),
-    ],
-)
-def test_a_season_that_would_start_others_of_a_show_that_is_off_is_not_a_viewers_to_ask_for(
-    people, username, deleted, refusal
-):
-    if deleted:
-        _delete(people, deleted)
-    view = _view(_sonarr_season(1, monitored=True), _sonarr_season(2), monitored=False)
-
-    assert _fill(people, _page(2), view, username)[2] == (
-        "not_asked",
-        False,
-        refusal is None,
-        refusal,
-    )
-
-
-@pytest.mark.parametrize(
-    ("username", "monitored", "starts"),
-    [("boss", False, [1, 3]), ("boss", True, None), ("amy", False, None)],
-)
-def test_an_admin_alone_is_told_which_seasons_asking_would_start(
-    people, username, monitored, starts
-):
-    seasons = [_sonarr_season(1, monitored=True), _sonarr_season(2)]
-    page = _page(1, 2)
-
-    view = _view(*seasons, _sonarr_season(3, monitored=True), monitored=monitored)
-    _fill(people, page, view, username)
-
-    assert page.get("also_starts") == starts
-
-
-def test_a_season_sonarr_gave_in_a_shape_that_cannot_be_read_has_no_status(people):
-    found = _fill(people, _page(1, 2), _view(_sonarr_season(1), odd=[77]))
-
-    assert found == {1: ("not_asked", False, True, None), 2: (None, False, False, None)}
-
-
-def test_without_an_answer_from_sonarr_nothing_is_claimed_or_offered(people):
+def test_without_an_answer_nothing_is_claimed_or_offered(people):
     assert _fill(people, _page(1, 2, held=[1]), _view(answering=False)) == {
         1: ("held", False, False, None),
         2: (None, False, False, None),
@@ -190,7 +153,7 @@ def test_without_an_answer_from_sonarr_nothing_is_claimed_or_offered(people):
     ("column", "value", "status"),
     [("unlisted", 0, "held"), ("unlisted", 1, "not_asked"), ("plex_library_id", 9, "not_asked")],
 )
-def test_a_season_the_last_scan_listed_is_held_though_sonarr_has_nothing_of_it(
+def test_a_season_the_last_scan_listed_is_held_though_the_engine_has_nothing_of_it(
     people, column, value, status
 ):
     insert_media_item(
@@ -253,49 +216,58 @@ def test_the_seasons_only_tmdb_knows_of_come_beside_plexs_and_have_a_status_too(
     ]
 
 
-def test_a_page_says_when_the_sonarr_view_is_still_to_come(people):
+def test_a_page_says_when_the_states_are_still_to_come(people):
     ready, early = _page(1), _page(1)
-    _fill(people, ready, replace(_view(answering=False), generation=0))
-    _fill(people, early, _view(answering=False))
+    _fill(people, ready, _view())
+    _fill(people, early, catalog.DownloadView(starting=True))
 
     assert (ready["seasons_pending"], early["seasons_pending"]) == (False, True)
 
 
-@pytest.mark.parametrize("sonarr_set_up", [False, True])
-def test_a_view_that_comes_late_still_offers_no_way_to_ask_without_sonarr(
-    people, secret_key, monkeypatch, sonarr_set_up
-):
-    if sonarr_set_up:
-        insert_settings(people, sonarr_url="http://sonarr.test", sonarr_api_key="k")
-    monkeypatch.setattr(catalog, "arr_view", lambda *_a, **_k: _view(answering=False))
+def test_with_downloads_switched_off_there_is_no_way_to_ask(people, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
     page = _page(1)
 
-    _fill(people, page, begin_arr_view(people, secret_key)())
+    _fill(people, page, _view(answering=False))
 
-    assert (page["seasons_request"] is not None) is sonarr_set_up
+    assert page["seasons_request"] is None
     assert page["seasons"][0]["askable"] is False
 
 
-def _retry(conn, key, retried_at="2026-01-01T00:00:00+00:00"):
-    conn.execute(
-        "INSERT INTO arr_import_retries (key, stuck_since, retried_at) VALUES (?, ?, ?)",
-        (key, "2025-12-31T00:00:00+00:00", retried_at),
+@pytest.mark.parametrize("linked", ["id", "folder"])
+def test_a_season_deleted_under_plexs_name_is_not_offered_on_a_page_under_another(people, linked):
+    view = _view(_sonarr_season(1, files=8), _sonarr_season(2))
+    folder = view.engine.title_for("tv", tmdb_id=SHOW.tmdb_id).folder
+    insert_media_item(
+        people,
+        id="501",
+        media_type="tv_season",
+        season_number=1,
+        show_title="The Glass Coast",
+        file_path=f"{folder}/Season 01" if linked == "folder" else "/tv/elsewhere/Season 01",
     )
-    conn.commit()
+    if linked == "id":
+        people.execute("UPDATE media_items SET tvdb_id = 5500")
+    audit = insert_audit_log(people, media_item_id="502", action="deleted", actor="boss")
+    people.execute(
+        "INSERT INTO deleted_media (audit_id, media_type, season_number, title)"
+        " VALUES (?, 'tv_season', 2, 'The Glass Coast')",
+        (audit,),
+    )
+    people.commit()
+
+    found = _fill(people, _page(2), view)
+
+    assert found[2][2:] == (False, "removed")
 
 
-def test_a_season_whose_download_was_removed_to_find_another_copy_says_so(people):
-    view = _view(_sonarr_season(1, monitored=True), _sonarr_season(2, monitored=True))
-    _retry(people, "sonarr:9:2")
-    # A season only waiting to be retried is still told by what Sonarr's queue says.
-    _retry(people, "sonarr:9:1", retried_at=None)
+@pytest.mark.parametrize(("files", "status"), [(0, "not_asked"), (1, "partly_held")])
+def test_a_season_somebody_stopped_part_of_can_be_asked_for_again(people, files, status):
+    view = _view(_sonarr_season(1, files=files, total=2, monitored=True))
+    view.engine.set_episodes_wanted(
+        SHOW, frozenset(EpisodeRef(1, n) for n in (1 + files, 2)), False
+    )
 
-    status = _fill(people, _page(1, 2), view)
+    found = _fill(people, _page(1), view)
 
-    assert (status[1][0], status[2][0]) == ("asked", "finding_copy")
-
-
-def test_another_shows_retry_is_not_this_shows(people):
-    _retry(people, "sonarr:8:1")
-
-    assert _fill(people, _page(1), _view(_sonarr_season(1, monitored=True)))[1][0] == "asked"
+    assert found[1] == (status, False, True, None)

@@ -8,8 +8,8 @@ no title until enough of the line is known to come back to cover it whole; one t
 or what is left of today's limit, cannot cover waits, and the admin is told in
 ``eviction_notices``, one row per disk.
 
-With the download engine on, what downloads and what lands where is read from the engine and
-no Radarr or Sonarr is asked; while the engine is not running yet, nothing is evicted.
+What downloads and what lands where is read from the download engine; while it is off or not
+running yet, nothing is evicted.
 """
 
 from __future__ import annotations
@@ -26,17 +26,11 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from functools import cached_property
-from typing import TYPE_CHECKING, Literal, NamedTuple
+from typing import NamedTuple
 
-from mediaman.domain import arr_or_engine
-from mediaman.domain.acquisition.build import (
-    arr_key_unreadable,
-    build_plex_from_db,
-    build_radarr_from_db,
-    build_sonarr_from_db,
-)
-from mediaman.domain.acquisition.removal import ArrRefused, plan_movie, plan_season
-from mediaman.domain.engine.api import EngineUnavailable, QueueItem
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import NO_ROOM, EngineUnavailable, QueueItem
+from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.eviction.config import EvictionConfig, read_eviction_config
 from mediaman.domain.eviction.copies import check_ahead, check_now, stale_misses
 from mediaman.domain.eviction.disks import (
@@ -48,13 +42,11 @@ from mediaman.domain.eviction.disks import (
     linked_now,
 )
 from mediaman.domain.eviction.incoming import (
-    ArrView,
     CannotTell,
     DiskIncoming,
     IncomingReport,
     Landing,
-    _read,
-    foresee,
+    ask_again,
     foresee_engine,
     room_made_for,
 )
@@ -67,14 +59,13 @@ from mediaman.domain.eviction.line import (
     line_for,
     scan_zone,
 )
-from mediaman.domain.eviction.playing import PlayingNow, playing_now
-from mediaman.domain.library.activity.sources import PlexActivity, PlexSession
-from mediaman.domain.library.scanner.arr_dates import ArrDateCache
+from mediaman.domain.eviction.playing import PlayingNow, playing_now, plex_sessions
+from mediaman.domain.library.activity.sources import PlexSession
+from mediaman.domain.library.metadata.build import build_plex_from_db
 from mediaman.domain.library.scanner.deletions import DeletionExecutor, DeletionResult
+from mediaman.domain.library.scanner.import_dates import ImportDates
 from mediaman.domain.library.scanner.repository.scheduled_actions import (
-    _ARR_FREED_KEY,
     DeletionRow,
-    arr_delete_asked_at,
     cleanup_expired_snoozes,
     drop_eviction,
     drop_unstarted_eviction,
@@ -83,17 +74,13 @@ from mediaman.domain.library.scanner.repository.scheduled_actions import (
     fetch_gone_library_ids,
     forget_finished_evictions,
     schedule_eviction,
-    take_arr_freed,
     tracked_paths,
 )
-from mediaman.platform.http import allowed_outbound_hosts
 from mediaman.platform.storage.disk_reads import DiskReads
+from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.audit import log_audit
-from mediaman.shared.settings_reader import get_setting, get_string_setting
-from mediaman.shared.time import now_iso, now_utc, parse_iso_utc
-
-if TYPE_CHECKING:
-    from mediaman.domain.acquisition.base import ArrClient
+from mediaman.shared.settings_reader import get_setting
+from mediaman.shared.time import now_iso, now_utc
 
 logger = logging.getLogger(__name__)
 
@@ -106,8 +93,6 @@ _RISE_READS = 3
 _RISE_WAIT_SECONDS = 2.5
 _DAYS_KEPT = timedelta(days=30)
 _LIBRARY_TYPES = frozenset({"movie", "show"})
-#: How long a delete Radarr/Sonarr accepted is waited on to take the files it left on disk.
-_ARR_DELETE_WAIT = timedelta(hours=72)
 #: The disks that did not answer in the last pass: a drive waking from sleep can miss one deadline.
 _unanswered: set[str] = set()
 #: How long a pass that has nothing to do may be skipped before one is made in full: the full pass
@@ -147,8 +132,17 @@ class _Plan:
         return self.need + landing.bytes - free + (0 if self.landings else self.reserved)
 
     @property
+    def named(self) -> Landing | None:
+        """The download a notice of the plan names."""
+        return self.landings[0] if self.landings else None
+
+    @property
     def for_title(self) -> str | None:
-        return self.landings[0].title if self.landings else None
+        return self.named.title if self.named else None
+
+    @property
+    def for_key(self) -> str | None:
+        return self.named.key if self.named else None
 
     @property
     def detail(self) -> str:
@@ -278,23 +272,37 @@ def _set_notice(
     *,
     need: int | None = None,
     for_title: str | None = None,
+    for_key: str | None = None,
     reclaimable: int | None = None,
     held: str | None = None,
     free: int | None = None,
+    next_bytes: int | None = None,
 ) -> None:
     """Write the disk's notice, keeping when it began while it says the same. Commits."""
     if _notice(conn, disk_key) == (kind, detail):
         conn.execute(
             "UPDATE eviction_notices SET need_bytes = ?, reclaimable_bytes = ?, held = ?,"
-            " free_bytes = ? WHERE disk_key = ?",
-            (need, reclaimable, held, free, disk_key),
+            " free_bytes = ?, for_key = ?, next_bytes = ? WHERE disk_key = ?",
+            (need, reclaimable, held, free, for_key, next_bytes, disk_key),
         )
     else:
         conn.execute(
             "INSERT OR REPLACE INTO eviction_notices (disk_key, kind, detail, need_bytes,"
-            " for_title, updated_at, reclaimable_bytes, held, free_bytes)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (disk_key, kind, detail, need, for_title, now_iso(), reclaimable, held, free),
+            " for_title, updated_at, reclaimable_bytes, held, free_bytes, for_key, next_bytes)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                disk_key,
+                kind,
+                detail,
+                need,
+                for_title,
+                now_iso(),
+                reclaimable,
+                held,
+                free,
+                for_key,
+                next_bytes,
+            ),
         )
     conn.commit()
 
@@ -371,15 +379,6 @@ def _risen(
     return last if last + landed >= before + freed // 2 else None
 
 
-def _plex_sessions(conn: sqlite3.Connection, secret_key: str) -> Callable[[], list[PlexSession]]:
-    def read() -> list[PlexSession]:
-        url = get_string_setting(conn, "plex_url")
-        token = get_string_setting(conn, "plex_token", secret_key=secret_key)
-        return PlexActivity(url, token, allowed_hosts=allowed_outbound_hosts(conn)).sessions()
-
-    return read
-
-
 def _plex_libraries(conn: sqlite3.Connection, secret_key: str) -> Callable[[], dict[str, str]]:
     def read() -> dict[str, str]:
         plex = build_plex_from_db(conn, secret_key)
@@ -396,51 +395,35 @@ def _ticked_libraries(conn: sqlite3.Connection) -> list[str]:
 
 
 class _Guards(NamedTuple):
-    """What the guarded removal needs to know of Plex, the libraries and Radarr/Sonarr."""
+    """What the guarded removal needs to know of Plex, the libraries and the file dates."""
 
     unread_libraries: Collection[str]
     gone_libraries: Collection[int]
-    arr_dates: ArrDateCache
+    import_dates: ImportDates
 
 
 @dataclass
 class _Pass:
     conn: sqlite3.Connection
-    secret_key: str
     cfg: EvictionConfig
     now: datetime
     read_sessions: Callable[[], Sequence[PlexSession]]
     read_libraries: Callable[[], Mapping[str, str]]
     sleep: Callable[[float], None]
-    clients: dict[str, ArrClient | None]
-    unusable_arrs: set[str]
-    disks: Sequence[LibraryDisk]
     clock: Callable[[], float] = time.monotonic
-
-    def executor(self) -> DeletionExecutor:
-        return DeletionExecutor(
-            conn=self.conn,
-            radarr_client=self.clients["Radarr"],
-            sonarr_client=self.clients["Sonarr"],
-            unusable_arrs=self.unusable_arrs,
-        )
 
     @cached_property
     def guards(self) -> _Guards | None:
-        """What Plex and Radarr/Sonarr say now, read once, at the first removal of the pass.
+        """What Plex and the engine say now, read once, at the first removal of the pass.
 
         None when any of it cannot be read: nothing is removed then, since a library Plex
-        did not list or a date Radarr/Sonarr did not give is what the guards hold back for.
+        did not list or a date that could not be read is what the guards hold back for.
         """
         try:
             listed = dict(self.read_libraries())
             if not listed:
                 raise LookupError("Plex lists no library")
-            dates = ArrDateCache(
-                radarr_client=self.clients["Radarr"],
-                sonarr_client=self.clients["Sonarr"],
-                unusable=self.unusable_arrs,
-            )
+            dates = ImportDates()
             dates.ensure_loaded()
         except (
             Exception
@@ -462,27 +445,7 @@ class _Pass:
         guards = self.guards
         if guards is None:
             return None
-        result = self.executor().execute(only=only, **guards._asdict())
-        self.count_arr_freed()
-        return result
-
-    def count_arr_freed(self) -> None:
-        """Count to the day it was seen gone what Radarr/Sonarr took of an eviction; the
-        deletion pass that saw it, or startup recovery, credits it to the row alone.
-
-        What no trusted disk holds stays noted for a later pass to count, rather than being
-        lost or charged to a folder that is not a disk."""
-        conn = self.conn
-        disks = list(self.disks)
-
-        def place(path: str) -> str | None:
-            disk = disk_of_path(path, disks)
-            return disk.disk_key if disk is not None and disk.trusted else None
-
-        for disk_key, seen, size in take_arr_freed(conn, place, self.now - _DAYS_KEPT):
-            if size:
-                _count_evicted(conn, disk_key, size, datetime.fromisoformat(seen))
-        conn.commit()
+        return DeletionExecutor(conn=self.conn).execute(only=only, **guards._asdict())
 
     def all_held(self, disk: LibraryDisk) -> bool:
         """Whether the deletion pass would hold every title of *disk*: Plex's libraries cannot be
@@ -500,13 +463,9 @@ class _Pass:
         removed part of their title, counting what they free against today's limit.
 
         One never begun is dropped, not carried out: whether its title may go is asked again
-        of the disk, the line and what plays now. So is one whose files are all still on disk
-        though Radarr/Sonarr was asked to delete them, when its title plays now or its disk no
-        longer needs the room, and the service still holds them. One the service may have
-        taken is kept and not carried out again, for the files' going to be booked, until it has
-        waited long enough with the files still there and the service holding none of them: it is
-        dropped then, its files left as they are, and the title goes back to the line. One that
-        removed part of its title waits, kept, while its title plays, and is finished by a later pass.
+        of the disk, the line and what plays now. So is one whose files are all still on disk,
+        when its title plays now or its disk no longer needs the room. One that removed part
+        of its title waits, kept, while its title plays, and is finished by a later pass.
         """
         conn = self.conn
         for action_id in fetch_eviction_ids(conn):
@@ -526,14 +485,6 @@ class _Pass:
             deletion = fetch_deletion(conn, action_id)
             plays = _plays(playing, row[1], row[2]) is not False
             if deletion is not None and _untouched(deletion):
-                answer = self._arr_answer(deletion)
-                if answer == "gone":
-                    if self._waited_out(arr_delete_asked_at(conn, action_id, self.now.isoformat())):
-                        self._let_go(deletion)
-                    conn.commit()
-                    continue
-                if answer != "holds":
-                    continue
                 if plays or not self._needs_room(disk, report):
                     drop_eviction(conn, action_id)
                     conn.commit()
@@ -547,76 +498,6 @@ class _Pass:
             if freed and disk is not None:
                 _count_evicted(conn, disk.disk_key, freed, self.now)
                 conn.commit()
-
-    def _arr_answer(self, row: DeletionRow) -> Literal["holds", "gone", "unsure"]:
-        """Whether a delete Radarr/Sonarr was asked for of *row* may have been taken: "holds"
-        when it was not asked or still holds the title's files, "gone" when it holds none of
-        them, and "unsure" when it cannot be asked.
-
-        A delete it accepted takes the files whatever mediaman does after.
-        """
-        if not row.arr_removal:
-            return "holds"
-        movie = row.media_type == "movie"
-        service = "Radarr" if movie else "Sonarr"
-        client = self.clients[service]
-        if client is None:
-            return "unsure" if service in self.unusable_arrs else "holds"
-        # No write may be held through the request below.
-        self.conn.commit()
-        try:
-            plan = (
-                plan_movie(
-                    client,
-                    stored_id=row.radarr_id,
-                    tmdb_id=row.tmdb_id,
-                    tracked_files=row.tracked_files or [],
-                )
-                if movie
-                else plan_season(
-                    client,
-                    stored_id=row.sonarr_id,
-                    tvdb_id=row.tvdb_id,
-                    season=row.season_number,
-                    tracked_files=row.tracked_files or [],
-                )
-            )
-        except ArrRefused:
-            return "holds"
-        # rationale: a service that cannot answer may have taken the delete; ask again next pass
-        except Exception:
-            logger.warning(
-                "eviction: %s could not be asked whether it took the delete of %r",
-                service,
-                row.title,
-                exc_info=True,
-            )
-            return "unsure"
-        return "gone" if plan is None else "holds"
-
-    def _waited_out(self, asked_at: str | None) -> bool:
-        """Whether a delete asked at *asked_at* has had its time to take the files."""
-        asked = parse_iso_utc(asked_at)
-        return asked is not None and self.now - asked >= _ARR_DELETE_WAIT
-
-    def _let_go(self, row: DeletionRow) -> None:
-        """Drop the eviction of a title whose files a delete Radarr/Sonarr accepted long ago
-        left on disk, so the title goes back to the line; its files are left as they are."""
-        service = "Radarr" if row.media_type == "movie" else "Sonarr"
-        if drop_eviction(self.conn, row.id):
-            log_audit(
-                self.conn,
-                row.media_item_id,
-                "delete_incomplete",
-                f"Not deleted: {row.title} — {service} took the delete but left its files on "
-                "disk; mediaman stopped waiting for it",
-            )
-            logger.warning(
-                "eviction: %s left the files of %r after taking their delete; letting it go",
-                service,
-                row.title,
-            )
-        self.conn.commit()
 
     def _needs_room(self, disk: LibraryDisk | None, report: IncomingReport) -> bool:
         """Whether *disk* can be told to have less free than it needs, were every download
@@ -677,18 +558,23 @@ def _named(candidate: Candidate) -> str:
 
 
 def _held_json(
-    plan: _Plan, free: int, named: str | None, *, with_landings: bool = False
+    plan: _Plan, free: int, named: Landing | None, *, with_landings: bool = False
 ) -> str | None:
     """The downloads the disk leaves waiting or held by the limit, but the one its notice names;
     with *with_landings*, those room was to be made for too."""
     held = [
-        {"title": landing.title, "kind": kind, "need": plan.short_for(landing, free)}
+        {
+            "title": landing.title,
+            "key": landing.key,
+            "kind": kind,
+            "need": plan.short_for(landing, free),
+        }
         for kind, landings in (
             ("waiting", plan.landings + plan.waiting if with_landings else plan.waiting),
             ("limit", plan.held),
         )
         for landing in landings
-        if landing.title != named
+        if landing != named
     ]
     return json.dumps(held) if held else None
 
@@ -717,7 +603,7 @@ class _Room:
         """Whether a copy of *candidate* could be found, asked once a pass."""
         media_id = candidate.media_item_id
         if media_id not in self.found:
-            result = check_now(self.run.conn, media_id, secret_key=self.run.secret_key)
+            result = check_now(self.run.conn, media_id)
             self.found[media_id] = result.found
             if not result.found:
                 self.stay(candidate)
@@ -777,6 +663,8 @@ def _make_room(
     plan = _plan(disk, free, cfg, incoming, sum(c.size_bytes for c in evictable), left)
     short_at_start = plan.need - free
     by_limit = False
+    # The size of a title no day's limit lets go by itself, when the line stops at one.
+    over_limit = 0
     for place, candidate in enumerate(evictable):
         while plan.landings and not room.covers(place, plan.need - free):
             plan.waiting.append(plan.landings.pop())
@@ -786,6 +674,8 @@ def _make_room(
             continue
         if left is not None and candidate.size_bytes > left:
             by_limit = True
+            if candidate.size_bytes > cfg.daily_limit_gb * GB:
+                over_limit = candidate.size_bytes
             break
         if run.all_held(disk):
             logger.warning("eviction: the deletion pass would hold every title on %s now", key)
@@ -798,8 +688,9 @@ def _make_room(
             plan.detail,
             need=plan.need - free,
             for_title=plan.for_title,
+            for_key=plan.for_key,
             reclaimable=room.reclaimable(),
-            held=_held_json(plan, free, plan.for_title),
+            held=_held_json(plan, free, plan.named),
         )
         plays = run.plays(candidate)
         if plays is None:
@@ -847,7 +738,6 @@ def _make_room(
         _count_evicted(conn, key, freed, run.now)
         conn.commit()
         if left is not None:
-            # Read again: the pass may also have counted what Radarr/Sonarr took meanwhile.
             left = left_today(conn, key, cfg, run.now)
         after = _risen(key, start, freed, since, run.sleep, run.clock)
         # The deletion pass writes the eviction's audit entry, so its id is found after it.
@@ -901,8 +791,10 @@ def _make_room(
             plan.detail,
             need=need,
             for_title=plan.for_title,
+            for_key=plan.for_key,
             reclaimable=reclaimable,
-            held=_held_json(plan, free, plan.for_title),
+            held=_held_json(plan, free, plan.named),
+            next_bytes=over_limit or None,
         )
         _audit_change(
             conn,
@@ -931,8 +823,9 @@ def _make_room(
             detail,
             need=short,
             for_title=landing.title,
+            for_key=landing.key,
             reclaimable=reclaimable,
-            held=_held_json(plan, free, landing.title),
+            held=_held_json(plan, free, landing),
         )
         _audit_change(
             conn,
@@ -1034,24 +927,6 @@ def _prune(conn: sqlite3.Connection, now: datetime) -> None:
         forget_finished_evictions(conn)
 
 
-def _arr_clients(conn: sqlite3.Connection, secret_key: str) -> dict[str, ArrClient | None]:
-    return {
-        "Radarr": build_radarr_from_db(conn, secret_key),
-        "Sonarr": build_sonarr_from_db(conn, secret_key),
-    }
-
-
-def _unusable_arrs(
-    conn: sqlite3.Connection, secret_key: str, clients: dict[str, ArrClient | None]
-) -> set[str]:
-    """The services set up whose saved key cannot be read, so their titles stay marked."""
-    return {
-        name
-        for name, client in clients.items()
-        if client is None and arr_key_unreadable(conn, name.lower(), secret_key)
-    }
-
-
 def _nothing_to_do(
     conn: sqlite3.Connection,
     cfg: EvictionConfig,
@@ -1068,16 +943,23 @@ def _nothing_to_do(
         and not report.cannot_tell
         and not fetch_eviction_ids(conn)
         and conn.execute("SELECT 1 FROM eviction_notices LIMIT 1").fetchone() is None
-        and conn.execute(
-            "SELECT 1 FROM eviction_meta WHERE key LIKE ? LIMIT 1", (f"{_ARR_FREED_KEY}%",)
-        ).fetchone()
-        is None
     )
+
+
+def _evicting_on(conn: sqlite3.Connection, disks: Sequence[LibraryDisk]) -> set[str]:
+    """The disks with an eviction unfinished; all of *disks* when one cannot be placed."""
+    found: set[str] = set()
+    for action_id in fetch_eviction_ids(conn):
+        row = fetch_deletion(conn, action_id)
+        disk = disk_of_path(row.file_path or "", list(disks)) if row else None
+        if disk is None:
+            return {d.disk_key for d in disks}
+        found.add(disk.disk_key)
+    return found
 
 
 def _one_pass(
     conn: sqlite3.Connection,
-    secret_key: str,
     now: datetime,
     read_sessions: Callable[[], Sequence[PlexSession]],
     read_libraries: Callable[[], Mapping[str, str]],
@@ -1088,26 +970,19 @@ def _one_pass(
     _prune(conn, now)
     with conn:
         cleanup_expired_snoozes(conn, now.isoformat())
-    if cfg.mode == "off":
+    if cfg.mode == "off" or engine_mode() != "on" or library_still_in_arr(conn):
         _clear_notices_but_stopped(conn)
         return
     disks = library_disks(conn)
-    queue: Sequence[Mapping[str, object]] | Sequence[QueueItem] | None
     try:
-        engine = arr_or_engine.engine_or_none()
-        if engine is None:
-            clients = _arr_clients(conn, secret_key)
-            views: list[ArrView] = [_read(name, c) for name, c in clients.items() if c is not None]
-            report = foresee(views, disks)
-            queue = (
-                None if any(not v.readable for v in views) else [r for v in views for r in v.queue]
-            )
-        else:
-            clients = {"Radarr": None, "Sonarr": None}
-            report = foresee_engine(engine.landing_by_disk(), disks)
-            queue = engine.queue()
-    except EngineUnavailable:
-        logger.warning("eviction: the download engine is not running yet; evicting nothing")
+        engine = current.engine()
+        queue: Sequence[QueueItem] = engine.queue()
+        held = (q.ref for q in queue if q.attention == NO_ROOM)
+        # Not on a disk with an unfinished eviction: what it frees is not there to be read yet.
+        ask_again(held, but_on=_evicting_on(conn, disks))
+        report = foresee_engine(engine.landing_by_disk(), disks)
+    except EngineUnavailable as exc:
+        logger.info("eviction: evicting nothing: %s", exc)
         return
     global _last_in_full
     if (
@@ -1124,18 +999,13 @@ def _one_pass(
         return
     run = _Pass(
         conn,
-        secret_key,
         cfg,
         now,
         read_sessions,
         read_libraries,
         sleep,
-        clients,
-        _unusable_arrs(conn, secret_key, clients) if engine is None else set(),
-        disks,
         clock,
     )
-    run.count_arr_freed()
     run.finish_left_over(disks, report, playing)
 
     def lines() -> dict[str, list[Candidate]]:
@@ -1151,7 +1021,7 @@ def _one_pass(
         [c.media_item_id for c in line if c.evictable or c.media_item_id in missed]
         for line in by_disk.values()
     ]
-    if check_ahead(conn, ahead, secret_key=secret_key, now=now):
+    if check_ahead(conn, ahead, now=now):
         by_disk = lines()
 
     _note_cannot_tell(conn, report.cannot_tell)
@@ -1203,9 +1073,8 @@ def run_eviction(
     try:
         _one_pass(
             conn,
-            secret_key,
             now or now_utc(),
-            read_sessions or _plex_sessions(conn, secret_key),
+            read_sessions or (lambda: plex_sessions(conn, secret_key)),
             read_libraries or _plex_libraries(conn, secret_key),
             sleep,
             clock,

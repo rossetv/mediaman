@@ -17,14 +17,18 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import TitleKey
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.disks import disk_name, library_disks
 from mediaman.domain.eviction.line import GB, eviction_day
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.shared.time import now_utc
+from mediaman.web.repository import watch_library
 from mediaman.web.routes.dashboard import _data, _lists, _one_read
 from mediaman.web.routes.dashboard import router as dashboard_router
+from mediaman.web.routes.watch import all_titles
 from tests.helpers.factories import (
     insert_admin_user,
     insert_audit_log,
@@ -38,6 +42,22 @@ PATHS = [
     "/api/dashboard/heaviest?kind=movie",
     "/api/dashboard/evicted",
 ]
+
+
+class _HoldsEveryTitle:
+    """A running engine that holds every title and downloads nothing."""
+
+    def title_for(self, kind, **_ids):
+        return SimpleNamespace(key=TitleKey(kind, 999_999))
+
+    def states(self, keys):
+        return dict.fromkeys(keys)
+
+
+@pytest.fixture(autouse=True)
+def _downloads_on(monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [_HoldsEveryTitle()])
 
 
 @pytest.fixture
@@ -85,9 +105,7 @@ def world(conn, tmp_path, monkeypatch):
         (tmp_path / name / "a-file").write_text("x")
     readings["movies"] = (700 * GB, 25 * GB)
     readings["tv"] = (938 * GB, 20 * GB)
-    insert_settings(
-        conn, radarr_url="http://radarr", radarr_api_key="k", evict_only_recoverable="false"
-    )
+    insert_settings(conn, eviction_mode="on", evict_only_recoverable="false")
     insert_settings(
         conn,
         plex_libraries=json.dumps(["1", "2"]),
@@ -449,27 +467,11 @@ class TestNotices:
 
         assert (note["kind"], note["libraries"]) == ("no_folder", [{"id": "3", "kind": "movie"}])
 
-    def test_a_setup_with_no_radarr_or_sonarr_is_told_and_one_with_eviction_off_says_why(
-        self, get, conn, world
-    ):
+    def test_eviction_switched_off_is_said(self, get, conn, world):
         assert get("/api/dashboard/stats")["notices"] == []
-        conn.execute("DELETE FROM settings WHERE key LIKE 'radarr%'")
-        conn.commit()
-        # With no mode saved, such a setup reads off.
-        (off,) = get("/api/dashboard/stats")["notices"]
-        assert (off["kind"], off["no_arr"]) == ("off", True)
-        _mode(conn, "on")
+        _mode(conn, "off")
 
-        assert [n["kind"] for n in get("/api/dashboard/stats")["notices"]] == ["no_arr"]
-
-    def test_with_the_download_engine_on_no_radarr_or_sonarr_is_no_notice(
-        self, get, conn, world, monkeypatch
-    ):
-        monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-        conn.execute("DELETE FROM settings WHERE key LIKE 'radarr%'")
-        conn.commit()
-
-        assert get("/api/dashboard/stats")["notices"] == []
+        assert [n["kind"] for n in get("/api/dashboard/stats")["notices"]] == ["off"]
 
     def test_what_changed_with_the_upgrade_is_shown_until_it_is_marked_seen(
         self, get, post, conn, world
@@ -610,9 +612,9 @@ class TestReclaimable:
         ]
 
     def test_titles_the_copy_check_skipped_are_listed_apart_with_why(self, get, conn, world):
-        _film(conn, world, "gone", 10, radarr_id=1)
-        _film(conn, world, "by-hand", 11, radarr_id=2)
-        _film(conn, world, "fine", 12, added=300, radarr_id=3)
+        _film(conn, world, "gone", 10)
+        _film(conn, world, "by-hand", 11)
+        _film(conn, world, "fine", 12, added=300)
         _set(conn, evict_only_recoverable="true")
         for key, found, reason in (
             ("gone", 0, "none_found"),
@@ -639,8 +641,8 @@ class TestReclaimable:
     def test_titles_not_yet_checked_say_the_check_is_partly_done_and_the_setting_off_says_none_is_needed(
         self, get, conn, world
     ):
-        _film(conn, world, "checked", 10, added=500, radarr_id=1)
-        _film(conn, world, "unchecked", 10, added=400, radarr_id=2)
+        _film(conn, world, "checked", 10, added=500)
+        _film(conn, world, "unchecked", 10, added=400)
         _set(conn, evict_only_recoverable="true")
         conn.execute(
             "INSERT INTO copy_checks VALUES ('checked', ?, 1, NULL)", (now_utc().isoformat(),)
@@ -1177,3 +1179,84 @@ class TestOneReadOfTheDisksAtATime:
 
 def _raise():
     raise OSError("gone")
+
+
+def test_with_downloads_off_the_panel_says_so_and_drops_what_the_last_pass_said(
+    conn, world, get, monkeypatch
+):
+    _film(conn, world, "old-film", 10)
+    for disk, kind in ((world.movies, "waiting"), (world.tv, "stopped")):
+        conn.execute(
+            "INSERT INTO eviction_notices (disk_key, kind, for_title, updated_at)"
+            " VALUES (?, ?, 'A Film', '2026-01-01')",
+            (str(disk), kind),
+        )
+    conn.commit()
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
+
+    stats = get("/api/dashboard/stats")
+
+    assert [n["kind"] for n in stats["notices"]] == ["downloads_off"]
+    assert stats["foot"]["state"] == "downloads_off"
+    assert stats["storage"]["reclaimable_bytes"] == 0
+
+
+@pytest.mark.parametrize("mode", ["on", "off"])
+def test_while_the_library_is_not_moved_in_nothing_is_reclaimable_or_next_to_go(
+    conn, world, get, mode
+):
+    _film(conn, world, "old-film", 10)
+    insert_settings(conn, radarr_url="http://radarr", radarr_api_key="k")
+    conn.execute("UPDATE settings SET value = ? WHERE key = 'eviction_mode'", (mode,))
+    conn.commit()
+
+    stats = get("/api/dashboard/stats")
+    lines = get("/api/dashboard/reclaimable")
+
+    assert stats["storage"]["reclaimable_bytes"] == 0
+    assert [d["held_by"] for d in stats["storage"]["disks"]] == ["not_moved_in"] * 2
+    assert [n["kind"] for n in stats["notices"]] == ["not_moved_in"]
+    assert lines["disks"] == []
+
+
+def test_an_old_file_held_apart_that_could_not_be_put_back_is_named_to_the_admin(conn, world, get):
+    link = world.root / "held.mkv"
+    link.write_bytes(b"only copy")
+    conn.execute(
+        "INSERT INTO title_swaps (rating_key, username, name, media_id, service, arr_id, step,"
+        " old_path, safety_link, pressed_at, updated_at) VALUES ('1', 'u', 'A Film', '1',"
+        " 'radarr', -7, 'not_in_arr', ?, ?, '2026-01-01', '2026-01-01')",
+        (str(world.root / "gone" / "Film.mkv"), str(link)),
+    )
+    conn.commit()
+
+    held = [n for n in get("/api/dashboard/stats")["notices"] if n["kind"] == "held_file"]
+
+    assert [n["files"] for n in held] == [[{"title": "A Film", "path": str(link)}]]
+
+
+def test_all_titles_offers_nothing_to_reclaim_and_no_order_while_not_moved_in(conn, world):
+    _film(conn, world, "old-film", 10)
+    insert_settings(conn, radarr_url="http://radarr", radarr_api_key="k")
+    movies = watch_library.library_movies(conn, ["1"])
+
+    library = all_titles.load(conn, "admin", ["1"], movies, [], admin=True)
+    said = all_titles.bar(conn, library, "", now_utc(), "next")
+
+    assert library.reclaimable == {}
+    assert all(t.untouched_at is None for t in library.titles) and library.titles
+    assert "brought in" in said["fact"]
+
+
+def test_a_limit_notice_says_how_big_the_title_in_the_way_is(conn, world, get):
+    _film(conn, world, "old-film", 10)
+    conn.execute(
+        "INSERT INTO eviction_notices (disk_key, kind, for_title, need_bytes, next_bytes,"
+        " updated_at) VALUES (?, 'limit', 'A Film', ?, ?, '2026-01-01')",
+        (world.movies, 6 * GB, 900 * GB),
+    )
+    conn.commit()
+
+    (notice,) = [n for n in get("/api/dashboard/stats")["notices"] if n["kind"] == "limit"]
+
+    assert (notice["need_bytes"], notice["next_bytes"]) == (6 * GB, 900 * GB)

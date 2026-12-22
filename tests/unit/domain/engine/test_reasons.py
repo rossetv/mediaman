@@ -76,3 +76,12 @@ def test_a_disk_fault_is_told_without_the_path_or_file_name(kept, words):
     said = plain_reason(kept)
 
     assert words in said and "/" not in said and "mkv" not in said
+
+
+def test_an_indexer_that_gave_no_answer_is_never_told_as_an_http_status():
+    kept = "Example: HTTP 0 from the indexer"
+
+    assert plain_failure(kept) == "its site did not answer"
+    assert plain_reason(kept) == "Example: its site did not answer"
+    said = "Example: no answer from the indexer (timed out)"
+    assert plain_reason(said) == "Example: its site did not answer"

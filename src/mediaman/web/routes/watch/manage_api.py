@@ -17,8 +17,8 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict
 from starlette.responses import Response
 
-from mediaman.domain import arr_or_engine
 from mediaman.domain.auth.middleware import get_current_admin
+from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     Engine,
     EngineUnavailable,
@@ -27,6 +27,7 @@ from mediaman.domain.engine.api import (
     Title,
     UnknownTitle,
 )
+from mediaman.domain.engine.gate import engine_mode
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.shared.format import format_bytes
@@ -41,11 +42,12 @@ _WRITE_LIMITER = RateLimiter(max_attempts=30, window_seconds=60, key="actor")
 
 
 def _engine() -> Engine | Response:
+    if engine_mode() != "on":
+        return not_found()
     try:
-        engine = arr_or_engine.engine_or_none()
+        return current.engine()
     except EngineUnavailable as exc:
         return respond_err("engine_starting", status=503, message=str(exc))
-    return not_found() if engine is None else engine
 
 
 def _title(conn: sqlite3.Connection, engine: Engine, ref: str) -> Title | None:

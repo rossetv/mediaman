@@ -1,9 +1,7 @@
 """Deletion executor — removes files and reconciles the DB.
 
-A title Radarr or Sonarr holds files of is deleted through it, so it never lists a file
-that is gone; mediaman removes from the delete roots itself only the files of a title
-neither holds, or whose service is not set up. With the download engine on, mediaman
-removes every file itself, once the engine has forgotten the title's files.
+mediaman removes a title's files itself, once the download engine has forgotten them; while
+the engine cannot be asked, off or not running yet, nothing is deleted.
 
 All deletion-time concerns live here:
 
@@ -11,8 +9,7 @@ All deletion-time concerns live here:
   the ``deleting`` state by a previous crash between the on-disk rm and
   the DB cleanup commit.
 * Allowlist enforcement via repository.read_delete_allowed_roots_setting.
-* The two-phase delete loop that unmonitors *arr clients only after the
-  SQLite write lock has been released, and only an entry that matches.
+* The two-phase delete loop, which holds no SQLite write lock while the disk is read.
 * The record of which delete roots or folders the last pass found
   missing or empty, for the storage panel.
 
@@ -22,32 +19,16 @@ engine (see engine.py header).
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import re
 import sqlite3
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
-from datetime import timedelta
+from collections.abc import Callable, Collection, Iterable, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
-from time import monotonic
 from typing import TYPE_CHECKING, Any, NamedTuple, TypedDict
 
-import requests
-import urllib3
-
-from mediaman.domain import arr_or_engine
-from mediaman.domain.acquisition.base import ArrError
-from mediaman.domain.acquisition.match import build_arr_index, index_match_movie, index_match_season
-from mediaman.domain.acquisition.removal import (
-    ArrDelete,
-    ArrRefused,
-    lookup_entry,
-    plan_movie,
-    plan_season,
-)
-from mediaman.domain.acquisition.removal import delete as arr_delete
+from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     Engine,
     EngineError,
@@ -74,36 +55,23 @@ from mediaman.domain.library.scanner.repository.rekeyed import (
 from mediaman.domain.library.scanner.repository.scheduled_actions import (
     DELETION_ACTION,
     audit_lost_removal,
-    await_rescan,
     book_deletion,
     book_removed_files,
     claim_due_deletion,
     claim_due_deletions_under,
     clear_removal_intent,
-    fetch_arr_removals,
     fetch_deletion,
     fetch_due_deletions_under,
     fetch_eviction_ids,
     fetch_media_held_outside_pass,
-    fetch_old_marks,
-    fetch_pending_rescans,
-    fetch_pending_unmonitors,
     fetch_tracked_paths_in_folders,
-    finish_unmonitor,
     is_claimed_deletion,
     is_fully_removed,
     is_latest_audit,
-    mark_unanswered,
-    note_arr_freed,
-    record_arr_delete_asked,
     record_removal_intent,
     record_removed_files,
-    take_back_arr_delete_asked,
     tracked_paths,
-    was_audited_since,
-    was_requested_since,
 )
-from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.storage import (
     DeletionRefused,
     TrackedFilesResult,
@@ -111,9 +79,9 @@ from mediaman.platform.storage import (
     path_on_delete_root_device,
     path_within_delete_roots,
     remove_empty_folders,
-    still_on_disk,
     unavailable_folder,
 )
+from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.audit import log_audit
 from mediaman.shared.delete_root_state import read_delete_root_state, write_delete_root_state
 from mediaman.shared.settings_reader import plex_is_configured
@@ -122,14 +90,11 @@ from mediaman.shared.time import now_utc
 if TYPE_CHECKING:
     from datetime import datetime
 
-    from mediaman.domain.acquisition.base import ArrClient
-    from mediaman.domain.library.scanner.arr_dates import ArrDateCache
+    from mediaman.domain.library.scanner.import_dates import ImportDates
 
 logger = logging.getLogger(__name__)
 
 _RECORD_ATTEMPTS = 3
-# How long a file may outlive the delete Radarr/Sonarr answered.
-_ARR_GONE_WAIT_SECONDS = 5.0
 
 
 class DeletionResult(TypedDict):
@@ -263,11 +228,8 @@ def _settle_intent(
         removed = row.removed_paths | taken
         left = (row.left_paths or frozenset()).union(row.removal_intent) - removed
         sizes = {**row.removed_sizes, **_tracked_sizes(row)}
-        arr = {path: mark for path, mark in row.arr_removal.items() if path not in taken}
-        record_removed_files(conn, row.id, removed, row.removed_bytes, sizes, left, arr=arr)
-        row = replace(
-            row, removed_paths=removed, removed_sizes=sizes, left_paths=left, arr_removal=arr
-        )
+        record_removed_files(conn, row.id, removed, row.removed_bytes, sizes, left)
+        row = replace(row, removed_paths=removed, removed_sizes=sizes, left_paths=left)
     else:
         clear_removal_intent(conn, row.id)
     row = replace(row, removal_intent={})
@@ -293,58 +255,6 @@ def _settle_intent(
     return None
 
 
-def _gone_with_arr_delete(path: str, mark: list[int], allowed_roots: list[str]) -> bool:
-    """Return True when the file Radarr/Sonarr was asked to delete is seen gone.
-
-    Its folder still there must no longer hold it (_saw_it_go); a folder gone with it, as
-    Radarr removes a movie's, counts only while the folder above still has content, so an
-    unmounted file is never taken for one deleted.
-    """
-    if not path_within_delete_roots(path, allowed_roots) or os.path.lexists(path):
-        return False
-    if os.path.isdir(os.path.dirname(path)):
-        return _saw_it_go(path, mark[:3])
-    return unavailable_folder(path, allowed_roots) is None
-
-
-def _settle_arr(conn: sqlite3.Connection, row: DeletionRow, allowed_roots: list[str]) -> None:
-    """Record as removed the files of *row* that a delete Radarr/Sonarr was asked for took.
-
-    Their bytes are credited as they were measured when it was asked, and noted with the same
-    commit for the evictor to count to the day, and the folders they left bare go, as they would
-    have had the files gone while the pass waited.
-    """
-    try:
-        gone = {
-            path: mark[-1]
-            for path, mark in row.arr_removal.items()
-            if _gone_with_arr_delete(path, mark, allowed_roots)
-        }
-    except OSError:
-        return
-    if not gone:
-        return
-    removed = row.removed_paths | set(gone)
-    tracked = {str(Path(path)) for path in tracked_paths(row) or []}
-    intent = {path: stamp for path, stamp in row.removal_intent.items() if path not in gone}
-    record_removed_files(
-        conn,
-        row.id,
-        removed,
-        row.removed_bytes + sum(gone.values()),
-        {**row.removed_sizes, **_tracked_sizes(row)},
-        (tracked or (row.left_paths or frozenset())) - removed,
-        intent=intent if any(intent.values()) else None,
-        arr={path: mark for path, mark in row.arr_removal.items() if path not in gone},
-    )
-    note_arr_freed(conn, row.id, gone)
-    # Committed before the folder walk reads the disk, so a hung mount holds no write lock.
-    conn.commit()
-    logger.info("engine.delete.arr_gone id=%s files=%s", row.id, sorted(gone))
-    limits = {os.path.dirname(path): _folder_limit(row, path) for path in gone}
-    _remove_bare_folders(conn, row, list(gone), allowed_roots, limits)
-
-
 def recover_stuck_deletions(conn: sqlite3.Connection, *, book: bool = True) -> list[DeletionRow]:
     """Reconcile ``scheduled_actions`` rows left in the ``deleting`` state.
 
@@ -368,27 +278,21 @@ def recover_stuck_deletions(conn: sqlite3.Connection, *, book: bool = True) -> l
       snooze was written over the row meanwhile, the keep stands: reset to
       ``pending`` and the live pass books it.
 
-    Before any of that, every row, stuck or not, counts as removed the files a
-    delete Radarr/Sonarr was asked for has taken since (_settle_arr). Then a row
-    whose removal has no recorded outcome counts files gone from their folder as
+    Before any of that, a row whose removal has no recorded outcome counts files gone from their folder as
     removed by it, and is cancelled if its files are not those that were due
     (_settle_intent).
 
     With *book* False a row that would be booked goes back to ``pending`` with
-    its record kept, so the next live pass books it and unmonitors it in
-    Radarr/Sonarr; startup recovery has no clients to unmonitor through.
+    its record kept, so the next live pass books it and has the engine forget
+    it; startup recovery does not wait for the engine.
 
-    Idempotent and deletes no media files: only folders a Radarr/Sonarr delete
-    left bare. Each row is committed before the next row's disk checks, so a
+    Idempotent and deletes no media files. Each row is committed before the next row's disk checks, so a
     hung mount never holds the write lock. Returns the rows booked as deleted.
     """
     booked: list[DeletionRow] = []
     # Read the allowlist once so the file-absent branch can confirm the
     # stored paths were ever deletable before crediting freed bytes.
     allowed_roots = repository.read_delete_allowed_roots_setting(conn)
-    for asked in fetch_arr_removals(conn):
-        _settle_arr(conn, asked, allowed_roots)
-        conn.commit()
     rows = repository.fetch_stuck_deletions(conn)
     if not rows:
         return booked
@@ -487,9 +391,7 @@ def recover_stuck_deletions(conn: sqlite3.Connection, *, book: bool = True) -> l
                 row.file_path,
             )
             audit_lost_removal(conn, row, booked=True)
-            book_deletion(
-                conn, row, "Deleted (recovered)", row.removed_bytes or None, unmonitor=True
-            )
+            book_deletion(conn, row, "Deleted (recovered)", row.removed_bytes or None)
             booked.append(row)
         conn.commit()
     return booked
@@ -524,6 +426,7 @@ def _within(path: str, folder: str) -> bool:
 
 
 _ALL_SHARED = "every file of it also holds episodes of another season, which stays"
+_USED_ELSEWHERE = "another title uses its files, so they stay"
 
 
 class EngineItem(NamedTuple):
@@ -754,82 +657,6 @@ def _remove_bare_folders(
         )
 
 
-_ARR_ERRORS = (SafeHTTPError, requests.RequestException, ArrError, ValueError)
-
-
-def _is_not_found(exc: Exception) -> bool:
-    if getattr(exc, "status_code", None) == 404:
-        return True
-    return getattr(getattr(exc, "response", None), "status_code", None) == 404
-
-
-def _gave_no_answer(exc: Exception) -> bool:
-    """Return True when *exc* says the service did not deal with the request, rather than refused it."""
-    if isinstance(exc, SafeHTTPError):
-        # 0 is a transport error; a proxy answers 502-504 for a service that is down.
-        return exc.status_code in (0, 401, 403, 502, 503, 504)
-    return isinstance(exc, (requests.ConnectionError, requests.Timeout))
-
-
-def _never_sent(exc: BaseException) -> bool:
-    """Return True when *exc* shows the request never reached the service: no connection was made."""
-    seen: set[int] = set()
-    cause: BaseException | None = exc
-    while cause is not None and id(cause) not in seen:
-        seen.add(id(cause))
-        if isinstance(cause, requests.ConnectTimeout):
-            return True
-        if isinstance(cause, requests.ConnectionError) and cause.args:
-            reason = getattr(cause.args[0], "reason", None)
-            if isinstance(reason, urllib3.exceptions.ConnectTimeoutError):
-                return True
-        cause = cause.__cause__ or cause.__context__
-    return False
-
-
-def _is_down(exc: Exception) -> bool:
-    """Return True when *exc* says the service would answer no other request now either."""
-    if isinstance(exc, SafeHTTPError):
-        return exc.status_code in (401, 403) or isinstance(exc.__cause__, requests.ConnectionError)
-    return isinstance(exc, requests.ConnectionError)
-
-
-# The time one pass may spend waiting for answers a service does not give.
-_MAX_WAIT_SECONDS = 120.0
-# A mark left longer is dropped: the title may have been added back in Radarr/Sonarr since.
-_MARK_MAX_AGE = timedelta(days=7)
-
-
-@dataclass
-class ArrTurn:
-    """What one pass has found out about Radarr and Sonarr.
-
-    *unusable* names those not to ask anything more; *unanswered* holds the
-    marks, by audit id, not to ask about again.
-    """
-
-    unusable: set[str] = field(default_factory=set)
-    unanswered: set[int] = field(default_factory=set)
-    waited: dict[str, float] = field(default_factory=dict)
-
-    def note_no_answer(self, service: str, exc: Exception, began: float) -> None:
-        self.waited[service] = self.waited.get(service, 0.0) + monotonic() - began
-        if _is_down(exc) or self.waited[service] >= _MAX_WAIT_SECONDS:
-            self.unusable.add(service)
-
-
-def _arr_file_key(arr_file: object) -> tuple[str, int] | None:
-    """Return ``(name, size)`` of a Radarr/Sonarr file payload, or None when it says neither."""
-    if not isinstance(arr_file, Mapping):
-        return None
-    path = arr_file.get("relativePath") or arr_file.get("path")
-    name = re.split(r"[\\/]", path)[-1] if isinstance(path, str) else ""
-    size = arr_file.get("size")
-    if not name or not isinstance(size, int) or isinstance(size, bool):
-        return None
-    return name, size
-
-
 def _tracked_sizes(row: DeletionRow) -> dict[str, int]:
     """Return the size the scan recorded for each of *row*'s tracked files that has one."""
     sizes = {}
@@ -838,405 +665,6 @@ def _tracked_sizes(row: DeletionRow) -> dict[str, int]:
         if isinstance(path, str) and isinstance(size, int) and not isinstance(size, bool):
             sizes[str(Path(path))] = size
     return sizes
-
-
-def _removed_file_keys(row: DeletionRow) -> set[tuple[str, int]]:
-    """Return ``(name, size)`` of each file *row*'s deletion removed.
-
-    Only a booked row is unmonitored, and a row is booked only once every
-    tracked file of it is gone by this deletion's hand, so its tracked files
-    were removed. So were the files its record holds, which a scan between
-    passes may have dropped from the tracked files; one recorded without a
-    size matches nothing.
-    """
-    sizes = {**row.removed_sizes, **_tracked_sizes(row)}
-    return {(os.path.basename(path), size) for path, size in sizes.items()}
-
-
-def _no_entry(is_movie: bool) -> str:
-    return "Radarr has no entry for this movie" if is_movie else "Sonarr has no entry for this show"
-
-
-def _unmonitor_movie(row: DeletionRow, client: ArrClient) -> int | str:
-    """Unmonitor the Radarr entry matching *row*; return its id, or why none matches."""
-    tmdb_id = row.tmdb_id
-    if not tmdb_id:
-        return "Plex has no TMDB id for this movie"
-    entry = lookup_entry(row.radarr_id, client.get_movie_by_id, client.get_movie_by_tmdb, tmdb_id)
-    if not entry or not isinstance(entry.get("id"), int):
-        return _no_entry(True)
-    if entry.get("tmdbId") != tmdb_id:
-        return "Radarr’s entry is a different movie (TMDB id differs)"
-    index = build_arr_index([entry], [])
-    radarr_id = next(
-        (
-            found
-            for path in tracked_paths(row) or []
-            if (found := index_match_movie(index, tmdb_id=tmdb_id, plex_file_path=path)) is not None
-        ),
-        None,
-    )
-    if radarr_id is None:
-        return "Radarr’s folder for this movie is not the one Plex used"
-    # A second copy (a 4K library, say) can share the id and the folder name;
-    # unmonitoring its entry would stop Radarr upgrading the copy that was kept.
-    movie_file = entry.get("movieFile")
-    if movie_file is not None or entry.get("hasFile"):
-        key = _arr_file_key(movie_file)
-        if key is None or key not in _removed_file_keys(row):
-            return "Radarr’s file for this movie is not one mediaman deleted"
-    client.unmonitor_movie(radarr_id)
-    return radarr_id
-
-
-def _unmonitor_season(row: DeletionRow, client: ArrClient) -> int | str:
-    """Unmonitor the Sonarr season matching *row*; return its show's id, or why none matches."""
-    tvdb_id = row.tvdb_id
-    if not tvdb_id:
-        return "Plex has no TVDB id for this show"
-    season = row.season_number
-    if season is None:
-        return "mediaman does not know this season’s number"
-    series = lookup_entry(
-        row.sonarr_id, client.get_series_by_id, client.get_series_by_tvdb, tvdb_id
-    )
-    if not series or not isinstance(series.get("id"), int):
-        return _no_entry(False)
-    if series.get("tvdbId") != tvdb_id:
-        return "Sonarr’s entry is a different show (TVDB id differs)"
-    index = build_arr_index([], [series])
-    ref = index.series.get(tvdb_id)
-    if ref is None or season not in ref.seasons:
-        return "Sonarr does not have this season"
-    sonarr_id = next(
-        (
-            found
-            for folder in {os.path.dirname(path) for path in tracked_paths(row) or []}
-            if (
-                found := index_match_season(
-                    index, tvdb_id=tvdb_id, season_number=season, plex_file_path=folder
-                )
-            )
-            is not None
-        ),
-        None,
-    )
-    if sonarr_id is None:
-        return "Sonarr’s folder for this show is not the one Plex used"
-    # Sonarr still lists the removed files until its own rescan; any other
-    # file in the season is a copy that was kept.
-    removed = _removed_file_keys(row)
-    for episode_file in client.get_episode_files(sonarr_id):
-        if (
-            isinstance(episode_file, Mapping)
-            and episode_file.get("seasonNumber") == season
-            and _arr_file_key(episode_file) not in removed
-        ):
-            return "Sonarr has a file in this season that mediaman did not delete"
-    client.unmonitor_season(sonarr_id, season)
-    return sonarr_id
-
-
-def _unmonitor(row: DeletionRow, client: ArrClient) -> int | str | None:
-    """Stop Radarr/Sonarr re-downloading a deleted item.
-
-    Returns the id of the entry unmonitored, or why none was when that must be
-    told. Only ever unmonitors, after checking it is the same item: the files are
-    already gone, so a wrong match could at worst stop a download, never delete
-    anything. With no entry for the item, there is nothing to unmonitor. Raises
-    when the service gives no answer.
-    """
-    is_movie = row.media_type == "movie"
-    service = _service(row)
-    try:
-        outcome = _unmonitor_movie(row, client) if is_movie else _unmonitor_season(row, client)
-    except _ARR_ERRORS as exc:
-        if _gave_no_answer(exc):
-            raise
-        logger.warning("Unmonitor in %s failed for %r", service, row.title, exc_info=True)
-        outcome = f"{service} returned an error"
-    if isinstance(outcome, int):
-        return outcome
-    reason = outcome
-    if reason == _no_entry(is_movie):
-        # Nothing to unmonitor, and nothing it could download again.
-        logger.info("engine.delete.unmonitor_none media_id=%s — %s", row.media_item_id, reason)
-        return None
-    return _not_unmonitored(row, reason)
-
-
-def _service(row: DeletionRow) -> str:
-    return "Radarr" if row.media_type == "movie" else "Sonarr"
-
-
-def _not_unmonitored(row: DeletionRow, reason: str) -> str:
-    logger.warning("engine.delete.unmonitor_skipped media_id=%s — %s", row.media_item_id, reason)
-    return (
-        f"Not unmonitored in {_service(row)}: {row.title} — {reason}; it was deleted, but "
-        f"{_service(row)} may download it again"
-    )
-
-
-def _not_told_yet(row: DeletionRow) -> str:
-    service = _service(row)
-    return (
-        f"Not unmonitored in {service} yet: {row.title} — {service} cannot be used now; "
-        "it may download it again until it is told"
-    )
-
-
-def _warned_not_told(conn: sqlite3.Connection, row: DeletionRow) -> bool:
-    """Return True if History warned that *row*'s service was not told of its deletion.
-
-    Matched by action alone, not its wording: while the mark waits, that warning is the
-    only ``unmonitor_skipped`` its deletion gets.
-    """
-    found = conn.execute(
-        "SELECT 1 FROM audit_log WHERE media_item_id = ? AND id > ? "
-        "AND action = 'unmonitor_skipped' LIMIT 1",
-        (row.media_item_id, row.id),
-    ).fetchone()
-    return found is not None
-
-
-def _on_disk_again(row: DeletionRow) -> bool:
-    paths = row.removed_paths.union(tracked_paths(row) or [])
-    return any(os.path.lexists(path) for path in paths)
-
-
-def _entry_to_rescan(row: DeletionRow, client: ArrClient) -> int | None:
-    """Return the id of the Radarr/Sonarr entry with *row*'s TMDB/TVDB id, or None."""
-    if row.media_type == "movie":
-        own_id, key, stored_id = row.tmdb_id, "tmdbId", row.radarr_id
-        lookups: tuple[Callable[[int], Any], Callable[[int], Any]] = (
-            client.get_movie_by_id,
-            client.get_movie_by_tmdb,
-        )
-    else:
-        own_id, key, stored_id = row.tvdb_id, "tvdbId", row.sonarr_id
-        lookups = client.get_series_by_id, client.get_series_by_tvdb
-    if not own_id:
-        return None
-    entry = lookup_entry(stored_id, *lookups, own_id)
-    if not entry or entry.get(key) != own_id or not isinstance(entry.get("id"), int):
-        return None
-    return int(entry["id"])
-
-
-class _Told(NamedTuple):
-    """What became of a booked deletion's mark: the entry left to rescan, and what to audit.
-
-    With *keep* the mark stays as it is, for the next call to try again. *unlisted*
-    is set when the service answered that it has no entry for the title.
-    """
-
-    rescan_id: int | None = None
-    note: str | None = None
-    keep: bool = False
-    unlisted: bool = False
-
-
-def _tell(
-    conn: sqlite3.Connection,
-    row: DeletionRow,
-    *,
-    radarr_client: ArrClient | None,
-    sonarr_client: ArrClient | None,
-    turn: ArrTurn,
-) -> _Told:
-    """Unmonitor a booked deletion, or find why not; *turn* learns of a service giving no answer."""
-    service = _service(row)
-    client = radarr_client if row.media_type == "movie" else sonarr_client
-    if client is None and service not in turn.unusable:
-        return _Told()
-    left = f"Left monitored in {service}: {row.title}"
-    if _on_disk_again(row):
-        return _Told(note=f"{left} — a copy of it is on disk again")
-    later = _Told(note=_not_told_yet(row), keep=True)
-    if client is None or service in turn.unusable:
-        return later
-    began = monotonic()
-    if was_requested_since(conn, row):
-        note = f"{left} — it was asked for again after its deletion"
-        try:
-            return _Told(_entry_to_rescan(row, client), note)
-        except _ARR_ERRORS as exc:
-            logger.warning("Lookup for a rescan failed for %r", row.title, exc_info=True)
-            if _gave_no_answer(exc):
-                turn.note_no_answer(service, exc, began)
-            turn.unanswered.add(row.id)
-            return _Told(keep=True)
-    try:
-        outcome = _unmonitor(row, client)
-    except _ARR_ERRORS as exc:
-        logger.warning("%s gave no answer to unmonitor %r", service, row.title, exc_info=True)
-        turn.note_no_answer(service, exc, began)
-        turn.unanswered.add(row.id)
-        return later
-    if outcome is None:
-        return _Told(unlisted=True)
-    return _Told(rescan_id=outcome) if isinstance(outcome, int) else _Told(note=outcome)
-
-
-def _drop_old_marks(
-    conn: sqlite3.Connection,
-    *,
-    radarr_client: ArrClient | None,
-    sonarr_client: ArrClient | None,
-    turn: ArrTurn,
-) -> None:
-    """Drop, auditing each, the marks older than _MARK_MAX_AGE of a service that is set up."""
-    for row, rescan in fetch_old_marks(conn, (now_utc() - _MARK_MAX_AGE).isoformat()):
-        service = _service(row)
-        client = radarr_client if row.media_type == "movie" else sonarr_client
-        if client is None and service not in turn.unusable:
-            continue
-        # Said alike whether it was asked and gave no answer, or never asked (dry run, app off).
-        waited = f"within {_MARK_MAX_AGE.days} days of its deletion"
-        note = (
-            f"Not rescanned in {service}: {row.title} — {service} was not asked to rescan {waited}; "
-            "it may still list the deleted files"
-            if rescan
-            else f"Left monitored in {service}: {row.title} — {service} was not told "
-            f"{waited}, so it may download it again"
-        )
-        logger.warning("engine.delete.mark_dropped media_id=%s — %s", row.media_item_id, note)
-        with conn:
-            if finish_unmonitor(conn, row.id):
-                log_audit(conn, row.media_item_id, "unmonitor_skipped", note)
-
-
-def unmonitor_deleted(
-    conn: sqlite3.Connection,
-    *,
-    radarr_client: ArrClient | None,
-    sonarr_client: ArrClient | None,
-    turn: ArrTurn,
-) -> None:
-    """Unmonitor in Radarr/Sonarr every booked deletion still marked for it.
-
-    The mark of an entry unmonitored then waits for rescan_deleted. A service
-    without a client is not set up, so there is nothing to unmonitor; one *turn*
-    finds unusable is set up but cannot be used now. *turn* is the pass's own,
-    so a title given no answer is not waited for again.
-
-    Runs after the deletion committed, so a slow response never holds the write
-    lock, and commits each item's outcome as it goes: one a dead process left
-    marked is done by the next call. It is tried once, or kept marked while its
-    service gives no answer, but not for ever; a skip is audited once as
-    ``unmonitor_skipped`` and the deletion stays booked either way. A title
-    that came back meanwhile is left monitored; one asked for again is only
-    rescanned, as Radarr/Sonarr would not fetch files it still lists.
-
-    With the download engine on, nothing is told: the marks stay, so Radarr and Sonarr are
-    still told should the engine be switched off again.
-    """
-    if arr_or_engine.engine_on():
-        return
-    _drop_old_marks(conn, radarr_client=radarr_client, sonarr_client=sonarr_client, turn=turn)
-    for row in fetch_pending_unmonitors(conn):
-        if row.id in turn.unanswered:
-            continue
-        try:
-            told = _tell(
-                conn,
-                row,
-                radarr_client=radarr_client,
-                sonarr_client=sonarr_client,
-                turn=turn,
-            )
-        except sqlite3.Error:
-            raise
-        # rationale: the mark of a row that always fails would stop every later pass and sync.
-        except Exception as exc:
-            logger.exception("engine.delete.unmonitor_failed media_id=%s", row.media_item_id)
-            told = _Told(
-                note=_not_unmonitored(
-                    row, f"an unexpected error stopped it ({exc.__class__.__name__})"
-                )
-            )
-        with conn:
-            if told.keep:
-                news = told.note is not None and not was_audited_since(
-                    conn, row.id, row.media_item_id, "unmonitor_skipped", told.note
-                )
-                if row.id in turn.unanswered:
-                    mark_unanswered(conn, row.id)
-            elif told.rescan_id is not None:
-                news = await_rescan(conn, row.id, told.rescan_id)
-            else:
-                news = finish_unmonitor(conn, row.id)
-            if news and told.note is not None:
-                log_audit(conn, row.media_item_id, "unmonitor_skipped", told.note)
-            # History said it may download it again; say it no longer can, once the service said so.
-            elif (
-                news
-                and (told.rescan_id is not None or told.unlisted)
-                and _warned_not_told(conn, row)
-            ):
-                service = _service(row)
-                if told.unlisted:
-                    action = "delete_unlisted"
-                    detail = (
-                        f"Not monitored in {service}: {row.title} — once it answered, it no "
-                        "longer listed it, so it will not download it again"
-                    )
-                else:
-                    action = "delete_unmonitored"
-                    detail = f"Unmonitored in {service}: {row.title} — once it answered"
-                log_audit(conn, row.media_item_id, action, detail)
-
-
-def rescan_deleted(
-    conn: sqlite3.Connection,
-    *,
-    radarr_client: ArrClient | None,
-    sonarr_client: ArrClient | None,
-    turn: ArrTurn,
-) -> None:
-    """Ask Radarr/Sonarr to look at the disk again for the entries whose files were deleted.
-
-    Until it does it still lists the files, so a title asked for again reads as
-    already there. An entry's mark goes once its rescan is asked for or the
-    service refused the entry itself, so the next call asks for one a dead
-    process or a failure left. A service *turn* finds unusable is asked nothing
-    more. The marks of one without a client, so not set up, go. With the download engine on,
-    nothing is asked and every mark stays.
-    """
-    if arr_or_engine.engine_on():
-        return
-    for movies, client in ((True, radarr_client), (False, sonarr_client)):
-        service = "Radarr" if movies else "Sonarr"
-        try:
-            for entry_id, audit_ids in fetch_pending_rescans(conn, movies=movies).items():
-                if service in turn.unusable:
-                    break
-                asked = client is None or _ask_rescan(client, entry_id, service, turn)
-                with conn:
-                    for audit_id in audit_ids:
-                        if asked:
-                            finish_unmonitor(conn, audit_id)
-                        else:
-                            mark_unanswered(conn, audit_id)
-        # rationale: the deletions are booked and the marks stay for the next call.
-        except Exception:
-            logger.warning("Rescan of deleted titles failed (%s)", service, exc_info=True)
-
-
-def _ask_rescan(client: ArrClient, entry_id: int, service: str, turn: ArrTurn) -> bool:
-    """Ask for a rescan of the entry; return False when it is to be asked for again later."""
-    began = monotonic()
-    try:
-        (client.rescan_movie if service == "Radarr" else client.rescan_series)(entry_id)
-    # rationale: one entry's failure, whatever it is, must not hold up the others.
-    except Exception as exc:
-        if isinstance(exc, SafeHTTPError) and exc.status_code in (400, 404):
-            logger.info("engine.delete.rescan_refused entry_id=%s", entry_id)
-            return True
-        logger.warning("Rescan failed (%s entry %s)", service, entry_id, exc_info=True)
-        turn.note_no_answer(service, exc, began)
-        return False
-    return True
 
 
 def _unavailable(path: str, allowed_roots: list[str]) -> str | None:
@@ -1343,7 +771,7 @@ def _own_removed(row: DeletionRow, result: TrackedFilesResult) -> set[str]:
 
 
 def _joined(mine: TrackedFilesResult, theirs: TrackedFilesResult) -> TrackedFilesResult:
-    """Return what mediaman's removal and Radarr/Sonarr's delete took between them."""
+    """Return what two removals took between them."""
     return TrackedFilesResult(
         removed=[*mine.removed, *theirs.removed],
         bytes_freed=mine.bytes_freed + theirs.bytes_freed,
@@ -1351,24 +779,6 @@ def _joined(mine: TrackedFilesResult, theirs: TrackedFilesResult) -> TrackedFile
         skipped_protected=[*mine.skipped_protected, *theirs.skipped_protected],
         failed=[*mine.failed, *theirs.failed],
     )
-
-
-def _held_in_folder(conn: sqlite3.Connection, folder: str, exclude: Collection[str]) -> list[str]:
-    """Return the titles of the items, but those in *exclude*, with a file at or under *folder*."""
-    inside = folder.rstrip(os.sep) + os.sep
-    titles = []
-    for item in conn.execute("SELECT id, title, file_path, tracked_files FROM media_items"):
-        if item["id"] in exclude:
-            continue
-        try:
-            tracked = json.loads(item["tracked_files"] or "[]")
-        except ValueError:
-            tracked = []
-        entries = tracked if isinstance(tracked, list) else []
-        paths = [item["file_path"], *(e.get("path") for e in entries if isinstance(e, dict))]
-        if any(isinstance(p, str) and (p == folder or p.startswith(inside)) for p in paths):
-            titles.append(str(item["title"]))
-    return titles
 
 
 def _unavailable_for(row: DeletionRow, allowed_roots: list[str]) -> str | None:
@@ -1497,7 +907,7 @@ class DeletionExecutor:
 
     Runs the deletion loop:
     allowlist read, stuck-state recovery, two-phase on-disk rm, audit
-    logging, best-effort Radarr/Sonarr unmonitor calls after a match, and
+    logging, and
     the record of delete roots or folders found missing or empty.
 
     Args:
@@ -1513,12 +923,6 @@ class DeletionExecutor:
             False when the caller is performing a true dry-run preview
             and must not mutate ``scheduled_actions``.
         inactivity_days: Days without a watch before the scan schedules a title.
-        sonarr_client: Optional Sonarr API client; it deletes the files of the
-            seasons it holds, then unmonitors them.
-        radarr_client: Optional Radarr API client; it deletes the movies it
-            holds files of, with their folders.
-        unusable_arrs: The services set up that cannot be used: a title of
-            theirs waits, rather than mediaman removing its files itself.
         read_sessions: Reads what plays on Plex now; raises when Plex cannot say.
             Without it, a Plex that is set up cannot be read, so the scheduled
             pass deletes nothing.
@@ -1531,9 +935,6 @@ class DeletionExecutor:
         dry_run: bool = False,
         cleanup_snoozes: bool = True,
         inactivity_days: int = 30,
-        sonarr_client: ArrClient | None = None,
-        radarr_client: ArrClient | None = None,
-        unusable_arrs: Collection[str] = (),
         read_sessions: Callable[[], Sequence[PlexSession]] | None = None,
     ) -> None:
         self._conn = conn
@@ -1545,30 +946,25 @@ class DeletionExecutor:
         self._dry_run = dry_run
         self._cleanup_snoozes = cleanup_snoozes
         self._inactivity_days = inactivity_days
-        self._sonarr = sonarr_client
-        self._radarr = radarr_client
         # Action row id -> the folder found missing or empty that holds it back.
         self._waiting: dict[int, str] = {}
         self._unread_libraries: Collection[str] = ()
         self._gone_libraries: Collection[str] = ()
         # The titles of the libraries Plex does not list now.
         self._gone_titles: list[_Title] = []
-        # The scan's Radarr/Sonarr dates, which say whose date it could not read.
-        self._arr_dates: ArrDateCache | None = None
+        # The scan's added dates, which say whose date it could not read.
+        self._import_dates: ImportDates | None = None
         # The files held for titles removed from the library: True by a keep, False by a watch.
         self._held_files: dict[str, bool] = {}
-        # Radarr/Sonarr set up but not to be used, so their titles stay marked.
-        self._unusable_arrs = frozenset(unusable_arrs)
-        self._turn = ArrTurn()
-        # The download engine when it is on, resolved at the start of each live pass.
-        self._engine: Engine | None = None
+        # The download engine, resolved at the start of each live pass.
+        self._engine: Engine
 
     def execute(
         self,
         *,
         unread_libraries: Collection[str] = (),
         gone_libraries: Collection[int] = (),
-        arr_dates: ArrDateCache | None = None,
+        import_dates: ImportDates | None = None,
         only: Collection[int] | None = None,
     ) -> DeletionResult:
         """Run the deletion pass; the items of *unread_libraries* (Plex ids) wait.
@@ -1581,7 +977,7 @@ class DeletionExecutor:
         has not come to it. And one with a file that a keep or a late watch of a
         title removed from the library still holds: a title listed with that file
         may be one the keep or the watch is never given to. And one whose
-        Radarr/Sonarr date *arr_dates* could not read: it may have a new episode
+        added date *import_dates* could not read: it may have a new episode
         since it was scheduled.
 
         Returns a dict with ``deleted`` count and ``reclaimed_bytes``
@@ -1594,34 +990,34 @@ class DeletionExecutor:
         2. Dry-run: write a ``dry_run_skip`` audit per pending row not kept,
            record which roots or folders would hold rows back, and stop.
         3. Live: load allowlist (fail closed if unset), then for each row
-           mark 'deleting', delete its tracked files, commit audit + unmonitor.
+           mark 'deleting', delete its tracked files, commit the audit.
         4. Live: record which roots or folders held rows back, for the storage panel.
         5. Clean up expired snoozes unless dry-run.
-        6. Live: ask Radarr/Sonarr to rescan what was unmonitored, then or by an earlier run.
 
-        With the download engine on, a live pass asks no Radarr/Sonarr and removes each title's
-        files itself once the engine has forgotten them; while the engine is not running yet it
-        deletes nothing.
+        A live pass removes each title's files once the engine has forgotten them; while
+        downloads are switched off, the engine is not running yet, or Sonarr or Radarr still
+        holds the library, it deletes nothing.
         """
         now = now_utc()
-        self._engine = None
-        if not self._dry_run and arr_or_engine.engine_on():
-            try:
-                self._engine = arr_or_engine.engine_or_none()
-            except EngineUnavailable:
+        if not self._dry_run:
+            if library_still_in_arr(self._conn):
                 logger.warning(
-                    "engine.delete.engine_starting — the download engine is not running yet; "
-                    "deleting nothing this pass"
+                    "engine.delete.library_not_moved_in — Sonarr or Radarr is set up and its "
+                    "library was never brought in; deleting nothing"
                 )
                 return {"deleted": 0, "reclaimed_bytes": 0}
-            self._radarr = self._sonarr = None
-            self._unusable_arrs = frozenset()
+            try:
+                self._engine = current.engine()
+            except EngineUnavailable as exc:
+                logger.warning(
+                    "engine.delete.engine_unavailable — %s Deleting nothing this pass", exc
+                )
+                return {"deleted": 0, "reclaimed_bytes": 0}
         self._unread_libraries = unread_libraries
         self._gone_libraries = {str(library) for library in gone_libraries}
         self._gone_titles = self._titles_of(gone_libraries)
-        self._arr_dates = arr_dates
+        self._import_dates = import_dates
         self._held_files = files_held_for_gone_titles(self._conn, self._inactivity_days)
-        self._turn = ArrTurn(unusable=set(self._unusable_arrs))
         self._playing = None
         self._evicting = frozenset()
         rows = self._recover_then_fetch_pending(now)
@@ -1641,15 +1037,7 @@ class DeletionExecutor:
         if self._dry_run:
             self._preview(rows, now)
             return {"deleted": 0, "reclaimed_bytes": 0}
-        result = self._execute_live(rows, now)
-        # Last, so a slow answer delays no deletion.
-        rescan_deleted(
-            self._conn,
-            radarr_client=self._radarr,
-            sonarr_client=self._sonarr,
-            turn=self._turn,
-        )
-        return result
+        return self._execute_live(rows, now)
 
     def _plex_sessions(self) -> Sequence[PlexSession]:
         if self._read_sessions is not None:
@@ -1718,21 +1106,7 @@ class DeletionExecutor:
         """
         if not self._dry_run:
             self._forget_booked(recover_stuck_deletions(self._conn))
-            self._unmonitor()
         return repository.fetch_pending_deletions(self._conn, now.isoformat())
-
-    def _unmonitor(self) -> None:
-        try:
-            unmonitor_deleted(
-                self._conn,
-                radarr_client=self._radarr,
-                sonarr_client=self._sonarr,
-                turn=self._turn,
-            )
-        # rationale: the deletions are committed and the marks stay for the next pass, so
-        # nothing here may leave the rows still due unhandled.
-        except Exception:
-            logger.exception("engine.delete.unmonitor_pass_failed — the next pass tries again")
 
     def _execute_live(self, rows: list[DeletionRow], now: datetime) -> DeletionResult:
         """Delete each eligible row from disk, fail-closed on an empty allowlist."""
@@ -1790,7 +1164,7 @@ class DeletionExecutor:
             row.id in self._evicting
             or self._plays(row)
             or row.library_id in self._unread_libraries
-            or self._date_unknown(row)
+            or self._date_unknown()
             or bool(self._gone_twins(row))
             or self._is_file_held(row)
         )
@@ -1809,10 +1183,8 @@ class DeletionExecutor:
         under = fetch_due_deletions_under(self._conn, row.media_item_id, path, now_iso)
         return [other for other in under if self._must_wait(other)]
 
-    def _date_unknown(self, row: DeletionRow) -> bool:
-        return self._arr_dates is not None and self._arr_dates.date_unknown(
-            row.file_path or "", movie=row.media_type == "movie"
-        )
+    def _date_unknown(self) -> bool:
+        return self._import_dates is not None and self._import_dates.date_unknown()
 
     def _is_file_held(self, row: DeletionRow) -> bool:
         return self._held_by(row) is not None
@@ -1846,9 +1218,9 @@ class DeletionExecutor:
         """Say which title or library Plex does not list holds *row* back, and for how long."""
         if self._plays(row):
             return "it is playing now; the deletion waits until it is not"
-        if self._date_unknown(row):
+        if self._date_unknown():
             return (
-                "its Radarr/Sonarr date could not be read in this scan; the deletion waits for "
+                "its added date could not be read in this scan; the deletion waits for "
                 "a scan that reads it"
             )
         if row.library_id in self._gone_libraries:
@@ -1881,8 +1253,7 @@ class DeletionExecutor:
         """Book each row with nothing to remove any more; return the other rows.
 
         That is an item with a new copy on disk: the notice was for the copy
-        already removed, so the new one starts afresh, and Radarr/Sonarr keep
-        monitoring it. Or an item whose files are all removed, which the
+        already removed, so the new one starts afresh. Or an item whose files are all removed, which the
         removal could not close. Runs over every row first, as a row may
         close with another's.
         """
@@ -1913,18 +1284,10 @@ class DeletionExecutor:
                         "of the old one is recorded",
                     )
                 audit_lost_removal(self._conn, row, booked=True)
-                book_deletion(
-                    self._conn,
-                    row,
-                    "Deleted (recovered)",
-                    row.removed_bytes or None,
-                    unmonitor=not replaced,
-                )
+                book_deletion(self._conn, row, "Deleted (recovered)", row.removed_bytes or None)
             self._conn.commit()
-            if booked:
-                if not replaced:
-                    self._forget_booked([row])
-                self._unmonitor()
+            if booked and not replaced:
+                self._forget_booked([row])
         return others
 
     def _cannot_close(self, row: DeletionRow, allowed_roots: list[str], now_iso: str) -> bool:
@@ -1982,9 +1345,8 @@ class DeletionExecutor:
         claim also records the files about to go, to tell a removal with no
         recorded outcome from a new copy put there since.
 
-        Only the tracked files go. Radarr or Sonarr deletes those of a title it
-        holds (_plan_arr); mediaman removes the rest itself, with their sidecars
-        and the folders they leave bare.
+        Only the tracked files go, and those the engine holds of the title, with their
+        sidecars and the folders they leave bare.
         A row whose files are not recorded yet waits for a scan, and one with a
         tracked file missing (moved since the scan) stays pending: it is never
         booked deleted while its media may still be elsewhere.
@@ -2131,12 +1493,13 @@ class DeletionExecutor:
                 f"Not deleted yet: {row.title} — {changed[0]} was put there or changed as it was "
                 "about to be removed; the next pass tries again",
             )
-        # Radarr/Sonarr is asked before the rows are read again below.
-        plans = None if waiting or replaced or changed else self._plan_arr(closing)
         # A keep or clear may have landed while the disk was read; read the
         # rows after the disk, so the window left before the removal is small.
-        if plans is None or not self._still_removable(
-            row, co_located, path, now_iso, unavailable=unavailable
+        if (
+            waiting
+            or replaced
+            or changed
+            or not self._still_removable(row, co_located, path, now_iso, unavailable=unavailable)
         ):
             for claimed in (row, *co_located):
                 if not waiting:
@@ -2156,182 +1519,49 @@ class DeletionExecutor:
             # Files sharing a folder walk only as far as the lowest limit allows.
             if folder not in limits or len(Path(limit).parts) > len(Path(limits[folder]).parts):
                 limits[folder] = limit
-        removal = self._remove(row, closing, plans, allowed_roots, protected)
-        if removal is None:
+        result = self._remove_with_engine(row, closing, allowed_roots, protected)
+        if result is None:
             for other in co_located:
                 repository.mark_delete_status(self._conn, other.id, "pending")
             self._conn.commit()
             return [], 0
-        result, asked = removal
         # Recovery books a stuck row only from this record, so it is committed
         # before anything else can fail or the process can die.
-        unrecorded = self._commit_record(row, closing, result, asked)
+        unrecorded = self._commit_record(row, closing, result)
         if result.removed:
             _remove_bare_folders(self._conn, row, result.removed, allowed_roots, limits)
         closed = self._settle(row, closing, co_located, result, unrecorded)
-        # Commit *before* the Radarr/Sonarr unmonitor HTTP calls: the unmonitor
-        # is best-effort and a slow response must not hold the write lock.
         self._conn.commit()
-        if closed:
-            self._unmonitor()
         return closed, result.bytes_freed
-
-    def _plan_arr(self, closing: list[DeletionRow]) -> dict[int, ArrDelete] | None:
-        """Ask Radarr/Sonarr which of *closing* it holds files of; their deletes by row id.
-
-        A row whose service is not set up is left out, for mediaman to remove its files
-        itself. None, with History told why, when the removal must wait: the service is set
-        up but cannot be used, gave no answer or an error, or holds the title but not as
-        mediaman tracks it.
-        """
-        # No write may be held through the requests below.
-        self._conn.commit()
-        plans: dict[int, ArrDelete] = {}
-        for done in closing:
-            service = _service(done)
-            client = self._radarr if done.media_type == "movie" else self._sonarr
-            if service in self._turn.unusable:
-                self._audit_arr_wait(done, f"{service} cannot be used now")
-                return None
-            if client is None:
-                continue
-            began = monotonic()
-            try:
-                plan = (
-                    plan_movie(
-                        client,
-                        stored_id=done.radarr_id,
-                        tmdb_id=done.tmdb_id,
-                        tracked_files=done.tracked_files or [],
-                    )
-                    if done.media_type == "movie"
-                    else plan_season(
-                        client,
-                        stored_id=done.sonarr_id,
-                        tvdb_id=done.tvdb_id,
-                        season=done.season_number,
-                        tracked_files=done.tracked_files or [],
-                    )
-                )
-            except ArrRefused as exc:
-                logger.warning(
-                    "engine.delete.arr_refused media_id=%s — %s", done.media_item_id, exc
-                )
-                _audit_once(
-                    self._conn,
-                    done,
-                    "delete_refused",
-                    f"Not deleted: {done.title} — {exc}, so {service} is not asked to delete it",
-                )
-                return None
-            except sqlite3.Error:
-                raise
-            # rationale: a title whose lookup always fails must not stop every later one.
-            except Exception as exc:
-                logger.warning(
-                    "%s lookup before a delete failed for %r", service, done.title, exc_info=True
-                )
-                if _gave_no_answer(exc):
-                    self._turn.note_no_answer(service, exc, began)
-                    self._audit_arr_wait(done, f"{service} gave no answer")
-                else:
-                    self._audit_arr_wait(done, f"{service} returned an error")
-                return None
-            if plan is not None:
-                plans[done.id] = plan
-        return plans
-
-    def _audit_arr_wait(self, row: DeletionRow, why: str) -> None:
-        _audit_once(
-            self._conn,
-            row,
-            "delete_awaiting_scan",
-            f"Not deleted yet: {row.title} — {why}; the deletion waits until it can be asked to "
-            "delete the files",
-        )
-
-    def _remove(
-        self,
-        row: DeletionRow,
-        closing: list[DeletionRow],
-        plans: dict[int, ArrDelete],
-        allowed_roots: list[str],
-        protected: set[str],
-    ) -> tuple[TrackedFilesResult, dict[str, list[int]]] | None:
-        """Remove *closing*'s files: through Radarr/Sonarr those *plans* holds, the rest here.
-
-        Returns what left the disk, and the marks of the files still on disk that a delete
-        Radarr/Sonarr was asked for may yet take. None when the removal was refused or
-        failed, the rows left as that says; then Radarr/Sonarr has not been asked.
-        """
-        if plans and (refusal := self._refuse_arr_delete(closing, plans, allowed_roots, protected)):
-            logger.warning("engine.delete.arr_delete_refused id=%s — %s", row.id, refusal)
-            for done in closing:
-                clear_removal_intent(self._conn, done.id)
-            repository.mark_delete_status(self._conn, row.id, "pending")
-            _audit_once(self._conn, row, "delete_refused", f"Not deleted: {row.title} — {refusal}")
-            self._conn.commit()
-            return None
-        here = [done for done in closing if done.id not in plans]
-        mine = TrackedFilesResult(removed=[], bytes_freed=0, not_found=[])
-        if here and self._engine is not None:
-            removed = self._remove_with_engine(
-                self._engine, row, closing, here, allowed_roots, protected
-            )
-            if removed is None:
-                return None
-            mine = removed
-        elif here:
-            removed = _delete_files_on_disk(
-                self._conn,
-                row,
-                [entry for done in here for entry in done.tracked_files or []],
-                allowed_roots,
-                protected,
-                {path for done in here for path in done.removed_paths},
-                closing,
-            )
-            if removed is None:
-                return None
-            mine = removed
-        if not plans:
-            return mine, {}
-        theirs, asked = self._delete_through_arr(row, closing, plans)
-        return _joined(mine, theirs), asked
 
     def _remove_with_engine(
         self,
-        engine: Engine,
         row: DeletionRow,
         closing: list[DeletionRow],
-        here: list[DeletionRow],
         allowed_roots: list[str],
         protected: set[str],
     ) -> TrackedFilesResult | None:
-        """Remove *here*'s files and those the engine holds of them that Plex does not list,
+        """Remove *closing*'s files and those the engine holds of them that Plex does not list,
         then have the engine forget each movie or season whose files all went.
 
         Every path to go is checked first. A file that also holds an episode of a season that
-        stays is kept, and does not hold its row back. One that fails to go keeps its title in
+        stays, or that another title uses, is kept and does not hold its row back, unless that
+        is every file of the row, which is then refused. One that fails to go keeps its title in
         the engine, and its row pending, so the next pass removes it and forgets the title then.
         None, the rows left pending and History told why, when the removal must wait or is
         refused; a title the engine does not hold has only Plex's files removed.
         """
-        if any(done.media_type != "movie" and done.season_number is None for done in here):
+        engine = self._engine
+        if any(done.media_type != "movie" and done.season_number is None for done in closing):
             self._wait_for_engine(row, closing, "its season number is not known")
             return None
         try:
-            found = read_engine_removal(engine, [_engine_item(done) for done in here])
+            found = read_engine_removal(engine, [_engine_item(done) for done in closing])
         except EngineError as exc:
             logger.warning("engine.delete.engine_refused id=%s — %s", row.id, exc)
             self._wait_for_engine(row, closing, f"the download engine could not be asked ({exc})")
             return None
-        plex = {_norm(path) for done in here for path in tracked_paths(done) or []}
-        for done in here:
-            own = {_norm(path) for path in tracked_paths(done) or []}
-            if own and own <= found.shared:
-                self._refuse(row, closing, _ALL_SHARED)
-                return None
+        plex = {_norm(path) for done in closing for path in tracked_paths(done) or []}
         extra = {
             _norm(f.path): f
             for target in found.targets
@@ -2345,12 +1575,18 @@ class DeletionExecutor:
         )
         protected = protected | found.kept | beside
         staying = {_norm(path) for path in protected}
+        # Removing nothing is no deletion: the title is neither booked nor forgotten.
+        for done in closing:
+            own = {_norm(path) for path in tracked_paths(done) or []}
+            if own and own <= staying:
+                self._refuse(row, closing, _ALL_SHARED if own <= found.shared else _USED_ELSEWHERE)
+                return None
         for path in sorted((plex | set(extra)) - staying):
             if (refusal := why_not_deletable(path, allowed_roots)) is not None:
                 self._refuse(row, closing, refusal)
                 return None
         entries = [
-            *(entry for done in here for entry in done.tracked_files or []),
+            *(entry for done in closing for entry in done.tracked_files or []),
             *({"path": f.path, "size": f.size_bytes} for f in extra.values()),
         ]
         result = _delete_files_on_disk(
@@ -2359,15 +1595,15 @@ class DeletionExecutor:
             entries,
             allowed_roots,
             protected,
-            {path for done in here for path in done.removed_paths},
+            {path for done in closing for path in done.removed_paths},
             closing,
         )
         if result is None:
             return None
         failed = {_norm(path) for path, _ in result.failed}
         tried = {_norm(entry["path"]) for entry in entries}
-        # A file of the row another item tracks stays; the title is still forgotten and the row
-        # done, since that file is protected whatever the engine holds.
+        # Some file of the row another item tracks stays; the title is still forgotten and the
+        # row done, since that file is protected whatever the engine holds.
         kept_back = plex & {_norm(path) for path in result.skipped_protected}
         late: list[MediaFile] = []
         held: list[str] = []
@@ -2397,12 +1633,12 @@ class DeletionExecutor:
                 )
             except (DeletionRefused, OSError) as exc:
                 logger.warning("engine.delete.late_files_left id=%s — %s", row.id, exc)
-        if found.shared:
+        if shared_here := found.shared & plex:
             logger.info(
                 "engine.delete.shared_kept id=%s files=%d — they hold episodes of a season "
                 "that stays",
                 row.id,
-                len(found.shared & plex),
+                len(shared_here),
             )
         stays = found.shared | kept_back
         kept_out = [path for path in result.skipped_protected if _norm(path) not in stays]
@@ -2423,7 +1659,7 @@ class DeletionExecutor:
             for done in rows
             if done.media_type == "movie" or done.season_number is not None
         ]
-        if engine is None or not items:
+        if not items:
             return
         try:
             found = read_engine_removal(engine, items)
@@ -2470,146 +1706,11 @@ class DeletionExecutor:
         )
         self._conn.commit()
 
-    def _refuse_arr_delete(
-        self,
-        closing: list[DeletionRow],
-        plans: dict[int, ArrDelete],
-        allowed_roots: list[str],
-        protected: set[str],
-    ) -> str | None:
-        """Say why Radarr/Sonarr may not delete what *plans* holds, or None when it may.
-
-        Its files must be inside the delete roots, and what it deletes must hold no file of
-        an item not removed with them: Radarr deletes the movie's folder whole.
-        """
-        others = {str(Path(path)) for path in protected}
-        exclude = [done.media_item_id for done in closing]
-        for done in closing:
-            plan = plans.get(done.id)
-            if plan is None:
-                continue
-            for path in tracked_paths(done) or []:
-                if not path_within_delete_roots(path, allowed_roots):
-                    return f"{path} is not inside a delete folder"
-                if str(Path(path)) in others:
-                    return f"another item tracks {path}"
-            if plan.folder is None:
-                continue
-            if not path_within_delete_roots(plan.folder, allowed_roots):
-                return f"Radarr would delete {plan.folder}, which is not inside a delete folder"
-            if held := _held_in_folder(self._conn, plan.folder, exclude):
-                return (
-                    f"Radarr would delete {plan.folder} whole, and it also holds files of "
-                    f"{', '.join(held)}"
-                )
-        return None
-
-    def _delete_through_arr(
-        self, row: DeletionRow, closing: list[DeletionRow], plans: dict[int, ArrDelete]
-    ) -> tuple[TrackedFilesResult, dict[str, list[int]]]:
-        """Ask Radarr/Sonarr for the deletes *plans* holds; return what left the disk.
-
-        A file still on disk once the service answered, or once it failed to, is left: its
-        row is not booked, and History says why. Each row records the files it asks to go
-        before it asks; those still on disk after a delete that was answered, or may have
-        reached the service, are returned with their marks, so a later pass books them once
-        they go; a delete refused, or never sent, takes its marks back.
-        """
-        # No write may be held through the requests below.
-        self._conn.commit()
-        target_of = {
-            str(Path(path)): plans[done.id]
-            for done in closing
-            if done.id in plans
-            for path in tracked_paths(done) or []
-        }
-        sizes: dict[str, int] = {}
-        not_found: list[str] = []
-        for path in target_of:
-            try:
-                sizes[path] = os.lstat(path).st_size
-            except FileNotFoundError:
-                not_found.append(path)
-            except OSError:
-                sizes[path] = 0
-        unfinished: dict[ArrDelete, str] = {}
-        refused: set[ArrDelete] = set()
-        marks: dict[str, list[int]] = {}
-        for target in dict.fromkeys(target_of.values()):
-            client = self._radarr if target.service == "Radarr" else self._sonarr
-            asking = [done for done in closing if plans.get(done.id) == target]
-            for done in asking:
-                own = {}
-                for path in tracked_paths(done) or []:
-                    key = str(Path(path))
-                    if key in sizes and (stamp := _stamp(key)) is not None:
-                        own[key] = marks[key] = [*stamp, sizes[key]]
-                if own:
-                    record_arr_delete_asked(self._conn, done.id, own)
-            # Committed before the request: once the service is asked, only this record
-            # tells a later pass that the files it takes went with this deletion.
-            self._conn.commit()
-            began = monotonic()
-            try:
-                if client is None:
-                    raise ArrError(f"{target.service} is not set up")
-                arr_delete(client, target)
-                logger.info(
-                    "engine.delete.arr id=%s service=%s entry=%s files=%s",
-                    row.id,
-                    target.service,
-                    target.entry_id,
-                    list(target.file_ids),
-                )
-            # rationale: whatever the error, the disk says below what the delete took.
-            except Exception as exc:
-                logger.warning(
-                    "%s did not finish deleting %r", target.service, row.title, exc_info=True
-                )
-                if _gave_no_answer(exc):
-                    self._turn.note_no_answer(target.service, exc, began)
-                if not _gave_no_answer(exc) or _never_sent(exc):
-                    refused.add(target)
-                    # Nothing this request does can take the files now, so no later pass may
-                    # book their going as its doing.
-                    for done in asking:
-                        own_paths = {str(Path(path)) for path in tracked_paths(done) or []}
-                        take_back_arr_delete_asked(self._conn, done.id, own_paths, done.arr_removal)
-                    self._conn.commit()
-                unfinished[target] = (
-                    f"{target.service} did not finish the delete ({exc.__class__.__name__})"
-                )
-        left = set(
-            still_on_disk(list(sizes), wait_seconds=0 if unfinished else _ARR_GONE_WAIT_SECONDS)
-        )
-        removed = [path for path in sizes if path not in left]
-        asked = {
-            path: mark
-            for path, mark in marks.items()
-            if path in left and target_of[path] not in refused
-        }
-        result = TrackedFilesResult(
-            removed=removed,
-            bytes_freed=sum(sizes[path] for path in removed),
-            not_found=not_found,
-            failed=[
-                (
-                    path,
-                    unfinished.get(target_of[path])
-                    or f"{target_of[path].service} answered the delete, but it is still on disk",
-                )
-                for path in sizes
-                if path in left
-            ],
-        )
-        return result, asked
-
     def _commit_record(
         self,
         row: DeletionRow,
         closing: list[DeletionRow],
         result: TrackedFilesResult,
-        asked: dict[str, list[int]],
     ) -> set[int]:
         """Write and commit the record of *result*, trying again on a database error.
 
@@ -2621,7 +1722,7 @@ class DeletionExecutor:
         while True:
             attempt += 1
             try:
-                unrecorded = self._record_removal(row, closing, result, asked)
+                unrecorded = self._record_removal(row, closing, result)
                 self._conn.commit()
                 return unrecorded
             except sqlite3.OperationalError:
@@ -2639,13 +1740,11 @@ class DeletionExecutor:
         row: DeletionRow,
         closing: list[DeletionRow],
         result: TrackedFilesResult,
-        asked: dict[str, list[int]],
     ) -> set[int]:
         """Add what *result* removed to each closing row's record of removed files.
 
         The bytes freed are credited to *row* alone, so the audit total matches
-        what left the disk. Each row keeps the marks of its files still on disk
-        that a delete Radarr/Sonarr was asked for may yet take, *asked* among them.
+        what left the disk.
         Returns the ids of the rows that are gone.
         """
         unrecorded: set[int] = set()
@@ -2653,11 +1752,7 @@ class DeletionExecutor:
             gone = _own_removed(done, result)
             freed = result.bytes_freed if done is row else 0
             own = {str(Path(path)) for path in tracked_paths(done) or []}
-            arr = {
-                **{path: mark for path, mark in done.arr_removal.items() if path not in gone},
-                **{path: mark for path, mark in asked.items() if path in own},
-            }
-            if not gone and not freed and not arr:
+            if not gone and not freed:
                 clear_removal_intent(self._conn, done.id)
             elif not record_removed_files(
                 self._conn,
@@ -2666,7 +1761,6 @@ class DeletionExecutor:
                 done.removed_bytes + freed,
                 {**done.removed_sizes, **_tracked_sizes(done)},
                 own - gone - done.removed_paths,
-                arr=arr,
             ):
                 unrecorded.add(done.id)
         return unrecorded
@@ -2718,7 +1812,7 @@ class DeletionExecutor:
                 if cleared and _own_removed(done, result):
                     book_deletion(self._conn, done, "Deleted", space or None)
             else:
-                book_deletion(self._conn, done, "Deleted", space or None, unmonitor=True)
+                book_deletion(self._conn, done, "Deleted", space or None)
                 closed.append(done)
         for other in co_located:
             if other not in closing:
@@ -2741,7 +1835,7 @@ class DeletionExecutor:
         )
         if (
             row.library_id not in self._unread_libraries
-            or self._date_unknown(row)
+            or self._date_unknown()
             or self._waits_for_library(row)
         ):
             _audit_once(
@@ -2819,7 +1913,7 @@ class DeletionExecutor:
         audit_lost_removal(self._conn, row)
         finished = is_fully_removed(row)
         if row.removed_paths:
-            book_deletion(self._conn, row, "Deleted", row.removed_bytes or None, unmonitor=finished)
+            book_deletion(self._conn, row, "Deleted", row.removed_bytes or None)
         if finished:
             return
         repository.delete_scheduled_action(self._conn, row.id)

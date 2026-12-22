@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from mediaman.domain.ai import client as openai_client
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.library import catalog as catalog
-from mediaman.domain.library.catalog import _arr, _library
+from mediaman.domain.library.catalog import _library
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.platform.crypto import generate_watch_next_cursor, validate_watch_next_cursor
 from mediaman.platform.http import SafeHTTPError
@@ -36,18 +36,13 @@ NEXT = "/api/watch/next"
 
 @pytest.fixture(autouse=True)
 def _fresh_state(monkeypatch, tmp_path):
-    catalog.invalidate()
     disk_cache.init(tmp_path)
     monkeypatch.setattr(disk_cache, "sync", True)
     monkeypatch.setattr(disk_cache, "_failed", {})
     monkeypatch.setattr(_library, "_tvdb", {})
     monkeypatch.setattr(_library, "_held", {})
     monkeypatch.setattr(_library, "sync", True)
-    monkeypatch.setattr(_arr.arr_build, "build_radarr_from_db", lambda *_: None)
-    monkeypatch.setattr(_arr.arr_build, "build_sonarr_from_db", lambda *_: None)
     monkeypatch.setattr(next_api, "_held", {})
-    yield
-    catalog.invalidate()
 
 
 class _NoOpenAI:

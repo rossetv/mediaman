@@ -77,22 +77,6 @@ class TestEngineBuiltFromSettings:
         disk_usage.assert_not_called()
         assert set(kwargs["library_ids"]) == {"1", "2", "9"}
 
-    def test_a_scan_tells_radarr_and_sonarr_of_titles_already_removed(self, conn):
-        _seed_plex_settings(conn, ["1"])
-        plex = _make_plex_mock([{"id": "1", "title": "Movies", "type": "movie"}])
-        with (
-            patch("mediaman.domain.library.metadata.plex.PlexClient", return_value=plex),
-            patch(
-                "mediaman.domain.library.scanner.engine.ScanEngine",
-                return_value=_make_engine_mock(),
-            ),
-            patch("mediaman.domain.library.scanner.runner._unmonitor_deleted") as unmonitor,
-            patch("mediaman.platform.crypto.decrypt_value", return_value="fake-token"),
-        ):
-            runner.run_scan_from_db(conn, "test-secret")
-
-        unmonitor.assert_called_once_with(conn, "test-secret")
-
     def test_the_engine_is_given_no_day_settings_and_no_dry_run(self, conn):
         for key in ("min_age_days", "inactivity_days", "grace_days", "dry_run"):
             _set_setting(conn, key, 5)

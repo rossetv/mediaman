@@ -1,6 +1,6 @@
 # Replaying the screens
 
-The real app, started with a made-up library (`library.py`: Movies 35, TV 15, Anime 7, `/media/movies` and `/media/tv`, the evicted titles), put in any approved state with one call, and filmed frame by frame in Chromium and WebKit.
+The real app, started with a made-up library (`library.py`: Movies 35, TV 15, Anime 7, `/media/movies` and `/media/tv`, the evicted titles) and a stand-in download engine (`FakeEngine`), put in any approved state with one call, and filmed frame by frame in Chromium and WebKit.
 
 ## Open it in a browser
 
@@ -18,11 +18,10 @@ It prints the address and two logins (amy, an admin; bob, a viewer) and serves u
 | `making_room` | /media/tv making room for Brightwater · Season 2: four evictions, then it lands |
 | `stopped` | Eviction stopped on /media/tv: free space did not rise after Dockside · Season 2. Steps wait for Check the disk again (`POST /api/eviction/check-again`), then go on |
 | `waiting` | Paper Lanterns waits for room on /media/movies |
-| `searching` | Radarr looks for Northern Reach, which bob asked for: searched 20 times over two days, so an admin is offered Abandon. Radarr's calendar has Copper Kettle (15 Dec) and Winter Orchard (8 Jan) coming |
+| `searching` | The engine looks for Northern Reach, which bob asked for: searched 20 times over two days, so an admin is offered Abandon. Copper Kettle (15 Dec) and Winter Orchard (8 Jan) are coming |
 | `limit`, `limit_allowed` | The Hollow Archive held by the daily limit on /media/tv; then Allow pressed |
 | `untrusted` | /media/tv cannot be trusted (its folder is empty) |
 | `trial`, `off` | Eviction off; `trial` is the old Trial run value saved by an earlier version, which reads as off |
-| `no_arr` | No Radarr or Sonarr; eviction off |
 | `upgrade` | The notice about the scheduled deletions called off |
 | `ai_anthropic` | Made-up OpenAI and Claude keys, Claude in use with Opus for picks, and this month's calls of both |
 | `ai_budget_near` | This month's AI spending at $170 of its $200 cap (85%): amy gets the red dot into Settings and the pop-up once |
@@ -42,7 +41,7 @@ It prints the address and two logins (amy, an admin; bob, a viewer) and serves u
 
 In every other state mail is not set up and nobody has an address.
 
-The `fresh` states are set only at start (`python -m tests.e2e.watch fresh`), and `python -m tests.e2e.watch` prints the code. In them plex.tv approves the sign-in on its second poll and owns one server at `plex.test:32400`; `/_watch/plex_tv?mode=no_server` (`app.plex_tv("no_server")`) makes it own none. Radarr (`radarr.test:7878`), Sonarr (`sonarr.test:8989`), NZBGet (`nzbget.test:6789`) and an SMTP server (`smtp.test`) answer any address and key.
+The `fresh` states are set only at start (`python -m tests.e2e.watch fresh`), and `python -m tests.e2e.watch` prints the code. In them plex.tv approves the sign-in on its second poll and owns one server at `plex.test:32400`; `/_watch/plex_tv?mode=no_server` (`app.plex_tv("no_server")`) makes it own none. NZBGet (`nzbget.test:6789`), an SMTP server (`smtp.test`) and the Sonarr (`lib-sonarr.test:8989`) and Radarr (`lib-radarr.test:7878`) a library is brought in from answer any key.
 
 Every state but `fresh`'s starts from nothing, so they switch in any order. Evicted titles, and two titles amy deleted by hand (History's Deletions), are in all of them. Plex reports nothing playing until `app.play("Brass Sparrow", "bob")` (or `/_watch/play?title=...&user=...`) says otherwise; a playing title leaves its disk's line, and `play("")` stops everything. A download of any title, evicted or new, goes `queued`, `downloading` (with a percent), `ready`.
 

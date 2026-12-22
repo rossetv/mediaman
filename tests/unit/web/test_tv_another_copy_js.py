@@ -106,9 +106,9 @@ def test_a_file_plex_cannot_play_at_all_is_offered_the_swap_as_well() -> None:
     ("step", "said"),
     [
         ("waiting", "No other copy yet"),
-        ("retry", "Radarr said so."),
+        ("retry", "The server said so."),
         ("limit", "Swapped as often as allowed"),
-        ("not_in_arr", "Radarr said so."),
+        ("not_in_arr", "The server said so."),
     ],
 )
 def test_each_end_of_the_swap_is_said_on_the_tv_with_only_the_way_back(step, said) -> None:
@@ -121,8 +121,6 @@ def test_a_retry_says_nothing_was_removed_unless_the_server_says_where_the_old_f
     assert "Nothing was removed." in _run("anotherCopyEnds", "retry")["says"]
     old = _run("anotherCopyEnds", "retry-old")["says"]
     assert "The old copy is still there." in old and "Nothing was removed" not in old
-    lost = _run("anotherCopyEnds", "retry-lost")["says"]
-    assert "no file now" in lost and "Nothing was removed" not in lost
 
 
 def test_a_swap_done_at_the_most_replacements_opens_on_the_limit_not_the_offer() -> None:
@@ -167,3 +165,7 @@ def test_the_tv_says_the_swap_in_the_words_of_the_card_on_a_phone() -> None:
     said += re.findall(r"'([^']+)'", card.split("var STEPS = [")[1].split("]")[0])
     assert len(said) >= 10
     assert [words for words in said if words not in tv] == []
+
+
+def test_a_swap_whose_download_a_person_stopped_is_offered_again() -> None:
+    assert _run("anotherCopyStopped")["buttons"] == ["Try again", "Back"]

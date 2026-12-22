@@ -18,6 +18,7 @@ from starlette.responses import Response
 
 from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.platform.db import get_db
+from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
 from mediaman.platform.rate_limit.instances import SETTINGS_TEST_LIMITER, SETTINGS_WRITE_LIMITER
 from mediaman.web.cookies import read_session_token
 from mediaman.web.responses import not_found, respond_err, respond_ok
@@ -276,9 +277,12 @@ def _check(conn: sqlite3.Connection, row: dict[str, Any], client_id: int) -> lis
     results: list[CheckResult] = []
     for kind, label in _KINDS.items():
         category = row[f"category_{kind}"]
-        if not category:
-            continue
         roots = _root_folders(conn, kind)
+        if not category:
+            # The default is used, which only matters where there is a library of the kind.
+            if not roots:
+                continue
+            category = DEFAULT_CATEGORIES[kind]
         if not roots:
             results.append(
                 CheckResult(
@@ -294,7 +298,8 @@ def _check(conn: sqlite3.Connection, row: dict[str, Any], client_id: int) -> lis
         results.append(
             CheckResult(
                 Level.PROBLEM,
-                "No category is set. Give each kind of library its NZBGet category.",
+                "No library folder is set, so no category can be checked. Add one under "
+                "media management.",
             )
         )
     mappings = [

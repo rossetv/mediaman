@@ -1,4 +1,4 @@
-/* Another copy of a title that cannot play where it was sent: one press has Radarr or Sonarr fetch a
+/* Another copy of a title that cannot play where it was sent: one press has the download engine fetch a
  * copy that plays and swap it in, the old file kept until the new one is in. The server holds the
  * swap, so it goes on when the card is closed and the page left.
  *
@@ -36,7 +36,7 @@
   var OFFER_NOTE_DOLBY = 'Get another copy replaces it with a copy without Dolby Vision that plays here. It takes a few minutes.';
   var NOTHING_REMOVED = 'Nothing was removed.';
   // The server's own words for a retry that already say what became of the old file.
-  var SAYS_OLD_FILE = /old copy is still there|no file now/;
+  var SAYS_OLD_FILE = /old copy is still there/;
   var UNPLAYABLE = 'Plex can’t convert it, and it can’t play on this device.';
   /* What each end says. Nothing was removed unless the new copy is in. *says* is where the server's
      own words for it, which name what went wrong, are said in place of the line and the note. */

@@ -905,8 +905,8 @@ const scenarios = {
     // a browser going back to the page puts back what was typed there, Chrome after the scripts have run
     const time = input('scan_time', '09:00');
     const toggle = h.add('span', { className: 'tog' }, page);
-    toggle.setAttribute('data-toggle', ''); toggle.setAttribute('data-target', 'auto_abandon_enabled');
-    const hidden = input('auto_abandon_enabled', 'true', { type: 'hidden' });
+    toggle.setAttribute('data-toggle', ''); toggle.setAttribute('data-target', 'suggestions_enabled');
+    const hidden = input('suggestions_enabled', 'true', { type: 'hidden' });
     const sent = [];
     h.ctx.MM.api = { poll: (fn) => fn, put: (u, b) => { sent.push(JSON.parse(JSON.stringify(b))); return Promise.resolve({ status: 'saved' }); }, messageOf: () => 'x' };
     h.ctx.MM.reauth = { run: (f) => f() };
@@ -2080,7 +2080,7 @@ const scenarios = {
     const bar = h.add('div', { id: 'setg-savebar' });
     const save = h.add('button', { id: 'btn-save' }, bar);
     const discard = h.add('button', { id: 'btn-discard' }, bar);
-    const cards = ['Plex', 'Sonarr'].map((name) => {
+    const cards = ['Plex', 'TMDB'].map((name) => {
       const card = h.add('div', { className: 'intg-card' }, page);
       h.add('h3', {}, card)._text = name;
       const btn = h.add('button', { className: 'btn-test' }, card);
@@ -2088,7 +2088,7 @@ const scenarios = {
       btn.textContent = 'Test';
       return { btn, input: h.add('input', { id: name.toLowerCase() + '_url', value: 'a', type: 'text' }, card) };
     });
-    const [plex, sonarr] = cards;
+    const [plex, tmdb] = cards;
     const toasts = [];
     h.ctx.MM.api = { poll: (fn) => fn, put: () => Promise.resolve({ status: 'saved' }), post: () => Promise.resolve({}), messageOf: () => 'x' };
     h.ctx.MM.reauth = { run: (f) => f() };
@@ -2101,7 +2101,7 @@ const scenarios = {
     const labels = () => cards.map((c) => c.btn.textContent);
     const edit = (v) => { plex.input.value = v; plex.input.fire('input'); };
     const out = { clean: labels() };
-    sonarr.btn.fire('click'); await h.flush(); h.drain();
+    tmdb.btn.fire('click'); await h.flush(); h.drain();
     out.quiet = toasts.length;
     edit('b');
     out.edited = labels();
@@ -2289,7 +2289,6 @@ const scenarios = {
     const limit = h.add('input', { id: 'daily_limit_gb', value: '250', type: 'number' }, page);
     const hidden = (id, value) => h.add('input', { id, value, type: 'hidden' }, page);
     const limitOn = hidden('daily_limit_on', 'true');
-    const recoverable = hidden('evict_only_recoverable', 'false');
     const tog = (target, on, more) => {
       const node = h.add('span', { className: on ? 'tog on' : 'tog' }, page);
       node.setAttribute('data-toggle', ''); node.setAttribute('data-target', target);
@@ -2298,7 +2297,6 @@ const scenarios = {
     };
     const modeTog = tog('eviction_mode', true, { 'data-on-value': 'on', 'data-off-value': 'off' });
     const limitTog = tog('daily_limit_on', true, { 'data-enables': 'daily_limit_gb' });
-    const shut = tog('evict_only_recoverable', false, { 'aria-disabled': 'true' });
     const sent = [];
     h.ctx.MM.api = { poll: (fn) => fn, put: (u, b) => { sent.push(JSON.parse(JSON.stringify(b))); return Promise.resolve({ status: 'saved' }); }, messageOf: () => 'x' };
     h.ctx.MM.reauth = { run: (f) => f() };
@@ -2316,8 +2314,6 @@ const scenarios = {
     out.switchedOff = { disabled: limit.disabled, value: limitOn.value, sent: await press() };
     limitTog.fire('click');
     out.switchedOn = { disabled: limit.disabled, value: limitOn.value };
-    shut.fire('click');
-    out.shut = { on: shut.classList.contains('on'), value: recoverable.value };
     return out;
   },
 
@@ -2416,67 +2412,6 @@ const scenarios = {
     out.turnedOn = words();
     out.turnedOnIdle = idle();
     return out;
-  },
-
-  // Only what can be downloaded again follows whether Radarr or Sonarr is entered on the page, and the words with it.
-  async recoverableNeedsArr() {
-    const h = build();
-    const page = h.add('div', { className: 'setg-pg' });
-    const field = (id, value) => h.add('input', { id, value, type: 'text' }, page);
-    const radarr = { url: field('radarr_url', 'http://r'), key: field('radarr_api_key', '****') };
-    field('sonarr_url', ''); field('sonarr_api_key', '');
-    const row = (words, tag, props) => {
-      const box = h.add('div', { className: 'setg-row' }, page);
-      const sub = h.add('div', { className: 'setg-row-sub', textContent: words + ' saved' }, box);
-      const control = h.add(tag, props, box);
-      control.setAttribute('data-sub-arr', words + ' with an arr');
-      control.setAttribute('data-sub-noarr', words + ' without');
-      return [sub, control];
-    };
-    h.add('input', { id: 'eviction_mode', value: 'on', type: 'hidden' }, page);
-    const [modeSub, modeTog] = row('mode', 'span', { className: 'tog on' });
-    modeTog.setAttribute('data-toggle', ''); modeTog.setAttribute('data-target', 'eviction_mode');
-    const input = h.add('input', { id: 'evict_only_recoverable', value: 'true', type: 'hidden' }, page);
-    const [togSub, tog] = row('check', 'span', { className: 'tog on' });
-    tog.setAttribute('data-toggle', ''); tog.setAttribute('data-target', 'evict_only_recoverable');
-    let dirty = 0;
-    h.ctx.MM.api = { poll: (fn) => fn, get: () => Promise.reject({}) };
-    h.ctx.MM.settings = { savebar: { markDirty: () => { dirty += 1; } } };
-    h.load('core/dom.js'); h.load('settings/overview.js');
-    h.ctx.MM.settings.overview.init({ boot: {} });
-    await h.flush();
-    const look = () => ({ disabled: tog.getAttribute('aria-disabled'), on: tog.classList.contains('on'), value: input.value, dirty, words: [modeSub.textContent, togSub.textContent] });
-    const out = { start: look() };
-    radarr.key.value = '';
-    radarr.key.fire('input');
-    out.removed = look();
-    radarr.key.value = 'new';
-    radarr.key.fire('input');
-    out.entered = look();
-    return out;
-  },
-
-
-  // With the download engine on, emptying the Radarr and Sonarr fields leaves the check as it is.
-  async recoverableWithEngine() {
-    const h = build();
-    const page = h.add('div', { className: 'setg-pg' });
-    const key = h.add('input', { id: 'radarr_api_key', value: '', type: 'text' }, page);
-    h.add('input', { id: 'radarr_url', value: '', type: 'text' }, page);
-    const input = h.add('input', { id: 'evict_only_recoverable', value: 'true', type: 'hidden' }, page);
-    const box = h.add('div', { className: 'setg-row' }, page);
-    const sub = h.add('div', { className: 'setg-row-sub', textContent: 'check saved' }, box);
-    const tog = h.add('span', { className: 'tog on' }, box);
-    tog.setAttribute('data-toggle', ''); tog.setAttribute('data-target', 'evict_only_recoverable');
-    tog.setAttribute('data-engine-on', 'true');
-    tog.setAttribute('data-sub-arr', 'check with a source'); tog.setAttribute('data-sub-noarr', 'check without');
-    h.ctx.MM.api = { poll: (fn) => fn, get: () => Promise.reject({}) };
-    h.ctx.MM.settings = { savebar: { markDirty: () => {} } };
-    h.load('core/dom.js'); h.load('settings/overview.js');
-    h.ctx.MM.settings.overview.init({ boot: {} });
-    await h.flush();
-    key.fire('input');
-    return { disabled: tog.getAttribute('aria-disabled'), on: tog.classList.contains('on'), value: input.value, words: sub.textContent };
   },
 
   // Each library card says which libraries share its disk, from how the disks read.
@@ -3212,9 +3147,9 @@ const scenarios = {
     const save = h.add('button', { id: 'btn-save' }, bar);
     const discard = h.add('button', { id: 'btn-discard' }, bar);
     const f = {};
-    ['plex_url', 'plex_token', 'sonarr_url', 'sonarr_api_key', 'nzbget_url', 'nzbget_username', 'base_url'].forEach((id) => { f[id] = h.add('input', { id, value: 'v', type: 'text' }, page); });
+    ['plex_url', 'plex_token', 'docker_proxy_url', 'tmdb_read_token', 'base_url'].forEach((id) => { f[id] = h.add('input', { id, value: 'v', type: 'text' }, page); });
     const pills = {};
-    ['plex', 'sonarr', 'nzbget'].forEach((s) => {
+    ['plex', 'docker', 'tmdb'].forEach((s) => {
       pills[s] = h.add('span', { className: 'conn' }, page);
       pills[s].setAttribute('data-conn', s);
       h.add('span', {}, pills[s]).setAttribute('data-conn-label', '');
@@ -3248,14 +3183,14 @@ const scenarios = {
     await h.flush(); h.drain();
     out.pressed = checks;
     check = () => Promise.reject({ status: 502 });
-    edit('sonarr_api_key', 'wrong');
-    edit('nzbget_username', 'other');
-    out.written = [await saveNow(), look('plex'), look('sonarr'), look('nzbget')];
+    edit('docker_proxy_url', 'wrong');
+    edit('tmdb_read_token', 'other');
+    out.written = [await saveNow(), look('plex'), look('docker'), look('tmdb')];
     check = () => Promise.resolve({});
     edit('base_url', 'q');
     out.elsewhere = await saveNow();
-    edit('sonarr_url', '');
-    out.emptied = [await saveNow(), look('sonarr')];
+    edit('docker_proxy_url', '');
+    out.emptied = [await saveNow(), look('docker')];
 
     // a check of what was stored before answers after the new one
     const answers = [];
@@ -3420,9 +3355,9 @@ const scenarios = {
     const item = h.add('a', { className: 'stx-link' });
     item.setAttribute('data-sec', 'integrations');
     const pill = (svc) => { const p = h.add('span', { className: 'conn' }); p.setAttribute('data-conn', svc); return p; };
-    pill('plex'); pill('sonarr');
+    pill('plex'); pill('tmdb');
     h.ctx.MM.api = { poll: (fn) => fn, post: (u) => Promise.reject(u.includes('/plex') ? { status: 429 } : { status: 502, error: 'x' }), messageOf: () => 'Connection failed' };
-    ['plex_url', 'plex_token', 'sonarr_url', 'sonarr_api_key'].forEach((id) => h.add('input', { id, value: 'v' }));
+    ['plex_url', 'plex_token', 'tmdb_read_token'].forEach((id) => h.add('input', { id, value: 'v' }));
     h.ctx.MM.settings.integrations.init();
     h.timers.forEach((t) => t.fn());
     await h.flush();
@@ -3438,10 +3373,10 @@ const scenarios = {
       h.load('settings/integrations.js');
       const item = h.add('a', { className: 'stx-link' });
       item.setAttribute('data-sec', 'integrations');
-      const line = h.add('span', { className: 'stx-link__sub', textContent: 'Plex, the *arrs, mail, AI' }, item);
-      ['plex', 'sonarr', 'omdb', 'docker'].forEach((svc) => h.add('span', { className: 'conn untested' }).setAttribute('data-conn', svc));
+      const line = h.add('span', { className: 'stx-link__sub', textContent: 'Plex, email, AI' }, item);
+      ['plex', 'tmdb', 'omdb', 'docker'].forEach((svc) => h.add('span', { className: 'conn untested' }).setAttribute('data-conn', svc));
       h.ctx.MM.api = { poll: (fn) => fn, post: (u) => (plex === 'down' && u.includes('/plex') ? Promise.reject({ status: 502 }) : Promise.resolve({})), messageOf: () => 'x' };
-      ['plex_url', 'plex_token', 'sonarr_url', 'sonarr_api_key'].forEach((id) => h.add('input', { id, value: 'v' }));
+      ['plex_url', 'plex_token', 'tmdb_read_token'].forEach((id) => h.add('input', { id, value: 'v' }));
       h.add('input', { id: 'omdb_api_key', value: '' });
       h.add('input', { id: 'docker_proxy_url', value: '' });
       h.ctx.MM.settings.integrations.init();
@@ -3458,9 +3393,9 @@ const scenarios = {
     h.load('settings/integrations.js');
     const item = h.add('a', { className: 'stx-link' });
     item.setAttribute('data-sec', 'integrations');
-    const line = h.add('span', { className: 'stx-link__sub', textContent: 'Plex, the *arrs, mail, AI' }, item);
+    const line = h.add('span', { className: 'stx-link__sub', textContent: 'Plex, email, AI' }, item);
     const pills = {};
-    ['plex', 'sonarr', 'ai'].forEach((svc) => {
+    ['plex', 'tmdb', 'ai'].forEach((svc) => {
       const pill = h.add('span', { className: 'conn untested' });
       pill.setAttribute('data-conn', svc);
       const lbl = h.add('span', {}, pill);
@@ -3470,20 +3405,20 @@ const scenarios = {
     const fail = (code) => Promise.reject({ status: 200, error: code });
     h.ctx.MM.api = { poll: (fn) => fn,
       post: (u) => (u.includes('/plex') ? fail('connection_refused')
-        : u.includes('/sonarr') ? fail('auth_failed')
+        : u.includes('/tmdb') ? fail('auth_failed')
         : fail('auth_failed: API key contains invalid characters')),
       messageOf: () => 'x',
     };
-    ['plex_url', 'plex_token', 'sonarr_url', 'sonarr_api_key', 'openai_api_key'].forEach((id) => h.add('input', { id, value: 'v' }));
+    ['plex_url', 'plex_token', 'tmdb_read_token', 'openai_api_key'].forEach((id) => h.add('input', { id, value: 'v' }));
     h.ctx.MM.settings.integrations.init();
     h.timers.forEach((t) => t.fn());
     await h.flush();
     const read = (svc) => ({ label: pills[svc].textContent, refused: pills[svc].classList.contains('is-refused'), err: pills[svc].classList.contains('err') });
     const badge = item.querySelector('.stx-badge');
-    const first = { plex: read('plex'), sonarr: read('sonarr'), ai: read('ai'), line: line.textContent, badge: badge ? badge.textContent : null, aria: item.getAttribute('aria-label') };
+    const first = { plex: read('plex'), tmdb: read('tmdb'), ai: read('ai'), line: line.textContent, badge: badge ? badge.textContent : null, aria: item.getAttribute('aria-label') };
     // A later check that cannot reach the service takes the refusal away.
-    h.ctx.MM.settings.integrations.setConnStatus('sonarr', 'err', 'Down');
-    return { first, after: read('sonarr') };
+    h.ctx.MM.settings.integrations.setConnStatus('tmdb', 'err', 'Down');
+    return { first, after: read('tmdb') };
   },
 
   // A pressed Test that gets a 429 shows the warning tone and leaves the badge alone.
@@ -3647,6 +3582,8 @@ const scenarios = {
       on: await draw(stats(figures())),
       off: await draw(stats(figures({ would_be: true, available_bytes: 45 * (1 << 30) }), 'off')),
       other: await draw(stats(figures({ kinds: { ...figures().kinds, other: kind(145, 0) } }))),
+      // eviction set on, and held up whatever it is set to
+      held: await Promise.all(['downloads_off', 'not_moved_in'].map((state) => draw(Object.assign(stats(figures()), { foot: { state } })))),
       // no library has a folder: the media folder's figures, with nothing reclaimable
       folder: await draw(stats(figures({ configured: false, would_be: true, reclaimable_bytes: 0, available_bytes: 45 * (1 << 30) }))),
       // nothing reclaimable, and all of it free: a part with nothing in it is not drawn

@@ -25,7 +25,6 @@ from mediaman.web.routes.watch.pages import (
     recently_added,
     title_cards,
 )
-from mediaman.web.routes.watch.title_seasons import ARR_WAIT_S
 
 router = APIRouter()
 
@@ -58,13 +57,9 @@ def api_watch_library_row(
     libraries = lib.scanned_library_ids(conn)
     now = now_utc()
     if kind == "library":
-        # Evicted cards say how far each is on its way back, as Radarr and Sonarr have it.
-        arr = (
-            catalog.arr_view(conn, request.app.state.config.secret_key, wait_s=ARR_WAIT_S)
-            if type_ == "evicted"
-            else None
-        )
-        return _library(conn, username, libraries, after, sort, type_, only, limit, now, arr)
+        # Evicted cards say how far each is on its way back, as the engine has it.
+        view = catalog.download_view() if type_ == "evicted" else None
+        return _library(conn, username, libraries, after, sort, type_, only, limit, now, view)
     titles: list[lib.LibraryMovie | lib.LibraryShow] = []
     if kind in ("movies", "recent"):
         titles += lib.library_movies(conn, libraries)
@@ -93,7 +88,7 @@ def api_watch_again(
     """Where each evicted film and season of these ids is on its way back: films by *movie*,
     shows by *show* (TMDB ids), shows by *tvdb*, each a comma-separated list. One the library
     holds again is not among them, so a title asked after and not answered is back, unless it is
-    a show named in "unresolved", which Sonarr's cache could not tie to the ids its seasons were
+    a show named in "unresolved", which the engine could not tie to the ids its seasons were
     evicted under; one an admin has deleted since is among them, at the step "gone"."""
     movies, shows, tvdbs = _ids(movie), _ids(show), _ids(tvdb)
     if movies is None or shows is None or tvdbs is None:
@@ -101,8 +96,8 @@ def api_watch_again(
     if not (movies or shows or tvdbs):
         return respond_ok({"titles": []})
     conn = get_db()
-    arr = catalog.arr_view(conn, request.app.state.config.secret_key, wait_s=ARR_WAIT_S)
-    show_of_tvdb = {t: s for s in shows if (t := arr.tvdb_id(s))}
+    view = catalog.download_view()
+    show_of_tvdb = {t: s for s in shows if (t := view.tvdb_id(s))}
     found = lib.evicted_titles(
         conn,
         lib.scanned_library_ids(conn),
@@ -117,11 +112,11 @@ def api_watch_again(
         fields = (
             {"step": "gone", "pct": None}
             if e.gone
-            else all_titles.evicted_fields(e, arr, keep_free_gb, admin=admin)
+            else all_titles.evicted_fields(e, view, keep_free_gb, admin=admin)
         )
         tmdb_id = e.tmdb_id
         if e.season_number is not None and e.tvdb_id:
-            tmdb_id = tmdb_id or show_of_tvdb.get(e.tvdb_id) or arr.tmdb_id_for_tvdb(e.tvdb_id)
+            tmdb_id = tmdb_id or show_of_tvdb.get(e.tvdb_id) or view.tmdb_id_for_tvdb(e.tvdb_id)
         titles.append(
             {
                 "tmdb_id": tmdb_id,
@@ -135,7 +130,7 @@ def api_watch_again(
         # The file is in: the library shows it once it has synced, so that is not left to its turn.
         bring_library_sync_forward()
     named = {t["tmdb_id"] for t in titles}
-    unresolved = sorted(s for s in shows if not arr.tvdb_id(s) and s not in named)
+    unresolved = sorted(s for s in shows if not view.tvdb_id(s) and s not in named)
     return respond_ok({"titles": titles, "unresolved": unresolved})
 
 
@@ -161,7 +156,7 @@ def _library(
     only: str,
     limit: int,
     now: datetime,
-    arr: catalog.ArrView | None,
+    view: catalog.DownloadView | None,
 ) -> JSONResponse:
     admin = get_user_role(conn, username) == "admin"
     if not admin and (sort in all_titles.ADMIN_SORTS or type_ in all_titles.ADMIN_TYPES):
@@ -181,7 +176,7 @@ def _library(
             cards = title_cards(conn, username, libraries, [by_ref[r] for r in refs], now)
             return dict(zip(refs, cards, strict=True))
 
-        library = all_titles.load(conn, username, libraries, movies, shows, admin=admin, arr=arr)
+        library = all_titles.load(conn, username, libraries, movies, shows, admin=admin, view=view)
         if only:
             return all_titles.one_of(conn, library, cards_of, only, type_=type_, sort=sort, now=now)
         return all_titles.page_of(

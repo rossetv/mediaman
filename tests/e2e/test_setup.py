@@ -80,6 +80,17 @@ def _through_libraries(page, app: WatchApp) -> None:
     _at(page, "source")
 
 
+def _start_empty(page, app: WatchApp) -> None:
+    """Start empty: each library given a folder of its own that is there, and nothing brought in."""
+    page.click('.su-src-card[data-src="empty"]')
+    page.wait_for_selector("#src-plex-list input")
+    for n, box in enumerate(page.locator("#src-plex-list input").all()):
+        folder = app.data / f"e2e-roots/empty-{n}"
+        folder.mkdir(parents=True, exist_ok=True)
+        box.fill(str(folder))
+    page.click("#src-plex-run:not([disabled])")
+
+
 def _roots(app: WatchApp) -> dict[str, Path]:
     """The folders the stand-in Sonarr and Radarr say their titles are in, under the app's data."""
     return {name: app.data / path for name, path in states.IMPORT_ROOTS.items()}
@@ -121,26 +132,28 @@ def test_a_fresh_install_is_set_up_from_the_code_to_the_app(fresh) -> None:
     page.click("#lib-pills button")
     page.click(f'{STEP} button[type="submit"]:not([disabled])')
     _at(page, "source")
-    page.click('.su-src-card[data-src="empty"]')
+    _start_empty(page, app)
     _at(page, "apps")
 
-    page.click('[data-app="radarr"] .intg-fold')
-    page.fill("#radarr_url", "http://radarr.test:7878")
-    page.fill("#radarr_api_key", "radarr-e2e")
-    page.click('[data-svc="radarr"] .su-check-btn')
-    page.wait_for_selector('[data-svc="radarr"] .su-res:not(:empty)')
-    assert page.locator('[data-svc="radarr"] .su-res').inner_text().strip() != ""
-    page.click(f"{STEP} [data-skip]")
+    page.fill("#client_url", "http://nzbget.test:6789")
+    page.fill("#client_username", "nzbget")
+    page.fill("#client_password", "nzbget-e2e")
+    page.click('[data-svc="nzbget"] .su-check-btn')
+    page.wait_for_selector('[data-svc="nzbget"] .su-res:not(:empty)')
+    page.click(f'{STEP} button[type="submit"]')
     _at(page, "email")
     page.click(f"{STEP} [data-skip]")
     _at(page, "address")
     page.click(f"{STEP} [data-skip]")
     _at(page, "done")
 
-    # What was typed and kept is saved; the app that was checked and skipped is not.
+    # What was typed is saved: NZBGet as the download client, its password never answered.
     saved = page.request.get(f"{app.url}/api/settings").json()
     assert saved["plex_url"] == "http://plex.test:32400"
-    assert not saved.get("radarr_url")
+    clients = page.request.get(f"{app.url}/api/engine/clients").json()["clients"]
+    assert [(c["url"], c["category_tv"], c["has_password"]) for c in clients] == [
+        ("http://nzbget.test:6789", "mm-tv", True)
+    ]
     with page.expect_navigation(url=f"{app.url}/"):
         page.click(f'{STEP} button[type="submit"]')
     assert urlsplit(page.url).path == "/"
@@ -287,12 +300,23 @@ def test_starting_empty_moves_on_and_is_remembered(fresh) -> None:
     app, page = fresh
     _through_libraries(page, app)
     assert page.locator(f"{STEP} button.su-next").is_disabled()
-    page.click('.su-src-card[data-src="empty"]')
+    _start_empty(page, app)
     _at(page, "apps")
     page.reload()
     # Answered once: the page does not ask again, and nothing was brought in.
     _at(page, "apps")
-    assert page.request.get(f"{app.url}/api/setup/import").json()["job"] is None
+    job = page.request.get(f"{app.url}/api/setup/import").json()["job"]
+    assert job is None or job["kind"] == "scan"
+
+
+def test_each_librarys_folder_example_follows_what_it_holds(fresh) -> None:
+    app, page = fresh
+    _through_libraries(page, app)
+    page.click('.su-src-card[data-src="empty"]')
+    folder = page.locator("#src-plex-list input").first
+    assert folder.get_attribute("placeholder") == "/media/films"
+    page.select_option("#src-plex-list select", "tv")
+    assert folder.get_attribute("placeholder") == "/media/tv"
 
 
 def test_an_import_from_sonarr_and_radarr_shows_what_would_come_across_then_brings_it(
@@ -457,7 +481,7 @@ def test_a_folder_that_is_refused_shows_the_servers_words(fresh) -> None:
 def test_continue_stays_on_after_starting_empty_and_coming_back(fresh) -> None:
     app, page = fresh
     _through_libraries(page, app)
-    page.click('.su-src-card[data-src="empty"]')
+    _start_empty(page, app)
     _at(page, "apps")
     page.click(f"{STEP} [data-back]")
     _at(page, "source")
@@ -470,16 +494,22 @@ def test_continue_stays_on_after_starting_empty_and_coming_back(fresh) -> None:
 def test_once_setup_is_finished_the_library_step_takes_no_more_starts(fresh) -> None:
     app, page = fresh
     _through_libraries(page, app)
-    page.click('.su-src-card[data-src="empty"]')
+    _start_empty(page, app)
     for step in ("apps", "email", "address"):
         _at(page, step)
         page.click(f"{STEP} [data-skip]")
     _at(page, "done")
     with page.expect_navigation(url=f"{app.url}/"):
         page.click(f'{STEP} button[type="submit"]')
-    for path in ("empty", "plex/scan", "arr/dry-run"):
+    for path, body in (("empty", {"choices": []}), ("plex/scan", {}), ("arr/dry-run", {})):
         answer = page.request.post(
-            f"{app.url}/api/setup/import/{path}", data={}, headers={"Origin": app.url}
+            f"{app.url}/api/setup/import/{path}", data=body, headers={"Origin": app.url}
         )
         assert answer.status == 409, path
         assert answer.json()["error"] == "setup_done"
+    # The step opened again offers the one way that can still start.
+    page.goto(f"{app.url}/setup/source?single=1")
+    page.wait_for_selector('.su-src-card[data-src="arr"]')
+    cards = page.locator(".su-src-card").evaluate_all("cards => cards.map(c => c.dataset.src)")
+    assert cards == ["arr"]
+    assert page.locator(f"{STEP} button.su-next .btn-label").inner_text() == "Done"

@@ -8,11 +8,22 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from mediaman.domain.engine import current
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library.scanner import deletions
 from mediaman.domain.library.scanner.deletions import DeletionExecutor
 from mediaman.domain.library.scanner.repository import is_already_scheduled
 from mediaman.platform.db import init_db
 from tests.helpers.factories import insert_media_item, insert_scheduled_action
+
+
+@pytest.fixture(autouse=True)
+def _engine_on(monkeypatch):
+    """A delete needs the running engine; this one holds no title, so only Plex's files go."""
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(
+        current, "_published", [FakeEngine(now=datetime(2026, 3, 10, 12, 0, tzinfo=UTC))]
+    )
 
 
 class _Died(BaseException):
@@ -164,11 +175,10 @@ def test_a_part_removed_deletion_of_an_unselected_library_is_booked_and_cancelle
     removed = json.dumps({"paths": [str(root / "gone.mkv")], "bytes": 4})
     conn.execute("UPDATE scheduled_actions SET removed_files = ?", (removed,))
     _select(conn, "[]")
-    radarr = MagicMock()
-    DeletionExecutor(conn=conn, radarr_client=radarr).execute()
+    DeletionExecutor(conn=conn).execute()
     _select(conn, '["1"]')
 
-    DeletionExecutor(conn=conn, radarr_client=radarr).execute()
+    DeletionExecutor(conn=conn).execute()
 
     assert film.exists()
     assert _status(conn, "m1") is None
@@ -177,7 +187,6 @@ def test_a_part_removed_deletion_of_an_unselected_library_is_booked_and_cancelle
         "SELECT space_reclaimed_bytes FROM audit_log WHERE action = 'deleted'"
     ).fetchone()[0]
     assert freed == 4
-    assert radarr.mock_calls == []
 
 
 def test_a_dry_run_does_not_list_a_held_deletion(conn, root):

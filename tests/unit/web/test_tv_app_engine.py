@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from mediaman.domain import arr_or_engine
+from mediaman.domain.engine import current
 from mediaman.domain.engine.api import Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.shared.time import now_utc
@@ -43,5 +43,5 @@ def test_a_film_the_engine_has_waiting_its_turn_is_already_downloading(tv, home,
     fake.offer(release)
     fake.grab(release)
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    monkeypatch.setattr(arr_or_engine, "_published", [fake])
+    monkeypatch.setattr(current, "_published", [fake])
     assert tv.post("app/request", _DUNE).json()["outcome"] == "already_downloading"

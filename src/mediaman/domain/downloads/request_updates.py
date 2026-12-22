@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
@@ -39,7 +40,9 @@ from mediaman.domain.downloads.notifications import (
     _refused_for_good,
     addressee,
 )
-from mediaman.domain.engine.api import Engine, QueueStatus
+from mediaman.domain.downloads.queue.from_engine import not_out_yet
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import Engine, EngineUnavailable, QueueStatus
 from mediaman.domain.mail.sending import MailTransportError, describe_refusal
 from mediaman.platform.http import SafeHTTPError
 from mediaman.shared.format import mask_email
@@ -202,13 +205,9 @@ def _still_looking_due(
 
 
 def engine_cards(engine: Engine, today: date) -> list[dict[str, object]]:
-    """What the engine still searches for on *today*, as cards of the shape
-    ``send_request_updates`` reads of Radarr's and Sonarr's: one a film, and one each season of a
-    show it searches for, so each season's requesters hear of it by how long that season has been
+    """What the engine still searches for on *today*, as the cards ``send_request_updates``
+    reads: one a film, and one each season of a show it searches for, so each season's requesters hear of it by how long that season has been
     looked for. A title nothing of which is out yet is not looked for in vain, so has none."""
-    # Late import: the queue package loads the arr queue code, which this module needs not.
-    from mediaman.domain.downloads.queue.from_engine import not_out_yet
-
     cards: list[dict[str, object]] = []
     tvdb: dict[int, int | None] = {}
     queue = engine.queue()
@@ -442,3 +441,18 @@ def send_request_updates(
                 row.title,
                 exc_info=True,
             )
+
+
+def mail_request_updates(conn: sqlite3.Connection, secret_key: str) -> None:
+    """Mail the people waiting on what the engine still searches for, and on what it gave up
+    on; nobody while the engine cannot be asked, as it cannot tell then."""
+    try:
+        engine = current.engine()
+    except EngineUnavailable:
+        return
+    try:
+        cards = engine_cards(engine, now_utc().date())
+        send_request_updates(conn, secret_key, cards, now=time.time())
+    # rationale: the mails are tried again at the next run, whatever failed in this one
+    except Exception:
+        logger.warning("request updates: pass failed", exc_info=True)

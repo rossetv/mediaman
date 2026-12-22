@@ -153,7 +153,7 @@ def _snippet(body: bytes) -> str:
     return body[:_BODY_SNIPPET_BYTES].decode("utf-8", errors="replace")
 
 
-# A path segment long enough to be a token or a hash (Prowlarr links are
+# A path segment long enough to be a token or a hash (an indexer proxy's links can be
 # ``/fetch/<32 hex>/<32 hex key>``) is never worth logging.
 _TOKEN_SEGMENT = re.compile(r"[0-9A-Za-z]{32,}")
 
@@ -173,7 +173,7 @@ def _safe_path(url: str, secrets: Iterable[str] = ()) -> str:
 
     Query strings on outbound URLs often contain API keys. So do Newznab download links,
     which put the key in the path after an ``&`` (``/getnzb/<guid>.nzb&i=1&r=<key>``), with
-    no ``?``, and Prowlarr links, which make it a path segment. The path is percent-decoded,
+    no ``?``, and an indexer proxy's links, which make it a path segment. The path is percent-decoded,
     cut at the first ``&``, ``;`` or ``?``, and every long token-like segment is blanked.
     Each of *secrets* is also redacted from the decoded path, since decoding can spell out a
     key that was only partly (or lowercase) percent-encoded in the URL.

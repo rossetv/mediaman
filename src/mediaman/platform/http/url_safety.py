@@ -1,7 +1,7 @@
 """SSRF guard for admin-configured outbound service URLs.
 
-Mediaman accepts URLs from the admin settings page (Radarr, Sonarr,
-Plex, NZBGet, etc.) and then makes outbound
+Mediaman accepts URLs from the admin settings page (Plex, NZBGet,
+indexers, etc.) and then makes outbound
 HTTP requests to them. If an attacker lands an admin session they can
 point those URLs at cloud-metadata endpoints (AWS IMDS, GCP metadata)
 or internal admin panels and read the response back through mediaman.
@@ -15,7 +15,7 @@ Two layers of defence
    broadcast/multicast, exotic IPv6 tunnel ranges — is always refused.
    Loopback (``127.0.0.0/8``, ``::1``) and RFC1918 are **NOT** on the
    always-on list: they are deliberately allowed by default because
-   self-hosted Sonarr/Radarr/Plex commonly run on loopback or the LAN.
+   self-hosted NZBGet and Plex commonly run on loopback or the LAN.
    ``MEDIAMAN_STRICT_EGRESS`` adds RFC1918 and loopback to the deny-list.
 2. **Allowlist (opt-in).** When a caller passes
    ``allowed_hosts={...}`` to ``is_safe_outbound_url`` or
@@ -24,7 +24,7 @@ Two layers of defence
    ``PINNED_EXTERNAL_HOSTS`` are accepted, even if they pass the
    deny-list. Callers compose the configured-integration set via
    ``allowed_outbound_hosts``, which reads the current
-   ``plex_url`` / ``radarr_url`` / ``sonarr_url`` / ``nzbget_url`` and
+   ``plex_url`` / ``nzbget_url`` and
    the configured integration URLs out of the ``settings`` table.
    Mailgun's regional hostnames are pinned statically, and Amazon SES's
    ``email.<region>.amazonaws.com`` is allowed for every AWS region
@@ -39,7 +39,7 @@ nobody checked.
 
 The default deployment still allows RFC1918 (192.168.x.x, 10.x.x.x,
 172.16-31.x.x) and loopback, because the vast majority of mediaman
-users run Radarr/Sonarr/Plex on the LAN. Operators who want stricter
+users run NZBGet and Plex on the LAN. Operators who want stricter
 egress should set ``MEDIAMAN_STRICT_EGRESS=1`` in the environment or
 pass ``strict_egress=True`` per-call.
 
@@ -109,9 +109,8 @@ PINNED_EXTERNAL_HOSTS: frozenset[str] = frozenset(
         # TMDB metadata and posters.
         "api.themoviedb.org",
         "image.tmdb.org",
-        # Poster CDNs: Radarr/Sonarr serve some artwork from Amazon's
-        # image hosts (TMDB cover URLs and IMDb-sourced posters), so the
-        # poster-fetch path must be able to reach them.
+        # Poster CDNs: IMDb-sourced posters are on Amazon's image hosts,
+        # so the poster-fetch path must be able to reach them.
         "m.media-amazon.com",
         "images.amazon.com",
         # OMDb fallback metadata.
@@ -137,8 +136,6 @@ _SES_HOST_RE = re.compile(rf"email\.{AWS_REGION_PATTERN}\.amazonaws\.com")
 #: trusted outbound destinations when the allowlist is enforced.
 _INTEGRATION_URL_SETTING_KEYS = (
     "plex_url",
-    "radarr_url",
-    "sonarr_url",
     "nzbget_url",
     "docker_proxy_url",
 )
@@ -170,8 +167,8 @@ def allowed_outbound_hosts(conn: sqlite3.Connection) -> frozenset[str]:
 
     The union of ``PINNED_EXTERNAL_HOSTS`` (TMDB, OMDb, Mailgun, OpenAI) and the
     hostnames (IDN-normalised; port and path ignored) of the ``plex_url``,
-    ``radarr_url``, ``sonarr_url`` and ``nzbget_url`` settings. Empty or
-    unparseable rows are dropped, so an unconfigured Radarr does not refuse
+    ``nzbget_url`` and ``docker_proxy_url`` settings. Empty or
+    unparseable rows are dropped, so an unconfigured NZBGet does not refuse
     Plex calls. URL settings are stored plaintext (only credentials are
     encrypted), so they are read as stored.
 
@@ -398,12 +395,12 @@ def resolve_safe_outbound_url(
     # expensive DNS lookups, so a refused host fails fast without
     # touching ``socket.getaddrinfo``. We test against the IDN-
     # normalised form so a Unicode lookalike (cyrillic 'а' in
-    # ``radarr.local``) cannot smuggle past an ASCII allowlist entry.
+    # ``plex.local``) cannot smuggle past an ASCII allowlist entry.
     if allowed_hosts is not None and not _host_in_allowlist(normalised, allowed_hosts):
         return False, normalised, None
 
     # Docker bridge hostnames are, by definition, the operator's own host —
-    # the legitimate target for a self-hosted integration (NZBGet, Sonarr,
+    # the legitimate target for a self-hosted integration (NZBGet, Plex,
     # …) running on the host — whatever address the runtime maps them to.
     # Inside some Docker runtimes ``host.docker.internal`` resolves to a
     # host-bridge address that falls in a normally-blocked range (e.g.
@@ -448,7 +445,7 @@ def is_safe_outbound_url(
 
     Loopback (``127.0.0.0/8``, ``::1``) and RFC1918 (LAN) addresses are
     **allowed by default** — those are the common case for self-hosted
-    Radarr/Sonarr/Plex, which frequently bind to loopback or the local
+    NZBGet and Plex, which frequently bind to loopback or the local
     network. They are refused **only** in strict-egress mode: set
     ``MEDIAMAN_STRICT_EGRESS=1`` in the environment (or pass
     ``strict_egress=True``) to additionally refuse loopback and RFC1918.

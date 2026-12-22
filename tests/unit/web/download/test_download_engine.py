@@ -1,17 +1,17 @@
-"""The emailed download link, its page's state and the status poll while the engine is on."""
+"""The emailed download link, its page's state and the status poll, by the download engine."""
 
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.domain import arr_or_engine
+from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey, TitleStatus
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.platform.crypto import generate_download_token
+from mediaman.platform.db import get_db
 from mediaman.web.routes.download import confirm, reset_download_caches, reset_used_tokens
 from mediaman.web.routes.download import status as status_routes
 from mediaman.web.routes.download.confirm import router as confirm_router
@@ -23,19 +23,6 @@ NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
 PAST = NOW.date() - timedelta(days=30)
 FILM = TitleKey("movie", 501)
 SHOW = TitleKey("tv", 601)
-_ARR = (
-    "mediaman.web.routes.download.submit.build_radarr_from_db",
-    "mediaman.web.routes.download.submit.build_sonarr_from_db",
-    "mediaman.web.routes.download.confirm.build_radarr_from_db",
-    "mediaman.web.routes.download.confirm.build_sonarr_from_db",
-    "mediaman.web.routes.download.status.build_radarr_from_db",
-    "mediaman.web.routes.download.status.build_sonarr_from_db",
-)
-
-
-class _Boom:
-    def __getattr__(self, name: str):
-        raise AssertionError(f"the engine was asked for {name}")
 
 
 @pytest.fixture(autouse=True)
@@ -43,20 +30,8 @@ def _fresh(monkeypatch):
     reset_used_tokens()
     reset_download_caches()
     _DOWNLOAD_LIMITER_POST.reset()
-    monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
-    monkeypatch.setattr(arr_or_engine, "_published", [None])
+    monkeypatch.setattr(current, "_published", [None])
     monkeypatch.setattr(status_routes, "library_title", lambda *a: "movie-1")
-
-
-@pytest.fixture
-def no_arr():
-    patches = [patch(target) for target in _ARR]
-    mocks = [p.start() for p in patches]
-    yield
-    for p in patches:
-        p.stop()
-    for mock in mocks:
-        mock.assert_not_called()
 
 
 @pytest.fixture
@@ -65,7 +40,7 @@ def fake(monkeypatch):
     engine.know_movie(FILM.tmdb_id, "Paper Lanterns", year=2024)
     engine.know_show(SHOW.tmdb_id, "Salt Road", tvdb_id=9701, seasons={1: [PAST], 2: [PAST]})
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    monkeypatch.setattr(arr_or_engine, "_published", [engine])
+    monkeypatch.setattr(current, "_published", [engine])
     return engine
 
 
@@ -106,32 +81,31 @@ def _status(engine: FakeEngine, key: TitleKey) -> TitleStatus | None:
 # --- the emailed link -----------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("mode", [None, "shadow"])
-def test_off_and_shadow_send_the_link_to_radarr(app_factory, conn, secret_key, monkeypatch, mode):
-    if mode:
-        monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
-    monkeypatch.setattr(arr_or_engine, "_published", [_Boom()])
-    with patch("mediaman.web.routes.download.submit.build_radarr_from_db") as build:
-        build.return_value.get_movie_by_tmdb.return_value = None
-        resp = _post(app_factory, conn, _token(secret_key))
-    assert resp.status_code == 200
-    build.return_value.add_movie.assert_called_once()
+@pytest.mark.parametrize("mode", ["off", "shadow"])
+def test_with_downloads_off_the_link_says_so_and_stays_usable(
+    app_factory, conn, secret_key, monkeypatch, mode
+):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
+    token = _token(secret_key)
+    for _ in range(2):
+        resp = _post(app_factory, conn, token)
+        assert (resp.status_code, resp.json()["error"]) == (503, current.DOWNLOADS_OFF)
 
 
 def test_while_the_engine_starts_the_link_says_so_and_stays_usable(
-    app_factory, conn, secret_key, monkeypatch, no_arr
+    app_factory, conn, secret_key, monkeypatch
 ):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     token = _token(secret_key)
     resp = _post(app_factory, conn, token)
     assert resp.status_code == 503
-    assert resp.json()["error"] == arr_or_engine.STARTING
-    monkeypatch.setattr(arr_or_engine, "_published", [FakeEngine(now=NOW)])
+    assert resp.json()["error"] == current.STARTING
+    monkeypatch.setattr(current, "_published", [FakeEngine(now=NOW)])
     assert _post(app_factory, conn, token).status_code != 409
 
 
 def test_the_link_asks_the_engine_for_the_film_and_notes_the_mail(
-    app_factory, conn, secret_key, fake, no_arr
+    app_factory, conn, secret_key, fake
 ):
     resp = _post(app_factory, conn, _token(secret_key))
     assert resp.status_code == 200
@@ -171,20 +145,66 @@ def test_the_link_for_a_title_the_engine_cannot_look_up_is_released(
     assert _post(app_factory, conn, token).status_code == 404
 
 
+def test_a_film_already_mailed_about_is_not_mailed_about_again(app_factory, conn, secret_key, fake):
+    fake.add_title(FILM)
+    conn.execute(
+        "INSERT INTO download_notifications (email, title, media_type, tmdb_id, service,"
+        " notified, created_at) VALUES ('viewer@example.com', 'Paper Lanterns', 'movie', ?,"
+        " 'radarr', 1, ?)",
+        (FILM.tmdb_id, datetime.now(UTC).isoformat()),
+    )
+    conn.commit()
+    resp = _post(app_factory, conn, _token(secret_key))
+    assert resp.json()["notify_by_email"] is False
+    assert conn.execute("SELECT COUNT(*) FROM download_notifications").fetchone()[0] == 1
+
+
+def test_the_link_for_a_film_already_in_the_library_is_spent(app_factory, conn, secret_key, fake):
+    fake.add_title(FILM)
+    fake.offer(_film())
+    fake.finish(fake.grab(_film()))
+    token = _token(secret_key)
+    first = _post(app_factory, conn, token)
+    assert (first.status_code, first.json()["download_state"]) == (409, "in_library")
+    assert "already been used" in _post(app_factory, conn, token).json()["error"]
+
+
+def test_the_link_for_a_show_nothing_of_which_is_wanted_is_given_back(
+    app_factory, conn, secret_key, fake
+):
+    fake.add_title(SHOW, frozenset({1}))
+    fake.set_wanted(SHOW, False)
+    token = _token(secret_key, "tv", SHOW.tmdb_id)
+    for _ in range(2):
+        resp = _post(app_factory, conn, token)
+        assert (resp.status_code, resp.json()["download_state"]) == (409, "tracked")
+
+
+def test_a_used_link_whose_state_cannot_be_read_says_so(
+    app_factory, conn, secret_key, templates_stub, fake, monkeypatch
+):
+    token = _token(secret_key)
+    _post(app_factory, conn, token)
+    monkeypatch.setattr(current, "_published", [None])
+    app = app_factory(confirm_router, conn=conn, state_extras={"templates": templates_stub})
+    item = TestClient(app).get(f"/download/{token}").json()["item"]
+    assert (item["download_state"], item["state_unread"]) == ("used", True)
+
+
 # --- the page's state -----------------------------------------------------------------------
 
 
-def test_the_page_reads_a_film_on_its_way_from_the_engine(conn, secret_key, fake, no_arr):
+def test_the_page_reads_a_film_on_its_way_from_the_engine(fake):
     fake.add_title(FILM)
-    state, held = confirm.read_download_state(
-        conn, secret_key, "movie", tmdb_id=FILM.tmdb_id, season_number=None, tvdb_id=None
+    state, title = confirm.read_download_state(
+        "movie", tmdb_id=FILM.tmdb_id, season_number=None, tvdb_id=None
     )
     assert state == "queued"
-    assert held is not None and held.get("title") == "Paper Lanterns"
+    assert title is not None and title.name == "Paper Lanterns"
 
 
 def test_the_page_of_a_link_for_a_film_on_its_way_says_so(
-    app_factory, conn, secret_key, templates_stub, fake, no_arr
+    app_factory, conn, secret_key, templates_stub, fake
 ):
     fake.add_title(FILM)
     app = app_factory(confirm_router, conn=conn, state_extras={"templates": templates_stub})
@@ -192,27 +212,38 @@ def test_the_page_of_a_link_for_a_film_on_its_way_says_so(
     assert ctx["item"]["download_state"] == "queued"
 
 
-def test_the_page_reads_a_show_with_nothing_wanted_as_tracked(conn, secret_key, fake):
+def test_the_page_reads_a_show_with_nothing_wanted_as_tracked(fake):
     fake.add_title(SHOW, frozenset({1}))
     fake.set_wanted(SHOW, False)
-    state, _held = confirm.read_download_state(
-        conn, secret_key, "tv", tmdb_id=SHOW.tmdb_id, season_number=None, tvdb_id=None
+    state, _title = confirm.read_download_state(
+        "tv", tmdb_id=SHOW.tmdb_id, season_number=None, tvdb_id=None
     )
     assert state == "tracked"
 
 
-def test_the_page_reads_a_season_by_its_tvdb_id(conn, secret_key, fake):
+def test_the_page_reads_a_season_by_its_tvdb_id(fake):
     fake.add_title(SHOW, frozenset({2}))
-    state, _held = confirm.read_download_state(
-        conn, secret_key, "tv", tmdb_id=4242, season_number=2, tvdb_id=9701
-    )
+    state, _title = confirm.read_download_state("tv", tmdb_id=4242, season_number=2, tvdb_id=9701)
     assert state == "queued"
+
+
+@pytest.mark.parametrize(("held", "state"), [(None, "queued"), ("movie-1", "in_library")])
+def test_the_page_says_a_finished_film_is_in_the_library_only_once_the_library_holds_it(
+    app_factory, conn, secret_key, templates_stub, fake, monkeypatch, held, state
+):
+    monkeypatch.setattr(confirm, "library_title", lambda *a: held)
+    fake.add_title(FILM)
+    fake.offer(_film())
+    fake.finish(fake.grab(_film()))
+    app = app_factory(confirm_router, conn=conn, state_extras={"templates": templates_stub})
+    item = TestClient(app).get(f"/download/{_token(secret_key)}").json()["item"]
+    assert item["download_state"] == state
 
 
 # --- the status poll ------------------------------------------------------------------------
 
 
-def test_the_poll_shows_the_engine_download_with_its_progress(db_path, secret_key, fake, no_arr):
+def test_the_poll_shows_the_engine_download_with_its_progress(db_path, secret_key, fake):
     client = _authed_client(db_path, secret_key)
     fake.add_title(FILM)
     fake.offer(_film())
@@ -241,8 +272,36 @@ def test_the_poll_shows_a_season_the_engine_holds_as_ready(db_path, secret_key, 
     assert data["state"] == "ready"
 
 
-def test_the_poll_while_the_engine_starts_is_unknown(db_path, secret_key, monkeypatch, no_arr):
+def test_the_poll_while_the_engine_starts_is_unknown(db_path, secret_key, monkeypatch):
     client = _authed_client(db_path, secret_key)
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     data = client.get(f"/api/download/status?service=radarr&tmdb_id={FILM.tmdb_id}").json()
     assert data["state"] == "unknown"
+
+
+@pytest.mark.parametrize(
+    ("noticed", "shown"),
+    [
+        (False, ("needs_attention", "Needs attention", None)),
+        (True, ("almost_ready", "Waiting for space", "waiting")),
+    ],
+)
+def test_the_poll_tells_a_film_held_for_room_as_the_downloads_list_does(
+    db_path, secret_key, fake, noticed, shown
+):
+    client = _authed_client(db_path, secret_key)
+    fake.add_title(FILM)
+    fake.offer(_film())
+    fake.hold(fake.grab(_film()), "no_room: 4000 bytes needed, 0 free")
+    if noticed:
+        conn = get_db()
+        conn.execute(
+            "INSERT INTO eviction_notices (disk_key, kind, for_title, for_key)"
+            " VALUES ('/library/movies', 'limit', 'Paper Lanterns', 'movie:501')"
+        )
+        conn.commit()
+
+    data = client.get(f"/api/download/status?service=radarr&tmdb_id={FILM.tmdb_id}").json()
+
+    assert (data["state"], data["state_label"], data.get("space")) == shown
+    assert data["held_for_room"] is True

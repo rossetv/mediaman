@@ -24,7 +24,7 @@ import shutil
 import sqlite3
 import tempfile
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -57,6 +57,7 @@ from mediaman.domain.engine.migrate.reroot import (
 from mediaman.platform.db import init_db, open_thread_connection, write_transaction
 from mediaman.platform.db.connection import SchemaTooOldError, check_schema_version
 from mediaman.platform.db.engine_schema import SWITCHED_ON_KEY, EngineSchemaChangedError
+from mediaman.shared.arr_move import MOVE_APPLIED, MOVE_STARTED, has_titles_from
 from mediaman.shared.audit import security_event_or_raise
 from mediaman.shared.settings_reader import get_string_setting
 from mediaman.shared.time import now_iso
@@ -750,15 +751,27 @@ def dry_run(
         return _summary(conn, report, profiles)
 
 
-def _audit_failed_move(conn: sqlite3.Connection, actor: str, report: MigrationReport) -> None:
+def note_move_start(conn: sqlite3.Connection, actor: str, apps: Sequence[str]) -> None:
+    """Write that an import of *apps* starts, for those none of whose titles is here yet: one
+    a restart cuts off then counts as no move (``shared.arr_move``)."""
+    first = [app for app in apps if not has_titles_from(conn, app)]
+    if not first:
+        return
+    with write_transaction(conn):
+        security_event_or_raise(conn, event=MOVE_STARTED, actor=actor, detail={"apps": first})
+
+
+def _audit_failed_move(
+    conn: sqlite3.Connection, actor: str, report: MigrationReport, apps: list[str]
+) -> None:
     """Record a move that stopped part-way, with what it had done; never hides the failure."""
     try:
         with write_transaction(conn):
             security_event_or_raise(
                 conn,
-                event="migrate.arr_applied",
+                event=MOVE_APPLIED,
                 actor=actor,
-                detail={**report.totals(), "failed": True},
+                detail={**report.totals(), "apps": apps, "failed": True},
             )
     except Exception:  # rationale: the move's own failure is what the caller must see
         logger.exception("The audit entry for a move that stopped part-way could not be written")
@@ -789,6 +802,8 @@ def apply(
     report = _SummaryReport()
     progress = resent = _Resent(progress)
     data = _read(sonarr, radarr, report, resent)
+    apps = [app for app, target in (("sonarr", sonarr), ("radarr", radarr)) if target]
+    note_move_start(conn, actor, apps)
     try:
         profiles = run_adopters(
             conn,
@@ -804,12 +819,12 @@ def apply(
     except Exception as exc:
         # These refuse before anything is written.
         if not isinstance(exc, (MissingRootsError, RootMapRefused)):
-            _audit_failed_move(conn, actor, report)
+            _audit_failed_move(conn, actor, report, apps)
         if isinstance(exc, ArrReadError):
             raise ArrUnreachable(f"{exc}. {KEPT}") from exc
         raise
     with write_transaction(conn):
         security_event_or_raise(
-            conn, event="migrate.arr_applied", actor=actor, detail=dict(report.totals())
+            conn, event=MOVE_APPLIED, actor=actor, detail={**report.totals(), "apps": apps}
         )
     return _summary(conn, report, profiles)

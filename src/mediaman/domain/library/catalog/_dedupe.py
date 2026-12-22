@@ -1,9 +1,9 @@
 """Which TMDB titles are already in the library.
 
 A title matches on its TMDB id: the one Plex gave the library item, or for a show the one
-its TVDB id maps to (through Sonarr, or through TMDB itself). Failing that it matches on
-its title and year together, the year read from a "(2005)" in the title or in the folder
-Plex holds it in; without one, an exact title counts only when Radarr or Sonarr reports the
+its TVDB id maps to (through the download engine, or through TMDB itself). Failing that it
+matches on its title and year together, the year read from a "(2005)" in the title or in the
+folder Plex holds it in; without one, an exact title counts only when the engine reports the
 title downloaded and the years, where both are known, are at most one apart, so a remake
 that shares a title is left out of the library rather than hidden.
 """
@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 
 from mediaman.shared.title_states import ACTION_IN_LIBRARY, ACTION_PARTIAL
 
-from ._arr import ArrView
+from ._view import DownloadView
 
 _NOT_WORD = re.compile(r"[\W_]+")
 _YEAR = re.compile(r"\((\d{4})\)")
@@ -149,7 +149,7 @@ class LibraryIndex:
         kind: str,
         tmdb_id: int,
         title: str,
-        arr: ArrView,
+        view: DownloadView,
         *,
         year: int | None = None,
         tvdb_id: int | None = None,
@@ -168,7 +168,7 @@ class LibraryIndex:
         else:
             found = self.shows_by_tmdb.get(tmdb_id)
             by_title, by_title_year = self.shows_by_title, self.shows_by_title_year
-            for tvdb in (arr.tvdb_id(tmdb_id), tvdb_id):
+            for tvdb in (view.tvdb_id(tmdb_id), tvdb_id):
                 if found is None and tvdb:
                     found = self.shows_by_tvdb.get(tvdb)
         if found is None and year:
@@ -177,7 +177,7 @@ class LibraryIndex:
                 found = None
         if found is not None:
             return found
-        if arr.state(kind, tmdb_id)[0] in (ACTION_IN_LIBRARY, ACTION_PARTIAL):
+        if view.state(kind, tmdb_id)[0] in (ACTION_IN_LIBRARY, ACTION_PARTIAL):
             candidate = by_title.get(name)
             if candidate and not same_title(candidate):
                 return None

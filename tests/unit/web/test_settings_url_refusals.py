@@ -39,27 +39,30 @@ def test_every_refused_address_is_listed_and_the_first_message_is_kept(
         "/api/settings",
         json={
             "docker_proxy_url": "http://127.0.0.1:2375/?x=1",
-            "radarr_url": "http://169.254.169.254/",
+            "plex_public_url": "http://169.254.169.254/",
             "plex_url": "http://no.such.host.invalid/",
             "base_url": "https://media.example.org",
         },
     ).json()
     assert body["error"] == "ssrf_blocked"
     assert body["message"].startswith("Plex URL ")
-    assert _refused(body) == ["plex_url", "radarr_url", "docker_proxy_url"]
+    assert _refused(body) == ["plex_url", "plex_public_url", "docker_proxy_url"]
     texts = [d["text"] for d in body["detail"]]
     assert texts[0] == body["message"]
-    assert texts[1].startswith("Radarr URL ")
+    assert texts[1].startswith("Plex Public URL ")
     assert texts[2].startswith("Docker proxy URL ") and "query" in texts[2]
 
 
 def test_a_refused_address_saves_nothing(client, conn, nothing_resolves) -> None:
     resp = client.put(
         "/api/settings",
-        json={"plex_url": "http://no.such.host.invalid/", "sonarr_url": "http://127.0.0.1:8989"},
+        json={
+            "plex_url": "http://no.such.host.invalid/",
+            "docker_proxy_url": "http://127.0.0.1:2375",
+        },
     )
     assert resp.status_code == 400
-    assert conn.execute("SELECT 1 FROM settings WHERE key = 'sonarr_url'").fetchone() is None
+    assert conn.execute("SELECT 1 FROM settings WHERE key = 'docker_proxy_url'").fetchone() is None
 
 
 def test_the_base_url_is_checked_for_its_form_only(client, conn, nothing_resolves) -> None:
@@ -85,11 +88,11 @@ def test_a_name_that_does_not_resolve_is_told_apart_from_one_mediaman_may_not_us
         "/api/settings",
         json={
             "plex_url": "http://plexx.lan.invalid:32400",
-            "radarr_url": "http://169.254.169.254/",
+            "plex_public_url": "http://169.254.169.254/",
         },
     ).json()
     why = {d["loc"][1]: d.get("why") for d in body["detail"]}
-    assert why == {"plex_url": "not_found", "radarr_url": None}
+    assert why == {"plex_url": "not_found", "plex_public_url": None}
 
 
 @pytest.mark.parametrize("host", ["a..b", "a" * 64 + ".lan"])

@@ -40,13 +40,13 @@ class Person:
 
 @dataclass(frozen=True, slots=True)
 class Aired:
-    """An episode Sonarr's calendar says came out, with its name."""
+    """An episode the calendar says came out, with its name."""
 
     on: date
     title: str
 
 
-#: Sonarr's calendar, by (TVDB id, season, episode) and by (TMDB id, season, episode).
+#: The calendar, by (TVDB id, season, episode) and by (TMDB id, season, episode).
 Calendar = Mapping[tuple[str, int, int, int], Aired]
 
 
@@ -84,8 +84,8 @@ def knows_taste(conn: sqlite3.Connection, person: Person) -> bool:
 
 
 def read_engine_calendar(engine: Engine, since: datetime, now: datetime) -> Calendar:
-    """``read_calendar`` by the engine: the episodes it fetches that came out from *since* to
-    *now*; none when it does not answer."""
+    """The episodes the engine fetches that came out from *since* to *now*; none when it does
+    not answer: the mail then calls no episode new."""
     try:
         entries = engine.calendar(since.date(), now.date())
         tvdb_ids = {
@@ -99,50 +99,11 @@ def read_engine_calendar(engine: Engine, since: datetime, now: datetime) -> Cale
     for entry in entries:
         if entry.episode is None:
             continue
-        aired = Aired(entry.date, "")
+        aired = Aired(entry.date, entry.episode_title)
         season, number = entry.episode.season, entry.episode.number
         found[("tmdb", entry.key.tmdb_id, season, number)] = aired
         if tvdb_id := tvdb_ids.get(entry.key):
             found[("tvdb", tvdb_id, season, number)] = aired
-    return found
-
-
-def read_calendar(
-    client: object, since: datetime, now: datetime
-) -> dict[tuple[str, int, int, int], Aired]:
-    """The episodes Sonarr (*client*, None when it is not set up) says came out from *since* to
-    *now*; none when it does not answer: the mail then calls no episode new."""
-    if client is None:
-        return {}
-    try:
-        records = client.get_calendar(since.date().isoformat(), now.date().isoformat())  # type: ignore[attr-defined]
-    except Exception:  # rationale: a calendar that will not answer must never cost the weekly mail
-        logger.warning("newsletter.calendar_unavailable", exc_info=True)
-        return {}
-    found: dict[tuple[str, int, int, int], Aired] = {}
-    for record in records:
-        if not isinstance(record, dict):
-            continue
-        series, season, number = (
-            record.get("series"),
-            record.get("seasonNumber"),
-            record.get("episodeNumber"),
-        )
-        on = _day(record.get("airDateUtc") if isinstance(record.get("airDateUtc"), str) else None)
-        if (
-            not isinstance(series, dict)
-            or not isinstance(season, int)
-            or not isinstance(number, int)
-        ):
-            continue
-        if on is None or not since.date() <= on <= now.date():
-            continue
-        title = record.get("title")
-        aired = Aired(on, title if isinstance(title, str) else "")
-        for kind in ("tvdb", "tmdb"):
-            show_id = series.get(f"{kind}Id")
-            if isinstance(show_id, int) and show_id > 0:
-                found[(kind, show_id, season, number)] = aired
     return found
 
 

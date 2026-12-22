@@ -146,7 +146,7 @@ class PollTokenPayload(TypedDict):
     mid: str
     """Media item identifier being polled."""
     svc: str
-    """Service name: ``"radarr"`` or ``"sonarr"``."""
+    """The kind polled: ``"radarr"`` a film, ``"sonarr"`` a show."""
     tmdb: int
     """TMDB ID of the item being polled."""
     nonce: str

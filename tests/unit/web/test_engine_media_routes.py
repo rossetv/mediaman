@@ -18,6 +18,13 @@ PROFILE = {
 }  # fmt: skip
 
 
+@pytest.fixture(autouse=True)
+def _no_profiles_yet(conn):
+    """Without the two a new database starts with: these tests are of what is added."""
+    conn.execute("DELETE FROM engine_quality_profiles")
+    conn.commit()
+
+
 @pytest.fixture
 def api(app_factory, authed_client, conn, monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
@@ -39,7 +46,7 @@ def _profile(api, **kw):
 def test_every_route_is_absent_while_the_engine_is_off(
     app_factory, authed_client, conn, monkeypatch
 ):
-    monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
     client = authed_client(app_factory(router, conn=conn), conn)
     assert client.get("/api/engine/profiles").status_code == 404
     assert client.post("/api/engine/profiles", json=PROFILE).status_code == 404

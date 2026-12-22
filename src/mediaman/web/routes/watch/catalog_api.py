@@ -7,8 +7,8 @@ A title is named by a ref: ``movie-<key>`` and ``show-<key>`` for the library,
 recommendation of an old address, opened as the plain title, and ``pick-<id>`` for one of
 the person's own, which no one else has.
 A malformed ref, or a library ref outside the scanned libraries, is a 404. TMDB not set
-up is never an error for the library; Radarr or Sonarr out of reach only leaves out the
-download state.
+up is never an error for the library; a download engine that is off or not answering only
+leaves out the download state.
 """
 
 from __future__ import annotations
@@ -29,7 +29,6 @@ from typing import Annotated, Any, cast
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 
-from mediaman.domain.acquisition import answer_within
 from mediaman.domain.ai.picks.reasons import pick_why
 from mediaman.domain.ai.picks.repository import (
     SuggestionDetail,
@@ -40,6 +39,7 @@ from mediaman.domain.ai.picks.user_picks import fetch_pick
 from mediaman.domain.auth.middleware import get_current_admin, get_current_user
 from mediaman.domain.auth.password_hash import get_user_email, get_user_role
 from mediaman.domain.downloads.notifications import has_unsent_notification
+from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.copies import is_fresh
 from mediaman.domain.eviction.line import ARRIVED_TODAY_FOR, scan_zone
@@ -116,8 +116,6 @@ from mediaman.web.routes.watch.pages import (
     resumable,
 )
 from mediaman.web.routes.watch.title_seasons import (
-    ARR_WAIT_S,
-    begin_arr_view,
     fill_season_status,
     missing_seasons,
 )
@@ -179,11 +177,6 @@ def _tmdb_client(request: Request, conn: sqlite3.Connection) -> TmdbClient | Non
     )
 
 
-def _arr(request: Request, conn: sqlite3.Connection) -> catalog.ArrView:
-    with answer_within():
-        return catalog.arr_view(conn, request.app.state.config.secret_key)
-
-
 @router.get("/api/watch/search/tmdb")
 def api_watch_search_tmdb(
     request: Request, q: str = "", username: str = Depends(get_current_user)
@@ -207,9 +200,9 @@ def api_watch_search_tmdb(
         return respond_err("tmdb_request_failed", status=502)
     libraries = lib.scanned_library_ids(conn)
     index = catalog.library_index(conn, client, libraries, lib.library_movies, lib.library_shows)
-    arr = _arr(request, conn)
-    catalog.prime_states(arr, found)
-    cards = [card for item in found if (card := catalog.tmdb_card(item, index, arr)) is not None]
+    view = catalog.download_view()
+    catalog.prime_states(view, found)
+    cards = [card for item in found if (card := catalog.tmdb_card(item, index, view)) is not None]
     marks = card_marks(seen_titles.person_marks(conn, username), client)
     refs = dict.fromkeys(cast(str, c["library_ref"]) for c in cards if c["in_library"])
     search = TitleSearch(conn, term)
@@ -291,7 +284,7 @@ def api_watch_similar(
     allow = lambda: _QUERY_LIMITER.check(username)  # noqa: E731
     found: list[dict[str, object]] = []
     try:
-        named = _named_title(request, conn, client, username, index, term, allow) if term else None
+        named = _named_title(conn, client, username, index, term, allow) if term else None
         if named is not None:
             found = catalog.similar(client, named["tmdb_kind"], named["tmdb_id"], allow_fetch=allow)
     except (disk_cache.Refused, catalog.TmdbBusy):
@@ -304,7 +297,6 @@ def api_watch_similar(
         return respond_ok({"tmdb_configured": True, "title": None, "items": []})
     own = (named["tmdb_kind"], named["tmdb_id"])
     [cards] = _discover_cards(
-        request,
         conn,
         client,
         username,
@@ -331,7 +323,6 @@ def api_watch_similar(
 
 
 def _named_title(
-    request: Request,
     conn: sqlite3.Connection,
     client: TmdbClient,
     username: str,
@@ -383,7 +374,7 @@ def _named_title(
     # A stable sort: of titles as close, TMDB's first.
     for _, item in sorted(close, key=lambda found: found[0]):
         kind, tmdb_id = item.get("media_type"), item.get("id")
-        card = catalog.tmdb_card(item, index, _arr(request, conn))
+        card = catalog.tmdb_card(item, index, catalog.download_view())
         if card is None:
             continue
         return {
@@ -411,12 +402,12 @@ def api_watch_discover(
     if client is None:
         return respond_ok({"tmdb_configured": False, "stale": False, "rows": []})
     if row is not None:
-        return _discover_page(request, conn, client, row, page, username)
+        return _discover_page(conn, client, row, page, username)
     try:
         shelves = catalog.discover_shelves(client)
     except catalog.TmdbUnavailable:
         return respond_err("tmdb_request_failed", status=502)
-    cards = _discover_cards(request, conn, client, username, [items for _, _, items in shelves])
+    cards = _discover_cards(conn, client, username, [items for _, _, items in shelves])
     marks = card_marks(seen_titles.person_marks(conn, username), client)
     rows = [
         {
@@ -444,7 +435,6 @@ def held_fields(
 
 
 def _discover_cards(
-    request: Request,
     conn: sqlite3.Connection,
     client: TmdbClient,
     username: str,
@@ -454,15 +444,14 @@ def _discover_cards(
     what *username* has seen."""
     libraries = lib.scanned_library_ids(conn)
     index = catalog.library_index(conn, client, libraries, lib.library_movies, lib.library_shows)
-    arr = _arr(request, conn)
+    view = catalog.download_view()
     held = held_fields(conn, username, libraries)
-    catalog.prime_states(arr, (item for items in shelves for item in items))
-    cards = [[catalog.tmdb_card(item, index, arr) for item in items] for items in shelves]
+    catalog.prime_states(view, (item for items in shelves for item in items))
+    cards = [[catalog.tmdb_card(item, index, view) for item in items] for items in shelves]
     return [[{**c, **held(cast(str | None, c["library_ref"]))} for c in row if c] for row in cards]
 
 
 def _discover_page(
-    request: Request,
     conn: sqlite3.Connection,
     client: TmdbClient,
     row: str,
@@ -478,7 +467,7 @@ def _discover_page(
         return respond_err("too_many_requests", status=429)
     except catalog.TmdbUnavailable:
         return respond_err("tmdb_request_failed", status=502)
-    [cards] = _discover_cards(request, conn, client, username, [found])
+    [cards] = _discover_cards(conn, client, username, [found])
     marks = card_marks(seen_titles.person_marks(conn, username), client)
     items = scored(conn, [marked(card, marks) for card in _postered(cards)])
     return respond_ok({"tmdb_configured": True, "items": items, "next_page": next_page})
@@ -646,7 +635,6 @@ def _payload(ref: str, kind: str, tmdb_configured: bool) -> dict[str, Any]:
         "episodes": [],
         "more_seasons": [],
         "seasons_pending": False,
-        "also_starts": [],
         "seasons_request": None,
         "download": None,
         "tmdb_configured": tmdb_configured,
@@ -775,12 +763,12 @@ def _plex_error(exc: PlexError) -> str:
 
 
 def _show_tmdb_id(
-    request: Request, conn: sqlite3.Connection, client: TmdbClient, listed: lib.LibraryShow
+    conn: sqlite3.Connection, client: TmdbClient, listed: lib.LibraryShow
 ) -> int | None:
     own, _year = catalog.library_ids(conn).get(f"show-{listed.key}", (None, None))
     if own or not listed.tvdb_id:
         return own
-    return _arr(request, conn).tmdb_id_for_tvdb(listed.tvdb_id) or catalog.tmdb_id_for_tvdb(
+    return catalog.download_view().tmdb_id_for_tvdb(listed.tvdb_id) or catalog.tmdb_id_for_tvdb(
         client, listed.tvdb_id
     )
 
@@ -966,7 +954,6 @@ def _show_title(
     out.update(lib.mark_fields(ref, {ref} if counted and counted.watched else set()))
     out["tmdb_ref"] = tmdb_ref(title_key("tv", listed.tmdb_id))
     tmdb_seasons: list[dict[str, Any]] = []
-    arr_view = begin_arr_view(conn, request.app.state.config.secret_key)
     origin = title_path(ref, listed.title)
     progress = seen_titles.with_covered(
         conn, username, libraries, listed.key, show_progress(conn, username, listed.key)
@@ -982,7 +969,7 @@ def _show_title(
     except PlexError as exc:
         out["plex_error"] = _plex_error(exc)
     # TMDB is asked while Plex is read.
-    tmdb_id = _show_tmdb_id(request, conn, client, listed) if client is not None else None
+    tmdb_id = _show_tmdb_id(conn, client, listed) if client is not None else None
     fields: dict[str, Any] | None = None
     if client is not None and tmdb_id is not None:
         with contextlib.suppress(catalog.TmdbUnavailable):
@@ -1050,11 +1037,11 @@ def _show_title(
         tmdb_seasons = fields["tmdb_seasons"]
         if show is not None:
             out["more_seasons"] = missing_seasons(out["seasons"], tmdb_seasons)
-    arr = arr_view()
+    view = catalog.download_view()
     fill_season_status(
         out,
         conn,
-        arr,
+        view,
         username,
         tmdb_id=tmdb_id,
         tvdb_id=listed.tvdb_id,
@@ -1064,7 +1051,7 @@ def _show_title(
         out,
         conn,
         libraries,
-        arr,
+        view,
         kind="tv",
         tmdb_id=tmdb_id,
         tvdb_id=listed.tvdb_id,
@@ -1077,7 +1064,7 @@ def fill_evicted(
     out: dict[str, Any],
     conn: sqlite3.Connection,
     libraries: list[str],
-    arr: catalog.ArrView | None,
+    view: catalog.DownloadView | None,
     *,
     kind: str,
     tmdb_id: int | None,
@@ -1086,7 +1073,7 @@ def fill_evicted(
     admin: bool = False,
 ) -> None:
     """What of the title was evicted for room and is not back: a film's ``evicted``, which
-    makes its button Download again, or a show's ``evicted_seasons``; each step as *arr* has it,
+    makes its button Download again, or a show's ``evicted_seasons``; each step as *view* has it,
     without which it is only evicted or queued. Given *username*, a film's ``kept_place`` is
     where they left it, in seconds, or None where they have no place in it to go back to."""
     if tmdb_id is None and tvdb_id is None:
@@ -1102,7 +1089,7 @@ def fill_evicted(
     for e in found:
         if kind == "movie" and e.season_number is None and e.tmdb_id == tmdb_id:
             place = kept_place(conn, username, e.media_key) if username else None
-            out["evicted"] = all_titles.evicted_fields(e, arr, keep_free, admin=admin) | {
+            out["evicted"] = all_titles.evicted_fields(e, view, keep_free, admin=admin) | {
                 "request": all_titles.again_request(e.title, e.tmdb_id),
                 "kept_place": None if place is None else int(place),
             }
@@ -1111,7 +1098,7 @@ def fill_evicted(
             return
         is_of_show = (tvdb_id and e.tvdb_id == tvdb_id) or (tmdb_id and e.tmdb_id == tmdb_id)
         if kind != "movie" and e.season_number is not None and is_of_show:
-            fields = all_titles.evicted_fields(e, arr, keep_free, admin=admin)
+            fields = all_titles.evicted_fields(e, view, keep_free, admin=admin)
             out["evicted_seasons"].append(fields)
             if fields["step"] == "evicted":
                 seasons.append(e)
@@ -1142,10 +1129,9 @@ def _tmdb_title(
 ) -> dict[str, Any]:
     """A TMDB title (*kind* "movie" or "tv"). Raises TmdbUnavailable, and disk_cache.Refused
     when TMDB would be asked and *allow_fetch* says no."""
-    arr = begin_arr_view(conn, request.app.state.config.secret_key)
     fields = catalog.details(client, kind, tmdb_id, allow_fetch=allow_fetch)
     return _title_of_fields(
-        request, conn, username, client, ref, kind, tmdb_id, download_url, fields, arr
+        request, conn, username, client, ref, kind, tmdb_id, download_url, fields
     )
 
 
@@ -1159,19 +1145,17 @@ def _title_of_fields(
     tmdb_id: int,
     download_url: str | None,
     fields: dict[str, Any],
-    begun: Callable[[], catalog.ArrView] | None = None,
 ) -> dict[str, Any]:
-    """The title's answer; *begun* collects the Radarr and Sonarr view begun before TMDB was
-    asked. A slow one does not hold the page: its download state comes on a later answer."""
+    """The title's answer."""
     out = _payload(ref, "movie" if kind == "movie" else "show", client is not None)
     _fill_fields(out, request, conn, kind, tmdb_id, fields)
     secret = request.app.state.config.secret_key
-    arr = begun() if begun else catalog.arr_view(conn, secret, wait_s=ARR_WAIT_S)
+    view = catalog.download_view()
     index = catalog.library_index(
         conn, client, lib.scanned_library_ids(conn), lib.library_movies, lib.library_shows
     )
     library_ref = index.library_ref(
-        kind, tmdb_id, fields["title"], arr, year=fields["year"], tvdb_id=fields["tvdb_id"]
+        kind, tmdb_id, fields["title"], view, year=fields["year"], tvdb_id=fields["tvdb_id"]
     )
     if library_ref is not None:
         seen = lib.seen_refs(conn, username, lib.scanned_library_ids(conn))
@@ -1185,7 +1169,7 @@ def _title_of_fields(
             latest is None or latest <= (own.seen[title] or 0)
         )
     if kind == "tv":
-        held = arr.seasons_with_files(tmdb_id)
+        held = view.seasons_with_files(tmdb_id)
         out["seasons"] = [
             {
                 **s,
@@ -1199,7 +1183,7 @@ def _title_of_fields(
         fill_season_status(
             out,
             conn,
-            arr,
+            view,
             username,
             tmdb_id=tmdb_id,
             tvdb_id=fields["tvdb_id"],
@@ -1207,21 +1191,21 @@ def _title_of_fields(
             download_url=download_url,
         )
         if library_ref is None:
-            out["sonarr_tracked"] = arr.sonarr_tracked(tmdb_id)
+            out["show_tracked"] = view.show_tracked(tmdb_id)
     if library_ref is None or kind == "tv":
         fill_evicted(
             out,
             conn,
             lib.scanned_library_ids(conn),
-            arr,
+            view,
             kind=kind,
             tmdb_id=tmdb_id,
             tvdb_id=fields["tvdb_id"],
             username=username,
             admin=get_user_role(conn, username) == "admin",
         )
-    if library_ref is None and can_download(conn, secret)["movie" if kind == "movie" else "show"]:
-        state, pct = arr.state(kind, tmdb_id)
+    if library_ref is None and can_download()["movie" if kind == "movie" else "show"]:
+        state, pct = view.state(kind, tmdb_id)
         if (out["evicted"] or out["evicted_seasons"]) and state in (
             ACTION_IN_LIBRARY,
             ACTION_PARTIAL,
@@ -1248,7 +1232,7 @@ def _title_of_fields(
         out["download"] = {
             "state": state,
             "pct": pct,
-            "answered": arr.answers_for(kind),
+            "answered": view.answers_for(kind),
             "notify": email is not None
             and has_unsent_notification(
                 conn,
@@ -1256,7 +1240,7 @@ def _title_of_fields(
                 username=username,
                 service=service,
                 tmdb_id=tmdb_id,
-                tvdb_id=(fields["tvdb_id"] or arr.tvdb_id(tmdb_id)) if kind == "tv" else None,
+                tvdb_id=(fields["tvdb_id"] or view.tvdb_id(tmdb_id)) if kind == "tv" else None,
             ),
             "mail": mail,
             "service": service,
@@ -1426,8 +1410,8 @@ def _evicted_stand_in(
     none: the eviction record and the old library row. None for a title not evicted."""
     if media_type not in ("movie", "tv"):
         return None
-    arr = catalog.arr_view(conn, request.app.state.config.secret_key, wait_s=ARR_WAIT_S)
-    tvdb_id = arr.tvdb_id(tmdb_id) if media_type == "tv" else None
+    view = catalog.download_view()
+    tvdb_id = view.tvdb_id(tmdb_id) if media_type == "tv" else None
     found = [
         e
         for e in lib.evicted_titles(
@@ -1462,7 +1446,6 @@ def _evicted_stand_in(
         tmdb_id,
         None,
         fields,
-        lambda: arr,
     )
 
 
@@ -1620,7 +1603,7 @@ def _rated(
             return None
         if isinstance(listed, lib.LibraryMovie):
             return ("movie", listed.tmdb_id, listed) if listed.tmdb_id else None
-        show_id = _show_tmdb_id(request, conn, client, listed)
+        show_id = _show_tmdb_id(conn, client, listed)
         return ("tv", show_id, listed) if show_id else None
     if kind == "tmdb":
         media_type, _, tmdb_id = rest.partition("-")
@@ -1665,16 +1648,18 @@ def api_watch_title_collection(
     if collection is None or len(collection["films"]) < 2:
         return nothing
     films = collection["films"]
-    [found_cards] = _discover_cards(request, conn, client, username, [films])
+    [found_cards] = _discover_cards(conn, client, username, [films])
     marks = card_marks(seen_titles.person_marks(conn, username), client)
     cards = scored(conn, [marked(card, marks) for card in found_cards])
-    arr = _arr(request, conn)
-    radarr = "not_set_up" if "radarr" in arr.not_set_up else None
-    if radarr is None and not arr.answers_for("movie"):
-        radarr = "unavailable"
+    view = catalog.download_view()
+    off = None
+    if engine_mode() != "on":
+        off = "not_set_up"
+    elif not view.answers_for("movie"):
+        off = "unavailable"
     shown = []
     for film, card in zip(films, cards, strict=True):
-        why_not = _why_not_to_request(card, film["release_date"], radarr)
+        why_not = _why_not_to_request(card, film["release_date"], off)
         shown.append(
             {
                 **card,
@@ -1688,10 +1673,10 @@ def api_watch_title_collection(
 
 
 def _why_not_to_request(
-    card: Mapping[str, object], release_date: str | None, radarr_off: str | None
+    card: Mapping[str, object], release_date: str | None, off: str | None
 ) -> str | None:
-    """Why the film of *card* may not be asked for, or None; *radarr_off* is why Radarr can't
-    take it ("not_set_up", "unavailable"), or None."""
+    """Why the film of *card* may not be asked for, or None; *off* is why nothing can
+    fetch it ("not_set_up", "unavailable"), or None."""
     state = card["download_state"]
     if card["in_library"] or state in (ACTION_IN_LIBRARY, ACTION_PARTIAL):
         return "held"
@@ -1701,7 +1686,7 @@ def _why_not_to_request(
         return "undated"
     if release_date > now_utc().date().isoformat():
         return "unreleased"
-    return radarr_off
+    return off
 
 
 @router.get("/api/watch/title/{ref}/season/{number}")
@@ -1744,11 +1729,7 @@ def api_watch_title_season(
     client = _tmdb_client(request, conn)
     found, pending = None, False
     if client is not None and not _is_described(season, episodes):
-        tmdb_id = (
-            _show_tmdb_id(request, conn, client, listed)
-            if words
-            else held_show_tmdb_id(conn, listed)
-        )
+        tmdb_id = _show_tmdb_id(conn, client, listed) if words else held_show_tmdb_id(conn, listed)
         # Who knows a show by its TVDB id alone is yet to be asked.
         pending = tmdb_id is None and not words and bool(listed.tvdb_id)
         if tmdb_id is not None:

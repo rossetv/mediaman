@@ -261,18 +261,18 @@ const scenarios = {
   async endInTheServersWords() {
     const out = {};
     for (const step of ['retry', 'not_in_arr', 'waiting']) {
-      const p = page({ gets: [{ step, reason: 'Radarr said so.', tried: true }] });
+      const p = page({ gets: [{ step, reason: 'The server said so.', tried: true }] });
       p.open();
       await settle();
       out[step] = p.shown();
     }
     return out;
   },
-  // A retry whose reason does not say where the old file is says that nothing was removed; one that does, or
-  // that says the title has no file now, is left as the server has it.
+  // A retry whose reason does not say where the old file is says that nothing was removed; one that does is
+  // left as the server has it.
   async retryReasons() {
     const out = {};
-    const reasons = { plain: 'The download failed. mediaman tries again every day.', old: 'The download failed. The old copy is still there. mediaman tries again every day.', lost: 'Radarr couldn’t put the new copy in place, so this title has no file now. mediaman tries again every day.' };
+    const reasons = { plain: 'The download failed. mediaman tries again every day.', old: 'The download failed. The old copy is still there. mediaman tries again every day.' };
     for (const [name, reason] of Object.entries(reasons)) {
       const p = page({ gets: [{ step: 'retry', reason, tried: true }] });
       p.open();

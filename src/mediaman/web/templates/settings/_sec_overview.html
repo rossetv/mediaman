@@ -4,26 +4,40 @@
 
 {% call c.setg_block("setg-overview", "Overview", "Jump to any section to make changes") %}
 
+  {# Sonarr or Radarr saved: its library never brought in says why nothing is deleted, a swap still
+     waiting on it why no copy can be had; else the quiet choice below the extras removes them. #}
+  {% if move_in_path or arr_held %}
+  <section class="setup-card" data-arr-card aria-labelledby="arr-card-title">
+    <div class="setup-card-hd">
+      <div>
+        {% if move_in_path %}
+        <h3 id="arr-card-title">Nothing is deleted yet</h3>
+        <p class="setup-card-count">Sonarr or Radarr is still set up and not everything they hold has been brought into mediaman, so deleting and eviction are off: they would download it all again. Bring each one in or, if you no longer use them, remove their saved addresses and keys. Then stop both, or they download the files again.</p>
+        {% else %}
+        <h3 id="arr-card-title" data-arr-held>Another copy can’t be asked for</h3>
+        <p class="setup-card-count">A swap started through Sonarr or Radarr never finished. Let the previous version of mediaman finish it or, if you no longer use them, remove their saved addresses and keys: the swap is then tried again by mediaman, and an old file it holds is put back.</p>
+        {% endif %}
+      </div>
+      <p class="setup-card-acts">
+        {% if move_in_path %}<a class="btn btn--primary btn--sm" href="{{ move_in_path }}">Bring the library in</a>{% endif %}
+        <button type="button" class="btn btn--ghost btn--sm" data-arr-forget>Remove their settings</button>
+      </p>
+      <p class="setup-card-count" data-arr-msg role="alert" hidden></p>
+    </div>
+  </section>
+  {% endif %}
+
   {# Finish setting up: painted by setup-checklist.js from /api/setup/state; hidden until it has progress to show.
      Each step's row takes its tile from data-setup-tiles, and a done step says what is connected from
      the data-on-* values; Plex's name and the libraries' names come from Plex. #}
   {% set s = settings or {} %}
-  {# As the eviction run reads it: a trial run saved by an earlier version is off, and a mode that is unset or unknown is on only with the engine on, or Radarr or Sonarr. #}
-  {% set has_arr = engine_on or (s.get('radarr_url') and s.get('radarr_api_key'))
-                   or (s.get('sonarr_url') and s.get('sonarr_api_key')) %}
+  {# As the eviction run reads it: eviction deletes files, so a mode that is unset or unknown is off. #}
   {% set eviction_mode = (s.get('eviction_mode') or '')|string|trim|trim('"')|lower %}
-  {% if eviction_mode == 'trial' %}{% set eviction_mode = 'off' %}{% endif %}
-  {% if eviction_mode not in ('on', 'off') %}{% set eviction_mode = 'on' if has_arr else 'off' %}{% endif %}
-  {% set app_names = [] %}
-  {% for key, name in [("radarr", "Radarr"), ("sonarr", "Sonarr"), ("nzbget", "NZBGet")] if s.get(key ~ "_url") %}{% set _ = app_names.append(name) %}{% endfor %}
-  {# With the engine on the step is its download client alone. #}
-  {% if engine_on %}{% set app_names = ["NZBGet"] %}{% endif %}
   <section class="setup-card" data-setup-checklist hidden aria-labelledby="setup-card-title"
-           {% if engine_on %}data-engine{% endif %}
+           {% if engine_settings %}data-clients{% endif %}
            data-on-user="{{ username or '' }}"
            data-on-plex-url="{{ s.get('plex_url') or '' }}"
            data-on-libraries='{{ (plex_libraries_selected or [])|tojson }}'
-           data-on-apps="{{ (app_names[:-1]|join(', ') ~ ' and ' ~ app_names[-1]) if app_names|length > 1 else (app_names|first or '') }}"
            data-on-email="{{ {'ses': 'Amazon SES', 'smtp': 'SMTP'}.get(s.get('mail_provider') or 'mailgun', 'Mailgun') }}"
            data-on-address="{{ s.get('base_url') or '' }}">
     <div class="setup-card-hd">
@@ -38,7 +52,7 @@
       <span data-tile="account"><span class="glyph setup-card-plain" aria-hidden="true">{{ c.icon("i-user") }}</span></span>
       <span data-tile="plex">{{ c.logo_tile("plex") }}</span>
       <span data-tile="libraries"><span class="glyph setup-card-plain" aria-hidden="true">{{ c.icon("i-film") }}</span></span>
-      <span data-tile="apps">{{ c.logo_tile("nzbget" if engine_on else "radarr") }}</span>
+      <span data-tile="apps">{{ c.logo_tile("nzbget") }}</span>
       <span data-tile="email">{{ c.logo_tile("email", "mailgun" if ((settings.get("mail_provider") if settings else "") or "mailgun") == "mailgun" else "email") }}</span>
       <span data-tile="address"><span class="glyph setup-card-plain" aria-hidden="true">{{ c.icon("i-globe") }}</span></span>
     </div>
@@ -92,11 +106,9 @@
     </div>
     <ul class="ov-services-grid">
       {% for id, name in [
-        ('plex', 'Plex'), ('radarr', 'Radarr'), ('sonarr', 'Sonarr'), ('nzbget', 'NZBGet'), ('email', 'Email'),
-        ('tmdb', 'TMDB'), ('omdb', 'OMDb'), ('ai', 'AI'), ('docker', 'Docker'),
+        ('plex', 'Plex'), ('email', 'Email'), ('tmdb', 'TMDB'), ('omdb', 'OMDb'), ('ai', 'AI'), ('docker', 'Docker'),
       ] %}
-      {% set unused = engine_on and id in ('radarr', 'sonarr') %}
-      <li data-ov-service="{{ id }}"{% if unused %} data-unused hidden{% endif %}>
+      <li data-ov-service="{{ id }}">
         <a class="ov-svc" href="#intg-{{ id }}">
           {{ c.logo_tile(id, mail_mark if id == 'email' else none) }}
           <span class="nm">{{ name }}</span>
@@ -114,7 +126,7 @@
   {% set has_paths = paths is mapping and (paths.values() | select('mapping') | map(attribute='path') | map('string') | map('trim') | select | list | length) > 0 %}
   {% set extras = [
     ('i-folder-tree', 'Library folders', 'Lets mediaman see how full each disk is.', '#setg-libraries', 'Add', has_paths),
-    ('i-trash-can', 'Cleanup', 'Makes room on a full disk by evicting what nobody watches.', '#setg-cleanup', 'Turn on', eviction_mode != 'off'),
+    ('i-trash-can', 'Cleanup', 'Makes room on a full disk by evicting what nobody watches.', '#setg-cleanup', 'Turn on', eviction_mode == 'on'),
   ] | rejectattr(5) | list %}
   {% if extras %}
   <section class="ov-extras" aria-labelledby="ov-extras-h">
@@ -128,6 +140,20 @@
       </li>
       {% endfor %}
     </ul>
+  </section>
+  {% endif %}
+
+  {% if arr_saved and not move_in_path and not arr_held %}
+  <section class="ov-extras" data-arr-card aria-labelledby="arr-card-title">
+    <h3 id="arr-card-title">Sonarr and Radarr</h3>
+    <ul class="ov-extras-list" role="list">
+      <li>
+        <span class="glyph setup-card-plain" aria-hidden="true">{{ c.icon("i-plug") }}</span>
+        <span class="ov-extras-text"><b>No longer used</b><small>Your library is in mediaman, and their addresses and keys are still saved.</small></span>
+        <button type="button" class="btn-test" data-arr-forget>Remove their settings</button>
+      </li>
+    </ul>
+    <p class="setup-card-count" data-arr-msg role="alert" hidden></p>
   </section>
   {% endif %}
 

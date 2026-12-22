@@ -24,22 +24,21 @@
     { value: 100, label: 'Very high' },
   ];
 
+  // The field, its label, and the category releases go to while the field is empty.
   var KINDS = [
-    ['category_movie', 'Movies'],
-    ['category_tv', 'TV'],
-    ['category_anime', 'Anime'],
+    ['category_movie', 'Movies', 'mm-movies'],
+    ['category_tv', 'TV', 'mm-tv'],
+    ['category_anime', 'Anime', 'mm-anime'],
   ];
 
   function clientState(c) {
-    if (!c.enabled) return records.state('off', 'Turned off');
-    var missing = KINDS.filter(function (k) { return !c[k[0]]; }).map(function (k) { return k[1].toLowerCase(); });
-    if (missing.length === KINDS.length) return records.state('warn', 'No category set');
-    if (missing.length) return records.state('warn', 'No category for ' + missing.join(' or '));
-    return records.state('ok', 'On');
+    return c.enabled ? records.state('ok', 'On') : records.state('off', 'Turned off');
   }
 
   function clientSub(c) {
-    var cats = KINDS.filter(function (k) { return c[k[0]]; }).map(function (k) { return k[1] + ': ' + c[k[0]]; });
+    // A server with no anime has nothing to say of its category.
+    var cats = KINDS.filter(function (k) { return c[k[0]] || k[0] !== 'category_anime'; })
+      .map(function (k) { return k[1] + ': ' + (c[k[0]] || k[2]); });
     return [records.host(c.url)].concat(cats).join(' · ');
   }
 
@@ -56,11 +55,11 @@
     return span;
   }
 
-  function category(kind, label) {
+  function category(kind) {
     return {
-      name: 'category_' + kind,
-      label: label + ' category',
-      placeholder: 'e.g. ' + label.toLowerCase(),
+      name: kind[0],
+      label: kind[1] + ' category',
+      placeholder: kind[2],
       read: read.text(''),
     };
   }
@@ -100,7 +99,7 @@
           sub: function (c) { return c && c.has_password ? 'Leave blank to keep the saved password.' : ''; },
           read: read.secret('') },
       ],
-      [category('movie', 'Movies'), category('tv', 'TV'), category('anime', 'Anime')],
+      KINDS.map(category),
       [
         { name: 'priority_user', label: 'Priority for requests', options: PRIORITIES, initial: 0,
           sub: 'What someone asked for.', read: read.chosen },

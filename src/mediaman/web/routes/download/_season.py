@@ -29,7 +29,7 @@ def deleted_season(conn: sqlite3.Connection, payload: DownloadTokenPayload) -> D
     return stored
 
 
-def sonarr_media_id(title: str, season_number: int | None) -> str:
+def show_media_id(title: str, season_number: int | None) -> str:
     """The media id of a poll token; :func:`season_of_media_id` reads the season back."""
     if season_number is None:
         return f"sonarr:{title}"
@@ -46,6 +46,6 @@ def season_name(season_number: int) -> str:
 
 
 def already_there(season_number: int, title: str) -> str:
-    """The start of the answer for a season Sonarr has complete."""
+    """The start of the answer for a season that is complete."""
     verb = "exist" if season_number == 0 else "exists"
     return f"{season_name(season_number)} of '{title}' already {verb}"

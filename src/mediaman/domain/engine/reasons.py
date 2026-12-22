@@ -10,6 +10,8 @@ from __future__ import annotations
 import errno
 import re
 
+from mediaman.domain.engine.api import NO_ROOM
+
 _BROKEN = "The file is broken or not a video"
 _NO_ROOT = "No library folder is set for this title"
 _UNFETCHED = "The download couldn’t be fetched from the indexer"
@@ -50,7 +52,7 @@ _STARTS = (
     ("the folder for ", "The library folder couldn’t be made"),
     ("the placed file is gone", "The new file disappeared from the library"),
     ("the episodes of ", "mediaman couldn’t tell which episodes the file holds"),
-    ("no_room: ", "The library disk is full"),
+    ("no_room: ", NO_ROOM),
     ("verify_failed: ", "The copy in the library didn’t match the download"),
     ("permission_denied: ", "mediaman isn’t allowed to write to the library folder"),
     ("target_exists: ", "Another file is already where this one goes"),
@@ -89,6 +91,8 @@ _OS_WORDS = {
     errno.EROFS: "The library disk is read-only",
     errno.ENOENT: "A file or folder the import needed disappeared",
 }
+#: An indexer's request that got no answer; reasons kept from before give it the status 0.
+_UNANSWERED = re.compile(r"(?:HTTP 0|no answer) from the indexer(?: \([a-z ]+\))?")
 _CLASS_NAME = re.compile(r"[A-Za-z_]*(?:Error|Exception|Timeout|Failed|Disconnected)")
 
 
@@ -115,4 +119,4 @@ def plain_reason(reason: str) -> str:
         return _UNFETCHED
     if _CLASS_NAME.fullmatch(reason):
         return _UNFETCHED
-    return reason
+    return _UNANSWERED.sub("its site did not answer", reason)

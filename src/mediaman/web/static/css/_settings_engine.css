@@ -163,58 +163,17 @@
 .setg-pg .eng-checks--flush { margin: 0; }
 .setg-pg .eng-held-link { display: inline-block; margin-top: 10px; font-size: 13px; color: var(--accent-text); }
 
-/* The shadow check: how far back, each arr's state, the verdicts, then the titles. */
-.setg-pg .eng-shadow-tools { display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; }
-.setg-pg .eng-arrs { display: flex; gap: 6px 16px; flex-wrap: wrap; font-size: 13px; color: var(--t2); }
-.setg-pg .eng-arr { display: inline-flex; align-items: center; gap: 7px; }
-.setg-pg .eng-arr--unreachable { color: var(--danger-text); }
-.setg-pg .eng-arr--not_set_up { color: var(--t3); }
-.setg-pg .eng-chips { display: flex; flex-wrap: wrap; gap: 6px 8px; margin: 14px 0 6px; }
-.setg-pg .eng-chip {
-  display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 13px;
-  border: 1px solid transparent; border-radius: var(--r-pill); background: var(--s3); color: var(--t2);
-  font: 500 13px/1 var(--font-text); cursor: pointer;
-  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
-}
-.setg-pg .eng-chip b { font-weight: 600; color: var(--t3); font-variant-numeric: tabular-nums; }
-@media (hover: hover) { .setg-pg .eng-chip[aria-pressed="false"]:hover { color: var(--t1); } }
-.setg-pg .eng-chip[aria-pressed="true"] { border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: var(--rgba-accent-bg); color: var(--t1); }
-.setg-pg .eng-chip[aria-pressed="true"] b { color: var(--accent-text); }
-.setg-pg .eng-chip:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
-@media (pointer: coarse) { .setg-pg .eng-chip, .setg-pg .eng-seg { min-height: 44px; } .setg-pg .eng-seg { height: 44px; } }
-.setg-pg #engine-shadow[aria-busy="true"] { opacity: .6; transition: opacity var(--dur-fast) var(--ease-out); }
-.setg-pg :is(#engine-shadow, #engine-health):focus { outline: none; }
+@media (pointer: coarse) { .setg-pg .eng-seg { min-height: 44px; height: 44px; } }
+.setg-pg #engine-health:focus { outline: none; }
 
-.setg-pg .eng-cmp-hd { display: flex; align-items: baseline; gap: 6px 10px; flex-wrap: wrap; }
-.setg-pg .eng-cmp-hd .eng-lbl { display: inline; }
-.setg-pg .eng-cmp-season { font-size: 13px; color: var(--t3); }
-.setg-pg .eng-verdict {
-  margin-left: auto; padding: 1px 9px; border-radius: var(--r-pill);
-  font-size: 11.5px; font-weight: 600; line-height: 18px; white-space: nowrap;
-  background: var(--s3); color: var(--t2);
-}
-.setg-pg .eng-verdict--differ { background: var(--rgba-warning-bg); color: var(--g-warning-text); }
-.setg-pg .eng-verdict--agree { color: var(--success); }
-.setg-pg .eng-sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 10px; }
-.setg-pg .eng-side { min-width: 0; display: grid; gap: 8px; align-content: start; }
-.setg-pg .eng-side-lbl { font-size: 11.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--t3); }
-.setg-pg .eng-pick { padding: 9px 11px; background: var(--s2); border: 1px solid var(--hair); border-radius: var(--r-md); }
-.setg-pg .eng-pick-rel { font-size: 13px; line-height: 1.4; color: var(--t1); overflow-wrap: anywhere; }
-.setg-pg .eng-pick-meta { margin-top: 3px; font-size: 12.5px; line-height: 1.4; color: var(--t2); overflow-wrap: anywhere; }
-.setg-pg .eng-pick-why { margin-top: 3px; font-size: 12.5px; line-height: 1.4; color: var(--t3); overflow-wrap: anywhere; }
-.setg-pg .eng-pick-none { padding: 9px 0; font-size: 13px; color: var(--t3); }
 @media (max-width: 559.98px) {
-  .setg-pg .eng-sides { grid-template-columns: 1fr; }
   .setg-pg .eng-run-go { flex: 1 1 100%; }
-  .setg-pg .eng-seg--days { width: 100%; }
 }
-.setg-pg .eng-pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 14px; }
-.setg-pg .eng-pager-at { font-size: 13px; color: var(--t2); font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) {
   .setg-pg .eng-steps { animation: none; }
   .setg-pg .eng-step--running > .ico { animation: none; }
 }
 @media (forced-colors: active) {
-  .setg-pg .eng-seg-b[aria-checked="true"], .setg-pg .eng-chip[aria-pressed="true"] { background: Highlight; color: HighlightText; }
-  .setg-pg .eng-steps, .setg-pg .eng-pick { border: 1px solid CanvasText; }
+  .setg-pg .eng-seg-b[aria-checked="true"] { background: Highlight; color: HighlightText; }
+  .setg-pg .eng-steps { border: 1px solid CanvasText; }
 }

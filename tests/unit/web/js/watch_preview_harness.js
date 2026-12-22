@@ -1478,7 +1478,7 @@ const scenarios = {
   async partlyHeld() {
     const of = async (seasons, tracked) => {
       const data = showOf(seasons);
-      const h = load({ api: { [data.ref]: { ...data, sonarr_tracked: tracked, download: { ...data.download, state: 'partial' } } } });
+      const h = load({ api: { [data.ref]: { ...data, show_tracked: tracked, download: { ...data.download, state: 'partial' } } } });
       h.doc.querySelector('#show .watch-card__poster').appendChild(build(h.doc, ['span', { class: 'watch-badge watch-badge--in' }, 'Ready to watch']));
       await h.rest('show', 1000);
       return h.text('.pv__first');
@@ -1494,7 +1494,7 @@ const scenarios = {
       await h.rest('outside', 1000);
       out[state] = h.pv().querySelector('.pv__state use').getAttribute('href');
     }
-    const h = load({ api: { 'tmdb-movie-9': { ...OUTSIDE, sonarr_tracked: true } } });
+    const h = load({ api: { 'tmdb-movie-9': { ...OUTSIDE, show_tracked: true } } });
     await h.rest('outside', 1000);
     out.tracked = h.pv().querySelector('.pv__state use').getAttribute('href');
     return out;

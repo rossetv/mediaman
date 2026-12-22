@@ -34,9 +34,6 @@ from pydantic import Field
 from starlette.responses import Response
 
 from mediaman.bootstrap.scan_jobs import SCHEDULE_SETTING_KEYS, reschedule_scan_jobs
-from mediaman.domain import arr_or_engine
-from mediaman.domain.acquisition.base import ArrError
-from mediaman.domain.acquisition.build import build_plex_from_db
 from mediaman.domain.ai import claude
 from mediaman.domain.ai import client as openai_client
 from mediaman.domain.ai.call import PROVIDER_NAMES, get_provider
@@ -44,8 +41,12 @@ from mediaman.domain.ai.models import current_model
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.auth.reauth import has_recent_reauth
+from mediaman.domain.engine import current
+from mediaman.domain.engine.current import DOWNLOADS_OFF
+from mediaman.domain.engine.gate import engine_mode
+from mediaman.domain.library.metadata.build import build_plex_from_db
 from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
-from mediaman.platform.db import get_db
+from mediaman.platform.db import get_db, write_transaction
 from mediaman.platform.http import SafeHTTPError, SSRFRefused
 from mediaman.platform.rate_limit import get_client_ip
 from mediaman.platform.rate_limit.instances import (
@@ -64,7 +65,8 @@ from mediaman.platform.storage import (
 from mediaman.platform.storage._delete_roots import DeletionRefused, _validate_delete_roots
 from mediaman.platform.storage.disk_reads import DiskReads, settings_disk_reads
 from mediaman.platform.storage.mounts import same_mount
-from mediaman.shared.audit import security_event
+from mediaman.shared.arr_move import ARR_SETTING_KEYS
+from mediaman.shared.audit import security_event, security_event_or_raise
 from mediaman.shared.settings_reader import ConfigDecryptError, get_setting
 from mediaman.shared.time import now_iso
 from mediaman.web.cookies import read_session_token
@@ -343,10 +345,6 @@ def _unreadable_paths(sent: dict[str, object]) -> list[dict[str, object]]:
     return refused
 
 
-#: Each service's URL setting and key setting: one pair set is enough to download a title again.
-_ARR_KEYS = (("radarr_url", "radarr_api_key"), ("sonarr_url", "sonarr_api_key"))
-
-
 def _set_after(conn: sqlite3.Connection, body_dict: dict[str, object], key: str) -> bool:
     """Whether *key* would hold a value once *body_dict* is saved.
 
@@ -364,14 +362,6 @@ def _set_after(conn: sqlite3.Connection, body_dict: dict[str, object], key: str)
     return bool(value)
 
 
-def _arr_set_after(conn: sqlite3.Connection, body_dict: dict[str, object]) -> bool:
-    """Whether Radarr or Sonarr would have a URL and a key once *body_dict* is saved."""
-    return any(
-        _set_after(conn, body_dict, url) and _set_after(conn, body_dict, key)
-        for url, key in _ARR_KEYS
-    )
-
-
 def _switch_without_key(conn: sqlite3.Connection, body_dict: dict[str, object]) -> str | None:
     """The provider *body_dict* switches the AI to while that provider would have no key once
     saved, so the AI does not stop answering; None for any other save."""
@@ -379,6 +369,39 @@ def _switch_without_key(conn: sqlite3.Connection, body_dict: dict[str, object]) 
     if not isinstance(provider, str) or provider == get_provider(conn):
         return None
     return None if _set_after(conn, body_dict, f"{provider}_api_key") else provider
+
+
+@router.delete("/api/settings/arr")
+def api_forget_arrs(
+    request: Request,
+    admin: str = Depends(get_current_admin),
+    session_token: str | None = Depends(read_session_token),
+) -> Response:
+    """Remove the saved Sonarr and Radarr addresses and keys, for an install that no longer
+    uses them: while they are saved and no library was brought in, nothing is deleted.
+    Needs a recent password.
+    """
+    conn = get_db()
+    needs_reauth = not has_recent_reauth(conn, session_token, admin)
+    reserved = _reserve_settings_write(request, conn, admin, {}, needs_reauth=needs_reauth)
+    if isinstance(reserved, JSONResponse):
+        return reserved
+    if needs_reauth:
+        _SETTINGS_WRITE_LIMITER.release(admin, reserved)
+        return _settings_reauth_required(admin)
+    marks = ",".join("?" * len(ARR_SETTING_KEYS))
+    with write_transaction(conn):
+        # rationale: only "?" placeholders are interpolated; every value is bound
+        conn.execute(f"DELETE FROM settings WHERE key IN ({marks})", ARR_SETTING_KEYS)  # nosec B608
+        security_event_or_raise(
+            conn,
+            event="settings.write",
+            actor=admin,
+            ip=get_client_ip(request),
+            detail={"removed": list(ARR_SETTING_KEYS)},
+        )
+    current.carry_over()
+    return respond_ok()
 
 
 @router.put("/api/settings")
@@ -414,22 +437,16 @@ def api_update_settings(
     if url_err is not None:
         return url_err
 
-    if (
-        body_dict.get("evict_only_recoverable") is True
-        and not arr_or_engine.engine_on()
-        and not _arr_set_after(conn, body_dict)
-    ):
+    if body_dict.get("evict_only_recoverable") is True and engine_mode() != "on":
         return respond_err(
-            "arr_not_configured",
+            "downloads_off",
             status=422,
-            message="Only evict what can be downloaded again needs Radarr or Sonarr. "
-            "Set one up first.",
+            message=DOWNLOADS_OFF,
             detail=[
                 {
                     "loc": ["body", "evict_only_recoverable"],
-                    "msg": "Radarr or Sonarr is not set up",
-                    "text": "Only evict what can be downloaded again needs Radarr or Sonarr. "
-                    "Set one up first.",
+                    "msg": "downloads are switched off",
+                    "text": DOWNLOADS_OFF,
                 }
             ],
         )
@@ -720,7 +737,6 @@ def api_plex_libraries(
         # RequestException can escape (confirmed in plex.py:334,368).
         # Removing this catch would surface transport errors as 500s.
         _requests.RequestException,
-        ArrError,
         ConfigDecryptError,
         # a wrong or expired token surfaces as plexapi's Unauthorized
         PlexApiException,

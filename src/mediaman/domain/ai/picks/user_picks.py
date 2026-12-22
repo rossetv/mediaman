@@ -124,7 +124,7 @@ def mark_downloaded(
 
 
 def clear_downloaded(conn: sqlite3.Connection, username: str, ids: Sequence[object]) -> None:
-    """Clear ``downloaded_at`` on *username*'s picks that Radarr/Sonarr no longer track."""
+    """Clear ``downloaded_at`` on *username*'s picks that the engine no longer tracks."""
     if not ids:
         return
     with conn:

@@ -186,6 +186,8 @@ def plain_failure(reason: str) -> str:
         return "mediaman may not connect to its address"
     if "(no connection)" in reason:
         return "mediaman can’t connect to its site"
+    if "HTTP 0 from" in reason:  # no answer at all has no status
+        return "its site did not answer"
     if status is not None and status >= 500:
         return f"its site is down or not answering (HTTP {status})"
     if (
@@ -445,7 +447,7 @@ class NewznabClient:
             root = _parse_xml(failure.body_snippet.encode())
         if root is not None:
             self._raise_if_error(root)
-        message = f"{self._config.name}: HTTP {failure.status_code} from the indexer"
+        message = f"{self._config.name}: {failure.status_words} from the indexer"
         if failure.status_code == 0:
             message += f" ({_no_answer(failure)})"
         raise NewznabIndexerError(message, failure.status_code)

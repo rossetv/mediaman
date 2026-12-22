@@ -12,6 +12,7 @@ import posixpath
 import sqlite3
 from collections import defaultdict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 from mediaman.domain.engine import state
@@ -43,6 +44,14 @@ _ACTIVE_MARKS = ", ".join("?" for _ in _ACTIVE)
 _AIRED = (
     "(CASE WHEN length(trim(e.air_date_utc)) = 10"
     " THEN datetime(trim(e.air_date_utc), '+1 day') ELSE datetime(e.air_date_utc) END <= ?)"
+)
+# An aired episode the source lacks, with no file, is neither counted nor listed where the
+# source lists its season in part: it does not keep the season from being finished.
+_COUNTED = (
+    "NOT (e.gone_from_source_at IS NOT NULL AND e.file_id IS NULL "
+    f"AND COALESCE({_AIRED}, 0) AND EXISTS (SELECT 1 FROM engine_episodes l "
+    "WHERE l.series_id = e.series_id AND l.season_number = e.season_number "
+    "AND l.gone_from_source_at IS NULL))"
 )
 # Of two episodes at one number, only the one the source lists is shown.
 _NOT_SHADOWED = (
@@ -255,21 +264,20 @@ def _seasons_of(
             "COUNT(e.file_id) AS with_file, "
             f"COALESCE(SUM(e.monitored AND {_AIRED}), 0) AS wanted_aired, "
             f"COALESCE(SUM(e.monitored AND e.file_id IS NULL AND {_AIRED}), 0) AS missing, "
+            f"COALESCE(SUM(NOT e.monitored AND e.file_id IS NULL AND {_AIRED}), 0) AS stopped, "
+            # Still to be had: missing now, or to air.
+            "COALESCE(SUM(e.monitored AND e.file_id IS NULL), 0) AS to_come, "
             f"MIN(CASE WHEN NOT {_AIRED} THEN substr(e.air_date_utc, 1, 10) END) AS next_airing "
             "FROM engine_seasons s LEFT JOIN engine_episodes e "
             "ON e.series_id = s.series_id AND e.season_number = s.season_number "
-            # An aired episode the source lacks, with no file, does not keep a season it
-            # lists in part from being finished.
-            "AND NOT (e.gone_from_source_at IS NOT NULL AND e.file_id IS NULL "
-            f"AND COALESCE({_AIRED}, 0) AND EXISTS (SELECT 1 FROM engine_episodes l "
-            "WHERE l.series_id = e.series_id AND l.season_number = e.season_number "
-            "AND l.gone_from_source_at IS NULL)) "
+            f"AND {_COUNTED} "
             f"WHERE s.series_id IN ({marks}) GROUP BY s.series_id, s.season_number "
             "ORDER BY s.series_id, s.season_number",
-            (now, now, now, now, now, *chunk),
+            (now, now, now, now, now, now, *chunk),
         ).fetchall()
         for r in rows:
             wanted = bool(r["monitored"])
+            stopped = r["stopped"] if wanted else 0
             state = SeasonState(
                 number=r["season_number"],
                 wanted=wanted,
@@ -279,6 +287,9 @@ def _seasons_of(
                 with_file=r["with_file"],
                 missing=r["missing"] if wanted else 0,
                 next_airing=_day(r["next_airing"]),
+                stopped=stopped,
+                # Worked out, so that an episode a later refresh adds makes it active again.
+                active=wanted and not (stopped and not r["to_come"]),
             )
             out[r["series_id"]].append((state, r["wanted_aired"] if wanted else 0))
     return defaultdict(list, out)
@@ -312,7 +323,7 @@ def _show_state(
     grabs: list[tuple[str, int, int]],
 ) -> TitleState:
     shown = tuple(
-        s if monitored else SeasonState(**{**s.__dict__, "wanted": False, "missing": 0})
+        s if monitored else replace(s, wanted=False, active=False, missing=0, stopped=0)
         for s, _ in seasons
     )
     wanted_aired = sum(n for _, n in seasons) if monitored else 0
@@ -320,7 +331,7 @@ def _show_state(
     status = _status(
         wanted_aired,
         missing,
-        any(s.wanted for s in shown),
+        any(s.active for s in shown),
         any(s.with_file for s in shown),
         grabs,
         show=True,
@@ -347,7 +358,7 @@ def calendar(conn: sqlite3.Connection, start: date, end: date) -> tuple[Calendar
     # air-date index.
     after = (end + timedelta(days=1)).isoformat()
     episodes = conn.execute(
-        "SELECT t.tmdb_id, t.title AS show, e.season_number, e.episode_number, "
+        "SELECT t.tmdb_id, t.title AS show, e.season_number, e.episode_number, e.title AS name, "
         "substr(e.air_date_utc, 1, 10) AS day "
         "FROM engine_episodes e JOIN engine_series t ON t.id = e.series_id "
         "JOIN engine_seasons s ON s.series_id = e.series_id AND s.season_number = e.season_number "
@@ -366,6 +377,7 @@ def calendar(conn: sqlite3.Connection, start: date, end: date) -> tuple[Calendar
             r["show"],
             date.fromisoformat(r["day"]),
             EpisodeRef(r["season_number"], r["episode_number"]),
+            r["name"] or "",
         )
         for r in episodes
     ]
@@ -503,7 +515,7 @@ def _title_id(conn: sqlite3.Connection, key: TitleKey) -> int:
 
 
 def episodes(
-    conn: sqlite3.Connection, key: TitleKey, season: int | None = None
+    conn: sqlite3.Connection, key: TitleKey, now: datetime, season: int | None = None
 ) -> tuple[EpisodeState, ...]:
     """Each episode of the show, or of one season, by season and number; those the source no
     longer lists are left out, as the season counts leave them out.
@@ -530,10 +542,10 @@ def episodes(
         " JOIN engine_seasons n ON n.series_id = e.series_id"
         " AND n.season_number = e.season_number"
         " LEFT JOIN engine_episode_files f ON f.id = e.file_id"
-        f" WHERE e.series_id = ? AND {_NOT_SHADOWED}"
+        f" WHERE e.series_id = ? AND {_NOT_SHADOWED} AND {_COUNTED}"
         + ("" if season is None else " AND e.season_number = ?")
         + " ORDER BY e.season_number, e.episode_number",
-        (series_id,) if season is None else (series_id, season),
+        (series_id, _sql_time(now)) if season is None else (series_id, _sql_time(now), season),
     ).fetchall()
     return tuple(
         EpisodeState(

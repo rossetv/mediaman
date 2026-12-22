@@ -117,10 +117,6 @@ def test_the_focus_comes_back_to_the_panel_s_abandon_button_or_the_pill_once_it_
     }
 
 
-def test_an_abandon_sends_the_arr_id_of_the_button_that_opened_it() -> None:
-    assert _run("abandonSendsTheArrId") == {"seasons": [], "arr_id": 21}
-
-
 def test_abandoning_a_title_already_gone_closes_the_dialog_and_refreshes_the_page() -> None:
     out = _run("abandonGone")
     assert (out["closes"], out["refreshes"], out["errors"]) == (1, 1, 0)
@@ -230,11 +226,10 @@ def test_the_season_picker_ticks_only_seasons_with_missing_aired_episodes() -> N
     assert out["label"] == "Abandon 2 seasons"
 
 
-def test_the_abandon_dialog_names_the_service_and_claims_nothing_about_release_or_library() -> None:
+def test_the_abandon_dialog_names_no_other_service_nor_release_or_library() -> None:
     words = _run("abandonWords")
-    assert "Radarr" in words["movie"] and "Sonarr" not in words["movie"]
-    assert "Sonarr" in words["series"] and "Radarr" not in words["series"]
     for text in words.values():
+        assert "Radarr" not in text and "Sonarr" not in text
         assert "released" not in text and "library" not in text
 
 

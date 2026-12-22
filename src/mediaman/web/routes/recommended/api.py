@@ -5,11 +5,9 @@ import sqlite3
 from collections.abc import Callable
 from typing import Annotated
 
-import requests
 from fastapi import APIRouter, Depends, Path, Request
 from fastapi.responses import JSONResponse
 
-from mediaman.domain.acquisition.base import ArrError
 from mediaman.domain.ai.picks import user_picks
 from mediaman.domain.ai.picks.repository import (
     SuggestionDetail,
@@ -17,10 +15,10 @@ from mediaman.domain.ai.picks.repository import (
     mark_downloaded,
 )
 from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.engine.api import EngineError
 from mediaman.domain.media_actions import requests as media_requests
 from mediaman.domain.media_actions.seasons import SeasonPicks
 from mediaman.platform.db import get_db
-from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.shared.time import now_iso
 from mediaman.web.middleware.rate_limit import refusal
@@ -111,22 +109,13 @@ def _download(
             ask_held=False,
             mark=mark,
         )
-    except SafeHTTPError as exc:
-        logger.exception(
-            "Failed to add recommendation '%s': HTTP %s",
-            row.title,
-            exc.status_code,
-        )
-        return respond_failure("Couldn’t add it to downloads. Try again.", status=502)
-    except (requests.RequestException, ArrError, ValueError):
+    except (EngineError, ValueError):
         logger.exception("Failed to add recommendation '%s'", row.title)
         return respond_failure("Couldn’t add it to downloads. Try again.", status=502)
     if result.ok:
         return JSONResponse({"ok": True, "message": result.message, **result.extra})
-    # A service that cannot be asked, or does not know the show, is answered 200 here: only the
-    # "ok" says it was asked for.
-    if result.reason in ("not_configured", "not_found", "no_tvdb"):
+    # A title the service does not know is answered 200 here: only the "ok" says it was asked
+    # for.
+    if result.reason == "not_found":
         return respond_failure(result.message, status=200)
-    if result.reason in ("refused", "unanswered") and result.status in (502, 503):
-        return respond_failure("Couldn’t add it to downloads. Try again.", status=502)
     return respond_failure(result.message, status=result.status, **result.extra)

@@ -7,16 +7,13 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.domain import arr_or_engine
-from mediaman.domain.acquisition.state import build_radarr_cache, build_sonarr_cache
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.downloads import coming_up, requested, strip
 from mediaman.domain.downloads.queue import _reset_previous_queue
-from mediaman.domain.engine import state
+from mediaman.domain.engine import current, state
 from mediaman.domain.engine.api import QueueStatus, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.library import store
-from mediaman.domain.library import catalog
 from mediaman.domain.library.catalog import clear_library_index
 from mediaman.domain.media_actions.jobs import forget_built
 from mediaman.web.cookies import HOST_SESSION_COOKIE
@@ -27,13 +24,9 @@ NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 FILM, DONE = TitleKey("movie", 601), TitleKey("movie", 602)
 
 
-def _refuse(*_a: object, **_k: object) -> object:
-    raise AssertionError("an arr or NZBGet client was built")
-
-
 @pytest.fixture
 def on(monkeypatch):
-    """The engine on and starting; the clock at NOW; no arr client may be built."""
+    """The engine on and starting; the clock at NOW."""
 
     def clear():
         _reset_previous_queue()
@@ -44,20 +37,9 @@ def on(monkeypatch):
 
     clear()
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    monkeypatch.setattr(arr_or_engine, "_published", [None])
-    for target in (
-        "mediaman.domain.acquisition.build.build_radarr_from_db",
-        "mediaman.domain.acquisition.build.build_sonarr_from_db",
-        "mediaman.domain.downloads.queue.build_nzbget_from_db",
-        "mediaman.domain.downloads.queue.fetch_arr_queue_result",
-    ):
-        monkeypatch.setattr(target, _refuse)
+    monkeypatch.setattr(current, "_published", [None])
     for target in ("domain.downloads.queue", "web.routes.downloads_strip"):
         monkeypatch.setattr(f"mediaman.{target}.now_utc", lambda: NOW)
-    # The title view answers for neither arr, as it does while the engine is on.
-    empty = catalog.ArrView({**build_radarr_cache(None), **build_sonarr_cache(None)})
-    monkeypatch.setattr(catalog, "arr_view", lambda *a, **k: empty)
-    monkeypatch.setattr(catalog, "held_arr_view", lambda *a, **k: empty)
     yield
     clear()
 
@@ -65,7 +47,7 @@ def on(monkeypatch):
 @pytest.fixture
 def fake(on, monkeypatch):
     engine = FakeEngine(now=NOW - timedelta(minutes=1))
-    monkeypatch.setattr(arr_or_engine, "_published", [engine])
+    monkeypatch.setattr(current, "_published", [engine])
     return engine
 
 
@@ -133,7 +115,7 @@ def test_on_while_starting_an_abandon_answers_503_that_the_engine_is_starting(on
     reply = admin.post(f"/api/downloads/engine:search-movie-{FILM.tmdb_id}/abandon", json={})
 
     assert reply.status_code == 503
-    assert arr_or_engine.STARTING in reply.text
+    assert current.STARTING in reply.text
 
 
 def test_on_while_starting_the_strip_leaves_every_open_request_open(on, admin, conn):
@@ -150,7 +132,7 @@ def test_on_an_admin_abandons_a_film_the_engine_has_long_searched_for(on, admin,
     engine.know_movie(FILM.tmdb_id, "Ember Coast", year=2025)
     engine.add_title(FILM)
     engine.advance(timedelta(hours=11))
-    monkeypatch.setattr(arr_or_engine, "_published", [engine])
+    monkeypatch.setattr(current, "_published", [engine])
 
     reply = admin.post(f"/api/downloads/engine:search-movie-{FILM.tmdb_id}/abandon", json={})
 

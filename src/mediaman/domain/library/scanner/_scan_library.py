@@ -115,7 +115,7 @@ def store_items(
             _phase_upsert_item(
                 engine._conn,
                 with_mediaman_play(f, credited),
-                engine._arr_cache,
+                engine._import_dates,
                 media_type_fn(f),
                 engine._listed_keys,
             )
@@ -126,14 +126,13 @@ def store_items(
 def settle_watches(
     engine: ScanEngine, stored: list[PlexItemFetch], summary: dict[str, int]
 ) -> None:
-    """Give each of *stored* the last watch of its title under any other key, and note what is held.
+    """Give each of *stored* the last watch of its title under any other key.
 
     Run it once every library is stored: a title may be listed under another key
     in another library, and Plex lists either first.
     """
     for f in stored:
         with _counting_item_errors(engine, f, "Scan", summary):
-            _note_held(engine, f)
             repository.carry_last_watched(engine._conn, f.item["plex_rating_key"])
 
 
@@ -162,15 +161,6 @@ def _counting_item_errors(
             item_label,
             f.item.get("plex_rating_key", "?"),
         )
-
-
-def _note_held(engine: ScanEngine, f: PlexItemFetch) -> None:
-    """Note *f* when its own Radarr/Sonarr date is missing: it is held until a scan reads it."""
-    path = f.item.get("file_path") or ""
-    movie = f.media_type == "movie"
-    if engine._arr_cache.held(path, movie=movie):
-        service = "Radarr" if movie else "Sonarr"
-        engine._held[service][f.item["plex_rating_key"]] = str(f.item.get("title") or "untitled")
 
 
 def note_unread(engine: ScanEngine, fetched: FetchedLibrary) -> None:

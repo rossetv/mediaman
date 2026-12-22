@@ -7,7 +7,8 @@ replaces a file through its origin ``upgrade``.
 When the download client gives no answer, or fails in a way it does not document, the grab
 is looked for in the client's queue and history before it is sent again: such an add may
 still have landed. A grab the client could not take waits in state ``sending`` and is sent
-again every ``RESEND_INTERVAL_S`` by the resend thread, which ``start`` starts. At most
+again every ``RESEND_INTERVAL_S`` by the resend thread, which ``start`` starts, to the client
+saved by then; one ``grab`` call keeps to the client it began with. At most
 ``WAITING_CAP`` grabs wait, and a grab past that is refused with ``WaitingFull`` before
 anything is written or fetched. One still waiting after ``WAITING_LIMIT`` is failed as ours,
 unless the client is known to have it. A grab cancelled while it is sent or waits is not sent
@@ -26,6 +27,7 @@ import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
+from typing import NamedTuple, Protocol
 
 from mediaman.domain.engine import state
 from mediaman.domain.engine.api import (
@@ -48,13 +50,11 @@ from mediaman.domain.engine.grab.nzb_fetch import HostPacer, blocked_everywhere,
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.platform.db import get_db
+from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
 from mediaman.shared.time import now_utc
 
 logger = logging.getLogger(__name__)
 
-MOVIE_CATEGORY = "mm-movies"
-TV_CATEGORY = "mm-tv"
-ANIME_CATEGORY = "mm-anime"
 
 #: The download client's priority for a grab a person pressed for.
 PRESS_PRIORITY = 100
@@ -77,6 +77,23 @@ class WaitingFull(EngineUnavailable):
     caller walking a list of picks stops instead of trying the next."""
 
 
+class SendTo(Protocol):
+    """Where grabs go: the download client, its row and its category for each kind of library."""
+
+    @property
+    def client(self) -> DownloadClient: ...
+    @property
+    def client_id(self) -> int | None: ...
+    @property
+    def categories(self) -> Mapping[str, str]: ...
+
+
+class _Fixed(NamedTuple):
+    client: DownloadClient
+    client_id: int | None
+    categories: Mapping[str, str]
+
+
 @dataclass(frozen=True)
 class _Waiting:
     """A grab whose NZB is fetched and not yet in the client."""
@@ -93,7 +110,7 @@ class _Waiting:
 class Grabber:
     def __init__(
         self,
-        client: DownloadClient,
+        client: DownloadClient | None,
         indexers: Mapping[int, IndexerSlot],
         status: IndexerStatusService,
         *,
@@ -103,17 +120,26 @@ class Grabber:
         resend_interval: float = RESEND_INTERVAL_S,
         client_id: int | None = None,
         on_sent: Callable[[], None] | None = None,
-        client_provider: Callable[[], DownloadClient] | None = None,
+        send_to: Callable[[], SendTo] | None = None,
+        categories: Mapping[str, str] = DEFAULT_CATEGORIES,
     ) -> None:
         """*client_id* is the download client's row in ``engine_download_clients``, written
         on each grab so the grab can be looked for in that client later. *on_sent* is called
         after the client took a grab (to wake the watcher); its failure is logged and goes no
-        further. With *client_provider*, each call to the client asks it for the client, so a
-        reload can swap the client; *client* is used without one."""
-        self._client = client
-        self._client_provider = client_provider
+        further. With *send_to*, each grab and resend asks it where to go, so a changed
+        client is followed; it raises ``EngineUnavailable`` while nothing may be sent.
+        Without it, *client* is used; *categories* names its category for each kind of
+        library."""
+        if send_to is None:
+            if client is None:
+                raise ValueError("a grabber needs a client or send_to")
+            fixed = _Fixed(client, client_id, categories)
+
+            def send_to() -> SendTo:
+                return fixed
+
+        self._send_to = send_to
         self._on_sent = on_sent
-        self._client_id = client_id
         self._indexers = indexers
         self._status = status
         # Called on the thread that uses it: get_db gives each thread its own connection.
@@ -174,6 +200,7 @@ class Grabber:
         """
         if origin == "upgrade" and not replace_existing:
             raise ValueError("an upgrade grab replaces a file: pass replace_existing")
+        target = self._send_to()
         candidate = verdict.candidate
         unit = ctx.unit
         slots = candidate.episode_ids if unit.kind == "tv" else (unit.title_id,)
@@ -221,7 +248,7 @@ class Grabber:
                 revision_real=min(revision.real, 1),
                 priority=priority,
                 requested_by=requested_by,
-                client_id=self._client_id,
+                client_id=target.client_id,
             )
         except state.GrabRefused as exc:
             raise GrabRefused(f"{candidate.name}: a download already covers it") from exc
@@ -255,12 +282,12 @@ class Grabber:
             grab_id,
             tracking_id,
             served.name,
-            _category(ctx),
+            target.categories[_kind(ctx)],
             priority,
             self._clock(),
             fetched.nzb,
         )
-        if not self._hand_over(conn, waiting, look_first=False):
+        if not self._hand_over(conn, waiting, target.client):
             raise GrabRefused(f"{candidate.name}: the download client refused it")
         return tracking_id
 
@@ -292,7 +319,7 @@ class Grabber:
         if row is None or row["state"] != "sending":
             self._forget(w)
             return
-        self._hand_over(conn, w, look_first=True)
+        self._hand_over(conn, w)
         with self._lock:
             expirable = w.grab_id in self._waiting and w.grab_id not in self._in_client
         if expirable and self._clock() - w.since >= WAITING_LIMIT:
@@ -301,12 +328,15 @@ class Grabber:
                 conn, w.grab_id, "the download client did not take it in time", our_fault=True
             )
 
-    def _hand_over(self, conn: sqlite3.Connection, w: _Waiting, *, look_first: bool) -> bool:
-        """Give the NZB to the client; False when the client refused it (the grab is failed
+    def _hand_over(
+        self, conn: sqlite3.Connection, w: _Waiting, client: DownloadClient | None = None
+    ) -> bool:
+        """Give the NZB to *client*, or, for a resend (None), to the client saved now once it
+        is seen not to have it already; False when the client refused it (the grab is failed
         then). One the client could not take waits; raises ``WaitingFull`` when too many already
         wait (the grab is failed then)."""
         try:
-            job_id = self._send(w, look_first=look_first)
+            job_id = self._send(w, client)
         except DownloadRefusedError:
             try:
                 self._fail(conn, w.grab_id, "the download client refused it", our_fault=False)
@@ -327,7 +357,7 @@ class Grabber:
             # was cancelled while the add was on its way.
             row = state.get_grab(conn, w.grab_id)
             if row is not None and row["state"] == "cancelled":
-                self._withdraw(w)
+                self._withdraw(w, client)
                 return True
         except Exception:
             # The client has it: the resend finds it there and writes the state.
@@ -339,34 +369,36 @@ class Grabber:
         self._notify_sent()
         return True
 
-    def _send(self, w: _Waiting, *, look_first: bool) -> str:
-        """The client's job id for the grab: found in the client, or from a new add."""
-        job = self._find(w.tracking_id) if look_first else None
-        if job is not None:
-            return job.client_id
+    def _send(self, w: _Waiting, client: DownloadClient | None) -> str:
+        """The client's job id for the grab: from a new add to *client*, or, for a resend
+        (None), found in the client saved now or added to it."""
+        if client is None:
+            client = self._send_to().client
+            job = self._find(w.tracking_id, client)
+            if job is not None:
+                return job.client_id
         unanswered: Exception
         try:
-            return self._current_client().add_nzb(
-                w.nzb, w.name, w.category, w.priority, w.tracking_id
-            )
+            return client.add_nzb(w.nzb, w.name, w.category, w.priority, w.tracking_id)
         except DownloadClientError as exc:
             if not isinstance(exc, DownloadNoAnswerError):
                 raise  # refused, or known to have sent nothing
             unanswered = exc
         except Exception as exc:
             unanswered = exc  # an error the client does not document: the add may have landed
-        job = self._find(w.tracking_id)
+        job = self._find(w.tracking_id, client)
         if job is None:
             raise unanswered
         return job.client_id
 
-    def _withdraw(self, w: _Waiting) -> None:
+    def _withdraw(self, w: _Waiting, client: DownloadClient | None = None) -> None:
         """Take a cancelled grab's job out of the client, where a send may have put it, and
         forget the grab; while the client cannot tell, it waits for the next round."""
         try:
-            job = self._find(w.tracking_id)
+            client = client or self._send_to().client
+            job = self._find(w.tracking_id, client)
             if job is not None:
-                self._current_client().remove(job)
+                client.remove(job)
         except Exception as exc:
             logger.warning("%s was cancelled and waits to leave the client: %s", w.name, exc)
             self._hold(replace(w, nzb=b""), in_client=True)  # never sent again
@@ -392,9 +424,6 @@ class Grabber:
             if in_client:
                 self._in_client.add(w.grab_id)
 
-    def _current_client(self) -> DownloadClient:
-        return self._client_provider() if self._client_provider is not None else self._client
-
     def _notify_sent(self) -> None:
         if self._on_sent is None:
             return
@@ -403,10 +432,9 @@ class Grabber:
         except Exception:
             logger.exception("the hook after a grab was sent failed")
 
-    def _find(self, tracking_id: str) -> DownloadJob | None:
+    def _find(self, tracking_id: str, client: DownloadClient) -> DownloadJob | None:
         """The client's job for the grab, in its queue or history; raises
         ``DownloadClientError`` when the client cannot tell."""
-        client = self._current_client()
         for job in (*client.queue(), *client.history()):
             if job.tracking_id == tracking_id:
                 return job
@@ -442,10 +470,11 @@ def _priority(origin: str, *, replace_existing: bool) -> int:
     return LOW_PRIORITY
 
 
-def _category(ctx: TitleContext) -> str:
+def _kind(ctx: TitleContext) -> str:
+    """The kind of library the title is, as download clients name their categories."""
     if ctx.unit.kind == "movie":
-        return MOVIE_CATEGORY
-    return ANIME_CATEGORY if ctx.series_type == "anime" else TV_CATEGORY
+        return "movie"
+    return "anime" if ctx.series_type == "anime" else "tv"
 
 
 def _evicted(conn: sqlite3.Connection, unit: Unit, slots: tuple[int, ...]) -> bool:

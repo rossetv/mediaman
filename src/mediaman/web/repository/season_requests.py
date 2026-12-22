@@ -1,37 +1,78 @@
-"""What stands against asking for a season of a show Sonarr tracks, and the record of one asked for."""
+"""What stands against asking for a season of a tracked show, and the record of one asked for."""
 
 from __future__ import annotations
 
 import json
 import sqlite3
 from collections.abc import Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 from mediaman.domain.downloads.notifications import record_download_notification
+from mediaman.domain.engine.api import Title
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import DeletedMedia, redownload_tokens
 from mediaman.web.repository.watch_library import scanned_library_ids
 
 Refusal = Literal["leaving", "removed"]
 
-# The seasons of a show by any id Plex gave it, or by its name when it gave none.
+# The library's rows surely of the show: by any id Plex gave it, or in the engine's folder for it.
+_SURELY = (
+    "tvdb_id = :tvdb OR tmdb_id = :tmdb OR last_tvdb_id = :tvdb OR last_tmdb_id = :tmdb"
+    " OR (:folder != '' AND (file_path = :folder"
+    " OR substr(file_path, 1, length(:folder) + 1) = :folder || '/'))"
+)
+# The seasons of a show: those, and by name those Plex gave no id. Two shows of one name are
+# told apart by their years, when more than one apart.
 _OF_SHOW = (
-    "season_number IS NOT NULL AND (tvdb_id = :tvdb OR tmdb_id = :tmdb"
-    " OR last_tvdb_id = :tvdb OR last_tmdb_id = :tmdb"
+    f"season_number IS NOT NULL AND ({_SURELY}"
     " OR (COALESCE(tvdb_id, tmdb_id, last_tvdb_id, last_tmdb_id) IS NULL"
-    " AND show_title = :title COLLATE NOCASE))"
+    " AND show_title COLLATE NOCASE IN (SELECT value FROM json_each(:titles))"
+    " AND (:year IS NULL OR year IS NULL OR abs(year - :year) <= 1)))"
 )
 
 
 @dataclass(frozen=True, slots=True)
 class ShowIds:
+    """A show as mediaman's own rows may know it; made by show_ids."""
+
     tmdb_id: int | None
     tvdb_id: int | None
-    title: str
+    titles: tuple[str, ...]
+    year: int | None = None
+    folder: str = ""
 
     def params(self) -> dict[str, int | str | None]:
-        return {"tmdb": self.tmdb_id, "tvdb": self.tvdb_id, "title": self.title}
+        return {
+            "tmdb": self.tmdb_id,
+            "tvdb": self.tvdb_id,
+            "titles": json.dumps(self.titles),
+            "year": self.year,
+            "folder": self.folder,
+        }
+
+
+def show_ids(
+    conn: sqlite3.Connection,
+    tmdb_id: int | None,
+    tvdb_id: int | None,
+    tracked: Title | None,
+    *names: str,
+) -> ShowIds:
+    """The show under *names*, the engine's name for it and the library's own: a row with no
+    id is found by name, and Plex's may not be the engine's. Never pass a name a browser sent."""
+    show = ShowIds(tmdb_id, tvdb_id, names)
+    if tracked is not None:
+        show = ShowIds(tmdb_id, tvdb_id, (*names, tracked.name), tracked.year, tracked.folder)
+    # rationale: the interpolated condition is a fixed string; every value is bound
+    rows = conn.execute(  # nosec B608
+        f"SELECT show_title FROM media_items WHERE season_number IS NOT NULL AND ({_SURELY})"
+        " AND show_title IS NOT NULL"
+        " UNION SELECT title FROM deleted_media WHERE media_type != 'movie'"
+        " AND (tvdb_id = :tvdb OR tmdb_id = :tmdb)",
+        show.params(),
+    )
+    return replace(show, titles=(*show.titles, *(row[0] for row in rows)))
 
 
 def library_seasons(conn: sqlite3.Connection, show: ShowIds) -> set[int]:
@@ -92,7 +133,8 @@ def _last_deletions(conn: sqlite3.Connection, show: ShowIds) -> dict[int | None,
     rows = conn.execute(
         "SELECT season_number, MAX(audit_id) FROM deleted_media WHERE media_type != 'movie'"
         " AND (tvdb_id = :tvdb OR tmdb_id = :tmdb"
-        " OR (tvdb_id IS NULL AND tmdb_id IS NULL AND title = :title COLLATE NOCASE))"
+        " OR (tvdb_id IS NULL AND tmdb_id IS NULL"
+        " AND title COLLATE NOCASE IN (SELECT value FROM json_each(:titles))))"
         " GROUP BY season_number",
         show.params(),
     ).fetchall()
@@ -132,7 +174,7 @@ def _removals(
 
 def _downloaded_since(conn: sqlite3.Connection, show: ShowIds, number: int, audit_id: int) -> bool:
     tokens = redownload_tokens(
-        DeletedMedia(audit_id, "tv_season", show.tmdb_id, show.tvdb_id, number, show.title)
+        DeletedMedia(audit_id, "tv_season", show.tmdb_id, show.tvdb_id, number, "")
     )
     # rationale: only "?" placeholders are interpolated; every value is bound
     found = conn.execute(  # nosec B608
@@ -153,17 +195,15 @@ def record_season(
     email: str | None,
     added: bool,
     was_removed: bool,
-    started: Collection[int] = (),
 ) -> Refusal | None:
     """Record the season *actor* asked for, or answer which deletion of it has begun since: one
-    recorded as asked for after its deletion would be left monitored by that. One scheduled for
+    recorded as asked for after its deletion would be left wanted by that. One scheduled for
     deletion meanwhile is as if it had been after.
 
-    The download is audited when they *added* it, with the seasons *started* by it, and else when
-    it has no line yet since it was last deleted: one added whose answer, or line, was lost. It is
-    named by its show's id and its number, as a re-download is, so a deletion of another season
-    of the show is not taken for one asked for again. *was_removed* says that the season had been
-    deleted when it was asked for.
+    The download is audited when they *added* it, and else when it has no line yet since it was
+    last deleted: one added whose answer, or line, was lost. It is named by its show's id and its
+    number, as a re-download is, so a deletion of another season of the show is not taken for one
+    asked for again. *was_removed* says that the season had been deleted when it was asked for.
     """
     with conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -173,13 +213,9 @@ def record_season(
             return "removed"
         latest = _last_deletions(conn, show)
         deleted = max(latest.get(number, 0), latest.get(None, 0))
-        detail = f"Added season {number} of '{title}' to Sonarr by {actor}"
-        if started:
-            detail += "; the show was unmonitored, so this also started season " + ", ".join(
-                str(n) for n in sorted(started)
-            )
+        detail = f"Added season {number} of '{title}' by {actor}"
         if not added:
-            detail = f"Asked for season {number} of '{title}' by {actor}; Sonarr had it monitored"
+            detail = f"Asked for season {number} of '{title}' by {actor}; it was wanted already"
         if added or not _downloaded_since(conn, show, number, deleted):
             log_audit(conn, f"tvdb:{show.tvdb_id}:s{number}", "downloaded", detail, actor=actor)
         record_download_notification(
@@ -194,30 +230,3 @@ def record_season(
             username=actor,
         )
     return None
-
-
-def record_started(
-    conn: sqlite3.Connection,
-    show: ShowIds,
-    *,
-    title: str,
-    number: int,
-    actor: str,
-    started: Collection[int],
-    certain: bool,
-) -> None:
-    """Record the seasons that started though the one *actor* asked for was not added: the show
-    was monitored for it, and could not be put back. Not *certain*, they only may have."""
-    names = ", ".join(str(n) for n in sorted(started))
-    with conn:
-        log_audit(
-            conn,
-            f"show:{show.tvdb_id}",
-            "downloaded",
-            f"Started season {names} of '{title}' in Sonarr by {actor}; "
-            f"season {number} was not added, but the show was monitored for it"
-            if certain
-            else f"May have started season {names} of '{title}' in Sonarr by {actor}; "
-            f"season {number} was not added, and whether the show was monitored for it is not known",
-            actor=actor,
-        )

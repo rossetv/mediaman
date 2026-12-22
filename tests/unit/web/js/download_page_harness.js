@@ -170,6 +170,15 @@ const SCENARIOS = {
     const second = await press(p);
     return { first, failed, second, done: seen(p), to: p.postedTo, polls: p.asked };
   },
+  // A download somebody stops while the page follows it.
+  async stopped() {
+    const p = page();
+    p.start();
+    p.payload = { state: 'searching' };
+    await press(p);
+    await p.poll({ state: 'stopped', progress: 0 });
+    return { ...seen(p), polling: !!p.tick };
+  },
   // A press, then the polls of a whole download.
   async run() {
     const p = page();
@@ -197,21 +206,22 @@ const SCENARIOS = {
     out.ready = seen(p);
     return out;
   },
+  async partly() {
+    const p = page();
+    p.start();
+    p.payload = { state: 'searching' };
+    await press(p);
+    await p.poll({ ...READY, ready_note: '9 of 10 episodes are ready' });
+    p.later();
+    return seen(p);
+  },
   async attention() {
     const p = page();
     p.start();
     await settle();
     await press(p);
-    await p.poll({ state: 'needs_attention', progress: 100, eta: '', ...JSON.parse(process.argv[3] || '{}') });
+    await p.poll({ state: 'needs_attention', progress: 100, eta: '' });
     return { ...seen(p), held: p.act().querySelector('.share-steps').classList.contains('is-held') };
-  },
-  async finding() {
-    const p = page();
-    p.start();
-    await settle();
-    await press(p);
-    await p.poll({ state: 'finding_copy', progress: 0, eta: '' });
-    return seen(p);
   },
   async eta() {
     const p = page();

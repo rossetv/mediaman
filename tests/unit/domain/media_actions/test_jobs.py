@@ -2,104 +2,107 @@
 
 from __future__ import annotations
 
-import sqlite3
-from datetime import date
+from datetime import date, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
+from mediaman.domain.downloads import queue as dl_queue
 from mediaman.domain.downloads import requested
-from mediaman.domain.downloads.abandon import AbandonResult
 from mediaman.domain.downloads.queue import VIEWER_OUTAGE
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import EngineError, QueueStatus, Release, TitleKey
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.media_actions import jobs
 from mediaman.domain.media_actions.jobs import JobError
 from mediaman.shared.time import now_utc
 from tests.helpers.factories import insert_admin_user
 
 KEY = "k" * 64
-
-
-def _movie(**over):
-    item = {
-        "id": "radarr:Dune#7",
-        "title": "Dune",
-        "media_type": "movie",
-        "kind": "movie",
-        "tmdb_id": 7,
-        "arr_id": 42,
-        "state": "searching",
-        "abandon_visible": True,
-        "progress": 0,
-    }
-    return {**item, **over}
-
-
-def _other():
-    return _movie(id="radarr:Tenet#9", title="Tenet", tmdb_id=9, arr_id=43)
-
-
-def _payload(*items, outage=""):
-    return {
-        "hero": None,
-        "queue": list(items),
-        "upcoming": [],
-        "recent": [],
-        "outage": outage,
-        "subtitle": "",
-        "rate": None,
-    }
+DUNE, TENET, SHOW = TitleKey("movie", 7), TitleKey("movie", 9), TitleKey("tv", 5)
 
 
 @pytest.fixture(autouse=True)
 def _no_services():
-    with (
-        patch.object(jobs.catalog, "held_arr_view", return_value=None),
-        patch.object(jobs, "known_year", return_value=2021),
-        patch.object(jobs, "drop_arr_cache"),
-    ):
+    with patch.object(jobs, "known_year", return_value=2021):
         yield
+
+
+@pytest.fixture
+def engine(monkeypatch):
+    """The engine on, searching for Dune and Tenet long enough that Abandon is offered."""
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    fake = FakeEngine(now=now_utc() - timedelta(hours=11))
+    fake.know_movie(DUNE.tmdb_id, "Dune", year=2021)
+    fake.know_movie(TENET.tmdb_id, "Tenet", year=2020)
+    fake.add_title(DUNE)
+    fake.add_title(TENET)
+    monkeypatch.setattr(current, "_published", [fake])
+    dl_queue._reset_previous_queue()
+    yield fake
+    dl_queue._reset_previous_queue()
 
 
 @pytest.fixture
 def people(conn):
     insert_admin_user(conn, username="root", role="admin")
     insert_admin_user(conn, username="amy", role="viewer")
-    requested.record(conn, "amy", "movie", 7, now_utc())
+    requested.record(conn, "amy", "movie", DUNE.tmdb_id, now_utc())
 
 
-def _built(*items):
-    return patch.object(
-        jobs, "build_downloads_response", side_effect=lambda *a, **k: _payload(*items)
+def _ref(conn, title="Dune"):
+    items = jobs.queue(conn, KEY, user="root", role="admin")["items"]
+    return next(i["job_ref"] for i in items if i["title"] == title)
+
+
+def _wanted(engine, key):
+    return engine.states([key])[key].status.value
+
+
+def _download(engine):
+    engine.offer(Release(DUNE, "g", 1, "Indexer A", "Dune.1080p", "1080p", 1000, 1))
+    engine.run_searches()
+    return next(q.ref for q in engine.queue() if q.status is not QueueStatus.SEARCHING)
+
+
+def _audits(conn):
+    return conn.execute(
+        "SELECT actor FROM audit_log WHERE action = 'download_cancelled'"
+    ).fetchall()
+
+
+def _outage(monkeypatch, line):
+    real = jobs.build_downloads_response
+    monkeypatch.setattr(
+        jobs, "build_downloads_response", lambda *a, **k: {**real(*a, **k), "outage": line}
     )
 
 
-def test_an_admin_sees_every_download_with_a_job_ref_and_a_viewer_only_their_own(conn, people):
-    with _built(_movie(), _other()):
-        admin = jobs.queue(conn, KEY, user="root", role="admin")
-        viewer = jobs.queue(conn, KEY, user="amy", role="viewer")
+def test_an_admin_sees_every_download_with_a_job_ref_and_a_viewer_only_their_own(
+    conn, people, engine
+):
+    admin = jobs.queue(conn, KEY, user="root", role="admin")
+    viewer = jobs.queue(conn, KEY, user="amy", role="viewer")
 
-    assert [i["title"] for i in admin["items"]] == ["Dune", "Tenet"]
+    assert sorted(i["title"] for i in admin["items"]) == ["Dune", "Tenet"]
     assert all(str(i["job_ref"]).startswith("job_") for i in admin["items"])
-    assert admin["items"][0]["asked_by"] == ["amy"]
+    assert next(i for i in admin["items"] if i["title"] == "Dune")["asked_by"] == ["amy"]
     assert [i["title"] for i in viewer["items"]] == ["Dune"]
     assert viewer["items"][0]["job_ref"] is None
     assert viewer["items"][0]["year"] == 2021
 
 
 def test_a_viewer_is_told_only_that_downloads_are_unavailable_and_an_admin_what_is_down(
-    conn, people
+    conn, people, engine, monkeypatch
 ):
-    with patch.object(
-        jobs,
-        "build_downloads_response",
-        side_effect=lambda *a, **k: _payload(_movie(), outage="Radarr is not answering"),
-    ):
-        admin = jobs.queue(conn, KEY, user="root", role="admin")
-        viewer = jobs.queue(conn, KEY, user="amy", role="viewer")
+    _outage(monkeypatch, "The download client is not answering")
 
-    assert admin["outage"] == "Radarr is not answering"
-    assert viewer["outage"] == VIEWER_OUTAGE and "Radarr" not in str(viewer)
+    admin = jobs.queue(conn, KEY, user="root", role="admin")
+    viewer = jobs.queue(conn, KEY, user="amy", role="viewer")
+
+    assert admin["outage"] == "The download client is not answering"
+    assert viewer["outage"] == VIEWER_OUTAGE
 
 
 def test_a_viewer_cannot_cancel_preview_or_retry(conn, people):
@@ -115,247 +118,163 @@ def test_a_viewer_cannot_cancel_preview_or_retry(conn, people):
     assert caught.value.code == "not_allowed"
 
 
-def _ref(conn, item=None):
-    with _built(item or _movie()):
-        return jobs.queue(conn, KEY, user="root", role="admin")["items"][0]["job_ref"]
+def test_a_cancel_stops_wanting_the_film_and_writes_an_audit_row_naming_who(conn, people, engine):
+    result = jobs.cancel(conn, KEY, _ref(conn), user="root", role="admin", via="claude")
+
+    assert result == {"kind": "movie", "succeeded": [0], "failed": []}
+    assert [q.key for q in engine.queue()] == [TENET]
+    assert [r["actor"] for r in _audits(conn)] == ["root"]
 
 
-def test_a_cancel_unmonitors_the_film_and_writes_an_audit_row_naming_who(conn, people):
+def test_a_cancel_of_a_stuck_series_stops_wanting_its_stuck_seasons(conn, people, engine):
+    past = [date(2025, 1, 1)]
+    engine.know_show(SHOW.tmdb_id, "Salt Road", tvdb_id=50, seasons={1: past, 2: past})
+    engine.add_title(SHOW)
+    engine.advance(timedelta(minutes=1))
+
+    result = jobs.cancel(conn, KEY, _ref(conn, "Salt Road"), user="root", role="admin", via="x")
+
+    assert result["succeeded"] == [1, 2]
+    assert all(not s.wanted for s in engine.states([SHOW])[SHOW].seasons)
+
+
+def test_a_cancel_refuses_what_started_downloading_and_touches_nothing(conn, people, engine):
     ref = _ref(conn)
-    with (
-        _built(_movie()),
-        patch.object(
-            jobs,
-            "abandon_movie",
-            return_value=AbandonResult(kind="movie", succeeded=[0], dl_id="radarr:Dune#7"),
-        ) as abandon,
-    ):
-        done = jobs.cancel(conn, KEY, ref, user="root", role="admin", via="claude")
+    _download(engine)
 
-    assert abandon.call_args.kwargs["arr_id"] == 42
-    assert done["succeeded"] == [0]
-    row = conn.execute("SELECT actor, action, detail FROM audit_log").fetchone()
-    assert (row["actor"], row["action"]) == ("root", "download_cancelled")
-    assert "Dune" in row["detail"] and "claude" in row["detail"]
+    with pytest.raises(JobError) as caught:
+        jobs.cancel(conn, KEY, ref, user="root", role="admin", via="x")
+
+    assert caught.value.code in ("gone", "not_cancellable")
+    assert DUNE in {q.key for q in engine.queue()}
 
 
-def test_a_cancel_of_a_stuck_series_unmonitors_its_stuck_seasons(conn, people):
-    show = _movie(
-        id="sonarr:Show",
-        title="Show",
-        media_type="tv",
-        kind="series",
-        arr_id=5,
-        stuck_seasons=[{"number": 1}, {"number": 3}],
-    )
-    ref = _ref(conn, show)
-    with (
-        _built(show),
-        patch.object(
-            jobs, "abandon_seasons", return_value=AbandonResult(kind="series", succeeded=[1, 3])
-        ) as abandon,
-    ):
-        jobs.cancel(conn, KEY, ref, user="root", role="admin", via="web")
-    assert abandon.call_args.kwargs["season_numbers"] == [1, 3]
-
-
-def test_a_cancel_refuses_what_started_downloading_and_touches_nothing(conn, people):
+def test_a_cancel_of_a_job_that_is_gone_is_refused(conn, people, engine):
     ref = _ref(conn)
-    moved = _movie(abandon_visible=False, state="downloading")
-    with (
-        _built(moved),
-        patch.object(jobs, "abandon_movie") as abandon,
-        pytest.raises(JobError) as caught,
-    ):
-        jobs.cancel(conn, KEY, ref, user="root", role="admin", via="web")
-    assert caught.value.code == "not_cancellable"
-    abandon.assert_not_called()
-    assert conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0] == 0
+    engine.set_wanted(DUNE, False)
 
+    with pytest.raises(JobError) as caught:
+        jobs.cancel(conn, KEY, ref, user="root", role="admin", via="x")
 
-def test_a_cancel_of_a_job_that_is_gone_is_refused(conn, people):
-    ref = _ref(conn)
-    with _built(_other()), pytest.raises(JobError) as caught:
-        jobs.cancel(conn, KEY, ref, user="root", role="admin", via="web")
     assert caught.value.code == "gone"
 
 
-def test_a_failed_cancel_raises_and_writes_no_audit_row(conn, people):
+def test_a_cancel_the_engine_failed_raises_and_writes_no_audit_row(
+    conn, people, engine, monkeypatch
+):
     ref = _ref(conn)
-    with (
-        _built(_movie()),
-        patch.object(jobs, "abandon_movie", return_value=AbandonResult(kind="movie", failed=[0])),
-        pytest.raises(JobError) as caught,
-    ):
-        jobs.cancel(conn, KEY, ref, user="root", role="admin", via="web")
+
+    def fail(*_a, **_k):
+        raise EngineError("no")
+
+    monkeypatch.setattr(engine, "set_wanted", fail)
+    with pytest.raises(JobError) as caught:
+        jobs.cancel(conn, KEY, ref, user="root", role="admin", via="x")
+
     assert caught.value.code == "failed"
-    assert conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0] == 0
+    assert _audits(conn) == []
 
 
-def test_the_preview_digest_changes_when_the_state_it_was_read_in_changes(conn, people):
+def test_the_preview_digest_changes_when_the_state_it_was_read_in_changes(conn, people, engine):
     ref = _ref(conn)
-    with _built(_movie()):
-        first = jobs.cancel_preview(conn, KEY, ref, user="root", role="admin")
-        same = jobs.cancel_preview(conn, KEY, ref, user="root", role="admin")
-    with _built(_movie(state="upcoming")):
-        changed = jobs.cancel_preview(conn, KEY, ref, user="root", role="admin")
-    assert first["digest"] == same["digest"] != changed["digest"]
-    assert first["title"] == "Dune"
+    seen = jobs.cancel_preview(conn, KEY, ref, user="root", role="admin")["digest"]
+    again = jobs.cancel_preview(conn, KEY, ref, user="root", role="admin")["digest"]
+    assert seen == again
+    with patch.object(jobs, "_stuck_seasons", return_value=[1]):
+        item = jobs._lookup(conn, KEY, ref)
+        assert jobs._digest(item, [1]) != jobs._digest(item, [])
 
 
-def test_a_retry_tries_a_stopped_download_again_and_resumes_a_paused_one(conn, people):
-    stuck = _movie(state="needs_attention", retry_key="radarr:7")
-    ref = _ref(conn, stuck)
-    with _built(stuck), patch.object(jobs, "try_again", return_value=True) as again:
-        assert jobs.retry(conn, ref, user="root", role="admin", via="web", secret_key=KEY) == {
-            "action": "retried"
-        }
-    again.assert_called_once_with(conn, "radarr:7")
-
-    paused = _movie(state="paused", paused_ids=[5, 6])
-    client = SimpleNamespace(resume_groups=lambda ids: resumed.extend(ids))
-    resumed: list[int] = []
-    with _built(paused), patch.object(jobs, "build_nzbget_from_db", return_value=client):
-        done = jobs.retry(conn, ref, user="root", role="admin", via="web", secret_key=KEY)
-    assert done == {"action": "resumed"} and resumed == [5, 6]
-
-
-def test_resuming_without_nzbget_set_up_is_unavailable_not_invalid(conn, people):
-    paused = _movie(state="paused", paused_ids=[5])
-    ref = _ref(conn, paused)
-    with (
-        _built(paused),
-        patch.object(jobs, "build_nzbget_from_db", return_value=None),
-        pytest.raises(JobError) as caught,
-    ):
-        jobs.retry(conn, ref, user="root", role="admin", via="web", secret_key=KEY)
-    assert caught.value.code == "unavailable"
-
-
-def test_a_retry_that_mediaman_had_not_stopped_on_is_refused(conn, people):
-    stuck = _movie(state="needs_attention", retry_key="radarr:7")
-    ref = _ref(conn, stuck)
-    with (
-        _built(stuck),
-        patch.object(jobs, "try_again", return_value=False),
-        pytest.raises(JobError) as caught,
-    ):
-        jobs.retry(conn, ref, user="root", role="admin", via="web", secret_key=KEY)
-    assert caught.value.code == "not_retryable"
-
-
-def test_a_cancel_runs_its_before_step_only_once_every_check_has_passed(conn, people):
+def test_a_cancel_with_the_digest_of_a_changed_state_is_refused_and_touches_nothing(
+    conn, people, engine
+):
     ref = _ref(conn)
-    spent = []
-    done = AbandonResult(kind="movie", succeeded=[0], dl_id="radarr:Dune#7")
 
-    with (
-        _built(_movie()),
-        patch.object(jobs, "abandon_movie", return_value=done) as abandon,
-    ):
-        digest = jobs.cancel_preview(conn, KEY, ref, user="root", role="admin")["digest"]
-        refusals = [
-            _built(_movie(state="stuck")),  # no longer in the state the preview saw
-            _built(_other()),  # no longer in the queue
-            _built(_movie(abandon_visible=False, state="downloading")),  # started downloading
-        ]
-        for build in refusals:
-            with build, pytest.raises(JobError):
-                jobs.cancel(
-                    conn,
-                    KEY,
-                    ref,
-                    user="root",
-                    role="admin",
-                    via="claude",
-                    digest=str(digest),
-                    before=lambda: spent.append(1),
-                )
-        assert spent == [] and abandon.call_count == 0
+    with pytest.raises(JobError) as caught:
+        jobs.cancel(conn, KEY, ref, user="root", role="admin", via="x", digest="stale")
 
+    assert caught.value.code == "changed"
+    assert DUNE in {q.key for q in engine.queue()}
+
+
+def test_a_cancel_with_the_digest_it_was_previewed_in_goes_through(conn, people, engine):
+    ref = _ref(conn)
+    digest = jobs.cancel_preview(conn, KEY, ref, user="root", role="admin")["digest"]
+
+    jobs.cancel(conn, KEY, ref, user="root", role="admin", via="x", digest=digest)
+
+    assert DUNE not in {q.key for q in engine.queue()}
+
+
+def test_a_web_cancel_writes_no_audit_row(conn, people, engine):
+    jobs.cancel(conn, KEY, _ref(conn), user="root", role="admin", via="web")
+
+    assert _audits(conn) == []
+
+
+def test_a_cancel_whose_audit_row_cannot_be_written_still_succeeds(conn, people, engine):
+    ref = _ref(conn)
+    with patch.object(jobs, "record_cancel", side_effect=OSError("disk")):
+        done = jobs.cancel(conn, KEY, ref, user="root", role="admin", via="x")
+
+    assert done["kind"] == "movie"
+
+
+def test_a_cancel_runs_its_before_step_only_once_every_check_has_passed(conn, people, engine):
+    spent: list[int] = []
+    ref = _ref(conn)
+
+    with pytest.raises(JobError):
         jobs.cancel(
             conn,
             KEY,
             ref,
             user="root",
             role="admin",
-            via="claude",
-            digest=str(digest),
-            before=lambda: spent.append(abandon.call_count),
+            via="x",
+            digest="stale",
+            before=lambda: spent.append(1),
         )
-    assert spent == [0] and abandon.call_count == 1
+    assert spent == []
+
+    jobs.cancel(conn, KEY, ref, user="root", role="admin", via="x", before=lambda: spent.append(1))
+    assert spent == [1]
 
 
-def test_a_stuck_series_with_no_season_left_refuses_before_the_before_step(conn, people):
-    show = _movie(id="sonarr:Show", title="Show", kind="series", arr_id=5, stuck_seasons=[])
-    ref = _ref(conn, show)
-    spent = []
-    with _built(show), pytest.raises(JobError) as caught:
-        jobs.cancel(
-            conn, KEY, ref, user="root", role="admin", via="claude", before=lambda: spent.append(1)
-        )
-    assert caught.value.code == "invalid" and spent == []
-
-
-def test_a_cancel_drops_the_held_queue_so_the_next_page_read_builds_it_again(conn, people):
+def test_a_cancel_drops_the_held_queue_so_the_next_page_read_builds_it_again(conn, people, engine):
     ref = _ref(conn)
     before = jobs.built_generation()
-    with (
-        _built(_movie()),
-        patch.object(
-            jobs,
-            "abandon_movie",
-            return_value=AbandonResult(kind="movie", succeeded=[0], dl_id="radarr:Dune#7"),
-        ),
-    ):
-        jobs.cancel(conn, KEY, ref, user="root", role="admin", via="claude")
 
-    assert jobs.built_generation() == before + 1
+    jobs.cancel(conn, KEY, ref, user="root", role="admin", via="x")
+
+    assert jobs.built_generation() > before
 
 
-def test_a_cancel_the_service_failed_still_drops_the_held_queue(conn, people):
-    ref = _ref(conn)
+def test_a_retry_fetches_another_copy_of_a_held_download_and_resumes_a_paused_one(
+    conn, people, engine
+):
+    ref = _download(engine)
+    job = _ref(conn)
+    engine.pause(ref)
     before = jobs.built_generation()
-    failed = AbandonResult(kind="movie", failed=[0], dl_id="radarr:Dune#7")
-    with (
-        _built(_movie()),
-        patch.object(jobs, "abandon_movie", return_value=failed),
-        pytest.raises(JobError),
-    ):
-        jobs.cancel(conn, KEY, ref, user="root", role="admin", via="claude")
 
-    assert jobs.built_generation() == before + 1
+    done = jobs.retry(conn, job, user="root", role="admin", via="x", secret_key=KEY)
 
-
-def test_a_retry_marks_the_item_pending_and_drops_the_held_queue(conn, people, monkeypatch):
-    monkeypatch.setattr(jobs, "_RETRY_PENDING", {})
-    stuck = _movie(state="needs_attention", retry_key="radarr:7")
-    ref = _ref(conn, stuck)
-    before = jobs.built_generation()
-    with _built(stuck), patch.object(jobs, "try_again", return_value=True):
-        jobs.retry(conn, ref, user="root", role="admin", via="claude", secret_key=KEY)
-
-    assert jobs.built_generation() == before + 1
-    items = [dict(stuck)]
-    jobs.mark_retry_pending(items, complete=False)
-    assert items[0]["retry_pending"] is True
+    assert done == {"action": "resumed"} and jobs.built_generation() > before
+    engine.hold(ref, "broken")
+    job = _ref(conn)
+    assert jobs.retry(conn, job, user="root", role="admin", via="x", secret_key=KEY) == {
+        "action": "retried"
+    }
 
 
-def test_resuming_a_paused_download_drops_the_held_queue_whether_or_not_it_took(conn, people):
-    paused = _movie(state="paused", paused_ids=[5])
-    ref = _ref(conn, paused)
-    before = jobs.built_generation()
-    client = SimpleNamespace(resume_groups=lambda ids: None)
-    with _built(paused), patch.object(jobs, "build_nzbget_from_db", return_value=client):
-        jobs.retry(conn, ref, user="root", role="admin", via="claude", secret_key=KEY)
-    assert jobs.built_generation() == before + 1
-    with (
-        _built(paused),
-        patch.object(jobs, "build_nzbget_from_db", return_value=None),
-        pytest.raises(JobError),
-    ):
-        jobs.retry(conn, ref, user="root", role="admin", via="claude", secret_key=KEY)
-    assert jobs.built_generation() == before + 2
+def test_a_retry_of_a_download_that_needs_nobody_is_refused(conn, people, engine):
+    _download(engine)
+
+    with pytest.raises(JobError) as caught:
+        jobs.retry(conn, _ref(conn), user="root", role="admin", via="x", secret_key=KEY)
+
+    assert caught.value.code == "not_retryable"
 
 
 def test_coming_up_shows_a_viewer_only_what_they_asked_for(conn, people):
@@ -379,59 +298,6 @@ def test_coming_up_shows_a_viewer_only_what_they_asked_for(conn, people):
 
 @pytest.mark.parametrize("ref", ["job_MQ", "job_bnVsbA", "job_!!!", "job_", "", "job_WzEsMl0"])
 def test_a_malformed_job_ref_is_refused_as_invalid_not_crashed(conn, people, ref):
-    with _built(_movie()), pytest.raises(JobError) as caught:
+    with pytest.raises(JobError) as caught:
         jobs.cancel_preview(conn, KEY, ref, user="root", role="admin")
     assert caught.value.code == "invalid"
-
-
-def test_a_cancel_with_the_digest_of_a_changed_state_is_refused_and_touches_nothing(conn, people):
-    ref = _ref(conn)
-    with _built(_movie()):
-        digest = jobs.cancel_preview(conn, KEY, ref, user="root", role="admin")["digest"]
-    with (
-        _built(_movie(state="stuck")),
-        patch.object(jobs, "abandon_movie") as abandon,
-        pytest.raises(JobError) as caught,
-    ):
-        jobs.cancel(conn, KEY, ref, user="root", role="admin", via="claude", digest=digest)
-    assert caught.value.code == "changed"
-    abandon.assert_not_called()
-
-
-def test_a_cancel_with_the_digest_it_was_previewed_in_goes_through(conn, people):
-    ref = _ref(conn)
-    with _built(_movie()):
-        digest = jobs.cancel_preview(conn, KEY, ref, user="root", role="admin")["digest"]
-    with (
-        _built(_movie()),
-        patch.object(
-            jobs, "abandon_movie", return_value=AbandonResult(kind="movie", succeeded=[0])
-        ),
-    ):
-        done = jobs.cancel(conn, KEY, ref, user="root", role="admin", via="claude", digest=digest)
-    assert done["succeeded"] == [0]
-
-
-def test_a_web_cancel_writes_no_audit_row(conn, people):
-    ref = _ref(conn)
-    with (
-        _built(_movie()),
-        patch.object(
-            jobs, "abandon_movie", return_value=AbandonResult(kind="movie", succeeded=[0])
-        ),
-    ):
-        jobs.cancel(conn, KEY, ref, user="root", role="admin", via="web")
-    assert conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0] == 0
-
-
-def test_a_cancel_whose_audit_row_cannot_be_written_still_succeeds(conn, people):
-    ref = _ref(conn)
-    with (
-        _built(_movie()),
-        patch.object(
-            jobs, "abandon_movie", return_value=AbandonResult(kind="movie", succeeded=[0])
-        ),
-        patch.object(jobs, "log_audit", side_effect=sqlite3.OperationalError("locked")),
-    ):
-        done = jobs.cancel(conn, KEY, ref, user="root", role="admin", via="claude")
-    assert done["succeeded"] == [0]

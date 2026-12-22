@@ -470,7 +470,7 @@
   var admin = !!pop && pop.hasAttribute('data-admin');
   var dropPopDrag = popPanel ? dragShut(pop.querySelector('.dl-pop__grab'), popPanel, popOpen, function () { closePop(true); }) : function () {};
   var READY_MS = 10000; // how long the chip says one is ready
-  var COMING = ['downloading', 'almost_ready', 'queued', 'needs_attention', 'finding_copy'];
+  var COMING = ['downloading', 'almost_ready', 'queued', 'needs_attention'];
   var LOOKING = ['searching', 'stuck'];
   var before = null; // key -> whether it was ready to play, as the last answer had it
   var moment = null; // the one just ready, while the chip says so
@@ -620,7 +620,7 @@
     if (kind === 'ready') words = moment.title + ' is ready to watch';
     else if (kind === 'dl') {
       // Each part is said apart: what downloads, with its share, what imports, what waits its
-      // turn and what Radarr or Sonarr will not import.
+      // turn and what will not import.
       var parts = [];
       // [the group, how it is said first, after another, of several after another, of several first]
       [
@@ -628,8 +628,6 @@
         [going.filter(importing), 'Importing {}', '{} is importing', '{} are importing'],
         [going.filter(function (item) { return item.state === 'queued'; }),
           'Waiting to download {}', '{} is waiting to download', '{} are waiting to download'],
-        [going.filter(function (item) { return item.state === 'finding_copy'; }),
-          'Finding another copy of {}', 'finding another copy of {}', 'finding other copies of {}', 'Finding other copies of {}'],
         [going.filter(function (item) { return item.state === 'needs_attention'; }), null, '{} needs attention', '{} need attention']
       ].forEach(function (g) {
         var list = g[0];

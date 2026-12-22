@@ -2,49 +2,46 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock
+from datetime import UTC, datetime
 
 import pytest
-import requests
 from fastapi import HTTPException
 
-from mediaman.domain.downloads.queue import (
-    _reset_previous_queue,
-    build_downloads_response,
-)
+from mediaman.domain.downloads.queue import _reset_previous_queue, build_downloads_response
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import EngineError, Release, TitleKey
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.web.routes.downloads import _lookup_dl_item
 
 KEY = "k" * 64
 
 
 @pytest.fixture
-def radarr(monkeypatch):
+def engine(monkeypatch):
     _reset_previous_queue()
-    client, sonarr = MagicMock(), MagicMock()
-    client.get_queue.return_value = [
-        {
-            "title": "Dune.2021.1080p",
-            "size": 100,
-            "sizeleft": 70,
-            "status": "downloading",
-            "movie": {"title": "Dune"},
-        }
-    ]
-    sonarr.get_queue.return_value = []
-    client.get_movies.return_value = []
-    sonarr.get_series.return_value = []
-    monkeypatch.setattr("mediaman.domain.acquisition.build.build_radarr_from_db", lambda *a: client)
-    monkeypatch.setattr("mediaman.domain.acquisition.build.build_sonarr_from_db", lambda *a: sonarr)
-    monkeypatch.setattr("mediaman.domain.downloads.queue.build_nzbget_from_db", lambda *a: None)
-    yield client
+    fake = FakeEngine(now=datetime.now(UTC))
+    title = TitleKey("movie", 1)
+    fake.know_movie(1, "Dune", year=2021)
+    fake.add_title(title)
+    fake.offer(Release(title, "g", 1, "Indexer A", "Dune.1080p", "1080p", 1000, 1))
+    fake.run_searches()
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [fake])
+    yield fake
     _reset_previous_queue()
 
 
-def test_a_lookup_that_leads_to_an_action_refuses_when_its_service_just_failed(conn, radarr):
-    shown = build_downloads_response(conn, KEY)["hero"]["id"]
-    radarr.get_queue.side_effect = requests.ConnectionError("down")
+def test_a_lookup_that_leads_to_an_action_refuses_when_the_engine_just_failed(
+    conn, engine, monkeypatch
+):
+    shown = build_downloads_response(conn)["hero"]["id"]
+
+    def fail(*_a, **_k):
+        raise EngineError("down")
+
+    monkeypatch.setattr(engine, "queue", fail)
 
     with pytest.raises(HTTPException) as caught:
-        _lookup_dl_item(conn, KEY, shown)
+        _lookup_dl_item(conn, shown)
 
     assert caught.value.status_code == 503

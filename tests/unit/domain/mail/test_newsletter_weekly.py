@@ -258,38 +258,3 @@ class TestLibraryAndTrending:
 
         assert [c.title for c in cards] == ["T10", "T11", "T12", "T13"]
         assert cards[0].url == f"{_BASE_URL}/show/t10-tmdb10"
-
-    def test_a_calendar_that_will_not_answer_makes_no_episode_new(self):
-        from mediaman.domain.mail.newsletter.personal import read_calendar
-
-        class _Down:
-            def get_calendar(self, start, end):
-                raise ConnectionError("down")
-
-        assert read_calendar(_Down(), _SINCE, _NOW) == {}
-
-    def test_the_calendar_keeps_what_came_out_in_the_window(self):
-        from mediaman.domain.mail.newsletter.personal import Aired, read_calendar
-
-        class _Sonarr:
-            def get_calendar(self, start, end):
-                return [
-                    {
-                        "series": {"tvdbId": 7, "tmdbId": 70},
-                        "seasonNumber": 2,
-                        "episodeNumber": 3,
-                        "title": "Glaze",
-                        "airDateUtc": (_NOW - timedelta(days=1)).isoformat(),
-                    },
-                    {
-                        "series": {"tvdbId": 8},
-                        "seasonNumber": 1,
-                        "episodeNumber": 1,
-                        "airDateUtc": (_NOW + timedelta(days=3)).isoformat(),
-                    },
-                ]
-
-        got = read_calendar(_Sonarr(), _SINCE, _NOW)
-
-        aired = Aired((_NOW - timedelta(days=1)).date(), "Glaze")
-        assert got == {("tvdb", 7, 2, 3): aired, ("tmdb", 70, 2, 3): aired}

@@ -1,7 +1,8 @@
 /**
  * setup.js — the first-time setup at /setup: one step on show, the step in the address
  * (/setup/plex) so Back and Forward work, each step saved on Continue with only its own keys,
- * Skip for now on the optional ones, then All set.
+ * Skip for now on the optional ones, then All set. The Downloads step saves the download client,
+ * as Settings → Download clients does.
  *
  * With no users yet the welcome step takes the setup code from the log and the account step
  * makes the first admin; the server says first whether setup may start from here at all. Once
@@ -14,9 +15,10 @@
  * Radarr go to the server once, for that job only, and are never kept in the page or saved.
  *
  * Exposes MM.setup.checkWords(svc, answer, typed), MM.setup.baseUrl(text),
- * MM.setup.testBody(svc, read), MM.setup.parse(text), MM.setup.importBody(read),
+ * MM.setup.testBody(svc, read), MM.setup.clientBody(read, client, anime),
+ * MM.setup.clientWords(results), MM.setup.parse(text), MM.setup.importBody(read),
  * MM.setup.importWords(code, paths) and MM.setup.importPhase(phase, done, total): what a
- * check's answer, a web address, a service's typed fields and an import's words come to,
+ * check's answer, a web address, the typed fields and an import's words come to,
  * without the page. MM.setup.watcher(ask) is the polling both the Plex sign-in and an import use.
  *
  * Requires: core/api.js (MM.api), core/dom.js (MM.dom), core/reauth.js (MM.reauth) and
@@ -28,10 +30,7 @@
   window.MM = window.MM || {};
 
   var APPS = {
-    plex: { name: 'Plex', key: 'token', where: 'Copy it again from Plex Web: Get Info → View XML.' },
-    radarr: { name: 'Radarr', key: 'API key', where: 'Copy it again from Settings → General.' },
-    sonarr: { name: 'Sonarr', key: 'API key', where: 'Copy it again from Settings → General.' },
-    nzbget: { name: 'NZBGet', key: 'user name and password', where: 'Check them in NZBGet, Settings → Security.' }
+    plex: { name: 'Plex', key: 'token', where: 'Copy it again from Plex Web: Get Info → View XML.' }
   };
   var MAIL_NAMES = { mailgun: 'Mailgun', ses: 'Amazon SES', smtp: 'SMTP' };
   /* What each provider needs before it can check or save; the rest of its fields are optional. */
@@ -45,12 +44,8 @@
     ses: MAIL_NEEDS.ses,
     smtp: ['smtp_host', 'smtp_port', 'smtp_security', 'smtp_from_address', 'smtp_username', 'smtp_password']
   };
-  var APP_KEYS = {
-    plex: ['plex_url', 'plex_token'],
-    radarr: ['radarr_url', 'radarr_api_key'],
-    sonarr: ['sonarr_url', 'sonarr_api_key'],
-    nzbget: ['nzbget_url', 'nzbget_username', 'nzbget_password']
-  };
+  var APP_KEYS = { plex: ['plex_url', 'plex_token'] };
+  var SWITCHED_OFF = 'Downloads are switched off on this server. You can skip this.';
   var URL_REFUSED = ['invalid_url', 'ssrf_blocked', 'url_too_long', 'ssrf_refused'];
   var CANT_USE = 'mediaman can’t use that address. Use http:// or https:// and the machine’s name or IP.';
   var OFFLINE = 'Couldn’t reach mediaman. Check your connection and try again.';
@@ -115,10 +110,7 @@
     var app = APPS[svc];
     var a = parse(typed[svc + '_url']);
     var where = a.host ? a.host + ':' + a.port : 'that address';
-    if (answer && answer.ok === true) {
-      if (svc === 'plex') return { ok: true, text: 'Connected to ' + (answer.name || 'Plex'), sub: plexVersion(answer.version) };
-      return { ok: true, text: 'Connected to ' + app.name };
-    }
+    if (answer && answer.ok === true) return { ok: true, text: 'Connected to ' + (answer.name || 'Plex'), sub: plexVersion(answer.version) };
     var err = answer || {};
     var code = String(err.error || '');
     if (err.status === 429) return fail(WAIT, 'wait');
@@ -173,6 +165,35 @@
     var http = /^other: HTTP (\d+)/.exec(code);
     if (http) return fail(name + ' answered with an error (HTTP ' + http[1] + '). Check the settings, then try again.');
     return fail('The check didn’t work. Check the fields above, then try again.');
+  }
+
+  /* What the Downloads step sends for the download client, or null when the saved one already
+     holds what is typed. `client` is the saved one, if any; `anime` whether there is an anime
+     folder. A blank password is left out, so the saved one is kept. A new client is given the
+     categories releases are sent in. */
+  function clientBody(read, client, anime) {
+    var body = { url: String(read('client_url') || '').trim(), username: String(read('client_username') || '').trim() };
+    var password = String(read('client_password') || '').trim();
+    if (password) body.password = password;
+    if (client) {
+      if (!client.enabled) body.enabled = true;
+      else if (!password && body.url === client.url && body.username === client.username) return null;
+      return body;
+    }
+    body.kind = 'nzbget';
+    body.name = 'NZBGet';
+    body.category_movie = 'mm-movies';
+    body.category_tv = 'mm-tv';
+    if (anime) body.category_anime = 'mm-anime';
+    return body;
+  }
+
+  /* What the saved client's test comes to: {ok, tone, lines}, the problems and warnings alone. */
+  function clientWords(results) {
+    var bad = (results || []).filter(function (r) { return r.level !== 'ok'; });
+    var problem = bad.some(function (r) { return r.level === 'problem'; });
+    if (!bad.length) return { ok: true, lines: ['Saved. Connected to NZBGet'] };
+    return { ok: !problem, tone: problem ? 'bad' : 'wait', lines: ['Saved.'].concat(bad.map(function (r) { return r.text; })) };
   }
 
   /* The web address: its form only, never resolved. */
@@ -252,8 +273,9 @@
       var url = String(read('src-' + app + '-url') || '').trim(), key = String(read('src-' + app + '-key') || '').trim();
       if (!url && !key) return;
       typed += 1;
-      if (!url && !problem) problem = { id: 'src-' + app + '-url', text: 'Enter the address of ' + APPS[app].name + '.' };
-      else if (!key && !problem) problem = { id: 'src-' + app + '-key', text: 'Enter ' + APPS[app].name + '’s API key. You’ll find it in ' + APPS[app].name + ', under Settings → General.' };
+      var name = app === 'sonarr' ? 'Sonarr' : 'Radarr';
+      if (!url && !problem) problem = { id: 'src-' + app + '-url', text: 'Enter the address of ' + name + '.' };
+      else if (!key && !problem) problem = { id: 'src-' + app + '-key', text: 'Enter ' + name + '’s API key. You’ll find it in ' + name + ', under Settings → General.' };
       else body[app] = { url: url, key: key };
     });
     if (!typed) problem = { id: 'src-sonarr-url', text: 'Fill in Sonarr, Radarr or both.' };
@@ -298,7 +320,7 @@
   }
 
   MM.setup = {
-    checkWords: checkWords, baseUrl: baseUrl, testBody: testBody, parse: parse,
+    checkWords: checkWords, baseUrl: baseUrl, testBody: testBody, clientBody: clientBody, clientWords: clientWords, parse: parse,
     importBody: importBody, importWords: importWords, importError: importError, importPhase: importPhase, missingRoots: missingRoots,
     watcher: watcher
   };
@@ -326,8 +348,8 @@
   var S = {
     code: '', hasUsers: false, done: {}, skipped: [], saved: {},
     plex: null, server: '', version: '', libs: [], chosen: {}, libsState: 'new',
-    apps: {}, mail: 'mailgun', mailRes: null,
-    src: { view: 'choose', flow: '', kind: '', job: '', state: '', summary: null, done: false, poll: null, rows: null, stopping: null, asked: false, retry: '' }
+    client: null, clientRead: null, clientRes: null, mail: 'mailgun', mailRes: null,
+    src: { view: 'choose', flow: '', kind: '', job: '', state: '', summary: null, done: false, poll: null, rows: null, stopping: null, asked: false, retry: '', empty: false }
   };
 
   function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
@@ -397,15 +419,12 @@
     if (!btn) return;
     var lbl = $('.btn-label', btn);
     if (!lbl.getAttribute('data-base')) lbl.setAttribute('data-base', lbl.textContent);
-    var text = single ? 'Save' : lbl.getAttribute('data-base'), can = true;
+    /* The library step on its own has nothing to save: the import saved what it brought. */
+    var text = single ? (name === 'source' ? 'Done' : 'Save') : lbl.getAttribute('data-base'), can = true;
     if (name === 'plex') can = Boolean(S.plex);
     if (name === 'libraries') can = S.libsState === 'ready' && chosenIds().length > 0;
     if (name === 'source') can = S.src.done || Boolean(S.sourceMarker);
-    if (name === 'apps') {
-      var filled = appsFilled();
-      can = filled.length > 0;
-      if (filled.some(function (a) { return S.apps[a] === 'err'; })) text = 'Save anyway';
-    }
+    if (name === 'apps') can = Boolean(val('client_url').trim());
     if (name === 'email') { can = mailFilled(); if (S.mailRes === 'err') text = 'Save anyway'; }
     btn.disabled = !can;
     lbl.textContent = text;
@@ -415,6 +434,7 @@
     if (name === 'libraries' && S.libsState !== 'ready' && S.libsState !== 'loading') loadLibs();
     if (name === 'plex') plexEnter();
     if (name === 'source') srcEnter();
+    if (name === 'apps') clientEnter();
     if (name === 'done') {
       renderDone();
       MM.api.get('/api/settings').then(function (saved) { S.saved = saved || S.saved; renderDone(); }, function () {});
@@ -987,6 +1007,7 @@
   /* ── Step 4: bring your library ── */
   var src = S.src;
   var KINDS = [['movie', 'Films'], ['tv', 'TV shows'], ['anime', 'Anime']];
+  var FOLDER_EXAMPLES = { movie: '/media/films', tv: '/media/tv', anime: '/media/anime' };
   var WAITING = ['paused', 'needs_password', 'limit', 'offline', 'busy'];
 
   function srcSay(t) { if (cur === stepEl('source')) say(t); }
@@ -1034,6 +1055,10 @@
     $('#src-plex').hidden = view !== 'plex';
     $('#src-lede').hidden = view !== 'choose';
     if (view !== 'choose') srcTmdbShow();
+    /* The Plex folders serve adopting and starting empty, which reads no token. */
+    $$('[data-adopt]', stepEl('source')).forEach(function (el) { el.hidden = src.empty; });
+    $$('[data-empty]', stepEl('source')).forEach(function (el) { el.hidden = !src.empty; });
+    $('#src-tmdb').hidden = src.empty;
     srcRender();
   }
 
@@ -1101,6 +1126,7 @@
         (partialN > partial.length ? '<li class="su-more">and ' + (partialN - partial.length).toLocaleString('en-GB') + ' more</li>' : '') + '</ul></details>';
     }
     var notes = sum.notes || [], notesMore = (sum.notes_total || notes.length) - notes.length;
+    if (done && arr) html += '<p class="su-fine">Now stop Sonarr and Radarr, or they download again what mediaman deletes.</p>';
     notes.forEach(function (n) { html += '<p class="su-fine">' + esc(n) + '</p>'; });
     if (notesMore > 0) html += '<p class="su-fine">and ' + notesMore.toLocaleString('en-GB') + ' more ' + (notesMore === 1 ? 'note' : 'notes') + '</p>';
     if (none) html += '<div class="su-res-acts"><button type="button" class="su-link" id="src-back">' + (src.flow === 'plex' ? 'Back to choose another folder' : 'Back') + '</button></div>';
@@ -1358,30 +1384,36 @@
 
   function srcPick(which) {
     srcFailClear();
-    if (which === 'empty') { srcEmpty(); return; }
-    src.flow = which;
-    srcView(which);
-    if (which === 'plex') { srcPlexLoad(); $('#src-plex-h').focus({ preventScroll: true }); }
+    src.empty = which === 'empty';
+    src.flow = src.empty ? 'plex' : which;
+    srcView(src.flow);
+    if (src.flow === 'plex') { srcPlexLoad(); $('#src-plex-h').focus({ preventScroll: true }); }
     else $('#src-sonarr-url').focus({ preventScroll: true });
   }
 
   function srcOther() {
-    var from = src.view;
+    var from = src.empty ? 'empty' : src.view;
     srcFailClear();
     srcView('choose');
     $('.su-src-card[data-src="' + from + '"]').focus({ preventScroll: true });
   }
 
-  function srcEmpty() {
-    var form = stepEl('source');
-    busy(form, true);
-    MM.reauth.run(function () { return MM.api.post('/api/setup/import/empty', {}); }, REAUTH).then(function () {
-      busy(form, false);
+  /* Start empty: the folders are set up and nothing is brought in. */
+  function srcEmpty(choices) {
+    var box = $('#src-plex .su-check'), btn = $('.su-check-btn', box);
+    if (box.classList.contains('is-busy')) return;
+    function over() { box.classList.remove('is-busy'); btn.removeAttribute('aria-disabled'); }
+    box.classList.add('is-busy');
+    btn.setAttribute('aria-disabled', 'true');
+    srcFailClear();
+    MM.reauth.run(function () { return MM.api.post('/api/setup/import/empty', { choices: choices }); }, REAUTH).then(function () {
+      over();
       saved('source');
     }, function (err) {
-      busy(form, false);
+      over();
       var code = errCode(err);
-      srcFail(code, '', null, WAITING.indexOf(code) >= 0 ? '' : 'Couldn’t save your choice. Try again.');
+      srcFail(code, '', null, code === 'bad_choice' ? importError(code, err)
+        : WAITING.indexOf(code) >= 0 ? '' : 'Couldn’t save your folders. Try again.');
     });
   }
 
@@ -1446,7 +1478,7 @@
       var options = KINDS.map(function (k) { return '<option value="' + k[0] + '"' + (k[0] === r.kind ? ' selected' : '') + '>' + k[1] + '</option>'; }).join('');
       return '<li class="su-plib" data-i="' + i + '"><div class="su-plib-hd"><b>' + esc(r.title) + '</b><span class="su-plib-mark">' + mark + '</span></div>' +
         '<div class="su-plib-f"><div class="login-field"><label for="plib-k-' + i + '">Holds</label><select class="su-sel" id="plib-k-' + i + '">' + options + '</select></div>' +
-        '<div class="login-field"><label for="plib-f-' + i + '">Folder</label><div class="login-box"><input id="plib-f-' + i + '" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="/media/films" value="' + esc(r.folder) + '"></div></div></div></li>';
+        '<div class="login-field"><label for="plib-f-' + i + '">Folder</label><div class="login-box"><input id="plib-f-' + i + '" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="' + FOLDER_EXAMPLES[r.kind] + '" value="' + esc(r.folder) + '"></div></div></div></li>';
     }).join('');
     srcPlexReady();
   }
@@ -1461,7 +1493,10 @@
 
   function srcPlexEdit(t) {
     var li = t.closest('.su-plib'), row = src.rows[Number(li.getAttribute('data-i'))];
-    if (t.matches('select')) row.kind = t.value;
+    if (t.matches('select')) {
+      row.kind = t.value;
+      $('input', li).placeholder = FOLDER_EXAMPLES[row.kind];
+    }
     else {
       row.folder = t.value;
       row.present = null;
@@ -1472,19 +1507,20 @@
 
   function srcPlexRun() {
     var choices = (src.rows || []).map(function (r) { return { plex_library: r.id, kind: r.kind, folder: r.folder.trim() }; });
-    srcStart($('#src-plex .su-check'), '/api/setup/import/plex', { choices: choices }, 'plex');
+    if (src.empty) srcEmpty(choices);
+    else srcStart($('#src-plex .su-check'), '/api/setup/import/plex', { choices: choices }, 'plex');
   }
 
   /* ── Checks: the shared Check button and its one line of answer ── */
   function check(svc) {
+    if (svc === 'nzbget') { checkClient(); return; }
     var box = $('.su-check[data-svc="' + svc + '"]'), res = $('.su-res', box), btn = $('.su-check-btn', box);
     if (box.classList.contains('is-busy')) return;
     var typed = testBody(svc, val);
     var need = svc === 'email' ? MAIL_NEEDS[typed.mail_provider].filter(function (k) { return !typed[k]; })
-      : [svc + '_url'].concat(svc === 'nzbget' ? [] : [APP_KEYS[svc][1]]).filter(function (k) { return !typed[k]; });
+      : APP_KEYS[svc].filter(function (k) { return !typed[k]; });
     if (need.length) {
       answer(svc, fail(svc === 'email' ? 'Fill in the fields above first, then check.'
-        : svc === 'nzbget' ? 'Enter the address first, then check.'
         : 'Enter the address and ' + APPS[svc].key + ' first, then check.', 'wait'), true);
       var first = document.getElementById(need[0]);
       if (first) first.focus();
@@ -1515,8 +1551,7 @@
     var r = out.ok ? 'ok' : out.tone === 'wait' ? null : 'err';
     if (!early) say(out.text);
     if (svc === 'plex') { S.plex = out.ok ? 'manual' : null; refreshNext('plex'); }
-    else if (svc === 'email') { S.mailRes = r; refreshNext('email'); }
-    else { S.apps[svc] = r; appState(svc); refreshNext('apps'); }
+    else { S.mailRes = r; refreshNext('email'); }
   }
 
   function clearAnswer(svc) {
@@ -1524,7 +1559,7 @@
     if (res) res.innerHTML = '';
     if (svc === 'plex') { if (S.plex === 'manual') S.plex = null; }
     else if (svc === 'email') S.mailRes = null;
-    else if (APPS[svc]) { delete S.apps[svc]; appState(svc); }
+    else if (svc === 'nzbget') { S.clientRes = null; clientState(); }
   }
 
   /* The live hint under an address: amber for localhost before Check is pressed. */
@@ -1542,28 +1577,138 @@
     if (box) box.classList.toggle('is-warn', local);
   }
 
-  /* ── Step 4: download apps ── */
-  function appsFilled() { return ['radarr', 'sonarr', 'nzbget'].filter(function (a) { return val(a + '_url').trim(); }); }
+  /* ── Step 4: the download client, saved as Settings → Download clients saves it ── */
 
-  function appState(a) {
-    var el = $('.su-app[data-app="' + a + '"] .su-state'), st = S.apps[a];
-    el.setAttribute('data-state', st === 'ok' ? 'ok' : st === 'err' ? 'err' : 'none');
-    el.innerHTML = st === 'ok' ? TICK + 'Connected' : st === 'err' ? 'Not connected' : '';
+  /* The saved client, the one switched on if there is one; asked once. */
+  function readClient() {
+    if (!S.clientRead) {
+      S.clientRead = MM.api.get('/api/engine/clients').then(function (r) {
+        var list = (r && r.clients) || [];
+        S.client = list.filter(function (c) { return c.enabled; })[0] || list[0] || null;
+      });
+      S.clientRead.catch(function () { S.clientRead = null; });
+    }
+    return S.clientRead;
   }
 
-  function fold(row, open) {
-    row.classList.toggle('is-collapsed', !open);
-    $('.intg-card-bd', row).hidden = !open;
-    $('.intg-fold', row).setAttribute('aria-expanded', String(open));
+  function clientEnter() {
+    readClient().then(function () {
+      var c = S.client;
+      if (!c) return;
+      if (!$('#client_url').value) { $('#client_url').value = c.url; $('#client_username').value = c.username; }
+      clientKept();
+      refreshNext('apps');
+    }, function (err) {
+      if (err && err.status === 404) stepMsg(stepEl('apps'), SWITCHED_OFF, 'wait');
+    });
+  }
+
+  function clientKept() {
+    if (S.client && S.client.has_password) $('#client_password').placeholder = 'Saved';
+  }
+
+  /* Adds the client or changes the saved one; resolves once the server holds what is typed. */
+  function saveClient() {
+    return readClient().then(function () {
+      var roots = S.client ? Promise.resolve([]) : MM.api.get('/api/engine/roots').then(function (r) { return (r && r.roots) || []; });
+      return roots.then(function (list) {
+        var body = clientBody(val, S.client, list.some(function (f) { return f.kind === 'anime'; }));
+        if (!body) return null;
+        return MM.reauth.run(function () {
+          return S.client ? MM.api.put('/api/engine/clients/' + S.client.id, body) : MM.api.post('/api/engine/clients', body);
+        }, REAUTH);
+      });
+    }).then(function (got) {
+      if (got) S.client = got.client;
+      $('#client_password').value = '';
+      clientKept();
+      S.done.apps = true;
+    });
+  }
+
+  /* Why the client was not saved, in words; a refused field is marked. */
+  function clientRefused(err) {
+    var detail = err && err.data && Array.isArray(err.data.detail) ? err.data.detail : [];
+    var field = detail.map(function (d) { return d && d.loc && d.loc[d.loc.length - 1]; })
+      .filter(function (k) { return k === 'url' || k === 'username' || k === 'password'; })[0];
+    if (field) {
+      var input = document.getElementById('client_' + field);
+      markField(input, field === 'url' ? CANT_USE : 'mediaman can’t use that ' + (field === 'username' ? 'user name' : 'password') + '. Leave out spaces at either end and line breaks.');
+      input.focus();
+      return '';
+    }
+    var code = err && err.error;
+    if (err && err.status === 404) return SWITCHED_OFF;
+    if (code === 'network_error') return OFFLINE;
+    if (code === 'reauth_cancelled') return 'Not saved: saving needs your password.';
+    if (err && err.status === 429) return WAIT;
+    return code === 'invalid' && err.message ? err.message : 'Couldn’t save the download client. Try again.';
+  }
+
+  function clientState() {
+    var el = $('.su-app[data-app="nzbget"] .su-state'), st = S.clientRes;
+    el.setAttribute('data-state', st || 'none');
+    el.innerHTML = st === 'ok' ? TICK + 'Connected' : st === 'err' ? 'Needs a look' : '';
+  }
+
+  function clientAnswer(out) {
+    var res = $('.su-check[data-svc="nzbget"] .su-res');
+    var text = out.lines.map(esc).join('<br>');
+    res.innerHTML = out.ok && !out.tone
+      ? '<span class="su-ok">' + TICK + '<span>' + text + '</span></span>'
+      : '<div class="login-msg' + (out.tone === 'wait' ? ' is-wait' : '') + '">' + (out.tone === 'wait' ? CLOCK : BANG) + '<span>' + text + '</span></div>';
+    say(out.lines.join(' '));
+  }
+
+  /* Saves what is typed, then runs the saved client's test. */
+  function checkClient() {
+    var box = $('.su-check[data-svc="nzbget"]'), btn = $('.su-check-btn', box);
+    if (box.classList.contains('is-busy')) return;
+    if (!val('client_url').trim()) {
+      clientAnswer({ ok: false, tone: 'wait', lines: ['Enter the address first, then check.'] });
+      $('#client_url').focus();
+      return;
+    }
+    box.classList.add('is-busy');
+    btn.setAttribute('aria-disabled', 'true');
+    $('.su-res', box).innerHTML = '';
+    say('Checking…');
+    function done(state, out) {
+      box.classList.remove('is-busy');
+      btn.removeAttribute('aria-disabled');
+      S.clientRes = state;
+      clientState();
+      if (out) clientAnswer(out);
+    }
+    saveClient().then(function () {
+      return MM.api.post('/api/engine/clients/' + S.client.id + '/test').then(function (got) {
+        return got.results;
+      }, function (err) {
+        if (err && err.data && err.data.error === 'test_failed') return err.data.results;
+        throw err;
+      }).then(function (results) {
+        var out = clientWords(results);
+        done(out.ok ? 'ok' : 'err', out);
+      }, function (err) {
+        done(null, { ok: false, tone: 'wait', lines: ['Saved, but the check didn’t run. ' + (err && err.status === 429 ? WAIT : 'Try again.')] });
+      });
+    }, function (err) {
+      var why = clientRefused(err);
+      done('err', why ? { ok: false, tone: 'bad', lines: [why] } : null);
+    });
   }
 
   function saveApps(form) {
-    var body = {};
-    appsFilled().forEach(function (a) {
-      var typed = testBody(a, val);
-      Object.keys(typed).forEach(function (k) { body[k] = typed[k]; });
+    busy(form, true);
+    stepMsg(form, '');
+    saveClient().then(function () {
+      busy(form, false);
+      saved('apps');
+    }, function (err) {
+      busy(form, false);
+      var why = clientRefused(err);
+      if (why) stepMsg(form, why, 'bad');
     });
-    save(form, 'apps', body);
   }
 
   /* ── Step 5: email ── */
@@ -1589,7 +1734,6 @@
   /* ── Step 7: All set ── */
   function renderDone() {
     var s = S.saved;
-    var apps = ['radarr', 'sonarr', 'nzbget'].filter(function (a) { return s[a + '_url']; }).map(function (a) { return APPS[a].name; });
     var libIds = Array.isArray(s.plex_libraries) ? s.plex_libraries.map(String) : [];
     var libNames = S.libs.filter(function (l) { return libIds.indexOf(String(l.id)) >= 0; }).map(function (l) { return l.title; });
     var mail = s.mail_provider || 'mailgun';
@@ -1598,7 +1742,7 @@
     var rows = [
       { id: 'plex', tile: 'gy-plex', logo: 'logo-plex', name: 'Plex', on: [S.server, plexHost].filter(Boolean).join(' · '), why: 'Plays and looks after your library.', tag: 'Connected' },
       { id: 'libraries', ico: 'i-film', name: 'Libraries', on: libNames.length ? list(libNames) : libIds.length + (libIds.length === 1 ? ' library' : ' libraries'), why: 'Which libraries mediaman looks after.', tag: libIds.length + ' chosen' },
-      { id: 'apps', tile: 'gy-radarr', logo: 'logo-radarr', name: 'Download apps', on: list(apps), why: 'Lets people ask for films and shows.', tag: 'Connected' },
+      { id: 'apps', tile: 'gy-nzbget', logo: 'logo-nzbget', name: 'Downloads', on: 'NZBGet', why: 'Lets people ask for films and shows.', tag: 'Connected' },
       { id: 'email', tile: mail === 'mailgun' ? 'gy-mailgun' : 'gy-email', logo: mail === 'mailgun' ? 'logo-mailgun' : 'logo-email', name: 'Email', on: 'Sends with ' + MAIL_NAMES[mail], why: 'The weekly email, and a note when a download is ready.', tag: 'Connected' },
       { id: 'address', ico: 'i-globe', name: 'Web address', on: s.base_url || '', why: 'Links in emails and on TVs point here.', tag: 'Saved' }
     ];
@@ -1646,7 +1790,7 @@
     });
   }
 
-  /* The offer comes once, between Libraries and Apps, as the server sends a plain /setup: until it is answered. */
+  /* The offer comes once, between Libraries and Downloads, as the server sends a plain /setup: until it is answered. */
   function progressNext() {
     var next = S.next || 'done';
     return ORDER.indexOf(next) > ORDER.indexOf('source') && !S.sourceMarker ? 'source' : next;
@@ -1769,11 +1913,7 @@
 
     card.addEventListener('click', function (e) {
       var t = e.target.closest('button');
-      if (!t) {
-        var hd = e.target.closest('[data-fold]');
-        if (hd) { var row = hd.closest('.intg-card'); fold(row, row.classList.contains('is-collapsed')); }
-        return;
-      }
+      if (!t) return;
       var step = cur && cur.getAttribute('data-step');
       if (t.matches('[data-back]')) go(ORDER[ORDER.indexOf(step) - 1]);
       else if (t.matches('[data-skip]')) { if (!cur.hasAttribute('data-busy')) skip(step); }
@@ -1802,7 +1942,6 @@
       else if (t.matches('[role="radio"]')) choose(t.closest('[role="radiogroup"]'), t);
       else if (t.id === 'su-copy') copy(t);
       else if (t.matches('.pwd-eye')) eye(t);
-      else if (t.matches('.intg-fold')) { var c = t.closest('.intg-card'); fold(c, c.classList.contains('is-collapsed')); }
     });
 
     /* Arrow keys move along a group of choices, as in any radio group. */

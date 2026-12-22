@@ -916,7 +916,7 @@
     try { return !!JSON.parse(node ? node.textContent : '{}').is_admin; } catch (e) { return false; }
   })();
 
-  /* Whether a film, or a show, can be downloaded here: Radarr gets the one, Sonarr the other. */
+  /* Whether a film, or a show, can be downloaded here. */
   var canDownload = (function () {
     var node = document.getElementById('watch-page-data');
     try { return (JSON.parse(node ? node.textContent : '{}') || {}).can_download || {}; } catch (e) { return {}; }
@@ -949,7 +949,7 @@
     if (!d.download) return null;
     var state = stateOf(p);
     if (state) return pill(state);
-    if (d.sonarr_tracked) return pill('Already added');
+    if (d.show_tracked) return pill('Already added');
     var seasons = wanted(d);
     if (seasons && !seasons.length) return pill('Ready to watch');
     if (!d.download.request) return null;
@@ -964,6 +964,7 @@
   function stateOf(p) {
     var dl = p.data.download;
     if (dl.state === 'needs_attention') return window.MM.downloading.label.needs_attention;
+    if (dl.state === 'waiting_for_space') return window.MM.downloading.label.waiting_for_space;
     if (window.MM.downloading.importing(dl.state, dl.pct)) return 'Importing';
     if (dl.state === 'downloading') return 'Downloading' + (typeof dl.pct === 'number' ? ' ' + dl.pct + '%' : '');
     // Of a show partly there, whose card says Ready to watch too, the rest may be there to download.

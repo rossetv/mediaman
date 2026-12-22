@@ -3,9 +3,8 @@
 This module holds the keep and library-list routes plus the _KEEP_LIMITER
 singleton. The redownload and delete routes live in the .redownload and .delete
 submodules, whose sub-routers are mounted here. Delete-intent durability helpers
-come from mediaman.web.repository.delete_intents. Names that tests patch
-(build_radarr_from_db, build_sonarr_from_db, the *_LIMITER singletons) are
-re-exported here so tests can patch them at this path.
+come from mediaman.web.repository.delete_intents. Names that tests reach
+(the *_LIMITER singletons) are re-exported here.
 """
 
 from __future__ import annotations
@@ -15,7 +14,6 @@ import logging
 from fastapi import APIRouter, Depends, Form, Query
 from fastapi.responses import JSONResponse
 
-from mediaman.domain.acquisition.build import build_radarr_from_db, build_sonarr_from_db
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.media_actions.keep import KeepRefused, keep_item
@@ -72,7 +70,7 @@ router.include_router(_delete_router)
 
 
 # Per-admin cap on keep/unkeep toggles.  These are cheap DB writes with no
-# downstream Arr round-trip, so a generous burst cap is fine: 60 per minute
+# downstream round-trip, so a generous burst cap is fine: 60 per minute
 # / 500 per day per actor.
 _KEEP_LIMITER = RateLimiter(
     max_attempts=60,
@@ -171,8 +169,6 @@ __all__ = [
     "api_media_delete",
     "api_media_keep",
     "api_media_redownload",
-    "build_radarr_from_db",
-    "build_sonarr_from_db",
     "reconcile_pending_delete_intents",
     "router",
 ]

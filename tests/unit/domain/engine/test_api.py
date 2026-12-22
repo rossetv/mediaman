@@ -274,6 +274,8 @@ class LiveWorld:
 
     def _library_setup(self) -> None:
         stamp = NOW.isoformat()
+        # The ids below are the ones the two a new database starts with would hold.
+        self.conn.execute("DELETE FROM engine_quality_profiles")
         for profile_id, name, kind in (
             (1, "Films", "movie"),
             (2, "Shows", "tv"),
@@ -1558,3 +1560,27 @@ def test_the_blocklist_lists_the_newest_refusal_first(world):
         _film("second").name,
         _film("first").name,
     ]
+
+
+@pytest.mark.parametrize(
+    ("season", "filed", "stopped", "active", "status"),
+    [
+        (1, False, (1, 2), False, TitleStatus.NOT_WANTED),
+        (1, True, (2,), False, TitleStatus.IN_LIBRARY),
+        # Its second episode is still to air, so it stays active.
+        (2, False, (1,), True, TitleStatus.QUEUED),
+    ],
+)
+def test_a_season_stopped_with_nothing_more_to_come_stays_wanted_and_is_not_active(
+    world, season, filed, stopped, active, status
+):
+    engine, driver = world
+    engine.add_title(SHOW, frozenset({season}))
+    if filed:
+        driver.finish(_grabbed(engine, driver, _pack(season, [1], "e1")))
+
+    engine.set_episodes_wanted(SHOW, frozenset(_episodes(season, *stopped)), False)
+
+    state = engine.states([SHOW])[SHOW]
+    found = next(s for s in state.seasons if s.number == season)
+    assert (found.wanted, found.active, found.missing, state.status) == (True, active, 0, status)

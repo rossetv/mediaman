@@ -122,7 +122,7 @@ class TestLogin:
     def test_a_login_that_gets_in_nowhere_is_one_problem_not_three(self):
         c = StubNzbget()
         down = DownloadClientError(
-            "NZBGet call 'version' failed: HTTP 0 from nzb.test/jsonrpc: refused by SSRF guard"
+            "NZBGet call 'version' failed: no answer from nzb.test/jsonrpc: refused by SSRF guard"
         )
         c.broken.update(version=down, history=down, remove=down, categories=down, keep_history=down)
         results = run(c, {"mm-tv": "/library/tv"})

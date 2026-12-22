@@ -1359,3 +1359,10 @@ class TestSecretRedaction:
         with pytest.raises(SafeHTTPError) as e:
             SafeHTTPClient().get(url, retry=False, redact=["SECRET-TOKEN"])
         assert "SECRET-TOKEN" not in f"{e.value!s} {e.value.url} {e.value.body_snippet}"
+
+
+@pytest.mark.parametrize(("status", "said"), [(0, "no answer from"), (503, "HTTP 503 from")])
+def test_an_error_gives_a_status_only_to_a_request_that_was_answered(status, said):
+    error = SafeHTTPError(status, "what went wrong", "http://indexer.test/api?apikey=k")
+
+    assert str(error) == f"{said} indexer.test/api: what went wrong"

@@ -11,9 +11,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import TitleKey
 from mediaman.domain.library import catalog as catalog
-from mediaman.domain.library.catalog import _arr, _library
+from mediaman.domain.library.catalog import _library
 from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.domain.media_actions.requests import _added_detail
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.platform.storage import disk_cache
 from mediaman.shared.deleted_media import record_deleted_media
@@ -31,7 +34,8 @@ from tests.helpers.factories import (
     insert_scheduled_action,
     insert_settings,
 )
-from tests.unit.web.watch.test_watch_catalog_api import FakeArr
+from tests.unit.web.test_history_view import _describe
+from tests.unit.web.watch.test_watch_catalog_api import Downloads
 
 NOW = now_utc().replace(microsecond=0)
 ADDRESS = "aoife@example.com"
@@ -52,32 +56,23 @@ class _NoTmdb:
 
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
-    catalog.invalidate()
     monkeypatch.setattr(_library, "_tvdb", {})
     monkeypatch.setattr(_library, "_held", {})
     monkeypatch.setattr(asked, "_shown", {})
     monkeypatch.setattr(asked_api, "_LIMITER", RateLimiter(60, 60, key="actor"))
     monkeypatch.setattr(TmdbClient, "from_db", classmethod(lambda *_a, **_k: _NoTmdb()))
-    yield
-    catalog.invalidate()
 
 
 @pytest.fixture
-def radarr(monkeypatch):
-    fake = FakeArr()
-    monkeypatch.setattr(_arr.arr_build, "build_radarr_from_db", lambda *_a: fake)
+def engine(monkeypatch):
+    fake = Downloads()
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [fake])
     return fake
 
 
 @pytest.fixture
-def sonarr(monkeypatch):
-    fake = FakeArr()
-    monkeypatch.setattr(_arr.arr_build, "build_sonarr_from_db", lambda *_a: fake)
-    return fake
-
-
-@pytest.fixture
-def client_of(app_factory, conn, radarr, sonarr):
+def client_of(app_factory, conn, engine):
     insert_settings(conn, plex_libraries='["1"]')
     app = app_factory(asked_api.router, conn=conn)
 
@@ -179,8 +174,8 @@ def _ask(conn, title, tmdb_id=None, *, by="aoife", email=ADDRESS, at=None, **fie
     )
 
 
-def _audit(conn, title, *, by="aoife", to="Radarr", at=None, actor_id=None):
-    detail = f"Added '{title}' to {to} by {by}" if to else f"Downloaded '{title}'"
+def _audit(conn, title, *, by="aoife", to="Radarr", at=None, actor_id=None, detail=None):
+    detail = detail or (f"Added '{title}' to {to} by {by}" if to else f"Downloaded '{title}'")
     conn.execute(
         "INSERT INTO audit_log (media_item_id, action, detail, created_at, actor, actor_id)"
         " VALUES (:title, 'downloaded', :detail, :at, :by,"
@@ -208,10 +203,6 @@ def _delete(conn, title, tmdb_id, at, *, media_type="movie", tvdb_id=None):
         title=title,
     )
     conn.commit()
-
-
-def _waited(tmdb_id, title, **fields):
-    return {"tmdbId": tmdb_id, "title": title, "monitored": True, "hasFile": False, **fields}
 
 
 class TestWhose:
@@ -257,22 +248,12 @@ class TestWhose:
 
         assert said == {"Salt": ("tmdb-movie-10", 2), "Reef": ("tmdb-movie-11", 1)}
 
-    def test_a_request_with_no_email_is_found_by_who_was_signed_in(self, aoife, conn, radarr):
+    def test_a_request_with_no_email_is_found_by_who_was_signed_in(self, aoife, conn):
         _film(conn, "101", "Glass House")
         _audit(conn, "Glass House")
         _audit(conn, "Far Shore")
-        radarr.movies = [_waited(12, "Far Shore", isAvailable=True)]
 
         assert _titles(aoife) == ["Glass House", "Far Shore"]
-
-    def test_a_name_two_titles_share_is_left_out(self, aoife, conn, radarr):
-        _film(conn, "101", "Dune")
-        _film(conn, "102", "Dune")
-        radarr.movies = [_waited(n, "Far Shore", isAvailable=True) for n in (12, 13)]
-        _audit(conn, "Dune")
-        _audit(conn, "Far Shore")
-
-        assert _titles(aoife) == []
 
     def test_an_emailed_link_is_that_of_the_account_with_the_address(self, aoife, conn):
         _film(conn, "101", "Glass House", 11)
@@ -527,104 +508,38 @@ class TestWatched:
 
 
 class TestOnItsWay:
-    @pytest.mark.parametrize(
-        ("waits_for", "day"),
-        [("released", 100), ("inCinemas", 10), ("announced", 10), (None, 10)],
-    )
-    def test_a_film_comes_on_the_date_radarr_waits_for(self, aoife, conn, radarr, waits_for, day):
-        dates = {
-            key: (NOW + timedelta(days=days)).isoformat()
-            for key, days in (("inCinemas", 10), ("digitalRelease", 100), ("physicalRelease", 130))
-        }
-        radarr.movies = [
-            _waited(11, "Glass House", isAvailable=False, minimumAvailability=waits_for, **dates)
-        ]
-        _ask(conn, "Glass House", 11)
-
-        (item,) = _body(aoife)["items"]
-        assert item["release_date"] == (NOW + timedelta(days=day)).date().isoformat()
-
-    def test_a_film_with_no_date_but_the_cinemas_has_none(self, aoife, conn, radarr):
-        radarr.movies = [
-            _waited(
-                11,
-                "Glass House",
-                isAvailable=False,
-                minimumAvailability="released",
-                inCinemas=(NOW + timedelta(days=10)).isoformat(),
-            )
-        ]
-        _ask(conn, "Glass House", 11)
-
-        (item,) = _body(aoife)["items"]
-        assert (item["state"], item["release_date"]) == ("coming", None)
-
     def test_what_is_there_comes_first_then_downloads_then_what_is_not_out(
-        self, aoife, conn, radarr
+        self, aoife, conn, engine
     ):
         _film(conn, "101", "Older", 11, added=_ago(days=9))
         _film(conn, "102", "Newer", 12, added=_ago(hours=2))
-        later, soon = NOW + timedelta(days=90), NOW + timedelta(days=30)
-        radarr.movies = [
-            _waited(21, "Undated", isAvailable=False),
-            _waited(22, "Later", isAvailable=False, digitalRelease=later.isoformat()),
-            _waited(23, "Soon", isAvailable=False, digitalRelease=soon.isoformat()),
-            _waited(24, "Coming Down", isAvailable=True),
-            _waited(25, "Searched", isAvailable=True),
-        ]
-        radarr.queue = [{"movie": {"tmdbId": 24}, "size": 100, "sizeleft": 60, "status": "x"}]
+        later, soon = NOW.date() + timedelta(days=90), NOW.date() + timedelta(days=30)
+        for tmdb_id, title, day in ((22, "Later", later), (23, "Soon", soon)):
+            engine.know_movie(tmdb_id, title, year=2026, release_date=day)
+            engine.movie(tmdb_id)
+        engine.movie(24, "downloading", pct=40)
+        engine.movie(25)
         for tmdb_id, title in (
-            *((11, "Older"), (12, "Newer"), (21, "Undated"), (22, "Later")),
+            *((11, "Older"), (12, "Newer"), (22, "Later")),
             *((23, "Soon"), (24, "Coming Down"), (25, "Searched")),
         ):
             _ask(conn, title, tmdb_id)
 
         items = _body(aoife)["items"]
 
-        assert [(i["title"], i["state"]) for i in items] == [
-            ("Newer", "ready"),
-            ("Older", "ready"),
-            ("Coming Down", "downloading"),
-            ("Searched", "queued"),
-            ("Soon", "coming"),
-            ("Later", "coming"),
-            ("Undated", "coming"),
+        assert [(i["key"], i["state"]) for i in items] == [
+            ("movie-12", "ready"),
+            ("movie-11", "ready"),
+            ("movie-24", "downloading"),
+            ("movie-25", "queued"),
+            ("movie-23", "coming"),
+            ("movie-22", "coming"),
         ]
-        dates = {i["title"]: i["release_date"] for i in items}
-        assert (dates["Soon"], dates["Undated"]) == (soon.date().isoformat(), None)
+        assert [i["release_date"] for i in items[4:]] == [soon.isoformat(), later.isoformat()]
         assert items[2]["download_pct"] == 40
 
-    def test_a_show_that_has_not_aired_says_when_it_does(self, aoife, conn, sonarr):
-        airs = (NOW + timedelta(days=12)).isoformat()
-        sonarr.series = [
-            {
-                "tmdbId": 70,
-                "tvdbId": 77,
-                "title": "Coast",
-                "monitored": True,
-                "seasons": [
-                    {"seasonNumber": 1, "monitored": True, "statistics": {"nextAiring": airs}}
-                ],
-            }
-        ]
-        _ask(conn, "Coast", tvdb_id=77)
-
-        (item,) = _body(aoife)["items"]
-
-        assert (item["ref"], item["state"]) == ("tmdb-tv-70", "coming")
-        assert item["release_date"] == airs[:10]
-
-    def test_a_show_still_airing_whose_download_waits_its_turn_is_on_its_way(
-        self, aoife, conn, sonarr
-    ):
-        airs = (NOW + timedelta(days=12)).isoformat()
-        season = {"seasonNumber": 1, "monitored": True, "statistics": {"nextAiring": airs}}
-        sonarr.series = [
-            {"tmdbId": 70, "tvdbId": 77, "title": "Coast", "monitored": True, "seasons": [season]}
-        ]
-        sonarr.queue = [
-            {"series": {"tmdbId": 70}, "size": 100, "sizeleft": 100, "status": "queued"}
-        ]
+    def test_a_show_whose_download_waits_its_turn_is_on_its_way(self, aoife, conn, engine):
+        engine.show(70, tvdb_id=77, seasons={1: "queued"})
         _ask(conn, "Coast", tvdb_id=77)
 
         (item,) = _body(aoife)["items"]
@@ -633,49 +548,19 @@ class TestOnItsWay:
         # Its card says it waits its turn.
         assert item["download_state"] == "queued"
 
-    @pytest.mark.parametrize(("hours", "shown"), [(1, ["Glass House"]), (72, [])])
-    @pytest.mark.parametrize("notified", [0, 1])
+    @pytest.mark.parametrize(("hours", "shown"), [(1, 1), (72, 0)])
     def test_a_file_plex_does_not_list_yet_is_on_its_way_for_a_while(
-        self, aoife, conn, radarr, hours, shown, notified
+        self, aoife, conn, engine, hours, shown
     ):
-        added = _ago(hours=hours).isoformat()
-        radarr.movies = [
-            _waited(11, "Glass House", hasFile=True, movieFile={"dateAdded": added}),
-        ]
-        _ask(conn, "Glass House", 11, notified=notified)
+        engine.advance(-timedelta(hours=hours))
+        engine.movie(11, "in_library")
+        _ask(conn, "Glass House", 11)
 
-        items = _body(aoife)["items"]
-        assert [i["title"] for i in items] == shown
-        assert all(i["state"] == "arriving" for i in items)
+        assert [i["state"] for i in _body(aoife)["items"]] == ["arriving"] * shown
 
-    @pytest.mark.parametrize(
-        ("asked_for", "aired", "states"),
-        [(5, 400, ["arriving"]), (60, 3, ["arriving"]), (60, 40, [])],
-    )
-    def test_a_show_plex_does_not_list_yet_is_on_its_way_for_a_while(
-        self, aoife, conn, sonarr, asked_for, aired, states
-    ):
-        statistics = {
-            "episodeCount": 8,
-            "episodeFileCount": 8,
-            "totalEpisodeCount": 8,
-            "previousAiring": _ago(days=aired).isoformat(),
-        }
-        season = {"seasonNumber": 1, "monitored": True, "statistics": statistics}
-        series = {"tmdbId": 70, "tvdbId": 77, "title": "Coast", "monitored": True}
-        sonarr.series = [
-            {
-                **series,
-                "seasons": [season],
-                "statistics": {"episodeCount": 8, "episodeFileCount": 8},
-            }
-        ]
-        _ask(conn, "Coast", tvdb_id=77, season_number=1, notified=0, at=_ago(days=asked_for))
-
-        assert [i["state"] for i in _body(aoife)["items"]] == states
-
-    def test_what_nothing_fetches_any_more_is_gone(self, aoife, conn, radarr):
-        radarr.movies = [_waited(12, "Given Up", monitored=False)]
+    def test_what_nothing_fetches_any_more_is_gone(self, aoife, conn, engine):
+        engine.movie(12)
+        engine.set_wanted(TitleKey("movie", 12), False)
         _ask(conn, "Cancelled", 11)
         _ask(conn, "Given Up", 12)
 
@@ -687,21 +572,18 @@ class TestOnItsWay:
 
         assert _titles(aoife) == []
 
-    def test_a_service_that_does_not_answer_is_said(self, aoife, conn, radarr):
+    def test_an_engine_that_does_not_answer_is_said(self, aoife, conn, engine):
         _film(conn, "101", "Glass House", 11)
         _ask(conn, "Glass House", 11)
         _ask(conn, "Far Shore", 12)
-        _ask(conn, "Coast", 70, tvdb_id=77)
-        radarr.down = True
+        engine.down = True
 
         body = _body(aoife)
 
         assert [i["title"] for i in body["items"]] == ["Glass House"]
         assert body["complete"] is False
 
-    def test_a_poster_comes_from_radarr_else_from_what_tmdb_answered_before(
-        self, aoife, conn, radarr, monkeypatch
-    ):
+    def test_a_poster_is_what_tmdb_answered_before(self, aoife, conn, engine, monkeypatch):
         held = {"tmdb:details:v5:movie:22": {"poster_url": "/api/watch/img/tmdb/w500/b.jpg"}}
 
         class Cache:
@@ -712,48 +594,41 @@ class TestOnItsWay:
                 raise disk_cache.Refused(key)
 
         monkeypatch.setattr(disk_cache, "meta", Cache)
-        remote = "https://image.tmdb.org/t/p/original/a.jpg"
-        radarr.movies = [
-            _waited(
-                21, "A", isAvailable=True, images=[{"coverType": "poster", "remoteUrl": remote}]
-            ),
-            _waited(22, "B", isAvailable=True),
-            _waited(23, "C", isAvailable=True),
-        ]
-        for tmdb_id, title in ((21, "A"), (22, "B"), (23, "C")):
+        for tmdb_id, title in ((22, "B"), (23, "C")):
+            engine.movie(tmdb_id)
             _ask(conn, title, tmdb_id)
 
-        assert [i["poster_url"] for i in _body(aoife)["items"]] == [
-            "/api/watch/img/tmdb/w342/a.jpg",
+        assert sorted(str(i["poster_url"]) for i in _body(aoife)["items"]) == [
             "/api/watch/img/tmdb/w500/b.jpg",
-            None,
+            "None",
         ]
 
 
 class TestOverAndDone:
-    def test_a_deleted_title_someone_else_asks_for_again_is_not_theirs(self, aoife, conn, radarr):
+    def test_a_deleted_title_someone_else_asks_for_again_is_not_theirs(self, aoife, conn, engine):
         _ask(conn, "Glass House", 11, at=_ago(days=20))
         _delete(conn, "Glass House", 11, _ago(days=5))
-        radarr.movies = [_waited(11, "Glass House", isAvailable=True)]
+        engine.movie(11)
 
         assert _titles(aoife) == []
 
-    def test_asked_for_again_after_it_was_deleted_it_is_back(self, aoife, conn, radarr):
+    def test_asked_for_again_after_it_was_deleted_it_is_back(self, aoife, conn, engine):
         _ask(conn, "Glass House", 11, at=_ago(days=20))
         _delete(conn, "Glass House", 11, _ago(days=5))
         _ask(conn, "Glass House", 11, at=_ago(days=1))
-        radarr.movies = [_waited(11, "Glass House", isAvailable=True)]
+        engine.know_movie(11, "Glass House", year=2024)
+        engine.movie(11)
 
         assert _titles(aoife) == ["Glass House"]
 
-    def test_played_and_then_deleted_it_does_not_come_back(self, aoife, conn, radarr):
+    def test_played_and_then_deleted_it_does_not_come_back(self, aoife, conn, engine):
         _ask(conn, "Glass House", 11, at=_ago(days=20))
         conn.execute(
             "INSERT INTO played_titles VALUES ('aoife', 'movie', 'Glass House', 11, ?)",
             (_ago(days=10).isoformat(),),
         )
         conn.commit()
-        radarr.movies = [_waited(11, "Glass House", isAvailable=True)]
+        engine.movie(11)
 
         assert _titles(aoife) == []
 
@@ -785,32 +660,26 @@ class TestOverAndDone:
 
 
 class TestOnce:
-    def test_a_title_asked_for_again_and_again_is_shown_once(self, aoife, conn, radarr):
+    def test_a_title_asked_for_again_and_again_is_shown_once(self, aoife, conn):
         _film(conn, "101", "Glass House", 11)
         _ask(conn, "Glass House", 11, at=_ago(days=30))
         _ask(conn, "Glass House", 11, at=_ago(days=20))
         _audit(conn, "Glass House", at=_ago(days=10))
-        radarr.movies = [_waited(11, "Glass House", hasFile=True)]
 
         assert _titles(aoife) == ["Glass House"]
 
-    def test_the_audit_row_of_a_request_is_not_a_second_one(self, aoife, conn, radarr):
+    def test_the_audit_row_of_a_request_is_not_a_second_one(self, aoife, conn, engine):
         _ask(conn, "Glass House", 11, at=_ago(days=20))
         _audit(conn, "Glass House", at=_ago(days=20))
-        radarr.movies = [
-            _waited(11, "Glass House", isAvailable=True),
-            _waited(12, "Glass House", isAvailable=True),
-        ]
+        engine.movie(11)
 
         assert [i["key"] for i in _body(aoife)["items"]] == ["movie-11"]
 
-    def test_a_show_there_with_another_season_on_its_way_is_one_card(self, aoife, conn, sonarr):
+    def test_a_show_there_with_another_season_on_its_way_is_one_card(self, aoife, conn, engine):
         _season(conn, "501", "500", 1, "Coast", 77)
         _ask(conn, "Coast", tvdb_id=77, season_number=1)
         _ask(conn, "Coast", tvdb_id=77, season_number=2)
-        seasons = [{"seasonNumber": 2, "monitored": True, "statistics": {"episodeCount": 8}}]
-        series = {"tmdbId": 70, "tvdbId": 77, "title": "Coast", "monitored": True}
-        sonarr.series = [{**series, "seasons": seasons}]
+        engine.show(70, tvdb_id=77, seasons={2: "asked"})
 
         (item,) = _body(aoife)["items"]
         assert (item["ref"], item["held_ref"], item["state"]) == ("show-500", "show-500", "ready")
@@ -883,7 +752,7 @@ class TestHasAny:
         assert any_of() is False
 
     def test_one_that_was_not_in_the_row_when_it_was_loaded_holds_no_place(
-        self, any_of, aoife, conn, radarr
+        self, any_of, aoife, conn
     ):
         _ask(conn, "Cancelled", 11, notified=0)
         assert any_of() is True
@@ -892,63 +761,57 @@ class TestHasAny:
         assert any_of() is False
 
     def test_one_with_no_email_to_come_holds_its_place_once_it_was_shown(
-        self, any_of, aoife, conn, radarr
+        self, any_of, aoife, conn, engine
     ):
-        _audit(conn, "Far Shore")
-        radarr.movies = [_waited(12, "Far Shore", isAvailable=True)]
+        _ask(conn, "Far Shore", 12)
+        engine.movie(12)
         assert any_of() is False
 
-        assert _titles(aoife) == ["Far Shore"]
+        assert _titles(aoife) == ["Glass Onion"]
         assert any_of() is True
 
-    def test_a_service_that_does_not_answer_takes_no_place_away(
-        self, any_of, aoife, conn, monkeypatch
-    ):
-        monkeypatch.setattr(_arr.arr_build, "build_radarr_from_db", lambda *_a: None)
+    def test_an_engine_that_does_not_answer_takes_no_place_away(self, any_of, aoife, conn, engine):
+        engine.down = True
         _ask(conn, "Far Shore", 12, notified=0)
 
         assert _titles(aoife) == []
         assert any_of() is True
 
     def test_a_coming_season_of_a_deleted_show_holds_its_place_once_it_was_shown(
-        self, any_of, aoife, conn, sonarr
+        self, any_of, aoife, conn, engine
     ):
-        airs = (NOW + timedelta(days=12)).isoformat()
-        season = {"seasonNumber": 2, "monitored": True, "statistics": {"nextAiring": airs}}
-        show = {"tmdbId": 70, "tvdbId": 77, "title": "Coast", "monitored": True}
-        sonarr.series = [{**show, "seasons": [season]}]
+        engine.show(70, tvdb_id=77, seasons={2: "not_out"})
         _ask(conn, "Coast", tvdb_id=77, notified=0)
         _delete(conn, "Coast", None, _ago(days=2), media_type="tv", tvdb_id=77)
 
-        assert _titles(aoife) == ["Coast"]
+        assert len(_titles(aoife)) == 1
         assert any_of() is True
 
-    def test_a_film_shown_as_coming_and_deleted_since_holds_no_place(
-        self, any_of, aoife, conn, radarr
+    def test_a_film_shown_as_on_its_way_and_deleted_since_holds_no_place(
+        self, any_of, aoife, conn, engine
     ):
-        radarr.movies = [_waited(12, "Far Shore")]
+        engine.movie(12)
         _ask(conn, "Far Shore", 12)
-        assert _titles(aoife) == ["Far Shore"]
+        assert len(_titles(aoife)) == 1
 
         _delete(conn, "Far Shore", 12, _ago(days=2))
         assert any_of() is False
 
-    def test_one_whose_email_has_just_gone_out_keeps_its_place(self, any_of, aoife, conn, radarr):
-        radarr.movies = [
-            _waited(11, "Glass House", hasFile=True, movieFile={"dateAdded": NOW.isoformat()})
-        ]
+    def test_one_whose_email_has_just_gone_out_keeps_its_place(self, any_of, aoife, conn, engine):
+        engine.movie(11, "in_library")
         _ask(conn, "Glass House", 11, notified=0)
-        assert _titles(aoife) == ["Glass House"]
+        assert len(_titles(aoife)) == 1
 
         conn.execute("UPDATE download_notifications SET notified = 1")
         conn.commit()
         assert any_of() is True
 
     def test_only_what_was_just_asked_for_and_whose_account_is_there_is_remembered(
-        self, aoife, client_of, conn, radarr
+        self, aoife, client_of, conn, engine
     ):
         other = client_of("cian", email="cian@example.com")
-        radarr.movies = [_waited(11, "Glass House"), _waited(12, "Far Shore")]
+        engine.movie(11)
+        engine.movie(12)
         _ask(conn, "Glass House", 11)
         _ask(conn, "Far Shore", 12)
         _ask(conn, "Far Shore", 12, by="cian", email="cian@example.com")
@@ -958,7 +821,7 @@ class TestHasAny:
         conn.execute("DELETE FROM download_notifications WHERE tmdb_id = 12 AND username = 'aoife'")
         conn.execute("DELETE FROM admin_users WHERE username = 'cian'")
         conn.commit()
-        assert _titles(aoife) == ["Glass House"]
+        assert len(_titles(aoife)) == 1
         assert {u: [r.title for r in asked._shown[u]] for u in asked._shown} == {
             "aoife": ["Glass House"]
         }
@@ -967,3 +830,23 @@ class TestHasAny:
         conn.commit()
         assert _titles(aoife) == []
         assert asked._shown["aoife"] == {}
+
+
+@pytest.mark.parametrize(
+    ("detail", "ref"),
+    [
+        (_added_detail("Glass House", "movie", "aoife", "", 11), "movie-101"),
+        (_added_detail("Glass House", "tv", "aoife", "", 70), "show-500"),
+        ("Added 'Glass House' to Radarr by aoife [tmdb:11]", "movie-101"),
+        ("Added 'Glass House' to Sonarr by aoife", "show-500"),
+    ],
+    ids=["film", "show", "stored film", "stored show"],
+)
+def test_an_added_line_reads_right_in_the_asked_list_and_in_history(aoife, conn, detail, ref):
+    _film(conn, "101", "Glass House")
+    _season(conn, "501", "500", 1, "Glass House", 77)
+    _audit(conn, "Glass House", detail=detail)
+
+    assert [item["ref"] for item in _body(aoife)["items"]] == [ref]
+    history = _describe(action="downloaded", detail=detail, is_security=False, title="Glass House")
+    assert history.summary == "Added to downloads"

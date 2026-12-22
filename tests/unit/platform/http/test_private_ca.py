@@ -2,7 +2,7 @@
 
 The install guide tells admins to trust such a CA by pointing
 ``REQUESTS_CA_BUNDLE`` at a file that holds it. These tests pin that every
-session mediaman reaches Plex, Radarr, Sonarr and NZBGet with checks the
+session mediaman reaches Plex and NZBGet with checks the
 certificate, and reads that variable.
 """
 

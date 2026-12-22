@@ -23,9 +23,9 @@ from tests.helpers.factories import insert_media_item
 from tests.unit.domain.library.activity.fakes import (
     DOCKER,
     NZB,
+    NZBGET_ID,
     PLEX,
     PLEX_ID,
-    SONARR_ID,
     Stack,
     configure,
 )
@@ -79,7 +79,7 @@ def test_a_reading_has_the_host_from_plex_and_each_app_by_its_own_source(
     own.cpu += 2.0  # two CPU seconds in two seconds, of ten cores: 10%
     own.rx += 4_000_000
     own.tx += 2_000_000
-    stack.cpu[SONARR_ID] += 3_000
+    stack.cpu[NZBGET_ID] += 3_000
     stack.system += 100_000
     r = sampler.read(conn, secret_key, now=1002.0)
 
@@ -91,7 +91,7 @@ def test_a_reading_has_the_host_from_plex_and_each_app_by_its_own_source(
     apps = p["apps"]
     assert apps["plex"] == [17.5, None]  # from Plex itself, not its container
     assert apps["mediaman"][0] == pytest.approx(10.0)
-    assert apps["sonarr"] == [pytest.approx(3.0), 600 * MB]  # page cache left out
+    assert apps["nzbget"] == [pytest.approx(3.0), 600 * MB]  # page cache left out
     assert "" not in apps  # a container of no known app is everything else
     # Down: NZBGet's speed and mediaman's own; up: what Plex streams and mediaman sends.
     assert p["down"] == pytest.approx(200_000_000 + 2_000_000)
@@ -332,11 +332,11 @@ def test_the_servers_cores_from_docker_scale_each_apps_share(conn, secret_key, s
     configure(conn, secret_key, plex=False, nzbget=False)
     sampler.read(conn, secret_key, now=1000.0)
     own.cpu += 2.0  # two seconds in two seconds: all of one core of the VM's four
-    stack.cpu[SONARR_ID] += 3_000
+    stack.cpu[NZBGET_ID] += 3_000
     stack.system += 100_000
     r = sampler.read(conn, secret_key, now=1002.0)
     assert r.point["apps"]["mediaman"][0] == pytest.approx(12.5)  # of the server's eight
-    assert r.point["apps"]["sonarr"][0] == pytest.approx(3.0)  # Docker's own share stands
+    assert r.point["apps"]["nzbget"][0] == pytest.approx(3.0)  # Docker's own share stands
     assert (r.cores, r.mem_total) == (8, 16 * GB)
 
 
@@ -347,7 +347,7 @@ def test_a_proxy_that_refuses_info_gives_the_size_from_the_containers_figures(
     configure(conn, secret_key, plex=False, nzbget=False)
     r = sampler.read(conn, secret_key, now=1000.0)
     assert r.sources["docker"] == "ok"
-    # Sonarr's 2 GB cap is its own, not the server's.
+    # NZBGet's 2 GB cap is its own, not the server's.
     assert (r.cores, r.mem_total) == (10, 32 * GB)
 
 
@@ -395,10 +395,10 @@ def test_without_docker_the_size_is_unknown_and_an_old_setting_is_not_read(
 
 
 def test_a_container_is_an_apps_by_its_image_or_its_own_name_not_a_part_of_either():
-    assert app_of("lscr.io/linuxserver/sonarr:4.0", ["/tv"]) == "sonarr"
+    assert app_of("lscr.io/linuxserver/nzbget:24", ["/downloads"]) == "nzbget"
     assert app_of("plexinc/pms-docker@sha256:ab", ["/media"]) == "plex"
-    assert app_of("ghcr.io/x/custom", ["/radarr"]) == "radarr"
-    assert app_of("onedr0p/exportarr", ["/sonarr-exporter"]) == ""
+    assert app_of("ghcr.io/x/custom", ["/nzbget"]) == "nzbget"
+    assert app_of("onedr0p/exportarr", ["/nzbget-exporter"]) == ""
     assert app_of("kometateam/plex-meta-manager", ["/pmm"]) == ""
 
 
@@ -416,7 +416,7 @@ def test_on_cgroup_v1_memory_leaves_out_the_inactive_page_cache(stack, fake_resp
         },
     }
     stack.odd["docker"] = fake_response(json_data=stats)
-    assert DockerProxy(DOCKER).stats(SONARR_ID, "sonarr").mem == 600 * MB
+    assert DockerProxy(DOCKER).stats(NZBGET_ID, "nzbget").mem == 600 * MB
 
 
 def test_mediamans_own_memory_leaves_out_the_inactive_page_cache(tmp_path):
@@ -468,7 +468,7 @@ def test_a_container_too_slow_to_answer_is_told_once_with_how_many_and_not_as_a_
 ):
     class OneSlow(Stack):
         def __call__(self, method, url, **kwargs):
-            if f"/containers/{SONARR_ID}/stats" in url:
+            if f"/containers/{NZBGET_ID}/stats" in url:
                 import requests
 
                 self.calls.append(url)

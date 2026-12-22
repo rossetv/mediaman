@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 
 from mediaman.domain.engine import config_store, failures, state
 from mediaman.domain.engine.api import (
+    UNWANTED,
     Added,
     AddOutcome,
     AlreadyImporting,
@@ -377,7 +378,7 @@ def set_wanted(
     grabs = wanted.unmonitor(
         conn, _STORE_KIND[key.kind], row["id"], None if key.kind == "movie" else seasons, stamp
     )
-    _stop_grabs(conn, grabs, stamp, "no longer wanted", client=client, mapper=mapper)
+    _stop_grabs(conn, grabs, stamp, UNWANTED, client=client, mapper=mapper)
 
 
 def set_episodes_wanted(
@@ -410,7 +411,7 @@ def set_episodes_wanted(
         _press(press, _units(key, row, {e.season for e in episodes}))
         return
     stamp = now.isoformat()
-    _stop_grabs(conn, grabs, stamp, "no longer wanted", client=client, mapper=mapper)
+    _stop_grabs(conn, grabs, stamp, UNWANTED, client=client, mapper=mapper)
 
 
 def add_title(
@@ -642,6 +643,7 @@ def rekey_at_switch_on(
     now: datetime,
     client: DownloadClient | None,
     mapper: PathMapper,
+    secret_key: str,
 ) -> None:
     """Carry the rows mediaman keyed by Sonarr and Radarr ids over to the engine's ids
     (``migrate.rekey``; a run after one that finished changes nothing), and cancel the
@@ -672,6 +674,10 @@ def rekey_at_switch_on(
             done.evicted,
             len(done.unmatched),
         )
+    if done.put_back:
+        from mediaman.domain.media_actions import swap as swaps
+
+        swaps.scan_folders(conn, secret_key, done.put_back)
     if done.grabs:
         _stop_grabs(
             conn, done.grabs, now.isoformat(), "the title was evicted", client=client, mapper=mapper

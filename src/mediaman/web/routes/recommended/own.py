@@ -10,7 +10,6 @@ import requests
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
-from mediaman.domain.acquisition.build import build_plex_from_db
 from mediaman.domain.ai.budget import resumes
 from mediaman.domain.ai.call import key_state, provider_name
 from mediaman.domain.ai.client import OpenAIUnavailable
@@ -18,6 +17,7 @@ from mediaman.domain.ai.picks import user_picks
 from mediaman.domain.ai.picks.personal import has_enough_plays, make_picks
 from mediaman.domain.ai.picks.user_picks import RefreshState
 from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.library.metadata.build import build_plex_from_db
 from mediaman.domain.library.plex_link.sync import read_plays
 from mediaman.platform.db import get_db, open_thread_connection
 from mediaman.platform.http import SSRFRefused

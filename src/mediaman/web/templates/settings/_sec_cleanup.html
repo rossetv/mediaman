@@ -1,26 +1,18 @@
 {# Cleanup — when a title is evicted, and the figures it works from. #}
 {% import "_components.html" as c %}
 
-{# With the download engine on, an evicted title can always be downloaded again, Radarr and Sonarr or not. #}
-{% set has_arr = engine_on or (settings.get('radarr_url') and settings.get('radarr_api_key'))
-                 or (settings.get('sonarr_url') and settings.get('sonarr_api_key')) %}
-{# As the eviction run reads it: a trial run saved by an earlier version is off, and a mode that is unset or unknown is on only with the engine on, or Radarr or Sonarr. #}
+{# As the eviction run reads it: eviction deletes files, so a mode that is unset or unknown is off. #}
 {% set mode = (settings.get('eviction_mode') or '')|string|trim|trim('"')|lower %}
-{% if mode == 'trial' %}{% set mode = 'off' %}{% endif %}
-{% if mode not in ('on', 'off') %}{% set mode = 'on' if has_arr else 'off' %}{% endif %}
+{% if mode != 'on' %}{% set mode = 'off' %}{% endif %}
 {% set no = (False, 'false', 'False', 0, '0') %}
 {% set limit_on = settings.get('daily_limit_on', True) not in no %}
-{% set recoverable = has_arr and settings.get('evict_only_recoverable', True) not in no %}
+{% set recoverable = settings.get('evict_only_recoverable', True) not in no %}
 
-{# What the first and last rows say with and without Radarr or Sonarr; overview.js swaps them as those are entered. #}
-{% set mode_sub = {
-  'arr': "When on, titles are evicted when a disk needs room. When off, nothing is evicted, and a download waits when its disk is full.",
-  'noarr': "Off to start with: there is no Radarr or Sonarr set up, so an evicted title could not be downloaded again. You can still turn it on.",
-} %}
-{% set recoverable_sub = {
-  'arr': "Before a title is evicted, mediaman checks that a copy can still be found on your indexers. If none can, the title is skipped and listed as not reclaimable. Uses a few searches a day on your indexers." if engine_on else "Before a title is evicted, mediaman asks Radarr or Sonarr whether a copy can still be found. If none can, the title is skipped and listed as not reclaimable. Uses a few searches a day on your indexers.",
-  'noarr': "Needs Radarr or Sonarr to ask whether a copy can still be found. With neither set up nothing can be checked, so turning eviction on here evicts titles that cannot be downloaded again.",
-} %}
+{# With downloads switched off, or the library not brought in, nothing is evicted whatever these are set to. #}
+{% set switched_off = "Downloads are switched off on this server, so nothing is evicted." %}
+{% set not_brought_in = "Nothing is evicted until your library is brought in: see Overview." %}
+{% set mode_sub = switched_off if not engine_on else not_brought_in if move_in_path else "When on, titles are evicted when a disk needs room. When off, nothing is evicted, and a download waits when its disk is full." %}
+{% set recoverable_sub = "Before a title is evicted, mediaman checks that a copy can still be found on your indexers. If none can, the title is skipped and listed as not reclaimable. Uses a few searches a day on your indexers." if engine_on else switched_off %}
 
 {% call c.setg_block("setg-cleanup", "Cleanup", "A title is evicted only when its disk needs the room, the longest untouched first. Kept titles are never evicted.") %}
 
@@ -32,10 +24,9 @@
   </div>
 
   {% call c.setg_card() %}
-    {% call c.setg_row("Automatic eviction", mode_sub.arr if has_arr else mode_sub.noarr) %}
+    {% call c.setg_row("Automatic eviction", mode_sub) %}
       <span class="tog {% if mode == 'on' %}on{% endif %}" role="switch" tabindex="0" aria-label="Automatic eviction"
             data-toggle data-target="eviction_mode" data-on-value="on" data-off-value="off"
-            data-sub-arr="{{ mode_sub.arr }}" data-sub-noarr="{{ mode_sub.noarr }}"
             aria-checked="{{ 'true' if mode == 'on' else 'false' }}"></span>
       <input type="hidden" id="eviction_mode" value="{{ mode }}">
     {% endcall %}
@@ -59,32 +50,11 @@
             aria-checked="{{ 'true' if limit_on else 'false' }}"></span>
       <input type="hidden" id="daily_limit_on" value="{{ 'true' if limit_on else 'false' }}">
     {% endcall %}
-    {% call c.setg_row("Only evict what can be downloaded again", recoverable_sub.arr if has_arr else recoverable_sub.noarr) %}
+    {% call c.setg_row("Only evict what can be downloaded again", recoverable_sub) %}
       <span class="tog {% if recoverable %}on{% endif %}" role="switch" tabindex="0" aria-label="Only evict what can be downloaded again"
-            data-toggle data-target="evict_only_recoverable"{% if engine_on %} data-engine-on="true"{% endif %}
-            data-sub-arr="{{ recoverable_sub.arr }}" data-sub-noarr="{{ recoverable_sub.noarr }}"
-            aria-checked="{{ 'true' if recoverable else 'false' }}"{% if not has_arr %} aria-disabled="true"{% endif %}></span>
+            data-toggle data-target="evict_only_recoverable"
+            aria-checked="{{ 'true' if recoverable else 'false' }}"></span>
       <input type="hidden" id="evict_only_recoverable" value="{{ 'true' if recoverable else 'false' }}">
-    {% endcall %}
-  {% endcall %}
-
-  {% call c.setg_card(title="Stuck downloads",
-                         sub="When a download has been searching for ages with no result, or won’t import, mediaman can deal with it automatically. The Abandon button under Downloading on Watch is always available after 10 hours of searching for manual control.") %}
-    {% set auto_abandon = settings.get('auto_abandon_enabled', False) not in (False, 'false', 'False', 0, '0') %}
-    {% call c.setg_row("Auto-abandon",
-                          "When on, mediaman unmonitors stuck items after 14 days of fruitless searching. For movies, the whole movie. For series, only the seasons currently missing episodes.") %}
-      <span class="tog {% if auto_abandon %}on{% endif %}" role="switch" tabindex="0" aria-label="Auto-abandon"
-            data-toggle data-target="auto_abandon_enabled"
-            aria-checked="{{ 'true' if auto_abandon else 'false' }}"></span>
-      <input type="hidden" id="auto_abandon_enabled" value="{{ 'true' if auto_abandon else 'false' }}">
-    {% endcall %}
-    {% set import_retry = settings.get('import_retry_enabled', True) not in (False, 'false', 'False', 0, '0') %}
-    {% call c.setg_row("Retry stuck downloads automatically",
-                          "When Radarr or Sonarr can’t import a download for an hour, mediaman fixes it where it can, or else removes it, blocklists that release and searches again. Each next copy gets longer (3 hours, 12 hours, then a day) and it keeps trying daily until the title imports.") %}
-      <span class="tog {% if import_retry %}on{% endif %}" role="switch" tabindex="0" aria-label="Retry stuck downloads automatically"
-            data-toggle data-target="import_retry_enabled"
-            aria-checked="{{ 'true' if import_retry else 'false' }}"></span>
-      <input type="hidden" id="import_retry_enabled" value="{{ 'true' if import_retry else 'false' }}">
     {% endcall %}
   {% endcall %}
 

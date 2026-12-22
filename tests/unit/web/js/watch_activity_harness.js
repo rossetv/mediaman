@@ -36,7 +36,7 @@ Object.defineProperty(Node.prototype, 'classList', {
 // Half the server's memory in use, Plex's share 6.25%: 1 GB of 16.
 function point(at, down, cpu) {
   return { at, down, up: 2 * MB, dl: down, watch: 2 * MB, mm: 0.1 * MB, cpu, mem_pct: 50, plex_mem_pct: 6.25,
-    apps: { plex: [10, null], sonarr: [3, 600 * MB], mediaman: [0.5, 140 * MB] } };
+    apps: { plex: [10, null], nzbget: [3, 600 * MB], mediaman: [0.5, 140 * MB] } };
 }
 
 function live(over) {
@@ -46,10 +46,10 @@ function live(over) {
     at: NOW, every: 2, sources: { plex: 'ok', nzbget: 'ok', docker: 'ok' }, cores: 10, mem_total: 16 * 1024 * MB,
     point: pts[pts.length - 1], live: pts, since: NOW - 40 * 86400,
     downloads: { rate: 100 * MB, left: 50 * 1024 * MB, count: 4, items: [
-      { title: 'Iron Petal Academy · Season 1', state: 'downloading', done: 10 * 1024 * MB, size: 40 * 1024 * MB, by: 'sonarr' },
-      { title: 'The Long Coast · Season 3', state: 'unpacking', done: 2 * 1024 * MB, size: 2 * 1024 * MB, by: 'sonarr' }] },
+      { title: 'Iron Petal Academy · Season 1', state: 'downloading', done: 10 * 1024 * MB, size: 40 * 1024 * MB },
+      { title: 'The Long Coast · Season 3', state: 'unpacking', done: 2 * 1024 * MB, size: 2 * 1024 * MB }] },
     sessions: [{ user: 'rosa', device: 'Living room TV', kind: 'tv', title: 'Kestrel Point', transcode: false, local: true, rate: 1.5 * MB }],
-    work: { searching: {}, fixing: 0, scanning: false, ai: null },
+    work: { searching: {}, scanning: false, ai: null },
     ...over,
   };
 }
@@ -449,7 +449,7 @@ const scenarios = {
     await p.open();
     const bar = p.one('#space-activity .act-res .act-bar');
     const was = p.anims.length;
-    p.set({ point: { ...point(NOW + 2, 100 * MB, 80), apps: { plex: [40, null], sonarr: [3, 600 * MB], mediaman: [0.5, 140 * MB] } } });
+    p.set({ point: { ...point(NOW + 2, 100 * MB, 80), apps: { plex: [40, null], nzbget: [3, 600 * MB], mediaman: [0.5, 140 * MB] } } });
     await p.tick();
     const plex = bar.children[0];
     const slides = p.anims.slice(was).filter((a) => a.node.parentNode === bar);
@@ -584,7 +584,7 @@ const scenarios = {
   // The queue's "to go" and each download's time left, from the figures the write-up met.
   async queue() {
     const GIB = 1024 * MB;
-    const item = (title, left) => ({ title, state: 'downloading', done: 10 * GIB - left, size: 10 * GIB, by: 'sonarr' });
+    const item = (title, left) => ({ title, state: 'downloading', done: 10 * GIB - left, size: 10 * GIB });
     const rows = async (over) => {
       const p = await page({ live: over });
       await p.open();
@@ -600,21 +600,18 @@ const scenarios = {
     return { head: timed.head, subs: timed.subs, under: under.head };
   },
 
-  // What the look at Radarr and Sonarr found, under All and under Needs you, and back.
+  // What the download engine says, under All and under Needs you, and back.
   async needsYou() {
-    const care = [{ line: 'Sonarr can’t reach any indexer, so nothing new will download.', needs_you: true },
-      { line: 'mediaman asked Radarr to look again.', needs_you: false, by: 'mediaman' },
-      { line: 'Sonarr keeps trying other copies.', needs_you: false, by: 'Sonarr' },
-      { line: 'mediaman will ask Radarr to look again.', needs_you: false, by: null },
-      { line: 'Plex has Show but it is still waiting in Sonarr’s queue.', needs_you: false, by: null }];
-    const p = await page({ live: { work: { searching: {}, fixing: 0, scanning: false, ai: null, care } } });
+    const care = [{ line: 'No indexer can be reached, so nothing new will download.', needs_you: true },
+      { line: 'The download engine is starting. Try again in a minute.', needs_you: false }];
+    const p = await page({ live: { work: { searching: {}, scanning: false, ai: null, care } } });
     await p.open();
     const rows = () => p.doc.querySelectorAll('#space-activity .act-work').map((li) => [li.querySelector('b').textContent, (li.querySelector('small') || { textContent: '' }).textContent]);
     const all = rows();
     await p.click(p.one('#space-activity [data-show="needs"]'));
     const needs = rows();
     const checked = p.one('#space-activity [data-show="needs"]').getAttribute('aria-checked');
-    p.set({ work: { searching: {}, fixing: 0, scanning: false, ai: null, care: [care[1]] } });
+    p.set({ work: { searching: {}, scanning: false, ai: null, care: [care[1]] } });
     await p.tick();
     const calm = rows();
     await p.key('ArrowLeft', p.one('#space-activity [data-show="needs"]'));
@@ -625,24 +622,9 @@ const scenarios = {
   async asked() {
     const out = {};
     for (const s of [3560, 3580, 5400]) {
-      const p = await page({ live: { work: { searching: {}, fixing: 0, scanning: false, ai: { running: false, at: NOW - s } } } });
+      const p = await page({ live: { work: { searching: {}, scanning: false, ai: { running: false, at: NOW - s } } } });
       await p.open();
       out[s] = (/Last asked [^A-Z]*ago/.exec(p.$('space-activity').textContent) || [null])[0];
-    }
-    return out;
-  },
-
-  // The row of downloads that won't import: what is done next and when, later and due.
-  async fixing() {
-    const out = {};
-    const cases = { later: { plan: 'import', at: NOW + 1800 }, due: { plan: 'replace', at: NOW - 60 } };
-    for (const [name, next] of Object.entries(cases)) {
-      const p = await page({ live: { work: { searching: {}, fixing: 2, fix_next: next, scanning: false, ai: null } } });
-      await p.open();
-      const row = p.doc.querySelectorAll('#space-activity .act-work')
-        .find((li) => / won’t import/.test(li.textContent));
-      out[name] = [row.querySelector('b').textContent, row.querySelector('small').textContent,
-        row.querySelector('.act-work__state').textContent];
     }
     return out;
   },

@@ -37,8 +37,7 @@
     'history', 'settings', 'settings/overview', 'settings/general', 'settings/libraries', 'settings/cleanup',
     'settings/integrations', 'settings/tvs', 'settings/users',
     'settings/indexers', 'settings/clients', 'settings/profiles', 'settings/media', 'settings/engine',
-    'settings/integrations/plex', 'settings/integrations/sonarr', 'settings/integrations/radarr',
-    'settings/integrations/nzbget', 'settings/integrations/email', 'settings/integrations/ai',
+    'settings/integrations/plex', 'settings/integrations/email', 'settings/integrations/ai',
     'settings/integrations/tmdb', 'settings/integrations/omdb', 'settings/integrations/docker'];
   var H_KEYS = ['q', 'user', 'action', 'title', 'since', 'until', 'date', 'page', 'event'];
   var PAGES = { profile: '/account', history: '/history', settings: '/settings' };

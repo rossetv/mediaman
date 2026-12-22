@@ -5,18 +5,23 @@ open, through apply_engine_schema. Every table is prefixed ``engine_``. Foreign 
 run only between engine tables, plus ``admin_users`` for the people who added or
 asked for something.
 
+While the engine has never been switched on, a database with no quality profile is given one
+for films and one for TV (DEFAULT_PROFILE_NAMES): a newly set up library takes its kind's,
+as does one already set up with none.
+
 ``CREATE … IF NOT EXISTS`` never changes a table that already exists, so the tables
 carry a version in ``engine_meta``. While the engine has never been switched on its
 tables hold nothing worth keeping, and a database at another version has them
 dropped and made again. The engine counts as switched on once switched_on_at is set
 or any table the owner fills through settings (ENGINE_CONFIG_TABLES) has a row; from
 then on a version change needs a written migration step, and opening the database is
-refused until one exists.
+refused until one exists. The two profiles mediaman added itself do not count.
 """
 
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 import sqlite3
 
@@ -46,8 +51,16 @@ ENGINE_CONFIG_TABLES = frozenset(
     }
 )
 _VERSION_KEY = "schema_version"
+# Set once the categories saved on download clients are the ones downloads go to.
+_CATEGORIES_KEY = "client_categories_in_use"
 # Written by engine.restart.mark_switched_on the first time the engine runs switched on.
 SWITCHED_ON_KEY = "switched_on_at"
+# By kind. Names neither Sonarr nor Radarr ships: their import reuses a profile of the same name.
+DEFAULT_PROFILE_NAMES = {"movie": "1080p films", "tv": "1080p TV"}
+# The NZBGet category each kind of library's downloads go to when the client names none.
+DEFAULT_CATEGORIES = {"movie": "mm-movies", "tv": "mm-tv", "anime": "mm-anime"}
+
+logger = logging.getLogger(__name__)
 
 
 class EngineSchemaChangedError(RuntimeError):
@@ -555,9 +568,9 @@ CREATE TABLE IF NOT EXISTS engine_plex_scans (
 CREATE INDEX IF NOT EXISTS idx_engine_plex_scans_state ON engine_plex_scans(state);
 CREATE INDEX IF NOT EXISTS idx_engine_plex_scans_requested_at ON engine_plex_scans(requested_at);
 
--- What the engine would have grabbed while it only shadows the arrs, kept to be compared
--- with what they grabbed. The same pick decided again updates its row. The title's
--- outside ids, name and episode numbers are copied in, as the arrs know no engine ids.
+-- What the engine would have grabbed while the gate is shadow. The same pick decided again
+-- updates its row. The title's outside ids, name and episode numbers are copied in, so a row
+-- reads on its own.
 CREATE TABLE IF NOT EXISTS engine_shadow_decisions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     kind TEXT NOT NULL CHECK (kind IN ('movie', 'tv')),
@@ -712,10 +725,12 @@ def engine_schema_hash() -> str:
 def _is_switched_on(conn: sqlite3.Connection, tables: list[str]) -> bool:
     if "engine_meta" in tables and _meta(conn, SWITCHED_ON_KEY) is not None:
         return True
-    return any(
-        conn.execute(f'SELECT 1 FROM "{table}" LIMIT 1').fetchone() is not None
-        for table in sorted(ENGINE_CONFIG_TABLES & set(tables))
-    )
+    for table in sorted(ENGINE_CONFIG_TABLES & set(tables)):
+        not_ours = " WHERE name NOT IN (?, ?)" if table == "engine_quality_profiles" else ""
+        names = tuple(DEFAULT_PROFILE_NAMES.values()) if not_ours else ()
+        if conn.execute(f'SELECT 1 FROM "{table}"{not_ours} LIMIT 1', names).fetchone():
+            return True
+    return False
 
 
 def check_engine_schema(conn: sqlite3.Connection) -> None:
@@ -733,6 +748,27 @@ def check_engine_schema(conn: sqlite3.Connection) -> None:
             f" {version}, this release needs {ENGINE_SCHEMA_VERSION}); its settings and data"
             " are kept untouched, and this needs a migration step or restoring the backup"
             " taken before the upgrade"
+        )
+
+
+def _name_categories_in_use(conn: sqlite3.Connection) -> None:
+    """Once: every download used to go to the default category, whatever a client had saved,
+    so a saved name that was never used becomes the one that was."""
+    if _meta(conn, _CATEGORIES_KEY) is not None:
+        return
+    with conn:
+        for kind, name in DEFAULT_CATEGORIES.items():
+            # rationale: the column's name is made from a literal key, never from input.
+            column = f"category_{kind}"
+            unused = f"FROM engine_download_clients WHERE {column} NOT IN ('', ?)"  # nosec B608
+            for row in conn.execute(f"SELECT {column} {unused}", (name,)).fetchall():
+                logger.warning("the saved category %r was never used; it is now %r", row[0], name)
+            conn.execute(
+                f"UPDATE engine_download_clients SET {column} = ? WHERE {column} NOT IN ('', ?)",  # nosec B608
+                (name, name),
+            )
+        conn.execute(
+            "INSERT OR IGNORE INTO engine_meta (key, value) VALUES (?, '1')", (_CATEGORIES_KEY,)
         )
 
 
@@ -758,6 +794,33 @@ def apply_engine_schema(conn: sqlite3.Connection) -> None:
                 " ON CONFLICT (key) DO UPDATE SET value = excluded.value",
                 (_VERSION_KEY, str(ENGINE_SCHEMA_VERSION)),
             )
+    _name_categories_in_use(conn)
+    _add_default_profiles(conn)
+
+
+def _add_default_profiles(conn: sqlite3.Connection) -> None:
+    """1080p, upgraded up to Bluray and never a remux; 720p is taken until there is better.
+
+    Only where there is no profile and the engine was never switched on: once it has been,
+    the profiles are the owner's own.
+    """
+    if (
+        _meta(conn, SWITCHED_ON_KEY) is not None
+        or conn.execute("SELECT 1 FROM engine_quality_profiles LIMIT 1").fetchone()
+    ):
+        return
+    with conn:
+        conn.executemany(
+            "INSERT INTO engine_quality_profiles (name, kind, min_quality, cutoff_quality,"
+            " max_quality) VALUES (?, ?, 'HDTV-720p', 'Bluray-1080p', 'Bluray-1080p')",
+            [(name, kind) for kind, name in DEFAULT_PROFILE_NAMES.items()],
+        )
+        conn.execute(
+            "UPDATE engine_library_settings SET profile_id = (SELECT p.id FROM"
+            " engine_quality_profiles p WHERE p.kind ="
+            " CASE engine_library_settings.kind WHEN 'movie' THEN 'movie' ELSE 'tv' END)"
+            " WHERE profile_id IS NULL"
+        )
 
 
 def _migrate(conn: sqlite3.Connection, version: int) -> None:

@@ -1136,7 +1136,7 @@ function languagesServer(p) {
     if (p.busy && /\/(subtitles|audio)\?/.test(url)) return Promise.reject(Object.assign(new Error('busy'), { status: 429, error: 'too_many_requests', data: { message: p.busy } }));
     if (/\/subtitles\?/.test(url)) return Promise.resolve({ found: [{ file: 'Coast.S01E01.srt', forced: false, hearing_impaired: false }, { file: 'Coast.SDH.srt', forced: false, hearing_impaired: true }] });
     if (/\/audio\?/.test(url)) {
-      return Promise.resolve({ service: 'Sonarr', have: { languages: ['en', 'de'], quality: '1080p', size_bytes: 1e9 }, found: [
+      return Promise.resolve({ have: { languages: ['en', 'de'], quality: '1080p', size_bytes: 1e9 }, found: [
         { languages: ['pt', 'en', 'de'], quality: 'Bluray-1080p', size_bytes: 2.4e9, age_days: 30, indexer: 'Nyaa', season_pack: false, loses: [] },
         { languages: ['pt'], quality: 'WEBDL-720p', size_bytes: 5e8, age_days: 900, indexer: 'Nyaa', season_pack: false, loses: ['en', 'de'] },
       ] });
@@ -2390,7 +2390,7 @@ const scenarios = {
      get says so with only the way back. */
   async another_copy_is(p) {
     p.held.swap = p.win.serverPlays === 'not_in_arr'
-      ? { step: 'not_in_arr', reason: 'Radarr doesn’t have this film, so mediaman can’t get another copy. Nothing changed.', tried: false }
+      ? { step: 'not_in_arr', reason: 'The download engine doesn’t have this film, so mediaman can’t get another copy. Nothing changed.', tried: false }
       : { step: 'downloading', reason: null, tried: true };
     await refusedStart(p, 422, 'unplayable_dolby_vision_5');
     await settle();

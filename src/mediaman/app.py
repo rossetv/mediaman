@@ -56,6 +56,9 @@ from mediaman.bootstrap.tls import log_openssl_version
 from mediaman.config import ConfigError, load_config
 from mediaman.domain.ai.models import catalogue
 from mediaman.domain.ai.options import OPTIONS as AI_OPTIONS
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import EngineUnavailable
+from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.setup import guard as setup_guard
 from mediaman.platform.crypto.canary import bootstrap_crypto
 from mediaman.platform.db.connection import SchemaTooOldError
@@ -268,12 +271,30 @@ class _Templates(Jinja2Templates):
         return response
 
 
-def _reconcile_delete_intents_in_background(secret_key: str, started_before: str) -> None:
+# How long the start's reconcile waits for the engine, which starts beside it.
+_ENGINE_WAIT_SECONDS = 300
+
+
+def _wait_for_engine() -> None:
+    """Wait while the engine is on and not running yet: it must forget a deleted title
+    before the delete is booked."""
+    for _ in range(_ENGINE_WAIT_SECONDS):
+        if engine_mode() != "on":
+            return
+        try:
+            current.engine()
+        except EngineUnavailable:
+            time.sleep(1)
+        else:
+            return
+
+
+def _reconcile_delete_intents_in_background(started_before: str) -> None:
     """Close delete intents stranded by a crash, on a connection owned by this thread.
 
     Only intents started before *started_before* (this process's start) are
     touched; later ones belong to deletes still in flight. An intent is
-    booked deleted only when Radarr/Sonarr confirm the item gone.
+    booked deleted only when the item's files are seen gone.
     """
     # rationale: runs on a daemon thread; an exception here must be logged,
     # never allowed to propagate out of the thread.
@@ -287,6 +308,8 @@ def _reconcile_delete_intents_in_background(secret_key: str, started_before: str
 
         conn = get_db()
         try:
+            if conn.execute("SELECT 1 FROM delete_intents WHERE completed_at IS NULL").fetchone():
+                _wait_for_engine()
             try:
                 delete_roots = read_delete_allowed_roots_setting(conn)
             except Exception:
@@ -296,7 +319,7 @@ def _reconcile_delete_intents_in_background(secret_key: str, started_before: str
                 delete_roots = []
             reconciled = reconcile_pending_delete_intents(
                 conn,
-                verify_gone=build_verify_gone(conn, secret_key),
+                verify_gone=build_verify_gone(conn),
                 started_before=started_before,
                 delete_roots=delete_roots,
             )
@@ -314,9 +337,9 @@ def _run_startup_reconciliation(app: FastAPI) -> None:
     Three idempotent, best-effort sweeps, run after the scheduler has
     started:
 
-    1. In-flight manual delete operations that crashed between the
-       external Radarr/Sonarr call and the local DB cleanup (started on
-       a background thread).
+    1. In-flight manual delete operations that crashed between removing
+       the files and the local DB cleanup (started on a background
+       thread).
     2. ``download_notifications`` rows stranded at ``notified=2`` by a
        crashed worker.
     3. ``user_ai_runs`` rows a previous process left open.
@@ -324,11 +347,11 @@ def _run_startup_reconciliation(app: FastAPI) -> None:
     No failure aborts startup — the web UI must still come up so an
     operator can investigate.
     """
-    # Runs off the startup path: verifying an item against Radarr/Sonarr
-    # can be slow and must not hold up the web UI.
+    # Runs off the startup path: looking for an item's files on a sleeping
+    # disk can be slow and must not hold up the web UI.
     threading.Thread(
         target=_reconcile_delete_intents_in_background,
-        args=(app.state.config.secret_key, now_utc().isoformat()),
+        args=(now_utc().isoformat(),),
         name="delete-intent-reconcile",
         daemon=True,
     ).start()
@@ -586,8 +609,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
        the web UI down.
     5. Startup reconciliation — best-effort sweeps of crash-stranded
        state, after the scheduler is up.
-    6. Engine — started on its own thread only when ``MEDIAMAN_ENGINE`` is
-       shadow or on; at shutdown it is stopped after the reaper, within a few seconds.
+    6. Engine — started on its own thread unless ``MEDIAMAN_ENGINE`` is
+       off; at shutdown it is stopped after the reaper, within a few seconds.
     7. Watch streams — the stream manager and its reaper. At shutdown the
        places of what plays on TVs are saved first, then the reaper is stopped.
     8. MCP — its session manager runs last and stops after the reaper has saved TV

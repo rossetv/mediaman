@@ -43,7 +43,7 @@ class UpNext:
     season: int
     number: int
     episode_title: str  # "" when not known
-    #: When it came out, if that was since the last mail (from Sonarr's calendar); else None.
+    #: When it came out, if that was since the last mail (from the engine's calendar); else None.
     new_on: date | None
     #: The episode they saw last, and when; None when not known.
     seen_season: int | None
@@ -62,7 +62,7 @@ class Pick:
     poster_url: str
     reason: str | None
     download_url: str
-    #: Radarr's or Sonarr's state of it (in_library, downloading, ...), None when it has none.
+    #: The state of its download (in_library, downloading, ...), None when it has none.
     download_state: str | None
 
 

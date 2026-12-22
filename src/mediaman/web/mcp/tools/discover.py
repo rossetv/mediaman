@@ -163,11 +163,12 @@ def title_detail(
         "rating_imdb",
         "rating_rt",
         "rating_metascore",
-        "sonarr_tracked",
         "seasons",
     )
     data = _title(_Held(conn), card, state=card.get("download_state"))
     data |= {k: card[k] for k in keep if card.get(k) is not None}
+    if card.get("show_tracked") is not None:
+        data["show_tracked"] = card["show_tracked"]
     if isinstance(cast, list):
         data["cast"] = cast[:10]
     return ok(f"{data['title']} ({data['year']}), {kind}.", data)

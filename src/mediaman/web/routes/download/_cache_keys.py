@@ -1,4 +1,4 @@
-"""Shared cache-key helper for confirm.py and status/__init__.py."""
+"""The cache-key helper of status/__init__.py."""
 
 from __future__ import annotations
 

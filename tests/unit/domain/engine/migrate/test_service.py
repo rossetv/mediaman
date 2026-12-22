@@ -18,6 +18,8 @@ from mediaman.domain.engine.migrate import service
 from mediaman.domain.engine.migrate.service import ArrTarget
 from mediaman.platform.db import get_db, init_db, open_thread_connection
 from mediaman.platform.http.client import _core as http_core
+from mediaman.shared.arr_move import library_still_in_arr
+from tests.helpers.factories import insert_settings
 
 SECRET_KEY = "6a1f9c3e8b2d7f405e9c1a6b3d8f2e7c0b5a9d4e1f6c3b8a2d7e0f5c9b4a1e63"
 SONARR_KEY = "sonarr-key-for-service-tests-3333"
@@ -467,6 +469,39 @@ def test_a_move_that_fails_part_way_leaves_an_audit_row_with_what_it_did_and_no_
     assert body["failed"] is True
     assert body["movie"]["adopted"] == 2
     assert RADARR_KEY not in detail
+
+
+def test_the_guard_lifts_only_once_each_saved_app_has_been_imported_whole(tmp_path, monkeypatch):
+    tv, movies = _roots(tmp_path, "tv", "movies")
+    _apps(monkeypatch, FakeSonarr(tv, 1), FakeRadarr(movies, 4, with_files=4))
+    monkeypatch.setattr(service, "BATCH_TITLES", 1)
+    monkeypatch.setattr(time, "sleep", lambda seconds: None)
+    conn = open_thread_connection(_database(tmp_path))
+    insert_settings(
+        conn,
+        sonarr_url="http://sonarr",
+        sonarr_api_key="k",
+        radarr_url="http://radarr",
+        radarr_api_key="k",
+    )
+
+    class Restarted(BaseException):
+        pass
+
+    def restart_at_the_third(phase, done, total):
+        if phase == service.ADDING_TITLES and done == 2:
+            raise Restarted
+
+    service.apply(conn, SECRET_KEY, SONARR, None, _no_progress)
+    after_the_shows = library_still_in_arr(conn)
+    with pytest.raises(Restarted):
+        service.apply(conn, SECRET_KEY, None, RADARR, restart_at_the_third)
+    after_a_cut_off_films_import = library_still_in_arr(conn)
+    service.apply(conn, SECRET_KEY, None, RADARR, _no_progress)
+
+    assert (after_the_shows, after_a_cut_off_films_import) == (True, True)
+    assert library_still_in_arr(conn) is False
+    conn.close()
 
 
 def test_the_summary_counts_all_notes_beside_the_ones_it_lists(tmp_path, monkeypatch):

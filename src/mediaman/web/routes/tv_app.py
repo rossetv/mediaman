@@ -25,8 +25,6 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, ValidationError
 from starlette.responses import Response
 
-from mediaman.domain.acquisition import answer_within
-from mediaman.domain.acquisition.state import waits_its_turn
 from mediaman.domain.auth import tv_viewer
 from mediaman.domain.auth.tv_viewer import Viewer, device_viewer
 from mediaman.domain.downloads import strip
@@ -35,6 +33,7 @@ from mediaman.platform.db import get_db
 from mediaman.platform.idle_pool import IdlePool
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.shared.settings_reader import plex_is_configured
+from mediaman.shared.title_states import ACTION_WAITING_FOR_SPACE
 from mediaman.web.repository import seen_titles
 from mediaman.web.repository import tv as repo
 from mediaman.web.repository import watch_library as lib
@@ -261,14 +260,19 @@ _COMING = (
     "importing",
     "queued",
     "needs_attention",
+    "waiting_for_space",
     "searching",
     "stuck",
-    "finding_copy",
     "wanted",
 )
 
 #: (state, percent) of each title the downloads strip holds, by its refs.
 Held = dict[str, tuple[str, int]]
+
+
+def _strip_state(state: object, space: object) -> str:
+    """The state the strip says of a download, one that waits for room told as that."""
+    return ACTION_WAITING_FOR_SPACE if space else str(state)
 
 
 def _strip_held(request: Request) -> Held:
@@ -280,7 +284,7 @@ def _strip_held(request: Request) -> Held:
         return {}
     held: Held = {}
     for item in answer.strip.items:
-        said = (item.state, item.percent)
+        said = (_strip_state(item.state, item.space), item.percent)
         if item.tmdb_id:
             held[f"tmdb-{'movie' if item.kind == 'movie' else 'tv'}-{item.tmdb_id}"] = said
         if item.ref:
@@ -300,7 +304,7 @@ def _strip_seasons(request: Request) -> dict[str, tuple[str, int, tuple[int, ...
         if item.seasons:
             for ref in (f"tmdb-tv-{item.tmdb_id}" if item.tmdb_id else "", item.ref):
                 if ref:
-                    held[ref] = (item.state, item.percent, item.seasons)
+                    held[ref] = (_strip_state(item.state, item.space), item.percent, item.seasons)
     return held
 
 
@@ -320,9 +324,9 @@ def _seasons_said(
 def _held_as(
     state: object, done: object, refs: tuple[object, ...], held: Held
 ) -> tuple[object, object]:
-    """(state, percent) of a title as Radarr or Sonarr's answer has them, unless the strip holds
-    it under one of *refs*: then as the strip has them. A title they only want, with no download,
-    is "wanted", never "queued"."""
+    """(state, percent) of a title as Watch's answer has them, unless the strip holds it under
+    one of *refs*: then as the strip has them. A title only wanted, with no download, is
+    "wanted", never "queued"."""
     hit = next((held[r] for r in refs if isinstance(r, str) and r in held), None)
     if hit is not None:
         return hit
@@ -367,7 +371,7 @@ def _card(
         state, done = _held_as(raw["download_state"], raw.get("download_pct"), refs, strip_held)
     else:
         # The Downloads row's own cards are the strip's.
-        state, done = raw.get("state"), raw.get("percent")
+        state, done = _strip_state(raw.get("state"), raw.get("space")), raw.get("percent")
     year = raw.get("year")
     poster = raw.get("poster_url")
     if isinstance(poster, str):
@@ -700,9 +704,9 @@ def app_unkeep(
     return _relay(request, viewer, api_watch_unkeep(body, username=viewer.username))
 
 
-def _outcome(request: Request, body: _DownloadRequest, answer: Response) -> str:
+def _outcome(body: _DownloadRequest, answer: Response) -> str:
     """What became of a request: queued, already_asked, already_downloading, season_leaving,
-    downloads_off, over_quota or refused."""
+    over_quota or refused."""
     told = _body(answer)
     seasons = told.get("seasons") if isinstance(told, dict) else None
     results = {s.get("result") for s in seasons or () if isinstance(s, dict)}
@@ -711,21 +715,19 @@ def _outcome(request: Request, body: _DownloadRequest, answer: Response) -> str:
         return "already_asked" if results and not results & {"asked", "unrecorded"} else "queued"
     if answer.status_code == 409 and "leaving" in results:
         return "season_leaving"
-    if answer.status_code == 409 and "show_unmonitored" in results:
-        return "downloads_off"
     if answer.status_code == 409:
-        with answer_within():
-            arr = catalog.arr_view(get_db(), request.app.state.config.secret_key)
+        view = catalog.download_view()
         kind = "movie" if body.media_type == "movie" else "show"
-        state, _pct = arr.state(kind, body.tmdb_id)
+        state, _pct = view.state(kind, body.tmdb_id)
         # One waiting its turn reads Queued on Watch, but the TV says it is on its way.
-        if state == "queued" and (
-            arr.waits_its_turn(kind, body.tmdb_id)
-            if isinstance(arr, catalog.EngineView)
-            else waits_its_turn(kind, body.tmdb_id, arr.caches)
+        if (
+            state == "queued"
+            and isinstance(view, catalog.EngineView)
+            and view.waits_its_turn(kind, body.tmdb_id)
         ):
             state = "downloading"
-        return "already_downloading" if state == "downloading" else "already_asked"
+        coming = state in ("downloading", ACTION_WAITING_FOR_SPACE)
+        return "already_downloading" if coming else "already_asked"
     if answer.status_code == 429:
         return "already_asked" if _body(answer).get("duplicate") else "over_quota"
     return "refused"
@@ -741,7 +743,7 @@ def app_request(
     if isinstance(viewer, Response):
         return viewer
     answer = api_download(body, request, username=viewer.username)
-    outcome = _outcome(request, body, answer)
+    outcome = _outcome(body, answer)
     if outcome == "queued":
         tv_viewer.audit(
             request,

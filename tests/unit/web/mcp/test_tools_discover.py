@@ -85,8 +85,8 @@ def tmdb(conn, monkeypatch, secret_key):
     monkeypatch.setattr(browse.TmdbClient, "from_db", lambda *_a, **_k: fake)
     monkeypatch.setattr(
         browse,
-        "annotate_download_states",
-        lambda rows, *_a: [r.update(download_state=None) for r in rows],
+        "_download_states",
+        lambda rows: [r.update(download_state=None) for r in rows],
     )
     monkeypatch.setattr(_enrichment, "stamp_omdb_ratings", lambda rows, *_a: None)
     monkeypatch.setattr(
@@ -467,3 +467,20 @@ def test_a_count_in_a_summary_is_singular_for_one(conn, as_user):
     as_user("bob")
 
     assert "1 entry," in discover.history().content[0].text.splitlines()[0]
+
+
+def test_title_detail_says_whether_a_show_is_tracked(conn, tmdb, as_user, monkeypatch):
+    monkeypatch.setattr(
+        browse.detail,
+        "build_card",
+        lambda *_a: {
+            "tmdb_id": 100,
+            "media_type": "tv",
+            "title": "Robot 0",
+            "year": 2020,
+            "download_state": None,
+            "show_tracked": False,
+        },
+    )
+    as_user("bob")
+    assert _data(discover.title_detail("tv", 100))["show_tracked"] is False

@@ -16,6 +16,7 @@ import pytest
 import requests
 from fastapi.responses import JSONResponse
 
+from mediaman.domain.engine import current
 from mediaman.platform.crypto import encrypt_value
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.rate_limit.instances import (
@@ -482,7 +483,7 @@ class TestSettingsPutSsrfGuard:
 
         resp = client.put(
             "/api/settings",
-            json={"radarr_url": "http://169.254.169.254/latest/meta-data/"},
+            json={"plex_url": "http://169.254.169.254/latest/meta-data/"},
         )
 
         assert resp.status_code == 400
@@ -493,7 +494,7 @@ class TestSettingsPutSsrfGuard:
 
         resp = client.put(
             "/api/settings",
-            json={"sonarr_url": "http://metadata.google.internal/"},
+            json={"docker_proxy_url": "http://metadata.google.internal/"},
         )
 
         assert resp.status_code == 400
@@ -516,7 +517,7 @@ class TestSettingsPutSsrfGuard:
 
         resp = client.put(
             "/api/settings",
-            json={"radarr_url": "http://192.168.1.50:7878"},
+            json={"docker_proxy_url": "http://192.168.1.50:2375"},
         )
 
         assert resp.status_code == 200
@@ -532,7 +533,6 @@ class TestSettingsPutPersistsEveryDeclaredKey:
 
     # Non-secret, non-URL fields that round-trip as plain strings / ints / bools.
     _PLAIN_FIELDS: dict = {
-        "nzbget_username": "nzbuser",
         "mailgun_domain": "mg.example.com",
         "mailgun_from_address": "no-reply@example.com",
         "mail_provider": "ses",
@@ -554,6 +554,7 @@ class TestSettingsPutPersistsEveryDeclaredKey:
         "keep_free_gb": 40,
         "daily_limit_gb": 100,
         "daily_limit_on": False,
+        "evict_only_recoverable": True,
         "dry_run": True,
         "suggestions_enabled": False,
         "openai_model": "gpt-6-luna",
@@ -565,21 +566,12 @@ class TestSettingsPutPersistsEveryDeclaredKey:
     _URL_FIELDS: dict = {
         "plex_url": "http://plex.lan:32400",
         "plex_public_url": "http://plex.example.com:32400",
-        "sonarr_url": "http://sonarr.lan:8989",
-        "sonarr_public_url": "http://sonarr.example.com",
-        "radarr_url": "http://radarr.lan:7878",
-        "radarr_public_url": "http://radarr.example.com",
-        "nzbget_url": "http://nzbget.lan:6789",
-        "nzbget_public_url": "http://nzbget.example.com",
         "base_url": "https://media.example.com",
     }
 
     # Secret fields — stored encrypted, returned as "****" by GET.
     _SECRET_FIELDS: dict = {
         "plex_token": "fake-plex-token-1234",
-        "sonarr_api_key": "sonarr-key-abcd",
-        "radarr_api_key": "radarr-key-efgh",
-        "nzbget_password": "nzbpassword",
         "mailgun_api_key": "mg-key-ijkl",
         "ses_secret_access_key": "ses-secret-test",
         "smtp_password": "smtp-password-test",
@@ -597,8 +589,10 @@ class TestSettingsPutPersistsEveryDeclaredKey:
         assert get_resp.status_code == 200
         return get_resp.json()
 
-    def test_put_persists_plain_fields(self, app_factory, authed_client, conn):
+    def test_put_persists_plain_fields(self, app_factory, authed_client, conn, monkeypatch):
         """All plain (non-secret, non-URL) keys round-trip correctly."""
+        # Evicting only what can be fetched again is refused while downloads are off.
+        monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
         data = self._put_and_get(app_factory, authed_client, conn, self._PLAIN_FIELDS)
         for key, expected in self._PLAIN_FIELDS.items():
             assert key in data, f"key {key!r} missing from GET response"
@@ -961,13 +955,13 @@ class TestSettingsPutPersistsEveryDeclaredKey:
 
         resp = client.put(
             "/api/settings",
-            json={"scan_day": "", "scan_time": "", "nzbget_username": "nzbuser", "grace_days": 14},
+            json={"scan_day": "", "scan_time": "", "smtp_username": "media", "grace_days": 14},
         )
 
         assert resp.status_code == 200
         data = client.get("/api/settings").json()
         assert data["scan_time"] == "07:15"
-        assert data["nzbget_username"] == "nzbuser"
+        assert data["smtp_username"] == "media"
         assert data["grace_days"] == 14
 
     @pytest.mark.parametrize(("key", "value"), [("scan_time", "25:99"), ("scan_day", "monday")])
@@ -1315,7 +1309,7 @@ class TestTesterFailureMessages:
         [
             (SafeHTTPError(401, "Unauthorized", "u"), "auth_failed", "rejected"),
             (SafeHTTPError(0, "refused by SSRF guard", "u"), "ssrf_refused", "allowed"),
-            (SafeHTTPError(0, "transport error: timeout", "u"), "timeout", "in time"),
+            (SafeHTTPError(0, "transport error: ReadTimeout", "u"), "timeout", "in time"),
             (
                 SafeHTTPError(0, "transport error: ConnectionError", "u"),
                 "connection_refused",
@@ -1786,7 +1780,7 @@ class TestSsrfBlockedLogScrubs:
             with caplog.at_level("WARNING"):
                 resp = client.put(
                     "/api/settings",
-                    json={"radarr_url": "http://admin:s3cr3t@evil.example.com/path?api_key=leaked"},
+                    json={"plex_url": "http://admin:s3cr3t@evil.example.com/path?api_key=leaked"},
                 )
         assert resp.status_code == 400
 
@@ -1796,42 +1790,6 @@ class TestSsrfBlockedLogScrubs:
         assert "leaked" not in joined
         # Host should still be logged for triage value.
         assert "evil.example.com" in joined
-
-
-class TestAutoAbandonSetting:
-    """auto_abandon_enabled is the new boolean replacing the three count-based knobs."""
-
-    def test_round_trip_enabled(self, app_factory, authed_client, conn):
-        client = _client(app_factory, authed_client, conn)
-        put_resp = client.put("/api/settings", json={"auto_abandon_enabled": "true"})
-        assert put_resp.status_code == 200, put_resp.json()
-        response = client.get("/api/settings")
-        assert response.status_code == 200
-        # PUT stores the string "true"; json.loads("true") == True, so the GET
-        # response deserialises the stored row back to a JSON boolean.
-        assert response.json().get("auto_abandon_enabled") is True
-
-    def test_default_when_unset(self, app_factory, authed_client, conn):
-        # Fresh DB, no setting written — the route either omits the key or returns a falsy default.
-        client = _client(app_factory, authed_client, conn)
-        response = client.get("/api/settings")
-        assert response.status_code == 200
-        val = response.json().get("auto_abandon_enabled")
-        assert val in (None, False, "false", "0", ""), f"unexpected default: {val!r}"
-
-    def test_deprecated_keys_are_rejected(self, app_factory, authed_client, conn):
-        # The three legacy keys are not fields of SettingsUpdate (extra="forbid"),
-        # so sending them returns 422 — they are never persisted.
-        client = _client(app_factory, authed_client, conn)
-        for key in (
-            "abandon_search_visible_at",
-            "abandon_search_escalate_at",
-            "abandon_search_auto_multiplier",
-        ):
-            response = client.put("/api/settings", json={key: 99})
-            assert response.status_code == 422, (
-                f"{key} should be rejected (422) after removal from SettingsUpdate"
-            )
 
 
 class TestAiLimits:
@@ -1958,76 +1916,6 @@ class TestCleanupSettings:
         ):
             assert self._put(client, **body).status_code == 422, body
 
-    def test_the_check_cannot_be_turned_on_with_no_radarr_or_sonarr(
-        self, app_factory, authed_client, conn
-    ):
-        client = _client(app_factory, authed_client, conn)
-
-        resp = self._put(client, evict_only_recoverable=True, keep_free_gb=30)
-
-        assert resp.status_code == 422
-        [refused] = resp.json()["detail"]
-        assert refused["loc"] == ["body", "evict_only_recoverable"]
-        assert resp.json()["error"] == "arr_not_configured"
-        # nothing of the refused save is kept
-        assert "keep_free_gb" not in client.get("/api/settings").json()
-        # turning it off, or leaving it alone, is no business of Radarr's
-        assert self._put(client, evict_only_recoverable=False).status_code == 200
-
-    def test_the_check_can_be_turned_on_with_the_download_engine_on(
-        self, app_factory, authed_client, conn, monkeypatch
-    ):
-        monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-        client = _client(app_factory, authed_client, conn)
-
-        resp = self._put(client, evict_only_recoverable=True, keep_free_gb=30)
-
-        assert resp.status_code == 200
-
-    def test_a_url_with_no_key_is_no_arr(self, app_factory, authed_client, conn):
-        insert_settings(conn, radarr_url="http://radarr:7878", sonarr_api_key="enc", encrypted=1)
-        client = _client(app_factory, authed_client, conn)
-        assert self._put(client, evict_only_recoverable=True).status_code == 422
-
-    def test_the_check_can_be_turned_on_once_an_arr_is_set_up(
-        self, app_factory, authed_client, conn, secret_key
-    ):
-        insert_settings(conn, radarr_url="http://radarr:7878")
-        insert_settings(
-            conn,
-            radarr_api_key=encrypt_value("key", secret_key, conn=conn, aad=b"radarr_api_key"),
-            encrypted=1,
-        )
-        client = _client(app_factory, authed_client, conn)
-        assert self._put(client, evict_only_recoverable=True).status_code == 200
-        # a mask or a blank in the same save keeps what is stored
-        both = self._put(client, evict_only_recoverable=True, radarr_api_key="****")
-        assert both.status_code == 200 and "evict_only_recoverable" in both.json()["written"]
-
-    def test_the_arr_the_same_save_sets_up_counts(self, app_factory, authed_client, conn):
-        client = _client(app_factory, authed_client, conn)
-        resp = self._put(
-            client,
-            evict_only_recoverable=True,
-            sonarr_url="http://sonarr:8989",
-            sonarr_api_key="a-new-key",
-        )
-        assert resp.status_code == 200, resp.json()
-
-    def test_the_arr_the_same_save_removes_does_not_count(
-        self, app_factory, authed_client, conn, secret_key
-    ):
-        insert_settings(conn, radarr_url="http://radarr:7878")
-        insert_settings(
-            conn,
-            radarr_api_key=encrypt_value("key", secret_key, conn=conn, aad=b"radarr_api_key"),
-            encrypted=1,
-        )
-        client = _client(app_factory, authed_client, conn)
-        for removal in ({"radarr_api_key": "__CLEAR__"}, {"radarr_url": ""}):
-            resp = self._put(client, evict_only_recoverable=True, **removal)
-            assert resp.status_code == 422, removal
-
 
 class TestSettingsTestResultCache:
     """Only a passing test is cached; a failure is re-run on the next press."""
@@ -2067,9 +1955,6 @@ class TestSettingsTestResultCache:
 
 
 _TESTER_SETTINGS = {
-    "sonarr": ("GET", {"sonarr_url": "http://sonarr.lan:8989", "sonarr_api_key": "sonarrkey123"}),
-    "radarr": ("GET", {"radarr_url": "http://radarr.lan:7878", "radarr_api_key": "radarrkey123"}),
-    "nzbget": ("POST", {"nzbget_url": "http://nzbget.lan:6789", "nzbget_password": "pw-secret"}),
     "mailgun": (
         "GET",
         {
@@ -2092,16 +1977,13 @@ _TESTER_SETTINGS = {
 # Email is one card, and one test, whichever provider sends it.
 _TESTER_PATH = {"mailgun": "email", "ses": "email"}
 _OK_BODY = {
-    "sonarr": {"version": "4"},
-    "radarr": {"version": "5"},
-    "nzbget": {"result": {"ServerStandBy": False}},
     "mailgun": {"domain": {"name": "mg.example.com"}},
     "ses": {},
 }
 
 
 class TestConnectionTestsSayWhy:
-    """The Sonarr, Radarr, NZBGet, Mailgun and Amazon SES tests name the cause of a failure."""
+    """The Mailgun and Amazon SES tests name the cause of a failure."""
 
     @pytest.fixture(autouse=True)
     def _no_retry_wait(self, monkeypatch):
@@ -2185,9 +2067,6 @@ class TestConnectionTestsSayWhy:
         self, app_factory, authed_client, conn, service
     ):
         client_cls = {
-            "sonarr": "mediaman.domain.acquisition.base.ArrClient",
-            "radarr": "mediaman.domain.acquisition.base.ArrClient",
-            "nzbget": "mediaman.domain.downloads.nzbget.NzbgetClient",
             "mailgun": "mediaman.domain.mail.mailgun.MailgunClient",
             "ses": "mediaman.domain.mail.ses.SesClient",
         }[service]
@@ -2201,52 +2080,6 @@ class TestConnectionTestsSayWhy:
             with patch(f"{client_cls}.check_reachable", side_effect=exc):
                 resp = client.post(f"/api/settings/test/{_TESTER_PATH.get(service, service)}")
             assert resp.json()["error"] == code
-
-    def test_nzbget_reply_that_is_not_nzbget_gets_its_own_sentence(
-        self, app_factory, authed_client, conn, fake_http, fake_response
-    ):
-        fake_http.default(fake_response(json_data=["nope"]))
-        _, resp = self._run(app_factory, authed_client, conn, fake_http, "nzbget")
-        assert resp.json() == {
-            "ok": False,
-            "error": "bad_reply",
-            "message": "The service sent a reply that wasn’t recognised.",
-        }
-
-    def test_nzbget_html_reply_is_not_recognised_rather_than_unreachable(
-        self, app_factory, authed_client, conn, fake_http, fake_response
-    ):
-        reply = fake_response(text="<html>not nzbget</html>")
-
-        def _not_json():
-            raise requests.exceptions.JSONDecodeError("Expecting value", "<html>", 0)
-
-        reply.json = _not_json
-        fake_http.default(reply)
-        _, resp = self._run(app_factory, authed_client, conn, fake_http, "nzbget")
-        assert resp.json() == {
-            "ok": False,
-            "error": "bad_reply",
-            "message": "The service sent a reply that wasn’t recognised.",
-        }
-
-    @pytest.mark.parametrize("service", ["sonarr", "radarr"])
-    def test_arr_html_reply_is_not_recognised_rather_than_unreachable(
-        self, app_factory, authed_client, conn, fake_http, fake_response, service
-    ):
-        reply = fake_response(text="<html>proxy login</html>")
-
-        def _not_json():
-            raise requests.exceptions.JSONDecodeError("Expecting value", "<html>", 0)
-
-        reply.json = _not_json
-        fake_http.default(reply)
-        _, resp = self._run(app_factory, authed_client, conn, fake_http, service)
-        assert resp.json() == {
-            "ok": False,
-            "error": "bad_reply",
-            "message": "The service sent a reply that wasn’t recognised.",
-        }
 
     @pytest.mark.parametrize("service", list(_TESTER_SETTINGS))
     def test_no_secret_or_host_reaches_the_message(
@@ -2273,3 +2106,20 @@ class TestAiBudget:
         client = _client(app_factory, authed_client, conn)
         assert client.put("/api/settings", json={"ai_monthly_budget": value}).status_code == 200
         assert client.get("/api/settings").json()["ai_monthly_budget"] == int(value)
+
+
+@pytest.mark.parametrize(("reauthed", "status", "left"), [(False, 403, 2), (True, 200, 0)])
+def test_the_saved_apps_are_removed_only_with_a_recent_password(
+    app_factory, authed_client, conn, monkeypatch, reauthed, status, left
+):
+    carried = []
+    monkeypatch.setattr(current, "carry_over", lambda: carried.append(True))
+    insert_settings(conn, radarr_url="http://radarr", radarr_api_key="k")
+    client = _client(app_factory, authed_client, conn, with_reauth=reauthed)
+
+    resp = client.delete("/api/settings/arr")
+
+    assert resp.status_code == status
+    rows = conn.execute("SELECT COUNT(*) FROM settings WHERE key LIKE 'radarr%'").fetchone()
+    assert rows[0] == left
+    assert bool(carried) is reauthed

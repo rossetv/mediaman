@@ -85,7 +85,7 @@ class TestUpsertMediaItem:
 
     def test_inserts_new_item(self, conn):
         repository.upsert_media_item(
-            conn, item=self._item_dict(), library_id="1", media_type="movie", arr_date=None
+            conn, item=self._item_dict(), library_id="1", media_type="movie", import_date=None
         )
         row = conn.execute("SELECT title FROM media_items WHERE id='m1'").fetchone()
         assert row["title"] == "Film"
@@ -93,11 +93,11 @@ class TestUpsertMediaItem:
     def test_updates_existing_item_on_conflict(self, conn):
         item = self._item_dict()
         repository.upsert_media_item(
-            conn, item=item, library_id="1", media_type="movie", arr_date=None
+            conn, item=item, library_id="1", media_type="movie", import_date=None
         )
         item["title"] = "Updated Film"
         repository.upsert_media_item(
-            conn, item=item, library_id="1", media_type="movie", arr_date=None
+            conn, item=item, library_id="1", media_type="movie", import_date=None
         )
         rows = conn.execute("SELECT title FROM media_items WHERE id='m1'").fetchall()
         assert len(rows) == 1
@@ -105,12 +105,12 @@ class TestUpsertMediaItem:
 
     def test_arr_date_preferred_over_plex_added_at(self, conn):
         item = self._item_dict()
-        arr_date = "2023-06-15T12:00:00Z"
+        import_date = "2023-06-15T12:00:00Z"
         repository.upsert_media_item(
-            conn, item=item, library_id="1", media_type="movie", arr_date=arr_date
+            conn, item=item, library_id="1", media_type="movie", import_date=import_date
         )
         row = conn.execute("SELECT added_at FROM media_items WHERE id='m1'").fetchone()
-        # The stored date must come from arr_date, not Plex's 2024-01-01.
+        # The stored date must come from import_date, not Plex's 2024-01-01.
         assert "2023-06-15" in row["added_at"]
 
     def test_arr_date_with_an_offset_is_stored_as_utc(self, conn):
@@ -119,7 +119,7 @@ class TestUpsertMediaItem:
             item=self._item_dict(),
             library_id="1",
             media_type="movie",
-            arr_date="2023-06-15T14:00:00+02:00",
+            import_date="2023-06-15T14:00:00+02:00",
         )
         row = conn.execute("SELECT added_at FROM media_items WHERE id='m1'").fetchone()
         assert row["added_at"] == "2023-06-15T12:00:00+00:00"
@@ -128,7 +128,7 @@ class TestUpsertMediaItem:
         plus_one = timezone(timedelta(hours=1))
         item = {**self._item_dict(), "added_at": datetime(2024, 1, 1, 1, tzinfo=plus_one)}
         repository.upsert_media_item(
-            conn, item=item, library_id="1", media_type="movie", arr_date=None
+            conn, item=item, library_id="1", media_type="movie", import_date=None
         )
         row = conn.execute("SELECT added_at FROM media_items WHERE id='m1'").fetchone()
         assert row["added_at"] == "2024-01-01T00:00:00+00:00"
@@ -136,7 +136,7 @@ class TestUpsertMediaItem:
     def test_added_at_text_with_an_offset_is_stored_as_utc(self, conn):
         item = {**self._item_dict(), "added_at": "2024-01-01T01:00:00+01:00"}
         repository.upsert_media_item(
-            conn, item=item, library_id="1", media_type="movie", arr_date=None
+            conn, item=item, library_id="1", media_type="movie", import_date=None
         )
         row = conn.execute("SELECT added_at FROM media_items WHERE id='m1'").fetchone()
         assert row["added_at"] == "2024-01-01T00:00:00+00:00"
@@ -151,11 +151,11 @@ class TestUpsertMediaItem:
         """
         item = self._item_dict()
         repository.upsert_media_item(
-            conn, item=item, library_id="1", media_type="movie", arr_date=None
+            conn, item=item, library_id="1", media_type="movie", import_date=None
         )
         # Same id, re-organised into library 2.
         repository.upsert_media_item(
-            conn, item=item, library_id="2", media_type="movie", arr_date=None
+            conn, item=item, library_id="2", media_type="movie", import_date=None
         )
         row = conn.execute("SELECT plex_library_id FROM media_items WHERE id='m1'").fetchone()
         assert row["plex_library_id"] == 2
@@ -179,12 +179,12 @@ class TestUpsertMediaItem:
             "poster_path": None,
         }
         repository.upsert_media_item(
-            conn, item=item, library_id="3", media_type="season", arr_date=None
+            conn, item=item, library_id="3", media_type="season", import_date=None
         )
         item["show_title"] = "Corrected Show Name"
         item["season_number"] = 2
         repository.upsert_media_item(
-            conn, item=item, library_id="3", media_type="season", arr_date=None
+            conn, item=item, library_id="3", media_type="season", import_date=None
         )
         row = conn.execute(
             "SELECT show_title, season_number FROM media_items WHERE id='s1'"
@@ -192,26 +192,17 @@ class TestUpsertMediaItem:
         assert row["show_title"] == "Corrected Show Name"
         assert row["season_number"] == 2
 
-    def test_arr_ids_kept_unless_asked_while_tmdb_and_files_always_written(self, conn):
+    def test_a_second_upsert_rewrites_the_tmdb_id_and_the_files(self, conn):
         item = {**self._item_dict(), "tmdb_id": 603, "tracked_files": []}
         repository.upsert_media_item(
-            conn,
-            item=item,
-            library_id="1",
-            media_type="movie",
-            arr_date=None,
-            radarr_id=7,
-            set_radarr_id=True,
+            conn, item=item, library_id="1", media_type="movie", import_date=None
         )
         item["tmdb_id"] = 604
         item["tracked_files"] = [{"path": "/media/film.mkv", "size": 5}]
         repository.upsert_media_item(
-            conn, item=item, library_id="1", media_type="movie", arr_date=None, radarr_id=None
+            conn, item=item, library_id="1", media_type="movie", import_date=None
         )
-        row = conn.execute(
-            "SELECT radarr_id, tmdb_id, tracked_files FROM media_items WHERE id='m1'"
-        ).fetchone()
-        assert row["radarr_id"] == 7
+        row = conn.execute("SELECT tmdb_id, tracked_files FROM media_items").fetchone()
         assert row["tmdb_id"] == 604
         assert json.loads(row["tracked_files"]) == [{"path": "/media/film.mkv", "size": 5}]
 
@@ -223,34 +214,19 @@ class TestUpsertMediaItem:
                 item={**self._item_dict(), "year": year},
                 library_id="1",
                 media_type="movie",
-                arr_date=None,
+                import_date=None,
             )
             stored.append(conn.execute("SELECT year FROM media_items").fetchone()["year"])
         assert stored == [2004, 2005, None]
 
-    def test_loaded_arr_without_a_match_clears_the_stored_id(self, conn):
-        item = self._item_dict()
-        for radarr_id in (7, None):
-            repository.upsert_media_item(
-                conn,
-                item=item,
-                library_id="1",
-                media_type="movie",
-                arr_date=None,
-                radarr_id=radarr_id,
-                set_radarr_id=True,
-            )
-        row = conn.execute("SELECT radarr_id FROM media_items WHERE id='m1'").fetchone()
-        assert row["radarr_id"] is None
-
     def test_no_files_from_plex_is_stored_as_null(self, conn):
         item = {**self._item_dict(), "tracked_files": [{"path": "/media/film.mkv", "size": 5}]}
         repository.upsert_media_item(
-            conn, item=item, library_id="1", media_type="movie", arr_date=None
+            conn, item=item, library_id="1", media_type="movie", import_date=None
         )
         item["tracked_files"] = []
         repository.upsert_media_item(
-            conn, item=item, library_id="1", media_type="movie", arr_date=None
+            conn, item=item, library_id="1", media_type="movie", import_date=None
         )
         row = conn.execute("SELECT tracked_files FROM media_items WHERE id='m1'").fetchone()
         assert row["tracked_files"] is None
@@ -812,8 +788,6 @@ class TestDeletionRowShape:
             file_size_bytes=10,
             title="X",
             plex_rating_key="rk",
-            radarr_id=None,
-            sonarr_id=None,
             season_number=None,
         )
         with pytest.raises((AttributeError, TypeError)):

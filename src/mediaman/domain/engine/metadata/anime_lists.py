@@ -206,7 +206,7 @@ class AnimeLists:
             if exc.status_code == 304 and have:
                 self._write_state({**state, "checked_at": now})
                 return True
-            return self._failed(f"HTTP {exc.status_code}", now)
+            return self._failed(exc.status_words, now)
         except (SSRFRefused, requests.RequestException, ValueError, OSError) as exc:
             return self._failed(type(exc).__name__, now)
         return True

@@ -4,7 +4,6 @@ Verifies that:
   - a single failing item is counted in summary["errors"] and does not abort
     the loop (remaining items are still processed)
   - the error counter does not increment for items that succeed
-  - a title Radarr/Sonarr gave no date for is noted as held
 """
 
 from __future__ import annotations
@@ -15,8 +14,8 @@ from unittest.mock import patch
 import pytest
 
 from mediaman.domain.library.scanner._scan_library import settle_watches, store_items
-from mediaman.domain.library.scanner.arr_dates import ArrDateCache
 from mediaman.domain.library.scanner.fetch import PlexItemFetch
+from mediaman.domain.library.scanner.import_dates import ImportDates
 from mediaman.domain.library.scanner.phases.upsert import upsert_item
 from mediaman.platform.db import init_db
 
@@ -51,9 +50,8 @@ class _StubEngine:
 
     def __init__(self, conn):
         self._conn = conn
-        self._arr_cache = ArrDateCache()
+        self._import_dates = ImportDates()
         self._listed_keys = set()
-        self._held = {"Radarr": {}, "Sonarr": {}}
 
 
 def _summary():
@@ -111,23 +109,3 @@ class TestSettleWatches:
 
         assert settled == ["item-1", "item-2"]
         assert summary["errors"] == 1
-
-    def test_a_title_without_its_own_arr_date_is_noted_as_held(self, conn):
-        engine, summary = _StubEngine(conn), _summary()
-        fetched = [_make_fetch("film-1")]
-        store_items(engine, fetched, lambda f: "movie", "Movie", summary)
-
-        with patch.object(ArrDateCache, "held", return_value=True):
-            settle_watches(engine, fetched, summary)
-
-        assert engine._held == {"Radarr": {"film-1": "Item film-1"}, "Sonarr": {}}
-
-    def test_a_title_with_its_arr_date_is_not_noted(self, conn):
-        engine, summary = _StubEngine(conn), _summary()
-        fetched = [_make_fetch("film-1")]
-        store_items(engine, fetched, lambda f: "movie", "Movie", summary)
-
-        with patch.object(ArrDateCache, "held", return_value=False):
-            settle_watches(engine, fetched, summary)
-
-        assert engine._held == {"Radarr": {}, "Sonarr": {}}

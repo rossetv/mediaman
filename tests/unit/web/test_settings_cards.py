@@ -141,12 +141,12 @@ def test_no_card_header_is_a_button_holding_another_button() -> None:
 def test_each_cards_title_is_the_button_that_folds_it() -> None:
     tree = _tree()
     folds = tree.find(lambda el: _has_class(el, "intg-fold"))
-    assert len(folds) == 9
+    assert len(folds) == 6
     for fold, around in folds:
         assert fold["tag"] == "button" and fold.get("aria-expanded") == "false"
         assert fold["aria-controls"].startswith("intg-body-")
         assert around[-1]["tag"] == "h3"
-    assert tree.find(lambda el: el.get("id") == "intg-body-sonarr")
+    assert tree.find(lambda el: el.get("id") == "intg-body-plex")
 
 
 def test_each_test_button_is_named_for_its_service() -> None:
@@ -154,10 +154,10 @@ def test_each_test_button_is_named_for_its_service() -> None:
         el["data-test-service"]: el.get("aria-label")
         for el, _ in _tree().find(lambda el: "data-test-service" in el)
     }
-    assert names["sonarr"] == "Test Sonarr"
+    assert names["plex"] == "Test Plex"
     assert names["email"] == "Test Email"
     # The AI card tests the key it shows, beside that key.
-    assert len(names) == 8
+    assert len(names) == 5
 
 
 def test_the_server_has_no_card_since_its_size_comes_from_docker() -> None:
@@ -168,7 +168,7 @@ def test_the_server_has_no_card_since_its_size_comes_from_docker() -> None:
     assert ">Server</button>" not in _integrations()
 
 
-SERVICES = ["plex", "sonarr", "radarr", "nzbget", "docker", "email", "ai", "tmdb", "omdb"]
+SERVICES = ["plex", "docker", "email", "ai", "tmdb", "omdb"]
 # Email wears its provider's mark: Mailgun's, while no other provider has been chosen.
 MARKS = {"email": "mailgun"}
 
@@ -197,6 +197,10 @@ def test_each_card_shows_its_service_s_logo_not_a_letter() -> None:
         "logo-claude",
         "logo-ses",
         "logo-smtp",
+        # Setup's import and the download client draw these.
+        "logo-sonarr",
+        "logo-radarr",
+        "logo-nzbget",
     } == _logos()
 
 
@@ -224,18 +228,7 @@ def test_the_overview_shows_every_service_s_logo_and_links_to_its_row() -> None:
         ({"eviction_mode": "trial"}, True),
         ({"eviction_mode": "on"}, False),
         ({"eviction_mode": '"ON"'}, False),
-        ({"radarr_url": "http://radarr", "radarr_api_key": "k"}, False),
-        ({"sonarr_url": "http://sonarr", "sonarr_api_key": "k"}, False),
-        ({"radarr_url": "http://radarr"}, True),
-        (
-            {"radarr_url": "http://radarr", "radarr_api_key": "k", "eviction_mode": "off"},
-            True,
-        ),
-        (
-            {"sonarr_url": "http://sonarr", "sonarr_api_key": "k", "eviction_mode": "trial"},
-            True,
-        ),
-        ({"radarr_url": "http://radarr", "radarr_api_key": "k", "eviction_mode": "soon"}, False),
+        ({"eviction_mode": "soon"}, True),
     ],
 )
 def test_extras_offers_to_turn_on_cleanup_only_when_eviction_is_effectively_off_by(saved, listed):
@@ -333,7 +326,7 @@ def _overview_saved(settings: dict[str, str]):
 
 def test_the_overview_says_once_that_every_service_is_connected() -> None:
     out = _overview(dict.fromkeys(SERVICES, "ok"))
-    assert out["summary"] == "All 9 services connected"
+    assert out["summary"] == "All 6 services connected"
     assert all(
         t["word"] is None and t["name"] == "Connected" and not t["bad"]
         for t in out["tiles"].values()
@@ -350,51 +343,51 @@ def test_an_unset_optional_service_is_shown_as_not_set_up_and_not_as_a_problem()
         "tone": "off",
         "dot": "off",
     }
-    assert out["summary"] == "7 connected · 2 not set up"
+    assert out["summary"] == "4 connected · 2 not set up"
 
 
 def test_one_service_down_is_named_in_the_line_above_the_tiles() -> None:
-    out = _overview({**dict.fromkeys(SERVICES, "ok"), "radarr": "err"})
-    assert out["tiles"]["radarr"] == {
-        "href": "#intg-radarr",
+    out = _overview({**dict.fromkeys(SERVICES, "ok"), "tmdb": "err"})
+    assert out["tiles"]["tmdb"] == {
+        "href": "#intg-tmdb",
         "word": "Not answering",
         "name": None,
         "bad": True,
         "tone": "err",
         "dot": "err",
     }
-    assert out["summary"] == "Radarr not answering · 8 of 9 connected"
+    assert out["summary"] == "TMDB not answering · 5 of 6 connected"
 
 
 def test_a_needed_service_left_unset_is_a_problem_and_named() -> None:
     out = _overview({**dict.fromkeys(SERVICES, "ok"), "email": "off"})
     assert out["tiles"]["email"]["word"] == "Not set up" and out["tiles"]["email"]["bad"]
-    assert out["summary"] == "Email not set up · 8 of 9 connected"
+    assert out["summary"] == "Email not set up · 5 of 6 connected"
 
 
 def test_several_problems_are_counted_apart_from_what_is_not_set_up() -> None:
     out = _overview(
         {
             **dict.fromkeys(SERVICES, "ok"),
-            "radarr": "err",
-            "sonarr": "off",
+            "plex": "err",
+            "email": "off",
             "ai": "refused",
             "tmdb": "off",
         }
     )
     assert out["tiles"]["ai"]["word"] == "Key refused"
-    # Radarr down, Sonarr needed and unset, AI's key refused; TMDB can be done without.
-    assert out["summary"] == "3 services need attention · 5 connected · 1 not set up"
+    # Plex down, email needed and unset, AI's key refused; TMDB can be done without.
+    assert out["summary"] == "3 services need attention · 2 connected · 1 not set up"
     # A narrow line breaks between its parts and never inside one.
     raw = _cards(
         "overview", json.dumps({"tones": {**dict.fromkeys(SERVICES, "ok"), "tmdb": "off"}})
     )
-    assert raw["summary"] == "8\u00a0connected ·\u00a01\u00a0not\u00a0set\u00a0up"
+    assert raw["summary"] == "5\u00a0connected ·\u00a01\u00a0not\u00a0set\u00a0up"
 
 
 def test_the_overview_says_so_when_nothing_is_set_up() -> None:
     out = _overview(dict.fromkeys(SERVICES, "off"))
-    assert len(out["tiles"]) == 9
+    assert len(out["tiles"]) == 6
     assert out["summary"] == "None set up yet"
 
 
@@ -411,8 +404,8 @@ def test_ai_is_set_up_only_once_the_chosen_provider_has_a_key() -> None:
         dict.fromkeys(SERVICES, "ok"),
         {**dict.fromkeys(SERVICES, "ok"), "docker": "off", "omdb": "off"},
         {**dict.fromkeys(SERVICES, "ok"), "email": "off", "tmdb": "off"},
-        {**dict.fromkeys(SERVICES, "ok"), "radarr": "err"},
-        {**dict.fromkeys(SERVICES, "ok"), "plex": "err", "radarr": "warn", "sonarr": "off"},
+        {**dict.fromkeys(SERVICES, "ok"), "tmdb": "err"},
+        {**dict.fromkeys(SERVICES, "ok"), "plex": "err", "tmdb": "warn", "email": "off"},
     ],
 )
 def test_the_section_list_counts_the_services_as_the_overview_does(tones) -> None:
@@ -421,14 +414,14 @@ def test_the_section_list_counts_the_services_as_the_overview_does(tones) -> Non
 
 
 def test_the_overview_says_it_is_checking_until_every_service_has_answered() -> None:
-    out = _overview({"plex": "ok", "sonarr": "untested"})
+    out = _overview({"plex": "ok", "email": "untested"})
     assert out["summary"] == "Checking services…"
 
 
 def test_a_test_buttons_name_follows_its_words() -> None:
     out = _cards("testNames")
     # A card holding edits is tested with them, so its button says Test like any other.
-    assert out["painted"] == [["Test", "Test Sonarr"], ["Test", "Test Radarr"]]
+    assert out["painted"] == [["Test", "Test Plex"], ["Test", "Test TMDB"]]
     # While it works it is named by what it shows.
     assert out["testing"] == ["Testing…", None]
     # A repaint while it works leaves it as it is.
@@ -495,8 +488,8 @@ def test_an_open_card_says_the_whole_answer_above_its_fields_and_the_single_pill
 
 def test_a_card_with_edits_offers_save_beside_its_test_and_a_clean_one_does_not() -> None:
     out = _cards("saveInCard")
-    assert out["sonarr"] is None
-    assert out["radarr"] == ["Save", "intg-acts", "radarr"]
+    assert out["plex"] is None
+    assert out["tmdb"] == ["Save", "intg-acts", "tmdb"]
     # a press with the pointer is told apart from a key, so a phone keeps its keyboard down
     assert out["saved"] == [False, True]
 
@@ -504,7 +497,7 @@ def test_a_card_with_edits_offers_save_beside_its_test_and_a_clean_one_does_not(
 def test_once_saved_the_cards_save_goes_and_the_focus_moves_on_to_test() -> None:
     out = _cards("saveInCard")
     assert out["after"] is None
-    assert out["focus"] == "radarr"
+    assert out["focus"] == "tmdb"
 
 
 def test_an_open_cards_fields_run_in_one_column_to_its_edges() -> None:
@@ -574,12 +567,3 @@ def test_a_service_tile_on_the_overview_lifts_under_the_pointer_but_not_with_red
         ".setg-pg .ov-svc:hover", PANELS, "(hover: hover) and (prefers-reduced-motion: reduce)"
     )
     assert still["transform"] == "none"
-
-
-def test_services_the_page_marks_unused_are_not_asked_counted_or_shown() -> None:
-    out = _cards("unusedServices")
-    assert "sonarr" not in out["asked"] and "radarr" not in out["asked"]
-    assert "plex" in out["asked"]
-    # Seven services are counted: two connected, four optional ones not set up, and the mail.
-    assert out["summary"].replace("\u00a0", " ") == "Email not set up · 2 connected · 4 not set up"
-    assert out["hidden"] == [True, True]

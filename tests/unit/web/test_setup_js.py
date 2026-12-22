@@ -21,13 +21,9 @@ def out() -> dict[str, Any]:
     return answers
 
 
-def test_a_passed_check_names_the_app_it_reached(out: dict[str, Any]) -> None:
-    assert out["ok"] == {"ok": True, "text": "Connected to Radarr"}
-
-
-def test_an_unreachable_app_is_named_with_the_address_and_port_typed(out: dict[str, Any]) -> None:
+def test_an_unreachable_plex_is_named_with_the_address_and_port_typed(out: dict[str, Any]) -> None:
     assert not out["refused"]["ok"]
-    assert "Couldn’t reach Radarr at 192.168.1.20:7879" in out["refused"]["text"]
+    assert "Couldn’t reach Plex at 192.168.1.20:32401" in out["refused"]["text"]
 
 
 def test_localhost_is_explained_whichever_way_it_was_refused(out: dict[str, Any]) -> None:
@@ -35,10 +31,9 @@ def test_localhost_is_explained_whichever_way_it_was_refused(out: dict[str, Any]
 
 
 def test_each_tester_code_gets_its_own_words(out: dict[str, Any]) -> None:
-    assert "Sonarr didn’t answer in time" in out["timeout"]["text"]
+    assert "Plex didn’t answer in time" in out["timeout"]["text"]
     assert "Plex didn’t accept that token" in out["authPlex"]["text"]
     assert "it isn’t Plex. Check the port" in out["notPlex"]["text"]
-    assert "it isn’t NZBGet" in out["badReply"]["text"]
     assert "HTTP 502" in out["http"]["text"]
 
 
@@ -68,7 +63,47 @@ def test_mail_answers_name_the_server_port_or_provider(out: dict[str, Any]) -> N
 def test_a_check_sends_only_its_own_typed_keys_and_no_empty_secret(out: dict[str, Any]) -> None:
     # An empty secret left out keeps the saved one; a mask is sent for the server to keep it.
     assert out["bodyMail"] == {"mail_provider": "ses", "ses_region": "eu-west-1"}
-    assert out["bodyNzbget"] == {"nzbget_url": "http://10.0.0.4:6789", "nzbget_password": "****"}
+    assert out["bodyPlex"] == {"plex_url": "http://10.0.0.4:32400", "plex_token": "****"}
+
+
+def test_a_new_download_client_is_given_the_categories_releases_are_sent_in(
+    out: dict[str, Any],
+) -> None:
+    client = out["client"]
+    assert client["added"] == {
+        "kind": "nzbget",
+        "name": "NZBGet",
+        "url": "http://10.0.0.4:6789",
+        "username": "control",
+        "password": "s3cret",
+        "category_movie": "mm-movies",
+        "category_tv": "mm-tv",
+    }
+    # An anime category only where there is an anime folder to check it against.
+    assert client["anime"] == "mm-anime"
+
+
+def test_a_saved_client_is_sent_only_what_changes_and_keeps_its_password(
+    out: dict[str, Any],
+) -> None:
+    client = out["client"]
+    assert client["same"] is None
+    assert client["off"] == {
+        "url": "http://10.0.0.4:6789",
+        "username": "control",
+        "enabled": True,
+    }
+    assert client["moved"] == {"url": "http://10.0.0.9:6789", "username": "control"}
+
+
+def test_the_download_clients_test_says_connected_or_only_what_is_wrong(
+    out: dict[str, Any],
+) -> None:
+    fine, problem, slower = out["clientWords"]
+    assert fine == {"ok": True, "lines": ["Saved. Connected to NZBGet"]}
+    assert problem == {"ok": False, "tone": "bad", "lines": ["Saved.", "No category.", "Copied."]}
+    # Imports that will be copied still work.
+    assert slower["ok"] is True and slower["tone"] == "wait"
 
 
 def test_the_web_address_needs_a_scheme_and_no_user_name(out: dict[str, Any]) -> None:

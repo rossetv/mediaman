@@ -1,22 +1,20 @@
-"""The download queue, its actions, coming up, the mails and the arr jobs while the engine is on;
-and, off or in shadow, the arr path as before with the engine never asked."""
+"""The download queue, its actions, coming up and the mails, from the engine."""
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, date, datetime, timedelta
 from unittest.mock import MagicMock
 
 import pytest
-import requests
 
-from mediaman.domain import arr_or_engine
-from mediaman.domain.acquisition import search_trigger, self_care
-from mediaman.domain.downloads import coming_up, strip
+from mediaman.domain.downloads import coming_up, space, strip
 from mediaman.domain.downloads import queue as dl_queue
 from mediaman.domain.downloads.notifications import check_download_notifications
 from mediaman.domain.downloads.queue import ENGINE_DOWN, build_downloads_response
 from mediaman.domain.downloads.queue.from_engine import TRY_ANOTHER
 from mediaman.domain.downloads.request_updates import engine_cards
+from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     EngineUnavailable,
     EpisodeRef,
@@ -25,8 +23,13 @@ from mediaman.domain.engine.api import (
     TitleKey,
 )
 from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.eviction.disks import LibraryDisk
 from mediaman.domain.media_actions import jobs
-from tests.helpers.factories import insert_download_notification, insert_settings
+from tests.helpers.factories import (
+    insert_download_notification,
+    insert_media_item,
+    insert_settings,
+)
 
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 # Searched for long enough that Abandon is offered.
@@ -47,25 +50,6 @@ class _Boom:
         raise AssertionError(f"the engine was asked for {name}")
 
 
-def _refuse(*_a: object, **_k: object) -> object:
-    raise AssertionError("an arr or NZBGet client was built")
-
-
-def _no_arrs(monkeypatch: pytest.MonkeyPatch) -> None:
-    for target in (
-        "mediaman.domain.acquisition.build.build_radarr_from_db",
-        "mediaman.domain.acquisition.build.build_sonarr_from_db",
-        "mediaman.domain.downloads.queue.build_nzbget_from_db",
-        "mediaman.domain.downloads.queue.fetch_arr_queue_result",
-        "mediaman.domain.downloads.coming_up.build_radarr_from_db",
-        "mediaman.domain.downloads.coming_up.build_sonarr_from_db",
-        "mediaman.domain.acquisition.self_care.build_radarr_from_db",
-        "mediaman.domain.acquisition.self_care.build_sonarr_from_db",
-        "mediaman.domain.acquisition.search_trigger.fetch_arr_queue_result",
-    ):
-        monkeypatch.setattr(target, _refuse)
-
-
 @pytest.fixture(autouse=True)
 def _fresh():
     dl_queue._reset_previous_queue()
@@ -77,17 +61,16 @@ def _fresh():
 
 @pytest.fixture
 def on(monkeypatch):
-    """The engine on, with nothing published yet; no arr client may be built."""
+    """The engine on, with nothing published yet."""
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    monkeypatch.setattr(arr_or_engine, "_published", [None])
+    monkeypatch.setattr(current, "_published", [None])
     monkeypatch.setattr(dl_queue, "now_utc", lambda: LATER)
-    _no_arrs(monkeypatch)
 
 
 @pytest.fixture
 def fake(on, monkeypatch):
     engine = FakeEngine(now=NOW)
-    monkeypatch.setattr(arr_or_engine, "_published", [engine])
+    monkeypatch.setattr(current, "_published", [engine])
     return engine
 
 
@@ -144,7 +127,7 @@ def _card(data, key: TitleKey) -> dict:
 def test_on_the_queue_lists_the_engines_downloads_searches_coming_and_recent(conn, fake):
     ref = _fill(fake)
 
-    data = build_downloads_response(conn, KEY)
+    data = build_downloads_response(conn)
 
     film = data["hero"]
     assert film["id"] == f"engine:{ref}" and film["state"] == "downloading"
@@ -160,7 +143,6 @@ def test_on_the_queue_lists_the_engines_downloads_searches_coming_and_recent(con
     assert SOON.tmdb_id not in [i.get("tmdb_id") for i in _every(data)]
     (done,) = data["recent"]
     assert done["tmdb_id"] == DONE.tmdb_id and done["readiness"] == "ready"
-    assert data["downloads_set_up"] == {"movies": True, "shows": True}
     assert (data["unreachable"], data["outage"], data["rate"]) == ([], "", 50)
 
 
@@ -168,7 +150,7 @@ def test_on_a_whole_download_client_pause_is_told_as_an_outage_but_not_as_unreac
     _fill(fake)
     fake.pause_client()
 
-    data = build_downloads_response(conn, KEY)
+    data = build_downloads_response(conn)
 
     assert data["outage"] and data["unreachable"] == []
 
@@ -184,9 +166,9 @@ class _Down:
 
 
 def test_on_an_engine_that_cannot_be_read_gives_an_empty_queue_it_names(conn, on, monkeypatch):
-    monkeypatch.setattr(arr_or_engine, "_published", [_Down()])
+    monkeypatch.setattr(current, "_published", [_Down()])
 
-    data = build_downloads_response(conn, KEY)
+    data = build_downloads_response(conn)
 
     assert data["hero"] is None and data["outage"] == ENGINE_DOWN and data["unreachable"]
 
@@ -195,41 +177,37 @@ def test_on_an_item_gone_while_the_download_client_is_paused_is_gone(conn, fake)
     _fill(fake)
     fake.pause_client()
 
-    assert jobs.find_item(build_downloads_response(conn, KEY), "engine:dl-999", None) is None
+    assert jobs.find_item(build_downloads_response(conn), "engine:dl-999") is None
 
 
 def test_on_while_starting_the_queue_is_empty_and_says_the_engine_is_starting(conn, on):
-    data = build_downloads_response(conn, KEY)
+    data = build_downloads_response(conn)
 
     assert data["hero"] is None and data["queue"] == [] and data["upcoming"] == []
-    assert data["outage"] == arr_or_engine.STARTING
+    assert data["outage"] == current.STARTING
     # Not empty, so nothing waited for is taken as done.
     assert data["unreachable"]
 
 
-@pytest.mark.parametrize("mode", [None, "shadow"])
-def test_off_and_shadow_build_the_arr_queue_and_never_ask_the_engine(conn, monkeypatch, mode):
-    if mode is None:
-        monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
-    else:
-        monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
-    monkeypatch.setattr(arr_or_engine, "_published", [_Boom()])
-    for target in (
-        "mediaman.domain.acquisition.build.build_radarr_from_db",
-        "mediaman.domain.acquisition.build.build_sonarr_from_db",
-        "mediaman.domain.downloads.queue.build_nzbget_from_db",
-    ):
-        monkeypatch.setattr(target, lambda *a, **k: None)
+@pytest.mark.parametrize("mode", ["off", "shadow"])
+def test_with_downloads_switched_off_the_page_says_so_and_never_asks_the_engine(
+    conn, monkeypatch, mode
+):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
+    monkeypatch.setattr(current, "_published", [_Boom()])
 
-    data = build_downloads_response(conn, KEY)
+    data = build_downloads_response(conn)
 
-    assert data["downloads_set_up"] == {"movies": False, "shows": False}
-    assert data["hero"] is None and data["outage"] == ""
+    assert data["hero"] is None and data["queue"] == []
+    assert data["outage"] == data["subtitle"] == current.DOWNLOADS_OFF
+    with pytest.raises(jobs.JobError) as refused:
+        jobs.find_item(data, "engine:dl-1")
+    assert refused.value.message == current.DOWNLOADS_OFF
 
 
 def test_on_the_strip_tells_the_engines_titles_by_name_and_id(conn, fake):
     _fill(fake)
-    data = build_downloads_response(conn, KEY)
+    data = build_downloads_response(conn)
 
     # Just after the film was imported, while it is told as ready.
     items = {i.tmdb_id: i for i in strip.collect(data, (), NOW + timedelta(seconds=30))}
@@ -238,7 +216,230 @@ def test_on_the_strip_tells_the_engines_titles_by_name_and_id(conn, fake):
     assert items[SHOW.tmdb_id].title == "Salt Road"
     assert items[FILM.tmdb_id].key == f"engine::{FILM.tmdb_id}"
     assert items[DONE.tmdb_id].state == "ready"
-    assert strip.for_viewer(_card(data, SHOW)) == {}
+
+
+def _notice(conn, kind, *, title="Ember Coast"):
+    conn.execute(
+        "INSERT INTO eviction_notices (disk_key, kind, detail, need_bytes, for_title, updated_at,"
+        " reclaimable_bytes) VALUES ('/mnt/films', ?, 'for:x', 5368709120, ?, '2026-01-01', 0)",
+        (kind, title),
+    )
+    conn.commit()
+
+
+def _film_on_the_page_and_row(conn):
+    data = build_downloads_response(conn)
+    card = _card(data, FILM)
+    (item,) = [i for i in strip.collect(data, (), LATER) if i.tmdb_id == FILM.tmdb_id]
+    return card, item
+
+
+@pytest.mark.parametrize(
+    ("kind", "need", "state", "hint"),
+    [
+        (
+            "waiting",
+            5 << 30,
+            "needs_attention",
+            "Needs 5 GB on /mnt/films. Nothing there is reclaimable. Free space there, or try"
+            " another copy.",
+        ),
+        (
+            "limit",
+            5 << 30,
+            "almost_ready",
+            "Needs 5 GB on /mnt/films. Today’s limit there is reached.",
+        ),
+        (
+            # More than a whole day's limit: no day makes that much room by itself.
+            "limit",
+            900 << 30,
+            "needs_attention",
+            "Needs 900 GB on /mnt/films. Today’s limit there is reached. Allow more today, or try"
+            " another copy.",
+        ),
+    ],
+)
+def test_a_held_download_waits_for_space_only_where_the_evictors_notice_has_room_coming(
+    conn, fake, kind, need, state, hint
+):
+    ref = _fill(fake)
+    fake.hold(ref, NO_ROOM)
+    _notice(conn, kind)
+    conn.execute("UPDATE eviction_notices SET need_bytes = ?", (need,))
+    conn.commit()
+
+    card, item = _film_on_the_page_and_row(conn)
+
+    assert (card["state"], card["attention_hint"]) == (state, hint)
+    assert (item.line == "Waiting for space") is (state == "almost_ready")
+
+
+def test_a_title_over_the_daily_limit_in_the_way_is_given_as_the_reason_no_room_comes(conn, fake):
+    fake.hold(_fill(fake), NO_ROOM)
+    _notice(conn, "limit")
+    conn.execute("UPDATE eviction_notices SET next_bytes = ?", (900 << 30,))
+    conn.commit()
+
+    card, _ = _film_on_the_page_and_row(conn)
+
+    assert (card["state"], card["attention_hint"]) == (
+        "needs_attention",
+        "Needs 5 GB on /mnt/films. The next title to go there is 900 GB, more than the daily"
+        " eviction limit. Allow more today, or try another copy.",
+    )
+
+
+def test_a_disk_eviction_stopped_on_is_not_mistaken_for_another_of_its_folders_name(
+    conn, fake, monkeypatch
+):
+    folders = ("/library/movies", "/mnt/other/movies")
+    disks = [LibraryDisk(f, ("1",), (f,), 100, 1, True) for f in folders]
+    monkeypatch.setattr(space, "library_disks", lambda conn: disks)
+    insert_settings(conn, eviction_mode="on")
+    conn.execute(
+        "INSERT INTO eviction_notices (disk_key, kind) VALUES ('/library/movies', 'stopped')"
+    )
+    conn.commit()
+    ref = _fill(fake)
+    fake.hold(ref, NO_ROOM)
+
+    assert _card(build_downloads_response(conn), FILM)["state"] == "needs_attention"
+
+
+def test_a_download_the_evictor_is_making_room_for_says_so(conn, fake):
+    _fill(fake)
+    _notice(conn, "making_room")
+
+    card, item = _film_on_the_page_and_row(conn)
+
+    assert (card["state"], card["space"]) == ("almost_ready", "making_room")
+    assert card["attention_hint"] == "Evicting older titles from /mnt/films, 5 GB"
+    assert (item.space, item.line) == ("making_room", "Making room")
+
+
+def _eviction(conn, tmp_path, mode: str, folder: str = "movies") -> None:
+    """Eviction in *mode*, with the one library folder *folder* on a disk mediaman can read."""
+    library = tmp_path / folder
+    library.mkdir()
+    insert_settings(
+        conn,
+        eviction_mode=mode,
+        plex_libraries=json.dumps(["1"]),
+        disk_thresholds=json.dumps({"1": {"path": str(library)}}),
+    )
+
+
+NO_ROOM = "no_room: 5 bytes needed, 1 free"
+
+
+@pytest.mark.parametrize(
+    ("mode", "folder", "reason", "state", "space"),
+    [
+        ("on", "movies", NO_ROOM, "almost_ready", "waiting"),
+        ("off", "movies", NO_ROOM, "needs_attention", None),
+        # Eviction is on, and the film lands on no disk it makes room on.
+        ("on", "elsewhere", NO_ROOM, "needs_attention", None),
+        ("on", "movies", "broken", "needs_attention", None),
+        # Sonarr or Radarr is set up and its library was never brought in: nothing is evicted.
+        ("on, not moved in", "movies", NO_ROOM, "needs_attention", None),
+    ],
+)
+def test_a_held_download_waits_for_space_only_where_eviction_makes_room_for_it(
+    conn, fake, tmp_path, mode, folder, reason, state, space
+):
+    ref = _fill(fake)
+    fake.hold(ref, reason)
+    if mode == "on, not moved in":
+        mode = "on"
+        insert_settings(conn, radarr_url="http://radarr.invalid", radarr_api_key="k")
+    _eviction(conn, tmp_path, mode, folder)
+
+    card = _card(build_downloads_response(conn), FILM)
+
+    assert (card["state"], card.get("space")) == (state, space)
+    if reason == NO_ROOM and not space:
+        assert card["attention"] == "There’s no room on the disk for it"
+        assert card["stopped"] == "It’s added by itself once there is room"
+
+
+@pytest.mark.parametrize("mode", ["on", "off"])
+def test_one_held_for_room_can_be_swapped_for_another_copy(conn, fake, tmp_path, mode):
+    ref = _fill(fake)
+    fake.offer(_release(FILM, "Ember.Coast.Smaller.720p"))
+    fake.hold(ref, NO_ROOM)
+    _eviction(conn, tmp_path, mode)
+
+    done = jobs.retry(conn, _job(conn, FILM), user="admin", role="admin", via="mcp", secret_key=KEY)
+
+    assert done == {"action": "retried"}
+    assert [q.release_name for q in fake.queue() if q.key == FILM] == ["Ember.Coast.Smaller.720p"]
+
+
+def _job(conn, key: TitleKey) -> str:
+    """The job_ref MCP's queue gives the admin for the title."""
+    rows = jobs.queue(conn, KEY, user="admin", role="admin")["items"]
+    (row,) = [r for r in rows if r.get("no_room")]
+    assert jobs.find_item(build_downloads_response(conn), jobs._open(row["job_ref"]))
+    return row["job_ref"]
+
+
+@pytest.mark.parametrize("mode", ["on", "off"])
+def test_a_film_held_for_room_can_be_stopped(conn, fake, tmp_path, mode):
+    ref = _fill(fake)
+    fake.hold(ref, NO_ROOM)
+    _eviction(conn, tmp_path, mode)
+
+    jobs.cancel(conn, KEY, _job(conn, FILM), user="admin", role="admin", via="mcp")
+
+    assert not [q for q in fake.queue() if q.key == FILM]
+
+
+def test_stopping_a_held_episode_stops_that_episode_alone(conn, fake):
+    fake.know_show(SHOW.tmdb_id, "Salt Road", tvdb_id=9502, seasons={1: _past(2)})
+    fake.add_title(SHOW)
+    fake.offer(_release(SHOW, "Salt.Road.S01E01.1080p", (EpisodeRef(1, 1),)))
+    fake.run_searches()
+    (grab,) = [q for q in fake.queue() if q.status is not QueueStatus.SEARCHING]
+    fake.hold(grab.ref, NO_ROOM)
+
+    card = jobs.find_item(build_downloads_response(conn), f"engine:{grab.ref}")
+    jobs.cancel_item(conn, card, user="admin", via="web", seasons=[])
+
+    assert [e for q in fake.queue() for e in q.episodes] == [EpisodeRef(1, 2)]
+
+
+# --- Whose a notice is --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("title", "key", "space"),
+    [
+        # A show of the film's name, and another film of it, are not the film.
+        ("Ember Coast", "tv:501", None),
+        ("Ember Coast", "movie:999", None),
+        ("Another Name", "movie:501", "making_room"),
+        # Written without a key, a notice is matched by its title.
+        ("Ember Coast", None, "making_room"),
+    ],
+)
+def test_a_notice_marks_the_title_it_is_for_by_kind_and_id(conn, fake, title, key, space):
+    _fill(fake)
+    _notice(conn, "making_room", title=title)
+    conn.execute("UPDATE eviction_notices SET for_key = ?", (key,))
+    conn.commit()
+
+    assert _card(build_downloads_response(conn), FILM).get("space") == space
+
+
+def test_a_download_the_notice_lists_as_waiting_is_matched_by_its_key_too(conn, fake):
+    _fill(fake)
+    listed = {"title": "Ember Coast", "key": "movie:999", "kind": "limit", "need": 1}
+    _notice(conn, "waiting", title="")
+    conn.execute("UPDATE eviction_notices SET held = ?", (json.dumps([listed]),))
+    conn.commit()
+
+    assert "space" not in _card(build_downloads_response(conn), FILM)
 
 
 # --- Abandon, try again, resume -----------------------------------------------------------
@@ -246,11 +447,9 @@ def test_on_the_strip_tells_the_engines_titles_by_name_and_id(conn, fake):
 
 def test_on_abandon_stops_wanting_only_the_chosen_stuck_season(conn, fake):
     _fill(fake)
-    item = jobs.find_item(
-        build_downloads_response(conn, KEY), f"engine:search-tv-{SHOW.tmdb_id}", None
-    )
+    item = jobs.find_item(build_downloads_response(conn), f"engine:search-tv-{SHOW.tmdb_id}")
 
-    done = jobs.cancel_item(conn, KEY, item, user="admin", via="web", seasons=[1])
+    done = jobs.cancel_item(conn, item, user="admin", via="web", seasons=[1])
 
     assert done == {"kind": "series", "succeeded": [1], "failed": []}
     seasons = {s.number: s.wanted for s in fake.states([SHOW])[SHOW].seasons}
@@ -260,12 +459,10 @@ def test_on_abandon_stops_wanting_only_the_chosen_stuck_season(conn, fake):
 def test_on_abandon_refuses_a_season_that_is_not_stuck(conn, fake):
     _one_season_held(fake)
     fake.advance(LATER - NOW)
-    item = jobs.find_item(
-        build_downloads_response(conn, KEY), f"engine:search-tv-{SHOW.tmdb_id}", None
-    )
+    item = jobs.find_item(build_downloads_response(conn), f"engine:search-tv-{SHOW.tmdb_id}")
 
     with pytest.raises(jobs.JobError) as refused:
-        jobs.cancel_item(conn, KEY, item, user="admin", via="web", seasons=[1])
+        jobs.cancel_item(conn, item, user="admin", via="web", seasons=[1])
 
     assert refused.value.code == "invalid"
     assert all(s.wanted for s in fake.states([SHOW])[SHOW].seasons)
@@ -275,11 +472,11 @@ def test_on_try_again_has_the_engine_fetch_another_copy_of_one_that_needs_a_pers
     ref = _fill(fake)
     fake.offer(_release(FILM, "Ember.Coast.Other.1080p"))
     fake.hold(ref, "the download is broken")
-    card = _card(build_downloads_response(conn, KEY), FILM)
+    card = _card(build_downloads_response(conn), FILM)
     assert card["state"] == "needs_attention" and card["stopped"] == TRY_ANOTHER
     assert card["attention_hint"] == ""
 
-    assert jobs.retry_item(conn, card) == ref
+    assert jobs.retry_item(card) == ref
 
     (again,) = [q for q in fake.queue() if q.key == FILM]
     assert again.ref != ref and again.release_name == "Ember.Coast.Other.1080p"
@@ -288,7 +485,7 @@ def test_on_try_again_has_the_engine_fetch_another_copy_of_one_that_needs_a_pers
 def test_on_resume_goes_on_with_a_download_paused_by_itself(conn, fake):
     ref = _fill(fake)
     fake.pause(ref)
-    card = _card(build_downloads_response(conn, KEY), FILM)
+    card = _card(build_downloads_response(conn), FILM)
 
     jobs.resume_item(card)
 
@@ -296,13 +493,13 @@ def test_on_resume_goes_on_with_a_download_paused_by_itself(conn, fake):
 
 
 def test_on_while_starting_an_action_answers_that_the_engine_is_starting(conn, on):
-    payload = build_downloads_response(conn, KEY)
+    payload = build_downloads_response(conn)
 
     with pytest.raises(jobs.JobError) as refused:
-        jobs.find_item(payload, "engine:dl-1", None)
+        jobs.find_item(payload, "engine:dl-1")
 
     assert refused.value.code == "unavailable"
-    assert refused.value.message == arr_or_engine.STARTING
+    assert refused.value.message == current.STARTING
 
 
 # --- Coming up ----------------------------------------------------------------------------
@@ -314,7 +511,7 @@ def test_on_coming_up_reads_the_engines_calendar(conn, fake):
     fake.add_title(SOON)
     fake.add_title(SHOW)
 
-    found = coming_up.soon(conn, KEY, today=NOW.date())
+    found = coming_up.soon(today=NOW.date())
 
     assert [(c.kind, c.tmdb_id, c.date, c.season, c.episode) for c in found] == [
         ("tv", SHOW.tmdb_id, "2026-12-09", 1, 1),
@@ -323,32 +520,32 @@ def test_on_coming_up_reads_the_engines_calendar(conn, fake):
 
 
 def test_on_a_calendar_that_cannot_be_read_is_asked_again_soon(conn, on, monkeypatch):
-    monkeypatch.setattr(arr_or_engine, "_published", [_Down()])
+    monkeypatch.setattr(current, "_published", [_Down()])
     clock = [0.0]
 
-    assert coming_up.soon(conn, KEY, today=NOW.date(), clock=lambda: clock[0]) == []
+    assert coming_up.soon(today=NOW.date(), clock=lambda: clock[0]) == []
     fake = FakeEngine(now=NOW)
     fake.know_movie(SOON.tmdb_id, "Far Lantern", year=2027, release_date=date(2026, 12, 20))
     fake.add_title(SOON)
-    arr_or_engine.publish(fake)
+    current.publish(fake)
     clock[0] = coming_up.RETRY_S + 1
 
-    assert coming_up.soon(conn, KEY, today=NOW.date(), clock=lambda: clock[0])
+    assert coming_up.soon(today=NOW.date(), clock=lambda: clock[0])
 
 
 def test_on_while_starting_coming_up_is_empty_and_asked_again_soon(conn, on):
     clock = [0.0]
 
-    assert coming_up.soon(conn, KEY, today=NOW.date(), clock=lambda: clock[0]) == []
+    assert coming_up.soon(today=NOW.date(), clock=lambda: clock[0]) == []
     fake = FakeEngine(now=NOW)
     fake.know_movie(SOON.tmdb_id, "Far Lantern", year=2027, release_date=date(2026, 12, 20))
     fake.add_title(SOON)
-    arr_or_engine.publish(fake)
+    current.publish(fake)
     clock[0] = coming_up.RETRY_S + 1
 
-    assert [
-        c.tmdb_id for c in coming_up.soon(conn, KEY, today=NOW.date(), clock=lambda: clock[0])
-    ] == [SOON.tmdb_id]
+    assert [c.tmdb_id for c in coming_up.soon(today=NOW.date(), clock=lambda: clock[0])] == [
+        SOON.tmdb_id
+    ]
 
 
 # --- The ready mail -----------------------------------------------------------------------
@@ -470,104 +667,35 @@ def test_a_film_out_today_is_still_looked_for_not_coming_up(conn, fake):
     fake.advance(timedelta(hours=2))
 
     assert [c["tmdb_id"] for c in engine_cards(fake, NOW.date())] == [SOON.tmdb_id]
-    data = build_downloads_response(conn, KEY)
+    data = build_downloads_response(conn)
     assert _card(data, SOON)["state"] == "searching"
     assert data["upcoming"] == []
 
 
-def test_on_the_search_job_asks_no_arr_and_mails_from_the_engines_searches(conn, fake, monkeypatch):
-    fake.know_movie(FILM.tmdb_id, "Ember Coast", year=2025)
-    fake.add_title(FILM)
-    told: list[list] = []
-    monkeypatch.setattr(
-        "mediaman.domain.downloads.request_updates.send_request_updates",
-        lambda _conn, _key, cards, *, now: told.append(list(cards)),
+# --- Films of one title -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("other", ["downloading too", "in the library", None])
+def test_a_film_is_named_by_its_year_only_where_another_has_its_title(conn, fake, other):
+    _fill(fake)
+    if other == "downloading too":
+        fake.know_movie(505, "Ember Coast", year=1999)
+        fake.add_title(TitleKey("movie", 505))
+        fake.offer(_release(TitleKey("movie", 505), "Ember.Coast.1999.1080p"))
+        fake.run_searches()
+    elif other:
+        insert_media_item(conn, id="old", title="ember coast", media_type="movie")
+        conn.execute("UPDATE media_items SET tmdb_id = 505 WHERE id = 'old'")
+        conn.commit()
+
+    rows = jobs.queue(conn, KEY, user="admin", role="admin")["items"]
+
+    names = sorted(r["title"] for r in rows if r["title"].startswith("Ember Coast"))
+    assert (
+        names
+        == {
+            "downloading too": ["Ember Coast (1999)", "Ember Coast (2025)"],
+            "in the library": ["Ember Coast (2025)"],
+            None: ["Ember Coast"],
+        }[other]
     )
-
-    search_trigger.trigger_pending_searches(conn, KEY)
-
-    assert [[c["tmdb_id"] for c in cards] for cards in told] == [[FILM.tmdb_id]]
-
-
-def test_on_while_starting_the_search_job_mails_nobody(conn, on, monkeypatch):
-    told: list[object] = []
-    monkeypatch.setattr(
-        "mediaman.domain.downloads.request_updates.send_request_updates",
-        lambda *a, **k: told.append(a),
-    )
-
-    search_trigger.trigger_pending_searches(conn, KEY)
-
-    assert told == []
-
-
-def test_on_the_arr_care_job_asks_no_arr(conn, on):
-    self_care.look_after_arrs(conn, KEY)
-
-
-# --- Off and shadow: each job and reader keeps to the arr path ----------------------------
-
-
-@pytest.fixture(params=[None, "shadow"])
-def arr_path(request, monkeypatch):
-    """The engine off or in shadow, with one published that must not be asked; each arr client
-    built is noted, and none is set up."""
-    if request.param is None:
-        monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
-    else:
-        monkeypatch.setenv("MEDIAMAN_ENGINE", request.param)
-    monkeypatch.setattr(arr_or_engine, "_published", [_Boom()])
-    built: list[str] = []
-
-    def builder(name):
-        def build(*_a, **_k):
-            built.append(name)
-
-        return build
-
-    for module in (
-        "mediaman.domain.acquisition.build",
-        "mediaman.domain.downloads.coming_up",
-        "mediaman.domain.acquisition.self_care",
-        "mediaman.domain.acquisition.search_trigger",
-    ):
-        for name in ("radarr", "sonarr"):
-            target = f"{module}.build_{name}_from_db"
-            monkeypatch.setattr(target, builder(name), raising=False)
-    return built
-
-
-def test_off_and_shadow_the_search_job_reads_the_arr_queue(conn, arr_path, monkeypatch):
-    def fetch(*_a, **_k):
-        arr_path.append("queue")
-        raise requests.RequestException("not answering")
-
-    monkeypatch.setattr(search_trigger, "fetch_arr_queue_result", fetch)
-    told: list[object] = []
-    monkeypatch.setattr(
-        "mediaman.domain.downloads.request_updates.send_request_updates",
-        lambda *a, **k: told.append(a[2]),
-    )
-
-    search_trigger.trigger_pending_searches(conn, KEY)
-
-    assert "queue" in arr_path and told == [[]]
-
-
-def test_off_and_shadow_the_arr_care_job_asks_radarr_and_sonarr(conn, arr_path):
-    self_care.look_after_arrs(conn, KEY)
-
-    assert sorted(arr_path) == ["radarr", "sonarr"]
-
-
-def test_off_and_shadow_coming_up_asks_radarr_and_sonarr(conn, arr_path):
-    assert coming_up.soon(conn, KEY, today=NOW.date()) == []
-    assert sorted(arr_path) == ["radarr", "sonarr"]
-
-
-def test_off_and_shadow_the_ready_mail_asks_radarr(conn, arr_path, mailed):
-    insert_download_notification(conn, title="Ember Coast", tmdb_id=FILM.tmdb_id)
-
-    check_download_notifications(conn, KEY)
-
-    assert "radarr" in arr_path and mailed == []

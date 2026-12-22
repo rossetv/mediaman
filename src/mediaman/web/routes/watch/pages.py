@@ -24,8 +24,6 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from starlette.responses import Response
 
-from mediaman.domain import arr_or_engine
-from mediaman.domain.acquisition import build as arr_build
 from mediaman.domain.ai.search.taste import search_taste
 from mediaman.domain.auth.middleware import resolve_page_session
 from mediaman.domain.auth.password_hash import get_user_role
@@ -79,7 +77,6 @@ from mediaman.web.routes.poster.title_art import title_art
 from mediaman.web.routes.watch import all_titles, list_page, ratings_warm
 from mediaman.web.routes.watch.card_marks import scored, title_key, tmdb_ref
 from mediaman.web.routes.watch.library_order import library_page
-from mediaman.web.routes.watch.title_seasons import ARR_WAIT_S
 
 router = APIRouter()
 
@@ -210,15 +207,10 @@ def poster_url(key: str) -> str:
     return f"/api/poster/{key}"
 
 
-def can_download(conn: sqlite3.Connection, secret_key: str) -> dict[str, bool]:
-    """Whether films and shows can be downloaded: the engine fetches both while it is on, else
-    Radarr fetches the one and Sonarr the other."""
-    if arr_or_engine.engine_on():
-        return {"movie": True, "show": True}
-    return {
-        "movie": arr_build.build_radarr_from_db(conn, secret_key) is not None,
-        "show": arr_build.build_sonarr_from_db(conn, secret_key) is not None,
-    }
+def can_download() -> dict[str, bool]:
+    """Whether films and shows can be downloaded: the engine fetches both while it is on."""
+    on = engine_mode() == "on"
+    return {"movie": on, "show": on}
 
 
 def safe_origin(value: str | None) -> str | None:
@@ -1383,11 +1375,7 @@ def watch_shell(
                         shows,
                         admin=is_admin,
                         seen=all_titles.seen_of(seen_movies(conn, username) | covered, seen_shows),
-                        arr=catalog.arr_view(
-                            conn, request.app.state.config.secret_key, wait_s=ARR_WAIT_S
-                        )
-                        if type_ == "evicted"
-                        else None,
+                        view=catalog.download_view() if type_ == "evicted" else None,
                     ),
                     lambda refs: dict(zip(refs, cards_of([by_ref[r] for r in refs]), strict=True)),
                     type_=type_,
@@ -1417,7 +1405,7 @@ def watch_shell(
     # lately, and would open the row on titles long gone, then shut it at the first poll.
     seeded = None if downloading_as_of else downloading
     library_total = sum(count_titles(conn).values()) if is_admin else len(titles)
-    downloads_on = can_download(conn, request.app.state.config.secret_key)
+    downloads_on = can_download()
     return _render(
         request,
         "watch.html",
@@ -1434,7 +1422,7 @@ def watch_shell(
             "plex_unreachable": set_up and plex.error is not None,
             "is_admin": is_admin,
             # A title's Manage dialog: an admin's, while the engine is in charge.
-            "manage": is_admin and arr_or_engine.engine_on(),
+            "manage": is_admin and engine_mode() == "on",
             "q": q,
             "tmdb_configured": tmdb_configured,
             "picks_on": picks_on,
@@ -1491,9 +1479,6 @@ _ENGINE_SETTINGS_SECTIONS = frozenset({"indexers", "clients", "profiles", "media
 _SETTINGS_CARDS = frozenset(
     {
         "plex",
-        "sonarr",
-        "radarr",
-        "nzbget",
         "docker",
         "email",
         "ai",
@@ -1767,7 +1752,7 @@ def _following(
 
 
 def held_show_tmdb_id(conn: sqlite3.Connection, listed: lib.LibraryShow) -> int | None:
-    """As ``_show_tmdb_id``, from what is held: neither Sonarr nor TMDB is asked."""
+    """As ``_show_tmdb_id``, from what is held: TMDB is not asked."""
     row = conn.execute(
         "SELECT MAX(tmdb_id) AS tmdb_id FROM media_items WHERE show_rating_key = ?", (listed.key,)
     ).fetchone()

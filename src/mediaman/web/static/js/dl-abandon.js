@@ -19,7 +19,7 @@
   var who = document.getElementById('abandon-modal-who');
 
   var inflight = {};   // dlId -> true while its abandon request runs
-  var current = null;  // { dlId, arrId, kind, title, stuckSeasons, trigger, and gone once done }
+  var current = null;  // { dlId, kind, title, stuckSeasons, trigger, and gone once done }
   var letGo = null;    // gives the page back once the dialog has closed
 
   /* setupDetail owns the display/aria-hidden lifecycle and registers with
@@ -59,7 +59,6 @@
 
   function open(trigger) {
     var dlId = trigger.dataset.dlId;
-    var arrId = Number(trigger.dataset.arrId) || null;
     var kind = trigger.dataset.kind || 'movie';
     var title = trigger.dataset.title || '';
     var stuck = [];
@@ -67,7 +66,9 @@
       stuck = JSON.parse(trigger.dataset.stuckSeasons || '[]');
     } catch (e) { stuck = []; }
 
-    current = { dlId: dlId, arrId: arrId, kind: kind, title: title, stuckSeasons: stuck, trigger: trigger };
+    // A download held for want of room is stopped as it stands: it is not searched for.
+    var held = trigger.hasAttribute('data-held');
+    current = { dlId: dlId, kind: kind, title: title, stuckSeasons: stuck, trigger: trigger, held: held };
 
     // Where the dialog names it above, its heading need not.
     var named = !!who && !!title;
@@ -92,19 +93,21 @@
       fact.textContent = trigger.dataset.fact || '';
       fact.hidden = !fact.textContent;
     }
-    titleEl.textContent = named ? 'Abandon the search?' : 'Abandon search for ' + title + '?';
+    if (held) titleEl.textContent = named ? 'Stop this download?' : 'Stop downloading ' + title + '?';
+    else titleEl.textContent = named ? 'Abandon the search?' : 'Abandon search for ' + title + '?';
 
     listEl.replaceChildren();
 
     if (!isPicker()) {
-      var arr = kind === 'series' ? 'Sonarr' : 'Radarr';
-      copyEl.textContent = 'mediaman stops searching and unmonitors it in ' + arr + '. ' +
-        'Nothing is deleted from disk. Monitor it there again any time.';
+      copyEl.textContent = (held
+        ? 'mediaman drops this download and stops looking for it. Nothing in your library is deleted. '
+        : 'mediaman stops searching for it. Nothing is deleted from disk. ') +
+        'Ask for it again any time.';
       listEl.hidden = true;
     } else {
       copyEl.textContent =
         'Pick which seasons to stop chasing. Already-downloaded seasons ' +
-        'stay put — only the seasons you tick will be unmonitored in Sonarr.';
+        'stay put — only the seasons you tick are no longer searched for.';
       listEl.hidden = false;
       stuck.forEach(function (s) { listEl.appendChild(buildSeasonRow(s)); });
     }
@@ -183,7 +186,7 @@
   }
 
   function isPicker() {
-    return current.kind === 'series' && needsPicker(current.stuckSeasons);
+    return !current.held && current.kind === 'series' && needsPicker(current.stuckSeasons);
   }
 
   /* The button and the season switches follow the current selection and
@@ -197,7 +200,7 @@
       tog.setAttribute('tabindex', busy ? '-1' : '0');
     });
     if (busy) {
-      confirmLabel.textContent = 'Abandoning…';
+      confirmLabel.textContent = current.held ? 'Stopping…' : 'Abandoning…';
       confirmBtn.setAttribute('aria-disabled', 'true');
     } else if (isPicker()) {
       var n = selectedSeasons().length;
@@ -205,7 +208,7 @@
         'Abandon ' + n + ' season' + (n === 1 ? '' : 's');
       confirmBtn.setAttribute('aria-disabled', n === 0 ? 'true' : 'false');
     } else {
-      confirmLabel.textContent = 'Abandon search';
+      confirmLabel.textContent = current.held ? 'Stop download' : 'Abandon search';
       confirmBtn.setAttribute('aria-disabled', 'false');
     }
   }
@@ -225,7 +228,9 @@
 
     var dlId = current.dlId;
     var title = current.title;
-    var message = 'Stopped searching for ' + (isPicker() ? seasons.length + ' season' + (seasons.length === 1 ? '' : 's') + ' of ' : '') + title;
+    var held = current.held;
+    var message = held ? 'Stopped ' + title
+      : 'Stopped searching for ' + (isPicker() ? seasons.length + ' season' + (seasons.length === 1 ? '' : 's') + ' of ' : '') + title;
     inflight[dlId] = true;
     showConfirmState();
 
@@ -241,7 +246,7 @@
       document.dispatchEvent(new CustomEvent('mediaman:downloads:refresh'));
       window.UIFeedback.toast(text, { variant: variant });
     }
-    MM.api.post(endpoint, { seasons: seasons, arr_id: current.arrId })
+    MM.api.post(endpoint, { seasons: seasons })
       .then(function () {
         delete inflight[dlId];
         finish(message, 'success');
@@ -250,7 +255,7 @@
         delete inflight[dlId];
         if (err.status === 404) { finish('Already gone: ' + title, 'info'); return; }
         // Refused as it has started downloading, or stopped searching: the refresh shows which.
-        if (err.status === 409) { finish(title + ' is no longer stuck searching.', 'info'); return; }
+        if (err.status === 409) { finish(title + (held ? ' has changed. Look again.' : ' is no longer stuck searching.'), 'info'); return; }
         if (showsThis()) showConfirmState();
         window.UIFeedback.error(MM.api.messageOf(err, 'Couldn’t abandon. Try again.'));
       });

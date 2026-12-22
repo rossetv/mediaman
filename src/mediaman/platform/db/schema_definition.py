@@ -95,11 +95,12 @@ CREATE TABLE IF NOT EXISTS track_languages (
 
 -- A copy of a movie, an episode or a season asked for from Watch for another audio language, by
 -- the item it was asked from (rating_key; season_key its season's), until Plex has it. service
--- is "radarr" or "sonarr", arr_id the movie or series there; parts is JSON {rating key: part id}
--- of the file in Plex of the item, or of each episode of the season, when it was asked for, so a
--- new one is known; lacked lists the items of them that lacked the language then, so one that has it
--- now came, even where Plex kept its file's id. state is "asked", then "ready" where the new file
--- has the language, "lacks" where it does not, or "gone" where it never came.
+-- is "radarr" for a film or "sonarr" for a series, arr_id its id in the engine; parts is JSON
+-- {rating key: part id} of the file in Plex of the item, or of each episode of the season, when
+-- it was asked for, so a new one is known; lacked lists the items of them that lacked the
+-- language then, so one that has it now came, even where Plex kept its file's id. state is
+-- "asked", then "ready" where the new file has the language, "lacks" where it does not, or
+-- "gone" where it never came.
 CREATE TABLE IF NOT EXISTS language_copies (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     username TEXT NOT NULL REFERENCES admin_users(username) ON DELETE CASCADE,
@@ -124,13 +125,13 @@ CREATE INDEX IF NOT EXISTS idx_language_copies_item ON language_copies(rating_ke
 CREATE INDEX IF NOT EXISTS idx_language_copies_season ON language_copies(season_key);
 
 -- A swap of the file of a film or an episode that cannot play for another copy, one per Plex
--- rating key, asked for by username: what Radarr or Sonarr has it as (service, arr_id, and of an
--- episode the one pressed and every one its file holds), the Plex library to scan once it is
--- in, its height and whether it could not play for its Dolby Vision. step is where the swap is,
--- with reason in a person's words; done_count the replacements completed. Of the copy under
--- way: the marks of the releases grabbed for the title or refused for it, the release, its
--- download, when it was grabbed, the file it replaces (as the swap first saw it), the safety link
--- to that file and the import command.
+-- rating key, asked for by username: what the engine has it as (service and arr_id, as above,
+-- and of an episode the one pressed and every one its file holds), the Plex library to scan
+-- once it is in, its height and whether it could not play for its Dolby Vision. step is where
+-- the swap is, with reason in a person's words; done_count the replacements completed. Of the
+-- copy under way: the marks of the releases grabbed for the title or refused for it, the
+-- release, its download, when it was grabbed, the file it replaces (as the swap first saw it),
+-- the safety link to that file and the import command.
 CREATE TABLE IF NOT EXISTS title_swaps (
     rating_key TEXT PRIMARY KEY,
     username TEXT NOT NULL,
@@ -453,7 +454,8 @@ CREATE TABLE IF NOT EXISTS scheduled_actions (
     removed_files TEXT
 );
 
--- Booked deletions Radarr/Sonarr still has to be told of, by their audit entry.
+-- Booked deletions Radarr/Sonarr was still to be told of when the library moved into the engine,
+-- by their audit entry. Read once, to mark their titles evicted, and kept for a rollback.
 CREATE TABLE IF NOT EXISTS pending_unmonitors (
     audit_id INTEGER PRIMARY KEY,
     radarr_id INTEGER,
@@ -935,68 +937,6 @@ CREATE TABLE IF NOT EXISTS login_failures (
     locked_until TEXT
 );
 
-CREATE TABLE IF NOT EXISTS arr_search_throttle (
-    key TEXT PRIMARY KEY,
-    last_triggered_at TEXT NOT NULL,
-    search_count INTEGER NOT NULL DEFAULT 0
-);
-
-CREATE TABLE IF NOT EXISTS arr_searching_since (
-    key TEXT PRIMARY KEY,
-    since TEXT NOT NULL,
-    last_seen TEXT
-);
-
--- A Radarr film's or a Sonarr season's download that would not import, and the copies
--- mediaman removed for another: since when it has been held back (NULL while it is not),
--- the tries made, and while one runs when it began, the queue ids removed, the search
--- still to be sent and what the card shows meanwhile; and when the last try began, with the
--- episodes it was for, kept after it ends to tell a later import from a file held before;
--- since when the title has gone without importing, when its download was last mended in place
--- rather than replaced and on which try, and what mediaman will next do about it; the reason the
--- last copy was replaced for, how many copies in a row were replaced for it, and when mediaman
--- stopped replacing them as it kept coming back; when it next acts on it, as Activity says.
-CREATE TABLE IF NOT EXISTS arr_import_retries (
-    key TEXT PRIMARY KEY,
-    stuck_since TEXT,
-    tries INTEGER NOT NULL DEFAULT 0,
-    retried_at TEXT,
-    removed TEXT,
-    search TEXT,
-    shown TEXT,
-    tried_at TEXT,
-    tried_episodes TEXT,
-    first_stuck_at TEXT,
-    fixed_at TEXT,
-    fixed_tries INTEGER,
-    fix_plan TEXT,
-    last_reason TEXT,
-    reason_tries INTEGER NOT NULL DEFAULT 0,
-    stopped_at TEXT,
-    next_try_at TEXT
-);
-
--- What the half-hourly look at Radarr and Sonarr found wrong, by what it is: since when it
--- has been seen, what Activity says of it (NULL while nothing is said), whether it waits on an
--- admin, when it was first said, and the commands sent for it with when the last went.
-CREATE TABLE IF NOT EXISTS arr_care (
-    key TEXT PRIMARY KEY,
-    first_seen TEXT NOT NULL,
-    line TEXT,
-    needs_you INTEGER NOT NULL DEFAULT 0,
-    told_at TEXT,
-    tries INTEGER NOT NULL DEFAULT 0,
-    tried_at TEXT
-);
-
--- A Sonarr series with some episodes missing that mediaman stopped searching for, as it tried
--- long enough: the episodes missing then, so it searches again once one of them arrives.
-CREATE TABLE IF NOT EXISTS arr_partial_stopped (
-    series_id INTEGER PRIMARY KEY,
-    missing TEXT NOT NULL,
-    stopped_at TEXT NOT NULL
-);
-
 -- Which engine row each Sonarr or Radarr record became when the library moved into the
 -- engine, so tables keyed by arr ids can be rebuilt. Not an engine_ table: those are
 -- dropped and rebuilt when the engine schema changes.
@@ -1090,7 +1030,8 @@ CREATE TABLE IF NOT EXISTS eviction_days (
 -- reclaimable_bytes is what the disk's line could still free; held lists, as JSON objects of
 -- title, kind (waiting or limit) and need, the other downloads the disk leaves waiting; on a
 -- stopped notice, every download waiting on the disk. free_bytes is the free space read when
--- eviction stopped.
+-- eviction stopped. On a limit notice, next_bytes is the size of the next title to go when that
+-- is over a whole day's limit.
 CREATE TABLE IF NOT EXISTS eviction_notices (
     disk_key TEXT PRIMARY KEY,
     kind TEXT NOT NULL,
@@ -1100,7 +1041,9 @@ CREATE TABLE IF NOT EXISTS eviction_notices (
     updated_at TEXT,
     reclaimable_bytes INTEGER,
     held TEXT,
-    free_bytes INTEGER
+    free_bytes INTEGER,
+    for_key TEXT,
+    next_bytes INTEGER
 );
 
 -- What an eviction event knew, by its audit entry: the disk, how much room was short when it

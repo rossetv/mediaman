@@ -65,12 +65,12 @@ def test_abandon_opens_its_dialog_and_try_again_asks_before_it_is_sent() -> None
     assert out["asked"]["label"] == "Confirm: try T4 again"
     assert out["asked"]["focused"] is True
     assert out["asked"]["held"] is True
-    assert out["posted"] == [["abandon", "5"], ["/api/downloads/4/try-again", {"arr_id": 9}]]
+    assert out["posted"] == [["abandon", "5"], ["/api/downloads/4/try-again", {}]]
 
 
-def test_once_tried_again_the_row_says_it_is_searching_again_and_offers_it_no_more() -> None:
+def test_once_tried_again_the_row_says_it_is_looking_and_offers_it_no_more() -> None:
     row = _run("tryAgain")["row"]
-    assert row["line"] == "Searching again soon"
+    assert row["line"] == "Looking for another copy"
     assert row["acts"] == []
 
 
@@ -90,16 +90,10 @@ def test_a_confirmed_try_again_hands_the_focus_to_the_panel_not_the_row() -> Non
     assert _run("tryAgain")["focused"] == "dl-pop__panel"
 
 
-def test_after_a_reload_the_server_s_word_says_a_search_is_coming_to_everyone() -> None:
-    out = _run("retryPending")
-    assert (out["admin"]["line"], out["admin"]["acts"]) == ("Searching again soon", [])
-    assert out["viewer"]["line"] == "Searching again soon"
-
-
 def test_a_try_again_the_server_did_not_take_is_offered_again_on_the_next_answer() -> None:
     out = _run("tryAgainNotTaken")
-    assert out["marked"]["line"] == "Searching again soon"
-    assert out["olderAnswer"]["line"] == "Searching again soon"
+    assert out["marked"]["line"] == "Looking for another copy"
+    assert out["olderAnswer"]["line"] == "Looking for another copy"
     assert out["nextAnswer"]["line"] == "Stalled: no progress for 6 hours"
     assert out["nextAnswer"]["acts"] == ["Try T4 again"]
 
@@ -213,7 +207,7 @@ def test_shut_the_panel_reads_ahead_as_the_pill_s_downloads_change_and_opens_dra
     row = out["opened"][0]["rows"][0]
     assert row["line"] == "Looking for a copy · searched 20×"
     assert row["who"] == "Asked by sam"
-    assert row["acts"] == ["View T5 in Radarr", "Abandon T5"]
+    assert row["acts"] == ["Abandon T5"]
     assert out["opened"][-1]["head"].startswith("Coming up")
     assert "/api/downloads" not in out["whileOpen"]
 
@@ -320,22 +314,13 @@ def test_a_show_with_no_poster_gets_the_tv_glyph_not_the_film_one() -> None:
     assert rows["Elsewhere"]["tv"] is False
 
 
-def test_an_admin_s_row_links_to_its_page_in_radarr_or_sonarr_and_a_viewer_s_never_does() -> None:
-    out = _run("arrLink")
-    assert out["admin"] == [
-        {
-            "href": "http://radarr.lan:7878/movie/dune-2021",
-            "target": "_blank",
-            "rel": "noopener noreferrer",
-            "label": "View T1 in Radarr",
-            "title": "View in Radarr",
-        },
-        {
-            "href": "https://sonarr.example/series/bluey",
-            "target": "_blank",
-            "rel": "noopener noreferrer",
-            "label": "View T2 in Sonarr",
-            "title": "View in Sonarr",
-        },
+def test_a_download_held_for_room_offers_try_again_and_stop_waited_for_or_not() -> None:
+    out = _run("heldForRoom")
+    waits, stuck = sorted(out["admin"], key=lambda r: r["line"] != "Waiting for space")
+    assert waits["acts"] == ["Try T8 again", "Stop T8"]
+    assert stuck["acts"] == ["Try T7 again", "Stop T7"]
+    # A viewer is offered nothing, and told the truth of one that is not waited for.
+    assert [r["acts"] for r in out["viewer"]] == [[], []]
+    assert ("There’s no room on the disk for it", "It’s added by itself once there is room") in [
+        (r["line"], r["hint"]) for r in out["viewer"]
     ]
-    assert out["viewer"] == []

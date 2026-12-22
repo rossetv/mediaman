@@ -162,17 +162,27 @@ def test_a_client_that_hangs_is_called_not_answering_within_the_bound(monkeypatc
 
 def test_callers_close_together_share_one_call_and_its_answer(monkeypatch):
     import threading
+    import time
 
     from mediaman.domain.engine import health_check
 
     monkeypatch.setattr(health_check, "PROBE_SECONDS", 2.0)
-    asked = []
+    asked: list[int] = []
+    waiting: list[int] = []
     release = threading.Event()
+
+    class Counted(health_check._Flight):
+        def __init__(self):
+            super().__init__()
+            wait = self.done.wait
+            self.done.wait = lambda timeout=None: (waiting.append(1), wait(timeout))[1]
+
+    monkeypatch.setattr(health_check, "_Flight", Counted)
 
     class Slow:
         def downloads_paused(self):
             asked.append(1)
-            release.wait(1)
+            release.wait(5)
             return True
 
     client = Slow()
@@ -183,7 +193,9 @@ def test_callers_close_together_share_one_call_and_its_answer(monkeypatch):
     ]
     for caller in callers:
         caller.start()
-    while not asked:
+    # All three wait on the call before it answers, so none can come after it ended.
+    deadline = time.monotonic() + 5
+    while len(waiting) < 3 and time.monotonic() < deadline:
         threading.Event().wait(0.005)
     release.set()
     for caller in callers:

@@ -90,27 +90,20 @@ class TestDownloadActionRateLimit:
 
         max_in_window = _rec_api._DOWNLOAD_ACTION_LIMITER._max_attempts
 
-        from mediaman.platform.http import SafeHTTPError
-
-        mock_radarr = MagicMock()
-        mock_radarr.get_movie_by_tmdb.return_value = None
-        mock_radarr.add_movie.side_effect = SafeHTTPError(
-            status_code=0, body_snippet="transport error: ConnectionError", url="http://radarr/"
-        )
-
-        with patch(
-            "mediaman.domain.media_actions.requests.build_radarr_from_db", return_value=mock_radarr
-        ):
-            for _ in range(max_in_window):
-                r = authed_client.post("/api/recommended/1/download")
-                # The mock raises so we get an error response, not 429
-                assert r.status_code != 429, "Rate limit fired early"
-
-            # One more — must hit the rate limit
+        for _ in range(max_in_window):
             r = authed_client.post("/api/recommended/1/download")
+            assert r.status_code != 429, "Rate limit fired early"
 
+        # One more — must hit the rate limit
+        r = authed_client.post("/api/recommended/1/download")
         assert r.status_code == 429
         assert r.json()["ok"] is False
+
+    def test_missing_recommendation_returns_404(self, authed_client, app):
+        """A request for a non-existent suggestion ID returns 404."""
+        resp = authed_client.post("/api/recommended/99999/download")
+        assert resp.status_code == 404
+        assert resp.json()["ok"] is False
 
     def test_unauthenticated_request_rejected_before_rate_limit(self, app):
         """An unauthenticated call must be rejected with 302/401 not 429."""
@@ -152,12 +145,8 @@ class TestNoShareLinks:
             reason="You watched Dune; this has its pull.",
         )
 
-        with (
-            patch("mediaman.domain.acquisition.build.build_radarr_from_db", return_value=None),
-            patch("mediaman.domain.acquisition.build.build_sonarr_from_db", return_value=None),
-        ):
-            page = authed_client.get("/watch")
-            recs = authed_client.get("/api/watch/recommended")
+        page = authed_client.get("/watch")
+        recs = authed_client.get("/api/watch/recommended")
 
         assert page.status_code == 200
         island = re.search(
@@ -185,184 +174,3 @@ def _keys(value: object) -> list[str]:
     if isinstance(value, list):
         return [key for inner in value for key in _keys(inner)]
     return []
-
-
-class TestDownloadRecommendationSuccess:
-    """Happy-path coverage for POST /api/recommended/{id}/download."""
-
-    @pytest.fixture(autouse=True)
-    def _reset_limiter(self):
-        _rec_api._DOWNLOAD_ACTION_LIMITER.reset()
-        yield
-        _rec_api._DOWNLOAD_ACTION_LIMITER.reset()
-
-    def _insert_movie_suggestion(self, conn) -> int:
-        return insert_suggestion(
-            conn,
-            title="Inception",
-            media_type="movie",
-            category="trending",
-            tmdb_id=27205,
-            created_at="2026-01-01T00:00:00",
-        )
-
-    def _insert_tv_suggestion(self, conn) -> int:
-        return insert_suggestion(
-            conn,
-            title="Breaking Bad",
-            media_type="tv",
-            category="trending",
-            tmdb_id=1396,
-            created_at="2026-01-01T00:00:00",
-        )
-
-    def test_add_movie_to_radarr_succeeds(self, authed_client, app):
-        """A valid movie suggestion is added to Radarr and returns ok=True."""
-        conn = app.state.db
-        rec_id = self._insert_movie_suggestion(conn)
-
-        mock_radarr = MagicMock()
-        mock_radarr.get_movie_by_tmdb.return_value = None
-        mock_radarr.add_movie.return_value = None  # success — no exception
-
-        with patch(
-            "mediaman.domain.media_actions.requests.build_radarr_from_db", return_value=mock_radarr
-        ):
-            resp = authed_client.post(f"/api/recommended/{rec_id}/download")
-
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["ok"] is True
-        assert "Inception" in body["message"]
-        mock_radarr.add_movie.assert_called_once_with(27205, "Inception")
-
-    def test_add_tv_to_sonarr_succeeds(self, authed_client, app):
-        """A valid TV suggestion is added to Sonarr and returns ok=True."""
-        conn = app.state.db
-        rec_id = self._insert_tv_suggestion(conn)
-
-        mock_sonarr = MagicMock()
-        mock_sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 1396, "tvdbId": 81189}]
-        mock_sonarr.get_series_by_tvdb.return_value = None
-        mock_sonarr.add_series.return_value = None
-
-        with patch(
-            "mediaman.domain.media_actions.requests.build_sonarr_from_db", return_value=mock_sonarr
-        ):
-            resp = authed_client.post(f"/api/recommended/{rec_id}/download")
-
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["ok"] is True
-        assert "Breaking Bad" in body["message"]
-        mock_sonarr.add_series.assert_called_once_with(81189, "Breaking Bad")
-
-    def test_missing_recommendation_returns_404(self, authed_client, app):
-        """A request for a non-existent suggestion ID returns 404."""
-        resp = authed_client.post("/api/recommended/99999/download")
-        assert resp.status_code == 404
-        assert resp.json()["ok"] is False
-
-    def test_radarr_not_configured_returns_error(self, authed_client, app):
-        conn = app.state.db
-        rec_id = self._insert_movie_suggestion(conn)
-
-        with patch(
-            "mediaman.domain.media_actions.requests.build_radarr_from_db", return_value=None
-        ):
-            resp = authed_client.post(f"/api/recommended/{rec_id}/download")
-
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["ok"] is False
-        assert "set up for movies" in body["error"]
-
-    def test_sonarr_not_configured_returns_error(self, authed_client, app):
-        conn = app.state.db
-        rec_id = self._insert_tv_suggestion(conn)
-
-        with patch(
-            "mediaman.domain.media_actions.requests.build_sonarr_from_db", return_value=None
-        ):
-            resp = authed_client.post(f"/api/recommended/{rec_id}/download")
-
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["ok"] is False
-        assert "set up for shows" in body["error"]
-
-    def test_radarr_http_409_treated_as_already_exists(self, authed_client, app):
-        """A 409 SafeHTTPError from Radarr is surfaced as an 'already exists' error.
-
-        Returns HTTP 409 (not 200) so downstream clients
-        treat the conflict properly instead of silently logging a
-        success.
-        """
-        from mediaman.platform.http import SafeHTTPError
-
-        conn = app.state.db
-        rec_id = self._insert_movie_suggestion(conn)
-
-        mock_radarr = MagicMock()
-        mock_radarr.get_movie_by_tmdb.return_value = None
-        mock_radarr.add_movie.side_effect = SafeHTTPError(
-            status_code=409, body_snippet="already exists", url="http://radarr/api/v3/movie"
-        )
-
-        with patch(
-            "mediaman.domain.media_actions.requests.build_radarr_from_db", return_value=mock_radarr
-        ):
-            resp = authed_client.post(f"/api/recommended/{rec_id}/download")
-
-        assert resp.status_code == 409
-        body = resp.json()
-        assert body["ok"] is False
-        assert "already" in body["error"].lower()
-
-    def test_sonarr_409_safe_http_error_treated_as_already_exists(self, authed_client, app):
-        """A 409 SafeHTTPError from Sonarr is surfaced as an 'already exists' error.
-
-        Returns HTTP 409 (not 200) so downstream clients
-        treat the conflict properly instead of silently logging a
-        success.
-        """
-        from mediaman.platform.http import SafeHTTPError
-
-        conn = app.state.db
-        rec_id = self._insert_tv_suggestion(conn)
-
-        mock_sonarr = MagicMock()
-        mock_sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 1396, "tvdbId": 81189}]
-        mock_sonarr.get_series_by_tvdb.return_value = None
-        mock_sonarr.add_series.side_effect = SafeHTTPError(
-            status_code=409, body_snippet="already exists", url="http://sonarr/api/v3/series"
-        )
-
-        with patch(
-            "mediaman.domain.media_actions.requests.build_sonarr_from_db", return_value=mock_sonarr
-        ):
-            resp = authed_client.post(f"/api/recommended/{rec_id}/download")
-
-        assert resp.status_code == 409
-        body = resp.json()
-        assert body["ok"] is False
-        assert "already" in body["error"].lower()
-
-    def test_downloaded_at_set_on_success(self, authed_client, app):
-        """A successful download stamps ``downloaded_at`` on the suggestion row."""
-        conn = app.state.db
-        rec_id = self._insert_movie_suggestion(conn)
-
-        mock_radarr = MagicMock()
-        mock_radarr.get_movie_by_tmdb.return_value = None
-        mock_radarr.add_movie.return_value = None
-
-        with patch(
-            "mediaman.domain.media_actions.requests.build_radarr_from_db", return_value=mock_radarr
-        ):
-            authed_client.post(f"/api/recommended/{rec_id}/download")
-
-        row = conn.execute(
-            "SELECT downloaded_at FROM suggestions WHERE id = ?", (rec_id,)
-        ).fetchone()
-        assert row["downloaded_at"] is not None

@@ -160,15 +160,15 @@ def test_rate_limited_service_is_not_counted_as_not_connected() -> None:
 
 
 def test_the_list_says_how_many_services_are_not_answering_or_how_many_are_connected() -> None:
-    # Plex and Sonarr set up; Radarr, NZBGet and Email, which mediaman needs, are not; the rest,
-    # which it can do without, are only not set up.
+    # Plex and TMDB set up; Email, which mediaman needs, is not; the rest, which it can do
+    # without, are only not set up.
     out = _run("listLine")
     assert out["down"]["text"].replace("\u00a0", " ") == (
-        "4 services need attention · 1 connected · 4 not set up"
+        "2 services need attention · 1 connected · 3 not set up"
     )
     assert out["down"]["bad"] is True
     assert out["up"]["text"].replace("\u00a0", " ") == (
-        "3 services need attention · 2 connected · 4 not set up"
+        "Email not set up · 2 connected · 3 not set up"
     )
     assert out["up"]["bad"] is True
 
@@ -177,16 +177,16 @@ def test_a_refused_key_reads_as_refused_and_is_counted_apart_from_not_answering(
     out = _run("refusedKey")
     first = out["first"]
     assert first["plex"] == {"label": "Not answering", "refused": False, "err": True}
-    for svc in ("sonarr", "ai"):
+    for svc in ("tmdb", "ai"):
         assert first[svc]["refused"] is True and first[svc]["err"] is True
         assert "refused" in first[svc]["label"].lower()
         assert "answering" not in first[svc]["label"].lower()
     # the list's line is the shared summary, which counts every service needing attention
     assert first["line"].replace("\u00a0", " ") == (
-        "6 services need attention · 0 connected · 3 not set up"
+        "4 services need attention · 0 connected · 2 not set up"
     )
     assert first["badge"] == "3"
-    assert first["aria"].startswith("Integrations, 6\u00a0services\u00a0need\u00a0attention")
+    assert first["aria"].startswith("Integrations, 4\u00a0services\u00a0need\u00a0attention")
     assert out["after"] == {"label": "Not answering", "refused": False, "err": True}
 
 
@@ -1072,18 +1072,19 @@ def test_a_save_checks_again_only_the_services_it_changed() -> None:
     out = _run("recheck")
     failed = ["err", "Not answering"]
     assert out["written"] == [
-        ["sonarr?auto=1", "nzbget?auto=1"],
+        ["docker?auto=1", "tmdb?auto=1"],
         ["ok", "Connected"],
         failed,
         failed,
     ]
     assert out["elsewhere"] == out["refused"] == []
-    assert out["emptied"] == [[], ["off", "Not set up"]]
+    # Docker is optional, so its pill left unset is the quiet one.
+    assert out["emptied"] == [[], ["is-spare", "Not set up"]]
 
 
 def test_only_checks_nobody_pressed_are_marked_automatic() -> None:
     out = _run("recheck")
-    assert out["atLoad"] == ["plex?auto=1", "sonarr?auto=1", "nzbget?auto=1"]
+    assert out["atLoad"] == ["plex?auto=1", "docker?auto=1", "tmdb?auto=1"]
     assert out["pressed"] == ["plex"]
 
 
@@ -1239,10 +1240,11 @@ def test_every_focus_handed_back_after_a_request_keeps_the_page_still() -> None:
                 assert text[at:].split(";", 1)[0].endswith("{ preventScroll: true })"), (name, call)
 
 
-def test_a_save_no_longer_sends_the_plex_or_nzbget_public_url() -> None:
+def test_a_save_no_longer_sends_what_the_page_has_no_field_for() -> None:
     keys = _run("payloadKeys")
-    assert "sonarr_public_url" in keys and "radarr_public_url" in keys
-    assert "plex_public_url" not in keys and "nzbget_public_url" not in keys
+    assert "plex_url" in keys
+    gone = ("sonarr", "radarr", "nzbget", "plex_public", "auto_abandon", "import_")
+    assert not [k for k in keys if k.startswith(gone)]
 
 
 def test_a_failed_test_names_the_service_once_for_a_screen_reader() -> None:
@@ -1285,6 +1287,12 @@ def test_overview_draws_what_stays_what_is_reclaimable_and_what_is_free() -> Non
     # Other is named only when something is outside the libraries
     assert [c.split(" ")[0] for c in out["chips"]] == ["Movies", "TV", "Anime"]
     assert _run("storageFigures")["other"]["chips"][-1] == "Other 145 GB"
+
+
+def test_the_storage_note_does_not_say_titles_are_evicted_while_something_holds_it() -> None:
+    off, not_moved = _run("storageFigures")["held"]
+    assert off["note"] == "Downloads are switched off on this server, so nothing is evicted."
+    assert not_moved["note"] == "Nothing is evicted until your library is brought in."
 
 
 def test_cleanups_strip_draws_the_storage_panels_parts_and_their_key() -> None:
@@ -1457,44 +1465,6 @@ def test_the_cleanup_settings_are_sent_as_changed_and_the_limit_follows_its_swit
         "sent": {"daily_limit_on": "false"},
     }
     assert out["switchedOn"] == {"disabled": False, "value": "true"}
-    # a switch that has nothing to ask is not turned by a press
-    assert out["shut"] == {"on": False, "value": "false"}
-
-
-def test_only_what_can_be_downloaded_again_goes_off_with_the_last_arr_and_stays_off() -> None:
-    out = _run("recoverableNeedsArr")
-    assert out["start"] == {
-        "disabled": None,
-        "on": True,
-        "value": "true",
-        "dirty": 0,
-        "words": ["mode saved", "check saved"],
-    }
-    # removing Radarr's key turns it off, which is an unsaved change, and the rows say why
-    assert out["removed"] == {
-        "disabled": "true",
-        "on": False,
-        "value": "false",
-        "dirty": 1,
-        "words": ["mode without", "check without"],
-    }
-    # entering one again lets it be turned on, and does not turn it on; the rows say what it is for
-    assert out["entered"] == {
-        "disabled": "false",
-        "on": False,
-        "value": "false",
-        "dirty": 1,
-        "words": ["mode with an arr", "check with an arr"],
-    }
-
-
-def test_with_the_engine_on_empty_arr_fields_leave_the_check_on() -> None:
-    assert _run("recoverableWithEngine") == {
-        "disabled": "false",
-        "on": True,
-        "value": "true",
-        "words": "check with a source",
-    }
 
 
 def test_each_library_card_says_which_libraries_share_its_disk() -> None:

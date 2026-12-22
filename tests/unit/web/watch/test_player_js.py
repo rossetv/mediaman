@@ -4463,10 +4463,10 @@ def test_a_swap_done_already_is_offered_again_when_the_file_cannot_play_still(ma
     assert "didn’t play here either" in out["lines"][0]
 
 
-def test_a_title_radarr_and_sonarr_do_not_have_shows_that_in_place_of_the_swap(markup):
+def test_a_title_the_engine_does_not_have_shows_that_in_place_of_the_swap(markup):
     out = run(markup, "another_copy_is", saved=_SAVED, plays="not_in_arr")
     assert out["shown"]["title"] == "This can’t be swapped"
-    assert "Radarr doesn’t have this film" in out["shown"]["lines"][0]
+    assert "engine doesn’t have this film" in out["shown"]["lines"][0]
     assert out["shown"]["buttons"] == ["Back"]
 
 

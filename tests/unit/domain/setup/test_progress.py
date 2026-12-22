@@ -56,10 +56,8 @@ def test_a_step_needs_all_it_requires(conn):
     states = _states(conn)
     assert states["plex"] == "todo"
     assert states["email"] == "todo"
-    _save(conn, smtp_from_address="me@example.com", nzbget_url="http://nzb.test")
-    states = _states(conn)
-    assert states["email"] == "done"
-    assert states["apps"] == "done"
+    _save(conn, smtp_from_address="me@example.com")
+    assert _states(conn)["email"] == "done"
 
 
 def test_an_empty_library_list_is_not_done_and_a_required_step_cannot_be_skipped(conn):
@@ -74,19 +72,11 @@ def test_finished_is_read_back(conn):
     assert read_progress(conn)["finished"] is True
 
 
-def test_with_the_engine_on_the_download_step_is_its_own_client_switched_on(conn, monkeypatch):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    _save(
-        conn, radarr_url="http://radarr.test", radarr_api_key="cipher", nzbget_url="http://n.test"
-    )
+def test_the_download_step_is_a_download_client_switched_on(conn):
+    # NZBGet's address saved as a plain setting downloads nothing.
+    _save(conn, nzbget_url="http://n.test", nzbget_username="reader")
     assert _states(conn)["apps"] == "todo"
     client = add_client(conn, "", kind="nzbget", name="Main", url="http://n.test", enabled=False)
     assert _states(conn)["apps"] == "todo"
     update_client(conn, "", client, enabled=True)
     assert _states(conn)["apps"] == "done"
-
-
-def test_in_shadow_the_download_step_is_still_the_apps(conn, monkeypatch):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
-    add_client(conn, "", kind="nzbget", name="Main", url="http://n.test")
-    assert _states(conn)["apps"] == "todo"

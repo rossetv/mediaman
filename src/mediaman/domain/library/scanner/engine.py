@@ -6,12 +6,11 @@ For each configured library the engine:
 2. Upserts each item into ``media_items`` (via phases.upsert) and advances
    its last-watched date.
 3. Lets every key of a kept title have what its keep means.
-4. Notes which titles Radarr/Sonarr gave no date for.
-5. Prunes rows Plex no longer lists, reads people's plays, refreshes the
+4. Prunes rows Plex no longer lists, reads people's plays, refreshes the
    picks and sends the newsletter.
 
 The scan never schedules or removes a title: that is done by eviction,
-when a disk needs room. The SQL, Plex I/O and Arr-date caching each live in
+when a disk needs room. The SQL, Plex I/O and date caching each live in
 their own module; this module is orchestration only.
 
 Import-cycle rule: repository imports nothing from fetch; fetch may import
@@ -29,7 +28,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
-from collections.abc import Collection, Iterable
+from collections.abc import Iterable
 from datetime import timedelta
 from typing import TYPE_CHECKING
 from xml.etree.ElementTree import ParseError
@@ -38,7 +37,6 @@ import requests
 from plexapi.exceptions import PlexApiException
 
 if TYPE_CHECKING:
-    from mediaman.domain.acquisition.base import ArrClient
     from mediaman.domain.library.metadata.plex import PlexClient
     from mediaman.domain.library.scanner.runner import ScanSummary
 
@@ -72,8 +70,8 @@ from mediaman.domain.library.scanner._sync_library import (
     store_library,
     write_marks,
 )
-from mediaman.domain.library.scanner.arr_dates import ArrDateCache, write_held, write_unreachable
 from mediaman.domain.library.scanner.fetch import PlexFetcher, PlexItemFetch
+from mediaman.domain.library.scanner.import_dates import ImportDates
 from mediaman.domain.library.scanner.phases.delete import remove_orphans
 from mediaman.domain.library.scanner.phases.upsert import upsert_item as _phase_upsert_item
 from mediaman.domain.library.scanner.repository.scheduled_actions import fetch_gone_library_ids
@@ -155,9 +153,6 @@ class ScanEngine:
         library_titles: dict[str, str] | None = None,
         library_uuids: dict[str, str] | None = None,
         secret_key: str,
-        sonarr_client: ArrClient | None = None,
-        radarr_client: ArrClient | None = None,
-        unusable_arrs: Collection[str] = (),
     ) -> None:
         self._conn = conn
         self._plex = plex_client
@@ -175,8 +170,6 @@ class ScanEngine:
         self._listed_keys: set[str] = set()
         # Why each library the current scan could not read from Plex was left out of it.
         self._left_out: dict[str, str] = {}
-        # The title of each key held for want of its own date, by Radarr or Sonarr.
-        self._held: dict[str, dict[str, str]] = {"Radarr": {}, "Sonarr": {}}
         # The path and season of each title whose watch history the current run could not read.
         self._unread_places: set[tuple[object, object]] = set()
 
@@ -185,11 +178,7 @@ class ScanEngine:
             library_types=library_types,
             library_titles=self._library_titles,
         )
-        self._arr_cache = ArrDateCache(
-            radarr_client=radarr_client,
-            sonarr_client=sonarr_client,
-            unusable=unusable_arrs,
-        )
+        self._import_dates = ImportDates()
 
     def sync_library(self, *, full: bool = False) -> dict[str, int]:
         """Sync media items from Plex without the weekly scan's follow-ups.
@@ -271,7 +260,7 @@ class ScanEngine:
                 self._unread_library(lib_id)
         for read in reads.values():
             self._listed_keys.update(read.listed)
-        self._arr_cache.ensure_loaded()
+        self._import_dates.ensure_loaded()
         begin_write(self._conn)
         repository.carry_stranded_keeps(self._conn)
         self._conn.commit()
@@ -324,7 +313,9 @@ class ScanEngine:
         """
         try:
             with item_savepoint(self._conn):
-                _phase_upsert_item(self._conn, f, self._arr_cache, f.media_type, self._listed_keys)
+                _phase_upsert_item(
+                    self._conn, f, self._import_dates, f.media_type, self._listed_keys
+                )
         except (KeyError, TypeError, ValueError, RuntimeError, sqlite3.Error):
             # rationale: per-item isolation, same narrow set as the scan loop
             logger.exception(
@@ -349,7 +340,6 @@ class ScanEngine:
         self._started_at = now_iso()
         self._listed_keys = set()
         self._left_out = {}
-        self._held = {"Radarr": {}, "Sonarr": {}}
         self._unread_places = set()
         summary = {
             "scanned": 0,
@@ -363,8 +353,8 @@ class ScanEngine:
         try:
             with PASS_LOCK:
                 try:
-                    # Radarr/Sonarr reads happen here, never inside a write transaction.
-                    self._arr_cache.ensure_loaded()
+                    # The engine's dates are read here, never inside a write transaction.
+                    self._import_dates.ensure_loaded()
                     seen_by_lib = self._scan_all_libraries(summary)
                     self._cleanup_orphans_per_library(seen_by_lib, summary)
                 except BaseException:
@@ -394,12 +384,6 @@ class ScanEngine:
         """
         begin_write(self._conn)
         repository.carry_stranded_keeps(self._conn)
-        write_unreachable(
-            self._conn,
-            self._arr_cache.unreachable(),
-            unplaced=self._arr_cache.unplaced(),
-            unreadable=self._arr_cache.unreadable(),
-        )
         self._conn.commit()
         seen_by_lib: dict[str, set[str]] = {}
         stored: list[PlexItemFetch] = []
@@ -425,22 +409,8 @@ class ScanEngine:
         self._settle_keeps()
         settle_watches(self, stored, summary)
         self._conn.commit()
-        self._record_held()
         self._record_unread_history()
         return seen_by_lib
-
-    def _record_held(self) -> None:
-        """Log the films held from eviction for want of a dated file, and record every held key."""
-        films = self._held["Radarr"]
-        if films:
-            logger.info(
-                "%d film(s) held from eviction, Radarr lists no dated file for them: %s",
-                len(films),
-                ", ".join(sorted(films.values())),
-            )
-        begin_write(self._conn)
-        write_held(self._conn, {service: list(keys) for service, keys in self._held.items()})
-        self._conn.commit()
 
     def _record_unread_history(self) -> None:
         """Record where the titles are whose last watch this run could not read; eviction waits."""

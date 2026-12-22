@@ -37,6 +37,7 @@ class El {
     }
     return k in this.attrs ? this.attrs[k] : null;
   }
+  hasAttribute(k) { return this.getAttribute(k) !== null; }
   set textContent(t) { this.children = []; this._text = String(t); }
   get textContent() { return this._text + this.children.map((c) => c.textContent).join(''); }
   set src(v) { this.attrs.src = v; }
@@ -145,8 +146,8 @@ function abandonRig(named) {
   h.ctx.CustomEvent = class { constructor(t) { this.type = t; } };
   h.doc.dispatchEvent = (e) => { if (e.type === 'mediaman:downloads:refresh') rig.refreshes += 1; };
   h.load('dl-abandon.js');
-  rig.openItem = (dlId, kind, stuck, title, arrId, poster, hue) => {
-    const t = mk(); t.dataset = { dlId, kind, title: title || 'T' + dlId, arrId, stuckSeasons: JSON.stringify(stuck || []), poster, hue };
+  rig.openItem = (dlId, kind, stuck, title, poster, hue) => {
+    const t = mk(); t.dataset = { dlId, kind, title: title || 'T' + dlId, stuckSeasons: JSON.stringify(stuck || []), poster, hue };
     h.ctx.MM.dlAbandon.open(t);
   };
   rig.dismiss = () => dismissFn();
@@ -175,7 +176,7 @@ scenarios.abandon = async function () {
 scenarios.abandonPoster = async function () {
   const r = abandonRig(true);
   const shown = (poster) => {
-    r.openItem('m1', 'movie', [], 'Film', 1, poster);
+    r.openItem('m1', 'movie', [], 'Film', poster);
     const img = r.who.querySelector('img');
     return img ? img.getAttribute('src') : null;
   };
@@ -188,9 +189,9 @@ scenarios.abandonStandIn = async function () {
   const pic = r.who.querySelector('.abandon-who__pic');
   const has = (k) => k in pic.attrs;
   const box = () => ({ noart: has('data-noart'), tv: has('data-tv'), tint: pic.getAttribute('data-tint') });
-  r.openItem('s1', 'series', [], 'Show', 1, '', '3');
+  r.openItem('s1', 'series', [], 'Show', '', '3');
   const show = box();
-  r.openItem('m1', 'movie', [], 'Film', 1, '/p/1.jpg');
+  r.openItem('m1', 'movie', [], 'Film', '/p/1.jpg');
   return { show, film: box() };
 };
 
@@ -214,16 +215,6 @@ scenarios.abandonSuccess = async function () {
   return { url: r.posts[0].url, closes: r.closes, refreshes: r.refreshes, errors: r.errors };
 };
 
-// what is sent carries the Radarr or Sonarr id of the button that opened the dialog
-scenarios.abandonSendsTheArrId = async function () {
-  const r = abandonRig();
-  r.openItem('m1', 'movie', [], 'Twin', '21');
-  r.confirmClick();
-  return r.posts[0].body;
-};
-
-// Abandon opened from a row of the downloads panel: the focus comes back to the row's button, or
-// to the one a poll drew in its place, and once the title is abandoned, to the pill, else the panel.
 scenarios.abandonFocusBack = async function () {
   const r = abandonRig();
   const { h } = r;
@@ -293,7 +284,7 @@ scenarios.abandonWords = async function () {
   const r = abandonRig();
   const words = {};
   ['movie', 'series'].forEach((kind) => {
-    r.openItem('x', kind, [], 'Tx', 1);
+    r.openItem('x', kind, [], 'Tx');
     words[kind] = r.copy.textContent;
   });
   return words;
@@ -306,7 +297,7 @@ scenarios.abandonFailureWords = async function () {
   r.h.ctx.UIFeedback.error = (m) => said.push(m);
   r.h.ctx.MM.api.messageOf = (err, fallback) => (err.message === 'server' ? 'Radarr is down.' : fallback);
   const fail = async (message) => {
-    r.openItem('a' + said.length, 'movie', [], 'Tx', 1);
+    r.openItem('a' + said.length, 'movie', [], 'Tx');
     r.confirmClick();
     r.posts[r.posts.length - 1].reject(new Error(message));
     await r.settle();

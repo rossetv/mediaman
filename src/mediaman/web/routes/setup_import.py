@@ -1,4 +1,5 @@
-"""Bring a library in during setup: from Sonarr and Radarr, from Plex, or start with none.
+"""Bring a library in during setup: from Sonarr and Radarr, from Plex, or start with none,
+saying only where each Plex library's folder is.
 
 Each import is a job on a thread of its own, which the page polls. The Sonarr and Radarr keys
 are held by the job, in memory, for as long as it needs them and no longer; they are never put
@@ -8,8 +9,9 @@ window ends: starting, applying and choosing ask for a recent password, polling 
 only for the same session. A restart loses the job; what it brought in is kept, each title
 whole, and it can simply be run again.
 
-It is offered on first run only: once setup has finished nothing new starts here, though a job
-already running can still be watched and stopped. Reading Plex's libraries for the folders to
+It is offered on first run: once setup has finished nothing new starts here, though a job
+already running can still be watched and stopped. The one exception is the move from Sonarr and
+Radarr, for an install that still has their settings saved. Reading Plex's libraries for the folders to
 suggest can take minutes, so that is a job too (a ``scan``), under the same rules.
 
 The engine's modules are imported only when a job needs them, so an app with the engine off
@@ -32,10 +34,13 @@ from starlette.responses import Response
 from mediaman.domain.auth._token_hashing import hash_token
 from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.auth.reauth import has_recent_reauth
+from mediaman.domain.engine import current
+from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library.metadata.build import build_plex_from_db
 from mediaman.domain.setup.progress import read_progress
 from mediaman.platform.db import get_db, open_thread_connection
 from mediaman.platform.rate_limit import RateLimiter, get_client_ip
+from mediaman.shared.arr_move import arr_is_configured
 from mediaman.shared.time import now_iso
 from mediaman.web.cookies import read_session_token
 from mediaman.web.repository.settings import write_settings
@@ -86,7 +91,7 @@ _PLEX_UNREADABLE = {
     "code": "unreachable",
     "message": "Plex could not be read. Check that it is running, then try again.",
 }
-_SETUP_DONE = "Setup has finished, so a library can no longer be brought in from here."
+_SETUP_DONE = "Setup has finished, so this can no longer be done from here."
 
 
 class _Stopped(Exception):
@@ -256,6 +261,7 @@ def _run_arr(job: _Job, db_path: str, secret_key: str) -> None:
             )
             # apply wrote the audit entry for the whole import.
             _mark(conn, secret_key, "arr")
+            current.carry_over()
         finally:
             conn.close()
         job.state = "done"
@@ -351,6 +357,7 @@ def _run_plex(
             except ValueError as exc:
                 _fail(job, {"code": "bad_choice", "message": str(exc)})
                 return
+            _mark_roots(conn)
             tmdb = tmdb_client(conn, secret_key)
             summary = adopt_run.run(
                 conn,
@@ -384,6 +391,18 @@ def _run_plex(
         _end(job)
 
 
+def _mark_roots(conn: sqlite3.Connection) -> None:
+    """Mark the folders just set up, as adding one under Settings does, so that an empty disk
+    of its own counts as mounted without waiting for a restart."""
+    if engine_mode() != "on":
+        return
+    from mediaman.domain.engine.importing.run import mark_root
+    from mediaman.domain.engine.library import store
+
+    for root in store.list_root_folders(conn):
+        mark_root(root["path"])
+
+
 def _start(work: Any, *args: Any) -> None:
     threading.Thread(target=work, args=args, name="setup-import", daemon=True).start()
 
@@ -405,13 +424,16 @@ def _session(session_token: str | None) -> str:
     return hash_token(session_token or "")
 
 
-def _refused_start(admin: str, session_token: str | None) -> Response | None:
+def _refused_start(
+    admin: str, session_token: str | None, *, from_arr: bool = False
+) -> Response | None:
     """Why *admin* may not start, apply or choose now, or None: these need a recent password
-    and an unfinished setup. Only what really starts is counted against the hourly limit."""
+    and an unfinished setup, or for a move *from_arr* their saved settings. Only what really
+    starts is counted against the hourly limit."""
     conn = get_db()
     if not has_recent_reauth(conn, session_token, admin):
         return _reauth_required()
-    if read_progress(conn)["finished"]:
+    if read_progress(conn)["finished"] and not (from_arr and arr_is_configured(conn)):
         return respond_err("setup_done", status=409, message=_SETUP_DONE)
     return None
 
@@ -481,7 +503,7 @@ def start_arr_import(
     session_token: str | None = Depends(read_session_token),
 ) -> Response:
     """Read Sonarr, Radarr or both and try the move on a copy; the page polls ``id``."""
-    refused = _refused_start(admin, session_token)
+    refused = _refused_start(admin, session_token, from_arr=True)
     if refused is not None:
         return refused
     if body.sonarr is None and body.radarr is None:
@@ -598,10 +620,16 @@ def plex_library_suggestions(
 @router.post("/api/setup/import/empty")
 def start_empty(
     request: Request,
+    body: _PlexBody | None = None,
     admin: str = Depends(get_current_admin),
     session_token: str | None = Depends(read_session_token),
 ) -> Response:
-    """Bring nothing in: setup moves on, and this session's waiting import lets go of its keys."""
+    """Bring nothing in: setup moves on, and this session's waiting import lets go of its keys.
+
+    The page sends each Plex library's kind and folder, which become the engine's libraries so
+    that downloads have somewhere to go; a choice the engine would refuse answers
+    ``bad_choice``, in its words.
+    """
     refused = _refused_start(admin, session_token)
     if refused is not None:
         return refused
@@ -619,6 +647,14 @@ def start_empty(
             job.ask_to_stop()
         _empty_reserved = True
     try:
+        if body is not None:
+            from mediaman.domain.setup import adopt_run
+
+            try:
+                adopt_run.prepare(get_db(), [choice.model_dump() for choice in body.choices])
+            except ValueError as exc:
+                return respond_err("bad_choice", message=str(exc))
+            _mark_roots(get_db())
         _mark(
             get_db(),
             request.app.state.config.secret_key,
@@ -656,7 +692,8 @@ def apply_import(
     session_token: str | None = Depends(read_session_token),
 ) -> Response:
     """Do for real what the dry run tried; the same job then reports ``applying``."""
-    refused = _refused_start(admin, session_token)
+    # Only a move from the apps ever waits to be applied.
+    refused = _refused_start(admin, session_token, from_arr=True)
     if refused is not None:
         return refused
     job = _find(_session(session_token), admin, job_id[:64])

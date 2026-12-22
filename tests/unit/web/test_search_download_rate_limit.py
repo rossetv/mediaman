@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from datetime import UTC, datetime
+from unittest.mock import MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
 
+from mediaman.domain.engine import current
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.main import create_app
 from mediaman.platform.db import init_db, set_connection
 from mediaman.web.cookies import HOST_SESSION_COOKIE
@@ -56,6 +59,16 @@ def authed_client(app):
     return client
 
 
+@pytest.fixture
+def engine(monkeypatch):
+    fake = FakeEngine(now=datetime(2026, 3, 10, 12, 0, tzinfo=UTC))
+    for tmdb_id in (7, 8, 9, 11, 22, 42, 99):
+        fake.know_movie(tmdb_id, f"Film {tmdb_id}", year=2024)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [fake])
+    return fake
+
+
 def _valid_body(media_type: str = "movie", tmdb_id: int = 42):
     return {"media_type": media_type, "tmdb_id": tmdb_id, "title": "Dune"}
 
@@ -73,38 +86,19 @@ class TestSearchDownloadRateLimit:
     def _reset_limiters(self):
         _setup_limiters()
 
-    def test_normal_request_succeeds(self, authed_client):
+    def test_normal_request_succeeds(self, authed_client, engine):
         """A single well-formed request is not rate-limited."""
-        mock_radarr = MagicMock()
-        mock_radarr.get_movie_by_tmdb.return_value = None
-        with patch(
-            "mediaman.domain.media_actions.requests.build_radarr_from_db", return_value=mock_radarr
-        ):
-            resp = authed_client.post("/api/search/download", json=_valid_body())
-        assert resp.status_code != 429
+        resp = authed_client.post("/api/search/download", json=_valid_body())
+        assert resp.status_code == 200
 
-    def test_eleventh_admin_request_in_window_returns_429(self, authed_client):
-        cap = _DOWNLOAD_ADMIN_LIMITER._max_attempts
-
-        mock_radarr = MagicMock()
-        mock_radarr.get_movie_by_tmdb.return_value = None
-
-        with patch(
-            "mediaman.domain.media_actions.requests.build_radarr_from_db", return_value=mock_radarr
-        ):
-            for i in range(cap):
-                _download_dedup.clear()  # prevent dedup firing
-                resp = authed_client.post(
-                    "/api/search/download",
-                    json=_valid_body(tmdb_id=1000 + i),
-                )
-                assert resp.status_code != 429, f"Rate limit fired too early (iteration {i})"
+    def test_eleventh_admin_request_in_window_returns_429(self, authed_client, engine):
+        for i in range(_DOWNLOAD_ADMIN_LIMITER._max_attempts):
+            _download_dedup.clear()  # prevent dedup firing
+            resp = authed_client.post("/api/search/download", json=_valid_body(tmdb_id=1000 + i))
+            assert resp.status_code != 429, f"Rate limit fired too early (iteration {i})"
 
         _download_dedup.clear()
-        resp = authed_client.post(
-            "/api/search/download",
-            json=_valid_body(tmdb_id=9999),
-        )
+        resp = authed_client.post("/api/search/download", json=_valid_body(tmdb_id=9999))
         assert resp.status_code == 429
         assert resp.json()["ok"] is False
 
@@ -122,35 +116,15 @@ class TestSearchDownloadDedup:
     def _reset_limiters(self):
         _setup_limiters()
 
-    def test_duplicate_request_returns_429(self, authed_client):
+    def test_duplicate_request_returns_429(self, authed_client, engine):
         """Two identical requests within the dedup window: second gets 429."""
-        mock_radarr = MagicMock()
-        mock_radarr.get_movie_by_tmdb.return_value = None
-
-        with patch(
-            "mediaman.domain.media_actions.requests.build_radarr_from_db", return_value=mock_radarr
-        ):
-            first = authed_client.post("/api/search/download", json=_valid_body(tmdb_id=99))
-        # First request may succeed or fail (Radarr mock) but must not be 429.
-        assert first.status_code != 429
-
-        with patch(
-            "mediaman.domain.media_actions.requests.build_radarr_from_db", return_value=mock_radarr
-        ):
-            second = authed_client.post("/api/search/download", json=_valid_body(tmdb_id=99))
-        assert second.status_code == 429
+        first = authed_client.post("/api/search/download", json=_valid_body(tmdb_id=99))
+        second = authed_client.post("/api/search/download", json=_valid_body(tmdb_id=99))
+        assert (first.status_code, second.status_code) == (200, 429)
         assert second.json()["ok"] is False
 
-    def test_different_tmdb_id_not_suppressed(self, authed_client):
+    def test_different_tmdb_id_not_suppressed(self, authed_client, engine):
         """Different tmdb_ids are not treated as duplicates."""
-        mock_radarr = MagicMock()
-        mock_radarr.get_movie_by_tmdb.return_value = None
-
-        with patch(
-            "mediaman.domain.media_actions.requests.build_radarr_from_db", return_value=mock_radarr
-        ):
-            first = authed_client.post("/api/search/download", json=_valid_body(tmdb_id=11))
-            second = authed_client.post("/api/search/download", json=_valid_body(tmdb_id=22))
-
-        assert first.status_code != 429
-        assert second.status_code != 429
+        first = authed_client.post("/api/search/download", json=_valid_body(tmdb_id=11))
+        second = authed_client.post("/api/search/download", json=_valid_body(tmdb_id=22))
+        assert (first.status_code, second.status_code) == (200, 200)

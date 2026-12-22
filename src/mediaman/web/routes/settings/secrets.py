@@ -19,18 +19,14 @@ from mediaman.web.repository.settings import (
     SECRET_PLACEHOLDER as SECRET_PLACEHOLDER,
 )
 
-ALL_KEYS: frozenset[str] = SECRET_FIELDS | frozenset(
+#: Saved secrets the settings no longer show or write; they stay encrypted in the database.
+_KEPT_SECRETS = frozenset({"sonarr_api_key", "radarr_api_key", "nzbget_password"})
+
+ALL_KEYS: frozenset[str] = (SECRET_FIELDS - _KEPT_SECRETS) | frozenset(
     {
         "plex_url",
         "plex_public_url",
         "plex_libraries",
-        "sonarr_url",
-        "sonarr_public_url",
-        "radarr_url",
-        "radarr_public_url",
-        "nzbget_url",
-        "nzbget_public_url",
-        "nzbget_username",
         "docker_proxy_url",
         "mailgun_domain",
         "mailgun_from_address",
@@ -79,9 +75,6 @@ ALL_KEYS: frozenset[str] = SECRET_FIELDS | frozenset(
         "ai_history_titles",
         "ai_answer_titles",
         "ai_phrases",
-        "auto_abandon_enabled",
-        "import_retry_enabled",
-        "import_fix_folder",
         "google_cast_enabled",
         "keep_signed_in",
         "setup_skipped",
@@ -97,13 +90,6 @@ SENSITIVE_KEYS: frozenset[str] = frozenset(
     {
         "plex_url",
         "plex_public_url",
-        "sonarr_url",
-        "sonarr_public_url",
-        "radarr_url",
-        "radarr_public_url",
-        "nzbget_url",
-        "nzbget_public_url",
-        "nzbget_username",
         "docker_proxy_url",
         "mailgun_domain",
         "mailgun_from_address",
@@ -131,8 +117,6 @@ SENSITIVE_KEYS: frozenset[str] = frozenset(
         "daily_limit_on",
         "evict_only_recoverable",
         "google_cast_enabled",
-        # mediaman renames files in it.
-        "import_fix_folder",
         "keep_signed_in",
     }
     | SECRET_FIELDS
@@ -170,6 +154,6 @@ def mask_encrypted_keys(settings: dict[str, object], enc_keys: set[str]) -> dict
     secrets only to discard the plaintext.
     """
     out = dict(settings)
-    for key in enc_keys & SECRET_FIELDS:
+    for key in enc_keys & SECRET_FIELDS & ALL_KEYS:
         out[key] = SECRET_PLACEHOLDER
     return out

@@ -1,7 +1,7 @@
 """Repository functions for poster-route reads.
 
 The poster route is unusual in that it touches two table-groups —
-``media_items`` (Arr poster fallback for a Plex rating key) and
+``media_items`` (the TMDB poster fallback for a Plex rating key) and
 ``settings`` (the Plex URL + encrypted Plex token).  Both reads are
 small and tightly coupled to the route's I/O path, so they live
 together here rather than being split across ``library_query`` and a
@@ -19,11 +19,9 @@ from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
-class PosterArrIds:
+class PosterIds:
     title: str
     media_type: str
-    radarr_id: int | None
-    sonarr_id: int | None
     tmdb_id: int | None = None
     tvdb_id: int | None = None
 
@@ -43,19 +41,20 @@ class StoredPlexCredentials:
     token_encrypted: bool
 
 
-def fetch_arr_ids(conn: sqlite3.Connection, rating_key: str) -> PosterArrIds | None:
+def fetch_poster_ids(conn: sqlite3.Connection, rating_key: str) -> PosterIds | None:
+    """The ids of the item *rating_key*, or, as a show has no row of its own, of one of its
+    seasons, one with a TMDB id before one without."""
     row = conn.execute(
-        "SELECT title, media_type, radarr_id, sonarr_id, tmdb_id, tvdb_id "
-        "FROM media_items WHERE id = ?",
-        (rating_key,),
+        "SELECT title, media_type, tmdb_id, tvdb_id FROM media_items"
+        " WHERE id = ? OR show_rating_key = ?"
+        " ORDER BY id != ?, tmdb_id IS NULL, tvdb_id IS NULL LIMIT 1",
+        (rating_key, rating_key, rating_key),
     ).fetchone()
     if row is None:
         return None
-    return PosterArrIds(
+    return PosterIds(
         title=row["title"],
         media_type=row["media_type"] or "movie",
-        radarr_id=row["radarr_id"],
-        sonarr_id=row["sonarr_id"],
         tmdb_id=row["tmdb_id"],
         tvdb_id=row["tvdb_id"],
     )
@@ -76,8 +75,8 @@ def fetch_plex_credentials(conn: sqlite3.Connection) -> StoredPlexCredentials | 
 
 
 __all__ = [
-    "PosterArrIds",
+    "PosterIds",
     "StoredPlexCredentials",
-    "fetch_arr_ids",
     "fetch_plex_credentials",
+    "fetch_poster_ids",
 ]

@@ -5,9 +5,9 @@ that is later. A show takes one place, by its latest-touched season, and its sea
 last season first, so what stays is always the start of a show. Every title stays in the line with a status; only a reclaimable or an
 unchecked one may be evicted.
 
-With the download engine on, what downloads, and whether a title could come back at all, is
-read from the engine: a title it does not track is not reclaimable while only titles that can
-come back are evicted.
+What downloads, and whether a title could come back at all, is read from the download engine:
+a title it does not track is not reclaimable while only titles that can come back are
+evicted.
 """
 
 from __future__ import annotations
@@ -18,26 +18,29 @@ import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, tzinfo
-from typing import Any, Literal
+from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from mediaman.domain import arr_or_engine
-from mediaman.domain.acquisition.swap import UNDER_WAY
+from mediaman.domain.engine import current
 from mediaman.domain.engine.api import Engine, EngineUnavailable, QueueItem, QueueStatus, TitleKey
+from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.eviction.config import EvictionConfig, read_eviction_config
-from mediaman.domain.eviction.copies import hand_picked_ids, is_fresh, lacks_arr_ids
+from mediaman.domain.eviction.copies import hand_picked_ids, is_fresh
 from mediaman.domain.eviction.disks import LibraryDisk, library_disks, linked_titles
 from mediaman.domain.eviction.playing import PlayingNow
-from mediaman.domain.library.scanner.arr_dates import read_held
 from mediaman.domain.library.scanner.repository._protection import (
     fetch_kept_show_keys,
     fetch_protected_media_ids,
 )
 from mediaman.domain.library.scanner.repository.media_items import read_history_unread
 from mediaman.domain.library.scanner.repository.rekeyed import is_kept_under_another_key
-from mediaman.domain.library.scanner.repository.scheduled_actions import fetch_arr_removals
+from mediaman.domain.library.scanner.repository.scheduled_actions import (
+    fetch_ids_without_own_files,
+)
 from mediaman.domain.library.scanner.repository.settings import read_delete_allowed_roots_setting
+from mediaman.domain.media_actions.swap import UNDER_WAY
 from mediaman.platform.storage.deletion import paths_deletable
+from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.evicted import not_evicted
 from mediaman.shared.format import normalise_media_type
 from mediaman.shared.settings_reader import get_string_setting
@@ -49,7 +52,6 @@ KINDS = ("movie", "tv", "anime")
 #: Statuses a title may be evicted in, in line order.
 EVICTABLE = frozenset({"reclaimable", "unchecked"})
 ARRIVED_TODAY_FOR = timedelta(hours=24)
-_QUEUE_FINISHED = frozenset({"imported", "failed", "failedpending", "ignored"})
 
 
 @dataclass(frozen=True)
@@ -59,8 +61,9 @@ class Candidate:
     ``status`` is reclaimable, unchecked (no copy check younger than a week while only
     titles that can come back are evicted), kept, playing, downloading, arrived_today,
     unreadable, outside_folders or not_reclaimable. ``reason`` is the copy check's reason
-    (none_found, hand_picked, not_in_arr, not_tracked, error) for not_reclaimable, hardlinked
-    for a title whose files have other links (removing it frees no space), or later_season_stays for a
+    (none_found, hand_picked, not_tracked, error) for not_reclaimable, hardlinked
+    for a title whose files have other links (removing it frees no space), shared_file for one whose
+    every file another item tracks (none would be removed), or later_season_stays for a
     season whose show has a later season that cannot go; queue_unreadable when what
     downloads could not be read; else None.
     ``untouched_at`` is the title's own last touch, None when its dates cannot be read.
@@ -94,7 +97,9 @@ class DiskFigures:
     """One disk's storage.
 
     ``reclaimable_bytes`` is what evicting the line's evictable titles would free, and none while ``held_by`` says why it cannot be made: "untrusted", "stopped" (free space did
-    not rise after an eviction), or "limit" (today's limit has stopped eviction). With ``would_be`` (eviction off) it is only what would
+    not rise after an eviction), "limit" (today's limit has stopped eviction), "downloads_off" (nothing
+    is evicted while downloads are switched off), or "not_moved_in" (nor while Sonarr or Radarr still
+    holds the library). With ``would_be`` (eviction off) it is only what would
     be reclaimable, and ``available_bytes`` is the whole free space; otherwise what free space
     plus reclaimable leaves above the keep-free amount. ``by_kind`` has movie, tv, anime and
     other, the space on the disk no tracked title holds, which is never reclaimable.
@@ -178,32 +183,6 @@ def limit_stopped(
 
 def _int(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
-
-
-def _downloads(
-    queue: Sequence[Mapping[str, Any]],
-) -> tuple[set[int], set[int], set[tuple[int, int]]]:
-    """Radarr movie ids, Sonarr series ids with no season given, and Sonarr (series, season)."""
-    movies: set[int] = set()
-    series: set[int] = set()
-    seasons: set[tuple[int, int]] = set()
-    for row in queue:
-        state = str(row.get("trackedDownloadState") or "").lower()
-        if state in _QUEUE_FINISHED:
-            continue
-        movie, show = _int(row.get("movieId")), _int(row.get("seriesId"))
-        episode = row.get("episode")
-        season = _int(episode.get("seasonNumber")) if isinstance(episode, Mapping) else None
-        if season is None:
-            season = _int(row.get("seasonNumber"))
-        if movie is not None:
-            movies.add(movie)
-        elif show is not None:
-            if season is None:
-                series.add(show)
-            else:
-                seasons.add((show, season))
-    return movies, series, seasons
 
 
 def _key(row: sqlite3.Row) -> TitleKey | None:
@@ -351,13 +330,9 @@ class _Title:
         return max(self.added, self.watched) if self.watched else self.added
 
 
-def _title(row: sqlite3.Row, held: set[str], unread: set[tuple[object, object]]) -> _Title:
+def _title(row: sqlite3.Row, unread: set[tuple[object, object]]) -> _Title:
     added = parse_iso_utc(row["added_at"])
-    readable = (
-        added is not None
-        and row["id"] not in held
-        and (row["file_path"], row["season_number"]) not in unread
-    )
+    readable = added is not None and (row["file_path"], row["season_number"]) not in unread
     watched: datetime | None = None
     for raw in (row["last_watched_at"], row["credited_at"]):
         if not raw:
@@ -394,15 +369,15 @@ def line_for(
     disk: LibraryDisk,
     *,
     playing: PlayingNow,
-    queue: Sequence[Mapping[str, Any]] | Sequence[QueueItem] | None = (),
+    queue: Sequence[QueueItem] | None = (),
     cfg: EvictionConfig | None = None,
     now: datetime | None = None,
 ) -> list[Candidate]:
     """Every tracked title on *disk*, in the order they would be evicted, each with its status.
 
-    *queue* is Radarr's and Sonarr's queue rows, or with the download engine on its queue;
-    None when it could not be read, which holds every title as downloading, as does an engine
-    that is not running yet while only titles that can come back are evicted. Titles known to play are held as playing; when Plex
+    *queue* is the download engine's queue; None when it could not be read, which holds every
+    title as downloading, as does an engine that is not running yet while only titles that can
+    come back are evicted. Titles known to play are held as playing; when Plex
     could not be read none more are, since the figures only estimate and the evictor itself
     stops when sessions cannot be read.
     """
@@ -419,34 +394,27 @@ def line_for(
         f" AND mi.unlisted = 0 AND {not_evicted('mi')}",
         disk.library_ids,
     ).fetchall()
-    # A delete Radarr/Sonarr accepted waits to be booked when its files go; deleting again would
-    # book the title twice.
-    taken = {d.media_item_id for d in fetch_arr_removals(conn)}
-    rows = [r for r in rows if r["id"] not in taken and _on_disk(r, disk.folders)]
+    rows = [r for r in rows if _on_disk(r, disk.folders)]
     if not rows:
         return []
-    held: set[str] = set().union(*read_held(conn).values())
     unread = read_history_unread(conn)
-    titles = [_title(r, held, unread) for r in rows]
+    titles = [_title(r, unread) for r in rows]
     ids = [r["id"] for r in rows]
     now_text = now.isoformat()
     kept = fetch_protected_media_ids(conn, ids, now_text)
     kept_shows = fetch_kept_show_keys(
         conn, sorted({r["show_rating_key"] for r in rows if r["show_rating_key"]}), now_text
     )
-    engine_items = [q for q in queue or () if isinstance(q, QueueItem)]
-    movies, series, seasons = _downloads([q for q in queue or () if not isinstance(q, QueueItem)])
-    whole, parts = _engine_downloads(engine_items)
-    on = arr_or_engine.engine_on()
+    whole, parts = _engine_downloads(queue or ())
+    on = engine_mode() == "on"
     tracked: set[str] | None = None
     keys: Mapping[str, TitleKey | None] = {r["id"]: _key(r) for r in rows}
     if on and (cfg.evict_only_recoverable or whole or parts):
         try:
-            engine = arr_or_engine.engine_or_none()
-            if engine is not None:
-                keys = _engine_keys(engine, rows)
-                if cfg.evict_only_recoverable:
-                    tracked = _engine_tracked(engine, rows, keys)
+            engine = current.engine()
+            keys = _engine_keys(engine, rows)
+            if cfg.evict_only_recoverable:
+                tracked = _engine_tracked(engine, rows, keys)
         except EngineUnavailable:
             if cfg.evict_only_recoverable:
                 queue = None
@@ -461,6 +429,7 @@ def line_for(
         if disk.trusted
         else {}
     )
+    shared = fetch_ids_without_own_files(conn)
     checks = _copy_checks(conn, now)
     hand_picked = hand_picked_ids(conn) if cfg.evict_only_recoverable else set()
 
@@ -474,14 +443,8 @@ def line_for(
         if queue is None:
             return "downloading", "queue_unreadable"
         key = keys.get(r["id"])
-        if (
-            r["id"] in replacing
-            or (key is not None and (key in whole or (key, r["season_number"]) in parts))
-            or (r["media_type"] == "movie" and r["radarr_id"] in movies)
-            or (
-                r["media_type"] != "movie"
-                and (r["sonarr_id"] in series or (r["sonarr_id"], r["season_number"]) in seasons)
-            )
+        if r["id"] in replacing or (
+            key is not None and (key in whole or (key, r["season_number"]) in parts)
         ):
             return "downloading", None
         if t.added is not None and now - t.added < ARRIVED_TODAY_FOR:
@@ -494,17 +457,14 @@ def line_for(
             return "unreadable", None
         if linked.get(r["id"]):
             return "not_reclaimable", "hardlinked"
+        if r["id"] in shared:
+            return "not_reclaimable", "shared_file"
         if not cfg.evict_only_recoverable:
             return "reclaimable", None
         if r["id"] in hand_picked:
             return "not_reclaimable", "hand_picked"
-        if on:
-            if tracked is not None and r["id"] not in tracked:
-                return "not_reclaimable", "not_tracked"
-        elif lacks_arr_ids(
-            r["media_type"] == "movie", r["radarr_id"], r["sonarr_id"], r["season_number"]
-        ):
-            return "not_reclaimable", "not_in_arr"
+        if tracked is not None and r["id"] not in tracked:
+            return "not_reclaimable", "not_tracked"
         if r["id"] not in checks:
             return "unchecked", None
         reason = checks[r["id"]]
@@ -548,6 +508,10 @@ def _figures(
 ) -> DiskFigures:
     if not disk.trusted:
         held_by: str | None = "untrusted"
+    elif cfg.mode != "off" and engine_mode() != "on":
+        held_by = "downloads_off"
+    elif library_still_in_arr(conn):
+        held_by = "not_moved_in"
     elif conn.execute(
         "SELECT 1 FROM eviction_notices WHERE disk_key = ? AND kind = 'stopped'", (disk.disk_key,)
     ).fetchone():
@@ -590,7 +554,7 @@ def reclaimable_by_disk(
     disks: Sequence[LibraryDisk],
     *,
     playing: PlayingNow,
-    queue: Sequence[Mapping[str, Any]] | Sequence[QueueItem] | None = (),
+    queue: Sequence[QueueItem] | None = (),
     cfg: EvictionConfig | None = None,
     now: datetime | None = None,
 ) -> list[DiskFigures]:
@@ -613,7 +577,7 @@ def available(
     conn: sqlite3.Connection,
     *,
     playing: PlayingNow,
-    queue: Sequence[Mapping[str, Any]] | Sequence[QueueItem] | None = (),
+    queue: Sequence[QueueItem] | None = (),
     disks: Sequence[LibraryDisk] | None = None,
     cfg: EvictionConfig | None = None,
     now: datetime | None = None,

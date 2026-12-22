@@ -25,7 +25,6 @@ from typing import Any, cast
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
-from mediaman.domain.acquisition import answer_within
 from mediaman.domain.ai.picks.plays import PlayedTitle, person_plays
 from mediaman.domain.ai.search.taste import search_taste
 from mediaman.domain.auth.middleware import get_current_user
@@ -46,7 +45,7 @@ from mediaman.web.repository.seen_titles import PersonMarks, person_marks
 from mediaman.web.repository.watch_progress import continue_watching
 from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes.watch.card_marks import card_marks, marked, scored
-from mediaman.web.routes.watch.catalog_api import _PAGE_LIMITER, _arr, _tmdb_client, held_fields
+from mediaman.web.routes.watch.catalog_api import _PAGE_LIMITER, _tmdb_client, held_fields
 from mediaman.web.routes.watch.next_mix import (
     MAX_SEEDS,
     Bloom,
@@ -100,7 +99,6 @@ class _Known:
 
 
 @router.get("/api/watch/next")
-@answer_within()
 def api_watch_next(
     request: Request,
     type: str = "all",
@@ -138,9 +136,9 @@ def api_watch_next(
     who = hashlib.sha256(username.encode()).hexdigest()[:16]
     state, bloom, restarted = _read_cursor(cursor, secret_key, who, type)
     above = set(known.above)
-    arr = _arr(request, conn)
+    view = catalog.download_view()
     build = _Cards(
-        conn, username, index, arr, held_fields(conn, username, libraries), marks, client
+        conn, username, index, view, held_fields(conn, username, libraries), marks, client
     )
     asks = _Asks(username)
 
@@ -314,27 +312,27 @@ class _Cards:
         conn: sqlite3.Connection,
         username: str,
         index: catalog.LibraryIndex,
-        arr: catalog.ArrView,
+        view: catalog.DownloadView,
         held: Callable[[str | None], dict[str, object]],
         marks: PersonMarks,
         client: TmdbClient | None,
     ) -> None:
-        self._conn, self._username, self._index, self._arr = conn, username, index, arr
+        self._conn, self._username, self._index, self._view = conn, username, index, view
         self._held = held
         self._marks = card_marks(marks, client)
 
     def tmdb(self, item: Mapping[str, Any]) -> dict[str, Any] | None:
-        card = catalog.tmdb_card(item, self._index, self._arr)
+        card = catalog.tmdb_card(item, self._index, self._view)
         if card is None:
             return None
         return marked({**card, **self._held(cast(str | None, card["library_ref"]))}, self._marks)
 
     def pick(self, row: dict[str, object]) -> dict[str, Any]:
-        _attach_states(self._conn, [row], self._arr, self._username)
-        return _card(row, self._index, self._arr, self._held, self._marks)
+        _attach_states(self._conn, [row], self._view, self._username)
+        return _card(row, self._index, self._view, self._held, self._marks)
 
     def lazy_tmdb(self, items: Sequence[Mapping[str, Any]]) -> list[Callable[[], Any]]:
-        catalog.prime_states(self._arr, items)
+        catalog.prime_states(self._view, items)
         return [functools.partial(self.tmdb, item) for item in items]
 
 

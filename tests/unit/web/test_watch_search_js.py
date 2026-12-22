@@ -2224,3 +2224,7 @@ def test_the_field_is_shown_once_its_room_is_measured() -> None:
 
 def test_a_heading_over_a_card_that_arrives_with_tmdb_does_not_glide_beside_it() -> None:
     assert _run("headingStaysWithItsArrivingCard") == {"measured": True, "slid": False}
+
+
+def test_a_badge_says_a_download_held_for_room_waits_for_space() -> None:
+    assert _run("stateBadges")["room"] == "Waiting for space"

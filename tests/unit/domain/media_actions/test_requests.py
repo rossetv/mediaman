@@ -2,27 +2,44 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from datetime import UTC, datetime, timedelta
+from unittest.mock import MagicMock
 
 import pytest
 
 from mediaman.domain.auth.password_hash import create_user
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import (
+    EngineUnavailable,
+    EpisodeRef,
+    Release,
+    TitleKey,
+    TitleStatus,
+)
+from mediaman.domain.engine.config_store import set_library_settings
+from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.engine.library.store import add_root_folder
 from mediaman.domain.media_actions import requests as svc
 from mediaman.domain.media_actions.seasons import SeasonPicks
-from mediaman.platform.http import SafeHTTPError
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
+from mediaman.web.repository import asked
+from tests.helpers.factories import insert_audit_log
 
 _KEY = "a" * 64
-_RADARR = "mediaman.domain.media_actions.requests.build_radarr_from_db"
-_SONARR = "mediaman.domain.media_actions.requests.build_sonarr_from_db"
+NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
+PAST = NOW.date() - timedelta(days=30)
+FILM = TitleKey("movie", 501)
+SHOW = TitleKey("tv", 601)
 
 
 @pytest.fixture(autouse=True)
-def _fresh_limits():
+def _fresh(monkeypatch):
     for limiter in (svc.DOWNLOAD_ADMIN_LIMITER, svc.DOWNLOAD_IP_LIMITER, svc.REDOWNLOAD_LIMITER):
         limiter.reset()
     svc._reset_download_dedup_for_tests()
+    monkeypatch.setattr(current, "_published", [None])
+    monkeypatch.setattr(svc.TmdbClient, "from_db", classmethod(lambda *_a, **_k: None))
 
 
 @pytest.fixture
@@ -31,193 +48,340 @@ def users(conn):
     create_user(conn, "guest", "password1234", role="viewer", enforce_policy=False)
 
 
-def _movie_radarr() -> MagicMock:
-    radarr = MagicMock()
-    radarr.get_movie_by_tmdb.return_value = None
-    return radarr
+@pytest.fixture
+def fake(monkeypatch):
+    engine = FakeEngine(now=NOW)
+    engine.know_movie(FILM.tmdb_id, "Paper Lanterns", year=2024)
+    engine.know_show(
+        SHOW.tmdb_id, "Salt Road", tvdb_id=9701, seasons={1: [PAST], 2: [PAST], 3: [PAST]}
+    )
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [engine])
+    return engine
 
 
 def _add(conn, **kw):
     args = {
         "kind": "movie",
-        "tmdb_id": 27205,
+        "tmdb_id": FILM.tmdb_id,
         "seasons": None,
         "user": "boss",
-        "via": "claude",
-        "title": "Inception",
+        "via": "web",
+        "title": "Paper Lanterns",
         "secret_key": _KEY,
     }
     return svc.add_title(conn, **{**args, **kw})
 
 
-def test_adding_a_movie_asks_radarr_and_records_it_for_the_person(conn, users):
-    radarr = _movie_radarr()
-    with patch(_RADARR, return_value=radarr):
-        result = _add(conn)
+def _show(conn, picks: SeasonPicks | None = None, user: str = "boss"):
+    return _add(conn, kind="tv", tmdb_id=SHOW.tmdb_id, title="Salt Road", seasons=picks, user=user)
 
-    assert (result.outcome, result.ok, result.message) == ("added", True, "Asked for Inception")
-    radarr.add_movie.assert_called_once_with(27205, "Inception")
-    audit = conn.execute("SELECT detail, actor FROM audit_log WHERE action='downloaded'").fetchone()
-    assert "Inception" in audit[0] and "via claude" in audit[0] and audit[1] == "boss"
-    assert (
-        conn.execute(
-            "SELECT COUNT(*) FROM user_download_requests WHERE media_type='movie' AND tmdb_id=27205"
-        ).fetchone()[0]
-        == 1
+
+def _status(engine: FakeEngine, key: TitleKey) -> TitleStatus | None:
+    found = engine.states([key]).get(key)
+    return found.status if found else None
+
+
+def _wanted(engine: FakeEngine) -> set[int]:
+    return {s.number for s in engine.states([SHOW])[SHOW].seasons if s.wanted}
+
+
+@pytest.mark.parametrize(
+    ("mode", "said"),
+    [("off", current.DOWNLOADS_OFF), ("shadow", current.DOWNLOADS_OFF), ("on", current.STARTING)],
+)
+def test_an_ask_that_cannot_be_made_says_why_notes_nothing_and_may_be_sent_again(
+    conn, users, monkeypatch, mode, said
+):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
+    for _ in range(2):
+        result = _add(conn, user="guest")
+        assert (result.ok, result.status, result.message) == (False, 503, said)
+    assert conn.execute("SELECT COUNT(*) FROM user_download_requests").fetchone()[0] == 0
+
+
+def test_a_film_asked_for_is_wanted_by_the_engine_and_noted_for_the_person(conn, users, fake):
+    result = _add(conn)
+    assert (result.outcome, result.ok) == ("added", True)
+    assert _status(fake, FILM) is TitleStatus.QUEUED
+    row = conn.execute(
+        "SELECT service, tmdb_id FROM download_notifications WHERE username='boss'"
+    ).fetchone()
+    assert tuple(row) == ("radarr", FILM.tmdb_id)
+    asked = "SELECT COUNT(*) FROM user_download_requests WHERE tmdb_id=?"
+    assert conn.execute(asked, (FILM.tmdb_id,)).fetchone()[0] == 1
+
+
+def test_who_asked_for_what_reads_back_from_an_engine_add(conn, users, fake):
+    _add(conn)
+    _show(conn)
+    found = {(r.kind, r.tmdb_id) for r in asked.requests_of(conn, "boss")}
+    assert found == {("movie", FILM.tmdb_id), ("tv", SHOW.tmdb_id)}
+
+
+@pytest.mark.parametrize(
+    ("user", "said"), [("guest", "Downloads aren’t answering"), ("boss", "an indexer")]
+)
+def test_what_the_engine_said_when_it_cannot_answer_is_told_to_admins_alone(
+    conn, users, fake, monkeypatch, user, said
+):
+    def down(*_a, **_k):
+        raise EngineUnavailable("an indexer is not answering")
+
+    monkeypatch.setattr(fake, "add_title", down)
+    result = _add(conn, user=user)
+    assert result.status == 503
+    assert result.message.startswith(said)
+
+
+def test_a_film_the_engine_already_wants_is_already_there(conn, users, fake):
+    fake.add_title(FILM)
+    result = _add(conn)
+    assert (result.outcome, result.status) == ("already_there", 409)
+
+
+def test_a_film_evicted_is_wanted_again_when_a_person_asks(conn, users, fake):
+    fake.add_title(FILM)
+    fake.forget_files(FILM)
+    assert _status(fake, FILM) is TitleStatus.NOT_WANTED
+    assert _add(conn).outcome == "added"
+    assert _status(fake, FILM) is TitleStatus.QUEUED
+
+
+def test_a_title_the_engine_cannot_look_up_is_not_found(conn, users, fake):
+    result = _add(conn, tmdb_id=999)
+    assert (result.ok, result.status) == (False, 404)
+
+
+def test_a_show_is_added_with_only_the_seasons_picked(conn, users, fake):
+    result = _show(conn, SeasonPicks(monitored_seasons=[1, 2], search_seasons=[2]))
+    assert result.outcome == "added"
+    assert _wanted(fake) == {2}
+    row = conn.execute("SELECT service, tvdb_id FROM download_notifications").fetchone()
+    assert tuple(row) == ("sonarr", 9701)
+
+
+def test_no_season_picked_is_refused(conn, users, fake):
+    result = _show(conn, SeasonPicks(monitored_seasons=[], search_seasons=None))
+    assert (result.ok, result.status) == (False, 400)
+    assert fake.states([SHOW]) == {}
+
+
+def test_a_season_added_to_a_show_the_engine_tracks_is_asked_for_and_recorded(conn, users, fake):
+    fake.add_title(SHOW, frozenset({1}))
+    result = _show(conn, SeasonPicks(search_seasons=[1, 3]))
+    results = {s["number"]: s["result"] for s in result.extra["seasons"]}
+    assert results == {1: "already_asked", 3: "asked"}
+    assert _wanted(fake) == {1, 3}
+
+
+def _deleted_by_hand(conn, season: int) -> None:
+    audit = insert_audit_log(conn, media_item_id="602", action="deleted", actor="boss")
+    conn.execute(
+        "INSERT INTO deleted_media (audit_id, media_type, tvdb_id, season_number, title)"
+        " VALUES (?, 'tv_season', 9701, ?, 'Salt Road')",
+        (audit, season),
+    )
+    conn.commit()
+
+
+def test_a_viewer_may_not_bring_back_a_season_an_admin_deleted(conn, users, fake):
+    fake.add_title(SHOW, frozenset({1}))
+    _deleted_by_hand(conn, 2)
+    result = _show(conn, SeasonPicks(search_seasons=[2]), user="guest")
+    assert (result.ok, result.status) == (False, 403)
+    assert _wanted(fake) == {1}
+
+
+def test_an_admin_brings_back_a_season_an_admin_deleted(conn, users, fake):
+    fake.add_title(SHOW, frozenset({1}))
+    _deleted_by_hand(conn, 2)
+    assert _show(conn, SeasonPicks(search_seasons=[2])).ok
+    assert _wanted(fake) == {1, 2}
+
+
+def test_a_whole_show_the_engine_tracks_is_already_there(conn, users, fake):
+    fake.add_title(SHOW, frozenset({1}))
+    assert _show(conn).status == 409
+    assert _wanted(fake) == {1}
+
+
+def _anime_tmdb(monkeypatch) -> None:
+    tmdb = MagicMock()
+    tmdb.details.return_value = {"genres": [{"name": "Animation"}], "origin_country": ["JP"]}
+    monkeypatch.setattr(svc.TmdbClient, "from_db", classmethod(lambda *_a, **_k: tmdb))
+
+
+def _set_up_anime_library(conn) -> None:
+    root = add_root_folder(conn, "anime", "/library/anime", NOW.isoformat())
+    set_library_settings(conn, "7", kind="anime", root_folder_id=root)
+
+
+def test_a_show_tmdb_calls_japanese_animation_goes_to_the_anime_library(
+    conn, users, fake, monkeypatch
+):
+    _anime_tmdb(monkeypatch)
+    _set_up_anime_library(conn)
+    _show(conn)
+    title = fake.title_for("tv", tmdb_id=SHOW.tmdb_id)
+    assert title is not None and title.anime
+
+
+def test_an_anime_show_is_added_as_any_show_when_no_anime_library_is_set_up(
+    conn, users, fake, monkeypatch
+):
+    _anime_tmdb(monkeypatch)
+    assert _show(conn).status == 200
+    title = fake.title_for("tv", tmdb_id=SHOW.tmdb_id)
+    assert title is not None and not title.anime
+
+
+@pytest.mark.parametrize(
+    ("user", "said"), [("boss", "TMDB did not answer"), ("guest", "Downloads aren’t answering")]
+)
+def test_an_anime_add_the_engine_cannot_do_now_is_refused_not_filed_as_tv(
+    conn, users, fake, monkeypatch, user, said
+):
+    _anime_tmdb(monkeypatch)
+    _set_up_anime_library(conn)
+    real = fake.add_title
+
+    def add(key, seasons=None, *, anime=False):
+        if anime:
+            raise EngineUnavailable("TMDB did not answer: timed out")
+        return real(key, seasons, anime=anime)
+
+    monkeypatch.setattr(fake, "add_title", add)
+    result = _show(conn, user=user)
+    assert result.status == 503
+    assert result.message.startswith(said)
+    assert fake.title_for("tv", tmdb_id=SHOW.tmdb_id) is None
+
+
+def test_a_show_tmdb_cannot_describe_is_not_taken_for_anime(conn, users, fake):
+    _show(conn)
+    title = fake.title_for("tv", tmdb_id=SHOW.tmdb_id)
+    assert title is not None and not title.anime
+
+
+# --- a fresh copy ---------------------------------------------------------------------------
+
+
+def _again(conn, role: str = "admin", **ref):
+    return svc.redownload(
+        conn,
+        svc.ItemRef(title="Salt Road", **ref),
+        user="boss" if role == "admin" else "guest",
+        role=role,
+        via="web",
+        secret_key=_KEY,
     )
 
 
-def test_a_title_the_service_holds_is_already_there_and_nothing_is_added(conn, users):
-    radarr = _movie_radarr()
-    radarr.get_movie_by_tmdb.return_value = {"id": 4, "monitored": True}
-    with patch(_RADARR, return_value=radarr):
-        result = _add(conn)
+def test_a_fresh_copy_of_an_evicted_film_is_wanted_again(conn, users, fake):
+    fake.add_title(FILM)
+    fake.forget_files(FILM)
+    result = _again(conn, tmdb_id=FILM.tmdb_id)
+    assert result.ok
+    assert _status(fake, FILM) is TitleStatus.QUEUED
+    assert conn.execute("SELECT COUNT(*) FROM audit_log WHERE action='re_downloaded'").fetchone()[0]
 
-    assert (result.outcome, result.ok, result.status) == ("already_there", False, 409)
-    radarr.add_movie.assert_not_called()
+
+def test_a_fresh_copy_of_a_season_of_a_show_it_does_not_track_adds_it_by_mediamans_ids(
+    conn, users, fake
+):
+    audit_id = log_audit(conn, "601", "deleted", "for:Salt Road")
+    record_deleted_media(
+        conn,
+        audit_id,
+        media_type="tv_season",
+        tmdb_id=601,
+        tvdb_id=9701,
+        season_number=2,
+        title="Salt Road",
+    )
+    conn.commit()
+    result = _again(conn, tvdb_id=9701, season_number=2)
+    assert result.ok
+    assert _wanted(fake) == {2}
+
+
+def test_a_fresh_copy_of_a_season_no_id_names_is_not_found(conn, users, fake):
+    result = _again(conn, tvdb_id=4242, season_number=2)
+    assert (result.ok, result.status) == (False, 404)
+
+
+def test_a_fresh_copy_of_a_season_the_engine_holds_whole_is_refused(conn, users, fake):
+    fake.add_title(SHOW, frozenset({1}))
+    release = Release(
+        key=SHOW,
+        guid="s1",
+        indexer_id=1,
+        indexer="Indexer A",
+        name="Salt.Road.S01E01.1080p.WEB-DL-s1",
+        quality="WEBDL-1080p",
+        size_bytes=1_000,
+        age_days=2,
+        episodes=(EpisodeRef(1, 1),),
+    )
+    fake.offer(release)
+    fake.finish(fake.grab(release))
+    result = _again(conn, tvdb_id=9701, season_number=1)
+    assert (result.ok, result.status) == (False, 409)
+
+
+def test_a_fresh_copy_while_the_engine_starts_says_so(conn, users, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    result = _again(conn, tmdb_id=FILM.tmdb_id)
+    assert (result.ok, result.status, result.message) == (False, 503, current.STARTING)
+
+
+# --- what is noted, and the limits ----------------------------------------------------------
+
+
+def _asked_count(conn) -> int:
+    return conn.execute("SELECT COUNT(*) FROM user_download_requests").fetchone()[0]
+
+
+def test_an_add_is_on_the_audit_trail_with_who_asked_and_by_what_door(conn, users, fake):
+    _add(conn, via="claude")
+    detail, actor = conn.execute(
+        "SELECT detail, actor FROM audit_log WHERE action='downloaded'"
+    ).fetchone()
+    assert detail == f"Added film 'Paper Lanterns' by boss via claude [tmdb:{FILM.tmdb_id}]"
+    assert actor == "boss"
+
+
+@pytest.mark.parametrize(("ask_held", "noted"), [(True, 1), (False, 0)])
+def test_a_held_title_is_the_askers_unless_the_caller_opts_out(conn, users, fake, ask_held, noted):
+    fake.add_title(FILM)
+    assert _add(conn, ask_held=ask_held).status == 409
+    assert _asked_count(conn) == noted
     assert conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0] == 0
 
 
-def test_asking_for_a_held_title_makes_it_the_askers_too(conn, users):
-    radarr = _movie_radarr()
-    radarr.get_movie_by_tmdb.return_value = {"id": 4, "monitored": True}
-    with patch(_RADARR, return_value=radarr):
-        _add(conn)
-
-    assert conn.execute("SELECT COUNT(*) FROM user_download_requests").fetchone()[0] == 1
-
-
-def test_a_held_title_is_not_the_askers_when_the_caller_opts_out(conn, users):
-    radarr = _movie_radarr()
-    radarr.get_movie_by_tmdb.return_value = {"id": 4, "monitored": True}
-    with patch(_RADARR, return_value=radarr):
-        _add(conn, ask_held=False)
-
-    assert conn.execute("SELECT COUNT(*) FROM user_download_requests").fetchone()[0] == 0
-
-
-def test_a_refusal_for_a_missing_service_is_not_noted_as_asked(conn, users):
-    with patch(_RADARR, return_value=None):
-        _add(conn)
-
-    assert conn.execute("SELECT COUNT(*) FROM user_download_requests").fetchone()[0] == 0
-
-
-def test_a_lookup_list_naming_no_tmdb_id_falls_back_to_its_first_entry(conn, users):
-    sonarr = MagicMock()
-    sonarr.lookup_by_tmdb_id.return_value = [{"tvdbId": 999}, {"tvdbId": 5}]
-    sonarr.get_series_by_tvdb.return_value = None
-    with patch(_SONARR, return_value=sonarr):
-        result = _add(conn, kind="tv", tmdb_id=136315, title="Severance")
-
-    assert (result.outcome, result.ok) == ("added", True)
-    sonarr.add_series.assert_called_once()
-    assert sonarr.add_series.call_args.args[0] == 999
-
-
-def test_the_same_ask_twice_at_once_is_already_requested(conn, users):
-    with patch(_RADARR, return_value=_movie_radarr()):
-        first = _add(conn)
-        second = _add(conn)
-
-    assert first.ok
+def test_the_same_ask_twice_at_once_is_already_requested(conn, users, fake):
+    assert _add(conn).ok
+    second = _add(conn)
     assert (second.outcome, second.reason, second.status) == ("already_requested", "duplicate", 429)
 
 
-def test_a_person_over_twenty_asks_a_minute_is_refused(conn, users):
-    with patch(_RADARR, return_value=_movie_radarr()):
-        results = [_add(conn, tmdb_id=100 + n) for n in range(21)]
-
+def test_a_person_over_twenty_asks_a_minute_is_refused(conn, users, fake):
+    for n in range(21):
+        fake.know_movie(100 + n, f"Film {n}", year=2024)
+    results = [_add(conn, tmdb_id=100 + n) for n in range(21)]
     assert all(r.ok for r in results[:20])
     assert (results[20].outcome, results[20].reason) == ("refused", "rate_limited")
 
 
-def test_a_failed_add_is_refused_and_can_be_sent_again_at_once(conn, users):
-    radarr = _movie_radarr()
-    radarr.add_movie.side_effect = SafeHTTPError(500, "boom", "radarr/m")
-    with patch(_RADARR, return_value=radarr):
-        failed = _add(conn)
-        radarr.add_movie.side_effect = None
-        again = _add(conn)
-
-    assert (failed.outcome, failed.reason, failed.status) == ("refused", "refused", 502)
-    assert again.ok
-
-
-def test_adding_with_no_radarr_set_up_says_so(conn, users):
-    with patch(_RADARR, return_value=None):
-        result = _add(conn)
-
-    assert (result.outcome, result.reason, result.status) == ("refused", "not_configured", 503)
-
-
-def test_a_show_is_added_with_only_the_seasons_picked(conn, users):
-    sonarr = MagicMock()
-    sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 136315, "tvdbId": 999}]
-    sonarr.get_series_by_tvdb.return_value = None
-    with patch(_SONARR, return_value=sonarr):
-        result = _add(
-            conn,
-            kind="tv",
-            tmdb_id=136315,
-            title="Severance",
-            seasons=SeasonPicks(search_seasons=[1, 2]),
-        )
-
-    assert (result.outcome, result.ok) == ("added", True)
-    sonarr.add_series_with_seasons.assert_called_once_with(999, "Severance", [1, 2])
-    assert conn.execute("SELECT COUNT(*) FROM user_download_requests").fetchone()[0] == 1
-
-
-def test_a_season_ask_refused_with_a_409_is_still_the_askers(conn, users):
-    held = svc._no("refused", "seasons", "Every season is leaving.", 409)
-    with patch.object(svc, "_submit_tv", return_value=held):
-        result = _add(
-            conn,
-            kind="tv",
-            tmdb_id=136315,
-            title="Severance",
-            seasons=SeasonPicks(search_seasons=[1]),
-        )
-
-    assert result.status == 409
-    assert conn.execute("SELECT COUNT(*) FROM user_download_requests").fetchone()[0] == 1
-
-
-def test_a_season_ask_refused_with_another_status_is_not_the_askers(conn, users):
-    refused = svc._no("refused", "seasons", "Nope.", 422)
-    with patch.object(svc, "_submit_tv", return_value=refused):
-        _add(
-            conn,
-            kind="tv",
-            tmdb_id=136315,
-            title="Severance",
-            seasons=SeasonPicks(search_seasons=[1]),
-        )
-
-    assert conn.execute("SELECT COUNT(*) FROM user_download_requests").fetchone()[0] == 0
-
-
-@pytest.mark.parametrize("tmdb", [0, None, "", "abc", -3])
-def test_a_lookup_entry_with_no_usable_tmdb_id_counts_as_naming_none(conn, users, tmdb):
-    sonarr = MagicMock()
-    sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": tmdb, "tvdbId": 5}]
-    sonarr.get_series_by_tvdb.return_value = None
-    with patch(_SONARR, return_value=sonarr):
-        result = _add(conn, kind="tv", tmdb_id=136315, title="Severance")
-
-    assert (result.outcome, result.ok) == ("added", True)
-    assert sonarr.add_series.call_args.args[0] == 5
-
-
-def test_a_show_whose_tmdb_id_sonarr_does_not_match_is_not_added(conn, users):
-    sonarr = MagicMock()
-    sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 11111, "tvdbId": 999}]
-    with patch(_SONARR, return_value=sonarr):
-        result = _add(conn, kind="tv", tmdb_id=136315, title="Severance")
-
-    assert (result.outcome, result.reason) == ("refused", "not_found")
-    sonarr.add_series.assert_not_called()
+@pytest.mark.parametrize(("status", "noted"), [(409, 1), (422, 0)])
+def test_a_refused_season_ask_is_the_askers_only_when_it_is_already_there(
+    conn, users, fake, monkeypatch, status, noted
+):
+    refused = svc._no("refused", "seasons", "Nope.", status)
+    monkeypatch.setattr(svc, "_ask_engine", lambda *a, **k: refused)
+    _show(conn, SeasonPicks(search_seasons=[1]))
+    assert _asked_count(conn) == noted
 
 
 def _evicted(conn, action: str) -> None:
@@ -226,77 +390,51 @@ def _evicted(conn, action: str) -> None:
         conn,
         audit_id,
         media_type="movie",
-        tmdb_id=42,
+        tmdb_id=FILM.tmdb_id,
         tvdb_id=None,
         season_number=None,
-        title="The Lantern Keepers",
+        title="Paper Lanterns",
     )
     conn.commit()
 
 
-def _again(conn, role: str, **ref):
-    return svc.redownload(
-        conn,
-        svc.ItemRef(title="The Lantern Keepers", **ref),
-        user="boss" if role == "admin" else "guest",
-        role=role,
-        via="claude",
-        secret_key=_KEY,
-    )
-
-
-def test_a_viewer_gets_a_fresh_copy_of_an_evicted_film(conn, users):
+def test_a_viewer_gets_a_fresh_copy_of_an_evicted_film(conn, users, fake):
     _evicted(conn, "evicted")
-    radarr = _movie_radarr()
-    radarr.get_movie_by_tmdb.return_value = {"id": 5, "monitored": False}
-    with patch(_RADARR, return_value=radarr):
-        result = _again(conn, "viewer", tmdb_id=42)
-
-    assert result.ok
-    radarr.remonitor_movie.assert_called_once_with(5)
-    detail = conn.execute("SELECT detail FROM audit_log WHERE action='re_downloaded'").fetchone()
-    assert detail is not None and "via claude" in detail[0]
+    assert _again(conn, "viewer", tmdb_id=FILM.tmdb_id).ok
+    assert _status(fake, FILM) is TitleStatus.QUEUED
 
 
-def test_a_viewer_may_not_bring_back_a_film_an_admin_deleted(conn, users):
+def test_a_viewer_may_not_bring_back_a_film_an_admin_deleted(conn, users, fake):
     _evicted(conn, "deleted")
-    radarr = _movie_radarr()
-    with patch(_RADARR, return_value=radarr):
-        result = _again(conn, "viewer", tmdb_id=42)
-
+    result = _again(conn, "viewer", tmdb_id=FILM.tmdb_id)
     assert (result.ok, result.status, result.error) == (False, 403, "admins_only")
-    radarr.remonitor_movie.assert_not_called()
+    assert fake.states([FILM]) == {}
 
 
-def test_a_viewer_may_not_bring_back_a_season(conn, users):
-    with patch(_SONARR, return_value=MagicMock()):
-        result = _again(conn, "viewer", tvdb_id=7, season_number=2)
-
+def test_a_viewer_may_not_bring_back_a_season(conn, users, fake):
+    result = _again(conn, "viewer", tvdb_id=9701, season_number=2)
     assert (result.ok, result.status) == (False, 403)
 
 
-def test_an_admin_brings_back_a_season_and_it_is_recorded_as_theirs(conn, users):
-    sonarr = MagicMock()
-    sonarr.get_series_by_tvdb.return_value = {"id": 3, "tmdbId": 555, "seasons": []}
-    with patch(_SONARR, return_value=sonarr):
-        result = _again(conn, "admin", tvdb_id=7, season_number=2)
-
-    assert result.ok
-    sonarr.remonitor_season.assert_called_once_with(3, 2)
-    assert (
-        conn.execute("SELECT COUNT(*) FROM user_download_requests WHERE tmdb_id=555").fetchone()[0]
-        == 1
-    )
-
-
-def test_a_fresh_copy_with_no_title_is_refused_before_anything_is_asked(conn, users):
+def test_a_fresh_copy_with_no_title_is_refused_before_anything_is_asked(conn, users, fake):
     result = svc.redownload(
         conn,
-        svc.ItemRef(title="  ", tmdb_id=42),
+        svc.ItemRef(title="  ", tmdb_id=FILM.tmdb_id),
         user="boss",
         role="admin",
         via="claude",
         secret_key=_KEY,
     )
-
     assert (result.ok, result.status, result.message) == (False, 400, "No title provided")
+    assert fake.states([FILM]) == {}
+
+
+def test_a_note_that_cannot_be_written_takes_the_whole_record_with_it(conn, users, fake):
+    conn.execute(
+        "CREATE TRIGGER no_audit BEFORE INSERT ON audit_log "
+        "BEGIN SELECT RAISE(ABORT, 'refused'); END"
+    )
+    # The engine took the add, so the answer still says it was asked for.
+    assert _add(conn).ok
+    assert not conn.in_transaction
+    assert conn.execute("SELECT COUNT(*) FROM download_notifications").fetchone()[0] == 0

@@ -1613,7 +1613,7 @@ def test_each_end_of_the_swap_is_said_on_the_card_with_only_the_way_to_watch_her
     assert out["waiting"]["title"] == "No other copy yet"
     assert out["retry"]["title"] == "Couldn’t finish getting a copy"
     assert out["limit"]["title"] == "Swapped as often as allowed"
-    assert "Radarr doesn’t have this film" in out["not_in_arr"]["line"]
+    assert "doesn’t have this film" in out["not_in_arr"]["line"]
     for v in out.values():
         assert v["labels"] == ["Watch here"] and v["posts"] == 0
 

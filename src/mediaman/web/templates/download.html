@@ -125,7 +125,7 @@
         {% if item.download_state == "in_library" %}{{ in_library(trailer=item.trailer_key) }}
         {% elif item.download_state == "tracked" %}{{ tracked(trailer=item.trailer_key) }}
         {% elif item.download_state == "queued" %}{{ on_its_way(item.notify_by_email) }}
-        {% elif item.download_state == "used" %}{{ used(item.arr_unread) }}
+        {% elif item.download_state == "used" %}{{ used(item.state_unread) }}
         {% else %}
         <div class="watch-actions">
           <button type="button" class="btn btn--lg btn--primary" id="btn-download" data-dl>{{ icon("i-download") }}Download{% if season %} {{ season | lower }}{% endif %}</button>

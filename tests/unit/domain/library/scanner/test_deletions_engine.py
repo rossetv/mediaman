@@ -1,16 +1,16 @@
 """The deletion pass while the download engine is on: the engine forgets a title's files and
-mediaman removes them, under the same guards, with no Radarr or Sonarr asked."""
+mediaman removes them; while the engine cannot be asked, nothing is deleted."""
 
 from __future__ import annotations
 
 import json
+import logging
 import os
 from datetime import UTC, date, datetime
-from unittest.mock import MagicMock
 
 import pytest
 
-from mediaman.domain import arr_or_engine
+from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     EngineError,
     EpisodeRef,
@@ -20,15 +20,13 @@ from mediaman.domain.engine.api import (
     TitleKey,
 )
 from mediaman.domain.engine.fake import FakeEngine
-from mediaman.domain.library.scanner.deletions import ArrTurn, DeletionExecutor, rescan_deleted
+from mediaman.domain.library.scanner.deletions import DeletionExecutor
 from mediaman.domain.library.scanner.repository.scheduled_actions import (
-    await_rescan,
-    has_pending_unmonitors,
     schedule_eviction,
 )
 from mediaman.platform.storage import deletion as storage_deletion
 from mediaman.shared.time import now_iso
-from tests.helpers.factories import insert_media_item
+from tests.helpers.factories import insert_media_item, insert_settings
 
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
 FILM = TitleKey("movie", 603)
@@ -73,8 +71,7 @@ class _Strict(FakeEngine):
 
 @pytest.fixture(autouse=True)
 def _seam(monkeypatch):
-    monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
-    monkeypatch.setattr(arr_or_engine, "_published", [None])
+    monkeypatch.setattr(current, "_published", [None])
 
 
 @pytest.fixture
@@ -111,7 +108,7 @@ def _unlink_refused(monkeypatch, paths) -> None:
 
 def _switch_on(monkeypatch, engine):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    monkeypatch.setattr(arr_or_engine, "_published", [engine])
+    monkeypatch.setattr(current, "_published", [engine])
 
 
 def _fetch(engine, release) -> list[str]:
@@ -153,8 +150,6 @@ def _row(conn, media_id, paths, *, season=None, tmdb_id=FILM.tmdb_id, tvdb_id=No
         plex_rating_key=media_id,
         file_path=paths[0],
         file_size_bytes=100 * len(paths),
-        radarr_id=11 if season is None else None,
-        sonarr_id=None if season is None else 12,
     )
     conn.execute(
         "UPDATE media_items SET tracked_files = ?, tmdb_id = ?, tvdb_id = ? WHERE id = ?",
@@ -170,10 +165,8 @@ def _row(conn, media_id, paths, *, season=None, tmdb_id=FILM.tmdb_id, tvdb_id=No
     return action_id
 
 
-def _run(conn, action_id, radarr=None):
-    return DeletionExecutor(conn=conn, radarr_client=radarr, sonarr_client=radarr).execute(
-        only={action_id}
-    )
+def _run(conn, action_id):
+    return DeletionExecutor(conn=conn).execute(only={action_id})
 
 
 def _evicted(conn) -> list[str]:
@@ -186,34 +179,36 @@ def _audits(conn, action) -> list[str]:
     return [r[0] for r in rows]
 
 
-@pytest.mark.parametrize("mode", [None, "shadow"])
-def test_off_and_shadow_remove_plex_files_as_before_and_never_ask_the_engine(
+@pytest.mark.parametrize("mode", ["on", "off", "shadow"])
+def test_while_the_engine_cannot_be_asked_nothing_is_deleted_and_the_row_waits(
     conn, root, monkeypatch, mode
 ):
-    if mode:
-        monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
-    monkeypatch.setattr(arr_or_engine, "_published", [_Boom()])
+    monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
+    if mode != "on":
+        monkeypatch.setattr(current, "_published", [_Boom()])
     film = root / "Quiet Field.mkv"
     film.write_bytes(b"x" * 100)
     action_id = _row(conn, "film", [str(film)])
 
-    assert _run(conn, action_id) == {"deleted": 1, "reclaimed_bytes": 100}
-    assert not film.exists()
-
-
-def test_while_the_engine_starts_nothing_is_deleted_and_no_arr_is_asked(conn, root, monkeypatch):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    film = root / "Quiet Field.mkv"
-    film.write_bytes(b"x" * 100)
-    action_id = _row(conn, "film", [str(film)])
-    radarr = MagicMock()
-
-    assert _run(conn, action_id, radarr) == {"deleted": 0, "reclaimed_bytes": 0}
+    assert _run(conn, action_id) == {"deleted": 0, "reclaimed_bytes": 0}
 
     assert film.exists()
-    assert radarr.method_calls == []
     status = "SELECT delete_status FROM scheduled_actions WHERE id = ?"
     assert conn.execute(status, (action_id,)).fetchone()[0] == "pending"
+
+
+def test_nothing_is_deleted_while_radarr_is_saved_and_its_library_was_never_brought_in(
+    conn, root, monkeypatch
+):
+    engine = _engine(root)
+    paths = _film(engine)
+    _switch_on(monkeypatch, engine)
+    action_id = _row(conn, "film", paths)
+    insert_settings(conn, radarr_url="http://radarr", radarr_api_key="k")
+
+    assert _run(conn, action_id) == {"deleted": 0, "reclaimed_bytes": 0}
+
+    assert all(os.path.exists(p) for p in paths)
 
 
 def test_an_evicted_film_is_forgotten_by_the_engine_then_removed_by_mediaman(
@@ -224,18 +219,14 @@ def test_an_evicted_film_is_forgotten_by_the_engine_then_removed_by_mediaman(
     paths = _film(engine)
     _switch_on(monkeypatch, engine)
     action_id = _row(conn, "film", paths)
-    radarr = MagicMock()
 
-    result = _run(conn, action_id, radarr)
+    result = _run(conn, action_id)
 
     assert result == {"deleted": 1, "reclaimed_bytes": 100}
     assert not any(os.path.exists(p) for p in paths)
     assert engine.files_of(FILM) == ()
     assert engine.states([FILM])[FILM].evicted
     assert _evicted(conn) == ["film"]
-    assert radarr.method_calls == []
-    # Still marked for Radarr/Sonarr, should the engine be switched off again.
-    assert has_pending_unmonitors(conn)
 
 
 def test_files_the_engine_gives_back_that_plex_does_not_list_go_too(conn, root, monkeypatch):
@@ -304,6 +295,45 @@ def test_a_file_holding_an_episode_of_another_season_stays_and_the_season_is_sti
     assert not os.path.exists(second)
     assert os.path.exists(shared)
     assert _evicted(conn) == ["s1"]
+
+
+def test_a_season_beside_one_that_stays_logs_no_shared_file_when_none_holds_both(
+    conn, root, monkeypatch, caplog
+):
+    engine = _engine(root)
+    aired = date(2025, 1, 1)
+    engine.know_show(SHOW.tmdb_id, "Salt Road", tvdb_id=9701, seasons={1: [aired], 2: [aired]})
+    engine.add_title(SHOW)
+    for n in (1, 2):
+        engine.offer(
+            Release(
+                SHOW,
+                f"g{n}",
+                1,
+                "Indexer One",
+                f"Salt.Road.S0{n}",
+                "1080p",
+                100,
+                3,
+                episodes=(EpisodeRef(n, 1),),
+            )
+        )
+    engine.run_searches()
+    for ref in [q.ref for q in engine.queue() if q.status is not QueueStatus.SEARCHING]:
+        engine.finish(ref)
+    first, second = (engine.files_of(SHOW, n)[0].path for n in (1, 2))
+    for path in (first, second):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as fh:
+            fh.write(b"x" * 100)
+    _switch_on(monkeypatch, engine)
+    action_id = _row(conn, "s1", [first], season=1, tmdb_id=SHOW.tmdb_id, tvdb_id=9701)
+
+    with caplog.at_level(logging.INFO):
+        assert _run(conn, action_id) == {"deleted": 1, "reclaimed_bytes": 100}
+
+    assert os.path.exists(second)
+    assert "shared_kept" not in caplog.text
 
 
 def test_a_failed_unlink_leaves_the_title_to_the_engine_and_a_later_pass_finishes_it(
@@ -501,22 +531,6 @@ def test_a_season_row_with_no_season_number_waits_rather_than_evicting_the_whole
     assert not engine.states([SHOW])[SHOW].evicted
 
 
-def test_with_the_engine_on_no_rescan_is_asked_and_the_mark_stays(conn, root, monkeypatch):
-    engine = _engine(root)
-    paths = _film(engine)
-    _switch_on(monkeypatch, engine)
-    _run(conn, _row(conn, "film", paths))
-    (audit_id,) = conn.execute("SELECT audit_id FROM pending_unmonitors").fetchone()
-    await_rescan(conn, audit_id, 11)
-    conn.commit()
-    radarr = MagicMock()
-
-    rescan_deleted(conn, radarr_client=radarr, sonarr_client=None, turn=ArrTurn())
-
-    assert radarr.method_calls == []
-    assert conn.execute("SELECT COUNT(*) FROM pending_unmonitors").fetchone()[0] == 1
-
-
 def test_a_folder_where_a_file_should_be_stops_the_removal_before_anything_is_forgotten(
     conn, root, monkeypatch
 ):
@@ -531,3 +545,32 @@ def test_a_folder_where_a_file_should_be_stops_the_removal_before_anything_is_fo
 
     assert odd.is_dir()
     assert engine.files_of(FILM) != ()
+
+
+@pytest.mark.parametrize("kind", ["film", "season"])
+def test_a_title_whose_every_file_another_item_tracks_is_refused_and_stays_in_the_engine(
+    conn, root, monkeypatch, kind
+):
+    engine = _engine(root)
+    if kind == "film":
+        key, paths, season, ids = FILM, _film(engine), None, {}
+    else:
+        key, paths, season, ids = SHOW, _season(engine), 1, {"tmdb_id": 701, "tvdb_id": 9701}
+    _switch_on(monkeypatch, engine)
+    # Stored elsewhere: an item at the same path already holds the removal back.
+    elsewhere = str(root / "Elsewhere")
+    insert_media_item(conn, id="other", title="other", plex_rating_key="other", file_path=elsewhere)
+    conn.execute(
+        "UPDATE media_items SET tracked_files = ? WHERE id = 'other'",
+        (json.dumps([{"path": p, "size": 100} for p in paths]),),
+    )
+    action_id = _row(conn, "due", paths, season=season, **ids)
+
+    assert _run(conn, action_id) == {"deleted": 0, "reclaimed_bytes": 0}
+
+    assert all(os.path.exists(p) for p in paths)
+    assert not engine.states([key])[key].evicted
+    assert [f.path for f in engine.files_of(key)] == paths
+    assert _evicted(conn) == []
+    assert conn.execute("SELECT COUNT(*) FROM deleted_media").fetchone()[0] == 0
+    assert any("another title uses its files" in d for d in _audits(conn, "delete_refused"))

@@ -208,3 +208,8 @@ def test_changing_a_path_mapping_asks_for_the_password_in_its_own_words() -> Non
         {"descText": "Confirm your password to change where downloads are found."}
     ]
     assert "hard-drive" in got["icon"]
+
+
+def test_a_library_not_set_up_yet_shows_its_kinds_default_profile(bodies) -> None:
+    # Not set up; set up with none; a change of kind from a default; a change of kind from none.
+    assert bodies["chosen"] == ["2", "", "3", ""]

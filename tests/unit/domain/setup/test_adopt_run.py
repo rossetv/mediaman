@@ -218,6 +218,51 @@ def test_prepare_refuses_a_folder_already_set_up_for_another_kind(conn, folders)
         adopt_run.prepare(conn, [{"plex_library": "2", "kind": "tv", "folder": movies}])
 
 
+def _profile_of(conn, library):
+    profile_id = config_store.get_library_settings(conn, library)["profile_id"]
+    return None if profile_id is None else config_store.get_profile(conn, profile_id)["name"]
+
+
+def test_a_new_library_is_given_the_default_profile_of_its_kind(conn, folders):
+    movies, tv = folders
+    adopt_run.prepare(
+        conn,
+        [
+            {"plex_library": "1", "kind": "movie", "folder": movies},
+            {"plex_library": "2", "kind": "anime", "folder": tv},
+        ],
+    )
+    assert (_profile_of(conn, "1"), _profile_of(conn, "2")) == ("1080p films", "1080p TV")
+
+
+def test_a_library_already_set_up_without_a_profile_is_left_without_one(conn, folders):
+    movies, _ = folders
+    root = store.add_root_folder(conn, "movie", movies, "2026-01-01")
+    config_store.set_library_settings(conn, "1", kind="movie", root_folder_id=root)
+
+    adopt_run.prepare(conn, [{"plex_library": "1", "kind": "movie", "folder": movies}])
+
+    assert _profile_of(conn, "1") is None
+
+
+def test_a_library_changed_to_another_kind_takes_that_kinds_default(conn, folders):
+    movies, tv = folders
+    adopt_run.prepare(conn, [{"plex_library": "1", "kind": "movie", "folder": movies}])
+
+    adopt_run.prepare(conn, [{"plex_library": "1", "kind": "tv", "folder": tv}])
+
+    assert _profile_of(conn, "1") == "1080p TV"
+
+
+def test_a_new_library_has_no_profile_where_the_owner_removed_the_default(conn, folders):
+    movies, _ = folders
+    conn.execute("DELETE FROM engine_quality_profiles")
+
+    adopt_run.prepare(conn, [{"plex_library": "1", "kind": "movie", "folder": movies}])
+
+    assert _profile_of(conn, "1") is None
+
+
 def test_preparing_again_reuses_the_root_and_keeps_the_librarys_profile(conn, folders):
     movies, _ = folders
     choice = [{"plex_library": "1", "kind": "movie", "folder": movies}]

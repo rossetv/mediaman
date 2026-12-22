@@ -351,7 +351,7 @@ function one(number, status, over) {
 
 /* A show Sonarr has, with seasons in every state. */
 function asked(ref, download) {
-  return Object.assign({}, TV_DL, { ref, sonarr_tracked: true, seasons_request: ASK, seasons_pending: false, more_seasons: [],
+  return Object.assign({}, TV_DL, { ref, show_tracked: true, seasons_request: ASK, seasons_pending: false, more_seasons: [],
     download: Object.assign({}, TV_DL.download, download),
     seasons: [one(1, 'downloading', { asked: true }), one(2, 'queued', { asked: true }), one(3, 'partly_held', { askable: true }), one(4, 'not_asked', { askable: true })] });
 }
@@ -1529,7 +1529,7 @@ const scenarios = {
     return { primary: primary(p).text, line: p.text('.dl-progress__line') };
   },
 
-  // A download Radarr will not import, as the title says it from the start, or as a poll comes to say it.
+  // A download that will not import, as the title says it from the start, or as a poll comes to say it.
   async downloadNeedsAttention() {
     const run = async (opened, said) => {
       const p = load({ routes: {
@@ -1544,8 +1544,7 @@ const scenarios = {
       return { first, primary: primary(p) && primary(p).text, status: p.text('[data-ttl-part="under"] .ttl__status'), bar: !!p.q('.dl-progress'),
         said: p.text('[data-ttl-part="actions"]') + p.text('[data-ttl-part="under"]') };
     };
-    return { opened: await run({ state: 'needs_attention', pct: null }), polled: await run({ state: 'downloading', pct: 100 }),
-      fixing: await run({ state: 'downloading', pct: 100 }, { retrying: true, fixing: 'Fixing — finding another copy', attention: '', attention_hint: '' }) };
+    return { opened: await run({ state: 'needs_attention', pct: null }), polled: await run({ state: 'downloading', pct: 100 }) };
   },
 
   async downloadMovie() {
@@ -1676,7 +1675,7 @@ const scenarios = {
     return out;
   },
 
-  // A film the Arr holds as downloading, whose card says it needs attention or is found another copy of.
+  // A film held as downloading, whose card says it needs attention.
   async troubled() {
     const downloading = { '/api/watch/title/tmdb-movie-77': Object.assign({}, MOVIE_DL, { download: Object.assign({}, MOVIE_DL.download, { state: 'downloading', pct: 42, answered: true }) }) };
     const p = load({ routes: downloading });
@@ -1689,19 +1688,14 @@ const scenarios = {
     const look = () => ({ pill: primary(p) && primary(p).text, status: p.text('[data-ttl-part="under"] .ttl__status'), note: p.text('.ttl__note'), bar: !!p.q('.dl-progress') });
     const to = (item) => { state = { items: [Object.assign({ ref: 'tmdb-movie-77' }, item)] }; tell(); return look(); };
     const out = { plain: look() };
-    out.admin = to({ state: 'needs_attention', attention: 'No files found are eligible for import', attention_hint: 'Fix it in Radarr: Activity → Queue' });
+    out.admin = to({ state: 'needs_attention', attention: 'No files found are eligible for import', attention_hint: 'Cancel it in Downloading' });
     out.viewer = to({ state: 'needs_attention', attention: '', attention_hint: '' });
-    out.retryingAdmin = to({ state: 'needs_attention', retrying: true, attention: 'No files found are eligible for import', attention_hint: 'Fix it in Radarr: Activity → Queue' });
-    out.retryingViewer = to({ state: 'needs_attention', retrying: true, attention: '', attention_hint: '' });
-    out.fixingAdmin = to({ state: 'needs_attention', retrying: true, fixing: 'Fixing — renaming files', attention: 'No files found are eligible for import', attention_hint: 'Fix it in Radarr: Activity → Queue' });
-    out.fixingViewer = to({ state: 'needs_attention', retrying: true, fixing: 'Fixing — renaming files', attention: '', attention_hint: '' });
-    out.fixingStopped = to({ state: 'needs_attention', retrying: true, fixing: 'Fixing — finding another copy', attention: 'Not an upgrade for existing movie file.', attention_hint: '' });
-    out.finding = to({ state: 'finding_copy' });
+    out.stopped = to({ state: 'needs_attention', attention: 'Not an upgrade for existing movie file.', attention_hint: '' });
     out.other = to({ ref: 'tmdb-movie-78', state: 'needs_attention' });
     return out;
   },
 
-  // A film or show Radarr or Sonarr waits for to come out, opened from wherever, and one Downloading
+  // A film or show still to come out, opened from wherever, and one Downloading
   // does not list as coming soon.
   async notOut() {
     const queued = (data, ref) => Object.assign({}, data, { ref, download: Object.assign({}, data.download, { state: 'queued', answered: true }) });
@@ -1744,9 +1738,9 @@ const scenarios = {
   // The seasons of a show, two of them held back.
   async seasonsTroubled() {
     const data = asked('tmdb-tv-90', {});
-    data.seasons = [one(1, 'needs_attention', { asked: true }), one(2, 'finding_copy', { asked: true }), one(3, 'downloading', { asked: true })];
+    data.seasons = [one(1, 'needs_attention', { asked: true }), one(3, 'downloading', { asked: true })];
     const p = load({ routes: { '/api/watch/title/tmdb-tv-90': data } });
-    p.ctx.MM.downloading = { label, last: () => ({ items: [{ ref: 'tmdb-tv-90', state: 'needs_attention', attention: 'No files found', attention_hint: 'Fix it in Sonarr' }] }), subscribe() {} };
+    p.ctx.MM.downloading = { label, last: () => ({ items: [{ ref: 'tmdb-tv-90', state: 'needs_attention', attention: 'No files found', attention_hint: 'Cancel it in Downloading' }] }), subscribe() {} };
     p.run();
     p.ctx.MMWatch.detail.open('tmdb-tv-90', {});
     await settle();
@@ -2157,10 +2151,10 @@ const scenarios = {
       return Object.assign(out, { reopened: primary(p).text, reopenedEvents: p.events.slice(out.events.length) });
     };
     const dl = (state, pct) => Object.assign({}, TV_DL, {
-      sonarr_tracked: true, download: Object.assign({}, TV_DL.download, { state, pct, answered: true }),
+      show_tracked: true, download: Object.assign({}, TV_DL.download, { state, pct, answered: true }),
     });
     return {
-      tracked: await run(Object.assign({}, TV_DL, { sonarr_tracked: true })),
+      tracked: await run(Object.assign({}, TV_DL, { show_tracked: true })),
       queued: await run(dl('queued', 0)),
       downloading: await run(dl('downloading', 40)),
       allThere: await run(dl('in_library', null)),
@@ -2316,7 +2310,7 @@ const scenarios = {
       seasons: LIB_SHOW.seasons.map((s) => Object.assign({}, s, { status: 'held', asked: false, askable: false, refusal: null })),
       more_seasons: [one(4, 'not_out', { asked: true }), one(3, 'not_asked', { askable: true })] }));
     const refused = asked('tmdb-tv-90', {});
-    refused.seasons = ['leaving', 'removed', 'not_listed', 'show_unmonitored'].map((r, i) => one(i + 1, 'not_asked', { refusal: r }));
+    refused.seasons = ['leaving', 'removed', 'not_listed'].map((r, i) => one(i + 1, 'not_asked', { refusal: r }));
     const p = load({ routes: { '/api/watch/title/tmdb-tv-90': refused } });
     p.run();
     p.ctx.MMWatch.detail.open('tmdb-tv-90', {});
@@ -2330,8 +2324,8 @@ const scenarios = {
   async seasonsAsked() {
     let reply = Object.assign({}, LIB_SHOW, { seasons_request: ASK, seasons_pending: false,
       more_seasons: [3, 4, 5].map((n) => one(n, 'not_asked', { askable: true })) });
-    let answer = { ok: true, message: 'Added season 3. Couldn’t add season 4.', also_started: [],
-      seasons: [{ number: 3, result: 'asked' }, { number: 4, result: 'failed' }, { number: 5, result: 'show_unmonitored' }] };
+    let answer = { ok: true, message: 'Added season 3. Couldn’t add season 4.', 
+      seasons: [{ number: 3, result: 'asked' }, { number: 4, result: 'failed' }, { number: 5, result: 'not_listed' }] };
     const p = load({ routes: { '/api/watch/title/show-300': () => Promise.resolve(JSON.parse(JSON.stringify(reply))) },
       posted: { '/api/search/download': () => Promise.resolve(answer) } });
     p.run();
@@ -2344,10 +2338,10 @@ const scenarios = {
     click(p.doc, go());
     const busy = go().textContent.trim();
     click(p.doc, go());
-    reply = Object.assign({}, reply, { more_seasons: [one(3, 'asked', { asked: true }), one(4, 'not_asked', { askable: true }), one(5, 'not_asked', { refusal: 'show_unmonitored' })] });
+    reply = Object.assign({}, reply, { more_seasons: [one(3, 'asked', { asked: true }), one(4, 'not_asked', { askable: true }), one(5, 'not_asked', { refusal: 'not_listed' })] });
     await settle();
     const half = { chips: chipsOf(p), said: p.text('.season-pick__out'), error: !!p.q('.season-pick__out .ttl__error'), gets: p.gets.filter((u) => u === '/api/watch/title/show-300').length };
-    answer = { ok: true, message: 'Added season 4.', seasons: [{ number: 4, result: 'asked' }], also_started: [] };
+    answer = { ok: true, message: 'Added season 4.', seasons: [{ number: 4, result: 'asked' }] };
     const again = p.q('[data-ttl-act="ask-again"]');
     again.focus();
     click(p.doc, again);
@@ -2419,7 +2413,7 @@ const scenarios = {
     first.run();
     first.ctx.MMWatch.detail.open('tmdb-tv-90', {});
     await settle();
-    first.routes['/api/watch/title/tmdb-tv-90'] = Object.assign({}, TV_DL, { sonarr_tracked: true });
+    first.routes['/api/watch/title/tmdb-tv-90'] = Object.assign({}, TV_DL, { show_tracked: true });
     click(first.doc, first.q('[data-ttl-act="primary"]'));
     await settle();
     // Refused in part while the title is closed, and whole.
@@ -2605,18 +2599,7 @@ const scenarios = {
       press.forEach((n) => click(p.doc, p.q('.season-chip[data-season="' + n + '"]')));
       return p.text('.season-pick__summary');
     };
-    const off = { also_starts: [0, 3].reverse() };
-    // Asked for, the show is off no more.
-    const l = load({ routes: { '/api/watch/title/tmdb-tv-90': Object.assign(asked('tmdb-tv-90', {}), { seasons: [1, 2, 3].map((n) => one(n, 'not_asked', { askable: true })) }, off) } });
-    l.run();
-    l.ctx.MMWatch.detail.open('tmdb-tv-90', {});
-    await settle();
-    l.routes['/api/watch/title/tmdb-tv-90'] = Object.assign(asked('tmdb-tv-90', {}), { also_starts: [], seasons: [one(1, 'asked', { asked: true }), one(2, 'not_asked', { askable: true }), one(3, 'asked', { asked: true })] });
-    click(l.doc, l.q('.season-chip[data-season="1"]'));
-    click(l.doc, l.q('[data-ttl-act="ask-seasons"]'));
-    await settle();
-    click(l.doc, l.q('.season-chip[data-season="2"]'));
-    return { both: await run([1, 2, 4]), later: await run([4]), starts: await run([1], off), named: await run([1, 3], off), none: await run([], off), on: l.text('.season-pick__summary') };
+    return { both: await run([1, 2, 4]), later: await run([4]), none: await run([]) };
   },
 
   // Partly here and leaving, and still to come and not to be asked for.
@@ -2641,7 +2624,7 @@ const scenarios = {
       const after = p.q('.ttl__askseasons').parentNode.appendChild(p.doc.createElement('section'));
       after.className = 'ttl__after';
       const under = p.q('[data-ttl-part="under"]');
-      p.routes['/api/watch/title/tmdb-tv-90'] = Object.assign({}, TV_DL, { overview: 'By the sea.', seasons_pending: false, sonarr_tracked: true, seasons: [1, 2, 3].map((n) => one(n, 'asked', { asked: true })) });
+      p.routes['/api/watch/title/tmdb-tv-90'] = Object.assign({}, TV_DL, { overview: 'By the sea.', seasons_pending: false, show_tracked: true, seasons: [1, 2, 3].map((n) => one(n, 'asked', { asked: true })) });
       Node.prototype.getBoundingClientRect = function () {
         const base = this === p.ttl() ? 0 : this.closest('.ttl__actions') ? (past ? -100 : 100) : 300 + (under.hidden ? 0 : 35) +
           // The list grows too.
@@ -2760,7 +2743,7 @@ const scenarios = {
     // The same of a show not in the library, whose title the poll reads, or a download just refused.
     const outside = async (poll) => {
       const old = Object.assign({}, TV_DL, { seasons_request: ASK, seasons_pending: false, more_seasons: [], seasons: [one(1, 'asked', { asked: true }), one(2, 'not_asked', { askable: true })] });
-      const tracked = Object.assign({}, old, { sonarr_tracked: true });
+      const tracked = Object.assign({}, old, { show_tracked: true });
       const now = Object.assign({}, tracked, { seasons: [one(1, 'asked', { asked: true }), one(2, 'asked', { asked: true })] });
       let read = () => Promise.resolve(copy(old));
       let gets = null;
@@ -2875,7 +2858,7 @@ const scenarios = {
 
   async tvBlocked() {
     const p = load({ routes: {
-      '/api/watch/title/tmdb-tv-90': Object.assign({}, TV_DL, { sonarr_tracked: true }),
+      '/api/watch/title/tmdb-tv-90': Object.assign({}, TV_DL, { show_tracked: true }),
       '/api/watch/title/tmdb-tv-91': Object.assign({}, TV_DL, { ref: 'tmdb-tv-91', seasons: tvSeasons([1, 2, 3]) }),
     } });
     p.run();

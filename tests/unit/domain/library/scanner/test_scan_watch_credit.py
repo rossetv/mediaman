@@ -8,8 +8,8 @@ import pytest
 
 from mediaman.domain.auth.password_hash import delete_user
 from mediaman.domain.library.scanner._scan_library import scan_tv_library
-from mediaman.domain.library.scanner.arr_dates import ArrDateCache
 from mediaman.domain.library.scanner.fetch import FetchedLibrary, PlexItemFetch
+from mediaman.domain.library.scanner.import_dates import ImportDates
 from mediaman.domain.library.scanner.repository import last_credited_by_media_item
 from mediaman.shared.time import parse_iso_utc
 from mediaman.web.repository.watch_progress import save_progress
@@ -32,7 +32,7 @@ class _StubEngine:
     def __init__(self, conn, fetched: list[PlexItemFetch]):
         self._conn = conn
         self._fetcher = _StubFetcher(fetched)
-        self._arr_cache = ArrDateCache()
+        self._import_dates = ImportDates()
         self._listed_keys = set()
         self._unread_places = set()
 

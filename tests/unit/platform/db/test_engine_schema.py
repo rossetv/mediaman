@@ -7,6 +7,8 @@ import sqlite3
 
 import pytest
 
+from mediaman.domain.engine.decide.profiles import profile_from_row
+from mediaman.domain.engine.release import quality
 from mediaman.platform.db import engine_schema, init_db
 from mediaman.platform.db.engine_schema import (
     ENGINE_CONFIG_TABLES,
@@ -121,6 +123,32 @@ def test_init_db_twice_keeps_engine_rows(db_path):
         assert second.execute("SELECT COUNT(*) FROM engine_series").fetchone()[0] == 1
     finally:
         second.close()
+
+
+def test_categories_saved_before_downloads_went_to_them_become_the_ones_used(db_path):
+    conn = init_db(str(db_path))
+    # As a database from before: its downloads went to the default names whatever was saved.
+    conn.execute("DELETE FROM engine_meta WHERE key = 'client_categories_in_use'")
+    conn.execute(
+        "INSERT INTO engine_download_clients (kind, name, url, category_movie, category_tv)"
+        " VALUES ('nzbget', 'Box', 'http://nzb.example', 'films', '')"
+    )
+    conn.commit()
+    conn.close()
+    saved = "SELECT category_movie, category_tv, category_anime FROM engine_download_clients"
+
+    conn = init_db(str(db_path))
+    assert tuple(conn.execute(saved).fetchone()) == ("mm-movies", "", None)
+    conn.execute("UPDATE engine_download_clients SET category_movie = 'films'")
+    conn.commit()
+    conn.close()
+
+    # Only once: a name saved from then on is the one used, and stays.
+    conn = init_db(str(db_path))
+    try:
+        assert conn.execute(saved).fetchone()[0] == "films"
+    finally:
+        conn.close()
 
 
 def test_second_active_grab_item_for_an_episode_is_refused(conn):
@@ -455,6 +483,62 @@ def test_a_fresh_database_is_stamped_with_the_engine_version(conn):
     assert _meta(conn, "switched_on_at") is None
 
 
+def _profile_names(conn: sqlite3.Connection) -> list[tuple[str, str]]:
+    rows = conn.execute("SELECT kind, name FROM engine_quality_profiles ORDER BY kind, name")
+    return [(r[0], r[1]) for r in rows]
+
+
+def test_a_new_database_starts_with_a_profile_for_films_and_one_for_tv(conn):
+    rows = {
+        row["kind"]: profile_from_row(row)
+        for row in conn.execute("SELECT * FROM engine_quality_profiles")
+    }
+    assert set(rows) == {"movie", "tv"} and len(_profile_names(conn)) == 2
+    for profile in rows.values():
+        # 1080p with upgrades, and never a remux of either height.
+        assert profile.allows(quality.WEBDL_1080P) and profile.upgrades_allowed
+        assert profile.cutoff == quality.BLURAY_1080P
+        assert not profile.allows(quality.REMUX_1080P)
+        assert not profile.allows(quality.WEBDL_2160P)
+        assert profile.dolby_vision_allowed
+
+
+def test_an_engine_never_switched_on_with_no_profile_is_given_them_and_its_libraries_too(db_path):
+    conn = init_db(str(db_path))
+    conn.execute("DELETE FROM engine_quality_profiles")
+    for plex_library, kind in (("1", "movie"), ("2", "anime")):
+        conn.execute(
+            "INSERT INTO engine_library_settings (plex_library_id, kind) VALUES (?, ?)",
+            (plex_library, kind),
+        )
+    conn.commit()
+    conn.close()
+
+    conn = init_db(str(db_path))
+    try:
+        given = conn.execute(
+            "SELECT p.kind FROM engine_library_settings s JOIN engine_quality_profiles p"
+            " ON p.id = s.profile_id ORDER BY s.plex_library_id"
+        ).fetchall()
+        assert [r[0] for r in given] == ["movie", "tv"]
+    finally:
+        conn.close()
+
+
+def test_an_engine_that_was_switched_on_keeps_exactly_its_own_profiles(db_path):
+    conn = init_db(str(db_path))
+    conn.execute("DELETE FROM engine_quality_profiles")
+    conn.execute("INSERT INTO engine_meta (key, value) VALUES ('switched_on_at', '2026')")
+    conn.commit()
+    conn.close()
+
+    conn = init_db(str(db_path))
+    try:
+        assert _profile_names(conn) == []
+    finally:
+        conn.close()
+
+
 def _count_all(path, tables) -> dict[str, int]:
     check = sqlite3.connect(path)
     try:
@@ -519,14 +603,16 @@ def test_a_version_change_with_only_state_rows_rebuilds(db_path):
         conn.close()
 
 
-def test_a_version_change_with_every_table_empty_rebuilds(db_path):
+def test_a_version_change_with_only_the_profiles_a_new_database_gets_rebuilds_them(db_path):
     conn = init_db(str(db_path))
+    added = _profile_names(conn)
     _downgrade_version(conn)
     conn.close()
 
     conn = init_db(str(db_path))
     try:
         assert _meta(conn, "schema_version") == str(ENGINE_SCHEMA_VERSION)
+        assert _profile_names(conn) == added
     finally:
         conn.close()
 

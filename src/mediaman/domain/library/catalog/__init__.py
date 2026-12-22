@@ -1,10 +1,9 @@
 """What Watch shows beyond the library: TMDB's discover rows, genres, people and search,
 the TMDB side of a title's detail, which TMDB titles the library already holds, and their
-Radarr and Sonarr download state."""
+download state."""
 
 from __future__ import annotations
 
-from ._arr import ArrView, arr_view, held_arr_view, invalidate
 from ._collection import film_collection
 from ._dedupe import LibraryIndex, SeenTitles, folder_year, library_ids, normalise_title
 from ._discover import (
@@ -23,7 +22,7 @@ from ._discover import (
     similar,
     tmdb_card,
 )
-from ._engine_view import EngineView, season_held, still_to_air
+from ._engine_view import EngineView, ready_note, season_held, still_to_air
 from ._explore import (
     KNOWN_FOR_LIMIT,
     SORTS,
@@ -56,6 +55,7 @@ from ._title_meta import (
     library_people,
     library_titles,
 )
+from ._view import DownloadView, download_view
 
 __all__ = [
     "GENRES",
@@ -66,8 +66,8 @@ __all__ = [
     "SHELVES",
     "SORTS",
     "TYPES",
-    "ArrView",
     "Coverage",
+    "DownloadView",
     "EngineView",
     "Genre",
     "LibraryIndex",
@@ -79,25 +79,23 @@ __all__ = [
     "TmdbDown",
     "TmdbUnavailable",
     "age",
-    "arr_view",
     "clear_library_index",
     "decades",
     "details",
     "discover_card",
     "discover_page",
     "discover_shelves",
+    "download_view",
     "explore_page",
     "fill_title_meta",
     "film_collection",
     "folder_year",
     "gate",
     "genre_posters",
-    "held_arr_view",
     "held_details",
     "held_shelves",
     "held_tmdb_id_for_tvdb",
     "hold_posters",
-    "invalidate",
     "library_href",
     "library_ids",
     "library_index",
@@ -108,6 +106,7 @@ __all__ = [
     "people",
     "person",
     "prime_states",
+    "ready_note",
     "search",
     "season",
     "season_held",

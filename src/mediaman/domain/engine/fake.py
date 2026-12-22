@@ -20,6 +20,7 @@ from mediaman.domain.engine.api import (
     CLIENT_PAUSED,
     EVENTS_KEPT,
     INDEXER_DOWN,
+    UNWANTED,
     Added,
     AddOutcome,
     AlreadyImporting,
@@ -53,6 +54,7 @@ from mediaman.domain.engine.api import (
     UnknownDownload,
     UnknownTitle,
 )
+from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.engine.state import FAILURE_CAP
 
 #: An episode, or None for a movie's one file.
@@ -233,7 +235,8 @@ class FakeEngine:
 
     def hold(self, ref: str, reason: str) -> None:
         grab = self._download(ref)
-        grab.status, grab.attention, grab.speed = QueueStatus.NEEDS_ATTENTION, reason, 0
+        grab.status, grab.speed = QueueStatus.NEEDS_ATTENTION, 0
+        grab.attention = plain_reason(reason)
 
     def finish(self, ref: str) -> None:
         """The import runs to its end."""
@@ -330,7 +333,7 @@ class FakeEngine:
         else:
             tracked.wanted -= units
             self._clear_unwanted(tracked, units)
-            self._stop(key, units, "no longer wanted")
+            self._stop(key, units, UNWANTED)
 
     def states(self, keys: Iterable[TitleKey]) -> Mapping[TitleKey, TitleState]:
         return {key: self._state(key) for key in keys if key in self._titles}
@@ -429,7 +432,8 @@ class FakeEngine:
                 continue
             for episode, day in meta.episodes.items():
                 if day and start <= day <= end and self._wants(tracked, episode):
-                    entries.append(CalendarEntry(key, name, day, episode))
+                    named = meta.titles.get(episode, "")
+                    entries.append(CalendarEntry(key, name, day, episode, named))
         entries.sort(key=lambda e: (e.date, e.title, e.episode or EpisodeRef(0, 0)))
         return tuple(entries)
 
@@ -496,6 +500,9 @@ class FakeEngine:
         if any(s in self._covered(release.key) for s in slots):
             raise GrabRefused("a download already covers it")
         return self._start(offered, replace_existing=replace_existing)
+
+    def carry_over(self) -> None:
+        """The fake keeps no row by another app's id."""
 
     def cancel(self, ref: str) -> None:
         grab = self._stoppable(ref)
@@ -622,7 +629,7 @@ class FakeEngine:
                     not self._wants(tracked, s) for s in grab.slots if s is not None
                 ):
                     del self._grabs[ref]
-                    self._emit(EventKind.CANCELLED, grab, reason="no longer wanted")
+                    self._emit(EventKind.CANCELLED, grab, reason=UNWANTED)
             return
         if seasons & tracked.evicted:
             raise Evicted(f"a season of {tracked.title.name} asked for is evicted")
@@ -750,7 +757,7 @@ class FakeEngine:
         elif grabs:
             held = all(g.status is QueueStatus.NEEDS_ATTENTION for g in grabs)
             status = TitleStatus.NEEDS_ATTENTION if held else TitleStatus.DOWNLOADING
-        elif tracked.wanted:
+        elif tracked.wanted if key.kind == "movie" else any(s.active for s in seasons):
             status = TitleStatus.QUEUED
         elif tracked.files:
             status = TitleStatus.IN_LIBRARY
@@ -763,6 +770,8 @@ class FakeEngine:
         episodes = {e: d for e, d in self._catalog[key].episodes.items() if e.season == number}
         aired = [e for e in episodes if self._aired(key, e)]
         wanted = number in tracked.wanted
+        left = [e for e in episodes if e not in tracked.files]
+        stopped = sum(e in tracked.unwanted for e in aired if e in left) if wanted else 0
         upcoming = [d for e, d in episodes.items() if d is not None and not self._aired(key, e)]
         return SeasonState(
             number=number,
@@ -773,6 +782,8 @@ class FakeEngine:
             with_file=sum(e in tracked.files for e in episodes),
             missing=sum(self._wants(tracked, e) and e not in tracked.files for e in aired),
             next_airing=min(upcoming, default=None),
+            stopped=stopped,
+            active=wanted and not (stopped and not any(self._wants(tracked, e) for e in left)),
         )
 
     def _slots(self, key: TitleKey) -> tuple[Slot, ...]:

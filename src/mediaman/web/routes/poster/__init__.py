@@ -79,7 +79,6 @@ from mediaman.web.routes.poster.fetch import ART_WIDTHS as _ART_WIDTHS
 from mediaman.web.routes.poster.fetch import POSTER_WIDTH as _POSTER_WIDTH
 from mediaman.web.routes.poster.fetch import POSTER_WIDTHS as _POSTER_WIDTHS
 from mediaman.web.routes.poster.fetch import PlexUnreachable as _PlexUnreachable
-from mediaman.web.routes.poster.fetch import fetch_arr_poster as _fetch_arr_poster  # noqa: F401
 from mediaman.web.routes.poster.fetch import fetch_plex_art as _fetch_plex_art
 from mediaman.web.routes.poster.fetch import (
     is_allowed_poster_host as _is_allowed_poster_host,  # noqa: F401
@@ -95,7 +94,7 @@ from mediaman.web.routes.poster.fetch import unreachable_response as _unreachabl
 from mediaman.web.routes.poster.title_art import tmdb_backdrop_url
 
 _ART_FALLBACK_MAX_AGE_SECONDS = 300
-# A poster from Radarr or Sonarr got while Plex could not be reached is refreshed this soon, and
+# A fallback poster got while Plex could not be reached is refreshed this soon, and
 # a browser keeps a picture this long when it is due for refresh, so Plex's own, once it is
 # back, is not hidden for a month.
 _SOON_SECONDS = 5 * 60
@@ -113,7 +112,7 @@ _refreshing_lock = threading.Lock()
 
 __all__ = [
     # Public names this barrel re-exports for callers.
-    # Private names (_fetch_arr_poster, etc.) are patched by
+    # Private names (_is_allowed_poster_host, etc.) are patched by
     # tests via their absolute module paths, so they stay out of __all__.
     "is_not_modified",
     "proxy_poster",
@@ -374,7 +373,7 @@ def _fetch_art(config: Config, rating_key: str, width: int) -> tuple[bytes, str]
 def _fetch_poster(
     config: Config, rating_key: str, width: int, *, refresh: bool = False
 ) -> tuple[bytes, str, bool, bool] | Response:
-    """The poster at *width* from Plex, else Radarr or Sonarr, whether it is at *width* rather
+    """The poster at *width* from Plex, else TMDB, whether it is at *width* rather
     than at the size it was uploaded, and whether it is the fallback's while Plex could not be
     reached; the error response when none can give it. A
     *refresh* asks no fallback while Plex cannot be reached, so the poster held stays."""
@@ -442,7 +441,7 @@ def _serve_poster(
     width: int = _POSTER_WIDTH,
     request: Request | None = None,
 ) -> Response:
-    """The poster at *width* from the disk cache, Plex, Radarr or Sonarr; a 404 when none has
+    """The poster at *width* from the disk cache, Plex or TMDB; a 404 when none has
     it, a 503 with Retry-After when Plex cannot be reached and nothing else has it.
 
     One that came at its uploaded size, not at a width, is kept once for every width."""

@@ -59,6 +59,9 @@
 
   function state(tone, text, why) { return { tone: tone, text: text, why: why || '' }; }
 
+  // Overview's setup list reads again what is set up.
+  function changed() { document.dispatchEvent(new CustomEvent('mm:records-changed')); }
+
   function clock(date) {
     var at = new Date(date);
     var time = at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
@@ -456,6 +459,7 @@
         if (MM.settings.rows.isOpen(fold)) { closeEdit(); return; }
         var f = form(cfg, rec, function (saved) {
           window.UIFeedback.success(saved.name + ' is saved.');
+          changed();
           MM.settings.rows.close(fold, function () { load(saved.id); });
         }, closeEdit);
         inner.replaceChildren(f.node);
@@ -504,6 +508,7 @@
               done: function () { if (!list.querySelector('.eng-li')) showEmpty(); },
             });
             window.UIFeedback.success(rec.name + ' is removed.');
+            changed();
           }, function (err) {
             setBusy(yes, '');
             status.textContent = MM.api.messageOf(err, 'Couldn’t remove it. Try again.');
@@ -525,6 +530,7 @@
       if (MM.settings.rows.isOpen(fold)) { closeAdd(); return; }
       var f = form(cfg, null, function (saved) {
         window.UIFeedback.success(saved.name + ' is added.');
+        changed();
         btn.setAttribute('aria-expanded', 'false');
         MM.settings.rows.close(fold, function () { fold.firstElementChild.replaceChildren(); });
         load(saved.id);

@@ -114,7 +114,6 @@ const PAGE = {
   outage: '',
   rate: 19293798,
 };
-const pending = (answer) => ({ ...answer, queue: answer.queue.map((i) => (i.id === '4' ? { ...i, retry_pending: true } : i)) });
 const COMING = { items: [
   { title: 'Brightwater', kind: 'tv', date: '2026-12-01T21:00:00Z', season: 1, episode: 7, href: '/#title=tmdb-tv-8', poster_url: '', mine: false, asked_by: ['maya'] },
   { title: 'Orchard Road', kind: 'movie', date: '2026-12-04', season: null, episode: null, href: '/#title=tmdb-movie-9', poster_url: '', mine: true, asked_by: [] },
@@ -127,20 +126,6 @@ const scenarios = {
     p.open(true);
     await settle();
     return { groups: p.groups(), asked: p.asked };
-  },
-  // An admin's row links to its page in Radarr or Sonarr in a new tab; nobody else's does, and only a web address is followed.
-  async arrLink() {
-    const at = (id, link, source) => item(id, 'searching', { arr_link: link, arr_source: source, mine: true, asked_by: [] });
-    const answer = { hero: null, queue: [at('1', 'http://radarr.lan:7878/movie/dune-2021', 'Radarr'), at('2', 'https://sonarr.example/series/bluey', 'Sonarr'), at('3', 'javascript:alert(1)', 'Radarr'), at('4', '', '')], upcoming: [], outage: '' };
-    const links = (p) => p.list.querySelectorAll('.dl-pop__act.is-arr').map((a) => ({ href: a.getAttribute('href'), target: a.getAttribute('target'), rel: a.getAttribute('rel'), label: a.getAttribute('aria-label'), title: a.getAttribute('title') }));
-    const out = {};
-    for (const admin of [true, false]) {
-      const p = page({ answers: { '/api/downloads': answer, '/api/downloads/coming-up': { items: [] } }, abandon: true });
-      p.open(admin);
-      await settle();
-      out[admin ? 'admin' : 'viewer'] = links(p);
-    }
-    return out;
   },
   // A browser strips tabs and newlines from an address, so links and pictures with them are refused.
   async unsafeHrefs() {
@@ -237,9 +222,9 @@ const scenarios = {
     return { before, after: posters(), abandon: p.list.querySelector('[data-act="abandon"]').getAttribute('data-poster') };
   },
   async tryAgain() {
-    // Once the press is taken, the server says a search is coming.
+    // Once the press is taken the next answer is slow, so the row says what the page itself knows.
     let tried = false;
-    const answers = { '/api/downloads': () => (tried ? pending(PAGE) : PAGE), '/api/downloads/coming-up': { items: [] } };
+    const answers = { '/api/downloads': () => (tried ? new Promise(() => {}) : PAGE), '/api/downloads/coming-up': { items: [] } };
     const p = page({ answers, abandon: true });
     const post = p.win.MM.api.post;
     p.win.MM.api.post = (url, body) => { tried = true; return post(url, body); };
@@ -279,19 +264,6 @@ const scenarios = {
     await settle();
     const waiting = p.groups().find((g) => g.head.startsWith('Waiting')).rows.map((r) => [r.line, r.hint]);
     return { sent, refused: row(), toasts: p.toasts, waiting };
-  },
-  // After a reload, what the server says of a search to come.
-  async retryPending() {
-    const out = {};
-    for (const admin of [true, false]) {
-      const theirs = pending(PAGE);
-      const mine = { ...theirs, queue: theirs.queue.map((i) => (i.id === '4' ? { ...i, mine: true } : i)) };
-      const p = page({ answers: { '/api/downloads': admin ? theirs : mine, '/api/downloads/coming-up': { items: [] } } });
-      p.open(admin);
-      await settle();
-      out[admin ? 'admin' : 'viewer'] = p.groups().find((g) => g.head.startsWith('Needs attention')).rows[0];
-    }
-    return out;
   },
   // The page's own mark outlasts an answer asked for before the press, but not the next one.
   async tryAgainNotTaken() {
@@ -339,6 +311,21 @@ const scenarios = {
     p.open(true);
     await settle();
     return p.groups()[0].rows[0].acts;
+  },
+  // One held for want of room, waited for or not, may be swapped for another copy or stopped.
+  async heldForRoom() {
+    const held = (id, state, extra) => item(id, state, { held_for_room: true, mine: true, asked_by: [], stopped: '', ...extra });
+    const answer = { hero: null, queue: [
+      held('7', 'needs_attention', { attention: 'There’s no room on the disk for it', stopped: 'It’s added by itself once there is room' }),
+      held('8', 'almost_ready', { space: 'waiting' }),
+    ], upcoming: [], outage: '' };
+    const read = async (admin) => {
+      const p = page({ answers: { '/api/downloads': answer, '/api/downloads/coming-up': { items: [] } }, abandon: true });
+      p.open(admin);
+      await settle();
+      return p.groups().flatMap((g) => g.rows).map((r) => ({ line: r.line, hint: r.hint, acts: r.acts }));
+    };
+    return { admin: await read(true), viewer: await read(false) };
   },
   // While the tab is hidden the panel stops asking; shown again, it asks at once.
   async hidden() {
@@ -439,7 +426,7 @@ const scenarios = {
   // Shut, the panel reads its answers ahead as the pill hears of downloads, and opens drawn from them.
   async ahead() {
     const strip = { items: [{ key: 'a', title: 'T5', state: 'searching', mine: false }] };
-    const answer = { hero: null, queue: [item('5', 'searching', { mine: false, asked_by: ['sam'], abandon_visible: true, search_hint: 'Searched 20× · next attempt in ~5h', arr_link: 'http://radarr.test/movie/5', arr_source: 'Radarr' })], upcoming: [], outage: '' };
+    const answer = { hero: null, queue: [item('5', 'searching', { mine: false, asked_by: ['sam'], abandon_visible: true, search_hint: 'Searched 20× · next attempt in ~5h' })], upcoming: [], outage: '' };
     const answers = { '/api/downloads': answer, '/api/downloads/coming-up': COMING };
     const p = page({ strip, nav: true, abandon: true, answers });
     const asked = () => p.asked.splice(0);

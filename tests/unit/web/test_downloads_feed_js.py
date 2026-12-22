@@ -33,12 +33,10 @@ def test_each_state_is_told_in_words(out) -> None:
         "Paused": "Paused",
         "Looking": "Looking for a copy",
         "Stuck": "Looking for a copy · next attempt in ~4h",
-        "Finding": "Finding another copy",
         "Ready": "Ready to watch",
         "Part": "Some episodes ready",
         "Told": "Needs attention · " + _WHY,
         "Viewer": "Needs attention",
-        "Fixing": "Finding another copy · " + _WHY,
         # One mediaman stopped replacing says so alone, without the long reason.
         "Stopped": "Stopped trying after 3 copies failed",
     }

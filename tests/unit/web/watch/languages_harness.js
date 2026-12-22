@@ -91,25 +91,21 @@ const scenarios = {
     return out;
   },
 
-  /* A stuck copy names who will not put it in place: the server's word where it gives one. */
+  /* A stuck copy says who will not put it in place. */
   async stuck() {
-    const out = {};
-    for (const [name, extra] of [['plain', {}], ['engine', { service: 'mediaman' }]]) {
-      const p = page([{ ...LANGS, ...extra, copies: [{ id: 7, language: 'fr', status: 'stuck', progress: 99 }] }]);
-      p.langs.opened();
-      await settle();
-      out[name] = p.langs.audioRows()[0].querySelector('.lp-state').textContent;
-    }
-    return out;
+    const p = page([{ ...LANGS, copies: [{ id: 7, language: 'fr', status: 'stuck', progress: 99 }] }]);
+    p.langs.opened();
+    await settle();
+    return p.langs.audioRows()[0].querySelector('.lp-state').textContent;
   },
 
-  /* A copy search that fails says so in the server's words, else names who did not answer. */
+  /* A copy search that fails says so in the server's words, else that mediaman did not answer. */
   async searchFails() {
     const out = {};
     const told = { status: 409, error: 'not_ready', data: { error: 'not_ready', message: 'Not ready yet.' } };
     const silent = { status: 502, error: 'unreachable', data: { error: 'unreachable' } };
-    for (const [name, extra, refused] of [['plain', {}, silent], ['engine', { service: 'mediaman' }, silent], ['told', { service: 'mediaman' }, told]]) {
-      const p = page([{ ...LANGS, ...extra, copies: [{ id: 7, language: 'fr', status: 'failed' }] }, { refused }]);
+    for (const [name, refused] of [['silent', silent], ['told', told]]) {
+      const p = page([{ ...LANGS, copies: [{ id: 7, language: 'fr', status: 'failed' }] }, { refused }]);
       p.langs.opened();
       await settle();
       press(p.langs.audioRows()[0]);

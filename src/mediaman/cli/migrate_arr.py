@@ -64,6 +64,7 @@ from mediaman.domain.engine.migrate.service import (
     compare_numbering_safely,
     dry_run_copy,
     no_pause,
+    note_move_start,
     read_arrs,
     run_adopters,
     tmdb_client,
@@ -71,6 +72,7 @@ from mediaman.domain.engine.migrate.service import (
 from mediaman.platform.db import init_db, write_transaction
 from mediaman.platform.db.connection import SchemaTooOldError
 from mediaman.platform.db.engine_schema import EngineSchemaChangedError
+from mediaman.shared.arr_move import MOVE_APPLIED
 from mediaman.shared.audit import security_event_or_raise
 
 _KEY_ENV = {"Sonarr": "MEDIAMAN_MIGRATE_SONARR_KEY", "Radarr": "MEDIAMAN_MIGRATE_RADARR_KEY"}
@@ -305,6 +307,12 @@ def migrate_arr_cli() -> None:
             tmdb = tmdb_client(conn, config.secret_key)
         except sqlite3.Error as exc:
             _fail(f"the database could not be read ({exc}). Nothing was changed.")
+        moving = [app for app, target in (("sonarr", sonarr), ("radarr", radarr)) if target]
+        if args.apply:
+            try:
+                note_move_start(conn, "cli", moving)
+            except sqlite3.Error as exc:
+                _fail(f"the database could not be written ({exc}). Nothing was changed.")
         try:
             run_adopters(
                 conn,
@@ -333,7 +341,10 @@ def migrate_arr_cli() -> None:
             try:
                 with write_transaction(conn):
                     security_event_or_raise(
-                        conn, event="migrate.arr_applied", actor="cli", detail=dict(report.totals())
+                        conn,
+                        event=MOVE_APPLIED,
+                        actor="cli",
+                        detail={**report.totals(), "apps": moving},
                     )
             except sqlite3.Error as exc:
                 _write_report(report, report_path)
@@ -342,6 +353,8 @@ def migrate_arr_cli() -> None:
             compare_numbering_safely(conn, data, report, tmdb)
 
     print(report.render())
+    if args.apply:
+        print("Now stop Sonarr and Radarr, or they download again what mediaman deletes.")
     _write_report(report, report_path)
     if not args.apply:
         print("Dry run: nothing was changed. Run again with --apply.")

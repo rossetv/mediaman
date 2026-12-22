@@ -10,6 +10,10 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from mediaman.domain.downloads.space import Space
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import EngineError, TitleKey
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.eviction import run
 from mediaman.domain.eviction.config import EvictionConfig
 from mediaman.domain.eviction.copies import CopyResult
@@ -32,6 +36,7 @@ class FakeDisk:
         self.rises = True
         self.readable = True
         self.trusted = True
+        self.engine = FakeEngine(now=NOW)
 
     def free(self, folder: str) -> int | None:
         if not self.readable:
@@ -61,10 +66,18 @@ def media(tmp_path, monkeypatch):
 @pytest.fixture
 def disk(conn, media, monkeypatch):
     fake = FakeDisk(media, 15 * GB)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [fake.engine])
     monkeypatch.setattr(run, "library_disks", lambda conn: [fake.library()])
     monkeypatch.setattr(run, "_free_now", fake.free)
     _incoming(monkeypatch)
-    insert_settings(conn, plex_libraries='["1"]', keep_free_gb="20", eviction_mode="on")
+    insert_settings(
+        conn,
+        plex_libraries='["1"]',
+        keep_free_gb="20",
+        eviction_mode="on",
+        evict_only_recoverable="false",
+    )
     return fake
 
 
@@ -83,7 +96,7 @@ def _incoming(monkeypatch, disk_key=None, *landings: Landing, cannot=()):
         disk_key: DiskIncoming(disk_key, sum(landing.bytes for landing in landings), landings)
     }
     report = IncomingReport(by_disk if landings else {}, tuple(cannot))
-    monkeypatch.setattr(run, "foresee", lambda views, disks: report)
+    monkeypatch.setattr(run, "foresee_engine", lambda by_root, disks: report)
 
 
 def _movie(
@@ -104,9 +117,12 @@ def _movie(
         file_size_bytes=size_gb * GB,
         **{"title": key, **fields},
     )
+    tmdb_id = len(disk.files)
+    disk.engine.know_movie(tmdb_id, key, year=2020)
+    disk.engine.add_title(TitleKey("movie", tmdb_id))
     conn.execute(
-        "UPDATE media_items SET tracked_files = ? WHERE id = ?",
-        (json.dumps([{"path": str(path), "size": size_gb * GB}]), key),
+        "UPDATE media_items SET tmdb_id = ?, tracked_files = ? WHERE id = ?",
+        (tmdb_id, json.dumps([{"path": str(path), "size": size_gb * GB}]), key),
     )
     conn.commit()
     return str(path)
@@ -300,12 +316,12 @@ def test_a_half_done_eviction_is_not_finished_when_what_plays_cannot_be_read(con
     assert conn.execute("SELECT COUNT(*) FROM scheduled_actions").fetchone()[0] == 1
 
 
-def _left_asking_radarr(conn, path: str) -> None:
-    """Line up the film's eviction as a crash left it: Radarr asked to delete, the files all on disk."""
+def _left_begun(conn) -> None:
+    """Line up the film's eviction as a crash left it: begun, its files all still on disk."""
     from mediaman.domain.library.scanner.repository.scheduled_actions import schedule_eviction
 
     action_id = schedule_eviction(conn, "film", "keep_free:x", NOW.isoformat())
-    record = {"paths": [], "bytes": 0, "sizes": {}, "left": None, "arr": {path: [1, 2, 3, 10]}}
+    record = {"paths": [], "bytes": 0, "sizes": {}, "left": None}
     conn.execute(
         "UPDATE scheduled_actions SET delete_status = 'pending', removed_files = ? WHERE id = ?",
         (json.dumps(record), action_id),
@@ -316,7 +332,7 @@ def _left_asking_radarr(conn, path: str) -> None:
 def test_a_left_over_eviction_with_its_files_on_disk_is_dropped_once_no_room_is_needed(conn, disk):
     disk.base = 900 * GB
     film = _movie(conn, disk, "film", days_untouched=900)
-    _left_asking_radarr(conn, film)
+    _left_begun(conn)
 
     _pass(conn)
 
@@ -328,7 +344,7 @@ def test_a_left_over_eviction_with_its_files_on_disk_is_dropped_once_no_room_is_
 def test_a_left_over_eviction_with_its_files_on_disk_is_dropped_while_its_title_plays(conn, disk):
     disk.base = 5 * GB
     film = _movie(conn, disk, "film", days_untouched=900)
-    _left_asking_radarr(conn, film)
+    _left_begun(conn)
 
     _pass(conn, sessions=lambda: [_playing("film")])
 
@@ -340,296 +356,12 @@ def test_a_left_over_eviction_with_its_files_on_disk_is_dropped_while_its_title_
 def test_a_left_over_eviction_with_its_files_on_disk_is_finished_while_room_is_needed(conn, disk):
     disk.base = 15 * GB
     film = _movie(conn, disk, "film", days_untouched=900)
-    _left_asking_radarr(conn, film)
+    _left_begun(conn)
 
     _pass(conn)
 
     assert not os.path.exists(film)
     assert [a[1] for a in _audits(conn, "evicted")] == ["evicted"]
-
-
-class _Radarr:
-    """Radarr as the left-over check asks it: the film's entry, gone, or no answer."""
-
-    def __init__(self, entry=None, *, down: bool = False) -> None:
-        self.entry = entry
-        self.down = down
-        self.deleted: list[int] = []
-
-    def get_queue(self):
-        return []
-
-    def get_movies(self):
-        return []
-
-    def get_movie_by_id(self, movie_id):
-        if self.down:
-            import requests
-
-            raise requests.ConnectionError("Radarr is down")
-        return self.entry
-
-    def get_movie_by_tmdb(self, tmdb_id):
-        return self.get_movie_by_id(None)
-
-    def delete_movie(self, movie_id):
-        self.deleted.append(movie_id)
-
-
-def _with_radarr(monkeypatch, radarr: _Radarr) -> _Radarr:
-    monkeypatch.setattr(run, "build_radarr_from_db", lambda conn, key: radarr)
-    return radarr
-
-
-def _asked_radarr_with_real_marks(
-    conn, path: str, key: str = "film", due_at=NOW, asked_at=NOW, monkeypatch=None
-) -> None:
-    """Line up the film's eviction, due at *due_at*, as Radarr accepted it: asked to delete,
-    the files not yet gone. With *monkeypatch* the ask is recorded at *asked_at*, as the
-    deletion pass records it; without, the row holds only its marks, as one asked before
-    asks were recorded does."""
-    from mediaman.domain.library.scanner.repository import scheduled_actions
-
-    action_id = scheduled_actions.schedule_eviction(conn, key, "keep_free:x", due_at.isoformat())
-    stat, folder = os.stat(path), os.stat(os.path.dirname(path))
-    mark = [stat.st_ino, 0, folder.st_ino, stat.st_size]
-    record = {"paths": [], "bytes": 0, "sizes": {}, "left": None}
-    conn.execute(
-        "UPDATE scheduled_actions SET delete_status = 'pending', removed_files = ? WHERE id = ?",
-        (json.dumps(record), action_id),
-    )
-    if monkeypatch is None:
-        record["arr"] = {path: mark}
-        conn.execute(
-            "UPDATE scheduled_actions SET removed_files = ? WHERE id = ?",
-            (json.dumps(record), action_id),
-        )
-    else:
-        with monkeypatch.context() as patch:
-            patch.setattr(scheduled_actions, "now_iso", asked_at.isoformat)
-            scheduled_actions.record_arr_delete_asked(conn, action_id, {path: mark})
-    conn.commit()
-
-
-@pytest.mark.parametrize(
-    ("base_gb", "sessions"),
-    [(900, lambda: []), (5, lambda: [_playing("film")])],
-    ids=["no-room-needed", "title-plays"],
-)
-def test_a_left_over_eviction_radarr_took_is_kept_and_booked_once_its_files_go(
-    conn, disk, monkeypatch, base_gb, sessions
-):
-    radarr = _with_radarr(monkeypatch, _Radarr(None))
-    disk.base = base_gb * GB
-    film = _movie(conn, disk, "film", days_untouched=900, radarr_id=7)
-    _asked_radarr_with_real_marks(conn, film)
-
-    _pass(conn, sessions=sessions)
-
-    assert os.path.exists(film)
-    assert radarr.deleted == []
-    assert conn.execute("SELECT COUNT(*) FROM scheduled_actions").fetchone()[0] == 1
-
-    os.unlink(film)
-    _pass(conn)
-
-    assert [a[1] for a in _audits(conn, "evicted")] == ["evicted"]
-    day = conn.execute("SELECT disk_key, evicted_bytes FROM eviction_days").fetchone()
-    assert tuple(day) == (str(disk.root), 10 * GB)
-    assert radarr.deleted == []
-
-
-def _evicted_bytes(conn) -> int:
-    return conn.execute("SELECT COALESCE(SUM(evicted_bytes), 0) FROM eviction_days").fetchone()[0]
-
-
-def test_what_radarr_took_from_a_disk_not_trusted_is_counted_once_the_disk_is(
-    conn, disk, monkeypatch
-):
-    _with_radarr(monkeypatch, _Radarr(None))
-    disk.base = 900 * GB
-    film = _movie(conn, disk, "film", days_untouched=900, radarr_id=7)
-    _asked_radarr_with_real_marks(conn, film)
-    _pass(conn)
-    os.unlink(film)
-
-    disk.trusted = False
-    _pass(conn)
-    assert _evicted_bytes(conn) == 0
-
-    disk.trusted = True
-    _pass(conn)
-    day = conn.execute("SELECT disk_key, evicted_bytes FROM eviction_days").fetchall()
-    assert [tuple(row) for row in day] == [(str(disk.root), 10 * GB)]
-
-
-def test_left_over_evictions_whose_files_went_together_count_every_byte_towards_the_day(
-    conn, disk, monkeypatch
-):
-    _with_radarr(monkeypatch, _Radarr(None))
-    disk.base = 900 * GB
-    one = _movie(conn, disk, "one", days_untouched=900, radarr_id=7)
-    two = _movie(conn, disk, "two", days_untouched=900, radarr_id=8)
-    _asked_radarr_with_real_marks(conn, one, "one")
-    _asked_radarr_with_real_marks(conn, two, "two")
-    _pass(conn)
-    os.unlink(one)
-    os.unlink(two)
-
-    _pass(conn)
-    _pass(conn)
-
-    assert sorted(a[0] for a in _audits(conn, "evicted")) == ["one", "two"]
-    assert _evicted_bytes(conn) == 20 * GB
-
-
-def test_a_left_over_eviction_settled_at_startup_still_counts_once_towards_the_day(
-    conn, disk, monkeypatch
-):
-    from mediaman.domain.library.scanner.deletions import recover_stuck_deletions
-
-    _with_radarr(monkeypatch, _Radarr(None))
-    disk.base = 900 * GB
-    film = _movie(conn, disk, "film", days_untouched=900, radarr_id=7)
-    _asked_radarr_with_real_marks(conn, film)
-    _pass(conn)
-    os.unlink(film)
-
-    recover_stuck_deletions(conn, book=False)
-    _pass(conn)
-    _pass(conn)
-
-    assert [a[1] for a in _audits(conn, "evicted")] == ["evicted"]
-    assert _evicted_bytes(conn) == 10 * GB
-
-
-def test_a_left_over_eviction_settled_by_a_later_eviction_counts_in_the_same_pass(
-    conn, disk, monkeypatch
-):
-    _with_radarr(monkeypatch, _Radarr(None))
-    disk.base = 5 * GB
-    film = _movie(conn, disk, "film", days_untouched=900, radarr_id=7)
-    _movie(conn, disk, "next", days_untouched=100, radarr_id=8)
-    _asked_radarr_with_real_marks(conn, film)
-    real_evict = run._Pass.evict
-
-    def evict(self, candidate, detail):
-        if os.path.exists(film):
-            os.unlink(film)
-        return real_evict(self, candidate, detail)
-
-    monkeypatch.setattr(run._Pass, "evict", evict)
-
-    _pass(conn)
-
-    assert _evicted_bytes(conn) == 20 * GB
-    _pass(conn)
-    assert sorted(a[0] for a in _audits(conn, "evicted")) == ["film", "next"]
-    assert _evicted_bytes(conn) == 20 * GB
-
-
-def test_a_left_over_eviction_radarr_took_long_ago_but_left_on_disk_is_let_go(
-    conn, disk, monkeypatch
-):
-    radarr = _with_radarr(monkeypatch, _Radarr(None))
-    disk.base = 900 * GB
-    film = _movie(conn, disk, "film", days_untouched=900, radarr_id=7)
-    _asked_radarr_with_real_marks(
-        conn, film, asked_at=NOW - timedelta(days=4), monkeypatch=monkeypatch
-    )
-
-    _pass(conn)
-
-    assert os.path.exists(film)
-    assert radarr.deleted == []
-    assert conn.execute("SELECT COUNT(*) FROM scheduled_actions").fetchone()[0] == 0
-    assert _audits(conn, "evicted") == []
-    assert [a[0] for a in _audits(conn, "delete_incomplete")] == ["film"]
-
-
-def test_a_long_overdue_eviction_radarr_was_just_asked_to_delete_waits_for_its_files(
-    conn, disk, monkeypatch
-):
-    _with_radarr(monkeypatch, _Radarr(None))
-    disk.base = 900 * GB
-    film = _movie(conn, disk, "film", days_untouched=900, radarr_id=7)
-    _asked_radarr_with_real_marks(
-        conn, film, due_at=NOW - timedelta(days=5), asked_at=NOW, monkeypatch=monkeypatch
-    )
-
-    _pass(conn)
-    assert _audits(conn, "delete_incomplete") == []
-    os.unlink(film)
-    _pass(conn, now=NOW + timedelta(hours=1))
-
-    assert [a[1] for a in _audits(conn, "evicted")] == ["evicted"]
-    assert _evicted_bytes(conn) == 10 * GB
-
-
-def test_an_eviction_with_no_recorded_ask_waits_from_the_first_pass_that_finds_it_taken(
-    conn, disk, monkeypatch
-):
-    _with_radarr(monkeypatch, _Radarr(None))
-    disk.base = 900 * GB
-    film = _movie(conn, disk, "film", days_untouched=900, radarr_id=7)
-    _asked_radarr_with_real_marks(conn, film, due_at=NOW - timedelta(days=5))
-
-    _pass(conn)
-    _pass(conn, now=NOW + timedelta(hours=71))
-    assert conn.execute("SELECT COUNT(*) FROM scheduled_actions").fetchone()[0] == 1
-    _pass(conn, now=NOW + timedelta(hours=72))
-
-    assert os.path.exists(film)
-    assert conn.execute("SELECT COUNT(*) FROM scheduled_actions").fetchone()[0] == 0
-    assert [a[0] for a in _audits(conn, "delete_incomplete")] == ["film"]
-
-
-def test_a_left_over_eviction_radarr_still_holds_is_dropped_with_its_mark(conn, disk, monkeypatch):
-    disk.base = 900 * GB
-    film = _movie(conn, disk, "film", days_untouched=900, radarr_id=7)
-    entry = {"id": 7, "movieFile": {"relativePath": "film.mkv"}, "path": os.path.dirname(film)}
-    radarr = _with_radarr(monkeypatch, _Radarr(entry))
-    _asked_radarr_with_real_marks(conn, film)
-
-    _pass(conn)
-
-    assert os.path.exists(film)
-    assert radarr.deleted == []
-    assert conn.execute("SELECT COUNT(*) FROM scheduled_actions").fetchone()[0] == 0
-    assert _audits(conn, "evicted") == []
-
-
-@pytest.mark.parametrize(
-    ("base_gb", "sessions"),
-    [(900, lambda: []), (5, lambda: [_playing("film")])],
-    ids=["no-room-needed", "title-plays"],
-)
-def test_a_left_over_eviction_is_kept_while_radarr_cannot_be_asked(
-    conn, disk, monkeypatch, base_gb, sessions
-):
-    radarr = _with_radarr(monkeypatch, _Radarr(down=True))
-    disk.base = base_gb * GB
-    film = _movie(conn, disk, "film", days_untouched=900, radarr_id=7)
-    _asked_radarr_with_real_marks(conn, film)
-
-    _pass(conn, sessions=sessions)
-
-    assert os.path.exists(film)
-    assert radarr.deleted == []
-    assert conn.execute("SELECT COUNT(*) FROM scheduled_actions").fetchone()[0] == 1
-
-
-def test_a_left_over_eviction_is_kept_while_radarrs_key_cannot_be_read(conn, disk, monkeypatch):
-    monkeypatch.setattr(run, "build_radarr_from_db", lambda conn, key: None)
-    monkeypatch.setattr(run, "arr_key_unreadable", lambda conn, name, key: name == "radarr")
-    disk.base = 900 * GB
-    film = _movie(conn, disk, "film", days_untouched=900, radarr_id=7)
-    _asked_radarr_with_real_marks(conn, film)
-
-    _pass(conn)
-
-    assert os.path.exists(film)
-    assert conn.execute("SELECT COUNT(*) FROM scheduled_actions").fetchone()[0] == 1
 
 
 def _searches(monkeypatch) -> list[str]:
@@ -638,7 +370,7 @@ def _searches(monkeypatch) -> list[str]:
     monkeypatch.setattr(run, "check_ahead", lambda *a, **k: {})
     asked: list[str] = []
 
-    def check_now(conn, media_item_id, *, secret_key):
+    def check_now(conn, media_item_id):
         asked.append(media_item_id)
         return CopyResult(True, None)
 
@@ -1097,15 +829,15 @@ def test_a_title_with_no_copy_to_be_found_stays_and_the_next_goes(conn, disk, mo
     monkeypatch.setattr(run, "check_ahead", lambda *a, **k: {})
     asked = []
 
-    def check_now(conn, media_item_id, *, secret_key):
+    def check_now(conn, media_item_id):
         asked.append(media_item_id)
         return CopyResult(
             media_item_id != "lost", None if media_item_id != "lost" else "none_found"
         )
 
     monkeypatch.setattr(run, "check_now", check_now)
-    lost = _movie(conn, disk, "lost", days_untouched=300, radarr_id=1)
-    found = _movie(conn, disk, "found", days_untouched=200, radarr_id=2)
+    lost = _movie(conn, disk, "lost", days_untouched=300)
+    found = _movie(conn, disk, "found", days_untouched=200)
 
     _pass(conn)
 
@@ -1179,7 +911,7 @@ def test_a_pass_waits_while_a_scan_stores_and_prunes_titles(conn, disk, monkeypa
     monkeypatch.setattr(engine.ScanEngine, "_cleanup_orphans_per_library", lambda *a: None)
     monkeypatch.setattr(engine.ScanEngine, "_run_post_scan_followups", lambda self: None)
     scan = engine.ScanEngine.__new__(engine.ScanEngine)
-    scan._arr_cache = type("Dates", (), {"ensure_loaded": lambda self: None})()
+    scan._import_dates = type("Dates", (), {"ensure_loaded": lambda self: None})()
     scan.run_scan()
 
     assert during == [False]
@@ -1263,17 +995,18 @@ def test_a_title_whose_twin_is_in_a_listed_library_is_evicted(conn, disk):
     assert not os.path.exists(film)
 
 
-def test_a_title_whose_radarr_date_cannot_be_read_is_not_evicted(conn, disk, monkeypatch):
-    from mediaman.domain.acquisition.base import ArrError
+def test_a_title_is_not_evicted_while_the_engine_cannot_give_its_file_dates(
+    conn, disk, monkeypatch
+):
+    read, asked = disk.engine.imported_at, []
 
-    class DownRadarr:
-        def get_queue(self):
-            return []
+    def down_at_first():
+        asked.append(1)
+        if len(asked) == 1:
+            raise EngineError("the engine did not answer")
+        return read()
 
-        def get_movies(self):
-            raise ArrError("Radarr is down")
-
-    monkeypatch.setattr(run, "build_radarr_from_db", lambda conn, key: DownRadarr())
+    monkeypatch.setattr(disk.engine, "imported_at", down_at_first)
     film = _movie(conn, disk, "film", days_untouched=900)
 
     _pass(conn)
@@ -1468,7 +1201,7 @@ def _checked(monkeypatch, missing=(), on_check=lambda media_item_id: None) -> li
     monkeypatch.setattr(run, "check_ahead", lambda *a, **k: {})
     asked: list[str] = []
 
-    def check_now(conn, media_item_id, *, secret_key):
+    def check_now(conn, media_item_id):
         asked.append(media_item_id)
         on_check(media_item_id)
         found = media_item_id not in missing
@@ -1479,7 +1212,12 @@ def _checked(monkeypatch, missing=(), on_check=lambda media_item_id: None) -> li
 
 
 def _season(conn, disk, show: str, number: int, **fields) -> str:
-    return _movie(
+    key = TitleKey("tv", 9000 + len(show))
+    disk.engine.know_show(
+        key.tmdb_id, show, tvdb_id=key.tmdb_id, seasons={n: [None] for n in range(1, 10)}
+    )
+    disk.engine.add_title(key)
+    path = _movie(
         conn,
         disk,
         f"{show}-s{number}",
@@ -1489,16 +1227,18 @@ def _season(conn, disk, show: str, number: int, **fields) -> str:
         show_title=show,
         show_rating_key=show,
         season_number=number,
-        sonarr_id=5,
         **fields,
     )
+    conn.execute("UPDATE media_items SET tmdb_id = ? WHERE file_path = ?", (key.tmdb_id, path))
+    conn.commit()
+    return path
 
 
 def test_a_show_whose_last_season_stays_keeps_its_earlier_seasons(conn, disk, monkeypatch):
     _checked(monkeypatch, missing={"dock-s3"})
     disk.base = 5 * GB
     seasons = [_season(conn, disk, "dock", n) for n in (1, 2, 3)]
-    film = _movie(conn, disk, "film", days_untouched=100, radarr_id=1)
+    film = _movie(conn, disk, "film", days_untouched=100)
 
     _pass(conn)
 
@@ -1512,10 +1252,7 @@ def test_nothing_is_evicted_for_a_download_the_titles_that_can_come_back_cannot_
     asked = _checked(monkeypatch, missing={"c", "d"})
     disk.base = 20 * GB
     _incoming(monkeypatch, str(disk.root), Landing("Big One", 30 * GB))
-    films = [
-        _movie(conn, disk, key, days_untouched=300 - n, radarr_id=n + 1)
-        for n, key in enumerate("abcd")
-    ]
+    films = [_movie(conn, disk, key, days_untouched=300 - n) for n, key in enumerate("abcd")]
 
     _pass(conn)
 
@@ -1578,8 +1315,8 @@ def test_a_title_that_starts_playing_during_its_copy_check_is_not_evicted(conn, 
         on_check=lambda key: playing.append(_playing(key)) if key == "oldest" else None,
     )
     disk.base = 15 * GB
-    oldest = _movie(conn, disk, "oldest", days_untouched=300, radarr_id=1)
-    newer = _movie(conn, disk, "newer", days_untouched=100, radarr_id=2)
+    oldest = _movie(conn, disk, "oldest", days_untouched=300)
+    newer = _movie(conn, disk, "newer", days_untouched=100)
 
     _pass(conn, sessions=lambda: list(playing))
 
@@ -1592,17 +1329,17 @@ def test_two_downloads_waiting_on_one_disk_are_both_in_its_notice(conn, disk, mo
     _incoming(
         monkeypatch,
         str(disk.root),
-        Landing("First Big", 100 * GB),
-        Landing("Second Big", 200 * GB),
+        Landing("Big", 100 * GB, key="movie:1"),
+        Landing("Big", 200 * GB, key="movie:2"),
     )
     _movie(conn, disk, "film", days_untouched=300)
 
     _pass(conn)
 
     notice = _notice(conn, str(disk.root))
-    assert notice["for_title"] == "First Big"
+    assert (notice["for_title"], notice["for_key"]) == ("Big", "movie:1")
     assert json.loads(notice["held"]) == [
-        {"title": "Second Big", "kind": "waiting", "need": 200 * GB}
+        {"title": "Big", "key": "movie:2", "kind": "waiting", "need": 200 * GB}
     ]
 
 
@@ -1626,8 +1363,8 @@ def test_a_title_an_old_search_found_no_copy_of_is_checked_ahead_again(conn, dis
     lines = []
     monkeypatch.setattr(run, "check_ahead", lambda conn, ahead, **k: lines.extend(ahead) or {})
     disk.base = 900 * GB
-    _movie(conn, disk, "missed", days_untouched=300, radarr_id=1)
-    _movie(conn, disk, "fresh-miss", days_untouched=200, radarr_id=2)
+    _movie(conn, disk, "missed", days_untouched=300)
+    _movie(conn, disk, "fresh-miss", days_untouched=200)
     for key, days in (("missed", 30), ("fresh-miss", 1)):
         conn.execute(
             "INSERT INTO copy_checks (media_item_id, checked_at, found, reason)"
@@ -1696,7 +1433,7 @@ def test_a_download_landing_during_an_eviction_does_not_read_as_no_rise(
 
     def slow_evict(self, candidate, detail):
         freed = evict(self, candidate, detail)
-        clock.t += clock.slow  # Radarr and Sonarr answer slowly
+        clock.t += clock.slow  # the delete answers slowly
         if held_open:
             disk.files.clear()  # a program still holds the file: its space stays taken
         return freed
@@ -1747,7 +1484,7 @@ def test_titles_counted_to_cover_a_download_are_asked_afresh_before_any_goes_for
     disk.base = 5 * GB
     _incoming(monkeypatch, str(disk.root), Landing("Big One", 25 * GB, "dl"))
     for n, key in enumerate("abcd"):
-        _movie(conn, disk, key, days_untouched=400 - n, radarr_id=n + 1)
+        _movie(conn, disk, key, days_untouched=400 - n)
         conn.execute(
             "INSERT INTO copy_checks (media_item_id, checked_at, found) VALUES (?, ?, 1)",
             (key, (NOW - timedelta(days=1)).isoformat()),
@@ -1782,8 +1519,8 @@ def test_an_unplugged_library_on_a_disk_with_another_library_loses_nothing_and_i
     (movies / "film.mkv").write_bytes(b"x")
     tv = media / "tv"
     tv.mkdir()
-    monkeypatch.undo()
-    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(media))
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [FakeEngine(now=NOW)])
     _incoming(monkeypatch)
     insert_settings(conn, plex_libraries='["1", "2"]', keep_free_gb="0", eviction_mode="on")
     conn.execute(
@@ -1799,30 +1536,6 @@ def test_an_unplugged_library_on_a_disk_with_another_library_loses_nothing_and_i
     assert _notice(conn, str(tv))["kind"] == "untrusted"
     assert _audits(conn, "eviction_stopped") == [(f"_disk:{tv}", "eviction_stopped", "untrusted")]
     assert not [a for a in _audits(conn) if a[0] == "show"]
-
-
-def test_the_line_passes_over_a_title_whose_delete_radarr_took_and_books_it_once(
-    conn, disk, monkeypatch
-):
-    radarr = _with_radarr(monkeypatch, _Radarr(None))
-    disk.base = 5 * GB
-    film = _movie(conn, disk, "film", days_untouched=900, radarr_id=7)
-    next_up = _movie(conn, disk, "next", days_untouched=100, radarr_id=8)
-    _asked_radarr_with_real_marks(conn, film)
-
-    _pass(conn)
-
-    assert os.path.exists(film)
-    assert not os.path.exists(next_up)
-    assert [a[0] for a in _audits(conn, "evicted")] == ["next"]
-
-    os.unlink(film)
-    _pass(conn)
-    _pass(conn)
-
-    assert [a[0] for a in _audits(conn, "evicted")] == ["next", "film"]
-    assert conn.execute("SELECT COUNT(*) FROM deleted_media").fetchone()[0] == 2
-    assert radarr.deleted == []
 
 
 LATER = NOW + timedelta(minutes=1)
@@ -1908,22 +1621,6 @@ def test_a_download_about_to_land_keeps_the_pass_in_full_though_the_disk_has_roo
     assert read == ["sessions"]
 
 
-def test_what_radarr_took_of_an_eviction_is_counted_though_the_disk_has_room(
-    conn, disk, monkeypatch
-):
-    _just_passed(monkeypatch)
-    disk.base = 50 * GB
-    conn.execute(
-        "INSERT INTO eviction_meta (key, value) VALUES ('arr_freed:7', '{}')",
-    )
-    conn.commit()
-    read, sessions = _sessions_read()
-
-    _pass(conn, sessions=sessions, now=LATER)
-
-    assert read == ["sessions"]
-
-
 def test_a_notice_is_cleared_by_the_first_pass_that_finds_room_on_the_disk(conn, disk, monkeypatch):
     _just_passed(monkeypatch)
     disk.base = 50 * GB
@@ -1943,3 +1640,23 @@ def test_a_disk_that_cannot_be_trusted_keeps_the_pass_in_full(conn, disk, monkey
     _pass(conn, sessions=sessions, now=LATER)
 
     assert read == ["sessions"]
+
+
+def test_a_download_behind_a_title_bigger_than_the_daily_limit_is_not_told_as_waiting(
+    conn, disk, monkeypatch
+):
+    insert_settings(conn, daily_limit_gb="10")
+    _incoming(monkeypatch, str(disk.root), Landing("Big", GB, key="movie:9"))
+    first = _movie(conn, disk, "first", days_untouched=300, size_gb=20)
+
+    _pass(conn)
+
+    assert os.path.exists(first)
+    notice = _notice(conn, str(disk.root))
+    # What the download lacks, and beside it what is in the way of making that much.
+    assert (notice["kind"], notice["need_bytes"], notice["next_bytes"]) == (
+        "limit",
+        6 * GB,
+        20 * GB,
+    )
+    assert not Space(conn, disk.engine).waits(TitleKey("movie", 9), "Big", "ref")

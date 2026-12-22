@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import os
 import socket
 import sys
 from pathlib import Path
@@ -212,6 +213,8 @@ for _name in ("connect", "connect_ex", "sendto", "sendmsg"):
     setattr(socket.socket, _name, _guarded(getattr(socket.socket, _name)))
 # It connects without Python's sockets; without it uvicorn and asyncio use those.
 sys.modules["uvloop"] = None
+# The download engine is on unless told otherwise, and no test starts one without asking.
+os.environ["MEDIAMAN_ENGINE"] = "off"
 
 
 @pytest.hookimpl(tryfirst=True)
@@ -283,28 +286,8 @@ def _reset_disk_reads():
 
 
 @pytest.fixture(autouse=True)
-def _reset_held_libraries():
-    """A library one test's poll held must not answer the next test's at the same address."""
-    from mediaman.domain.acquisition import _library_hold
-
-    _library_hold.forget()
-    yield
-    _library_hold.forget()
-
-
-@pytest.fixture(autouse=True)
-def _reset_download_progress():
-    """How far one test's downloads had come must not make the next test's look stalled."""
-    from mediaman.domain.acquisition import import_retry
-
-    import_retry.forget_progress()
-    yield
-    import_retry.forget_progress()
-
-
-@pytest.fixture(autouse=True)
 def _rebuild_the_queue_each_poll(monkeypatch):
-    """A test changes what Radarr says between two polls; the queue is not held over them."""
+    """A test changes what the engine says between two polls; the queue is not held over them."""
     monkeypatch.setattr("mediaman.web.routes.downloads._BUILT_HOLD_S", 0.0)
 
 
@@ -768,20 +751,3 @@ def _reset_tmdb_gate():
     from mediaman.domain.library.catalog._gate import gate
 
     gate.reset()
-
-
-@pytest.fixture(autouse=True)
-def _reset_watch_arr_state():
-    """Forget the Arr view held by the Watch catalog, and any build in flight."""
-    from mediaman.domain.library.catalog import _arr
-
-    def reset() -> None:
-        with _arr._lock:
-            _arr._memo.clear()
-            _arr._building.clear()
-            _arr._background.clear()
-            _arr._generation[0] = 0
-
-    reset()
-    yield
-    reset()

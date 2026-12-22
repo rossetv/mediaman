@@ -103,7 +103,7 @@ class TestRejectCRLFAlsoRejectsNUL:
     def test_settings_update_rejects_nul_in_strings(self):
         """Make sure the model-level CRLF validator picks up NUL too."""
         with pytest.raises(ValidationError, match="CR, LF, or NUL"):
-            SettingsUpdate(nzbget_username="user\x00evil")
+            SettingsUpdate(mailgun_domain="user\x00evil")
 
 
 class TestDiskThresholdsSizeCap:
@@ -129,7 +129,7 @@ class TestSettingsUpdateMaxLengthCaps:
     layer only enforced length on URL fields (2048) and API-key fields
     (1024).  New caps:
 
-    - ``nzbget_username``       128
+    - ``ses_access_key_id``     128
     - ``mailgun_domain``        256
     - ``mailgun_from_address``  320
     - ``scan_day``              16
@@ -137,13 +137,13 @@ class TestSettingsUpdateMaxLengthCaps:
     - ``scan_timezone``         64
     """
 
-    def test_nzbget_username_cap(self):
+    def test_ses_access_key_id_cap(self):
         with pytest.raises(ValidationError):
-            SettingsUpdate(nzbget_username="a" * 129)
+            SettingsUpdate(ses_access_key_id="A" * 129)
 
-    def test_nzbget_username_just_under_cap_passes(self):
-        update = SettingsUpdate(nzbget_username="a" * 128)
-        assert update.nzbget_username == "a" * 128
+    def test_ses_access_key_id_just_under_cap_passes(self):
+        update = SettingsUpdate(ses_access_key_id="A" * 128)
+        assert update.ses_access_key_id == "A" * 128
 
     def test_mailgun_domain_cap(self):
         with pytest.raises(ValidationError):
@@ -273,22 +273,6 @@ class TestSettingsUpdateDayRanges:
     def test_an_emptied_day_count_is_refused_with_the_range(self, field, low, high):
         with pytest.raises(ValidationError, match=f"between {low} and {high} days"):
             SettingsUpdate(**{field: "  "})
-
-
-@pytest.mark.parametrize(
-    "folder",
-    ["/", "///", "downloads/completed", "/downloads/../etc", "/downloads/\x00x", "/a\r\nb"],
-)
-def test_a_downloads_folder_that_is_not_an_absolute_folder_below_the_root_is_refused(folder):
-    with pytest.raises(ValidationError):
-        SettingsUpdate(import_fix_folder=folder)
-
-
-@pytest.mark.parametrize(
-    ("folder", "kept"), [("/downloads/completed/", "/downloads/completed"), ("  ", "")]
-)
-def test_a_downloads_folder_is_kept_without_its_trailing_slash_or_emptied(folder, kept):
-    assert SettingsUpdate(import_fix_folder=folder).import_fix_folder == kept
 
 
 @pytest.mark.parametrize(

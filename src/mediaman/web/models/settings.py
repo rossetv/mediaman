@@ -103,7 +103,25 @@ _PICKS_EVERY_REFUSAL = "New picks must be made daily, every 3 days or weekly"
 
 
 # Keys once saved here and still sent by an older page; they are dropped, not refused.
-_RETIRED_KEYS = frozenset({"server_memory_gb", "server_cores"})
+_RETIRED_KEYS = frozenset(
+    {
+        "server_memory_gb",
+        "server_cores",
+        "sonarr_url",
+        "sonarr_public_url",
+        "sonarr_api_key",
+        "radarr_url",
+        "radarr_public_url",
+        "radarr_api_key",
+        "nzbget_url",
+        "nzbget_public_url",
+        "nzbget_username",
+        "nzbget_password",
+        "auto_abandon_enabled",
+        "import_retry_enabled",
+        "import_fix_folder",
+    }
+)
 
 
 def _ai_option_range(key: str) -> str:
@@ -161,19 +179,6 @@ class SettingsUpdate(BaseModel):
         list[Annotated[str, Field(max_length=_HOST_MAX)]] | None,
         Field(max_length=128),
     ] = None
-
-    sonarr_url: Annotated[str | None, Field(max_length=_URL_MAX)] = None
-    sonarr_public_url: Annotated[str | None, Field(max_length=_URL_MAX)] = None
-    sonarr_api_key: Annotated[str | None, Field(max_length=_SECRET_MAX)] = None
-
-    radarr_url: Annotated[str | None, Field(max_length=_URL_MAX)] = None
-    radarr_public_url: Annotated[str | None, Field(max_length=_URL_MAX)] = None
-    radarr_api_key: Annotated[str | None, Field(max_length=_SECRET_MAX)] = None
-
-    nzbget_url: Annotated[str | None, Field(max_length=_URL_MAX)] = None
-    nzbget_public_url: Annotated[str | None, Field(max_length=_URL_MAX)] = None
-    nzbget_username: Annotated[str | None, Field(max_length=128)] = None
-    nzbget_password: Annotated[str | None, Field(max_length=_SECRET_MAX)] = None
 
     # A read-only Docker socket proxy, for each app's CPU and memory on Activity. Optional.
     docker_proxy_url: Annotated[str | None, Field(max_length=_URL_MAX)] = None
@@ -265,12 +270,6 @@ class SettingsUpdate(BaseModel):
     # refusing an OOM-aimed payload of millions of bogus keys.
     disk_thresholds: Annotated[dict[str, Any] | None, Field(max_length=256)] = None
 
-    auto_abandon_enabled: bool | None = None
-    import_retry_enabled: bool | None = None
-    # The downloads folder as Radarr and Sonarr name it, which mediaman sees at the same path;
-    # "" leaves downloads untouched on disk.
-    import_fix_folder: Annotated[str | None, Field(max_length=512)] = None
-
     # Where Keep me signed in works: any network, the same network only, or not offered.
     keep_signed_in: Literal["anywhere", "same_network", "off"] | None = None
 
@@ -289,12 +288,6 @@ class SettingsUpdate(BaseModel):
     @field_validator(
         "plex_url",
         "plex_public_url",
-        "sonarr_url",
-        "sonarr_public_url",
-        "radarr_url",
-        "radarr_public_url",
-        "nzbget_url",
-        "nzbget_public_url",
         "docker_proxy_url",
         "base_url",
         mode="before",
@@ -308,16 +301,13 @@ class SettingsUpdate(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def drop_retired_keys(cls, data: object) -> object:
-        """A page open since before the server's size was read from Docker still sends it."""
+        """A page open since before a setting went still sends it."""
         if isinstance(data, dict):
             return {k: v for k, v in data.items() if k not in _RETIRED_KEYS}
         return data
 
     @field_validator(
         "plex_token",
-        "sonarr_api_key",
-        "radarr_api_key",
-        "nzbget_password",
         "mailgun_api_key",
         "ses_secret_access_key",
         "smtp_password",
@@ -337,7 +327,6 @@ class SettingsUpdate(BaseModel):
     @field_validator(
         "scan_day",
         "scan_time",
-        "nzbget_username",
         "mailgun_domain",
         "mailgun_from_address",
         "ses_from_address",
@@ -496,23 +485,6 @@ class SettingsUpdate(BaseModel):
         if v not in offered:
             raise ValueError(f"the effort must be one of {offered}")
         return v
-
-    @field_validator("import_fix_folder", mode="before")
-    @classmethod
-    def validate_import_fix_folder(cls, v: object) -> object:
-        """An absolute folder other than the root, without ".." in it, or "" for none."""
-        if v is None:
-            return v
-        if not isinstance(v, str):
-            raise ValueError("import_fix_folder must be a string")
-        v = v.strip()
-        if not v:
-            return ""
-        _reject_crlf(v)
-        parts = v.split("/")
-        if not v.startswith("/") or "\x00" in v or ".." in parts or not v.strip("/"):
-            raise ValueError("import_fix_folder must be an absolute folder path, not /")
-        return v.rstrip("/")
 
     @field_validator("scan_timezone", mode="before")
     @classmethod

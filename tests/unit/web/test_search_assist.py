@@ -20,7 +20,7 @@ from mediaman.domain.ai.picks.taste import read_taste
 from mediaman.domain.ai.search import answers, phrases, tonight
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.library import catalog as catalog
-from mediaman.domain.library.catalog import _arr, _discover, _library, _title_meta
+from mediaman.domain.library.catalog import _discover, _library, _title_meta
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.rate_limit import RateLimiter
@@ -192,15 +192,12 @@ def model(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _world(monkeypatch):
-    catalog.invalidate()
     _title_meta.clear_held()
     catalog.gate.reset()
     monkeypatch.setattr(_library, "_held", {})
     monkeypatch.setattr(_library, "sync", True)
     monkeypatch.setattr(tonight, "_facts", {})
     monkeypatch.setattr(assist, "_asked", {})
-    monkeypatch.setattr(_arr.arr_build, "build_radarr_from_db", lambda *_a, **_k: None)
-    monkeypatch.setattr(_arr.arr_build, "build_sonarr_from_db", lambda *_a, **_k: None)
     monkeypatch.setattr(assist.threading, "Thread", InlineThread)
     # Poster lookups run on a pool whose workers would be InlineThreads: they never start.
     monkeypatch.setattr(catalog, "hold_posters", lambda *_a, **_k: None)
@@ -209,8 +206,6 @@ def _world(monkeypatch):
     monkeypatch.setattr(answers, "CHECKERS", 1)
     monkeypatch.setattr(openai_client, "_refused_key", None)
     monkeypatch.setattr(openai_client, "_refused_at", 0.0)
-    yield
-    catalog.invalidate()
 
 
 @pytest.fixture
@@ -1594,7 +1589,7 @@ class TestTonight:
     ):
         from datetime import UTC, datetime
 
-        from mediaman.domain import arr_or_engine
+        from mediaman.domain.engine import current
         from mediaman.domain.engine.fake import FakeEngine
 
         engine = FakeEngine(now=datetime(2026, 3, 10, 12, 0, tzinfo=UTC))
@@ -1604,7 +1599,7 @@ class TestTonight:
             engine, "states", lambda keys: (asked.append(len(keys := list(keys))), real(keys))[1]
         )
         monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-        monkeypatch.setattr(arr_or_engine, "_published", [engine])
+        monkeypatch.setattr(current, "_published", [engine])
         tmdb.shows[90] = ("Salt Flats", 22)
         tmdb.lists = {
             "trending": [

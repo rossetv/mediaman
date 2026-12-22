@@ -130,7 +130,7 @@ def test_the_press_own_answer_says_an_end_with_no_wait_for_the_next_ask() -> Non
 def test_an_end_the_server_explains_is_said_in_its_words_and_the_general_ones_go() -> None:
     out = _run("endInTheServersWords")
     for step in ("retry", "not_in_arr"):
-        assert out[step]["lines"] == ["Radarr said so."]
+        assert out[step]["lines"] == ["The server said so."]
     assert out["not_in_arr"]["notes"] == []
     # What the server says of waiting is not what the card says: the card's words stay.
     assert "Nothing was removed" in out["waiting"]["lines"][0]
@@ -202,7 +202,7 @@ def test_a_retry_says_nothing_was_removed_unless_the_servers_words_say_where_the
 ):
     out = _run("retryReasons")
     assert out["plain"]["notes"] == ["Nothing was removed."]
-    assert out["old"]["notes"] == [] and out["lost"]["notes"] == []
+    assert out["old"]["notes"] == []
 
 
 def test_a_swap_pressed_elsewhere_for_the_title_is_picked_up_by_the_card_offering_it() -> None:

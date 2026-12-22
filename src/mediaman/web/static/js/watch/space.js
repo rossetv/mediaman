@@ -38,7 +38,10 @@
   var WHY = {
     none_found: 'No copy found', hand_picked: 'Hand-picked copy', error: 'Couldn’t check',
     later_season_stays: 'A later season stays', hardlinked: 'Hardlinked: removing it frees no space',
-    unchecked: 'Not checked yet', not_tracked: 'Not in the download list'
+    shared_file: 'Another title uses its files',
+    unchecked: 'Not checked yet', not_tracked: 'Not in the download list',
+    // A copy check saved before an upgrade can still say this, until it is checked again.
+    not_in_arr: 'Not in the download list'
   };
   var SHOW = 5; // rows of each disk's line
   var HEAVIEST = 8;
@@ -515,7 +518,11 @@
   /* What is reclaimable and counts towards Available: none with eviction off. */
   function counted() { return idle() ? 0 : stats.storage.reclaimable_bytes; }
 
-  function heldDisks() { return stats.storage.disks.filter(function (d) { return d.held_by; }); }
+  /* The disks said to be left out of the total; with downloads off, or the library not brought in,
+     it is all of them, as the notice says. */
+  function heldDisks() {
+    return stats.storage.disks.filter(function (d) { return d.held_by && d.held_by !== 'downloads_off' && d.held_by !== 'not_moved_in'; });
+  }
 
   function diskOf(key) { return stats.storage.disks.filter(function (d) { return d.key === key; })[0] || null; }
 
@@ -1141,6 +1148,8 @@
   /* ── The foot ── */
 
   var RULES = {
+    downloads_off: 'Downloads are off, so nothing is evicted',
+    not_moved_in: 'Nothing is evicted until your library is brought in',
     idle: 'Evicts only when a disk needs room',
     off: 'Automatic eviction is off',
     waiting: 'A download is waiting for space'
@@ -1152,7 +1161,8 @@
     var words = f.state === 'stopped' ? 'Eviction stopped on ' + (f.name || f.disk)
       : f.state === 'limit' ? 'Held by today’s limit on ' + (f.name || f.disk)
       : RULES[f.state] || RULES.idle;
-    rule.setAttribute('data-rule', RULES[f.state] || f.state === 'stopped' || f.state === 'limit' ? f.state : 'idle');
+    rule.setAttribute('data-rule', f.state === 'downloads_off' || f.state === 'not_moved_in' ? 'off'
+      : RULES[f.state] || f.state === 'stopped' || f.state === 'limit' ? f.state : 'idle');
     say(rule.querySelector('.space__rule-say'), words);
   }
 
@@ -1307,7 +1317,10 @@
           more: keptOn(d), link: ['See what is kept', '/?all=library&type=kept'] };
       case 'limit':
         return { look: 'warn', icon: 'i-triangle-exclamation', head: 'Eviction on ' + d + ' is held by today’s limit.',
-          rest: title ? ' ' + title + ' needs ' + nb(size(n.need_bytes)) + ' there, more than the ' + nb(n.allow_gb + ' GB') +
+          rest: n.next_bytes ? (title ? ' ' + title + ' needs ' + nb(size(n.need_bytes)) + ' there.' : '') +
+            ' The next title to go is ' + nb(size(n.next_bytes)) + ', more than the ' + nb(n.allow_gb + ' GB') +
+            ' a day mediaman may evict from one disk, so it stays.'
+            : title ? ' ' + title + ' needs ' + nb(size(n.need_bytes)) + ' there, more than the ' + nb(n.allow_gb + ' GB') +
             ' a day mediaman may evict from one disk, so nothing was evicted.'
             : ' mediaman has evicted the ' + nb(n.allow_gb + ' GB') + ' it may from one disk today.',
           more: 'It waits until you allow more:', act: ['allow', 'Allow ' + n.allow_gb + ' GB more today'] };
@@ -1330,18 +1343,27 @@
       case 'cannot_tell':
         return { look: 'warn', icon: 'i-triangle-exclamation', head: 'mediaman can’t tell if ' + (title || 'a download') + ' fits.',
           rest: n.detail ? ' ' + n.detail : '' };
+      case 'held_file':
+        var files = n.files || [];
+        return { look: 'warn', icon: 'i-triangle-exclamation',
+          head: 'mediaman holds the only copy of ' + (files.length === 1 ? nbTitle(files[0].title) : files.length + ' titles') + '.',
+          rest: ' It couldn’t put ' + (files.length === 1 ? 'it' : 'them') + ' back in the library. Move ' + (files.length === 1 ? 'it' : 'each') + ' back by hand from '
+            + files.map(function (f) { return (files.length === 1 ? '' : f.title + ': ') + f.path; }).join('; ') + '.' };
+      case 'downloads_off':
+        return { look: 'warn', icon: 'i-triangle-exclamation', head: 'Downloads are switched off on this server.',
+          rest: ' Nothing is evicted to make room and nothing new is downloaded until they are switched on again.' };
+      case 'not_moved_in':
+        return { look: 'warn', icon: 'i-triangle-exclamation', head: 'Your library hasn’t been brought in yet.',
+          rest: ' Sonarr or Radarr is still set up, so nothing is evicted: they would download it again.',
+          link: ['Bring it in, or remove their settings', '/settings/overview'] };
       case 'off':
         if (where === 'reclaimable') {
           return { look: 'info', icon: 'i-circle-info', head: 'Automatic eviction is off.',
             rest: ' Nothing here is evicted. This is the order it would happen in if it were on.' };
         }
         return { look: 'info', icon: 'i-circle-info', head: 'Automatic eviction is off.',
-          rest: n.no_arr ? ' There is no Radarr or Sonarr set up, so an evicted title could not be downloaded again.'
-            : ' Nothing is evicted to make room, so a download that does not fit waits.',
-          more: n.no_arr ? 'You can still choose to evict, in Cleanup settings.' : '', link: ['Open Cleanup settings', SETTINGS] };
-      case 'no_arr':
-        return { look: 'warn', icon: 'i-triangle-exclamation', head: 'There is no Radarr or Sonarr set up.',
-          rest: ' An evicted title could not be downloaded again, so nothing is evicted.', link: ['Open Cleanup settings', SETTINGS] };
+          rest: ' Nothing is evicted to make room, so a download that does not fit waits.',
+          link: ['Open Cleanup settings', SETTINGS] };
       case 'upgrade':
         return { look: 'info', icon: 'i-circle-info', head: 'Cleanup works differently now.',
           rest: ' Titles are no longer deleted on a date. They stay until a disk needs the room, and then the longest untouched are evicted first.',
@@ -1864,8 +1886,7 @@
     not_reclaimable: ['Not reclaimable', 'space-tag--not'], reclaimable: ['Reclaimable', 'space-tag--room']
   };
 
-  function whyWords(code, kind) {
-    if (code === 'not_in_arr') return kind === 'movie' ? 'Not in Radarr' : 'Not in Sonarr';
+  function whyWords(code) {
     return WHY[code] || (code === 'playing' ? 'Being watched now' : 'Can’t be downloaded again');
   }
 
@@ -1879,7 +1900,7 @@
     var bits = [];
     if (item.seasons) bits.push(plural(item.seasons, 'season'));
     if (item.tag === 'arrived_today') bits.push('Stays at least a day');
-    else if (item.tag === 'not_reclaimable') bits.push(whyWords(item.why, item.kind));
+    else if (item.tag === 'not_reclaimable') bits.push(whyWords(item.why));
     else bits.push(item.last_watched_at ? 'Watched ' + ago(item.last_watched_at) : 'Never watched');
     bits.forEach(function (b) { add(sub, el('span', '', b)); });
     var line = el('span', 'space-line');
@@ -2667,7 +2688,7 @@
     var words = el('div', 'space-item__text');
     var when = el('small', 'space-item__when');
     var w = el('span');
-    add(w, el('span', 'space-tag space-tag--not', it.status === 'unchecked' ? WHY.unchecked : whyWords(it.reason, it.kind)));
+    add(w, el('span', 'space-tag space-tag--not', it.status === 'unchecked' ? WHY.unchecked : whyWords(it.reason)));
     if (it.copy_found_at || it.reason === 'none_found') w.append(text('\u00a0·\u00a0Checked ' + ago(it.copy_found_at || it.untouched_at || it.added_at)));
     add(when, MM.dom.icon('i-lock'), w);
     var name = it.title;
@@ -2706,7 +2727,7 @@
     });
     if (!first) arrived.forEach(growIn);
     var dk0 = diskOf(d.key);
-    markFront(list, makingOn(d.key), first, !!dk0 && (dk0.held_by === 'untrusted' || dk0.held_by === 'stopped'));
+    markFront(list, makingOn(d.key), first, !!dk0 && ['untrusted', 'stopped', 'downloads_off', 'not_moved_in'].indexOf(dk0.held_by) >= 0);
     var more = list.nextElementSibling;
     if (more && more.classList.contains('space-more-line')) {
       var shown = {};

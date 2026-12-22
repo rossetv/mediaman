@@ -4,8 +4,11 @@ What is built depends on the mode. In ``shadow`` the engine searches, reads RSS,
 metadata and records what it would take, and nothing else: no grabber, download watcher,
 importer or Plex scanner is built, the searches get a grabber that refuses every grab, no
 given-up mail is closed and no root folder is marked. In ``on`` everything is built, with one
-watcher made before anything can be sent, and a client whose ``KeepHistory`` reads 0 stops the
-start (finished downloads would vanish before they could be imported).
+watcher made before anything can be sent, whether or not a download client is set up yet: the
+client is read as it is saved at each use. A client whose ``KeepHistory`` reads 0 is sent
+nothing (finished downloads would vanish before they could be imported).
+
+The indexers are read again when the settings say they changed, and now and then besides.
 
 ``Runtime.start`` reaches the network (the client's ``KeepHistory``), so it runs on a thread of
 its own. ``Runtime.stop`` tells every part to stop at once and waits for them all against one
@@ -28,7 +31,7 @@ from typing import cast
 
 from mediaman.domain.engine import given_up_mail
 from mediaman.domain.engine.api import EngineUnavailable
-from mediaman.domain.engine.clients.base import DownloadClient, DownloadClientError
+from mediaman.domain.engine.clients.base import DownloadClient
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.daemon_pool import DaemonPool
 from mediaman.domain.engine.decide import search_state
@@ -44,7 +47,13 @@ from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live import actions, events, ticker
-from mediaman.domain.engine.live.config import DbStatusStore, build_download_setup, build_slots
+from mediaman.domain.engine.live.config import (
+    DbStatusStore,
+    SavedCategories,
+    SavedClient,
+    SavedPaths,
+    build_slots,
+)
 from mediaman.domain.engine.metadata.anime_lists import AnimeLists
 from mediaman.domain.engine.metadata.refresh import RefreshSources, run_due_refreshes
 from mediaman.domain.engine.metadata.tmdb import TmdbMetadataClient
@@ -71,13 +80,18 @@ PRUNE_EVERY_S = 3600.0
 ANIME_LIST_EVERY_S = 86400.0
 
 
+def _nothing() -> None:
+    return None
+
+
 @dataclass(frozen=True)
 class RuntimeParts:
     """What a running engine is made of, for the facade that serves it.
 
     In ``shadow`` *grabber*, *watcher* and *workers* are None, *client_for* gives None (the
-    download client is never touched) and *mapper* maps nothing. *slots* is the dict the
-    settings reload brings up to date in place.
+    download client is never touched) and *mapper* maps nothing. *client_for* and *mapper*
+    follow the saved client. *slots* is the dict *reload_indexers* brings up to date in place.
+    *reread_tmdb* takes up a TMDB token saved since.
     """
 
     mode: EngineMode
@@ -89,6 +103,8 @@ class RuntimeParts:
     client_for: Callable[[], DownloadClient | None]
     mapper: PathMapper
     slots: dict[int, IndexerSlot]
+    reload_indexers: Callable[[], None] = _nothing
+    reread_tmdb: Callable[[], None] = _nothing
 
 
 class _Stopped(Exception):
@@ -104,16 +120,6 @@ class _NoGrabs:
 
     def grab(self, *_args: object, **_kwargs: object) -> str:
         raise EngineUnavailable(self._why)
-
-
-def _history_kept(client: DownloadClient) -> bool:
-    """False only when the client says it keeps no history; a client that cannot be read now
-    is let through, since the watcher reads the setting again where it matters."""
-    try:
-        return client.keep_history_days() != 0
-    except DownloadClientError as exc:
-        logger.warning("the download client's KeepHistory could not be read at start: %s", exc)
-        return True
 
 
 class Runtime:
@@ -142,6 +148,9 @@ class Runtime:
         self.rss: RssLoop | None = None
         self.ticker = ticker.Ticker()
         self.parts: RuntimeParts | None = None
+        # The settings routes and the ticker both bring the indexers up to date.
+        self._reload_lock = threading.Lock()
+        self._tmdb_token = ""
         #: The metadata clients, one set for the run: the refresh job and the facade share it.
         self.sources = RefreshSources(
             tmdb=None, tvmaze=TvmazeClient(), xem=XemClient(), anime=AnimeLists(data_dir)
@@ -176,17 +185,16 @@ class Runtime:
             return None
         conn = self._connect()
         reconcile(conn, now=self._clock().isoformat())
-        self.sources.tmdb = self._tmdb(conn)
+        self._read_tmdb(conn)
         slots = build_slots(conn, self._secret_key)
         status = IndexerStatusService(DbStatusStore(self._connect), clock=self._clock)
-        setup = build_download_setup(conn, self._secret_key) if mode == "on" else None
-        if setup is not None and not _history_kept(setup.client):
-            logger.error(
-                "the engine is not started: the download client keeps no history"
-                " (NZBGet KeepHistory is 0), so finished downloads would vanish before"
-                " they could be imported. Set KeepHistory above 0 and restart mediaman."
-            )
-            return None
+        saved = SavedClient(self._connect, self._secret_key)
+        setup = saved.setup() if mode == "on" else None
+        if setup is not None:
+            try:
+                saved.send_to()
+            except EngineUnavailable as exc:
+                logger.error("nothing is sent: %s", exc)
         if mode == "on":
             mark_switched_on(conn, now=self._clock().isoformat())
             actions.rekey_at_switch_on(
@@ -194,6 +202,7 @@ class Runtime:
                 now=self._clock(),
                 client=None if setup is None else setup.client,
                 mapper=PathMapper([]) if setup is None else setup.mapper,
+                secret_key=self._secret_key,
             )
         self._check_stop()
 
@@ -201,12 +210,18 @@ class Runtime:
         watcher: Watcher | None = None
         workers: ImportWorkers | None = None
         mapper = PathMapper([])
-        if setup is not None:
-            client, mapper = setup.client, setup.mapper
 
-            def client_for() -> DownloadClient | None:
-                return client
+        def client_for() -> DownloadClient | None:
+            now = saved.setup() if mode == "on" else None
+            return None if now is None else now.client
 
+        if mode == "on":
+            if setup is None:
+                logger.warning(
+                    "no download client is turned on: the engine searches but grabs nothing"
+                    " until one is"
+                )
+            mapper, categories = SavedPaths(saved), SavedCategories(saved)
             scanner = PlexScanner(self._connect, lambda c: build_plex_from_db(c, self._secret_key))
             importer = Importer(
                 self._connect,
@@ -222,14 +237,15 @@ class Runtime:
                 workers.hand_over,
                 tidy=importer.sweep_leftovers,
                 next_release=self._retry_soon,
+                categories=categories,
             )
             grabber = Grabber(
-                client,
+                None,
                 slots,
                 status,
                 connect=self._connect,
                 clock=self._clock,
-                client_id=setup.client_id,
+                send_to=saved.send_to,
                 on_sent=watcher.wake,
             )
             resumed = workers.resume_all()
@@ -241,17 +257,12 @@ class Runtime:
             given_up_mail.send_owed(conn)
             for root in store.list_root_folders(conn):
                 mark_root(root["path"])
-        else:
-            if mode == "on":
-                logger.warning(
-                    "no download client is turned on: the engine searches but grabs nothing"
-                )
 
-            def client_for() -> DownloadClient | None:
-                return None
-
-        why = "the engine sends nothing in shadow" if mode == "shadow" else "no download client"
-        sender = grabber if grabber is not None else cast(Grabber, _NoGrabs(why))
+        sender = (
+            grabber
+            if grabber is not None
+            else cast(Grabber, _NoGrabs("the engine sends nothing in shadow"))
+        )
         runner = self.runner = SearchRunner(
             list(slots.values()), status, sender, connect=self._connect, clock=self._clock
         )
@@ -259,7 +270,13 @@ class Runtime:
         self._launch(lambda: None, self._stop_retries)
         rss = self.rss = RssLoop(slots, status, sender, connect=self._connect, clock=self._clock)
         self._launch(rss.start, lambda: rss.stop(timeout=2))
-        self._register_jobs(runner, slots)
+
+        def reload_indexers() -> None:
+            with self._reload_lock:
+                build_slots(self._connect(), self._secret_key, slots)
+                runner.set_indexers(list(slots.values()))
+
+        self._register_jobs(runner, reload_indexers)
         self._launch(self.ticker.start, lambda: self.ticker.stop(timeout=2))
         return RuntimeParts(
             mode=mode,
@@ -271,6 +288,8 @@ class Runtime:
             client_for=client_for,
             mapper=mapper,
             slots=slots,
+            reload_indexers=reload_indexers,
+            reread_tmdb=lambda: self._read_tmdb(self._connect()),
         )
 
     def _check_stop(self) -> None:
@@ -287,7 +306,7 @@ class Runtime:
 
     # --- periodic work -------------------------------------------------------
 
-    def _register_jobs(self, runner: SearchRunner, slots: dict[int, IndexerSlot]) -> None:
+    def _register_jobs(self, runner: SearchRunner, reload_indexers: Callable[[], None]) -> None:
         tk = self.ticker
         sources = self.sources
 
@@ -302,8 +321,7 @@ class Runtime:
 
         def refresh() -> None:
             conn = self._connect()
-            if sources.tmdb is None:
-                sources.tmdb = self._tmdb(conn)
+            self._read_tmdb(conn)
             run_due_refreshes(
                 conn, self._clock(), REFRESHES_PER_TICK, sources, should_stop=lambda: tk.stopping
             )
@@ -315,23 +333,22 @@ class Runtime:
         def prune() -> None:
             events.prune(self._connect(), self._clock())
 
-        def settings() -> None:
-            build_slots(self._connect(), self._secret_key, slots)
-            runner.set_indexers(list(slots.values()))
-
         # Queueing runs before the search tick: jobs run in the order they are registered.
         tk.register("queue-searches", QUEUE_EVERY_S, queue)
         tk.register("search", SEARCH_EVERY_S, search)
         tk.register("refresh", REFRESH_EVERY_S, refresh)
         tk.register("anime-list", ANIME_LIST_EVERY_S, anime_list)
         tk.register("prune-events", PRUNE_EVERY_S, prune)
-        tk.register("settings", SETTINGS_EVERY_S, settings)
+        tk.register("settings", SETTINGS_EVERY_S, reload_indexers)
 
-    def _tmdb(self, conn: sqlite3.Connection) -> TmdbMetadataClient | None:
+    def _read_tmdb(self, conn: sqlite3.Connection) -> None:
+        """Make the TMDB client again when the saved token has changed; none once cleared."""
         token = get_string_setting(
             conn, "tmdb_read_token", secret_key=self._secret_key, default=""
         ).strip()
-        return TmdbMetadataClient(token) if token else None
+        if token != self._tmdb_token:
+            self._tmdb_token = token
+            self.sources.tmdb = TmdbMetadataClient(token) if token else None
 
     def _retry_soon(self, unit: Unit) -> None:
         """Grab the next release for a failed download on a thread of its own, since the

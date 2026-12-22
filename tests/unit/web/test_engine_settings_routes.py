@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -58,7 +60,7 @@ def _new_client(client, **kw):
 
 @pytest.mark.parametrize("path", ["/api/engine/indexers", "/api/engine/clients"])
 def test_the_routes_are_absent_while_the_engine_is_off(client, monkeypatch, path):
-    monkeypatch.delenv("MEDIAMAN_ENGINE")
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
     assert client.get(path).status_code == 404
     assert client.post(path, json={}).status_code == 404
 
@@ -70,6 +72,21 @@ def test_the_routes_refuse_a_caller_without_a_session(app_factory, conn, path):
 
 
 # --- indexers ---
+
+
+def test_adding_changing_and_removing_an_indexer_each_tell_the_running_engine(client):
+    told: list[int] = []
+    client.app.state.engine = SimpleNamespace(
+        indexers_changed=lambda: told.append(
+            len(client.get("/api/engine/indexers").json()["indexers"])
+        )
+    )
+
+    url = f"/api/engine/indexers/{_new_indexer(client).json()['indexer']['id']}"
+    client.put(url, json={"enabled": False})
+    client.delete(url)
+
+    assert told == [1, 1, 0]
 
 
 def test_an_indexer_is_never_sent_back_with_its_key(client, conn, secret_key):
@@ -386,7 +403,9 @@ def test_a_category_with_no_library_folder_or_no_category_at_all_is_a_problem(
     assert any("library folder" in r["text"] and "movies" in r["text"] for r in body["results"])
     bare = _new_client(client).json()["client"]["id"]
     body = client.post(f"/api/engine/clients/{bare}/test").json()
-    assert any(r["level"] == "problem" and "No category" in r["text"] for r in body["results"])
+    assert any(
+        r["level"] == "problem" and "No library folder" in r["text"] for r in body["results"]
+    )
 
 
 def test_the_clients_path_mappings_are_given_to_the_check(client, conn, tmp_path, monkeypatch):
@@ -405,6 +424,17 @@ def test_the_clients_path_mappings_are_given_to_the_check(client, conn, tmp_path
     assert seen["mappings"] == [("/downloads", "/data/dl")]
     assert list(seen["categories"]) == ["ani"]
     assert [r.rsplit("/", 1)[-1] for r in seen["categories"]["ani"]] == ["lib-anime"]
+
+
+def test_the_client_test_checks_the_default_category_of_a_kind_that_names_none(
+    client, conn, tmp_path, monkeypatch
+):
+    _root(conn, tmp_path, "movie")
+
+    seen, _ = _seen_categories(client, conn, monkeypatch, tmp_path)
+
+    # Nothing for TV or anime, which have no folder here.
+    assert list(seen) == ["mm-movies"]
 
 
 def _seen_categories(client, conn, monkeypatch, tmp_path, **categories):

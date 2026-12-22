@@ -4,11 +4,12 @@ nothing."""
 from __future__ import annotations
 
 import time
-from datetime import timedelta
-from unittest.mock import MagicMock, patch
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from mediaman.domain.engine import current
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.scheduled_actions import token_hash
 from mediaman.platform.crypto import generate_download_token, generate_keep_token
 from mediaman.shared.time import now_utc
@@ -63,7 +64,13 @@ def test_an_old_keep_link_records_nothing_whoever_opens_it(
     assert conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0] == 0
 
 
-def test_a_download_is_the_signed_in_persons(conn, app_factory, authed_client, secret_key):
+def test_a_download_is_the_signed_in_persons(
+    conn, app_factory, authed_client, secret_key, monkeypatch
+):
+    engine = FakeEngine(now=datetime(2026, 3, 10, 12, 0, tzinfo=UTC))
+    engine.know_movie(42, "Dune", year=2021)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [engine])
     client = authed_client(app_factory(submit_router, conn=conn), conn)
     token = generate_download_token(
         email="viewer@example.com",
@@ -74,8 +81,5 @@ def test_a_download_is_the_signed_in_persons(conn, app_factory, authed_client, s
         recommendation_id=None,
         secret_key=secret_key,
     )
-    radarr = MagicMock()
-    radarr.get_movie_by_tmdb.return_value = None
-    with patch("mediaman.web.routes.download.submit.build_radarr_from_db", return_value=radarr):
-        assert client.post(f"/download/{token}").status_code == 200
+    assert client.post(f"/download/{token}").status_code == 200
     assert _actor(conn) == ("admin", 1)

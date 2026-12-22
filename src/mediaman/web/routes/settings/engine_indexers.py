@@ -29,6 +29,7 @@ from mediaman.web.routes.settings.engine_common import (
     Name,
     Secret,
     Url,
+    indexers_changed,
     keyed_ids,
     reauth_refusal,
     require_engine,
@@ -169,6 +170,7 @@ def add_indexer(
         **fields,
     )
     logger.info("engine.indexer_added id=%d", indexer_id)
+    indexers_changed(request)
     return respond_ok({"indexer": _one(conn, secret_key, indexer_id)}, status=201)
 
 
@@ -204,6 +206,7 @@ def update_indexer(
         config_store.update_indexer(conn, secret_key, indexer_id, api_key=api_key, **fields)
     except KeyError:
         return not_found()
+    indexers_changed(request)
     return respond_ok({"indexer": _one(conn, secret_key, indexer_id)})
 
 
@@ -221,6 +224,7 @@ def delete_indexer(
         return not_found()
     config_store.delete_indexer(conn, indexer_id)
     logger.info("engine.indexer_removed id=%d", indexer_id)
+    indexers_changed(request)
     return respond_ok()
 
 

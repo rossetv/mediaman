@@ -44,6 +44,8 @@
 .setg-pg .setup-card-tick .ico { font-size: 12px; }
 .setg-pg .setup-card-row .btn { flex-shrink: 0; }
 .setg-pg .setup-card:has(.setup-card-steps[hidden]) .setup-card-hd { padding-bottom: 12px; }
+.setg-pg .setup-card-acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; }
+.setg-pg .setup-card-acts a { text-decoration: none; }
 
 /* Extras under Services: quiet rows, each with what it adds and a way to set it up. */
 .setg-pg .ov-extras {
@@ -58,16 +60,16 @@
   font-size: 11px; font-weight: 600; color: var(--t3); text-transform: uppercase; letter-spacing: .12em;
 }
 .setg-pg .ov-extras-list { list-style: none; margin: 0; padding: 0; }
-.setg-pg .ov-extras-list > li { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 8px; }
+.setg-pg .ov-extras-list > li { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-height: 60px; padding: 8px; }
 .setg-pg .ov-extras-list > li + li { border-top: 1px solid var(--hair); }
 .setg-pg .ov-extras-list .glyph {
   width: 30px; height: 30px; border-radius: 8px; flex-shrink: 0;
   display: grid; place-items: center; opacity: .9;
 }
-.setg-pg .ov-extras-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.setg-pg .ov-extras-text { flex: 1 1 180px; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .setg-pg .ov-extras-text b { font-size: 14px; font-weight: 500; color: var(--t1); }
 .setg-pg .ov-extras-text small { font-size: 12.5px; line-height: 1.4; color: var(--t3); }
-.setg-pg .ov-extras-list .btn-test { flex-shrink: 0; text-decoration: none; }
+.setg-pg .ov-extras-list .btn-test { flex-shrink: 0; margin-left: auto; text-decoration: none; }
 
 @media (max-width: 699px) {
   .setg-pg .setup-card, .setg-pg .ov-extras { padding-inline: 12px; }

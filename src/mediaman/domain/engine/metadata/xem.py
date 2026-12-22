@@ -167,7 +167,7 @@ class XemClient:
         except SafeHTTPRateLimited as exc:
             raise XemRateLimitedError("XEM's request limit is reached", exc.retry_after) from None
         except SafeHTTPError as exc:
-            raise XemError(f"XEM request failed (HTTP {exc.status_code})") from None
+            raise XemError(f"XEM request failed ({exc.status_words})") from None
         except (SSRFRefused, requests.RequestException) as exc:
             raise XemError(f"XEM could not be reached ({type(exc).__name__})") from None
         try:

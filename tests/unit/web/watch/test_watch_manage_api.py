@@ -7,8 +7,8 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.domain import arr_or_engine
 from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EpisodeRef, Overrides, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.web.cookies import HOST_SESSION_COOKIE
@@ -41,7 +41,7 @@ def fake(monkeypatch):
     engine.know_movie(FILM.tmdb_id, "The Glass Orchard", year=2024)
     engine.add_title(SHOW, frozenset({1}))
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    monkeypatch.setattr(arr_or_engine, "_published", [engine])
+    monkeypatch.setattr(current, "_published", [engine])
     return engine
 
 
@@ -102,7 +102,7 @@ def test_every_route_is_404_unless_the_engine_is_on(admin, monkeypatch, mode, me
 
 
 def test_an_engine_still_starting_is_503(admin, monkeypatch):
-    monkeypatch.setattr(arr_or_engine, "_published", [None])
+    monkeypatch.setattr(current, "_published", [None])
 
     resp = admin.get("/api/watch/manage/tmdb-tv-601")
 

@@ -1,6 +1,5 @@
 """Another language for a title: subtitles Plex finds and adds in seconds, or another copy of the
-episode, season or movie with the audio, which Sonarr or Radarr finds and downloads, or the
-download engine where it is on.
+episode, season or movie with the audio, which the download engine finds and downloads.
 
 Anyone signed in may do either, for a title they can watch; a new copy takes the limits of a new
 request. What a search found is kept for the person who searched, so only that can be added or
@@ -17,30 +16,18 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from functools import partial
 from typing import Any, Literal
 
-import requests
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.responses import Response
-from urllib3.exceptions import NewConnectionError
 
-from mediaman.domain import arr_or_engine
-from mediaman.domain.acquisition import ArrError
-from mediaman.domain.acquisition import swap as swaps
-from mediaman.domain.acquisition.base import ArrClient
-from mediaman.domain.acquisition.build import build_radarr_from_db, build_sonarr_from_db
-from mediaman.domain.acquisition.fetcher._base import clamp_progress
-from mediaman.domain.acquisition.releases import (
-    Copy,
-    audio_languages,
-    copies_with,
-    engine_copies_with,
-)
 from mediaman.domain.auth.middleware import get_current_user
 from mediaman.domain.downloads import requested
+from mediaman.domain.downloads.space import Space
+from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
+    NO_ROOM,
     Engine,
     EngineError,
     EngineUnavailable,
@@ -54,16 +41,15 @@ from mediaman.domain.engine.api import (
     TitleKey,
     UnknownTitle,
 )
-from mediaman.domain.engine.decide import search_state
-from mediaman.domain.library import catalog as watch_catalog
 from mediaman.domain.library.metadata.plex_stream import get_stream_manager
 from mediaman.domain.library.metadata.plex_watch import PlexError, PlexItem, SubtitleFound
+from mediaman.domain.media_actions import swap as swaps
+from mediaman.domain.media_actions.releases import audio_languages, engine_copies_with
 from mediaman.domain.tv.cast.tracks import LANGUAGES, NATIVE_NAMES, Track
 from mediaman.platform.db import get_db
-from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.shared.audit import log_audit
-from mediaman.shared.format import timeleft_seconds
+from mediaman.shared.format import clamp_progress
 from mediaman.shared.time import now_utc
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.repository import language_copies, track_choices
@@ -78,7 +64,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-# Per person, over these routes together: each asks Plex, Sonarr or Radarr.
+# Per person, over these routes together: each asks Plex or the download engine.
 _LIMITER = RateLimiter(max_attempts=30, window_seconds=60, key="actor")
 # A search for copies asks every indexer.
 _COPY_SEARCH_LIMITER = RateLimiter(max_attempts=6, window_seconds=60, max_per_day=200, key="actor")
@@ -185,47 +171,17 @@ def _have(item: PlexItem, audio: list[Track]) -> dict[str, object]:
     return {"languages": _audio_languages(audio), "quality": quality, "size_bytes": size}
 
 
-# ── Where a title is in Sonarr or Radarr ──
+# ── Where a title is in the download engine ──
 
 
 @dataclass(frozen=True)
 class _Target:
-    service: Literal["radarr", "sonarr"]
+    service: Literal["radarr", "sonarr"]  # the kind: a film's "radarr", a show's "sonarr"
+    #: The download engine's row ids, as ``episode_id`` is, and its title.
     arr_id: int
+    key: TitleKey
     season_number: int | None = None
     episode_id: int | None = None
-    #: The download engine's title, where it is on: *arr_id* and *episode_id* are its row ids.
-    key: TitleKey | None = None
-
-
-def _client(request: Request, conn: sqlite3.Connection, item: PlexItem) -> ArrClient | None:
-    secret = request.app.state.config.secret_key
-    return (build_radarr_from_db if item.type == "movie" else build_sonarr_from_db)(conn, secret)
-
-
-def _target(conn: sqlite3.Connection, client: ArrClient, item: PlexItem) -> _Target | None:
-    """Where *item* is in the service; None where the service does not have it."""
-    if item.type == "movie":
-        row = conn.execute(
-            "SELECT radarr_id FROM media_items WHERE id = ?", (item.rating_key,)
-        ).fetchone()
-        return _Target("radarr", row["radarr_id"]) if row and row["radarr_id"] else None
-    row = conn.execute(
-        "SELECT sonarr_id FROM media_items WHERE id = ?", (item.parent_rating_key,)
-    ).fetchone()
-    if not row or not row["sonarr_id"] or item.parent_index is None or item.index is None:
-        return None
-    episode = next(
-        (
-            e
-            for e in client.get_episodes(row["sonarr_id"])
-            if e.get("seasonNumber") == item.parent_index and e.get("episodeNumber") == item.index
-        ),
-        None,
-    )
-    if episode is None or not isinstance(episode.get("id"), int):
-        return None
-    return _Target("sonarr", row["sonarr_id"], item.parent_index, episode["id"])
 
 
 def _engine_target(conn: sqlite3.Connection, engine: Engine, item: PlexItem) -> _Target | None:
@@ -243,117 +199,14 @@ def _engine_target(conn: sqlite3.Connection, engine: Engine, item: PlexItem) -> 
     except UnknownTitle:
         return None
     if movie:
-        return _Target("radarr", ids.title, key=key)
+        return _Target("radarr", ids.title, key)
     season, number = item.parent_index, item.index
     episode_id = (
         None if season is None or number is None else ids.episodes.get(EpisodeRef(season, number))
     )
     if episode_id is None:
         return None
-    return _Target("sonarr", ids.title, season, episode_id, key=key)
-
-
-def _search_ids(target: _Target, scope: Scope) -> dict[str, int]:
-    if target.service == "radarr":
-        return {"movieId": target.arr_id}
-    if scope == "season":
-        assert target.season_number is not None
-        return {"seriesId": target.arr_id, "seasonNumber": target.season_number}
-    assert target.episode_id is not None
-    return {"episodeId": target.episode_id}
-
-
-_ARR_FAILURES = (SafeHTTPError, requests.RequestException, ArrError, ValueError)
-
-
-# ── How copies asked for are getting on ──
-
-
-def _queue(client: ArrClient | None) -> list[dict[str, Any]] | None:
-    """The service's whole queue; None where it could not be read."""
-    if client is None:
-        return None
-    try:
-        return [dict(entry) for entry in client.get_queue()]
-    except _ARR_FAILURES:
-        return None
-
-
-def _ours(queue: list[dict[str, Any]] | None, copy: Asked) -> list[dict[str, Any]] | None:
-    """The copy's downloads in the queue; None where the queue could not be read."""
-    if queue is None:
-        return None
-    out = []
-    for entry in queue:
-        if copy.service == "radarr":
-            ours = entry.get("movieId") == copy.arr_id
-        elif copy.scope == "season":
-            episode = entry.get("episode") or {}
-            ours = (
-                entry.get("seriesId") == copy.arr_id
-                and episode.get("seasonNumber") == copy.season_number
-            )
-        else:
-            ours = entry.get("episodeId") == copy.episode_id
-        if ours:
-            out.append(entry)
-    return out
-
-
-#: A download the service gave up on, or one a person told it to leave: it will not come.
-_FAILED_STATES = frozenset({"failed", "failedpending", "ignored"})
-
-
-def _tracked(entry: dict[str, Any]) -> str:
-    return str(entry.get("trackedDownloadState") or "").lower()
-
-
-def _failed(entry: dict[str, Any]) -> bool:
-    return _tracked(entry) in _FAILED_STATES
-
-
-def _stuck(entry: dict[str, Any]) -> bool:
-    """Downloaded, but the service will not put it in place by itself."""
-    tracked = _tracked(entry)
-    warned = str(entry.get("trackedDownloadStatus") or "").lower() in ("warning", "error")
-    return tracked == "importblocked" or (tracked.startswith("import") and warned)
-
-
-def _status(entries: list[dict[str, Any]]) -> str:
-    """How the copy's downloads are getting on, the worst that is still coming first: "failed"
-    only where none of them is still coming."""
-    coming = [e for e in entries if not _failed(e)]
-    if not coming:
-        return "failed"
-    if any(_stuck(e) for e in coming):
-        return "stuck"
-    if any(_tracked(e).startswith("import") for e in coming):
-        return "importing"
-    return "downloading"
-
-
-def _progress(entries: list[dict[str, Any]]) -> int | None:
-    size = sum(e.get("size") or 0 for e in entries)
-    left = sum(e.get("sizeleft") or 0 for e in entries)
-    # Still in the queue, so not yet in place: never 100, even with every byte in.
-    return min(99, clamp_progress(size, left)) if size > 0 else None
-
-
-def _minutes_left(entries: list[dict[str, Any]]) -> int | None:
-    """The longest time left the queue gives, in whole minutes; its form is "[d.]hh:mm:ss".
-
-    A zero is Sonarr having no rate to reckon by yet, not a download about to finish.
-    """
-    longest = None
-    for entry in entries:
-        left = entry.get("timeleft")
-        if not isinstance(left, str):
-            continue
-        seconds = timeleft_seconds(left)
-        if seconds is None or seconds <= 0:
-            continue
-        longest = seconds if longest is None else max(longest, seconds)
-    return None if longest is None else round(longest / 60)
+    return _Target("sonarr", ids.title, key, season, episode_id)
 
 
 def _asked_at(copy: Asked) -> datetime | None:
@@ -378,19 +231,6 @@ def _nothing_read(copy: Asked) -> None:
     return None
 
 
-def _arr_read(
-    queue: list[dict[str, Any]] | None, copy: Asked
-) -> tuple[str, int | None, int | None] | None:
-    entries = _ours(queue, copy)
-    if not entries:
-        return None
-    status = _status(entries)
-    if status == "failed":
-        return status, None, None
-    coming = [e for e in entries if not _failed(e)]
-    return status, _progress(coming), _minutes_left(coming) if status == "downloading" else None
-
-
 def _engine_reader(
     conn: sqlite3.Connection, engine: Engine, item: PlexItem, asked: list[Asked]
 ) -> _Read:
@@ -400,7 +240,7 @@ def _engine_reader(
     its queue."""
     try:
         target = _engine_target(conn, engine, item)
-        if target is None or target.key is None:
+        if target is None:
             return _nothing_read
         key = target.key
         ids = engine.ids_of(key)
@@ -418,6 +258,8 @@ def _engine_reader(
         logger.warning("watch.languages: the download engine could not be read", exc_info=True)
         return _nothing_read
     episodes = {row_id: ref for ref, row_id in ids.episodes.items()}
+    space = Space(conn, engine)
+    from mediaman.domain.engine.decide import search_state
 
     def read(copy: Asked) -> tuple[str, int | None, int | None] | None:
         if copy.arr_id != ids.title:
@@ -433,8 +275,12 @@ def _engine_reader(
 
         entries = [q for q in queue if ours(q.episodes)]
         if entries:
-            if any(q.status is QueueStatus.NEEDS_ATTENTION for q in entries):
+            held = [q for q in entries if q.status is QueueStatus.NEEDS_ATTENTION]
+            # One that waits for room on its way is not stuck.
+            if not all(q.attention == NO_ROOM and space.waits(q.key, q.title, q.ref) for q in held):
                 return "stuck", _engine_progress(entries), None
+            if held:
+                return "waiting_for_space", _engine_progress(entries), None
             if any(q.status is QueueStatus.IMPORTING for q in entries):
                 return "importing", _engine_progress(entries), None
             left = [q.seconds_left for q in entries if q.seconds_left]
@@ -470,68 +316,48 @@ def _engine_progress(entries: list[Any]) -> int | None:
     return min(99, clamp_progress(size, left)) if size > 0 else None
 
 
-#: Said where the engine is off but the rows kept from before it still hold its ids, as after a
-#: rollback that has not yet been turned back: Sonarr's and Radarr's ids would name other titles.
-ROLLED_BACK = (
-    "The download list is being moved back to Sonarr and Radarr. Nothing changed. Try again"
-    " shortly."
-)
-
-
-def _engine_or_refusal(conn: sqlite3.Connection) -> Engine | Response | None:
-    """None: Sonarr or Radarr answer, as before the engine. The engine where it is on; the
-    refusal to send while it is starting, while the copies kept from before it are not yet
-    moved over to its ids, or while it is off but they still hold its ids."""
+def _engine_or_refusal(conn: sqlite3.Connection) -> Engine | Response:
+    """The download engine; else the refusal to send while downloads are off or it is starting,
+    or while the copies kept from before it are not yet moved over to its ids."""
     try:
-        engine = arr_or_engine.engine_or_none()
+        engine = current.engine()
     except EngineUnavailable as exc:
         return respond_err("engine_starting", status=503, message=str(exc))
-    if engine is not None and not swaps.engine_ready(conn):
+    if not swaps.engine_ready(conn):
         return respond_err("not_ready", status=409, message=swaps.NOT_READY)
-    if engine is None and swaps.engine_ready(conn):
-        return respond_err("not_ready", status=409, message=ROLLED_BACK)
     return engine
 
 
-def _reader(
-    request: Request, conn: sqlite3.Connection, item: PlexItem, asked: list[Asked]
-) -> _Read:
-    """How each copy of *asked* is getting on, as the side that fetches them says."""
+def _reader(conn: sqlite3.Connection, item: PlexItem, asked: list[Asked]) -> _Read:
+    """How each copy of *asked* is getting on, as the download engine says."""
     if not asked:
         return _nothing_read
     engine = _engine_or_refusal(conn)
     if isinstance(engine, Response):
         return _nothing_read
-    if engine is None:
-        return partial(_arr_read, _queue(_client(request, conn, item)))
     return _engine_reader(conn, engine, item, asked)
 
 
 def _copies(
-    request: Request,
     conn: sqlite3.Connection,
     username: str,
     item: PlexItem,
     audio: list[Track],
 ) -> list[dict[str, object]]:
     """The copies asked for of the item, as they are getting on; each settled as it is found
-    in Plex with its language, or without it. While a rollback has not yet turned the ids back,
-    the rows are shown as stored and none is settled: the service that would tell is not asked."""
+    in Plex with its language, or without it."""
     asked = language_copies.for_item(conn, item.rating_key, item.parent_rating_key)
     if not asked:
         return []
-    held = not arr_or_engine.engine_on() and swaps.engine_ready(conn)
     have = _audio_languages(audio)
     part = item.media.part_id if item.media else None
     minutes: dict[int, int | None] = {}
-    # One item, one service: its queue is read once for all the copies asked for.
-    read = _reader(request, conn, item, [] if held else [c for c in asked if c.state == "asked"])
+    # The engine is read once for all the copies asked for of the item.
+    read = _reader(conn, item, [c for c in asked if c.state == "asked"])
     shown: list[dict[str, object]] = []
     for copy in asked:
         status, progress = "lacks", None
-        if copy.state == "asked" and held:
-            status = "waiting"
-        elif copy.state == "asked":
+        if copy.state == "asked":
             got = read(copy)
             # Only a file of this item's that changed since the ask tells how the copy came.
             changed = part is not None and copy.parts.get(item.rating_key) not in (None, part)
@@ -596,11 +422,8 @@ def get_languages(
         return title
     item, audio, subtitles = title
     defaults = track_choices.get_defaults(conn, username)
-    # Named in the page's words where the engine, not Sonarr or Radarr, fetches the copies.
-    service = {"service": "mediaman"} if arr_or_engine.engine_on() else {}
     return respond_ok(
         {
-            **service,
             "kind": item.type,
             "season": item.parent_index,
             "languages": _language_list(),
@@ -609,7 +432,7 @@ def get_languages(
             "household_subtitles": track_choices.household_languages(conn, "subtitle"),
             "household_audio": track_choices.household_languages(conn, "audio"),
             "have": _have(item, audio),
-            "copies": _copies(request, conn, username, item, audio),
+            "copies": _copies(conn, username, item, audio),
         }
     )
 
@@ -681,18 +504,6 @@ def add_subtitle(
     return respond_ok({"subtitle": subtitle})
 
 
-def _copy(copy: Copy, have: list[str]) -> dict[str, object]:
-    return {
-        "languages": list(copy.languages),
-        "quality": copy.quality,
-        "size_bytes": copy.size_bytes,
-        "age_days": copy.age_days,
-        "indexer": copy.indexer,
-        "season_pack": copy.season_pack,
-        "loses": [code for code in have if code not in copy.languages],
-    }
-
-
 def _release_shown(release: Release, have: list[str]) -> dict[str, object]:
     languages = audio_languages(release)
     return {
@@ -723,7 +534,7 @@ def _copy_title(
     return item, audio, wanted
 
 
-#: Said where the engine is on and could not be asked.
+#: Said where the engine could not be asked.
 _ENGINE_UNREACHABLE = (
     "The download engine couldn’t search just now. Nothing was asked for; try again in a moment."
 )
@@ -760,26 +571,6 @@ def _engine_title(
     return item, audio, target, wanted
 
 
-def _arr_title(
-    request: Request, conn: sqlite3.Connection, rating_key: str, language: str, scope: str
-) -> tuple[PlexItem, list[Track], ArrClient, _Target, Scope] | Response:
-    title = _copy_title(request, conn, rating_key, language, scope)
-    if isinstance(title, Response):
-        return title
-    item, audio, wanted = title
-    client = _client(request, conn, item)
-    if client is None:
-        return respond_err("not_set_up", status=503)
-    try:
-        target = _target(conn, client, item)
-    except _ARR_FAILURES:
-        logger.warning("watch.languages: the service could not be read", exc_info=True)
-        return respond_err("unreachable", status=502)
-    if target is None:
-        return respond_err("not_in_arr", status=404)
-    return item, audio, client, target, wanted
-
-
 @router.get("/api/watch/languages/{rating_key}/audio")
 def search_copies(
     request: Request,
@@ -788,7 +579,7 @@ def search_copies(
     scope: Scope,
     username: str = Depends(get_current_user),
 ) -> Response:
-    """The copies of the episode, its season or the movie that Sonarr or Radarr find with
+    """The copies of the episode, its season or the movie that the download engine finds with
     *language* among their audio, best first, and what each would lose of what plays now."""
     if not _COPY_SEARCH_LIMITER.check(username):
         return rate_limited(refusal(_COPY_SEARCH_LIMITER, username))
@@ -796,45 +587,10 @@ def search_copies(
     engine = _engine_or_refusal(conn)
     if isinstance(engine, Response):
         return engine
-    if engine is not None:
-        return _search_engine(request, conn, engine, username, rating_key, language, scope)
-    title = _arr_title(request, conn, rating_key, language, scope)
-    if isinstance(title, Response):
-        return title
-    item, audio, client, target, wanted = title
-    try:
-        releases = client.find_releases(**_search_ids(target, wanted))
-    except _ARR_FAILURES:
-        logger.warning("watch.languages: the release search failed", exc_info=True)
-        return respond_err("unreachable", status=502)
-    found = copies_with(releases, language)
-    _keep_found((username, rating_key, "audio", language, wanted), found)
-    have = _have(item, audio)
-    languages = have["languages"]
-    assert isinstance(languages, list)
-    return respond_ok(
-        {
-            "service": "Radarr" if target.service == "radarr" else "Sonarr",
-            "have": have,
-            "found": [_copy(c, languages) for c in found],
-        }
-    )
-
-
-def _search_engine(
-    request: Request,
-    conn: sqlite3.Connection,
-    engine: Engine,
-    username: str,
-    rating_key: str,
-    language: str,
-    scope: str,
-) -> Response:
     title = _engine_title(request, conn, engine, rating_key, language, scope)
     if isinstance(title, Response):
         return title
     item, audio, target, wanted = title
-    assert target.key is not None  # an engine target
     try:
         if wanted == "movie":
             releases = engine.search_releases(target.key)
@@ -850,34 +606,10 @@ def _search_engine(
     have = _have(item, audio)
     languages = have["languages"]
     assert isinstance(languages, list)
-    return respond_ok(
-        {
-            "service": "mediaman",
-            "have": have,
-            "found": [_release_shown(r, languages) for r in found],
-        }
-    )
+    return respond_ok({"have": have, "found": [_release_shown(r, languages) for r in found]})
 
 
-def _refused(exc: Exception) -> bool:
-    """Whether the grab surely did not happen: the service said no, or was never reached. A
-    late or broken answer may follow a grab the service did."""
-    if isinstance(exc, SafeHTTPError):
-        return 0 < exc.status_code < 500
-    if isinstance(exc, requests.ConnectTimeout):
-        return True
-    if isinstance(exc, requests.ConnectionError):
-        reason = getattr(exc.args[0], "reason", None) if exc.args else None
-        return isinstance(reason, NewConnectionError)
-    return False
-
-
-def _forget_failed(
-    conn: sqlite3.Connection,
-    item: PlexItem,
-    language: str,
-    reader: Callable[[list[Asked]], _Read],
-) -> None:
+def _forget_failed(conn: sqlite3.Connection, engine: Engine, item: PlexItem, language: str) -> None:
     """A copy in *language* whose downloads all failed no longer stands in the way of another."""
     asked = [
         c
@@ -886,7 +618,7 @@ def _forget_failed(
     ]
     if not asked:
         return
-    read = reader(asked)
+    read = _engine_reader(conn, engine, item, asked)
     for copy in asked:
         got = read(copy)
         if got is not None and got[0] == "failed":
@@ -906,55 +638,11 @@ def get_copy(
     engine = _engine_or_refusal(conn)
     if isinstance(engine, Response):
         return engine
-    if engine is not None:
-        return _get_engine(request, conn, engine, username, rating_key, body)
-    title = _arr_title(request, conn, rating_key, body.language, body.scope)
-    if isinstance(title, Response):
-        return title
-    item, audio, client, target, wanted = title
-    _forget_failed(conn, item, body.language, lambda asked: partial(_arr_read, _queue(client)))
-    if language_copies.asked_already(conn, item.rating_key, item.parent_rating_key, body.language):
-        return respond_err("already_asked", status=409)
-    key = (username, rating_key, "audio", body.language, wanted)
-    taken = _take_found(key, body.index)
-    if taken is None or not isinstance(taken[0], Copy):
-        return respond_err("search_again", status=409)
-    found, everything = taken
-    try:
-        parts = _parts(request, conn, item, wanted)
-    except PlexError:
-        _keep_found(key, everything)
-        logger.warning("watch.languages: Plex could not be read for the copy", exc_info=True)
-        return respond_err("unreachable", status=502)
-    try:
-        client.grab_release(found.guid, found.indexer_id)
-    except _ARR_FAILURES as exc:
-        if _refused(exc):
-            _keep_found(key, everything)
-            logger.warning("watch.languages: the copy could not be asked for", exc_info=True)
-            return respond_err("unreachable", status=502)
-        # The service had the ask but no answer came back in time, as when it is still fetching
-        # the release from the indexer: kept as asked, so it is followed and not asked for twice.
-        logger.warning("watch.languages: the copy was asked for without an answer", exc_info=True)
-    return _asked(
-        request, conn, username, item, audio, body, wanted, target, parts,
-        (found.languages, found.quality, found.size_bytes),
-    )  # fmt: skip
-
-
-def _get_engine(
-    request: Request,
-    conn: sqlite3.Connection,
-    engine: Engine,
-    username: str,
-    rating_key: str,
-    body: _GetCopy,
-) -> Response:
     title = _engine_title(request, conn, engine, rating_key, body.language, body.scope)
     if isinstance(title, Response):
         return title
     item, audio, target, wanted = title
-    _forget_failed(conn, item, body.language, partial(_engine_reader, conn, engine, item))
+    _forget_failed(conn, engine, item, body.language)
     if language_copies.asked_already(conn, item.rating_key, item.parent_rating_key, body.language):
         return respond_err("already_asked", status=409)
     key = (username, rating_key, "audio", body.language, wanted)
@@ -994,13 +682,12 @@ def _get_engine(
         logger.warning("watch.languages: the copy could not be asked for", exc_info=True)
         return respond_err("unreachable", status=502, message=_ENGINE_UNREACHABLE)
     return _asked(
-        request, conn, username, item, audio, body, wanted, target, parts,
+        conn, username, item, audio, body, wanted, target, parts,
         (audio_languages(found), found.quality, found.size_bytes),
     )  # fmt: skip
 
 
 def _asked(
-    request: Request,
     conn: sqlite3.Connection,
     username: str,
     item: PlexItem,
@@ -1051,5 +738,4 @@ def _asked(
             f"Asked for a copy of '{name}' with {LANGUAGES[body.language]} audio by {username}",
             actor=username,
         )
-    watch_catalog.invalidate()
-    return respond_ok({"copies": _copies(request, conn, username, item, audio)})
+    return respond_ok({"copies": _copies(conn, username, item, audio)})

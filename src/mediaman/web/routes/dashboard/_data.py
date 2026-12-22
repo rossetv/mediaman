@@ -1,7 +1,7 @@
 """What the storage meter and the panel's Storage tab show, and the notices over them.
 
-Figures come from `mediaman.domain.eviction.line`, so the meter, the panel, Settings and
-self-care all say the same Available. Reads of the database live in
+Figures come from `mediaman.domain.eviction.line`, so the meter, the panel and Settings
+all say the same Available. Reads of the database live in
 `mediaman.web.repository.dashboard`.
 """
 
@@ -18,11 +18,8 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from mediaman.domain.eviction.config import (
-    EvictionConfig,
-    can_fetch_again,
-    read_eviction_config,
-)
+from mediaman.domain.engine.gate import engine_mode
+from mediaman.domain.eviction.config import EvictionConfig, read_eviction_config
 from mediaman.domain.eviction.disks import (
     LibraryDisk,
     disk_name,
@@ -32,8 +29,10 @@ from mediaman.domain.eviction.line import GB, KINDS, Candidate, DiskFigures, Sto
 from mediaman.domain.eviction.playing import playing_now
 from mediaman.domain.library.activity import SAMPLER
 from mediaman.domain.library.activity.sources import PlexSession
+from mediaman.domain.media_actions.swap import held_apart
 from mediaman.platform.storage import get_aggregate_disk_usage
 from mediaman.platform.storage.disk_reads import media_root_reads
+from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.format import format_bytes
 from mediaman.shared.settings_reader import get_media_path as _get_media_path
 from mediaman.shared.settings_reader import plex_is_configured
@@ -73,6 +72,9 @@ _NOTICE_TABS = {
     "making_room": _BOTH_TABS,
     "waiting": _BOTH_TABS,
     "off": _BOTH_TABS,
+    "downloads_off": _BOTH_TABS,
+    "not_moved_in": _BOTH_TABS,
+    "held_file": _BOTH_TABS,
 }
 
 
@@ -96,8 +98,8 @@ def read_storage(conn: sqlite3.Connection, secret_key: str, cfg: EvictionConfig)
     the disks for too long."""
 
     def read() -> Storage:
-        # Downloads under way are not read from Radarr and Sonarr: this estimates, and they are
-        # read fresh at the moment anything is evicted.
+        # Downloads under way are not read here: this estimates, and they are read fresh at the
+        # moment anything is evicted.
         return available(conn, playing=playing_now(conn, _sessions(conn, secret_key)), cfg=cfg)
 
     try:
@@ -107,7 +109,10 @@ def read_storage(conn: sqlite3.Connection, secret_key: str, cfg: EvictionConfig)
 
 
 def _disk_state(figures: DiskFigures, notice: NoticeRow | None) -> str:
-    """What holds eviction on the disk: untrusted, stopped, limit, making_room, waiting or ok."""
+    """What holds eviction on the disk: downloads_off, not_moved_in, untrusted, stopped, limit,
+    making_room, waiting or ok."""
+    if figures.held_by in ("downloads_off", "not_moved_in"):
+        return figures.held_by
     kind = notice.kind if notice else None
     # The notice outlives the disk's reading until the next pass clears it: it stays stopped.
     if not figures.disk.trusted or kind == "untrusted":
@@ -396,6 +401,7 @@ def _disk_notices(
                     disk=key,
                     title=title,
                     need_bytes=need,
+                    next_bytes=n.next_bytes if n else None,
                     allow_bytes=cfg.daily_limit_gb * GB,
                     allow_gb=cfg.daily_limit_gb,
                 )
@@ -425,26 +431,36 @@ def _notices(
     cfg: EvictionConfig,
     rows: Sequence[NoticeRow],
 ) -> list[dict[str, Any]]:
-    out = _disk_notices(conn, st, cfg, rows) if st else []
-    if st and cfg.mode != "off" and (libraries := libraries_without_folder(conn)):
-        out.append(_notice_dict("no_folder", libraries=libraries))
-    for n in rows:
-        if n.kind == "cannot_tell":
-            out.append(_notice_dict("cannot_tell", title=n.for_title, detail=n.detail))
-    has_arr = can_fetch_again(conn)
-    if cfg.mode == "off":
-        out.append(_notice_dict("off", no_arr=not has_arr))
-    if not has_arr and cfg.mode != "off":
-        out.append(_notice_dict("no_arr"))
+    if cfg.mode != "off" and engine_mode() != "on":
+        # Nothing is evicted, so what a pass last said of the disks no longer holds.
+        out = [_notice_dict("downloads_off")]
+    elif library_still_in_arr(conn):
+        out = [_notice_dict("not_moved_in")]
+    else:
+        out = _disk_notices(conn, st, cfg, rows) if st else []
+        if st and cfg.mode != "off" and (libraries := libraries_without_folder(conn)):
+            out.append(_notice_dict("no_folder", libraries=libraries))
+        for n in rows:
+            if n.kind == "cannot_tell":
+                out.append(_notice_dict("cannot_tell", title=n.for_title, detail=n.detail))
+        if cfg.mode == "off":
+            out.append(_notice_dict("off"))
+    if held := held_apart(conn):
+        out.append(_notice_dict("held_file", files=[{"title": t, "path": p} for t, p in held]))
     if read_meta(conn, "upgrade_notice") == "pending":
         out.append(_notice_dict("upgrade", called_off=fetch_deletions_called_off(conn)))
     return out
 
 
 def _foot(cfg: EvictionConfig, states: dict[str, str], names: dict[str, str]) -> dict[str, Any]:
-    """What the panel's foot says first: off, a disk stopped or held, a download waiting, else idle."""
+    """What the panel's foot says first: off, downloads off, the library not moved in, a disk
+    stopped or held, a download waiting, else idle."""
     if cfg.mode == "off":
         return {"state": "off", "disk": None}
+    if engine_mode() != "on":
+        return {"state": "downloads_off", "disk": None}
+    if "not_moved_in" in states.values():
+        return {"state": "not_moved_in", "disk": None}
     for wanted, name in (
         (("untrusted", "stopped"), "stopped"),
         (("limit",), "limit"),

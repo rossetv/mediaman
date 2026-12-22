@@ -552,9 +552,9 @@
   var STATES = {
     downloading: 'Downloading', queued: 'Queued', searching: 'Looking for a copy', stuck: 'Looking for a copy',
     needs_attention: 'Needs attention', in_library: 'Arriving soon', partial: 'Partly downloaded',
-    finding_copy: 'Finding another copy', asked: 'Asked for', importing: 'Importing', wanted: 'Wanted',
+    asked: 'Asked for', importing: 'Importing', wanted: 'Wanted', waiting_for_space: 'Waiting for space',
   };
-  var COMING = { downloading: 1, queued: 1, needs_attention: 1, finding_copy: 1, stuck: 1, asked: 1, searching: 1, importing: 1, wanted: 1 };
+  var COMING = { downloading: 1, queued: 1, needs_attention: 1, stuck: 1, asked: 1, searching: 1, importing: 1, wanted: 1, waiting_for_space: 1 };
   function stateOf(dl) {
     var said = STATES[dl.state] || 'On its way';
     if (dl.state !== 'downloading' || typeof dl.pct !== 'number') return said;
@@ -599,7 +599,7 @@
 
   /* ── what was evicted, and its way back ── */
 
-  // arriving: Radarr or Sonarr has the file and Plex is yet to list it.
+  // arriving: the file is downloaded and Plex is yet to list it.
   var BACK_SAYS = { evicted: '', queued: 'Queued', downloading: 'Downloading', arriving: 'Almost ready', ready: '' };
 
   /* How much of it is back, from 0 to 1. */
@@ -1250,7 +1250,6 @@
     if (status === 409 && NO_VIEWER[got.error]) return null;
     if (status === 200 && outcome === 'already_asked') return { state: 'Already asked for', words: sentence || title + ' was asked for already.' };
     if (status === 200) return { state: 'Asked for', words: sentence || title + ' is asked for. It shows in Downloads on Home.' };
-    if (outcome === 'downloads_off') return { words: 'Downloads are off for this show. Ask an admin to turn them on.' };
     if (outcome === 'already_downloading') return { state: 'Already downloading', words: title + ' is downloading already.' };
     if (outcome === 'already_asked' || (!outcome && (status === 409 || (status === 429 && got.duplicate)))) {
       return { state: 'Already asked for', words: title + ' was asked for already.' };

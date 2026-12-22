@@ -13,6 +13,8 @@ from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.reauth import grant_recent_reauth, revoke_reauth
 from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.engine import current
+from mediaman.domain.engine.importing import disks
 from mediaman.domain.engine.migrate import service
 from mediaman.domain.setup import adopt_run
 from mediaman.platform.db import connection, write_transaction
@@ -20,6 +22,7 @@ from mediaman.platform.rate_limit import RateLimiter
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes import setup as setup_routes
 from mediaman.web.routes import setup_import
+from tests.helpers.factories import insert_settings
 from tests.unit.domain.engine.migrate.test_service import FakeRadarr, FakeSonarr
 
 SONARR_KEY = "sonarr-key-setup-import-5d1e"
@@ -416,6 +419,23 @@ def test_adopting_from_plex_prepares_the_choices_then_records_the_answer(
     assert _setting(conn, "setup_source") == "plex"
 
 
+def test_an_empty_disk_set_up_from_plex_counts_as_mounted_without_a_restart(
+    client_for, plex_set_up, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(disks, "is_own_mount", lambda path: True)
+    summary = {"series": 0, "movies": 0, "wanted": 0, "skipped": [], "skipped_total": 0}
+    monkeypatch.setattr(adopt_run, "run", lambda conn, plex, tmdb, progress: summary)
+    (tmp_path / "films").mkdir()
+    choice = {"plex_library": "1", "kind": "movie", "folder": str(tmp_path / "films")}
+    client = client_for()
+
+    resp = client.post("/api/setup/import/plex", json={"choices": [choice]})
+    _until(_job(resp.json()["id"]), "done")
+
+    assert (tmp_path / "films" / ".mediaman-root").is_file()
+
+
 def test_a_plex_choice_the_engine_would_refuse_ends_the_job_in_its_words_and_frees_the_slot(
     client_for, conn, plex_set_up, tmp_path
 ):
@@ -746,6 +766,53 @@ def _finish_setup(conn: sqlite3.Connection) -> None:
         " VALUES ('setup_finished', 'true', 0, '2026')"
     )
     conn.commit()
+
+
+def test_starting_empty_with_folders_leaves_libraries_that_can_download(client_for, conn, tmp_path):
+    client = client_for()
+    choice = {"plex_library": "1", "kind": "movie", "folder": str(tmp_path)}
+
+    assert client.post("/api/setup/import/empty", json={"choices": [choice]}).status_code == 204
+
+    library = conn.execute(
+        "SELECT r.path, p.kind FROM engine_library_settings s"
+        " JOIN engine_root_folders r ON r.id = s.root_folder_id"
+        " JOIN engine_quality_profiles p ON p.id = s.profile_id"
+    ).fetchone()
+    assert tuple(library) == (str(tmp_path), "movie")
+    assert conn.execute("SELECT COUNT(*) FROM engine_movies").fetchone()[0] == 0
+
+
+def test_starting_empty_with_a_folder_mediaman_cannot_see_is_not_recorded(
+    client_for, conn, tmp_path
+):
+    choice = {"plex_library": "1", "kind": "movie", "folder": str(tmp_path / "gone")}
+
+    resp = client_for().post("/api/setup/import/empty", json={"choices": [choice]})
+
+    assert resp.json()["error"] == "bad_choice"
+    assert _setting(conn, "setup_source") is None
+
+
+def test_an_install_still_on_the_apps_can_move_in_after_setup_has_finished(
+    client_for, conn, monkeypatch
+):
+    monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 1})
+    monkeypatch.setattr(service, "apply", lambda *a, **_: {"series": 1})
+    carried = []
+    monkeypatch.setattr(current, "carry_over", lambda: carried.append(True))
+    _finish_setup(conn)
+    insert_settings(conn, sonarr_url="http://sonarr", sonarr_api_key="k")
+    client = client_for()
+
+    job_id = _start_arr(client)
+    _until(_job(job_id), "ready")
+    applied = client.post(f"/api/setup/import/{job_id}/apply")
+
+    assert applied.status_code == 202
+    _until(_job(job_id), "done")
+    assert carried == [True]
+    assert client.post("/api/setup/import/empty").json()["error"] == "setup_done"
 
 
 @pytest.mark.parametrize("which", range(5))

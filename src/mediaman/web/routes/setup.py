@@ -270,6 +270,8 @@ def _render(request: Request, step: str, single: bool, status: int = 200) -> Res
             "step": step,
             "steps": PAGE_STEPS,
             "single": single,
+            # After setup only the move from Sonarr and Radarr can still start.
+            "move_only": read_progress(get_db())["finished"],
             # A step on its own goes back to the page that opened it.
             "back": ("/", "Watch") if from_watch else ("/settings/overview", "Overview"),
         },

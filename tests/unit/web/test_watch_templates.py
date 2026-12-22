@@ -1180,3 +1180,16 @@ def test_a_library_poster_is_asked_for_at_card_size_for_the_screen_and_a_sized_o
 def test_an_evicted_card_writes_no_style_the_page_s_policy_would_refuse() -> None:
     for step, pct in (("evicted", None), ("downloading", 42), ("ready", None)):
         assert " style=" not in _grid(_evicted(step, pct))
+
+
+@pytest.mark.parametrize(
+    ("state", "pct", "said"),
+    [
+        ("waiting_for_space", None, "Waiting for space"),
+        ("downloading", 100, "Importing"),
+    ],
+)
+def test_a_card_the_server_draws_words_a_download_as_the_script_s_does(state, pct, said) -> None:
+    badge = _grid(_evicted(state, pct)).split("watch-badge--state", 1)[1].split("</span>", 1)[0]
+
+    assert badge.endswith(f"</svg>{said}")

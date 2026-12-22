@@ -7,14 +7,18 @@ import gc
 import sqlite3
 import threading
 import time
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import TitleKey
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library.scanner import scheduler as _sched_module
 from mediaman.domain.library.scanner.scheduler import start_scheduler, stop_scheduler
 from mediaman.platform.db import init_db
+from tests.helpers.factories import insert_download_notification, insert_settings
 
 
 @pytest.fixture(autouse=True)
@@ -61,11 +65,8 @@ def test_start_scheduler_registers_fixed_background_jobs(mock_cls):
     start_scheduler(scan_fn=lambda: None, secret_key="test")
 
     job_ids = [c.kwargs.get("id") for c in mock_instance.add_job.call_args_list]
-    assert "cleanup_recent_downloads" in job_ids
-    assert "trigger_pending_searches" in job_ids
     assert "fill_title_meta" in job_ids
     assert "activity_sample" in job_ids
-    assert "arr_self_care" in job_ids
 
 
 @patch("apscheduler.schedulers.background.BackgroundScheduler")
@@ -436,42 +437,10 @@ def test_the_ratings_warm_runs_with_a_job_connection_while_the_scheduler_runs(mo
 
 
 @patch("apscheduler.schedulers.background.BackgroundScheduler")
-def test_the_hourly_searches_first_run_minutes_after_a_start_not_an_hour(mock_cls):
-    from datetime import UTC, datetime, timedelta
-
-    mock_instance = MagicMock()
-    mock_cls.return_value = mock_instance
-    start_scheduler(scan_fn=lambda: None, secret_key="test")
-    (call,) = [
-        c
-        for c in mock_instance.add_job.call_args_list
-        if c.kwargs.get("id") == "trigger_pending_searches"
-    ]
-    first = call.kwargs["next_run_time"] - datetime.now(UTC)
-    assert timedelta(minutes=1) < first <= timedelta(minutes=3)
-    assert call.kwargs["max_instances"] == 1 and call.kwargs["coalesce"] is True
-
-
-@patch("apscheduler.schedulers.background.BackgroundScheduler")
-def test_the_search_throttle_reaper_first_runs_minutes_after_a_start_not_a_day(mock_cls):
-    from datetime import UTC, datetime, timedelta
-
-    mock_instance = MagicMock()
-    mock_cls.return_value = mock_instance
-    start_scheduler(scan_fn=lambda: None, secret_key="test")
-    (call,) = [
-        c
-        for c in mock_instance.add_job.call_args_list
-        if c.kwargs.get("id") == "reconcile_stranded_throttle"
-    ]
-    assert call.kwargs["next_run_time"] - datetime.now(UTC) <= timedelta(minutes=3)
-
-
-@patch("apscheduler.schedulers.background.BackgroundScheduler")
 def test_swaps_are_looked_at_again_daily_from_an_hour_after_a_start(mock_cls, monkeypatch):
     from datetime import UTC, datetime, timedelta
 
-    from mediaman.domain.acquisition import swap
+    from mediaman.domain.media_actions import swap
 
     mock_instance = MagicMock()
     mock_cls.return_value = mock_instance
@@ -706,3 +675,38 @@ def test_the_activity_history_is_sampled_every_minute_and_every_step_while_the_t
 
 def _live_job():
     return _sched_module._scheduler.get_job("activity_sample")
+
+
+@patch("apscheduler.schedulers.background.BackgroundScheduler")
+def test_the_scheduled_job_mails_those_waiting_on_a_title_still_searched_for(
+    mock_cls, monkeypatch, tmp_path
+):
+    conn = init_db(str(tmp_path / "mm.db"))
+    insert_settings(
+        conn,
+        mailgun_domain="test.example.com",
+        mailgun_api_key="dummy-key",
+        mailgun_from_address="noreply@test.example.com",
+    )
+    two_hours_ago = datetime.now(UTC) - timedelta(hours=2)
+    engine = FakeEngine(now=two_hours_ago)
+    engine.know_movie(42, "Dune", year=2021)
+    engine.add_title(TitleKey("movie", 42))
+    insert_download_notification(
+        conn,
+        email="a@example.com",
+        title="Dune",
+        tmdb_id=42,
+        created_at=two_hours_ago.isoformat(),
+    )
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [engine])
+    monkeypatch.setattr(_sched_module, "_open_db_for_job", lambda: conn)
+    mailgun = MagicMock()
+    monkeypatch.setattr("mediaman.domain.mail.mailgun.MailgunClient", lambda *a, **kw: mailgun)
+
+    start_scheduler(scan_fn=lambda: None, secret_key="x" * 64)
+    jobs = {c.kwargs.get("id"): c.args[0] for c in mock_cls.return_value.add_job.call_args_list}
+    jobs.get("mail_request_updates", lambda: None)()
+
+    assert [c.kwargs["to"] for c in mailgun.send.call_args_list] == ["a@example.com"]

@@ -95,12 +95,10 @@ const scenarios = {
       Paused: item('Paused', { state: 'queued', line: 'Paused' }),
       Looking: item('Looking', { state: 'searching' }),
       Stuck: item('Stuck', { state: 'stuck', line: 'next attempt in ~4h' }),
-      Finding: item('Finding', { state: 'finding_copy' }),
       Ready: ready('Ready'),
       Part: item('Part', { state: 'ready', line: 'Some episodes ready' }),
       Told: item('Told', { ...held, attention: why }),
       Viewer: item('Viewer', { ...held, attention: '' }),
-      Fixing: item('Fixing', { ...held, fixing: 'Finding another copy', attention: why }),
       Stopped: item('Stopped', { ...held, line: 'Stopped trying after 3 copies failed', attention: why }),
     };
     const lines = {};

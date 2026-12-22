@@ -1,74 +1,56 @@
-"""A Re-Download link for a deleted season, as a weekly mail carried it, fetches that season and
+"""A Re-Download link for an evicted season, as a weekly mail carried it, fetches that season and
 no other."""
 
 from __future__ import annotations
 
-from datetime import timedelta
-from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.domain.acquisition.base import SearchUnanswered
-from mediaman.domain.acquisition.spec import SONARR_SPEC
-from mediaman.domain.downloads.notifications import record_download_notification
-from mediaman.domain.eviction.config import read_eviction_config
-from mediaman.domain.library.metadata._plex_types import _season_to_item
-from mediaman.domain.library.scanner.arr_dates import ArrDateCache
-from mediaman.domain.library.scanner.fetch import PlexItemFetch
-from mediaman.domain.library.scanner.phases.upsert import upsert_item
-from mediaman.main import create_app
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.platform.crypto import generate_download_token, validate_poll_token
-from mediaman.platform.db import init_db, set_connection
-from mediaman.platform.http import SafeHTTPError
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.shared.time import now_utc
-from mediaman.web.repository.library_api import snapshot_media_for_delete
-from mediaman.web.routes.dashboard._lists import evicted_list
 from mediaman.web.routes.download import (
     reset_download_caches,
     reset_download_limiters,
     reset_used_tokens,
 )
+from mediaman.web.routes.download import router as download_router
 from tests.helpers.factories import insert_audit_log
-from tests.unit.web.test_redownload_errors import _OneTitleArr
+
+NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
+PAST = NOW.date() - timedelta(days=30)
+SHOW = TitleKey("tv", 60622)
+_TVDB = 269613
 
 
 @pytest.fixture(autouse=True)
-def _the_library_holds_every_title(monkeypatch):
-    """A title its service has the file of is in the library here, to be played."""
-    monkeypatch.setattr("mediaman.web.routes.download.status.library_title", lambda *a: "movie-1")
-    monkeypatch.setattr("mediaman.web.routes.download.confirm.library_title", lambda *a: "movie-1")
-
-
-_ROUTES = "mediaman.web.routes.download"
-_TMDB, _TVDB = 60622, 269613
-
-
-@pytest.fixture
-def client(db_path, secret_key):
-    conn = init_db(str(db_path))
-    set_connection(conn)
-    app = create_app()
-    app.state.config = MagicMock(secret_key=secret_key, data_dir=str(db_path.parent))
-    app.state.db = conn
+def engine(monkeypatch):
     reset_download_caches()
     reset_download_limiters()
     reset_used_tokens()
-    yield TestClient(app)
-    conn.close()
+    fake = FakeEngine(now=NOW)
+    fake.know_show(SHOW.tmdb_id, "Fargo", tvdb_id=_TVDB, seasons={0: [PAST], 1: [PAST], 2: [PAST]})
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [fake])
+    return fake
 
 
-def _delete_season(conn, number):
-    _record_deletion(conn, number, _TMDB, _TVDB)
+@pytest.fixture
+def client(app_factory, conn, templates_stub):
+    app = app_factory(download_router, conn=conn, state_extras={"templates": templates_stub})
+    return TestClient(app)
 
 
-def _record_deletion(conn, number, tmdb_id, tvdb_id):
+def _delete_season(conn, number: int, action: str = "evicted") -> int:
     audit_id = insert_audit_log(
         conn,
         media_item_id=f"gone{number}",
-        action="evicted",
+        action=action,
         detail="Evicted: Fargo",
         created_at=now_utc() - timedelta(days=1),
     )
@@ -76,395 +58,116 @@ def _record_deletion(conn, number, tmdb_id, tvdb_id):
         conn,
         audit_id,
         media_type="tv_season",
-        tmdb_id=tmdb_id,
-        tvdb_id=tvdb_id,
+        tmdb_id=SHOW.tmdb_id,
+        tvdb_id=_TVDB,
         season_number=number,
         title="Fargo",
     )
     conn.commit()
+    return audit_id
 
 
-def _scan_and_delete_season(conn, guids):
-    """Season 2 as Plex lists it, through the scan's upsert, then deleted with the ids it stored."""
-    show = SimpleNamespace(
-        ratingKey=10,
+def _link(secret_key: str, audit_id: int) -> str:
+    return "/download/" + generate_download_token(
+        email="a@example.com",
+        action="redownload",
         title="Fargo",
-        updatedAt=None,
-        thumb="/thumb",
-        guid="plex://show/5d9c",
-        guids=[SimpleNamespace(id=g) for g in guids],
-        genres=[],
-        studio=None,
-        librarySectionTitle="TV Shows",
+        media_type="tv",
+        tmdb_id=SHOW.tmdb_id,
+        recommendation_id=audit_id,
+        secret_key=secret_key,
     )
-    season = SimpleNamespace(ratingKey=12, index=2, addedAt=None, episodes=list)
-    fetched = PlexItemFetch(_season_to_item(show, season), "1", "tv_season", [])
-    with conn:
-        upsert_item(conn, fetched, ArrDateCache(), "tv_season")
-    gone = snapshot_media_for_delete(conn, "12")
-    with conn:
-        conn.execute("DELETE FROM media_items WHERE id = '12'")
-    _record_deletion(conn, gone.season_number, gone.tmdb_id, gone.tvdb_id)
 
 
-def _cards(conn, secret_key):
-    """Each deleted season's Re-Download link, by season, as a weekly mail already sent holds it:
-    the season's deletion named, so only that season is fetched."""
-    rows = conn.execute("SELECT audit_id, season_number, tmdb_id, title FROM deleted_media")
-    return {
-        r["season_number"]: "/download/"
-        + generate_download_token(
-            email="a@example.com",
-            action="redownload",
-            title=r["title"],
-            media_type="tv",
-            tmdb_id=r["tmdb_id"],
-            recommendation_id=r["audit_id"],
-            secret_key=secret_key,
-        )
-        for r in rows
-    }
+def _wanted(engine: FakeEngine) -> set[int]:
+    return {s.number for s in engine.states([SHOW])[SHOW].seasons if s.wanted}
 
 
-def _seasons_listed(conn, secret_key):
-    """The deleted seasons the app's evicted list still offers to download again."""
-    panel = evicted_list(conn, secret_key, read_eviction_config(conn), "alex")
-    return [i["redownload"]["season_number"] for g in panel["groups"] for i in g["items"]]
+@pytest.mark.parametrize("tracked", [False, True])
+def test_the_link_asks_for_that_season_alone_and_mails_for_it(
+    client, conn, secret_key, engine, tracked
+):
+    if tracked:
+        engine.add_title(SHOW, frozenset({1}))
+    resp = client.post(_link(secret_key, _delete_season(conn, 2)))
+
+    assert resp.status_code == 200
+    assert _wanted(engine) == ({1, 2} if tracked else {2})
+    assert resp.json()["message"].startswith("Added season 2 of 'Fargo'")
+    poll = validate_poll_token(resp.json()["poll_token"], secret_key)
+    assert poll is not None and poll["mid"] == "sonarr-season:2:Fargo"
+    row = conn.execute("SELECT season_number, tvdb_id FROM download_notifications").fetchone()
+    assert tuple(row) == (2, _TVDB)
 
 
-def _series(season_two, **extra):
-    full = {"episodeFileCount": 8, "episodeCount": 8, "previousAiring": "2026"}
-    return {
-        "id": 3,
-        "tmdbId": _TMDB,
-        "tvdbId": _TVDB,
-        "title": "Fargo",
-        "monitored": True,
-        "statistics": {"episodeFileCount": 8},
-        "seasons": [{"seasonNumber": 1, "monitored": True, "statistics": full}, season_two],
-        **extra,
-    }
+def test_a_season_already_complete_is_already_there_and_frees_the_link(
+    client, conn, secret_key, engine
+):
+    engine.add_title(SHOW, frozenset({2}))
+    release = Release(
+        key=SHOW,
+        guid="s2",
+        indexer_id=1,
+        indexer="Indexer A",
+        name="Fargo.S02E01.1080p.WEB-DL-s2",
+        quality="WEBDL-1080p",
+        size_bytes=1_000,
+        age_days=2,
+        episodes=(EpisodeRef(2, 1),),
+    )
+    engine.offer(release)
+    engine.finish(engine.grab(release))
+    link = _link(secret_key, _delete_season(conn, 2))
 
-
-UNMONITORED = {"seasonNumber": 2, "monitored": False, "statistics": {}}
-MONITORED = {"seasonNumber": 2, "monitored": True, "statistics": {}}
-ON_DISK = {
-    "seasonNumber": 2,
-    "monitored": True,
-    "statistics": {"episodeFileCount": 8, "episodeCount": 8},
-}
-
-
-#: Three episodes left of eight: an unmonitored episode with no file is not counted.
-PART_LEFT = {
-    "seasonNumber": 2,
-    "monitored": False,
-    "statistics": {"episodeFileCount": 3, "episodeCount": 3, "totalEpisodeCount": 8},
-}
-
-
-def _sonarr(series):
-    sonarr = MagicMock()
-    sonarr.get_series_by_tvdb.return_value = series
-    sonarr.get_series.return_value = [series] if series else []
-    sonarr.get_queue.return_value = []
-    return sonarr
-
-
-def _post(client, url, sonarr):
-    with patch(f"{_ROUTES}.submit.build_sonarr_from_db", return_value=sonarr):
-        return client.post(url)
-
-
-class TestSubmit:
-    @pytest.fixture
-    def link(self, client, secret_key):
-        _delete_season(client.app.state.db, 1)
-        _delete_season(client.app.state.db, 2)
-        return _cards(client.app.state.db, secret_key)[2]
-
-    def test_a_season_of_a_show_sonarr_holds_is_re_monitored(self, client, link):
-        sonarr = _sonarr(_series(UNMONITORED))
-
-        resp = _post(client, link, sonarr)
-
-        assert resp.status_code == 200
-        sonarr.remonitor_season.assert_called_once_with(3, 2)
-        sonarr.add_series.assert_not_called()
-        sonarr.add_series_with_seasons.assert_not_called()
-
-    def test_a_season_already_complete_is_already_there_and_frees_the_link(
-        self, client, link, secret_key
-    ):
-        sonarr = _sonarr(_series(ON_DISK))
-
-        resp = _post(client, link, sonarr)
-
+    for _ in range(2):
+        resp = client.post(link)
         assert resp.status_code == 409
-        assert "Season 2" in resp.json()["error"]
-        assert validate_poll_token(resp.json()["poll_token"], secret_key)["mid"] == (
-            "sonarr-season:2:Fargo"
-        )
-        sonarr.remonitor_season.assert_not_called()
-        assert _post(client, link, _sonarr(_series(UNMONITORED))).status_code == 200
-
-    def test_a_season_whose_add_landed_late_and_is_complete_by_the_retry_is_a_success(
-        self, client, link
-    ):
-        sonarr = _sonarr(None)
-        sonarr.add_series_with_seasons.side_effect = SafeHTTPError(0, "timeout", "sonarr/s")
-        assert _post(client, link, sonarr).status_code == 502
-        sonarr.get_series_by_tvdb.return_value = _series(ON_DISK)
-
-        assert _post(client, link, sonarr).status_code == 200
-        mails = client.app.state.db.execute("SELECT email FROM download_notifications").fetchall()
-        assert [m["email"] for m in mails] == ["a@example.com"]
-
-    def test_a_retry_after_the_email_went_out_re_monitors_and_asks_for_no_second_one(
-        self, client, link
-    ):
-        sonarr = _sonarr(None)
-        sonarr.add_series_with_seasons.side_effect = SafeHTTPError(0, "timeout", "sonarr/s")
-        assert _post(client, link, sonarr).status_code == 502
-        sonarr.get_series_by_tvdb.return_value = _series(PART_LEFT)
-        conn = client.app.state.db
-        with conn:
-            conn.execute("UPDATE download_notifications SET notified = 1")
-
-        assert _post(client, link, sonarr).status_code == 200
-        sonarr.remonitor_season.assert_called_once_with(3, 2)
-        mails = conn.execute("SELECT email FROM download_notifications").fetchall()
-        assert [m["email"] for m in mails] == ["a@example.com"]
-
-    @pytest.mark.parametrize(
-        ("series", "field", "said"),
-        [
-            (None, "message", "Added specials of 'Fargo'"),
-            (
-                _series({**ON_DISK, "seasonNumber": 0}),
-                "error",
-                "Specials of 'Fargo' already exist",
-            ),
-        ],
-    )
-    def test_season_0_is_answered_and_audited_as_specials(
-        self, client, secret_key, series, field, said
-    ):
-        conn = client.app.state.db
-        _delete_season(conn, 0)
-
-        resp = _post(client, _cards(conn, secret_key)[0], _sonarr(series))
-
-        assert said in resp.json()[field]
-        audits = conn.execute("SELECT detail FROM audit_log WHERE action = 're_downloaded'")
-        assert [a["detail"] for a in audits] == (
-            [] if series else ["Re-downloaded specials of 'Fargo' by a@example.com"]
-        )
-
-    def test_a_season_with_some_episodes_left_is_fetched(self, client, link):
-        sonarr = _sonarr(_series(PART_LEFT))
-
-        assert _post(client, link, sonarr).status_code == 200
-        sonarr.remonitor_season.assert_called_once_with(3, 2)
-
-    def test_a_show_sonarr_no_longer_holds_is_added_with_that_season_alone(self, client, link):
-        sonarr = _sonarr(None)
-
-        resp = _post(client, link, sonarr)
-
-        assert resp.status_code == 200
-        sonarr.add_series_with_seasons.assert_called_once_with(_TVDB, "Fargo", [2])
-        sonarr.add_series.assert_not_called()
-
-    def test_the_email_waits_for_the_season_and_only_it_leaves_the_evicted_list(
-        self, client, link, secret_key
-    ):
-        _post(client, link, _sonarr(_series(UNMONITORED)))
-
-        conn = client.app.state.db
-        note = conn.execute("SELECT tvdb_id, season_number FROM download_notifications").fetchone()
-        assert tuple(note) == (_TVDB, 2)
-        assert _seasons_listed(conn, secret_key) == [1]
-
-    @pytest.mark.parametrize("season_two", [UNMONITORED, MONITORED])
-    def test_a_failed_search_frees_the_link_and_takes_back_nothing_asked_for_since(
-        self, client, link, season_two
-    ):
-        sonarr = _sonarr(_series(season_two))
-        sonarr.remonitor_season.side_effect = [SafeHTTPError(409, "busy", "sonarr/c"), None]
-
-        assert _post(client, link, sonarr).status_code == 502
-        # Sonarr's own step put back what it changed; by now the season may be another's.
-        sonarr.unmonitor_season.assert_not_called()
-        assert _post(client, link, sonarr).status_code == 200
-
-    @pytest.mark.parametrize(("season_two", "after"), [(UNMONITORED, False), (MONITORED, True)])
-    def test_a_failed_search_puts_back_the_season_it_monitored(
-        self, client, link, season_two, after
-    ):
-        sonarr = _OneTitleArr(SONARR_SPEC, _series(season_two), SafeHTTPError(409, "busy", "s"))
-
-        assert _post(client, link, sonarr).status_code == 502
-        assert sonarr.entry["seasons"][1]["monitored"] is after
-
-    def test_a_season_whose_search_may_be_running_stays_monitored_and_the_link_is_free(
-        self, client, link
-    ):
-        sonarr = _sonarr(_series(UNMONITORED))
-        sonarr.remonitor_season.side_effect = [SearchUnanswered("no answer"), None]
-
-        assert _post(client, link, sonarr).status_code == 502
-        sonarr.unmonitor_season.assert_not_called()
-        assert _post(client, link, sonarr).status_code == 200
-
-    def test_a_held_show_with_no_id_is_a_502_never_added_again_and_frees_the_link(
-        self, client, link
-    ):
-        sonarr = _sonarr(_series(UNMONITORED, id=None))
-        sonarr.add_series_with_seasons.side_effect = SafeHTTPError(0, "timeout", "sonarr/s")
-
-        assert _post(client, link, sonarr).status_code == 502
-        sonarr.get_series_by_tvdb.return_value = _series(UNMONITORED)
-        assert _post(client, link, sonarr).status_code == 200
-        sonarr.add_series_with_seasons.assert_not_called()
-
-    def test_a_link_from_before_seasons_were_named_still_adds_the_show(self, client, secret_key):
-        _delete_season(client.app.state.db, 2)
-        token = generate_download_token(
-            email="a@example.com",
-            action="redownload",
-            title="Fargo",
-            media_type="tv",
-            tmdb_id=_TMDB,
-            recommendation_id=None,
-            secret_key=secret_key,
-        )
-        sonarr = _sonarr(None)
-        sonarr.lookup_by_tmdb_id.return_value = [{"tvdbId": _TVDB}]
-
-        assert _post(client, f"/download/{token}", sonarr).status_code == 200
-        sonarr.add_series.assert_called_once_with(_TVDB, "Fargo")
+        assert resp.json()["error"] == "Season 2 of 'Fargo' already exists"
 
 
-class TestScannedSeason:
-    """A season carries no TMDB id of its own; the link needs its show's."""
-
-    def test_the_link_of_a_scanned_season_fetches_that_season(self, client, secret_key):
-        conn = client.app.state.db
-        _scan_and_delete_season(conn, [f"tmdb://{_TMDB}", f"tvdb://{_TVDB}"])
-        sonarr = _sonarr(_series(UNMONITORED))
-
-        assert _post(client, _cards(conn, secret_key)[2], sonarr).status_code == 200
-        sonarr.remonitor_season.assert_called_once_with(3, 2)
-
-    def test_a_show_known_by_its_tmdb_id_alone_leaves_the_evicted_list_once_re_downloaded(
-        self, client, secret_key
-    ):
-        conn = client.app.state.db
-        _scan_and_delete_season(conn, [f"tmdb://{_TMDB}"])
-        _record_deletion(conn, 1, _TMDB, None)
-        link = _cards(conn, secret_key)[2]
-        sonarr = _sonarr(_series(UNMONITORED))
-        sonarr.lookup_by_tmdb_id.return_value = [{"tvdbId": _TVDB}]
-
-        assert _post(client, link, sonarr).status_code == 200
-
-        assert _seasons_listed(conn, secret_key) == [1]
+def test_season_0_is_answered_as_specials(client, conn, secret_key):
+    resp = client.post(_link(secret_key, _delete_season(conn, 0)))
+    assert resp.json()["message"].startswith("Added specials of 'Fargo'")
 
 
-class TestPage:
-    @pytest.mark.parametrize(
-        ("season_two", "state"),
-        [
-            (UNMONITORED, ""),
-            (PART_LEFT, ""),
-            (MONITORED, "queued"),
-            (ON_DISK, "in_library"),
-        ],
-    )
-    def test_it_goes_by_the_season_not_the_rest_of_the_show(
-        self, client, secret_key, season_two, state
-    ):
-        _delete_season(client.app.state.db, 2)
-        link = _cards(client.app.state.db, secret_key)[2]
-        with patch(
-            f"{_ROUTES}.confirm.build_sonarr_from_db", return_value=_sonarr(_series(season_two))
-        ):
-            page = client.get(link).text
-
-        assert f'"download_state": "{state}"' in page
-        assert ('"notify_by_email": true' in page) == (state != "queued")
-        assert ("Download season 2" in page) == (state == "")
-
-    def test_the_button_for_season_0_says_specials(self, client, secret_key):
-        _delete_season(client.app.state.db, 0)
-        link = _cards(client.app.state.db, secret_key)[0]
-        with patch(f"{_ROUTES}.confirm.build_sonarr_from_db", return_value=_sonarr(None)):
-            page = client.get(link).text
-
-        assert "Download specials" in page
-        assert "Season 0" not in page
-
-    def test_a_reopened_link_still_promises_the_season_s_email(self, client, secret_key):
-        _delete_season(client.app.state.db, 2)
-        link = _cards(client.app.state.db, secret_key)[2]
-        _post(client, link, _sonarr(_series(UNMONITORED)))
-        with patch(
-            f"{_ROUTES}.confirm.build_sonarr_from_db", return_value=_sonarr(_series(MONITORED))
-        ):
-            page = client.get(link).text
-
-        assert "send you a mail" in page
-
-    def test_a_season_the_person_asked_for_in_the_library_promises_its_email(
-        self, client, secret_key
-    ):
-        conn = client.app.state.db
-        _delete_season(conn, 2)
-        link = _cards(conn, secret_key)[2]
-        with conn:
-            record_download_notification(  # the library knows the show by its TVDB id alone
-                conn,
-                email="a@example.com",
-                title="Fargo",
-                media_type="tv",
-                service="sonarr",
-                tvdb_id=_TVDB,
-                season_number=2,
-            )
-        with patch(
-            f"{_ROUTES}.confirm.build_sonarr_from_db", return_value=_sonarr(_series(MONITORED))
-        ):
-            page = client.get(link).text
-
-        assert "send you a mail" in page
+def test_a_season_an_admin_deleted_cannot_be_fetched_by_the_link(client, conn, secret_key, engine):
+    resp = client.post(_link(secret_key, _delete_season(conn, 2, action="deleted")))
+    assert resp.status_code == 410
+    assert engine.states([SHOW]) == {}
 
 
-class TestProgress:
-    @pytest.mark.parametrize(
-        ("season_two", "state"), [(MONITORED, "searching"), (ON_DISK, "ready")]
-    )
-    def test_it_is_ready_when_the_season_is_not_when_another_one_is(
-        self, client, secret_key, season_two, state
-    ):
-        _delete_season(client.app.state.db, 2)
-        link = _cards(client.app.state.db, secret_key)[2]
-        poll_token = _post(client, link, _sonarr(_series(UNMONITORED))).json()["poll_token"]
-        sonarr = _sonarr(_series(season_two))
-        other_season = {
-            "series": {"tmdbId": _TMDB, "title": "Fargo"},
-            "episode": {"seasonNumber": 1, "episodeNumber": 1},
-            "size": 10,
-            "sizeleft": 5,
-            "status": "downloading",
-        }
-        sonarr.get_queue.return_value = [other_season]
+def test_the_page_reads_the_season_not_the_rest_of_the_show(client, conn, secret_key, engine):
+    engine.add_title(SHOW, frozenset({1}))
+    link = _link(secret_key, _delete_season(conn, 2))
 
-        assert validate_poll_token(poll_token, secret_key)["svc"] == "sonarr"
-        with patch(f"{_ROUTES}.status.build_sonarr_from_db", return_value=sonarr):
-            status = client.get(
-                "/api/download/status",
-                params={"service": "sonarr", "tmdb_id": _TMDB, "poll_token": poll_token},
-            ).json()
+    item = client.get(link).json()["item"]
 
-        assert status["state"] == state
+    assert (item["season_number"], item["download_state"]) == (2, None)
+
+
+def test_a_reopened_link_still_promises_the_season_s_email(client, conn, secret_key):
+    link = _link(secret_key, _delete_season(conn, 2))
+    client.post(link)
+
+    item = client.get(link).json()["item"]
+
+    assert (item["download_state"], item["notify_by_email"]) == ("queued", True)
+
+
+@pytest.mark.parametrize("files", [0, 1])
+def test_the_link_brings_back_episodes_somebody_stopped(client, conn, secret_key, engine, files):
+    engine.know_show(SHOW.tmdb_id, "Fargo", tvdb_id=_TVDB, seasons={2: [PAST, PAST]})
+    engine.add_title(SHOW, frozenset({2}))
+    if files:
+        release = Release(
+            SHOW, "s2e1", 1, "Indexer A", "Fargo.S02E01.1080p.WEB-DL", "WEBDL-1080p", 1_000, 2,
+            episodes=(EpisodeRef(2, 1),),
+        )  # fmt: skip
+        engine.offer(release)
+        engine.finish(engine.grab(release))
+    engine.set_episodes_wanted(SHOW, frozenset(EpisodeRef(2, n) for n in (1 + files, 2)), False)
+    link = _link(secret_key, _delete_season(conn, 2))
+
+    assert client.get(link).json()["item"]["download_state"] is None
+    assert client.post(link).status_code == 200
+    assert all(e.wanted for e in engine.episodes(SHOW, 2))

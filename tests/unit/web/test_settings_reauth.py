@@ -40,12 +40,7 @@ class TestSensitiveKeySetMembership:
         for key in (
             "plex_url",
             "plex_public_url",
-            "sonarr_url",
-            "sonarr_public_url",
-            "radarr_url",
-            "radarr_public_url",
-            "nzbget_url",
-            "nzbget_public_url",
+            "docker_proxy_url",
             "base_url",
         ):
             assert key in SENSITIVE_KEYS, f"URL {key!r} missing from SENSITIVE_KEYS"
@@ -105,10 +100,10 @@ class TestSensitiveSettingsRequireReauth:
 
         resp = client.put(
             "/api/settings",
-            json={"sonarr_url": "https://attacker.example.com"},
+            json={"docker_proxy_url": "https://attacker.example.com"},
         )
         assert resp.status_code == 403
-        row = conn.execute("SELECT value FROM settings WHERE key = 'sonarr_url'").fetchone()
+        row = conn.execute("SELECT value FROM settings WHERE key = 'docker_proxy_url'").fetchone()
         assert row is None
 
     def test_no_address_is_looked_up_for_a_save_without_reauth(
@@ -121,7 +116,7 @@ class TestSensitiveSettingsRequireReauth:
             return False
 
         monkeypatch.setattr("mediaman.web.routes.settings.core.is_safe_outbound_url", refuse)
-        body = {"sonarr_url": "https://sonarr.example.com"}
+        body = {"docker_proxy_url": "https://docker.example.com"}
         client = _client(app_factory, authed_client, conn, with_reauth=False)
         resp = client.put("/api/settings", json=body)
         assert (resp.status_code, resp.json()["error"]) == (403, "reauth_required")
@@ -130,7 +125,7 @@ class TestSensitiveSettingsRequireReauth:
         grant_recent_reauth(conn, client.cookies[HOST_SESSION_COOKIE], "admin")
         resp = client.put("/api/settings", json=body)
         assert (resp.status_code, resp.json()["error"]) == (400, "ssrf_blocked")
-        assert looked_up == [body["sonarr_url"]]
+        assert looked_up == [body["docker_proxy_url"]]
 
     def test_base_url_change_without_reauth_is_403(self, app_factory, authed_client, conn):
         client = _client(app_factory, authed_client, conn, with_reauth=False)

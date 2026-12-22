@@ -1,7 +1,7 @@
 /**
  * watch/languages.js — another language for a title, as views pushed inside the Audio & subtitles
  * chooser (watch/tracks.js): subtitles Plex finds and adds in seconds, or another copy of the
- * episode, its season or the film with the audio, which Sonarr or Radarr finds and downloads.
+ * episode, its season or the film with the audio, which mediaman finds and downloads.
  *
  * MM.languages.create(ctx) is made by the chooser for a title; ctx gives its state and its way of
  * pushing, going back and going home. It gives the rows under each of the menu's columns, the
@@ -11,7 +11,7 @@
  *   GET  /api/watch/languages/<key>                the languages, the household's, copies asked for
  *   GET  /api/watch/languages/<key>/subtitles      ?language: what Plex finds
  *   POST /api/watch/languages/<key>/subtitles      {language, index}: added, its track's id
- *   GET  /api/watch/languages/<key>/audio          ?language&scope: the copies Sonarr or Radarr find
+ *   GET  /api/watch/languages/<key>/audio          ?language&scope: the copies found
  *   POST /api/watch/languages/<key>/audio          {language, scope, index}: downloaded
  */
 (function (global) {
@@ -229,13 +229,11 @@
       return ' · about ' + window.MM.dom.minutes(m) + ' left';
     }
 
-    // The server names who fetches the copies where it is not Sonarr or Radarr.
-    function service() { return (info && info.service) || (episode() ? 'Sonarr' : 'Radarr'); }
-
     function statusText(c) {
       if (c.status === 'downloading') return 'On its way';
       if (c.status === 'importing') return 'Almost in · being put in place';
-      if (c.status === 'stuck') return 'Stuck · ' + service() + ' won’t put it in place';
+      if (c.status === 'stuck') return 'Stuck · mediaman won’t put it in place';
+      if (c.status === 'waiting_for_space') return window.MM.downloading.label.waiting_for_space;
       if (c.status === 'failed') return 'Didn’t download · look for another';
       if (c.status === 'lacks') return 'Came without it · look again';
       return 'Asked for · waiting to start';
@@ -918,8 +916,8 @@
         if (scope === 'episode') acts.push(['Look at the whole season', function () { segEl.querySelector('[data-scope="season"]').click(); }]);
         body.appendChild(emptyBox('i-magnifying-glass', 'No ' + shortName(code) + ' audio for ' + what(),
           scope === 'movie'
-            ? 'No release of this film that ' + found.service + ' would take has ' + shortName(code) + ' audio.'
-            : 'No release of ' + what() + ' that ' + found.service + ' would take has ' + shortName(code) + ' audio. mediaman can’t make a dub.', acts));
+            ? 'No release of this film that mediaman would take has ' + shortName(code) + ' audio.'
+            : 'No release of ' + what() + ' that mediaman would take has ' + shortName(code) + ' audio. mediaman can’t make a dub.', acts));
         said.textContent = 'No copies with ' + shortName(code) + ' audio.';
         if (code.length === 2) offerSubtitles();
       }
@@ -949,15 +947,11 @@
       function failed(err) {
         v.classList.add('lp-short');
         body.textContent = '';
-        var who = service();
-        var code2 = err && err.error;
-        var title = who + ' didn’t answer';
+        var title = 'mediaman didn’t answer';
         var line = 'Nothing was asked for and nothing changed. It may be busy; try again in a moment.';
         // The server's own words, where it gives them, say what went wrong in its terms.
         var told = err && err.status !== 429 && err.data && err.data.message;
         if (told) { title = 'Can’t look for a copy'; line = told; }
-        else if (code2 === 'not_in_arr') { title = 'This ' + thing() + ' isn’t in ' + who; line = 'A copy can only be found for what ' + who + ' has.'; }
-        else if (code2 === 'not_set_up') { title = who + ' isn’t set up'; line = 'Ask whoever runs mediaman to connect it in Settings.'; }
         else if (err && err.status === 429) { title = 'Too many searches just now'; line = MM.api.messageOf(err, 'Each one asks every indexer. Wait a minute, then look again.'); }
         var e = emptyBox('i-triangle-exclamation', title, line,
           [['Try again', function () { ctx.settle(search); }, true], ['Back', function () { ctx.back(); }]], 'lp-empty--error');
@@ -984,7 +978,7 @@
       li('i-download', 'Downloads ' + (sizeText(ver.size_bytes) || 'it') + (ver.indexer ? ' from ' + ver.indexer : '') + '. That takes minutes to hours.');
       li('i-play', 'What you have keeps playing until the new copy is in. Then it takes its place, for everyone here.');
       var gone = (ver.loses || []).map(shortName);
-      if (gone.length) li('i-triangle-exclamation', andList(gone) + ' audio goes with the old copy. ' + found.service + ' keeps one copy of each ' + thing() + '.', 'lp-warn');
+      if (gone.length) li('i-triangle-exclamation', andList(gone) + ' audio goes with the old copy. mediaman keeps one copy of each ' + thing() + '.', 'lp-warn');
       body.appendChild(ul);
       var note = el('p', 'lp-confirm-note');
       note.setAttribute('role', 'alert');
@@ -1018,7 +1012,7 @@
               ? 'That search is too old. Go back and look again.'
               : err && err.error === 'already_asked'
                 ? 'A copy with ' + shortName(code) + ' audio is already on its way for this ' + thing() + '.'
-              : MM.api.messageOf(err, found.service + ' didn’t take it. Nothing was asked for; try again in a moment.');
+              : MM.api.messageOf(err, 'mediaman didn’t take it. Nothing was asked for; try again in a moment.');
         });
       });
       acts.appendChild(no);

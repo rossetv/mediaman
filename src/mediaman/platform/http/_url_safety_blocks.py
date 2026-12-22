@@ -56,7 +56,7 @@ _BLOCKED_HOST_SUFFIXES = (".internal",)
 #: ``--add-host=host-gateway`` publish these names so a container can
 #: reach a service bound on the host (or the host's LAN). They are the
 #: standard, legitimate way a self-hosted mediaman in Docker reaches a
-#: Sonarr/Radarr/NZBGet on ``host.docker.internal:<port>``, so they are
+#: Plex or NZBGet on ``host.docker.internal:<port>``, so they are
 #: exempt from the ``.internal`` suffix block. The exemption is for the
 #: *hostname* rule only — the resolved address (the Docker gateway, an
 #: RFC1918 host) still goes through ``_ip_is_blocked``, so strict

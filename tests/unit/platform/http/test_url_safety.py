@@ -529,20 +529,18 @@ class TestAllowedOutboundHosts:
         assert "api.openai.com" in hosts
 
     def test_amazon_poster_cdns_are_pinned(self, settings_db):
-        """Radarr/Sonarr serve some posters from Amazon image hosts, so
-        both must be in the composed allowlist."""
+        """Some posters are served from Amazon image hosts, so both must be in
+        the composed allowlist."""
         hosts = allowed_outbound_hosts(settings_db)
         assert "m.media-amazon.com" in hosts
         assert "images.amazon.com" in hosts
 
     def test_configured_integration_urls_added_by_hostname(self, settings_db):
         insert_settings(settings_db, plex_url="http://plex.lan:32400/", updated_at="")
-        insert_settings(settings_db, radarr_url="https://radarr.example.com:7878/", updated_at="")
-        insert_settings(settings_db, sonarr_url="http://192.168.1.20:8989/", updated_at="")
+        insert_settings(settings_db, docker_proxy_url="http://192.168.1.20:2375/", updated_at="")
         insert_settings(settings_db, nzbget_url="http://nzb.lan:6789/", updated_at="")
         hosts = allowed_outbound_hosts(settings_db)
         assert "plex.lan" in hosts
-        assert "radarr.example.com" in hosts
         assert "192.168.1.20" in hosts
         assert "nzb.lan" in hosts
 
@@ -552,11 +550,10 @@ class TestAllowedOutboundHosts:
         assert hosts == PINNED_EXTERNAL_HOSTS
 
     def test_unparseable_url_is_silently_skipped(self, settings_db):
-        insert_settings(settings_db, radarr_url="not a url at all", updated_at="")
+        insert_settings(settings_db, nzbget_url="not a url at all", updated_at="")
         hosts = allowed_outbound_hosts(settings_db)
-        # The pinned externals still apply; the bogus radarr_url is dropped.
-        assert "radarr.example.com" not in hosts
-        assert hosts >= PINNED_EXTERNAL_HOSTS
+        # The bogus nzbget_url is dropped; the pinned externals still apply.
+        assert hosts == PINNED_EXTERNAL_HOSTS
 
 
 class TestIsSafeOutboundUrlAllowlist:

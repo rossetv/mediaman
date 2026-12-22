@@ -1,6 +1,8 @@
 """/api/watch/again: where each evicted film or season asked after is on its way back, in one
 request for them all, whatever else was evicted since."""
 
+# ruff: noqa: F811 - the arr fixture shared from test_watch_catalog_api is taken as an argument
+
 from __future__ import annotations
 
 from unittest.mock import MagicMock
@@ -8,14 +10,13 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.domain.acquisition.state import build_radarr_cache, build_sonarr_cache
 from mediaman.domain.auth.session_store import create_session
-from mediaman.domain.library.catalog import _arr
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.watch import library_row_api
 from tests.helpers.factories import insert_admin_user, insert_media_item, insert_settings
+from tests.unit.web.watch.test_watch_catalog_api import arr  # noqa: F401 - arr is a fixture
 
 
 def _evict(conn, key, title, *, tmdb_id=None, tvdb_id=None, season=None, action="evicted") -> None:
@@ -33,14 +34,11 @@ def _evict(conn, key, title, *, tmdb_id=None, tvdb_id=None, season=None, action=
 
 
 @pytest.fixture
-def client(app_factory, conn, monkeypatch):
+def client(app_factory, conn, arr):
     insert_settings(conn, plex_libraries='["1"]')
     insert_admin_user(conn, username="viewer", role="viewer")
-    caches = {**build_radarr_cache(None), **build_sonarr_cache(None)}
-    # Sonarr holds the show of TMDB id 55 under TVDB id 7.
-    caches["sonarr_series"] = {55: {"tvdbId": 7, "seasons": []}}
-    view = _arr.ArrView(caches)
-    monkeypatch.setattr(library_row_api.catalog, "arr_view", lambda *_a, **_k: view)
+    # The engine tracks the show of TMDB id 55 under TVDB id 7.
+    arr.show(55, tvdb_id=7)
     app = app_factory(library_row_api.router, conn=conn)
     c = TestClient(app)
     c.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "viewer"))
@@ -96,19 +94,12 @@ def test_nothing_asked_after_answers_nothing(client):
 
 
 @pytest.mark.parametrize(
-    ("status", "left", "step", "pct"),
-    [("queued", 100, "queued", None), ("downloading", 60, "downloading", 40)],
+    ("state", "step", "pct"), [("queued", "queued", None), ("downloading", "downloading", 40)]
 )
 def test_a_film_reads_queued_until_its_download_begins_as_downloads_says(
-    client, conn, monkeypatch, status, left, step, pct
+    client, conn, arr, state, step, pct
 ):
-    radarr = MagicMock()
-    radarr.get_movies.return_value = [{"tmdbId": 42, "monitored": True, "hasFile": False}]
-    radarr.get_queue.return_value = [
-        {"movie": {"tmdbId": 42}, "size": 100, "sizeleft": left, "status": status}
-    ]
-    view = _arr.ArrView({**build_radarr_cache(radarr), **build_sonarr_cache(None)})
-    monkeypatch.setattr(library_row_api.catalog, "arr_view", lambda *_a, **_k: view)
+    arr.movie(42, state, pct=40)
     _evict(conn, "10", "Lantern", tmdb_id=42)
 
     (title,) = client.get("/api/watch/again?movie=42").json()["titles"]
@@ -136,14 +127,10 @@ def test_a_title_an_admin_deleted_and_never_evicted_is_not_named(client, conn):
     assert client.get("/api/watch/again?movie=42").json()["titles"] == []
 
 
-def test_a_film_radarr_has_a_file_of_is_arriving_not_ready_while_the_library_lacks_it(
-    client, conn, monkeypatch
+def test_a_film_the_engine_has_a_file_of_is_arriving_not_ready_while_the_library_lacks_it(
+    client, conn, arr, monkeypatch
 ):
-    radarr = MagicMock()
-    radarr.get_movies.return_value = [{"tmdbId": 42, "monitored": True, "hasFile": True}]
-    radarr.get_queue.return_value = []
-    view = _arr.ArrView({**build_radarr_cache(radarr), **build_sonarr_cache(None)})
-    monkeypatch.setattr(library_row_api.catalog, "arr_view", lambda *_a, **_k: view)
+    arr.movie(42, "in_library")
     ahead = MagicMock()
     monkeypatch.setattr(library_row_api, "bring_library_sync_forward", ahead)
     _evict(conn, "10", "Lantern", tmdb_id=42)
@@ -164,8 +151,8 @@ def test_a_title_not_arriving_does_not_bring_the_library_sync_forward(client, co
     ahead.assert_not_called()
 
 
-def test_a_show_sonarr_s_cache_cannot_tie_to_a_tvdb_id_is_named_unresolved(client, conn):
-    # Show 55 maps to TVDB id 7 in the cache; show 56 is not in it, so nothing says it is back.
+def test_a_show_the_engine_cannot_tie_to_a_tvdb_id_is_named_unresolved(client, conn):
+    # Show 55 is tracked under TVDB id 7; show 56 is not tracked, so nothing says it is back.
     _evict(conn, "20", "Long Coast", tvdb_id=9, season=2)
 
     got = client.get("/api/watch/again?show=55,56&tvdb=9").json()
@@ -174,23 +161,11 @@ def test_a_show_sonarr_s_cache_cannot_tie_to_a_tvdb_id_is_named_unresolved(clien
     assert [(t["tvdb_id"], t["season"]) for t in got["titles"]] == [(9, 2)]
 
 
-@pytest.mark.parametrize(("held", "step"), [("queued", "queued"), ("downloading", "downloading")])
-def test_a_season_waiting_in_sonarr_s_queue_reads_queued_as_downloads_says(
-    client, conn, monkeypatch, held, step
-):
-    series = {
-        55: {
-            "id": 3,
-            "tvdbId": 7,
-            "monitored": True,
-            "seasons": [{"seasonNumber": 2, "monitored": True, "statistics": {"episodeCount": 8}}],
-        }
-    }
-    caches = {**build_radarr_cache(None), **build_sonarr_cache(None), "sonarr_series": series}
-    view = _arr.ArrView(caches, season_queue={(3, 2): held})
-    monkeypatch.setattr(library_row_api.catalog, "arr_view", lambda *_a, **_k: view)
+@pytest.mark.parametrize("state", ["queued", "downloading"])
+def test_a_season_waiting_in_the_queue_reads_queued_as_downloads_says(client, conn, arr, state):
+    arr.show(55, tvdb_id=7, seasons={2: state})
     _evict(conn, "20", "Long Coast", tvdb_id=7, season=2)
 
     (title,) = client.get("/api/watch/again?show=55&tvdb=7").json()["titles"]
 
-    assert title["step"] == step
+    assert title["step"] == state

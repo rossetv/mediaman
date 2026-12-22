@@ -8,6 +8,8 @@ from unittest.mock import patch
 
 import pytest
 
+from mediaman.domain.engine import current
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library.scanner import repository
 from mediaman.domain.library.scanner.deletions import DeletionExecutor
 from mediaman.platform.db import init_db
@@ -74,7 +76,13 @@ class TestTwoPhaseDelete:
     """Deletions must mark a 'deleting' status before the rm so a
     crash mid-way can be recovered by recover_stuck_deletions."""
 
-    def _insert_item(self, conn, item_id, file_path="/tmp/fake", size=1_000_000):
+    @pytest.fixture(autouse=True)
+    def _engine_on(self, monkeypatch):
+        """A delete needs the running engine."""
+        monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+        monkeypatch.setattr(current, "_published", [FakeEngine(now=datetime.now(UTC))])
+
+    def _insert_item(self, conn, item_id, file_path, size=1_000_000):
         insert_media_item(
             conn,
             id=item_id,
@@ -88,6 +96,13 @@ class TestTwoPhaseDelete:
             (json.dumps([{"path": file_path, "size": size}]), item_id),
         )
         conn.commit()
+
+    def _due_file(self, conn, monkeypatch, tmp_path, item_id):
+        """An item whose one file is on disk inside the delete folder."""
+        file = tmp_path / "film.mkv"
+        file.write_bytes(b"x")
+        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path))
+        self._insert_item(conn, item_id, file_path=str(file))
 
     def _insert_sched(self, conn, item_id, past, *, status="pending"):
         insert_scheduled_action(
@@ -105,12 +120,12 @@ class TestTwoPhaseDelete:
         conn,
         monkeypatch,
         freezer,
+        tmp_path,
     ):
         """Happy path: row flips through 'deleting' then is removed."""
         now = datetime.now(UTC)
         past = (now - timedelta(seconds=1)).isoformat()
-        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", "/tmp")
-        self._insert_item(conn, "d1")
+        self._due_file(conn, monkeypatch, tmp_path, "d1")
         self._insert_sched(conn, "d1", past)
 
         seen: dict[str, str | None] = {}
@@ -134,21 +149,22 @@ class TestTwoPhaseDelete:
         row = conn.execute("SELECT * FROM scheduled_actions WHERE media_item_id='d1'").fetchone()
         assert row is None
 
-    def test_rollback_on_value_error(self, conn, monkeypatch, freezer):
+    def test_rollback_on_value_error(self, conn, monkeypatch, freezer, tmp_path):
         """When the removal refuses, the marker must roll back to pending
         so a later run can retry."""
         now = datetime.now(UTC)
         past = (now - timedelta(seconds=1)).isoformat()
-        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", "/tmp")
-        self._insert_item(conn, "d2", file_path="/etc/passwd")
+        self._due_file(conn, monkeypatch, tmp_path, "d2")
         self._insert_sched(conn, "d2", past)
 
         with patch(
             "mediaman.domain.library.scanner.deletions.delete_tracked_files",
             side_effect=DeletionRefused("outside allowed roots"),
-        ):
+        ) as removal:
             executor = DeletionExecutor(conn=conn)
             executor.execute()
+
+        removal.assert_called_once()
 
         row = conn.execute(
             "SELECT delete_status FROM scheduled_actions WHERE media_item_id='d2'"

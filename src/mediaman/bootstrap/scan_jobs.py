@@ -34,7 +34,7 @@ class SchedulerStartupRefused(Exception):
 # Bounded wait at shutdown so a SIGTERM can't be wedged forever by a
 # long-running scan job. 30 s is comfortably longer than the
 # inter-request work each scan loop iteration performs (DB write +
-# Plex/Arr round-trips) but short enough that an orchestrator's normal
+# Plex round-trips) but short enough that an orchestrator's normal
 # 60–90 s grace window will never escalate to SIGKILL on a healthy
 # scheduler.
 _SHUTDOWN_TIMEOUT_SECONDS = 30
@@ -81,7 +81,7 @@ def _run_scheduled_scan(db_path: str | None, secret_key: str) -> None:
         return
 
     # Heartbeat worker keeps the lease alive while the scan itself is
-    # busy with disk + Plex + Arr round-trips. Uses its own connection
+    # busy with disk and Plex round-trips. Uses its own connection
     # so it never contends with the scan's writes for the SQLite write
     # lock.
     stop_heartbeat = threading.Event()
@@ -106,7 +106,7 @@ def _run_scheduled_scan(db_path: str | None, secret_key: str) -> None:
     heartbeat_thread = threading.Thread(target=_heartbeat_loop, name="scan-heartbeat", daemon=True)
     heartbeat_thread.start()
     try:
-        reconcile_before_scan(db_conn, secret_key)
+        reconcile_before_scan(db_conn)
         summary = run_scan_from_db(db_conn, secret_key)
         finish_scan_run(db_conn, run_id, *scan_end(summary))
     except Exception as exc:  # rationale: scheduler must survive a single bad row
@@ -176,7 +176,7 @@ def _recover_stuck_deletions_at_boot(conn: sqlite3.Connection) -> None:
     """Reconcile rows left in the 'deleting' state by a previous crash.
 
     Books nothing: a row whose removal finished goes back to pending, so the
-    next live pass books it and unmonitors it in Radarr/Sonarr.
+    next live pass books it.
 
     Best-effort and safe even if no scan runs this boot. A recurring
     failure means deletions are leaking forever, so the

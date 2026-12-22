@@ -129,13 +129,22 @@
       b.setAttribute('aria-disabled', 'true');
     }
 
+    /* Says how a title already asked for is getting on; false for a *state* that is not one. */
+    function onItsWay(state) {
+      if (state === 'queued' || state === 'needs_attention') settled('Queued', 'i-clock');
+      else if (state === 'downloading') settled('Downloading', 'i-clock');
+      else if (state === 'waiting_for_space') settled(window.MM.downloading.label.waiting_for_space, 'i-clock');
+      else return false;
+      return true;
+    }
+
     function draw(d) {
       data = d;
       b.classList.remove('is-waiting');
       var dl = d && d.download;
       if (!dl || d.in_library) { settled('Ready to watch', 'i-circle-check'); return; }
-      if (dl.state === 'queued' || dl.state === 'downloading') { settled(dl.state === 'queued' ? 'Queued' : 'Downloading', 'i-clock'); return; }
-      if (d.sonarr_tracked) { settled('Already added', 'i-circle-check'); return; }
+      if (onItsWay(dl.state)) return;
+      if (d.show_tracked) { settled('Already added', 'i-circle-check'); return; }
       if (!dl.request) { settled('Not available', 'i-circle-info'); return; }
       if (many(d)) face(b, 'Pick seasons', 'i-download');
       b.removeAttribute('aria-disabled');
@@ -183,9 +192,8 @@
       var d = e.detail;
       if (!d || sending || (d.ref !== item.pick_ref && !sameTitle(d, item))) return;
       var state = d.download_state;
-      if (state === 'queued' || state === 'needs_attention') settled('Queued', 'i-clock');
-      else if (state === 'downloading') settled('Downloading', 'i-clock');
-      else if (state === 'in_library' || state === 'partial') settled('Ready to watch', 'i-circle-check');
+      if (onItsWay(state)) return;
+      if (state === 'in_library' || state === 'partial') settled('Ready to watch', 'i-circle-check');
       else read();
     }
     function off() {

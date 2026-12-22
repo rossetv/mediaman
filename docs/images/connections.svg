@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="830" height="560" viewBox="0 0 830 560" role="img" aria-labelledby="t d">
 <title id="t">What mediaman connects to</title>
-<desc id="d">mediaman runs in one container. It needs Plex to scan. Radarr, Sonarr and NZBGet on the left and email (Mailgun, Amazon SES or SMTP), TMDB, OMDb and an AI (OpenAI or Claude) on the right are optional: each feature that uses one is skipped until it is set up. Their keys are entered under Settings and stored encrypted. It keeps its database on the /data volume and evicts files from the media mount when a disk needs room.</desc>
+<desc id="d">mediaman runs in one container. It needs Plex. To download it also needs NZBGet, your Newznab indexers and TMDB, and it looks up episode lists and numbering at TVmaze and thexem.info, which need no key. Email (Mailgun, Amazon SES or SMTP), OMDb and an AI (OpenAI or Claude) are optional: each feature that uses one is skipped until it is set up. Keys are entered under Settings and stored encrypted. It keeps its database on the /data volume, and imports into and deletes from the media mount.</desc>
 <style>
   .bg { fill: #fbfbfd; }
   .card { fill: #ffffff; stroke: #d2d2d7; stroke-width: 1; }
@@ -47,18 +47,18 @@
 <rect class="core" x="290" y="182" width="250" height="266" rx="12"/>
 <text class="c" x="415" y="298" text-anchor="middle">mediaman</text>
 <text class="s" x="415" y="322" text-anchor="middle">one container, uid 1000</text>
-<text class="s" x="415" y="340" text-anchor="middle">web UI, scan, newsletter</text>
+<text class="s" x="415" y="340" text-anchor="middle">downloads, scan, newsletter</text>
 
 <!-- left services -->
 <g>
   <rect class="card" x="32" y="182" width="196" height="56" rx="10"/>
   <text class="n" x="48" y="205">Plex</text><text class="s" x="48" y="224">library, video, history</text>
-  <rect class="opt" x="32" y="252" width="196" height="56" rx="10"/>
-  <text class="n" x="48" y="275">Radarr</text><text class="s" x="212" y="275" text-anchor="end">optional</text><text class="s" x="48" y="294">movies: add, search, delete</text>
-  <rect class="opt" x="32" y="322" width="196" height="56" rx="10"/>
-  <text class="n" x="48" y="345">Sonarr</text><text class="s" x="212" y="345" text-anchor="end">optional</text><text class="s" x="48" y="364">TV: add, search, delete</text>
-  <rect class="opt" x="32" y="392" width="196" height="56" rx="10"/>
-  <text class="n" x="48" y="415">NZBGet</text><text class="s" x="212" y="415" text-anchor="end">optional</text><text class="s" x="48" y="434">download queue</text>
+  <rect class="card" x="32" y="252" width="196" height="56" rx="10"/>
+  <text class="n" x="48" y="275">NZBGet</text><text class="s" x="48" y="294">does the downloading</text>
+  <rect class="card" x="32" y="322" width="196" height="56" rx="10"/>
+  <text class="n" x="48" y="345">Your indexers</text><text class="s" x="48" y="364">Newznab: what there is</text>
+  <rect class="card" x="32" y="392" width="196" height="56" rx="10"/>
+  <text class="n" x="48" y="415">TVmaze and XEM</text><text class="s" x="48" y="434">episode lists, numbering</text>
 </g>
 <g>
   <path class="line" d="M290 210 H230"/><path class="head" d="M236 205 L230 210 L236 215"/>
@@ -70,9 +70,9 @@
 <!-- right services -->
 <g>
   <rect class="opt" x="602" y="182" width="196" height="56" rx="10"/>
-  <text class="n" x="618" y="205">Email</text><text class="s" x="782" y="205" text-anchor="end">optional</text><text class="s" x="618" y="224">Mailgun, Amazon SES or SMTP</text>
-  <rect class="opt" x="602" y="252" width="196" height="56" rx="10"/>
-  <text class="n" x="618" y="275">TMDB</text><text class="s" x="782" y="275" text-anchor="end">optional</text><text class="s" x="618" y="294">metadata and posters</text>
+  <text class="n" x="618" y="205">Email</text><text class="s" x="782" y="205" text-anchor="end">optional</text><text class="s" x="618" y="224">Mailgun, SES or SMTP</text>
+  <rect class="card" x="602" y="252" width="196" height="56" rx="10"/>
+  <text class="n" x="618" y="275">TMDB</text><text class="s" x="618" y="294">titles; needed to download</text>
   <rect class="opt" x="602" y="322" width="196" height="56" rx="10"/>
   <text class="n" x="618" y="345">OMDb</text><text class="s" x="782" y="345" text-anchor="end">optional</text><text class="s" x="618" y="364">ratings</text>
   <rect class="opt" x="602" y="392" width="196" height="56" rx="10"/>
@@ -95,5 +95,5 @@
 <rect class="card" x="430" y="486" width="300" height="50" rx="10"/>
 <path class="icon" d="M446 499 h6 l2 2 h9 v12 h-17 z"/>
 <text class="mb" x="472" y="508" textLength="48" lengthAdjust="spacingAndGlyphs">/media</text>
-<text class="s" x="446" y="527">same path as in Plex, writable by uid 1000</text>
+<text class="s" x="446" y="527">same path as in Plex and NZBGet</text>
 </svg>

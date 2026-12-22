@@ -12,56 +12,40 @@ import json
 import logging
 import sqlite3
 import threading
-import time
 from collections.abc import Callable
 from datetime import date, timedelta
 from typing import cast
 
-import requests
-
-from mediaman.domain import arr_or_engine
-from mediaman.domain.acquisition.build import build_nzbget_from_db
-from mediaman.domain.acquisition.fetcher._base import is_film_id
-from mediaman.domain.acquisition.import_retry import try_again
 from mediaman.domain.downloads import coming_up as upcoming
 from mediaman.domain.downloads import requested, strip
-from mediaman.domain.downloads.abandon import (
-    AbandonResult,
-    abandon_movie,
-    abandon_seasons,
-    abandon_series,
-)
 from mediaman.domain.downloads.format import build_item
-from mediaman.domain.downloads.nzbget import NzbgetError
 from mediaman.domain.downloads.queue import (
     VIEWER_OUTAGE,
+    DownloadsResponse,
     build_downloads_response,
     downloads_subtitle,
 )
-from mediaman.domain.downloads.queue.from_engine import is_engine_id, key_of, ref_of
-from mediaman.domain.downloads.queue.items import DownloadsResponse
-from mediaman.domain.engine import state
+from mediaman.domain.downloads.queue.from_engine import key_of, ref_of
 from mediaman.domain.engine.api import (
     AlreadyImporting,
     Engine,
     EngineError,
     EngineUnavailable,
+    EpisodeRef,
     TitleKey,
     UnknownDownload,
     UnknownTitle,
 )
-from mediaman.domain.engine.decide import search_state
+from mediaman.domain.engine.current import DOWNLOADS_OFF, STARTING
+from mediaman.domain.engine.current import engine as running_engine
 from mediaman.domain.engine.gate import engine_mode
-from mediaman.domain.library import catalog
-from mediaman.platform.http import SafeHTTPError
 from mediaman.shared.audit import log_audit
 from mediaman.shared.time import now_utc
-from mediaman.web.routes.download import drop_arr_cache
 from mediaman.web.routes.downloads_strip import current, kind_of, known_year, tmdb_id_of
 
 logger = logging.getLogger(__name__)
 
-_WAITING_STATES = frozenset({"queued", "finding_copy", "searching", "stuck"})
+_WAITING_STATES = frozenset({"queued", "searching", "stuck"})
 
 _BUILT_LOCK = threading.Lock()
 _built_generation = 0
@@ -79,35 +63,6 @@ def forget_built() -> None:
     global _built_generation
     with _BUILT_LOCK:
         _built_generation += 1
-
-
-# rationale: which items an admin had tried again, by retry key and when; kept in the process,
-# as a restart only puts off saying so. Guarded by _RETRY_LOCK.
-_RETRY_PENDING: dict[str, float] = {}
-_RETRY_LOCK = threading.Lock()
-# A build that began before the click may still show the item stopped.
-_RETRY_GRACE_S = 60.0
-
-
-def mark_retry_pending(items: list[dict[str, object]], *, complete: bool) -> None:
-    """Say on each item whether an admin has had it tried again and it has not yet changed: it
-    is still stuck and mediaman has not stopped on it again. Once it has, or is out of the
-    queue, it is no longer waited for."""
-    now = time.monotonic()
-    with _RETRY_LOCK:
-        waiting: set[str] = set()
-        for item in items:
-            key = item.get("retry_key")
-            since = _RETRY_PENDING.get(key) if isinstance(key, str) else None
-            fresh = since is not None and now - since < _RETRY_GRACE_S
-            pending = since is not None and item.get("state") == "needs_attention"
-            pending = pending and (fresh or not item.get("stopped"))
-            item["retry_pending"] = pending
-            if pending and isinstance(key, str):
-                waiting.add(key)
-        if complete:
-            for key in [k for k in _RETRY_PENDING if k not in waiting]:
-                del _RETRY_PENDING[key]
 
 
 #: What a title still searched for says of a try for another copy that brought none, by how
@@ -134,6 +89,8 @@ _NOTHING_BETTER = frozenset({"none_found", "none_taken", "nothing_wanted", "not_
 def _other_copy(conn: sqlite3.Connection, key: TitleKey, *, replacing: bool = False) -> str:
     """What a row says of a try for another copy of the title: ``looking``, words for one that
     brought none, or "" for nothing to say."""
+    from mediaman.domain.engine.decide import search_state
+
     found = search_state.other_copy(conn, key.kind, key.tmdb_id) or ""
     if found == "looking":
         return found
@@ -149,7 +106,9 @@ def other_copy_rows(
     has none for it: with no file missing, the queue lists nothing of it."""
     if engine_mode() != "on":
         return []
-    listed = {key_of(i) for i in items if is_engine_id(str(i.get("id") or ""))}
+    from mediaman.domain.engine import state
+
+    listed = {key_of(i) for i in items}
     rows = []
     since = (now_utc() - _SAID_FOR).isoformat()
     for found in state.replacements_asked_again(conn, since):
@@ -186,7 +145,7 @@ def mark_other_copy(conn: sqlite3.Connection, items: list[dict[str, object]]) ->
     """Say on each title the engine is searching for how a try for another copy of it stands:
     ``other_copy`` is ``looking``, or in words that none was had."""
     for item in items:
-        if not is_engine_id(str(item.get("id") or "")) or item.get("state") != "searching":
+        if item.get("state") != "searching":
             continue
         key = key_of(item)
         said = "" if key is None else _other_copy(conn, key)
@@ -195,14 +154,13 @@ def mark_other_copy(conn: sqlite3.Connection, items: list[dict[str, object]]) ->
 
 
 class JobError(Exception):
-    """A job action that cannot be done. *code* is one of: not_allowed, gone, ambiguous,
-    unavailable, invalid, changed, not_cancellable, not_retryable, failed."""
+    """A job action that cannot be done. *code* is one of: not_allowed, gone, unavailable,
+    invalid, changed, not_cancellable, not_retryable, failed."""
 
-    def __init__(self, code: str, message: str, *, result: AbandonResult | None = None) -> None:
+    def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
-        self.result = result
 
 
 def _require_admin(role: str) -> None:
@@ -211,80 +169,40 @@ def _require_admin(role: str) -> None:
 
 
 def _mint(item: dict[str, object]) -> str:
-    raw = json.dumps([str(item["id"]), item.get("arr_id") or 0], separators=(",", ":"))
+    raw = json.dumps(str(item["id"]))
     return "job_" + base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
 
 
-def _open(job_ref: str) -> tuple[str, int]:
+def _open(job_ref: str) -> str:
     try:
         body = job_ref.removeprefix("job_")
-        parts = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+        dl_id = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
     except Exception:
-        parts = None
-    if (
-        isinstance(parts, list)
-        and len(parts) == 2
-        and isinstance(parts[0], str)
-        and isinstance(parts[1], int)
-        and not isinstance(parts[1], bool)
-    ):
-        return parts[0], parts[1]
+        dl_id = None
+    if isinstance(dl_id, str):
+        return dl_id
     raise JobError("invalid", "That is not a download this tool gave out.")
 
 
-def _former_id(item: dict[str, object]) -> str | None:
-    dl_id, title = str(item["id"]), str(item["title"])
-    return f"radarr:{title}" if is_film_id(dl_id, title) else None
-
-
-def _is_shown_as(item: dict[str, object], dl_id: str) -> bool:
-    """Whether *item* is the title a page showed as *dl_id*: a film by its TMDB id, which stays
-    with it when it is renamed, and anything else by its id. Radarr and Sonarr hand a number
-    out again once reinstalled, so that alone does not tell."""
-    item_id = str(item["id"])
-    _, has_number, tmdb_id = dl_id.rpartition("#")
-    if dl_id.startswith("radarr:") and has_number and tmdb_id.isdecimal():
-        return is_film_id(item_id, str(item["title"])) and item_id.endswith(f"#{tmdb_id}")
-    return item_id == dl_id
-
-
-def find_item(
-    payload: DownloadsResponse, dl_id: str, arr_id: int | None
-) -> dict[str, object] | None:
-    """The item of a freshly built *payload* that a page showed as *dl_id*: with *arr_id*, the one
-    of that number that is still the same title; without, the one with the dl_id, which of a film
-    may be the one it had when films had none of their own. None when there is none while every
-    service answered; raises ambiguous for more than one title, unavailable when none is found
-    while a service is unreachable."""
+def find_item(payload: DownloadsResponse, dl_id: str) -> dict[str, object] | None:
+    """The item of a freshly built *payload* that a page showed as *dl_id*. None when there is
+    none and the queue was read; raises unavailable when it could not be."""
     items = [*payload.get("queue", []), *payload.get("upcoming", [])]
     if hero := payload.get("hero"):
         items.append(hero)
-    if arr_id:
-        found = [i for i in items if i.get("arr_id") == arr_id and _is_shown_as(i, dl_id)]
-    else:
-        found = [i for i in items if dl_id in (i["id"], _former_id(i))]
-    if len({item.get("arr_id") for item in found}) > 1:
-        raise JobError(
-            "ambiguous", "More than one title has this name. Reload the page and try again."
-        )
-    if found:
-        return found[0]
-    if payload.get("outage") == arr_or_engine.STARTING:
-        raise JobError("unavailable", arr_or_engine.STARTING)
+    if found := next((i for i in items if i["id"] == dl_id), None):
+        return found
     if not payload.get("unreachable"):
-        # The whole queue was read, though a service is in trouble: it is gone.
         return None
-    if (outage := payload.get("outage")) and payload.get("refused"):
-        raise JobError("unavailable", f"{outage}. Check its details in Settings.")
-    if outage:
-        raise JobError("unavailable", f"{outage} right now. Try again later.")
-    return None
+    outage = payload["outage"]
+    if outage in (STARTING, DOWNLOADS_OFF):
+        raise JobError("unavailable", outage)
+    raise JobError("unavailable", f"{outage} right now. Try again later.")
 
 
 def _lookup(conn: sqlite3.Connection, secret_key: str, job_ref: str) -> dict[str, object]:
-    dl_id, arr_id = _open(job_ref)
-    payload = build_downloads_response(conn, secret_key, steady=False)
-    item = find_item(payload, dl_id, arr_id)
+    dl_id = _open(job_ref)
+    item = find_item(build_downloads_response(conn, hints=False), dl_id)
     if item is None:
         raise JobError("gone", "It’s no longer in the queue.")
     return item
@@ -328,29 +246,16 @@ def own_only(payload: DownloadsResponse) -> None:
 
 
 def for_viewer(payload: DownloadsResponse) -> None:
-    """Clear what only an admin uses on every item: Abandon, where Radarr and Sonarr are and
-    what they say is wrong, the names of releases, and the ids and dates kept for the server's
-    own bookkeeping."""
+    """Clear what only an admin uses on every item: Abandon, what is wrong, and the ids and
+    dates kept for the server's own bookkeeping."""
     hero = payload["hero"]
     items = [*payload["queue"], *payload["upcoming"]]
     if hero is not None:
         items.append(hero)
-    cast(dict[str, object], payload).pop("downloads_set_up", None)
     for item in items:
-        item.update(
-            abandon_visible=False,
-            arr_link="",
-            arr_source="",
-            arr_id=0,
-            attention="",
-            attention_hint="",
-        )
+        item.update(abandon_visible=False, attention="", attention_hint="")
         item.pop("tmdb_id", None)
-        item.pop("paused_ids", None)
-        item.pop("queued_since", None)
         item.pop("searching_since", None)
-    for item in [*items, *payload["recent"]]:
-        item.update(strip.for_viewer(item))
 
 
 def scope(conn: sqlite3.Connection, data: DownloadsResponse, user: str, *, admin: bool) -> None:
@@ -366,15 +271,14 @@ def scope(conn: sqlite3.Connection, data: DownloadsResponse, user: str, *, admin
 def queue(conn: sqlite3.Connection, secret_key: str, *, user: str, role: str) -> dict[str, object]:
     """What is downloading, for *user*: {"items": [...], "subtitle", "outage"}. Each item has
     job_ref (an admin's only), title, kind, year, progress, state, mine and, for an admin,
-    asked_by."""
+    asked_by, with no_room on one held for want of room."""
     admin = role == "admin"
-    data = build_downloads_response(conn, secret_key)
+    data = build_downloads_response(conn, hints=False)
     every = [*([data["hero"]] if data["hero"] else []), *data["queue"], *data["upcoming"]]
-    held = catalog.held_arr_view()
     facts: dict[int, tuple[str | None, int | None]] = {}
     for item in every:
         tmdb_id = tmdb_id_of(item)
-        year = known_year(kind_of(item), tmdb_id, held) if tmdb_id else None
+        year = known_year(kind_of(item), tmdb_id) if tmdb_id else None
         facts[id(item)] = (_mint(item) if admin else None, year)
     scope(conn, data, user, admin=admin)
     # A viewer is told that downloads are not available, and never which service is down.
@@ -394,6 +298,8 @@ def queue(conn: sqlite3.Connection, secret_key: str, *, user: str, role: str) ->
         }
         if admin:
             row["asked_by"] = item.get("asked_by", [])
+            if item.get("held_for_room"):
+                row["no_room"] = True
         items.append(row)
     return {"items": items, "subtitle": data["subtitle"], "outage": outage}
 
@@ -430,7 +336,7 @@ def visible_coming(
     for it and the names of the others who did."""
     asked = requested.askers(conn)
     found = []
-    for coming in upcoming.soon(conn, secret_key, today=today):
+    for coming in upcoming.soon(today=today):
         if (coming.kind, coming.tmdb_id) in waiting:
             continue
         names = asked.get((coming.kind, coming.tmdb_id), [])
@@ -443,10 +349,9 @@ def visible_coming(
 def coming_up(
     conn: sqlite3.Connection, secret_key: str, *, user: str, role: str, today: date
 ) -> list[dict[str, object]]:
-    """What Radarr and Sonarr expect out soon, soonest first: all of it and who asked for an
+    """What is expected out soon, soonest first: all of it and who asked for an
     admin, only what they asked for for a viewer."""
     admin = role == "admin"
-    held = catalog.held_arr_view()
     rows: list[dict[str, object]] = []
     for coming, mine, others in visible_coming(
         conn,
@@ -459,7 +364,7 @@ def coming_up(
         row: dict[str, object] = {
             "title": coming.title,
             "kind": coming.kind,
-            "year": known_year(coming.kind, coming.tmdb_id, held),
+            "year": known_year(coming.kind, coming.tmdb_id),
             "date": coming.date,
             "season": coming.season,
             "episode": coming.episode,
@@ -471,23 +376,14 @@ def coming_up(
     return rows
 
 
-def abandon_target(item: dict[str, object]) -> int:
-    """The Radarr or Sonarr id of *item* when it may be abandoned, 0 of one the engine lists;
-    raises invalid when neither tracks it, not_cancellable when it is no longer stuck searching:
-    a confirm left open while it started downloading must not unmonitor it."""
-    arr_id_raw = item.get("arr_id")
-    arr_id = int(arr_id_raw) if isinstance(arr_id_raw, int) else 0
-    if arr_id == 0 and not is_engine_id(str(item.get("id") or "")):
-        raise JobError("invalid", "Radarr and Sonarr don’t track it.")
+def _check_cancellable(item: dict[str, object]) -> None:
+    """Raise not_cancellable when *item* is no longer stuck searching: a confirm left open while
+    it started downloading must not stop it being wanted. One held for want of room may always
+    be stopped."""
+    if item.get("held_for_room"):
+        return
     if item.get("state") != "upcoming" and not item.get("abandon_visible"):
         raise JobError("not_cancellable", "It’s no longer stuck searching. Reload and try again.")
-    return arr_id
-
-
-def failure_words(item: dict[str, object], result: AbandonResult) -> str:
-    service = "Radarr" if result.kind == "movie" else "Sonarr"
-    done = "stop tracking" if item.get("state") == "upcoming" else "abandon"
-    return f"{service} didn’t {done} it. Try again."
 
 
 def record_cancel(
@@ -515,8 +411,8 @@ def _stuck_seasons(item: dict[str, object]) -> list[int]:
     ]
 
 
-def _digest(item: dict[str, object], arr_id: int, seasons: list[int]) -> str:
-    state = [str(item["id"]), arr_id, item.get("state"), item.get("kind"), seasons]
+def _digest(item: dict[str, object], seasons: list[int]) -> str:
+    state = [str(item["id"]), item.get("state"), item.get("kind"), seasons]
     return hashlib.sha256(json.dumps(state).encode()).hexdigest()
 
 
@@ -527,15 +423,21 @@ def cancel_preview(
     cancel is only sound while the digest is the one shown."""
     _require_admin(role)
     item = _lookup(conn, secret_key, job_ref)
-    arr_id = abandon_target(item)
+    _check_cancellable(item)
     seasons = [] if item.get("kind") == "movie" else _stuck_seasons(item)
+    episodes = item.get("episodes")
+    held = item.get("held_for_room") and isinstance(episodes, list)
     return {
         "job_ref": job_ref,
         "title": item["title"],
         "kind": kind_of(item),
         "state": item.get("state"),
         "seasons": seasons,
-        "digest": _digest(item, arr_id, seasons),
+        # A download stopped as it is held stops these episodes alone of a show.
+        **(
+            {"episodes": [e["label"] for e in cast(list[dict[str, str]], episodes)]} if held else {}
+        ),
+        "digest": _digest(item, seasons),
     }
 
 
@@ -550,20 +452,19 @@ def cancel(
     digest: str | None = None,
     before: Callable[[], None] | None = None,
 ) -> dict[str, object]:
-    """Stop Radarr or Sonarr tracking a download that is stuck searching, or has not come out
-    yet, and note who did it. With the *digest* of a preview, only while it is still in the
-    state the preview read. *before* runs once every check has passed, and just before the
-    service is asked, so that whatever it spends is spent only on a cancel that is tried.
-    Raises gone when it is no longer listed, changed when it is not in that state,
-    not_cancellable when it started downloading, failed when the service did not take it."""
+    """Stop the engine wanting a download that is stuck searching, or has not come out yet, and
+    note who did it. With the *digest* of a preview, only while it is still in the state the
+    preview read. *before* runs once every check has passed, and just before the engine is
+    asked, so that whatever it spends is spent only on a cancel that is tried. Raises gone when
+    it is no longer listed, changed when it is not in that state, not_cancellable when it
+    started downloading, failed when the engine did not take it."""
     _require_admin(role)
     item = _lookup(conn, secret_key, job_ref)
-    return cancel_item(conn, secret_key, item, user=user, via=via, digest=digest, before=before)
+    return cancel_item(conn, item, user=user, via=via, digest=digest, before=before)
 
 
 def cancel_item(
     conn: sqlite3.Connection,
-    secret_key: str,
     item: dict[str, object],
     *,
     user: str,
@@ -573,55 +474,70 @@ def cancel_item(
     before: Callable[[], None] | None = None,
 ) -> dict[str, object]:
     """Cancel *item*, a download already found in the queue, by the way of *via*. A series
-    that is stuck takes *seasons*, or all of its stuck seasons where none are given. The
-    caller has checked that the user may cancel. *before* runs after every check that can
-    refuse, and before the service is asked."""
-    arr_id = abandon_target(item)
-    dl_id = str(item["id"])
+    that is stuck takes *seasons*, or all of its stuck seasons where none are given; of one not
+    out yet, all of it; of a download held for want of room, the episodes it holds. Its files
+    stay. The caller has checked that the user may cancel.
+    *before* runs after every check that can refuse, and before the engine is asked."""
+    _check_cancellable(item)
     stuck = _stuck_seasons(item)
-    if digest is not None and digest != _digest(
-        item, arr_id, [] if item.get("kind") == "movie" else stuck
-    ):
+    movie = item.get("kind") == "movie"
+    if digest is not None and digest != _digest(item, [] if movie else stuck):
         raise JobError("changed", "It has changed since you looked. Look again before cancelling.")
     chosen = stuck if seasons is None else seasons
-    series_seasons = item.get("kind") != "movie" and item.get("state") != "upcoming"
-    if series_seasons and not chosen:
+    key = key_of(item)
+    if key is None:
+        raise JobError("invalid", "The download engine doesn’t track it.")
+    held = bool(item.get("held_for_room"))
+    whole = movie or held or item.get("state") == "upcoming"
+    if not whole and not chosen:
         raise JobError("invalid", "Choose at least one season.")
-    if is_engine_id(dl_id):
-        return _cancel_engine(conn, item, chosen, stuck, user=user, via=via, before=before)
+    if not whole and not set(chosen) <= set(stuck):
+        raise JobError("invalid", "Choose only seasons it is still looking for.")
+    engine = _engine()
     if before is not None:
         before()
-    if item.get("kind") == "movie":
-        result = abandon_movie(conn, secret_key, arr_id=arr_id, dl_id=dl_id)
-    elif item.get("state") == "upcoming":
-        result = abandon_series(conn, secret_key, series_id=arr_id, dl_id=dl_id)
-    else:
-        result = abandon_seasons(
-            conn, secret_key, series_id=arr_id, season_numbers=chosen, dl_id=dl_id
-        )
-    drop_arr_cache()
+    try:
+        if held and not movie:
+            engine.set_episodes_wanted(key, _episodes_of(engine, ref_of(item)), False)
+        else:
+            engine.set_wanted(key, False, None if whole else frozenset(chosen))
+    except EngineError as exc:
+        raise _engine_error(exc) from exc
+    except ValueError as exc:
+        raise JobError("invalid", "It doesn’t have that season.") from exc
+    if held:
+        from mediaman.domain.media_actions import swap as swaps
+
+        swaps.stopped_by_a_person(conn, ref_of(item))
     forget_built()
-    if result.failed:
-        raise JobError("failed", failure_words(item, result), result=result)
     if via != "web":
-        # The service has already acted: a note that cannot be written must not undo that.
+        # The engine has already acted: a note that cannot be written must not undo that.
         try:
             record_cancel(conn, item, user=user, via=via)
         except Exception:
-            logger.exception("downloads.cancel_audit_failed dl_id=%s via=%s", dl_id, via)
-    return {"kind": result.kind, "succeeded": result.succeeded, "failed": result.failed}
+            logger.exception("downloads.cancel_audit_failed dl_id=%s via=%s", item["id"], via)
+    done = [0] if key.kind == "movie" else [] if whole else sorted(chosen)
+    return {"kind": "movie" if movie else "series", "succeeded": done, "failed": []}
+
+
+def _episodes_of(engine: Engine, ref: str) -> frozenset[EpisodeRef]:
+    """The episodes of the download *ref*; raises gone when it is no longer in the queue."""
+    try:
+        queued = engine.queue()
+    except EngineError as exc:
+        raise _engine_error(exc) from exc
+    for found in queued:
+        if found.ref == ref:
+            return frozenset(found.episodes)
+    raise JobError("gone", "It’s no longer in the queue.")
 
 
 def _engine() -> Engine:
-    """The engine, for an item it listed. Raises unavailable while it is starting, and gone once
-    the arr code answers again, which does not know the item."""
+    """The engine, for an item it listed. Raises unavailable while it cannot be asked."""
     try:
-        engine = arr_or_engine.engine_or_none()
+        return running_engine()
     except EngineUnavailable as exc:
         raise JobError("unavailable", str(exc)) from exc
-    if engine is None:
-        raise JobError("gone", "It’s no longer in the queue.")
-    return engine
 
 
 def _engine_error(exc: EngineError) -> JobError:
@@ -632,45 +548,6 @@ def _engine_error(exc: EngineError) -> JobError:
     if isinstance(exc, EngineUnavailable):
         return JobError("unavailable", str(exc))
     return JobError("failed", "The download engine didn’t take it. Try again.")
-
-
-def _cancel_engine(
-    conn: sqlite3.Connection,
-    item: dict[str, object],
-    chosen: list[int],
-    stuck: list[int],
-    *,
-    user: str,
-    via: str,
-    before: Callable[[], None] | None,
-) -> dict[str, object]:
-    """Stop the engine wanting what of *item* is stuck searching: of a show, the *chosen* of its
-    *stuck* seasons; of one not out yet, all of it. Its files stay."""
-    key = key_of(item)
-    if key is None:
-        raise JobError("invalid", "The download engine doesn’t track it.")
-    movie = key.kind == "movie"
-    whole = movie or item.get("state") == "upcoming"
-    if not whole and not set(chosen) <= set(stuck):
-        raise JobError("invalid", "Choose only seasons it is still looking for.")
-    engine = _engine()
-    if before is not None:
-        before()
-    try:
-        engine.set_wanted(key, False, None if whole else frozenset(chosen))
-    except EngineError as exc:
-        raise _engine_error(exc) from exc
-    except ValueError as exc:
-        raise JobError("invalid", "It doesn’t have that season.") from exc
-    forget_built()
-    if via != "web":
-        # The engine has already acted: a note that cannot be written must not undo that.
-        try:
-            record_cancel(conn, item, user=user, via=via)
-        except Exception:
-            logger.exception("downloads.cancel_audit_failed dl_id=%s via=%s", item["id"], via)
-    done = [0] if movie else [] if whole else sorted(chosen)
-    return {"kind": "movie" if movie else "series", "succeeded": done, "failed": []}
 
 
 def resume_item(item: dict[str, object]) -> None:
@@ -686,10 +563,10 @@ def resume_item(item: dict[str, object]) -> None:
         raise JobError("not_retryable", "It’s not paused by itself. Reload.")
 
 
-def _retry_engine(item: dict[str, object]) -> str:
-    """Have the engine drop the download of *item*, which needs a person, and fetch another
-    copy; returns its ref."""
-    if item.get("state") != "needs_attention":
+def retry_item(item: dict[str, object]) -> str:
+    """Have the engine drop the download of *item*, which needs a person or is held for want of
+    room, and fetch another copy; returns its ref. Raises not_retryable otherwise."""
+    if item.get("state") != "needs_attention" and not item.get("held_for_room"):
         raise JobError("not_retryable", "It isn’t stuck. Reload.")
     ref = ref_of(item)
     try:
@@ -701,20 +578,6 @@ def _retry_engine(item: dict[str, object]) -> str:
     return ref
 
 
-def retry_item(conn: sqlite3.Connection, item: dict[str, object]) -> str:
-    """Have mediaman replace the stuck download of *item* again; returns its retry key, or of one
-    the engine lists its ref. Raises not_retryable when mediaman had not stopped on it."""
-    if is_engine_id(str(item.get("id") or "")):
-        return _retry_engine(item)
-    key = item.get("retry_key")
-    if not isinstance(key, str) or not key or not try_again(conn, key):
-        raise JobError("not_retryable", "mediaman is still trying it.")
-    with _RETRY_LOCK:
-        _RETRY_PENDING[key] = time.monotonic()
-    forget_built()
-    return key
-
-
 def retry(
     conn: sqlite3.Connection,
     job_ref: str,
@@ -724,34 +587,13 @@ def retry(
     via: str,
     secret_key: str,
 ) -> dict[str, object]:
-    """Try a stuck download again, or resume one NZBGet holds paused by itself."""
+    """Try a stuck download again, or resume one that is paused by itself."""
     _require_admin(role)
     item = _lookup(conn, secret_key, job_ref)
-    if is_engine_id(str(item["id"])) and item.get("state") == "paused":
+    if item.get("state") == "paused":
         resume_item(item)
         logger.info("downloads.resumed dl_id=%s by=%s via=%s", item["id"], user, via)
         return {"action": "resumed"}
-    ids = item.get("paused_ids")
-    if item.get("state") == "paused" and isinstance(ids, list) and ids:
-        try:
-            _resume(conn, secret_key, [int(i) for i in ids])
-        finally:
-            # NZBGet may have taken it before it failed to say so.
-            forget_built()
-        logger.info(
-            "downloads.resumed dl_id=%s nzb_ids=%s by=%s via=%s", item["id"], ids, user, via
-        )
-        return {"action": "resumed"}
-    key = retry_item(conn, item)
-    logger.info("downloads.try_again key=%s by=%s via=%s", key, user, via)
+    ref = retry_item(item)
+    logger.info("downloads.try_again ref=%s by=%s via=%s", ref, user, via)
     return {"action": "retried"}
-
-
-def _resume(conn: sqlite3.Connection, secret_key: str, ids: list[int]) -> None:
-    client = build_nzbget_from_db(conn, secret_key)
-    if client is None:
-        raise JobError("unavailable", "NZBGet isn’t set up.")
-    try:
-        client.resume_groups(ids)
-    except (SafeHTTPError, requests.RequestException, NzbgetError) as exc:
-        raise JobError("failed", "NZBGet didn’t resume it. Try again.") from exc

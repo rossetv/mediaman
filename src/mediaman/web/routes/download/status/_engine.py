@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import sqlite3
+
 from mediaman.domain.downloads.format import build_item
 from mediaman.domain.downloads.format._types import DownloadItem
+from mediaman.domain.downloads.space import Space
 from mediaman.domain.engine.api import (
+    NO_ROOM,
     Engine,
     QueueItem,
     QueueStatus,
@@ -25,9 +29,13 @@ _STATES = (
 )
 
 
-def engine_status(engine: Engine, key: TitleKey, season_number: int | None) -> DownloadItem:
-    """How the download of the title, or of its season *season_number*, stands. "ready" means
-    the engine holds all of it; the caller checks the library has it too."""
+def engine_status(
+    conn: sqlite3.Connection, engine: Engine, key: TitleKey, season_number: int | None
+) -> DownloadItem:
+    """How the download of the title, or of its season *season_number*, stands, and whether it
+    waits for room, as the Downloads list tells it. "ready" goes by ``catalog.ready_note``, whose
+    words come with it where episodes were stopped; the caller checks the library has it too.
+    "stopped" means nothing is bringing the rest."""
     items = [
         item
         for item in engine.queue()
@@ -40,13 +48,18 @@ def engine_status(engine: Engine, key: TitleKey, season_number: int | None) -> D
     media_type = "movie" if key.kind == "movie" else "series"
     dl_id = f"{'radarr' if key.kind == 'movie' else 'sonarr'}:{name}" if name else ""
     if items:
-        return _downloading(dl_id, name, media_type, items)
+        status = _downloading(dl_id, name, media_type, items)
+        Space(conn, engine).mark(status, key, [item.ref for item in items])
+        return status
     found = engine.states([key]).get(key)
-    if _is_there(found, season_number):
+    note = None if found is None else catalog.ready_note(found, season_number)
+    if note is not None:
         state, progress = "ready", 100
+    elif _is_stopped(found, season_number):
+        state, progress = "stopped", 0
     else:
         state, progress = "searching", 0
-    return build_item(
+    item = build_item(
         dl_id=dl_id,
         title=name,
         media_type=media_type,
@@ -57,15 +70,21 @@ def engine_status(engine: Engine, key: TitleKey, season_number: int | None) -> D
         size_done="",
         size_total="",
     )
+    if note:
+        item["ready_note"] = note
+    return item
 
 
-def _is_there(found: TitleState | None, season_number: int | None) -> bool:
+def _is_stopped(found: TitleState | None, season_number: int | None) -> bool:
     if found is None:
         return False
     if season_number is None:
-        return found.status is TitleStatus.IN_LIBRARY
+        given_up = any(s.stopped for s in found.seasons) and not any(
+            s.active for s in found.seasons
+        )
+        return found.status is TitleStatus.NOT_WANTED or given_up
     season = next((s for s in found.seasons if s.number == season_number), None)
-    return season is not None and catalog.season_held(season)
+    return season is not None and not season.active
 
 
 def _downloading(dl_id: str, name: str, media_type: str, items: list[QueueItem]) -> DownloadItem:
@@ -91,5 +110,9 @@ def _downloading(dl_id: str, name: str, media_type: str, items: list[QueueItem])
         size_done=format_bytes(size - left),
         size_total=format_bytes(size),
         release_label=items[0].release_name,
-        attention=next((item.attention for item in items if item.attention), ""),
+        # Held for want of room only where nothing else is wrong with any of them.
+        attention=next(
+            (i.attention for i in items if i.attention and i.attention != NO_ROOM),
+            next((i.attention for i in items if i.attention), ""),
+        ),
     )

@@ -43,8 +43,6 @@ def conn(db_path):
     )
     with (
         patch("mediaman.platform.storage.get_aggregate_disk_usage", return_value=None),
-        patch("mediaman.domain.acquisition.build.build_radarr_from_db", return_value=None),
-        patch("mediaman.domain.acquisition.build.build_sonarr_from_db", return_value=None),
     ):
         yield conn
 

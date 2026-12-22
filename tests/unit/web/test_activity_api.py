@@ -9,6 +9,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
+from mediaman.domain.engine import current
 from mediaman.domain.library.activity import history
 from mediaman.domain.library.activity.sampler import Sampler
 from mediaman.web.models.settings import SettingsUpdate
@@ -42,14 +43,9 @@ def test_only_admins_are_answered(url, app_factory, viewer_client, conn):
 def test_the_server_now_says_which_sources_are_set_up_and_what_mediaman_is_busy_with(
     app_factory, authed_client, conn
 ):
-    conn.executemany(
-        "INSERT INTO arr_searching_since (key, since) VALUES (?, '2026-11-28T10:00:00+00:00')",
-        [("radarr:4",), ("sonarr:9:1",), ("sonarr:9:2",), ("sonarr:12",)],
-    )
-    conn.commit()
     body = authed_client(app_factory(router, conn=conn), conn).get("/api/activity").json()
     assert body["sources"] == {"plex": "off", "nzbget": "off", "docker": "off"}
-    assert body["work"]["searching"] == {"radarr": 1, "sonarr": 2}  # a show's seasons are one title
+    assert [c["line"] for c in body["work"]["care"]] == [current.DOWNLOADS_OFF]
     assert body["point"]["apps"]["mediaman"][1] > 0
     assert body["live"][-1]["at"] == body["point"]["at"]
 
@@ -66,31 +62,6 @@ def test_a_request_of_the_open_tab_has_the_history_read_every_step(
     authed_client(app_factory(router, conn=conn), conn).get(url)
 
     assert activity.sample_every() == history.STEP
-
-
-def test_what_the_look_at_radarr_and_sonarr_found_is_said_once_a_line(
-    app_factory, authed_client, conn
-):
-    conn.executemany(
-        "INSERT INTO arr_care (key, first_seen, line, needs_you) VALUES (?, '2026-11-28', ?, ?)",
-        [
-            ("sonarr:health:DownloadClientCheck", "Sonarr can't reach the download client.", 1),
-            ("sonarr:queue:client", "Sonarr can't reach the download client.", 1),
-            ("radarr:missing:7", "mediaman asked Radarr to look again.", 0),
-            ("radarr:missing:8", "mediaman will ask Radarr to look again.", 0),
-            ("sonarr:failing:3", "Sonarr keeps trying other copies.", 0),
-            ("sonarr:unmonitored:4", None, 0),
-        ],
-    )
-    conn.execute("UPDATE arr_care SET tries = 1 WHERE key = 'radarr:missing:7'")
-    conn.commit()
-    body = authed_client(app_factory(router, conn=conn), conn).get("/api/activity").json()
-    assert body["work"]["care"] == [
-        {"line": "Sonarr can't reach the download client.", "needs_you": True, "by": None},
-        {"line": "Sonarr keeps trying other copies.", "needs_you": False, "by": "Sonarr"},
-        {"line": "mediaman asked Radarr to look again.", "needs_you": False, "by": "mediaman"},
-        {"line": "mediaman will ask Radarr to look again.", "needs_you": False, "by": None},
-    ]
 
 
 def test_a_tab_just_opened_gets_the_last_minute_from_the_history(app_factory, authed_client, conn):

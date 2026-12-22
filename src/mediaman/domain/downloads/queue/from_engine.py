@@ -1,5 +1,4 @@
-"""The download queue as the engine tells it, in the shape the Radarr/Sonarr queue is given, for
-while ``MEDIAMAN_ENGINE`` is on. Temporary: it goes with the arr code.
+"""The download queue as the engine tells it, in the shape of the pages' download cards.
 
 Each download is a card of its own, by the engine's ref. What is still searched for of a title
 is one card, by the title, whose stuck seasons are those searched for. A title nothing of which
@@ -8,16 +7,22 @@ is out yet is coming up instead. What was imported in the last week is recent.
 
 from __future__ import annotations
 
+import sqlite3
+from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta
 from typing import cast
 
 from mediaman.domain.downloads.format import build_episode_summary, build_item
 from mediaman.domain.downloads.format._parsing import format_relative_time
-from mediaman.domain.downloads.format._types import DownloadItem
+from mediaman.domain.downloads.format._types import (
+    ABANDON_BUTTON_VISIBLE_AFTER_SECONDS,
+    DownloadItem,
+)
 from mediaman.domain.engine.api import (
     CalendarEntry,
     Engine,
+    EngineError,
     EventKind,
     QueueItem,
     QueueStatus,
@@ -48,11 +53,6 @@ _STATES = {
     QueueStatus.IMPORTING: "almost_ready",
     QueueStatus.NEEDS_ATTENTION: "needs_attention",
 }
-
-
-def is_engine_id(dl_id: str) -> bool:
-    """Whether *dl_id* is the id of a card the engine gave."""
-    return dl_id.startswith(ID_PREFIX)
 
 
 def ref_of(item: Mapping[str, object]) -> str:
@@ -132,8 +132,6 @@ def _download_card(q: QueueItem) -> DownloadItem:
         attention=q.attention,
     )
     if state == "needs_attention":
-        # The hint build_item gives sends an admin to Radarr or Sonarr; the engine's is a retry.
-        item["attention_hint"] = ""
         item["stopped"] = TRY_ANOTHER
     return _with_id(item, q.key)
 
@@ -148,8 +146,6 @@ def _search_hint(searches: int, last: float, since: float, now: float) -> str:
 
 
 def _searching_card(key: TitleKey, searches: Sequence[QueueItem], now: float) -> DownloadItem:
-    from mediaman.domain.acquisition.auto_abandon import _ABANDON_BUTTON_VISIBLE_AFTER_SECONDS
-
     since = min((_epoch(q.searching_since) for q in searches if q.searching_since), default=0.0)
     count = max(q.searches for q in searches)
     last = max(_epoch(q.last_searched_at) for q in searches)
@@ -171,7 +167,7 @@ def _searching_card(key: TitleKey, searches: Sequence[QueueItem], now: float) ->
         last_search_ts=last,
         searching_since=since,
         search_hint=_search_hint(count, last, since, now),
-        abandon_visible=since > 0 and now - since >= _ABANDON_BUTTON_VISIBLE_AFTER_SECONDS,
+        abandon_visible=since > 0 and now - since >= ABANDON_BUTTON_VISIBLE_AFTER_SECONDS,
         stuck_seasons=[
             {"number": n, "missing_episodes": missing} for n, missing in sorted(by_season.items())
         ],
@@ -186,7 +182,7 @@ def _not_out(key: TitleKey, state: TitleState | None) -> bool:
         return False
     if key.kind == "movie":
         return True
-    return not any(s.with_file or (s.wanted and s.aired) for s in state.seasons)
+    return not any(s.with_file or s.missing for s in state.seasons)
 
 
 def _coming(
@@ -311,3 +307,33 @@ def engine_queue(
     recent_items = [{**item, "readiness": _readiness(k, states.get(k))} for k, item in recent]
     rate = sum(q.bytes_per_second for q in downloads)
     return items, list(upcoming.values()), recent_items, rate
+
+
+def label_films(conn: sqlite3.Connection, engine: Engine, items: Sequence[DownloadItem]) -> None:
+    """Name a film by its year too where another film, listed here or in the library, has
+    its title."""
+    films = [(item, key) for item in items if (key := key_of(item)) and key.kind == "movie"]
+    if not films:
+        return
+    held: defaultdict[str, set[int]] = defaultdict(set)
+    for item, key in films:
+        held[item["title"].casefold()].add(key.tmdb_id)
+    # rationale: only "?" placeholders are interpolated; every value is bound
+    rows = conn.execute(
+        "SELECT title, COALESCE(tmdb_id, last_tmdb_id) FROM media_items"  # nosec B608
+        " WHERE media_type = 'movie' AND title COLLATE NOCASE IN"
+        f" ({','.join('?' * len(films))})",
+        [item["title"] for item, _ in films],
+    )
+    for title, tmdb_id in rows:
+        if tmdb_id:
+            held[title.casefold()].add(tmdb_id)
+    for item, key in films:
+        if len(held[item["title"].casefold()]) < 2:
+            continue
+        try:
+            title = engine.title_for("movie", tmdb_id=key.tmdb_id)
+        except EngineError:
+            return
+        if title is not None and title.year:
+            item["label"] = f"{item['title']} ({title.year})"

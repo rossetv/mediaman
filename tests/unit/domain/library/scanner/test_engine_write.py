@@ -8,10 +8,9 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
-import requests
 
+from mediaman.domain.engine import current
 from mediaman.domain.library.scanner import _scan_library, engine, repository
-from mediaman.domain.library.scanner.arr_link import link_arr_ids
 from mediaman.domain.library.scanner.engine import ScanEngine
 from mediaman.domain.mail.newsletter import NewsletterConfigError
 from mediaman.platform.db import init_db
@@ -36,6 +35,22 @@ def mock_plex():
     return client
 
 
+def _scan(conn, plex):
+    """Run a full scan of one film library; return its result and the newsletter stand-in."""
+    with (
+        patch("mediaman.domain.library.scanner.engine._send_newsletter") as news,
+        patch("mediaman.domain.library.scanner.engine._drop_adult_picks"),
+    ):
+        result = ScanEngine(
+            conn=conn,
+            plex_client=plex,
+            library_ids=["1"],
+            library_types={"1": "movie"},
+            secret_key="k",
+        ).run_scan()
+    return result, news
+
+
 class TestAScanSchedulesAndDeletesNothing:
     """The weekly scan stores what Plex lists and does its follow-ups; it removes no title."""
 
@@ -50,24 +65,10 @@ class TestAScanSchedulesAndDeletesNothing:
             "poster_path": None,
         }
 
-    def _scan(self, conn, plex):
-        with (
-            patch("mediaman.domain.library.scanner.engine._send_newsletter") as news,
-            patch("mediaman.domain.library.scanner.engine._drop_adult_picks"),
-        ):
-            result = ScanEngine(
-                conn=conn,
-                plex_client=plex,
-                library_ids=["1"],
-                library_types={"1": "movie"},
-                secret_key="k",
-            ).run_scan()
-        return result, news
-
     def test_an_old_unwatched_title_is_stored_and_not_scheduled(self, conn, mock_plex, freezer):
         mock_plex.get_movie_items.return_value = [self._stale_movie("100")]
 
-        result, _ = self._scan(conn, mock_plex)
+        result, _ = _scan(conn, mock_plex)
 
         assert result["scanned"] == 1
         assert conn.execute("SELECT COUNT(*) FROM media_items").fetchone()[0] == 1
@@ -95,7 +96,7 @@ class TestAScanSchedulesAndDeletesNothing:
         mock_plex.get_movie_items.return_value = [self._stale_movie("100")]
 
         with patch("mediaman.domain.library.scanner.deletions.delete_tracked_files") as removed:
-            self._scan(conn, mock_plex)
+            _scan(conn, mock_plex)
 
         removed.assert_not_called()
         assert conn.execute("SELECT COUNT(*) FROM scheduled_actions").fetchone()[0] == 1
@@ -115,7 +116,7 @@ class TestAScanSchedulesAndDeletesNothing:
         )
         mock_plex.get_movie_items.return_value = [self._stale_movie("100")]
 
-        self._scan(conn, mock_plex)
+        _scan(conn, mock_plex)
 
         row = conn.execute("SELECT action, execute_at FROM scheduled_actions").fetchone()
         assert (row["action"], row["execute_at"]) == ("protected_forever", None)
@@ -136,107 +137,18 @@ class TestAScanSchedulesAndDeletesNothing:
             self._stale_movie(f"orphan-{i}") for i in range(45)
         ]
 
-        result, _ = self._scan(conn, mock_plex)
+        result, _ = _scan(conn, mock_plex)
 
         assert result["removed"] == 5
 
     def test_the_newsletter_is_sent(self, conn, mock_plex):
-        _, news = self._scan(conn, mock_plex)
+        _, news = _scan(conn, mock_plex)
 
         news.assert_called_once()
 
 
-class TestAnUnreachableServiceIsRecorded:
-    def _scan(self, conn, plex, radarr):
-        with (
-            patch("mediaman.domain.library.scanner.engine._send_newsletter"),
-            patch("mediaman.domain.library.scanner.engine._drop_adult_picks"),
-        ):
-            ScanEngine(
-                conn=conn,
-                plex_client=plex,
-                library_ids=["1"],
-                library_types={"1": "movie"},
-                secret_key="k",
-                radarr_client=radarr,
-            ).run_scan()
-
-    def test_a_scan_records_radarr_down_and_the_next_that_reaches_it_clears_it(
-        self, conn, mock_plex
-    ):
-        from mediaman.domain.library.scanner.arr_dates import read_unreachable
-
-        down = MagicMock()
-        down.get_movies.side_effect = requests.ConnectionError("down")
-        self._scan(conn, mock_plex, down)
-        assert read_unreachable(conn) == ["Radarr"]
-
-        up = MagicMock()
-        up.get_movies.return_value = []
-        self._scan(conn, mock_plex, up)
-        assert read_unreachable(conn) == []
-
-
-class TestATitleHeldForItsArrDate:
-    """A title held for want of its own Radarr/Sonarr date is named, and only a held one."""
-
-    def _scan(self, conn, plex, radarr):
-        now = datetime.now(UTC)
-        plex.get_movie_items.return_value = [
-            {
-                "plex_rating_key": "100",
-                "title": "Held Film",
-                "added_at": now - timedelta(days=60),
-                "file_path": "/media/movies/Held (2020)/F.mkv",
-                "file_size_bytes": 1,
-                "poster_path": None,
-            }
-        ]
-        with (
-            patch("mediaman.domain.library.scanner.engine._send_newsletter"),
-            patch("mediaman.domain.library.scanner.engine._drop_adult_picks"),
-        ):
-            ScanEngine(
-                conn=conn,
-                plex_client=plex,
-                library_ids=["1"],
-                library_types={"1": "movie"},
-                secret_key="k",
-                radarr_client=radarr,
-            ).run_scan()
-
-    def test_only_a_film_plex_has_is_logged_and_recorded(self, conn, mock_plex, caplog):
-        from mediaman.domain.library.scanner.arr_dates import read_held
-
-        radarr = MagicMock()
-        radarr.get_movies.return_value = [
-            {"title": "Held Film", "path": "/movies/Held (2020)", "hasFile": False},
-            {"title": "Wanted Film", "path": "/movies/Wanted (2026)", "hasFile": False},
-        ]
-        with caplog.at_level("INFO", logger="mediaman.domain.library.scanner"):
-            self._scan(conn, mock_plex, radarr)
-
-        lines = [r.getMessage() for r in caplog.records if "held from eviction" in r.getMessage()]
-        assert len(lines) == 1
-        assert "Held Film" in lines[0] and "Wanted Film" not in lines[0]
-        assert read_held(conn) == {"Radarr": {"100"}, "Sonarr": set()}
-
-    def test_a_film_radarr_dates_is_not_recorded(self, conn, mock_plex):
-        from mediaman.domain.library.scanner.arr_dates import read_held
-
-        radarr = MagicMock()
-        radarr.get_movies.return_value = [
-            {
-                "path": "/movies/Held (2020)",
-                "movieFile": {"path": "/movies/Held (2020)/F.mkv", "dateAdded": "2020-01-01"},
-            }
-        ]
-        self._scan(conn, mock_plex, radarr)
-        assert read_held(conn) == {"Radarr": set(), "Sonarr": set()}
-
-
-class TestArrIdsAndTrackedFiles:
-    """The scan stores TMDB/TVDB ids, tracked files and Radarr/Sonarr ids."""
+class TestIdsTrackedFilesAndFileDates:
+    """The scan stores TMDB/TVDB ids and tracked files, and reads the engine's file dates."""
 
     def _movie(self, tmdb_id=603):
         return {
@@ -250,106 +162,13 @@ class TestArrIdsAndTrackedFiles:
             "tracked_files": [{"path": "/data/movies/The Matrix (1999)/matrix.mkv", "size": 5}],
         }
 
-    def _season(self, rk, folder):
-        return {
-            "plex_rating_key": rk,
-            "title": "Show",
-            "show_title": "Show",
-            "season_number": 1,
-            "added_at": datetime.now(UTC),
-            "file_path": folder,
-            "file_size_bytes": 5,
-            "poster_path": None,
-            "episode_count": 1,
-            "show_rating_key": "s",
-            "is_anime": False,
-            "tvdb_id": 121361,
-            "tracked_files": [{"path": f"{folder}/S01E01.mkv", "size": 5}],
-        }
-
-    def _radarr(self):
-        client = MagicMock()
-        client.get_movies.return_value = [
-            {"id": 7, "tmdbId": 603, "path": "/movies/The Matrix (1999)", "movieFile": None}
-        ]
-        return client
-
-    def _sonarr(self, conn, seen_in_transaction):
-        client = MagicMock()
-
-        def get_series():
-            seen_in_transaction.append(conn.in_transaction)
-            return [
-                {"id": 3, "tvdbId": 121361, "path": "/tv/Show", "seasons": [{"seasonNumber": 1}]}
-            ]
-
-        client.get_series.side_effect = get_series
-        client.get_episode_files.return_value = []
-        return client
-
-    def _scan(self, conn, plex, lib_type, **clients):
-        with (
-            patch("mediaman.domain.library.scanner.engine._send_newsletter"),
-            patch("mediaman.domain.library.scanner.engine._drop_adult_picks"),
-        ):
-            ScanEngine(
-                conn=conn,
-                plex_client=plex,
-                library_ids=["1"],
-                library_types={"1": lib_type},
-                secret_key="k",
-                **clients,
-            ).run_scan()
-
     def _row(self, conn, rk):
         return conn.execute(
             "SELECT radarr_id, sonarr_id, tmdb_id, tracked_files FROM media_items WHERE id=?",
             (rk,),
         ).fetchone()
 
-    def test_scan_stores_radarr_id_of_the_matching_movie(self, conn, mock_plex):
-        mock_plex.get_movie_items.return_value = [self._movie()]
-        radarr = self._radarr()
-        self._scan(conn, mock_plex, "movie", radarr_client=radarr)
-        assert self._row(conn, "100")["radarr_id"] == 7
-        assert radarr.get_movies.call_count == 1
-
-    def test_a_full_scan_keeps_the_link_the_sync_made_by_id(self, conn, mock_plex):
-        mock_plex.get_movie_items.return_value = [self._movie()]
-        radarr = MagicMock()
-        radarr.get_movies.return_value = [{"id": 7, "tmdbId": 603, "path": "/movies/Matrix"}]
-        ScanEngine(
-            conn=conn,
-            plex_client=mock_plex,
-            library_ids=["1"],
-            library_types={"1": "movie"},
-            secret_key="k",
-        ).sync_library()
-        link_arr_ids(conn, radarr_client=radarr, sonarr_client=None)
-        assert self._row(conn, "100")["radarr_id"] == 7
-        self._scan(conn, mock_plex, "movie", radarr_client=radarr)
-        assert self._row(conn, "100")["radarr_id"] == 7
-
-    def test_a_full_scan_links_no_second_copy_by_id(self, conn, mock_plex):
-        insert_media_item(conn, id="200", plex_rating_key="200", plex_library_id=2)
-        conn.execute("UPDATE media_items SET tmdb_id = 603 WHERE id = '200'")
-        mock_plex.get_movie_items.return_value = [self._movie()]
-        radarr = MagicMock()
-        radarr.get_movies.return_value = [{"id": 7, "tmdbId": 603, "path": "/movies/Matrix"}]
-        self._scan(conn, mock_plex, "movie", radarr_client=radarr)
-        assert self._row(conn, "100")["radarr_id"] is None
-
-    def test_radarr_down_keeps_the_stored_radarr_id(self, conn, mock_plex):
-        insert_media_item(conn, id="100", plex_rating_key="100", radarr_id=7)
-        mock_plex.get_movie_items.return_value = [self._movie(tmdb_id=999)]
-        radarr = MagicMock()
-        radarr.get_movies.side_effect = requests.ConnectionError("down")
-        self._scan(conn, mock_plex, "movie", radarr_client=radarr)
-        row = self._row(conn, "100")
-        assert row["radarr_id"] == 7
-        assert row["tmdb_id"] == 999
-
-    def test_library_sync_without_clients_keeps_arr_ids_and_updates_the_rest(self, conn, mock_plex):
+    def test_a_library_sync_updates_the_row_and_leaves_its_old_arr_ids(self, conn, mock_plex):
         insert_media_item(
             conn, id="100", plex_rating_key="100", radarr_id=7, sonarr_id=3, file_path="/old"
         )
@@ -365,6 +184,33 @@ class TestArrIdsAndTrackedFiles:
         assert (row["radarr_id"], row["sonarr_id"]) == (7, 3)
         assert row["tmdb_id"] == 603
         assert json.loads(row["tracked_files"]) == self._movie()["tracked_files"]
+
+    def test_the_engines_dates_are_read_outside_a_write_transaction(
+        self, conn, mock_plex, monkeypatch
+    ):
+        read_in_transaction: list[bool] = []
+
+        class Engine:
+            def imported_at(self):
+                read_in_transaction.append(conn.in_transaction)
+                return {}
+
+        monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+        monkeypatch.setattr(current, "_published", [Engine()])
+        mock_plex.get_movie_items.return_value = [self._movie()]
+        with (
+            patch("mediaman.domain.library.scanner.engine._send_newsletter"),
+            patch("mediaman.domain.library.scanner.engine._drop_adult_picks"),
+        ):
+            ScanEngine(
+                conn=conn,
+                plex_client=mock_plex,
+                library_ids=["1"],
+                library_types={"1": "movie"},
+                secret_key="k",
+            ).run_scan()
+
+        assert read_in_transaction == [False]
 
     def test_a_library_sync_shows_a_new_title_in_the_held_library_index_at_once(
         self, conn, mock_plex
@@ -386,7 +232,7 @@ class TestArrIdsAndTrackedFiles:
         assert library_movies(conn) == {}
         mock_plex.get_movie_items.return_value = [self._movie()]
 
-        self._scan(conn, mock_plex, "movie")
+        _scan(conn, mock_plex)
 
         assert library_movies(conn) == {603: "movie-100"}
 
@@ -400,7 +246,7 @@ class TestArrIdsAndTrackedFiles:
             ),
             pytest.raises(RuntimeError, match="boom"),
         ):
-            self._scan(conn, mock_plex, "movie")
+            _scan(conn, mock_plex)
 
         assert library_movies(conn) == {603: "movie-100"}
 
@@ -466,7 +312,7 @@ class TestArrIdsAndTrackedFiles:
             patch.object(ScanEngine, "_cleanup_orphans_per_library", failing),
             pytest.raises(RuntimeError, match="boom"),
         ):
-            self._scan(conn, mock_plex, "movie")
+            _scan(conn, mock_plex)
 
         assert self._after_the_callers_next_write(conn, db_path) == [("100",)]
         assert library_movies(conn) == {603: "movie-100"}
@@ -511,18 +357,6 @@ class TestArrIdsAndTrackedFiles:
             pytest.raises(RuntimeError, match="boom"),
         ):
             engine.sync_library()
-
-    def test_season_folder_mismatch_gets_no_sonarr_id(self, conn, mock_plex):
-        insert_media_item(conn, id="s2", plex_rating_key="s2", media_type="tv_season", sonarr_id=3)
-        mock_plex.get_show_seasons.return_value = [
-            self._season("s1", "/data/tv/Show/Season 01"),
-            self._season("s2", "/data/tv-4k/Show (2011)/Season 01"),
-        ]
-        in_transaction: list[bool] = []
-        self._scan(conn, mock_plex, "show", sonarr_client=self._sonarr(conn, in_transaction))
-        assert self._row(conn, "s1")["sonarr_id"] == 3
-        assert self._row(conn, "s2")["sonarr_id"] is None
-        assert in_transaction == [False], "Sonarr read inside a write transaction"
 
 
 class TestPostScanFollowupsAreBestEffort:

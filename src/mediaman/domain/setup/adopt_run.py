@@ -26,6 +26,7 @@ from mediaman.domain.engine.adopt_plex import AdoptSummary, adopt_from_plex
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.library import store
 from mediaman.platform.db import write_transaction
+from mediaman.platform.db.engine_schema import DEFAULT_PROFILE_NAMES
 from mediaman.shared.settings_reader import get_setting
 from mediaman.shared.time import now_iso
 
@@ -176,13 +177,28 @@ def _root_for(conn: sqlite3.Connection, kind: str, folder: str, now: str) -> int
     return store.add_root_folder(conn, kind, folder, now)
 
 
+def _default_profile(conn: sqlite3.Connection, kind: str) -> int | None:
+    """The profile a newly set up library of *kind* is given; None where the owner has removed
+    or renamed it."""
+    profiles = "movie" if kind == "movie" else "tv"
+    return next(
+        (
+            p["id"]
+            for p in config_store.list_profiles(conn)
+            if p["kind"] == profiles and p["name"] == DEFAULT_PROFILE_NAMES[profiles]
+        ),
+        None,
+    )
+
+
 def prepare(conn: sqlite3.Connection, choices: Iterable[dict[str, Any]]) -> None:
     """Create the root folders and library settings the *choices* name, or change nothing.
 
     A choice is ``{"plex_library", "kind", "folder"}`` with kind ``movie``, ``tv`` or ``anime``;
     the folder must exist where mediaman runs. A library that has settings keeps its profile and
-    monitoring; only its kind and folder change. Raises ValueError, in plain words, for a choice
-    the engine's settings would refuse.
+    monitoring, a missing profile too; only its kind and folder change. A new library is given the
+    default profile of its kind, as is one whose profile does not suit its new kind. Raises
+    ValueError, in plain words, for a choice the engine's settings would refuse.
     """
     seen: set[str] = set()
     checked = [_check_choice(c, seen) for c in choices]
@@ -196,12 +212,15 @@ def prepare(conn: sqlite3.Connection, choices: Iterable[dict[str, Any]]) -> None
             before = current.get("kind")
             # TV and anime libraries both use TV profiles, so a switch between them keeps it.
             same_profiles = (before == "movie") == (kind == "movie")
+            profile_id = current.get("profile_id")
+            if not before or (profile_id and not same_profiles):
+                profile_id = _default_profile(conn, kind)
             config_store.set_library_settings(
                 conn,
                 library,
                 kind=kind,
                 root_folder_id=root_id,
-                profile_id=current.get("profile_id") if before and same_profiles else None,
+                profile_id=profile_id,
                 series_type_default=(
                     current["series_type_default"]
                     if before == kind

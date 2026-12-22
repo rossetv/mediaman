@@ -9,8 +9,19 @@ from mediaman.domain.engine.library import store
 from mediaman.domain.engine.migrate import id_map
 from mediaman.domain.engine.migrate import rekey as rekey_module
 from mediaman.domain.engine.migrate.rekey import RekeyRefused, problems, rekey, undo_rekey
+from tests.helpers.factories import insert_settings
 
 NOW = "2026-02-01T12:00:00+00:00"
+
+
+def _apps_saved(conn):
+    insert_settings(
+        conn,
+        sonarr_url="http://sonarr",
+        sonarr_api_key="k",
+        radarr_url="http://radarr",
+        radarr_api_key="k",
+    )
 
 
 @pytest.fixture
@@ -30,7 +41,7 @@ def ids(conn):
         "INSERT INTO admin_users (username, password_hash, created_at) VALUES ('admin', 'x', ?)",
         (NOW,),
     )
-    conn.commit()
+    _apps_saved(conn)
     return films, show, eps, efile
 
 
@@ -119,7 +130,7 @@ def test_it_refuses_while_a_swap_holds_something_in_the_arr_and_changes_nothing(
     setup(conn)
     with pytest.raises(RekeyRefused) as refused:
         rekey(conn, now=NOW)
-    assert "Film A" in str(refused.value) and "shadow" in str(refused.value)
+    assert "Film A" in str(refused.value)
     assert conn.execute("SELECT arr_id FROM title_swaps UNION ALL SELECT arr_id FROM"
                         " language_copies").fetchall()[0][0] == 1  # fmt: skip
     assert conn.execute("SELECT 1 FROM engine_meta WHERE key = 'arr_rekeyed_at'").fetchone() is None
@@ -153,12 +164,37 @@ def test_rows_holding_nothing_in_the_arr_are_carried_over_like_the_rest(conn, id
 
 
 def test_it_refuses_before_the_migration_has_filled_the_map(conn):
+    _apps_saved(conn)
     conn.execute(
         "INSERT INTO admin_users (username, password_hash, created_at) VALUES ('admin', 'x', ?)",
         (NOW,),
     )
     _copy(conn, "radarr", 5)
     assert problems(conn)
+
+
+def test_with_no_app_saved_it_ends_what_nothing_can_finish_and_touches_no_file(conn, ids, tmp_path):
+    films, *_ = ids
+    conn.execute("DELETE FROM settings")
+    held = tmp_path / "held.mkv"
+    held.write_bytes(b"old")
+    _swap(conn, "rk-unknown", "radarr", 99, step="downloading", download_id="D1",
+          safety_link=str(held))  # fmt: skip
+    _swap(conn, "rk-known", "radarr", films[0], step="downloading", download_id="D2")
+    _swap(conn, "rk-looking", "radarr", 98, step="looking")
+    _copy(conn, "sonarr", 99, state="asked")
+
+    rekey(conn, now=NOW)
+
+    swaps = conn.execute("SELECT rating_key, step, download_id, safety_link FROM title_swaps")
+    assert {r[0]: tuple(r)[1:] for r in swaps} == {
+        "rk-unknown": ("not_in_arr", None, str(held)),
+        "rk-known": ("retry", None, None),
+        "rk-looking": ("not_in_arr", None, None),
+    }
+    assert conn.execute("SELECT state FROM language_copies").fetchone()[0] == "gone"
+    assert held.read_bytes() == b"old"
+    assert _rekeyed(conn) is not None
 
 
 def test_a_deletion_the_arr_was_never_told_of_is_evicted_in_the_engine_and_kept(conn, ids):

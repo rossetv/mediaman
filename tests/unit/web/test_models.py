@@ -32,7 +32,7 @@ class TestSettingsUpdate:
     def test_partial_update(self):
         update = SettingsUpdate(plex_url="http://plex:32400")
         assert update.plex_url == "http://plex:32400"
-        assert update.sonarr_url is None
+        assert update.docker_proxy_url is None
 
     def test_all_none_by_default(self):
         update = SettingsUpdate()
@@ -57,16 +57,12 @@ class TestSettingsUpdate:
     def test_settings_update_rejects_crlf_in_strings(self):
         """CR or LF in any string field must be rejected."""
         with pytest.raises(ValidationError, match="CR, LF, or NUL"):
-            SettingsUpdate(nzbget_username="user\r\nEvil: injected")
+            SettingsUpdate(smtp_username="user\r\nEvil: injected")
 
     def test_rejects_crlf_in_scan_time(self):
         """The line-break check runs on scan_time before the time format check."""
         with pytest.raises(ValidationError, match="CR, LF, or NUL"):
             SettingsUpdate(scan_time="08:00\nX-Header: evil")
-
-    def test_rejects_crlf_in_nzbget_username(self):
-        with pytest.raises(ValidationError):
-            SettingsUpdate(nzbget_username="user\revil")
 
     def test_rejects_crlf_in_mailgun_domain(self):
         with pytest.raises(ValidationError):
@@ -108,8 +104,8 @@ class TestSettingsUpdate:
         assert update2.openai_api_key == ""
 
     def test_valid_api_key_passes(self):
-        update = SettingsUpdate(sonarr_api_key="abc123XYZ-._~")
-        assert update.sonarr_api_key == "abc123XYZ-._~"
+        update = SettingsUpdate(omdb_api_key="abc123XYZ-._~")
+        assert update.omdb_api_key == "abc123XYZ-._~"
 
     def test_url_must_be_http_or_https(self):
         with pytest.raises(ValidationError):
@@ -117,11 +113,11 @@ class TestSettingsUpdate:
 
     def test_url_file_scheme_rejected(self):
         with pytest.raises(ValidationError):
-            SettingsUpdate(sonarr_url="file:///etc/passwd")
+            SettingsUpdate(plex_url="file:///etc/passwd")
 
     def test_url_javascript_scheme_rejected(self):
         with pytest.raises(ValidationError):
-            SettingsUpdate(radarr_url="javascript:alert(1)")
+            SettingsUpdate(docker_proxy_url="javascript:alert(1)")
 
     def test_url_too_long_rejected(self):
         with pytest.raises(ValidationError):
@@ -139,14 +135,19 @@ class TestSettingsUpdate:
         """All *_public_url fields must exist on the model."""
         update = SettingsUpdate(
             plex_public_url="http://plex.example.com",
-            sonarr_public_url="http://sonarr.example.com",
-            radarr_public_url="http://radarr.example.com",
-            nzbget_public_url="http://nzbget.example.com",
         )
         assert update.plex_public_url == "http://plex.example.com"
-        assert update.sonarr_public_url == "http://sonarr.example.com"
-        assert update.radarr_public_url == "http://radarr.example.com"
-        assert update.nzbget_public_url == "http://nzbget.example.com"
+
+    def test_a_page_left_open_from_before_saves_without_what_has_gone(self):
+        update = SettingsUpdate(
+            sonarr_url="http://sonarr.example.com",
+            radarr_api_key="****",
+            nzbget_url="http://nzbget.example.com",
+            auto_abandon_enabled="true",
+            import_fix_folder="/downloads",
+            grace_days=3,
+        )
+        assert update.model_dump(exclude_none=True) == {"grace_days": 3}
 
     def test_valid_timezone_passes(self):
         update = SettingsUpdate(scan_timezone="Europe/London")

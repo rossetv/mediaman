@@ -6,6 +6,7 @@ import shutil
 import threading
 from concurrent.futures import Future
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -18,7 +19,7 @@ from mediaman.domain.engine.clients.base import (
     JobStatus,
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
-from mediaman.domain.engine.importing import watcher
+from mediaman.domain.engine.importing import cleanup, watcher
 from mediaman.domain.engine.importing.run import (
     NO_VIDEO,
     NOT_A_VIDEO,
@@ -705,6 +706,30 @@ def test_a_job_gone_from_the_client_with_its_folder_on_disk_is_imported_from_the
     assert not folder.exists() and client.removed == []
 
 
+@pytest.mark.parametrize("category", ["films", "mm-movies"], ids=["named now", "sent before"])
+def test_a_folder_is_found_and_cleaned_up_whether_or_not_it_was_sent_to_the_named_category(
+    conn, lib, client, imports, make, category
+):
+    folder = lib[0] / ".mediaman-incoming" / category / "Example.Movie"
+    folder.mkdir(parents=True)
+    (folder / "Example.Movie.mkv").write_bytes(b"video")
+    client.queued = [_job(tracking="someone-elses")]
+    client.categories = lambda: [
+        ClientCategory(name, f"/downloads/.mediaman-incoming/{name}")
+        for name in ("films", "mm-movies")
+    ]
+    gid = _grab(conn)
+    _at(conn, gid, "downloading")
+    w = make(categories={"movie": "films", "tv": "mm-tv", "anime": "mm-anime"})
+    w.poll()
+    w.clock[0] += watcher.VANISHED_SECONDS
+    w.poll()
+    assert [(j.category, p) for j, p in imports.calls] == [(category, str(folder))]
+    _imported(imports)
+    w.poll()
+    assert not folder.exists()
+
+
 def test_a_folder_found_on_disk_is_kept_while_a_job_of_its_name_is_moving_files_into_it(
     conn, lib, client, imports, make
 ):
@@ -918,6 +943,23 @@ def test_an_imported_job_loses_its_folder_and_its_history_entry(conn, lib, clien
     w.poll()
     assert not folder.exists()
     assert [j.tracking_id for j in client.removed] == ["trk-1"]
+
+
+def test_a_job_of_the_same_number_on_another_nzbget_is_never_removed(
+    conn, lib, client, imports, make
+):
+    _, folder = lib
+    saved = [client]
+    w = _handed_over(conn, client, imports, lambda: make(client_for=lambda: saved[0]))
+    other = _Client()
+    other.finished = [_done("/downloads/elsewhere/Another.Show", tracking="trk-other")]
+    saved[0] = other
+
+    _imported(imports)
+    w.poll()
+
+    assert other.removed == [] and client.removed == []
+    assert folder.exists()
 
 
 def test_a_job_with_files_left_for_a_person_keeps_its_folder_and_history(
@@ -1627,3 +1669,253 @@ def test_a_cancelled_grabs_job_removed_from_the_queue_is_removed_again_once_in_t
     w.clock[0] += watcher.IDLE_SECONDS
     w.poll()
     assert [j.in_history for j in client.removed] == [False, True]
+
+
+def _held_for_room(conn, lib, tmdb_id=21, error="no_room: 9 bytes needed, 1 free"):
+    root, folder = lib
+    gid = _ended_grab(
+        conn, "trk-full", tmdb_id, "completed", "importing", "held", error=error, our_fault=True
+    )
+    step = state.begin_import_step(
+        conn,
+        gid,
+        str(folder / "Example.Show.S01E01.mkv"),
+        NOW,
+        target_path=str(root / "film.mkv"),
+    )
+    state.advance_import_step(conn, step, state.IMPORT_FAILED, NOW, error=error)
+    return gid
+
+
+def test_a_download_held_for_room_is_imported_once_its_folder_has_it_and_not_before(
+    conn, lib, client, imports, make, monkeypatch
+):
+    free = [1]
+    monkeypatch.setattr(
+        watcher.os, "statvfs", lambda _p: SimpleNamespace(f_bavail=free[0], f_frsize=1)
+    )
+    _held_for_room(conn, lib)
+    client.finished = [_done(tracking="trk-full")]
+    w = make()
+    w.poll()
+    assert imports.calls == [] and client.history_reads <= 1
+
+    free[0] = watcher.ROOM_MARGIN + 100
+    w.clock[0] += watcher.HISTORY_SECONDS
+    w.poll()
+
+    assert [job.tracking_id for job, _ in imports.calls] == ["trk-full"]
+    imports.futures[0].set_result(ImportResult(Result.HELD, 1, "no_room: again"))
+    w.poll()
+    w.poll()
+    assert len(imports.calls) == 1, "not tried again with no more free than before"
+    free[0] += 1
+    w.clock[0] += watcher.HISTORY_SECONDS
+    w.poll()
+    assert len(imports.calls) == 2
+
+
+def test_a_download_held_for_anything_else_as_well_stays_with_the_person(
+    conn, lib, client, imports, make
+):
+    gid = _held_for_room(conn, lib)
+    conn.execute(
+        "UPDATE engine_import_steps SET error = 'permission_denied: x' WHERE grab_id = ?", (gid,)
+    )
+    conn.commit()
+    client.finished = [_done(tracking="trk-full")]
+
+    make().poll()
+
+    assert imports.calls == []
+
+
+# --- held for room, and gone from the client's history -------------------------------------
+
+
+def _held_film_for_room(conn, root, monkeypatch, *, free=10**12):
+    """A film held for want of room, its download still in its own folder of the client's."""
+    room = [free]
+    monkeypatch.setattr(
+        watcher.os, "statvfs", lambda _p: SimpleNamespace(f_bavail=room[0], f_frsize=1)
+    )
+    (root / "Another Film").mkdir()
+    folder = root / ".mediaman-incoming" / "mm-movies" / "trk-full"
+    folder.mkdir(parents=True)
+    source = folder / "film.mkv"
+    source.write_bytes(b"video")
+    error = "no_room: 9 bytes needed, 1 free"
+    gid = _ended_grab(
+        conn, "trk-full", 21, "completed", "importing", "held", error=error, our_fault=True
+    )
+    step = state.begin_import_step(
+        conn, gid, str(source), NOW, target_path=str(root / "Another Film" / "film.mkv")
+    )
+    state.advance_import_step(conn, step, state.IMPORT_FAILED, NOW, error=error)
+    return gid, folder, room
+
+
+def test_a_download_held_for_room_that_left_the_history_is_imported_from_its_folder(
+    conn, lib, client, imports, make, monkeypatch
+):
+    _, folder, _ = _held_film_for_room(conn, lib[0], monkeypatch)
+    w = make()
+    w.poll()
+    assert [(j.tracking_id, p) for j, p in imports.calls] == [("trk-full", str(folder))]
+
+
+def test_a_download_held_for_room_whose_folder_is_deleted_fails_and_another_is_grabbed(
+    conn, lib, client, imports, make, monkeypatch
+):
+    gid, folder, _ = _held_film_for_room(conn, lib[0], monkeypatch)
+    shutil.rmtree(folder)
+    asked = []
+    make(next_release=asked.append).poll()
+    assert _state(conn, gid) == "failed" and [u.kind for u in asked] == ["movie"]
+    assert imports.calls == []
+
+
+def test_a_download_held_for_room_on_an_unmounted_disk_is_not_taken_for_deleted(
+    conn, lib, client, imports, make, monkeypatch
+):
+    root = lib[0]
+    gid, folder, _ = _held_film_for_room(conn, root, monkeypatch)
+    # What an empty mount point looks like once the client has made its folders again.
+    shutil.rmtree(folder)
+    (root / "Another Film").rmdir()
+    asked = []
+    make(next_release=asked.append).poll()
+    assert _state(conn, gid) == "held" and asked == [] and client.history_reads == 1
+
+
+def test_a_download_held_for_room_is_imported_from_where_it_was_read_whatever_the_folders_name(
+    conn, lib, client, imports, make, monkeypatch
+):
+    _, folder, _ = _held_film_for_room(conn, lib[0], monkeypatch)
+    renamed = folder.rename(folder.with_name("trk-full_1"))
+    conn.execute("UPDATE engine_import_steps SET source_path = ?", (str(renamed / "film.mkv"),))
+    conn.commit()
+    make().poll()
+    assert [p for _, p in imports.calls] == [str(renamed)]
+
+
+def test_a_download_held_for_room_with_one_of_its_files_deleted_is_imported_with_the_rest(
+    conn, lib, client, imports, make, monkeypatch
+):
+    root = lib[0]
+    gid, folder, _ = _held_film_for_room(conn, root, monkeypatch)
+    step = state.begin_import_step(
+        conn, gid, str(folder / "extra.mkv"), NOW, target_path=str(root / "Another Film" / "x.mkv")
+    )
+    state.advance_import_step(conn, step, state.IMPORT_FAILED, NOW, error="no_room: 1 free")
+    make().poll()
+    assert [p for _, p in imports.calls] == [str(folder)]
+
+
+def test_a_download_held_for_room_whose_folder_another_job_shares_says_so_and_waits_no_more(
+    conn, lib, client, imports, make, monkeypatch
+):
+    gid, _, _ = _held_film_for_room(conn, lib[0], monkeypatch)
+    path = "/downloads/.mediaman-incoming/mm-movies/trk-full"
+    client.finished = [_done(path, tracking=None, client_id="9")]
+    make().poll()
+    row = state.get_grab(conn, gid)
+    assert (row["state"], row["last_error"]) == ("held", cleanup.SHARED)
+    assert imports.calls == []
+
+
+def test_the_history_is_read_for_a_download_held_for_room_no_sooner_than_its_wait(
+    conn, lib, client, imports, make, monkeypatch
+):
+    _held_film_for_room(conn, lib[0], monkeypatch)
+    client.queued = [_job("trk-full", category="mm-movies")]
+    w = make()
+    w.poll()
+    reads = client.history_reads
+    w.poll()
+    assert client.history_reads == reads
+    w.clock[0] += watcher.HISTORY_SECONDS
+    w.poll()
+    assert client.history_reads == reads + 1 and imports.calls == []
+
+
+# --- clean-ups of the first round -----------------------------------------------------------
+
+
+def _left_over_failures(conn, client, *names):
+    jobs = []
+    for number, name in enumerate(names, 1):
+        _ended_grab(conn, name, 30 + number, "queued", "failed")
+        jobs.append(_left_in_intermediate(name, str(number)))
+    client.finished = jobs
+    return jobs
+
+
+def test_an_entry_that_is_no_longer_the_grabs_does_not_stop_the_other_clean_ups(conn, client, make):
+    first, second = _left_over_failures(conn, client, "trk-a", "trk-b")
+    reads = []
+
+    def history():
+        reads.append(1)
+        return [first, second] if len(reads) == 1 else [second]
+
+    client.history = history
+    make().poll()
+    assert client.removed == [second]
+
+
+def test_the_first_rounds_clean_ups_share_one_look_at_the_client(conn, client, make):
+    jobs = _left_over_failures(conn, client, "trk-a", "trk-b", "trk-c")
+    make().poll()
+    assert client.removed == jobs and client.history_reads == 2
+
+
+# --- the folders of failed downloads whose history entry is gone ----------------------------
+
+
+def _refused_and_forgotten(conn, lib, monkeypatch):
+    """A refused download's folder, its history entry deleted by hand."""
+
+    def read(path):
+        if path.stem == "junk":
+            raise NotAVideo(path)
+        return 3600.0
+
+    monkeypatch.setattr(watcher, "read_runtime", read, raising=False)
+    folder = lib[0] / ".mediaman-incoming" / "mm-movies" / "Example.Movie"
+    folder.mkdir(parents=True)
+    (folder / "junk.mkv").write_bytes(b"junk")
+    (folder / "notes.nfo").write_bytes(b"text")
+    gid = _grab(conn)
+    state.set_grab_state(conn, gid, "failed", NOW, error=NOT_A_VIDEO)
+    return folder
+
+
+def test_the_folder_of_a_failed_download_gone_from_the_history_is_removed(
+    conn, lib, client, make, monkeypatch
+):
+    folder = _refused_and_forgotten(conn, lib, monkeypatch)
+    make().poll()
+    assert not folder.exists() and folder.parent.exists()
+
+
+@pytest.mark.parametrize("why", ["readable video", "queued job", "finished job", "another grab"])
+def test_a_forgotten_folder_stays_while_anything_may_want_it(
+    conn, lib, client, make, monkeypatch, why
+):
+    folder = _refused_and_forgotten(conn, lib, monkeypatch)
+    if why == "readable video":
+        (folder / "Another.Movie.mkv").write_bytes(b"video")
+    elif why == "queued job":
+        client.queued = [_job("someone-elses", name="example.movie", category="mm-movies")]
+    elif why == "finished job":
+        path = "/downloads/.mediaman-incoming/mm-movies/Example.Movie"
+        client.finished = [_done(path, tracking=None, client_id="9")]
+    else:
+        movie = store.add_movie(conn, tmdb_id=2, title="Example Movie", now=NOW)
+        state.begin_grab(
+            conn, tracking_id="trk-2", kind="movie", title_id=movie,
+            release_title="Example.Movie", origin="press", now=NOW, movie_id=movie,
+        )  # fmt: skip
+    make().poll()
+    assert (folder / "junk.mkv").exists()

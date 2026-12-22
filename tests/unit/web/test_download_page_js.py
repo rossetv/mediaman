@@ -12,6 +12,7 @@ from pathlib import Path
 import jinja2
 import pytest
 
+from mediaman.domain.engine.current import DOWNLOADS_OFF, STARTING
 from mediaman.web.responses import respond_failure
 from mediaman.web.routes.download.confirm import _watch_href
 
@@ -101,8 +102,9 @@ def _failures() -> dict[str, tuple[int, dict]]:
             int(status),
             json.loads(respond_failure(message, status=int(status)).body),
         )
-    # The refusal over the limit is worded by the limiter, not written out in the route.
-    found[_LIMITED] = (429, json.loads(respond_failure(_LIMITED, status=429).body))
+    # Some are not written out in the route: the limiter words one, the engine's accessor others.
+    for message, status in ((_LIMITED, 429), (STARTING, 503), (DOWNLOADS_OFF, 503)):
+        found[message] = (status, json.loads(respond_failure(message, status=status).body))
     return found
 
 
@@ -158,7 +160,8 @@ def test_a_title_already_there_is_said_where_the_button_was_and_is_no_failure(
     [
         ("unanswered", "Could not reach mediaman."),
         ("The download service didn’t take it", "Try again in a moment."),
-        ("Downloads aren’t set up", "Try again in a moment."),
+        (DOWNLOADS_OFF, "Try again in a moment."),
+        (STARTING, "Try again in a moment."),
         (_LIMITED, "Try again in a moment."),
     ],
 )
@@ -176,8 +179,12 @@ def test_a_link_that_cannot_work_again_offers_no_retry(answers: dict) -> None:
     for answer, said in (
         ("Token expired or invalid", "This link does not work any more."),
         ("This download link has already been used", "been used already"),
-        ("The download service doesn’t know this show.", "Ask whoever sent you this link."),
-        ("No TVDB ID found for this series", "Ask whoever sent you this link."),
+        ("The download service doesn’t know this title.", "Ask whoever sent you this link."),
+        (
+            "Missing stable media identifier — this download link cannot "
+            "be used.  Ask the admin to re-issue it with a TMDB ID.",
+            "Ask whoever sent you this link.",
+        ),
     ):
         seen = answers[answer]
         assert said in seen["words"] and seen["alert"]
@@ -269,6 +276,10 @@ def test_a_title_that_becomes_ready_ends_with_the_way_to_watch_it(run: dict) -> 
     assert seen["buttons"] == ["Watch on mediaman"]
     assert seen["links"] == ["/movie/film-tmdb7"]
     assert seen["focus"] == "Ready to watch"
+
+
+def test_a_partly_stopped_download_says_how_many_episodes_are_ready() -> None:
+    assert "9 of 10 episodes are ready" in _run("partly")["words"]
 
 
 def test_a_show_is_watched_by_its_own_address() -> None:
@@ -491,3 +502,10 @@ def test_an_answer_of_unknown_does_not_clear_reconnecting() -> None:
 
     assert "Reconnecting…" in seen["words"]
     assert "You can close this page" not in seen["words"]
+
+
+def test_a_download_somebody_stopped_is_said_so_and_followed_no_more() -> None:
+    seen = _run("stopped")
+
+    assert "The download was stopped." in seen["words"] and seen["alert"]
+    assert seen["buttons"] == ["Reload this page"] and not seen["polling"]

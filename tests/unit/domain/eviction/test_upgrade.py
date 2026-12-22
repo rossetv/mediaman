@@ -10,8 +10,6 @@ import pytest
 from mediaman.domain.eviction.upgrade import run_upgrade
 from tests.helpers.factories import insert_media_item, insert_scheduled_action, insert_settings
 
-_ARR = {"radarr_url": "http://radarr", "radarr_api_key": "key"}
-
 
 @pytest.fixture(autouse=True)
 def _delete_folders(tmp_path, monkeypatch):
@@ -59,7 +57,7 @@ def _called_off(conn):
 
 
 def test_pending_deletions_are_called_off_with_one_history_line_and_keeps_stay(conn):
-    _old_install(conn, **_ARR)
+    _old_install(conn)
     for media_id in ("a", "b", "c"):
         insert_media_item(conn, id=media_id, plex_rating_key=media_id)
     _schedule(conn, "a")
@@ -74,7 +72,7 @@ def test_pending_deletions_are_called_off_with_one_history_line_and_keeps_stay(c
 
 
 def test_no_history_line_when_nothing_was_pending(conn):
-    _old_install(conn, **_ARR)
+    _old_install(conn)
 
     run_upgrade(conn)
 
@@ -98,7 +96,7 @@ def _removed(conn, media_id, *files, left=()):
 
 
 def test_a_deletion_that_took_all_its_files_is_booked_as_deleted_and_one_part_done_is_not(conn):
-    _old_install(conn, **_ARR)
+    _old_install(conn)
     for media_id in ("whole", "part"):
         insert_media_item(conn, id=media_id, plex_rating_key=media_id, title=media_id)
         _schedule(conn, media_id)
@@ -113,49 +111,32 @@ def test_a_deletion_that_took_all_its_files_is_booked_as_deleted_and_one_part_do
     ).fetchall()
     assert [tuple(r) for r in booked] == [("whole", "deleted", 8), ("part", "deleted", 4)]
     assert _actions(conn) == []
-    assert conn.execute("SELECT COUNT(*) FROM pending_unmonitors").fetchone()[0] == 1
 
 
 @pytest.mark.parametrize(
-    ("settings", "roots", "expected"),
-    [
-        ({}, True, "off"),
-        ({**_ARR, "dry_run": "true"}, True, "off"),
-        (_ARR, False, "off"),
-        (_ARR, True, "on"),
-        ({"sonarr_url": "http://sonarr", "sonarr_api_key": "key"}, True, "on"),
-    ],
-    ids=["no_arr", "dry_run", "cleanup_off", "cleanup_on", "sonarr_only"],
+    "settings",
+    [{}, {"radarr_url": "http://radarr", "radarr_api_key": "key"}, {"dry_run": "true"}],
+    ids=["no_arr", "arr_and_cleanup_on", "dry_run"],
 )
-def test_the_mode_follows_what_cleanup_was(conn, monkeypatch, settings, roots, expected):
-    if not roots:
-        monkeypatch.delenv("MEDIAMAN_DELETE_ROOTS")
+def test_the_upgrade_turns_eviction_on_for_nobody(conn, settings):
     _old_install(conn, **settings)
-
-    run_upgrade(conn)
-
-    assert _mode(conn) == expected
-
-
-def test_with_the_download_engine_on_and_no_arr_the_mode_reads_on(conn, monkeypatch):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    _old_install(conn, plex_url="http://plex")
-
-    run_upgrade(conn)
-
-    assert _mode(conn) == "on"
-
-
-def test_a_mode_already_saved_is_kept(conn):
-    _old_install(conn, eviction_mode="off", **_ARR)
 
     run_upgrade(conn)
 
     assert _mode(conn) == "off"
 
 
+@pytest.mark.parametrize("mode", ["on", "off"])
+def test_a_mode_already_saved_is_kept(conn, mode):
+    _old_install(conn, eviction_mode=mode)
+
+    run_upgrade(conn)
+
+    assert _mode(conn) == mode
+
+
 def test_a_saved_trial_mode_becomes_off_on_every_run(conn):
-    _old_install(conn, eviction_mode="trial", **_ARR)
+    _old_install(conn, eviction_mode="trial")
 
     run_upgrade(conn)
     assert _mode(conn) == "off"
@@ -167,7 +148,7 @@ def test_a_saved_trial_mode_becomes_off_on_every_run(conn):
 
 
 def test_it_runs_once(conn):
-    _old_install(conn, **_ARR)
+    _old_install(conn)
     _schedule(conn, "m1")
     run_upgrade(conn)
     conn.execute("DELETE FROM settings WHERE key = 'eviction_mode'")
@@ -179,7 +160,7 @@ def test_it_runs_once(conn):
 
     assert _actions(conn) == [("m1", "scheduled_deletion")]
     assert _called_off(conn) == ["1"]
-    assert _mode(conn) is None
+    assert _mode(conn) == "off"
     assert _meta(conn, "upgrade_notice") is None
 
 
@@ -188,7 +169,7 @@ def test_a_fresh_install_gets_no_notice_and_no_history_line(conn):
 
     assert _meta(conn, "upgrade_notice") is None
     assert _meta(conn, "upgrade_done") == "1"
-    assert _mode(conn) is None
+    assert _mode(conn) == "off"
     assert conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0] == 0
 
 
@@ -205,10 +186,10 @@ def test_an_upgrade_that_dies_after_calling_off_keeps_its_history_line_when_run_
 ):
     from mediaman.domain.eviction import upgrade
 
-    _old_install(conn, **_ARR)
+    _old_install(conn)
     _schedule(conn, "m1")
 
-    def dies(_conn):
+    def dies(_conn, _mode):
         raise sqlite3.OperationalError("disk I/O error")
 
     with monkeypatch.context() as m:
@@ -219,3 +200,42 @@ def test_an_upgrade_that_dies_after_calling_off_keeps_its_history_line_when_run_
 
     assert _called_off(conn) == ["1"]
     assert _actions(conn) == []
+
+
+_RADARR = {"radarr_url": "http://radarr", "radarr_api_key": "k"}
+_SONARR = {"sonarr_url": "http://sonarr", "sonarr_api_key": "k"}
+
+
+@pytest.mark.parametrize(
+    ("upgraded", "settings", "switched_on", "mode"),
+    [
+        (True, _RADARR, False, "on"),
+        (True, _SONARR, False, "on"),
+        (True, {}, True, "on"),
+        (True, {}, False, "off"),
+        (True, {**_RADARR, "eviction_mode": "off"}, True, "off"),
+        (False, {}, False, "off"),
+    ],
+)
+def test_only_an_install_that_was_evicting_with_no_mode_stored_goes_on_evicting(
+    conn, upgraded, settings, switched_on, mode
+):
+    if upgraded:
+        conn.execute("INSERT INTO eviction_meta (key, value) VALUES ('upgrade_done', '1')")
+    insert_settings(conn, **settings)
+    if switched_on:
+        conn.execute("INSERT INTO engine_meta (key, value) VALUES ('switched_on_at', '2026')")
+    conn.commit()
+
+    run_upgrade(conn)
+
+    assert _mode(conn) == mode
+
+
+def test_a_new_install_that_later_saves_an_app_still_does_not_evict(conn):
+    run_upgrade(conn)
+    insert_settings(conn, **_RADARR)
+
+    run_upgrade(conn)
+
+    assert _mode(conn) == "off"

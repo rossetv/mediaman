@@ -57,8 +57,8 @@ def test_pill_holds_its_word_in_one_span_and_has_no_live_region():
 def test_each_card_has_one_status_region_outside_the_button_header():
     parsed = _parse(
         '{% from "_components.html" import intg_card %}'
-        '{% call intg_card("sonarr", "Sonarr") %}x{% endcall %}'
-        '{% call intg_card("radarr", "Radarr") %}y{% endcall %}'
+        '{% call intg_card("plex", "Plex") %}x{% endcall %}'
+        '{% call intg_card("tmdb", "TMDB") %}y{% endcall %}'
     )
     assert parsed.cards == 2
     assert len(parsed.regions) == 2

@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 import mediaman.web
 from mediaman.domain.setup import code, guard
 from mediaman.web.routes import setup as setup_routes
+from tests.helpers.factories import insert_settings
 
 _TEMPLATES = Path(mediaman.web.__file__).parent / "templates"
 
@@ -102,3 +103,19 @@ def test_progress_is_a_labelled_bar_and_a_failure_is_announced(page: _Page) -> N
     assert bar["role"] == "progressbar"
     assert bar["aria-labelledby"] in page.by_id
     assert page.by_id["src-fail"]["role"] == "alert"
+
+
+def test_once_setup_is_finished_the_step_offers_only_the_move_from_the_apps(
+    app_factory: Any, authed_client: Any, conn: Any
+) -> None:
+    templates = Jinja2Templates(directory=str(_TEMPLATES))
+    app = app_factory(setup_routes.router, conn=conn, state_extras={"templates": templates})
+    client = authed_client(app, conn)
+    insert_settings(conn, setup_finished="true")
+
+    resp = client.get("/setup/source?single=1")
+
+    parsed = _Page()
+    parsed.feed(resp.text)
+    assert parsed.cards == ["arr"]
+    assert "data-src-other" not in resp.text.split('id="src-arr"')[1].split("</section>")[0]

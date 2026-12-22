@@ -123,6 +123,12 @@ const scenarios = {
       upgradesOff: P.profileBody({ ...form, upgrades_allowed: false, min_quality: 'Bluray-1080p', cutoff_quality: 'HDTV-720p', max_quality: 'Bluray-2160p' }, true, RANKS),
       sameTier: P.profileBody({ ...form, min_quality: 'WEBRip-1080p', cutoff_quality: 'WEBDL-1080p', max_quality: 'WEBDL-1080p' }, true, RANKS),
       oneTier: P.profileBody({ ...form, min_quality: 'WEBDL-1080p', cutoff_quality: 'WEBRip-1080p', max_quality: 'WEBRip-1080p' }, true, RANKS),
+      chosen: [
+        P.profileChoice({}, [{ id: 1 }, { id: 2, default: true }], null),
+        P.profileChoice({ kind: 'tv' }, [{ id: 2, default: true }], null),
+        P.profileChoice({}, [{ id: 3, default: true }], '2'),
+        P.profileChoice({}, [{ id: 3, default: true }], ''),
+      ],
       animeLib: P.libraryBody({ kind: 'anime', profile_id: '1', root_folder_id: '5', series_type_default: 'anime', monitor_new: 'future' }, profiles, roots),
       misfit: P.libraryBody({ kind: 'movie', profile_id: '1', root_folder_id: '5', series_type_default: 'anime', monitor_new: 'future' }, profiles, roots),
       acceptSource: M.acceptBody(EPISODE),

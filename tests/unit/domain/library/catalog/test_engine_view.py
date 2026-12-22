@@ -3,18 +3,16 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 
 import pytest
 
-from mediaman.domain import arr_or_engine
-from mediaman.domain.acquisition import build as arr_build
+from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineUnavailable, EpisodeRef, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library import catalog
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.seen_titles import PersonMarks
-from mediaman.web.routes.watch import all_titles, explore_api, next_api, title_seasons
+from mediaman.web.routes.watch import all_titles, explore_api, next_api
 
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
 TODAY = NOW.date()
@@ -32,17 +30,7 @@ class _Boom:
 
 @pytest.fixture(autouse=True)
 def _nothing_published(monkeypatch):
-    monkeypatch.setattr(arr_or_engine, "_published", [None])
-    monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
-
-
-@pytest.fixture
-def no_arr(monkeypatch):
-    """The arr clients built; the view swallows a failing build, so each is noted."""
-    built: list[str] = []
-    monkeypatch.setattr(arr_build, "build_radarr_from_db", lambda *_a: built.append("radarr"))
-    monkeypatch.setattr(arr_build, "build_sonarr_from_db", lambda *_a: built.append("sonarr"))
-    return built
+    monkeypatch.setattr(current, "_published", [None])
 
 
 @pytest.fixture
@@ -56,7 +44,7 @@ def fake(monkeypatch):
         seasons={1: [PAST, PAST], 2: [PAST, PAST], 3: [TODAY + timedelta(days=9)]},
     )
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    monkeypatch.setattr(arr_or_engine, "_published", [engine])
+    monkeypatch.setattr(current, "_published", [engine])
     return engine
 
 
@@ -93,55 +81,59 @@ def _grab(engine: FakeEngine, release: Release) -> str:
     return engine.grab(release)
 
 
-@pytest.mark.parametrize("mode", [None, "shadow"])
-def test_off_and_shadow_keep_the_arr_view_and_never_ask_the_engine(monkeypatch, mode):
-    if mode:
-        monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
-    monkeypatch.setattr(arr_or_engine, "_published", [_Boom()])
-    view = catalog.held_arr_view()
+@pytest.mark.parametrize("mode", ["off", "shadow"])
+def test_off_and_shadow_show_no_state_and_never_ask_the_engine(monkeypatch, mode):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
+    monkeypatch.setattr(current, "_published", [_Boom()])
+    view = catalog.download_view()
     assert not isinstance(view, catalog.EngineView)
     assert view.state("movie", FILM.tmdb_id) == (None, None)
+    assert (view.answers_for("movie"), view.starting) == (False, False)
 
 
-def test_while_the_engine_starts_titles_show_no_state_and_no_arr_is_asked(monkeypatch, no_arr):
+def test_while_the_engine_starts_titles_show_no_state_and_the_page_asks_again(monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    view = catalog.arr_view(None, "key")  # type: ignore[arg-type]
+    view = catalog.download_view()
     assert view.state("movie", FILM.tmdb_id) == (None, None)
-    assert not view.answers_for("movie")
-    assert not isinstance(catalog.held_arr_view(), catalog.EngineView)
-    assert no_arr == []
+    assert (view.answers_for("movie"), view.starting) == (False, True)
+    assert not isinstance(view, catalog.EngineView)
 
 
-def test_a_film_downloading_shows_its_percent(fake, no_arr):
+def test_a_film_downloading_shows_its_percent(fake):
     fake.add_title(FILM)
     ref = _grab(fake, _film())
     fake.progress(ref, 1_000, bytes_per_second=10)
-    view = catalog.arr_view(None, "key")  # type: ignore[arg-type]
+    view = catalog.download_view()
     assert view.state("movie", FILM.tmdb_id) == ("downloading", 75)
     assert view.answers_for("movie")
-    assert no_arr == []
 
 
 def test_a_film_whose_download_waits_its_turn_reads_queued(fake):
     fake.add_title(FILM)
     _grab(fake, _film())
-    view = catalog.held_arr_view()
+    view = catalog.download_view()
     assert view.waits_its_turn("movie", FILM.tmdb_id)
     assert view.state("movie", FILM.tmdb_id) == ("queued", 0)
+
+
+def test_a_film_held_back_needs_attention(fake):
+    fake.add_title(FILM)
+    fake.hold(_grab(fake, _film()), "No files to import")
+    assert catalog.download_view().state("movie", FILM.tmdb_id) == ("needs_attention", None)
 
 
 def test_a_film_in_the_library_and_one_not_wanted(fake):
     fake.add_title(FILM)
     fake.finish(_grab(fake, _film()))
-    assert catalog.held_arr_view().state("movie", FILM.tmdb_id) == ("in_library", None)
+    assert catalog.download_view().state("movie", FILM.tmdb_id) == ("in_library", None)
     fake.forget_files(FILM)
-    assert catalog.held_arr_view().state("movie", FILM.tmdb_id) == (None, None)
+    assert catalog.download_view().state("movie", FILM.tmdb_id) == (None, None)
 
 
 def test_an_untracked_title_has_no_state(fake):
-    view = catalog.held_arr_view()
+    view = catalog.download_view()
     assert view.state("tv", SHOW.tmdb_id) == (None, None)
-    assert not view.sonarr_tracked(SHOW.tmdb_id)
+    assert not view.show_tracked(SHOW.tmdb_id)
 
 
 def test_a_show_is_found_by_its_tvdb_id_and_each_season_says_what_it_is(fake):
@@ -149,7 +141,7 @@ def test_a_show_is_found_by_its_tvdb_id_and_each_season_says_what_it_is(fake):
     fake.finish(_grab(fake, _season(1, "s1")))
     ref = _grab(fake, _season(2, "s2"))
     fake.progress(ref, 1_000)
-    view = catalog.held_arr_view()
+    view = catalog.download_view()
     assert view.tmdb_id_for_tvdb(9701) == SHOW.tmdb_id
     assert view.tvdb_id(SHOW.tmdb_id) == 9701
     assert view.seasons_with_files(SHOW.tmdb_id) == {1}
@@ -162,7 +154,7 @@ def test_a_show_is_found_by_its_tvdb_id_and_each_season_says_what_it_is(fake):
 
 def test_a_season_not_asked_for_says_so(fake):
     fake.add_title(SHOW, frozenset({1}))
-    seasons = catalog.held_arr_view().show_seasons(SHOW.tmdb_id, None, {})
+    seasons = catalog.download_view().show_seasons(SHOW.tmdb_id, None, {})
     assert seasons is not None
     assert seasons.states[2].status == "not_asked"
     assert seasons.states[1].status == "asked"
@@ -175,16 +167,9 @@ def test_an_engine_that_cannot_be_read_answers_for_nothing(fake, monkeypatch):
         raise EngineUnavailable("down")
 
     monkeypatch.setattr(fake, "states", unreadable)
-    view = catalog.held_arr_view()
+    view = catalog.download_view()
     assert view.state("movie", FILM.tmdb_id) == (None, None)
     assert not view.answers_for("movie")
-
-
-def test_a_title_page_while_the_engine_starts_builds_no_arr_client(monkeypatch, no_arr):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    view = title_seasons.begin_arr_view(None, "key")()  # type: ignore[arg-type]
-    assert not view.answers_for("tv")
-    assert no_arr == []
 
 
 def _evicted(season_number: int | None, tmdb_id: int) -> lib.Evicted:
@@ -206,7 +191,7 @@ def _evicted(season_number: int | None, tmdb_id: int) -> lib.Evicted:
 def test_an_evicted_season_coming_back_shows_the_engine_percent_and_a_film_its_year(fake):
     fake.add_title(SHOW, frozenset({2}))
     fake.progress(_grab(fake, _season(2, "s2")), 500)
-    view = catalog.held_arr_view()
+    view = catalog.download_view()
     _step, pct = all_titles._step_of(_evicted(2, SHOW.tmdb_id), view)
     assert pct == 75
     fake.add_title(FILM)
@@ -230,7 +215,7 @@ def _count_state_reads(fake: FakeEngine, monkeypatch) -> list[int]:
 def test_evicted_cards_read_their_states_from_the_engine_in_one_ask(fake, monkeypatch):
     asked = _count_state_reads(fake, monkeypatch)
     evicted = [_evicted(None, 501), _evicted(None, 502), _evicted(1, 601)]
-    all_titles.evicted_groups(evicted, catalog.held_arr_view())
+    all_titles.evicted_groups(evicted, catalog.download_view())
     assert asked == [3]
 
 
@@ -242,7 +227,7 @@ def test_a_discover_row_reads_the_states_of_its_titles_from_the_engine_in_one_as
         None,  # type: ignore[arg-type]
         "boss",
         catalog.LibraryIndex(),
-        catalog.held_arr_view(),
+        catalog.download_view(),
         lambda _ref: {"library_ref": None, "watched": False},
         PersonMarks(),
         None,
@@ -256,13 +241,11 @@ def test_a_discover_row_reads_the_states_of_its_titles_from_the_engine_in_one_as
 def test_held_cards_read_their_states_from_the_engine_in_one_ask(fake, conn, monkeypatch):
     asked = _count_state_reads(fake, monkeypatch)
     monkeypatch.setattr(catalog, "hold_posters", lambda *_a: None)
-    config = SimpleNamespace(secret_key="k")
-    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(config=config)))
     items = [
         {"id": i, "media_type": "movie", "title": f"T{i}", "library_ref": f"ref{i}"}
         for i in (501, 502, 503)
     ]
-    cards = explore_api._held_cards(request, conn, None, "boss", items)  # type: ignore[arg-type]
+    cards = explore_api._held_cards(conn, None, "boss", items)  # type: ignore[arg-type]
     assert len(cards) == 3
     assert asked == [3]
 
@@ -277,7 +260,7 @@ def test_a_failed_read_of_films_leaves_shows_answered(fake, monkeypatch):
         return real(keys)
 
     monkeypatch.setattr(fake, "states", states)
-    view = catalog.held_arr_view()
+    view = catalog.download_view()
     view.prime([("movie", FILM.tmdb_id)])
     view.prime([("tv", SHOW.tmdb_id)])
     assert not view.answers_for("movie")
@@ -289,11 +272,33 @@ def test_an_engine_that_is_down_answers_for_nothing_before_any_title_was_read(fa
         raise EngineUnavailable("down")
 
     monkeypatch.setattr(fake, "queue", down)
-    view = catalog.held_arr_view()
+    view = catalog.download_view()
     assert not view.answers_for("movie")
     assert not view.answers_for("tv")
 
 
 def test_a_working_engine_answers_before_any_title_was_read(fake):
-    view = catalog.held_arr_view()
+    view = catalog.download_view()
     assert view.answers_for("movie") and view.answers_for("tv")
+
+
+def test_a_title_held_for_room_reads_as_coming_in_only_where_room_is_on_its_way(conn, fake):
+    fake.add_title(FILM)
+    fake.add_title(SHOW, frozenset({1}))
+    for release in (_film(), _season(1, "s1")):
+        fake.hold(_grab(fake, release), "no_room: 4000 bytes needed, 0 free")
+
+    def said():
+        view = catalog.download_view()
+        seasons = view.show_seasons(SHOW.tmdb_id, None, {})
+        return view.state("movie", FILM.tmdb_id), seasons.states[1].status
+
+    assert said() == (("needs_attention", None), "needs_attention")
+    for key in (FILM, SHOW):
+        conn.execute(
+            "INSERT INTO eviction_notices (disk_key, kind, for_title, for_key)"
+            " VALUES (?, 'limit', 'x', ?)",
+            (f"/{key.kind}", f"{key.kind}:{key.tmdb_id}"),
+        )
+    conn.commit()
+    assert said() == (("waiting_for_space", None), "waiting_for_space")

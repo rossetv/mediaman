@@ -1,6 +1,6 @@
 """Tests for the TV app's browsing routes: each acts as the person chosen on the TV, through the
 viewer route it is the twin of, and gives the TV picture addresses of its own. Plex is faked;
-TMDB, OpenAI and the Arrs are not set up."""
+TMDB and OpenAI are not set up, and downloads are off but where a test turns them on."""
 
 # The fixtures of test_tv and test_tv_device_app are imported, and named again as each test
 # takes them.
@@ -20,7 +20,10 @@ from starlette.responses import Response
 
 from mediaman.app import _TEMPLATE_DIR
 from mediaman.domain.auth import tv_viewer
-from mediaman.domain.downloads import strip
+from mediaman.domain.downloads import requested, strip
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import Release, TitleKey
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library.metadata.plex_watch import PlexWatch
 from mediaman.domain.media_actions import requests as media_requests
 from mediaman.domain.media_actions import seasons as _seasons
@@ -751,18 +754,29 @@ def fresh_requests(monkeypatch):
     monkeypatch.setattr(media_requests, "_download_dedup", {})
 
 
-def _arr_answers(monkeypatch, outcome):
-    monkeypatch.setattr(media_requests, "build_radarr_from_db", lambda conn, key: object())
-    monkeypatch.setattr(
-        media_requests, "add_or_remonitor_movie", lambda radarr, tmdb_id, title: outcome
-    )
+DUNE = TitleKey("movie", 438631)
+_DUNE = {"media_type": "movie", "tmdb_id": DUNE.tmdb_id, "title": "Dune"}
 
 
-_DUNE = {"media_type": "movie", "tmdb_id": 438631, "title": "Dune"}
+@pytest.fixture
+def engine(monkeypatch):
+    """The download engine on, knowing Dune."""
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    fake = FakeEngine(now=now_utc())
+    fake.know_movie(DUNE.tmdb_id, "Dune", year=2021)
+    monkeypatch.setattr(current, "_published", [fake])
+    return fake
 
 
-def test_a_request_is_queued_and_logged(tv, home, conn, monkeypatch):
-    _arr_answers(monkeypatch, "added")
+def _grabbed(engine) -> str:
+    """Dune wanted, with a download of it waiting its turn; its ref."""
+    engine.add_title(DUNE)
+    engine.offer(Release(DUNE, "g", 1, "Indexer A", "Dune.1080p", "Bluray-1080p", 1000, 1))
+    engine.run_searches()
+    return next(q.ref for q in engine.queue() if q.release_name)
+
+
+def test_a_request_is_queued_and_logged(tv, home, conn, engine):
     resp = tv.post("app/request", _DUNE)
     assert (resp.status_code, resp.json()["outcome"]) == (200, "queued")
     # The words the TV's toast shows.
@@ -773,33 +787,19 @@ def test_a_request_is_queued_and_logged(tv, home, conn, monkeypatch):
     assert "Dune" in detail
 
 
-def test_a_title_already_asked_for_is_told_so(tv, home, monkeypatch):
-    _arr_answers(monkeypatch, "already_tracked")
+def test_a_title_already_asked_for_is_told_so(tv, home, engine):
+    engine.add_title(DUNE)
     resp = tv.post("app/request", _DUNE)
     assert (resp.status_code, resp.json()["outcome"]) == (409, "already_asked")
 
 
-def test_a_title_already_downloading_is_told_so(tv, home, monkeypatch):
-    _arr_answers(monkeypatch, "already_tracked")
-
-    class Downloading:
-        def state(self, kind, tmdb_id):
-            return ("downloading", 40) if (kind, tmdb_id) == ("movie", 438631) else (None, None)
-
-    monkeypatch.setattr(tv_app.catalog, "arr_view", lambda conn, key: Downloading())
+def test_a_title_already_downloading_is_told_so(tv, home, engine):
+    engine.progress(_grabbed(engine), 500)
     assert tv.post("app/request", _DUNE).json()["outcome"] == "already_downloading"
 
 
-def test_a_film_waiting_its_turn_to_download_is_already_downloading(tv, home, monkeypatch):
-    _arr_answers(monkeypatch, "already_tracked")
-
-    class Waiting:
-        caches = {"radarr_queue_waiting": {438631}}
-
-        def state(self, kind, tmdb_id):
-            return ("queued", 0) if (kind, tmdb_id) == ("movie", 438631) else (None, None)
-
-    monkeypatch.setattr(tv_app.catalog, "arr_view", lambda conn, key: Waiting())
+def test_a_film_waiting_its_turn_to_download_is_already_downloading(tv, home, engine):
+    _grabbed(engine)
     assert tv.post("app/request", _DUNE).json()["outcome"] == "already_downloading"
 
 
@@ -807,20 +807,19 @@ def test_a_film_waiting_its_turn_to_download_is_already_downloading(tv, home, mo
     ("results", "status", "outcome"),
     [
         ({3: "leaving"}, 409, "season_leaving"),
-        ({3: "show_unmonitored"}, 409, "downloads_off"),
         # A 200 that asked for nothing new.
         ({3: "already_asked", 4: "held"}, 200, "already_asked"),
         ({3: "asked", 4: "already_asked"}, 200, "queued"),
     ],
 )
 def test_a_show_request_tells_what_became_of_its_seasons(
-    tv, home, conn, monkeypatch, results, status, outcome
+    tv, home, conn, engine, monkeypatch, results, status, outcome
 ):
     monkeypatch.setattr(
         media_requests,
-        "_submit_tv",
-        lambda conn, key, **_: media_requests._from_seasons(
-            _seasons._answer("Severed", results, []), None, conn, "Severed"
+        "_engine_show",
+        lambda conn, *_: media_requests._from_seasons(
+            _seasons._answer("Severed", results), None, conn, "Severed"
         ),
     )
     show = {"media_type": "tv", "tmdb_id": 55, "title": "Severed", "search_seasons": [3, 4]}
@@ -832,8 +831,7 @@ def test_a_show_request_tells_what_became_of_its_seasons(
     assert logged == (outcome == "queued")
 
 
-def test_the_persons_own_request_limit_applies_on_the_tv(tv, home, monkeypatch):
-    _arr_answers(monkeypatch, "added")
+def test_the_persons_own_request_limit_applies_on_the_tv(tv, home, engine, monkeypatch):
     limiter = RateLimiter(max_attempts=1, window_seconds=60, key="actor")
     monkeypatch.setattr(media_requests, "DOWNLOAD_ADMIN_LIMITER", limiter)
     limiter.check("amy")
@@ -841,8 +839,7 @@ def test_the_persons_own_request_limit_applies_on_the_tv(tv, home, monkeypatch):
     assert (resp.status_code, resp.json()["outcome"]) == (429, "over_quota")
 
 
-def test_a_request_the_download_service_will_not_take_is_refused(tv, home):
-    # No Radarr is set up.
+def test_a_request_while_downloads_are_off_is_refused(tv, home):
     resp = tv.post("app/request", _DUNE)
     assert resp.json()["outcome"] == "refused"
 
@@ -869,3 +866,20 @@ def test_a_poster_standing_in_for_its_width_is_not_kept_by_the_tv_for_a_day(
     resp = tv.client.get(address)
 
     assert (resp.status_code, resp.headers["Cache-Control"]) == (200, "private, no-cache")
+
+
+def test_a_download_waiting_for_room_says_so_on_the_tv(tv, home, conn, engine):
+    requested.record(conn, "amy", "movie", DUNE.tmdb_id, now_utc())
+    ref = _grabbed(engine)
+    engine.hold(ref, "no_room: 1000 bytes needed, 0 free")
+    conn.execute(
+        "INSERT INTO eviction_notices (disk_key, kind, for_title, for_key, updated_at)"
+        " VALUES ('/library/movies', 'making_room', 'Dune', ?, '2026-01-01')",
+        (f"movie:{DUNE.tmdb_id}",),
+    )
+    conn.commit()
+
+    rows = {row["id"]: row for row in tv.get("app/home").json()["rows"]}
+
+    assert [c["state"] for c in rows["downloads"]["items"]] == ["waiting_for_space"]
+    assert tv.post("app/request", _DUNE).json()["outcome"] == "already_downloading"

@@ -142,12 +142,6 @@ class NzbgetClient:
             raise NzbgetError("NZBGet reply for method 'listgroups' is not a list of objects")
         return groups
 
-    def resume_groups(self, nzb_ids: list[int]) -> None:
-        """Resume the downloads of *nzb_ids* alone, never the whole queue. Raises NzbgetError
-        when NZBGet does not take it."""
-        if not self._call("editqueue", bool, ["GroupResume", "", nzb_ids]):
-            raise NzbgetError("NZBGet did not resume the download")
-
     def check_reachable(self) -> None:
         """Probe NZBGet; raise ``SafeHTTPError``, ``requests.RequestException`` or
         ``NzbgetError`` when it does not answer as NZBGet, so a caller can tell why.

@@ -63,7 +63,7 @@ def trigger_scan(
     The scan reads Plex plays, picks and people and sends the weekly email; it clears nothing,
     which ``message`` says.
 
-    A heartbeat thread renews the scan_runs lease every minute, or a long Plex/*arr
+    A heartbeat thread renews the scan_runs lease every minute, or a long Plex
     round-trip would let it lapse and a competing cron scan would fire a duplicate run.
     Rate-limited per admin (3/min, 20/day) so a leaked session cookie cannot chain scans,
     and audit-logged via security_event(scan.triggered).
@@ -112,7 +112,7 @@ def trigger_scan(
             thread_conn = open_thread_connection(db_path)
             from mediaman.domain.library.scanner.runner import run_scan_from_db, scan_end
 
-            reconcile_before_scan(thread_conn, secret_key)
+            reconcile_before_scan(thread_conn)
             summary = run_scan_from_db(thread_conn, secret_key)
             finish_scan_run(thread_conn, run_id, *scan_end(summary))
         except Exception as exc:  # rationale: background job runner; a single bad scan must not leak a stuck "running" lease.

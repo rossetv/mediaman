@@ -1,10 +1,11 @@
 """Watch collection JSON: the films a film's collection holds, and which may be asked for."""
 
+# ruff: noqa: F811 - the arr fixture shared from test_watch_catalog_api is taken as an argument
+
 from __future__ import annotations
 
 import time
 from datetime import UTC, datetime
-from types import SimpleNamespace
 
 import pytest
 import requests
@@ -12,7 +13,7 @@ from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.library import catalog as catalog
-from mediaman.domain.library.catalog import _arr, _collection, _library
+from mediaman.domain.library.catalog import _collection, _library
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.rate_limit import RateLimiter
@@ -25,6 +26,7 @@ from tests.helpers.factories import (
     insert_settings,
     insert_suggestion,
 )
+from tests.unit.web.watch.test_watch_catalog_api import arr  # noqa: F401 - arr is a fixture
 from tests.unit.web.watch.test_watch_pages import FakePlex
 
 NOW = datetime(2026, 6, 15, 12, tzinfo=UTC)
@@ -32,8 +34,7 @@ NO_ANSWER = [429, 500, requests.ConnectTimeout("slow"), ValueError("html")]
 
 
 @pytest.fixture(autouse=True)
-def _fresh_state(monkeypatch, tmp_path):
-    catalog.invalidate()
+def _fresh_state(monkeypatch, tmp_path, arr):
     catalog.gate.reset()
     disk_cache.init(tmp_path)
     monkeypatch.setattr(disk_cache, "_failed", {})
@@ -42,12 +43,8 @@ def _fresh_state(monkeypatch, tmp_path):
     monkeypatch.setattr(_library, "sync", True)
     monkeypatch.setattr(catalog_api, "now_utc", lambda: NOW)
     monkeypatch.setattr(catalog_api, "_COLLECTION_LIMITER", RateLimiter(60, 60, key="actor"))
-    queue = [{"tmdbId": 13, "hasFile": False, "monitored": True}]
-    radarr = SimpleNamespace(get_movies=lambda: queue, get_queue=list)
-    monkeypatch.setattr(_arr.arr_build, "build_radarr_from_db", lambda *_: radarr)
-    monkeypatch.setattr(_arr.arr_build, "build_sonarr_from_db", lambda *_: None)
+    arr.movie(13)
     yield
-    catalog.invalidate()
     catalog.gate.reset()
 
 
@@ -148,26 +145,22 @@ def test_each_film_says_whether_it_may_be_asked_for_and_why_not(viewer, tmdb):
     }
 
 
-def test_a_film_radarr_holds_and_plex_does_not_yet_is_held(viewer, tmdb, monkeypatch):
-    movies = [{"tmdbId": 12, "hasFile": True, "monitored": True}]
-    radarr = SimpleNamespace(get_movies=lambda: movies, get_queue=list)
-    monkeypatch.setattr(_arr.arr_build, "build_radarr_from_db", lambda *_: radarr)
+def test_a_film_the_engine_holds_and_plex_does_not_yet_is_held(viewer, tmdb, arr):
+    arr.movie(12, "in_library")
 
     assert [f["why_not"] for f in _ask(viewer)["films"]][:2] == ["held", "held"]
 
 
-def test_nothing_may_be_asked_for_while_radarr_does_not_answer(viewer, tmdb, monkeypatch):
-    def down():
-        raise requests.ConnectTimeout("slow")
-
-    radarr = SimpleNamespace(get_movies=down, get_queue=down)
-    monkeypatch.setattr(_arr.arr_build, "build_radarr_from_db", lambda *_: radarr)
+def test_nothing_may_be_asked_for_while_the_engine_does_not_answer(viewer, tmdb, arr):
+    arr.down = True
 
     assert [f["why_not"] for f in _ask(viewer)["films"]] == ["held", "unavailable", "unavailable"]
 
 
-def test_a_radarr_not_set_up_is_told_apart_from_one_that_does_not_answer(viewer, tmdb, monkeypatch):
-    monkeypatch.setattr(_arr.arr_build, "build_radarr_from_db", lambda *_: None)
+def test_downloads_switched_off_are_told_apart_from_an_engine_that_does_not_answer(
+    viewer, tmdb, monkeypatch
+):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
 
     assert [f["why_not"] for f in _ask(viewer)["films"]] == ["held", "not_set_up", "not_set_up"]
 

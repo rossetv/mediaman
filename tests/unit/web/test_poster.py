@@ -268,7 +268,7 @@ class TestPosterEndpointAuth:
         client = TestClient(app)
 
         # Pre-seed the on-disk cache so the handler returns a hit (200)
-        # without needing to mock Plex/Radarr.
+        # without needing to mock Plex or TMDB.
         if stub_cache:
             cache_dir = tmp_path / "poster_cache"
             cache_dir.mkdir(parents=True, exist_ok=True)
@@ -436,103 +436,6 @@ class TestPosterEndpointAuth:
         client.cookies.set(HOST_SESSION_COOKIE, token)
         r = client.get("/api/poster/abc")
         assert r.status_code == 404
-
-
-class TestArrPosterByStoredId:
-    """Radarr/Sonarr poster lookup must use the stored radarr_id /
-    sonarr_id rather than a title match, otherwise a request for an
-    unrelated row with the same title poisons the cache."""
-
-    _KEY = "0123456789abcdef" * 4
-
-    def test_no_radarr_id_returns_none(self, tmp_path):
-        """If the media_items row has a NULL radarr_id, the fallback returns None."""
-        from mediaman.platform.db import init_db, set_connection
-        from mediaman.web.routes.poster import _fetch_arr_poster
-
-        conn = init_db(str(tmp_path / "mediaman.db"))
-        set_connection(conn)
-        insert_media_item(
-            conn,
-            id="r1",
-            title="Inception",
-            plex_rating_key="r1",
-            file_path="/p",
-            file_size_bytes=1,
-        )
-
-        import os
-
-        os.environ["MEDIAMAN_SECRET_KEY"] = self._KEY
-        os.environ["MEDIAMAN_DATA_DIR"] = str(tmp_path)
-
-        from mediaman.config import load_config
-
-        config = load_config()
-
-        bytes_, ctype, _sized = _fetch_arr_poster(conn, "r1", config)
-        assert bytes_ is None
-        assert ctype is None
-
-    def test_radarr_id_match_uses_id_not_title(self, tmp_path):
-        """When radarr_id is stored, the Arr lookup matches by id, not title."""
-        from unittest.mock import MagicMock, patch
-
-        from mediaman.platform.db import init_db, set_connection
-        from mediaman.web.routes.poster import _fetch_arr_poster
-
-        conn = init_db(str(tmp_path / "mediaman.db"))
-        set_connection(conn)
-        # Stored row: title "Inception", radarr_id 2020.
-        insert_media_item(
-            conn,
-            id="r1",
-            title="Inception",
-            plex_rating_key="r1",
-            file_path="/p",
-            file_size_bytes=1,
-            radarr_id=2020,
-        )
-
-        import os
-
-        os.environ["MEDIAMAN_SECRET_KEY"] = self._KEY
-        os.environ["MEDIAMAN_DATA_DIR"] = str(tmp_path)
-
-        # Radarr is called via get_movie_by_id(radarr_id) — the single-item
-        # lookup — so mock that method directly.  The correct
-        # poster URL must come from the record with id 2020.
-        mock_radarr = MagicMock()
-        mock_radarr.get_movie_by_id.return_value = {
-            "id": 2020,
-            "title": "Inception",
-            "images": [
-                {"coverType": "poster", "remoteUrl": "https://image.tmdb.org/t/p/w342/RIGHT.jpg"}
-            ],
-        }
-        from mediaman.config import load_config
-
-        config = load_config()
-
-        mock_http = MagicMock()
-        with (
-            patch(
-                "mediaman.web.routes.poster.fetch.build_radarr_from_db", return_value=mock_radarr
-            ),
-            patch("mediaman.web.routes.poster.fetch._POSTER_HTTP", mock_http),
-            patch("mediaman.web.routes.poster.fetch.is_safe_outbound_url", return_value=True),
-        ):
-            mock_resp = MagicMock()
-            mock_resp.content = b"right"
-            mock_resp.headers = {"Content-Type": "image/jpeg"}
-            mock_http.get.return_value = mock_resp
-
-            bytes_, ctype, _sized = _fetch_arr_poster(conn, "r1", config)
-
-            # The fetched URL must be the RIGHT one (matching stored id 2020).
-            assert mock_http.get.call_args[0][0].endswith("RIGHT.jpg")
-            assert bytes_ == b"right"
-            assert ctype == "image/jpeg"
 
 
 class TestPosterTokenTimingSafety:
@@ -711,7 +614,6 @@ class TestPosterTimeoutFallback:
                 "mediaman.web.routes.poster.fetch.sanitise_plex_url",
                 return_value="https://localhost",
             ),
-            patch("mediaman.web.routes.poster._fetch_arr_poster", return_value=(None, None)),
         ):
             mock_http.get.side_effect = requests.exceptions.Timeout("timed out")
             signed = sign_poster_url("12345", self._KEY)
@@ -1115,7 +1017,6 @@ class TestOversizedPlexPoster:
                 "mediaman.web.routes.poster.fetch.sanitise_plex_url",
                 return_value="https://localhost",
             ),
-            patch("mediaman.web.routes.poster._fetch_arr_poster", return_value=(None, None)),
         ):
             return client.get(sign_poster_url(key, self._KEY))
 
@@ -1294,7 +1195,6 @@ class TestPosterBackdrop:
                 "mediaman.web.routes.poster.fetch.sanitise_plex_url",
                 return_value="https://localhost",
             ),
-            patch("mediaman.web.routes.poster._fetch_arr_poster", return_value=(None, None)),
         ):
             return client.get(sign_poster_url("12345", self._KEY) + query)
 

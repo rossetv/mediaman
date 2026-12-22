@@ -37,7 +37,7 @@ def _sections(html: str) -> list[str]:
 
 
 def test_with_the_engine_off_settings_has_no_engine_section_link_or_asset(admin, monkeypatch):
-    monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
 
     html = admin.get("/settings?pane=1").text
 
@@ -72,7 +72,7 @@ def test_with_the_engine_awake_an_admin_gets_each_engine_section_with_its_link_a
 def test_an_engine_section_s_address_is_there_only_while_the_engine_is_awake(
     admin, monkeypatch, sec
 ):
-    monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
     assert admin.get(f"/settings/{sec}").status_code == 404
 
     monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")

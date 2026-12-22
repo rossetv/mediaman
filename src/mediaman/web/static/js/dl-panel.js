@@ -1,5 +1,5 @@
 /* What the download pill opens (nav.js): the downloads, grouped as Ready, Downloading, Importing,
- * Needs attention and Waiting to download, then Coming up from Radarr's and Sonarr's calendars. An admin
+ * Needs attention and Waiting to download, then Coming up from the calendar. An admin
  * sees everybody's, with who asked; a viewer only their own. While open it reads /api/downloads
  * every few seconds and Coming up once. While shut it reads both ahead, and /api/downloads again
  * whenever the pill's downloads change, so that it opens drawn in its final shape at once.
@@ -20,6 +20,7 @@
   var DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   var ADMIN_FIX = 'Won’t finish until an admin sorts it out';
+  var NO_ROOM = 'There’s no room on the disk for it';
   // A viewer is told no disk, only that it carries on by itself.
   var SPACE = {
     waiting: ['Waiting for space', 'It carries on by itself once there is room. An admin has been told.'],
@@ -120,13 +121,10 @@
     var state = item.state;
     if (state === 'ready' && item.playable === false) return ['importing', item.line || 'In your library soon', ''];
     if (state === 'ready') return ['ready', item.line || 'Ready to watch', ''];
-    if (state === 'needs_attention' && searchingSoon(item)) {
-      var now = sending[item.id] || /^engine:/.test(String(item.id)) ? LOOKING : 'Searching again soon';
-      return ['attention', now, admin ? item.attention || '' : '', '', true];
-    }
+    if ((state === 'needs_attention' || item.held_for_room) && searchingSoon(item)) return ['attention', LOOKING, admin ? item.attention || '' : '', '', true];
     if (state === 'needs_attention') {
-      if (admin) return ['attention', item.attention || LABEL.needs_attention, item.fixing || item.attention_hint || item.stopped || ''];
-      return ['attention', item.fixing || ADMIN_FIX, ''];
+      if (admin) return ['attention', item.attention || LABEL.needs_attention, item.attention_hint || item.stopped || ''];
+      return item.held_for_room ? ['attention', NO_ROOM, item.stopped || ''] : ['attention', ADMIN_FIX, ''];
     }
     var space = spaceOf(item);
     if (space) return ['importing', space[0], admin ? item.attention_hint || '' : space[1], '', true];
@@ -137,7 +135,6 @@
     }
     if (state === 'queued') return ['waiting', ['Waiting its turn', sizeOf(item) && String(item.size_total)].filter(Boolean).join(' · '), ''];
     if (state === 'paused') return ['waiting', item.state_label || 'Paused', ''];
-    if (state === 'finding_copy') return ['waiting', LABEL.finding_copy, '', '', true];
     if (state === 'searching' || state === 'stuck') {
       if (item.other_copy === 'looking') return ['waiting', LOOKING, '', '', true];
       if (item.other_copy) return ['waiting', item.other_copy, item.other_copy_hint || 'mediaman keeps looking'];
@@ -147,11 +144,17 @@
     return null;
   }
 
-  function searchingSoon(item) { return item.retry_pending === true || !!again[item.id] || !!sending[item.id]; }
-  function canTryAgain(item) { return admin && item.state === 'needs_attention' && !!item.stopped && !!item.id && !searchingSoon(item); }
-  // Abandon stops a search, so it is offered only on what is searched for.
+  function searchingSoon(item) { return !!again[item.id] || !!sending[item.id]; }
+  /* One held for want of room may be swapped for another copy, or stopped, whether or not it is
+     waited for. */
+  function canTryAgain(item) {
+    var stuck = item.held_for_room || (item.state === 'needs_attention' && !!item.stopped);
+    return admin && !!stuck && !!item.id && !searchingSoon(item);
+  }
+  // Abandon stops a search, so it is offered on what is searched for, and what is held for room.
   function canAbandon(item) {
-    return admin && !!item.abandon_visible && !!item.id && !!(window.MM && window.MM.dlAbandon) && (item.state === 'searching' || item.state === 'stuck');
+    var searched = !!item.abandon_visible && (item.state === 'searching' || item.state === 'stuck');
+    return admin && (searched || (!!item.held_for_room && !searchingSoon(item))) && !!item.id && !!(window.MM && window.MM.dlAbandon);
   }
 
   /* The poster at the size the list draws it; an answer from before there was one, at its own. */
@@ -231,18 +234,6 @@
       go.setAttribute('title', 'Play');
       go.appendChild(icon('i-play'));
     }
-    // An admin's way to the title in Radarr or Sonarr, from the address the server built; only a web address is followed.
-    if (admin && /^https?:\/\//i.test(item.arr_link || '')) {
-      var service = item.arr_source || 'Radarr/Sonarr';
-      acts = acts || row.appendChild(el('div', 'dl-pop__acts'));
-      var open = acts.appendChild(el('a', 'dl-pop__act is-arr'));
-      open.setAttribute('href', item.arr_link);
-      open.setAttribute('target', '_blank');
-      open.setAttribute('rel', 'noopener noreferrer');
-      open.setAttribute('aria-label', 'View ' + title + ' in ' + service);
-      open.setAttribute('title', 'View in ' + service);
-      open.appendChild(icon('i-globe'));
-    }
     if (canTryAgain(item)) {
       var redo = act('again', 'i-rotate-right', 'Try ' + title + ' again', 'Try again');
       redo.setAttribute('data-title', title);
@@ -262,9 +253,10 @@
       redo.addEventListener('mousedown', function (e) { if (armed === String(item.id)) e.preventDefault(); });
     }
     if (canAbandon(item)) {
-      var stop = act('abandon', 'i-xmark', 'Abandon ' + title, 'Abandon');
+      var word = item.held_for_room ? 'Stop' : 'Abandon';
+      var stop = act('abandon', 'i-xmark', word + ' ' + title, word);
+      if (item.held_for_room) stop.setAttribute('data-held', '');
       stop.setAttribute('data-dl-id', String(item.id));
-      stop.setAttribute('data-arr-id', String(item.arr_id || 0));
       stop.setAttribute('data-kind', item.media_type === 'movie' ? 'movie' : 'series');
       stop.setAttribute('data-title', item.title || '');
       stop.setAttribute('data-stuck-seasons', JSON.stringify(item.stuck_seasons || []));
@@ -301,12 +293,11 @@
     function redraw() { drawn = ''; draw(); }
     sending[id] = true;
     redraw();
-    window.MM.api.post('/api/downloads/' + encodeURIComponent(id) + '/try-again', { arr_id: item.arr_id || null }).then(function () {
+    window.MM.api.post('/api/downloads/' + encodeURIComponent(id) + '/try-again', {}).then(function () {
       delete sending[id];
       again[id] = true;
       redraw();
-      var said = /^engine:/.test(id) ? 'Looking for another copy of ' + title : 'mediaman will try ' + title + ' again within the hour';
-      window.UIFeedback.toast(said, { variant: 'success' });
+      window.UIFeedback.toast('Looking for another copy of ' + title, { variant: 'success' });
       window.clearTimeout(timer);
       ask();
     }, function (err) {
@@ -390,7 +381,7 @@
         return {
           key: i.key, title: i.title, state: i.state, progress: i.percent, minutes_left: i.minutes_left,
           poster_url: i.poster_url, small_poster_url: i.small_poster_url, title_ref: i.ref, mine: i.mine, line: i.line,
-          kind: i.kind, space: i.space, fixing: i.fixing, attention: i.attention, attention_hint: i.attention_hint, href: i.href, playable: i.playable
+          kind: i.kind, space: i.space, attention: i.attention, attention_hint: i.attention_hint, href: i.href, playable: i.playable
         };
       })
     };

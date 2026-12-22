@@ -2135,7 +2135,7 @@ const scenarios = {
     const out = {};
     for (const step of ['downloading', 'waiting', 'retry', 'limit', 'not_in_arr']) {
       const p = await page();
-      p.api.copySwap = { step, reason: step === 'not_in_arr' ? 'Radarr doesn’t have this film, so mediaman can’t get another copy. Nothing changed.' : null, tried: true };
+      p.api.copySwap = { step, reason: step === 'not_in_arr' ? 'The download engine doesn’t have this film, so mediaman can’t get another copy. Nothing changed.' : null, tried: true };
       await p.open();
       p.api.tvs[0].play = aPlay({ state: 'failed', error: 'unplayable' });
       await p.pass(1100);

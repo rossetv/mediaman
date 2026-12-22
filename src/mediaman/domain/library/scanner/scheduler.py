@@ -43,16 +43,15 @@ _scheduler_lock = threading.Lock()
 # Misfire grace window for every job (in seconds). If the process is
 # paused (deploy, host reboot, long GC) for longer than this window the
 # job is *dropped* by APScheduler — we'd rather skip a stale fire than
-# stack up an hour of catch-up work. One hour matches the cadence of
-# ``trigger_pending_searches`` and is comfortably longer than any
-# routine restart, so a planned deploy never silently loses work; the
+# stack up an hour of catch-up work. One hour is comfortably longer than
+# any routine restart, so a planned deploy never silently loses work; the
 # operator has to be down for >60 minutes before a fire is dropped.
 _DEFAULT_MISFIRE_GRACE_SECONDS = 3600
-# How soon after a start the hourly searches and import mends first run.
 # The minute-by-minute jobs start apart, so they do not all wake in the same second.
 _EVICTION_OFFSET = timedelta(seconds=20)
 _TITLE_FILL_OFFSET = timedelta(seconds=40)
-_FIRST_SEARCHES_AFTER = timedelta(minutes=2)
+# How soon after a start the jobs not worth an interval's wait first run.
+_SOON_AFTER_A_START = timedelta(minutes=2)
 # How soon after a start the daily look at swaps first runs.
 _FIRST_SWAP_LOOK_AFTER = timedelta(hours=1)
 # People's new picks are made daily at this hour and minute of the scan's time zone, when few watch.
@@ -274,10 +273,10 @@ def make_daily_picks(conn: sqlite3.Connection, secret_key: str) -> int:
     or the month's AI spending has reached its cap."""
     import requests
 
-    from mediaman.domain.acquisition.build import build_plex_from_db
     from mediaman.domain.ai.budget import paused_until
     from mediaman.domain.ai.client import OpenAIUnavailable
     from mediaman.domain.ai.picks.personal import refresh_people
+    from mediaman.domain.library.metadata.build import build_plex_from_db
     from mediaman.platform.db import is_scan_running
     from mediaman.platform.http import SSRFRefused
     from mediaman.shared.settings_reader import ConfigDecryptError, get_bool_setting
@@ -349,37 +348,14 @@ def _register_maintenance_jobs(
     from apscheduler.triggers.date import DateTrigger
     from apscheduler.triggers.interval import IntervalTrigger
 
-    from mediaman.domain.acquisition._throttle_persistence import reconcile_stranded_throttle
-    from mediaman.domain.acquisition.completion import cleanup_recent_downloads
-    from mediaman.domain.acquisition.search_trigger import trigger_pending_searches
-    from mediaman.domain.acquisition.self_care import look_after_arrs
-    from mediaman.domain.acquisition.swap import look_again
     from mediaman.domain.auth.oauth.store import sweep as sweep_oauth
+    from mediaman.domain.downloads.request_updates import mail_request_updates
     from mediaman.domain.library.activity import sample_every
     from mediaman.domain.library.catalog import fill_title_meta
     from mediaman.domain.library.plex_link.sync import read_plays
     from mediaman.domain.mail.ai_budget import mail_budget_levels
+    from mediaman.domain.media_actions.swap import look_again
 
-    scheduler.add_job(
-        lambda: cleanup_recent_downloads(_open_db_for_job()),
-        IntervalTrigger(hours=6),
-        id="cleanup_recent_downloads",
-        replace_existing=True,
-        max_instances=1,
-        coalesce=True,
-        misfire_grace_time=_DEFAULT_MISFIRE_GRACE_SECONDS,
-    )
-    scheduler.add_job(
-        lambda: trigger_pending_searches(_open_db_for_job(), secret_key),
-        IntervalTrigger(hours=1),
-        id="trigger_pending_searches",
-        replace_existing=True,
-        max_instances=1,
-        coalesce=True,
-        misfire_grace_time=_DEFAULT_MISFIRE_GRACE_SECONDS,
-        # Soon after a start, not an hour on: a deploy must not hold back stuck imports' mends.
-        next_run_time=datetime.now(UTC) + _FIRST_SEARCHES_AFTER,
-    )
     scheduler.add_job(
         lambda: fill_title_meta(
             _open_db_for_job(), secret_key, stopped=lambda: _scheduler is not scheduler
@@ -433,33 +409,21 @@ def _register_maintenance_jobs(
         # A reading that comes late is of no use: the next one is due soon.
         misfire_grace_time=sample_every(),
     )
-    # Radarr's and Sonarr's health, space, faults and failures, told in Activity.
+    # "Still looking" and "couldn't find it", to those waiting on a title not found yet.
     scheduler.add_job(
-        lambda: look_after_arrs(_open_db_for_job(), secret_key),
-        IntervalTrigger(minutes=30),
-        id="arr_self_care",
+        lambda: mail_request_updates(_open_db_for_job(), secret_key),
+        IntervalTrigger(hours=1),
+        id="mail_request_updates",
         replace_existing=True,
         max_instances=1,
         coalesce=True,
         misfire_grace_time=_DEFAULT_MISFIRE_GRACE_SECONDS,
-        next_run_time=datetime.now(UTC) + _FIRST_SEARCHES_AFTER,
-    )
-    # Daily reaper for arr_search_throttle rows nothing has searched for in a month.
-    scheduler.add_job(
-        lambda: reconcile_stranded_throttle(_open_db_for_job()),
-        IntervalTrigger(hours=24),
-        id="reconcile_stranded_throttle",
-        replace_existing=True,
-        max_instances=1,
-        coalesce=True,
-        misfire_grace_time=_DEFAULT_MISFIRE_GRACE_SECONDS,
-        # Soon after a start too: a server restarted more often than daily would never reap.
-        next_run_time=datetime.now(UTC) + _FIRST_SEARCHES_AFTER,
+        next_run_time=datetime.now(UTC) + _SOON_AFTER_A_START,
     )
     # Once after a start: a dry run killed part-way leaves a copy of the whole database behind.
     scheduler.add_job(
         lambda: _remove_stale_dry_run_copies(_open_db_for_job()),
-        DateTrigger(run_date=datetime.now(UTC) + _FIRST_SEARCHES_AFTER),
+        DateTrigger(run_date=datetime.now(UTC) + _SOON_AFTER_A_START),
         id="remove_stale_dry_run_copies",
         replace_existing=True,
         misfire_grace_time=_DEFAULT_MISFIRE_GRACE_SECONDS,
@@ -473,7 +437,7 @@ def _register_maintenance_jobs(
         max_instances=1,
         coalesce=True,
         misfire_grace_time=_DEFAULT_MISFIRE_GRACE_SECONDS,
-        next_run_time=datetime.now(UTC) + _FIRST_SEARCHES_AFTER,
+        next_run_time=datetime.now(UTC) + _SOON_AFTER_A_START,
     )
     # Each day, not only at the weekly scan, so someone whose watching changed has new picks soon.
     global _picks_soon
@@ -524,8 +488,8 @@ def start_scheduler(
         timezone: IANA timezone name (default ``"UTC"``).
         sync_fn: Optional zero-argument callable for library sync.
         sync_interval_minutes: Minutes between library syncs (default ``30``).
-        secret_key: Application secret used to decrypt stored Radarr/Sonarr
-            API keys; forwarded to trigger_pending_searches.
+        secret_key: Application secret used to decrypt the stored settings the
+            jobs read.
         ratings_fn: Optional job run every 10 minutes with a job DB connection and
             whether the scheduler has stopped; it fills the ratings cache.
         evict_fn: Optional zero-argument callable run every minute: the evictor's pass.

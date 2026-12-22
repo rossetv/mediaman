@@ -9,10 +9,11 @@ from __future__ import annotations
 import json
 import os
 from datetime import UTC, datetime, timedelta
-from unittest.mock import MagicMock
 
 import pytest
 
+from mediaman.domain.engine import current
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library.scanner import deletions
 from mediaman.domain.library.scanner.deletions import DeletionExecutor, recover_stuck_deletions
 from mediaman.platform.db import init_db
@@ -22,6 +23,15 @@ from tests.helpers.factories import (
     insert_media_item,
     insert_scheduled_action,
 )
+
+
+@pytest.fixture(autouse=True)
+def _engine_on(monkeypatch):
+    """A delete needs the running engine; this one holds no title, so only Plex's files go."""
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(
+        current, "_published", [FakeEngine(now=datetime(2026, 3, 10, 12, 0, tzinfo=UTC))]
+    )
 
 
 @pytest.fixture
@@ -196,44 +206,6 @@ class TestSuccessfulDeletion:
         row = conn.execute("SELECT action FROM audit_log WHERE media_item_id='m1'").fetchone()
         assert row is not None
         assert row["action"] == "deleted"
-
-    def test_calls_radarr_unmonitor(self, conn, tmp_path, monkeypatch):
-        real_file = tmp_path / "film.mkv"
-        real_file.write_bytes(b"data")
-
-        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path))
-
-        # Give the media item a radarr_id.
-        insert_media_item(
-            conn,
-            id="r1",
-            title="Radarr Film",
-            plex_rating_key="r1",
-            file_path=str(real_file),
-            file_size_bytes=100,
-            radarr_id=42,
-        )
-        _track(conn, "r1", real_file)
-        conn.execute("UPDATE media_items SET tmdb_id = 603 WHERE id = 'r1'")
-        insert_scheduled_action(
-            conn,
-            media_item_id="r1",
-            action="scheduled_deletion",
-            token="tok-r1",
-            execute_at="2020-01-01",
-            token_used=False,
-            delete_status="pending",
-        )
-
-        fake_radarr = MagicMock()
-        fake_radarr.get_movie_by_id.return_value = {
-            "id": 42,
-            "tmdbId": 603,
-            "path": f"/data/{tmp_path.name}",
-        }
-        DeletionExecutor(conn=conn, dry_run=False, radarr_client=fake_radarr).execute()
-
-        fake_radarr.unmonitor_movie.assert_called_once_with(42)
 
     def test_future_deletions_are_not_executed(self, conn, tmp_path, monkeypatch):
         real_file = tmp_path / "future.mkv"
@@ -602,11 +574,11 @@ def _actions(conn, media_id):
 
 
 def _audits(conn, media_id):
-    """Return the item's audit actions, leaving out the unmonitor outcome tested on its own."""
+    """Return the item's audit actions."""
     return [
         r["action"]
         for r in conn.execute(
-            "SELECT action FROM audit_log WHERE media_item_id=? AND action != 'unmonitor_skipped'",
+            "SELECT action FROM audit_log WHERE media_item_id=?",
             (media_id,),
         )
     ]
@@ -658,28 +630,24 @@ class TestChangeDuringPass:
         first.write_bytes(b"x")
         second.write_bytes(b"x")
         monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(root))
-        insert_media_item(conn, id="a", plex_rating_key="a", file_path=str(first), radarr_id=1)
-        insert_media_item(conn, id="b", plex_rating_key="b", file_path=str(second), radarr_id=2)
+        insert_media_item(conn, id="a", plex_rating_key="a", file_path=str(first))
+        insert_media_item(conn, id="b", plex_rating_key="b", file_path=str(second))
         _track(conn, "a", first)
         _track(conn, "b", second)
-        conn.execute("UPDATE media_items SET tmdb_id = 600 + radarr_id WHERE id IN ('a', 'b')")
+        conn.execute("UPDATE media_items SET tmdb_id = 601 WHERE id IN ('a', 'b')")
         _due_row(conn, "a")
         _due_row(conn, "b")
         other = init_db(str(db_path))
+        real = storage._unlink_regular_file
 
-        def unmonitor(radarr_id):
-            if radarr_id == 1:
+        def unlink(path, roots):
+            if path == first:
                 change(other, "b")
+            return real(path, roots)
 
-        radarr = MagicMock()
-        radarr.get_movie_by_id.side_effect = lambda radarr_id: {
-            "id": radarr_id,
-            "tmdbId": 600 + radarr_id,
-            "path": "/data/movies",
-        }
-        radarr.unmonitor_movie.side_effect = unmonitor
+        monkeypatch.setattr(storage, "_unlink_regular_file", unlink)
 
-        result = DeletionExecutor(conn=conn, radarr_client=radarr).execute()
+        result = DeletionExecutor(conn=conn).execute()
 
         assert not first.exists()
         assert second.exists()
@@ -737,9 +705,8 @@ class TestSharedFolder:
                 execute_at=(datetime.now(UTC) + timedelta(days=30)).isoformat(),
                 token_used=other_action == "protected_forever",
             )
-        sonarr = MagicMock()
 
-        result = DeletionExecutor(conn=conn, sonarr_client=sonarr).execute()
+        result = DeletionExecutor(conn=conn).execute()
 
         assert (show / "Show - s02e01.mkv").exists()
         assert (show / "Show - s01e01.mkv").exists()
@@ -749,7 +716,6 @@ class TestSharedFolder:
         ).fetchone()
         assert (row["action"], row["delete_status"]) == ("scheduled_deletion", "pending")
         assert _audits(conn, "s1") == ["delete_refused"]
-        sonarr.unmonitor_season.assert_not_called()
 
     def test_folder_holding_media_in_a_subfolder_is_not_deleted(self, conn, tmp_path, monkeypatch):
         _, show = self._show(tmp_path, monkeypatch)
@@ -791,21 +757,13 @@ class TestSharedFolder:
         self._season(conn, "s2", show, 2, size=20)
         _due_row(conn, "s1")
         _due_row(conn, "s2")
-        sonarr = MagicMock()
-        sonarr.get_series_by_id.return_value = {
-            "id": 7,
-            "tvdbId": 81189,
-            "path": "/data/tv/Show",
-            "seasons": [{"seasonNumber": 1}, {"seasonNumber": 2}],
-        }
 
-        result = DeletionExecutor(conn=conn, sonarr_client=sonarr).execute()
+        result = DeletionExecutor(conn=conn).execute()
 
         assert not show.exists()
         assert result == {"deleted": 2, "reclaimed_bytes": 2}
         assert _actions(conn, "s1") == [] and _actions(conn, "s2") == []
         assert _audits(conn, "s1") == ["deleted"] and _audits(conn, "s2") == ["deleted"]
-        assert sorted(c.args for c in sonarr.unmonitor_season.call_args_list) == [(7, 1), (7, 2)]
 
     @pytest.mark.parametrize("first", ["s2", "s1"], ids=["show-first", "season-folder-first"])
     def test_due_show_folder_and_due_season_folder_inside_it_both_close(
@@ -872,7 +830,6 @@ class TestSharedFolder:
     def test_keep_on_a_co_located_due_item_during_removal_is_refused(
         self, conn, db_path, tmp_path, monkeypatch
     ):
-        from mediaman.domain.library.scanner import deletions
         from mediaman.domain.scheduled_actions import apply_keep_forever
 
         _, show = self._show(tmp_path, monkeypatch)
@@ -905,7 +862,6 @@ class TestSharedFolder:
         assert _audits(conn, "s2") == ["deleted"]
 
     def test_failed_removal_returns_co_located_rows_to_pending(self, conn, tmp_path, monkeypatch):
-        from mediaman.domain.library.scanner import deletions
         from mediaman.platform.storage import DeletionRefused
 
         _, show = self._show(tmp_path, monkeypatch)
@@ -940,9 +896,8 @@ class TestMissingTarget:
         )
         _track(conn, "m", root / "M" / "M.mkv")
         _due_row(conn, "m")
-        radarr = MagicMock()
 
-        result = DeletionExecutor(conn=conn, radarr_client=radarr).execute()
+        result = DeletionExecutor(conn=conn).execute()
 
         assert result == {"deleted": 0, "reclaimed_bytes": 0}
         row = conn.execute(
@@ -950,15 +905,12 @@ class TestMissingTarget:
         ).fetchone()
         assert (row["action"], row["delete_status"]) == ("scheduled_deletion", "pending")
         assert "deleted" not in _audits(conn, "m")
-        radarr.unmonitor_movie.assert_not_called()
 
     @pytest.mark.parametrize("root_state", ["missing", "empty"])
     def test_mount_dropping_after_the_check_leaves_the_row_pending(
         self, conn, tmp_path, monkeypatch, root_state
     ):
         import shutil
-
-        from mediaman.domain.library.scanner import deletions
 
         root = tmp_path / "movies"
         (root / "M").mkdir(parents=True)
@@ -979,9 +931,8 @@ class TestMissingTarget:
             return claimed
 
         monkeypatch.setattr(deletions, "claim_due_deletions_under", claim_then_unmount)
-        radarr = MagicMock()
 
-        result = DeletionExecutor(conn=conn, radarr_client=radarr).execute()
+        result = DeletionExecutor(conn=conn).execute()
 
         assert result == {"deleted": 0, "reclaimed_bytes": 0}
         row = conn.execute(
@@ -989,7 +940,6 @@ class TestMissingTarget:
         ).fetchone()
         assert (row["action"], row["delete_status"]) == ("scheduled_deletion", "pending")
         assert "deleted" not in _audits(conn, "m")
-        radarr.unmonitor_movie.assert_not_called()
 
     def test_dropped_mount_below_the_root_leaves_the_row_pending(self, conn, tmp_path, monkeypatch):
         root = tmp_path / "media"
@@ -1222,8 +1172,6 @@ class TestDiskChecksOutsideWriteLock:
     def _record_transaction_state(self, monkeypatch, conn, seen):
         import os
 
-        from mediaman.domain.library.scanner import deletions
-
         real_lexists = os.path.lexists
         real_unavailable_folder = deletions.unavailable_folder
 
@@ -1345,7 +1293,7 @@ class TestSafetyRefusalAudit:
             "SELECT action, detail FROM audit_log WHERE media_item_id='m1'"
         ).fetchall()
         assert [r["action"] for r in rows] == ["delete_refused"]
-        assert "strict descendant" in rows[0]["detail"]
+        assert "is not inside a delete folder" in rows[0]["detail"]
         assert (root / "movie.mkv").exists()
 
 
@@ -1403,7 +1351,6 @@ class TestKeepAndClearAroundARemoval:
     def test_keep_during_a_removal_that_succeeds_is_closed_with_it(
         self, conn, db_path, monkeypatch, movie, keep
     ):
-        from mediaman.domain.library.scanner import deletions
 
         other = init_db(str(db_path))
         real = deletions.delete_tracked_files
@@ -1526,11 +1473,6 @@ class TestKeepAndClearAroundARemoval:
 class TestKeepBetweenClaimAndRemoval:
     """A keep landing while the pass checks the disk after its claim must stop the removal."""
 
-    @pytest.fixture(autouse=True)
-    def _sonarr_holds_no_file(self, monkeypatch):
-        """The removal here is mediaman's own; one through Sonarr is tested beside it."""
-        monkeypatch.setattr(deletions, "plan_season", lambda *_a, **_k: None)
-
     def _change_once_claimed(self, monkeypatch, other, path, media_id, change):
         """Run *change* the first time the pass checks tracked file *path* while *media_id* is claimed."""
         import os
@@ -1576,16 +1518,14 @@ class TestKeepBetweenClaimAndRemoval:
         folder = self._movie(conn, tmp_path, monkeypatch)
         other = init_db(str(db_path))
         done = self._change_once_claimed(monkeypatch, other, folder / "Movie.mkv", "m1", keep)
-        radarr = MagicMock()
 
-        result = DeletionExecutor(conn=conn, radarr_client=radarr).execute()
+        result = DeletionExecutor(conn=conn).execute()
 
         assert done == ["m1"]
         assert (folder / "Movie.mkv").exists()
         assert result == {"deleted": 0, "reclaimed_bytes": 0}
         assert self._row(conn, "m1") == ("protected_forever", "pending")
         assert "deleted" not in _audits(conn, "m1")
-        radarr.unmonitor_movie.assert_not_called()
 
     def test_clear_after_the_claim_leaves_the_media(self, conn, db_path, tmp_path, monkeypatch):
         folder = self._movie(conn, tmp_path, monkeypatch)
@@ -1629,9 +1569,8 @@ class TestKeepBetweenClaimAndRemoval:
         done = self._change_once_claimed(
             monkeypatch, other, show / "Show - s01e01.mkv", "s2", _keep_forever
         )
-        sonarr = MagicMock()
 
-        result = DeletionExecutor(conn=conn, sonarr_client=sonarr).execute()
+        result = DeletionExecutor(conn=conn).execute()
 
         assert done == ["s2"]
         assert (show / "Show - s01e01.mkv").exists()
@@ -1640,7 +1579,6 @@ class TestKeepBetweenClaimAndRemoval:
         assert self._row(conn, "s1") == ("scheduled_deletion", "pending")
         assert self._row(conn, "s2") == ("protected_forever", "pending")
         assert "deleted" not in _audits(conn, "s1") + _audits(conn, "s2")
-        sonarr.unmonitor_season.assert_not_called()
 
         DeletionExecutor(conn=conn).execute()
 
@@ -1680,16 +1618,14 @@ class TestKeepBetweenClaimAndRemoval:
         done = self._change_once_claimed(
             monkeypatch, other, folder / "Show - s02e01.mkv", "s2", self._keep_whole_show
         )
-        sonarr = MagicMock()
 
-        result = DeletionExecutor(conn=conn, sonarr_client=sonarr).execute()
+        result = DeletionExecutor(conn=conn).execute()
 
         assert done == ["s2"]
         assert (folder / "Show - s02e01.mkv").exists()
         assert result == {"deleted": 0, "reclaimed_bytes": 0}
         assert self._row(conn, "s2") == ("scheduled_deletion", "pending")
         assert "deleted" not in _audits(conn, "s2")
-        sonarr.unmonitor_season.assert_not_called()
 
         DeletionExecutor(conn=conn).execute()
 
@@ -1777,15 +1713,13 @@ class TestKeptItemIsNotDeleted:
                 token="tok-keep",
                 execute_at=None if keep == "forever" else later,
             )
-        sonarr = MagicMock()
 
-        result = DeletionExecutor(conn=conn, sonarr_client=sonarr).execute()
+        result = DeletionExecutor(conn=conn).execute()
 
         assert folder.exists()
         assert result == {"deleted": 0, "reclaimed_bytes": 0}
         assert "scheduled_deletion" not in _actions(conn, "s1")
         assert _audits(conn, "s1") == ["delete_refused"]
-        sonarr.unmonitor_season.assert_not_called()
 
     @pytest.mark.parametrize("keep", ["show", "snoozed"])
     def test_a_lapsed_keep_does_not_block_a_due_deletion(self, conn, tmp_path, monkeypatch, keep):
@@ -1996,9 +1930,9 @@ class TestTrackedFiles:
         assert (root / "Movie" / "Movie.mkv").exists()
         assert result == {"deleted": 0, "reclaimed_bytes": 0}
         assert self._status(conn, "m1") == ("scheduled_deletion", "pending")
-        assert _audits(conn, "m1") == ["delete_incomplete"]
+        assert _audits(conn, "m1") == ["delete_refused"]
+        assert self._deleted_media(conn) == []
 
-    @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores folder permissions")
     def test_a_file_that_cannot_be_removed_leaves_the_item_pending_with_the_bytes_freed(
         self, conn, tmp_path, monkeypatch
     ):
@@ -2011,11 +1945,16 @@ class TestTrackedFiles:
         _insert_media(conn, file_path=str(free / "Movie - cd1.mkv"))
         _track(conn, "m1", free / "Movie - cd1.mkv", locked / "Movie - cd2.mkv")
         _insert_pending_deletion(conn)
-        locked.chmod(0o555)
-        try:
-            result = DeletionExecutor(conn=conn).execute()
-        finally:
-            locked.chmod(0o755)
+        real = storage._unlink_regular_file
+
+        def unlink(target, roots):
+            if target == locked / "Movie - cd2.mkv":
+                raise OSError("device busy")
+            return real(target, roots)
+
+        monkeypatch.setattr(storage, "_unlink_regular_file", unlink)
+
+        result = DeletionExecutor(conn=conn).execute()
 
         assert (locked / "Movie - cd2.mkv").exists()
         assert result == {"deleted": 0, "reclaimed_bytes": 4}
@@ -2035,10 +1974,9 @@ class TestTrackedFiles:
         self._season(conn, old)
         _track(conn, "s1", *episodes)
         renamed = old.rename(root / "Show" / "Season 01")
-        sonarr = MagicMock()
 
-        first = DeletionExecutor(conn=conn, sonarr_client=sonarr).execute()
-        DeletionExecutor(conn=conn, sonarr_client=sonarr).execute()
+        first = DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute()
 
         assert first == {"deleted": 0, "reclaimed_bytes": 0}
         assert sorted(p.name for p in renamed.iterdir()) == [e.name for e in episodes]
@@ -2049,7 +1987,6 @@ class TestTrackedFiles:
         assert [a["action"] for a in audits] == ["delete_incomplete"]
         assert "2 files" in audits[0]["detail"]
         assert self._deleted_media(conn) == []
-        sonarr.unmonitor_season.assert_not_called()
 
     def test_a_partly_moved_item_counts_the_bytes_removed_and_stays_pending(
         self, conn, tmp_path, monkeypatch

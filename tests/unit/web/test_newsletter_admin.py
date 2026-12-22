@@ -280,8 +280,6 @@ class TestSendNewsletterOutcome:
                 "mediaman.platform.storage.get_aggregate_disk_usage",
                 return_value={"total_bytes": 10, "used_bytes": 5, "free_bytes": 5},
             ),
-            patch("mediaman.domain.acquisition.build.build_radarr_from_db", return_value=None),
-            patch("mediaman.domain.acquisition.build.build_sonarr_from_db", return_value=None),
         ):
             resp = client.post("/api/newsletter/send", json={"recipients": recipients})
             if resp.status_code != 202:

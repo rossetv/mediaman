@@ -70,7 +70,6 @@ def test_a_reveal_button_never_says_a_service_twice() -> None:
     names = [el["aria-label"] for el in _elements() if "inp-reveal" in _classes(el)]
     assert "Show Mailgun API key" in names
     assert "Show Plex token" in names
-    assert "Show Sonarr API key" in names
     assert "Show TMDB API Read Token" in names
     for name in names:
         words = name.lower().split()
@@ -91,7 +90,7 @@ def test_each_fold_button_is_described_by_its_cards_subtitle() -> None:
     assert len(ids) == len(set(ids))
     subs = {el["id"]: el for el in els if el.get("id") and "sub" in _classes(el)}
     folds = [el for el in els if "intg-fold" in _classes(el)]
-    assert len(folds) == 9
+    assert len(folds) == 6
     for fold in folds:
         assert fold["aria-describedby"] in subs
 

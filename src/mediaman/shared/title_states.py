@@ -14,3 +14,5 @@ ACTION_DOWNLOADING: Final = "downloading"
 ACTION_QUEUED: Final = "queued"
 #: Item is in the queue, but will not come in without a person.
 ACTION_NEEDS_ATTENTION: Final = "needs_attention"
+#: Item is downloaded and held until there is room for it, which is on its way.
+ACTION_WAITING_FOR_SPACE: Final = "waiting_for_space"

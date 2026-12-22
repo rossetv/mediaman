@@ -45,8 +45,9 @@ function load(opts = {}) {
     requestAnimationFrame: (fn) => fn(),
     MutationObserver: class { constructor(fn) { observers.push(fn); } observe() { watching.observe++; } disconnect() { watching.disconnect++; } },
     IntersectionObserver: class { constructor(fn) { sights.push(fn); } observe() {} disconnect() {} },
-    MM: { api: { get: (url) => { asked.push(url); return Promise.resolve({ in_library: false, download: { state: null, request: { url: '/api/x' } } }); },
-      post: () => Promise.resolve({}), messageOf: (e, f) => f } },
+    MM: { api: { get: (url) => { asked.push(url); return Promise.resolve({ in_library: false, download: { state: opts.state || null, request: { url: '/api/x' } } }); },
+      post: () => Promise.resolve({}), messageOf: (e, f) => f },
+      downloading: { label: { waiting_for_space: 'Waiting for space' } } },
     UIFeedback: { toast: () => {} },
     addEventListener() {}, removeEventListener() {},
   };
@@ -83,6 +84,18 @@ function filled(p) {
 }
 
 const scenarios = {
+  // What the preview says is already asked for is not offered again.
+  async alreadyAsked() {
+    const out = {};
+    for (const stateNow of ['queued', 'needs_attention', 'downloading', 'waiting_for_space']) {
+      const get = load({ state: stateNow }).box.querySelector('.rec-spot__get');
+      get.wake();
+      await settle();
+      out[stateNow] = [get.textContent, get.getAttribute('aria-disabled')];
+    }
+    return out;
+  },
+
   // It turns by itself, round and round.
   async turns() {
     const p = load();
