@@ -1021,7 +1021,8 @@ CREATE TABLE IF NOT EXISTS delete_intents (
     started_at TEXT NOT NULL,
     completed_at TEXT,
     last_error TEXT,
-    confirmed_at TEXT
+    confirmed_at TEXT,
+    files TEXT
 );
 
 -- === Activity: the server's figures over time ===

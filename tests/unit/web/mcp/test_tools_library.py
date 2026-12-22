@@ -566,6 +566,17 @@ def test_a_confirmed_batch_says_which_films_went_not_seasons_of_the_first(conn, 
     assert "seasons of" not in _text(done) and "Sonarr" not in _text(done)
 
 
+def test_a_refused_title_of_several_is_named_once(conn, admin):
+    _films(conn, 2)
+    code = library.delete(items=["m1", "m2"]).structured_content["code"]
+    conn.execute("UPDATE media_items SET tracked_files = NULL WHERE id = 'm2'")
+    conn.commit()
+
+    refused = library.delete(code=code)
+
+    assert refused.is_error and _text(refused).count("Film 2") == 1
+
+
 def test_the_over_the_limit_refusal_says_what_the_request_needs_and_what_is_left(conn, admin):
     _films(conn, 3)
     deletion._USER_DELETES_WITHOUT_PASSWORD.reserve("alice")

@@ -1075,17 +1075,18 @@
       retireToast(id);
       emit('busy', detail);
       return postDelete(id)
-        .then(function () {
+        .then(function (data) {
           delete _busy[id];
           emit('done', detail);
-          window.UIFeedback.toast('Deleted ' + (title || 'the item') + '.', { variant: 'success' });
+          core.sayDeleted(title || 'the item', data);
           return true;
         }, function (err) {
           delete _busy[id];
-          notSaved(detail, !!err && err.error === 'kept');
-          if (backedOut(err)) return false;
-          window.UIFeedback.error("Couldn’t delete " + (title || 'the item') + '. ' + MM.api.messageOf(err, 'Try again.'));
-          return false;
+          var gone = !!err && err.error === 'already_deleted';
+          if (gone) emit('done', detail);
+          else notSaved(detail, !!err && err.error === 'kept');
+          if (!backedOut(err)) core.sayNotDeleted(title || 'the item', err);
+          return gone;
         });
     });
   }

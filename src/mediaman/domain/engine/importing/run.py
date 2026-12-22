@@ -104,6 +104,7 @@ from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.release.parsed import ParsedRelease, parse_release
 from mediaman.domain.engine.release.quality import UNKNOWN, Kind, Revision, rank
 from mediaman.domain.library.scanner._sync_library import mark_replaced
+from mediaman.domain.library.scanner.removal import listed_for_another
 from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
 from mediaman.platform.storage import (
     DeletionRefused,
@@ -950,7 +951,9 @@ class Importer:
             at_target = [f for f in old if _is_at(_file_path(conn, grab.kind, f), full)]
             old = at_target + [f for f in old if f not in at_target]
             plans.append((str(one.file.path), full, aside_path(full) if at_target else None, old))
-            shared = _others_file(conn, grab, full) if at_target else False
+            shared = at_target and (
+                _others_file(conn, grab, full) or _listed_for_another(conn, grab, title, full)
+            )
             if shared:
                 raise _Hold(f"the file at {full} is another title's too")
         _begin_steps(conn, grab.grab_id, plans, self._clock())
@@ -1027,7 +1030,15 @@ class Importer:
                 if title.kind == "movie"
                 else naming.series_folder(row["title"])
             )
-            folder = store.free_folder(conn, title.root_id, name, row["year"], row["tmdb_id"])
+            folder = store.free_folder(
+                conn,
+                title.kind,
+                title.root_id,
+                name,
+                year=row["year"],
+                tmdb_id=row["tmdb_id"],
+                tvdb_id=_tvdb_id(row),
+            )
         if title.kind == "movie":
             return naming.movie_target(row["title"], row["year"], file.path.suffix, folder=folder)
         episodes = [store.get_episode(conn, e) for e in episode_ids]
@@ -1292,6 +1303,9 @@ class Importer:
             logger.warning("old file %s kept for now: its root folder is not mounted", path)
             return False
         protected = _current_paths(conn, grab, path)
+        if not aside and _listed_for_another(conn, grab, title, path):
+            logger.warning("old file %s kept: the library has it for another title", path)
+            protected.add(path)
         target = step["target_path"]
         if target is None:
             parent = _parent(conn, step)
@@ -1833,6 +1847,24 @@ def _others_file(conn: sqlite3.Connection, grab: GrabMatch, path: str) -> bool:
     """Whether more than one title of the library has the file at *path* for its own."""
     real = os.path.realpath(path)
     return len({who for who, p in _files_like(conn, grab, path) if os.path.realpath(p) == real}) > 1
+
+
+def _tvdb_id(row: sqlite3.Row) -> int | None:
+    return row["tvdb_id"] if "tvdb_id" in row.keys() else None  # noqa: SIM118
+
+
+def _listed_for_another(
+    conn: sqlite3.Connection, grab: GrabMatch, title: _Title, path: str
+) -> bool:
+    """Whether Plex lists the file at *path* for a title of other ids. Only asked where another
+    show has the show's name."""
+    return bool(grab.namesakes) and listed_for_another(
+        conn,
+        path,
+        movie=title.kind == "movie",
+        tmdb_id=title.row["tmdb_id"],
+        tvdb_id=_tvdb_id(title.row),
+    )
 
 
 def _files_like(

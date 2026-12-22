@@ -439,12 +439,15 @@ class LiveEngine:
     def files_of(self, key: TitleKey, season: int | None = None) -> tuple[api.MediaFile, ...]:
         return reads.files_of(self._conn(), key, season)
 
-    def forget_files(self, key: TitleKey, season: int | None = None) -> tuple[api.MediaFile, ...]:
+    def forget_files(
+        self, key: TitleKey, season: int | None = None, gone: Collection[str] | None = None
+    ) -> tuple[api.MediaFile, ...]:
         return actions.forget_files(
             self._conn(),
             self._parts.mode,
             key,
             season,
+            gone,
             now=self._clock(),
             client=self._client(),
             mapper=self._parts.mapper,

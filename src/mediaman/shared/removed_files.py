@@ -15,7 +15,7 @@ _TRACKED = (
     "  CASE json_type(mi.tracked_files) WHEN 'array' THEN mi.tracked_files ELSE '[]' END "
     "ELSE '[]' END"
 )
-# Every tracked file has a path; with none tracked any more, what the last pass left decides.
+# Every tracked file has a path.
 _IS_TRACKED = (
     f"(json_array_length({_TRACKED}) > 0 AND NOT EXISTS ("
     f"  SELECT 1 FROM json_each({_TRACKED}) e WHERE "
@@ -34,6 +34,6 @@ FILES_GONE = (
     f"AND NOT EXISTS (SELECT 1 FROM json_each({_TRACKED}) e "
     f"  WHERE {_IS_TRACKED} AND {_PLAIN_PATH} NOT IN ({_REMOVED})) "
     f"AND NOT EXISTS (SELECT 1 FROM json_each({_RECORD}, '$.left') l "
-    f"  WHERE NOT {_IS_TRACKED} AND json_type({_RECORD}, '$.left') = 'array' "
+    f"  WHERE json_type({_RECORD}, '$.left') = 'array' "
     f"  AND l.type = 'text' AND l.value NOT IN ({_REMOVED})))"
 )

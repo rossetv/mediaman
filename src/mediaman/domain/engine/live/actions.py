@@ -44,6 +44,7 @@ from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.library.namesakes import NOT_THERE_SQL
 from mediaman.domain.engine.live import reads
 from mediaman.domain.engine.metadata.tmdb import TmdbError, TmdbNotFoundError
+from mediaman.platform.db import write_transaction
 
 if TYPE_CHECKING:
     from mediaman.domain.engine.clients.base import DownloadClient
@@ -612,34 +613,40 @@ def _create(
     where = {
         "plex_library_id": library["plex_library_id"],
         "root_folder_id": library["root_folder_id"],
-        "path": store.free_folder(
-            conn,
-            library["root_folder_id"],
-            _folder_name(key, info.title, info.year),
-            info.year,
-            key.tmdb_id,
-        ),
         "year": info.year,
         "imdb_id": info.imdb_id,
         "original_language": info.original_language,
     }
+    tvdb_id = None if key.kind == "movie" else info.tvdb_id  # type: ignore[union-attr]
     try:
-        if key.kind == "movie":
-            title_id = store.add_movie(
-                conn, tmdb_id=key.tmdb_id, title=info.title, now=stamp, **where
-            )
-        else:
-            title_id = store.add_series(
+        # One transaction, so two titles of one name added at once cannot take one folder.
+        with write_transaction(conn):
+            where["path"] = store.free_folder(
                 conn,
+                _STORE_KIND[key.kind],
+                library["root_folder_id"],
+                _folder_name(key, info.title, info.year),
+                year=info.year,
                 tmdb_id=key.tmdb_id,
-                title=info.title,
-                now=stamp,
-                series_type="anime" if anime else "standard",
-                # Nothing is wanted until the episodes are read and the seasons asked for chosen.
-                monitor_new="none",
-                tvdb_id=info.tvdb_id,  # type: ignore[union-attr]
-                **where,
+                tvdb_id=tvdb_id,
             )
+            if key.kind == "movie":
+                title_id = store.add_movie(
+                    conn, tmdb_id=key.tmdb_id, title=info.title, now=stamp, **where
+                )
+            else:
+                title_id = store.add_series(
+                    conn,
+                    tmdb_id=key.tmdb_id,
+                    title=info.title,
+                    now=stamp,
+                    series_type="anime" if anime else "standard",
+                    # Nothing is wanted until the episodes are read and the seasons asked for
+                    # chosen.
+                    monitor_new="none",
+                    tvdb_id=tvdb_id,
+                    **where,
+                )
     except sqlite3.IntegrityError:
         row = _find(conn, key)
         if row is None:
@@ -668,25 +675,35 @@ def forget_files(
     mode: EngineMode,
     key: TitleKey,
     season: int | None = None,
+    gone: Collection[str] | None = None,
     *,
     now: datetime,
     client: DownloadClient | None,
     mapper: PathMapper,
 ) -> tuple[MediaFile, ...]:
     """Evict the movie, or the season (the whole show when *season* is None): record it,
-    cancel its downloads not yet importing and forget its files, which come back for the caller
-    to delete. A file still in use, by an episode left wanted or by an import, is kept and not
-    returned."""
+    cancel its downloads not yet importing and forget its files, which come back, or only those
+    at the paths *gone*. A file still in use, by an episode left wanted or by an import, is kept
+    and not returned."""
     _require_on(mode)
     row = _tracked(conn, key)
     files = reads.files_by_id(conn, key, season)
+    unlink: list[int] | None = None
+    if gone is not None:
+        files = {i: f for i, f in files.items() if f.path in gone}
+        # The season's own link to a file that another season holds goes too: that one keeps it.
+        elsewhere = {} if season is None else reads.files_by_id(conn, key)
+        unlink = [
+            *files,
+            *(i for i, f in elsewhere.items() if any(e.season != season for e in f.episodes)),
+        ]
     stamp = now.isoformat()
     if key.kind == "movie":
-        grabs = wanted.mark_evicted(conn, "movie", row["id"], None, stamp)
+        grabs = wanted.mark_evicted(conn, "movie", row["id"], None, stamp, files=unlink)
     elif season is None:
-        grabs = wanted.evict_series(conn, row["id"], stamp)
+        grabs = wanted.evict_series(conn, row["id"], stamp, files=unlink)
     else:
-        grabs = wanted.mark_evicted(conn, "series", row["id"], season, stamp)
+        grabs = wanted.mark_evicted(conn, "series", row["id"], season, stamp, files=unlink)
     forgotten = []
     for file_id, file in files.items():
         try:
