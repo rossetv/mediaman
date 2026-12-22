@@ -28,7 +28,9 @@ from mediaman.domain.engine.importing.run import (
     Importer,
     ImportResult,
     Result,
+    folder_owners,
     is_not_placed,
+    kept_folders,
 )
 from mediaman.domain.engine.importing.sample import NotAVideo
 from mediaman.domain.engine.importing.select import Left, Reason, VideoFile
@@ -2183,3 +2185,54 @@ def test_a_folder_kept_for_a_video_is_not_read_again_until_it_changes(conn, lib,
     assert start() == first and read == []
     (folder / "other.mkv").write_bytes(b"video!!")
     assert start()[0].endswith("1, holding 12 B") and read
+
+
+def test_a_folder_that_could_not_be_judged_is_looked_at_again_within_the_hour(
+    conn, client, imports, make
+):
+    w = _handed_over(conn, client, imports, make)
+    conn.execute("UPDATE engine_grabs SET state = 'failed'")
+    conn.commit()
+    imports.futures[0].set_result(ImportResult(Result.FAILED, 1, folder=Folder.UNJUDGED))
+    w.poll()
+    w.poll()
+    assert len(imports.calls) == 1
+    # Until then a download of the same name does not take the folder along.
+    assert [g.tracking_id for g in folder_owners(conn)] == ["trk-1"]
+    w.clock[0] += watcher.TIDY_SECONDS
+    w.poll()
+    assert imports.calls[1] == imports.calls[0]
+    imports.futures[1].set_result(ImportResult(Result.FAILED, 1, folder=Folder.KEPT))
+    w.poll()
+    w.clock[0] += watcher.TIDY_SECONDS
+    w.poll()
+    assert len(imports.calls) == 2
+
+
+def test_the_record_of_kept_folders_keeps_what_an_earlier_process_wrote(
+    conn, lib, client, imports, make
+):
+    earlier = _movie_job_folder(lib, "trk-earlier")
+    away = lib[0] / "not mounted" / "trk-away"
+    gone = lib[0] / ".mediaman-incoming" / "mm-movies" / "trk-gone"
+    for folder in (earlier, away, gone):
+        watcher._keep_folder(conn, str(folder), {"videos": [], "bytes": 5, "by": [folder.name]})
+    # An import resumed at the start ends before the client answers for the first time.
+    client.down = True
+    client.finished = [_done()]
+    w = make()
+    ended: Future[ImportResult] = Future()
+    ended.set_result(ImportResult(Result.IMPORTED, 1))
+    w.adopt({"trk-1": ended})
+    w.poll()
+    video = Left(VideoFile(lib[1] / "a.mkv", "a.mkv", 7), Reason.PART, "it runs 5 of 45 minutes")
+    imports.futures[0].set_result(
+        ImportResult(Result.IMPORTED, 1, flagged=(video,), folder=Folder.KEPT)
+    )
+    w.poll()
+    kept = kept_folders(conn)
+    assert set(kept) == {str(earlier), str(away), str(gone), str(lib[1])}
+    assert kept[str(lib[1])]["why"] == "it runs 5 of 45 minutes"
+    client.down = False
+    w.poll()
+    assert set(kept_folders(conn)) == {str(earlier), str(away), str(lib[1])}

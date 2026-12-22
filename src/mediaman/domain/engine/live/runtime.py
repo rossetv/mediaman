@@ -40,7 +40,6 @@ from mediaman.domain.engine.gate import EngineMode, engine_mode
 from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.importing.plex_scan import PlexScanner
 from mediaman.domain.engine.importing.run import Importer, mark_root
-from mediaman.domain.engine.importing.select import GrabMatch
 from mediaman.domain.engine.importing.watcher import Watcher
 from mediaman.domain.engine.importing.workers import ImportWorkers
 from mediaman.domain.engine.indexers.search import IndexerSlot
@@ -227,7 +226,6 @@ class Runtime:
             importer = Importer(
                 self._connect,
                 request_scan=scanner.request,
-                runtime_for=_runtime_for,
                 next_release=self._retry_soon,
             )
             workers = ImportWorkers(importer)
@@ -437,11 +435,6 @@ def _stop_one(stop: Callable[[], object], unstopped: list[bool]) -> None:
             unstopped.append(True)
     except Exception:
         logger.exception("an engine part failed to stop")
-
-
-def _runtime_for(conn: sqlite3.Connection, grab: GrabMatch) -> int | None:
-    episode_id = grab.episodes[0].id if grab.episodes else None
-    return store.runtime_minutes(conn, grab.kind, grab.title_id, episode_id)
 
 
 def _has_anime(conn: sqlite3.Connection) -> bool:

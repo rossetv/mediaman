@@ -21,7 +21,7 @@ from mediaman.domain.engine.clients.base import ClientCategory, DownloadJob, Job
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.importing import run, select
 from mediaman.domain.engine.importing.cleanup import INCOMING
-from mediaman.domain.engine.importing.run import Importer, is_not_placed
+from mediaman.domain.engine.importing.run import Importer, is_not_placed, kept_folders
 from mediaman.domain.engine.importing.sample import NotAVideo
 from mediaman.domain.engine.importing.watcher import Watcher
 from mediaman.domain.engine.library import store
@@ -29,7 +29,11 @@ from mediaman.domain.engine.live import actions
 from mediaman.platform.storage import TrackedFilesResult, delete_tracked_files
 
 START = datetime(2026, 1, 1, 12, 0, tzinfo=UTC).timestamp()
-LENGTH = 6000.0
+MINUTES = {"film": 100, "S1E1": 90, "S1E2": 44, "S2E1": 22, "S1E5": 44}
+#: What a name may say, none of which is true or false of the file: that is drawn apart.
+MARKS = [".Part.1", ".Part.II", ".1of2", ".cd1", ".DUAL.PT5.1", ".The.Interview", ""]
+POSTINGS = ["", ".PROPER", ".REPACK", ".RERIP", ".REAL.PROPER"]
+GROUPS = ["-GRP", "-OTHER", "-SCENE", "-XYZ"]
 KINDS = ("tv", "movies")
 _ids = itertools.count()
 
@@ -84,7 +88,8 @@ def _read(path: Path) -> float | None:
 
 class _World:
     """One library, its engine and its client. Each file says in its first line what it really
-    holds, which mediaman does not look at."""
+    holds, how long it runs and whether that is the whole, which mediaman is not told: the
+    lengths, the sizes and the names of the files are drawn apart from each other."""
 
     def __init__(self, rng: random.Random, conn: sqlite3.Connection, tmp: Path) -> None:
         self.rng, self.conn, self.log = rng, conn, []
@@ -99,7 +104,13 @@ class _World:
         )
         self.now = START
         self.busy = False
-        self.minutes = rng.choice([None, 100])
+        self.expected: dict[int, dict[str, int]] = {}
+        self.wanted: dict[int, set[str]] = {}
+        self.told: dict[int, list[dict]] = {}
+        # Whether lengths no runtime is known for may fail to be read, or be of a short later
+        # posting: with both, nothing tells it from the whole beside it.
+        self.unread = rng.random() < 0.5
+        self.folder: dict[int, Path] = {}
         self.may_go: set[int] = set()
         self.landed: dict[int, set[int]] = {}
         self.spared: set[int] = set()
@@ -115,6 +126,7 @@ class _World:
             movie = store.add_movie(
                 conn, tmdb_id=10 + n, title=name, year=2020, now=self.iso(),
                 root_folder_id=films, path=f"Film {n} (2020)",
+                runtime_minutes=self.stored("film"),
             )  # fmt: skip
             self.titles.append(("movie", movie, 10 + n, name))
             if rng.random() < 0.6:
@@ -124,7 +136,10 @@ class _World:
             path="Example Show",
         )  # fmt: skip
         self.episodes = {
-            (s, e): store.add_episode(conn, self.show, s, e) for s, e in ((1, 1), (1, 2), (2, 1))
+            (s, e): store.add_episode(
+                conn, self.show, s, e, runtime_minutes=self.stored(f"S{s}E{e}")
+            )
+            for s, e in ((1, 1), (1, 2), (2, 1))
         }
         for (s, e), episode in self.episodes.items():
             if rng.random() < 0.5:
@@ -135,11 +150,16 @@ class _World:
     def iso(self) -> str:
         return datetime.fromtimestamp(self.now, UTC).isoformat()
 
+    def stored(self, holds: str) -> int | None:
+        """The runtime mediaman knows for it: none, its own, or its slot with the adverts."""
+        self.runtimes = getattr(self, "runtimes", {})
+        if holds not in self.runtimes:
+            true = MINUTES[holds]
+            self.runtimes[holds] = self.rng.choice([None, true, true, int(true / 0.72)])
+        return self.runtimes[holds]
+
     def restart(self) -> None:
-        importer = Importer(
-            lambda: self.conn, clock=self.iso, runtime_min=self.minutes, read=_read,
-            delete=self.delete,
-        )  # fmt: skip
+        importer = Importer(lambda: self.conn, clock=self.iso, read=_read, delete=self.delete)
 
         def hand_over(job, local_path):
             done: Future = Future()
@@ -160,8 +180,8 @@ class _World:
 
     def write(self, path: Path, size: int, holds: str, quality: int, **kw) -> int:
         uid = next(_ids)
-        truth = {"id": uid, "holds": holds, "quality": quality, "part": 0, "bad": False,
-                 "length": LENGTH, "worthless": False, "name": path.name, **kw}  # fmt: skip
+        truth = {"id": uid, "holds": holds, "quality": quality, "whole": True, "bad": False, "cut": False,
+                 "length": 60.0, "worthless": False, "name": path.name, **kw}  # fmt: skip
         while path.exists():
             path = path.with_name(f"{path.stem}.duplicate{uid}{path.suffix}")
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -191,42 +211,59 @@ class _World:
     def cover(self, folder: Path, base: str, holds: str, quality: int) -> set[int]:
         """The files of one film or episode in a download, named *base*, in one of the ways a
         posting may hold it."""
-        rng, res = self.rng, quality // 10
-        size, end = rng.randint(1000, 2000), f".{res}p"
-        styles = ["whole"] * 5 + ["halves"] * 3 + ["bad"]
-        if holds.startswith("film"):
-            styles.append("titled")
-        style = rng.choice(styles)
-        put = [(f"{base}{end}.mkv", size, {})]
+        rng, title = self.rng, holds.split(" ")[0]
+        known, minutes = self.runtimes.get(title) is not None, MINUTES[title]
+        put: list[tuple[str, int, dict]] = []
+
+        def name(mark: str, posting: str = "") -> str:
+            return f"{base}{mark}{posting}.{quality // 10}p{rng.choice(GROUPS)}.mkv"
+
+        def add(name: str, share: float, size: int = 0, **kw) -> None:
+            """A file that runs *share* of what it holds."""
+            length = share * minutes * 60 * rng.uniform(0.97, 1.03)
+            put.append((name, size or rng.randint(600, 2000), {"length": length, **kw}))
+
+        def unreadable() -> None:
+            for _name, _size, kw in put:
+                unread = rng.random() < 0.1 and (known or self.unread)
+                kw["length"] = None if unread else kw["length"]
+
+        style = rng.choice(["whole"] * 4 + ["halves"] * 3 + ["bad"])
         if style == "bad":
-            put = [(put[0][0], size, {"bad": True})]
-        elif style == "titled":
-            put = [(f"{base.replace('.2020', '')}.Part.One.2020{end}.mkv", size, {})]
-        elif style == "halves":
-            marks = [(".cd1", ".cd2"), (".1of2", ".2of2"), (".Part.1", ".Part.2"), ("-a", "-b"),
+            add(name(rng.choice(MARKS)), 1, bad=True)
+        elif style == "whole":
+            whole = name(rng.choice(MARKS))
+            size = rng.randint(600, 2000)
+            add(whole, 1, size)
+            for share, n in ((0.98, 1), (0.7, 9)):
+                # The same name again, and in another size: that may be another cut.
+                if rng.random() < 0.3:
+                    cut = {} if n == 1 else {"cut": True}
+                    add(whole.replace(".mkv", f".duplicate{n}.mkv"), 1, int(size * share), **cut)
+            unreadable()
+            if rng.random() < 0.4:
+                n = rng.randrange(1, len(POSTINGS))
+                later = name(rng.choice(MARKS), POSTINGS[n])
+                later = rng.choice([later, whole.replace(".mkv", f"{POSTINGS[n]}.mkv")])
+                add(later, 1, rng.choice([size, 0]), quality=quality + (2 if n == 4 else 1))
+                unreadable()
+            if rng.random() < 0.4 and (known or not self.unread):
+                add(name("", ".PROPER"), rng.uniform(0.02, 0.55), whole=False)
+        else:
+            marks = [(".cd1", ".cd2"), (".1of2", ".2of2"), (".Part.1", ".Part.2"),
                      (".pt.one", ".pt.two"), (".Part.I", ".Part.II")]  # fmt: skip
-            if self.minutes and holds.startswith("film"):
-                marks.append(("1", "2"))
-            pair = rng.choice(marks)
-            sizes = (size, int(size * rng.uniform(0.6, 1.2)))
-            put = [
-                (f"{base}{end}{mark}.mkv", part_size,
-                 {"part": n, "length": LENGTH / 2, "bad": rng.random() < 0.15})
-                for n, (mark, part_size) in enumerate(zip(pair, sizes, strict=True), start=1)
-            ]  # fmt: skip
-            if rng.random() < 0.3 and pair != ("1", "2") and pair != ("-a", "-b"):
+            pair = rng.choice([*marks, ("-a", "-b"), ("vid1", "vid2"), ("xs101-1", "xs101-2")])
+            split = rng.uniform(0.45, 0.55) if known else 0.5
+            posting, size = rng.choice(POSTINGS), rng.randint(600, 2000)
+            for mark, share in zip(pair, (split, 1 - split), strict=True):
+                # With no runtime to go by, only its name or the other half tells one half.
+                bad = rng.random() < 0.15 and (known or pair in marks)
+                near = 0 if known else int(size * rng.uniform(0.8, 1.2))
+                named = name(mark, posting) if mark[0] in ".-" else f"{mark}.mkv"
+                add(named, share, near, whole=False, bad=bad)
+            if rng.random() < 0.3 and (known or pair in marks):
                 put.pop(rng.randrange(2))
-        if style == "whole":
-            if rng.random() < 0.3:
-                put.append((f"{base}{end}.duplicate1.mkv", int(size * 0.98), {}))
-            if rng.random() < 0.3:
-                # The same name and another size: whatever it is, nothing proves it.
-                put.append((f"{base}{end}.duplicate9.mkv", int(size * 0.7), {"holds": "a cut"}))
-            if rng.random() < 0.3:
-                put.append((f"{base}{end}.PROPER.mkv", int(size * rng.uniform(0.6, 1.3)),
-                            {"quality": quality + 1}))  # fmt: skip
-        if rng.random() < 0.15:
-            put = [(name, n, {**kw, "length": None}) for name, n, kw in put]
+            unreadable()
         return {self.write(folder / name, n, **{"holds": holds, "quality": quality, **kw})
                 for name, n, kw in put}  # fmt: skip
 
@@ -271,14 +308,15 @@ class _World:
         for base, holds in wanted.items():
             ids |= self.cover(folder, base, holds, res * 10)
         beside = {
-            "Sample/sample.mkv": {"length": 60.0, "worthless": True},
-            "Featurettes/Making.Of.mkv": {"length": 900.0, "worthless": True},
-            "Other.Video.mkv": {}, "disc.iso": {}, "film.nrg": {}, "x81hd": {}, ".kept/x.mkv": {},
+            "Sample/sample.mkv": {"worthless": True},
+            "Featurettes/Making.Of.mkv": {"length": rng.uniform(300, 5000), "worthless": True},
+            "Other.Video.mkv": {"length": rng.uniform(700, 1600)}, "disc.iso": {}, "film.nrg": {}, "x81hd": {}, ".kept/x.mkv": {},
             "pack.rar": {}, "VIDEO_TS/VTS_01_1.VOB": {},
         }  # fmt: skip
         for extra in rng.sample(sorted(beside), rng.choice([0, 0, 1, 2])):
             ids.add(self.write(folder / extra, 250, "something else", 0, **beside[extra]))
-        self.landed[grab] = ids
+        self.landed[grab], self.folder[grab] = ids, folder
+        self.wanted[grab] = {f"S{s}E{e}" for s, e in of} if kw["kind"] == "tv" else {holds}
         status = JobStatus.FAILED if rng.random() < 0.1 else JobStatus.COMPLETED
         if status is JobStatus.FAILED:
             self.may_go |= ids  # the client found it damaged
@@ -290,16 +328,75 @@ class _World:
     def better(self, holds: str, than: int) -> bool:
         """Whether what is had of *holds* is as good as a release of quality *than*."""
         return any(
-            t["holds"] == holds and t["quality"] >= than and not _downloaded(p)
+            t["holds"] == holds and t["whole"] and t["quality"] >= than and not _downloaded(p)
             for p, t in self.on_disk().values()
         )
 
     # --- what happens to it -------------------------------------------------
 
     def poll(self) -> None:
+        for grab, state_now, _error in self.grabs():
+            if state_now == "queued" and grab in self.landed:
+                self.expected[grab] = self.sure_of(grab)
         for _ in range(3):
             self.watcher.poll()
             self.now += 50
+        for grab, state_now, error in self.grabs():
+            if state_now == "imported" or is_not_placed(state_now, error):
+                for holds, quality in self.expected.pop(grab, {}).items():
+                    if not self.better(holds, quality):
+                        raise _Lost(
+                            f"the whole {holds} of {grab} ({self.told[grab]}) is not imported"
+                            f" ({error}) after {self.log}"
+                        )
+
+    def grabs(self) -> list[tuple[int, str, str]]:
+        return [
+            tuple(r)
+            for r in self.conn.execute("SELECT id, state, last_error FROM engine_grabs").fetchall()
+        ]
+
+    def sure_of(self, grab: int) -> dict[str, int]:
+        """What the download holds whole by its length alone, whatever the names say, with the
+        best quality it is there in. A larger file that cannot be read may be the one meant."""
+        there = [t | {"size": p.stat().st_size} for p, t in self.on_disk().values()
+                 if p.is_relative_to(self.folder[grab])]  # fmt: skip
+        self.told[grab] = there
+        unread = max((t["size"] for t in there if t["bad"] or not t["length"]), default=0)
+        found: dict[str, int] = {}
+        for t in there:
+            known = self.runtimes.get(t["holds"].split(" ")[0]) is not None
+            if t["holds"] in self.wanted[grab] and t["whole"] and known and t["size"] > unread:
+                found[t["holds"]] = max(found.get(t["holds"], 0), t["quality"])
+        return found
+
+    def finish(self) -> None:
+        """At the end no whole video that was asked for waits without a reason on record."""
+        self.mount()
+        self.busy = False
+        for _ in range(3):
+            self.now += 7200
+            self.poll()
+        # Kept for a video, or by a held download that tells a person why.
+        seen = [Path(folder) for folder in kept_folders(self.conn)]
+        seen += [self.folder[grab] for grab, now, error in self.grabs() if now == "held" and error]
+        disk = self.on_disk()
+        for grab, state_now, error in self.grabs():
+            if state_now == "cancelled":
+                continue
+            for uid in (self.landed.get(grab, set()) - self.may_go) & disk.keys():
+                path, t = disk[uid]
+                asked = t["holds"] in self.wanted[grab] and t["whole"] and not t["bad"]
+                if (
+                    asked
+                    and _downloaded(path)
+                    and not self.better(t["holds"], t["quality"])
+                    and not any(path.is_relative_to(folder) for folder in seen)
+                ):
+                    raise _Lost(
+                        f"{path} waits unseen, its grab {grab} {state_now} ({error}) after"
+                        f" {self.log}, with {self.grabs()}"
+                    )
 
     def unmount(self) -> None:
         kind = self.rng.choice(KINDS)
@@ -360,6 +457,9 @@ class _World:
                     (row["id"], season),
                 ).fetchone()
                 (self.spared.add if left else self.spared.discard)(row["id"])
+        # A file replaced already goes too, whose delete could not be done yet.
+        of = f"Film {tmdb - 10} (2020)" if kind == "movie" else f"Season {season}"
+        self.may_go |= {i for i, (p, _t) in self.on_disk().items() if of in p.parts}
         files = actions.forget_files(
             self.conn, "on", TitleKey(kind, tmdb), season,
             now=datetime.fromtimestamp(self.now, UTC), client=self.client, mapper=self.mapper,
@@ -388,28 +488,26 @@ class _World:
     def check(self, before: dict[int, tuple[Path, dict]]) -> None:
         after = self.on_disk()
         library = [t for p, t in after.values() if not _downloaded(p)]
-        if parts := [t for t in library if t["part"]]:
-            raise _Lost(f"{parts} in the library after {self.log}")
+        if wrong := [t for t in library if not t["whole"] or t["holds"] == "something else"]:
+            raise _Lost(f"{wrong} in the library after {self.log}")
         had = [t for p, t in after.values() if self.root in p.parents and not _downloaded(p)]
         for uid, (path, truth) in before.items():
             if uid in after or uid in self.may_go or truth["bad"] or truth["worthless"]:
                 continue
-            if any(t["holds"] == truth["holds"] and t["quality"] >= truth["quality"] for t in had):
+            if not truth["cut"] and any(
+                t["holds"] == truth["holds"] and t["quality"] >= truth["quality"] for t in had
+            ):
                 continue
-            grabs = [
-                tuple(r)
-                for r in self.conn.execute(
-                    "SELECT id, release_title, state, last_error FROM engine_grabs"
-                )
-            ]
-            raise _Lost(f"{path} ({truth}) is gone after {self.log}, with {grabs}")
+            raise _Lost(
+                f"{path} ({truth}) is gone after {self.log}, with {self.grabs()} and {library}"
+            )
 
 
 #: The seeds each run tries; more, by hand, with NOTHING_LOST_SEEDS.
-SEEDS = int(os.environ.get("NOTHING_LOST_SEEDS", "30"))
+SEEDS = int(os.environ.get("NOTHING_LOST_SEEDS", "60"))
 
 
-def test_no_video_is_deleted_unless_the_library_has_it_or_it_is_worthless_or_dropped(
+def test_the_whole_of_what_was_asked_for_is_imported_or_kept_in_sight_and_never_a_part_of_it(
     conn, tmp_path, monkeypatch
 ):
     monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path))
@@ -426,6 +524,7 @@ def test_no_video_is_deleted_unless_the_library_has_it_or_it_is_worthless_or_dro
             world.land()
             for _ in range(12):
                 world.step()
+            world.finish()
         except _Lost as lost:
             pytest.fail(f"seed {seed}: {lost}")
         finally:

@@ -23,7 +23,8 @@ held because it was still packed, or it or its runtime could not be read, is imp
 The folders still there of imported downloads, and of failed ones whose history entry somebody
 deleted, are handed over to be looked through: they lose what the library has, or go when they
 hold nothing anyone wants. A folder kept for a video is remembered and not looked through again
-until its videos change, and one line says how many are kept.
+until its videos change, and one line says how many are kept. One that could not be judged, as
+when its library is not mounted, is handed over again every hour or so.
 
 A download held for nothing but want of room is imported again once its folder has room; one
 the client no longer lists by then is imported from its folder, or failed once that is deleted,
@@ -81,7 +82,6 @@ from mediaman.domain.engine.failures import NO_VIDEO, NOT_A_VIDEO, UNREAD_RUNTIM
 from mediaman.domain.engine.importing import cleanup
 from mediaman.domain.engine.importing.run import (
     CANNOT_READ,
-    GOES,
     KEPT_FOLDERS,
     NOT_UNPACKED,
     Folder,
@@ -92,6 +92,7 @@ from mediaman.domain.engine.importing.run import (
     kept_folders,
     not_placed_reason,
     unfinished_titles,
+    why_kept,
 )
 from mediaman.domain.engine.importing.select import (
     JobTooLarge,
@@ -203,10 +204,10 @@ class Watcher:
         self._failed: dict[str, tuple[int, float]] = {}
         # The free space of a grab's folder when it was last tried again for want of room.
         self._tried_at_free: dict[int, int] = {}
-        # The folders the first round handed over to be looked through, by tracking id, and
-        # those kept for a video, with the videos they held and their bytes.
-        self._looking: dict[str, str] = {}
-        self._kept: dict[str, dict[str, Any]] = {}
+        # The finished downloads handed over only to have their folder looked through, and those
+        # whose folder could not be judged yet.
+        self._looking: set[str] = set()
+        self._unjudged: dict[str, DownloadJob] = {}
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
@@ -254,7 +255,7 @@ class Watcher:
         self._retry_no_room(conn, found)
         self._reap()
         # A look through old folders may run long, and nothing waits for it.
-        return busy > 0 or bool(self._pending.keys() - self._looking.keys())
+        return busy > 0 or bool(self._pending.keys() - self._looking)
 
     def adopt(self, imports: Mapping[str, Future[ImportResult]]) -> None:
         """Clean up after imports started elsewhere (those resumed at startup), given by
@@ -320,6 +321,10 @@ class Watcher:
                 self._tidy()
             except Exception:
                 logger.exception("tidying after imports failed")
+        busy = {grab.title.casefold() for grab in unfinished_titles(conn)}
+        for tracking, job in self._unjudged.items():
+            if job.name.casefold() not in busy:
+                self._look_again(tracking, job)
         marks = ", ".join("?" for _ in _OPEN_STEPS)
         left = conn.execute(
             "SELECT DISTINCT g.tracking_id FROM engine_grabs g"
@@ -941,7 +946,9 @@ class Watcher:
             job = history.get(grab["tracking_id"])
             if job is None and grab["release_title"] in present:
                 job = self._on_disk(grab, categories)
-            if grab["release_title"].casefold() in unfinished:
+            if job is not None and grab["release_title"].casefold() in unfinished:
+                # What is in the folder may be the other download's: looked at once that is over.
+                self._unjudged[grab["tracking_id"]] = job
                 continue
             folder = None if job is None else self._local(job)
             if folder is None:
@@ -1049,45 +1056,67 @@ class Watcher:
     def _look_through(self, conn: sqlite3.Connection, jobs: Sequence[DownloadJob]) -> None:
         """Hand over each of *jobs* to have its folder looked through, but for those kept
         before for the videos they still hold."""
-        before = kept_folders(conn)
-        folders = {self._local(job) for job in jobs}
-        self._kept = {folder: kept for folder, kept in before.items() if folder in folders}
+        self._forget_gone(conn)
+        kept = kept_folders(conn)
         for job in jobs:
             folder = self._local(job)
             if folder is None:
                 continue
             videos = _videos_in(folder)
-            if videos and folder in before and before[folder].get("videos") == videos:
+            if videos and folder in kept and kept[folder].get("videos") == videos:
                 continue
-            self._hand_over_again(job)
-            if job.tracking_id is not None and job.tracking_id in self._pending:
-                self._looking[job.tracking_id] = folder
-        if self._kept != before:
-            _keep_folders(conn, self._kept)
+            self._look_again(job.tracking_id or "", job)
         if not self._looking:
             self._tell_kept()
 
+    def _look_again(self, tracking: str, job: DownloadJob) -> None:
+        """Hand *job* over to have its folder looked through, which no round waits for."""
+        self._hand_over_again(job)
+        if tracking in self._pending:
+            self._looking.add(tracking)
+
+    def _forget_gone(self, conn: sqlite3.Connection) -> None:
+        """Drop from the record of kept folders those that are gone, and those of downloads
+        somebody dropped. One whose category folder is away too may be back."""
+        dropped = {
+            r[0]
+            for r in conn.execute("SELECT tracking_id FROM engine_grabs WHERE state = 'cancelled'")
+        }
+        for folder, kept in kept_folders(conn).items():
+            gone = not os.path.isdir(folder) and os.path.isdir(os.path.dirname(folder))
+            by = set(kept.get("by", []))
+            if gone or (by and by <= dropped):
+                _keep_folder(conn, folder, None)
+
     def _looked(self, tracking: str, job: DownloadJob, result: ImportResult | None = None) -> None:
-        """Remember a folder that stays for a video once it is looked through, and say in one
-        line, once all of the first round's are, how many stay and what their videos hold."""
-        looked = self._looking.pop(tracking, None) is not None
+        """Remember a folder that stays for a video once it is looked through, or because it could
+        not be, and say in one line, once all of the first round's are, how many stay and what
+        their videos hold."""
         folder = self._local(job)
-        if result is not None and folder is not None and result.folder is Folder.KEPT:
-            size = sum(f.file.size for f in result.flagged if f.reason not in GOES)
-            by = {*self._kept.get(folder, {}).get("by", []), tracking}
-            self._kept[folder] = {
-                "videos": _videos_in(folder), "bytes": size, "by": sorted(by),
-            }  # fmt: skip
-            _keep_folders(self._connect(), self._kept)
-        if looked and not self._looking:
-            self._tell_kept()
+        judged = result is not None and result.folder is Folder.KEPT
+        if result is not None and folder and (judged or result.folder is Folder.UNJUDGED):
+            conn = self._connect()
+            size, why = why_kept(result.flagged)
+            before = kept_folders(conn).get(folder, {})
+            by = sorted({*before.get("by", []), tracking})
+            videos = _videos_in(folder) if judged else []
+            _keep_folder(conn, folder, {"videos": videos, "bytes": size, "by": by, "why": why})
+            if judged and result.result is Result.IMPORTED and why != before.get("why"):
+                logger.warning(
+                    "the folder of %s stays for videos the library does not cover, %s%s",
+                    job.name, format_bytes(size), f": {why}" if why else "",
+                )  # fmt: skip
+        if tracking in self._looking:
+            self._looking.remove(tracking)
+            if not self._looking:
+                self._tell_kept()
 
     def _tell_kept(self) -> None:
-        if self._kept:
+        if kept := kept_folders(self._connect()):
             logger.warning(
                 "download folders kept for videos the library does not cover: %d, holding %s",
-                len(self._kept),
-                format_bytes(sum(k.get("bytes", 0) for k in self._kept.values())),
+                len(kept),
+                format_bytes(sum(k.get("bytes", 0) for k in kept.values())),
             )
 
     # --- after an import ----------------------------------------------------------
@@ -1115,12 +1144,12 @@ class Watcher:
                 continue
             self._failed.pop(tracking, None)
             result = future.result()
+            self._unjudged.pop(tracking, None)
             if not job.client_id and job.output_path is None:
                 self._after_stand_in(tracking, result)
                 continue
             if result.folder_removable:
-                if self._kept.pop(self._local(job) or "", None) is not None:
-                    _keep_folders(self._connect(), self._kept)
+                _keep_folder(self._connect(), self._local(job) or "", None)
                 failed = result.result is Result.FAILED
                 self._remove(job, "a failed download" if failed else "an imported download")
             elif result.result is Result.STOPPED:
@@ -1130,6 +1159,8 @@ class Watcher:
                 self._hand_over_again(job)
                 if tracking in self._pending:
                     continue
+            elif result.folder is Folder.UNJUDGED:
+                self._unjudged[tracking] = job
             elif result.result in (Result.FAILED, Result.IMPORTED):
                 self._remove_bad_files(job, result.flagged)
             self._looked(tracking, job, result)
@@ -1229,10 +1260,7 @@ class Watcher:
 
     def _remove_bad_files(self, job: DownloadJob, flagged: Sequence[Left]) -> None:
         """Remove the files of a finished import that are no video from a folder that stays
-        for what else is in it. Beside one part of a video they stay, as they may be what tells
-        that it is only a part."""
-        if any(left.reason is Reason.PART for left in flagged):
-            return
+        for what else is in it."""
         bad = [left.file for left in flagged if left.reason is Reason.NOT_A_VIDEO]
         client = self._client_for()
         if not bad or client is None or job.output_path is None:
@@ -1383,7 +1411,13 @@ def _videos_in(folder: str) -> list[list[object]]:
     return [[file.relative, file.size] for file in files]
 
 
-def _keep_folders(conn: sqlite3.Connection, folders: Mapping[str, object]) -> None:
+def _keep_folder(conn: sqlite3.Connection, folder: str, kept: Mapping[str, object] | None) -> None:
+    """Record what *folder* is kept for, or with None that it is not, beside what else is."""
+    folders: dict[str, Any] = kept_folders(conn)
+    if folders.pop(folder, None) is None and kept is None:
+        return
+    if kept is not None:
+        folders[folder] = kept
     with state.own_transaction(conn):
         conn.execute(
             "INSERT INTO engine_meta (key, value) VALUES (?, ?)"
