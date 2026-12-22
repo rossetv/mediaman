@@ -30,8 +30,9 @@ EXPIRY_MARKS = (30, 14, 7)
 #: ``engine_meta`` keys of the expiry notices sent: prefix, indexer id, date, address.
 EXPIRY_SENT_PREFIX = "expiry_sent:"
 # What an indexer (``indexer``) or a download client (``client``) has shown, as ``engine_meta``
-# keys ``<which>_changed:<id>``, when its address or login last changed, and
-# ``<which>_seen:<id>``, what a check found since then.
+# keys: ``<which>_changed:<id>``, when its address last changed, ``<which>_login_changed:<id>``,
+# when its key, user name or password last did (with the address too), and
+# ``<which>_seen:<id>``, what the last passed check found.
 
 # rank(quality_name) -> its place on the quality ladder, or None for a name not on it.
 Rank = Callable[[str], int | None]
@@ -320,9 +321,9 @@ def update_indexer(
     api_key: str | None = None,
     **changes: Any,
 ) -> None:
-    """Change an indexer; without a new *api_key* the stored one is kept. With a new address,
-    path or key, nothing it did before counts for it any more, and its failures and rest
-    are forgotten."""
+    """Change an indexer; without a new *api_key* the stored one is kept. With a new address or
+    path, nothing it did before counts for it any more; with a new key, only the address it
+    was at does. Either way its failures and rest are forgotten."""
     _unknown(changes, _INDEXER_FIELDS)
     with write_transaction(conn):
         before = _row(
@@ -331,15 +332,19 @@ def update_indexer(
         _update(conn, "engine_indexers", indexer_id, _prepare(changes))
         if api_key is not None:
             _seal(conn, secret_key, "engine_indexers", "api_key", indexer_id, api_key)
-        if before and (
-            api_key is not None or any(changes.get(k, v) != v for k, v in before.items())
-        ):
-            _start_over(conn, "indexer", indexer_id)
+        moved = before is not None and any(changes.get(k, v) != v for k, v in before.items())
+        if moved:
+            _note_change(conn, "indexer", indexer_id, "changed")
+            conn.execute(
+                "UPDATE engine_indexer_status SET last_search_at = NULL WHERE indexer_id = ?",
+                (indexer_id,),
+            )
+        if moved or api_key is not None:
+            _note_change(conn, "indexer", indexer_id, "login_changed")
             conn.execute(
                 "UPDATE engine_indexer_status SET escalation_level = 0, failure_count = 0,"
                 " initial_failure = NULL, most_recent_failure = NULL, disabled_until = NULL,"
-                " last_failure_reason = NULL, last_rss_at = NULL, last_search_at = NULL"
-                " WHERE indexer_id = ?",
+                " last_failure_reason = NULL WHERE indexer_id = ?",
                 (indexer_id,),
             )
 
@@ -420,42 +425,43 @@ def _status_text(value: Any) -> Any:
     return value
 
 
-def _start_over(conn: sqlite3.Connection, which: str, row_id: int) -> None:
-    """Note that the address or login changed now: what came before proves nothing of it."""
-    _forget(conn, which, row_id)
+def _note_change(conn: sqlite3.Connection, which: str, row_id: int, what: str) -> None:
+    """Note that the address (*what* ``changed``) or login (``login_changed``) changed now:
+    what came before proves nothing of it."""
     conn.execute(
-        "INSERT INTO engine_meta (key, value) VALUES (?, ?)",
-        (f"{which}_changed:{row_id}", now_iso()),
+        "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)",
+        (f"{which}_{what}:{row_id}", now_iso()),
     )
 
 
 def _forget(conn: sqlite3.Connection, which: str, row_id: int) -> None:
     conn.execute(
-        "DELETE FROM engine_meta WHERE key IN (?, ?)",
-        (f"{which}_changed:{row_id}", f"{which}_seen:{row_id}"),
+        "DELETE FROM engine_meta WHERE key IN (?, ?, ?)",
+        tuple(f"{which}_{what}:{row_id}" for what in ("changed", "login_changed", "seen")),
     )
 
 
-def changed_at(conn: sqlite3.Connection, which: str, row_id: int) -> str:
-    """When the address or login last changed, as ISO 8601; "" when it never has."""
-    key = f"{which}_changed:{row_id}"
+def changed_at(conn: sqlite3.Connection, which: str, row_id: int, what: str = "changed") -> str:
+    """When the address last changed, or with *what* ``login_changed`` the address or login,
+    as ISO 8601; "" when it never has."""
+    key = f"{which}_{what}:{row_id}"
     row = _row(conn, "SELECT value FROM engine_meta WHERE key = ?", key)
     return "" if row is None else row["value"]
 
 
-def indexer_has_answered(conn: sqlite3.Connection, indexer_id: int) -> bool:
-    """Whether the indexer has worked at its present address and key: a check of it passed, or
-    a release was grabbed from it or is still kept from a search, since they last changed."""
-    since = changed_at(conn, "indexer", indexer_id)
+def indexer_has_answered(conn: sqlite3.Connection, indexer_id: int, since: str) -> bool:
+    """Whether the indexer has worked since *since*: a check of it passed, or a release was
+    grabbed from it or is still kept from a search."""
     return (
         _row(
             conn,
-            "SELECT 1 FROM engine_meta WHERE key = ? UNION ALL"
+            "SELECT 1 FROM engine_meta WHERE key = ? AND value > ? UNION ALL"
             " SELECT 1 FROM engine_grabs WHERE indexer_id = ? AND created_at > ? UNION ALL"
             " SELECT 1 FROM engine_release_candidates c"
             " JOIN engine_search_jobs j ON j.id = c.search_job_id"
             " WHERE c.indexer_id = ? AND j.created_at > ? LIMIT 1",
             f"indexer_seen:{indexer_id}",
+            since,
             indexer_id,
             since,
             indexer_id,
@@ -534,8 +540,9 @@ def update_client(
     password: str | None = None,
     **changes: Any,
 ) -> None:
-    """Change a client; without a new *password* the stored one is kept. With a new address
-    or login, nothing it did before counts for it any more."""
+    """Change a client; without a new *password* the stored one is kept. With a new address,
+    nothing it did before counts for it any more; with a new login, only the address it was
+    at does."""
     _unknown(changes, _CLIENT_FIELDS)
     if "kind" in changes:
         _check(changes["kind"], CLIENT_KINDS, "client kind")
@@ -546,11 +553,12 @@ def update_client(
         _update(conn, "engine_download_clients", client_id, _prepare(changes))
         if password is not None:
             _seal(conn, secret_key, "engine_download_clients", "password", client_id, password)
-        if before and (
-            password is not None
-            or any((changes.get(k, v) or "") != (v or "") for k, v in before.items())
-        ):
-            _start_over(conn, "client", client_id)
+        changed = {k for k, v in (before or {}).items() if (changes.get(k, v) or "") != (v or "")}
+        if "url" in changed:
+            _note_change(conn, "client", client_id, "changed")
+            conn.execute("DELETE FROM engine_meta WHERE key = ?", (f"client_seen:{client_id}",))
+        if changed or password is not None:
+            _note_change(conn, "client", client_id, "login_changed")
 
 
 def get_client(

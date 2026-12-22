@@ -303,7 +303,9 @@
         return alone('mediaman may not connect to ' + it.site, 'That is an address mediaman never sends a key to.',
           { form: addressForm(p, data, BARRED) });
       }
-      return alone('There is no site called ' + it.site, 'The address has a slip in it.',
+      return alone('There is no site called ' + it.site,
+        p.worked ? 'It answered before, and its name has not been found for a day. It may have moved: check the address.'
+          : 'The address has a slip in it.',
         { form: addressForm(p, data, NO_SITE) });
     },
     indexer_never: function (p, data) {
@@ -372,6 +374,14 @@
       return folder(p, 'mediaman can’t write to a library folder',
         'It can’t write to ' + (p.path || 'it') + ', so nothing finished can be filed there.', {
           todo: 'Give it the right to write to that folder where mediaman is installed, then restart it.',
+          acts: [check('all', 'Check again')]
+        });
+    },
+    folder_slow: function (p) {
+      var folders = (p.kinds || []).length > 1 ? ' folders' : ' folder';
+      return folder(p, 'The disk of the ' + (kindsOf(p) || 'library') + folders + ' is slow to answer',
+        'mediaman could not look at ' + (p.path || 'it') + ' in time, so it can’t say whether files can go there.', {
+          todo: 'Check that the disk is connected and running. If it was asleep, check again in a moment.',
           acts: [check('all', 'Check again')]
         });
     },
@@ -508,6 +518,7 @@
       folder_unseen: ['bad', 'mediaman can’t see NZBGet’s folder'],
       not_writable: ['bad', 'mediaman can’t write there'],
       folder_missing: ['bad', 'The folder can’t be found'],
+      folder_slow: ['care', 'Its disk is slow to answer'],
       may_not_delete: ['care', 'Upgrades can’t replace files there']
     }[state];
     if (known) return known;

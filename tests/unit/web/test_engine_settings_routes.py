@@ -266,7 +266,7 @@ def test_a_client_is_saved_though_nzbget_keeps_no_history_so_the_page_can_say_so
     ("change", "kept"),
     [
         (lambda client, url: client.put(url, json={"url": "http://other.lan:6789"}), False),
-        (lambda client, url: client.put(url, json={"username": "someone"}), False),
+        (lambda client, url: client.put(url, json={"username": "someone"}), True),
         (lambda client, url: client.put(url, json={"priority_user": 10}), True),
         (lambda client, url: client.delete(url), False),
     ],

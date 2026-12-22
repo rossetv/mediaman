@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
-from dataclasses import replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
@@ -21,6 +20,7 @@ from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live.config import DbStatusStore
 from mediaman.platform.http import SSRFRefused
+from mediaman.platform.storage import disk_reads
 from tests.helpers.factories import insert_settings
 
 NOW = "2026-01-01T12:00:00+00:00"
@@ -217,30 +217,79 @@ def test_a_settings_read_that_hangs_is_a_problem_within_the_bound(conn, secret_k
         _wait_for_probes()
 
 
-@pytest.mark.parametrize("silent", ["movies", "downloads"])
-def test_a_disk_that_does_not_answer_in_time_is_not_known_and_never_missing(
-    conn, secret_key, media, nzbget, silent
-):
-    (media / "downloads").mkdir()
-    root = store.add_root_folder(conn, "movie", str(media / "movies"), NOW)
+@pytest.fixture
+def disks(monkeypatch):
+    """Looks at folders, a second look and a slot's deadline all quick; a test makes a disk
+    slow with ``disks.hold``."""
+    monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.1)
+    monkeypatch.setattr(health_check, "SECOND_LOOK_S", 0.6)
+    health_check._folder_reads.reset()
+    health_check._unanswering.clear()
+    released = threading.Event()
+    look = health_check._look
+
+    class Disks:
+        #: Seconds a look at a path holding the key takes; None for one that never comes back.
+        hold: dict[str, float | None] = {}
+
+    def slow(delete_roots, path):
+        for part, seconds in Disks.hold.items():
+            if part in path:
+                released.wait(30 if seconds is None else seconds)
+        return look(delete_roots, path)
+
+    monkeypatch.setattr(health_check, "_look", slow)
+    yield Disks
+    released.set()
+    Disks.hold.clear()
+
+
+def _films(conn, media, name="movies"):
+    root = store.add_root_folder(conn, "movie", str(media / name), NOW)
     config_store.set_library_settings(conn, "1", kind="movie", root_folder_id=root)
-    _nzbget(conn, secret_key)
-    categories = (ClientCategory("mm-movies", str(media / "downloads")),)
-    nzbget.setattr(NzbgetClient, "settings", lambda self: KEPT._replace(categories=categories))
-    read_all = health_check._folder_reads.read_all
 
-    def slow(paths, reader):
-        looks = read_all(paths, reader)
-        return {p: None if p.endswith(silent) else look for p, look in looks.items()}
 
-    nzbget.setattr(health_check._folder_reads, "read_all", slow)
+def test_a_disk_that_is_only_spinning_up_answers_the_second_look(conn, secret_key, media, disks):
+    _films(conn, media)
+    disks.hold["movies"] = 0.3
 
     found = _find(conn, secret_key, [str(media)])
 
-    assert {p.code for p in found.problems} <= {"no_indexer", "no_tmdb"}
-    assert found.libraries[0].fact.unsure
-    with_nothing_else_wrong = replace(found.facts, gaps=())
-    assert problems.state(with_nothing_else_wrong, []) == "care"
+    assert {p.code for p in found.problems} <= {"no_nzbget", "no_indexer", "no_tmdb"}
+
+
+@pytest.mark.parametrize("silent", ["movies", "downloads"])
+def test_a_disk_that_does_not_answer_is_told_with_its_folder_and_never_as_missing(
+    conn, secret_key, media, nzbget, disks, silent
+):
+    (media / "downloads").mkdir()
+    _films(conn, media)
+    _nzbget(conn, secret_key)
+    categories = (ClientCategory("mm-movies", str(media / "downloads")),)
+    nzbget.setattr(NzbgetClient, "settings", lambda self: KEPT._replace(categories=categories))
+    disks.hold[silent] = None
+
+    found = _find(conn, secret_key, [str(media)])
+
+    [problem] = [p for p in found.problems if p.code not in ("no_indexer", "no_tmdb")]
+    assert (problem.code, problem.kinds) == ("folder_slow", ("movie",))
+    assert problem.path == str(media / silent) and str(media / silent) in problem.text
+    assert "slow to answer" in problem.text
+
+
+def test_a_dead_disk_with_many_folders_does_not_keep_a_healthy_one_unread(
+    conn, secret_key, media, disks
+):
+    for n in range(6):
+        store.add_root_folder(conn, "tv", str(media / f"stuck{n}"), NOW)
+    (media / "healthy").mkdir()
+    _films(conn, media, "healthy")
+    disks.hold["/stuck"] = None
+
+    _find(conn, secret_key, [str(media)])
+    found = _find(conn, secret_key, [str(media)])
+
+    assert found.libraries[0].fact.trouble is None
 
 
 def _grab_taken(conn, indexer_id, client_id):
@@ -254,16 +303,16 @@ def _grab_taken(conn, indexer_id, client_id):
 
 
 @pytest.mark.parametrize(
-    ("change", "proven"),
+    ("change", "address_proven", "key_proven", "rest_kept"),
     [
-        ({"base_url": "https://typo.example"}, False),
-        ({"api_path": "/typo"}, False),
-        ({"api_key": "another"}, False),
-        ({"base_url": "https://idx.example", "priority": 3}, True),
+        ({"base_url": "https://typo.example"}, False, False, False),
+        ({"api_path": "/typo"}, False, False, False),
+        ({"api_key": "another"}, True, False, False),
+        ({"base_url": "https://idx.example", "priority": 3}, True, True, True),
     ],
 )
-def test_what_an_indexer_did_at_its_old_address_or_key_does_not_count_at_a_new_one(
-    conn, secret_key, change, proven
+def test_what_an_indexer_did_before_proves_only_what_has_not_changed_since(
+    conn, secret_key, change, address_proven, key_proven, rest_kept
 ):
     indexer = config_store.add_indexer(
         conn, secret_key, name="A", base_url="https://idx.example", api_key="k", now=NOW
@@ -277,22 +326,22 @@ def test_what_an_indexer_did_at_its_old_address_or_key_does_not_count_at_a_new_o
     config_store.update_indexer(conn, secret_key, indexer, **change)
 
     [(_, status, fact)] = _find(conn, secret_key).indexers
-    assert fact.worked is proven
-    assert (status.failure_count > 0, status.disabled_until is not None) == (proven, proven)
+    assert (fact.worked, fact.key_worked) == (address_proven, key_proven)
+    assert (status.failure_count > 0, status.disabled_until is not None) == (rest_kept, rest_kept)
     assert status.query_count == 1
 
 
 @pytest.mark.parametrize(
-    ("change", "proven"),
+    ("change", "address_proven", "login_proven"),
     [
-        ({"url": "http://typo.example:6789"}, False),
-        ({"username": "typo"}, False),
-        ({"password": "typo"}, False),
-        ({"priority_user": 10}, True),
+        ({"url": "http://typo.example:6789"}, False, False),
+        ({"username": "typo"}, True, False),
+        ({"password": "typo"}, True, False),
+        ({"priority_user": 10}, True, True),
     ],
 )
-def test_what_nzbget_did_before_its_address_or_login_changed_does_not_count(
-    conn, secret_key, nzbget, change, proven
+def test_what_nzbget_did_before_proves_only_what_has_not_changed_since(
+    conn, secret_key, nzbget, change, address_proven, login_proven
 ):
     client = _nzbget(conn, secret_key)
     _grab_taken(conn, None, client)
@@ -301,15 +350,27 @@ def test_what_nzbget_did_before_its_address_or_login_changed_does_not_count(
 
     config_store.update_client(conn, secret_key, client, **change)
 
-    found = health_check.find(
-        conn, secret_key, [], mode="on", now=NOON, read_at=read_before
-    )
-    assert found.worked is proven and (found.answered_at is not None) is proven
+    found = health_check.find(conn, secret_key, [], mode="on", now=NOON, read_at=read_before)
+    assert found.worked is address_proven and (found.answered_at is not None) is address_proven
+    assert found.facts.nzbget is not None and found.facts.nzbget.login_worked is login_proven
 
 
-def test_the_days_until_an_indexer_runs_out_are_counted_from_the_day_where_it_is(
-    conn, secret_key
-):
+@pytest.mark.parametrize(
+    ("hours", "code", "level"),
+    [(2, "indexer_down", "stop"), (25, "indexer_address", "stop")],
+)
+def test_a_name_that_stays_unfound_for_a_day_asks_for_a_person(hours, code, level):
+    indexer = problems.IndexerFacts(
+        1, "A", True, False, True, key_worked=True, failure="name",
+        since=NOON - timedelta(hours=hours),
+    )  # fmt: skip
+
+    [problem] = problems.judge(problems.Facts("on", NOON, indexers=(indexer,)))
+
+    assert (problem.code, problem.level, problem.worked) == (code, level, True)
+
+
+def test_the_days_until_an_indexer_runs_out_are_counted_from_the_day_where_it_is(conn, secret_key):
     insert_settings(conn, scan_timezone="Pacific/Auckland")
     indexer = config_store.add_indexer(
         conn, secret_key, name="A", base_url="https://idx.example", api_key="k", now=NOW
@@ -319,4 +380,6 @@ def test_the_days_until_an_indexer_runs_out_are_counted_from_the_day_where_it_is
 
     found = health_check.find(conn, secret_key, [], mode="on", now=late)
 
-    assert [problem.days for problem in found.problems if problem.code.startswith("indexer_")] == [0]
+    assert [problem.days for problem in found.problems if problem.code.startswith("indexer_")] == [
+        0
+    ]

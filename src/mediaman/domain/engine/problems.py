@@ -27,7 +27,9 @@ Kind = Literal["movie", "tv", "anime"]
 NzbgetAnswer = Literal[
     "ok", "silent", "name", "refused", "login", "add_only", "password_unreadable"
 ]
-LibraryTrouble = Literal["category_missing", "folder_unseen", "not_writable", "folder_missing"]
+LibraryTrouble = Literal[
+    "category_missing", "folder_unseen", "not_writable", "folder_missing", "folder_slow"
+]
 
 #: Every code, with the part of a download it stops and what it is about.
 _CODES: dict[str, tuple[str, str]] = {
@@ -61,6 +63,7 @@ _CODES: dict[str, tuple[str, str]] = {
     "folder_unseen": ("file", "folder"),
     "not_writable": ("file", "folder"),
     "folder_missing": ("file", "folder"),
+    "folder_slow": ("file", "folder"),
     "may_not_delete": ("file", "folder"),
     "not_moved_over": ("file", "engine"),
 }
@@ -100,6 +103,7 @@ _RANK = {"stop": 0, "setup": 1, "warn": 2, "wait": 3}
 #: Among what is still to be set up: NZBGet first, then folders, then the indexer.
 _SETUP_STEPS = {"engine": -1, "nzbget": 0, "library": 1, "folder": 1}
 _EXPIRY_WARNS_DAYS = 30
+_NAME_GONE_AFTER = timedelta(hours=24)
 _KIND_WORDS = {"movie": "films", "tv": "TV", "anime": "anime"}
 
 
@@ -129,8 +133,10 @@ class IndexerFacts:
     in_use: bool
     #: Its key cannot be opened, or none is saved.
     key_unreadable: bool
-    #: It has answered before.
+    #: It has answered before at this address.
     worked: bool
+    #: It has answered before with this key.
+    key_worked: bool = False
     #: None when it was last asked with success, or never.
     failure: IndexerFailure | None = None
     #: The failure in plain words, as the end of a sentence.
@@ -146,8 +152,10 @@ class IndexerFacts:
 @dataclass(frozen=True)
 class NzbgetFacts:
     answer: NzbgetAnswer
-    #: It has answered before.
+    #: It has answered before at this address.
     worked: bool
+    #: It has answered before with this login.
+    login_worked: bool = False
     answered_at: datetime | None = None
     paused: bool = False
     #: NZBGet holds back what it does after a download, which a resume does not end.
@@ -165,8 +173,6 @@ class LibraryFacts:
     trouble: LibraryTrouble | None = None
     #: The folder in trouble; for ``folder_unseen`` as NZBGet names it.
     path: str | None = None
-    #: A folder of it could not be looked at in time: nothing is said of that one.
-    unsure: bool = False
 
 
 @dataclass(frozen=True)
@@ -258,8 +264,7 @@ def judge(facts: Facts) -> list[Problem]:
 
 
 def state(facts: Facts, problems: Iterable[Problem]) -> State:
-    """The verdict: from the first problem that does not pass by itself; with none, not
-    "ready" while a library folder could not be looked at."""
+    """The verdict: from the first problem that does not pass by itself."""
     if facts.mode == "shadow":
         return "trial"
     for problem in problems:
@@ -267,7 +272,7 @@ def state(facts: Facts, problems: Iterable[Problem]) -> State:
             return "care"
         if problem.level != "wait":
             return problem.level
-    return "care" if any(library.unsure for library in facts.libraries) else "ready"
+    return "ready"
 
 
 def _ordered(problems: list[Problem]) -> list[Problem]:
@@ -312,9 +317,8 @@ def _gap(code: str) -> Problem:
 
 def _nzbget(client: NzbgetFacts) -> list[Problem]:
     def stop(code: str, text: str, what: str | None = None) -> Problem:
-        return _problem(
-            code, "stop", text, what=what, worked=client.worked, since=client.answered_at
-        )
+        worked = client.login_worked if code == "nzbget_login" else client.worked
+        return _problem(code, "stop", text, what=what, worked=worked, since=client.answered_at)
 
     answer = client.answer
     # A name that has worked and is not found now is something stopped, not a slip in it.
@@ -409,7 +413,10 @@ def _trouble(indexer: IndexerFacts) -> str | None:
 def _indexers(indexers: Iterable[IndexerFacts], now: datetime) -> list[Problem]:
     asked = [
         replace(i, failure="silent", why="its site is not answering")
-        if i.failure == "name" and i.worked
+        # A name not found for a day has moved or gone, which only a person can put right.
+        if i.failure == "name"
+        and i.worked
+        and (i.since is None or now - i.since < _NAME_GONE_AFTER)
         else i
         for i in indexers
         if i.in_use
@@ -443,7 +450,7 @@ def _indexers(indexers: Iterable[IndexerFacts], now: datetime) -> list[Problem]:
                     text,
                     id=indexer.id,
                     name=name,
-                    worked=indexer.worked,
+                    worked=indexer.key_worked if code == "indexer_key" else indexer.worked,
                     since=since,
                     until=until,
                     what=what,
@@ -476,7 +483,10 @@ def _days(count: int) -> str:
 
 def _libraries(libraries: tuple[LibraryFacts, ...]) -> list[Problem]:
     in_use = {lib.kind for lib in libraries if lib.folder}
-    troubled = {lib.kind for lib in libraries if lib.folder and lib.trouble}
+    # A slow disk may yet answer, so it stops nothing.
+    troubled = {
+        lib.kind for lib in libraries if lib.folder and lib.trouble not in (None, "folder_slow")
+    }
     # Nothing can be filed once every library in use is in some trouble.
     level: Level = "stop" if in_use <= troubled else "warn"
     by_code: dict[str, list[LibraryFacts]] = {}
@@ -486,6 +496,7 @@ def _libraries(libraries: tuple[LibraryFacts, ...]) -> list[Problem]:
     found = []
     for code, group in by_code.items():
         kinds = tuple(lib.kind for lib in group)
+        folders = "folder" if len(kinds) == 1 else "folders"
         path = group[0].path
         words = " and ".join(_KIND_WORDS[kind] for kind in kinds)
         text = {
@@ -496,6 +507,11 @@ def _libraries(libraries: tuple[LibraryFacts, ...]) -> list[Problem]:
             "not_writable": f"mediaman may not write in {path}, so it cannot file {words} there.",
             "folder_missing": f"mediaman cannot find {path}, so it cannot file {words} there."
             " Check the folder mounts.",
+            "folder_slow": f"The disk of the {words} {folders} is slow to answer, so mediaman"
+            f" cannot look at {path}. Check that the disk is connected and running, then check"
+            " again.",
         }[code]
-        found.append(_problem(code, level, text, kinds=kinds, path=path))
+        found.append(
+            _problem(code, "warn" if code == "folder_slow" else level, text, kinds=kinds, path=path)
+        )
     return found

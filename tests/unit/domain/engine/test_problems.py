@@ -88,6 +88,7 @@ CASES = [
     (_trouble("folder_unseen", "/downloads"), "folder_unseen", "warn", None),
     (_trouble("not_writable", "/media/films"), "not_writable", "warn", None),
     (_trouble("folder_missing", "/media/films"), "folder_missing", "warn", None),
+    (_trouble("folder_slow", "/media/films"), "folder_slow", "warn", None),
     (
         replace(FINE, may_not_delete=(("movie", "/media/films"),)),
         "may_not_delete",

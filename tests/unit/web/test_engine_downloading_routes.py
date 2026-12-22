@@ -21,6 +21,7 @@ from mediaman.domain.engine.indexers.search import IndexerOutcome
 from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live.config import DbStatusStore
+from mediaman.platform.storage import disk_reads
 from mediaman.web.routes.settings import engine_downloading
 from mediaman.web.routes.settings import router as settings_router
 from tests.helpers.factories import insert_settings
@@ -643,7 +644,8 @@ def test_a_resume_that_hangs_holds_no_page(api, working, net, fake_http, monkeyp
     fake_http.handler(hang)
     started = time.monotonic()
     refused = api.post("/api/engine/downloading/resume")
-    assert (refused.status_code, refused.json()["error"]) == (502, "nzbget_refused")
+    assert (refused.status_code, refused.json()["error"]) == (504, "nzbget_slow")
+    assert "Check again" in refused.json()["message"]
     assert time.monotonic() - started < 2
 
 
@@ -676,7 +678,13 @@ def test_the_categories_of_the_kinds_named_are_added_on_a_thread_of_their_own(
 
 @pytest.mark.parametrize(
     ("code", "status"),
-    [("nzbget_busy", 409), ("nzbget_old", 409), ("nzbget_refused", 502), ("nzbget_restart", 502)],
+    [
+        ("nzbget_start_options", 409),
+        ("nzbget_busy", 409),
+        ("nzbget_old", 409),
+        ("nzbget_refused", 502),
+        ("nzbget_restart", 502),
+    ],
 )
 def test_why_the_categories_were_not_added_reaches_the_page(
     api, working, monkeypatch, code, status
@@ -737,6 +745,48 @@ def test_categories_are_added_only_for_a_library_that_has_a_folder(
     monkeypatch.setattr(nzbget_setup, "add_categories", lambda *a: added.append(a))
     assert _add(api, *kinds).status_code == 422
     assert added == []
+
+
+@pytest.mark.parametrize(
+    ("damage", "code"),
+    [
+        ("UPDATE engine_download_clients SET enabled = 0", "nzbget_off"),
+        (
+            "UPDATE engine_download_clients SET password = 'damaged'",
+            "nzbget_password_unreadable",
+        ),
+        ("DELETE FROM engine_download_clients", "no_nzbget"),
+    ],
+)
+def test_a_check_of_an_nzbget_that_cannot_be_asked_says_so(api, working, conn, net, damage, code):
+    conn.execute(damage)
+    conn.commit()
+    body = _check(api, what="nzbget")
+    assert (body["checked"], body["unchecked"]) == ([], ["nzbget"])
+    assert [p["code"] for p in body["failed"]] == [code]
+    assert net.asked == []
+
+
+def test_a_check_names_the_folder_whose_disk_did_not_answer(api, working, folders, monkeypatch):
+    monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.1)
+    monkeypatch.setattr(health_check, "SECOND_LOOK_S", 0.3)
+    health_check._folder_reads.reset()
+    health_check._unanswering.clear()
+    released = threading.Event()
+    look = health_check._look
+
+    def hang(delete_roots, path):
+        if path.endswith("/films"):
+            released.wait(10)
+        return look(delete_roots, path)
+
+    monkeypatch.setattr(health_check, "_look", hang)
+    try:
+        body = _check(api)
+    finally:
+        released.set()
+    assert [(p["code"], p["kinds"]) for p in body["failed"]] == [("folder_slow", ["movie"])]
+    assert _libraries(body)["movie"]["state"] == "folder_slow"
 
 
 # --- putting a notice away ---

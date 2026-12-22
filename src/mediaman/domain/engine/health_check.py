@@ -30,6 +30,7 @@ from mediaman.domain.engine.clients.base import (
     DownloadAddressError,
     DownloadClientError,
     DownloadLoginError,
+    DownloadSlowError,
 )
 from mediaman.domain.engine.clients.checks import CheckResult, Level
 from mediaman.domain.engine.clients.path_mapping import PathMapper
@@ -54,8 +55,14 @@ PROBE_SECONDS = 2.0
 
 KINDS: tuple[problems.Kind, ...] = ("movie", "tv", "anime")
 _KIND_WORDS = {"movie": "movies", "tv": "TV shows", "anime": "anime"}
-# Whether each folder is there, may be written in and may be deleted from.
-_folder_reads: DiskReads[tuple[bool, bool, bool]] = DiskReads(4)
+#: How long a disk is given in all before it is said to be slow. A first look waits 2 s; one
+#: that only had to spin up answers the second.
+SECOND_LOOK_S = 5.0
+# Whether each folder is there, may be written in and may be deleted from. A look that hangs
+# keeps its thread, so there are enough that a dead disk never takes a healthy disk's turn.
+_folder_reads: DiskReads[tuple[bool, bool, bool]] = DiskReads(64)
+# The folders that did not answer a second look: they are not waited for again until they do.
+_unanswering: set[str] = set()
 
 
 class _Flight:
@@ -89,7 +96,7 @@ def bounded[T](key: Hashable, call: Callable[[], T]) -> T:
             ).start()
     left = flight.started + PROBE_SECONDS - time.monotonic()
     if left <= 0 or not flight.done.wait(left):
-        raise DownloadClientError(f"the download client did not answer in {PROBE_SECONDS:g}s")
+        raise DownloadSlowError(f"the download client did not answer in {PROBE_SECONDS:g}s")
     if flight.error is not None:
         raise flight.error
     return cast(T, flight.value)
@@ -239,15 +246,19 @@ def find(
     in_use = client if client is not None and client["enabled"] else None
     asked = ask(client, paused) if paused is not None or in_use is not None else None
     seen = kept_json(conn, f"client_seen:{client['id']}") if client else {}
-    since = config_store.changed_at(conn, "client", client["id"]) if client else ""
-    # A read made before the address or login changed proves nothing of them.
-    if read_at is not None and since and read_at <= (parse_iso_utc(since) or read_at):
-        read_at = None
     checked_at = parse_iso_utc(seen.get("ok_at") or "")
-    answered_at = max((t for t in (checked_at, read_at) if t is not None), default=None)
-    worked = answered_at is not None or (
-        client is not None and _has_taken(conn, client["id"], since)
-    )
+
+    def proven(what: str) -> tuple[datetime | None, bool]:
+        """When the client last answered since *what* changed, and whether it ever has."""
+        since = config_store.changed_at(conn, "client", client["id"], what) if client else ""
+        changed = parse_iso_utc(since)
+        times = [t for t in (checked_at, read_at) if t and (changed is None or t > changed)]
+        latest = max(times, default=None)
+        taken = client is not None and _has_taken(conn, client["id"], since)
+        return latest, latest is not None or taken
+
+    answered_at, worked = proven("changed")
+    _, login_worked = proven("login_changed")
     indexers = _indexers(conn, secret_key, now, today)
     mappings = (
         [
@@ -272,6 +283,7 @@ def find(
         else problems.NzbgetFacts(
             asked.answer,
             worked=worked,
+            login_worked=login_worked,
             answered_at=answered_at,
             paused=asked.paused,
             post_paused=asked.post_paused,
@@ -329,13 +341,18 @@ def _indexers(
         failing = status.failure_count > 0
         reason = status.last_failure_reason or "it failed"
         expires = row["expires_on"]
+        # Worked at this address, and with this key.
+        worked, key_worked = (
+            _answered_since(conn, indexer_id, status.last_rss_at, what)
+            for what in ("changed", "login_changed")
+        )
         fact = problems.IndexerFacts(
             id=indexer_id,
             name=row["name"],
             in_use=bool(row["enabled"] and (row["search_enabled"] or row["rss_enabled"])),
             key_unreadable=not readable,
-            worked=status.last_rss_at is not None
-            or config_store.indexer_has_answered(conn, indexer_id),
+            worked=worked,
+            key_worked=key_worked,
             failure=failure_code(reason) if failing else None,
             why=plain_failure(reason) if failing else "",
             since=status.initial_failure if failing else None,
@@ -351,6 +368,18 @@ def _indexers(
     return out
 
 
+def _answered_since(
+    conn: sqlite3.Connection, indexer_id: int, fed: datetime | None, what: str
+) -> bool:
+    """Whether the indexer has worked since *what* of it changed; *fed* is when its feed was
+    last read."""
+    since = config_store.changed_at(conn, "indexer", indexer_id, what)
+    changed = parse_iso_utc(since)
+    if fed is not None and (changed is None or fed > changed):
+        return True
+    return config_store.indexer_has_answered(conn, indexer_id, since)
+
+
 # === Libraries ===
 
 
@@ -360,6 +389,21 @@ def _look(delete_roots: list[str], path: str) -> tuple[bool, bool, bool]:
         os.access(path, os.W_OK | os.X_OK),
         delete_state(path, delete_roots) == "yes",
     )
+
+
+def _looks(paths: list[str], delete_roots: list[str]) -> dict[str, tuple[bool, bool, bool] | None]:
+    """A look at each of *paths*; None for one whose disk has not answered a second look."""
+    reader = partial(_look, delete_roots)
+    ends = time.monotonic() + SECOND_LOOK_S
+    looks = _folder_reads.read_all(paths, reader)
+    late = [p for p in paths if looks[p] is None and p not in _unanswering]
+    while late and time.monotonic() < ends:
+        time.sleep(0.1)
+        looks.update(_folder_reads.read_all(late, reader))
+        late = [p for p in late if looks[p] is None]
+    _unanswering.update(late)
+    _unanswering.difference_update([p for p in paths if looks[p] is not None])
+    return looks
 
 
 def _within(path: str, folders: Iterable[str]) -> bool:
@@ -408,7 +452,7 @@ def _libraries(
                 ours[kind] = mapper.map(remote)
 
     every = [r["path"] for r in roots]
-    looks = _folder_reads.read_all([*every, *ours.values()], partial(_look, delete_roots))
+    looks = _looks([*every, *ours.values()], delete_roots)
 
     # A disk that does not answer in time leaves a folder unknown: neither there nor missing.
     def gone(path: str) -> bool:
@@ -429,7 +473,6 @@ def _libraries(
         trouble: problems.LibraryTrouble | None = None
         path: str | None = None
         dest = ours.get(kind)
-        unsure = bool(own) and any(looks[p] is None for p in (*own, *([dest] if dest else [])))
         if own:
             if missing := [p for p in own if gone(p)]:
                 trouble, path = "folder_missing", missing[0]
@@ -446,7 +489,9 @@ def _libraries(
                 trouble, path = "not_writable", shut[0]
             elif dest is not None and there(dest) and shut_to_us(dest):
                 trouble, path = "not_writable", dest
-        fact = problems.LibraryFacts(kind, own[0] if own else None, trouble, path, unsure)
+            elif silent := [p for p in (*own, dest) if p is not None and looks[p] is None]:
+                trouble, path = "folder_slow", silent[0]
+        fact = problems.LibraryFacts(kind, own[0] if own else None, trouble, path)
         typed = bool(client and client[f"category_{kind}"])
         libraries.append(Library(own, names[kind], typed, fact))
     may_not_delete = [

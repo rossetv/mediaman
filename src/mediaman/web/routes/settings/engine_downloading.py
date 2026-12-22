@@ -78,6 +78,7 @@ _NOTHING_WRITTEN = frozenset(
         "nzbget_busy",
         "nzbget_paused",
         "nzbget_unloaded",
+        "nzbget_start_options",
         "nzbget_changed",
     }
 )
@@ -141,7 +142,8 @@ def check(request: Request, body: _Check, admin: str = Depends(get_current_admin
                 return not_found()
             wanted = [row["id"]]  # one with no key to ask it with
     client = None
-    if body.what != "indexer":
+    nzbget_wanted = body.what != "indexer"
+    if nzbget_wanted:
         client, _ = health_check.client_rows(conn, secret_key)
         if client is not None and (not client["enabled"] or client.get("unreadable")):
             client = None
@@ -156,7 +158,8 @@ def check(request: Request, body: _Check, admin: str = Depends(get_current_admin
     answered = {outcome.indexer_id for outcome in outcomes}
     checked = [f"indexer-{indexer_id}" for indexer_id in wanted if indexer_id in answered]
     unchecked = [f"indexer-{indexer_id}" for indexer_id in wanted if indexer_id not in answered]
-    if client is not None and asked is None:
+    # One that is off, unreadable or not there is not asked, and is never passed over in silence.
+    if nzbget_wanted and asked is None:
         unchecked.insert(0, "nzbget")
     if asked is not None and client is not None:
         checked.insert(0, "nzbget")
@@ -174,7 +177,7 @@ def check(request: Request, body: _Check, admin: str = Depends(get_current_admin
                 }
             health_check.keep(conn, key, json.dumps({"ok_at": _iso(now_utc()), "kinds": slow}))
     body_now, found = _read(request)
-    failed = [_problem_json(p) for p in _failed(found, wanted, asked)]
+    failed = [_problem_json(p) for p in _failed(found, wanted, nzbget_wanted, asked)]
     return respond_ok({**body_now, "checked": checked, "unchecked": unchecked, "failed": failed})
 
 
@@ -197,7 +200,11 @@ def put_away(request: Request, body: _PutAway, admin: str = Depends(get_current_
 def resume(request: Request, admin: str = Depends(get_current_admin)) -> Response:
     """End NZBGet's pause of all downloading and answer as the read does."""
     from mediaman.domain.engine import health_check
-    from mediaman.domain.engine.clients.base import DownloadClientError, DownloadLoginError
+    from mediaman.domain.engine.clients.base import (
+        DownloadClientError,
+        DownloadLoginError,
+        DownloadSlowError,
+    )
 
     refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
     if refused is not None:
@@ -212,6 +219,12 @@ def resume(request: Request, admin: str = Depends(get_current_admin)) -> Respons
         )
     except DownloadLoginError:
         return respond_err("nzbget_login", status=409, message="NZBGet turned this login away.")
+    except DownloadSlowError:
+        return respond_err(
+            "nzbget_slow",
+            status=504,
+            message="NZBGet is slow to answer. Check again in a moment.",
+        )
     except (DownloadClientError, SSRFRefused, requests.RequestException, ValueError) as exc:
         logger.info("could not resume the download client: %s", type(exc).__name__)
         return respond_err(
@@ -426,13 +439,17 @@ def _read(request: Request) -> tuple[dict[str, Any], Found]:
     return answer, found
 
 
-def _failed(found: Found, wanted: Sequence[int], asked: Asked | None) -> list[Problem]:
+def _failed(
+    found: Found, wanted: Sequence[int], nzbget_wanted: bool, asked: Asked | None
+) -> list[Problem]:
     """The problem of each thing a check wanted to ask that does not work."""
     from mediaman.domain.engine import problems
 
     facts = found.facts
     failed = []
-    if asked is not None:
+    if nzbget_wanted and asked is None:
+        failed += [p for p in found.problems if p.about == "nzbget" and p.code != "nzbget_second"]
+    elif asked is not None:
         client = problems.NzbgetFacts(
             asked.answer,
             worked=found.worked,
@@ -448,6 +465,8 @@ def _failed(found: Found, wanted: Sequence[int], asked: Asked | None) -> list[Pr
         # On its own, so that neither a switch nor a limit of the day hides how it answered.
         alone = replace(indexer, in_use=True, used_up=None, days=None)
         failed += problems.judge(problems.Facts(facts.mode, facts.now, indexers=(alone,)))
+    if nzbget_wanted:
+        failed += [p for p in found.problems if p.code == "folder_slow"]
     return failed
 
 
@@ -579,7 +598,7 @@ def _library_json(library: Library, found: Found) -> dict[str, Any]:
         state = "with_tv" if fact.kind == "anime" else "no_folder"
     elif fact.trouble:
         state = fact.trouble
-    elif fact.unsure or found.asked is None or found.asked.answer != "ok":
+    elif found.asked is None or found.asked.answer != "ok":
         state = "unknown"
     else:
         state = "slow" if found.seen.get("kinds", {}).get(fact.kind) == "slow" else "ok"

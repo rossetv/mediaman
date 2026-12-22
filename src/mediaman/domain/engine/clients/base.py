@@ -19,6 +19,10 @@ class DownloadNoAnswerError(DownloadClientError):
     is a plain DownloadClientError."""
 
 
+class DownloadSlowError(DownloadClientError):
+    """The client was not waited for any longer; it may still do what it was asked."""
+
+
 class DownloadLoginError(DownloadClientError):
     """The client turned the login away: its name or password, or, with *add_only*, what a
     login that may only add downloads is allowed to do."""
