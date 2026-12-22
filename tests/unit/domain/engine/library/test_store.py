@@ -121,36 +121,25 @@ def test_refresh_never_renumbers_an_episode_with_a_file(conn, series):
     assert row["numbering_review"] == 1 and row["file_id"] is not None
 
 
-def test_refresh_keeps_a_dropped_episode_that_has_a_file_and_flags_it(conn, series):
+def test_an_episode_the_source_lacks_keeps_its_number_and_asks_nothing(conn, series):
     store.refresh_episodes(conn, series, [_ep(100, 1, 1), _ep(101, 1, 2), _ep(102, 1, 3)], NOW)
     with_file, without, _ = (r["id"] for r in store.list_episodes(conn, series))
     store.add_episode_file(conn, with_file, "a.mkv", NOW)
     store.refresh_episodes(conn, series, [_ep(102, 1, 3)], LATER)
     kept = store.get_episode(conn, with_file)
-    assert kept["gone_from_source_at"] == LATER and kept["numbering_review"] == 1
+    assert (kept["gone_from_source_at"], kept["numbering_review"]) == (None, 0)
+    # A TMDB-numbered series drops a wanted episode with no file: TMDB is its numbering.
     assert store.get_episode(conn, without) is None
 
 
-def test_a_returning_episode_clears_gone_from_source(conn, series):
-    store.refresh_episodes(conn, series, [_ep(100, 1, 1), _ep(101, 1, 2)], NOW)
-    ep = store.list_episodes(conn, series)[0]["id"]
-    store.add_episode_file(conn, ep, "a.mkv", NOW)
-    store.refresh_episodes(conn, series, [_ep(101, 1, 2)], LATER)
-    store.refresh_episodes(conn, series, [_ep(100, 1, 1), _ep(101, 1, 2)], LATER)
-    row = store.get_episode(conn, ep)
-    assert row["gone_from_source_at"] is None and row["numbering_review"] == 0
-
-
-def test_an_unmonitored_episode_dropped_by_the_source_is_kept_and_returns_unmonitored(conn, series):
+def test_an_unmonitored_episode_the_source_lacks_is_kept_and_stays_unmonitored(conn, series):
     store.refresh_episodes(conn, series, [_ep(100, 1, 1), _ep(101, 1, 2)], NOW)
     ep = store.list_episodes(conn, series)[0]["id"]
     conn.execute("UPDATE engine_episodes SET monitored = 0 WHERE id = ?", (ep,))
     conn.commit()
     store.refresh_episodes(conn, series, [_ep(101, 1, 2)], LATER)
-    assert store.get_episode(conn, ep)["gone_from_source_at"] == LATER
     store.refresh_episodes(conn, series, [_ep(100, 1, 1), _ep(101, 1, 2)], LATER)
-    row = store.get_episode(conn, ep)
-    assert row["monitored"] == 0 and row["gone_from_source_at"] is None
+    assert store.get_episode(conn, ep)["monitored"] == 0
 
 
 def test_an_episode_with_an_active_grab_dropped_by_the_source_is_kept(conn, series):
@@ -161,7 +150,7 @@ def test_an_episode_with_an_active_grab_dropped_by_the_source_is_kept(conn, seri
         origin="press", now=NOW, episode_ids=[ep],
     )  # fmt: skip
     store.refresh_episodes(conn, series, [_ep(101, 1, 2)], LATER)
-    assert store.get_episode(conn, ep)["gone_from_source_at"] == LATER
+    assert store.get_episode(conn, ep) is not None
     items = conn.execute("SELECT active FROM engine_grab_items WHERE grab_id = ?", (gid,))
     assert [r[0] for r in items] == [1]
 
@@ -556,7 +545,7 @@ def test_a_frozen_series_refresh_with_unknown_ids_never_adds_or_deletes(conn):
     store.refresh_episodes(conn, sid, [_ep(900, 1, 1), _ep(901, 1, 3)], LATER)
     assert [r["id"] for r in store.list_episodes(conn, sid)] == [filed, unfiled]
     assert store.get_episode(conn, filed)["numbering_review"] == 1
-    assert store.get_episode(conn, unfiled)["gone_from_source_at"] == LATER
+    assert unfiled in _wanted_ids(conn)
 
 
 def test_a_refresh_of_a_missing_series_raises_lookup_error(conn):
@@ -660,14 +649,56 @@ def test_an_accepted_episode_stays_settled_through_the_next_refresh(conn, series
     assert store.episodes_for_review(conn, series) == []
 
 
-def test_an_episode_a_frozen_source_no_longer_lists_is_put_up_for_review(conn):
+def test_an_episode_a_frozen_source_no_longer_lists_is_still_wanted_and_not_asked_about(conn):
     sid = store.add_series(conn, tmdb_id=3, title="F", now=NOW, numbering_source="frozen")
-    kept = store.add_episode(conn, sid, 1, 1, tvdb_episode_id=11)
-    unlisted = store.add_episode(conn, sid, 1, 2, tvdb_episode_id=12)
+    special = store.add_episode(conn, sid, 0, 1, tvdb_episode_id=10, monitored=0)
+    listed = store.add_episode(conn, sid, 1, 1, tvdb_episode_id=11)
+    lacked = store.add_episode(conn, sid, 1, 2, tvdb_episode_id=12)
+    filed = store.add_episode(conn, sid, 1, 3, tvdb_episode_id=13)
+    store.add_episode_file(conn, filed, "a.mkv", NOW)
     store.refresh_episodes(conn, sid, [{"tvdb_episode_id": 11, "season_number": 1,
                                         "episode_number": 1}], LATER)  # fmt: skip
-    assert [r["id"] for r in store.episodes_for_review(conn, sid)] == [unlisted]
-    assert kept in _wanted_ids(conn) and unlisted not in _wanted_ids(conn)
+    assert store.episodes_for_review(conn, sid) == []
+    assert {listed, lacked} <= _wanted_ids(conn) and special not in _wanted_ids(conn)
+    assert store.get_episode(conn, filed)["file_id"] is not None
+
+
+def test_episodes_held_only_for_being_unlisted_are_given_back_once(conn, series):
+    ids = [store.add_episode(conn, series, 1, n) for n in range(1, 6)]
+    lacked, disputed, person_set, taken, left_out = ids
+    taker = store.add_episode(conn, series, 1, 4, title="Another")
+    gone = "the source no longer lists this episode"
+    conn.execute(
+        "UPDATE engine_episodes SET gone_from_source_at = ?, numbering_review = 1,"
+        " review_set_by_refresh = 1, review_reason = ? WHERE id IN (?, ?, ?)",
+        (NOW, gone, lacked, disputed, taken),
+    )
+    conn.execute("UPDATE engine_episodes SET source_disputed = 1 WHERE id = ?", (disputed,))
+    conn.execute(
+        "UPDATE engine_episodes SET numbering_review = 1, review_reason = ?,"
+        " review_set_by_refresh = id = ? WHERE id IN (?, ?)",
+        ("the picked episode group leaves this episode out", left_out, person_set, left_out),
+    )
+    conn.commit()
+
+    assert store.release_unlisted_episodes(conn) == 3
+    flagged = {r["id"]: r["review_reason"] for r in store.episodes_for_review(conn)}
+    assert set(flagged) == {disputed, person_set, taken}
+    assert "another episode" in flagged[taken] and "no longer" not in flagged[disputed]
+    assert lacked in _wanted_ids(conn) and left_out in _wanted_ids(conn)
+    assert store.get_episode(conn, taken)["gone_from_source_at"] == NOW
+    assert taker in _wanted_ids(conn)
+    assert store.release_unlisted_episodes(conn) == 0
+
+
+def test_the_review_leaves_out_an_episode_whose_number_changes_nothing(conn, series):
+    quiet = store.add_episode(conn, series, 1, 1, monitored=0)
+    filed = store.add_episode(conn, series, 1, 2, monitored=0)
+    store.add_episode_file(conn, filed, "a.mkv", NOW)
+    conn.execute("UPDATE engine_episodes SET numbering_review = 1 WHERE id IN (?, ?)",
+                 (quiet, filed))  # fmt: skip
+    conn.commit()
+    assert [r["id"] for r in store.episodes_for_review(conn)] == [filed]
 
 
 @pytest.mark.parametrize("with_file", [False, True])
@@ -765,18 +796,6 @@ def test_a_refresh_that_could_not_cross_check_keeps_flags_and_disputes_nothing_n
     assert ep in _wanted_ids(conn)
 
 
-def test_an_episode_back_in_a_frozen_source_is_no_longer_flagged_as_gone(conn):
-    sid = store.add_series(conn, tmdb_id=3, title="F", now=NOW, numbering_source="frozen")
-    ep = store.add_episode(conn, sid, 1, 1, tvdb_episode_id=11)
-    store.add_episode(conn, sid, 1, 2, tvdb_episode_id=12)
-    listed = [{"tvdb_episode_id": 12, "season_number": 1, "episode_number": 2}]
-    store.refresh_episodes(conn, sid, listed, LATER)
-    assert store.get_episode(conn, ep)["numbering_review"] == 1
-    back = {"tvdb_episode_id": 11, "season_number": 1, "episode_number": 1}
-    store.refresh_episodes(conn, sid, [*listed, back], LATER)
-    assert ep in _wanted_ids(conn)
-
-
 def test_settled_shared_id_rows_are_flagged_again_when_the_source_moves_the_id(conn, series):
     a = store.add_episode(conn, series, 1, 1, tvdb_episode_id=501)
     b = store.add_episode(conn, series, 1, 2, tvdb_episode_id=501)
@@ -796,19 +815,7 @@ def test_settled_shared_id_rows_are_flagged_again_when_the_source_moves_the_id(c
     assert {r["id"] for r in store.episodes_for_review(conn, series)} == {a, b}
 
 
-def test_a_gone_frozen_episode_a_person_keeps_is_wanted_and_stays_kept(conn):
-    sid = store.add_series(conn, tmdb_id=3, title="F", now=NOW, numbering_source="frozen")
-    store.add_episode(conn, sid, 1, 1, tvdb_episode_id=11)
-    gone = store.add_episode(conn, sid, 1, 2, tvdb_episode_id=12)
-    listed = [{"tvdb_episode_id": 11, "season_number": 1, "episode_number": 1}]
-    store.refresh_episodes(conn, sid, listed, LATER)
-    store.accept_source_numbering(conn, gone)
-    assert gone in _wanted_ids(conn)
-    store.refresh_episodes(conn, sid, listed, LATER)
-    assert gone in _wanted_ids(conn) and store.episodes_for_review(conn, sid) == []
-
-
-def test_a_kept_gone_episode_is_refused_where_a_listed_one_holds_its_number(conn, series):
+def test_keeping_a_set_aside_episode_at_a_taken_number_is_refused(conn, series):
     store.refresh_episodes(conn, series, [_ep(100, 1, 1)], NOW)
     gone = store.list_episodes(conn, series)[0]["id"]
     store.add_episode_file(conn, gone, "a.mkv", NOW)
@@ -817,7 +824,7 @@ def test_a_kept_gone_episode_is_refused_where_a_listed_one_holds_its_number(conn
         store.accept_source_numbering(conn, gone)
 
 
-def test_a_kept_gone_episode_is_flagged_again_when_a_listed_one_takes_its_number(conn, series):
+def test_a_kept_unlisted_episode_is_asked_about_when_another_takes_its_number(conn, series):
     store.refresh_episodes(conn, series, [_ep(100, 1, 1), _ep(101, 1, 2)], NOW)
     kept = store.list_episodes(conn, series)[1]["id"]
     store.add_episode_file(conn, kept, "b.mkv", NOW)
@@ -827,13 +834,11 @@ def test_a_kept_gone_episode_is_flagged_again_when_a_listed_one_takes_its_number
     assert [r["id"] for r in store.episodes_for_review(conn, series)] == [kept]
 
 
-def test_an_episode_a_picked_group_leaves_out_is_kept_flagged_and_unwanted(conn, series):
+def test_an_episode_a_picked_group_leaves_out_is_kept_and_stays_wanted(conn, series):
     store.refresh_episodes(conn, series, [_ep(101, 1, 1), _ep(102, 1, 2)], NOW)
     lagging = store.list_episodes(conn, series)[1]["id"]
     store.refresh_episodes(conn, series, [_ep(101, 1, 1), _ep(102, 1, 2, unplaced=True)], LATER)
-    row = store.get_episode(conn, lagging)
-    assert row is not None and row["numbering_review"] == 1 and row["review_reason"]
-    assert lagging not in _wanted_ids(conn)
+    assert lagging in _wanted_ids(conn) and store.episodes_for_review(conn) == []
     store.refresh_episodes(conn, series, [_ep(101, 1, 1), _ep(102, 1, 2, unplaced=True),
                                           _ep(103, 1, 3, unplaced=True)], LATER)  # fmt: skip
     assert len(store.list_episodes(conn, series)) == 2
@@ -844,10 +849,12 @@ def test_each_flag_a_refresh_sets_says_why(conn, series):
     filed, gone = (r["id"] for r in store.list_episodes(conn, series))
     store.add_episode_file(conn, filed, "a.mkv", NOW)
     store.add_episode_file(conn, gone, "b.mkv", NOW)
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1), _ep(103, 1, 2)], LATER)
     dispute = "the sources give different air dates (TMDB: S01E01; TVmaze: S01E01 2020-01-01)"
-    store.refresh_episodes(conn, series, [_ep(100, 1, 1, disputed=True, dispute=dispute)], LATER)
+    listed = [_ep(100, 1, 1, disputed=True, dispute=dispute), _ep(103, 1, 2)]
+    store.refresh_episodes(conn, series, listed, LATER)
     reasons = {r["id"]: r["review_reason"] for r in store.episodes_for_review(conn, series)}
-    assert reasons[filed] == dispute and "no longer lists" in reasons[gone]
+    assert reasons[filed] == dispute and "another episode" in reasons[gone]
     store.accept_source_numbering(conn, filed)
     assert store.get_episode(conn, filed)["review_reason"] is None
 
@@ -863,19 +870,19 @@ def test_a_dispute_raised_on_a_stored_episode_is_kept_through_a_refresh_that_cou
     assert ep not in _wanted_ids(conn)
 
 
-def test_a_settled_episode_the_source_drops_is_not_wanted_until_a_person_keeps_it(conn, series):
-    store.refresh_episodes(conn, series, [_ep(100, 1, 1), _ep(101, 1, 2)], NOW)
+def test_an_unlisted_episode_set_aside_comes_back_when_its_number_is_free_again(conn, series):
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1)], NOW)
     ep = store.list_episodes(conn, series)[0]["id"]
     store.accept_source_numbering(conn, ep)
     state.begin_grab(
         conn, tracking_id="t1", kind="tv", title_id=series, release_title="Example.S01E01",
         origin="press", now=NOW, episode_ids=[ep],
     )  # fmt: skip
-    store.refresh_episodes(conn, series, [_ep(101, 1, 2)], LATER)
+    store.refresh_episodes(conn, series, [_ep(101, 1, 1)], LATER)
     assert store.get_episode(conn, ep)["gone_from_source_at"] == LATER
     assert ep not in _wanted_ids(conn)
-    store.accept_source_numbering(conn, ep)
-    assert ep in _wanted_ids(conn)
+    store.refresh_episodes(conn, series, [_ep(101, 1, 2)], LATER)
+    assert ep in _wanted_ids(conn) and store.episodes_for_review(conn) == []
 
 
 def test_a_gone_episode_a_person_kept_is_never_deleted_by_a_later_refresh(conn, series):

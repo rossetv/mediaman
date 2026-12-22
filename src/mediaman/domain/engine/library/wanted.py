@@ -79,10 +79,10 @@ _EPISODES_FROM = (
 )
 _EPISODES_WHERE = (
     " WHERE s.monitored = 1 AND n.monitored = 1 AND n.evicted_at IS NULL AND e.monitored = 1"
-    # A search under a number the source has dropped or disputed would grab the wrong episode,
-    # unless a person kept the dropped one (numbering_settled is cleared when one goes).
+    # A search under a number that is disputed, or now another episode's, would grab the
+    # wrong one. An episode the source merely lacks is searched like any other.
     " AND e.numbering_review = 0"
-    " AND (e.gone_from_source_at IS NULL OR e.numbering_settled = 1)"
+    " AND e.gone_from_source_at IS NULL"
 )
 _MOVIES_FROM = " FROM engine_movies m"
 _MOVIES_WHERE = " WHERE m.monitored = 1 AND m.evicted_at IS NULL"
@@ -280,7 +280,7 @@ def redownload(
 
     Monitors what was evicted, and the series it belongs to (eviction is per season, so
     the series' other seasons keep their own state), and forgets past search failures.
-    Episodes the source no longer lists stay unmonitored, unless a person kept them.
+    Episodes whose number another one now holds stay unmonitored.
     """
     _table(kind)
     if kind == "series" and season is None:
@@ -311,8 +311,7 @@ def _redownload_season(conn: sqlite3.Connection, series_id: int, season: int, no
     conn.execute("UPDATE engine_series SET monitored = 1 WHERE id = ?", (series_id,))
     conn.execute(
         "UPDATE engine_episodes SET monitored = 1"
-        " WHERE series_id = ? AND season_number = ?"
-        " AND (gone_from_source_at IS NULL OR numbering_settled = 1)",
+        " WHERE series_id = ? AND season_number = ? AND gone_from_source_at IS NULL",
         (series_id, season),
     )
     conn.execute(RESET_ATTEMPTS_SQL, ("tv", series_id, season, now))
@@ -427,8 +426,7 @@ def want(
             if cur.rowcount:
                 conn.execute(
                     "UPDATE engine_episodes SET monitored = 1"
-                    " WHERE series_id = ? AND season_number = ?"
-                    " AND (gone_from_source_at IS NULL OR numbering_settled = 1)",
+                    " WHERE series_id = ? AND season_number = ? AND gone_from_source_at IS NULL",
                     (title_id, season),
                 )
         conn.execute("UPDATE engine_series SET monitored = 1 WHERE id = ?", (title_id,))
@@ -463,7 +461,7 @@ def set_episodes_wanted(
         if show is None:
             raise LookupError(f"no series {series_id}")
         ids: dict[tuple[int, int], int] = {}
-        # A number the source dropped and gave again: the episode it lists now wins.
+        # Of two episodes at one number, the one the source lists wins.
         for r in conn.execute(
             "SELECT id, season_number, episode_number FROM engine_episodes WHERE series_id = ?"
             " ORDER BY gone_from_source_at IS NULL, id",
