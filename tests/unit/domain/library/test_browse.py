@@ -46,6 +46,16 @@ def _fresh_limiter():
     _enrichment._QUERY_LIMITER.reset()
 
 
+@pytest.fixture(autouse=True)
+def _all_in_library(monkeypatch):
+    # Not part of ``tmdb``, which the engine's browse tests take with the real states.
+    monkeypatch.setattr(
+        browse,
+        "_download_states",
+        lambda rows: [r.update(download_state="in_library") for r in rows],
+    )
+
+
 @pytest.fixture
 def config(secret_key):
     return Config(secret_key=secret_key)
@@ -55,11 +65,6 @@ def config(secret_key):
 def tmdb(monkeypatch):
     fake = FakeTmdb()
     monkeypatch.setattr(browse.TmdbClient, "from_db", lambda *_a, **_k: fake)
-    monkeypatch.setattr(
-        browse,
-        "annotate_download_states",
-        lambda rows, *_a: [r.update(download_state="in_library") for r in rows],
-    )
     monkeypatch.setattr(_enrichment, "stamp_omdb_ratings", lambda rows, *_a: None)
     monkeypatch.setattr(
         _enrichment,

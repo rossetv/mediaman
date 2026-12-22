@@ -12,13 +12,14 @@ from mediaman.domain.downloads.strip import Answer, Strip, collect, payload
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
+from mediaman.platform.db import init_db
 
 _NOW = datetime(2026, 5, 4, 12, 0, tzinfo=UTC)
 
 
 class TestStrip:
     @pytest.fixture
-    def held(self, monkeypatch):
+    def held(self, monkeypatch, db_path):
         """The queue's answer with one download held for a person."""
         engine = FakeEngine(now=_NOW - timedelta(hours=1))
         key = TitleKey("movie", 4242)
@@ -29,7 +30,7 @@ class TestStrip:
         engine.hold(engine.queue()[0].ref, "Not an upgrade")
         monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
         monkeypatch.setattr(current, "_published", [engine])
-        return build_downloads_response(None)
+        return build_downloads_response(init_db(str(db_path)))
 
     def _shown(self, data, *, admin: bool) -> dict[str, object]:
         strip = Strip(tuple(collect(data, (), _NOW)))

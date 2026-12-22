@@ -35,6 +35,22 @@ def mock_plex():
     return client
 
 
+def _scan(conn, plex):
+    """Run a full scan of one film library; return its result and the newsletter stand-in."""
+    with (
+        patch("mediaman.domain.library.scanner.engine._send_newsletter") as news,
+        patch("mediaman.domain.library.scanner.engine._drop_adult_picks"),
+    ):
+        result = ScanEngine(
+            conn=conn,
+            plex_client=plex,
+            library_ids=["1"],
+            library_types={"1": "movie"},
+            secret_key="k",
+        ).run_scan()
+    return result, news
+
+
 class TestAScanSchedulesAndDeletesNothing:
     """The weekly scan stores what Plex lists and does its follow-ups; it removes no title."""
 
@@ -49,24 +65,10 @@ class TestAScanSchedulesAndDeletesNothing:
             "poster_path": None,
         }
 
-    def _scan(self, conn, plex):
-        with (
-            patch("mediaman.domain.library.scanner.engine._send_newsletter") as news,
-            patch("mediaman.domain.library.scanner.engine._drop_adult_picks"),
-        ):
-            result = ScanEngine(
-                conn=conn,
-                plex_client=plex,
-                library_ids=["1"],
-                library_types={"1": "movie"},
-                secret_key="k",
-            ).run_scan()
-        return result, news
-
     def test_an_old_unwatched_title_is_stored_and_not_scheduled(self, conn, mock_plex, freezer):
         mock_plex.get_movie_items.return_value = [self._stale_movie("100")]
 
-        result, _ = self._scan(conn, mock_plex)
+        result, _ = _scan(conn, mock_plex)
 
         assert result["scanned"] == 1
         assert conn.execute("SELECT COUNT(*) FROM media_items").fetchone()[0] == 1
@@ -94,7 +96,7 @@ class TestAScanSchedulesAndDeletesNothing:
         mock_plex.get_movie_items.return_value = [self._stale_movie("100")]
 
         with patch("mediaman.domain.library.scanner.deletions.delete_tracked_files") as removed:
-            self._scan(conn, mock_plex)
+            _scan(conn, mock_plex)
 
         removed.assert_not_called()
         assert conn.execute("SELECT COUNT(*) FROM scheduled_actions").fetchone()[0] == 1
@@ -114,7 +116,7 @@ class TestAScanSchedulesAndDeletesNothing:
         )
         mock_plex.get_movie_items.return_value = [self._stale_movie("100")]
 
-        self._scan(conn, mock_plex)
+        _scan(conn, mock_plex)
 
         row = conn.execute("SELECT action, execute_at FROM scheduled_actions").fetchone()
         assert (row["action"], row["execute_at"]) == ("protected_forever", None)
@@ -135,12 +137,12 @@ class TestAScanSchedulesAndDeletesNothing:
             self._stale_movie(f"orphan-{i}") for i in range(45)
         ]
 
-        result, _ = self._scan(conn, mock_plex)
+        result, _ = _scan(conn, mock_plex)
 
         assert result["removed"] == 5
 
     def test_the_newsletter_is_sent(self, conn, mock_plex):
-        _, news = self._scan(conn, mock_plex)
+        _, news = _scan(conn, mock_plex)
 
         news.assert_called_once()
 
@@ -230,7 +232,7 @@ class TestIdsTrackedFilesAndFileDates:
         assert library_movies(conn) == {}
         mock_plex.get_movie_items.return_value = [self._movie()]
 
-        self._scan(conn, mock_plex, "movie")
+        _scan(conn, mock_plex)
 
         assert library_movies(conn) == {603: "movie-100"}
 
@@ -244,7 +246,7 @@ class TestIdsTrackedFilesAndFileDates:
             ),
             pytest.raises(RuntimeError, match="boom"),
         ):
-            self._scan(conn, mock_plex, "movie")
+            _scan(conn, mock_plex)
 
         assert library_movies(conn) == {603: "movie-100"}
 
@@ -310,7 +312,7 @@ class TestIdsTrackedFilesAndFileDates:
             patch.object(ScanEngine, "_cleanup_orphans_per_library", failing),
             pytest.raises(RuntimeError, match="boom"),
         ):
-            self._scan(conn, mock_plex, "movie")
+            _scan(conn, mock_plex)
 
         assert self._after_the_callers_next_write(conn, db_path) == [("100",)]
         assert library_movies(conn) == {603: "movie-100"}

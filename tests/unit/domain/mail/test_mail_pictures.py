@@ -45,7 +45,6 @@ def _ready_mail(
     base_url: str,
     poster: str = POSTER,
     wide: str = WIDE,
-    movie=None,
     ratings: tuple[str, str, str] = ("", "", ""),
 ) -> str:
     row = ClaimedNotificationRow(
@@ -72,7 +71,6 @@ def _ready_mail(
     )
     _subject, html = build_email_payload(
         row,
-        movie,
         {42: meta} if poster else {},
         get_notification_template(),
         base_url,
@@ -122,14 +120,13 @@ def test_the_ready_mail_heads_with_the_name_from_this_site_when_it_has_one(
     assert ("/static/mail/" in html) is shown
 
 
-def test_a_poster_radarr_names_on_another_host_is_not_put_in_the_mail(secret_key):
-    remote = "https://mediacover.radarr.video/p.jpg"
-    movie = {"images": [{"coverType": "poster", "remoteUrl": remote}]}
+def test_a_poster_on_another_host_is_not_put_in_the_mail(secret_key):
+    remote = "https://pictures.example/p.jpg"
 
-    html = _ready_mail(secret_key, SITE, poster="", wide="", movie=movie)
+    html = _ready_mail(secret_key, SITE, poster=remote, wide="")
 
     assert _pictures(html) == set()
-    assert "mediacover.radarr.video" not in html
+    assert "pictures.example" not in html
 
 
 def _own_pick(conn, poster_url: str = POSTER) -> None:
