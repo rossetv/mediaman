@@ -11,7 +11,7 @@ from mediaman.domain.downloads.queue import _reset_previous_queue, build_downloa
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineError, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
-from mediaman.web.routes.downloads import _lookup_dl_item
+from mediaman.web.routes.downloads_act import _lookup_dl_item
 
 KEY = "k" * 64
 

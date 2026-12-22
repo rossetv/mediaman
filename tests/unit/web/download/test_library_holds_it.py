@@ -54,7 +54,7 @@ def test_a_film_dated_apart_from_the_library_namesake_is_not_opened_as_it(monkey
         "mediaman.web.routes.downloads_strip.title_art",
         lambda key: {"poster_url": "", "backdrop_url": ""},
     )
-    monkeypatch.setattr("mediaman.web.routes.downloads_strip._held", lambda kind, n: {})
+    monkeypatch.setattr("mediaman.web.routes.downloads_strip.held_told", lambda kind, n: {})
     monkeypatch.setattr(DownloadView, "state", lambda self, kind, n: ("in_library", None))
     view = DownloadView()
     index = LibraryIndex.build([("10", "Dune", None)], [], ids={"movie-10": (None, 1984)})
@@ -71,7 +71,7 @@ def test_a_film_the_library_holds_under_another_tmdb_id_is_not_opened_as_the_one
         "mediaman.web.routes.downloads_strip.title_art",
         lambda key: {"poster_url": "", "backdrop_url": ""},
     )
-    monkeypatch.setattr("mediaman.web.routes.downloads_strip._held", lambda kind, n: {})
+    monkeypatch.setattr("mediaman.web.routes.downloads_strip.held_told", lambda kind, n: {})
     monkeypatch.setattr(DownloadView, "state", lambda self, kind, n: ("in_library", None))
     view = DownloadView()
     index = LibraryIndex.build([("10", "Dune", 7)], [])

@@ -55,7 +55,7 @@ RefreshTitle = Callable[
     [sqlite3.Connection, str, int, datetime, "RefreshSources"], "RefreshPlan | None"
 ]
 #: Removes cancelled jobs from the download client, on the connection of the thread that runs it.
-Removal = Callable[[sqlite3.Connection], None]
+Removal = Callable[[sqlite3.Connection], object]
 #: Starts a search a person asked for.
 Press = Callable[[Unit], object]
 #: Grabs the next release for a unit, or queues a search when none is taken. The ids are the
@@ -195,13 +195,17 @@ def _remove_jobs(
     client: DownloadClient,
     tracking_ids: list[str],
     mapper: PathMapper,
-) -> None:
+) -> bool:
+    """Remove each job with its folder; whether every one of them went."""
     removed = cleanup.remove_jobs(client, tracking_ids, mapper=mapper, titles=folder_owners(conn))
+    all_gone = True
     for tracking, done in removed.items():
         if done.outcome not in (cleanup.Outcome.REMOVED, cleanup.Outcome.ALREADY_GONE):
+            all_gone = False
             logger.warning(
                 "the job %s was kept after its grab was cancelled: %s", tracking, done.detail
             )
+    return all_gone and bool(tracking_ids)
 
 
 def _download(conn: sqlite3.Connection, ref: str, *, kept: bool = False) -> sqlite3.Row:
@@ -248,14 +252,23 @@ def remove_kept(
     now: datetime,
     client: DownloadClient | None,
     mapper: PathMapper,
-) -> None:
-    """Drop this kept download with its folder. Where the client lists it no more, the watcher
-    removes the folder."""
+) -> bool:
+    """Drop this kept download with its folder; whether the folder has gone now. Where the
+    client lists it no more, the watcher removes the folder."""
     _require_on(mode)
     row = _download(conn, ref, kept=True)
+    removals: list[Removal] = []
     _stop_grabs(
-        conn, [row["id"]], now.isoformat(), "removed by request", client=client, mapper=mapper
+        conn,
+        [row["id"]],
+        now.isoformat(),
+        "removed by request",
+        client=client,
+        mapper=mapper,
+        later=removals.append,
     )
+    gone = [removal(conn) for removal in removals]
+    return gone == [True]
 
 
 def retry(

@@ -16,7 +16,7 @@ from mediaman.domain.engine.api import (
 )
 from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
 from mediaman.domain.engine.clients.path_mapping import PathMapper
-from mediaman.domain.engine.decide import search_state
+from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live.engine import LiveEngine
@@ -41,6 +41,9 @@ class _Runner:
 
     def retry_later(self, unit, replacing=frozenset(), *, first=None) -> None:
         self.pressed.append(unit)
+
+    def problems(self) -> list[str]:
+        return []
 
 
 @pytest.fixture
@@ -561,3 +564,126 @@ def test_the_clients_folders_are_asked_for_once_in_a_while_and_not_again_at_once
         assert engine.still_to_write() == {"ref": None}
 
     assert [int((at - NOW).total_seconds()) for at in asked] == [0, 90, 600]
+
+
+def _film(conn, tmdb_id: int = 900, released: str | None = None) -> int:
+    movie = store.add_movie(conn, tmdb_id=tmdb_id, title="Example Film", now=_at(100))
+    conn.execute("UPDATE engine_movies SET release_date = ? WHERE id = ?", (released, movie))
+    conn.commit()
+    return movie
+
+
+def _attempted(conn, movie: int, **columns: object) -> None:
+    record = {"failures": 0, "next_search_at": None, "gave_up_at": None} | columns
+    conn.execute(
+        "INSERT INTO engine_wanted_attempts (kind, title_id, season_number, failures,"
+        " next_search_at, gave_up_at) VALUES ('movie', ?, -1, ?, ?, ?)",
+        (movie, record["failures"], record["next_search_at"], record["gave_up_at"]),
+    )
+    conn.commit()
+
+
+def _later(days: float) -> str:
+    return (NOW + timedelta(days=days)).isoformat()
+
+
+@pytest.mark.parametrize(
+    ("released", "ran_hours_ago", "attempt"),
+    [
+        (None, None, None),
+        (None, 2, None),
+        (None, 2, {"gave_up_at": _at(30), "failures": 3}),
+        (None, 2, {"next_search_at": _later(3)}),
+        (_later(40)[:10], 2, None),
+    ],
+    ids=["never", "backing-off", "given-up", "held-back-by-a-failure", "not-out-yet"],
+)
+def test_the_queue_says_when_the_planner_next_queues_a_search(
+    conn, released, ran_hours_ago, attempt
+):
+    movie = _film(conn, released=released)
+    if ran_hours_ago is not None:
+        ran = _at(ran_hours_ago)
+        _searched(conn, Unit("movie", movie), ran, started=ran, finished=ran)
+    if attempt is not None:
+        _attempted(conn, movie, **attempt)
+
+    (item,) = _on_engine(conn).queue()
+
+    due_at = max(item.next_search_at, NOW)
+    if due_at > NOW:
+        assert planner.due_searches(conn, due_at - timedelta(seconds=1)) == []
+    assert [d.unit for d in planner.due_searches(conn, due_at)] == [Unit("movie", movie)]
+    assert item.gave_up == bool(attempt and attempt.get("gave_up_at"))
+
+
+@pytest.mark.parametrize(
+    ("finished", "attempt", "waiting", "outcome"),
+    [
+        ([], None, False, ""),
+        ([], None, True, ""),
+        (["none_found", "none_taken"], None, False, "none_taken"),
+        (["none_found", "interrupted"], None, True, "none_found"),
+        ([], {"failures": 1}, False, "failed"),
+    ],
+)
+def test_the_queue_says_whether_a_search_waits_and_how_the_last_one_ended(
+    conn, finished, attempt, waiting, outcome
+):
+    movie = _film(conn)
+    for hours, how in zip((5, 4), finished, strict=False):
+        job = search_state.enqueue(conn, Unit("movie", movie), "backlog", _at(hours))
+        conn.execute(
+            "UPDATE engine_search_jobs SET started_at = ?, finished_at = ?, outcome = ?"
+            " WHERE id = ?",
+            (_at(hours), _at(hours), how, job),
+        )
+        conn.commit()
+    if attempt:
+        _attempted(conn, movie, **attempt)
+    if waiting:
+        search_state.enqueue(conn, Unit("movie", movie), "press", _at(1))
+
+    (item,) = _on_engine(conn).queue()
+
+    assert (item.looking, item.outcome) == (waiting, outcome)
+
+
+@pytest.mark.parametrize(("error", "outcome"), [(state.TRIED_ANOTHER, "another"), ("broken", "")])
+def test_a_search_for_a_copy_a_person_turned_down_says_another_is_looked_for(conn, error, outcome):
+    movie = _film(conn)
+    grab = state.begin_grab(
+        conn, tracking_id="ref-1", kind="movie", title_id=movie, release_title="x",
+        origin="press", now=_at(3), movie_id=movie, size_bytes=4_000,
+    )  # fmt: skip
+    state.cancel_grab(conn, grab, _at(2), error=error)
+    search_state.enqueue(conn, Unit("movie", movie), "retry", _at(1))
+
+    (item,) = _on_engine(conn).queue()
+
+    assert (item.looking, item.outcome) == (True, outcome)
+
+
+@pytest.mark.parametrize(
+    ("finishing", "status"), [(True, QueueStatus.IMPORTING), (False, QueueStatus.DOWNLOADING)]
+)
+def test_a_download_being_checked_and_unpacked_shows_as_importing(conn, finishing, status):
+    movie = _film(conn)
+    grab = state.begin_grab(
+        conn, tracking_id="ref-1", kind="movie", title_id=movie, release_title="x",
+        origin="press", now=_at(3), movie_id=movie, size_bytes=4_000, asked=1,
+    )  # fmt: skip
+    state.set_grab_state(conn, grab, "downloading", _at(2))
+    job = DownloadJob(
+        "1", "ref-1", "x", JobStatus.DOWNLOADING, "mm-movies", 4_000, 0, False,
+        finishing=finishing,
+    )  # fmt: skip
+    parts = RuntimeParts(
+        mode="on", connect=lambda: conn, runner=_Runner(), grabber=None,  # type: ignore[arg-type]
+        watcher=_Watcher(([job], NOW.timestamp())), workers=None,  # type: ignore[arg-type]
+        client_for=lambda: None, mapper=PathMapper([]), slots={},
+    )  # fmt: skip
+
+    (item,) = LiveEngine(parts, clock=lambda: NOW).queue()
+
+    assert (item.status, item.asked) == (status, True)

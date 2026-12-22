@@ -160,6 +160,25 @@ class Space:
             and room_is_made_on(folder, self._disks)
         )
 
+    def room(self, key: TitleKey, title: str, ref: str) -> dict[str, object]:
+        """What the download or search *ref* of the title *key* needs of which disk, as far as
+        the evictor's notice tells: the disk's name, the bytes it needs and, while room is made
+        for it, those still to go; each None when not known."""
+        notice = self._notice_for(key, title)
+        disk = notice.disk if notice else None
+        if disk is None and (folder := self._folders.get(ref)):
+            found = _by_path(folder, self._disks)
+            disk = found.disk_key if found else None
+        need = notice.need if notice else None
+        making = notice is not None and notice.kind == MAKING_ROOM
+        return {
+            "disk": disk_name(disk, self._disks) if disk else None,
+            "need": need,
+            "togo": need if making else None,
+            "share": None,
+            "said": None,
+        }
+
     def waits(self, key: TitleKey, title: str, ref: str) -> bool:
         """Whether the download *ref*, held for want of room, waits for room that is on its way."""
         notice = self._notice_for(key, title)

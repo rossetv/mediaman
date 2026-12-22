@@ -10,6 +10,7 @@ why, and never counts as a search. Writes commit before they return, as the stat
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -47,6 +48,11 @@ class SearchProgress:
     searches: int = 0
     #: When the latest of them started.
     last_searched_at: datetime | None = None
+    #: One of them waits or runs now; ``retrying`` when it is for another copy.
+    looking: bool = False
+    retrying: bool = False
+    #: How the latest that ran to its end did; "" where none has.
+    outcome: str = ""
     #: The latest to finish found a release that only lacked room on the disk.
     no_space: bool = False
 
@@ -319,13 +325,23 @@ def search_progress(conn: sqlite3.Connection, unit: Unit) -> SearchProgress:
     season = _season_param(unit)
     start = _window_start(conn, unit)
     jobs = conn.execute(
-        "SELECT created_at, started_at FROM engine_search_jobs WHERE kind = ? AND title_id = ?"
+        "SELECT reason, created_at, started_at, finished_at, outcome FROM engine_search_jobs"
+        " WHERE kind = ? AND title_id = ?"
         " AND (season_number IS ? OR season_number IS NULL)"
         " AND NOT (started_at IS NULL AND finished_at IS NOT NULL)"
         " AND (? IS NULL OR created_at > ?)",
         (unit.kind, unit.title_id, season, *(2 * [None if start is None else start.isoformat()])),
     ).fetchall()
+    return progress_of_jobs(jobs, start)
+
+
+def progress_of_jobs(jobs: Iterable[sqlite3.Row], start: datetime | None) -> SearchProgress:
+    """``SearchProgress`` of a unit's search jobs, those closed unstarted left out, counting
+    those created after *start*."""
     asked, started = [], []
+    ended: list[tuple[str, str]] = []
+    finished: list[tuple[str, str]] = []
+    looking = retrying = False
     for job in jobs:
         created = parse_iso_utc(job["created_at"])
         if created is None or (start is not None and created <= start):
@@ -334,8 +350,19 @@ def search_progress(conn: sqlite3.Connection, unit: Unit) -> SearchProgress:
         ran = parse_iso_utc(job["started_at"])
         if ran is not None:
             started.append(ran)
+        if job["finished_at"] is None:
+            looking = True
+            retrying = retrying or job["reason"] == "retry"
+        else:
+            finished.append((job["finished_at"], str(job["outcome"] or "")))
+            if job["outcome"] != INTERRUPTED:
+                ended.append(finished[-1])
     return SearchProgress(
         searching_since=min(asked) if asked else None,
         searches=len(started),
         last_searched_at=max(started) if started else None,
+        looking=looking,
+        retrying=retrying,
+        outcome=max(ended)[1] if ended else "",
+        no_space=bool(finished) and max(finished)[1] == NO_SPACE,
     )

@@ -62,6 +62,8 @@ class DownloadJob:
     #: The whole client is paused, so the job does not move whatever its own status says.
     #: Queue only.
     client_paused: bool = False
+    #: Downloaded, and being checked, repaired or unpacked. Queue only.
+    finishing: bool = False
     #: Removing the job makes the client delete the folder it wrote the job into, files and
     #: all. History only.
     removal_deletes_files: bool = False

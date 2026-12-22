@@ -12,7 +12,6 @@ import json
 import logging
 import re
 import sqlite3
-import threading
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from typing import cast
@@ -27,6 +26,7 @@ from mediaman.domain.downloads.queue import (
     downloads_subtitle,
 )
 from mediaman.domain.downloads.queue.from_engine import ID_PREFIX, kept_cards, key_of, ref_of
+from mediaman.domain.downloads.titles import forget_built
 from mediaman.domain.engine.api import (
     AlreadyImporting,
     Engine,
@@ -48,24 +48,6 @@ from mediaman.web.routes.downloads_strip import current, kind_of, known_year, tm
 logger = logging.getLogger(__name__)
 
 _WAITING_STATES = frozenset({"queued", "searching", "stuck"})
-
-_BUILT_LOCK = threading.Lock()
-_built_generation = 0
-
-
-def built_generation() -> int:
-    """Which build of the queue is current: a build held from an earlier one is stale."""
-    with _BUILT_LOCK:
-        return _built_generation
-
-
-def forget_built() -> None:
-    """Say that what was just done to an item has changed the queue, so the one the pages hold
-    is stale, and so is any build still under way."""
-    global _built_generation
-    with _BUILT_LOCK:
-        _built_generation += 1
-
 
 #: What a title still searched for says of a try for another copy that brought none, by how
 #: its search ended.

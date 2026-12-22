@@ -216,7 +216,8 @@ def states(
         for chunk in chunks(ids[kind]):
             marks = ", ".join("?" for _ in chunk)
             titles = conn.execute(
-                f"SELECT id, tmdb_id, monitored{', evicted_at, file_id' if kind == 'movie' else ''} "
+                "SELECT id, tmdb_id, year, monitored"
+                f"{', evicted_at, file_id' if kind == 'movie' else ''} "
                 f"FROM {_TABLE[kind]} WHERE tmdb_id IN ({marks})",
                 tuple(chunk),
             ).fetchall()
@@ -226,11 +227,12 @@ def states(
             for title_id, row in by_id.items():
                 key = TitleKey(kind, row["tmdb_id"])
                 if kind == "tv":
-                    found[key] = _show_state(
+                    shown = _show_state(
                         key, bool(row["monitored"]), seasons[title_id], grabs[title_id]
                     )
                 else:
-                    found[key] = _movie_state(key, row, grabs[title_id])
+                    shown = _movie_state(key, row, grabs[title_id])
+                found[key] = replace(shown, year=row["year"])
     return found
 
 

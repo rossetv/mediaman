@@ -1,0 +1,216 @@
+"""downloads/say.js run under node: the words and numbers a title is told in, everywhere."""
+
+from __future__ import annotations
+
+import json
+import re
+from functools import cache
+from pathlib import Path
+
+from tests.helpers.node_batch import run_node
+
+HARNESS = Path(__file__).parent / "js" / "downloads_say_harness.js"
+
+
+@cache
+def _run(scenario: str, *node_args: str):
+    result = run_node(HARNESS, scenario, node_args=node_args)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def _whens(scenario: str) -> dict[str, str]:
+    return {key: told["say"]["when"] for key, told in _run(scenario).items()}
+
+
+def test_every_state_answers_when_it_can_be_watched() -> None:
+    assert _whens("admin") == {
+        "movie-501": "",
+        "movie-502": "",
+        "tv-602": "",
+        "tv-603": "22 min",
+        "movie-506": "",
+        "movie-510": "Ready",
+        "tv-606": "Ready",
+        "movie-511": "Nearly there",
+        "tv-601": "9 min",
+        "movie-512": "12 min",
+        "movie-513": "Making room",
+        "movie-514": "Up next",
+        "movie-515": "Looking",
+        "movie-505": "Looking",
+        "movie-503": "Not found yet",
+        "tv-605": "Not found yet",
+        "movie-516": "Couldn’t find it",
+        "tv-604": "10\u00a0Mar",
+        "movie-517": "2\u00a0Apr",
+        "movie-508:better": "26 min",
+        "kept:ab12": "3.1 GB",
+        "movie-507:tried": "",
+    }
+
+
+def test_the_line_under_the_name_says_what_kind_of_thing_and_how_far() -> None:
+    subs = {key: told["say"]["sub"] for key, told in _run("admin").items()}
+    assert subs["movie-512"] == "Film · 63%"
+    assert subs["tv-601"] == "S1 · 3 of 8 ready · next in 9 min"
+    assert subs["tv-602"] == "Season 2 · for sam and 2 others"
+    assert subs["tv-605"] == "3 seasons · since last week"
+    assert subs["movie-516"] == "Film · still looks once a week · for mia"
+    assert subs["movie-503"] == "Film · since Tuesday · for mia"
+    assert subs["tv-604"] == "Season 4, episode 1"
+    assert subs["movie-506"] == "Film"
+    assert subs["movie-508:better"] == "Better copy · 34%"
+    assert subs["movie-515"] == "Finding another copy"
+    assert subs["movie-513"] == "Film · 9 GB to go"
+    assert subs["movie-510"] == "Film · arrived 17:40"
+    assert subs["tv-606"] == "Season 4, episode 1 · arrived yesterday · for mia"
+
+
+def test_a_stuck_title_gives_an_admin_the_reason_with_the_disk_and_what_stayed() -> None:
+    whys = {key: told["why"] for key, told in _run("admin").items() if told["why"]}
+    assert whys == {
+        "movie-501": "The download is password protected",
+        "movie-502": "Films is full. This one needs 24 GB more.",
+        "tv-602": "Paused in the download program.",
+        "tv-603": "Episode 2: The copy is locked with a password",
+        "movie-506": "Two went, 13 GB. Hollow Summer stays: it was kept meanwhile. "
+        "11 GB more is needed.",
+    }
+    assert _run("made")["plexSilent"] == "Nothing was removed: Plex didn’t answer."
+
+
+def test_a_viewer_is_told_nothing_of_an_admin_s() -> None:
+    told = _run("viewer")
+    assert all(t["why"] == "" for t in told.values())
+    assert told["movie-502"]["say"] == {
+        "when": "Delayed",
+        "sub": "There’s no room for it yet. It goes on once there is.",
+        "pct": None,
+        "live": False,
+        "soft": True,
+    }
+    assert told["movie-501"]["say"]["sub"] == "An admin has to sort this one out."
+    assert told["movie-501"]["facts"] == "You don’t need to do anything."
+    assert told["movie-501"]["pill"]["text"] == "Delayed"
+    words = json.dumps(told)
+    assert not any(w in words for w in ("password", "Films", "GB", "Asked for", "Next look"))
+    assert _run("made")["viewerNoneTaken"] == "No good copy is out there yet."
+
+
+def test_no_time_is_told_while_the_download_program_or_mediaman_cannot_be_reached() -> None:
+    client, unreached = _run("client"), _run("unreached")
+    for key in ("tv-601", "movie-512", "movie-514", "movie-511", "movie-513"):
+        assert client[key]["say"]["when"] == "On hold", key
+        assert unreached[key]["say"]["when"] == "", key
+    assert "Downloaded at" not in client["movie-512"]["facts"]
+    # Nothing can be played through a server that does not answer.
+    assert unreached["movie-510"]["pill"]["state"] != "ready"
+    made = _run("made")
+    assert (made["noTime"]["when"], made["noTime"]["sub"]) == ("Downloading", "Film")
+
+
+def test_a_title_in_place_that_plex_does_not_list_yet_is_never_ready() -> None:
+    made = _run("made")
+    assert made["arriving"]["when"] == "Nearly there"
+    assert made["arrivingPill"]["state"] != "ready"
+    assert _run("admin")["movie-511"]["facts"].startswith("It’s in place. It plays as soon as Plex")
+
+
+def test_long_and_short_times_are_rounded() -> None:
+    made = _run("made")
+    assert (made["long"], made["short"]) == ("21 h", "<1 min")
+
+
+def test_the_facts_say_when_the_download_ends_and_how_big_it_is() -> None:
+    admin = _run("admin")
+    assert admin["movie-512"]["facts"] == "Downloaded at about 18:12. 2.7 of 4.4 GB."
+    # A show with episodes there already has no one time for all of it.
+    assert "Downloaded at" not in admin["tv-601"]["facts"]
+    assert admin["tv-601"]["facts"].endswith("Asked for by mia.")
+    assert admin["movie-503"]["facts"] == (
+        "No good copy is out there yet. mediaman keeps looking by itself. Next look in 40 min."
+    )
+    assert admin["tv-605"]["facts"] == (
+        "The copies out there don’t fit its rules. Next look on Sunday."
+    )
+    assert admin["tv-604"]["facts"] == (
+        "Expected on Tuesday 10 March. It’s looked for by itself from then on."
+    )
+    told = _run("made")["told"]
+    assert told["daily_limit"].startswith("The indexers are at their daily limit.")
+    assert told["unavailable"].startswith("No indexer answered.")
+
+
+def test_the_episodes_say_what_is_next_only_as_far_as_it_is_known() -> None:
+    eps = _run("admin")["tv-601"]["episodes"]
+    assert [(e["n"], e["state"]) for e in eps["list"][:5]] == [
+        (1, "ready"), (2, "ready"), (3, "ready"), (4, "moving"), (5, "waits"),
+    ]
+    assert eps["list"][0]["play"] == "/watch/play/5511?resume=1"
+    assert eps["list"][3]["play"] is None
+    assert eps["note"] == "Episode 4, Static, in 9 min."
+    made = _run("made")
+    assert made["several"]["note"] == "The next one in 9 min."
+    assert made["together"] == {"list": [], "note": "All 8 episodes come together."}
+    assert made["one"] is None
+
+
+def test_the_pill_goes_from_get_it_to_play() -> None:
+    pills = {key: told["pill"] for key, told in _run("admin").items()}
+    assert _run("made")["nothing"]["text"] == "Get it"
+    assert (pills["movie-512"]["text"], pills["movie-512"]["pct"]) == ("12 min left", 63)
+    assert (pills["tv-601"]["text"], pills["tv-601"]["play"]) == ("Play", "/watch/play/5511?resume=1")
+    assert pills["movie-505"]["text"] == "Looking for a copy"
+    assert pills["movie-503"]["text"] == "Not found yet"
+    assert pills["tv-604"]["text"] == "Out 10\u00a0Mar"
+    assert pills["movie-501"]["text"] == "Needs you"
+
+
+def test_rows_only_searched_for_say_so_while_setup_is_not_done() -> None:
+    told = _run("setup")
+    for key in ("movie-503", "movie-505", "tv-605"):
+        assert told[key]["say"]["when"] == "Not looking yet", key
+        assert told[key]["say"]["sub"] == "Add an indexer in Settings and it starts looking."
+        # Nothing under it may claim a search is under way.
+        assert "Looking" not in told[key]["facts"] and "looking" not in told[key]["facts"], key
+    assert told["movie-512"]["say"]["when"] == "12 min"
+
+
+def test_an_outage_is_named_and_offers_try_again_only_where_that_can_help() -> None:
+    made = _run("made")
+    assert {code: words["retry"] for code, words in made["outage"].items()} == {
+        "off": False, "starting": False, "engine": True, "client": True, "paused": False,
+        "unreached": True,
+    }
+    assert made["outage"]["unreached"]["line"] == "As it was 2 min ago."
+    assert made["outage"]["paused"]["link"]["href"] == "/settings#setg-downloading"
+    assert made["viewerOutage"]["retry"] is False
+    assert made["viewerOutage"]["link"] is None
+
+
+def test_the_pill_says_the_percent_too_where_it_is_asked_to() -> None:
+    made = _run("made")
+    assert made["percent"] == [
+        "63% · 12 min left",
+        "Needs you",
+        "Not found yet",
+        "Play",
+        "Play",
+    ]
+    assert made["percentOnHold"] == "63% · On hold"
+    assert made["noPercent"] == "12 min left"
+    assert _run("admin")["movie-512"]["pill"]["text"] == "12 min left"
+
+
+def test_the_words_load_on_an_old_tv_s_browser() -> None:
+    assert _run("es5", "--expose-internals") == "ES5"
+    js = (HARNESS.parents[4] / "src/mediaman/web/static/js/downloads/say.js").read_text()
+    for new in (
+        r"\bfetch\(",
+        r"\bPromise\b",
+        r"\.(closest|dataset|forEach|includes|matches|startsWith|endsWith|append|prepend)\b",
+        r"\b(Object\.(assign|entries|values)|Array\.from|URLSearchParams|AbortController)\b",
+        r"\btoLocale\w*String\b",
+    ):
+        assert not re.search(new, js), new

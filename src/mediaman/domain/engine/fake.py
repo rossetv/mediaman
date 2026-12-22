@@ -94,6 +94,9 @@ class _Search:
     since: datetime
     count: int = 0
     last: datetime | None = None
+    looking: bool = False
+    outcome: str = ""
+    due: datetime | None = None
 
 
 @dataclass
@@ -125,6 +128,8 @@ class _Grab:
     added_at: datetime
     attention: str = ""
     speed: int = 0
+    #: A person asked for this very download.
+    asked: bool = False
 
     @property
     def slots(self) -> tuple[Slot, ...]:
@@ -393,6 +398,10 @@ class FakeEngine:
                         searching_since=search.since if search else None,
                         searches=search.count if search else 0,
                         last_searched_at=search.last if search else None,
+                        looking=search.looking if search else False,
+                        outcome=search.outcome if search else "",
+                        next_search_at=search.due if search else None,
+                        gave_up=self._failures.get((key, unit), 0) >= FAILURE_CAP,
                     )
                 )
         return tuple(items)
@@ -400,9 +409,25 @@ class FakeEngine:
     def kept_downloads(self) -> tuple[QueueItem, ...]:
         return tuple(self._items(self._kept))
 
-    def remove_kept(self, ref: str) -> None:
+    def remove_kept(self, ref: str) -> bool:
         if self._kept.pop(ref, None) is None:
             raise UnknownDownload(f"no download {ref}")
+        return True
+
+    def searched(
+        self,
+        key: TitleKey,
+        season: int | None = None,
+        *,
+        outcome: str = "none_found",
+        times: int = 1,
+        looking: bool = False,
+        due: datetime | None = None,
+    ) -> None:
+        """A film, or a season, has been searched for *times* times."""
+        self._tracked(key).searches[season] = _Search(
+            self._now, times, self._now if times else None, looking, outcome, due
+        )
 
     def _items(self, grabs: Mapping[str, _Grab]) -> list[QueueItem]:
         return [
@@ -422,6 +447,7 @@ class FakeEngine:
                 replaces_existing=grab.replace_existing
                 and any(s in self._titles[grab.release.key].files for s in grab.slots),
                 attention=grab.attention,
+                asked=grab.asked,
             )
             for grab in grabs.values()
         ]
@@ -537,7 +563,7 @@ class FakeEngine:
             raise GrabRefused("; ".join(r.text for r in judged.rejections))
         if any(s in self._covered(release.key) for s in slots):
             raise GrabRefused("a download already covers it")
-        return self._start(offered, replace_existing=replace_existing)
+        return self._start(offered, replace_existing=replace_existing, asked=True)
 
     def carry_over(self) -> None:
         """The fake keeps no row by another app's id."""
@@ -555,9 +581,11 @@ class FakeEngine:
         self._block_release(grab.release, "tried another release")
         self._emit(EventKind.CANCELLED, grab, reason="tried again with another release")
         if grab.replace_existing:
-            started = [self._start(r, replace_existing=True) for r in self._replacements(grab)]
+            started = [
+                self._start(r, replace_existing=True, asked=True) for r in self._replacements(grab)
+            ]
         else:
-            started = [self._start(r, replace_existing=False) for r in self._picks(key)]
+            started = [self._start(r, replace_existing=False, asked=True) for r in self._picks(key)]
         self._ask(key)
         return started[0] if started else None
 
@@ -801,7 +829,7 @@ class FakeEngine:
             status = TitleStatus.IN_LIBRARY
         else:
             status = TitleStatus.NOT_WANTED
-        return TitleState(key, status, bool(tracked.evicted), progress, seasons)
+        return TitleState(key, status, bool(tracked.evicted), progress, seasons, tracked.title.year)
 
     def _season(self, key: TitleKey, number: int) -> SeasonState:
         tracked = self._titles[key]
@@ -920,10 +948,16 @@ class FakeEngine:
                 return [release]
         return []
 
-    def _start(self, release: Release, *, replace_existing: bool) -> str:
+    def _start(self, release: Release, *, replace_existing: bool, asked: bool = False) -> str:
         ref = f"dl-{next(self._next_ref)}"
         grab = _Grab(
-            ref, release, replace_existing, QueueStatus.QUEUED, release.size_bytes, self._now
+            ref,
+            release,
+            replace_existing,
+            QueueStatus.QUEUED,
+            release.size_bytes,
+            self._now,
+            asked=asked,
         )
         self._grabs[ref] = grab
         self._emit(EventKind.GRABBED, grab)

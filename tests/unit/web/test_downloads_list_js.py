@@ -1,0 +1,226 @@
+"""The Downloads panel's scripts run under node against a fake DOM: what the list shows, how it is
+read again, and what a press does."""
+
+from __future__ import annotations
+
+import json
+from functools import cache
+from pathlib import Path
+
+from tests.helpers.node_batch import run_node
+
+HARNESS = Path(__file__).parent / "js" / "downloads_list_harness.js"
+
+
+@cache
+def _run(scenario: str):
+    result = run_node(HARNESS, scenario)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_one_list_by_when_it_can_be_watched_with_the_stuck_ones_first() -> None:
+    out = _run("admin")
+    assert (out["title"], out["rate"], out["expanded"]) == ("Downloads", "48\u00a0MB/s", "true")
+    assert out["heads"] == [
+        "Needs you",
+        "Ready to watch",
+        "On the way",
+        "Show 3 more",
+        "Still looking",
+        "Coming up",
+        "In the background · 1 leftover",
+    ]
+    assert out["keys"][:7] == [
+        "head-needs", "movie-501", "movie-502", "tv-602", "tv-603", "movie-506", "head-ready",
+    ]
+    assert len(out["allWay"]) > 8 and "movie-505" in out["allWay"]
+    assert out["back"] == ["movie-508:better", "kept:ab12", "movie-507:tried"]
+
+
+def test_a_stuck_row_shows_its_reason_and_the_one_button_that_fixes_it() -> None:
+    rows = _run("admin")["rows"]
+    assert rows["movie-501"]["why"] == "The download is password protected"
+    assert rows["movie-501"]["help"] == ["Try another copy"]
+    assert rows["movie-502"]["help"] == ["Make room"]
+    assert rows["tv-602"]["help"] == ["Resume"]
+    assert rows["tv-601"]["help"] == []
+
+
+def test_play_stands_where_the_time_would_and_only_where_it_can_be_played() -> None:
+    rows = _run("admin")["rows"]
+    assert (rows["tv-601"]["play"], rows["tv-601"]["when"]) == ("/watch/play/5511?resume=1", "")
+    assert (rows["movie-510"]["play"], rows["movie-510"]["when"]) == ("/watch/play/7001?resume=1", "")
+    assert rows["movie-501"]["play"] is None
+
+
+def test_a_row_opens_in_place_one_at_a_time_with_its_episodes_and_buttons() -> None:
+    out = _run("admin")
+    assert out["open"]["expanded"] == "true"
+    assert out["open"]["ready"] == [f"/watch/play/551{n}?resume=1" for n in (1, 2, 3)]
+    assert out["open"]["episodes"] == 8
+    assert out["open"]["inside"][-2:] == ["Open title", "Stop"]
+    assert out["oneOpen"] == ["movie-512"]
+
+
+def test_a_viewer_is_shown_no_admin_s_word_or_button() -> None:
+    out = _run("viewer")
+    assert (out["title"], out["rate"]) == ("Your requests", "")
+    assert not [h for h in out["heads"] if h.startswith(("Needs you", "In the background"))]
+    buttons = {b for row in out["every"] for b in row["help"] + row["inside"]}
+    assert buttons - {"1", "2", "3"} == {"Open title", "Cancel request"}
+    for word in ("password", "Films", " GB", "Asked for", "for mia", "for jo", "Next look"):
+        assert word not in out["all"], word
+
+
+def test_a_row_that_moves_keeps_its_node_its_focus_and_stays_open() -> None:
+    out = _run("reread")
+    assert (out["same"], out["focus"], out["open"], out["slid"]) == (True, True, True, True)
+    assert out["section"] == "head-ready"
+    assert out["told"]["play"] == "/watch/play/9?resume=1"
+
+
+def test_the_keyboard_on_a_row_that_goes_is_given_to_the_panel() -> None:
+    out = _run("gone")
+    assert out == {"row": None, "focus": "dlp__title"}
+
+
+def test_a_press_answers_at_once_is_sent_once_and_says_why_it_failed() -> None:
+    out = _run("press")
+    assert out["busy"]["busy"] == ["Asking…"]
+    assert out["posted"] == [["/api/downloads/movie-501/another", {"smaller": False}]]
+    assert out["refused"]["errors"] == ["The indexers did not answer."]
+    assert (out["refused"]["busy"], out["refused"]["help"]) == ([], ["Try another copy"])
+    assert out["focus"] == "another"
+    assert (out["after"]["when"], out["after"]["sub"]) == ("Looking", "Finding another copy")
+    assert out["next"] == [2000]
+
+
+def test_a_read_that_started_before_a_press_was_answered_does_not_undo_it() -> None:
+    out = _run("stale")
+    assert out["answered"]["sub"].endswith("next in 7 min")
+    assert out["after"]["sub"].endswith("next in 6 min")
+
+
+def test_stop_takes_the_row_out_at_once_and_undo_sends_nothing() -> None:
+    out = _run("undo")
+    assert out["hidden"] is None and out["stillHidden"] is None
+    assert out["said"] == "Paper Lanterns stopped"
+    assert out["what"] == {"method": "POST", "url": "/api/downloads/movie-512/stop", "body": {}}
+    assert (out["posted"], out["postedAfterUndo"], out["back"]) == (0, 0, True)
+
+
+def test_what_waits_is_sent_with_its_message_and_a_refused_one_comes_back_with_the_reason() -> None:
+    out = _run("sendLate")
+    assert out["messages"] == [
+        "Paper Lanterns stopped",
+        "Small Hours stopped. Any new episodes still come.",
+    ]
+    assert out["refused"]["errors"] == ["It is being imported."]
+    assert out["gone"] is None
+    assert [url for url, _ in out["posted"]] == [
+        "/api/downloads/movie-512/stop",
+        "/api/downloads/tv-601/stop",
+    ]
+    assert out["cleared"] == "/api/downloads/movie-507%3Atried/clear"
+    assert out["clearedSaid"] == "Cleared"
+
+
+def test_a_refusal_that_comes_after_the_panel_shut_is_still_told() -> None:
+    assert _run("closedRefusal")["errors"] == ["Paper Lanterns: It is being imported."]
+
+
+def test_cancel_request_says_no_more_than_that() -> None:
+    out = _run("forget")
+    assert out["said"] == "Request cancelled"
+    assert out["what"]["url"] == "/api/downloads/movie-503/forget"
+    assert out["row"] is None
+
+
+def test_stopping_a_show_of_several_seasons_asks_which_and_names_them() -> None:
+    out = _run("seasons")
+    assert out["title"] == "Stop looking for Open Valley?"
+    assert out["names"] == ["Specials", "Season 2", "Season 3"]
+    assert (out["none"], out["some"]) == (True, False)
+    assert out["what"]["body"] == {"seasons": [0, 2]}
+    assert out["said"] == "Not looking for season 2 and the specials of Open Valley any more"
+    # Season 3 is still looked for, and nothing else is stopped while the message is up.
+    assert out["meanwhile"]["sub"].startswith("Season 3")
+    assert "Stop looking" not in out["meanwhile"]["inside"]
+
+
+def test_removing_a_leftover_asks_first() -> None:
+    out = _run("remove")
+    assert out["asked"]["body"] == "It deletes the 3.1 GB video that was kept. You can’t get it back."
+    assert out["asked"]["confirmVariant"] == "danger"
+    assert (out["before"], out["no"]) == (0, 0)
+    assert out["posted"] == [["/api/downloads/kept%3Aab12/remove", {}]]
+
+
+def test_make_room_shows_the_titles_first_and_removes_only_what_was_shown() -> None:
+    out = _run("room")
+    assert out["got"] == ["/api/downloads/movie-502/room"]
+    assert out["posted"] == 0
+    for words in (
+        "Removing these two makes enough room. Nobody has kept them.",
+        "Not checked whether they can be downloaded again.",
+        "watched in November 2025",
+        "The Yellow Letters · Season 2never watched9 GB",
+    ):
+        assert words in out["shown"]
+    assert out["help"] == ["Remove 2 titles", "Not now"]
+    assert out["afterChange"] == {
+        "help": ["Remove 1 title", "Not now"],
+        "errors": ["The list changed. Look again before removing."],
+    }
+    assert [body for _, body in out["sent"]] == [{"plan": "aaaa"}, {"plan": "bbbb"}]
+    assert (out["after"]["when"], out["after"]["help"]) == ("Making room", [])
+
+
+def test_it_asks_often_only_while_something_moves_and_not_at_all_while_shut() -> None:
+    out = _run("poll")
+    assert out["shut"] == 1
+    assert (out["busy"], out["quiet"], out["hurried"]) == ([5000], [30000], [2000])
+    assert out["button"] == ["Looking…"]
+    assert out["toasts"] == ["Nothing new for Glass Orchard yet. It looks again by itself."]
+    assert out["after"] == [30000]
+    assert out["whileShut"] == 0
+
+
+def test_an_outage_keeps_what_was_last_drawn_and_offers_no_play_it_cannot_keep() -> None:
+    out = _run("outage")
+    assert out["engine"]["said"].startswith("Nothing is moving")
+    assert out["engine"]["rows"] > 10
+    assert (out["engine"]["when"], out["engine"]["rate"]) == ("On hold", "")
+    # One lost read is not yet "can't reach".
+    assert out["once"] == out["engine"]["said"]
+    assert out["unreached"]["said"].startswith("Can’t reach mediaman")
+    assert out["unreached"]["play"] == 0 and out["unreached"]["rows"] > 10
+    assert out["back"] == {"said": None, "play": True}
+
+
+def test_a_viewer_keeps_their_rows_through_an_outage_that_lists_nothing() -> None:
+    out = _run("viewerOutage")
+    assert out["after"] == out["rows"] > 0
+    assert out["said"].startswith("Downloads aren’t available right now")
+    assert "Try again" not in out["said"]
+
+
+def test_before_the_first_answer_it_is_loading_and_with_nothing_it_says_so() -> None:
+    out = _run("first")
+    assert out["loading"] == 3
+    assert out["empty"].startswith("Nothing on the way")
+
+
+def test_escape_an_outside_press_and_a_followed_link_shut_it() -> None:
+    out = _run("ways")
+    for size in ("desk", "phone"):
+        ways = out[size]
+        assert ways["focus"] == "dlp__title", size
+        assert ways["afterEscape"] == {"open": False, "chip": True, "expanded": "false", "body": ""}
+        # A press in the panel, or on the chip that opened it, is the panel's or the chip's.
+        assert (ways["inside"], ways["onChip"]) == (True, True), size
+        assert ways["outside"] == {"open": False, "focus": False}, size
+        assert ways["played"] is False, size
+    # A sheet holds the page under it; a menu does not.
+    assert (out["desk"]["body"], out["phone"]["body"]) == ("", "hidden")
