@@ -57,7 +57,8 @@ def _free(folder: str) -> int:
 
 def _still_to_write(conn: sqlite3.Connection, disks: Mapping[str, str]) -> Counter[str]:
     """By disk, as *disks* names it for each library root, the bytes the downloads under way
-    have still to write there. One whose need cannot be told, or that changes just now, counts
+    have still to write there: all of one whose library is there, and one that only passes through
+    once it has begun. One whose need cannot be told, or that changes just now, counts
     at its full size on the disk of its library."""
     by_root = reads.landing_by_disk(conn)
     try:
@@ -72,7 +73,7 @@ def _still_to_write(conn: sqlite3.Connection, disks: Mapping[str, str]) -> Count
                 total[disks.get(root, root)] += landing.bytes
             for use in found or ():
                 folder = use.folder if use.passing else root
-                total[disks.get(folder, folder)] += use.left
+                total[disks.get(folder, folder)] += 0 if use.waits else use.left
     return total
 
 

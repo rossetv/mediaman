@@ -35,6 +35,7 @@ from mediaman.domain.engine.clients.base import (
     DownloadClient,
     DownloadClientError,
     DownloadJob,
+    JobStatus,
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.importing.cleanup import INCOMING
@@ -106,11 +107,26 @@ def temp_disk(
     client: ClientFolders | None, jobs: Mapping[str, DownloadJob]
 ) -> tuple[str, int] | None:
     """A folder on the disk the client downloads to before it finishes a download in its
-    category's folder, and the bytes still to come there; None where that is not known."""
+    category's folder, and the bytes still to come there of those it has begun: it writes one at
+    a time, and one that is finished goes from there. None where that is not known."""
     if client is None or not client.inter:
         return None
     library = next((root for root, on in client.inter_on.items() if on), client.inter)
-    return library, sum(max(job.remaining_bytes, 0) for job in jobs.values())
+    to_come = DiskReads[int](1).read(
+        client.inter,
+        lambda _: sum(max(j.remaining_bytes, 0) for j in jobs.values() if _begun(client, j)),
+    )
+    return None if to_come is None else (library, to_come)
+
+
+def _begun(client: ClientFolders, job: DownloadJob) -> bool:
+    """Whether the client has begun to write *job*. What it reports leaves out repair files it
+    has paused, so of one that waits it tells only where its files cannot be seen."""
+    if job.status not in (JobStatus.QUEUED, JobStatus.PAUSED):
+        return True
+    if client.inter and os.path.isdir(client.inter):
+        return any(_under_way(client.inter, job) or ())
+    return job.remaining_bytes < job.total_bytes
 
 
 def _usage(folder: str) -> tuple[int, int]:
@@ -230,6 +246,7 @@ def _client_uses(
         if where == "downloading":
             raise FileNotFoundError("neither the client nor its folder shows the download")
     here, begun = here or _Files(), here is not None
+    waits = job is not None and not any(here) and not _begun(client, job)
     home, at = libraries.get(root, root), _library_on(_nearest(dest), libraries)
     renamed = same_mount(_nearest(dest), root)
 
@@ -287,12 +304,16 @@ def _client_uses(
             now = there(at, of=at)
             left = 0 if over else max(size - now.kept, 0)
             going = 0 if _stays(grab) else sum(now)
-            uses.append(DiskUse(at, left, going, left, passing=True, guessed=at in unsure))
+            uses.append(
+                DiskUse(at, left, going, left, passing=True, guessed=at in unsure, waits=waits)
+            )
     for lib, sure in on.items():
         if lib not in (home, at) and job is not None:
             left = max(job.remaining_bytes, 0) if sure else 0
             going = sum(inter)
-            uses.append(DiskUse(lib, left, going, left, passing=True, guessed=not sure))
+            uses.append(
+                DiskUse(lib, left, going, left, passing=True, guessed=not sure, waits=waits)
+            )
     return tuple(uses)
 
 

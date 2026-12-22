@@ -347,6 +347,8 @@ class DiskUse:
     passing: bool = False
     #: Some of what it has written cannot be seen, and is taken to be there already.
     guessed: bool = False
+    #: Passing, and not begun: nothing of it is there until its turn comes.
+    waits: bool = False
 
 
 class RejectionKind(StrEnum):
@@ -550,7 +552,7 @@ class Engine(Protocol):
 
     def temp_disk(self) -> tuple[str, int] | None:
         """A folder on the disk downloads are written to before they are finished elsewhere, and
-        the bytes still to come there; None where that is not known."""
+        the bytes still to come there of those begun; None where that is not known."""
         ...
 
     def search_now(self, key: TitleKey, seasons: frozenset[int] | None = None) -> bool:

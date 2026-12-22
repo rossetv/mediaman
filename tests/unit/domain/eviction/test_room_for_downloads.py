@@ -917,6 +917,29 @@ def test_a_film_too_big_for_the_disk_it_is_downloaded_to_first_waits(world, sear
     assert search(5) == "grabbed"
 
 
+@pytest.mark.parametrize("where", ["fast", "library"])
+def test_a_queue_not_begun_takes_no_room_where_it_is_only_downloaded_to(world, search, where):
+    disk = getattr(world, where)
+    world.client.inter = str(disk / ".inter")
+    (disk / ".inter").mkdir()
+    for library in (world.library, world.second):
+        world.set_free(1000, library)
+    world.set_free(300, disk)
+    world.download("Amber", 600, library=world.second)
+    # The client leaves the repair files it has paused out of what is to come.
+    queued = replace(world.jobs["Amber"], status=JobStatus.QUEUED, remaining_bytes=550 * UNIT)
+    world.jobs["Amber"] = queued
+    number = world.download("Birch", 290, library=world.second)
+
+    assert search(20) == "no_space"
+    # Begun, and put behind another since.
+    write(disk / ".inter" / f"Birch.1080p-GRP.#{number}" / "film.mkv", 1)
+    world.jobs["Birch"] = replace(world.jobs["Birch"], status=JobStatus.QUEUED)
+    assert search(20) == "no_space"
+    world.to("Birch", "cancelled")
+    assert search(20) == "grabbed"
+
+
 @pytest.mark.parametrize("inter", ["", "media"])
 def test_a_disk_that_hangs_holds_neither_a_pass_nor_a_search_for_another_disk_up(
     world, search, monkeypatch, inter
