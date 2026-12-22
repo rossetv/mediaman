@@ -436,8 +436,10 @@ const scenarios = {
 
   async pathsRemove() {
     const mapping = { id: 3, client_id: 1, client: 'NZBGet', remote_prefix: '/downloads/done', local_prefix: '/data/done', exists: true };
+    let goodFor = 0;
     const p = await page('settings/files/paths', { mappings: [mapping], client: { id: 1, name: 'NZBGet' } }, {
-      'POST /api/auth/reauth': { expires_in_seconds: 300 },
+      'GET /api/account/plex': () => ({ password_good_for: goodFor }),
+      'POST /api/auth/reauth': () => { goodFor = 300; return { expires_in_seconds: goodFor }; },
       'DELETE /api/engine/path-mappings/3': { ok: true },
     });
     const bin = () => p.top().querySelector('[data-x]');
@@ -461,10 +463,24 @@ const scenarios = {
   // The password was given a moment ago, for a folder just added.
   async pathsRemoveUnlocked() {
     const mapping = { id: 3, client_id: 1, client: 'NZBGet', remote_prefix: '/downloads/done', local_prefix: '/data/done', exists: true };
-    const p = await page('settings/files/paths', { mappings: [mapping], client: { id: 1, name: 'NZBGet' } }, {});
-    p.MM.reauth.freshUntil = Date.now() + 300000;
+    const p = await page('settings/files/paths', { mappings: [mapping], client: { id: 1, name: 'NZBGet' } },
+      { 'GET /api/account/plex': { password_good_for: 300 } });
     await p.press(p.top().querySelector('[data-x]'));
     return { asked: p.dialogs.length, rows: p.count('.stxl-map') };
+  },
+
+  // The server stops taking the password before its time is up.
+  async pathsRemoveRefused() {
+    const mapping = (id) => ({ id, client_id: 1, client: 'NZBGet', remote_prefix: '/downloads/done', local_prefix: '/data/done' + id, exists: true });
+    const p = await page('settings/files/paths', { mappings: [mapping(3), mapping(4)], client: { id: 1, name: 'NZBGet' } }, {
+      'POST /api/auth/reauth': { expires_in_seconds: 300 },
+      'GET /api/account/plex': { password_good_for: 0 },
+    });
+    await p.press(p.top().querySelector('[data-x]'));
+    await p.dialogs[0].onSubmit('secret');
+    await settle();
+    await p.press(p.top().querySelector('[data-x]'));
+    return { asked: p.dialogs.length, rows: p.count('.stxl-map'), toasts: p.toasts.length };
   },
 
   async pathsAdd() {

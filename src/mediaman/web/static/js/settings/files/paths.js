@@ -22,9 +22,18 @@
     return err && err.status && err.status < 500 ? MM.api.messageOf(err, NO_ANSWER) : NO_ANSWER;
   }
 
-  /* Resolves true once the password was given lately enough, false where the person backed out. */
+  /* Resolves true once the server will take the change, false where the person backed out. It is
+     asked each time: it may stop taking a password before the time it gave for it is up. */
   function confirmed() {
-    if (Date.now() < (MM.reauth.freshUntil || 0) - SPARE_MS) return Promise.resolve(true);
+    return MM.api.get('/api/account/plex').then(function (account) {
+      return account.password_good_for * 1000 > SPARE_MS || askPassword();
+    }, function (err) {
+      window.UIFeedback.error(wordsOf(err));
+      return false;
+    });
+  }
+
+  function askPassword() {
     return new Promise(function (resolve) {
       MM.reauth.openModal({
         title: 'Confirm it’s you',

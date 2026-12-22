@@ -77,21 +77,6 @@ function open(result) {
 }
 
 const scenarios = {
-  // A change that asked for the password: how long the page then knows it is good for.
-  async unlocked() {
-    ctx.MM.api.post = () => Promise.resolve({ expires_in_seconds: 300 });
-    let asked = 0;
-    const done = ctx.MM.reauth.run(() => (asked++ ? Promise.resolve('added')
-      : Promise.reject({ name: 'APIError', status: 403, data: { reauth_required: true } })));
-    await flush();
-    const input = doc.body.children[doc.body.children.length - 1].children[0].querySelector('.inp');
-    const before = Date.now();
-    input.value = 'pw';
-    input.emit('keydown', { key: 'Enter' });
-    const answer = await done;
-    return { answer, seconds: Math.round((ctx.MM.reauth.freshUntil - before) / 1000) };
-  },
-
   // Escape while the dialog is open, and once it was cancelled or the password was taken: whether
   // what the dialog was opened over (the pane over Watch) is told it was already taken
   async escape() {

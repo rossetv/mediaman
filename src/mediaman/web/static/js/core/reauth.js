@@ -22,8 +22,7 @@
  *       title, descText, confirmLabel and confirmVariant, for what is not a save.
  *
  *   MM.reauth.submit(password)
- *       POST /api/auth/reauth, for a caller with its own onSubmit. After it, and after run's,
- *       MM.reauth.freshUntil is when the password stops being enough, for a change sent later.
+ *       POST /api/auth/reauth, for a caller with its own onSubmit.
  *
  * Depends on:
  *   MM.api          (core/api.js — APIError type, fetch wrapper)
@@ -219,10 +218,7 @@
   }
 
   function submit(password) {
-    return MM.api.post('/api/auth/reauth', { password: password }).then(function (got) {
-      MM.reauth.freshUntil = Date.now() + ((got && got.expires_in_seconds) || 0) * 1000;
-      return got;
-    });
+    return MM.api.post('/api/auth/reauth', { password: password });
   }
 
   function run(requestFn, words) {

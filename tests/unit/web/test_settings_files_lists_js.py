@@ -138,6 +138,10 @@ def test_a_password_given_a_moment_ago_is_not_asked_for_again() -> None:
     assert _run("pathsRemoveUnlocked") == {"asked": 0, "rows": 0}
 
 
+def test_a_password_the_server_no_longer_takes_is_asked_for_before_the_row_goes() -> None:
+    assert _run("pathsRemoveRefused") == {"asked": 2, "rows": 1, "toasts": 1}
+
+
 def test_a_folder_is_added_only_as_whole_paths_the_server_can_find() -> None:
     got = _run("pathsAdd")
     assert got["relative"]["posts"] == 0 and "slash" in got["relative"]["said"]
