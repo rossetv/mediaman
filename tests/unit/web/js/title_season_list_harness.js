@@ -268,8 +268,23 @@ const scenarios = {
       return { said, focused: t.focused() };
     };
     const season = await off(t.row(3).querySelector('.st__f'));
+    // How the season's own row stands while the Undo is up: some of it here, then none of it.
+    const row = (n) => { t.click(t.row(n).querySelector('.st__f')); const said = t.said(n); t.calls.later.pop().undo(); return [said, t.said(n)]; };
+    t.season(3).part = { state: 'searching', looking: true, told: null };
+    t.season(3).coming = [];
+    t.draw();
+    const rows = [row(3)];
+    Object.assign(t.season(3), { have: 0, status: 'asked' });
+    t.draw();
+    rows.push(row(3));
+    // Being put in its place, it can no longer be stopped.
+    t.season(3).part = { state: 'almost_ready', percent: 100 };
+    t.draw();
+    rows.push(row(3));
+    Object.assign(t.season(3), { have: 6, status: 'partly_held' });
+    t.draw();
     const episode = await off(t.row(3).querySelector('.ep-miss .tog'));
-    return { season, episode };
+    return { season, rows, episode };
   },
 
   /* The seasons of a show the library does not hold count their episodes, with their year. */
@@ -410,11 +425,12 @@ const scenarios = {
     t.calls.post[0].resolve({ searching: false });
     await t.settle();
     const said = t.row(3).querySelector('.st__said').textContent;
+    t.click(t.row(3).querySelector('.st__acts .ep-more'));
     press('Keep');
     press('Delete');
     t.state.facts = { engine: FACTS.engine, keep: { state: 'show_kept' } };
     t.draw();
-    return { offered, looking, sent: [t.calls.post[0].url, t.calls.post[0].body], said, keep: t.calls.keep, remove: t.calls.remove, kept: buttons() };
+    return { offered, looking, sent: [t.calls.post[0].url, t.calls.post[0].body], said, more: t.calls.more, keep: t.calls.keep, remove: t.calls.remove, kept: buttons() };
   },
 
   /* A number finds the season of that number and the episode of the whole show; a name asks the

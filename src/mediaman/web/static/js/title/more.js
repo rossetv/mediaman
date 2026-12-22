@@ -6,7 +6,8 @@
  *   langs(item, opener)   its languages alone, over the page
  *
  * item: {key: its Plex rating key, title: the film's or the show's name, episode: null or
- * {number, title}, art, file: for an admin, {sub, open(button)}}
+ * {number, title}, art, file: for an admin, {sub, open(button)}, season: {name, keys} where it
+ * stands for every episode of its season, whose keys these are: then its languages alone}
  *
  * Requires: core/api.js, core/dom.js, watch/tracks.js, watch/languages.js, watch/another-copy.js,
  * title/sheet.js.
@@ -33,7 +34,8 @@
   }
 
   function of(item) {
-    var m = made[item.key] = made[item.key] || { data: null, failed: null, asking: null, chooser: null, paint: function () {} };
+    var id = item.key + (item.season ? ':season' : '');
+    var m = made[id] = made[id] || { data: null, failed: null, asking: null, chooser: null, paint: function () {} };
     m.item = item;
     return m;
   }
@@ -57,7 +59,7 @@
 
   function state(m) {
     var item = m.item;
-    return Object.assign({ key: item.key, title: item.title, series: !!item.episode, art: item.art }, m.data);
+    return Object.assign({ key: item.key, title: item.title, series: !!item.episode, wholeSeason: item.season, art: item.art }, m.data);
   }
 
   /* The line under the button and the sheet's row both say what was read. */
@@ -245,6 +247,7 @@
   }
 
   function heading(item) {
+    if (item.season) return item.season.name;
     var ep = item.episode;
     if (!ep) return 'More';
     return 'E' + ep.number + (ep.title ? ' · ' + ep.title : '');
@@ -257,14 +260,16 @@
       id: 'more',
       title: function () { return heading(item); },
       /* The swap goes on without the sheet; the asking after it does not. */
-      closed: function () { follower.close(); },
+      closed: function () { if (!item.season) follower.close(); },
       draw: function (node) {
         var list = el('div', 'play-on__list lp-deeds');
-        list.appendChild(row('i-captions', 'Languages and subtitles', said(m), 'lang', function (b, e) {
+        list.appendChild(row('i-captions', 'Languages and subtitles', item.season ? 'For all its episodes' : said(m), 'lang', function (b, e) {
           /* The chooser takes the sheet's place, and hands the focus back to what opened the sheet. */
           T.sheet.close();
           langs(item, opener, e.detail === 0);
         }));
+        node.appendChild(list);
+        if (item.season) return;
         var copy = row('i-rotate-right', 'It won’t play properly', m.swap ? m.swap.short + percent(item, m.swap) : 'Get another copy', 'copy', function () {
           T.sheet.push(copyView(m));
         });
@@ -275,11 +280,10 @@
           file.setAttribute('data-opens', 'file');
           list.appendChild(file);
         }
-        node.appendChild(list);
       }
     }, opener);
     read(m);
-    follow(m);
+    if (!item.season) follow(m);
   }
 
   T.more = { open: open, line: line, langs: langs };

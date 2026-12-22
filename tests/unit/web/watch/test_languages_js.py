@@ -82,6 +82,25 @@ def test_another_copy_picked_from_the_others_says_its_own_loss_and_is_the_one_as
     assert [body["index"] for _, body in out["sent"]] == [1]
 
 
+def test_a_season_s_languages_are_got_for_every_episode_of_it() -> None:
+    out = _run("pageSeason")
+    assert "every episode of Season 3" in out["note"][0]
+    # That one episode has them says nothing of the others.
+    assert out["english"] == "get"
+    # The one that has them is passed over; a refusal is said with how far it got.
+    assert out["stopped"]["posted"] == ["/api/watch/languages/42/subtitles"]
+    assert out["stopped"]["said"].startswith("Subtitles are on 2 of 4 episodes. ")
+    assert (out["stopped"]["is"], out["stopped"]["changes"]) == ("get", 1)
+    # The next press goes on with the rest alone.
+    assert out["over"] == {
+        "said": "Subtitles are on every episode.",
+        "is": "here",
+        "posted": ["/api/watch/languages/43/subtitles", "/api/watch/languages/44/subtitles"],
+    }
+    [audio] = out["audio"]
+    assert audio.endswith("scope=season") and out["choice"] == 0
+
+
 def test_subtitles_are_added_once_at_the_press_and_another_match_can_be_taken() -> None:
     out = _run("pageSubtitles")
     assert out["added"]["sent"] == [["subtitles", {"language": "pl", "index": 0}]]

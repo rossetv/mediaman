@@ -385,8 +385,7 @@
     kit().text(title, m.title || 'No name yet');
     title.classList.toggle('is-un', !m.title);
     // Just switched off, by itself or with its season, it says so before the server does.
-    var whole = fetching[String(s.number)];
-    var state = on === false || (whole && !whole.on && m.state === 'looking') ? 'stopped' : m.state;
+    var state = on === false || (stopping(s) && /^(looking|moving)$/.test(m.state)) ? 'stopped' : m.state;
     kit().text(li.querySelector('small'), MM.title.words.episode({ number: m.number, title: m.title, day: m.day, state: state }, s.now || {}, page().now()));
     var tog = li.querySelector('.tog');
     // Of a season that is not fetched there is nothing to switch.
@@ -431,6 +430,22 @@
     var press = fetching[key];
     if (press && press.on === !!read && press.sent) delete fetching[key];
     return fetching[key] ? fetching[key].on : !!read;
+  }
+
+  /* Whether the season was just switched off. What is being put in its place can no longer be stopped. */
+  function stopping(s) {
+    var press = fetching[String(s.number)];
+    var part = (s.now || {}).part;
+    return !!press && !press.on && !(part && part.state === 'almost_ready');
+  }
+
+  /* The season's `now`: of one just switched off, as it will be once that is sent. */
+  function stands(s) {
+    if (!stopping(s)) return s.now;
+    return Object.assign({}, s.now, {
+      part: null, coming: [], asked: false, askable: false, stopped: s.now.all || s.now.out,
+      status: /^(held|partly_held|not_out)$/.test(s.now.status) ? s.now.status : 'not_asked'
+    });
   }
 
   /* Fetch, or stop fetching, a season or one episode of it. Off waits out its Undo before it is sent. */
@@ -548,13 +563,20 @@
       acts.push('keep');
       if (!kept) acts.push('delete');
     }
+    var held = here && (at(s.number).data || {}).episodes || [];
+    if (held.length) acts.push('more');
     if (acts.length) {
       parts.push(['acts', function () { return el('span', 'st__acts'); }, function (span) {
         kit().keyed(span, acts, String, function (act) {
+          if (act === 'more') return pressable(el('button', 'ep-more', MM.dom.icon('i-ellipsis'), { type: 'button', 'aria-haspopup': 'dialog', 'aria-label': 'More for ' + s.name }));
           var b = pressable(el('button', 'yo-mini st-b', [el('span', 'st-b__ico'), el('span')], { type: 'button' }));
           if (act === 'delete') b.setAttribute('data-bad', '');
           return b;
         }, function (b, act) {
+          if (act === 'more') {
+            b.press = function () { languages(s, held, b); };
+            return;
+          }
           var busy = act === 'look' && looking[s.number] === true;
           var face = {
             look: [busy ? 'Looking…' : 'Look now', 'i-magnifying-glass'],
@@ -586,6 +608,15 @@
     box.hidden = !parts.length;
   }
 
+  /* What the season's audio and subtitles are is read from the episode that plays next. */
+  function languages(s, held, opener) {
+    var next = held.filter(function (e) { return !e.watched; })[0] || held[0];
+    MM.title.more.open({
+      key: next.key, title: page().data().title, episode: { number: next.number, title: next.title }, art: core().safePath(next.thumb_url) || undefined,
+      season: { name: s.name, keys: held.map(function (e) { return e.key; }) }
+    }, opener);
+  }
+
   /* The dialogs say their own refusals and read the page again after a change. */
   function keep(s, row, opener) {
     window.MMWatch.admin.keepShow(row.id, page().data().title, null, s.number, opener);
@@ -595,5 +626,5 @@
     window.MMWatch.admin.deleteSeasons(page().data().library_ref.slice('show-'.length), page().data().title, [{ id: row.id, number: s.number }], opener);
   }
 
-  MM.title.episodes = { draw: draw, reset: reset, stale: stale, show: show };
+  MM.title.episodes = { draw: draw, reset: reset, stale: stale, show: show, stands: stands };
 })();

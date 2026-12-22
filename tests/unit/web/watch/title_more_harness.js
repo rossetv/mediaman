@@ -21,6 +21,7 @@ function page({ gets }) {
   let state = 0;
   let subtitles = [];
   let host = null;
+  let given = null;
   const ctx = {
     document: doc, Promise, Array, Object, String, Math, Date: { now: () => clock }, encodeURIComponent,
     setTimeout: (fn) => timers.push(fn), clearTimeout: (id) => { timers[id - 1] = null; },
@@ -43,7 +44,7 @@ function page({ gets }) {
     fadeEnds() {}, nameIn: (c) => c, langWords: () => 'English',
     create: (opts) => {
       host = opts;
-      return { set() {}, close() {}, openLanguages: (by) => log.push(by === opener ? 'chooser by the opener' : 'chooser') };
+      return { set: (state) => { given = state; }, close() {}, openLanguages: (by) => log.push(by === opener ? 'chooser by the opener' : 'chooser') };
     },
   };
   let stack = [];
@@ -68,6 +69,8 @@ function page({ gets }) {
   const press = (b) => b.listeners.click.forEach((fn) => fn({ stopPropagation() {}, detail: 1 }));
   return {
     log, press, rows, pane,
+    given: () => given,
+    openSeason: async () => { ctx.MM.title.more.open({ key: '42', title: 'Harbour Lights', episode: { number: 1, title: '' }, season: { name: 'Season 3', keys: ['42', '43'] } }, opener); await settle(); },
     open: async () => { ctx.MM.title.more.open({ key: '42', title: 'Quarry', episode: null }, opener); await settle(); },
     wait: () => { clock += 1000; },
     shut: close,
@@ -124,6 +127,16 @@ const scenarios = {
     await p.open();
     p.press(p.rows()[1]);
     return { said: p.words(), pressable: !!p.button() };
+  },
+
+  /* A season's: its languages alone, and the chooser told of every episode. */
+  async season() {
+    const p = page({ gets: [at(null)] });
+    await p.openSeason();
+    const rows = p.rows().map((r) => r.querySelector('b').textContent);
+    p.press(p.rows()[0]);
+    await settle();
+    return { rows, asked: p.log.filter((x) => x === 'asked').length, log: p.log, given: p.given().wholeSeason };
   },
 
   async languages() {

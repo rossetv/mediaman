@@ -78,6 +78,13 @@ def test_a_switch_off_is_said_by_its_episodes_at_once_and_undo_gives_the_switch_
         "said": ["Not fetched", "Not fetched"],
         "focused": ["sl-3", "Fetch Season 3"],
     }
+    partly, none, landing = out["rows"]
+    assert partly == [
+        "6 of 10 here · The rest isn’t fetched",
+        "6 of 10 here · The rest is looked for",
+    ]
+    assert none == ["10 episodes", "Looking for a copy"]
+    assert landing == ["Nearly there", "Nearly there"], "it can no longer be stopped"
     assert out["episode"]["focused"] == ["sl-3", "Fetch episode 2"]
 
 
@@ -140,13 +147,19 @@ def test_on_again_is_sent_only_after_the_off_that_was_waiting():
 
 def test_an_admin_looks_now_keeps_and_deletes_a_season_and_a_kept_one_offers_no_delete():
     out = _run("tools")
-    assert out["offered"] == ["Look now", "Keep", "Delete"]
+    assert out["offered"] == ["Look now", "Keep", "Delete", ""]
     assert out["looking"] == "Looking…"
     assert out["sent"] == ["/api/watch/manage/show-1234/search", {"season": 3}]
     assert out["said"] == "Nothing is missing."
     assert out["keep"] == [["4403", "Harbour Lights", None, 3]]
     assert out["remove"] == [["1234", "Harbour Lights", [{"id": "4403", "number": 3}]]]
-    assert out["kept"] == ["Look now", "Kept"]
+    assert out["kept"] == ["Look now", "Kept", ""]
+
+
+def test_a_season_s_more_stands_for_all_its_episodes_here():
+    [item] = _run("tools")["more"]
+    assert item["season"] == {"name": "Season 3", "keys": ["7001"]}
+    assert (item["key"], item["episode"]["number"]) == ("7001", 1)
 
 
 def test_look_now_on_a_downloading_season_says_at_once_that_it_is_downloading():

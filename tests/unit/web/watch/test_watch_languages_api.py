@@ -274,6 +274,18 @@ def test_a_copy_asked_for_shows_its_progress_then_says_when_it_came_without_the_
     assert [(c["language"], c["status"]) for c in copies] == [("en", "lacks")]
 
 
+def test_a_search_for_subtitles_says_whether_the_title_has_some(alice, monkeypatch):
+    signs = '<Stream id="14" streamType="3" languageCode="{}" codec="srt"{}/>'
+    streams = signs.format("eng", "") + signs.format("por", ' forced="1"')
+    monkeypatch.setitem(ENGLISH, "201", streams)
+
+    def has(language):
+        url = f"/api/watch/languages/201/subtitles?language={language}"
+        return alice.get(url).json()["has"]
+
+    assert (has("en"), has("pt")) == (True, False)
+
+
 def test_subtitles_added_are_only_those_the_person_s_search_found(alice, bob, manager):
     assert alice.get("/api/watch/languages/201/subtitles?language=pt").status_code == 200
 

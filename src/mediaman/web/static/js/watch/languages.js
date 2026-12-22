@@ -1097,7 +1097,8 @@
     var led = {};        // by view: the press that led deeper from it, which has the focus on the way out
 
     function here(kind, code) {
-      if (kind === 'subs') return !!onTitle('subs', code) || (subsAsked[code] || {}).state === 'added';
+      // One episode's subtitles say nothing of the rest of its season.
+      if (kind === 'subs') return (!st().wholeSeason && !!onTitle('subs', code)) || (subsAsked[code] || {}).state === 'added';
       return !!onTitle('audio', code) || ((info && info.have && info.have.languages) || []).indexOf(code) >= 0;
     }
     function copyFor(code) { return copies().filter(function (c) { return c.language === code; })[0] || null; }
@@ -1121,11 +1122,11 @@
 
     function sayOf(code) {
       var s = subsAsked[code];
-      if (s && s.state === 'find') return 'Looking for subtitles…';
+      if (s && s.state === 'find') return 'Looking for subtitles…' + (s.of ? ' ' + s.at + ' of ' + s.of : '');
+      if (s && s.why) return s.why;
       if (s && s.state === 'added') return 'Subtitles added. Pick them in the player.';
       if (s && s.state === 'pending') return 'Plex is still adding them. They’ll be in the menu next time it opens.';
       if (s && s.state === 'none') return 'No subtitles found right now';
-      if (s && s.state === 'bad') return s.why;
       var c = copyFor(code);
       var name = shortName(code);
       if (!c) return landed[code] ? 'The copy with ' + name + ' audio is in' : '';
@@ -1267,7 +1268,7 @@
         if (!group.parentNode) {
           body.textContent = '';
           body.appendChild(group);
-          body.appendChild(el('p', 'lp-note', 'What you add is there for everyone.'));
+          body.appendChild(el('p', 'lp-note', 'What you add is there for everyone' + (st().wholeSeason ? ', on every episode of ' + st().wholeSeason.name : '') + '.'));
         }
         var codes = rowCodes();
         paintRows(group, codes, other, 'page', said);
@@ -1363,6 +1364,41 @@
       return MM.api.get(base + '/subtitles?language=' + encodeURIComponent(code)).then(function (data) { return data.found || []; });
     }
 
+    /* The best match for each episode of the season, one after another. An episode that has them is
+       passed over, and what a refusal stopped goes on from there at the next press. */
+    function getSeasonSubs(code) {
+      var keys = st().wholeSeason.keys;
+      var has = (subsAsked[code] || {}).has || {};
+      var asked = subsAsked[code] = { state: 'find', found: [], at: 0, of: keys.length, has: has };
+      function count() { return keys.filter(function (k) { return has[k]; }).length; }
+      function one(k) {
+        var of = '/api/watch/languages/' + encodeURIComponent(k) + '/subtitles';
+        return MM.api.get(of + '?language=' + encodeURIComponent(code)).then(function (data) {
+          if (data.has) return true;
+          return (data.found || []).length ? MM.api.post(of, { language: code, index: 0 }).then(function () { return true; }) : false;
+        }).then(function (is) { if (is) has[k] = true; });
+      }
+      function next(i) {
+        if (i === keys.length) return null;
+        asked.at = i + 1;
+        redraw();
+        return (has[keys[i]] ? Promise.resolve() : one(keys[i])).then(function () { return next(i + 1); });
+      }
+      Promise.resolve().then(function () { return next(0); }).then(function () {
+        var n = count();
+        asked.state = n === keys.length ? 'added' : 'none';
+        asked.why = n === keys.length ? 'Subtitles are on every episode.'
+          : n ? 'Subtitles are on ' + n + ' of ' + keys.length + ' episodes. None found for the rest right now.' : '';
+      }, function (err) {
+        var n = count();
+        asked.state = 'bad';
+        asked.why = (n ? 'Subtitles are on ' + n + ' of ' + keys.length + ' episodes. ' : '') + subsFailed(err);
+      }).then(function () {
+        if (has[key]) ctx.changed();
+        redraw();
+      });
+    }
+
     function addSubs(code, asked, index) {
       return MM.api.post(base + '/subtitles', { language: code, index: index }).then(function (data) {
         asked.at = index;
@@ -1372,6 +1408,7 @@
     }
 
     function getSubs(code) {
+      if (st().wholeSeason) { getSeasonSubs(code); return; }
       var asked = subsAsked[code] = { state: 'find', found: [], at: 0 };
       redraw();
       findSubs(code).then(function (found) {
@@ -1471,7 +1508,7 @@
       var name = shortName(code);
       v.appendChild(head(name + ' audio', 'Back to languages'));
       var segEl = null;
-      if (scope !== 'movie') {
+      if (scope !== 'movie' && !st().wholeSeason) {
         segEl = seg(scope, function (to) {
           if (to === scope) return;
           scope = to;

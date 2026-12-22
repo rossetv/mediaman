@@ -119,7 +119,7 @@
 
   function words(s) {
     var now = page().now();
-    if (s.now) return MM.title.words.season(s.now, page().admin, now, s);
+    if (s.now) return MM.title.words.season(episodes().stands(s), page().admin, now, s);
     // Before `now` is read, or of a season it does not know: what the title's answer holds.
     return { mark: s.key ? 'here' : 'off', pct: null, text: '', bad: false, press: null };
   }

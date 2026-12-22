@@ -70,7 +70,7 @@ const HOUSE = {
   have: { languages: ['en', 'fr'] }, copies: [], season: null,
 };
 
-function titlePage({ info = HOUSE, found = {}, asked = {} } = {}) {
+function titlePage({ info = HOUSE, found = {}, asked = {}, season = null } = {}) {
   const doc = makeDocument();
   const host = doc.body.appendChild(doc.createElement('div'));
   let clock = 1000000;
@@ -83,16 +83,19 @@ function titlePage({ info = HOUSE, found = {}, asked = {} } = {}) {
   vm.runInContext(fs.readFileSync(path.join(JS, 'core/dom.js'), 'utf8'), ctx);
   const sent = [];
   const searched = [];
+  const posted = [];
   const answer = (from, url) => {
     const one = Object.keys(from).find((part) => url.includes(part));
-    return one ? from[one] : null;
+    const said = one ? from[one] : null;
+    return typeof said === 'function' ? said() : said;
   };
   ctx.MM.api = {
     get(url) {
       searched.push(url);
-      return Promise.resolve(answer(found, url) || info);
+      const said = answer(found, url) || info;
+      return said instanceof Error ? Promise.reject(said) : Promise.resolve(said);
     },
-    post(url, body) { sent.push([url.split('/').pop(), { ...body }]); return Promise.resolve(answer(asked, url)); },
+    post(url, body) { sent.push([url.split('/').pop(), { ...body }]); posted.push(url); return Promise.resolve(answer(asked, url)); },
     messageOf: (err, fallback) => fallback,
   };
   ctx.MM.tracks = { fadeEnds() {}, langWords: (c) => c, nameIn: (c) => c };
@@ -102,14 +105,14 @@ function titlePage({ info = HOUSE, found = {}, asked = {} } = {}) {
   const show = () => { host.textContent = ''; host.appendChild(stack[stack.length - 1].el); };
   const langs = ctx.MM.languages.create({
     key: '42',
-    state: () => ({ audio_tracks: [{ language: 'en' }, { language: 'fr' }], subtitle_tracks: [{ language: 'en', id: '1' }] }),
+    state: () => ({ series: !!season, wholeSeason: season, audio_tracks: [{ language: 'en' }, { language: 'fr' }], subtitle_tracks: [{ language: 'en', id: '1' }] }),
     push: (v) => { stack.push(v); show(); },
     back: () => { stack.pop(); const v = stack[stack.length - 1]; stack[stack.length - 1] = v.remake ? v.remake() : v; show(); },
     settle: (fn) => fn(), fit() {}, isOpen: () => true, busy: () => false, home() {}, close() {},
     changed: () => { changed++; },
   });
   const p = {
-    host, sent, searched,
+    host, sent, searched, posted,
     changes: () => changed,
     wait: () => { clock += 1000; },
     open: async () => { stack.push(langs.pageView()); show(); await settle(); },
@@ -182,6 +185,34 @@ const scenarios = {
     press(p.host.querySelectorAll('.lp-opt')[1]);
     await settle();
     return { added, sent: p.sent, searches: p.searched.filter((u) => u.includes('/subtitles?')).length };
+  },
+
+  /* Of a season: one episode has them, one is given them, one has none to give; then a refusal half way,
+     from which the next press goes on. */
+  async pageSeason() {
+    const season = { name: 'Season 3', keys: ['41', '42', '43', '44'] };
+    let full = false;
+    const some = { found: [{ file: 'a.srt', provider: 'Example Subs' }] };
+    const p = titlePage({
+      season, info: { ...HOUSE, season: 3 }, asked: { '/subtitles': { subtitle: '99' } },
+      found: {
+        '/41/subtitles?': { found: [], has: true }, '/42/subtitles?': some, '/43/subtitles?': () => (full ? some : { found: [] }),
+        '/44/subtitles?': () => (full ? some : Object.assign(new Error('many'), { status: 429 })), '/audio?': { found: COPIES },
+      },
+    });
+    await p.open();
+    const note = p.text('.lp-note');
+    const english = p.button('en', 'subs').getAttribute('data-is');
+    press(p.button('pl', 'subs'));
+    await settle();
+    const stopped = { said: p.said('pl'), is: p.button('pl', 'subs').getAttribute('data-is'), posted: p.posted.slice(), changes: p.changes() };
+    full = true;
+    press(p.button('pl', 'subs'));
+    await settle();
+    const over = { said: p.said('pl'), is: p.button('pl', 'subs').getAttribute('data-is'), posted: p.posted.slice(stopped.posted.length) };
+    press(p.button('pl', 'audio'));
+    await settle();
+    return { note, english, stopped, over, audio: p.searched.filter((u) => u.includes('/audio?')), choice: p.host.querySelectorAll('[data-scope]').length };
   },
 
   /* None found: nothing is added, and the press is there to try again. */
