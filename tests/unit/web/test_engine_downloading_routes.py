@@ -57,6 +57,8 @@ class StandIns:
         self.broken: BaseException | None = None
         #: Set to make NZBGet's settings come back as this text.
         self.garbled: str | None = None
+        #: The kind of search each indexer was asked for.
+        self.searched: list[str] = []
         #: Hosts of indexers that refuse their key, and of those that never answer.
         self.refusing: set[str] = set()
         self.hanging: set[str] = set()
@@ -72,6 +74,8 @@ class StandIns:
         if host in self.refusing:
             said = f'<error code="100" description="bad key {kwargs["params"]["apikey"]}"/>'
         else:
+            if kwargs["params"]["t"] != "caps":
+                self.searched.append(kwargs["params"]["t"])
             said = CAPS if kwargs["params"]["t"] == "caps" else EMPTY
         response = self._response(content=said.encode())
         # A request with a deadline reads the socket itself.
@@ -447,6 +451,17 @@ def test_a_check_keeps_a_refusal_as_a_search_would(api, working, net, conn):
     assert body["indexers"][0]["state"] == "indexer_key"
     kept = config_store.get_indexer_status(conn, working["indexer"])
     assert (kept["last_failure_reason"], kept["query_count"]) == ("credentials refused", 1)
+
+
+@pytest.mark.parametrize(
+    ("categories", "kind"), [([2000, 2040], "movie"), ([2000, 5000], "tvsearch"), ([], "tvsearch")]
+)
+def test_a_check_searches_an_indexer_for_the_kind_its_categories_are(
+    api, working, conn, secret_key, net, categories, kind
+):
+    config_store.update_indexer(conn, secret_key, working["indexer"], categories=categories)
+    _check(api, what="indexer", id=working["indexer"])
+    assert net.searched == [kind]
 
 
 def test_a_passed_check_ends_the_rest_and_keeps_the_days_counts(api, working, conn):

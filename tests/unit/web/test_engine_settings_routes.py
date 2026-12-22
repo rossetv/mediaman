@@ -12,8 +12,6 @@ from mediaman.domain.engine import config_store
 from mediaman.domain.engine.clients import checks as client_checks
 from mediaman.domain.engine.clients import nzbget
 from mediaman.domain.engine.clients.base import ClientCategory
-from mediaman.domain.engine.indexers import check as indexer_check
-from mediaman.domain.engine.indexers.check import IndexerCheck
 from mediaman.domain.mail import indexer_expiry
 from mediaman.web.routes.settings import engine_clients, engine_indexers
 from tests.unit.domain.engine.clients.test_checks import StubNzbget
@@ -206,46 +204,6 @@ def test_an_indexer_can_be_removed_once(client):
     assert client.get("/api/engine/indexers").json()["indexers"] == []
     assert client.delete(url).status_code == 404
     assert client.put(url, json={"priority": 3}).status_code == 404
-
-
-def test_the_indexer_test_uses_the_stored_key_and_never_returns_it(client, monkeypatch):
-    seen = {}
-
-    def fake(config, categories, **_):
-        seen.update(key=config.api_key, url=config.base_url, categories=categories)
-        return IndexerCheck(True, "The indexer answered a test search and accepted the key.")
-
-    monkeypatch.setattr(indexer_check, "check_indexer", fake)
-    indexer_id = _new_indexer(client, categories=[5040]).json()["indexer"]["id"]
-    resp = client.post(f"/api/engine/indexers/{indexer_id}/test")
-    assert resp.json()["ok"] is True
-    assert seen == {"key": KEY, "url": "https://idx.example", "categories": [5040]}
-    assert KEY not in resp.text
-
-
-def test_a_failed_indexer_test_reports_the_message_with_ok_false(client, monkeypatch):
-    monkeypatch.setattr(
-        indexer_check, "check_indexer", lambda *a, **_: IndexerCheck(False, "The key was refused.")
-    )
-    indexer_id = _new_indexer(client).json()["indexer"]["id"]
-    body = client.post(f"/api/engine/indexers/{indexer_id}/test").json()
-    assert (body["ok"], body["message"]) == (False, "The key was refused.")
-    assert client.post("/api/engine/indexers/999/test").status_code == 404
-
-
-def test_an_indexer_test_with_a_key_sealed_under_another_secret_asks_for_it_again(client, conn):
-    config_store.add_indexer(
-        conn,
-        OTHER_SECRET,
-        name="Old",
-        base_url="https://old.example",
-        api_key=KEY,
-        now=NOW,
-    )
-    resp = client.post("/api/engine/indexers/1/test")
-    assert resp.status_code == 200
-    assert resp.json()["ok"] is False
-    assert "enter it again" in resp.json()["message"]
 
 
 # --- download clients ---

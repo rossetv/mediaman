@@ -628,11 +628,16 @@ def _to_ask(
 
 def _ask_indexer(slot: IndexerSlot, categories: list[int]) -> IndexerOutcome:
     """One small search, its failure told as the engine's own searches tell theirs."""
-    from mediaman.domain.engine.indexers.check import QUERY, search_kind
+    from mediaman.domain.engine.indexers.newznab import SearchKind
     from mediaman.domain.engine.indexers.search import SearchRequest, search_many
 
+    # Films when every category is a film one, else TV.
+    films = bool(categories) and all(2000 <= category < 3000 for category in categories)
     asked = SearchRequest(
-        search_kind(categories), query=QUERY, categories=categories or None, limit=1
+        SearchKind.MOVIE if films else SearchKind.TV,
+        query="test",
+        categories=categories or None,
+        limit=1,
     )
     return search_many(
         [slot],

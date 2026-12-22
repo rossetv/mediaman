@@ -1,4 +1,4 @@
-"""Admin JSON routes for the engine's Newznab indexers: list, add, change, remove and test.
+"""Admin JSON routes for the engine's Newznab indexers: list, add, change and remove.
 
 An indexer's api key is never sent back: a row carries ``has_key`` only. A change that
 leaves the key out, or sends it empty, keeps the stored one. Every route is absent while
@@ -19,13 +19,11 @@ from starlette.responses import Response
 
 from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.platform.db import get_db
-from mediaman.platform.rate_limit.instances import SETTINGS_TEST_LIMITER, SETTINGS_WRITE_LIMITER
+from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER
 from mediaman.shared.time import now_iso
 from mediaman.web.cookies import read_session_token
 from mediaman.web.responses import not_found, respond_err, respond_ok
 from mediaman.web.routes.settings.engine_common import (
-    KEY_UNREADABLE,
-    KEY_UNREADABLE_WORDS,
     Name,
     Secret,
     Url,
@@ -276,47 +274,6 @@ def delete_indexer(
     logger.info("engine.indexer_removed id=%d", indexer_id)
     indexers_changed(request)
     return respond_ok()
-
-
-@router.post("/{indexer_id}/test")
-def try_indexer(
-    indexer_id: int, request: Request, admin: str = Depends(get_current_admin)
-) -> Response:
-    """Try the saved indexer: its capabilities and one small search.
-
-    ``{"ok": true, "message": "..."}`` on success; ``{"ok": false, "error": "test_failed",
-    "message": "..."}`` with status 200 when the indexer cannot be used. The message never
-    holds the key or an address.
-    """
-    from mediaman.domain.engine import config_store
-    from mediaman.domain.engine.indexers.check import check_indexer
-    from mediaman.domain.engine.indexers.newznab import NewznabConfig
-
-    conn = get_db()
-    refused = throttled(SETTINGS_TEST_LIMITER, admin, "Too many tests.")
-    if refused is not None:
-        return refused
-    try:
-        row = config_store.get_indexer(
-            conn, request.app.state.config.secret_key, indexer_id, with_secret=True
-        )
-    except KEY_UNREADABLE:
-        logger.warning("the saved key of indexer %d could not be opened", indexer_id)
-        return respond_err("test_failed", status=200, message=KEY_UNREADABLE_WORDS)
-    if row is None:
-        return not_found()
-    config = NewznabConfig(
-        base_url=row["base_url"],
-        api_key=row["api_key"] or "",
-        name=row["name"],
-        id=row["id"],
-        api_path=row["api_path"],
-    )
-    worked = config_store.indexer_has_answered(conn, indexer_id)
-    result = check_indexer(config, row["categories"], worked=worked)
-    if result.ok:
-        return respond_ok({"message": result.message})
-    return respond_err("test_failed", status=200, message=result.message)
 
 
 def _bad(message: str) -> JSONResponse:
