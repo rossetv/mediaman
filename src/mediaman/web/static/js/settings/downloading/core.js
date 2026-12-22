@@ -43,13 +43,40 @@
   var D = MM.settings.downloading = frame.page;
   var bar = frame.bar;
 
+  // A folder still being checked is asked about again until it answers, for about a minute.
+  var AGAIN_MS = 4000;
+  var AGAIN_TIMES = 15;
+  var again = null; // the timer of the next such ask
+  var asked = 0;
+
   var reads = 0; // what was asked or answered last is what shows
   var draft = null; // the open view's: {v, read, save, was, saving}
 
   /* ── Reading and sending ── */
 
   // What is said of downloading outside this section follows the read (summary.js).
-  function told() { document.dispatchEvent(new CustomEvent('mm:downloading-read')); }
+  function told() {
+    document.dispatchEvent(new CustomEvent('mm:downloading-read'));
+    lookAgain();
+  }
+
+  function onShow() { return !document.hidden && MM.you.shown('settings'); }
+
+  function askAgain() {
+    again = null;
+    if (!onShow()) return;
+    asked += 1;
+    load();
+  }
+
+  function lookAgain() {
+    clearTimeout(again);
+    again = null;
+    var checking = !!D.data && (D.data.problems || []).some(function (p) { return p.code === 'folder_checking'; });
+    if (!checking) asked = 0;
+    if (!checking || asked >= AGAIN_TIMES || !onShow()) return;
+    again = setTimeout(MM.api.poll ? MM.api.poll(askAgain) : askAgain, AGAIN_MS);
+  }
 
   function paint(data) {
     reads += 1;
@@ -161,8 +188,13 @@
     // After the frame's own listener: a view that was stepped from takes its draft with it.
     document.addEventListener('mm:you-shown', function (e) {
       var d = e.detail || {};
-      if (draft && d.group === 'settings' && d.view !== draft.v.path) drop();
+      if (d.group !== 'settings') return;
+      if (draft && d.view !== draft.v.path) drop();
+      // Each visit has its own minute.
+      asked = 0;
+      lookAgain();
     });
+    document.addEventListener('visibilitychange', lookAgain);
   }
 
   Object.assign(D, {

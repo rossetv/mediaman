@@ -52,7 +52,9 @@ function page(answer, card) {
     document: doc, console, Promise, URL,
     CustomEvent: class { constructor(type) { this.type = type; } },
     matchMedia: () => ({ matches: false }),
+    setTimeout: () => 0, clearTimeout() {},
     MM: {
+      you: { shown: () => true },
       api: { get: (url) => { gets.push(url); const got = answer(); return got ? Promise.resolve(got) : Promise.reject({ status: 500 }); } },
       settings: { integrations: { stand: (service, name, tone, word) => { stood[service] = tone && [name, tone, word]; } } },
     },

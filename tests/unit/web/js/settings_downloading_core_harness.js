@@ -44,10 +44,21 @@ async function page(answers = {}) {
     if (answer && answer.then) return answer;
     return answer && answer.status >= 400 ? Promise.reject(answer) : Promise.resolve(answer);
   };
+  const timers = new Map();
+  let last = 0;
+  // Runs what is waiting for its time, and says how long that was.
+  const tick = async () => {
+    const due = [...timers.values()];
+    timers.clear();
+    due.forEach(([fn]) => fn());
+    await settle();
+    return due.reduce((ms, [, wait]) => ms + wait, 0);
+  };
   const ctx = {
     document: doc, console, Promise,
     CustomEvent: class { constructor(type) { this.type = type; } },
-    setTimeout: (fn, ms) => { if (!ms) fn(); return 0; }, clearTimeout() {},
+    setTimeout: (fn, ms) => { if (!ms) { fn(); return 0; } timers.set(++last, [fn, ms]); return last; },
+    clearTimeout: (id) => { timers.delete(id); },
     matchMedia: () => ({ matches: false }),
     requestAnimationFrame: (fn) => fn(),
     UIFeedback: { error: (m) => toasts.push(m), confirm: () => Promise.resolve(true) },
@@ -86,7 +97,7 @@ async function page(answers = {}) {
   const shown = async (to) => { doc.dispatchEvent({ type: 'mm:you-shown', detail: { group: 'settings', view: to } }); await settle(); };
   const input = () => doc.querySelector('input');
   return {
-    D, ctx, sent, toasts, stepped, shown, input,
+    D, ctx, sent, toasts, stepped, shown, input, tick,
     open: () => shown(NZBGET),
     type: async (value) => { input().value = value; fire(doc, input(), 'input'); await settle(); },
     bar: () => (bar.classList.contains('on') ? [bar.querySelector('.sb-msg').textContent, bar.querySelector('.stx-save__note').textContent] : null),
@@ -201,6 +212,31 @@ const scenarios = {
     slow.answer(read('http://old.example'));
     await settle();
     return p.D.data.url;
+  },
+
+  async stillChecking() {
+    const checking = { ok: true, problems: [{ code: 'folder_checking' }] };
+    let answer = checking;
+    const p = await page({ [READ]: () => answer });
+    const asked = () => p.sent.filter((key) => key === READ).length;
+    const ticks = async (n) => { let ms = 0; for (let i = 0; i < n; i++) ms += await p.tick(); return ms; };
+    await p.shown('settings/downloading');
+    await ticks(2);
+    const out = { onShow: asked() };
+    p.ctx.document.hidden = true;
+    await ticks(3);
+    out.hidden = asked();
+    p.ctx.document.hidden = false;
+    answer = read('http://one.example');
+    p.ctx.document.dispatchEvent({ type: 'visibilitychange' });
+    await ticks(3);
+    out.answered = asked();
+    answer = checking;
+    await p.D.reload();
+    const before = asked();
+    out.waited = await ticks(100);
+    out.again = asked() - before;
+    return out;
   },
 
   async beforeTheFirstRead() {

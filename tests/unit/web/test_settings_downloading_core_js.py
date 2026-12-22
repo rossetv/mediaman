@@ -91,3 +91,15 @@ def test_a_step_within_settings_throws_away_only_downloading_s_edits_and_leaving
         "thrown": ["downloading", "general", "files"],
     }
     assert got["generalAlone"] is False
+
+
+def test_a_folder_still_being_checked_is_asked_about_until_it_answers_or_a_minute_is_up() -> None:
+    seen = _run("stillChecking")
+
+    # Asked again while on show, not while the page is hidden, and no more once answered.
+    assert seen["onShow"] == 3
+    assert seen["hidden"] == 3
+    assert seen["answered"] == 4
+    # Never answered: every few seconds, given up after about a minute.
+    assert 45_000 <= seen["waited"] <= 75_000
+    assert 2_000 <= seen["waited"] / seen["again"] <= 10_000
