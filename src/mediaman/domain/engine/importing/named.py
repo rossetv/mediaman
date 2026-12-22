@@ -1,0 +1,288 @@
+"""What a file's own name says of the title it holds, against the title asked for.
+
+A name speaks only when it is plain: a file that is scrambled, abbreviated or cut short says
+nothing, and nor does one that merely adds words to the title or leaves some out. It is another
+title's when both have readable words the other lacks, and a film's too when it is another part of
+a series, or its year is not the film's.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from difflib import SequenceMatcher
+from enum import Enum, auto
+
+from mediaman.domain.engine.decide.whose import (
+    _common,
+    _folded,
+    _tag,
+    _title_keys,
+    _titled,
+    _words,
+)
+from mediaman.domain.engine.release.parse_movie import parse_movie
+from mediaman.domain.engine.release.parse_tv import ParsedSeries
+
+_NUMBER_WORDS = ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
+_ROMAN = (
+    "i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x",
+    "xi", "xii", "xiii", "xiv", "xv", "xvi", "xvii", "xviii", "xix", "xx",
+)  # fmt: skip
+#: The highest number taken for a film's place in a series.
+_LAST_PART = len(_ROMAN)
+_PART_WORDS = frozenset({"chapter", "episode", "part", "pt", "vol", "volume"})
+#: Words that name a cut of a film, not the film.
+_CUTS = frozenset(
+    {
+        "anniversary", "cut", "director", "directors", "edition", "extended", "final", "imax",
+        "remastered", "restored", "special", "theatrical", "ultimate", "uncut", "unrated", "version",
+    }
+)  # fmt: skip
+#: Words that name any video, or an extra beside one.
+_ANY_VIDEO = _PART_WORDS | {
+    "cd", "complete", "deleted", "disc", "disk", "dvd", "extra", "extras", "feature", "featurette",
+    "film", "folder", "full", "interview", "main", "movie", "new", "sample", "scene", "season",
+    "series", "show", "title", "track", "trailer", "untitled", "video",
+}  # fmt: skip
+#: What a release of several films says of itself.
+_PACK = re.compile(
+    r"\b(?:duology|trilogy|quadrilogy|tetralogy|pentalogy|hexalogy|anthology|collection|saga"
+    r"|box[ ._-]?set|(?:19|20)\d\d[ ._]?-[ ._]?(?:19|20)\d\d)\b",
+    re.IGNORECASE,
+)
+#: The number of its place in a folder, before a title.
+_PLACE = re.compile(r"^\d{1,2}[\s._)-]+")
+#: A word as people write one, or a number.
+_WRITTEN = re.compile(r"[a-z]+|[A-Z]+|(?:[A-Z][a-z]+)+|\d+")
+#: Letters no word has side by side.
+_UNSAID = re.compile(
+    r"q(?!u)|[jvz][bcdfgjkmnpqstwx]|x[bdfgjkmnqsvwxz]|[bcdfghjkmpqstwz][jx]"
+    r"|hh|ii|jj|kk|uu|vv|ww|yy|[^aeiouy]{5}"
+)
+#: What consonants a syllable may start with, at the end of a run of them.
+_ONSET = re.compile(
+    r"(?:^[^aeiouy]|[bcfgkp]l|[bcdfgkptw]r|[cgkprstwz]h|[gkps]n|dw|ps|s[ckmpqtvw]|sl|t[sw]|qu"
+    r"|sch|shr|sp[lr]|s[ct]r|thr)$"
+)
+#: How alike two spellings of one word are.
+_ALIKE = 0.75
+
+
+class Named(Enum):
+    NOTHING = auto()
+    #: The very title asked for.
+    OURS = auto()
+    #: That title with words more or fewer, or cut short: it may be ours.
+    LIKE = auto()
+    OTHER = auto()
+    #: Another part of the title asked for.
+    SEQUEL = auto()
+
+
+def number(word: str) -> str | None:
+    """The number *word* writes in figures, words or roman numerals; None for any other."""
+    if word.isdigit():
+        return str(int(word)) if int(word) else None
+    for names in (_NUMBER_WORDS, _ROMAN):
+        if word in names:
+            return str(names.index(word) + 1)
+    return None
+
+
+def is_pack(release: str, titles: Iterable[str]) -> bool:
+    """Whether *release* says it holds several films, by more than one of the film's *titles*."""
+    said = _PACK.search(release.replace("_", " "))
+    return said is not None and not any(_folded(said[0]) in _folded(t) for t in titles)
+
+
+def film_named(
+    path: str, known: Collection[str], years: Collection[int], group: str = ""
+) -> tuple[Named, str]:
+    """What the file at *path* below its download, or else the folders it is in, say of a film
+    of *years* that goes by *known*, and the film they name. *group* posted it."""
+    name, *folders = reversed(path.split("/"))
+    for at, text in enumerate((name.rpartition(".")[0], *folders)):
+        found = parse_movie(f"{text}.mkv")
+        titles, year = [found.title, *found.alternative_titles], found.year
+        if found.unparsed or not year:
+            # A folder with no year may be called anything.
+            if at or not (cut := _before_tags(text)):
+                continue
+            titles, year = [cut], 0
+        elif at and is_pack(text, known):
+            continue
+        titles += [_PLACE.sub("", t) for t in titles]
+        if any(_same(f"{t} {year}", k) for t in titles for k in known):
+            return Named.OURS, ""
+        said = _best(_against(t, k, group, film=True) for t in titles for k in known)
+        if (
+            said in (Named.OURS, Named.LIKE)
+            and year
+            and years
+            and all(abs(year - y) > 1 and str(y) not in text for y in years)
+        ):
+            said = Named.OTHER
+        # A film may go by its number in the series too, and then its year is right.
+        if said is Named.SEQUEL:
+            said = Named.LIKE if year in years else Named.OTHER
+        # One word with no year after it may be anything: a group, a name cut short.
+        if said is Named.OTHER and not year and " " not in titles[0]:
+            continue
+        if said is not Named.NOTHING:
+            return said, f"{titles[0]} ({year})" if year else titles[0]
+    return Named.NOTHING, ""
+
+
+def show_named(title: str, known: Iterable[str], group: str = "") -> Named:
+    """What *title*, which stands before the numbers in a file's name, says of a show that goes
+    by *known*."""
+    return _best(_against(title, k, group) for k in known)
+
+
+def titled_as(
+    parsed: ParsedSeries,
+    titles: Mapping[int, str | None],
+    held: Collection[int],
+    known: Iterable[str],
+) -> int | None:
+    """The episode that alone has the title in the name *parsed*, of a season whose *titles* are
+    by any key; None where that is one of those *held*, or proves nothing."""
+    if any(_common(titles.get(e)) for e in held):
+        return None  # what the episode is called is not known, or could be any one's
+    keys = {e: _title_keys(t) for e, t in titles.items() if not _common(t)}
+    words = _words(parsed.after.removesuffix(f"-{parsed.release_group}"))
+    end = _titled(words, 0, set().union(*keys.values()))
+    said = "".join(folded for _raw, folded in words[:end])
+    if not said or any(_same(said, k) for k in known):
+        return None
+    having = [e for e, own in keys.items() if said in own]
+    return having[0] if len(having) == 1 and having[0] not in held else None
+
+
+def _before_tags(text: str) -> str:
+    """The words of *text* before its first tag."""
+    words = _words(text)
+    end = next((i for i, word in enumerate(words) if _tag(word)), len(words))
+    return " ".join(raw for raw, _folded in words[:end])
+
+
+def _best(said: Iterable[Named | None]) -> Named:
+    found = set(said)
+    order = (Named.OURS, Named.SEQUEL, Named.LIKE, Named.OTHER)
+    return next((n for n in order if n in found), Named.NOTHING)
+
+
+def _same(one: str, other: str) -> bool:
+    return _joined(one) == _joined(other) != ""
+
+
+def _joined(title: str) -> str:
+    return "".join(_numbered([folded for _raw, folded in _words(title)]))
+
+
+def _numbered(words: Sequence[str]) -> list[str]:
+    """*words* with those that write a number in figures. One letter does only at the end, or
+    after "part": elsewhere it is a word of its own, or one of an acronym's."""
+    return [
+        (number(word) if len(word) > 1 or at + 1 == len(words) or before in _PART_WORDS else None)
+        or word
+        for at, (before, word) in enumerate(zip(("", *words), words, strict=False))
+    ]
+
+
+def _against(title: str, known: str, group: str, *, film: bool = False) -> Named | None:
+    """What *title* says of a title that goes by *known*; None for nothing."""
+    called = [folded for _raw, folded in _words(known)]
+    theirs = _numbered(called)
+    written = [
+        (raw, folded)
+        for raw, folded in _words(title)
+        if folded in called
+        or not (folded in _CUTS or folded == _folded(group) or _tag((raw, folded)))
+    ]
+    numbered = _numbered([folded for _raw, folded in written])
+    words = [(raw, word) for (raw, _), word in zip(written, numbered, strict=True)]
+    mine = [word for _raw, word in words]
+    if not mine or not theirs or not "".join(theirs).isascii():
+        return None
+    if "".join(mine) == "".join(theirs):
+        return Named.OURS
+    if film and (part := _part(mine)) and (of := _part(theirs) or ("".join(theirs), 1)):
+        if part == of:
+            return Named.OURS
+        if part[0] == of[0]:
+            return Named.SEQUEL
+    extra = [(raw, word) for raw, word in words if not _explained(word, theirs)]
+    lacking = [word for word in theirs if not _explained(word, mine)]
+    if _abbreviates(title, mine, known) or _shortens(
+        "".join(word for _raw, word in extra), "".join(lacking)
+    ):
+        return Named.LIKE
+    # An article makes a name of one short word.
+    bare = len(re.findall(r"[^\W_]+", title)) == len(_words(title))
+    plain = _plain(extra, alone=len(mine) == 1 and bare)
+    if len(extra) == len(mine) and not plain:
+        return None
+    return Named.OTHER if lacking and plain else Named.LIKE
+
+
+def _part(words: Sequence[str]) -> tuple[str, int] | None:
+    """The series a film's title names and its place in it; None where it ends in no number."""
+    *series, last = words
+    if not last.isdigit() or int(last) > _LAST_PART:
+        return None
+    while series and series[-1] in _PART_WORDS:
+        series.pop()
+    return ("".join(series), int(last)) if series else None
+
+
+def _explained(word: str, others: Sequence[str]) -> bool:
+    """Whether *word* is one of *others*, spelled or spaced otherwise."""
+    if word in others or (len(word) > 4 and word in "".join(others)):
+        return True
+    return len(word) > 3 and any(
+        word.startswith(o) or o.startswith(word) or SequenceMatcher(None, word, o).ratio() >= _ALIKE
+        for o in others
+        if len(o) > 3
+    )
+
+
+def _abbreviates(title: str, words: Sequence[str], known: str) -> bool:
+    """Whether *title* is *known* cut down to some of its letters, a group's name before it or
+    not."""
+    if len(words) != 1 and not (len(words) == 2 and "-" in title):
+        return False
+    whole = "".join(re.findall(r"[^\W_]+", _folded(known)))
+    plain = "".join(folded for _raw, folded in _words(known))
+    return any(_shortens(words[-1], of) for of in (whole, plain))
+
+
+def _shortens(word: str, of: str) -> bool:
+    if not 1 < len(word) < len(of) or word[0] != of[0]:
+        return False
+    letters = iter(of)
+    return all(letter in letters for letter in word)
+
+
+def _plain(words: Sequence[tuple[str, str]], *, alone: bool) -> bool:
+    """Whether *words* are of a title a person would read, and not a scrambled name: one word
+    *alone* must look the more like one."""
+    telling = [(raw, word) for raw, word in words if word not in _ANY_VIDEO]
+    if not all(_WRITTEN.fullmatch(raw) for raw, _word in telling):
+        return False
+    long = [word for _raw, word in telling if len(word) > 2 and not word.isdigit()]
+    readable = [word for word in long if _readable(word)]
+    return len(readable) * 3 > len(long) * 2 and max(map(len, readable)) > (4 if alone else 3)
+
+
+def _readable(word: str) -> bool:
+    """Whether *word* can be said aloud, as letters thrown together mostly cannot."""
+    vowels = sum(letter in "aeiouy" for letter in word)
+    return (
+        vowels * 6 >= len(word)
+        and not _UNSAID.search(word)
+        and all(
+            _ONSET.search(run) for run in re.findall(r"^[^aeiouy]{2,}|[^aeiouy]{4,}(?=.)", word)
+        )
+    )
