@@ -176,12 +176,12 @@
       back(ids);
     }).then(function (got) {
       if (!got) return;
-      var refused = got.left.map(function (left) { return left.episode_id; });
-      sent = sent.concat(ids.filter(function (id) { return refused.indexOf(id) === -1; }));
-      if (!refused.length) return;
+      sent = sent.concat(ids);
+      if (!got.left.length) return;
       got.left.forEach(function (left) { errors.set(left.episode_id, taking(left)); });
-      back(refused);
       window.UIFeedback.error(title[got.left[0].series_id] + ': ' + taking(got.left[0]));
+      // A show a move clashed in was not changed at all: only the server knows what is settled.
+      read();
     }, function (err) {
       var words = wordsOf(err);
       payload.forEach(function (show) { errors.set('show-' + show.series_id, words); });

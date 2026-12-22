@@ -62,7 +62,8 @@ def test_a_number_another_episode_has_is_said_on_its_row_and_nothing_is_taken() 
 def test_an_answer_refused_when_sent_brings_the_episode_back_with_why() -> None:
     got = _run("doubtsRefusedLate")
     assert got["shows"] == ["Harbour Lights", "Tidewater"]
-    assert got["rows"] == 2  # one of each show: the other of the first was settled
+    assert got["rows"] == 3  # a clashing move leaves the whole show, so both of it are asked again
+    assert got["reads"] == 2  # what is settled is the server's to say
     assert got["said"] == ["S2 E7 is another episode’s number too. Each needs its own number."]
     assert got["toldToo"] == 1
 

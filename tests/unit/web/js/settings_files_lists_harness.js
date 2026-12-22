@@ -230,13 +230,18 @@ const scenarios = {
   async doubtsRefusedLate() {
     const list = two();
     let n = 0;
-    const p = await doubts(list, () => (n++ ? { ok: true, settled: 1,
-      left: [{ series_id: 1, episode_id: list[1].episode_id, error: 'taken', number: [2, 7], by: 'another episode' }] }
-      : { ok: true, settled: 2, left: [] }));
+    let reads = 0;
+    const p = await page('settings/files/doubts', {}, {
+      // The clash left the whole show, so the server holds what it held.
+      'GET /api/engine/numbering-review': () => { reads += 1; return { episodes: list }; },
+      ['POST ' + SETTLE]: () => (n++ ? { ok: true, settled: 0,
+        left: [{ series_id: 1, episode_id: list[1].episode_id, error: 'taken', number: [2, 7], by: 'another episode' }] }
+        : { ok: true, settled: 2, left: [] }),
+    });
     await takeGuides(p);
     await p.toastGoes();
     return { shows: shows(p), episodes: p.text('.stxl-show__t small')[0], rows: p.count('li'),
-      said: p.text('.stxl-err').filter(Boolean), toldToo: p.errors.length };
+      said: p.text('.stxl-err').filter(Boolean), toldToo: p.errors.length, reads };
   },
 
   async doubtsNotHeard() {
