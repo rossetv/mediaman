@@ -122,6 +122,15 @@ const scenarios = {
     await settled();
     return { body: seen.body, meanwhile, undone: now() };
   },
+  // No file is on them, so nothing changes for one.
+  async deleteWithNoFiles() {
+    inUse();
+    F.data.stock = [];
+    const seen = asked();
+    F.rules.remove(F.profile(9));
+    await settled();
+    return { body: seen.body };
+  },
   async alreadyGone() {
     const run = async (start, status) => {
       inUse();

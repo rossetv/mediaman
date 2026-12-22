@@ -650,7 +650,7 @@
     });
     var short = F.effect.short(result, rootOf, null);
     if (short) short.name = 'the disk for ' + F.libraryName(short.library);
-    return F.effect.say(result, profile.kind === 'movie' ? 'film' : 'episode', short).replace(/<[^>]+>/g, '');
+    return F.effect.say(result, profile.kind === 'movie' ? 'film' : 'episode', short, true).replace(/<[^>]+>/g, '');
   }
 
   /* Takes out of the draft what was changed about rules that are to be deleted, so that no save

@@ -128,6 +128,13 @@ def test_a_library_s_rules_go_by_its_name_and_none_it_left_is_listed() -> None:
     assert got["titles"] == ["Shows", "Small", "HD - 720p"]
 
 
+def test_the_delete_box_points_at_no_rules_it_has_not_named() -> None:
+    body = _run("deleteWithNoFiles")["body"]
+
+    assert "1 title follows its library" in body and "Nothing you have is deleted." in body
+    assert "New copies follow this" not in body
+
+
 def test_a_library_that_leaves_shared_rules_takes_its_change_along_and_not_to_the_others() -> None:
     got = _run("leftShared")
 
