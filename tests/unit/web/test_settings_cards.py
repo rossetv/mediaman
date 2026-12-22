@@ -326,7 +326,7 @@ def _overview_saved(settings: dict[str, str]):
 
 def test_the_overview_says_once_that_every_service_is_connected() -> None:
     out = _overview(dict.fromkeys(SERVICES, "ok"))
-    assert out["summary"] == "All 9 services connected"
+    assert out["summary"] == "All 6 services connected"
     assert all(
         t["word"] is None and t["name"] == "Connected" and not t["bad"]
         for t in out["tiles"].values()
