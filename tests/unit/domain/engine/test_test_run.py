@@ -791,25 +791,74 @@ def test_a_refused_login_is_said_and_not_told_as_nzbget_not_answering(download, 
     assert run.status()["code"] == "other"
 
 
-def test_a_job_nzbget_would_not_give_up_is_removed_once_it_answers_again(
-    download, work, monkeypatch
-):
-    monkeypatch.setattr(test_run, "_owed", threading.Event())
+class _Away(_Nzbget):
+    """An NZBGet that will not give up a job while *fault* is set."""
 
-    class _Away(_Nzbget):
-        away = True
+    fault: Exception | None = DownloadClientError("connection refused")
 
-        def remove(self, job):
-            if self.away:
-                raise DownloadClientError("connection refused")
-            super().remove(job)
+    def remove(self, job):
+        if self.fault:
+            raise self.fault
+        super().remove(job)
 
+
+def _left(download, work, now):
+    """A run whose job NZBGet would not give up, at *now*."""
     client = _Away(download)
-    TestRun(_setup(client, work)).run()
-    assert test_run.owes_cleanup() and not client.removed
+    TestRun(_setup(client, work), clock=lambda: now[0]).run()
+    return client
 
-    client.away = False
-    test_run.clear_leftovers(str(work), client, PathMapper([]), [str(work.parent / "library")])
 
+def _retry(client, work, now):
+    roots = [str(work.parent / "library")]
+    test_run.retry_cleanup(str(work), client, PathMapper([]), roots, clock=lambda: now[0])
+
+
+def test_a_job_a_run_left_is_tried_again_ever_more_rarely_and_said_once(
+    download, work, monkeypatch, caplog
+):
+    monkeypatch.setattr(test_run, "_owed", None)
+    now = [1000.0]
+    client = _left(download, work, now)
+    assert not test_run.cleanup_due(now[0] + 59) and test_run.cleanup_due(now[0] + 60)
+
+    waits = []
+    caplog.clear()
+    for _ in range(8):
+        now[0] += 4000
+        _retry(client, work, now)
+        waits.append(next(w for w in (60, 120, 240, 480, 960, 1920, 3600)
+                          if test_run.cleanup_due(now[0] + w)))  # fmt: skip
+    assert waits == [120, 240, 480, 960, 1920, 3600, 3600, 3600]
+    assert caplog.records == []
+
+    client.fault = None
+    now[0] += 4000
+    _retry(client, work, now)
     assert [job.category for job in client.removed] == [test_run.CATEGORY]
-    assert not test_run.owes_cleanup()
+    assert not test_run.cleanup_due(now[0] + 10**6)
+
+
+def test_a_refused_login_is_never_tried_again_by_itself(download, work, monkeypatch):
+    monkeypatch.setattr(test_run, "_owed", None)
+    now = [1000.0]
+    client = _left(download, work, now)
+    client.fault = DownloadLoginError("401")
+
+    now[0] += 4000
+    _retry(client, work, now)
+
+    assert not test_run.cleanup_due(now[0] + 10**6)
+
+
+def test_nothing_is_owed_where_no_run_of_this_process_sent_a_job(download, work, monkeypatch):
+    monkeypatch.setattr(test_run, "_owed", None)
+
+    class _Silent(_Nzbget):
+        def history(self):
+            raise DownloadClientError("connection refused")
+
+    roots = [str(work.parent / "library")]
+    test_run.clear_leftovers(str(work), _Silent(download), PathMapper([]), roots)
+
+    assert not test_run.cleanup_due(10**9)

@@ -298,8 +298,8 @@ class Runtime:
 
         def test_leftovers() -> None:
             # What a test could not remove from NZBGet while it did not answer.
-            if test_run.owes_cleanup() and (now := saved.setup() if mode == "on" else None):
-                test_run.clear_leftovers(
+            if test_run.cleanup_due() and (now := saved.setup() if mode == "on" else None):
+                test_run.retry_cleanup(
                     self._data_dir, now.client, now.mapper, media_roots(self._connect())
                 )
 

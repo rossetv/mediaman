@@ -856,8 +856,8 @@ def test_what_a_test_left_in_nzbget_is_tried_again_only_while_it_is_still_there(
     stopped(world)
     assert world.runtime.start() is not None
     cleared = []
-    monkeypatch.setattr(test_run, "owes_cleanup", lambda: owed)
-    monkeypatch.setattr(test_run, "clear_leftovers", lambda *args: cleared.append(args[1]))
+    monkeypatch.setattr(test_run, "cleanup_due", lambda: owed)
+    monkeypatch.setattr(test_run, "retry_cleanup", lambda *args: cleared.append(args[1]))
 
     job, _due = world.runtime.ticker._due["test-leftovers"]
     job.fn()

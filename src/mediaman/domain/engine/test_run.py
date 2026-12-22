@@ -465,7 +465,7 @@ class TestRun:
                 "there. Nothing was searched.",
             )
         with _sweeping:
-            self._sweep_leftovers()
+            _say_not_cleared(self._sweep_leftovers())
         if not s.indexers:
             raise self._fail(
                 FIND,
@@ -648,14 +648,15 @@ class TestRun:
 
     # --- what a restart left ---
 
-    def _sweep_leftovers(self) -> None:
+    def _sweep_leftovers(self) -> DownloadClientError | None:
         """Remove the folders and NZBGet jobs of a run a restart cut short: a run lives in
-        memory only, so none of those can belong to a run going now but this one's own."""
+        memory only, so none of those can belong to a run going now but this one's own.
+        Returns why NZBGet could not be cleared, None when it was."""
+        global _owed
         _sweep_folders(self.setup.work_dir)
         with _registry:
             owned = {r._tracking for r in _runs.values() if not r.finished}
         client = self.setup.client
-        _owed.clear()
         try:
             for job in (*client.history(), *client.queue()):
                 if job.category == CATEGORY and job.tracking_id not in owned:
@@ -663,9 +664,10 @@ class TestRun:
                     if job.in_history and job.output_path:
                         self._remove_download(job)
                     logger.info("the engine test removed an NZBGet job an earlier run left")
-        except DownloadClientError:
-            _owed.set()
-            logger.warning("the engine test could not clear NZBGet of earlier jobs", exc_info=True)
+        except DownloadClientError as exc:
+            return exc
+        _owed = None
+        return None
 
     # --- cleaning up ---
 
@@ -702,9 +704,10 @@ class TestRun:
                 self._removed["job"] = (
                     "the NZBGet jobs" if "job" in self._removed else "the NZBGet job"
                 )
-        except DownloadClientError:
-            _owed.set()
+        except DownloadClientError as exc:
             logger.warning("the engine test job was not removed", exc_info=True)
+            if not isinstance(exc, DownloadLoginError):
+                _owe(self._clock())
             self._problems[
                 f"The NZBGet job could not be removed; delete it in the {CATEGORY} category."
             ] = None
@@ -772,19 +775,67 @@ class TestRun:
         return True
 
 
+def _say_not_cleared(failed: DownloadClientError | None) -> None:
+    if failed is not None:
+        logger.warning(
+            "the engine test could not clear NZBGet of earlier jobs: %s", type(failed).__name__
+        )
+
+
 # --- the one run at a time ---
 
 _runs: dict[str, TestRun] = {}
 _registry = threading.Lock()
 # Held while leftovers are cleared, so no run sends a job that the clearing would take for one.
 _sweeping = threading.Lock()
-# Set while NZBGet could not be asked to drop a test's job.
-_owed = threading.Event()
+# A job a run sent and could not remove: when to try again, and how long was waited for that
+# try, in seconds of the run's clock. None when nothing is owed.
+_owed: tuple[float, float] | None = None
+#: The first wait before such a job is tried again, and the longest.
+_RETRY_FIRST_S = 60.0
+_RETRY_MOST_S = 3600.0
 
 
-def owes_cleanup() -> bool:
-    """Whether a test job may still be in NZBGet because it could not be reached."""
-    return _owed.is_set()
+def _owe(now: float) -> None:
+    global _owed
+    if _owed is None:
+        _owed = (now + _RETRY_FIRST_S, _RETRY_FIRST_S)
+
+
+def cleanup_due(now: float | None = None) -> bool:
+    """Whether a job a run left in NZBGet is to be tried again at *now*."""
+    return _owed is not None and (time.monotonic() if now is None else now) >= _owed[0]
+
+
+def retry_cleanup(
+    work_dir: str,
+    client: DownloadClient,
+    mapper: PathMapper,
+    roots: Sequence[str],
+    *,
+    clock: Callable[[], float] = time.monotonic,
+) -> None:
+    """Try again to remove what a run left in NZBGet, unless a run is going. Each failure
+    doubles the wait, up to an hour, and says nothing: the first was logged. A refused login
+    is not tried again by itself, as trying would only fail the same way."""
+    global _owed
+    with _sweeping:
+        if current() is not None:
+            return
+        run = TestRun(Setup("", "movie", (), client, mapper, roots, work_dir))
+        try:
+            failed: Exception | None = run._sweep_leftovers()
+        # rationale: whatever goes wrong waits its turn like a silent NZBGet.
+        except Exception as exc:
+            failed = exc
+        if isinstance(failed, DownloadLoginError):
+            _owed = None
+            logger.warning(
+                "NZBGet turned the login away, so a test's job is left for you to delete"
+            )
+        elif failed is not None and _owed is not None:
+            wait = min(_owed[1] * 2, _RETRY_MOST_S)
+            _owed = (clock() + wait, wait)
 
 
 def clear_leftovers(
@@ -799,7 +850,8 @@ def clear_leftovers(
             if client is None:
                 _sweep_folders(work_dir)
             else:
-                TestRun(Setup("", "movie", (), client, mapper, roots, work_dir))._sweep_leftovers()
+                run = TestRun(Setup("", "movie", (), client, mapper, roots, work_dir))
+                _say_not_cleared(run._sweep_leftovers())
     except Exception:
         logger.warning("the engine test could not clear what an earlier run left", exc_info=True)
 
