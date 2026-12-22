@@ -30,6 +30,7 @@ from mediaman.domain.engine.live.ticker import Ticker
 from mediaman.domain.engine.metadata.tmdb import TmdbNotFoundError
 from mediaman.domain.engine.search import runner as runner_module
 from mediaman.domain.engine.search.runner import SearchRunner
+from tests.helpers.factories import insert_settings
 
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 ISO = NOW.isoformat()
@@ -586,7 +587,6 @@ from mediaman.domain.engine.indexers.search import IndexerSlot, SearchRequest, s
 from mediaman.domain.engine.live.runtime import Runtime
 from mediaman.domain.engine.search.runner import SearchRunner
 from mediaman.platform.db import init_db
-from tests.helpers.factories import insert_settings
 
 never = threading.Event()
 busy = threading.Barrier(5, timeout=10)
