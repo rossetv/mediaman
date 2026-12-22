@@ -325,7 +325,9 @@ def _seasons_said(
     if found is None:
         return
     for season in [*(body.get("seasons") or []), *(body.get("more_seasons") or [])]:
-        if isinstance(season, dict) and (said := found.get(season.get("number"))):
+        # Plex may give a season no number.
+        number = season.get("number") if isinstance(season, dict) else None
+        if number is not None and (said := found.get(number)):
             season["status"] = _coming(*said) or season.get("status")
 
 
