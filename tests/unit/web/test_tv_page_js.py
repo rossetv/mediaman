@@ -788,6 +788,48 @@ def test_with_no_countdown_only_a_key_starts_the_next_episode_and_only_once() ->
     assert out["asks"] == [{"play_id": "p1", "what": "next"}]
 
 
+@pytest.mark.parametrize("how", ["play", "ok", "playPause"])
+def test_pause_holds_the_countdown_until_play_or_ok(how: str) -> None:
+    out = _run("pausedCount", how)
+    assert "Next episode" in out["held"]["says"] and " s " not in out["held"]["says"]
+    assert out["held"]["focused"] == "b1"
+    assert out["asks"] == ["hold", "next"]
+
+
+@pytest.mark.parametrize("state", ["upnext", "still", "ended"])
+def test_stop_leaves_the_cards_at_an_episodes_end(state: str) -> None:
+    assert _run("stopOn", state) == ["stop"]
+
+
+def test_a_film_paused_while_it_loads_starts_paused() -> None:
+    out = _run("pausedLoading")
+    assert out["paused"] and "Paused" in out["says"] and out["report"] == "paused"
+    assert not _run("pausedLoading", "play")["paused"]
+
+
+def test_pause_pressed_before_the_next_episode_comes_has_it_start_paused() -> None:
+    out = _run("pausedBeforeItComes")
+    assert out["paused"] and "Paused" in out["says"]
+
+
+def test_a_missing_episode_is_said_and_the_later_one_waits_for_a_press() -> None:
+    out = _run("gap", "upnext")
+    assert "Episode 4 isn’t here." in out["says"] and "Play now" in out["says"]
+    assert "Next episode in" not in out["says"]
+    assert (out["focused"], out["asks"]) == ("b1", 0)
+
+
+def test_with_nothing_here_later_the_missing_episode_is_said_at_the_end() -> None:
+    says = _run("gap", "ended")["says"]
+    assert "Episode 4 isn’t here." in says and "That’s the end" not in says.replace("&rsquo;", "’")
+
+
+def test_the_credits_do_not_count_down_across_a_missing_episode() -> None:
+    out = _run("gapCredits")
+    assert "Episode 4 isn’t here." in out["says"] and "Play now" in out["says"]
+    assert (out["jumped"], out["asks"], out["paused"]) == ([], 0, False)
+
+
 def test_still_watching_is_answered_on_the_tv() -> None:
     out = _run("still")
     assert "It stops in 9 minutes" in out["said"] and out["ask"] == "next"

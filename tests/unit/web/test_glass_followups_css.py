@@ -102,6 +102,7 @@ OWN_RINGS = {
 # How many visible rings each sheet draws in the glass's ring: one dropped to `none` is one lost.
 RINGS = {
     "_base.css": 2,
+    "_download_page.css": 1,
     "_history.css": 1,
     "_login.css": 3,
     "_modal.css": 1,
@@ -116,6 +117,7 @@ RINGS = {
     "_settings_ai_options.css": 3,
     "_settings_engine.css": 1,
     "_settings_files.css": 2,
+    "_settings_files_lists.css": 1,
     "_tv_remote.css": 3,
     "_ui_feedback.css": 2,
     "_watch.css": 4,

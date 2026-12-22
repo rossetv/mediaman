@@ -59,6 +59,9 @@ MAYBE_ANOTHER = "A copy was found that may be another title. An admin has to say
 #: The reason of a ``CANCELLED`` event of a download stopped as its title, or what it was for of
 #: it, is no longer wanted.
 UNWANTED = "no longer wanted"
+#: The same of a download a person dropped with nothing fetched in its place; also why a release
+#: so dropped is blocklisted, until a person wants the title again.
+STOPPED = "stopped by request"
 #: The problem ``health`` names while the whole download client is paused.
 CLIENT_PAUSED = (
     "The download client is paused, so nothing downloads. Resume downloads in the download client."
@@ -193,6 +196,8 @@ class AddOutcome(StrEnum):
 class Added:
     title: Title
     outcome: AddOutcome
+    #: This add is what has the seasons the metadata source adds later wanted.
+    began_following: bool = False
 
 
 @dataclass(frozen=True)
@@ -227,6 +232,8 @@ class TitleState:
     progress: int | None
     #: Empty for a movie.
     seasons: tuple[SeasonState, ...] = ()
+    #: The title's year, None where its source gives none.
+    year: int | None = None
 
 
 class QueueStatus(StrEnum):
@@ -274,6 +281,23 @@ class QueueItem:
     searching_since: datetime | None = None
     searches: int = 0
     last_searched_at: datetime | None = None
+    #: A person asked for this very download.
+    asked: bool = False
+    #: While searching: a search waits or runs now; how the last one ended, in the engine's
+    #: words ("" where none has since the last download, "another" while a person's other copy
+    #: is looked for); when the next is due; and whether it has been given up on, and is looked
+    #: for rarely.
+    looking: bool = False
+    outcome: str = ""
+    next_search_at: datetime | None = None
+    gave_up: bool = False
+    #: Shown as importing, but it is the download client that still repairs or unpacks it.
+    finishing: bool = False
+
+    @property
+    def stoppable(self) -> bool:
+        """Whether it can still be stopped: only once it is being imported it cannot."""
+        return self.status is not QueueStatus.IMPORTING or self.finishing
 
     @property
     def progress(self) -> int:
@@ -516,17 +540,28 @@ class Engine(Protocol):
         ...
 
     def set_wanted(
-        self, key: TitleKey, wanted: bool, seasons: frozenset[int] | None = None
+        self,
+        key: TitleKey,
+        wanted: bool,
+        seasons: frozenset[int] | None = None,
+        *,
+        search: bool = True,
     ) -> None:
         """Want it again or stop wanting it.
 
         ``True`` is a person redownloading: it is the one call that clears an eviction, it
         forgets past failed searches, and it starts searching at once. Call it only on a
         person's press. Only ``seasons=None`` clears a whole-show eviction, so seasons added
-        later are wanted again; given seasons, it clears theirs alone. ``False`` stops
-        searching and upgrading and cancels its downloads not yet importing; files stay and
-        nothing is evicted.
+        later are wanted again; given seasons, it clears theirs alone. It also lifts what a
+        ``retry`` without ``fetch_next`` stopped. ``search=False`` leaves the searching to the
+        caller. ``False`` stops searching and upgrading and cancels its downloads not yet
+        importing; files stay and nothing is evicted.
         """
+        ...
+
+    def unfollow(self, key: TitleKey) -> None:
+        """Stop wanting the seasons the metadata source adds later to a show; what is wanted
+        of the seasons it has stays."""
         ...
 
     def states(self, keys: Iterable[TitleKey]) -> Mapping[TitleKey, TitleState]:
@@ -556,7 +591,7 @@ class Engine(Protocol):
         ``landing_by_disk`` leave them out."""
         ...
 
-    def remove_kept(self, ref: str) -> None:
+    def remove_kept(self, ref: str) -> bool:
         """Drop this kept download with its folder, and nothing else: nothing is searched for,
         blocked or stopped for it. Raises ``UnknownDownload``."""
         ...
@@ -639,9 +674,11 @@ class Engine(Protocol):
         again by a later search. To stop for good, use ``set_wanted(False)``. Raises ``UnknownDownload`` and ``AlreadyImporting``."""
         ...
 
-    def retry(self, ref: str) -> str | None:
+    def retry(self, ref: str, *, fetch_next: bool = True) -> str | None:
         """Stop this download, blocklist its release and fetch the next one the engine would
-        take for the same episodes or movie, as a replacement where the download was one.
+        take for the same episodes or movie, as a replacement where the download was one;
+        without *fetch_next* nothing is fetched in its place, and no search of the engine's
+        own takes the place of the files it was to replace until a person wants them again.
         Not counted as a failed download. Returns the new download's ref, None when it is not
         taken yet (it is looked for in the background) or nothing else is offered. Raises
         ``UnknownDownload``, ``AlreadyImporting`` and ``EngineUnavailable``."""
@@ -687,9 +724,15 @@ class Engine(Protocol):
         ...
 
     def set_episodes_wanted(
-        self, key: TitleKey, episodes: frozenset[EpisodeRef], wanted: bool
+        self,
+        key: TitleKey,
+        episodes: frozenset[EpisodeRef],
+        wanted: bool,
+        *,
+        search: bool = True,
     ) -> None:
-        """A person's press. ``True`` wants these episodes and searches at once. An episode is
+        """A person's press. ``True`` wants these episodes and, unless *search* is False,
+        searches at once, lifting what was stopped as ``set_wanted`` does. An episode is
         searched for only when the show, its season and the episode are all wanted, so when
         their season was not wanted, every other episode of it is set unwanted first, then the
         season and show are marked wanted: only these become wanted. When the season was

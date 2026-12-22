@@ -192,6 +192,7 @@
   var wants = {}; // what the person set that the TV has not carried out: kind -> {value, id, until}
   var gone = null; // how the play ended that was shown: {reason, last, tv}
   var seen = null; // the play last shown, {play_id, rating_key, ...}
+  var counted = null; // the play whose countdown the card showed
   var restarted = null; // mediaman was heard to have restarted under the play shown: {id, at}, of its TV
   var stopLater = null; // a Stop pressed before the TV picked up a play lost in a restart: {id, key, until}
   var starting = {}; // by TV: whether a press that starts a stream is not answered yet
@@ -508,8 +509,10 @@
     var was = sender && sender.over();
     var reason = was ? was.reason : '';
     // Only what was lost, or taken, is kept on the bar: of the rest there is nothing to choose.
-    var last = { rating_key: was && was.rating_key, title: was && was.title, position_s: was && was.position_s, duration_s: was && was.duration_s };
-    return { status: 410, error: reason === 'ended' ? '' : reason, data: { last: was && reason !== 'stopped' ? Object.assign({}, seen, last) : null } };
+    var last = { rating_key: was && was.rating_key, title: was && was.title, position_s: was && was.position_s, duration_s: was && was.duration_s, missing: was && was.missing };
+    // An end before a missing episode is said; any other goes without a word.
+    var error = reason !== 'ended' ? reason : was.missing ? 'gap' : '';
+    return { status: 410, error: error, data: { last: was && reason !== 'stopped' ? Object.assign({}, seen, last) : null } };
   }
 
   function withCast(all) { return all.concat(castTv() || []); }
@@ -542,6 +545,7 @@
 
   function postCast(body) {
     if (body.kind === 'cancel') return Promise.resolve(sender.cancel());
+    if (body.kind === 'pause') return Promise.resolve(sender.pause());
     if (body.kind === 'stop') {
       var p = play();
       return sender.stop().then(function (at) {
@@ -1963,6 +1967,7 @@
         still: [n + ' stopped by itself', 'Nobody answered, so it stopped' + after + '.'],
         signed_out: [n + ' stopped', 'You signed out everywhere, which ends what plays on a TV.'],
         restarted: ['mediaman restarted', keptIn(last || {})],
+        gap: ['Finished', (last || {}).missing],
       }[gone.reason] || [n + ' stopped', 'Yours stopped' + after + '.'];
       if (isCast() && gone.reason === 'lost') card = [n + ' went off the network', 'It was off or away for 2 minutes, so it stopped.' + saved];
       if (isCast() && gone.reason === 'taken') card = [n + ' plays something else', 'Yours stopped' + after + '.'];
@@ -1993,17 +1998,26 @@
         acts: [['Continue', function () { start({ kind: 'next' }); }], ['Stop', function () { stop(); }]] };
     }
     var nx = p.next || null;
+    // An episode missing before what follows, said by the server or by the Chromecast's page.
+    var gap = p.missing || (nx && nx.missing);
+    var counting = p.state === 'upnext' && nx && p.upnextAt != null;
+    if (counting) counted = p.play_id;
     // Waiting is the default: the next episode starts by itself unless the person says not now.
-    if (p.state === 'upnext' && nx && p.upnextAt != null) {
-      return { key: 'upnext', upnext: true, title: 'Next episode in ' + upnextIn(p) + ' s',
-        line: (nx.season != null ? code(nx) + (nx.title ? ' · ' + nx.title : '') : nx.label || '') + '. Starts by itself on ' + n + '.',
-        acts: [['Play now', function () { start({ kind: 'next' }); }], ['Not now', cancelNext]] };
+    // A count seen and gone was held by a Pause, here or on the TV.
+    if (counting || (p.state === 'upnext' && nx && !gap && counted === p.play_id)) {
+      var when = counting ? 'Starts by itself on ' + n : 'Waits for you on ' + n;
+      var acts = [['Play now', function () { start({ kind: 'next' }); }], ['Not now', cancelNext]];
+      if (counting) acts.splice(1, 0, ['Pause', holdNext]);
+      return { key: counting ? 'upnext' : 'held', upnext: true, counting: counting, when: when,
+        title: counting ? 'Next episode in ' + upnextIn(p) + ' s' : 'Next episode',
+        line: (nx.season != null ? code(nx) + (nx.title ? ' · ' + nx.title : '') : nx.label || '') + '. ' + when + '.',
+        acts: acts };
     }
     if (p.state === 'ended' || p.state === 'upnext') {
       var ended = [];
       if (nx) ended.push(['Next episode', function () { start({ kind: 'next' }); }]);
       if (p.state === 'ended') ended.push(['Play again', function () { start({ kind: 'again' }); }]);
-      return { key: 'ended' + p.state, title: 'Finished', ask: true, line: n + ' is ready for something else.',
+      return { key: 'ended' + p.state, title: 'Finished', ask: true, line: gap || n + ' is ready for something else.',
         acts: ended, link: ['Close', function () { stop(); }] };
     }
     return null;
@@ -2016,7 +2030,12 @@
   }
   function cancelNext() {
     var p = play();
+    counted = null;
     if (p) post({ kind: 'cancel', play_id: p.play_id }).then(render, refuse);
+  }
+  function holdNext() {
+    var p = play();
+    if (p) post({ kind: 'pause', play_id: p.play_id }).then(render, refuse);
   }
   function dismiss() {
     dismissed = gone ? (seen && seen.play_id) || '' : play() ? play().play_id : '';
@@ -2092,7 +2111,7 @@
     if (card.upnext) {
       var nx = p.next;
       MM.dom.setText(els.cardWhat, nx.season != null ? code(nx) + (nx.title ? ' · ' + nx.title : '') : nx.label || '');
-      MM.dom.setText(els.cardWhen, 'Starts by itself on ' + name());
+      MM.dom.setText(els.cardWhen, card.when);
       els.cardPic.hidden = true;
       if (nx.season != null && nx.rating_key) els.cardPic.src = thumbUrl(nx.rating_key, SMALL_W);
     }
@@ -2100,7 +2119,7 @@
     var widths = Array.prototype.map.call(els.cardActions.children, function (b) { return b.offsetWidth; });
     els.cardActions.textContent = '';
     card.acts.forEach(function (a, i) {
-      var btn = act(a[0], a[1], i, card.upnext);
+      var btn = act(a[0], a[1], i, card.counting);
       btn.disabled = !!a[2];
       if (a[2] && widths[i]) btn.style.minWidth = widths[i] + 'px';
       els.cardActions.appendChild(btn);

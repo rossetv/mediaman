@@ -110,6 +110,8 @@
   var WATCHED_FROM = 0.9;
   /* What comes after them is a scene where it is longer than this. */
   var SCENE_S = 10;
+  /* With this much of an episode left, what follows it is asked once more. */
+  var LOOK_AGAIN_S = 180;
   /* The longest a title's end waits to hear whether to ask for a rating. */
   var RATE_WAIT_MS = 4000;
   /* A rating just given stays in sight this long. */
@@ -296,6 +298,8 @@
   var next;
   var nextUnknown;           // Plex could not say whether an episode follows
   var nextPending;           // the page left what follows to be asked for apart
+  var nextMissing;           // the words for an episode missing where nothing follows
+  var nextUnsure;            // whether an episode is missing could not be told
   var backHref;
   var cameFrom;              // the page the history's last entry holds, when it opened the player
   var showHref;
@@ -322,6 +326,8 @@
     next = readJSON(el, 'data-next');
     nextPending = state === 'pending';
     nextUnknown = state === 'unknown' || nextPending;
+    nextMissing = el.getAttribute('data-missing') || null;
+    nextUnsure = el.hasAttribute('data-unsure');
   }
 
   /* The player's page at `href` with what follows it: 'only' that, or 'later' without it. */
@@ -470,6 +476,7 @@
   var swapping = false;      // the old stream is torn down; its pause event is not the person's
   var dragging = false;
   var countdownTimer = null; // runs while the next-episode card counts down
+  var upnextHeld = false;    // a Pause held that count: the card waits for Play, or the key again
   var quality = readSetting(QUALITY_KEY) || 'original';   // the person's choice
   var offered = null;        // whether the last start offered the title's original; null before one said
   var cannotWhy = null;      // the server's code when no start of the title can play, else null
@@ -2430,11 +2437,23 @@
     restartStream(true);
   }
 
-  /* While the next-episode card counts down, the play key is the Play button: it plays this one again. */
-  function playKeyIsButton() { return countdownTimer !== null && !shown(els.message); }
+  /* While the next-episode card counts down, or is held, the play key is the Play button. */
+  function playKeyIsButton() { return (countdownTimer !== null || upnextHeld) && !shown(els.message); }
   var cancelFocusedByCard = false; // the card put the focus on its Cancel, not the person
 
-  /* Where the next-episode card waits only the Play button plays this one again. */
+  /* Space or K: after the end they hold the count, as the TV's Pause does, and then go on. Over
+     the credits they pause those, which takes the card away. */
+  function playKey() {
+    if (countdownTimer !== null && video.ended && !shown(els.message)) holdCount();
+    else togglePlay(playKeyIsButton());
+  }
+
+  function holdCount() {
+    showUpnext(true);
+    upnextHeld = true;
+  }
+
+  /* Where the next-episode card waits by itself only the Play button plays this one again. */
   function togglePlay(byButton) {
     if (onTv()) return;
     if (shown(els.message)) {
@@ -2443,11 +2462,16 @@
       return;
     }
     if (aimS !== null) land();
-    if (countdownTimer !== null && !(byButton && overCreditsCard())) {
-      /* The video is over, or its credits play under the card: the countdown stops, and Play
-         itself, as it says, plays the episode again. */
+    /* Over the credits the button says Pause while they play: that pauses them, below. */
+    var overPlaying = overCreditsCard() && !video.paused && !video.ended;
+    if (byButton && (countdownTimer !== null || upnextHeld) && !overPlaying) {
+      goOnFromHere(false);
+      return;
+    }
+    /* A press on the picture stays with this one. */
+    if (countdownTimer !== null && !byButton) {
       hideUpnext();
-      if (!byButton) return;
+      return;
     }
     if (!byButton && upnextOpen()) return;
     if (swapping || (!hasPlayed && video.paused && !video.ended && root.classList.contains('is-loading'))) {
@@ -2581,7 +2605,7 @@
     var loading = wantPlaying && root.classList.contains('is-loading');
     /* New tracks are a pause in the picture, not in the play: only the spinner over it says so. */
     var busy = loading && !trackHold;
-    /* Ended is shown as such though the next episode counts down: Play there stops the count and plays again. */
+    /* Ended is shown as such though the next episode counts down: Play there goes on to it. */
     var paused = shown(els.message) || (!loading && (video.ended || (video.paused && countdownTimer === null)));
     setName(els.play, paused ? 'Play' : 'Pause', 'Space');
     if (loading) els.play.setAttribute('aria-busy', 'true');
@@ -2809,6 +2833,7 @@
     els.seek.setAttribute('aria-valuenow', String(Math.round(pos)));
     showSkip();
     offerNextAtCredits();
+    lookAgain();
     var chapter = showChapter(pos);
     els.seek.setAttribute('aria-valuetext', fmt(pos) + ' of ' + fmt(d) + (chapter ? ', ' + chapterLabel(chapter) : ''));
 
@@ -3887,7 +3912,7 @@
         e.target.blur();
       }
       e.preventDefault();
-      if (!e.repeat) togglePlay(playKeyIsButton());
+      if (!e.repeat) playKey();
     } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       if (els.rate.contains(e.target)) {
         e.preventDefault();
@@ -3906,7 +3931,7 @@
       stepVolume(e.key === 'ArrowUp' ? VOLUME_STEP : -VOLUME_STEP);
     } else if (e.key === 'k' || e.key === 'K') {
       e.preventDefault();
-      if (!e.repeat) togglePlay(playKeyIsButton());
+      if (!e.repeat) playKey();
     } else if (e.key === 'c' || e.key === 'C') {
       var tracksBtn = chooser && [els.tracks, els.tracksTop].map(function (wrap) {
         return wrap && wrap.querySelector('[data-av-btn]');
@@ -3965,13 +3990,14 @@
   /* What the video's end leads to. */
   function atEnd() {
     if (nextUnknown) findNext();
-    else if (!next) askRating(leaveAtEnd);
+    /* Where an episode is missing and none is here after it, the card says so and stays. */
+    else if (!next) askRating(els.upnext ? function () { showUpnext(true); } : leaveAtEnd);
     else {
       if (countdownTimer !== null) {
         /* The count that began in the credits goes on. */
         els.upnextCancel.textContent = 'Cancel';
         paintAway();
-      } else if (autoplay) {
+      } else if (autoplay && !next.missing) {
         goOrAsk(showUpnext);
       } else {
         showUpnext();
@@ -4096,6 +4122,24 @@
     fillSlot(el, 'upnext');
     setupNext();
     onMediaAction('nexttrack', next ? function () { goNext(false); } : null);
+  }
+
+  /* An episode missing as this one began may have landed since, or could not be told then. */
+  var lookedAgain = null;    // the title it was asked of
+  function lookAgain() {
+    var key = item.rating_key, d = duration();
+    if (!showHref || lookedAgain === key || nextUnknown || (next && !next.missing && !nextUnsure) || !d || position() < d - LOOK_AGAIN_S) return;
+    lookedAgain = key;
+    fetchPage(withNext(window.location.href, 'only'))
+      .then(function (page) {
+        var el = page.getElementById('player');
+        if (item.rating_key !== key || switching || upnextOpen() || !el || el.getAttribute('data-next-state') === 'unknown') return;
+        /* A gap already said stands where this look cannot tell. */
+        if (el.hasAttribute('data-unsure') && (nextMissing || (next && next.missing))) return;
+        takeNext(el);
+        if (away && away.play) keepWith();
+      })
+      .catch(function () { /* What was known stands. */ });
   }
 
   function fillSlot(el, name) {
@@ -4263,6 +4307,8 @@
     if (shown(els.message)) {
       wantPlaying = false;
       video.pause();
+    } else if (countdownTimer !== null && video.ended) {
+      holdCount();
     } else if (playingNow()) {
       togglePlay(true);
     }
@@ -4296,6 +4342,7 @@
 
   function hideUpnext() {
     stopCountdown();
+    upnextHeld = false;
     els.upnextStatus.textContent = '';
     var card = els.upnext;
     if (!upnextOpen()) return;
@@ -4323,18 +4370,23 @@
 
   /* The card, counting down where the next episode begins by itself: not where it is to `wait`. */
   function showUpnext(wait) {
-    var counts = autoplay && !wait;
+    var counts = autoplay && !wait && !!next && !next.missing;
     stopCountdown();
-    els.upnextIn.hidden = !counts;
-    els.upnextFill.style.animationDuration = COUNTDOWN_S + 's';
+    upnextHeld = false;
+    /* With nothing to follow, the card says only which episode is not here. */
+    if (next) {
+      els.upnextIn.hidden = !counts;
+      els.upnextFill.style.animationDuration = COUNTDOWN_S + 's';
+      els.upnextCancel.textContent = creditsPlayOn() ? 'Watch credits' : 'Cancel';
+    }
     els.upnext.classList.toggle('is-counting', counts);
-    els.upnextCancel.textContent = creditsPlayOn() ? 'Watch credits' : 'Cancel';
     show(els.upnext);
     showSkip();
     els.upnextStatus.textContent = counts
       ? 'Next episode in ' + COUNTDOWN_S + ' seconds: ' + next.label + '. ' +
         (keysUsed || finePointer.matches ? 'Enter or Escape cancels; S plays it now.' : creditsPlayOn() ? 'Tap Watch credits to keep watching.' : 'Tap Cancel to stay.')
-      : 'Next episode: ' + next.label;
+      : !next ? els.upnext.querySelector('.player-card-title').textContent
+        : (next.missing ? next.missing + ' ' : '') + 'Next episode: ' + next.label;
     paintAway();
     showControls();
     if (!counts) return;
@@ -4359,7 +4411,7 @@
   /* The last credits, where the next episode is to begin by itself at them: no scene follows. */
   function creditsLeadOn() {
     var m = lastCredits();
-    return autoplay && !!next && !!m && duration() - m.end_s <= SCENE_S ? m : null;
+    return autoplay && !!next && !next.missing && !!m && duration() - m.end_s <= SCENE_S ? m : null;
   }
 
   function inLastCredits(t) {
@@ -4414,7 +4466,7 @@
     autoplay = !autoplay;
     saveSetting(AUTOPLAY_KEY, autoplay);
     q('[data-autoplay]').setAttribute('aria-checked', String(autoplay));
-    if (upnextOpen()) {
+    if (upnextOpen() && !upnextHeld) {
       showUpnext();
       showPlayState();
     }
@@ -4444,6 +4496,13 @@
     els.upnextFill = q('[data-upnext-fill]');
     els.countdown = q('[data-countdown]');
     els.upnextCancel = q('[data-upnext-cancel]');
+    if (!next) {
+      q('[data-upnext-cancel]').addEventListener('click', function () {
+        hideUpnext();
+        leaveAtEnd();
+      });
+      return;
+    }
     setupStill();
     q('[data-next-btn]').addEventListener('click', function (e) {
       /* A new tab or window stays the browser's. */
@@ -5119,7 +5178,8 @@
     var after = next && /^\/watch\/play\/([0-9]+)/.exec(next.href);
     away.play.keep({
       quality: quality, subtitle: subtitle, played_s: Math.round(playedS),
-      given: given, markers: markers, chapters: chapters, next: after ? { rating_key: after[1], label: next.label } : null,
+      given: given, markers: markers, chapters: chapters, next: after ? { rating_key: after[1], label: next.label, missing: next.missing } : null,
+      missing: next ? null : nextMissing,
       previous: awayBefore, auto_skip: autoSkip,
     });
   }
@@ -5626,7 +5686,7 @@
     if (isLost || over) hint = position() || anew === null ? 'Your place is saved at ' + fmt(position()) + '.' : 'Your place is kept.';
     else if (failed) hint = 'Your place is kept.';
     else if (begins) hint = 'Starting. This can take a few seconds.';
-    else if (ended && upnextOpen()) hint = autoplay && countdownTimer !== null ? (away.play && away.play.carriesOn ? 'The next episode starts by itself, even if you leave this page.' : 'Keep this page open for the next episode.') : awayName() + ' waits for you to choose.';
+    else if (ended && upnextOpen() && next) hint = autoplay && countdownTimer !== null ? (away.play && away.play.carriesOn ? 'The next episode starts by itself, even if you leave this page.' : 'Keep this page open for the next episode.') : awayName() + ' waits for you to choose.';
     else if (ended) hint = awayName() + ' is ready for something else.';
     else if (tv && !isThis(tv.play)) hint = 'It plays ' + [tv.play.title, tv.play.episode_title].filter(Boolean).join(', ') + ' now.';
     else if (away.play && away.play.carriesOn) hint = 'You can leave this page. The TV carries on.';

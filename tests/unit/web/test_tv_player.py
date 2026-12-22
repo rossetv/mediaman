@@ -347,9 +347,18 @@ def test_tracks_plex_refused_are_answered_with_the_usual_ones_not_a_try_again() 
     assert out["asked"] == ["again"]
 
 
-@pytest.mark.parametrize("card", ["next", "still"])
-def test_play_on_the_next_episode_or_still_watching_card_is_its_first_answer(card: str) -> None:
-    assert _run("playKeyOn", card) == {"play": ["next"], "both": ["next"]}
+@pytest.mark.parametrize(
+    ("card", "both"),
+    [
+        # A countdown is held first, as a pause would, and gone on from by the key pressed again.
+        ("next", ["hold", "next"]),
+        ("still", ["next"]),
+    ],
+)
+def test_play_on_the_next_episode_or_still_watching_card_is_its_first_answer(
+    card: str, both: list[str]
+) -> None:
+    assert _run("playKeyOn", card) == {"play": ["next"], "both": both}
 
 
 def test_a_column_the_focus_leaves_shows_its_ticked_option_again() -> None:

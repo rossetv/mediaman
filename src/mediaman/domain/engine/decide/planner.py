@@ -200,7 +200,7 @@ def next_search_at(
     return due
 
 
-def _attempts(conn: sqlite3.Connection) -> dict[Unit, sqlite3.Row]:
+def attempts(conn: sqlite3.Connection) -> dict[Unit, sqlite3.Row]:
     rows = conn.execute("SELECT * FROM engine_wanted_attempts").fetchall()
     return {
         Unit(r["kind"], r["title_id"], None if r["kind"] == "movie" else r["season_number"]): r
@@ -211,11 +211,11 @@ def _attempts(conn: sqlite3.Connection) -> dict[Unit, sqlite3.Row]:
 def _missing_due(
     conn: sqlite3.Connection, items: Iterable[WantedUnit], now: datetime
 ) -> list[DueSearch]:
-    attempts = _attempts(conn)
+    records = attempts(conn)
     due: list[DueSearch] = []
     for item in items:
         progress = search_state.search_progress(conn, item.unit)
-        record = attempts.get(item.unit)
+        record = records.get(item.unit)
         when = next_search_at(
             now,
             last_aired=item.last_aired,

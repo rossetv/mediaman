@@ -69,6 +69,8 @@ def _needs_file(
 ) -> bool:
     if file_row is None:
         return True
+    if file_row["upgrades_stopped"]:
+        return False
     if file_row["other_show_state"] == TAKEN:
         return True
     if unknown_quality_at_cutoff(file_row):
@@ -313,6 +315,47 @@ def evict_series(
         return _season_grabs(conn, series_id, seasons)
 
 
+_MOVIE_FILES = (
+    "UPDATE engine_movie_files SET upgrades_stopped = ? WHERE id IN"
+    " (SELECT file_id FROM engine_movies WHERE id = ?)"
+)
+_EPISODE_FILES = (
+    "UPDATE engine_episode_files SET upgrades_stopped = ? WHERE id IN"
+    " (SELECT file_id FROM engine_episodes WHERE "
+)
+
+
+def stop_upgrades(conn: sqlite3.Connection, grab_id: int) -> None:
+    """A person stopped this download: nothing takes the place of the files it was to replace
+    by itself until they are wanted again. An episode or a film whose file is another title's
+    counts as having none, so it is what is no longer wanted."""
+    with own_transaction(conn):
+        items = conn.execute(
+            "SELECT episode_id, movie_id FROM engine_grab_items WHERE grab_id = ?", (grab_id,)
+        ).fetchall()
+        for item in items:
+            if item["movie_id"] is not None:
+                conn.execute(_MOVIE_FILES, (1, item["movie_id"]))
+                conn.execute(
+                    "UPDATE engine_movies SET monitored = 0"
+                    f" WHERE id = ? AND file_id IN ({FILMS_NOT_THERE_SQL})",
+                    (item["movie_id"],),
+                )
+            else:
+                conn.execute(_EPISODE_FILES + "id = ?)", (1, item["episode_id"]))
+                conn.execute(
+                    "UPDATE engine_episodes SET monitored = 0"
+                    f" WHERE id = ? AND file_id IN ({NOT_THERE_SQL})",
+                    (item["episode_id"],),
+                )
+
+
+def unfollow(conn: sqlite3.Connection, series_id: int) -> None:
+    """The seasons the source adds later are not wanted."""
+    with own_transaction(conn):
+        conn.execute("UPDATE engine_series SET monitor_new = 'none' WHERE id = ?", (series_id,))
+
+
 def file_vanished(conn: sqlite3.Connection, kind: str, file_id: int) -> int:
     """A scan found a file gone: unmonitor the episodes (kind ``"episode"``) or movie whose
     current file it still is. A file already replaced changes nothing. Returns the rows changed.
@@ -353,6 +396,7 @@ def redownload(
             if cur.rowcount == 0:
                 raise LookupError(f"no movie {title_id}")
             conn.execute(RESET_ATTEMPTS_SQL, ("movie", title_id, -1, now))
+            conn.execute(_MOVIE_FILES, (0, title_id))
             return
         assert season is not None  # checked above
         _redownload_season(conn, title_id, season, now)
@@ -373,6 +417,7 @@ def _redownload_season(conn: sqlite3.Connection, series_id: int, season: int, no
         (series_id, season),
     )
     conn.execute(RESET_ATTEMPTS_SQL, ("tv", series_id, season, now))
+    conn.execute(_EPISODE_FILES + "series_id = ? AND season_number = ?)", (0, series_id, season))
 
 
 def redownload_series(
@@ -474,12 +519,16 @@ def want(
                 ).fetchone()
             ):
                 raise LookupError(f"no movie {title_id}")
+            conn.execute(_MOVIE_FILES, (0, title_id))
             return
         if conn.execute("SELECT 1 FROM engine_series WHERE id = ?", (title_id,)).fetchone() is None:
             raise LookupError(f"no series {title_id}")
         if missing := set(seasons) - set(_seasons_of(conn, title_id)):
             raise LookupError(f"no season {sorted(missing)} of series {title_id}")
         for season in seasons:
+            conn.execute(
+                _EPISODE_FILES + "series_id = ? AND season_number = ?)", (0, title_id, season)
+            )
             cur = conn.execute(
                 "UPDATE engine_seasons SET monitored = 1"
                 " WHERE series_id = ? AND season_number = ? AND evicted_at IS NULL",
@@ -579,5 +628,6 @@ def set_episodes_wanted(
                 (series_id, season),
             )
         conn.execute(f"UPDATE engine_episodes SET monitored = 1 WHERE id IN ({marks})", chosen)
+        conn.executemany(_EPISODE_FILES + "id = ?)", [(0, episode) for episode in chosen])
         conn.execute("UPDATE engine_series SET monitored = 1 WHERE id = ?", (series_id,))
         return []

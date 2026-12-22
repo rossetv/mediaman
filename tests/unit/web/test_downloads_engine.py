@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.session_store import create_session
-from mediaman.domain.downloads import coming_up, requested, strip
+from mediaman.domain.downloads import coming_up, requested, strip, titles
 from mediaman.domain.downloads.queue import _reset_previous_queue
 from mediaman.domain.engine import current, news_server, state
 from mediaman.domain.engine.api import QueueStatus, Release, TitleKey
@@ -17,7 +17,6 @@ from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.importing.run import not_placed_reason
 from mediaman.domain.engine.library import store
 from mediaman.domain.library.catalog import clear_library_index
-from mediaman.domain.media_actions import jobs
 from mediaman.domain.media_actions.jobs import forget_built
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.downloads import router as downloads_router
@@ -34,14 +33,17 @@ def on(monkeypatch):
     def clear():
         _reset_previous_queue()
         strip.shared.clear()
-        strip.on_page.clear()
         coming_up.forget()
         clear_library_index()
 
     clear()
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     monkeypatch.setattr(current, "_published", [None])
-    for target in ("domain.downloads.queue", "web.routes.downloads_strip"):
+    for target in (
+        "domain.downloads.queue",
+        "web.routes.downloads_strip",
+        "domain.downloads.titles",
+    ):
         monkeypatch.setattr(f"mediaman.{target}.now_utc", lambda: NOW)
     yield
     clear()
@@ -94,14 +96,19 @@ def _fill(engine: FakeEngine) -> str:
     return refs[FILM]
 
 
+def _rows(client) -> list[dict]:
+    return client.get("/api/downloads").json()["items"]
+
+
 def test_on_the_page_lists_the_engines_download_with_its_title_to_open(fake, admin):
-    ref = _fill(fake)
+    _fill(fake)
 
-    body = admin.get("/api/downloads").json()
+    arrived, row = _rows(admin)
 
-    assert body["hero"]["id"] == f"engine:{ref}" and body["hero"]["progress"] == 75
-    assert body["hero"]["title_ref"] == f"tmdb-movie-{FILM.tmdb_id}"
-    assert [i["title"] for i in body["recent"]] == ["Dry Harbour"]
+    assert (row["key"], row["state"], row["percent"]) == ("movie-601", "downloading", 75)
+    # The film just imported is not in Plex yet.
+    assert (arrived["title"], arrived["arriving"]) == ("Dry Harbour", True)
+    assert row["href"].startswith("/movie/") and "601" in row["href"]
 
 
 def test_on_the_strip_tells_a_title_the_engines_year_and_a_ready_films_size(fake, admin):
@@ -114,13 +121,6 @@ def test_on_the_strip_tells_a_title_the_engines_year_and_a_ready_films_size(fake
     assert items["Dry Harbour"]["size_bytes"] == 4096
 
 
-def test_on_while_starting_an_abandon_answers_503_that_the_engine_is_starting(on, admin):
-    reply = admin.post(f"/api/downloads/engine:search-movie-{FILM.tmdb_id}/abandon", json={})
-
-    assert reply.status_code == 503
-    assert current.STARTING in reply.text
-
-
 def test_on_while_starting_the_strip_leaves_every_open_request_open(on, admin, conn):
     requested.record(conn, "alex", "movie", FILM.tmdb_id, NOW - timedelta(days=1))
 
@@ -130,71 +130,17 @@ def test_on_while_starting_the_strip_leaves_every_open_request_open(on, admin, c
     assert open_rows.fetchone()[0] == 1
 
 
-def test_on_an_admin_abandons_a_film_the_engine_has_long_searched_for(on, admin, monkeypatch):
-    engine = FakeEngine(now=NOW - timedelta(hours=11))
-    engine.know_movie(FILM.tmdb_id, "Ember Coast", year=2025)
-    engine.add_title(FILM)
-    engine.advance(timedelta(hours=11))
-    monkeypatch.setattr(current, "_published", [engine])
-
-    reply = admin.post(f"/api/downloads/engine:search-movie-{FILM.tmdb_id}/abandon", json={})
-
-    assert reply.status_code == 200
-    assert engine.queue() == ()
-
-
-def test_on_an_admin_has_the_engine_try_another_copy_of_a_stuck_download(fake, admin):
-    ref = _fill(fake)
-    fake.offer(_release(FILM, "Release.Other"))
-    fake.hold(ref, "the download is broken")
-
-    reply = admin.post(f"/api/downloads/engine:{ref}/try-again", json={})
-
-    assert reply.status_code == 200
-    assert [q.release_name for q in fake.queue() if q.key == FILM] == ["Release.Other"]
-
-
 @pytest.mark.parametrize(
-    ("finished", "outcome", "said"),
+    ("finished", "row"),
     [
-        (None, None, "looking"),
-        (NOW.isoformat(), "none_taken", "No other copy found yet"),
-        (
-            NOW.isoformat(),
-            "daily_limit",
-            "Every indexer has used up its daily limit: ask again after midnight UTC",
-        ),
+        (None, ("way", "searching", "another", "another")),
+        (NOW.isoformat(), ("back", "tried", "none_better", None)),
     ],
-    ids=["still-searching", "none-found", "daily-limit"],
-)
-def test_on_a_title_searched_for_says_how_its_try_for_another_copy_stands(
-    fake, admin, conn, finished, outcome, said
-):
-    fake.know_movie(FILM.tmdb_id, "Ember Coast", year=2025)
-    fake.add_title(FILM)
-    movie = store.add_movie(conn, tmdb_id=FILM.tmdb_id, title="Ember Coast", now=NOW.isoformat())
-    conn.execute(
-        "INSERT INTO engine_search_jobs (kind, title_id, reason, priority, created_at,"
-        " finished_at, outcome) VALUES ('movie', ?, 'retry', 1, ?, ?, ?)",
-        (movie, NOW.isoformat(), finished, outcome),
-    )
-    conn.commit()
-
-    body = admin.get("/api/downloads").json()
-
-    cards = [*([body["hero"]] if body["hero"] else []), *body["queue"]]
-    assert [c.get("other_copy") for c in cards] == [said]
-
-
-@pytest.mark.parametrize(
-    ("finished", "outcome", "said"),
-    [(None, None, "looking"), (NOW.isoformat(), "none_taken", "No better copy was found")],
     ids=["still-searching", "none-found"],
 )
 def test_on_a_replacement_asked_for_again_has_a_row_though_nothing_is_missing(
-    fake, admin, conn, monkeypatch, finished, outcome, said
+    fake, admin, conn, finished, row
 ):
-    monkeypatch.setattr("mediaman.domain.media_actions.jobs.now_utc", lambda: NOW)
     movie = store.add_movie(conn, tmdb_id=FILM.tmdb_id, title="Ember Coast", now=NOW.isoformat())
     store.add_movie_file(conn, movie, "Ember Coast.mkv", NOW.isoformat())
     grab = state.begin_grab(
@@ -205,24 +151,19 @@ def test_on_a_replacement_asked_for_again_has_a_row_though_nothing_is_missing(
     conn.execute(
         "INSERT INTO engine_search_jobs (kind, title_id, reason, priority, created_at,"
         " finished_at, outcome) VALUES ('movie', ?, 'retry', 1, ?, ?, ?)",
-        (movie, NOW.isoformat(), finished, outcome),
+        (movie, NOW.isoformat(), finished, finished and "none_taken"),
     )
     conn.commit()
 
-    body = admin.get("/api/downloads").json()
+    (card,) = _rows(admin)
 
-    cards = [*([body["hero"]] if body["hero"] else []), *body["queue"]]
-    assert [(c["title"], c["other_copy"], c["other_copy_hint"]) for c in cards] == [
-        ("Ember Coast", said, "The file you have stays")
-    ]
-    assert cards[0].get("finished", False) is (outcome is not None)
+    assert (card["group"], card["state"], card.get("told"), card.get("copy")) == row
 
 
 @pytest.mark.parametrize("let_go", [False, True])
 def test_a_try_for_another_copy_that_brought_one_in_doubt_says_who_has_to_look(
-    fake, admin, conn, monkeypatch, let_go
+    fake, admin, conn, let_go
 ):
-    monkeypatch.setattr("mediaman.domain.media_actions.jobs.now_utc", lambda: NOW)
     stamp = NOW.isoformat()
     movie = store.add_movie(conn, tmdb_id=FILM.tmdb_id, title="Ember Coast", now=stamp)
     store.add_movie_file(conn, movie, "Ember Coast.mkv", stamp)
@@ -249,72 +190,50 @@ def test_a_try_for_another_copy_that_brought_one_in_doubt_says_who_has_to_look(
     )
     conn.commit()
 
-    body = admin.get("/api/downloads").json()
+    [said] = [row for row in _rows(admin) if row["state"] == "tried"]
 
     # One let go is a try that brought nothing: the row does not vanish with it.
-    cards = [*([body["hero"]] if body["hero"] else []), *body["queue"]]
-    [said] = [c["other_copy"] for c in cards if c.get("other_copy")]
-    assert ("No better copy" if let_go else "An admin has to say") in said
+    assert said["told"] == ("none_better" if let_go else "maybe_another")
 
 
-def test_a_try_for_another_copy_the_news_server_holds_up_says_so_and_is_not_over(
-    on, conn, monkeypatch
-):
-    monkeypatch.setattr(jobs, "now_utc", lambda: NOW)
+@pytest.mark.parametrize("held", [True, False], ids=["another-copy", "nothing-there"])
+def test_a_find_the_news_server_holds_up_is_told_as_such_and_is_not_over(fake, admin, conn, held):
     stamp = NOW.isoformat()
-    movie = store.add_movie(conn, tmdb_id=FILM.tmdb_id, title="Ember Coast", now=stamp)
-    store.add_movie_file(conn, movie, "Ember Coast.mkv", stamp)
-    grab = state.begin_grab(
-        conn, tracking_id="t1", kind="movie", title_id=movie, release_title="Release.601",
-        origin="upgrade", now=stamp, movie_id=movie,
-    )  # fmt: skip
-    state.set_grab_state(conn, grab, "cancelled", stamp, error=state.TRIED_ANOTHER)
+    if held:
+        movie = store.add_movie(conn, tmdb_id=FILM.tmdb_id, title="Ember Coast", now=stamp)
+        store.add_movie_file(conn, movie, "Ember Coast.mkv", stamp)
+        grab = state.begin_grab(
+            conn, tracking_id="t1", kind="movie", title_id=movie, release_title="Release.601",
+            origin="upgrade", now=stamp, movie_id=movie,
+        )  # fmt: skip
+        state.set_grab_state(conn, grab, "cancelled", stamp, error=state.TRIED_ANOTHER)
+        conn.execute(
+            "INSERT INTO engine_search_jobs (kind, title_id, reason, priority, created_at,"
+            " finished_at, outcome) VALUES ('movie', ?, 'retry', 1, ?, ?, 'client_busy')",
+            (movie, stamp, stamp),
+        )
+        conn.commit()
+    else:
+        fake.know_movie(FILM.tmdb_id, "Ember Coast", year=2025)
+        fake.add_title(FILM)
+        fake.searched(FILM, outcome="client_busy")
+    (busy,) = _rows(admin)
+    assert busy.get("told") == "client_busy"
+
     news_server.stalled(conn, now=stamp)
-    conn.execute(
-        "INSERT INTO engine_search_jobs (kind, title_id, reason, priority, created_at,"
-        " finished_at, outcome) VALUES ('movie', ?, 'retry', 1, ?, ?, 'client_busy')",
-        (movie, stamp, stamp),
+    titles.reset()
+    (card,) = _rows(admin)
+
+    assert (card["state"], card["told"], "clear" in card["can"]) == (
+        "searching",
+        "news_server",
+        False,
     )
-    conn.commit()
-
-    (admins,) = jobs.other_copy_rows(conn, [], admin=True)
-    (viewers,) = jobs.other_copy_rows(conn, [], admin=False)
-
-    assert news_server.CAUSE in admins["other_copy"] and news_server.CAUSE in news_server.PROBLEM
-    assert "admin" in viewers["other_copy"] and "NZBGet" not in viewers["other_copy"]
-    assert "news server" not in viewers["other_copy"]
-    assert not admins["finished"] and not viewers["finished"]
-
-
-def test_on_a_finished_try_for_another_copy_is_cleared_by_an_admin(fake, admin, conn, monkeypatch):
-    monkeypatch.setattr("mediaman.domain.media_actions.jobs.now_utc", lambda: NOW)
-    stamp = NOW.isoformat()
-    movie = store.add_movie(conn, tmdb_id=FILM.tmdb_id, title="Ember Coast", now=stamp)
-    store.add_movie_file(conn, movie, "Ember Coast.mkv", stamp)
-    grab = state.begin_grab(
-        conn, tracking_id="t1", kind="movie", title_id=movie, release_title="Release.601",
-        origin="upgrade", now=stamp, movie_id=movie,
-    )  # fmt: skip
-    state.set_grab_state(conn, grab, "cancelled", stamp, error=state.TRIED_ANOTHER)
-    conn.execute(
-        "INSERT INTO engine_search_jobs (kind, title_id, reason, priority, created_at,"
-        " finished_at, outcome) VALUES ('movie', ?, 'retry', 1, ?, ?, 'none_taken')",
-        (movie, stamp, stamp),
-    )
-    conn.commit()
-    (card,) = admin.get("/api/downloads").json()["queue"]
-
-    cleared = admin.post(f"/api/downloads/{card['id']}/clear", json={})
-    again = admin.post(f"/api/downloads/{card['id']}/clear", json={})
-
-    assert (cleared.status_code, again.status_code) == (200, 404)
-    assert admin.get("/api/downloads").json()["queue"] == []
 
 
 def test_on_a_replacements_row_lasts_as_long_as_the_episode_it_was_for_has_a_file(
-    fake, admin, conn, monkeypatch
+    fake, admin, conn
 ):
-    monkeypatch.setattr("mediaman.domain.media_actions.jobs.now_utc", lambda: NOW)
     stamp = NOW.isoformat()
     series = store.add_series(conn, tmdb_id=901, title="Harbour Lights", now=stamp)
     first, second = (store.add_episode(conn, series, 1, n) for n in (1, 2))
@@ -337,7 +256,7 @@ def test_on_a_replacements_row_lasts_as_long_as_the_episode_it_was_for_has_a_fil
 
     def rows() -> list[str]:
         forget_built()
-        return [c["title"] for c in admin.get("/api/downloads").json()["queue"]]
+        return [c["title"] for c in _rows(admin)]
 
     assert rows() == ["Harbour Lights"]
     conn.execute("UPDATE engine_episodes SET file_id = NULL WHERE id = ?", (first,))
@@ -361,10 +280,10 @@ def test_on_a_title_with_no_held_tmdb_details_gets_its_poster_from_tmdb(
     fake, admin, monkeypatch, tmp_path
 ):
 
+    from mediaman.domain.downloads import titles
     from mediaman.domain.library.catalog import _discover
     from mediaman.platform.rate_limit import RateLimiter
     from mediaman.platform.storage import disk_cache
-    from mediaman.web.routes import downloads
 
     disk_cache.init(tmp_path)
     asked = []
@@ -379,14 +298,14 @@ def test_on_a_title_with_no_held_tmdb_details_gets_its_poster_from_tmdb(
         }
 
     tmdb = SimpleNamespace(token="t", details_or_raise=details)
-    monkeypatch.setattr(downloads.TmdbClient, "from_db", lambda *_a, **_k: tmdb)
+    monkeypatch.setattr(titles.TmdbClient, "from_db", lambda *_a, **_k: tmdb)
     monkeypatch.setattr(_discover, "_POSTER_READS", _InlinePool())
     monkeypatch.setattr(_discover, "_POSTER_LIMITER", RateLimiter(100, 60, key="actor"))
     _fill(fake)
 
     body = admin.get("/api/downloads").json()
 
-    assert "emberCoastPoster01.jpg" in body["hero"]["poster_url"]
+    assert "emberCoastPoster01.jpg" in body["items"][0]["poster_url"]
     assert ("movie", FILM.tmdb_id) in asked
     admin.get("/api/downloads")
     assert asked.count(("movie", FILM.tmdb_id)) == 1
@@ -396,11 +315,11 @@ def test_on_a_tmdb_that_fails_leaves_the_page_without_a_poster_and_is_not_asked_
     fake, admin, monkeypatch, tmp_path
 ):
 
+    from mediaman.domain.downloads import titles
     from mediaman.domain.library.catalog import _discover
     from mediaman.platform.http import SafeHTTPError
     from mediaman.platform.rate_limit import RateLimiter
     from mediaman.platform.storage import disk_cache
-    from mediaman.web.routes import downloads
 
     disk_cache.init(tmp_path)
     asked = []
@@ -410,7 +329,7 @@ def test_on_a_tmdb_that_fails_leaves_the_page_without_a_poster_and_is_not_asked_
         raise SafeHTTPError(status_code=500, body_snippet="", url="https://tmdb.invalid")
 
     tmdb = SimpleNamespace(token="t", details_or_raise=details)
-    monkeypatch.setattr(downloads.TmdbClient, "from_db", lambda *_a, **_k: tmdb)
+    monkeypatch.setattr(titles.TmdbClient, "from_db", lambda *_a, **_k: tmdb)
     monkeypatch.setattr(_discover, "_POSTER_READS", _InlinePool())
     monkeypatch.setattr(_discover, "_POSTER_LIMITER", RateLimiter(100, 60, key="actor"))
     _fill(fake)
@@ -419,5 +338,5 @@ def test_on_a_tmdb_that_fails_leaves_the_page_without_a_poster_and_is_not_asked_
     again = admin.get("/api/downloads")
 
     assert first.status_code == again.status_code == 200
-    assert again.json()["hero"]["poster_url"] == ""
+    assert {i["poster_url"] for i in again.json()["items"]} == {""}
     assert asked.count(("movie", FILM.tmdb_id)) == 1

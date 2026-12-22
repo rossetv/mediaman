@@ -351,11 +351,30 @@ def test_the_next_episode_is_offered_without_taking_the_focus_and_starts_once() 
     out = _run("upnext")
     assert out["card"] == "Next episode in 8 s"
     # Play now is the main one, as waiting is: Not now is beside it.
-    assert out["acts"] == [["Play now", True], ["Not now", False]]
+    assert out["acts"] == [["Play now", True], ["Pause", False], ["Not now", False]]
     assert out["line"] == "S1 E5 · Windfall. Starts by itself on Living room."
     assert out["focusKept"] is True
     assert out["status"] is True
     assert out["sent"] == [{"kind": "next", "play_id": "p1"}]
+
+
+def test_pause_on_the_countdown_card_holds_it_and_leaves_the_way_to_go_on() -> None:
+    out = _run("holdUpnext")
+    assert out["counting"][:3] == ["Play now", "Pause", "Not now"]
+    assert (out["held"], out["when"], out["focus"]) == ("Next episode", False, "Play now")
+    assert out["acts"][:2] == ["Play now", "Not now"]
+    assert [c["kind"] for c in out["sent"]] == ["pause", "next"]
+
+
+def test_pause_on_a_chromecast_s_countdown_holds_it() -> None:
+    out = _run("castHold")
+    assert (out["card"], out["did"]) == ("Next episode", ["pause"])
+    assert out["acts"][:2] == ["Play now", "Not now"]
+
+
+def test_a_chromecast_that_ends_before_a_missing_episode_says_which() -> None:
+    out = _run("castEndsAtGap")
+    assert (out["card"], out["line"]) == ("Finished", "Episode 5 isn’t here.")
 
 
 def test_still_watching_is_answered_from_the_remote() -> None:
@@ -768,6 +787,10 @@ def test_a_refused_change_on_a_chromecast_is_said_and_leaves_what_plays() -> Non
     assert len(out["toasts"]) == 1
     assert "three screens" in out["toasts"][0]
     assert (out["on"], out["quality"]) == ("Den", "Automatic")
+
+
+def test_the_remote_says_which_episode_is_missing_before_the_next() -> None:
+    assert _run("missingEpisode") == "Episode 4 isn’t here."
 
 
 def test_the_next_episode_on_a_chromecast_is_offered_and_the_question_after_three() -> None:

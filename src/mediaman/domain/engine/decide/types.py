@@ -95,6 +95,8 @@ class TitleContext:
     is_anothers: Callable[[Collection[str], int], bool] = lambda _names, _year: False
     #: Slots an active grab already covers.
     active: frozenset[int] = frozenset()
+    #: Slots whose file a person stopped a copy of: nothing takes its place by itself.
+    stopped: frozenset[int] = frozenset()
 
 
 @dataclass(frozen=True)
