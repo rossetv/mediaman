@@ -197,3 +197,25 @@ def test_a_run_cut_short_after_its_evictions_still_hands_back_the_grabs_to_cance
     monkeypatch.undo()
 
     assert rekey(conn, now=NOW).grabs == [grab]
+
+
+def test_a_later_run_hands_back_no_grab_of_a_title_wanted_again_since(conn, ids):
+    films, *_ = ids
+    _unmonitor(conn, 1, "movie", radarr_id=films[0])
+    rekey(conn, now=NOW)
+    conn.execute("UPDATE engine_movies SET evicted_at = NULL, monitored = 1")
+    conn.commit()
+    _grab_of(conn, films[1])
+
+    assert rekey(conn, now=NOW).grabs == []
+
+
+def test_the_grabs_of_an_evicted_season_are_handed_back(conn, ids):
+    _films, show, eps, _ = ids
+    grab = state.begin_grab(
+        conn, tracking_id="trk-s1", kind="tv", title_id=show, release_title="Show.S01",
+        origin="press", now=NOW, episode_ids=eps,
+    )  # fmt: skip
+    _unmonitor(conn, 1, "season", sonarr_id=70, season=1)
+
+    assert rekey(conn, now=NOW).grabs == [grab]

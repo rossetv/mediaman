@@ -50,7 +50,7 @@ class Rekeyed:
     """What a run did. *unmatched* names each id the map lacked, as ``table key column=id``;
     *old_files_gone* counts the finished swaps whose replaced file, gone since, was negated
     without being listed. *grabs* are the active grabs of every title a booked deletion
-    names, evicted by this run or an earlier one, for the caller to cancel."""
+    evicted, in this run or an earlier one, and still evicted, for the caller to cancel."""
 
     already_done: bool = False
     rows: dict[str, int] = field(default_factory=dict)
@@ -256,20 +256,26 @@ def _evict(
 
 
 def _grabs(conn: sqlite3.Connection, booked: list[tuple[str, int, int | None, int]]) -> list[int]:
-    """The active grabs of the movies and seasons of *booked*."""
+    """The active grabs of the movies and seasons of *booked* still evicted by their booked
+    deletion: one wanted again since is not to be stopped."""
     found: set[int] = set()
-    for kind, title, season, _ in booked:
+    for kind, title, season, audit_id in booked:
         if kind == "movie":
             rows = conn.execute(
-                "SELECT grab_id FROM engine_grab_items WHERE active = 1 AND movie_id = ?",
-                (title,),
+                "SELECT i.grab_id FROM engine_grab_items i JOIN engine_movies m ON m.id = i.movie_id"
+                " WHERE i.active = 1 AND m.id = ? AND m.evicted_at IS NOT NULL"
+                " AND m.evicted_by_audit_id = ?",
+                (title, audit_id),
             )
         else:
             rows = conn.execute(
                 "SELECT i.grab_id FROM engine_grab_items i"
                 " JOIN engine_episodes e ON e.id = i.episode_id"
-                " WHERE i.active = 1 AND e.series_id = ? AND e.season_number = ?",
-                (title, season),
+                " JOIN engine_seasons s ON s.series_id = e.series_id"
+                " AND s.season_number = e.season_number"
+                " WHERE i.active = 1 AND e.series_id = ? AND e.season_number = ?"
+                " AND s.evicted_at IS NOT NULL AND s.evicted_by_audit_id = ?",
+                (title, season, audit_id),
             )
         found.update(r[0] for r in rows)
     return sorted(found)
