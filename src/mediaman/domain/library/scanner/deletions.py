@@ -2366,13 +2366,14 @@ class DeletionExecutor:
             return None
         failed = {_norm(path) for path, _ in result.failed}
         tried = {_norm(entry["path"]) for entry in entries}
-        # A file of the row another item tracks stays, and with it the row: so does the title.
-        kept_back = plex & {_norm(path) for path in result.skipped_protected} - found.shared
+        # A file of the row another item tracks stays; the title is still forgotten and the row
+        # done, since that file is protected whatever the engine holds.
+        kept_back = plex & {_norm(path) for path in result.skipped_protected}
         late: list[MediaFile] = []
         held: list[str] = []
         # The engine writes on this thread's connection, so nothing may be left open here.
         self._conn.commit()
-        for target in found.targets if not kept_back else ():
+        for target in found.targets:
             if {_norm(f.path) for f in target.files} & failed:
                 held.append("a file of it could not be removed")
                 continue
@@ -2403,7 +2404,8 @@ class DeletionExecutor:
                 row.id,
                 len(found.shared & plex),
             )
-        kept_out = [path for path in result.skipped_protected if _norm(path) not in found.shared]
+        stays = found.shared | kept_back
+        kept_out = [path for path in result.skipped_protected if _norm(path) not in stays]
         result = replace(result, skipped_protected=kept_out)
         if held:
             # Counted against *row*, so it stays pending for the next pass to finish.

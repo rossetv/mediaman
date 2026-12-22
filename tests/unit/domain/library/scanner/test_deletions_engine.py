@@ -464,6 +464,27 @@ def test_a_file_another_item_tracks_is_not_removed_with_the_files_given_back(
     assert os.path.exists(second)
 
 
+def test_a_season_with_a_file_another_item_tracks_is_forgotten_and_done_without_that_file(
+    conn, root, monkeypatch
+):
+    engine = _engine(root)
+    first, second = _season(engine)
+    _switch_on(monkeypatch, engine)
+    insert_media_item(conn, id="other", title="other", plex_rating_key="other", file_path=second)
+    conn.execute(
+        "UPDATE media_items SET tracked_files = ? WHERE id = 'other'",
+        (json.dumps([{"path": second, "size": 100}]),),
+    )
+    action_id = _row(conn, "s1", [first, second], season=1, tmdb_id=SHOW.tmdb_id, tvdb_id=9701)
+
+    assert _run(conn, action_id)["deleted"] == 1
+
+    assert not os.path.exists(first)
+    assert os.path.exists(second)
+    assert engine.states([SHOW])[SHOW].evicted
+    assert _evicted(conn) == ["s1"]
+
+
 def test_a_season_row_with_no_season_number_waits_rather_than_evicting_the_whole_show(
     conn, root, monkeypatch
 ):
