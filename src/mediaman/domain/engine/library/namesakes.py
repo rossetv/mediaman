@@ -56,6 +56,9 @@ READS_PER_LOOK = 20
 REPLACE = "replace"
 #: Its length shows it, and it is the only copy of it the other show has in the library.
 LACKS = "lacks"
+#: It seems another show's, by its name or length, and that show is not in the library: only of two
+#: shows people have both of is one's file replaced unasked.
+OUTSIDE = "outside"
 #: Its name says another show, its length this one.
 LENGTH = "length"
 #: Its name says this show, its length another.
@@ -70,10 +73,8 @@ ASKED, KEPT = "asked", "kept"
 NOT_THERE = (REPLACE, ASKED)
 NOT_THERE_SQL = "SELECT id FROM engine_episode_files WHERE other_show_state IN ('replace', 'asked')"
 #: Those a person decides on.
-IN_DOUBT = (LACKS, LENGTH, RUNS, UNSURE, DOUBLE)
-_SHOWN_SQL = (
-    "other_show_state IN ('replace', 'asked', 'lacks', 'length', 'runs', 'unsure', 'double')"
-)
+IN_DOUBT = (LACKS, OUTSIDE, LENGTH, RUNS, UNSURE, DOUBLE)
+_SHOWN_SQL = "other_show_state IN ('replace', 'asked', 'lacks', 'outside', 'length', 'runs', 'unsure', 'double')"
 
 
 # --- Which shows are namesakes --------------------------------------------
@@ -353,6 +354,8 @@ def _judge(conn: sqlite3.Connection, file: _File, length: float) -> tuple[Show |
         return runs_as(length, file.ours, file.places, other, file.theirs, named=named)
 
     def known(other: Show) -> tuple[Show, str]:
+        if other.series_id is None:
+            return other, OUTSIDE
         own = has_its_own(conn, other, file.theirs, file.path)
         return other, REPLACE if own else LACKS
 
@@ -374,12 +377,10 @@ def _judge(conn: sqlite3.Connection, file: _File, length: float) -> tuple[Show |
 def has_its_own(
     conn: sqlite3.Connection, other: Show, places: Collection[Place], path: str | Path
 ) -> bool:
-    """Whether the other show misses nothing if the file at *path* goes: it is not in the library,
-    or has on its disk, for each episode, a file that is not that very one."""
-    if not places:
+    """Whether the other show is in the library and misses nothing if the file at *path* goes: it
+    has on its disk, for each episode, a file that is not that very one."""
+    if not places or other.series_id is None:
         return False
-    if other.series_id is None:
-        return True
     folder = store.get_title_path(conn, "series", other.series_id)
     if folder is None:
         return False
@@ -460,6 +461,21 @@ def files_of_others(conn: sqlite3.Connection) -> list[sqlite3.Row]:
         f" WHERE f.{_SHOWN_SQL}"
         " ORDER BY s.title, s.id, e.season_number, e.episode_number"
     ).fetchall()
+
+
+def problems(conn: sqlite3.Connection) -> list[str]:
+    """What a person has to settle, in a line for each show."""
+    marks = ", ".join("?" for _ in IN_DOUBT)
+    return [
+        f"{'One file' if count == 1 else f'{count} files'} of {title} may be of another show of that"
+        " name. Say in Settings, under Media management, what is to be done."
+        for title, count in conn.execute(
+            "SELECT s.title, COUNT(*) FROM engine_episode_files f JOIN engine_series s"
+            f" ON s.id = f.series_id WHERE f.other_show_state IN ({marks})"
+            " AND f.id IN (SELECT file_id FROM engine_episodes) GROUP BY s.id ORDER BY s.title, s.id",
+            IN_DOUBT,
+        )
+    ]
 
 
 def settle(conn: sqlite3.Connection, file_id: int, *, replace: bool) -> None:

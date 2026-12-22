@@ -16,6 +16,8 @@ from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
 from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.decide.whose import Show, Told
+from mediaman.domain.engine.health_check import engine_problems
 from mediaman.domain.engine.importing.run import Folder, Importer, Result, is_not_placed
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.indexers.search import IndexerSlot
@@ -732,6 +734,86 @@ def test_an_import_cut_short_as_its_file_was_recorded_goes_on(world, monkeypatch
         world.conn, store.get_episode(world.conn, world.eps[0])["file_id"]
     )
     assert (world.folder(world.old) / file["relative_path"]).exists()
+
+
+UNLISTED = "Harbour.Lights.S03E01.2160p.NF.WEB-DL.DV.H.265-GRP"
+
+
+@pytest.fixture
+def third_season(world):
+    """The older show's S03E01, listed at 23 minutes and there as a good file; the newer show has
+    no third season that anybody lists."""
+    world.add_newer()
+    episode = store.add_episode(world.conn, world.old, 3, 1, title="Low Tide")
+    world.file(world.old, [episode], RIGHT_SILENT.replace("S01", "S03"), quality="WEBDL-1080p")
+    return episode
+
+
+@pytest.mark.parametrize(
+    ("there", "minutes", "goes"),
+    [
+        (24, 60, False),  # the newer show's, though nobody lists it yet
+        (24, 25, True),
+        (24, 28, False),  # nothing says which is right
+        (30, 24, True),  # a recording with its adverts
+        (14, 23, True),  # one cut short
+        (18, 23, False),  # it may be whole, the source counting adverts in
+        (None, 24, True),
+    ],
+)
+def test_a_good_file_gives_way_only_to_one_that_runs_like_it(
+    world, third_season, there, minutes, goes
+):
+    kept = world.folder(world.old) / "old.mkv"
+    done, _ = world.download(
+        UNLISTED, "a.mkv", episodes=[third_season], minutes=minutes, there=there, origin="upgrade"
+    )
+    assert done.result is (Result.IMPORTED if goes else Result.FAILED)
+    assert kept.exists() is not goes
+
+
+def test_a_copy_refused_for_its_length_is_kept_told_of_and_not_fetched_again(world, third_season):
+    done, grab = world.download(
+        UNLISTED, "a.mkv", episodes=[third_season], minutes=60, there=24, origin="upgrade"
+    )
+    assert done.folder is Folder.KEPT and (world.job / "a.mkv").exists()
+    # Held where an admin sees the downloads mediaman could not place, with why.
+    assert is_not_placed(grab["state"], grab["last_error"])
+    assert "it runs 60 minutes, and the file there 24" in grab["last_error"]
+    blocked = [
+        state.is_blocklisted(world.conn, "tv", UNLISTED, guid=f"guid-{UNLISTED}", title_id=series)
+        for series in (world.old, world.new)
+    ]
+    assert blocked == [True, False]
+
+
+def test_a_copy_a_person_asked_for_may_run_as_it_likes(world, third_season):
+    done, _ = world.download(
+        UNLISTED, "a.mkv", episodes=[third_season], minutes=60, there=24, origin="upgrade",
+        asked=True,
+    )  # fmt: skip
+    assert done.result is Result.IMPORTED
+
+
+@pytest.mark.parametrize("release", [YEAR_AFTER, SILENT])
+def test_no_file_goes_by_itself_for_a_show_the_library_lacks(world, release):
+    newer = Show("Harbour Lights", 2024, 55, {(1, 1): Told("Finn", "2024-02-22", 60)}, tmdb_id=902)
+    namesakes.learn(world.conn, world.old, [namesakes.as_kept(newer, ended=False)], ISO)
+    world.conn.commit()
+    file = world.file(world.old, [world.eps[0]], release)
+    world.look()
+    assert world.state_of(file) == namesakes.OUTSIDE
+    assert world.eps[0] not in world.missing()
+
+
+def test_an_admin_is_told_of_the_files_in_doubt_a_show_at_a_time(world, secret_key):
+    world.add_newer()
+    for n in range(3):
+        name = f"Harbour.Lights.S01E0{n + 1}.2024.1080p.WEB-GRP"
+        world.file(world.old, [world.eps[n]], name, name=f"{n}.mkv")
+    world.look()
+    told = [p for p in engine_problems(world.conn, secret_key, []) if "another show" in p]
+    assert len(told) == 1 and "3 files of Harbour Lights" in told[0]
 
 
 def test_two_shows_of_one_title_get_a_folder_each_and_no_folder_is_renamed(world):

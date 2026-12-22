@@ -488,6 +488,7 @@ def _whose_file(row: sqlite3.Row) -> str:
     other, show = row["other_show"], plain_name(row["series_title"])
     doubt = {
         namesakes.LENGTH: f"Its name says {other}, but it runs as long as this episode does.",
+        namesakes.OUTSIDE: f"This seems to be {other}, which isn’t in the library.",
         namesakes.RUNS: f"Its name says {show}, but it runs as long as {other} does.",
         namesakes.UNSURE: f"Its name says {other}, and its length doesn’t tell.",
         namesakes.DOUBLE: f"It runs as long as two episodes. It may hold two, or be {other}.",

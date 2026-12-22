@@ -464,7 +464,9 @@ def others(conn):
     """The files of a show's first episodes, all another show's of the same name, or maybe."""
     series = store.add_series(conn, tmdb_id=1, title="Harbour Lights (2005)", now=NOW)
     found = []
-    for n, how in enumerate(("replace", "lacks", "length", "runs", "unsure", "double"), 1):
+    for n, how in enumerate(
+        ("replace", "lacks", "length", "runs", "unsure", "double", "outside"), 1
+    ):
         episode = store.add_episode(conn, series, 1, n, title=f"Part {n}")
         file = store.add_episode_file(conn, [episode], f"{n}.mkv", NOW)
         conn.execute(
@@ -483,9 +485,9 @@ def test_an_admin_sees_which_files_are_another_shows_and_what_is_done(api, other
     assert rows[0]["reason"] == (
         "This is Harbour Lights (2024), not Harbour Lights. Looking for the right one."
     )
-    assert [r["asks"] for r in rows] == [False, True, True, True, True, True]
+    assert [r["asks"] for r in rows] == [False] + [True] * 6
     # Each doubt is told apart.
-    assert len({r["reason"] for r in rows}) == 6
+    assert len({r["reason"] for r in rows}) == 7
 
 
 def test_an_admin_settles_what_is_done_with_a_file_in_doubt(api, conn, others):
