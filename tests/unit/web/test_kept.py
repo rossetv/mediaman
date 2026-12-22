@@ -516,8 +516,12 @@ class TestKeepShowCoversUnlistedSeasons:
     def test_keep_listing_one_season_stops_the_deletion_of_another(
         self, app_factory, authed_client, conn, tmp_path, monkeypatch
     ):
+        from mediaman.domain.engine import current
+        from mediaman.domain.engine.fake import FakeEngine
         from mediaman.domain.library.scanner.deletions import DeletionExecutor
 
+        monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+        monkeypatch.setattr(current, "_published", [FakeEngine()])
         root = tmp_path / "tv"
         monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(root))
         folders = []

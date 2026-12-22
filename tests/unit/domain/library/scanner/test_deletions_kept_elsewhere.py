@@ -7,6 +7,8 @@ from datetime import UTC, datetime
 
 import pytest
 
+from mediaman.domain.engine import current
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library.scanner.deletions import DeletionExecutor
 from mediaman.domain.library.scanner.repository.scheduled_actions import schedule_eviction
 from mediaman.web.repository.library_api import apply_keep_in_tx
@@ -22,6 +24,9 @@ def media(tmp_path, monkeypatch):
     # The delete root must have content, or the removal takes it for an unplugged disk.
     (root / "keep.txt").write_text("x")
     monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(root))
+    # Without a running engine nothing is deleted at all, and these would pass for that.
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [FakeEngine()])
     return root
 
 
