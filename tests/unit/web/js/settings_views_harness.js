@@ -40,7 +40,7 @@ Node.prototype.insertAdjacentHTML = function (_where, html) {
 const RULES = { id: 7, name: 'Rules', kind: 'tv', max_quality: 'WEBDL-1080p', own_of: null, libraries: [], titles: [], for_titles: false };
 const DATA = { ok: true, trial: false, profiles: [RULES], libraries: [], roots: [], doubts: { episodes: 0 } };
 
-async function page(answers = {}) {
+async function page(answers = {}, { sections = false } = {}) {
   const doc = makeDocument();
   doc.body.appendChild(build(doc, ['div', { 'data-you-group': 'settings' },
     ['div', { class: 'setg-pg', 'data-stx': '' },
@@ -105,6 +105,11 @@ async function page(answers = {}) {
   F.register('library', view('library', { exists: (v) => v.arg !== '9' }));
   F.register('turned', view('turned'));
   ctx.MM.settings.savebar.init();
+  // The section list, where a scenario wants it: it places what the views are drawn in.
+  if (sections) {
+    load('settings/sections.js');
+    ctx.MM.settings.sections.init();
+  }
   F.init();
   const stx = doc.querySelector('.setg-pg');
   const panels = () => stx.querySelectorAll('.stx__body').map((p) => ({
@@ -131,6 +136,16 @@ const scenarios = {
     await p.press('.stx__body--view .stx-up');
     await p.shown('settings/files');
     return { deeper, back: p.panels(), drawn: p.drawn, went: p.went, reads: p.gets.length };
+  },
+
+  async backToAViewOverAView() {
+    const p = await page({}, { sections: true });
+    await p.shown('settings/files');
+    await p.shown('settings/files/turned');
+    await p.shown('settings/files/turned/library-2');
+    await p.shown('settings/files/turned');
+    const top = p.doc.querySelectorAll('.stx__body--view')[0];
+    return { on: top.querySelector('.stx-sec').classList.contains('is-on'), under: top.classList.contains('is-under') };
   },
 
   async reloadedDeep() {

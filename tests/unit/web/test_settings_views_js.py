@@ -35,6 +35,10 @@ def test_a_view_opens_over_the_one_below_and_going_back_takes_it_away_and_redraw
     assert got["drawn"] == ["draw home", "draw library", "gone library", "redraw home back"]
 
 
+def test_going_back_to_a_view_that_lay_over_another_shows_it_again() -> None:
+    assert _run("backToAViewOverAView") == {"on": True, "under": False}
+
+
 def test_a_reload_deep_down_draws_every_view_above_and_leaving_the_section_takes_them_away() -> (
     None
 ):
