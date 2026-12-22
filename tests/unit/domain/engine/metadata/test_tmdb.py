@@ -459,3 +459,37 @@ def test_a_movie_keeps_the_years_of_its_premiere_and_cinema_dates_in_any_country
     )
     client, _ = _client(lambda path, params: payload)
     assert client.movie(77).release_years == (2018, 2019)
+
+
+def test_a_search_by_name_gives_each_shows_names_year_and_popularity():
+    def route(path, params):
+        assert (path, params["query"]) == ("/search/tv", "Harbour Lights")
+        return {
+            "results": [
+                {"id": 7, "name": "Harbour Lights", "original_name": "Luces", "popularity": 3,
+                 "first_air_date": "2024-02-22"},
+                {"name": "no id"},
+                {"id": 8, "name": "Harbour Lights"},
+            ]
+        }  # fmt: skip
+
+    client, http = _client(route)
+    first, second = client.named("Harbour Lights")
+    assert (first.names, first.year, first.popularity) == (("Harbour Lights", "Luces"), 2024, 3.0)
+    assert (second.tmdb_id, second.year) == (8, None)
+    assert http.get.call_count == 1
+
+
+def test_some_seasons_of_a_series_are_one_call_and_those_it_lacks_are_empty():
+    def route(path, params):
+        assert _appends(params) == ["external_ids", "season/1", "season/4"]
+        return {
+            "name": "Harbour Lights", "status": "Ended", "external_ids": {"tvdb_id": 44},
+            "season/1": {"episodes": [{**_episode(1, 1), "runtime": 60}]},
+        }  # fmt: skip
+
+    client, http = _client(route)
+    info = client.some_seasons(7, [4, 1])
+    assert (info.tvdb_id, info.runtime_minutes) == (44, 60)
+    assert [len(s.episodes) for s in info.seasons] == [1, 0]
+    assert http.get.call_count == 1

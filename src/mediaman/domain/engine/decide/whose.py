@@ -1,0 +1,410 @@
+"""Whose a release or a file is, where shows share a name.
+
+One rule for every way a release or a file gets to a show: a search, the feed, a person's pick, an
+import and what a library holds already. It goes by proof, in this order: an id the indexer
+sends, a year in the name, the episode's title in the name, and, once there is a video, how long
+it runs. A name that proves nothing is still taken for the show it was looked for: old shows are
+mostly posted with no year and no title.
+
+A year after the episode's number is often the year it aired, or the year a disc of it came out, so
+only one that fits another show of the name speaks for that show; one that fits none makes the name
+doubtful, no more. A name that says two things at once says nothing. A name alone refuses a release,
+which costs a search; no file is given up for one (``runs_as``).
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+from enum import Enum, auto
+from functools import cached_property
+
+from mediaman.domain.engine.release.language import is_release_word, names_a_language
+from mediaman.domain.engine.release.parse_tv import ParsedSeries, normalize_title
+from mediaman.domain.engine.release.quality_parse import is_release_tag
+
+#: A season and the number of an episode in it.
+Place = tuple[int, int]
+
+#: How long a video runs against the whole of what it is taken for, before that speaks against it.
+_SHORT, _LONG = 0.65, 1.5
+#: The same against the other show, before it fits that.
+_FITS = (0.8, 1.2)
+#: How many times an episode's length a file runs that holds it and the next.
+_TWICE = (1.8, 2.2)
+#: An episode may be posted this long before the date a source gives for it.
+_EARLY = timedelta(days=2)
+
+_IN_BRACKETS = re.compile(r"\s*[(\[](?:(?:19|20)\d{2}|[A-Z]{2,3})[)\]]\s*$")
+_YEAR = re.compile(r"(?:19|20)\d{2}")
+_WORD = re.compile(r"[^\W_]+")
+#: The number of its part at the end of an episode's title.
+_PART = re.compile(
+    r"[\s,:-]*(?:\((?:\d+|[ivx]+)\)|\b(?:part|pt)\.?\s*(?:\d+|[ivx]+|one|two))\s*$", re.I
+)
+#: A name that ends in the release group alone after its numbers.
+_GROUP_ONLY = re.compile(r"\s*-[^\W_]+\s*")
+_LEFT_OUT = frozenset({"a", "an", "the", "and", "of", "or"})
+#: Titles that many shows give an episode, which say nothing of whose it is.
+_COMMON_TITLE = re.compile(
+    r"(?:pilot|(?:season |series |grand |semi )?(?:finale?|premiere)|reunion|tb[ad]"
+    r"|(?:(?:episode|chapter|part|week|day) )?"
+    r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|[ivx]+))"
+)
+
+
+@dataclass(frozen=True)
+class Told:
+    """What a source tells of one episode."""
+
+    title: str | None = None
+    #: The day it aired, as an ISO 8601 date or time.
+    aired: str | None = None
+    minutes: int | None = None
+
+
+@dataclass(frozen=True)
+class Show:
+    title: str
+    year: int | None = None
+    #: What an episode runs whose own length is not known.
+    minutes: int | None = None
+    episodes: Mapping[Place, Told] = field(default_factory=dict)
+    tmdb_id: int | None = None
+    tvdb_id: int | None = None
+    imdb_id: str | None = None
+    #: The engine's row; None for a show that is not in the library.
+    series_id: int | None = None
+
+    @property
+    def label(self) -> str:
+        """Its name with its year, as a person is told of it."""
+        name = plain_name(self.title)
+        return f"{name} ({self.year})" if self.year else name
+
+    def runs(self, places: Collection[Place]) -> int | None:
+        """The minutes the episodes at *places* run together; None when one's are not known. A
+        special runs any length, so the show's says nothing of it."""
+        each = [
+            self.episodes.get(place, Told()).minutes or (self.minutes if place[0] else None)
+            for place in places
+        ]
+        return sum(m for m in each if m) if each and all(each) else None
+
+    def _keys(self, places: Iterable[Place]) -> frozenset[str]:
+        """The titles of the episodes at *places*, as ``_titled`` looks for them."""
+        return frozenset().union(
+            *(_title_keys(self.episodes[p].title) for p in places if p in self.episodes)
+        )
+
+    @cached_property
+    def _all_keys(self) -> frozenset[str]:
+        return self._keys(self.episodes)
+
+    def _years(self, seasons: Collection[int]) -> set[int]:
+        dates = (told.aired for (season, _), told in self.episodes.items() if season in seasons)
+        return {int(d[:4]) for d in dates if d and _YEAR.match(d)}
+
+    def may_have(
+        self,
+        places: Collection[Place],
+        seasons: Collection[int] = (),
+        posted: date | None = None,
+    ) -> bool:
+        """Whether a release posted then may be of its episodes there. All it is known to lack, or
+        that had yet to air, cannot be."""
+        if not self.episodes:
+            return True
+        found = [
+            told
+            for place, told in self.episodes.items()
+            if (place in places if places else place[0] in seasons)
+        ]
+        return any(not posted or not (at := _day(t.aired)) or posted >= at - _EARLY for t in found)
+
+
+class Says(Enum):
+    OURS = auto()
+    #: Another show of the same name.
+    OTHER = auto()
+    #: It may be of the show, or of another of the same name.
+    NOTHING = auto()
+    #: The same, and its year fits none of them: a disc's, or a show nobody knows of.
+    WRONG_YEAR = auto()
+
+
+@dataclass(frozen=True)
+class Whose:
+    says: Says = Says.OURS
+    #: The other show, for OTHER. Where nothing is proved, the one whose episode there has the title
+    #: the name gives, which this show gives another of its own.
+    other: Show | None = None
+    #: The other shows it may be of, where nothing is proved.
+    among: tuple[Show, ...] = ()
+
+
+def plain_name(title: str) -> str:
+    """*title* without a year or a country in brackets at its end."""
+    return _IN_BRACKETS.sub("", title) or title
+
+
+def name_of(title: str) -> str:
+    """The form in which two shows' names are the same."""
+    return normalize_title(plain_name(title))
+
+
+#: Who a year or a title in a name may be of: this show, the namesake at that place less one, or
+#: no show known by the name.
+_OURS, _NO_ONE = 0, -1
+
+
+def whose_name(
+    parsed: ParsedSeries,
+    ours: Show,
+    places: Collection[Place],
+    namesakes: Sequence[Show],
+    *,
+    posted: str | None = None,
+) -> Whose:
+    """Whose a release or file of that name is: of *ours*, where it holds *places*, or of one of
+    *namesakes*. *posted* is when it was posted, an ISO 8601 time."""
+    words = [] if _GROUP_ONLY.fullmatch(parsed.after) else _words(parsed.after)
+    if not namesakes and not any(_YEAR.fullmatch(w) for w, _ in words):
+        return Whose()
+    single, day = not parsed.is_full_season, _day(posted)
+    seasons = set(parsed.seasons) | {season for season, _ in places}
+    # A namesake is numbered as the name says, this show as its episodes were found.
+    numbered = {(s, n) for s in parsed.seasons for n in parsed.episodes} or set(places)
+    here = tuple(n for n in namesakes if n.may_have(numbered if single else (), seasons, day))
+    shows = [ours, *here]
+    keys = [ours._keys(places), *(n._keys(numbered) for n in here)] if single else []
+    by_title, end, start = _by_title(words, keys)
+    if single and not by_title and not end and _mostly(words, ours, places):
+        by_title = {_OURS}
+    leans = None
+    elsewhere = _at_any(words, start, ours._all_keys) if single and _OURS not in by_title else 0
+    if elsewhere and by_title and elsewhere >= end:
+        # This show gives that title to another episode, and may have been numbered otherwise.
+        leans, by_title = shows[min(by_title)], set()
+    elif elsewhere and not end:
+        by_title, end = {_OURS}, elsewhere
+    year, sure = _year(words, end, start, frozenset().union(*keys), day)
+    if parsed.year:
+        # The number a show's own name ends on is no year ("Example Show 2099").
+        in_name = normalize_title(f"{parsed.title} {parsed.year}") == normalize_title(ours.title)
+        year, sure = (0 if in_name and parsed.year != ours.year else parsed.year), True
+    titled = not single or not any(_common(ours.episodes.get(p, Told()).title) for p in places)
+    by_year = _by_year(year, sure, shows, seasons, titled=titled) if year else set()
+
+    said = by_title & by_year
+    # A disc of a show may carry the year it came out; any other two that differ are a doubt.
+    if not said and (not by_title or by_year <= {_NO_ONE}):
+        said = by_title or by_year
+    if said == {_NO_ONE}:
+        return Whose(Says.WRONG_YEAR, leans, here)
+    if said and _OURS not in said:
+        return Whose(Says.OTHER, shows[min(said)])
+    if said == {_OURS} or not here:
+        return Whose()
+    return Whose(Says.NOTHING, leans, here)
+
+
+def _by_title(
+    words: Sequence[tuple[str, str]], keys: Sequence[Collection[str]]
+) -> tuple[set[int], int, int]:
+    """Which shows, by the *keys* of their titles there, have an episode titled as the name says,
+    none for a title many shows give one, where that title ends in it, and where the tags before it
+    do."""
+    tags = 0
+    while tags < len(words) and not _YEAR.fullmatch(words[tags][0]) and _tag(words[tags]):
+        tags += 1
+    # A title may itself start with what reads as a tag.
+    for start in range(tags + 1) if keys else ():
+        ends = [_titled(words, start, them) for them in keys]
+        if end := max(ends):
+            common = _common(" ".join(raw for raw, _ in words[start:end]))
+            return set() if common else {i for i, at in enumerate(ends) if at == end}, end, tags
+    return set(), 0, tags
+
+
+def _at_any(words: Sequence[tuple[str, str]], tags: int, keys: Collection[str]) -> int:
+    """Where a title of *keys* ends in the name, as ``_by_title`` looks for one; 0 for none, or for
+    one many shows give an episode."""
+    for start in range(tags + 1):
+        if end := _titled(words, start, keys):
+            return 0 if _common(" ".join(raw for raw, _ in words[start:end])) else end
+    return 0
+
+
+def _year(
+    words: Sequence[tuple[str, str]],
+    title_end: int,
+    tags_end: int,
+    titles: Collection[str],
+    posted: date | None,
+) -> tuple[int, bool]:
+    """The year in *words* before the quality, 0 for none, and whether it is sure to be one: with
+    words nobody knows around it, it may belong to an episode's title."""
+    for at in range(title_end, len(words)):
+        word = words[at][0]
+        if _YEAR.fullmatch(word) and not (posted and int(word) > posted.year + 1):
+            ends = at + 1 == len(words) or _tag(words[at + 1]) or _titled(words, at + 1, titles)
+            return int(word), at in (title_end, tags_end) and bool(ends)
+        if is_release_tag(word):
+            break
+    return 0, False
+
+
+def _by_year(
+    year: int,
+    sure: bool,
+    shows: Sequence[Show],
+    seasons: Collection[int],
+    *,
+    titled: bool,
+) -> set[int]:
+    """Which of *shows*, this one first, *year* may be of: it is their own or one their season
+    aired in, give or take one. Empty where that says nothing. *titled* says this show's episode
+    has a title of its own, so that other words are not of it."""
+
+    def off(show: Show) -> int:
+        years = show._years(seasons) | ({show.year} if show.year else set())
+        return min((abs(year - y) for y in years), default=2)
+
+    mine, *others = map(off, shows)
+    nearest = min(others, default=2)
+    if mine < 2:
+        close = {who for who, far in enumerate(others, 1) if far <= mine}
+        return {_OURS, *close} if sure or (mine == 0 and not close) else set()
+    if nearest < 2:
+        # Beside words nobody knows, only the very year is no chance.
+        close = {who for who, far in enumerate(others, 1) if far == nearest}
+        return close if sure or (nearest == 0 and titled) else set()
+    return {_NO_ONE} if sure and shows[_OURS]._years(seasons) else set()
+
+
+def runs_as(
+    seconds: float | None,
+    ours: Show,
+    places: Collection[Place],
+    other: Show,
+    theirs: Collection[Place] = (),
+    *,
+    named: bool = False,
+) -> Says:
+    """Whose a video is by how long it runs: OTHER for one far longer or shorter than what it is
+    taken for that runs as the other show's episode does, OURS the other way round, and NOTHING
+    where a length is not known or fits both or neither.
+
+    One twice as long as an episode may hold the next one too. That is OTHER only where its name is
+    the other show's as well (*named*)."""
+    expected, rival = ours.runs(places), other.runs(theirs or places)
+    if not seconds or not expected or not rival:
+        return Says.NOTHING
+    minutes = seconds / 60
+    fits_ours = _SHORT <= minutes / expected <= _LONG
+    fits_other = fits(seconds, other, theirs or places)
+    if fits_ours == fits_other:
+        return Says.NOTHING
+    if fits_ours:
+        return Says.OURS
+    return Says.OTHER if named or not twice(seconds, ours, places) else Says.NOTHING
+
+
+def fits(seconds: float | None, show: Show, places: Collection[Place]) -> bool:
+    """Whether a video runs about as long as the show's episodes at *places*."""
+    whole = show.runs(places)
+    return bool(seconds and whole) and _FITS[0] <= (seconds or 0) / 60 / (whole or 1) <= _FITS[1]
+
+
+def twice(seconds: float | None, ours: Show, places: Collection[Place]) -> bool:
+    """Whether a video taken for one episode runs about as long as two."""
+    expected = ours.runs(places)
+    if not seconds or not expected or len(places) != 1:
+        return False
+    return _TWICE[0] <= seconds / 60 / expected <= _TWICE[1]
+
+
+def length_would_tell(ours: Show, places: Collection[Place], others: Iterable[Show]) -> bool:
+    """Whether a video of any of *others* would be known for one by how long it runs, whichever of
+    the episodes at *places* it were taken for."""
+    return all(
+        runs_as((other.runs([place]) or 0) * 60.0, ours, [place], other) is Says.OTHER
+        for other in others
+        for place in places
+    )
+
+
+# --- Words of a name -------------------------------------------------------
+
+
+def _folded(text: str) -> str:
+    plain = unicodedata.normalize("NFKD", re.sub(r"['’`]", "", text))
+    return "".join(c for c in plain if not unicodedata.combining(c)).lower()
+
+
+def _words(text: str) -> list[tuple[str, str]]:
+    """The words of *text* that count, each as it stands and folded."""
+    text = re.sub(r"['’`]", "", text)
+    return [(w, f) for w in _WORD.findall(text) if (f := _folded(w)) not in _LEFT_OUT]
+
+
+def _tag(word: tuple[str, str]) -> bool:
+    raw, folded = word
+    return is_release_tag(raw) or is_release_word(folded) or names_a_language(folded)
+
+
+def _title_keys(title: str | None) -> set[str]:
+    """*title* as ``_titled`` compares titles, with and without the number of its part."""
+    whole = title or ""
+    return {"".join(f for _, f in _words(t)) for t in (whole, _PART.sub("", whole))} - {""}
+
+
+def _titled(words: Sequence[tuple[str, str]], start: int, keys: Collection[str]) -> int:
+    """Where the longest title of *keys* ends that stands whole at *start* of *words*, with a year,
+    a tag or nothing after it; 0 for none."""
+    best, so_far = 0, ""
+    longest = max(map(len, keys), default=0)
+    for at in range(start, len(words)):
+        so_far += words[at][1]
+        if len(so_far) > longest:
+            break
+        after = words[at + 1] if at + 1 < len(words) else None
+        if so_far in keys and (after is None or _YEAR.fullmatch(after[0]) or _tag(after)):
+            best = at + 1
+    return best
+
+
+def _mostly(words: Sequence[tuple[str, str]], show: Show, places: Collection[Place]) -> bool:
+    """Whether every word of the title of an episode at *places*, of two at least, stands before the
+    first tag, which is how a title comes that numbers its part elsewhere."""
+
+    def named() -> Iterator[str]:
+        for raw, folded in words:
+            if is_release_tag(raw):
+                return
+            yield folded
+
+    there = set(named())
+    titles = (show.episodes.get(p, Told()).title or "" for p in places)
+    wanted = ({f for _, f in _words(t) if not f.isdigit()} for t in titles)
+    return any(len(w) > 1 and w <= there for w in wanted)
+
+
+def _common(title: str | None) -> bool:
+    words = _words(title or "")
+    return (
+        not words
+        or all(map(_tag, words))
+        or _COMMON_TITLE.fullmatch(" ".join(f for _, f in words)) is not None
+    )
+
+
+def _day(when: str | None) -> date | None:
+    try:
+        return date.fromisoformat(when[:10]) if when else None
+    except ValueError:
+        return None

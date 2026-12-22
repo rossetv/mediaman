@@ -112,6 +112,8 @@ class _World:
         self.busy = False
         self.runtimes: dict[str, int | None] = {}
         self.wrong: set[str] = set()
+        # Whose stored runtime is about that of a half.
+        self.low: set[str] = set()
         self.expected: dict[int, dict[str, int]] = {}
         self.wanted: dict[int, set[str]] = {}
         self.told: dict[int, list[dict]] = {}
@@ -159,15 +161,18 @@ class _World:
         return datetime.fromtimestamp(self.now, UTC).isoformat()
 
     def stored(self, holds: str) -> int | None:
-        """The runtime mediaman knows for it: none, its own, its slot with the adverts, or a wrong
-        one no video of it comes near."""
+        """The runtime mediaman knows for it: none, its own, its slot with the adverts, a wrong one
+        no video of it comes near, or one so short that a half runs as long."""
         if holds not in self.runtimes:
             true = MINUTES[holds]
             wrong = int(true * self.rng.uniform(2, 3))
-            stored = self.rng.choice([None, true, true, int(true / 0.72), wrong])
+            low = int(true * self.rng.uniform(0.35, 0.6))
+            stored = self.rng.choice([None, true, true, int(true / 0.72), wrong, low])
             self.runtimes[holds] = stored
             if stored == wrong:
                 self.wrong.add(holds)
+            if stored == low:
+                self.low.add(holds)
         return self.runtimes[holds]
 
     def restart(self) -> None:
@@ -201,7 +206,9 @@ class _World:
         return uid
 
     def old_file(self, relative: str, holds: str, *, movie=None, episode=None) -> None:
-        self.write(self.root / relative, 3000, holds, 7200, length=self.length(holds))
+        whole = self.rng.random() < 0.8
+        length = self.length(holds) * (1 if whole else self.rng.uniform(0.38, 0.6))
+        self.write(self.root / relative, 3000, holds, 7200, length=length, whole=whole)
         quality = {"quality_name": "HDTV-720p", "quality_source": "tv", "quality_resolution": 720}
         inside = relative.split("/", 2)[2]
         if movie is not None:
@@ -212,6 +219,15 @@ class _World:
     def length(self, holds: str) -> float:
         """How long one video of the whole of it runs: not two are cut quite alike."""
         return MINUTES[holds.split(" ")[0]] * 60 * self.rng.uniform(0.99, 1.01)
+
+    def in_library(self, disk: dict[int, tuple[Path, dict]]) -> dict[bool, set[tuple[str, str]]]:
+        """Which film or episode the library has a whole (True) or a half (False) of."""
+        found: dict[bool, set[tuple[str, str]]] = {True: set(), False: set()}
+        for path, truth in disk.values():
+            if not _downloaded(path):
+                film = path.parent.name if truth["holds"].startswith("film") else ""
+                found[truth["whole"]].add((film, truth["holds"]))
+        return found
 
     def on_disk(self) -> dict[int, tuple[Path, dict]]:
         found = {}
@@ -225,10 +241,11 @@ class _World:
         return found
 
     def cover(
-        self, folder: Path, base: str, holds: str, quality: int, group: str, had: bool
+        self, folder: Path, base: str, holds: str, quality: int, group: str, had: bool | None
     ) -> set[int]:
         """The files of one film or episode in a download, named *base*, in one of the ways a
-        posting may hold it; *had* says that the library has it, to go by."""
+        posting may hold it; *had* says that the library has the whole of it, to go by, or
+        a half (False)."""
         rng, title = self.rng, holds.split(" ")[0]
         known = self.runtimes.get(title) is not None
         put: list[tuple[str, int, dict]] = []
@@ -298,9 +315,11 @@ class _World:
                 put.pop(rng.randrange(2))
             unreadable()
         named = all(name.startswith(base) for name, _size, _kw in put)
-        if rng.random() < 0.3 and named and (known or had or style == "whole"):
+        told = known or had or (style == "whole" and had is None)
+        if rng.random() < 0.3 and named and told and title not in self.low:
             # An extra outside any folder of extras, whose name states the better quality; alone
-            # it could not be told from an episode without its adverts.
+            # it could not be told from an episode without its adverts, nor beside the film where
+            # the stored runtime, or the half the library has, is as short.
             length = self.length(holds) * rng.uniform(0.5, 0.85)
             put.append((f"{base}.Making.Of.2160p.BluRay-GRP.mkv", 300,
                         {"length": length, "holds": "something else", "worthless": True}))  # fmt: skip
@@ -339,7 +358,8 @@ class _World:
         def fill(folder: Path) -> set[int]:
             ids: set[int] = set()
             for base, holds in wanted.items():
-                had = self.current(kw, holds) is not None
+                library, slot = self.in_library(self.on_disk()), (self.film(kw), holds)
+                had = slot in library[True] or (False if slot in library[False] else None)
                 ids |= self.cover(folder, base, holds, res * 10, group, had)
             shortest = min(MINUTES[holds.split(" ")[0]] for holds in wanted.values()) * 60
             beside = {
@@ -380,6 +400,10 @@ class _World:
             total_bytes=9, remaining_bytes=0, in_history=True, output_path=f"/dl/{category}/{name}",
         ))  # fmt: skip
         return True
+
+    def film(self, kw: dict) -> str:
+        """The folder of the film a grab of *kw* is for; none for a show."""
+        return f"Film {kw['movie_id'] - self.titles[0][1]} (2020)" if "movie_id" in kw else ""
 
     def current(self, kw: dict, holds: str) -> int | None:
         """The library's file of what a grab of *kw* has as *holds*."""
@@ -423,7 +447,7 @@ class _World:
                 self.check(before)
                 if self.current(kw, holds) != had:
                     break
-                if had is not None or group == "-NEWER":
+                if (self.film(kw), holds) in self.in_library(before)[True] or group == "-NEWER":
                     raise _Lost(f"{holds} of a wrong runtime never arrives, {self.grabs()}")
 
     def better(self, holds: str, than: int) -> bool:
@@ -472,7 +496,7 @@ class _World:
         for t in there:
             title = t["holds"].split(" ")[0]
             stored = self.runtimes.get(title)
-            known = stored is not None and title not in self.wrong
+            known = stored is not None and title not in self.wrong | self.low
             if (
                 known
                 and stored > MINUTES[title]
@@ -601,14 +625,25 @@ class _World:
     def check(self, before: dict[int, tuple[Path, dict]]) -> None:
         after = self.on_disk()
         library = [t for p, t in after.values() if not _downloaded(p)]
-        if wrong := [t for t in library if not t["whole"] or t["holds"] == "something else"]:
+        had, now = self.in_library(before), self.in_library(after)
+        # A half comes only where there is no whole, and only a runtime or a library file that is
+        # itself a half's lets it.
+        new = {
+            s
+            for s in now[False] - had[False]
+            if s in had[True] or s[1].split(" ")[0] not in self.low
+        }
+        if wrong := [t for t in library if t["holds"] == "something else"] or new:
             raise _Lost(f"{wrong} in the library after {self.log}")
-        had = [t for p, t in after.values() if self.root in p.parents and not _downloaded(p)]
+        there = [t for p, t in after.values() if self.root in p.parents and not _downloaded(p)]
         for uid, (path, truth) in before.items():
             if uid in after or uid in self.may_go or truth["bad"] or truth["worthless"]:
                 continue
             if not (truth["cut"] and _downloaded(path)) and any(
-                t["holds"] == truth["holds"] and t["quality"] >= truth["quality"] for t in had
+                t["holds"] == truth["holds"]
+                # A whole goes only for a whole as good, and a half for any whole.
+                and (t["whole"], t["quality"]) >= (truth["whole"], truth["quality"])
+                for t in there
             ):
                 continue
             raise _Lost(

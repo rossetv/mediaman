@@ -10,10 +10,13 @@ within the season or through the whole show: it is read within the season when t
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 
+from mediaman.domain.engine.api import Kind
 from mediaman.domain.engine.decide.types import Candidate, Episode, TitleContext
+from mediaman.domain.engine.decide.whose import Says, Whose, whose_name
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.release.parse_tv import ParsedSeries
 from mediaman.domain.engine.release.parsed import parse_release
@@ -29,13 +32,64 @@ def build_candidate(
         episode_ids = _episode_ids(series, ctx.episodes, anime=ctx.series_type == "anime")
         if series.seasons:
             episode_ids = tuple(i for i in episode_ids if i not in ctx.awaiting_xem)
+    posted = iso_utc(item.pubdate)
     return Candidate(
         item=item,
         indexer_priority=indexer_priority,
         parsed=parsed,
         episode_ids=episode_ids,
-        published_at=iso_utc(item.pubdate),
+        published_at=posted,
+        whose=_whose(item, series, episode_ids, ctx, posted),
     )
+
+
+def _whose(
+    item: NewznabItem,
+    series: ParsedSeries | None,
+    episode_ids: tuple[int, ...],
+    ctx: TitleContext,
+    posted: str | None,
+) -> Whose:
+    """Whose the release is by the ids it is tagged with, else by its name."""
+    if series is None or series.unparsed or ctx.show is None:
+        return Whose()
+    tagged = ids_agree(item, "tv", ctx.tmdb_id, ctx.tvdb_id, ctx.imdb_id)
+    for other in ctx.namesakes if not tagged else ():
+        if ids_agree(item, "tv", other.tmdb_id, other.tvdb_id, other.imdb_id):
+            return Whose(Says.OTHER, other)
+    places = [(e.season, e.number) for e in ctx.episodes if e.id in episode_ids]
+    named = whose_name(series, ctx.show, places, ctx.namesakes, posted=posted)
+    # Indexers often tag a post by its name alone: an id settles what the name leaves open, but not
+    # so surely that a file would be given up for it.
+    return Whose(among=named.among) if tagged and named.other is None else named
+
+
+def ids_agree(
+    item: NewznabItem, kind: Kind, tmdb_id: int | None, tvdb_id: int | None, imdb_id: str | None
+) -> bool | None:
+    """Whether the ids the indexer tags the post with are those given, a title's: True when one is,
+    False when it carries ids for what the title has ids for and none is, None when no id of a
+    kind both sides have is there to compare.
+
+    For a show only a TVDB id that differs refuses: indexers tag a post of one episode with
+    that episode's own IMDb or TMDB id, which is not the show's.
+    """
+    tv = kind == "tv"
+    # (theirs, ours, whether a difference refuses)
+    pairs = [
+        (item.tmdbid, tmdb_id, not tv),
+        (item.tvdbid, tvdb_id, True) if tv else (None, None, False),
+        (imdb_number(item.imdbid), imdb_number(imdb_id), not tv),
+    ]
+    compared = [(theirs, ours, refuses) for theirs, ours, refuses in pairs if theirs and ours]
+    if any(theirs == ours for theirs, ours, _ in compared):
+        return True
+    return False if any(refuses for *_, refuses in compared) else None
+
+
+def imdb_number(imdb_id: str | None) -> int | None:
+    digits = re.fullmatch(r"(?:tt)?0*(\d+)", (imdb_id or "").strip(), re.IGNORECASE)
+    return int(digits.group(1)) if digits else None
 
 
 def iso_utc(when: datetime | None) -> str | None:

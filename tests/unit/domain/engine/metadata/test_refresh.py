@@ -10,7 +10,7 @@ import pytest
 from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.indexers.newznab import NewznabItem
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.metadata.anime_lists import AnimeEntry, AnimeLookup
 from mediaman.domain.engine.metadata.refresh import (
     RETRY_AFTER,
@@ -21,6 +21,7 @@ from mediaman.domain.engine.metadata.refresh import (
 )
 from mediaman.domain.engine.metadata.tmdb import (
     EpisodeGroupSummary,
+    NamedSeries,
     TmdbAuthError,
     TmdbError,
     TmdbRateLimitedError,
@@ -66,6 +67,17 @@ class FakeTmdb:
         self.error: Exception | None = None
         self.groups: tuple[EpisodeGroupSummary, ...] = ()
         self.tvdb_asked: list[tuple[int, int]] = []
+        self.found: tuple[NamedSeries, ...] = ()
+        self.named_calls: list[str] = []
+        self.some_calls: list[tuple[int, tuple[int, ...]]] = []
+
+    def named(self, name):
+        self.named_calls.append(name)
+        return self.found
+
+    def some_seasons(self, tmdb_id, seasons):
+        self.some_calls.append((tmdb_id, tuple(seasons)))
+        return self.infos[tmdb_id]
 
     def series(self, tmdb_id):
         # a read must never hold the database
@@ -837,3 +849,70 @@ def test_films_awaiting_release_years_take_only_the_slots_left_over(conn):
     refresh_title(conn, "series", series, NOW - timedelta(days=1), _sources(conn))
     assert run_due_refreshes(conn, NOW, 1, _sources(conn)) == 1
     assert store.get_series(conn, series)["last_refreshed_at"] == NOW.isoformat()
+
+
+# --- other shows of the same name ----------------------------------------------------------
+
+
+def _named(tmdb_id, name, year=2024, popularity=50.0):
+    return NamedSeries(tmdb_id, (name,), year, popularity)
+
+
+def _shares_its_name(conn, *found, ended=True):
+    """A series, and a source that knows *found* by a search for its name."""
+    series = _series(conn)
+    tmdb = FakeTmdb(conn)
+    tmdb.infos = {
+        s.tmdb_id: _info(s.tmdb_id, status="Ended" if ended else "Returning Series") for s in found
+    }
+    tmdb.found = (_named(1, "Example Show", 2005, 100.0), *found)
+    return series, tmdb
+
+
+def test_a_show_of_the_same_name_is_learned_once_and_asked_about_once_a_month(conn):
+    series, tmdb = _shares_its_name(
+        conn, _named(7, "Example Show"), _named(8, "Example Show Abroad"), _named(9, "Example Show", popularity=1.0),
+        _named(10, "Example Show", year=None),
+    )  # fmt: skip
+    sources = _sources(conn, tmdb=tmdb)
+    refresh_title(conn, "series", series, NOW, sources)
+    [other] = namesakes.namesakes(conn, series)
+    assert (other.tmdb_id, other.episodes[1, 1].title) == (7, "Part 1")
+    # Only the seasons this show has are read of it, in one call.
+    assert tmdb.some_calls == [(7, (1,))]
+
+    refresh_title(conn, "series", series, NOW + timedelta(days=20), sources)
+    assert len(tmdb.named_calls) == 1
+    refresh_title(conn, "series", series, NOW + timedelta(days=40), sources)
+    # One that has ended changes no more.
+    assert (len(tmdb.named_calls), len(tmdb.some_calls)) == (2, 1)
+
+
+def test_a_show_of_the_same_name_that_still_runs_is_read_again_a_month_later(conn):
+    series, tmdb = _shares_its_name(conn, _named(7, "Example Show"), ended=False)
+    for days in (0, 40):
+        refresh_title(conn, "series", series, NOW + timedelta(days=days), _sources(conn, tmdb=tmdb))
+    assert len(tmdb.some_calls) == 2
+
+
+def test_a_show_of_the_same_name_in_the_library_is_known_without_a_call_for_it(conn):
+    series, tmdb = _shares_its_name(conn, _named(2, "Example Show"))
+    other = store.add_series(conn, tmdb_id=2, title="Example Show (2024)", now=LONG_AGO)
+    refresh_title(conn, "series", series, NOW, _sources(conn, tmdb=tmdb))
+    assert tmdb.some_calls == []
+    assert [s.series_id for s in namesakes.namesakes(conn, series)] == [other]
+    assert [s.series_id for s in namesakes.namesakes(conn, other)] == [series]
+
+
+def test_a_refresh_goes_on_when_the_search_for_its_name_fails(conn):
+    series, tmdb = _shares_its_name(conn)
+    tmdb.named = _raises(TmdbError("down"))
+    assert refresh_title(conn, "series", series, NOW, _sources(conn, tmdb=tmdb)) is not None
+    assert namesakes.learned(conn, series)[0] is None
+
+
+def _raises(error):
+    def ask(*_args):
+        raise error
+
+    return ask

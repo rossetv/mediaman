@@ -126,9 +126,9 @@ def test_revision_version(name: str, version: int, repack: bool) -> None:
     assert rev.is_repack is repack
 
 
-def test_real_counts_each_upper_case_mention() -> None:
+def test_real_counts_once_and_only_in_upper_case() -> None:
     assert parse_quality("Some.Show.S01E01.REAL.720p.HDTV-GRP", "tv").revision.real == 1
-    assert parse_quality("Some.Show.S01E01.REAL.REAL.720p.HDTV-GRP", "tv").revision.real == 2
+    assert parse_quality("Some.Show.S01E01.REAL.REAL.720p.HDTV-GRP", "tv").revision.real == 1
     assert parse_quality("Some.Show.S01E01.real.720p.HDTV-GRP", "tv").revision.real == 0
 
 

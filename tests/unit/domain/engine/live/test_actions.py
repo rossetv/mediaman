@@ -81,6 +81,9 @@ class Tmdb:
     def movie(self, tmdb_id):
         return self._get(self.movies, tmdb_id)
 
+    def named(self, _name):
+        return ()
+
     def series(self, tmdb_id):
         return self._get(self.series_by_id, tmdb_id)
 

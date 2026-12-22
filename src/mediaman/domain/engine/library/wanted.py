@@ -13,6 +13,7 @@ import sqlite3
 from collections.abc import Callable, Collection, Mapping
 from typing import Any
 
+from mediaman.domain.engine.library.namesakes import NOT_THERE_SQL
 from mediaman.domain.engine.library.store import _table, show_evicted, unknown_quality_at_cutoff
 from mediaman.domain.engine.state import RESET_ATTEMPTS_SQL, own_transaction
 
@@ -120,7 +121,8 @@ def _wanted(
 
 
 def wanted_episodes(conn: sqlite3.Connection, below_cutoff: BelowCutoff) -> list[sqlite3.Row]:
-    """Monitored episodes of monitored, non-evicted seasons with no file or a file below cutoff.
+    """Monitored episodes of monitored, non-evicted seasons with no file or a file below cutoff;
+    one that is another show's (``namesakes.NOT_THERE``) counts as none.
 
     Each row is the episode's, plus resolved_profile_id and resolved_overrides.
     """
@@ -135,7 +137,8 @@ def wanted_episodes(conn: sqlite3.Connection, below_cutoff: BelowCutoff) -> list
         "SELECT f.*"
         + _EPISODES_FROM
         + " JOIN engine_episode_files f ON f.id = e.file_id"
-        + _EPISODES_WHERE,
+        + _EPISODES_WHERE
+        + f" AND f.id NOT IN ({NOT_THERE_SQL})",
         below_cutoff,
     )
 

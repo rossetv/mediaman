@@ -313,7 +313,7 @@ class Grabber:
                     quality_modifier=quality.modifier.name.lower(),
                     quality_name=quality.name,
                     revision_version=revision.version,
-                    revision_real=min(revision.real, 1),
+                    revision_real=revision.real,
                     priority=priority,
                     requested_by=requested_by,
                     asked=int(asked),

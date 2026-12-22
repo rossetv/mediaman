@@ -343,6 +343,17 @@ class Landing:
 
 
 @dataclass(frozen=True)
+class OldFile:
+    """A file a download's import deletes once what it brings is in place."""
+
+    path: str
+    #: What it takes up on disk.
+    bytes: int
+    #: Why it may stay, or give no space back; "" where it goes.
+    doubt: str = ""
+
+
+@dataclass(frozen=True)
 class DiskUse:
     """What a download still does to one disk, measured from its files."""
 
@@ -361,6 +372,8 @@ class DiskUse:
     guessed: bool = False
     #: Passing, and not begun: nothing of it is there until its turn comes.
     waits: bool = False
+    #: Of the disk of its library: the files it replaces, there until all of it is.
+    replaces: tuple[OldFile, ...] = ()
 
 
 class RejectionKind(StrEnum):

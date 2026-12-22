@@ -129,6 +129,16 @@ class FindResult:
     episodes: tuple[FoundEpisode, ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class NamedSeries:
+    """A series a search by name gives."""
+
+    tmdb_id: int
+    names: tuple[str, ...]
+    year: int | None
+    popularity: float
+
+
 def _int(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
@@ -270,6 +280,53 @@ class TmdbMetadataClient:
                 )
             found[(season, number)] = _positive(ids["tvdb_id"])
         return found
+
+    def named(self, name: str) -> tuple[NamedSeries, ...]:
+        """The series a search for *name* gives first, one page of it: a call."""
+        found = self._get("/search/tv", {"query": name, "include_adult": "false"})
+        return tuple(
+            NamedSeries(
+                tmdb_id,
+                tuple(n for n in map(_text, (r.get("name"), r.get("original_name"))) if n),
+                year_of(r.get("first_air_date")),
+                float(p) if isinstance(p := r.get("popularity"), int | float) else 0.0,
+            )
+            for r in dicts_in(found, "results")
+            if (tmdb_id := _positive(r.get("id"))) is not None
+        )
+
+    def some_seasons(self, tmdb_id: int, seasons: Iterable[int]) -> SeriesInfo:
+        """The series with those of *seasons* it has, up to what one call gives, its ids and no
+        other names: one call."""
+        numbers = sorted(set(seasons))[: _APPEND_LIMIT - 1]
+        wanted = ["external_ids", *(f"season/{n}" for n in numbers)]
+        show = self._get(f"/tv/{tmdb_id}", {"append_to_response": ",".join(wanted)})
+        ids = show.get("external_ids")
+        ids = ids if isinstance(ids, Mapping) else {}
+        try:
+            found = tuple(
+                SeasonInfo(
+                    number,
+                    tuple(
+                        _episode(entry, number)
+                        for entry in dicts_in(show.get(f"season/{number}"), "episodes")
+                        if _positive(entry.get("episode_number")) is not None
+                    ),
+                )
+                for number in numbers
+            )
+            return SeriesInfo(
+                tmdb_id=tmdb_id,
+                title=_text(show.get("name")) or "",
+                tvdb_id=_positive(ids.get("tvdb_id")),
+                imdb_id=_text(ids.get("imdb_id")),
+                year=year_of(show.get("first_air_date")),
+                status=_text(show.get("status")),
+                runtime_minutes=_series_runtime(show, found),
+                seasons=found,
+            )
+        except (ValueError, TypeError) as exc:
+            raise TmdbResponseError(f"TMDB's series {tmdb_id} was unusable: {exc}") from None
 
     def movie(self, tmdb_id: int) -> MovieInfo:
         """The movie with its alternative titles, its cinema, digital and physical release

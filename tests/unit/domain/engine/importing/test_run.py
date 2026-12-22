@@ -1945,6 +1945,12 @@ def test_two_halves_of_one_length_are_no_whole_where_anything_says_they_are_halv
         (None, 100, {"a8f3k2.mkv": (90, 3)}),
         (None, 100, {"a8f3k2.mkv": (90, 64)}),
         (None, 100, {"Example.Film.cd2.mkv": (90, 70)}),
+        # The stored runtime is about that of a part.
+        (100, 190, {"Example.Film.2020.1080p.cd1.mkv": (90, 95)}),
+        (70, 190, {"a8f3k2.mkv": (90, 66)}),
+        (100, 140, {"Example.Film.2020.1080p.cd1.mkv": (90, 95)}),
+        # The library's file is only a half, and so is the new one.
+        (190, 95, {"Example.Film.2020.1080p.cd1.mkv": (90, 95)}),
     ],
 )
 def test_a_part_that_runs_long_or_against_no_known_runtime_never_replaces_the_film(
@@ -1963,6 +1969,32 @@ def test_a_part_that_runs_long_or_against_no_known_runtime_never_replaces_the_fi
     assert _film_now(conn, movie) == old and old.exists()
     [(why,)] = conn.execute("SELECT last_error FROM engine_grabs").fetchall()
     assert "it runs " in why
+
+
+@pytest.mark.parametrize(("runtime", "library"), [(100, 130), (130, 130), (None, 130), (100, 50)])
+def test_a_shorter_cut_replaces_a_longer_one_and_a_whole_film_replaces_a_half(
+    conn, library_film, lengths, runtime, library
+):
+    movie, old, job = library_film
+    read = _download(job, {"a8f3k2.mkv": (900, 101)})
+    old.write_bytes(b"x" * 15)
+    _grab(conn, movie=movie, release="Example.Film.2020.1080p.WEB-DL-GRP")
+    _importer(
+        conn, read=lambda p: library * 60.0 if p == old else read(p), minutes=runtime
+    ).import_job(_job(), str(job))
+    assert _film_now(conn, movie).stat().st_size == 900 * 1024 * 1024 and not old.exists()
+
+
+def test_a_file_named_as_two_episodes_never_replaces_a_far_longer_one_of_the_first(conn, lib, show):
+    root, job = lib
+    _, eps = show
+    old = _old_file(conn, root, [eps[0]], "Season 1/first.mkv")
+    read = _download(job, {"Example.Show.S01E01E02.mkv": (90, 25)})
+    _grab(conn, eps)
+    result = _importer(
+        conn, read=lambda path: 2640.0 if path.name == "first.mkv" else read(path)
+    ).import_job(_job(), str(job))
+    assert result.result is Result.FAILED and _current(conn, eps[0])["id"] == old
 
 
 @pytest.mark.parametrize(

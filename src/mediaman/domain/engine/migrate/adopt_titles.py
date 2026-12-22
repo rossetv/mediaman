@@ -624,11 +624,17 @@ def _rewrite_file(
     kind: q.Kind,
 ) -> None:
     """Rewrite a file row the arr still lists: renamed, upgraded in place, or as it was."""
-    fields = {
+    fields: dict[str, Any] = {
         "relative_path": store.clean_relative_path(_text(f.get("relativePath")) or ""),
         "added_at": _time(f.get("dateAdded")) or now,
         **_file_fields(report, f, kind),
     }
+    was = conn.execute(f"SELECT * FROM {table} WHERE id = ?", (file_id,)).fetchone()
+    if table == "engine_episode_files" and any(
+        was[k] != fields.get(k, was[k]) for k in ("size_bytes", "release_title")
+    ):
+        # Another file than the one looked at: what was known of whose that was is not of this.
+        fields |= {"other_show": None, "other_show_state": None, "length_seconds": None}
     conn.execute(
         f"UPDATE {table} SET {', '.join(f'{k} = ?' for k in fields)} WHERE id = ?",
         (*fields.values(), file_id),

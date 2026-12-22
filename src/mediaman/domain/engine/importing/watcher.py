@@ -85,7 +85,12 @@ from mediaman.domain.engine.clients.base import (
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
-from mediaman.domain.engine.failures import NO_VIDEO, NOT_A_VIDEO, UNREAD_RUNTIME
+from mediaman.domain.engine.failures import (
+    NO_VIDEO,
+    NOT_A_VIDEO,
+    NOTHING_TO_IMPORT,
+    UNREAD_RUNTIME,
+)
 from mediaman.domain.engine.importing import cleanup
 from mediaman.domain.engine.importing.run import (
     CANNOT_READ,
@@ -157,8 +162,6 @@ _NOT_FINISHED = frozenset({"sending", "queued", "downloading"})
 _OPEN_STEPS = tuple(state.IMPORT_STEPS[:-1])
 _PAST_TRANSFER = frozenset(state.IMPORT_STEPS[state.IMPORT_STEPS.index("recorded") :])
 _NO_ROOM = f"{Failure.NO_ROOM}:%"
-#: Why a grab failed whose download held videos none of which could be placed.
-_NOTHING_TO_IMPORT = "the download holds nothing to import"
 
 HandOver = Callable[[DownloadJob, str], "Future[ImportResult]"]
 
@@ -1073,7 +1076,7 @@ class Watcher:
         for grab in conn.execute(
             "SELECT id, tracking_id, kind, release_title, last_error FROM engine_grabs"
             " WHERE state = 'failed' AND our_fault = 0 AND last_error IN (?, ?, ?)",
-            (_NOTHING_TO_IMPORT, NO_VIDEO, NOT_A_VIDEO),
+            (NOTHING_TO_IMPORT, NO_VIDEO, NOT_A_VIDEO),
         ).fetchall():
             job = history.get(grab["tracking_id"])
             if job is None and grab["release_title"] in present:
@@ -1085,7 +1088,7 @@ class Watcher:
             folder = None if job is None else self._local(job)
             if folder is None:
                 continue
-            size = _unplaced_bytes(folder, videos=grab["last_error"] == _NOTHING_TO_IMPORT)
+            size = _unplaced_bytes(folder, videos=grab["last_error"] == NOTHING_TO_IMPORT)
             if size is None:
                 continue
             reason = not_placed_reason(size)

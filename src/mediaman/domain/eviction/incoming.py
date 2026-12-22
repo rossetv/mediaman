@@ -11,8 +11,8 @@ and as it is written what is left falls with the disk's free space, so no byte c
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from mediaman.domain.eviction.disks import LibraryDisk
@@ -36,15 +36,28 @@ class Landing:
     passing: bool = False
     #: What must be free at once for it to be written at all.
     at_once: int = 0
+    #: The files its import deletes from the disk.
+    replaces: tuple[engine_api.OldFile, ...] = ()
 
 
 @dataclass(frozen=True)
 class Incoming:
-    """What downloads still do to one disk: those with something to write there, and the bytes
-    of any there now that go by themselves."""
+    """What downloads still do to one disk: those with something to write there, the bytes of
+    any there now that go by themselves, and the files those written whole are to replace."""
 
     landings: tuple[Landing, ...] = ()
     leaving: int = 0
+    replaces: tuple[engine_api.OldFile, ...] = ()
+
+    def counting(self, goes: Callable[[engine_api.OldFile], bool]) -> Incoming:
+        """The same, with only the files to be replaced that *goes* says will go."""
+        return replace(
+            self,
+            landings=tuple(
+                replace(one, replaces=tuple(filter(goes, one.replaces))) for one in self.landings
+            ),
+            replaces=tuple(filter(goes, self.replaces)),
+        )
 
 
 @dataclass(frozen=True)
@@ -114,10 +127,13 @@ def foresee_engine(
     *uses* its ``still_to_write``."""
     landings: dict[str, list[Landing]] = {}
     leaving: dict[str, int] = {}
+    replaces: dict[str, list[engine_api.OldFile]] = {}
     cannot: list[CannotTell] = []
     for item in (item for items in by_root.values() for item in items):
         found = uses.get(item.ref, ())
-        if found is not None and not any(u.left or u.leaving or u.guessed for u in found):
+        if found is not None and not any(
+            u.left or u.leaving or u.guessed or u.replaces for u in found
+        ):
             continue
         home = _by_path(item.folder, disks)
         if why := _untold(home, found):
@@ -133,14 +149,17 @@ def foresee_engine(
                 landings.setdefault(key, []).append(
                     Landing(
                         item.title, use.left, item.ref, notice_key(item.key), begun,
-                        use.passing, use.at_once,
+                        use.passing, use.at_once, use.replaces,
                     )
                 )  # fmt: skip
+            else:
+                replaces.setdefault(key, []).extend(use.replaces)
     return IncomingReport(
         {
             key: Incoming(
                 tuple(sorted(landings.get(key, ()), key=lambda landing: not landing.begun)),
                 leaving.get(key, 0),
+                tuple(replaces.get(key, ())),
             )
             for key in leaving
         },

@@ -28,7 +28,9 @@ def _swap(world, *, asked: bool) -> int:  # noqa: F811
     if asked:
         # They pressed for another copy of an earlier download; this is what followed.
         state.cancel_grab(world.conn, _grab(world, "dropped"), PAST, error=state.TRIED_ANOTHER)
-    return _grab(world, "swap", asked=int(asked), priority=FOLLOW_UP_PRIORITY if asked else LOW_PRIORITY)
+    return _grab(
+        world, "swap", asked=int(asked), priority=FOLLOW_UP_PRIORITY if asked else LOW_PRIORITY
+    )
 
 
 def _grab(world, name: str, **fields) -> int:  # noqa: F811
