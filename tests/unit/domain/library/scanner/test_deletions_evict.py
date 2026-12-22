@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
-from unittest.mock import MagicMock
 
 import pytest
 
+from mediaman.domain.engine import current
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library.scanner.deletions import DeletionExecutor, recover_stuck_deletions
 from mediaman.domain.library.scanner.repository.scheduled_actions import (
     drop_unstarted_eviction,
@@ -17,6 +18,13 @@ from mediaman.shared.time import now_iso
 from tests.helpers.factories import insert_media_item, insert_scheduled_action
 
 
+@pytest.fixture(autouse=True)
+def _engine_on(monkeypatch):
+    """A delete needs the running engine; this one holds no title, so only Plex's files go."""
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [FakeEngine()])
+
+
 @pytest.fixture
 def root(tmp_path, monkeypatch):
     (tmp_path / "keep.txt").write_text("x")
@@ -24,7 +32,7 @@ def root(tmp_path, monkeypatch):
     return tmp_path
 
 
-def _film(conn, root, key, *, radarr_id=None):
+def _film(conn, root, key):
     path = root / f"{key}.mkv"
     path.write_bytes(b"x" * 100)
     insert_media_item(
@@ -34,7 +42,6 @@ def _film(conn, root, key, *, radarr_id=None):
         plex_rating_key=key,
         file_path=str(path),
         file_size_bytes=100,
-        radarr_id=radarr_id,
     )
     conn.execute(
         "UPDATE media_items SET tracked_files = ?, tmdb_id = 603 WHERE id = ?",
@@ -79,18 +86,15 @@ def test_the_pass_takes_only_the_rows_it_is_given(conn, root):
     assert other.exists()
 
 
-def test_an_eviction_is_booked_evicted_with_what_the_room_was_for_and_unmonitored(conn, root):
-    _film(conn, root, "film", radarr_id=42)
+def test_an_eviction_is_booked_evicted_with_what_the_room_was_for(conn, root):
+    _film(conn, root, "film")
     action_id = _evict(conn, "film", "keep_free:/media/movies")
-    radarr = MagicMock()
-    radarr.get_movie_by_id.return_value = {"id": 42, "tmdbId": 603, "path": f"/data/{root.name}"}
 
-    DeletionExecutor(conn=conn, radarr_client=radarr).execute(only={action_id})
+    DeletionExecutor(conn=conn).execute(only={action_id})
 
     assert _removals(conn) == [("film", "evicted", "keep_free:/media/movies", 100)]
     audit_id = conn.execute("SELECT id FROM audit_log WHERE action = 'evicted'").fetchone()[0]
     assert conn.execute("SELECT audit_id FROM deleted_media").fetchone()[0] == audit_id
-    radarr.unmonitor_movie.assert_called_once_with(42)
 
 
 def test_an_eviction_cut_off_by_a_crash_is_still_booked_evicted(conn, root):

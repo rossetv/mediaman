@@ -1,12 +1,12 @@
-"""An admin's delete while the download engine is on: the engine forgets the title, mediaman
-removes its files under the deletion guards, and no Radarr or Sonarr is asked."""
+"""An admin's delete: the download engine forgets the title and mediaman removes its files under
+the deletion guards; while the engine cannot be asked, nothing is deleted."""
 
 from __future__ import annotations
 
 import json
 import os
 from datetime import UTC, date, datetime
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -88,16 +88,6 @@ def root(tmp_path, monkeypatch):
     return lib
 
 
-@pytest.fixture
-def no_arr():
-    boom = AssertionError("an arr client was built")
-    with (
-        patch.object(deletion, "build_radarr_from_db", side_effect=boom),
-        patch.object(deletion, "build_sonarr_from_db", side_effect=boom),
-    ):
-        yield
-
-
 def _engine(root, cls=FakeEngine, movies=None):
     return cls(
         now=NOW,
@@ -166,8 +156,6 @@ def _item(conn, media_id, paths, *, season=None):
         show_rating_key=None if season is None else "show",
         file_path=paths[0],
         file_size_bytes=100 * len(paths),
-        radarr_id=11 if season is None else None,
-        sonarr_id=None if season is None else 12,
     )
     conn.execute(
         "UPDATE media_items SET tracked_files = ?, tmdb_id = ?, tvdb_id = ? WHERE id = ?",
@@ -208,34 +196,16 @@ def _intent(conn):
     return None if row is None else tuple(row)
 
 
-@pytest.mark.parametrize("mode", [None, "shadow"])
-def test_off_and_shadow_delete_through_radarr_and_never_ask_the_engine(
-    conn, root, monkeypatch, mode
+@pytest.mark.parametrize(
+    ("mode", "why"),
+    [("on", current.STARTING), ("off", current.DOWNLOADS_OFF), ("shadow", current.DOWNLOADS_OFF)],
+)
+def test_while_the_engine_cannot_be_asked_a_delete_says_why_and_removes_nothing(
+    conn, root, monkeypatch, mode, why
 ):
-    if mode:
-        monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
-    monkeypatch.setattr(current, "_published", [_Boom()])
-    _item(conn, "m1", ["/media/movies/Glass Harbour (2020)/Glass Harbour.mkv"])
-    radarr = MagicMock()
-    radarr.get_movie_by_id.return_value = {
-        "id": 11,
-        "tmdbId": FILM.tmdb_id,
-        "path": "/movies/Glass Harbour (2020)",
-        "hasFile": True,
-        "movieFile": {"relativePath": "Glass Harbour.mkv", "size": 100},
-    }
-
-    with patch.object(deletion, "build_radarr_from_db", return_value=radarr):
-        _delete(conn, "m1")
-
-    radarr.delete_movie.assert_called_once_with(11)
-    assert not _exists(conn, "m1")
-
-
-def test_while_the_engine_starts_a_delete_says_so_and_changes_nothing(
-    conn, root, monkeypatch, no_arr
-):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
+    if mode != "on":
+        monkeypatch.setattr(current, "_published", [_Boom()])
     film = root / "Glass Harbour.mkv"
     film.write_bytes(b"x" * 100)
     _item(conn, "m1", [str(film)])
@@ -243,12 +213,13 @@ def test_while_the_engine_starts_a_delete_says_so_and_changes_nothing(
     with pytest.raises(DeleteRefused) as refused:
         _delete(conn, "m1")
 
-    assert (refused.value.status, refused.value.message) == (503, current.STARTING)
+    assert (refused.value.status, refused.value.message) == (503, why)
     assert film.exists()
     assert _exists(conn, "m1")
+    assert _intent(conn) is None
 
 
-def test_a_film_is_forgotten_by_the_engine_and_its_files_removed(conn, root, monkeypatch, no_arr):
+def test_a_film_is_forgotten_by_the_engine_and_its_files_removed(conn, root, monkeypatch):
     engine = _engine(root, _Strict)
     engine.conn = conn
     paths = _film(engine)
@@ -258,19 +229,16 @@ def test_a_film_is_forgotten_by_the_engine_and_its_files_removed(conn, root, mon
     result = _delete(conn, "m1")
 
     assert result.ids == ["m1"]
-    assert "Radarr" not in result.message
     assert not any(os.path.exists(p) for p in paths)
     assert engine.states([FILM])[FILM].evicted
     assert not _exists(conn, "m1")
     kind, target, error, confirmed = _intent(conn)
     assert (kind, target, error) == ("engine", f"movie:{FILM.tmdb_id}:", None)
     assert confirmed is not None
-    # Still marked for Radarr/Sonarr, should the engine be switched off again.
-    assert conn.execute("SELECT radarr_id FROM pending_unmonitors").fetchone()[0] == 11
 
 
 def test_a_seasons_files_the_engine_gives_back_go_even_where_plex_lists_fewer(
-    conn, root, monkeypatch, no_arr
+    conn, root, monkeypatch
 ):
     engine = _engine(root)
     first, second = _season(engine)
@@ -284,7 +252,7 @@ def test_a_seasons_files_the_engine_gives_back_go_even_where_plex_lists_fewer(
     assert _intent(conn)[1] == f"tv:{SHOW.tmdb_id}:1"
 
 
-def test_with_no_delete_folders_nothing_is_forgotten_or_removed(conn, root, monkeypatch, no_arr):
+def test_with_no_delete_folders_nothing_is_forgotten_or_removed(conn, root, monkeypatch):
     engine = _engine(root)
     paths = _film(engine)
     _switch_on(monkeypatch, engine)
@@ -299,7 +267,7 @@ def test_with_no_delete_folders_nothing_is_forgotten_or_removed(conn, root, monk
     assert _intent(conn) is None
 
 
-def test_an_item_whose_files_are_not_recorded_yet_is_not_deleted(conn, root, monkeypatch, no_arr):
+def test_an_item_whose_files_are_not_recorded_yet_is_not_deleted(conn, root, monkeypatch):
     engine = _engine(root)
     paths = _film(engine)
     _switch_on(monkeypatch, engine)
@@ -316,7 +284,7 @@ def test_an_item_whose_files_are_not_recorded_yet_is_not_deleted(conn, root, mon
 
 
 def test_a_file_outside_the_delete_folders_refuses_before_anything_is_forgotten(
-    conn, root, tmp_path, monkeypatch, no_arr
+    conn, root, tmp_path, monkeypatch
 ):
     engine = _engine(root, movies=tmp_path / "elsewhere")
     outside = _film(engine)
@@ -332,7 +300,7 @@ def test_a_file_outside_the_delete_folders_refuses_before_anything_is_forgotten(
 
 
 def test_a_file_holding_an_episode_of_another_season_stays_and_the_season_is_deleted(
-    conn, root, monkeypatch, no_arr
+    conn, root, monkeypatch
 ):
     engine = _engine(root, _Shared)
     first, second = _season(engine)
@@ -354,7 +322,7 @@ def test_a_file_holding_an_episode_of_another_season_stays_and_the_season_is_del
 
 
 def test_a_failed_unlink_leaves_the_title_to_the_engine_and_a_second_press_finishes_it(
-    conn, root, monkeypatch, no_arr
+    conn, root, monkeypatch
 ):
     engine = _engine(root)
     first, second = _season(engine)
@@ -387,7 +355,7 @@ class _ForgetFailsOnce(FakeEngine):
 
 
 def test_a_forget_that_fails_after_the_files_went_is_finished_by_a_second_press(
-    conn, root, monkeypatch, no_arr
+    conn, root, monkeypatch
 ):
     engine = _engine(root, _ForgetFailsOnce)
     paths = _film(engine)
@@ -408,7 +376,7 @@ def test_a_forget_that_fails_after_the_files_went_is_finished_by_a_second_press(
 
 
 def test_a_forget_that_fails_after_the_files_went_leaves_the_intent_open_for_the_reconcile(
-    conn, root, monkeypatch, no_arr
+    conn, root, monkeypatch
 ):
     from mediaman.web.repository.delete_intents import (
         build_verify_gone,
@@ -438,7 +406,7 @@ def test_a_forget_that_fails_after_the_files_went_leaves_the_intent_open_for_the
 
 
 def test_a_season_whose_every_file_holds_another_seasons_episodes_is_refused(
-    conn, root, monkeypatch, no_arr
+    conn, root, monkeypatch
 ):
     engine = _engine(root, _Shared)
     first, _ = _season(engine)
@@ -459,7 +427,7 @@ def test_a_season_whose_every_file_holds_another_seasons_episodes_is_refused(
 
 
 def test_a_file_in_a_folder_mediaman_cannot_write_is_refused_before_anything_is_forgotten(
-    conn, root, monkeypatch, no_arr
+    conn, root, monkeypatch
 ):
     engine = _engine(root)
     paths = _film(engine)
@@ -478,7 +446,7 @@ def test_a_file_in_a_folder_mediaman_cannot_write_is_refused_before_anything_is_
 
 
 def test_another_folders_copy_found_by_its_id_alone_is_neither_removed_nor_forgotten(
-    conn, root, monkeypatch, no_arr
+    conn, root, monkeypatch
 ):
     engine = _engine(root)
     theirs = _film(engine)
@@ -496,7 +464,7 @@ def test_another_folders_copy_found_by_its_id_alone_is_neither_removed_nor_forgo
     assert not _exists(conn, "m1")
 
 
-def test_a_symlink_is_never_removed_nor_its_title_forgotten(conn, root, monkeypatch, no_arr):
+def test_a_symlink_is_never_removed_nor_its_title_forgotten(conn, root, monkeypatch):
     engine = _engine(root)
     _film(engine)
     _switch_on(monkeypatch, engine)

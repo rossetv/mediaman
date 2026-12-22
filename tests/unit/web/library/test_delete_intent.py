@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import threading
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
-import requests
 
 from mediaman.bootstrap import scan_jobs
 from mediaman.domain.engine import current
@@ -16,7 +16,6 @@ from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library.scanner.phases.delete import remove_orphans
 from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
 from mediaman.domain.media_actions import deletion as delete_route
-from mediaman.platform.http import SafeHTTPError
 from mediaman.shared.scheduled_action_kinds import (
     ACTION_PROTECTED_FOREVER,
     ACTION_SCHEDULED_DELETION,
@@ -35,12 +34,9 @@ from mediaman.web.routes.scan import router as scan_router
 from tests.helpers.factories import insert_scheduled_action
 from tests.helpers.library_index import library_movies
 from tests.unit.web.test_library_mutations import (
-    RADARR,
-    SONARR,
     _insert_movie,
     _insert_tv_season,
-    _radarr,
-    _sonarr,
+    library,  # noqa: F401
 )
 
 
@@ -68,33 +64,31 @@ class TestRecordDeleteIntent:
         assert row["completed_at"] is not None
 
 
+@pytest.mark.usefixtures("library")
 class TestDeleteIntentPersistence:
-    """Integration: delete endpoint must write intent before external call."""
+    """Integration: the delete endpoint writes its intent before anything is removed."""
 
     @pytest.fixture(autouse=True)
     def _reset_limiter(self):
         _DELETE_LIMITER.reset()
 
-    def test_intent_created_before_radarr_call(self, app_factory, authed_client, conn):
-        """An intent row is written before the Radarr call; verified by checking DB after delete."""
+    def test_the_intent_is_written_before_anything_is_removed(
+        self, app_factory, authed_client, conn
+    ):
         _insert_movie(conn)
-        app = _app(app_factory, conn)
-        client = authed_client(app, conn)
+        client = authed_client(_app(app_factory, conn), conn)
+        seen = []
+        real = delete_route.delete_tracked_files
 
-        mock_radarr = _radarr()
+        def removal(*args, **kwargs):
+            seen.extend(conn.execute("SELECT completed_at FROM delete_intents").fetchall())
+            return real(*args, **kwargs)
 
-        with patch(RADARR, return_value=mock_radarr):
-            resp = client.post("/api/media/m1/delete")
+        with patch.object(delete_route, "delete_tracked_files", side_effect=removal):
+            assert client.post("/api/media/m1/delete").status_code == 200
 
-        assert resp.status_code == 200
-        mock_radarr.delete_movie.assert_called_once()
-
-        # After a successful delete an intent row should exist and be completed.
-        all_intents = conn.execute(
-            "SELECT id, media_item_id, completed_at FROM delete_intents"
-        ).fetchall()
-        assert len(all_intents) >= 1
-        assert all(row["completed_at"] is not None for row in all_intents)
+        assert [r["completed_at"] for r in seen] == [None]
+        assert conn.execute("SELECT completed_at FROM delete_intents").fetchone()[0]
 
     def test_a_deleted_title_leaves_the_held_library_index_at_once(
         self, app_factory, authed_client, conn
@@ -103,49 +97,12 @@ class TestDeleteIntentPersistence:
         assert library_movies(conn) == {550: "movie-m1"}
         client = authed_client(_app(app_factory, conn), conn)
 
-        with patch(RADARR, return_value=_radarr()):
-            assert client.post("/api/media/m1/delete").status_code == 200
+        assert client.post("/api/media/m1/delete").status_code == 200
 
         assert library_movies(conn) == {}
 
-    def test_intent_completed_after_successful_delete(self, app_factory, authed_client, conn):
-        _insert_movie(conn)
-        app = _app(app_factory, conn)
-        client = authed_client(app, conn)
 
-        mock_radarr = _radarr()
-        with patch(RADARR, return_value=mock_radarr):
-            resp = client.post("/api/media/m1/delete")
-
-        assert resp.status_code == 200
-        pending = conn.execute(
-            "SELECT id FROM delete_intents WHERE completed_at IS NULL"
-        ).fetchall()
-        assert len(pending) == 0, "No intent rows should remain pending after a clean delete"
-
-    def test_intent_closed_with_error_when_radarr_fails(self, app_factory, authed_client, conn):
-        """When the Radarr call fails the intent is closed with its error recorded."""
-        _insert_movie(conn)
-        app = _app(app_factory, conn)
-        client = authed_client(app, conn)
-
-        from mediaman.platform.http import SafeHTTPError
-
-        mock_radarr = _radarr()
-        mock_radarr.delete_movie.side_effect = SafeHTTPError(
-            status_code=0, body_snippet="transport error: ConnectionError", url="http://radarr/"
-        )
-
-        with patch(RADARR, return_value=mock_radarr):
-            resp = client.post("/api/media/m1/delete")
-
-        assert resp.status_code == 502
-        rows = conn.execute("SELECT completed_at, last_error FROM delete_intents").fetchall()
-        assert len(rows) == 1
-        assert rows[0]["completed_at"] is not None
-        assert rows[0]["last_error"]
-
-
+@pytest.mark.usefixtures("library")
 class TestReconcilePendingDeleteIntents:
     @pytest.fixture(autouse=True)
     def _reset_limiter(self):
@@ -163,8 +120,8 @@ class TestReconcilePendingDeleteIntents:
         assert row["completed_at"] is not None
 
     def test_interrupted_intent_is_failed_and_keeps_the_media_row(self, conn):
-        """A delete cut off before the Arr confirmed it is not booked as deleted."""
-        _insert_movie(conn, "m2", radarr_id=None)
+        """A delete cut off before it was confirmed is not booked as deleted."""
+        _insert_movie(conn, "m2")
         intent_id = _record_delete_intent(conn, "m2", "radarr", "none")
 
         assert reconcile_pending_delete_intents(conn) == 1
@@ -175,14 +132,14 @@ class TestReconcilePendingDeleteIntents:
         ).fetchone()
         assert intent["completed_at"] is not None
         assert intent["last_error"] == (
-            "Delete interrupted; not confirmed by Radarr/Sonarr \u2014 press Delete again"
+            "Delete interrupted; not confirmed \u2014 press Delete again"
         )
         actions = _audit_actions(conn, "m2")
         assert "deleted" not in actions
         assert actions == ["delete_failed"]
 
     def test_interrupted_intent_is_failed_when_verification_cannot_tell(self, conn):
-        _insert_movie(conn, "m2", radarr_id=None)
+        _insert_movie(conn, "m2")
         _record_delete_intent(conn, "m2", "radarr", "none")
 
         assert reconcile_pending_delete_intents(conn, verify_gone=lambda _i: None) == 1
@@ -191,7 +148,7 @@ class TestReconcilePendingDeleteIntents:
         assert "deleted" not in _audit_actions(conn, "m2")
 
     def test_interrupted_intent_is_booked_deleted_when_verified_gone(self, conn):
-        _insert_movie(conn, "m2", radarr_id=None)
+        _insert_movie(conn, "m2")
         _record_delete_intent(conn, "m2", "radarr", "none")
 
         assert reconcile_pending_delete_intents(conn, verify_gone=lambda _i: True) == 1
@@ -207,7 +164,7 @@ class TestReconcilePendingDeleteIntents:
         assert tuple(deleted) == ("movie", 550, "Test Movie")
 
     def test_a_title_verified_gone_leaves_the_held_library_index_at_once(self, conn):
-        _insert_movie(conn, "m2", radarr_id=None)
+        _insert_movie(conn, "m2")
         _record_delete_intent(conn, "m2", "radarr", "none")
         assert library_movies(conn) == {550: "movie-m2"}
 
@@ -296,7 +253,7 @@ class TestReconcilePendingDeleteIntents:
 
     def test_intent_started_after_the_cutoff_is_left_for_its_request(self, conn):
         """A run overlapping live requests must not fail a delete still in flight."""
-        _insert_movie(conn, "m2", radarr_id=None)
+        _insert_movie(conn, "m2")
         intent_id = _record_delete_intent(conn, "m2", "radarr", "none")
 
         assert (
@@ -319,7 +276,6 @@ class TestReconcilePendingDeleteIntents:
         app = _app(app_factory, conn)
         client = authed_client(app, conn)
         with (
-            patch(RADARR, return_value=_radarr()),
             patch(
                 "mediaman.domain.media_actions.deletion.finalise_delete_in_tx",
                 side_effect=sqlite3.OperationalError("database is locked"),
@@ -327,10 +283,10 @@ class TestReconcilePendingDeleteIntents:
             pytest.raises(sqlite3.OperationalError),
         ):
             client.post("/api/media/m1/delete")
-        library = conn.execute("SELECT plex_library_id FROM media_items").fetchone()[0]
+        plex_library = conn.execute("SELECT plex_library_id FROM media_items").fetchone()[0]
         listed = {f"other-{i}" for i in range(5)}
 
-        remove_orphans(conn, listed, {library})
+        remove_orphans(conn, listed, {plex_library})
         reconcile_pending_delete_intents(conn, verify_gone=lambda _i: True)
 
         assert "deleted" in _audit_actions(conn, "m1")
@@ -346,7 +302,7 @@ class TestReconcilePendingDeleteIntents:
             "CREATE TRIGGER busy BEFORE UPDATE OF completed_at ON delete_intents "
             "BEGIN SELECT RAISE(ABORT, 'busy'); END"
         )
-        with patch(RADARR, return_value=_radarr()), pytest.raises(sqlite3.IntegrityError):
+        with pytest.raises(sqlite3.IntegrityError):
             client.post("/api/media/m1/delete")
         conn.execute("DROP TRIGGER busy")
         # Plex lists the title again before the intent is closed.
@@ -369,15 +325,13 @@ class TestReconcilePendingDeleteIntents:
             reconcile_pending_delete_intents(conn)
 
         monkeypatch.setattr(delete_route, "_confirm_delete_intent", confirm_then_reconcile)
-        with patch(RADARR, return_value=_radarr()):
-            assert client.post("/api/media/m1/delete").status_code == 200
+        assert client.post("/api/media/m1/delete").status_code == 200
 
         assert _audit_actions(conn, "m1").count("deleted") == 1
 
     def _delete_season_with_failing_cleanup(self, app_factory, authed_client, conn):
         client = authed_client(_app(app_factory, conn), conn)
         with (
-            patch(SONARR, return_value=_sonarr()),
             patch(
                 "mediaman.domain.media_actions.deletion.finalise_delete_in_tx",
                 side_effect=sqlite3.OperationalError("database is locked"),
@@ -386,9 +340,7 @@ class TestReconcilePendingDeleteIntents:
         ):
             client.post("/api/media/s1/delete")
 
-    def test_a_season_whose_cleanup_failed_is_booked_though_sonarr_keeps_the_show(
-        self, app_factory, authed_client, conn
-    ):
+    def test_a_season_whose_cleanup_failed_is_booked(self, app_factory, authed_client, conn):
         _insert_tv_season(conn)
         self._delete_season_with_failing_cleanup(app_factory, authed_client, conn)
 
@@ -436,17 +388,16 @@ class TestReconcilePendingDeleteIntents:
             "BEGIN SELECT RAISE(ABORT, 'disk full'); END"
         )
         client = authed_client(_app(app_factory, conn), conn)
-        with patch(SONARR, return_value=_sonarr()):
-            assert client.post("/api/media/s1/delete").status_code == 200
+        assert client.post("/api/media/s1/delete").status_code == 200
 
         assert "deleted" in _audit_actions(conn, "s1")
 
     def test_an_item_whose_delete_was_closed_goes_when_plex_drops_it(self, conn):
         _insert_movie(conn)
         _complete_delete_intent(conn, _record_delete_intent(conn, "m1", "radarr", "42"))
-        library = conn.execute("SELECT plex_library_id FROM media_items").fetchone()[0]
+        plex_library = conn.execute("SELECT plex_library_id FROM media_items").fetchone()[0]
 
-        remove_orphans(conn, {f"other-{i}" for i in range(5)}, {library})
+        remove_orphans(conn, {f"other-{i}" for i in range(5)}, {plex_library})
 
         assert conn.execute("SELECT 1 FROM media_items").fetchone() is None
 
@@ -463,7 +414,7 @@ class TestReconcilePendingDeleteIntents:
 
     def test_reconcile_retries_an_intent_whose_cleanup_failed(self, conn):
         """A crashed intent whose reconcile errors stays pending for the next run."""
-        _insert_movie(conn, "m4", radarr_id=None)
+        _insert_movie(conn, "m4")
         _record_delete_intent(conn, "m4", "radarr", "none")
 
         with patch("mediaman.shared.audit.log_audit", side_effect=sqlite3.OperationalError("busy")):
@@ -491,61 +442,28 @@ def _assert_kept_after_restart(conn, media_id: str) -> None:
     assert "delete_failed" in actions
 
 
-class TestFailedArrDeleteSurvivesRestart:
-    """A delete the Arr refused is never booked as deleted by the startup reconcile."""
+@pytest.mark.usefixtures("library")
+class TestFailedDeleteSurvivesRestart:
+    """A delete whose removal failed is never booked as deleted by the startup reconcile."""
 
     @pytest.fixture(autouse=True)
     def _reset_limiter(self):
         _DELETE_LIMITER.reset()
 
-    def test_failed_radarr_delete_keeps_row_and_its_scheduled_action_after_restart(
-        self, app_factory, authed_client, conn
+    @pytest.mark.parametrize("error", [OSError("read-only"), KeyError("id")])
+    def test_a_failed_removal_keeps_the_row_and_its_scheduled_action_after_restart(
+        self, app_factory, authed_client, conn, error
     ):
         _insert_movie(conn)
         insert_scheduled_action(conn, media_item_id="m1", action=ACTION_SCHEDULED_DELETION)
         client = authed_client(_app(app_factory, conn), conn)
 
-        mock_radarr = _radarr()
-        mock_radarr.delete_movie.side_effect = SafeHTTPError(
-            status_code=500, body_snippet="boom", url="http://radarr/"
-        )
-        with patch(RADARR, return_value=mock_radarr):
-            assert client.post("/api/media/m1/delete").status_code == 502
-
-        _assert_kept_after_restart(conn, "m1")
-
-    def test_sonarr_failing_after_removing_season_files_keeps_row_after_restart(
-        self, app_factory, authed_client, conn
-    ):
-        """Files gone but Sonarr errored before confirming: the row stays for a retry."""
-        _insert_tv_season(conn)
-        insert_scheduled_action(conn, media_item_id="s1", action=ACTION_SCHEDULED_DELETION)
-        client = authed_client(_app(app_factory, conn), conn)
-
-        mock_sonarr = _sonarr()
-        mock_sonarr.unmonitor_season.side_effect = requests.ConnectionError("refused")
-        with patch(SONARR, return_value=mock_sonarr):
-            assert client.post("/api/media/s1/delete").status_code == 502
-
-        mock_sonarr.delete_episode_files.assert_called_once()
-        _assert_kept_after_restart(conn, "s1")
-        detail = conn.execute(
-            "SELECT detail FROM audit_log WHERE media_item_id = 's1' AND action = 'delete_failed'"
-        ).fetchone()["detail"]
-        assert "files" in detail
-
-    def test_unexpected_arr_error_keeps_row_after_restart(self, app_factory, authed_client, conn):
-        _insert_movie(conn)
-        insert_scheduled_action(conn, media_item_id="m1", action=ACTION_SCHEDULED_DELETION)
-        client = authed_client(_app(app_factory, conn), conn)
-
-        mock_radarr = _radarr()
-        mock_radarr.delete_movie.side_effect = KeyError("id")
-        with (
-            patch(RADARR, return_value=mock_radarr),
-            pytest.raises(KeyError),
-        ):
-            client.post("/api/media/m1/delete")
+        with patch.object(delete_route, "delete_tracked_files", side_effect=error):
+            if isinstance(error, OSError):
+                assert client.post("/api/media/m1/delete").status_code == 409
+            else:
+                with pytest.raises(KeyError):
+                    client.post("/api/media/m1/delete")
 
         _assert_kept_after_restart(conn, "m1")
 
@@ -567,70 +485,6 @@ def _intent(conn, kind: str, target_id: str, media_id: str):
         "FROM delete_intents WHERE id = ?",
         (intent_id,),
     ).fetchone()
-
-
-VERIFY_RADARR = "mediaman.web.repository.delete_intents.build_radarr_from_db"
-VERIFY_SONARR = "mediaman.web.repository.delete_intents.build_sonarr_from_db"
-
-
-class TestBuildVerifyGone:
-    """Only a clear answer from Radarr/Sonarr books an interrupted delete as done."""
-
-    @pytest.mark.parametrize(
-        ("answer", "expected"),
-        [
-            ({"side_effect": SafeHTTPError(404, "Not Found", "radarr/")}, True),
-            ({"return_value": {"id": 101, "hasFile": False}}, False),
-            ({"return_value": {"id": 101, "hasFile": True}}, False),
-            ({"return_value": {"id": 101}}, False),
-            ({"side_effect": requests.ConnectionError("refused")}, None),
-            ({"side_effect": SafeHTTPError(500, "boom", "radarr/")}, None),
-        ],
-        ids=["404", "no-file", "has-file", "unclear", "unreachable", "server-error"],
-    )
-    def test_movie(self, conn, answer, expected):
-        _insert_movie(conn)
-        radarr = MagicMock()
-        radarr.get_movie_by_id.configure_mock(**answer)
-
-        with patch(VERIFY_RADARR, return_value=radarr):
-            result = build_verify_gone(conn, "key")(_intent(conn, "radarr", "101", "m1"))
-
-        assert result is expected
-        radarr.get_movie_by_id.assert_called_once_with(101)
-
-    @pytest.mark.parametrize(
-        ("answer", "expected"),
-        [
-            ({"side_effect": SafeHTTPError(404, "Not Found", "sonarr/")}, True),
-            ({"return_value": {"id": 202, "seasons": [{"seasonNumber": 1}]}}, False),
-            ({"side_effect": requests.ConnectionError("refused")}, None),
-        ],
-        ids=["404", "show-listed", "unreachable"],
-    )
-    def test_season(self, conn, answer, expected):
-        _insert_tv_season(conn)
-        sonarr = MagicMock()
-        sonarr.get_series_by_id.configure_mock(**answer)
-        sonarr.get_episode_files.return_value = []
-
-        with patch(VERIFY_SONARR, return_value=sonarr):
-            result = build_verify_gone(conn, "key")(_intent(conn, "sonarr", "202", "s1"))
-
-        assert result is expected
-        sonarr.get_series_by_id.assert_called_once_with(202)
-
-    def test_arr_not_configured_cannot_tell(self, conn):
-        _insert_movie(conn)
-        with patch(VERIFY_RADARR, return_value=None):
-            assert build_verify_gone(conn, "key")(_intent(conn, "radarr", "101", "m1")) is None
-
-    def test_intent_without_a_usable_target_id_cannot_tell(self, conn):
-        _insert_movie(conn)
-        radarr = MagicMock()
-        with patch(VERIFY_RADARR, return_value=radarr):
-            assert build_verify_gone(conn, "key")(_intent(conn, "radarr", "none", "m1")) is None
-        radarr.get_movie_by_id.assert_not_called()
 
 
 class TestVerifyGoneOfAnEngineDelete:
@@ -667,13 +521,10 @@ class TestVerifyGoneOfAnEngineDelete:
 
         assert build_verify_gone(conn, "key")(_intent(conn, "engine", "movie:550:", "m1")) is None
 
-    def test_with_the_engine_on_radarr_is_never_asked(self, conn, monkeypatch):
-        monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-        _insert_movie(conn)
+    def test_an_intent_of_any_other_kind_cannot_be_told(self, conn, film):
+        film.unlink()
 
-        with patch(VERIFY_RADARR) as build:
-            assert build_verify_gone(conn, "key")(_intent(conn, "radarr", "101", "m1")) is None
-        build.assert_not_called()
+        assert build_verify_gone(conn, "key")(_intent(conn, "radarr", "101", "m1")) is None
 
 
 class TestReconcilingAnEngineDeleteCutShort:
@@ -744,15 +595,15 @@ class TestReconcilingAnEngineDeleteCutShort:
 
         assert not self._booked(conn)
 
-    def test_with_the_engine_off_the_delete_is_booked_and_the_engine_is_not_asked(
+    def test_with_the_engine_off_the_delete_stays_pending_and_the_engine_is_not_asked(
         self, conn, held, monkeypatch
     ):
         monkeypatch.setattr(current, "_published", [held])
         monkeypatch.setattr(held, "forget_files", MagicMock(side_effect=AssertionError("asked")))
 
-        assert self._reconcile(conn) == 1
+        assert self._reconcile(conn) == 0
 
-        assert self._booked(conn)
+        assert not self._booked(conn)
 
 
 class TestStartupReconciliationIsOffTheStartupPath:
@@ -853,18 +704,21 @@ class TestStartupReconciliationIsOffTheStartupPath:
 
         close_db.assert_called_once()
 
-    def test_background_job_books_an_intent_deleted_when_radarr_confirms_it_gone(self, conn):
+    def test_background_job_books_an_intent_whose_files_are_gone(
+        self,
+        conn,
+        library,  # noqa: F811
+        monkeypatch,
+    ):
         from mediaman import app as app_factory
 
         _insert_movie(conn)
-        _record_delete_intent(conn, "m1", "radarr", "101")
-        radarr = MagicMock()
-        radarr.get_movie_by_id.side_effect = SafeHTTPError(404, "Not Found", "radarr/")
+        for row in conn.execute("SELECT tracked_files FROM media_items"):
+            for entry in json.loads(row["tracked_files"]):
+                os.remove(entry["path"])
+        _record_delete_intent(conn, "m1", "engine", "movie:550:")
 
-        with (
-            patch("mediaman.platform.db.get_db", return_value=conn),
-            patch(VERIFY_RADARR, return_value=radarr),
-        ):
+        with patch("mediaman.platform.db.get_db", return_value=conn):
             app_factory._reconcile_delete_intents_in_background("key", "9999-01-01T00:00:00+00:00")
 
         assert conn.execute("SELECT id FROM media_items WHERE id = 'm1'").fetchone() is None
@@ -967,8 +821,8 @@ class TestReconcileBeforeAScan:
 
 
 def test_reconciling_a_verified_gone_season_drops_its_episodes_progress(conn):
-    _insert_tv_season(conn, "s1", sonarr_id=None)
-    _insert_tv_season(conn, "s2", sonarr_id=None, season=2)
+    _insert_tv_season(conn, "s1")
+    _insert_tv_season(conn, "s2", season=2)
     _add_progress(conn, "ep1", "s1")
     _add_progress(conn, "ep2", "s1")
     _add_progress(conn, "other-ep", "s2")
@@ -992,8 +846,6 @@ def test_finishing_a_season_delete_drops_its_episodes_progress(conn):
         media_type="tv_season",
         file_path=None,
         file_size_bytes=None,
-        radarr_id=None,
-        sonarr_id=202,
         season_number=1,
         plex_rating_key="rk-s1",
         show_rating_key="show-rk",

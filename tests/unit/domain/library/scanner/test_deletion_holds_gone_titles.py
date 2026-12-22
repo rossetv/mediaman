@@ -8,6 +8,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from mediaman.domain.engine import current
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library.scanner.deletions import DeletionExecutor
 from mediaman.domain.library.scanner.engine import ScanEngine
 from mediaman.domain.library.scanner.repository._protection import follow_taken_keep
@@ -23,6 +25,13 @@ from tests.helpers.factories import (
 )
 
 _SEASON = {"media_type": "tv_season", "show_title": "Title"}
+
+
+@pytest.fixture(autouse=True)
+def _engine_on(monkeypatch):
+    """A delete needs the running engine; this one holds no title, so only Plex's files go."""
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [FakeEngine()])
 
 
 @pytest.fixture

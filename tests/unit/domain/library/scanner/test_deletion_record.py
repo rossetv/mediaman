@@ -10,6 +10,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from mediaman.domain.engine import current
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library.scanner import deletions
 from mediaman.domain.library.scanner.deletions import DeletionExecutor, recover_stuck_deletions
 from mediaman.domain.library.scanner.engine import ScanEngine
@@ -31,6 +33,13 @@ from tests.helpers.factories import insert_kept_show, insert_media_item, insert_
 from tests.helpers.plex_library import PlexLibrary
 
 _ADDED = datetime(2020, 1, 1, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def _engine_on(monkeypatch):
+    """A delete needs the running engine; this one holds no title, so only Plex's files go."""
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [FakeEngine()])
 
 
 class _Died(BaseException):
@@ -147,14 +156,13 @@ def _scan(conn, root, *, radarr=None, listed=()):
         library_ids=["1"],
         library_types={"1": "movie"},
         secret_key="0123456789abcdef" * 4,
-        radarr_client=radarr,
     )
 
 
-def _scan_then_delete(conn, root, *, radarr=None):
+def _scan_then_delete(conn, root):
     """Run a scan, which prunes what Plex lists no more, and then the deletion pass."""
-    _scan(conn, root, radarr=radarr).run_scan()
-    DeletionExecutor(conn=conn, radarr_client=radarr).execute()
+    _scan(conn, root).run_scan()
+    DeletionExecutor(conn=conn).execute()
 
 
 def _booked(conn, media_id="m1"):
@@ -178,26 +186,15 @@ def _action(conn, media_id="m1"):
 
 class TestPlexDropsAnUnbookedItem:
     @pytest.mark.parametrize("boot", [True, False])
-    def test_a_removal_the_process_died_in_is_booked_and_unmonitored(
-        self, conn, root, film, monkeypatch, boot
-    ):
+    def test_a_removal_the_process_died_in_is_booked(self, conn, root, film, monkeypatch, boot):
         _die_before_booking(conn, monkeypatch)
         if boot:
             recover_stuck_deletions(conn, book=False)
-        radarr = MagicMock()
-        radarr.get_movies.return_value = []
-        radarr.get_movie_by_tmdb.return_value = {
-            "id": 7,
-            "tmdbId": 10,
-            "path": str(film.parent),
-            "hasFile": False,
-        }
         _scan(conn, root).sync_library()
 
-        _scan_then_delete(conn, root, radarr=radarr)
+        _scan_then_delete(conn, root)
 
         assert _booked(conn) == [4]
-        radarr.unmonitor_movie.assert_called_once_with(7)
 
     def test_a_removal_whose_sidecar_stayed_is_booked(self, conn, root, film, monkeypatch):
         sidecar = film.with_suffix(".srt")
@@ -323,10 +320,9 @@ class TestRemovalWithNoRecordedOutcome:
             (json.dumps([{"path": str(new_copy), "size": 4}]),),
         )
         conn.commit()
-        radarr = MagicMock()
 
         for _ in range(2):
-            DeletionExecutor(conn=conn, radarr_client=radarr).execute()
+            DeletionExecutor(conn=conn).execute()
 
         assert new_copy.exists()
         assert _action(conn) is None
@@ -334,7 +330,6 @@ class TestRemovalWithNoRecordedOutcome:
             assert _booked(conn) == [None]
         elif name == film.name:
             assert _booked(conn) == []
-        assert radarr.mock_calls == []
 
     def test_a_new_copy_put_there_with_the_old_times_is_told_apart(self, conn, film, monkeypatch):
         old = film.stat()
@@ -347,22 +342,13 @@ class TestRemovalWithNoRecordedOutcome:
 
         assert film.exists()
 
-    def test_a_removal_is_booked_and_unmonitored(self, conn, film, monkeypatch):
+    def test_a_removal_is_booked(self, conn, film, monkeypatch):
         _lose_the_record(conn, monkeypatch)
-        radarr = MagicMock()
-        radarr.get_movies.return_value = []
-        radarr.get_movie_by_tmdb.return_value = {
-            "id": 5,
-            "tmdbId": 10,
-            "path": str(film.parent),
-            "hasFile": False,
-        }
 
-        DeletionExecutor(conn=conn, radarr_client=radarr).execute()
+        DeletionExecutor(conn=conn).execute()
 
         assert _booked(conn) == [None]
         assert _action(conn) is None
-        radarr.unmonitor_movie.assert_called_once_with(5)
 
     @pytest.mark.parametrize("change", ["chmod", "hardlink", "inode"])
     def test_a_file_still_there_is_not_booked_as_deleted(
@@ -380,16 +366,14 @@ class TestRemovalWithNoRecordedOutcome:
                 (str(film),),
             )
             conn.commit()
-        radarr = MagicMock()
 
         for _ in range(2):
-            DeletionExecutor(conn=conn, radarr_client=radarr).execute()
+            DeletionExecutor(conn=conn).execute()
 
         assert film.exists()
         assert _booked(conn) == []
         assert _action(conn) is None
         assert _refused(conn) == 1
-        assert radarr.mock_calls == []
 
     @pytest.mark.parametrize("moved", ["folder", "file"])
     def test_a_file_moved_away_is_not_booked_and_waits_for_a_scan(
@@ -400,9 +384,8 @@ class TestRemovalWithNoRecordedOutcome:
             new = film.parent.rename(root / "Film (2020) {tmdb-10}") / film.name
         else:
             new = film.rename(film.with_name("Film [1080p].mkv"))
-        radarr = MagicMock()
 
-        DeletionExecutor(conn=conn, radarr_client=radarr).execute()
+        DeletionExecutor(conn=conn).execute()
 
         assert _booked(conn) == []
         assert _action(conn) == ("scheduled_deletion", "pending")
@@ -413,12 +396,11 @@ class TestRemovalWithNoRecordedOutcome:
         )
         conn.commit()
         for _ in range(2):
-            DeletionExecutor(conn=conn, radarr_client=radarr).execute()
+            DeletionExecutor(conn=conn).execute()
 
         assert new.exists()
         assert _booked(conn) == []
         assert _action(conn) is None
-        assert radarr.mock_calls == []
 
     def test_a_file_whose_folder_cannot_be_read_is_not_booked(self, conn, film, monkeypatch):
         _lose_the_record(conn, monkeypatch)
@@ -1085,13 +1067,10 @@ class TestClear:
             return real(path, roots)
 
         monkeypatch.setattr(storage, "_unlink_regular_file", unlink)
-        radarr = MagicMock()
-        DeletionExecutor(conn=conn, radarr_client=radarr).execute()
+        DeletionExecutor(conn=conn).execute()
 
         assert _booked(conn) == [4]
         assert _action(conn) is None
-        # Asked before the removal whether it holds the film; never told of the deletion.
-        assert [name for name, *_ in radarr.mock_calls] == ["get_movie_by_tmdb"]
 
     def test_a_clear_once_a_part_removal_is_recorded_credits_its_bytes_once(
         self, conn, db_path, two_parts, monkeypatch
