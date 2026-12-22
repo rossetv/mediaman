@@ -1695,6 +1695,44 @@ const scenarios = {
     return out;
   },
 
+  // One of a title stuck while another of it still comes in, and then not.
+  async partlyStuck() {
+    const p = load({ routes: { '/api/watch/title/tmdb-movie-77': Object.assign({}, MOVIE_DL, { download: Object.assign({}, MOVIE_DL.download, { state: 'downloading', pct: 42, answered: true }) }) } });
+    let tell;
+    let state = { items: [] };
+    p.ctx.MM.downloading = { label, last: () => state, subscribe(fn) { tell = fn; } };
+    p.run();
+    tell();
+    await openCard(p, 'tmdb-movie-77');
+    const to = (...items) => {
+      state = { items: items.map((item) => Object.assign({ ref: 'tmdb-movie-77' }, item)) };
+      tell();
+      return { pill: primary(p) && primary(p).text, status: p.text('[data-ttl-part="under"] .ttl__status'), note: p.text('.ttl__note') };
+    };
+    const held = { state: 'needs_attention', attention: 'No files found', attention_hint: '' };
+    const going = { state: 'downloading' };
+    return {
+      admin: to(going, held),
+      viewer: to(going, Object.assign({}, held, { attention: '' })),
+      importing: to({ state: 'almost_ready', space: '' }, held),
+      alone: to(held),
+      waiting: to({ state: 'almost_ready', space: 'waiting' }, held),
+    };
+  },
+
+  // A download the client pauses while the page follows it.
+  async pausedByPoll() {
+    const p = load({ routes: {
+      '/api/watch/title/tmdb-movie-77': Object.assign({}, MOVIE_DL, { download: Object.assign({}, MOVIE_DL.download, { state: 'downloading', pct: 42 }) }),
+      '/api/download/status?service=radarr&tmdb_id=77': { state: 'paused', progress: 42 },
+    } });
+    p.run();
+    await openCard(p, 'tmdb-movie-77');
+    p.tick();
+    await settle();
+    return { primary: primary(p).text };
+  },
+
   // A film or show still to come out, opened from wherever, and one Downloading
   // does not list as coming soon.
   async notOut() {

@@ -269,6 +269,22 @@ const SCENARIOS = {
     const t = await titled('show-5', { 'app/title/show-5': SHOW({ play: null, plex_error: error, seasons: [], episodes: [], cast: [] }) });
     return { buttons: t.labels(), note: t.note(), errors: t.errors };
   },
+  // A film evicted for room, on its way back at `step`: its state, and what OK on it says.
+  async evicted(step) {
+    const t = await titled('movie-101', { 'app/title/movie-101': MOVIE({ in_library: false, play: null, evicted: { step, pct: null } }) });
+    const out = { state: t.labels('.tvt-state') };
+    t.hit(out.state[0], '.tvt-state');
+    await t.step(50);
+    out.said = t.toast();
+    out.errors = t.errors;
+    return out;
+  },
+  // A show not in the library, its one evicted season looked for again.
+  async evictedShow() {
+    const show = SHOW({ in_library: false, play: null, seasons: [], episodes: [], download: { state: 'searching' }, evicted_seasons: [{ season: 1, step: 'searching', pct: null }] });
+    const t = await titled('show-5', { 'app/title/show-5': show });
+    return { state: t.labels('.tvt-state'), errors: t.errors };
+  },
   // A film with nothing under its buttons (`how` 'bare'), or with its cast ('cast').
   async bare(how) {
     const t = await titled('movie-101', { 'app/title/movie-101': MOVIE(how === 'bare' ? { cast: [] } : {}) });

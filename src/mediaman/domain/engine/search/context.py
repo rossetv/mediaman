@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from typing import cast
 
 from mediaman.domain.engine.api import TitleKey, UnknownTitle
-from mediaman.domain.engine.decide.planner import aired_at
+from mediaman.domain.engine.decide.planner import aired_at, may_air_at
 from mediaman.domain.engine.decide.profiles import base_and_merged, file_standing
 from mediaman.domain.engine.decide.types import Candidate, Episode, TitleContext, Unit
 from mediaman.domain.engine.metadata.refresh import awaits_xem
@@ -58,7 +58,7 @@ def load_context(conn: sqlite3.Connection, unit: Unit, now: datetime) -> TitleCo
 
 
 def aired_ids(conn: sqlite3.Connection, unit: Unit, now: datetime) -> frozenset[int]:
-    """The episodes of *unit*'s show that have aired by *now*; none for a movie."""
+    """The episodes of *unit*'s show that may have aired by *now*; none for a movie."""
     if unit.kind == "movie":
         return frozenset()
     rows = conn.execute(
@@ -66,7 +66,7 @@ def aired_ids(conn: sqlite3.Connection, unit: Unit, now: datetime) -> frozenset[
         (unit.title_id,),
     ).fetchall()
     return frozenset(
-        r["id"] for r in rows if (aired := aired_at(r["air_date_utc"])) is not None and aired <= now
+        r["id"] for r in rows if (at := may_air_at(r["air_date_utc"])) is not None and at <= now
     )
 
 
@@ -217,7 +217,11 @@ def _series(conn: sqlite3.Connection, unit: Unit, now: datetime) -> TitleContext
                 scene_season=row["scene_season"],
                 scene_number=row["scene_episode"],
                 scene_absolute=row["scene_absolute"],
-                aired=aired is not None and aired <= now + AIRS_SOON,
+                # One the source lacks and never dated holds no pack back: it may never
+                # be dated.
+                aired=row["gone_from_source_at"] is not None
+                if aired is None
+                else aired <= now + AIRS_SOON,
             )
         )
         if evicted_season:

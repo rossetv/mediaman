@@ -28,6 +28,7 @@ from mediaman.domain.downloads.space import Space
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     NO_ROOM,
+    DailyLimitUsed,
     Engine,
     EngineError,
     EngineUnavailable,
@@ -598,9 +599,10 @@ def search_copies(
             releases = engine.search_releases(target.key, target.season_number)
         else:
             releases = engine.search_releases(target.key, target.season_number, item.index)
-    except EngineError:
+    except EngineError as exc:
         logger.warning("watch.languages: the engine's release search failed", exc_info=True)
-        return respond_err("unreachable", status=502, message=_ENGINE_UNREACHABLE)
+        said = str(exc) if isinstance(exc, DailyLimitUsed) else _ENGINE_UNREACHABLE
+        return respond_err("unreachable", status=502, message=said)
     found = engine_copies_with(releases, language)
     _keep_found((username, rating_key, "audio", language, wanted), found)
     have = _have(item, audio)

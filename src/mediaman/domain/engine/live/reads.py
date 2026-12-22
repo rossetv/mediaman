@@ -33,12 +33,16 @@ from mediaman.domain.engine.api import (
     TitleStatus,
     UnknownTitle,
 )
+from mediaman.domain.engine.importing.run import KEPT_SQL
 from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.engine.state import GRAB_STATES
 
 # A grab in one of the others still holds its episodes or movie.
 _ACTIVE = tuple(sorted(GRAB_STATES - {"imported", "failed", "cancelled"}))
 _ACTIVE_MARKS = ", ".join("?" for _ in _ACTIVE)
+#: Of ``engine_grabs`` g, bound to ``_ACTIVE``: a download something is still to come of, so not
+#: one kept only for a video nobody could place.
+LIVE_SQL = f"g.state IN ({_ACTIVE_MARKS}) AND NOT {KEPT_SQL}"
 #: Whether an episode has aired by the time bound to its ``?``, as ``planner.aired_at`` counts
 #: it: a bare date from the end of that day, a timestamp from that moment.
 _AIRED = (
@@ -231,9 +235,8 @@ def _grabs_of(
     for chunk in chunks(title_ids):
         marks = ", ".join("?" for _ in chunk)
         rows = conn.execute(
-            "SELECT title_id, tracking_id, state, COALESCE(size_bytes, 0) AS size "
-            f"FROM engine_grabs WHERE kind = ? AND title_id IN ({marks}) "
-            f"AND state IN ({_ACTIVE_MARKS})",
+            "SELECT g.title_id, g.tracking_id, g.state, COALESCE(g.size_bytes, 0) AS size "
+            f"FROM engine_grabs g WHERE g.kind = ? AND g.title_id IN ({marks}) AND {LIVE_SQL}",
             (kind, *chunk, *_ACTIVE),
         ).fetchall()
         for r in rows:
@@ -400,7 +403,7 @@ def landing_by_disk(conn: sqlite3.Connection) -> dict[str, tuple[Landing, ...]]:
             "SELECT g.tracking_id, g.title_id, g.size_bytes, t.tmdb_id, t.title, "
             f"r.path AS root, t.path AS rel FROM engine_grabs g JOIN {_TABLE[kind]} t "
             "ON t.id = g.title_id JOIN engine_root_folders r ON r.id = t.root_folder_id "
-            f"WHERE g.kind = ? AND g.state IN ({_ACTIVE_MARKS}) ORDER BY g.id",
+            f"WHERE g.kind = ? AND {LIVE_SQL} ORDER BY g.id",
             (kind, *_ACTIVE),
         ).fetchall()
         for r in rows:

@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from mediaman.domain.engine import state
+from mediaman.domain.engine.api import DiskUse
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.search import space
@@ -69,6 +70,7 @@ def test_a_finished_grab_no_longer_takes_room(conn):
     sid, eps = _show(conn, 1, tv)
     grab = _grab(conn, sid, eps, 30 * GB, "done")
     conn.execute("UPDATE engine_grab_items SET active = 0 WHERE grab_id = ?", (grab,))
+    conn.execute("UPDATE engine_grabs SET state = 'imported' WHERE id = ?", (grab,))
     conn.commit()
 
     assert space.free_bytes_for(conn, Unit("tv", sid)) == 500 * GB
@@ -81,3 +83,27 @@ def test_a_root_that_is_missing_or_unset_has_no_answer(conn):
 
     assert space.free_bytes_for(conn, Unit("tv", on_gone)) is None
     assert space.free_bytes_for(conn, Unit("tv", unplaced)) is None
+
+
+def test_a_download_under_way_takes_only_what_it_has_still_to_write(conn, monkeypatch):
+    tv = store.add_root_folder(conn, "tv", "/media/tv", NOW)
+    sid, eps = _show(conn, 1, tv)
+    _grab(conn, sid, eps[:1], 30 * GB, "begun")
+    _grab(conn, sid, eps[1:], 20 * GB, "unreadable")
+    other, other_eps = _show(conn, 2, tv)
+    _grab(conn, other, other_eps, 30 * GB, "unpacked")
+    uses = {
+        "begun": (
+            DiskUse("/media/tv", 8 * GB, leaving=3 * GB),
+            DiskUse("/media/film", 9 * GB, passing=True),
+        ),
+        "unpacked": (DiskUse("/media/tv", 0, leaving=30 * GB),),
+        "unreadable": None,
+    }
+    monkeypatch.setattr(
+        space.current,
+        "engine",
+        lambda: SimpleNamespace(still_to_write=lambda: uses, temp_disk=lambda: None),
+    )
+
+    assert space.free_bytes_for(conn, Unit("tv", sid)) == 472 * GB

@@ -28,6 +28,8 @@ GRAB_ORIGINS = frozenset({"press", "rss", "upgrade", "backlog", "retry"})
 SEARCH_REASONS = frozenset({"press", "new_episode", "cutoff", "backlog", "retry"})
 #: Why a grab a person had another copy looked for was cancelled, and its release blocklisted.
 TRIED_ANOTHER = "tried another release"
+#: The same once a person has cleared what was said of the try for another copy.
+_TRIED_ANOTHER_CLEARED = "tried another release, cleared"
 IMPORT_STEPS = ("planned", "transferring", "verified", "recorded", "old_removed", "done")
 IMPORT_FAILED = "failed"
 # 'sending' is a scan claimed by the sender; a new request then plans a fresh scan.
@@ -359,6 +361,23 @@ def fail_sending_grab(
     return bool(moved)
 
 
+def hold_failed_grab(conn: sqlite3.Connection, grab_id: int, now: str, *, error: str) -> bool:
+    """Hold, as a fault of ours, a grab failed for its release that left a video a person should
+    see. Its episodes or movie stay free for another release, and it keeps no size, as nothing of
+    it is still to arrive: no version of mediaman then makes room for it. False when the grab is
+    not a failed release."""
+    with own_transaction(conn):
+        return (
+            conn.execute(
+                "UPDATE engine_grabs SET state = 'held', state_since = ?, updated_at = ?,"
+                " last_error = ?, our_fault = 1, size_bytes = NULL"
+                " WHERE id = ? AND state = 'failed' AND our_fault = 0",
+                (now, now, error, grab_id),
+            ).rowcount
+            > 0
+        )
+
+
 def fail_release(
     conn: sqlite3.Connection,
     grab_id: int,
@@ -437,6 +456,20 @@ def cancel_grab(conn: sqlite3.Connection, grab_id: int, now: str, *, error: str)
             conn.execute("UPDATE engine_grab_items SET active = 0 WHERE grab_id = ?", (grab_id,))
             _grab_event(conn, "cancelled", grab_id, now)
     return bool(moved)
+
+
+def clear_replacements_asked_again(conn: sqlite3.Connection, kind: str, tmdb_id: int) -> bool:
+    """Stop listing the title's replacements that had another copy looked for; False where none
+    was listed."""
+    table = "engine_movies" if kind == "movie" else "engine_series"
+    with own_transaction(conn):
+        cleared = conn.execute(
+            "UPDATE engine_grabs SET last_error = ? WHERE kind = ? AND state = 'cancelled'"  # nosec B608
+            " AND origin = 'upgrade' AND last_error = ?"
+            f" AND title_id IN (SELECT id FROM {table} WHERE tmdb_id = ?)",
+            (_TRIED_ANOTHER_CLEARED, kind, TRIED_ANOTHER, tmdb_id),
+        ).rowcount
+    return bool(cleared)
 
 
 def replacements_asked_again(conn: sqlite3.Connection, since: str) -> list[sqlite3.Row]:
@@ -768,6 +801,10 @@ def _grab_event(conn: sqlite3.Connection, kind: str, grab_id: int, now: str) -> 
         conn, "SELECT 1 FROM engine_events WHERE grab_id = ? AND kind = 'grabbed'", grab_id
     ):
         return  # a held grab sent again
+    if kind == "cancelled" and _one(
+        conn, "SELECT 1 FROM engine_events WHERE grab_id = ? AND kind = 'failed'", grab_id
+    ):
+        return  # over since it failed; only what was kept of it goes
     replaced = kind == "imported" and bool(
         _one(
             conn,

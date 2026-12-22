@@ -1219,20 +1219,28 @@ def test_while_the_library_is_not_moved_in_nothing_is_reclaimable_or_next_to_go(
     assert lines["disks"] == []
 
 
-def test_an_old_file_held_apart_that_could_not_be_put_back_is_named_to_the_admin(conn, world, get):
+@pytest.mark.parametrize(
+    ("step", "kind"), [("not_in_arr", "held_file"), ("looking", "held_waiting")]
+)
+def test_an_old_file_held_apart_is_named_to_the_admin_on_both_tabs(
+    conn, world, get, monkeypatch, step, kind
+):
+    # Its swap may still go on: the engine has not taken the unfinished ones over yet.
+    monkeypatch.setattr("mediaman.domain.media_actions.swap.engine_ready", lambda _conn: False)
     link = world.root / "held.mkv"
     link.write_bytes(b"only copy")
     conn.execute(
         "INSERT INTO title_swaps (rating_key, username, name, media_id, service, arr_id, step,"
         " old_path, safety_link, pressed_at, updated_at) VALUES ('1', 'u', 'A Film', '1',"
-        " 'radarr', -7, 'not_in_arr', ?, ?, '2026-01-01', '2026-01-01')",
-        (str(world.root / "gone" / "Film.mkv"), str(link)),
+        " 'radarr', -7, ?, ?, ?, '2026-01-01', '2026-01-01')",
+        (step, str(world.root / "gone" / "Film.mkv"), str(link)),
     )
     conn.commit()
 
-    held = [n for n in get("/api/dashboard/stats")["notices"] if n["kind"] == "held_file"]
+    held = [n for n in get("/api/dashboard/stats")["notices"] if n["kind"] == kind]
 
     assert [n["files"] for n in held] == [[{"title": "A Film", "path": str(link)}]]
+    assert set(held[0]["tabs"]) == {"storage", "reclaimable"}
 
 
 def test_all_titles_offers_nothing_to_reclaim_and_no_order_while_not_moved_in(conn, world):

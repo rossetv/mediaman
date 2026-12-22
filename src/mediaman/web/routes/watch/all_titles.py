@@ -74,11 +74,20 @@ _KINDS = {"movie": "Movie", "tv": "TV", "anime": "Anime"}
 # The cards of titles Watch holds, by their refs.
 type CardsOf = Callable[[list[str]], dict[str, dict[str, Any]]]
 
-#: Where an evicted title still named evicted is on its way back, in order: Download again brings
-#: it to queued at once, then downloading (with a percent from 1), then arriving, when the
-#: engine has the file and mediaman's library does not yet. Ready is the title no longer named.
-AgainStep = Literal["evicted", "queued", "downloading", "arriving"]
-_STEPS: tuple[AgainStep, ...] = ("evicted", "queued", "downloading", "arriving")
+#: Where an evicted title still named evicted is on its way back, the least far on first:
+#: queued, or held back (it needs attention, waits for space, or a copy is still looked for),
+#: then downloading (with a percent from 1), then arriving, when the engine has the file and
+#: mediaman's library does not yet. Ready is the title no longer named.
+AgainStep = Literal[
+    "evicted",
+    "needs_attention",
+    "waiting_for_space",
+    "searching",
+    "queued",
+    "downloading",
+    "arriving",
+]
+_STEPS: tuple[AgainStep, ...] = get_args(AgainStep)
 # What is said of a title, or of a season, that is not on its way.
 _NOT_ASKED = frozenset({None, "not_asked", "not_out"})
 
@@ -108,6 +117,8 @@ def again_step(asked: bool, state: str | None, pct: int | None) -> tuple[AgainSt
         return "arriving", None
     if state == "downloading":
         return "downloading", max(pct or 0, 1)
+    if state in ("needs_attention", "waiting_for_space"):
+        return cast(AgainStep, state), None
     if state not in _NOT_ASKED or asked:
         return "queued", None
     return "evicted", None
@@ -206,16 +217,46 @@ def _step_of(e: lib.Evicted, view: DownloadView | None) -> tuple[AgainStep, int 
         return again_step(e.asked, None, None)
     if e.season_number is None:
         state, pct = view.state("movie", e.tmdb_id) if e.tmdb_id else (None, None)
-        return again_step(e.asked, state, pct)
+        asked = e.asked and not _tracked(view, "movie", e.tmdb_id)
+        return _looked_for(again_step(asked, state, pct), view, "movie", e.tmdb_id)
     seasons = view.show_seasons(e.tmdb_id, e.tvdb_id, {})
     held = seasons.states.get(e.season_number) if seasons else None
     status = held.status if held else None
+    if held and status == "partly_held" and not held.asked:
+        status = "held"  # what came is all that is coming
     tmdb_id = _show_tmdb_id(e, view)
     # The show's own state says nothing of the percent where another season is on disk.
     pct = None
     if status == "downloading" and tmdb_id and isinstance(view, EngineView):
         pct = view.queue_progress("tv", tmdb_id)
-    return again_step(e.asked, status, pct)
+    asked = e.asked and not _tracked(view, "tv", tmdb_id)
+    return _looked_for(again_step(asked, status, pct), view, "tv", tmdb_id, e.season_number)
+
+
+def _tracked(view: DownloadView, kind: str, tmdb_id: int | None) -> bool:
+    """Whether the engine holds the title: it then knows whether the title is still wanted, which
+    having been asked for since does not say."""
+    return bool(
+        tmdb_id and isinstance(view, EngineView) and view.title_state(kind, tmdb_id) is not None
+    )
+
+
+def _looked_for(
+    step: tuple[AgainStep, int | None],
+    view: DownloadView,
+    kind: str,
+    tmdb_id: int | None,
+    season: int | None = None,
+) -> tuple[AgainStep, int | None]:
+    """*step*, or searching where it is queued only for a copy still to be found."""
+    if (
+        step[0] == "queued"
+        and tmdb_id
+        and isinstance(view, EngineView)
+        and view.brought(kind, tmdb_id, season) == "asked"
+    ):
+        return "searching", None
+    return step
 
 
 def evicted_fields(
@@ -434,6 +475,9 @@ def _admin_titles(
 # title's says how its download stands; a file in that the library does not hold yet is still
 # downloading.
 _BADGE_OF: dict[str, str] = {
+    "needs_attention": "needs_attention",
+    "waiting_for_space": "waiting_for_space",
+    "searching": "searching",
     "queued": "queued",
     "downloading": "downloading",
     "arriving": "downloading",

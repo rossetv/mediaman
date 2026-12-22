@@ -33,6 +33,10 @@ FAILED = "failed"
 MAX_INTERRUPTIONS = 3
 
 
+#: How a search ends that found a release only want of room kept out.
+NO_SPACE = "no_space"
+
+
 @dataclass(frozen=True)
 class SearchProgress:
     """How a season or movie has been searched for since it was last grabbed or reset."""
@@ -43,6 +47,8 @@ class SearchProgress:
     searches: int = 0
     #: When the latest of them started.
     last_searched_at: datetime | None = None
+    #: The latest to finish found a release that only lacked room on the disk.
+    no_space: bool = False
 
 
 def _season_param(unit: Unit) -> int | None:
