@@ -121,6 +121,8 @@ def name_keys(kind: Kind, text: str) -> set[str]:
 def _bare_name(name: str, year: int | None) -> str:
     """*name* without the country and the title's own *year* it may end in. Another year at its
     end is a word of it."""
+    if name[-1:].isalpha():
+        return name  # as most are, and a library has thousands
     bare = plain_name(name)
     return plain_name(re.sub(rf"\W+{year}\W*$", "", bare)) if year else bare
 
