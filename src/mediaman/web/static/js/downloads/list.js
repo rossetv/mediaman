@@ -24,7 +24,7 @@
   var BUTTONS = {
     another: ['Try another copy', 'Asking…'], smaller: ['Smaller copy', 'Asking…'],
     resume: ['Resume', 'Resuming…'], look: ['Look now', 'Looking…'], room: ['Make room', 'Working it out…'],
-    stop: ['Stop', ''], forget: ['Cancel request', ''], clear: ['Clear', ''], remove: ['Remove', 'Removing…'],
+    use: ['Use it', 'Using it…'], stop: ['Stop', ''], forget: ['Cancel request', ''], clear: ['Clear', ''], remove: ['Remove', 'Removing…'],
     reach: ['Try again', 'Trying…']
   };
   var COUNTS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
@@ -75,7 +75,7 @@
 
   // The one button that gets a stuck title moving, the first of these its `can` offers.
   function fixOf(item) {
-    if (!D.holds(item)) return '';
+    if (!D.holds(item) || item.kept) return '';
     // One held for room that nothing can be cleared for can still be looked for again.
     return ['room', 'resume', 'another', 'look'].filter(function (a) { return item.can.indexOf(a) >= 0; })[0] || '';
   }
@@ -87,7 +87,8 @@
     function add(act, look, label, on) { out.push(button(act, look, on || busy === act, label)); }
     function can(act) { return item.can.indexOf(act) >= 0 && act !== fix; }
     var href = local(item.href);
-    if (can('remove')) {
+    // Those of a copy that is asked about stand under the question.
+    if (can('remove') && !item.kept) {
       add('remove', 'btn--danger', item.size && item.size.total ? 'Remove ' + D.gb(item.size.total) : '');
     }
     if (can('look')) add('look', 'btn--secondary', '', item.looking);
@@ -138,6 +139,10 @@
       var n = plan.titles.length;
       var make = button('make', 'btn--danger', busy === 'make', n === 1 ? 'Remove 1 title' : 'Remove ' + n + ' titles');
       buttons = el('div', 'dlp-acts', [make, button('room-no', 'dlp-quiet', false, 'Not now')]);
+    } else if (item.kept) {
+      buttons = el('div', 'dlp-acts', ['use', 'remove'].filter(function (a) { return item.can.indexOf(a) >= 0; }).map(function (a) {
+        return button(a, a === 'use' ? 'btn--primary' : 'btn--secondary', busy === a);
+      }));
     } else if (fix) {
       buttons = el('div', 'dlp-acts', [button(fix, 'btn--primary', busy === fix)]);
     }
@@ -228,7 +233,7 @@
     var help = part('help');
     var error = view.errors[item.key];
     help.hidden = !needs && !error;
-    var holds = [needs && item.can, needs && view.plans[item.key], needs && view.busy[item.key], error];
+    var holds = [needs && item.can, needs && item.kept, needs && view.plans[item.key], needs && view.busy[item.key], error];
     put(help, holds, function () { return needs ? helpOf(item, view) : [alertLine(error)]; });
     // A row that shuts keeps what it held, to fold it away.
     if (open) {

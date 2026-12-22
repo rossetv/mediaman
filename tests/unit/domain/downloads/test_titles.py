@@ -160,6 +160,48 @@ def test_a_title_stands_where_its_one_state_puts_it_with_the_presses_that_work(
     assert (item["group"], item["can"]) == (group, can)
 
 
+def _asks(fake: FakeEngine, key=FILM, episodes=(), **more) -> str:
+    ref = _download(fake, key, *episodes)
+    fake.fail_in_doubt(ref, "Ember.Coast.mkv", "its name says Ember Coast (1998)", **more)
+    return ref
+
+
+def test_a_copy_that_may_be_another_titles_is_the_titles_one_row_and_asks_an_admin(
+    conn, people, fake
+):
+    ref = _asks(fake)
+
+    item = _one(conn)
+
+    assert (item["key"], item["group"], item["state"], item["stuck"]) == (
+        "movie-601", "needs", "needs_attention", "doubt",
+    )  # fmt: skip
+    assert item["kept"] == {
+        "download": ref, "file": "Ember.Coast.mkv", "videos": 1, "bytes": 4000,
+        "why": "its name says Ember Coast (1998)", "replaces": False, "more": 0,
+    }  # fmt: skip
+    assert item["can"][-2:] == ["use", "remove"] and item["href"]
+
+    _ask(conn, "mia", FILM)
+    seen = _one(conn, "mia", admin=False)
+    assert (seen["group"], seen["stuck"], seen["can"]) == ("way", "doubt", ["forget"])
+    assert "kept" not in seen
+
+
+def test_what_else_of_the_title_moves_or_is_stuck_keeps_its_say(conn, people, fake):
+    ref = _asks(fake)
+    fake.offer(_release(FILM, "Second"))
+    fake.progress(fake.grab(_release(FILM, "Second")), 1000, bytes_per_second=1)
+    item = _one(conn)
+    assert (item["state"], item["stuck"], item["kept"]["download"]) == ("downloading", "doubt", ref)
+
+    [moving] = fake.queue()
+    fake.hold(moving.ref, "The download is password protected")
+    item = _one(conn)
+    # What stopped comes first, with its own buttons alone.
+    assert item["stuck"] == "other" and "kept" not in item and "use" not in item["can"]
+
+
 def test_what_is_still_being_unpacked_reads_almost_ready_and_can_be_stopped(conn, people, fake):
     fake.unpacking(_download(fake))
 

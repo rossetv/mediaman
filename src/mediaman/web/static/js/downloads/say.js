@@ -179,7 +179,8 @@
     var got = some(item) || percent;
     if (isStuck(item)) {
       if (D.holds(item)) return said('', line(copy || kind, got, who), { pct: share(item) });
-      return said('Delayed', item.stuck === 'room' ? NO_ROOM : item.stuck === 'disk' ? DISK_AWAY : 'An admin has to sort this one out.', { pct: share(item) });
+      return said('Delayed', item.stuck === 'room' ? NO_ROOM : item.stuck === 'disk' ? DISK_AWAY
+        : item.stuck === 'doubt' ? VIEWERS.maybe_another : 'An admin has to sort this one out.', { pct: share(item) });
     }
     switch (state) {
       case 'downloading': {
@@ -247,8 +248,17 @@
     return parts.join(' ');
   }
 
+  /* What a kept copy leaves in doubt, and what using it would do. */
+  function doubtOf(kept) {
+    var text = kept.file + (kept.videos > 1 ? ', ' + kept.videos + ' videos' : '') + ': ' +
+      (kept.why || 'it may be another title’s') + '.';
+    if (!kept.videos) return text + ' mediaman can’t tell where it goes, so it can only be removed.';
+    return text + (kept.replaces ? ' Using it replaces the copy you have.' : '');
+  }
+
   D.why = function (item) {
     if (!D.holds(item)) return '';
+    if (item.stuck === 'doubt') return doubtOf(item.kept);
     var room = item.room || {};
     var disk = room.disk || 'the disk';
     var text;
@@ -269,10 +279,16 @@
     return (item.can || []).some(function (c) { return c !== 'forget'; });
   }
 
+  function waiting(more) {
+    var next = more ? (more === 1 ? ' Another copy waits after this one.' : ' ' + more + ' more copies wait after this one.') : '';
+    return 'Remove deletes this download and nothing else.' + next;
+  }
+
   function factsOf(item, outage) {
     var admin = isAdmins(item);
     if (isStuck(item)) {
       if (!D.holds(item)) return ['You don’t need to do anything.'];
+      if (item.stuck === 'doubt') return [waiting(item.kept.more)];
       var next = item.stuck === 'paused' ? 'It stays where it stopped until someone resumes it.'
         : item.stuck === 'other' && item.can.indexOf('another') >= 0 ? 'This copy won’t be tried again. You can allow it on the title’s page.' : '';
       return [next, sizeOf(item)];

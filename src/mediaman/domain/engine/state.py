@@ -86,7 +86,7 @@ _GRAB_COLUMNS = frozenset(
         "guid", "indexer_id", "client_id", "client_job_id", "size_bytes", "quality_source",
         "quality_resolution", "quality_modifier", "quality_name", "revision_version",
         "revision_real", "priority", "requested_by", "asked", "picked", "in_doubt",
-        "unsure",
+        "unsure", "kept_file", "used",
     }
 )  # fmt: skip
 
@@ -440,20 +440,68 @@ def fail_sending_grab(
     return bool(moved)
 
 
+# A person's word that a kept download is the title's no longer holds: they are asked again.
+_UNSAID = "picked = CASE WHEN used THEN 0 ELSE picked END, used = 0"
+
+
+def use_kept(conn: sqlite3.Connection, grab_id: int, now: str, *, why: str, replace: bool) -> bool:
+    """A person said that this download kept in doubt is the title's: it waits with *why* to be
+    imported, and holds again what no other download is for. False when it is no longer kept."""
+    from mediaman.domain.engine.importing.run import KEPT_SQL
+
+    with own_transaction(conn):
+        moved = conn.execute(
+            "UPDATE engine_grabs AS g SET last_error = ?, state_since = ?, updated_at = ?,"
+            " picked = 1, asked = 1, used = ?,"
+            " kept_file = json_set(COALESCE(kept_file, '{}'), '$.held_as', last_error)"
+            f" WHERE g.id = ? AND g.in_doubt = 1 AND {KEPT_SQL}",
+            (why, now, now, 2 if replace else 1, grab_id),
+        ).rowcount
+        if moved:
+            conn.execute(
+                "UPDATE engine_grab_items AS i SET active = 1 WHERE grab_id = ?"
+                " AND NOT EXISTS (SELECT 1 FROM engine_grab_items j WHERE j.active = 1"
+                "  AND (j.episode_id = i.episode_id OR j.movie_id = i.movie_id))",
+                (grab_id,),
+            )
+    return bool(moved)
+
+
+def ask_again(conn: sqlite3.Connection, grab_id: int, now: str) -> None:
+    """Keep again, as it was kept, a download a person said is the title's: what they said it of has
+    changed."""
+    with own_transaction(conn):
+        conn.execute(
+            "UPDATE engine_grabs SET state = 'held', state_since = ?, updated_at = ?, our_fault = 1,"
+            f" last_error = json_extract(kept_file, '$.held_as'), {_UNSAID}"
+            " WHERE id = ? AND used AND state = 'importing'",
+            (now, now, grab_id),
+        )
+        conn.execute("UPDATE engine_grab_items SET active = 0 WHERE grab_id = ?", (grab_id,))
+
+
 def hold_failed_grab(
-    conn: sqlite3.Connection, grab_id: int, now: str, *, error: str, in_doubt: bool = False
+    conn: sqlite3.Connection,
+    grab_id: int,
+    now: str,
+    *,
+    error: str,
+    in_doubt: bool = False,
+    kept_file: str | None = None,
 ) -> bool:
     """Hold, as a fault of ours, a grab failed for its release that left a video a person should
     see. Its episodes or movie stay free for another release, and it keeps no size, as nothing of
     it is still to arrive: no version of mediaman then makes room for it. *in_doubt* says it is
-    kept as it may be another title's. False when the grab is not a failed release."""
+    kept as it may be another title's, and *kept_file* what of it a person could use. False when
+    the grab is not a failed release."""
     with own_transaction(conn):
         return (
             conn.execute(
                 "UPDATE engine_grabs SET state = 'held', state_since = ?, updated_at = ?,"
-                " last_error = ?, our_fault = 1, size_bytes = NULL, in_doubt = ?"
+                " last_error = ?, our_fault = 1, size_bytes = NULL, in_doubt = ?,"
+                f" kept_file = COALESCE(?, kept_file), {_UNSAID}"
                 " WHERE id = ? AND state = 'failed' AND our_fault = 0",
-                (now, now, error, int(in_doubt), grab_id),
+                (now, now, error, int(in_doubt), kept_file, grab_id),
             ).rowcount
             > 0
         )

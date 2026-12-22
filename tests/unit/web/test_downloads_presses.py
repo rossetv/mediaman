@@ -435,6 +435,62 @@ def test_remove_drops_a_kept_download_with_its_folder(fake, admin):
     assert fake.kept_downloads() == ()
 
 
+def _in_doubt(fake, *, key=FILM, name="one", episodes=(), videos=1) -> str:
+    ref = _downloading(fake, _release(key, name, *episodes))
+    fake.fail_in_doubt(ref, f"{name}.mkv", "its name says Ember Coast (1998)", videos=videos)
+    return ref
+
+
+def _row(reply, key: str) -> dict:
+    assert reply.status_code == 200, reply.text
+    return next(i for i in reply.json()["items"] if i["key"] == key)
+
+
+def test_use_it_takes_the_kept_copy_shown_once(fake, admin):
+    fake.add_title(FILM)
+    ref = _in_doubt(fake)
+
+    row = _row(_press(admin, "movie-501", "use", download=ref), "movie-501")
+
+    assert (row["state"], row["can"]) == ("almost_ready", [])
+    assert _refused(_press(admin, "movie-501", "use", download=ref)) == (409, "changed")
+
+
+def test_use_it_replaces_a_copy_only_where_the_page_said_so(fake, admin):
+    fake.add_title(FILM)
+    fake.finish(_downloading(fake, _release(FILM, "here")))
+    fake.offer(_release(FILM, "two"))
+    ref = fake.grab(_release(FILM, "two"), replace_existing=True)
+    fake.fail_in_doubt(ref, "two.mkv", "")
+
+    assert _refused(_press(admin, "movie-501", "use", download=ref)) == (409, "changed")
+    assert len(fake.kept_downloads()) == 1
+
+    reply = _press(admin, "movie-501", "use", download=ref, replaces=True)
+    assert reply.status_code == 200 and fake.kept_downloads() == ()
+
+
+def test_an_answer_is_for_the_copy_the_page_showed_and_the_next_is_asked_about_then(fake, admin):
+    fake.add_title(FILM)
+    first, second = _in_doubt(fake), _in_doubt(fake, name="two")
+
+    for press in ("use", "remove"):
+        assert _refused(_press(admin, "movie-501", press, download=second)) == (409, "changed")
+    assert _refused(_press(admin, "movie-501", "remove")) == (409, "changed")
+
+    row = _row(_press(admin, "movie-501", "remove", download=first), "movie-501")
+    assert (row["kept"]["download"], row["kept"]["more"]) == (second, 0)
+    # The title is wanted and looked for as before.
+    assert (FILM, QueueStatus.SEARCHING) in [(q.key, q.status) for q in fake.queue()]
+
+
+def test_a_copy_nothing_of_which_could_be_placed_can_only_be_removed(fake, admin):
+    fake.add_title(FILM)
+    ref = _in_doubt(fake, videos=0)
+    assert _refused(_press(admin, "movie-501", "use", download=ref)) == (409, "changed")
+    assert _press(admin, "movie-501", "remove", download=ref).status_code == 200
+
+
 def test_clear_takes_away_the_row_of_a_finished_try_for_another_copy(fake, admin, conn):
     stamp = now_utc().isoformat()
     movie = store.add_movie(conn, tmdb_id=FILM.tmdb_id, title="Ember Coast", now=stamp)
@@ -513,7 +569,7 @@ def test_presses_sent_too_often_are_refused_with_how_long_to_wait(fake, admin):
     assert _refused(reply) == (429, "too_many_requests") and reply.json()["retry_after"] > 0
 
 
-@pytest.mark.parametrize("press", ["stop", "another", "resume", "look", "clear", "remove"])
+@pytest.mark.parametrize("press", ["stop", "another", "resume", "look", "clear", "remove", "use"])
 def test_only_an_admin_may_press_what_acts_on_the_downloads(fake, client, press):
     fake.add_title(FILM)
 

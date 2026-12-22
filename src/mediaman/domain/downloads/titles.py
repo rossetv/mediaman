@@ -73,9 +73,11 @@ State = Literal[
     "tried",
 ]
 #: What a button of a row does; a row's ``can`` names only what would work now.
-Press = Literal["stop", "another", "smaller", "resume", "look", "room", "remove", "clear", "forget"]
+Press = Literal[
+    "stop", "another", "smaller", "resume", "look", "room", "use", "remove", "clear", "forget"
+]  # fmt: skip
 Kind = Literal["film", "show"]
-Stuck = Literal["room", "disk", "paused", "other", "admin"]
+Stuck = Literal["room", "disk", "doubt", "paused", "other", "admin"]
 
 _GROUPS: tuple[Group, ...] = get_args(Group)
 # Within "way": what moves, then what waits. A viewer's stuck title stands here too.
@@ -92,7 +94,7 @@ _WAY: tuple[State, ...] = (
 )
 _SEARCHED: frozenset[State] = frozenset({"searching", "stuck", "given_up"})
 # Which of a title's stuck parts speaks for it: what only a person can put right first.
-_STUCK: tuple[Stuck, ...] = ("other", "room", "disk", "paused")
+_STUCK: tuple[Stuck, ...] = ("other", "room", "disk", "doubt", "paused")
 
 _STATUS_STATES: Mapping[QueueStatus, State] = {
     QueueStatus.DOWNLOADING: "downloading",
@@ -133,7 +135,7 @@ _TRIED = (
         ("none_found", "none_taken", "unnamed_packs", "nothing_wanted", "not_wanted"),
         "none_better",
     )
-    | {"error": "unavailable", _IN_DOUBT: _IN_DOUBT}
+    | {"error": "unavailable"}
 )
 
 # The fields every row has, and those a viewer's may have besides ``stuck``.
@@ -172,6 +174,21 @@ class Episode(TypedDict):
     play: str | None
 
 
+class Kept(TypedDict):
+    """A finished download that may be another title's: an admin says whether it is this one."""
+
+    download: str
+    file: str
+    #: How many videos would be used; 0 where none could be put in its place.
+    videos: int
+    bytes: int
+    why: str
+    #: Using it takes the place of a copy that is there.
+    replaces: bool
+    #: How many more of the title wait after this one.
+    more: int
+
+
 class Item(TypedDict):
     """A row as a page is told it. A viewer's has no key of who, why, part, size, seasons,
     next_look, last_look or room."""
@@ -198,6 +215,7 @@ class Item(TypedDict):
     why: NotRequired[str]
     part: NotRequired[str]
     room: NotRequired[dict[str, object]]
+    kept: NotRequired[Kept]
     told: NotRequired[str]
     looking: NotRequired[bool]
     since: NotRequired[str]
@@ -524,6 +542,46 @@ def _tried_row(media: TitleKey, title: str, said: str) -> Row:
     return Row(item, media)
 
 
+# What of a title still moves by itself while a copy of it waits for a person.
+_MOVES: frozenset[State] = frozenset(
+    {"downloading", "almost_ready", "waiting_for_space", "queued", "paused"}
+)
+
+
+def _doubted(kept: Sequence[Mapping[str, object]]) -> dict[TitleKey, list[QueueItem]]:
+    """Of the *kept* downloads those a person has to say of, by title, the first of each first."""
+    found: defaultdict[TitleKey, list[QueueItem]] = defaultdict(list)
+    for card in kept:
+        (q,) = cast("tuple[QueueItem]", card["q"])
+        if q.kept is not None:
+            found[q.key].append(q)
+    return dict(found)
+
+
+def _asking(row: Row, waits: Sequence[QueueItem]) -> Row:
+    """*row* with the first of *waits* put to an admin, unless something else of it is stuck: that
+    comes first."""
+    if not waits or "stuck" in row.item:
+        return row
+    first = waits[0].kept
+    assert first is not None  # _doubted gives no other
+    item = cast(Item, dict(row.item))
+    item["group"], item["stuck"] = "needs", "doubt"
+    if item["state"] not in _MOVES:
+        item["state"] = "needs_attention"
+    item["can"] = [*item["can"], *(["use"] if first.videos else []), "remove"]  # type: ignore[list-item]
+    item["kept"] = {
+        "download": first.ref,
+        "file": first.file,
+        "videos": first.videos,
+        "bytes": first.size_bytes,
+        "why": first.why,
+        "replaces": first.replaces,
+        "more": len(waits) - 1,
+    }
+    return replace(row, item=item)
+
+
 def _kept_row(card: Mapping[str, object]) -> Row:
     """The row of a failed download kept for a video nobody could place."""
     (q,) = cast("tuple[QueueItem]", card["q"])
@@ -598,10 +656,11 @@ def gather(
         episodes = (entry.episode,) if entry.episode else ()
         main[entry.key].append(Part(state="coming", episodes=episodes, day=entry.date))
         name(entry.key, card)
+    doubted = _doubted(kept)
     over: dict[TitleKey, str] = {}
     for media, title, said in tried:
         names.setdefault(media, title)
-        if media in main or media in better:
+        if media in main or media in better or media in doubted:
             continue
         if said == "looking":
             main[media].append(Part(state="searching", another=True, told="another", looking=True))
@@ -634,8 +693,18 @@ def gather(
         for media, events in came.items()
         if media not in main
     ]
+    for media, waits in doubted.items():
+        if media not in main and media not in came:
+            item = _blank(
+                f"{media.kind}-{media.tmdb_id}", "film" if media.kind == "movie" else "show",
+                waits[0].title, "needs", "needs_attention",
+            )  # fmt: skip
+            _numbers(item, waits[0].episodes)
+            rows.append(Row(item, media))
     rows += [_tried_row(media, names[media], said) for media, said in over.items()]
-    rows += [_kept_row(card) for card in kept]
+    rows += [
+        _kept_row(card) for card in kept if cast("tuple[QueueItem]", card["q"])[0].kept is None
+    ]
     return _ordered(rows)
 
 
@@ -886,10 +955,6 @@ def _tried(conn: sqlite3.Connection, now: datetime) -> list[tuple[TitleKey, str,
     found = []
     for r in state.replacements_asked_again(conn, (now - _TRIED_FOR).isoformat()):
         said = search_state.other_copy(conn, r["kind"], r["tmdb_id"]) or ""
-        if _TRIED.get(said) == "none_better" and search_state.keeps_in_doubt(
-            conn, r["kind"], r["tmdb_id"]
-        ):
-            said = _IN_DOUBT
         found.append((TitleKey(r["kind"], r["tmdb_id"]), r["title"], said))
     return found
 
@@ -905,9 +970,10 @@ def _build(conn: sqlite3.Connection, secret_key: str) -> Built:
     try:
         engine = current.engine()
         arrived = engine.events(kinds={EventKind.IMPORTED}, since=now - READY_FOR)
+        kept = kept_cards(engine)
         rows = gather(
             response,
-            kept_cards(engine),
+            kept,
             _tried(conn, now),
             arrived=_still_there(engine, arrived),
             room=_room_of(conn, engine, response),
@@ -917,6 +983,8 @@ def _build(conn: sqlite3.Connection, secret_key: str) -> Built:
             server_down=bool(news_server.problems(conn)),
         )
         rows = _dress(conn, secret_key, engine, rows, now.date())
+        doubted = {f"{m.kind}-{m.tmdb_id}": waits for m, waits in _doubted(kept).items()}
+        rows = [_asking(r, doubted.get(r.item["key"], ())) for r in rows]
         rows = _ordered(_labelled(conn, engine, rows))
     except EngineError:
         return Built(response, outage="engine")
@@ -1061,7 +1129,7 @@ def _tell(
     if item["group"] == "needs":
         seen["group"] = "way"
     if "stuck" in item and "part" not in item:
-        seen["stuck"] = item["stuck"] if item["stuck"] in ("room", "disk") else "admin"
+        seen["stuck"] = item["stuck"] if item["stuck"] in ("room", "disk", "doubt") else "admin"
     done = item["state"] in ("almost_ready", "ready")
     seen["can"] = ["forget"] if mine and not done else []
     return cast(Item, seen)

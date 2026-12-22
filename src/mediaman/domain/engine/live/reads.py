@@ -21,6 +21,7 @@ from mediaman.domain.engine.api import (
     CalendarEntry,
     EpisodeRef,
     EpisodeState,
+    KeptCopy,
     Kind,
     Landing,
     MediaFile,
@@ -409,6 +410,30 @@ def calendar(conn: sqlite3.Connection, start: date, end: date) -> tuple[Calendar
 
 
 # --- Landing ---------------------------------------------------------------------
+
+
+def kept_copy(conn: sqlite3.Connection, grab: sqlite3.Row) -> KeptCopy | None:
+    """What a person is asked of the kept download *grab*; None where it is not kept as it may be
+    another title's."""
+    if grab["state"] != "held" or not grab["in_doubt"]:
+        return None
+    usable = json.loads(grab["kept_file"] or "{}")
+    there = conn.execute(
+        "SELECT 1 FROM engine_grab_items i LEFT JOIN engine_episodes e ON e.id = i.episode_id"
+        " LEFT JOIN engine_movies m ON m.id = i.movie_id WHERE i.grab_id = ?"
+        " AND COALESCE(e.file_id, m.file_id) IS NOT NULL"
+        f" AND COALESCE(e.file_id, 0) NOT IN ({NOT_THERE_SQL})"
+        f" AND COALESCE(m.file_id, 0) NOT IN ({FILMS_NOT_THERE_SQL}) LIMIT 1",
+        (grab["id"],),
+    ).fetchone()
+    return KeptCopy(
+        ref=grab["tracking_id"],
+        file=usable.get("file") or grab["release_title"],
+        videos=usable.get("videos", 0),
+        size_bytes=usable.get("bytes", 0),
+        why=str(grab["last_error"] or "").partition("): ")[2],
+        replaces=there is not None,
+    )
 
 
 def unasked_upgrades(conn: sqlite3.Connection) -> list[tuple[int, str]]:

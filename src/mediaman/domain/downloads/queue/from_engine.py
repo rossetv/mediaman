@@ -189,6 +189,8 @@ def _searching_card(key: TitleKey, searches: Sequence[QueueItem], now: float) ->
         ],
         kind=_media_type(key),
     )
+    if kept := next((q.kept for q in searches if q.kept), None):
+        item["asks"] = f"{kept.file}: {kept.why or 'it may be another title’s'}"
     return _with_id(item, key, *searches)
 
 

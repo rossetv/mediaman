@@ -751,7 +751,8 @@ def test_what_is_searched_for_says_that_a_copy_of_it_waits_for_an_admin(conn):
         origin="backlog", now=stamp, movie_id=films[0],
     )  # fmt: skip
     state.set_grab_state(conn, grab, "failed", stamp)
-    assert state.hold_failed_grab(conn, grab, stamp, error="its name says", in_doubt=True)
+    why = not_placed_reason(1, "its name says Film 9")
+    assert state.hold_failed_grab(conn, grab, stamp, error=why, in_doubt=True)
     # The daily limits stopped the search since: none was made, and the copy still waits.
     later = (NOW + timedelta(minutes=1)).isoformat()
     conn.execute(
@@ -765,6 +766,8 @@ def test_what_is_searched_for_says_that_a_copy_of_it_waits_for_an_admin(conn):
 
     waiting = {q.title: q.attention for q in engine.queue() if q.status is QueueStatus.SEARCHING}
     assert waiting == {"Film 1": MAYBE_ANOTHER, "Film 2": ""}
+    asked = {q.title: q.kept and q.kept.why for q in engine.queue()}
+    assert asked == {"Film 1": "its name says Film 9", "Film 2": None}
     cards = {card["title"]: card["search_hint"] for card in engine_queue(engine, NOW)[0]}
     assert cards["Film 1"].startswith(MAYBE_ANOTHER)
 

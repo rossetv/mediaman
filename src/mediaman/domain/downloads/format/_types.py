@@ -62,6 +62,9 @@ class DownloadItem(TypedDict):
     attention_hint: str
     # Of one that is ready with episodes stopped: how many are, for people to read.
     ready_note: NotRequired[str]
+    # Of one searched for whose find waits for an admin to say whether it is the title's: which
+    # it is, and why.
+    asks: NotRequired[str]
     # What an admin can do about one that needs attention.
     stopped: NotRequired[str]
     # Of one that waits for room on its disk, or has room made for it: "waiting" or "making_room".

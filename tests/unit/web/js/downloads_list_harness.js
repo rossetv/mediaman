@@ -458,6 +458,39 @@ const scenarios = {
     return { asked, before, no, posted: p.sent.posted };
   },
 
+  /* A copy that may be another title's: what the row asks, and what each answer sends. */
+  async kept() {
+    const kept = { download: 'ref-1', file: 'A.Winter.Post.mkv', videos: 1, bytes: 3221225472, why: 'its name says A Winter Post (1998)', replaces: false, more: 1 };
+    const asks = (more) => changed(answers.admin, 'movie-502', { stuck: 'doubt', why: '', room: undefined, can: ['look', 'stop', 'use', 'remove'], kept: { ...kept, ...more } });
+    const p = page({ answer: asks({}) });
+    await p.open();
+    await p.act('movie-502', 'fold');
+    const out = { asked: p.told('movie-502') };
+    await p.act('movie-502', 'use');
+    out.used = p.sent.posted.slice();
+    await p.act('movie-502', 'remove');
+    out.remove = p.sent.confirms[0].words.body;
+    p.sent.confirms[0].answer(true);
+    await settle();
+    out.removed = p.sent.posted[p.sent.posted.length - 1];
+
+    const q = page({ answer: asks({ replaces: true, more: 0 }) });
+    await q.open();
+    out.replaces = q.told('movie-502').why;
+    await q.act('movie-502', 'use');
+    out.before = q.sent.posted.length;
+    out.confirm = q.sent.confirms[0].words;
+    q.sent.confirms[0].answer(true);
+    await settle();
+    out.replaced = q.sent.posted[0];
+
+    const r = page({ answer: asks({ videos: 0 }) });
+    r.server.answer.items.find((i) => i.key === 'movie-502').can = ['stop', 'remove'];
+    await r.open();
+    out.unplaced = r.told('movie-502');
+    return out;
+  },
+
   async room() {
     const p = page();
     await p.open();

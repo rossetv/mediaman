@@ -55,6 +55,17 @@ class AnotherBody(BaseModel):
     smaller: bool = False
 
 
+class RemoveBody(BaseModel):
+    #: The kept copy the title's row showed; of a leftover's own row it is not asked.
+    download: str = Field(default="", max_length=200)
+
+
+class UseBody(BaseModel):
+    download: str = Field(max_length=200)
+    #: The page said that it takes the place of a copy that is there.
+    replaces: bool = False
+
+
 def _press(
     request: Request,
     username: str,
@@ -138,13 +149,26 @@ def downloads_clear(
     return _press(request, admin, key, jobs.clear_tried)
 
 
+@router.post("/api/downloads/{key}/use")
+def downloads_use(
+    request: Request, key: str, body: UseBody, admin: str = Depends(get_current_admin)
+) -> JSONResponse:
+    """Take a kept copy that may be another title's for this title, as its admin says it is."""
+    return _press(
+        request,
+        admin,
+        key,
+        lambda _conn, row: jobs.use_row(row, body.download, replaces=body.replaces),
+    )
+
+
 @router.post("/api/downloads/{key}/remove")
 def downloads_remove(
-    request: Request, key: str, admin: str = Depends(get_current_admin)
+    request: Request, key: str, body: RemoveBody, admin: str = Depends(get_current_admin)
 ) -> JSONResponse:
     """Remove a failed download kept for a video nobody could place, with its folder, and
     nothing else."""
-    return _press(request, admin, key, lambda _conn, row: jobs.remove_row(row))
+    return _press(request, admin, key, lambda _conn, row: jobs.remove_row(row, body.download))
 
 
 @router.post("/api/downloads/{key}/forget")

@@ -326,6 +326,8 @@ _WRITES = {
     "take_back_grab": lambda c: state.take_back_grab(c, 1, NOW, client_job_id="7"),
     "hold_failed_grab": lambda c: state.hold_failed_grab(c, 1, NOW, error="x"),
     "drop_in_doubt": lambda c: state.drop_in_doubt(c, 1, NOW),
+    "use_kept": lambda c: state.use_kept(c, 1, NOW, why="used", replace=False),
+    "ask_again": lambda c: state.ask_again(c, 1, NOW),
     "cancel_grab": lambda c: state.cancel_grab(c, 1, NOW, error="x"),
     "release_kept": lambda c: state.release_kept(c, 1, NOW),
     "mark_retrying": lambda c: state.mark_retrying(c, 1),

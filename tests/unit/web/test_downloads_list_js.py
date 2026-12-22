@@ -209,6 +209,25 @@ def test_removing_a_leftover_asks_first() -> None:
     assert out["posted"] == [["/api/downloads/kept%3Aab12/remove", {}]]
 
 
+def test_a_copy_in_doubt_is_asked_about_in_its_row_and_replaces_nothing_unsaid() -> None:
+    out = _run("kept")
+    asked = out["asked"]
+    assert asked["why"] == "A.Winter.Post.mkv: its name says A Winter Post (1998)."
+    assert asked["help"] == ["Use it", "Remove"]
+    assert asked["inside"] == ["Look now", "Open title", "Stop"]
+    use = "/api/downloads/movie-502/use"
+    assert out["used"] == [[use, {"download": "ref-1", "replaces": False}]]
+    assert out["remove"].startswith("It deletes the 3 GB video")
+    assert out["removed"] == ["/api/downloads/movie-502/remove", {"download": "ref-1"}]
+
+    assert out["replaces"].endswith(" Using it replaces the copy you have.")
+    assert out["before"] == 0 and "which is deleted" in out["confirm"]["body"]
+    assert out["replaced"] == [use, {"download": "ref-1", "replaces": True}]
+
+    assert out["unplaced"]["help"] == ["Remove"]
+    assert "can only be removed" in out["unplaced"]["why"]
+
+
 def test_make_room_shows_the_titles_first_and_removes_only_what_was_shown() -> None:
     out = _run("room")
     assert out["got"] == ["/api/downloads/movie-502/room"]

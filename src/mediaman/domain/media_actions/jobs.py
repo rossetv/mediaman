@@ -32,8 +32,10 @@ from mediaman.domain.engine.api import (
     Engine,
     EngineError,
     EngineUnavailable,
+    Evicted,
     QueueItem,
     QueueStatus,
+    TakesAFilesPlace,
     TitleKey,
     UnknownDownload,
     UnknownTitle,
@@ -45,7 +47,7 @@ from mediaman.shared.time import now_utc
 from mediaman.web.routes.downloads_strip import current, kind_of, known_year, tmdb_id_of
 
 if TYPE_CHECKING:
-    from mediaman.domain.downloads.titles import Press, Row
+    from mediaman.domain.downloads.titles import Kept, Press, Row
 
 logger = logging.getLogger(__name__)
 
@@ -591,6 +593,7 @@ def retry(
 _NOT_LISTED = "It’s no longer listed."
 _CHANGED = "It has changed since you looked."
 _NOT_STUCK = "It isn’t stuck any more."
+_HAS_A_COPY = "It has a copy now, which this one would replace. Look again before you use it."
 
 
 def find_row(conn: sqlite3.Connection, secret_key: str, key: str) -> Row:
@@ -822,11 +825,47 @@ def clear_tried(conn: sqlite3.Connection, row: Row) -> None:
         raise JobError("changed", _CHANGED)
 
 
-def remove_row(row: Row) -> None:
-    """Remove the download kept for a video nobody could place, with its folder."""
-    _check_offered(row, "remove")
+def _kept_shown(row: Row, press: Press, download: str) -> Kept:
+    """The kept copy that *row* asks of, where it is still the *download* the page showed."""
+    kept = row.item.get("kept")
+    if kept is None or kept["download"] != download:
+        raise JobError("changed", _CHANGED)
+    _check_offered(row, press)
+    return kept
+
+
+def use_row(row: Row, download: str, *, replaces: bool) -> None:
+    """Put the kept copy *download* in its title's place, as an admin said that it is the title's.
+    *replaces* says that the page told them it takes the place of a copy that is there."""
+    kept = _kept_shown(row, "use", download)
+    if kept["replaces"] and not replaces:
+        raise JobError("changed", _HAS_A_COPY)
     try:
-        gone = [remove_kept(download.ref) for download in row.downloads]
+        _engine().use_kept(download, replace=replaces)
+    except TakesAFilesPlace as exc:
+        raise JobError("changed", _HAS_A_COPY) from exc
+    except Evicted as exc:
+        gone = "It was removed to make room. Ask for it again first."
+        raise JobError("changed", gone) from exc
+    except AlreadyImporting as exc:
+        busy = "Another copy is being put in its place right now. Look again in a moment."
+        raise JobError("importing", busy) from exc
+    except EngineError as exc:
+        raise _engine_error(exc) from exc
+    finally:
+        forget_built()
+
+
+def remove_row(row: Row, download: str = "") -> None:
+    """Remove the download kept for a video nobody could place, with its folder: of a title's row
+    the one it asks of, which has to be *download*."""
+    if row.media is None:
+        _check_offered(row, "remove")
+        refs = [kept.ref for kept in row.downloads]
+    else:
+        refs = [_kept_shown(row, "remove", download)["download"]]
+    try:
+        gone = [remove_kept(ref) for ref in refs]
     finally:
         forget_built()
     if not all(gone):

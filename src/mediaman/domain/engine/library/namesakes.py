@@ -422,7 +422,10 @@ def _files_in_question(conn: sqlite3.Connection, series_id: int) -> list[_File]:
     held: dict[int, tuple[sqlite3.Row, set[Place]]] = {}
     for row in conn.execute(
         "SELECT f.*, e.season_number, e.episode_number FROM engine_episodes e"
-        " JOIN engine_episode_files f ON f.id = e.file_id WHERE e.series_id = ?",
+        " JOIN engine_episode_files f ON f.id = e.file_id"
+        # A person who chose the release has said whose it is.
+        " LEFT JOIN engine_grabs g ON g.id = f.imported_from_grab_id"
+        " WHERE e.series_id = ? AND COALESCE(g.picked, 0) = 0",
         (series_id,),
     ):
         held.setdefault(row["id"], (row, set()))[1].add(

@@ -108,6 +108,7 @@ from mediaman.domain.engine.importing.run import (
     KEPT_SQL,
     NOT_AT,
     NOT_UNPACKED,
+    USED,
     Folder,
     ImportResult,
     Judge,
@@ -194,6 +195,7 @@ _PAST_TRANSFER = frozenset(state.IMPORT_STEPS[state.IMPORT_STEPS.index("recorded
 _NO_ROOM = f"{Failure.NO_ROOM}:%"
 # The reasons, as LIKE patterns, of a hold that ends once a disk or its files are there again.
 _DISK_HOLDS = (
+    f"{USED}%",
     f"{DISK_AWAY}%",
     f"{NOT_AT}%",
     "the root folder % is not mounted",
@@ -1207,6 +1209,12 @@ class Watcher:
         wait = min(RETRY_SECONDS * 2 ** min(tries, 10), MAX_RETRY_SECONDS)
         self._disk_tries[tracking] = (tries + 1, self._clock() + wait)
         self._hand_over_again(job)
+
+    def use(self, tracking: str) -> None:
+        """A person said that a kept download is its title's: import it in the next round, now."""
+        self._disk_tries.pop(tracking, None)
+        self._failed.pop(tracking, None)
+        self.wake()
 
     def disk_missing(self, conn: sqlite3.Connection, tracking: str) -> str | None:
         """For a person who asks for a download held for a disk, from any thread: the reason

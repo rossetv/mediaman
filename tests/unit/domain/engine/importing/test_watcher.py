@@ -29,6 +29,7 @@ from mediaman.domain.engine.importing import cleanup, watcher
 from mediaman.domain.engine.importing.run import (
     NO_VIDEO,
     NOT_A_VIDEO,
+    USED,
     Folder,
     Importer,
     ImportResult,
@@ -3312,6 +3313,29 @@ def test_a_copy_in_doubt_removed_unseen_still_counts_until_one_comes_in(conn, li
     for step in ("completed", "importing", "imported"):
         state.set_grab_state(conn, sure, step, NOW)
     assert state.in_doubt_by_slot(conn, "movie", movie) == {}
+
+
+@pytest.mark.parametrize("away", [False, True])
+def test_a_kept_copy_an_admin_uses_is_handed_over_after_a_restart_and_once_its_disk_is_there(
+    conn, lib, client, imports, make, away
+):
+    mark_root(str(lib[0]))
+    [(gid, folder)] = _kept_downloads(conn, lib, client, 1)
+    conn.execute("UPDATE engine_grabs SET in_doubt = 1")
+    conn.commit()
+    make().poll()
+    assert imports.calls == []
+
+    assert state.use_kept(conn, gid, NOW, why=USED, replace=False)
+    elsewhere = folder.with_name("elsewhere")
+    if away:
+        folder.rename(elsewhere)
+        make().poll()
+        assert imports.calls == [] and _state(conn, gid) == "held"
+        elsewhere.rename(folder)
+    # A new watcher knows of nothing but what is stored.
+    make().poll()
+    assert [job.tracking_id for job, _ in imports.calls] == ["trk-part-0"]
 
 
 def test_a_copy_a_person_may_have_asked_for_stays(conn, lib, client, make):

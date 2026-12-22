@@ -33,9 +33,10 @@
     }, []);
   };
 
-  function refused(key, err, host) {
+  function refused(key, err, host, item) {
     host.state.errors[key] = window.MM.api.messageOf(err, FAILED);
-    if (err && err.error === 'gone') host.reread();
+    // What is asked now is another question than the one answered.
+    if (err && (err.error === 'gone' || (err.error === 'changed' && item && item.kept))) host.reread();
   }
 
   /* What was to go has not: the row that says so may be scrolled away, or the panel shut. */
@@ -63,8 +64,8 @@
         // The list changed under the plan: nothing went, and the new one is shown.
         if (err.error === 'changed' && err.data.room) state.plans[key] = err.data.room;
         else delete state.plans[key];
-        refused(key, err, host);
-        if (act === 'remove') tell(item, host);
+        refused(key, err, host, item);
+        if (act === 'remove' || act === 'use') tell(item, host);
       }
       host.redraw();
     });
@@ -169,6 +170,11 @@
     });
   }
 
+  /* The very copy the row shows, and whether it said that one goes for it. */
+  function use(item, host) {
+    send('use', item, '/use', { download: item.kept.download, replaces: item.kept.replaces }, host);
+  }
+
   D.press = function (act, item, host) {
     var key = item.key;
     var state = host.state;
@@ -196,13 +202,25 @@
           confirmLabel: 'Remove', confirmVariant: 'danger'
         });
         return;
+      case 'use':
+        if (!item.kept.replaces) { use(item, host); return; }
+        window.UIFeedback.confirm({
+          title: 'Replace the copy you have?',
+          body: item.kept.file + ' takes the place of what is in your library now, which is deleted.',
+          confirmLabel: 'Replace it',
+          confirmVariant: 'danger'
+        }).then(function (yes) { if (yes && !state.busy[key]) use(item, host); });
+        return;
       case 'remove':
+        var bytes = item.kept ? item.kept.bytes : item.size && item.size.total;
         window.UIFeedback.confirm({
           title: 'Remove this download?',
-          body: 'It deletes the ' + (item.size && item.size.total ? D.gb(item.size.total) + ' ' : '') + 'video that was kept. You can’t get it back.',
+          body: 'It deletes the ' + (bytes ? D.gb(bytes) + ' ' : '') + 'video that was kept. You can’t get it back.',
           confirmLabel: 'Remove',
           confirmVariant: 'danger'
-        }).then(function (yes) { if (yes && !state.busy[key]) send(act, item, '/remove', {}, host); });
+        }).then(function (yes) {
+          if (yes && !state.busy[key]) send(act, item, '/remove', item.kept ? { download: item.kept.download } : {}, host);
+        });
         return;
       case 'stop':
         if (item.seasons && item.seasons.length > 1) {
