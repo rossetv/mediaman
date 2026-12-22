@@ -231,6 +231,7 @@ class Grabber:
         requested_by: int | None = None,
         asked: bool = False,
         only_way: bool = False,
+        picked: bool = False,
     ) -> str:
         """Take the verdict's release for the title of *ctx* and return the grab's ref.
 
@@ -240,6 +241,7 @@ class Grabber:
         *asked* says a person asked for it, which ``press`` says by itself; unasked, one that
         replaces files is refused (``HeldBack``) while the allowance holds it back.
         *only_way* says nothing else brought what is missing of it.
+        A *picked* release is asked for however many of the title's are gone.
         A grab the client could not take yet is returned too: it waits for the client.
         A pack whose NZB lists videos nobody could tell apart is not sent (``NamesNoEpisode``).
         Raises ``Evicted``, ``GrabRefused``, ``ReleaseGone`` and ``EngineUnavailable``, the
@@ -268,7 +270,7 @@ class Grabber:
                 f"{candidate.name}: every indexer that offers it is backing off or over its"
                 " daily grab limit"
             )
-        if self._asked_enough(unit, candidate):
+        if not picked and self._asked_enough(unit, candidate):
             raise EngineUnavailable(
                 f"{candidate.name}: too many releases of the title are gone from its indexers;"
                 " tried again later"

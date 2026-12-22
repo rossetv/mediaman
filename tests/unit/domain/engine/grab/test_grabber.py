@@ -7,6 +7,7 @@ import sqlite3
 import threading
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import NamedTuple
 
 import pytest
@@ -49,6 +50,7 @@ from mediaman.domain.engine.indexers.newznab import (
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
 from mediaman.domain.engine.library import store, wanted
+from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.release import quality as q
 from mediaman.domain.engine.release.profile import QualityProfile
 
@@ -1038,3 +1040,18 @@ def test_an_indexer_is_not_asked_for_a_titles_whole_list_of_gone_releases(world)
     world.now = NOW + timedelta(hours=2)
     with pytest.raises(ReleaseGone):
         g.grab(Verdict(releases[5]), ctx, origin="backlog")
+
+
+def test_a_release_a_person_picked_is_asked_for_however_many_of_the_title_are_gone(world):
+    alpha = world.indexer_ids[0]
+    source = world.sources[alpha]
+    source.answers = [NewznabIndexerError("gone", 404)] * 5
+    g, ctx = world.grabber(), world.tv()
+    *dead, picked = _copies(world, ctx, 6)
+    for release in dead:
+        with pytest.raises(ReleaseGone):
+            g.grab(Verdict(release), ctx, origin="backlog")
+    runner = SimpleNamespace(verdict_for=lambda _release, **_: (Verdict(picked), ctx))
+    engine = LiveEngine(SimpleNamespace(mode="on", grabber=g, runner=runner))  # type: ignore[arg-type]
+    engine.grab(object())  # type: ignore[arg-type]
+    assert len(source.links) == 6 and len(world.client.adds) == 1

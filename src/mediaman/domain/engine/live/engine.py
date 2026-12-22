@@ -349,7 +349,9 @@ class LiveEngine:
         if grabber is None:
             raise EngineUnavailable("no download client is set up")
         verdict, ctx = self._parts.runner.verdict_for(release, replace_existing=replace_existing)
-        return grabber.grab(verdict, ctx, origin="press", replace_existing=replace_existing)
+        return grabber.grab(
+            verdict, ctx, origin="press", replace_existing=replace_existing, picked=True
+        )
 
     # --- Downloads ----------------------------------------------------------------
 
