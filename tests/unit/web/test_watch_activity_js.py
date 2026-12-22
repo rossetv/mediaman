@@ -256,6 +256,27 @@ def test_needs_you_shows_only_what_waits_on_an_admin_and_says_when_nothing_does(
     assert out["back"] > 1 and out["focused"] == "all"
 
 
+def test_the_search_row_names_the_first_titles_counts_the_rest_and_opens_them():
+    out = _plain("searching")
+    assert out["many"]["first"] == (
+        "Searching for 7 titlesHeron LakeThe Long CoastKestrel Pointand 4 more"
+    )
+    assert out["many"]["links"] == [
+        ["Heron Lake", "tmdb-movie-11", "/#title=tmdb-movie-11"],
+        ["The Long Coast", "tmdb-tv-22", "/#title=tmdb-tv-22"],
+        ["Kestrel Point", "tmdb-movie-33", "/#title=tmdb-movie-33"],
+    ]
+    assert out["one"]["first"] == "Searching for The Long Coast"
+    assert out["one"]["links"] == [["The Long Coast", "tmdb-tv-22", "/#title=tmdb-tv-22"]]
+    assert out["unnamed"] == {"first": "Searching for 3 titles", "links": []}
+
+
+def test_a_title_to_press_is_not_redrawn_while_a_download_moves_on():
+    out = _run("searching")
+    assert out["moved"] == ["25%", "75%"]
+    assert out["stayed"] is True
+
+
 def test_as_live_moves_on_each_point_keeps_its_place_and_the_window_slides_by_one_transform():
     out = _run("steady")
     # One new at the right; the oldest is kept until it has slid off the left edge.
