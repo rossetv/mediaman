@@ -323,25 +323,45 @@ def _fill_last_active(conn: sqlite3.Connection) -> None:
 
 #: ``eviction_meta`` key set by the first start that checked whether setup was already done.
 _SETUP_CHECKED_KEY = "setup_finished_checked"
+#: What that row's value starts with once use is counted too; a row without it is looked at
+#: once more.
+_SETUP_CHECK_RULE = "2 "
+#: Any of these and an install has been used for more than setting it up.
+_IN_USE = (
+    "SELECT 1 WHERE (SELECT COUNT(*) FROM admin_users) > 1"
+    " OR EXISTS (SELECT 1 FROM watch_progress) OR EXISTS (SELECT 1 FROM user_download_requests)"
+    " OR EXISTS (SELECT 1 FROM recent_downloads) OR EXISTS (SELECT 1 FROM engine_grabs)"
+    " OR EXISTS (SELECT 1 FROM deleted_media)"
+)
 
 
 def _finish_setup_once(conn: sqlite3.Connection) -> None:
-    """At the first start that checks: an install that already has people was set up before
-    setup was saved as finished, so it is marked finished and is never offered setup's steps.
+    """Mark an install already in use as finished, once, so it is never sent to setup.
 
-    Once only, so a new install restarted part-way through setup keeps going.
+    At the first check ever, an install that already has people was set up before setup was
+    saved as finished. One checked by an earlier version, which asked only that, is finished
+    where it has been used since: its setup's last page may never have been sent. A new
+    install restarted part-way through setup keeps going.
     """
-    if conn.execute("SELECT 1 FROM eviction_meta WHERE key = ?", (_SETUP_CHECKED_KEY,)).fetchone():
+    row = conn.execute(
+        "SELECT value FROM eviction_meta WHERE key = ?", (_SETUP_CHECKED_KEY,)
+    ).fetchone()
+    if row is not None and str(row[0]).startswith(_SETUP_CHECK_RULE):
         return
     now = now_iso()
-    if conn.execute("SELECT 1 FROM admin_users LIMIT 1").fetchone():
+    used = "SELECT 1 FROM admin_users LIMIT 1" if row is None else _IN_USE
+    if conn.execute(used).fetchone():
         conn.execute(
             "INSERT OR IGNORE INTO settings (key, value, encrypted, updated_at)"
             " VALUES ('setup_finished', 'true', 0, ?)",
             (now,),
         )
         logger.info("db.setup_marked_finished")
-    conn.execute("INSERT INTO eviction_meta (key, value) VALUES (?, ?)", (_SETUP_CHECKED_KEY, now))
+    conn.execute(
+        "INSERT INTO eviction_meta (key, value) VALUES (?, ?)"
+        " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (_SETUP_CHECKED_KEY, _SETUP_CHECK_RULE + now),
+    )
 
 
 def _take_over_plays(conn: sqlite3.Connection) -> None:

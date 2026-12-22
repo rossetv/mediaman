@@ -341,6 +341,20 @@ def test_run_adopts_movies_and_shows_and_reports_progress_and_what_is_wanted(con
     assert seen == [("adopt", 0, 2), ("adopt", 1, 2), ("adopt", 2, 2)]
 
 
+def test_a_second_reading_does_not_list_what_is_tracked_as_left_out(conn, folders):
+    movies, _ = folders
+    _choose(conn, "1")
+    _item(conn, "m1", 1, "movie", f"{movies}/Film (2020)/Film.mkv")
+    adopt_run.prepare(conn, [{"plex_library": "1", "kind": "movie", "folder": movies}])
+    film = _touch(f"{movies}/Film (2020)/Film.2020.1080p.BluRay-GRP.mkv")
+    plex = FakePlex(movies={"1": [_movie("Film", 50, film)]}, locations={"1": [movies]})
+    adopt_run.run(conn, plex, FakeTmdb({}), lambda *a: None)
+
+    again = adopt_run.run(conn, plex, FakeTmdb({}), lambda *a: None)
+
+    assert (again["skipped"], again["skipped_total"]) == ([], 0)
+
+
 def test_a_show_without_a_tmdb_match_is_skipped_with_its_reason(conn, folders):
     _, tv = folders
     _choose(conn, "2")

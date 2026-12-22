@@ -510,6 +510,7 @@ def _set_secret(conn: sqlite3.Connection, key: str, value: str, secret_key: str)
 
 
 def _settings(conn: sqlite3.Connection, secret_key: str) -> None:
+    _set(conn, "setup_finished", "true")
     _set(conn, "plex_url", PLEX)
     _set(conn, "plex_libraries", json.dumps(list(lib.LIBRARIES)))
     _set(
@@ -1177,6 +1178,7 @@ def _setup_partial(conn: sqlite3.Connection, world: World) -> None:
         "INSERT OR IGNORE INTO eviction_meta (key, value) VALUES ('setup_finished_checked', ?)",
         (lib.NOW,),
     )
+    conn.execute("DELETE FROM settings WHERE key = 'setup_finished'")
     _set(conn, "setup_skipped", '["apps", "email"]')
 
 

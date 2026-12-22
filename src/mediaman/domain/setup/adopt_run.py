@@ -505,14 +505,14 @@ def _count_wanted(conn: sqlite3.Connection) -> int:
 
 
 def _summary(conn: sqlite3.Connection, adopted: AdoptSummary) -> dict[str, Any]:
+    # A title tracked already is in the library, not one that could not be brought in.
+    skipped = [s for s in adopted.skipped if s.reason != "already tracked"]
     return {
         "series": sum(1 for a in adopted.adopted if a.kind == "series"),
         "movies": sum(1 for a in adopted.adopted if a.kind == "movie"),
         "wanted": _count_wanted(conn),
-        "skipped": [
-            {"title": s.title, "reason": s.reason} for s in adopted.skipped[:SKIPPED_LISTED]
-        ],
-        "skipped_total": len(adopted.skipped),
+        "skipped": [{"title": s.title, "reason": s.reason} for s in skipped[:SKIPPED_LISTED]],
+        "skipped_total": len(skipped),
         # Adopted, but without some of their files: not among those that cannot come across.
         "partial": [
             {"title": s.title, "reason": s.reason} for s in adopted.partial[:SKIPPED_LISTED]

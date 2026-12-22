@@ -129,7 +129,7 @@ def _first(conn: sqlite3.Connection, username: str) -> dict[str, Any] | None:
 
 def _old(conn: sqlite3.Connection) -> dict[str, Any] | None:
     """What Sonarr and Radarr still hold up, while their settings are saved."""
-    apps = arr_move._saved_apps(conn)
+    apps = arr_move.saved_apps(conn)
     if not apps:
         return None
     waiting = [app for app in apps if not arr_move._moved_in(conn, app)]

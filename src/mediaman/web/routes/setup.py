@@ -274,32 +274,15 @@ def setup_account(request: Request, body: _AccountBody) -> Response:
     return response
 
 
-def _let_waiting_moves_go() -> None:
-    """Stop any move still being checked or waiting to be applied, so its keys are let go."""
-    with setup_import._jobs_lock:
-        for job in setup_import._jobs.values():
-            if job.kind == "arr" and job.state in ("running", "ready"):
-                job.ask_to_stop()
-
-
 def _read_plex_if_due(
     request: Request, conn: sqlite3.Connection, admin: str, session_token: str | None
 ) -> str | None:
     """Start reading Plex into the library where finishing setup calls for it: the job's id."""
     source = get_string_setting(conn, setup_import.SOURCE_KEY) or None
     if not state.reading_due(conn, source):
-        _let_waiting_moves_go()
+        setup_import.let_waiting_moves_go()
         return None
-    ip = get_client_ip(request)
-    try:
-        return setup_import.start_reading(request.app, admin, session_token, ip)
-    # rationale: Plex's client raises many types, and their text can hold the token.
-    except Exception as exc:
-        # Setup still finishes where the reading is noted as owed, as when Plex is off for now.
-        if get_string_setting(conn, setup_import.SOURCE_KEY) != setup_import.PENDING:
-            raise
-        logger.warning("setup.reading_not_started error=%s", type(exc).__name__)
-        return None
+    return setup_import.start_reading(request.app, admin, session_token, get_client_ip(request))
 
 
 @router.post("/api/setup/finish")

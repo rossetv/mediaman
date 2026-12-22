@@ -14,9 +14,12 @@ from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.engine import config_store
 from mediaman.domain.engine.library import store
 from mediaman.domain.setup import code, guard
+from mediaman.platform.db import init_db
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes import setup as setup_routes
 from mediaman.web.routes import setup_import
+from mediaman.web.routes.auth import _limiter
+from mediaman.web.routes.auth import router as auth_router
 from tests.helpers.factories import insert_settings
 
 FIXTURES = json.loads(
@@ -24,6 +27,7 @@ FIXTURES = json.loads(
 )
 _HOME = ("10.0.0.5", 50000)
 _BASE = "http://10.0.0.2:8282"
+_HTTPS = "https://10.0.0.2:8282"
 
 
 @pytest.fixture(autouse=True)
@@ -59,10 +63,9 @@ def client_for(app, conn):
 
 @pytest.fixture
 def jobs(monkeypatch):
-    """The jobs started, none of which runs; Plex counts as answering."""
+    """The jobs started, none of which runs."""
     started: list[str] = []
     monkeypatch.setattr(setup_import, "_start", lambda work, *_: started.append(work.__name__))
-    monkeypatch.setattr(setup_import, "build_plex_from_db", lambda *_: object())
     return started
 
 
@@ -97,6 +100,62 @@ def test_only_an_admin_is_told_more_than_whether_an_account_can_be_made(client_f
     for name, made_up in FIXTURES["state"].items():
         if made_up.get("admin"):
             assert set(made_up) | {"source"} == set(told), name
+
+
+# An install already in use
+
+
+def _as_the_previous_version_left_it(conn, db_path):
+    """Its setup never saved its end, and that version has looked at it once; then this one starts."""
+    conn.execute(
+        "UPDATE eviction_meta SET value = '2026-01-01T00:00:00+00:00'"
+        " WHERE key = 'setup_finished_checked'"
+    )
+    conn.commit()
+    init_db(str(db_path)).close()
+
+
+def _sign_in(client, username):
+    _limiter.reset()
+    return client.post(
+        "/login", data={"username": username, "password": "password1234"}, follow_redirects=False
+    ).headers["location"]
+
+
+@pytest.mark.parametrize("used", ["a second person", "a title asked for", None])
+def test_an_install_in_use_is_never_sent_to_setup(app_factory, conn, db_path, templates_stub, used):
+    app = app_factory(
+        auth_router, setup_routes.router, conn=conn, state_extras={"templates": templates_stub}
+    )
+    create_user(conn, "amy", "password1234", enforce_policy=False)
+    _plex_is_connected(conn)
+    store.add_movie(conn, tmdb_id=1, title="Film", now="2026-01-01T00:00:00+00:00")
+    if used == "a second person":
+        create_user(conn, "bob", "password1234", enforce_policy=False, role="viewer")
+    if used == "a title asked for":
+        conn.execute(
+            "INSERT INTO user_download_requests (user_id, media_type, tmdb_id, requested_at)"
+            " SELECT id, 'movie', 1, '2026-01-02T00:00:00+00:00' FROM admin_users"
+        )
+    _as_the_previous_version_left_it(conn, db_path)
+    client = TestClient(app, base_url=_HTTPS, client=_HOME)
+
+    landed = _sign_in(client, "amy")
+
+    # Titles brought in and nothing else is a setup left halfway, which goes on.
+    assert landed == ("/" if used else "/setup")
+    assert client.get("/api/setup/state").json()["finished"] is bool(used)
+    if used == "a second person":
+        assert _sign_in(TestClient(app, base_url=_HTTPS, client=_HOME), "bob") == "/"
+
+
+def test_an_install_is_looked_at_once_so_a_setup_under_way_stays_open(conn, db_path):
+    create_user(conn, "amy", "password1234", enforce_policy=False)
+    create_user(conn, "bob", "password1234", enforce_policy=False, role="viewer")
+
+    init_db(str(db_path)).close()
+
+    assert _setting(conn, "setup_finished") is None
 
 
 # The setup code
@@ -151,21 +210,6 @@ def test_finishing_reads_nothing_for_a_library_started_empty_and_drops_a_waiting
     assert answer == {"ok": True, "job": None}
     assert (jobs, waiting.stop) == ([], True)
     assert _setting(conn, "setup_finished") == "true"
-
-
-def test_setup_finishes_while_plex_is_off_and_the_reading_stays_owed(
-    client_for, conn, jobs, monkeypatch
-):
-    _plex_is_connected(conn)
-
-    def off(*_):
-        raise ConnectionError("http://plex.example?X-Plex-Token=hidden")
-
-    monkeypatch.setattr(setup_import, "build_plex_from_db", off)
-
-    assert _finish(client_for()).json() == {"ok": True, "job": None}
-    assert _setting(conn, "setup_finished") == "true"
-    assert _setting(conn, "setup_source") == "plex_pending"
 
 
 def test_a_reading_that_cannot_be_noted_as_owed_leaves_setup_unfinished(
