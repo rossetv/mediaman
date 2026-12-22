@@ -72,7 +72,7 @@ def _read(**fields):
         "MarkStatus": "NONE",
         "SuccessArticles": 100,
     } | fields
-    client._call_list = lambda *_a, **_k: [entry]
+    client.call_list = lambda *_a, **_k: [entry]
     return client.history()[0]
 
 

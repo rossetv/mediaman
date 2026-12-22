@@ -144,7 +144,7 @@ class NzbgetClient:
         self._http = SafeHTTPClient(config.url.rstrip("/"))
         self._auth = (config.username, config.password)
 
-    def _call(
+    def call(
         self,
         method: str,
         params: list[object] | None = None,
@@ -209,14 +209,14 @@ class NzbgetClient:
             raise DownloadClientError(said)
         return data.get("result")
 
-    def _call_list(
+    def call_list(
         self,
         method: str,
         *,
         max_bytes: int = _MAX_BYTES,
         object_hook: Callable[[dict[str, object]], object] | None = None,
     ) -> list[dict[str, object]]:
-        result = self._call(method, max_bytes=max_bytes, object_hook=object_hook)
+        result = self.call(method, max_bytes=max_bytes, object_hook=object_hook)
         if not isinstance(result, list) or not all(isinstance(r, dict) for r in result):
             raise DownloadClientError(f"NZBGet reply for '{method}' is not a list of objects")
         return result
@@ -252,16 +252,16 @@ class NzbgetClient:
                 b"}",
             )
         )
-        result = self._call("append", body=body)
+        result = self.call("append", body=body)
         if not isinstance(result, int) or isinstance(result, bool) or result <= 0:
             raise DownloadRefusedError("NZBGet refused the NZB")
         return str(result)
 
     def queue(self) -> list[DownloadJob]:
-        status = self._call("status")
+        status = self.call("status")
         globally_paused = isinstance(status, dict) and bool(status.get("DownloadPaused"))
         jobs = []
-        for g in self._call_list("listgroups"):
+        for g in self.call_list("listgroups"):
             total = _int64(g.get("FileSizeHi"), g.get("FileSizeLo"))
             remaining = _int64(g.get("RemainingSizeHi"), g.get("RemainingSizeLo"))
             paused = _int64(g.get("PausedSizeHi"), g.get("PausedSizeLo"))
@@ -288,7 +288,7 @@ class NzbgetClient:
 
     def history(self) -> list[DownloadJob]:
         jobs = []
-        for h in self._call_list(
+        for h in self.call_list(
             "history", max_bytes=_MAX_HISTORY_BYTES, object_hook=_slim_history_entry
         ):
             delete_status = str(h.get("DeleteStatus") or "")
@@ -360,7 +360,7 @@ class NzbgetClient:
         job's folder only when the job was deleted or its par-check or unpack failed (the
         job's ``removal_deletes_files``); a finished job's files are the caller's to remove."""
         command = "HistoryFinalDelete" if job.in_history else "GroupFinalDelete"
-        if self._call("editqueue", [command, 0, "", [int(job.client_id)]]) is not True:
+        if self.call("editqueue", [command, 0, "", [int(job.client_id)]]) is not True:
             raise DownloadNoMatchError(f"NZBGet did not run {command}")
 
     def resume(self, job: DownloadJob) -> None:
@@ -369,25 +369,46 @@ class NzbgetClient:
     def _edit_group(self, job: DownloadJob, command: str) -> None:
         if job.in_history:
             raise DownloadClientError(f"NZBGet cannot {command} a job already in its history")
-        if self._call("editqueue", [command, 0, "", [int(job.client_id)]]) is not True:
+        if self.call("editqueue", [command, 0, "", [int(job.client_id)]]) is not True:
             raise DownloadNoMatchError(f"NZBGet did not run {command}")
 
     def version(self) -> str:
-        result = self._call("version")
+        result = self.call("version")
         if not isinstance(result, str):
             raise DownloadClientError("NZBGet reply for 'version' is not a string")
         return result
 
-    def downloads_paused(self) -> bool:
-        status = self._call("status")
+    def status(self) -> dict[str, object]:
+        status = self.call("status")
         if not isinstance(status, dict):
             raise DownloadClientError("NZBGet reply for 'status' is not an object")
-        return bool(status.get("DownloadPaused"))
+        return status
+
+    def reply(self, method: str) -> bytes:
+        """The reply to *method* byte for byte, for what decoding it would hide."""
+        try:
+            return self._http.post(
+                "/jsonrpc", json={"method": method, "params": []}, auth=self._auth
+            ).content
+        except SafeHTTPError as exc:
+            raise DownloadClientError(f"NZBGet call '{method}' failed") from exc
+
+    def pauses(self) -> tuple[bool, bool]:
+        """Whether all downloading is paused, and whether post-processing is."""
+        status = self.status()
+        return bool(status.get("DownloadPaused")), bool(status.get("PostPaused"))
+
+    def downloads_paused(self) -> bool:
+        return self.pauses()[0]
+
+    def resume_all(self) -> None:
+        """End the pause of all downloading, and any time it was to end by itself."""
+        self.call("resumedownload")
 
     def _config(self) -> dict[str, str]:
         return {
             str(item["Name"]): str(item.get("Value", ""))
-            for item in self._call_list("config")
+            for item in self.call_list("config")
             if "Name" in item
         }
 
@@ -428,7 +449,7 @@ class NzbgetClient:
 
     def inter_disk(self) -> tuple[int, int] | None:
         """NZBGet says so from 24.3 on."""
-        status = self._call("status")
+        status = self.call("status")
         if not isinstance(status, dict) or "TotalInterDiskSpaceLo" not in status:
             return None
         total = _int64(status.get("TotalInterDiskSpaceHi"), status["TotalInterDiskSpaceLo"])

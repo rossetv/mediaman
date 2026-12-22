@@ -111,7 +111,7 @@ def add_categories(client: NzbgetClient, wanted: Mapping[str, str]) -> list[str]
         _check_writable(name, folder)
     with _LOCK:
         try:
-            _check_version(client)
+            check_version(client)
             _check_idle(client)
             before = _load(client)
             running = _options(client, "config")
@@ -151,7 +151,8 @@ def _check_writable(name: str, folder: str) -> None:
     )
 
 
-def _check_version(client: NzbgetClient) -> None:
+def check_version(client: NzbgetClient) -> None:
+    """Raise CategoriesNotAdded for an NZBGet whose settings saving could lose."""
     version = re.match(r"(\d+)\.(\d+)(.*)", client.version())
     number = (int(version[1]), int(version[2])) if version else (0, 0)
     if number < _MIN_VERSION or (version and number == _MIN_VERSION and version[3]):
@@ -162,23 +163,16 @@ def _check_version(client: NzbgetClient) -> None:
         )
 
 
-def _status(client: NzbgetClient) -> dict[str, object]:
-    status = client._call("status")
-    if not isinstance(status, dict):
-        raise DownloadClientError("NZBGet reply for 'status' is not an object")
-    return status
-
-
 def _check_idle(client: NzbgetClient) -> None:
     """A restart breaks off what is running, and starts again what someone had paused."""
-    status = _status(client)
+    status = client.status()
     if any(status.get(k) for k in _PAUSES):
         raise CategoriesNotAdded(
             "nzbget_paused",
             "NZBGet is paused, and adding a category restarts it, which ends the pause. "
             "Resume it first, or add the category by hand.",
         )
-    if client._call_list("listgroups") or status.get("PostJobCount"):
+    if client.call_list("listgroups") or status.get("PostJobCount"):
         raise CategoriesNotAdded(
             "nzbget_busy", "NZBGet is downloading. Add it when that is done, or by hand."
         )
@@ -188,7 +182,7 @@ def _options(client: NzbgetClient, method: str) -> list[Option]:
     # With an object hook the reply is decoded strictly: a byte NZBGet passes on raw fails
     # rather than being guessed at.
     options = []
-    for item in client._call_list(method, object_hook=dict):
+    for item in client.call_list(method, object_hook=dict):
         name, value = item.get("Name"), item.get("Value")
         if not isinstance(name, str) or not isinstance(value, str):
             raise DownloadClientError(f"NZBGet reply for '{method}' is not a list of options")
@@ -245,12 +239,7 @@ def _holds_non_ascii(client: NzbgetClient) -> bool:
     text may decode to anything, ASCII too; in the reply as it is sent, though, each is a
     ``\\u`` escape or a byte of its own. Bytes it drops at the very end of a value cannot be
     seen."""
-    try:
-        reply = client._http.post(
-            "/jsonrpc", json={"method": "loadconfig", "params": []}, auth=client._auth
-        ).content
-    except SafeHTTPError as exc:
-        raise DownloadClientError("NZBGet call 'loadconfig' failed") from exc
+    reply = client.reply("loadconfig")
     if b'"Name"' not in reply:
         raise DownloadClientError("NZBGet reply for 'loadconfig' holds no option")
     return not reply.isascii() or b"u" in re.findall(rb"\\(.)", reply)
@@ -309,7 +298,7 @@ def _save(client: NzbgetClient, options: list[Option]) -> None:
     # NZBGet keeps one byte of a "\u00e9", so text goes as UTF-8, and it reads the two
     # fields of an entry by position: Name, then Value.
     body = json.dumps({"method": "saveconfig", "params": [entries]}, ensure_ascii=False)
-    if client._call("saveconfig", body=body.encode()) is not True:
+    if client.call("saveconfig", body=body.encode()) is not True:
         raise DownloadRefusedError("NZBGet did not run saveconfig")
 
 
@@ -406,7 +395,7 @@ def _restart(client: NzbgetClient, names: list[str]) -> None:
         ) from None
     # A lost answer may be NZBGet already going down: only what it lists afterwards tells.
     with contextlib.suppress(DownloadClientError):
-        client._call("reload")
+        client.call("reload")
     deadline = time.monotonic() + _COME_BACK_SECONDS
     while True:
         with contextlib.suppress(DownloadClientError):
@@ -429,7 +418,7 @@ def _check_not_left_paused(client: NzbgetClient) -> None:
     deadline = time.monotonic() + _PAUSE_WATCH_SECONDS
     while True:
         with contextlib.suppress(DownloadClientError):
-            status = _status(client)
+            status = client.status()
             if any(status.get(flag) for flag in _PAUSES):
                 raise CategoriesNotAdded(
                     "nzbget_left_paused",
