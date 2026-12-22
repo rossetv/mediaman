@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.metadata.tmdb import FindResult, TmdbError, TmdbRateLimitedError
 from mediaman.domain.engine.migrate import id_map
 from mediaman.domain.engine.migrate.adopt_titles import (
@@ -998,3 +999,21 @@ def test_a_series_tmdb_has_no_entry_for_is_left_out_but_a_failed_lookup_is_not(c
 
     assert len(none_found.left_out) == 1
     assert failed.lines and failed.left_out == []
+
+
+def test_an_adopted_file_that_is_another_shows_of_the_same_name_is_found(conn, roots, tmp_path):
+    wrong = "Harbour.Lights.S01E01E02.2024.2160p.NF.WEB-DL.H.265-GRP"
+    data = _data(files=[_episode_file(sceneName=wrong)])
+    _adopt(conn, data, FakeReport(), NOW)
+    store.add_series(conn, tmdb_id=5, title="Harbour Lights (2024)", now=NOW, year=2024)
+    file = conn.execute("SELECT * FROM engine_episode_files").fetchone()
+    assert file["release_title"] == wrong
+    # These tests' library is on no disk, and a file that cannot be seen is not judged.
+    conn.execute("UPDATE engine_root_folders SET path = ? WHERE kind = 'anime'", (str(tmp_path),))
+    conn.commit()
+    path = Path(store.get_title_path(conn, "series", file["series_id"])) / file["relative_path"]
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"video")
+    namesakes.look_over(conn, read=lambda _path: 2700.0)
+    [row] = {r["other_show"] for r in namesakes.files_of_others(conn)}
+    assert row == "Harbour Lights (2024)"

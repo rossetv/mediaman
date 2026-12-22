@@ -42,7 +42,8 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.decide.whose import Show, Told, name_of, plain_name
+from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.metadata import schedule
 from mediaman.domain.engine.metadata.anime_lists import AnimeEntry, AnimeLists
 from mediaman.domain.engine.metadata.numbering import RefreshPlan, plan_refresh
@@ -84,6 +85,12 @@ _NAMES_EVERY = timedelta(days=1)
 #: How often, and for how long after cinemas, a film with no known home release date is asked.
 _HOME_DATE_EVERY = timedelta(days=1)
 _HOME_DATE_AWAITED = timedelta(days=365)
+#: How often TMDB is asked for the shows of a series' name.
+_NAMESAKES_EVERY = timedelta(days=30)
+#: The most of them kept, and the share of the series' own popularity one has at least: many a
+#: known show shares its name with shows nobody posts.
+_NAMESAKES = 4
+_POPULAR = 0.05
 _XEM_NUMBERS = ("absolute_number", "scene_season", "scene_episode", "scene_absolute")
 # engine_meta keys, each followed by an id.
 _HOME_DATE_KNOWN = "home_release:"  # movie id
@@ -319,6 +326,8 @@ class _Series:
     xem_mapped: bool | None = None
     #: Numbers were held back until XEM answers.
     awaits_xem: bool = False
+    #: The shows of its name outside the library; None when TMDB was not asked.
+    namesakes: tuple[dict[str, Any], ...] | None = None
 
 
 def _read_series(
@@ -372,7 +381,60 @@ def _read_series(
     )
     if awaits_xem:
         plan = _without_numbers(plan, frozen=source == "frozen")
-    return _Series(info, plan, tvmaze_id, scene_names, reads, xem_mapped, awaits_xem)
+    others = _read_namesakes(conn, row["id"], info, tmdb, at)
+    return _Series(info, plan, tvmaze_id, scene_names, reads, xem_mapped, awaits_xem, others)
+
+
+def _read_namesakes(
+    conn: sqlite3.Connection,
+    series_id: int,
+    info: SeriesInfo,
+    tmdb: TmdbMetadataClient,
+    at: datetime,
+) -> tuple[dict[str, Any], ...] | None:
+    """The other shows of the series' name the library lacks, with what tells their episodes from
+    its own. Asked for with the refresh of a new series and then once a month: a call, and one for
+    each show not known yet or still running. None when they were asked for lately, or TMDB failed,
+    which the refresh can go without."""
+    asked, known = namesakes.learned(conn, series_id)
+    if asked is not None and _when(asked) > at - _NAMESAKES_EVERY:
+        return None
+    try:
+        found = tmdb.named(plain_name(info.title))
+        least = next((_POPULAR * s.popularity for s in found if s.tmdb_id == info.tmdb_id), 0.0)
+        name = name_of(info.title)
+        same = [
+            s.tmdb_id
+            for s in sorted(found, key=lambda s: -s.popularity)
+            if s.tmdb_id != info.tmdb_id
+            # One with no date has not aired, so nothing is posted of it.
+            and s.year is not None
+            and s.popularity >= least
+            and name in map(name_of, s.names)
+        ][:_NAMESAKES]
+        held = {r[0] for r in conn.execute("SELECT tmdb_id FROM engine_series")} if same else set()
+        seasons = [s.season_number for s in info.seasons]
+        return tuple(
+            known[i] if known.get(i, {}).get("ended") else _namesake(tmdb.some_seasons(i, seasons))
+            for i in same
+            if i not in held
+        )
+    except TmdbError as exc:
+        logger.warning("the shows named as series %d could not be read: %s", series_id, exc)
+        return None
+
+
+def _namesake(info: SeriesInfo) -> dict[str, Any]:
+    episodes = {
+        (e.season_number, e.episode_number): Told(e.title, e.air_date_utc, e.runtime_minutes)
+        for season in info.seasons
+        for e in season.episodes
+    }
+    show = Show(
+        info.title, info.year, info.runtime_minutes, episodes,
+        info.tmdb_id, info.tvdb_id, info.imdb_id,
+    )  # fmt: skip
+    return namesakes.as_kept(show, ended=(info.status or "").lower() in schedule.ENDED)
 
 
 def _without_numbers(plan: RefreshPlan, *, frozen: bool) -> RefreshPlan:
@@ -504,6 +566,8 @@ def _write_series(conn: sqlite3.Connection, series_id: int, read: _Series, stamp
     store.set_title_runtime(conn, "series", series_id, read.plan.runtime_minutes)
     _take_name(conn, "series", row, info.title)
     _add_aliases(conn, "series", series_id, (*info.alt_titles, *read.scene_names))
+    if read.namesakes is not None:
+        namesakes.learn(conn, series_id, read.namesakes, stamp)
     if read.tvdb_reads is not None:
         _remember(conn, f"{_TVDB_IDS}{info.tmdb_id}", json.dumps(read.tvdb_reads))
     if read.xem_mapped is not None:

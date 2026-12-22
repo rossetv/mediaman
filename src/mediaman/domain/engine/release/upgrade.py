@@ -30,6 +30,8 @@ class Standing:
     release_group: str | None = None
     #: The name of the release a file came from, where it is known.
     release_name: str | None = None
+    #: It may be another show's, or a person keeps it: only a person has it replaced.
+    left_alone: bool = False
 
 
 def is_upgrade(
