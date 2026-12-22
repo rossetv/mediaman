@@ -151,7 +151,8 @@ def _is_bare_dual(text: str, matches: list[re.Match[str]], i: int) -> bool:
     if matches[i].group() != _DUAL.upper():
         return False
     if i + 1 == len(matches):
-        return True
+        # After a hyphen at the very end it is the release group's name.
+        return not text[: matches[i].start()].endswith("-")
     nxt = matches[i + 1]
     return text[nxt.start() - 1] == "-" or not _is_plain_word(nxt.group().lower())
 
@@ -245,7 +246,11 @@ def parse_languages(name: str, title_end: int = 0) -> list[str]:
         for i, t in enumerate(raw)
         if t != _DUAL or _is_dual_tag(raw, i) or _is_bare_dual(text, matches, i)
     ]
-    tokens = ["dualaudio" if raw[i] == _DUAL else raw[i] for i in keep]
+    # A bare "DUAL" says two languages; only "Dual Audio" is read as saying which.
+    tokens = [
+        raw[i] if raw[i] != _DUAL else "dualaudio" if _is_dual_tag(raw, i) else "multi"
+        for i in keep
+    ]
     # A token written after a hyphen is the release group, not a word of an episode title.
     after_hyphen = [matches[i].start() > 0 and text[matches[i].start() - 1] == "-" for i in keep]
     title_start, title_stop = _episode_title_span(tokens)
@@ -284,7 +289,7 @@ def parse_languages(name: str, title_end: int = 0) -> list[str]:
         t == "dl" and (i == 0 or tokens[i - 1] != "web") for i, t in enumerate(tokens)
     ):
         found.append(UNKNOWN)
-    # Dual audio that names neither language is the original one and an English dub.
+    # "Dual Audio" that names neither language is the original one and an English dub.
     if found == [MULTI] and "dualaudio" in tokens:
         found.append("en")
     return found or [UNKNOWN]

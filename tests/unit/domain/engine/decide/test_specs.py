@@ -309,6 +309,14 @@ _ANY_QUALITY = QualityProfile(
         ("[Grp] Example Show S02 [BluRay 1080p HEVC 10bit AAC]", False),
         ("[Grp] Example Show (Season 2) [1080p][BluRay][HEVC]", False),
         ("[Grp] Example Show S02 [BluRay 1080p AVC AAC]", False),
+        ("Example.Show.S02.1080p.BluRay.AVC.AAC2.0-GRP", False),
+        # A group in brackets signs an encode, unless the name says it is a disc.
+        ("[Grp] Example Show S02 [BluRay 1080p AVC]", False),
+        ("[Grp] Example Show S02 [BluRay 2160p HEVC 10bit]", False),
+        ("[Grp] Example Show S02 [BluRay][HEVC]", False),
+        ("[Grp] Example Show S02 [COMPLETE BLURAY AVC]", True),
+        ("[Grp] Example Show S02 [BluRay 1080p AVC ISO]", True),
+        ("[Grp] Example Show S02 [BDMV]", True),
         ("Example.Show.S01.1080p.BluRay.REMUX.AVC.DTS-HD.MA.5.1-GRP", False),
         ("Example.Show.S01.1080p.BluRay.x264.DTS-HD.MA-GRP", False),
         ("Example.Show.S01.Complete.1080p.BluRay.10bit.DDP5.1-GRP", False),
@@ -350,6 +358,8 @@ _EN_WANTED = TV_PROFILE.merged({"preferred_language": "en"})
 _EQUAL = "Example.Show.S01E02.ENGLISH.720p.WEB-DL-NEW"
 _BETTER = "Example.Show.S01E02.ENGLISH.1080p.WEB-DL-NEW"
 _DUAL_FILE = "Example.Show.S01E02.Dual.Audio.720p.WEB-DL-OLD"
+# Untagged, so in Japanese: known to hold no English.
+_BETTER_JA = "Example.Show.S01E02.1080p.WEB-DL-NEW"
 
 
 @pytest.mark.parametrize(
@@ -362,9 +372,17 @@ _DUAL_FILE = "Example.Show.S01E02.Dual.Audio.720p.WEB-DL-OLD"
         (["multi"], None, "WEBDL-720p", _EQUAL, False),
         (["multi", "es"], "Example.Show.S01E02.MULTi.SPANISH-OLD", "WEBDL-720p", _EQUAL, False),
         (["multi", "es"], None, "WEBDL-1080p", _BETTER, False),
-        # A better picture, or a language known to be wrong, still does.
+        # Nor does a better picture known to lack it.
+        (["multi"], None, "WEBDL-720p", _BETTER_JA, False),
+        (["multi", "es"], None, "WEBDL-720p", _BETTER_JA, False),
+        (["multi"], None, "WEBDL-720p", "Example.Show.S01E02.PROPER.720p.WEB-DL-OLD", False),
+        # A better picture that may hold it, or a language known to be wrong, still does.
         (["multi"], None, "WEBDL-720p", _BETTER, True),
         (["multi", "es"], None, "WEBDL-720p", _BETTER, True),
+        (["multi"], None, "WEBDL-720p", "Example.Show.S01E02.MULTi.1080p.WEB-DL-NEW", True),
+        (["multi"], None, "WEBDL-720p", "Example.Show.S01E02.DUAL.1080p.WEB-DL-NEW", True),
+        (["en"], None, "WEBDL-720p", _BETTER_JA, False),
+        (["fr"], None, "WEBDL-720p", _BETTER_JA, True),
         (["fr"], "Example.Show.S01E02.FRENCH.720p.WEB-DL-OLD", "WEBDL-720p", _EQUAL, True),
         (["unknown"], None, "WEBDL-720p", _EQUAL, True),
     ],

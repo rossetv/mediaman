@@ -13,7 +13,6 @@ import json
 import logging
 import sqlite3
 from collections.abc import Mapping
-from dataclasses import dataclass
 from typing import Any
 
 from mediaman.domain.engine.release import quality as q
@@ -140,14 +139,6 @@ def file_quality(file_row: Row) -> q.Quality:
     return quality_named(file_row["quality_name"])
 
 
-@dataclass(frozen=True)
-class FileStanding(Standing):
-    """Where a file the title has stands."""
-
-    #: Its languages do not say whether it holds the preferred one.
-    language_open: bool = False
-
-
 def _languages(file_row: Row, kind: q.Kind) -> list[str]:
     """The file's languages as stored; where those do not say which they are, as the name of
     the release it came from reads now, if that says more."""
@@ -162,10 +153,10 @@ def _languages(file_row: Row, kind: q.Kind) -> list[str]:
 
 def file_standing(
     file_row: Row, profile: QualityProfile, original_language: str | None = None
-) -> FileStanding:
+) -> Standing:
     """The file as ``is_upgrade`` compares it, scored with ``profile``'s language rules."""
     languages = _languages(file_row, profile.kind)
-    return FileStanding(
+    return Standing(
         quality=file_quality(file_row),
         revision=q.Revision(
             real=int(file_row["revision_real"]), version=int(file_row["revision_version"])

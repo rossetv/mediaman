@@ -83,6 +83,7 @@ _BRDISK = re.compile(
 # "Bluray"), and no Blu-ray holds FLAC, AAC or 10-bit AVC.
 _LOOSE_DISC_WORD = re.compile(r"\bBD\b|\bCOMPLETE\b(?![-. ]+(?:UHD[-. ]+)?Blu-?ray)", _I)
 _COMPLETE_DISC = re.compile(r"\bCOMPLETE[-. ]+(?:UHD[-. ]+)?Blu-?ray\b", _I)
+_DISC_IMAGE = re.compile(r"\b(?:BDMV|ISO)\b", _I)
 _ENCODE_ONLY = re.compile(r"\b(?:FLAC|AAC|Hi10P?)(?![a-z])", _I)
 _PROPER = re.compile(r"\bproper\b", _I)
 _REPACK = re.compile(r"\b(?:repack\d?|rerip\d?)\b", _I)
@@ -262,10 +263,13 @@ def _is_brdisk(name: str) -> bool:
 def is_show_disc(name: str) -> bool:
     """Whether a release of a show that names no episode is a raw Blu-ray's, by Radarr's BR-DISK
     rule. The quality of a show's name never says so: a file there may be named as a disc is."""
-    # The rule's "1080p HEVC" exemption only sees a name that opens on a word, not on "[Group]".
-    name = re.sub(r"^\W+", "", name.replace("_", " "))
+    name = name.replace("_", " ")
+    complete = _COMPLETE_DISC.search(name)
+    # A group in brackets signs an encode, which names its video codec as a disc does.
+    if name.lstrip().startswith("[") and not (complete or _DISC_IMAGE.search(name)):
+        return False
     # "German DL" marks an encode to the film rule, which a set calling itself complete is not.
-    if _COMPLETE_DISC.search(name):
+    if complete:
         name = _GERMAN.sub(" ", name)
     return not _ENCODE_ONLY.search(name) and _is_brdisk(_LOOSE_DISC_WORD.sub(" ", name))
 
