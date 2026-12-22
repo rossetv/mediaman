@@ -35,6 +35,7 @@ function load(opts = {}) {
   const watching = { observe: 0, disconnect: 0 };
   const sights = [];
   const asked = [];
+  const toasts = [];
   const ctx = {
     document: Object.assign(doc, { dispatchEvent: () => {} }), CustomEvent: class {}, console, JSON, Array, Object, String, Promise,
     WeakMap, WeakSet, Date, Error, Map, Set, parseInt, parseFloat, encodeURIComponent,
@@ -46,9 +47,9 @@ function load(opts = {}) {
     MutationObserver: class { constructor(fn) { observers.push(fn); } observe() { watching.observe++; } disconnect() { watching.disconnect++; } },
     IntersectionObserver: class { constructor(fn) { sights.push(fn); } observe() {} disconnect() {} },
     MM: { api: { get: (url) => { asked.push(url); return Promise.resolve({ in_library: false, download: { state: opts.state || null, request: { url: '/api/x' } } }); },
-      post: () => Promise.resolve({}), messageOf: (e, f) => f },
+      post: () => (opts.post ? Promise.reject(opts.post) : Promise.resolve({})), messageOf: (e, f) => f },
       downloading: { label: { waiting_for_space: 'Waiting for space' } } },
-    UIFeedback: { toast: () => {} },
+    UIFeedback: { toast: (m) => toasts.push(m) },
     addEventListener() {}, removeEventListener() {},
   };
   ctx.window = ctx;
@@ -58,7 +59,7 @@ function load(opts = {}) {
   ctx.MMWatch.detail = { open: (ref) => opened.push(ref) };
   const box = ctx.MMWatch.spotlight.node(opts.items || [pick(1), pick(2), pick(3)]);
   if (box) doc.body.appendChild(box);
-  return { ctx, doc, box, observers, watching, sights, asked, opened };
+  return { ctx, doc, box, observers, watching, sights, asked, opened, toasts };
 }
 
 /* What the hero shows and says: the pick shown, whether it turns and is held, and its words. */
@@ -94,6 +95,16 @@ const scenarios = {
       out[stateNow] = [get.textContent, get.getAttribute('aria-disabled')];
     }
     return out;
+  },
+
+  async kept() {
+    const p = load({ post: { status: 409, data: { setup: 'It can’t be searched for yet.' } } });
+    const get = p.box.querySelector('.rec-spot__get');
+    get.wake();
+    await settle();
+    fire(p.doc, get, 'click');
+    await settle();
+    return p.toasts;
   },
 
   // It turns by itself, round and round.

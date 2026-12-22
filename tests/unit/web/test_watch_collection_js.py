@@ -310,3 +310,10 @@ def test_a_film_in_the_sheet_with_no_poster_stands_in_with_its_tint() -> None:
 
 def test_a_film_in_the_sheet_asks_for_its_library_poster_at_thumbnail_size() -> None:
     assert _run("sheetPictures") == ["/api/poster/3?w=100", "/api/watch/img/tmdb/w342/d.jpg"]
+
+
+def test_while_setup_lacks_something_a_collection_says_so_and_never_queued() -> None:
+    out = _run("setup")
+    assert "searched for yet" in out["said"]
+    assert "queued" not in (str(out["rows"]) + out["said"]).lower()
+    assert not out["events"]

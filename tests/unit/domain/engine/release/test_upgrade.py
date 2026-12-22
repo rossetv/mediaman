@@ -65,7 +65,12 @@ def test_no_current_file_takes_the_candidate() -> None:
         # a worse tier never wins on score
         (_s(q.WEBDL_1080P, V1, -100), _s(q.WEBDL_720P, V1, 150), False),
         # a better tier wins even with a worse score
-        (_s(q.WEBDL_720P, V1, 100), _s(q.WEBDL_1080P, V1, -100), True),
+        (_s(q.WEBDL_720P, V1, 50), _s(q.WEBDL_1080P, V1, -100), True),
+        # but never at the price of the preferred language, which 100 and over stand for
+        (_s(q.WEBDL_720P, V1, 100), _s(q.WEBDL_1080P, V1, -100), False),
+        (_s(q.WEBDL_720P, V1, 150), _s(q.WEBDL_1080P, V1, 50), False),
+        (_s(q.WEBDL_720P, V1, 100), _s(q.WEBDL_1080P, V1, 0), False),
+        (_s(q.WEBDL_720P, V1, 150), _s(q.WEBDL_1080P, V1, 100), True),
     ],
 )
 def test_upgrade_table(current: Standing, candidate: Standing, expected: bool) -> None:

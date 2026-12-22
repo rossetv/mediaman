@@ -22,6 +22,10 @@ from mediaman.domain.engine.release.quality_parse import parse_quality
         ("Some.Movie.2020.1080p.BluRay.x264-GRP", "movie", q.BLURAY_1080P),
         ("Some.Movie.2020.DVDRip.XviD-GRP", "movie", q.DVD),
         ("Some.Movie.2020.2160p.UHD.BluRay.x265-GRP", "movie", q.BLURAY_2160P),
+        ("Some.Movie.2020.1080p.MBluRay.x264-GRP", "movie", q.BLURAY_1080P),
+        ("Some.Movie.2020.German.DL.1080p.UHDBD.x265-GRP", "movie", q.BLURAY_1080P),
+        ("Some.Movie.2020.German.DL.1080p.UHD2BD.x264-GRP", "movie", q.BLURAY_1080P),
+        ("Some.Movie.2020.German.DL.2160p.Hybrid.WEB.DV.HEVC-GRP", "movie", q.WEBDL_2160P),
     ],
 )
 def test_source_and_resolution_pick_the_tier(name: str, kind: str, expected: q.Quality) -> None:

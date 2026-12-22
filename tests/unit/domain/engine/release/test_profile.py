@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from mediaman.domain.engine.release import quality as q
+from mediaman.domain.engine.release.parsed import parse_release
 from mediaman.domain.engine.release.profile import QualityProfile, validate_override
 
 
@@ -78,6 +79,19 @@ def test_dolby_vision_refused_only_when_not_allowed() -> None:
 )
 def test_refused_terms_are_whole_words_ignoring_case(name: str, refused: bool) -> None:
     assert (_reject(_tv(refused_terms=("HC",)), name) is not None) is refused
+
+
+@pytest.mark.parametrize("tag", ["BDRemux", "BluRay.Remux"])
+def test_the_refused_word_remux_refuses_a_remux_however_it_is_joined(tag: str) -> None:
+    name = f"Some.Show.S01E01.1080p.{tag}.x264-GRP"
+    quality = parse_release(name, "tv").quality
+    refusal = _reject(_tv(refused_terms=("Remux",)), name, quality)
+    assert refusal == "contains the refused term 'Remux'"
+    assert _reject(_tv(), name, quality) is None
+
+
+def test_any_other_refused_word_still_wants_its_edges() -> None:
+    assert _reject(_tv(refused_terms=("cam",)), "Camelot.S01E01.1080p.WEB-DL") is None
 
 
 def test_multi_word_term_matches_across_separators() -> None:

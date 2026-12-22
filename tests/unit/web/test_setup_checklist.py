@@ -95,6 +95,14 @@ def test_overview_in_the_section_list_counts_the_steps_still_open() -> None:
     assert (finished["badge"], finished["badgeLabel"]) == (None, None)
 
 
+def test_a_missing_indexer_and_tmdb_key_keep_the_card_open_with_a_link_each() -> None:
+    out = _run("gaps")
+    assert (out["title"], out["badge"]) == ("Finish setting up", "2")
+    links = {r["text"]: r["link"] for r in out["rows"]}
+    assert links["Indexer"] == "#setg-indexers"
+    assert links["TMDB key"] == "#setg-integrations"
+
+
 def test_all_done_says_all_set_once_and_the_card_is_gone_after() -> None:
     first = _run("finished")
     assert (first["hidden"], first["title"], first["listHidden"], first["seen"]) == (

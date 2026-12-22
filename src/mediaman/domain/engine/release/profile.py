@@ -149,7 +149,9 @@ class QualityProfile:
         if dolby_vision and not self.dolby_vision_allowed:
             return "dv", "Dolby Vision is not allowed"
         for term in self.refused_terms:
-            if _term_regex(term).search(name):
+            # Posts join "remux" to the disc's name ("BDRemux"), where the word alone misses it.
+            remux = term.lower() == "remux" and quality.modifier is q.Modifier.REMUX
+            if remux or _term_regex(term).search(name):
                 return "terms", f"contains the refused term {term!r}"
         if self.refuse_without_preferred_language:
             wanted = self.preferred_language

@@ -223,3 +223,8 @@ def test_the_tabs_focus_flows_from_where_it_is_drawn_to_the_whole_next_tab(calm,
     # Down off the tabs it fades where it stands.
     assert (below["focused"], below["shape"]) == ("h1", "tva-glide")
     assert len(below["sets"]) == 6 and not any(below["sets"])
+
+
+def test_a_long_toast_takes_two_lines_and_stays_long_enough_to_read() -> None:
+    classes = _run("longToast").split()
+    assert "long" in classes and "on" in classes

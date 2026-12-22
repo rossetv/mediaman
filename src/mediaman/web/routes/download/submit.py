@@ -15,6 +15,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from mediaman.domain.auth.middleware import get_optional_user_from_token
+from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.downloads import requested
 from mediaman.domain.downloads.notifications import (
     has_unsent_notification,
@@ -32,7 +33,13 @@ from mediaman.domain.engine.api import (
     UnknownTitle,
 )
 from mediaman.domain.library import catalog as watch_catalog
-from mediaman.domain.media_actions.requests import add_show_to_engine, engine_refusal
+from mediaman.domain.media_actions.requests import (
+    add_show_to_engine,
+    engine_refusal,
+    refusal_setup,
+    with_note,
+)
+from mediaman.domain.setup.progress import setup_note
 from mediaman.platform.crypto import generate_poll_token, validate_download_token
 from mediaman.platform.crypto.tokens import DownloadTokenPayload
 from mediaman.platform.db import get_db
@@ -145,10 +152,14 @@ def _record_and_respond(
     what = f"'{title}'"
     if season_number is not None:
         what = f"{season_name(season_number).lower()} of '{title}'"
+    note = setup_note(conn, get_user_role(conn, username or ""))
     return JSONResponse(
         {
             "ok": True,
-            "message": f"Added {what} — download starting shortly",
+            "message": with_note(f"Added {what}", note)
+            if note
+            else f"Added {what} — download starting shortly",
+            **({"setup": note} if note else {}),
             "service": service,
             "tmdb_id": tmdb_id,
             "poll_token": poll_token,
@@ -440,7 +451,11 @@ def _build_dl_payload(
 
 
 def _answer_already_there(
-    there: _AlreadyThere, payload: DownloadPayload, media_type: str, is_redownload: bool
+    there: _AlreadyThere,
+    payload: DownloadPayload,
+    media_type: str,
+    is_redownload: bool,
+    note: str | None,
 ) -> JSONResponse:
     """The 409 naming the state of a title the engine has already, with a poll token for the
     page to follow it.
@@ -470,6 +485,8 @@ def _answer_already_there(
     said = f"'{title}' has already been added"
     if season_number is not None:
         said = already_there(season_number, title)
+    if note:
+        said, extra["setup"] = with_note(said, note), note
     return respond_failure(said, status=409, **extra)
 
 
@@ -527,13 +544,18 @@ def download_submit(request: Request, token: str) -> JSONResponse:
         return result
 
     except _AlreadyThere as there:
-        answer = _answer_already_there(there, dl_payload, media_type, is_redownload)
+        note = None
+        if there.state == ACTION_QUEUED:
+            note = setup_note(conn, get_user_role(conn, actor or ""))
+        answer = _answer_already_there(there, dl_payload, media_type, is_redownload, note)
         # Added already: the title is on its way, and theirs to follow too.
         _note_asker(conn, actor, dl_payload, media_type)
         return answer
     except EngineUnavailable as exc:
         _unmark_token_used(token)
-        return respond_failure(engine_refusal(None, exc), status=503)
+        note = refusal_setup(conn, None, exc)
+        told: dict[str, object] = {"setup": note} if note else {}
+        return respond_failure(engine_refusal(conn, None, exc), status=503, **told)
     except UnknownTitle:
         _unmark_token_used(token)
         return respond_failure("The download service doesn’t know this title.", status=404)
