@@ -22,6 +22,7 @@ from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library.metadata.build import build_plex_from_db
 from mediaman.platform.db import get_db
+from mediaman.platform.db.engine_schema import DEFAULT_PROFILE_NAMES
 from mediaman.platform.http import SafeHTTPError, SSRFRefused
 from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER
 from mediaman.shared.settings_reader import ConfigDecryptError
@@ -106,7 +107,10 @@ _PROFILE_FLAGS = (
 
 
 def _profile_out(row: dict[str, Any]) -> dict[str, Any]:
-    return {**row, **{flag: bool(row[flag]) for flag in _PROFILE_FLAGS}}
+    """The profile as the page reads it; ``default`` marks the one a new library of its kind
+    takes."""
+    flags = {flag: bool(row[flag]) for flag in _PROFILE_FLAGS}
+    return {**row, **flags, "default": row["name"] == DEFAULT_PROFILE_NAMES[row["kind"]]}
 
 
 @router.get("/profiles")

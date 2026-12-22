@@ -503,10 +503,32 @@ def test_a_new_database_starts_with_a_profile_for_films_and_one_for_tv(conn):
         assert profile.dolby_vision_allowed
 
 
-def test_a_database_that_has_the_engine_tables_is_given_no_profile(db_path):
+def test_an_engine_never_switched_on_with_no_profile_is_given_them_and_its_libraries_too(db_path):
     conn = init_db(str(db_path))
-    # An install that removed them, or had its own before there were any to add.
     conn.execute("DELETE FROM engine_quality_profiles")
+    for plex_library, kind in (("1", "movie"), ("2", "anime")):
+        conn.execute(
+            "INSERT INTO engine_library_settings (plex_library_id, kind) VALUES (?, ?)",
+            (plex_library, kind),
+        )
+    conn.commit()
+    conn.close()
+
+    conn = init_db(str(db_path))
+    try:
+        given = conn.execute(
+            "SELECT p.kind FROM engine_library_settings s JOIN engine_quality_profiles p"
+            " ON p.id = s.profile_id ORDER BY s.plex_library_id"
+        ).fetchall()
+        assert [r[0] for r in given] == ["movie", "tv"]
+    finally:
+        conn.close()
+
+
+def test_an_engine_that_was_switched_on_keeps_exactly_its_own_profiles(db_path):
+    conn = init_db(str(db_path))
+    conn.execute("DELETE FROM engine_quality_profiles")
+    conn.execute("INSERT INTO engine_meta (key, value) VALUES ('switched_on_at', '2026')")
     conn.commit()
     conn.close()
 

@@ -546,6 +546,15 @@
 
   /* ── libraries ── */
 
+  // What the profile list shows chosen: what is saved, or for a library not set up yet its
+  // kind's default. *held* is the form's choice after a change of kind, null on opening it.
+  function profileChoice(saved, fitting, held) {
+    var standard = fitting.filter(function (p) { return p.default; })[0];
+    var fallback = standard ? String(standard.id) : '';
+    if (held === null) return saved.kind ? String(saved.profile_id || '') : fallback;
+    return !held || fitting.some(function (p) { return String(p.id) === held; }) ? held : fallback;
+  }
+
   function libraryForm(lib, done) {
     var s = lib.settings || {};
     var start = s.kind || lib.suggested_kind || 'tv';
@@ -580,7 +589,7 @@
       var profiles = state.profiles.filter(function (p) { return fitsProfile(k, p); });
       var roots = state.roots.filter(function (r) { return fitsRoot(k, r); });
       fill(profile, [['', 'None']].concat(profiles.map(function (p) { return [String(p.id), p.name]; })),
-        String(first ? s.profile_id || '' : profile.value));
+        profileChoice(s, profiles, first ? null : profile.value));
       fill(root, [['', 'None']].concat(roots.map(function (r) { return [String(r.id), r.path]; })),
         String(first ? s.root_folder_id || '' : root.value));
       note(profileBox, profiles.length ? '' : 'No ' + (k === 'movie' ? 'movie' : 'TV') + ' profile yet. Add one above.');
@@ -737,5 +746,5 @@
     if (d.group === 'settings' && d.view === 'settings/profiles') shown();
   });
 
-  MM.settings.engineProfiles = { profileBody: profileBody, libraryBody: libraryBody, summary: summary };
+  MM.settings.engineProfiles = { profileBody: profileBody, libraryBody: libraryBody, profileChoice: profileChoice, summary: summary };
 })();

@@ -5,8 +5,9 @@ open, through apply_engine_schema. Every table is prefixed ``engine_``. Foreign 
 run only between engine tables, plus ``admin_users`` for the people who added or
 asked for something.
 
-A database that had no engine tables starts with one quality profile for films and one for
-TV (DEFAULT_PROFILE_NAMES), which a newly set up library is given.
+While the engine has never been switched on, a database with no quality profile is given one
+for films and one for TV (DEFAULT_PROFILE_NAMES): a newly set up library takes its kind's,
+as does one already set up with none.
 
 ``CREATE … IF NOT EXISTS`` never changes a table that already exists, so the tables
 carry a version in ``engine_meta``. While the engine has never been switched on its
@@ -781,32 +782,45 @@ def apply_engine_schema(conn: sqlite3.Connection) -> None:
     check_engine_schema(conn)
     tables = _engine_tables(conn)
     version = _meta(conn, _VERSION_KEY) if "engine_meta" in tables else None
-    fresh = not tables
     if tables and _can_migrate(version):
         _migrate(conn, int(version or 0))
     elif tables and version != str(ENGINE_SCHEMA_VERSION):
         _drop(conn, tables)
-        fresh = True
     conn.executescript(ENGINE_SCHEMA)
     if version != str(ENGINE_SCHEMA_VERSION):
         with conn:
-            if fresh:
-                _add_default_profiles(conn)
             conn.execute(
                 "INSERT INTO engine_meta (key, value) VALUES (?, ?)"
                 " ON CONFLICT (key) DO UPDATE SET value = excluded.value",
                 (_VERSION_KEY, str(ENGINE_SCHEMA_VERSION)),
             )
     _name_categories_in_use(conn)
+    _add_default_profiles(conn)
 
 
 def _add_default_profiles(conn: sqlite3.Connection) -> None:
-    """1080p, upgraded up to Bluray and never a remux; 720p is taken until there is better."""
-    conn.executemany(
-        "INSERT INTO engine_quality_profiles (name, kind, min_quality, cutoff_quality,"
-        " max_quality) VALUES (?, ?, 'HDTV-720p', 'Bluray-1080p', 'Bluray-1080p')",
-        [(name, kind) for kind, name in DEFAULT_PROFILE_NAMES.items()],
-    )
+    """1080p, upgraded up to Bluray and never a remux; 720p is taken until there is better.
+
+    Only where there is no profile and the engine was never switched on: once it has been,
+    the profiles are the owner's own.
+    """
+    if (
+        _meta(conn, SWITCHED_ON_KEY) is not None
+        or conn.execute("SELECT 1 FROM engine_quality_profiles LIMIT 1").fetchone()
+    ):
+        return
+    with conn:
+        conn.executemany(
+            "INSERT INTO engine_quality_profiles (name, kind, min_quality, cutoff_quality,"
+            " max_quality) VALUES (?, ?, 'HDTV-720p', 'Bluray-1080p', 'Bluray-1080p')",
+            [(name, kind) for kind, name in DEFAULT_PROFILE_NAMES.items()],
+        )
+        conn.execute(
+            "UPDATE engine_library_settings SET profile_id = (SELECT p.id FROM"
+            " engine_quality_profiles p WHERE p.kind ="
+            " CASE engine_library_settings.kind WHEN 'movie' THEN 'movie' ELSE 'tv' END)"
+            " WHERE profile_id IS NULL"
+        )
 
 
 def _migrate(conn: sqlite3.Connection, version: int) -> None:
