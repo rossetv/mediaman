@@ -805,3 +805,10 @@ def test_a_grab_carries_what_aired_when_in_its_show(conn):
     )
     match = select.find_grab(conn, _job("aaa"))
     assert match.by_date and match.daily
+
+
+def test_a_pack_whose_arc_starts_its_numbers_again_files_nothing(conn) -> None:
+    season = [(2, n) for n in range(1, 14)]
+    names = [f"Example Show S2 Subtitle Arc - {n:02}" for n in range(1, 4)]
+
+    assert _anime_pack(conn, season, names) == ({}, dict.fromkeys(names, Reason.AMBIGUOUS))

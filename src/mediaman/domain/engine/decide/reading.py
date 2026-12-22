@@ -37,8 +37,6 @@ _PARTED = re.compile(f"(?i){_PART}")
 # Between a season and a number, only nothing, a part or an arc's title leave the number an
 # episode's: any other words may name a special, an extra or a spin-off numbered on its own.
 _ARC = re.compile(r"(?i)\b(?:arc|hen)$")
-# An arc in the words after what reads as a season's pack, not a release group ("-ARC").
-_ARC_PACK = re.compile(r"(?i)^[^\[(]*?(?<![a-z\d-])(?:arc|hen)(?![a-z\d])")
 # Words that name a special, whose number is no episode's.
 _SPECIAL = re.compile(
     r"(?i)(?<![a-z])(?:specials?|sp|ova|ovd|oad|movie|gekijouban|pv|recap|mini[-_. ]?anime"
@@ -106,15 +104,12 @@ def read_series(
         listed = max(map(scene_season, episodes), default=0)
         season = listed if number is None else number
     parted = special = unknown = False
-    # An arc may start its numbers again, as a part may, though a sequel's numeral is read on.
-    arc_pack = (
-        anime and words is None and series.is_full_season and bool(_ARC_PACK.search(series.after))
-    )
     if words is not None:
         special = bool(_SPECIAL.search(words))
         rest = _PARTED.sub(" ", words).strip(" -_.:,()[]~")
         arc = bool(_ARC.search(rest))
         unknown = bool(rest) and not arc
+        # An arc may start its numbers again, as a part may, though a sequel's numeral is read on.
         parted = bool(_PARTED.search(series.title if said else words)) or (
             arc and not (said and said["numeral"])
         )
@@ -134,7 +129,7 @@ def read_series(
         # tell it from a part of a story.
         unsure = series.normalized_title not in own | also
     elif words is None or series.seasons:
-        unsure = arc_pack
+        unsure = False
     else:
         unsure = special or unknown or _open(series, number, episodes)
     ids = () if unsure else _episode_ids(series, episodes, anime=anime)

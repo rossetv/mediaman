@@ -213,18 +213,18 @@ _ONE_SEASON_ANIME = tuple(Episode(100 + n, 1, n, absolute=n) for n in range(1, 1
         ("[Grp] Example Show Season 2 Part 2 - 05 [1080p]", ()),
         ("[Grp] Example Show S2 Part 2 - 17 [1080p]", (205,)),
         ("Example Show S2 Part 2 - 17 [1080p]", (205,)),
-        # So is one beside an arc, which may start its numbers again, and a batch of one.
+        # So is one beside an arc, which may start its numbers again.
         ("[Grp] Example Show S2 - Subtitle Arc - 05 [1080p]", ()),
         ("Example Show S02 Subtitle Arc - 05 [1080p]", ()),
         ("[Grp] Example Show S2 - Subtitle Arc 05 [1080p]", ()),
         ("[Grp] Example Show S2 - Subtitle Arc - 05 1080p WEB", ()),
         ("[Grp] Example Show 2nd Season Subtitle Arc - 05 [1080p]", ()),
         ("[Grp] Example Show S2 - Subtitle Arc - 17 [1080p]", (205,)),
-        ("[Grp] Example Show S2 - Subtitle Arc [1080p]", ()),
-        ("[Grp] Example Show S2 Subtitle Arc (01-12) [1080p]", ()),
-        ("Example.Show.S2.Subtitle.Arc.1080p.WEB-GRP", ()),
         ("Example Show S3 Subtitle Arc - 05 [1080p]", ()),
         # No number of an episode follows these: the season's pack still.
+        ("[Grp] Example Show S2 - Subtitle Arc [1080p]", _SECOND),
+        ("[Grp] Example Show S2 Subtitle Arc (01-12) [1080p]", _SECOND),
+        ("Example.Show.S2.Subtitle.Arc.1080p.WEB-GRP", _SECOND),
         ("[Grp] Example Show S2 (01-12) [1080p]", _SECOND),
         ("[Grp] Example Show S2 [BD 1080p FLAC 2.0]", _SECOND),
         ("[Grp] Example Show S2 1080p WEB H.264", _SECOND),
@@ -289,6 +289,19 @@ def test_a_numeral_after_a_name_of_the_show_is_a_season_whatever_its_aliases_say
     if known_as == "alias":
         ctx = replace(ctx, names=("Wind Tales",), aliases=("Kaze Stories", *sequels))
     assert build_candidate(_item(name), ctx).episode_ids == ()
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Example.Show.S02.Subtitle.Arc.1080p.WEB-DL-GRP",
+        "[Grp] Example Show S2 - Subtitle Arc [1080p]",
+        "[Grp] Example Show (Season 2 Subtitle Arc) [1080p]",
+    ],
+)
+def test_a_seasons_pack_named_for_its_arc_is_the_whole_season(name) -> None:
+    ctx = _ctx(_numbered_through(12, 13), "anime")
+    assert build_candidate(_item(name), ctx).episode_ids == tuple(range(201, 214))
 
 
 def test_a_numeral_an_alias_holds_is_no_season_the_show_lacks() -> None:
