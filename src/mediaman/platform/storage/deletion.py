@@ -405,8 +405,9 @@ def delete_tracked_files(
     failed to go, so they are looked for and removed by the same rules. A
     video whose folder cannot be listed when its sidecars are looked for, or
     is missing while ``unavailable_folder`` finds its mount down, is reported
-    in ``failed``. *note* is told each file, and the bytes its going frees, just before it is
-    removed, though that may still fail; one it raises ``OSError`` for stays.
+    in ``failed``. *note* is told each file, and the bytes its going frees (none while another
+    link keeps them), just before it is removed, though that may still fail; one it raises
+    ``OSError`` for stays.
 
     With *stamps* (path -> ``file_stamp`` when the removal was worked out) a tracked
     file that came or changed since is left, with its sidecars, and reported in ``failed``.
@@ -626,12 +627,11 @@ def _require_root_device(real: Path, lst: os.stat_result, pinned: Path) -> None:
 
 
 def _tell_of(path: Path, note: Callable[[str, int], object] | None) -> None:
-    """Tell *note* of the file at *path*, about to be removed, unless another link keeps it."""
+    """Tell *note* of the file at *path*, about to be removed."""
     if note is None or not os.path.lexists(path):
         return
     lst = os.lstat(path)
-    if lst.st_nlink == 1:
-        note(str(path), lst.st_size)
+    note(str(path), lst.st_size if lst.st_nlink == 1 else 0)
 
 
 def _unlink_regular_file(path: Path, roots: list[Path]) -> int | None:

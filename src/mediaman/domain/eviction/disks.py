@@ -14,6 +14,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+from mediaman.domain.eviction.removing import hanging_folders
 from mediaman.domain.library.scanner.repository.settings import read_delete_allowed_roots_setting
 from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.platform.storage.disk_usage import is_same_disk
@@ -297,7 +298,8 @@ def library_disks(conn: sqlite3.Connection) -> list[LibraryDisk]:
     Folders share an entry when they are on one device or mounted source and read alike;
     two drives of one size can hold the same free space, so the readings alone do not
     join them. A folder that is missing or cannot be read, or whose disk is away
-    (``presence``), is an untrusted disk of its own. A disk on a pooled filesystem is marked ``pooled``.
+    (``presence``), or on which a removal hangs, is an untrusted disk of its own. A disk on a pooled
+    filesystem is marked ``pooled``.
     """
     groups: list[tuple[_Reading, list[str]]] = []
     out: list[LibraryDisk] = []
@@ -312,8 +314,9 @@ def library_disks(conn: sqlite3.Connection) -> list[LibraryDisk]:
     for folder, found in list(readings.items()):
         if isinstance(found, _Reading) and presence.is_away(conn, folder, found.look):
             readings[folder] = "the folder is empty"
+    hanging = hanging_folders()
     for folder in sorted(folders):
-        reading = readings[folder] or NO_ANSWER
+        reading = NO_ANSWER if folder in hanging else readings[folder] or NO_ANSWER
         if isinstance(reading, str):
             logger.info("Library folder %s is not trusted: %s", folder, reading)
             out.append(LibraryDisk(folder, tuple(folders[folder]), (folder,), 0, 0, False, reading))

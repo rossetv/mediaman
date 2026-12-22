@@ -115,6 +115,7 @@ class TestTwoPhaseDelete:
             delete_status=status,
         )
 
+    @pytest.mark.usefixtures("removal_on_this_thread")
     def test_marks_deleting_before_rm_and_deletes_row_after(
         self,
         conn,

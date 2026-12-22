@@ -543,8 +543,8 @@ def test_files_that_come_and_go_do_not_pass_for_the_space_of_what_went(world, mo
     other = world.library / "scratch.bin"
     evict = run._Pass.evict
 
-    def held_open(self, candidate, detail):
-        freed = evict(self, candidate, detail)
+    def held_open(self, candidate, detail, disk):
+        freed = evict(self, candidate, detail, disk)
         world.ghosts[world.library] += freed or 0
         return freed
 
@@ -772,8 +772,8 @@ def test_a_restart_while_a_title_went_takes_no_other_until_its_space_is_back(wor
     monkeypatch.setattr(run, "_free_now", lambda path: free)
     execute = run._Pass.execute
 
-    def killed(self, only):
-        execute(self, only)
+    def killed(self, only, disk):
+        execute(self, only, disk)
         raise KeyboardInterrupt
 
     with monkeypatch.context() as patch:
@@ -1887,9 +1887,9 @@ def test_a_restart_halfway_through_making_room_for_a_film_takes_no_title_twice(
     execute = run._Pass.execute
     began = []
 
-    def killed(self, only):
+    def killed(self, only, disk):
         began.append(only)
-        execute(self, only)
+        execute(self, only, disk)
         if len(began) == 2:
             raise KeyboardInterrupt
 
@@ -1916,7 +1916,7 @@ def test_a_restart_as_a_title_goes_waits_only_for_the_space_of_what_went(
     world.set_free(KEEP)
     assert search(6) == "no_space"
 
-    def killed(self, candidate, detail):
+    def killed(self, candidate, detail, disk):
         for path in films[:went]:
             removed.note_removal(world.conn, str(path), 2 * UNIT)
             path.unlink()
@@ -2431,10 +2431,10 @@ def test_whatever_happens_no_title_goes_that_was_not_needed_and_none_waits_untol
     #: The disks titles went from this pass, each with the download they went for.
     went_for: set[tuple[str, str]] = set()
 
-    def evict_late(self, candidate, detail):
+    def evict_late(self, candidate, detail, disk):
         """Now and then the space of what goes is not back at once."""
         library, units = sim.library_of[Path(candidate.paths[0])]
-        freed = evict(self, candidate, detail)
+        freed = evict(self, candidate, detail, disk)
         went_for.add((str(library), detail.removeprefix("for:")))
         if freed:
             last[library] = units * UNIT

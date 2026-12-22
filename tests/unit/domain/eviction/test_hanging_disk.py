@@ -1,0 +1,312 @@
+"""A disk that hangs part-way through a removal: it holds up itself alone, and what became of the
+title is told once, by what is on the disk."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import threading
+import time
+from collections import namedtuple
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import TitleKey
+from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.eviction import disks as disks_module
+from mediaman.domain.eviction import removed, removing, run
+from mediaman.domain.eviction.disks import NO_ANSWER
+from mediaman.domain.eviction.incoming import IncomingReport
+from mediaman.domain.eviction.line import GB
+from mediaman.domain.library.scanner.deletions import recover_stuck_deletions
+from mediaman.platform.storage import deletion, disk_reads
+from tests.helpers.factories import insert_media_item, insert_settings
+
+NOW = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+_Usage = namedtuple("_Usage", "total used free")
+_unlink = os.unlink
+
+
+class World:
+    """Two disks of one library each, 5 GB short of what must stay free, with two films each."""
+
+    def __init__(self, conn, root) -> None:
+        self.conn, self.root = conn, root
+        self.engine = FakeEngine(now=NOW)
+        self.now = NOW
+        #: The files a removal hangs on, until ``answer`` says what becomes of them.
+        self.hung: set[str] = set()
+        self.unlinks: list[str] = []
+        self._answers = threading.Event()
+        self._fails = False
+        self.free = {"one": 15 * GB, "two": 15 * GB}
+
+    def folder(self, disk: str) -> str:
+        return str(self.root / disk)
+
+    def disk_of(self, path) -> str:
+        return os.path.relpath(path, self.root).split(os.sep)[0]
+
+    def film(self, disk: str, name: str, *, days: int, files: int = 1) -> list[str]:
+        folder = self.root / disk / name
+        folder.mkdir(parents=True)
+        paths = [str(folder / f"{name}.{n}.mkv") for n in range(files)]
+        for path in paths:
+            with open(path, "wb") as f:
+                f.truncate(10 * GB // files)
+        insert_media_item(
+            self.conn,
+            id=name,
+            plex_rating_key=name,
+            title=name,
+            plex_library_id=1 if disk == "one" else 2,
+            added_at=(NOW - timedelta(days=days)).isoformat(),
+            file_path=str(folder),
+            file_size_bytes=10 * GB,
+        )
+        tmdb_id = 100 + self.conn.execute("SELECT COUNT(*) FROM media_items").fetchone()[0]
+        self.engine.know_movie(tmdb_id, name, year=2020)
+        self.engine.add_title(TitleKey("movie", tmdb_id))
+        tracked = [{"path": path, "size": 10 * GB // files} for path in paths]
+        self.conn.execute(
+            "UPDATE media_items SET tmdb_id = ?, tracked_files = ? WHERE id = ?",
+            (tmdb_id, json.dumps(tracked), name),
+        )
+        self.conn.commit()
+        return paths
+
+    def unlink(self, path, **kw) -> None:
+        self.unlinks.append(str(path))
+        if str(path) in self.hung:
+            self._answers.wait(3)
+            if self._fails:
+                raise OSError(5, "Input/output error")
+        _unlink(path, **kw)
+
+    def answer(self, *, fails: bool = False) -> None:
+        """Let the disk answer the removal it hangs on, and wait for that to end."""
+        self._fails = fails
+        self._answers.set()
+        for thread in threading.enumerate():
+            if thread.name == "disk-removal":
+                thread.join(3)
+        self.hung.clear()
+
+    def still_hangs(self) -> bool:
+        return bool(self.hung) and not self._answers.is_set() and bool(removing.hanging_folders())
+
+    def run_pass(self, minutes: float = 1) -> None:
+        self.now += timedelta(minutes=minutes)
+        assert run.run_eviction(
+            self.conn,
+            "secret",
+            now=self.now,
+            read_sessions=lambda: [],
+            read_libraries=lambda: {"1": "movie", "2": "movie"},
+        )
+
+    def notice(self, disk: str) -> tuple[str, str] | None:
+        row = self.conn.execute(
+            "SELECT kind, detail FROM eviction_notices WHERE disk_key = ?", (self.folder(disk),)
+        ).fetchone()
+        return tuple(row) if row else None
+
+    def evicted(self) -> list[tuple[str, int]]:
+        rows = self.conn.execute(
+            "SELECT media_item_id, space_reclaimed_bytes FROM audit_log WHERE action = 'evicted' ORDER BY id"
+        )
+        return [tuple(row) for row in rows]
+
+    def counted_today(self) -> dict[str, int]:
+        rows = self.conn.execute("SELECT disk_key, evicted_bytes FROM eviction_days")
+        return {self.disk_of(row[0]): row[1] for row in rows}
+
+    def rows(self) -> list[tuple[str, str]]:
+        rows = self.conn.execute("SELECT media_item_id, delete_status FROM scheduled_actions")
+        return [tuple(row) for row in rows]
+
+
+@pytest.fixture
+def world(conn, tmp_path, monkeypatch):
+    root = tmp_path / "media"
+    made = World(conn, root)
+    for name in ("one", "two"):
+        (root / name).mkdir(parents=True)
+        (root / name / "keep.txt").write_text("x")
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", f"{root / 'one'}:{root / 'two'}")
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [made.engine])
+    monkeypatch.setattr(run, "foresee_engine", lambda *_: IncomingReport({}, ()))
+    monkeypatch.setattr(run, "_last_in_full", None)
+    monkeypatch.setattr(run, "_turned_down", None)
+    monkeypatch.setattr(run, "_unanswered", set())
+    monkeypatch.setattr(removed, "now_utc", lambda: made.now)
+    monkeypatch.setattr(removing, "ANSWERS_WITHIN", 0.2)
+    monkeypatch.setattr(deletion.os, "unlink", made.unlink)
+    monkeypatch.setattr(disks_module, "_device", made.disk_of)
+    monkeypatch.setattr(
+        shutil,
+        "disk_usage",
+        lambda path: _Usage(1000 * GB, 0, made.free[made.disk_of(path)]),
+    )
+    insert_settings(
+        conn,
+        plex_libraries='["1", "2"]',
+        keep_free_gb="20",
+        eviction_mode="on",
+        evict_only_recoverable="false",
+        disk_thresholds=json.dumps(
+            {"1": {"path": str(root / "one")}, "2": {"path": str(root / "two")}}
+        ),
+    )
+    disks_module._reads.reset()
+    yield made
+    made.answer()
+    disks_module._reads.reset()
+
+
+def _hang_on_disk_one(world, files: int = 1) -> tuple[list[str], str]:
+    """Films on both disks, the first to go from disk one hanging; its files and the next film's."""
+    first = world.film("one", "first", days=300, files=files)
+    [second] = world.film("one", "second", days=200)
+    world.film("two", "other", days=300)
+    world.hung.add(first[0])
+    return first, second
+
+
+def test_a_removal_that_hangs_holds_up_only_its_own_disk(world):
+    [first], second = _hang_on_disk_one(world)
+
+    world.run_pass()
+
+    # The pass is over, with the disk still silent: the other disk has its room, and a library
+    # sync or a scan may run.
+    assert world.still_hangs()
+    assert not run.PASS_LOCK.locked()
+    assert [title for title, _ in world.evicted()] == ["other"]
+
+    world.run_pass()
+    world.run_pass()
+
+    # Nothing else is asked of the silent disk, no other title is chosen for the same need, and
+    # the title is not told as gone.
+    assert world.still_hangs()
+    assert [path for path in world.unlinks if world.disk_of(path) == "one"] == [first]
+    assert os.path.exists(second)
+    assert [title for title, _ in world.evicted()] == ["other"]
+    assert world.rows() == [("first", "deleting")]
+    assert world.notice("one") == ("untrusted", NO_ANSWER)
+
+
+def test_a_title_that_went_once_the_disk_answered_is_booked_once_and_no_other_goes_for_it(world):
+    [first], second = _hang_on_disk_one(world)
+    world.run_pass()
+    world.run_pass(minutes=3 * 24 * 60)  # long past the time a file's space is waited for
+    world.answer()
+
+    # Its space is not there yet, and the need is still the same.
+    world.run_pass()
+    world.run_pass()
+
+    assert not os.path.exists(first) and os.path.exists(second)
+    assert world.evicted() == [("other", 10 * GB), ("first", 10 * GB)]
+    assert world.counted_today()["one"] == 10 * GB
+    assert world.rows() == []
+    assert world.notice("one") != ("untrusted", NO_ANSWER)
+
+
+def test_a_title_the_disk_failed_to_remove_in_the_end_is_still_there(world):
+    [first], second = _hang_on_disk_one(world)
+    world.run_pass()
+    world.answer(fails=True)
+    world.free["one"] = 900 * GB
+
+    world.run_pass()
+
+    assert os.path.exists(first) and os.path.exists(second)
+    assert [title for title, _ in world.evicted()] == ["other"]
+    assert world.rows() == []
+    assert "one" not in world.counted_today()
+
+
+def test_once_a_removal_is_given_up_only_the_file_it_hangs_on_may_still_go(world):
+    first, _ = _hang_on_disk_one(world, files=3)
+    world.run_pass()
+
+    world.answer()
+
+    assert [os.path.exists(path) for path in first] == [False, True, True]
+
+    # The next pass finishes the title, and counts each file once.
+    world.run_pass()
+    assert not any(map(os.path.exists, first))
+    assert [title for title, _ in world.evicted()] == ["other", "first"]
+    assert world.counted_today()["one"] == 3 * (10 * GB // 3)
+
+
+def test_a_restart_while_the_disk_hangs_waits_for_it_and_books_the_title_once_it_answers(
+    world, monkeypatch
+):
+    [first], second = _hang_on_disk_one(world)
+    world.run_pass()
+    # The process ends, and with it all it knew; the next finds the disk still silent.
+    removing._running.clear()
+    monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.1)
+    answers, lstat = threading.Event(), os.lstat
+
+    def silent(path, **kw):
+        if str(path) == first and not answers.is_set():
+            answers.wait(3)
+        return lstat(path, **kw)
+
+    monkeypatch.setattr(os, "lstat", silent)
+
+    recover_stuck_deletions(world.conn, book=False)
+
+    assert not answers.is_set()
+    assert world.rows() == [("first", "deleting")]
+
+    world.answer()
+    answers.set()
+    time.sleep(0.05)
+    world.run_pass()
+    world.run_pass()
+
+    assert not os.path.exists(first) and os.path.exists(second)
+    assert world.evicted() == [("other", 10 * GB), ("first", 10 * GB)]
+    assert world.counted_today()["one"] == 10 * GB
+    assert world.rows() == []
+
+
+def test_a_removal_that_hangs_again_after_a_restart_costs_no_other_title(world):
+    [first], second = _hang_on_disk_one(world)
+    world.run_pass()
+    removing._running.clear()
+
+    # What the disk tells can be read; only the removal hangs.
+    world.run_pass()
+
+    assert os.path.exists(first) and os.path.exists(second)
+    assert world.rows() == [("first", "deleting")]
+    assert [title for title, _ in world.evicted()] == ["other"]
+
+
+def test_a_keep_that_runs_out_while_the_removal_hangs_leaves_word_of_it(world):
+    _hang_on_disk_one(world)
+    world.run_pass()
+    # As a person's keep is written over a removal under way.
+    world.conn.execute(
+        "UPDATE scheduled_actions SET action = 'snoozed', execute_at = ?",
+        ((world.now + timedelta(days=3)).isoformat(),),
+    )
+    world.conn.commit()
+
+    world.run_pass(minutes=4 * 24 * 60)
+
+    said = world.conn.execute(
+        "SELECT detail FROM audit_log WHERE action = 'delete_incomplete' AND media_item_id = 'first'"
+    ).fetchall()
+    assert len(said) == 1 and "cut off" in said[0][0]

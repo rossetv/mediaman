@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from mediaman.domain.eviction.removing import hanging_rows
 from mediaman.domain.library.scanner.repository._protection import (
     cleanup_expired_show_snoozes,
     cleanup_expired_snoozes,
@@ -699,17 +700,20 @@ def audit_lost_removals(
     """Run audit_lost_removal for each row the fixed condition *where* drops.
 
     One being removed is left out while a scan runs or an eviction pass holds the lock: its
-    pass tells what it took. With none running, the pass that began the removal died.
+    pass tells what it took. With none running, the pass that began the removal died, or gave it
+    up as its disk hung.
     """
     from mediaman.domain.eviction.run import PASS_LOCK
 
     claimed = "0" if is_scan_running(conn) or PASS_LOCK.locked() else "1"
+    given_up = ",".join(map(str, hanging_rows()))
     # rationale: the interpolated fragments are fixed strings; every value is bound
     rows = conn.execute(  # nosec B608
         f"SELECT {_DELETION_COLUMNS} FROM scheduled_actions sa "
         "LEFT JOIN media_items mi ON mi.id = sa.media_item_id "
         f"WHERE sa.id IN (SELECT id FROM scheduled_actions WHERE {where}) "
-        f"  AND {_HAS_INTENT} AND (sa.delete_status IS NOT 'deleting' OR {claimed})",
+        f"  AND {_HAS_INTENT} AND (sa.delete_status IS NOT 'deleting' OR {claimed} "
+        f"  OR sa.id IN ({given_up}))",
         params,
     ).fetchall()
     for row in rows:

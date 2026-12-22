@@ -45,8 +45,10 @@ from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth._token_hashing import hash_token
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable, TitleKey
+from mediaman.domain.eviction.disks import disk_of_path, library_disks
 from mediaman.domain.eviction.playing import playing_now, plex_sessions
 from mediaman.domain.eviction.removed import note_removal
+from mediaman.domain.eviction.removing import hanging_folders
 from mediaman.domain.library.scanner.removal import (
     RemovalItem,
     RemovalPlan,
@@ -223,6 +225,8 @@ def _work_out(
             "No delete folders are set in Settings, so mediaman cannot remove files; "
             "nothing was deleted"
         )
+    # Read only then: every disk is looked at for it.
+    disks = library_disks(conn) if hanging_folders() else []
     items = []
     for each, snapshot in found:
         movie = snapshot.media_type == "movie"
@@ -235,6 +239,10 @@ def _work_out(
                 f"mediaman does not know this {_what(snapshot)}’s files yet; the next library "
                 "scan records them. Nothing was deleted"
             )
+            raise _about(DeleteRefused(why), found, each)
+        on = disk_of_path(tracked[0], disks) if disks else None
+        if on is not None and not on.trusted:
+            why = f"This {_what(snapshot)} cannot be deleted now: {on.reason}. Nothing was deleted"
             raise _about(DeleteRefused(why), found, each)
         season = None if movie else snapshot.season_number
         items.append(
