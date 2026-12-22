@@ -1,5 +1,4 @@
-"""Bring a library in during setup: from Sonarr and Radarr, from Plex, or start with none,
-saying only where each Plex library's folder is.
+"""Bring a library in during setup, from Sonarr and Radarr or from Plex.
 
 Each import is a job on a thread of its own, which the page polls. The Sonarr and Radarr keys
 are held by the job, in memory, for as long as it needs them and no longer; they are never put
@@ -147,8 +146,8 @@ class _Job:
 
 _jobs: dict[str, _Job] = {}
 _jobs_lock = threading.Lock()
-#: Set, under ``_jobs_lock``, while "bring nothing in" or the libraries are being written
-#: outside it: no start gets in meanwhile.
+#: Set, under ``_jobs_lock``, while the libraries are being written outside it: no start gets
+#: in meanwhile.
 _reserved = False
 
 
@@ -163,7 +162,7 @@ def _in_the_way(job: _Job) -> bool:
 
 
 def _busy_now() -> bool:
-    """Whether a job is bringing titles in or checking a move, or the empty choice is being
+    """Whether a job is bringing titles in or checking a move, or the libraries are being
     written; hold ``_jobs_lock``."""
     return _reserved or any(_in_the_way(job) for job in _jobs.values())
 
@@ -894,87 +893,6 @@ def start_plex_scan(
     if code is not None:
         return _refusal(code)
     return respond_ok({"id": job_id}, status=202)
-
-
-@router.get("/api/setup/import/plex/libraries")
-def plex_library_suggestions(
-    request: Request,
-    admin: str = Depends(get_current_admin),
-    session_token: str | None = Depends(read_session_token),
-) -> Response:
-    """Each scanned Plex library's kind and likely folder, from what the library sync stored.
-
-    ``state`` is ``unscanned`` while a chosen library has not been read yet: start a scan for it.
-    """
-    refused = _refused_start(admin, session_token)
-    if refused is not None:
-        return refused
-    conn = get_db()
-    if plex_connector(conn, request.app.state.config.secret_key) is None:
-        return respond_err("no_plex", status=409, message=_NO_PLEX["message"])
-    from mediaman.domain.setup import adopt_run
-
-    return respond_ok(
-        {
-            "state": "unscanned" if adopt_run.needs_scan(conn) else "ready",
-            "libraries": adopt_run.suggest_libraries(conn),
-        }
-    )
-
-
-@router.post("/api/setup/import/empty")
-def start_empty(
-    request: Request,
-    body: _PlexBody | None = None,
-    admin: str = Depends(get_current_admin),
-    session_token: str | None = Depends(read_session_token),
-) -> Response:
-    """Bring nothing in: setup moves on, and this session's waiting import lets go of its keys.
-
-    The page sends each Plex library's kind and folder, which become the engine's libraries so
-    that downloads have somewhere to go; a choice the engine would refuse answers
-    ``bad_choice``, in its words.
-    """
-    refused = _refused_start(admin, session_token)
-    if refused is not None:
-        return refused
-    global _reserved
-    # Reserved, not locked, while the choice is written: no import, this session's or another's,
-    # starts meanwhile and writes its own, and the slow write never holds up a poll.
-    with _jobs_lock:
-        if _busy_now():
-            return _refusal("busy")
-        over = _over_limit(admin)
-        if over is not None:
-            return over
-        job = _jobs.get(_session(session_token))
-        if job is not None and job.username == admin:
-            job.ask_to_stop()
-        _reserved = True
-    try:
-        if body is not None:
-            from mediaman.domain.setup import adopt_run
-
-            try:
-                adopt_run.prepare(get_db(), [c.model_dump() for c in body.choices or []])
-            except ValueError as exc:
-                return respond_err("bad_choice", message=str(exc))
-            mark_roots(get_db())
-        _mark(
-            get_db(),
-            request.app.state.config.secret_key,
-            "empty",
-            {
-                "event": "settings.write",
-                "actor": admin,
-                "ip": get_client_ip(request),
-                "detail": {"keys": [SOURCE_KEY], "via": "setup_import"},
-            },
-        )
-    finally:
-        with _jobs_lock:
-            _reserved = False
-    return Response(status_code=204)
 
 
 @router.get("/api/setup/import/{job_id}")

@@ -560,29 +560,6 @@ def _locations(conn: sqlite3.Connection, folders: str) -> None:
     conn.commit()
 
 
-def test_the_library_list_says_plex_must_be_read_first_and_reads_nothing_itself(
-    client_for, conn, plex_set_up, monkeypatch
-):
-    monkeypatch.setattr(
-        adopt_run, "ensure_scanned", lambda *a: pytest.fail("the list read Plex itself")
-    )
-    _choose_libraries(conn, "1", "2")
-    _scanned_item(conn, "1", "/media/films/A (2020)/a.mkv")
-    client = client_for()
-
-    unscanned = client.get("/api/setup/import/plex/libraries")
-    _scanned_item(conn, "2", "/media/more/B (2021)/b.mkv")
-    _locations(conn, '{"1": ["/media/films"], "2": ["/media/more"]}')
-    ready = client.get("/api/setup/import/plex/libraries")
-
-    assert unscanned.status_code == 200
-    assert unscanned.json()["state"] == "unscanned"
-    assert [lib["plex_library"] for lib in unscanned.json()["libraries"]] == ["1"]
-    assert ready.json()["state"] == "ready"
-    assert [lib["plex_library"] for lib in ready.json()["libraries"]] == ["1", "2"]
-    assert setup_import._jobs == {}
-
-
 def test_a_scan_reads_plex_as_a_job_and_answers_with_the_suggestions(
     client_for, conn, plex_set_up, monkeypatch
 ):
@@ -662,21 +639,6 @@ def test_a_plex_adoption_reports_its_phase_by_name_for_the_page_to_word(
     assert _until(_job(job_id), "done")
 
 
-def test_starting_empty_records_it_as_the_librarys_answer(client_for, conn):
-    for key, value in (("plex_url", "u"), ("plex_token", "t"), ("plex_libraries", '["1"]')):
-        conn.execute(
-            "INSERT INTO settings (key, value, encrypted, updated_at) VALUES (?, ?, 0, '2026')",
-            (key, value),
-        )
-    conn.commit()
-    client = client_for()
-
-    assert client.post("/api/setup/import/empty").status_code == 204
-
-    assert _setting(conn, "setup_source") == "empty"
-    assert client.get("/api/setup/state").json()["source"] == "empty"
-
-
 def test_cancel_stops_a_plex_adoption_with_no_tmdb_at_the_next_library(
     client_for, conn, plex_set_up, tmp_path, monkeypatch
 ):
@@ -729,8 +691,6 @@ def _starts(tmp_path) -> list[tuple[str, str, dict | None]]:
         ("post", "/api/setup/import/arr/dry-run", BODY),
         ("post", "/api/setup/import/plex", {"choices": [choice]}),
         ("post", "/api/setup/import/plex/scan", None),
-        ("get", "/api/setup/import/plex/libraries", None),
-        ("post", "/api/setup/import/empty", None),
     ]
 
 
@@ -744,7 +704,7 @@ def _nothing_written(conn: sqlite3.Connection) -> None:
     assert conn.execute("SELECT COUNT(*) FROM engine_root_folders").fetchone()[0] == 0
 
 
-@pytest.mark.parametrize("which", range(5))
+@pytest.mark.parametrize("which", range(3))
 def test_a_session_without_a_recent_password_starts_nothing_and_writes_nothing(
     client_for, conn, plex_set_up, tmp_path, which
 ):
@@ -773,16 +733,18 @@ def test_apply_without_a_recent_password_is_refused_and_the_dry_run_keeps_waitin
     assert applied == []
 
 
-def test_starts_past_thirty_an_hour_are_refused_on_every_start_route(client_for, conn, monkeypatch):
+def test_starts_past_thirty_an_hour_are_refused_on_every_start_route(
+    client_for, conn, plex_set_up, monkeypatch
+):
     monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 1, "roots": []})
     client = client_for()
     for _ in range(30):
         _until(_job(_start_arr(client)), "ready")
 
     over = client.post("/api/setup/import/arr/dry-run", json=BODY)
-    empty = client.post("/api/setup/import/empty")
+    scan = client.post("/api/setup/import/plex/scan")
 
-    assert (over.status_code, empty.status_code) == (429, 429)
+    assert (over.status_code, scan.status_code) == (429, 429)
     assert _setting(conn, "setup_source") is None
 
 
@@ -792,32 +754,6 @@ def _finish_setup(conn: sqlite3.Connection) -> None:
         " VALUES ('setup_finished', 'true', 0, '2026')"
     )
     conn.commit()
-
-
-def test_starting_empty_with_folders_leaves_libraries_that_can_download(client_for, conn, tmp_path):
-    client = client_for()
-    choice = {"plex_library": "1", "kind": "movie", "folder": str(tmp_path)}
-
-    assert client.post("/api/setup/import/empty", json={"choices": [choice]}).status_code == 204
-
-    library = conn.execute(
-        "SELECT r.path, p.kind FROM engine_library_settings s"
-        " JOIN engine_root_folders r ON r.id = s.root_folder_id"
-        " JOIN engine_quality_profiles p ON p.id = s.profile_id"
-    ).fetchone()
-    assert tuple(library) == (str(tmp_path), "movie")
-    assert conn.execute("SELECT COUNT(*) FROM engine_movies").fetchone()[0] == 0
-
-
-def test_starting_empty_with_a_folder_mediaman_cannot_see_is_not_recorded(
-    client_for, conn, tmp_path
-):
-    choice = {"plex_library": "1", "kind": "movie", "folder": str(tmp_path / "gone")}
-
-    resp = client_for().post("/api/setup/import/empty", json={"choices": [choice]})
-
-    assert resp.json()["error"] == "bad_choice"
-    assert _setting(conn, "setup_source") is None
 
 
 def test_an_install_still_on_the_apps_can_move_in_after_setup_has_finished(
@@ -838,10 +774,9 @@ def test_an_install_still_on_the_apps_can_move_in_after_setup_has_finished(
     assert applied.status_code == 202
     _until(_job(job_id), "done")
     assert carried == [True]
-    assert client.post("/api/setup/import/empty").json()["error"] == "setup_done"
 
 
-@pytest.mark.parametrize("which", range(5))
+@pytest.mark.parametrize("which", range(3))
 def test_once_setup_has_finished_no_import_starts_and_nothing_is_written(
     client_for, conn, plex_set_up, tmp_path, which
 ):
@@ -854,7 +789,7 @@ def test_once_setup_has_finished_no_import_starts_and_nothing_is_written(
     _nothing_written(conn)
 
 
-@pytest.mark.parametrize("which", range(5))
+@pytest.mark.parametrize("which", range(3))
 def test_an_install_set_up_before_setup_was_saved_as_finished_starts_no_import(
     client_for, conn, plex_set_up, tmp_path, which
 ):
@@ -914,8 +849,6 @@ _EVERY_ROUTE = [
     ("post", "/api/setup/import/arr/dry-run"),
     ("post", "/api/setup/import/plex"),
     ("post", "/api/setup/import/plex/scan"),
-    ("get", "/api/setup/import/plex/libraries"),
-    ("post", "/api/setup/import/empty"),
     ("get", "/api/setup/import/some-id"),
     ("post", "/api/setup/import/some-id/apply"),
     ("post", "/api/setup/import/some-id/cancel"),
@@ -1025,56 +958,7 @@ def test_a_start_refused_as_busy_is_not_counted(client_for, monkeypatch):
     _until(job, "ready")
 
     assert [b.json()["error"] for b in busy] == ["busy"] * 3
-    assert first.post("/api/setup/import/empty").status_code == 204
-
-
-def test_starting_empty_while_another_session_s_import_runs_is_refused(
-    client_for, conn, monkeypatch
-):
-    started, release = _held_dry_run(monkeypatch)
-    job = _job(_start_arr(client_for()))
-    assert started.wait(5)
-
-    empty = client_for("bea").post("/api/setup/import/empty")
-    release.set()
-
-    assert (empty.status_code, empty.json()["error"]) == (409, "busy")
-    assert _setting(conn, "setup_source") is None
-    _until(job, "ready")
-
-
-def test_starting_empty_writes_its_choice_without_holding_the_jobs_lock_and_refuses_a_racing_start(
-    client_for, monkeypatch
-):
-    inside, release = threading.Event(), threading.Event()
-    seen: dict[str, bool] = {}
-
-    def slow_write(*_a, **_k):
-        seen["locked"] = setup_import._jobs_lock.locked()
-        inside.set()
-        release.wait(10)
-
-    monkeypatch.setattr(setup_import, "_mark", slow_write)
-    first, other = client_for(), client_for("bea")
-    answer: dict[str, int] = {}
-    worker = threading.Thread(
-        target=lambda: answer.update(code=first.post("/api/setup/import/empty").status_code)
-    )
-    worker.start()
-    try:
-        assert inside.wait(5)
-        racing = [
-            other.post("/api/setup/import/empty"),
-            other.post("/api/setup/import/arr/dry-run", json=BODY),
-        ]
-    finally:
-        release.set()
-        worker.join(10)
-
-    assert seen["locked"] is False
-    assert [(r.status_code, r.json()["error"]) for r in racing] == [(409, "busy")] * 2
-    assert answer["code"] == 204
-    assert other.post("/api/setup/import/empty").status_code == 204
+    assert other.post("/api/setup/import/arr/dry-run", json=BODY).status_code == 202
 
 
 def test_cancel_is_not_held_back_by_the_polling_limit(client_for, monkeypatch):
