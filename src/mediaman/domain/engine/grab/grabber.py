@@ -31,7 +31,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import NamedTuple, Protocol
 
-from mediaman.domain.engine import state
+from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.api import (
     EngineError,
     EngineUnavailable,
@@ -225,6 +225,10 @@ class Grabber:
             replace_existing and r.kind is RejectionKind.EXISTING_FILE for r in verdict.rejections
         ):
             raise GrabRefused("; ".join(r.text for r in verdict.rejections))
+        if origin != "press" and failures.deleted_by_hand(
+            conn, unit.kind, unit.title_id, candidate.name
+        ):
+            raise GrabRefused(f"{candidate.name}: deleted by hand in the download client")
 
         if blocked_everywhere(candidate, self._indexers, self._status):
             raise EngineUnavailable(
