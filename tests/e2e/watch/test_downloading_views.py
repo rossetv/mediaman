@@ -1,0 +1,212 @@
+"""Settings, Downloading's views of one indexer, NZBGet and a library in real browsers, on a
+phone upright and on its side and on a laptop: nothing to scroll sideways, controls a finger can
+hit, the save bar clear of the last control, each view reached and left by keyboard and kept by a
+reload.
+
+The views' read is the made-up one of ``downloading_scenes``; the last test takes the app's own.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import datetime
+from typing import Any
+from urllib.parse import unquote
+
+import pytest
+from playwright.sync_api import expect
+
+from tests.e2e.watch import capture
+from tests.e2e.watch.app import WatchApp
+from tests.e2e.watch.downloading_scenes import NOW, stand_in
+
+pytestmark = pytest.mark.e2e
+
+# Name: (width, height, held in the hand)
+SIZES = {"upright": (402, 874, True), "sideways": (874, 402, True), "laptop": (1440, 900, False)}
+HOME = "settings/downloading"
+VIEW = ".stx__body--view:not(.is-ahead)"
+
+# Each control of the view on show, scrolled to, must be hit 21px to every side of its middle,
+# which is a 44px target whatever draws it; names those that are not.
+_SMALL = """view => {
+  const all = [...document.querySelectorAll(view)];
+  const root = all[all.length - 1];
+  const out = [];
+  const controls = root.querySelectorAll(
+    'button, input, select, summary, [role="switch"], [role="radio"], .dlg-acts a');
+  for (const el of controls) {
+    if (!el.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true })) continue;
+    el.scrollIntoView({ block: 'center', behavior: 'instant' });
+    const r = el.getBoundingClientRect();
+    const mid = [r.left + r.width / 2, r.top + r.height / 2];
+    const field = el.closest('.inp-wrap, .dlgf-date');
+    const hit = (dx, dy) => {
+      const at = document.elementFromPoint(mid[0] + dx, mid[1] + dy);
+      // A button inside a field is reached anywhere in the field's height.
+      return !!at && (el === at || el.contains(at) || (!!field && field.contains(at)));
+    };
+    const short = Math.max(r.height, 0) < 44 && !(hit(0, -21) && hit(0, 21));
+    const narrow = r.width < 44 && !(hit(-21, 0) && hit(21, 0));
+    if (short || narrow) out.push(el.outerHTML.slice(0, 90) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height));
+  }
+  return out;
+}"""
+
+_SIDEWAYS = """() => [...document.querySelectorAll('.setg-pg .stx__body')]
+  .filter(el => el.scrollWidth > el.clientWidth).map(el => el.scrollWidth - el.clientWidth)"""
+
+
+@contextmanager
+def _opened(
+    browser: Any,
+    app: WatchApp,
+    size: str,
+    place: str,
+    scene: str | None,
+    refuse: dict[str, Any] | None = None,
+) -> Iterator[tuple[Any, list[tuple[str, str]]]]:
+    width, height, held = SIZES[size]
+    context = browser.new_context(
+        viewport={"width": width, "height": height},
+        has_touch=held,
+        is_mobile=held,
+        reduced_motion="reduce",
+    )
+    context.clock.install(time=datetime.fromisoformat(NOW))
+    context.add_cookies([{"name": "session_token", "value": app.token("amy"), "url": app.url}])
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    try:
+        writes = stand_in(page, scene, refuse) if scene else []
+        page.goto(f"{app.url}/?you={place}")
+        _shown(page, place)
+        yield page, writes
+        assert errors == []
+    finally:
+        capture.close(page)
+
+
+def _shown(page: Any, place: str) -> None:
+    """Wait until the view at *place* is drawn from its read, and at rest."""
+    if place == HOME:
+        page.wait_for_selector("[data-downloading] [data-group] [data-you-go]")
+    else:
+        page.wait_for_selector(f"{VIEW} .dlgf [data-cards] > *")
+    capture.settle(page)
+
+
+def _title(page: Any) -> str:
+    return page.locator(f"{VIEW} section").last.get_attribute("aria-label")
+
+
+@pytest.mark.parametrize("size", list(SIZES))
+def test_each_view_fits_the_screen_and_its_controls_can_be_hit(
+    browser: Any, watch_state: WatchApp, size: str
+) -> None:
+    for scene, view in [
+        ("long", "indexer-1"),
+        ("expiring", "indexer-1"),
+        ("usual", "indexer-new"),
+        ("second", "nzbget"),
+        ("login", "nzbget"),
+        ("first", "nzbget"),
+        ("renames", "nzbget"),
+        ("nocat", "library-tv"),
+        ("unseen", "library-movie"),
+        ("long", "library-movie"),
+    ]:
+        with _opened(browser, watch_state, size, f"{HOME}/{view}", scene) as (page, _):
+            for folded in page.locator(f"{VIEW} details > summary").all():
+                folded.click()
+            capture.settle(page)
+            assert page.evaluate(_SIDEWAYS) == [], (scene, view)
+            if SIZES[size][2]:
+                assert page.evaluate(_SMALL, VIEW) == [], (scene, view)
+            assert page.evaluate(_SIDEWAYS) == [], (scene, view)
+
+
+@pytest.mark.parametrize("size", list(SIZES))
+def test_the_save_bar_leaves_the_last_control_in_reach(
+    browser: Any, watch_state: WatchApp, size: str
+) -> None:
+    with _opened(browser, watch_state, size, f"{HOME}/indexer-1", "usual") as (page, _):
+        page.locator(f"{VIEW} [data-f=name]").fill("Renamed")
+        bar = page.locator("#setg-downloading-bar")
+        expect(bar).to_be_visible()
+        capture.settle(page)
+        page.evaluate(
+            "view => { const el = document.querySelector(view); el.scrollTop = el.scrollHeight; }",
+            VIEW,
+        )
+        remove = page.locator(f"{VIEW} [data-act=remove]").bounding_box()
+        assert remove["y"] + remove["height"] <= bar.bounding_box()["y"]
+
+
+@pytest.mark.parametrize("size", ["upright", "laptop"])
+def test_a_view_is_opened_by_keyboard_and_back_returns_to_its_row(
+    browser: Any, watch_state: WatchApp, size: str
+) -> None:
+    with _opened(browser, watch_state, size, HOME, "usual") as (page, _):
+        for view, title in [
+            ("indexer-2", "Northwind NZB"),
+            ("nzbget", "NZBGet"),
+            ("library-tv", "TV"),
+        ]:
+            row = f'[data-downloading] [data-you-go="{HOME}/{view}"]'
+            page.focus(row)
+            page.keyboard.press("Enter")
+            _shown(page, f"{HOME}/{view}")
+            assert _title(page) == title
+            assert page.evaluate("() => !!document.activeElement.closest('.you__panel')")
+            page.go_back()
+            page.wait_for_selector(VIEW, state="detached")
+            page.wait_for_function(
+                "sel => document.activeElement === document.querySelector(sel)", arg=row
+            )
+
+
+@pytest.mark.parametrize("size", ["upright"])
+def test_a_reload_keeps_each_view(browser: Any, watch_state: WatchApp, size: str) -> None:
+    for view, title in [
+        ("indexer-1", "Example Indexer"),
+        ("indexer-new", "Add an indexer"),
+        ("nzbget", "NZBGet"),
+        ("library-anime", "Anime"),
+    ]:
+        with _opened(browser, watch_state, size, f"{HOME}/{view}", "usual") as (page, _):
+            page.reload()
+            _shown(page, f"{HOME}/{view}")
+            assert _title(page) == title
+            # A place the server has a page for is shown by its path, another as ?you=.
+            assert unquote(page.url).endswith(f"{HOME}/{view}")
+
+
+def test_a_refused_save_keeps_what_was_typed_and_returns_to_the_field(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    refusal = {"loc": ["body", "name"], "msg": "Value error, must be a name without line breaks"}
+    with _opened(browser, watch_state, "laptop", f"{HOME}/indexer-1", "usual", refusal) as (
+        page,
+        writes,
+    ):
+        field = page.locator(f"{VIEW} [data-f=name]")
+        field.fill("Renamed")
+        page.focus("#setg-downloading-bar [data-save]")
+        page.keyboard.press("Enter")
+        expect(page.locator("#setg-downloading-bar")).to_contain_text("Not saved")
+        expect(field).to_be_focused()
+        expect(field).to_have_value("Renamed")
+        assert writes == [("PUT", "indexers/1")]
+
+
+def test_the_apps_own_read_draws_nzbget_and_a_library(browser: Any, watch_state: WatchApp) -> None:
+    with _opened(browser, watch_state, "laptop", f"{HOME}/nzbget", None) as (page, _):
+        expect(page.locator(f"{VIEW} [data-f=url]")).to_have_value("http://nzbget.test:6789")
+        expect(page.locator(f"{VIEW} .inp-saved")).to_be_visible()
+        page.click(f"{VIEW} [data-view-up]")
+        page.click(f'[data-downloading] [data-you-go="{HOME}/library-tv"]')
+        _shown(page, f"{HOME}/library-tv")
+        expect(page.locator(f"{VIEW} [data-cards]")).to_contain_text("Library folder")

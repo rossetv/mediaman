@@ -201,10 +201,12 @@ def test_an_outage_is_named_and_offers_try_again_only_where_that_can_help() -> N
         "starting": False,
         "engine": True,
         "client": True,
+        "news_server": False,
         "paused": False,
         "unreached": True,
     }
     assert made["outage"]["unreached"]["line"] == "As it was 2 min ago."
+    assert "news server" in made["outage"]["news_server"]["line"]
     assert made["outage"]["paused"]["link"]["href"] == "/settings#setg-downloading"
     assert made["viewerOutage"]["retry"] is False
     assert made["viewerOutage"]["link"] is None

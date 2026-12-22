@@ -25,7 +25,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import cast
 
@@ -76,6 +76,7 @@ SEARCH_EVERY_S = 60.0
 QUEUE_EVERY_S = 300.0
 REFRESH_EVERY_S = 300.0
 SETTINGS_EVERY_S = 300.0
+LEFTOVERS_EVERY_S = 60.0
 PRUNE_EVERY_S = 3600.0
 #: The anime list fetches itself only when a week old, so a daily ask is enough.
 ANIME_LIST_EVERY_S = 86400.0
@@ -129,6 +130,10 @@ class RuntimeParts:
     slots: dict[int, IndexerSlot]
     reload_indexers: Callable[[], None] = _nothing
     reread_tmdb: Callable[[], None] = _nothing
+    #: The indexers' failures, rests and counts, as the searches keep them.
+    indexer_status: IndexerStatusService = field(
+        default_factory=lambda: IndexerStatusService(DbStatusStore())
+    )
 
 
 class _Stopped(Exception):
@@ -318,7 +323,16 @@ class Runtime:
             daemon=True,
         )
         self._launch(leftovers.start, lambda: None)
+
+        def test_leftovers() -> None:
+            # What a test could not remove from NZBGet while it did not answer.
+            if test_run.cleanup_due() and (now := saved.setup() if mode == "on" else None):
+                test_run.retry_cleanup(
+                    self._data_dir, now.client, now.mapper, media_roots(self._connect())
+                )
+
         self._register_jobs(runner, reload_indexers)
+        self.ticker.register("test-leftovers", LEFTOVERS_EVERY_S, test_leftovers)
         self._launch(self.ticker.start, lambda: self.ticker.stop(timeout=2))
         return RuntimeParts(
             mode=mode,
@@ -331,6 +345,7 @@ class Runtime:
             mapper=mapper,
             slots=slots,
             reload_indexers=reload_indexers,
+            indexer_status=status,
             reread_tmdb=lambda: self._read_tmdb(self._connect()),
         )
 

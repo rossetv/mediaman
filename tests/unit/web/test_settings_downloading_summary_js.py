@@ -1,0 +1,95 @@
+"""What Settings' list and Overview say of downloading, run under node with the page's own read and
+words against a small fake DOM."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from functools import cache
+from pathlib import Path
+
+HARNESS = Path(__file__).parent / "js" / "settings_downloading_summary_harness.js"
+
+
+@cache
+def _run(scenario: str):
+    result = subprocess.run(
+        ["node", str(HARNESS), scenario], capture_output=True, text=True, check=False, timeout=30
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_the_entry_in_the_list_says_the_verdict_and_counts_what_needs_someone() -> None:
+    entries = {name: said["entry"] for name, said in _run("verdicts").items()}
+
+    # [the words, drawn as stopped, the badge]; what passes by itself is not counted.
+    assert entries == {
+        "ready": ["Indexers and NZBGet", False, None],
+        "stopped": ["NZBGet isn’t answering", True, "2 to look at"],
+        "running_out": ["An indexer runs out soon", False, "1 to look at"],
+        "refused": ["No indexer works", True, "1 to look at"],
+        "used_up": ["Used up for today", True, "1 to look at"],
+        "setting_up": ["Not ready yet", False, None],
+        "rehearsing": ["Rehearsing", False, None],
+    }
+
+
+def test_overview_has_a_line_for_the_first_thing_that_needs_someone_and_how_bad_it_is() -> None:
+    lines = {name: said["line"] for name, said in _run("verdicts").items()}
+
+    assert lines == {
+        "ready": None,
+        "stopped": [
+            "NZBGet isn’t answering",
+            "Nothing can download · 1 more to look at",
+            "is-stop",
+        ],
+        "running_out": ["Indexer 1 runs out in 12 days", "Downloading works", "is-warn"],
+        "refused": ["Indexer 1 refuses your key", "Nothing new can be found", "is-stop"],
+        "used_up": ["Indexer 1 is used up for today", "Nothing new for now", "is-stop"],
+        "setting_up": ["Start with NZBGet", "Downloading isn’t ready yet", "is-setup"],
+        "rehearsing": None,
+    }
+
+
+def test_overview_s_two_tiles_say_how_nzbget_and_the_indexers_stand() -> None:
+    tiles = {name: said["tiles"] for name, said in _run("verdicts").items()}
+
+    assert tiles["ready"] == {
+        "nzbget": ["NZBGet", "ok", "Connected"],
+        "indexers": ["Indexers", "ok", "Working"],
+    }
+    assert tiles["stopped"]["nzbget"] == ["NZBGet", "err", "Not answering"]
+    assert tiles["running_out"]["indexers"] == ["Indexers", "warn", "1 of 2 needs a look"]
+    assert tiles["refused"]["indexers"] == ["Indexer", "err", "Refuses your key"]
+    assert tiles["setting_up"] == {
+        "nzbget": ["NZBGet", "off", "Not connected"],
+        "indexers": ["Indexers", "off", "None yet"],
+    }
+
+
+def test_the_line_is_left_out_where_the_setup_card_already_says_it() -> None:
+    assert _run("besideTheSetupCard") == {"onIt": False, "cardGone": True, "notOnIt": True}
+
+
+def test_it_reads_as_the_list_or_overview_is_shown_and_once_from_elsewhere() -> None:
+    # Downloading itself, another section, a second one, the list, Overview.
+    assert _run("reads") == [0, 1, 1, 2, 3]
+
+
+def test_with_no_answer_the_tiles_are_left_out_of_the_count_and_the_entry_as_it_was() -> None:
+    got = _run("unread")
+
+    assert got["before"]["nzbget"] == ["NZBGet", "untested", ""]
+    assert got["after"] == {"nzbget": None, "indexers": None}
+    assert (got["entry"], got["line"]) == (["Indexers and NZBGet", False, None], None)
+
+
+def test_where_nothing_can_be_downloaded_every_place_is_red() -> None:
+    said = _run("nothingDownloads")
+
+    # [card, entry drawn as stopped, Overview's line, Indexers tile]
+    assert said["mixed"][:3] == ["bad", True, "is-stop"]
+    assert said["slow"][:3] == ["bad", True, "is-stop"]
+    assert said["used_up"] == ["bad", True, "is-stop", "err"]

@@ -35,7 +35,10 @@ from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from enum import StrEnum
-from typing import Literal, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
+
+if TYPE_CHECKING:
+    from mediaman.domain.engine.problems import Problem
 
 Kind = Literal["movie", "tv"]
 
@@ -61,6 +64,9 @@ UNWANTED = "no longer wanted"
 #: so dropped is blocklisted, until a person wants the title again.
 STOPPED = "stopped by request"
 #: The problem ``health`` names while the whole download client is paused.
+#: What went wrong when an indexer was last asked. ``silent`` is no answer or a server error,
+#: ``fault`` anything else.
+IndexerFailure = Literal["key", "name", "refused", "path", "silent", "limited", "fault"]
 CLIENT_PAUSED = (
     "The download client is paused, so nothing downloads. Resume downloads in the download client."
 )
@@ -507,6 +513,8 @@ class TitleIds:
 class Health:
     #: Each in plain words, for an admin; empty when all is well.
     problems: tuple[str, ...] = ()
+    #: Those of ``problems.judge``, each with its code; no other line has one.
+    found: tuple[Problem, ...] = ()
 
     @property
     def ok(self) -> bool:
@@ -712,6 +720,25 @@ class Engine(Protocol):
         ...
 
     def health(self) -> Health: ...
+
+    def indexers_changed(self) -> None:
+        """Take up the saved indexers now."""
+        ...
+
+    def indexer_answered(
+        self, indexer_id: int, reason: str | None = None, retry_after: float | None = None
+    ) -> None:
+        """Keep how a check of an indexer went where its searches are kept: *reason* is why
+        it failed, None for a pass. *retry_after* is the wait a rate limit asked for."""
+        ...
+
+    def client_resumed(self) -> None:
+        """The download client's pause has been ended: read it again at once."""
+        ...
+
+    def client_read_at(self) -> datetime | None:
+        """When the download client's queue was last read; None before the first read."""
+        ...
 
     def episodes(self, key: TitleKey, season: int | None = None) -> tuple[EpisodeState, ...]:
         """Each episode of the show, or of one season, by season and number. ValueError for a

@@ -127,7 +127,7 @@
 
   function noClient() {
     return '<div class="setg-card"><div class="tv-empty"><b>No download client is on</b>Finished downloads are found through one.' +
-      '<div class="stxl-act"><button type="button" class="btn btn--secondary btn--sm" data-you-go="settings/clients">Download clients</button></div></div></div>';
+      '<div class="stxl-act"><button type="button" class="btn btn--secondary btn--sm" data-you-go="settings/downloading">Downloading</button></div></div></div>';
   }
 
   function wireForm(form) {

@@ -2,23 +2,19 @@
 
 from __future__ import annotations
 
-import io
-from datetime import date
+from datetime import UTC, date, datetime
 from types import SimpleNamespace
-from unittest.mock import MagicMock
 
 import pytest
-import requests
 from fastapi.testclient import TestClient
 
 from mediaman.domain.engine import config_store
 from mediaman.domain.engine.clients import checks as client_checks
 from mediaman.domain.engine.clients import nzbget
-from mediaman.domain.engine.clients.base import ClientCategory, DownloadClientError
-from mediaman.domain.engine.indexers import check as indexer_check
-from mediaman.domain.engine.indexers.check import IndexerCheck
+from mediaman.domain.engine.clients.base import ClientCategory
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.mail import indexer_expiry
-from mediaman.platform.http.client import _core
+from mediaman.platform.db import get_db
 from mediaman.web.routes.settings import engine_clients, engine_indexers
 from tests.unit.domain.engine.clients.test_checks import StubNzbget
 
@@ -67,25 +63,23 @@ def _new_client(client, **kw):
 @pytest.mark.parametrize("path", ["/api/engine/indexers", "/api/engine/clients"])
 def test_the_routes_are_absent_while_the_engine_is_off(client, monkeypatch, path):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
-    assert client.get(path).status_code == 404
     assert client.post(path, json={}).status_code == 404
 
 
 @pytest.mark.parametrize("path", ["/api/engine/indexers", "/api/engine/clients"])
 def test_the_routes_refuse_a_caller_without_a_session(app_factory, conn, path):
     app = app_factory(engine_indexers.router, engine_clients.router, conn=conn)
-    assert TestClient(app).get(path).status_code in (401, 403)
+    assert TestClient(app).post(path, json={}).status_code in (401, 403)
 
 
 # --- indexers ---
 
 
-def test_adding_changing_and_removing_an_indexer_each_tell_the_running_engine(client):
+def test_adding_changing_and_removing_an_indexer_each_tell_the_running_engine(client, secret_key):
     told: list[int] = []
+    # Told on the request's thread, so it reads through that thread's connection.
     client.app.state.engine = SimpleNamespace(
-        indexers_changed=lambda: told.append(
-            len(client.get("/api/engine/indexers").json()["indexers"])
-        )
+        indexers_changed=lambda: told.append(len(config_store.list_indexers(get_db(), secret_key)))
     )
 
     url = f"/api/engine/indexers/{_new_indexer(client).json()['indexer']['id']}"
@@ -101,19 +95,19 @@ def test_an_indexer_is_never_sent_back_with_its_key(client, conn, secret_key):
     created = resp.json()["indexer"]
     assert created["has_key"] is True
     assert created["categories"] == [2000, 5040]
-    listed = client.get("/api/engine/indexers")
-    assert KEY not in resp.text + listed.text
+    assert KEY not in resp.text
     assert "api_key" not in created
     stored = config_store.get_indexer(conn, secret_key, created["id"], with_secret=True)
     assert stored["api_key"] == KEY
 
 
-def test_the_list_carries_each_indexers_status(client, conn):
+def test_an_indexer_is_answered_with_its_status(client, conn):
     indexer_id = _new_indexer(client).json()["indexer"]["id"]
     config_store.put_indexer_status(
         conn, indexer_id, failure_count=3, last_failure_reason="timeout"
     )
-    status = client.get("/api/engine/indexers").json()["indexers"][0]["status"]
+    answer = client.put(f"/api/engine/indexers/{indexer_id}", json={})
+    status = answer.json()["indexer"]["status"]
     assert status["failure_count"] == 3
     assert status["last_failure_reason"] == "Its site is not answering."
     assert status["disabled_until"] is None
@@ -151,13 +145,14 @@ def test_an_expiry_date_is_taken_listed_kept_by_an_edit_and_cleared(
 @pytest.mark.parametrize(
     "bad", ["3 Jan 2028", "2028-02-30", "20280103", "1999-12-31", "", 1830000000]
 )
-def test_a_malformed_expiry_date_is_refused_and_nothing_changes(client, bad):
+def test_a_malformed_expiry_date_is_refused_and_nothing_changes(client, conn, secret_key, bad):
     created = _new_indexer(client, expires_on="2028-01-03").json()["indexer"]
 
     resp = client.put(f"/api/engine/indexers/{created['id']}", json={"expires_on": bad})
 
     assert resp.status_code == 422
-    assert client.get("/api/engine/indexers").json()["indexers"][0]["expires_on"] == "2028-01-03"
+    stored = config_store.get_indexer(conn, secret_key, created["id"])
+    assert stored["expires_on"] == "2028-01-03"
 
 
 def test_a_daily_limit_can_be_cleared_with_null(client):
@@ -203,75 +198,19 @@ def test_moving_an_indexer_or_adding_one_needs_a_recent_password_check(client, n
     assert no_reauth.put(url, json=same).status_code == 200
 
 
-def test_an_indexer_can_be_removed_once(client):
+def test_an_indexer_can_be_removed_once(client, conn, secret_key):
     indexer_id = _new_indexer(client).json()["indexer"]["id"]
     url = f"/api/engine/indexers/{indexer_id}"
     assert client.delete(url).status_code == 200
-    assert client.get("/api/engine/indexers").json()["indexers"] == []
+    assert config_store.list_indexers(conn, secret_key) == []
     assert client.delete(url).status_code == 404
     assert client.put(url, json={"priority": 3}).status_code == 404
 
 
-def test_the_indexer_test_uses_the_stored_key_and_never_returns_it(client, monkeypatch):
-    seen = {}
-
-    def fake(config, categories, **_):
-        seen.update(key=config.api_key, url=config.base_url, categories=categories)
-        return IndexerCheck(True, "The indexer answered a test search and accepted the key.")
-
-    monkeypatch.setattr(indexer_check, "check_indexer", fake)
-    indexer_id = _new_indexer(client, categories=[5040]).json()["indexer"]["id"]
-    resp = client.post(f"/api/engine/indexers/{indexer_id}/test")
-    assert resp.json()["ok"] is True
-    assert seen == {"key": KEY, "url": "https://idx.example", "categories": [5040]}
-    assert KEY not in resp.text
-
-
-@pytest.mark.parametrize("noted", [True, False])
-def test_the_indexer_test_reaches_an_inside_address_only_for_an_inside_indexer(
-    client, conn, monkeypatch, noted
-):
-    asked = []
-
-    def dispatch(caller, method, url, **kwargs):
-        asked.append(url)
-        answer = requests.Response()
-        answer.status_code = 200
-        answer.raw = io.BytesIO(b"<caps><searching/></caps>")
-        answer.close = MagicMock()
-        return answer
-
-    monkeypatch.setattr(_core, "_dispatch", dispatch)
-    indexer_id = _new_indexer(client, base_url="http://10.0.0.5:9117").json()["indexer"]["id"]
-    conn.execute("UPDATE engine_indexers SET inside_address = ?", (noted,))
-    conn.commit()
-    client.post(f"/api/engine/indexers/{indexer_id}/test")
-    assert bool(asked) is noted
-
-
-def test_a_failed_indexer_test_reports_the_message_with_ok_false(client, monkeypatch):
-    monkeypatch.setattr(
-        indexer_check, "check_indexer", lambda *a, **_: IndexerCheck(False, "The key was refused.")
-    )
-    indexer_id = _new_indexer(client).json()["indexer"]["id"]
-    body = client.post(f"/api/engine/indexers/{indexer_id}/test").json()
-    assert (body["ok"], body["message"]) == (False, "The key was refused.")
-    assert client.post("/api/engine/indexers/999/test").status_code == 404
-
-
-def test_an_indexer_test_with_a_key_sealed_under_another_secret_asks_for_it_again(client, conn):
-    config_store.add_indexer(
-        conn,
-        OTHER_SECRET,
-        name="Old",
-        base_url="https://old.example",
-        api_key=KEY,
-        now=NOW,
-    )
-    resp = client.post("/api/engine/indexers/1/test")
-    assert resp.status_code == 200
-    assert resp.json()["ok"] is False
-    assert "enter it again" in resp.json()["message"]
+def test_an_indexer_is_saved_while_the_stand_in_engine_runs(app_factory, authed_client, conn):
+    stand_in = FakeEngine(now=datetime(2026, 1, 1, tzinfo=UTC))
+    app = app_factory(engine_indexers.router, conn=conn, state_extras={"engine": stand_in})
+    assert _new_indexer(authed_client(app, conn, with_reauth=True)).status_code == 201
 
 
 # --- download clients ---
@@ -322,34 +261,31 @@ def test_a_new_address_or_password_for_a_client_needs_a_recent_password_check(cl
     assert _new_client(no_reauth).status_code == 403
 
 
-def _keeping(monkeypatch, days):
-    monkeypatch.setattr(nzbget, "NzbgetClient", lambda config: StubNzbget(keep_history=days))
-
-
-def test_a_client_cannot_be_added_enabled_while_nzbget_keeps_no_history(client, monkeypatch):
-    _keeping(monkeypatch, 0)
-    resp = _new_client(client)
-    assert resp.status_code == 422
-    assert "KeepHistory" in resp.json()["message"]
-    assert client.get("/api/engine/clients").json()["clients"] == []
-    assert _new_client(client, enabled=False).status_code == 201
-
-
-def test_a_client_cannot_be_enabled_later_while_nzbget_keeps_no_history(client, monkeypatch):
-    _keeping(monkeypatch, 0)
-    client_id = _new_client(client, enabled=False).json()["client"]["id"]
-    url = f"/api/engine/clients/{client_id}"
-    assert client.put(url, json={"enabled": True}).status_code == 422
-    assert client.get("/api/engine/clients").json()["clients"][0]["enabled"] is False
-    _keeping(monkeypatch, 7)
-    assert client.put(url, json={"enabled": True}).status_code == 200
-
-
-def test_a_client_that_cannot_be_asked_is_saved_as_before(client, monkeypatch):
-    stub = StubNzbget()
-    stub.broken["keep_history"] = DownloadClientError("connection refused")
-    monkeypatch.setattr(nzbget, "NzbgetClient", lambda config: stub)
+def test_a_client_is_saved_though_nzbget_keeps_no_history_so_the_page_can_say_so(
+    client, monkeypatch
+):
+    monkeypatch.setattr(nzbget, "NzbgetClient", lambda config: StubNzbget(keep_history=0))
     assert _new_client(client).status_code == 201
+    assert client.get("/api/engine/clients").json()["clients"][0]["enabled"] is True
+
+
+@pytest.mark.parametrize(
+    ("change", "kept"),
+    [
+        (lambda client, url: client.put(url, json={"url": "http://other.lan:6789"}), False),
+        (lambda client, url: client.put(url, json={"username": "someone"}), True),
+        (lambda client, url: client.put(url, json={"priority_user": 10}), True),
+        (lambda client, url: client.delete(url), False),
+    ],
+)
+def test_what_a_check_kept_of_nzbget_is_dropped_with_its_address(client, conn, change, kept):
+    client_id = _new_client(client).json()["client"]["id"]
+    key = f"client_seen:{client_id}"
+    conn.execute("INSERT INTO engine_meta (key, value) VALUES (?, '{}')", (key,))
+    conn.commit()
+    assert change(client, f"/api/engine/clients/{client_id}").status_code == 200
+    row = conn.execute("SELECT 1 FROM engine_meta WHERE key = ?", (key,)).fetchone()
+    assert (row is not None) is kept
 
 
 def test_a_client_can_be_removed_with_its_path_mappings(client, conn):

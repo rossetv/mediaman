@@ -82,7 +82,7 @@ const scenarios = {
       percent: ['movie-512', 'movie-501', 'movie-503', 'tv-601', 'movie-508:better'].map((k) => D.pill(find('admin', k), null, { percent: true }).text),
       percentOnHold: D.pill(find('admin', 'movie-512'), 'client', { percent: true }).text,
       noPercent: D.pill({ ...find('admin', 'movie-512'), percent: null }, null, { percent: true }).text,
-      outage: Object.fromEntries(['off', 'starting', 'engine', 'client', 'paused', 'unreached'].map((c) => [c, D.outage(c, true, NOW - 2 * 60000)])),
+      outage: Object.fromEntries(['off', 'starting', 'engine', 'client', 'news_server', 'paused', 'unreached'].map((c) => [c, D.outage(c, true, NOW - 2 * 60000)])),
       viewerOutage: D.outage('unavailable', false, NOW),
     };
   },

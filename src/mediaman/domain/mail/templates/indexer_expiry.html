@@ -1,8 +1,8 @@
 {%- import "_mail_base.html" as m -%}
-{%- set title = "An indexer expires soon" if indexers|length == 1 else "Some indexers expire soon" -%}
+{%- set one = indexers|length == 1 -%}
 {{ m.head(title) }}
 <body class="bg" style="margin:0;padding:0;background:#f2f2f4">
-{{ m.pre(indexers[0].name ~ " expires " ~ indexers[0].when ~ ", on " ~ indexers[0].date ~ ".") }}
+{{ m.pre(preview) }}
 <table role="presentation" class="bg" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f2f2f4" style="background:#f2f2f4"><tr><td class="wrap" align="center" style="padding:16px 12px 40px">
 <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;border-collapse:separate;{{ m.ff }}">
 {{ m.brand("",site) }}
@@ -10,17 +10,16 @@
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="table-layout:fixed">
 <tr><td class="pad" style="padding:32px 32px 36px;{{ m.ff }};{{ m.wrap }}">
 <div class="t1 h1" style="font-size:32px;font-weight:700;letter-spacing:-.7px;line-height:1.12;color:#1d1d1f">{{ title }}</div>
+<div class="t2" style="margin-top:14px;font-size:16px;line-height:1.55;color:#4a4a50">Renew {{ "it on their site" if one else "them on their sites" }} to keep finding films and shows there. {% if site %}Then press the button{{ "" if one else " for each" }}, so mediaman knows.{% else %}Then type the new date in mediaman, under Settings, Downloading.{% endif %}</div>
 {%- for i in indexers %}
-<div class="t2" style="margin-top:14px;font-size:16px;line-height:1.55;color:#4a4a50;{{ m.wrap }}"><b class="t1" style="color:#1d1d1f">{{ i.name }}</b> expires {{ i.when }}, on <b class="t1" style="color:#1d1d1f">{{ i.date }}</b>.</div>
-{%- endfor %}
-<div class="t2" style="margin-top:14px;font-size:16px;line-height:1.55;color:#4a4a50">Renew with the indexer to keep searching it, then type the new date in mediaman’s settings.</div>
-{%- if url %}
-<div style="margin-top:28px">{{ m.btn(url,"Open indexer settings",140) }}</div>
-{%- else %}
-<div class="t2" style="margin-top:24px;font-size:14px;line-height:1.5;color:#5f5f66">You’ll find it in Settings, under Indexers.</div>
+<div class="t1" style="margin-top:28px;font-size:19px;font-weight:600;line-height:1.25;color:#1d1d1f;{{ m.wrap }}">{{ i.name }}</div>
+<div class="t2" style="margin-top:8px;font-size:15px;line-height:1.7;color:#4a4a50"><b class="warn" style="background:#fff3dc;border-radius:6px;padding:2px 7px;color:#7a4a00">{{ i.left }}</b>&nbsp; Paid until {{ i.date }}</div>
+{%- if i.url %}
+<div style="margin-top:14px">{{ m.btn(i.url,"I’ve renewed it") }}</div>
 {%- endif %}
+{%- endfor %}
 </td></tr></table>
 </td></tr>
-{{ m.foot("You get this because you are an admin of this mediaman.") }}
+{{ m.foot("You look after this mediaman, so it writes to you 30, 14 and 7 days before an indexer runs out.") }}
 </table></td></tr></table>
 </body></html>

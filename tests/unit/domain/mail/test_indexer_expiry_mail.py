@@ -92,28 +92,68 @@ def test_each_mark_is_mailed_once_and_not_again_after_a_restart(conn, db_path, m
         restarted.close()
 
     for mark, mail in zip((30, 14, 7), mailer.sent, strict=True):
-        assert f"in {mark} days" in mail["html"]
+        assert f"{mark} days left" in mail["html"]
     assert _check(conn, _before(0)) == 0
 
 
-def test_the_mail_names_the_indexer_the_date_and_links_to_its_settings(conn, mailer):
-    _indexer(conn, "Tom's <Index>")
+def _link(indexer_id: int) -> str:
+    page = f"%2F%3Fyou%3Dsettings%2Fdownloading%2Findexer-{indexer_id}"
+    return f'href="https://media.example.test/login?next={page}"'
+
+
+def test_the_mail_names_the_indexer_the_date_and_links_to_its_page(conn, mailer):
+    indexer_id = _indexer(conn, "Tom's <Index>")
 
     _check(conn, _before(14))
 
     (mail,) = mailer.sent
     assert mail["to"] == "amy@example.test"
     assert "Tom&#39;s &lt;Index&gt;" in mail["html"] and "<Index>" not in mail["html"]
-    assert "3 Jan 2028" in mail["html"] and "in 14 days" in mail["html"]
-    link = "https://media.example.test/login?next=%2F%3Fyou%3Dsettings%2Findexers"
-    assert link in mail["html"]
+    assert "3 January 2028" in mail["html"] and "14 days left" in mail["html"]
+    assert mail["subject"] == "Tom's <Index> runs out in 14 days"
+    assert mail["html"].count("I’ve renewed it") == 1
+    assert _link(indexer_id) in mail["html"]
+
+
+def test_each_indexer_of_one_mail_has_a_button_to_its_own_page(conn, mailer):
+    ids = [_indexer(conn, "First"), _indexer(conn, "Second", expires=EXPIRES + timedelta(days=7))]
+
+    _check(conn, _before(7))
+
+    (mail,) = mailer.sent
+    assert mail["subject"] == "Two indexers run out soon"
+    assert mail["html"].count("I’ve renewed it") == 2
+    assert [_link(i) in mail["html"] for i in ids] == [True, True]
+
+
+@pytest.mark.parametrize(("days", "when"), [(0, "today"), (1, "tomorrow")])
+def test_the_last_two_days_are_named(conn, mailer, days, when):
+    _indexer(conn)
+
+    _check(conn, _before(days))
+
+    (mail,) = mailer.sent
+    assert f"Runs out {when}" in mail["html"]
+    assert mail["subject"] == f"Example runs out {when}"
+
+
+def test_with_no_address_set_the_mail_says_where_to_go_and_has_no_button(conn, mailer):
+    conn.execute("DELETE FROM settings WHERE key = 'base_url'")
+    conn.commit()
+    _indexer(conn)
+
+    _check(conn, _before(14))
+
+    (mail,) = mailer.sent
+    assert "Settings, Downloading" in mail["html"]
+    assert "I’ve renewed it" not in mail["html"] and "/login" not in mail["html"]
 
 
 def test_marks_missed_while_off_are_one_mail_with_the_true_days_left(conn, mailer):
     _indexer(conn)
 
     assert _check(conn, _before(10)) == 1
-    assert "in 10 days" in mailer.sent[0]["html"]
+    assert "10 days left" in mailer.sent[0]["html"]
     assert _check(conn, _before(9)) == 0
     assert _check(conn, _before(7)) == 1
 
@@ -282,7 +322,7 @@ def test_indexers_due_the_same_day_share_one_mail(conn, mailer):
 
     html = mailer.sent[0]["html"]
     assert "First" in html and "Second" in html
-    assert "in 7 days" in html and "in 14 days" in html
+    assert "7 days left" in html and "14 days left" in html
 
 
 def test_days_are_counted_in_the_time_zone_of_the_daily_jobs(conn):

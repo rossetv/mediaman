@@ -2069,3 +2069,7 @@ def test_a_play_several_watch_is_named_as_theirs_together_and_joined_as_one() ->
         _EPISODE + " · wes and 2 others’",
     ]
     assert out["barApart"] == "wes and 2 others’ · on Living room"
+
+
+def test_back_puts_away_a_question_over_the_remote_and_leaves_the_pages_own_alone() -> None:
+    assert _run("backOverAQuestion") == {"shut": True, "open": False}

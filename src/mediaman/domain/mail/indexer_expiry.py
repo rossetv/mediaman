@@ -17,8 +17,11 @@ from mediaman.shared.time import now_utc
 
 logger = logging.getLogger(__name__)
 
-#: Settings' Indexers section, through sign-in for an admin signed out.
-_INDEXER_SETTINGS = "/login?next=" + quote("/?you=settings/indexers", safe="")
+
+def _indexer_page(indexer_id: int) -> str:
+    """The indexer's own page in Settings, through sign-in for an admin signed out. Opening it
+    changes nothing."""
+    return "/login?next=" + quote(f"/?you=settings/downloading/indexer-{indexer_id}", safe="")
 
 
 def local_today(conn: sqlite3.Connection, now: datetime | None = None) -> date:
@@ -35,8 +38,12 @@ def _when(days: int) -> str:
     return {0: "today", 1: "tomorrow"}.get(days, f"in {days} days")
 
 
+def _left(days: int) -> str:
+    return {0: "Runs out today", 1: "Runs out tomorrow"}.get(days, f"{days} days left")
+
+
+# The engine is imported where it is used: an app with the engine off loads none of it.
 def _sent_key(to: str, indexer_id: int, expires_on: str) -> str:
-    # The engine's modules are imported where used: with downloads off none is loaded.
     from mediaman.domain.engine.config_store import EXPIRY_SENT_PREFIX
 
     return f"{EXPIRY_SENT_PREFIX}{indexer_id}:{expires_on}:{to.lower()}"
@@ -72,7 +79,7 @@ def mail_expiring_indexers(
     """One mail to every admin with an address for the indexers that have reached a mark not yet
     mailed to them; returns how many the provider took. Marks passed while nothing ran are one
     mail. The next check tries again for an admin whose mail was not taken."""
-    # With downloads off there is no Indexers section to act on.
+    # With downloads off there is no Downloading page to act on.
     if engine_mode() == "off":
         return 0
     from mediaman.domain.engine.config_store import EXPIRY_MARKS
@@ -104,22 +111,26 @@ def mail_expiring_indexers(
         theirs = [d for d in due if not _had(conn, to, d[0]["id"], d[0]["expires_on"], d[1])]
         if not theirs:
             continue
+        shown = [
+            {
+                "name": row["name"],
+                "date": f"{expires.day} {expires:%B %Y}",
+                "left": _left(days),
+                "url": f"{site}{_indexer_page(row['id'])}" if site else "",
+            }
+            for row, _, expires, days in theirs
+        ]
+        if len(theirs) == 1:
+            row, _, _, days = theirs[0]
+            title = f"{row['name']} runs out soon"
+            subject = f"{row['name']} runs out {_when(days)}"
+            preview = f"{shown[0]['left']}. Paid until {shown[0]['date']}."
+        else:
+            count = {2: "Two", 3: "Three"}.get(len(theirs), str(len(theirs)))
+            title = subject = f"{count} indexers run out soon"
+            preview = ", ".join(f"{row['name']} {_when(days)}" for row, _, _, days in theirs) + "."
         html = mail_template("indexer_expiry.html").render(
-            indexers=[
-                {
-                    "name": row["name"],
-                    "date": f"{expires.day} {expires:%b %Y}",
-                    "when": _when(days),
-                }
-                for row, _, expires, days in theirs
-            ],
-            url=f"{site}{_INDEXER_SETTINGS}" if site else "",
-            site=site,
-        )
-        subject = (
-            "A mediaman indexer expires soon"
-            if len(theirs) == 1
-            else f"{len(theirs)} mediaman indexers expire soon"
+            title=title, preview=preview, indexers=shown, site=site
         )
         if send_logged(mailer, to, subject, html, "indexer_expiry"):
             sent += 1

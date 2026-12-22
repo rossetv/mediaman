@@ -29,10 +29,10 @@ Gap = Literal["indexer", "indexer_off", "client", "client_off", "tmdb"]
 
 #: What each gap is, and the section of Settings that puts it right.
 _LACKS: dict[Gap, tuple[str, str]] = {
-    "indexer": ("no indexer is set up", "Indexers"),
-    "indexer_off": ("no indexer is switched on", "Indexers"),
-    "client": ("no download client is set up", "Download clients"),
-    "client_off": ("the download client is switched off", "Download clients"),
+    "indexer": ("no indexer is set up", "Downloading"),
+    "indexer_off": ("no indexer is switched on", "Downloading"),
+    "client": ("no download client is set up", "Downloading"),
+    "client_off": ("the download client is switched off", "Downloading"),
     "tmdb": ("no TMDB key is saved", "Integrations"),
 }
 

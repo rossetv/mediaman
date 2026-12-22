@@ -1,0 +1,144 @@
+// Runs what is said of downloading outside its section (the entry in the list, Overview's line and
+// tiles) with the page's own read and words against the small fake DOM, and prints one scenario's
+// outcome as JSON. Usage: node settings_downloading_summary_harness.js <scenario>
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const { makeDocument, build, settle } = require('./fake_dom.js');
+
+const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
+
+const problem = (code, level, about, more) => ({ code, level, about, at: 'get', id: null, name: null, kinds: [], worked: true,
+  since: null, until: null, what: null, path: null, days: null, text: 'Something is wrong.', ...more });
+const indexer = (id, state, more) => ({ id, name: 'Indexer ' + id, base_url: 'https://indexer.example', enabled: true, state,
+  expires_on: null, expires_in: null, searched_at: null, until: null, ...more });
+const client = (state) => ({ id: 1, url: 'http://nzbget.example:6789', enabled: true, state });
+const read = (state, problems, more) => ({ ok: true, state, mode: 'on', now: '2026-01-10T12:00:00+00:00', problems,
+  indexers: [indexer(1, 'ok')], nzbget: client('ok'), ...more });
+
+const expiring = problem('indexer_expiring', 'warn', 'indexer', { at: 'find', id: 1, name: 'Indexer 1', days: 12 });
+const down = problem('nzbget_down', 'stop', 'nzbget');
+const refused = problem('indexer_key', 'stop', 'indexer', { at: 'find', id: 1, name: 'Indexer 1' });
+const spent = problem('indexer_used_up', 'stop', 'indexer', { at: 'find', id: 1, name: 'Indexer 1', what: 'searches' });
+const unconnected = problem('no_nzbget', 'setup', 'nzbget');
+const flaky = problem('indexer_down', 'wait', 'indexer', { at: 'find', id: 2, name: 'Indexer 2' });
+
+const VERDICTS = {
+  ready: read('ready', [flaky], { indexers: [indexer(1, 'ok'), indexer(2, 'indexer_down')] }),
+  stopped: read('stop', [down, expiring], { nzbget: client('nzbget_down'), indexers: [indexer(1, 'indexer_expiring', { expires_in: 12 })] }),
+  running_out: read('care', [expiring], { indexers: [indexer(1, 'indexer_expiring', { expires_in: 12 }), indexer(2, 'ok')] }),
+  refused: read('stop', [refused], { indexers: [indexer(1, 'indexer_key')] }),
+  used_up: read('stop', [spent], { indexers: [indexer(1, 'indexer_used_up')] }),
+  setting_up: read('setup', [unconnected], { nzbget: null, indexers: [] }),
+  rehearsing: read('trial', [down], { mode: 'shadow' }),
+};
+
+function page(answer, card) {
+  const doc = makeDocument();
+  doc.body.appendChild(build(doc, ['div', {},
+    ['a', { class: 'stx-link', 'data-sec': 'downloading' }, ['span', { class: 'stx-link__sub' }, 'Indexers and NZBGet'],
+      ['svg', { class: 'stx-link__chev' }]],
+    ['a', { 'data-ov-downloading': '', hidden: '' }, ['span', { class: 'ov-alert__i' }], ['span', { 'data-title': '' }],
+      ['span', { 'data-sub': '' }]],
+    ['section', { 'data-setup-checklist': '' }],
+    ['li', { 'data-ov-service': 'nzbget' }]]));
+  doc.dispatchEvent = (e) => (doc.listeners[e.type] || []).forEach((fn) => fn(e));
+  const shown = doc.querySelector('[data-setup-checklist]');
+  shown.hidden = !card;
+  const gets = [];
+  const stood = {};
+  const ctx = {
+    document: doc, console, Promise, URL,
+    CustomEvent: class { constructor(type) { this.type = type; } },
+    matchMedia: () => ({ matches: false }),
+    setTimeout: () => 0, clearTimeout() {},
+    MM: {
+      you: { shown: () => true },
+      api: { get: (url) => { gets.push(url); const got = answer(); return got ? Promise.resolve(got) : Promise.reject({ status: 500 }); } },
+      settings: { integrations: { stand: (service, name, tone, word) => { stood[service] = tone && [name, tone, word]; } } },
+    },
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  ['core/dom.js', 'settings/views.js', 'settings/downloading/words.js', 'settings/downloading/core.js',
+    'settings/downloading/summary.js'].forEach((file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx));
+  const row = doc.querySelector('[data-ov-downloading]');
+  row.hidden = true;
+  return {
+    gets, stood,
+    card: (p, data) => ctx.MM.settings.downloadingWords.problem(p, data).lead[0],
+    open: async (view) => { doc.dispatchEvent({ type: 'mm:you-shown', detail: { group: 'settings', view } }); await settle(); },
+    entry: () => {
+      const sub = doc.querySelector('.stx-link__sub');
+      const badge = doc.querySelector('.stx-badge');
+      return [sub.textContent, sub.classList.contains('is-bad'), badge ? badge.textContent : null];
+    },
+    line: () => (row.hidden ? null
+      : [row.querySelector('[data-title]').textContent, row.querySelector('[data-sub]').textContent,
+        row.querySelector('.ov-alert__i').className.split(' ').pop()]),
+  };
+}
+
+const scenarios = {
+  async verdicts() {
+    const out = {};
+    for (const [name, data] of Object.entries(VERDICTS)) {
+      const p = page(() => data);
+      await p.open('settings');
+      out[name] = { entry: p.entry(), line: p.line(), tiles: p.stood };
+    }
+    return out;
+  },
+
+  // Where nothing can be downloaded, whatever the words: [the card's colour, whether the entry is
+  // drawn as stopped, the line's mark, the Indexers tile's colour].
+  async nothingDownloads() {
+    const dead = (code, level, kinds) => problem(code, level, 'folder', { at: 'file', kinds });
+    const cases = {
+      mixed: read('stop', [dead('folder_missing', 'stop', ['movie']), dead('folder_slow', 'warn', ['tv'])]),
+      slow: read('stop', [dead('folder_slow', 'stop', ['movie', 'tv'])]),
+      used_up: VERDICTS.used_up,
+    };
+    const out = {};
+    for (const [name, data] of Object.entries(cases)) {
+      const p = page(() => data);
+      await p.open('settings');
+      out[name] = [p.card(data.problems[0], data), p.entry()[1], p.line()[2], p.stood.indexers[1]];
+    }
+    return out;
+  },
+
+  // Overview's line beside the setup card, which has a row for a client or an indexer missing.
+  async besideTheSetupCard() {
+    const out = {};
+    for (const [name, data, card] of [['onIt', VERDICTS.setting_up, true], ['cardGone', VERDICTS.setting_up, false],
+      ['notOnIt', VERDICTS.stopped, true]]) {
+      const p = page(() => data, card);
+      await p.open('settings/overview');
+      out[name] = !!p.line();
+    }
+    return out;
+  },
+
+  // When it reads: as the list or Overview is shown, once from another section, never for
+  // Downloading, which reads for itself.
+  async reads() {
+    const p = page(() => VERDICTS.ready);
+    const counts = [];
+    for (const view of ['settings/downloading', 'settings/general', 'settings/tvs', 'settings', 'settings/overview']) {
+      await p.open(view);
+      counts.push(p.gets.length);
+    }
+    return counts;
+  },
+
+  async unread() {
+    const p = page(() => null);
+    const before = { ...p.stood };
+    await p.open('settings');
+    return { before, after: p.stood, entry: p.entry(), line: p.line() };
+  },
+};
+
+scenarios[process.argv[2]]().then((got) => process.stdout.write(JSON.stringify(got)));

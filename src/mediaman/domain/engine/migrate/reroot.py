@@ -223,7 +223,7 @@ def _refuse_overlaps(paths: list[str]) -> None:
             if a.startswith(b) or b.startswith(a):
                 raise RootMapRefused(
                     f"Root folders {path} and {other} would be the same folder or one inside"
-                    " the other. Remove the one not used in Quality & Files first."
+                    " the other. Remove the one not used in Settings, Quality & Files first."
                 )
 
 

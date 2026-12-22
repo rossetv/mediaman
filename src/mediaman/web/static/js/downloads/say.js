@@ -381,6 +381,9 @@
       return out('The download program is paused.', '', false, { href: '/settings#setg-downloading', text: 'Settings' });
     }
     if (code === 'client') return out('Nothing is moving', 'The download program isn’t answering.', true);
+    if (code === 'news_server') {
+      return out('Nothing is moving', 'NZBGet gets nothing from its news server.', false, { href: '/settings#setg-downloading', text: 'Settings' });
+    }
     return out('Nothing is moving', 'mediaman’s downloader isn’t answering.', true);
   };
 })();

@@ -1,0 +1,108 @@
+/* Settings, Downloading: the views of one indexer, NZBGet and one library. Each starts with its
+   own answer, then its cards of fields. */
+.setg-pg .dlgf .setg-block-hd h2 { line-height: 1.15; }
+
+/* The view's own answer */
+.dlgf-own { margin-bottom: 14px; border: 1px solid var(--hair); }
+.dlgf-own[hidden] { display: none; }
+.dlgf-own .dlg-now__in { padding: 13px 16px; }
+.dlgf-own .dlg-now__t { font: 600 15px/1.35 var(--font-text); letter-spacing: -.01em; }
+.dlgf-own p:not(.fld-sub), .dlgf-own p + p:not(.fld-sub) { max-width: 72ch; margin-top: 3px; font-size: 14px; }
+.dlgf-own .dlg-acts { margin-top: 12px; }
+.dlgf-line { display: flex; align-items: center; gap: 12px; }
+.dlgf-line.is-top { align-items: flex-start; }
+.dlgf-line.is-top > .conn-dot { margin-top: 6px; }
+.dlgf-line__t { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.dlgf-line > .btn-spinner { flex: none; width: 14px; height: 14px; margin: 0 -3px; }
+.dlgf-line [data-side]:empty { display: none; }
+
+/* The cards and their fields */
+.setg-pg .dlgf [data-cards] > * + .setg-card, .setg-pg .dlgf [data-cards] > .setg-card + * { margin-top: 14px; }
+.setg-pg .dlgf [data-second] > .setg-card { margin-bottom: 14px; }
+.setg-pg .dlgf .setg-card-hd { padding: 14px 0 10px; }
+.setg-pg .dlgf .setg-card-hd h3 { line-height: 1.3; }
+.setg-pg .dlgf .setg-card-bd--pad { padding: 14px 0 16px; }
+.setg-pg .dlgf .fld-sub { font-size: 13px; overflow-wrap: anywhere; }
+.setg-pg .dlgf .fld-sub[hidden] { display: none; }
+.setg-pg .dlgf .setg-refused { margin-top: 6px; }
+.dlgf-flds { display: grid; gap: 14px; }
+.setg-pg .dlgf-flds :is(.inp, .inp-wrap) { width: 100%; max-width: none; }
+.setg-pg .dlgf-flds .inp { min-height: 40px; }
+@container (min-width: 600px) {
+  .dlgf-flds { grid-template-columns: 1fr 1fr; align-items: start; gap: 16px; }
+  .dlgf-flds--lead > :first-child { grid-column: 1 / -1; }
+}
+.setg-pg .dlgf-fold { margin-top: 8px; margin-bottom: -8px; }
+.setg-pg .dlgf-fold > summary { color: var(--t2); }
+.setg-pg .dlgf-fold > div { padding: 6px 0 14px; }
+.dlgf-lk { padding: 0; font: inherit; color: var(--accent-text); }
+
+/* Paid until and the daily limits */
+.dlgf-date { display: flex; align-items: center; gap: 6px; }
+.setg-pg .dlgf-date__in { width: 200px; min-width: 0; max-width: 100%; min-height: 40px; font-size: 15px; }
+.dlgf-date:focus { outline: none; }
+.setg-pg .dlgf-flds .dlgf-date__in { width: 100%; }
+.setg-pg .dlgf .thresh-field .dlgf-limit { width: 104px; max-width: 104px; }
+.dlgf-use .setg-row-sub > span { font-variant-numeric: tabular-nums; }
+.dlgf-meter { display: block; width: 100%; max-width: 260px; margin-top: 8px; border-radius: var(--r-pill); background: var(--s4); }
+.dlgf-meter::-webkit-progress-bar { background: var(--s4); border-radius: var(--r-pill); }
+.dlgf-meter::-webkit-progress-value { background: var(--t2); }
+.dlgf-meter.is-full::-webkit-progress-value { background: var(--warning); }
+.dlgf-meter::-moz-progress-bar { background: var(--t2); }
+.dlgf-meter.is-full::-moz-progress-bar { background: var(--warning); }
+.setg-pg .dlgf .setg-fold > .setg-fold-inner > .setg-row:first-child { border-top: 1px solid var(--hair); }
+.dlgf-turn .aio-seg { min-width: 220px; }
+
+/* Buttons under the cards */
+.setg-pg .dlgf .dlgf-remove { margin-top: 14px; }
+.setg-pg .dlgf .dlgf-end { justify-content: flex-end; }
+.setg-pg .dlgf-why { margin-top: 10px; text-align: right; }
+
+/* NZBGet: a second one, and folders with two names */
+.dlgf-two { display: flex; gap: 8px; }
+.setg-pg .dlgf-spare .setg-row { border-top: 0; }
+.setg-pg .dlgf .dlgf-folders { margin-top: 14px; }
+.dlgf-folders .yo-row { min-height: 60px; }
+.dlgf-count { flex: none; font-size: 14px; color: var(--t3); }
+
+/* A library */
+.dlgf-any, .dlgf-copy code { overflow-wrap: anywhere; }
+.dlgf-copy code { display: block; margin-top: 2px; font: 13px/1.45 'SF Mono', Menlo, Consolas, monospace; color: var(--t1); }
+.setg-pg .dlgf-copy .btn-test { min-width: 64px; }
+.dlgf-other > summary { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 0; list-style: none; cursor: pointer; border-radius: var(--r-sm); }
+.dlgf-other > summary::-webkit-details-marker { display: none; }
+.dlgf-other > summary > .ico { flex: none; font-size: 11px; color: var(--t4); transition: transform var(--dur) var(--ease-out); }
+.dlgf-other[open] > summary > .ico { transform: rotate(180deg); }
+.dlgf-other[open] > :not(summary) { animation: fade-in var(--dur) var(--ease-out); }
+.dlgf-other__t { flex: 1; min-width: 0; font-size: 15px; }
+.dlgf-other__t b { font-weight: 400; }
+.dlgf-other__t small { display: block; margin-top: 2px; font-size: 12.5px; line-height: 1.4; color: var(--t3); }
+.dlgf-pad { padding: 4px 0 14px; }
+
+/* A row just added */
+.yo-row.is-new { animation: dlgf-new calc(var(--dur-slow) * 6) var(--ease-out); }
+@keyframes dlgf-new { from { background-color: var(--rgba-accent-bg-hover); } }
+
+@media (max-width: 699.98px), (pointer: coarse) {
+  .setg-pg .dlgf-flds .inp, .setg-pg .dlgf-date__in { min-height: 44px; }
+  .setg-pg .dlgf-flds .inp-secret .inp-saved { min-height: 44px; }
+  .dlgf-lk { position: relative; }
+  .dlgf-lk::before { content: ""; position: absolute; inset: -12px -6px; }
+}
+@media (max-width: 699.98px) {
+  .dlgf-own .dlg-acts .btn, .dlgf-end .btn { flex: 1 1 auto; }
+}
+@media (max-width: 999.98px) {
+  .setg-pg .dlgf .setg-block-hd:not(:has(> .sub)) { display: none; }
+}
+@container (max-width: 480px) {
+  .dlgf-line { align-items: flex-start; }
+  .dlgf-line > .conn-dot { margin-top: 6px; }
+  .dlgf-line [data-side] { align-self: center; }
+  .setg-pg .dlgf-date__in { width: 158px; }
+  .setg-pg .dlgf .setg-row.dlgf-paid, .setg-pg .dlgf .setg-row.dlgf-turn, .setg-pg .dlgf-spare .setg-row { flex-direction: column; align-items: stretch; gap: 10px; padding: 12px 0; }
+  .setg-pg .dlgf .setg-row.dlgf-paid > *, .setg-pg .dlgf .setg-row.dlgf-turn > *, .setg-pg .dlgf-spare .setg-row > * { flex: none; }
+}
+@media (forced-colors: active) {
+  .dlgf-own, .dlgf-folders { border: 1px solid CanvasText; }
+}
