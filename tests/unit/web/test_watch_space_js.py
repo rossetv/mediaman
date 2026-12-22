@@ -396,6 +396,18 @@ def test_a_title_already_deleted_leaves_the_list_and_is_no_error():
     assert out["rows"] == ["Windward"]
 
 
+def test_a_title_no_longer_in_the_library_leaves_the_list_and_is_no_error():
+    out = _run("deleteNoLongerThere")
+    assert out["toasts"] == ["Sundial is no longer in the library."]
+    assert out["rows"] == ["Windward"]
+    # of several seasons only one may be gone: the server's list says whether the show stays
+    out = _run("deleteShowNoLongerThere")
+    assert out["toasts"] == [
+        "Part or all of Dockside is no longer in the library. Nothing was deleted."
+    ]
+    assert out["rows"] == ["Dockside"]
+
+
 def test_a_title_being_deleted_is_said_to_be_and_its_row_is_left():
     out = _run("deleteBeingDeleted")
     assert out["toasts"] == ["Sundial is being deleted."]
@@ -412,6 +424,11 @@ def test_a_delete_cut_short_says_what_went_and_stays_and_keeps_the_row():
     (said,) = out["toasts"]
     assert said.startswith("Sundial: 1 of 2 files were deleted")
     assert (out["rows"], out["dimmed"]) == (["Sundial", "Windward"], 0)
+
+
+def test_a_title_cut_short_stays_listed_though_it_is_no_longer_among_the_heaviest():
+    # the message says to press Delete again, so there has to be a row to press it on
+    assert _run("deleteCutShortAndOutgrown")["rows"] == ["Sundial", "Windward"]
 
 
 def test_a_refused_delete_says_the_server_s_reason():

@@ -684,6 +684,17 @@ class TestReclaimable:
 
 
 class TestHeaviest:
+    def test_a_title_asked_after_is_listed_though_it_is_not_among_the_heaviest(
+        self, get, conn, world
+    ):
+        _film(conn, world, "huge", 60)
+        _film(conn, world, "big", 40)
+        _film(conn, world, "small", 5)
+
+        body = get("/api/dashboard/heaviest?kind=movie&limit=1&also=small&also=huge&also=gone")
+
+        assert [i["media_item_id"] for i in body["items"]] == ["huge", "small"]
+
     def test_the_titles_of_a_kind_come_heaviest_first_each_tagged(self, get, conn, world):
         _film(conn, world, "small", 5)
         _film(conn, world, "kept", 40)

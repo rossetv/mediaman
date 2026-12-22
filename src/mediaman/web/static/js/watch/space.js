@@ -61,6 +61,7 @@
   var heavy = {}; // by kind: { state: 'loading' | 'ok' | 'failed', items, titles }
   var heavyGen = 0;
   var parts = {}; // the open kind's heaviest that stay, and that are reclaimable: { stays, room }
+  var undone = {}; // kind: an id of each title a delete did not finish, listed however small it is now
   var partGen = 0;
 
   var isOpen = false;
@@ -450,6 +451,11 @@
     }), busy ? LIVE_MS : IDLE_MS);
   }
 
+  function heavyUrl(k) {
+    return '/api/dashboard/heaviest?kind=' + k + '&limit=' + HEAVIEST +
+      (undone[k] || []).map(function (id) { return '&also=' + encodeURIComponent(id); }).join('');
+  }
+
   /* The heaviest titles of each kind that has any. The old list stands until the new one comes. */
   function loadHeavy(only) {
     if (!stats) return;
@@ -461,7 +467,7 @@
       // A kind with no titles has nothing to ask for: its list is empty, never on its way.
       if (!kind.titles) { heavy[k] = { state: 'ok', items: [], titles: 0 }; return; }
       if (!heavy[k] || heavy[k].state !== 'ok') heavy[k] = { state: 'loading' };
-      MM.api.get('/api/dashboard/heaviest?kind=' + k + '&limit=' + HEAVIEST).then(whenLanded).then(function (data) {
+      MM.api.get(heavyUrl(k)).then(whenLanded).then(function (data) {
         if (gen !== heavyGen) return;
         var before = JSON.stringify(heavy[k].items);
         heavy[k] = { state: 'ok', items: data.items, titles: data.titles };
@@ -482,7 +488,7 @@
     var mine = parts[k] = parts[k] || {};
     ['stays', 'room'].forEach(function (part) {
       if (!mine[part] || mine[part].state !== 'ok') mine[part] = { state: 'loading' };
-      MM.api.get('/api/dashboard/heaviest?kind=' + k + '&limit=' + HEAVIEST + '&part=' + part).then(whenLanded).then(function (data) {
+      MM.api.get(heavyUrl(k) + '&part=' + part).then(whenLanded).then(function (data) {
         if (gen !== partGen) return;
         var before = JSON.stringify(mine[part].items);
         mine[part] = { state: 'ok', items: data.items, titles: data.titles };
@@ -710,9 +716,12 @@
     var more = room > toastRoomNow;
     toastRoomNow = room;
     var box = pane.parentNode;
+    // Read before the room is made: a list scrolled to its end stays there, its last row whole.
+    var atEnd = more && pane.scrollTop > 0 && pane.scrollHeight - pane.clientHeight - pane.scrollTop <= 1;
     if (more) box.classList.add('is-room');
     box.style.setProperty('--space-toast', room + 'px');
     if (more) { void pane.offsetHeight; box.classList.remove('is-room'); }
+    if (atEnd) pane.scrollTop = pane.scrollHeight - pane.clientHeight;
   }
 
   function watchToasts() {
@@ -2254,7 +2263,8 @@
         core.sayDeleted(item.title, data);
       }, function (err) {
         // Of several seasons maybe only one is gone, so there the server’s list says what is left.
-        if (err && err.error === 'already_deleted' && ids.length === 1) {
+        var away = err && (err.error === 'already_deleted' || err.error === 'not_in_library');
+        if (away && ids.length === 1) {
           leave();
           core.sayNotDeleted(item.title, err);
           return;
@@ -2269,14 +2279,18 @@
         if (del && del.isConnected && (backedOut(err) || document.activeElement === document.body)) del.focus({ preventScroll: true });
         if (slot.isConnected && document.activeElement === document.body) slot.querySelector('.space-heavy__row').focus({ preventScroll: true });
         if (backedOut(err)) return;
+        // It may be to delete again, and too small now to be among the heaviest.
+        var rest = ids.filter(function (id) { return gone.indexOf(String(id)) < 0; })[0];
+        if (rest !== undefined) (undone[k] = undone[k] || []).push(rest);
         var why = MM.api.messageOf(err, 'Try again.');
         var part = ids.filter(function (id) { return gone.indexOf(String(id)) >= 0; }).length;
         if (part) {
           core.toast(part === ids.length ? item.title + ' was deleted, but the server then reported a problem. ' + why
             : 'Only part of ' + item.title + ' was deleted: ' + part + ' of ' + plural(ids.length, 'season') + '. ' + why,
             { variant: 'error', duration: 8000 });
-        } else if (err && err.error === 'already_deleted') {
-          core.toast('Part or all of ' + item.title + ' was already deleted. Nothing was deleted now.', { duration: 8000 });
+        } else if (away) {
+          core.toast('Part or all of ' + item.title + (err.error === 'already_deleted'
+            ? ' was already deleted. Nothing was deleted now.' : ' is no longer in the library. Nothing was deleted.'), { duration: 8000 });
         } else core.sayNotDeleted(item.title, err);
         refreshQuietly();
       });
