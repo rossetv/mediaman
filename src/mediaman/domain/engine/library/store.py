@@ -20,6 +20,7 @@ from typing import Any
 
 from mediaman.domain.engine.state import IMPORT_STEPS, own_transaction
 from mediaman.platform.db import write_transaction
+from mediaman.platform.storage import folded
 
 ROOT_KINDS = frozenset({"movie", "tv", "anime"})
 SERIES_TYPES = frozenset({"standard", "anime"})
@@ -221,25 +222,45 @@ def set_title_path(
 
 
 def free_folder(
-    conn: sqlite3.Connection, root_folder_id: int, folder: str, year: int | None, tmdb_id: int
+    conn: sqlite3.Connection,
+    kind: str,
+    root_folder_id: int,
+    folder: str,
+    *,
+    year: int | None,
+    tmdb_id: int,
+    tvdb_id: int | None = None,
 ) -> str:
-    """*folder*, which a new title is to get, with the title's year where another title has that
-    folder already, else with its id: two shows of one name would share their files' names too, and
-    one's could take the place of the other's."""
-    taken = {
-        str(row[0]).casefold()
+    """*folder*, which a new title is to get, with the title's year and then its id where another
+    title, tracked or only in the library, has that folder already: two shows of one name would
+    share their files' names too, and one's could take the place of the other's."""
+    taken = [
+        posixpath.join(row["root"], row["rel"])
         for table in ("engine_series", "engine_movies")
         for row in conn.execute(
-            f"SELECT path FROM {table} WHERE root_folder_id = ? AND path IS NOT NULL",
-            (root_folder_id,),
+            f"SELECT r.path AS root, t.path AS rel FROM {table} t"
+            " JOIN engine_root_folders r ON r.id = t.root_folder_id WHERE t.path IS NOT NULL"
         )
-    }
-    if folder.casefold() not in taken:
-        return folder
+    ]
+    for row in conn.execute("SELECT file_path, tmdb_id, tvdb_id, media_type FROM media_items"):
+        own = (row["media_type"] == "movie") == (kind == "movie") and (
+            row["tmdb_id"] == tmdb_id or (tvdb_id is not None and row["tvdb_id"] == tvdb_id)
+        )
+        if row["file_path"] and not own:
+            taken.append(row["file_path"])
+    # A disk may tell neither letter cases nor accents' spellings apart.
+    held = [folded(posixpath.normpath(path)) + "/" for path in taken]
+    root = conn.execute(
+        "SELECT path FROM engine_root_folders WHERE id = ?", (root_folder_id,)
+    ).fetchone()["path"]
     # Room for what is added, in a name a disk takes.
     base = folder.encode()[:200].decode(errors="ignore").rstrip(" .")
-    dated = f"{base} ({year})"
-    return dated if year and dated.casefold() not in taken else f"{base} (tmdb-{tmdb_id})"
+    dated = [f"{base} ({year})"] if year and not folder.endswith(f"({year})") else []
+    for choice in (folder, *dated):
+        at = folded(posixpath.normpath(posixpath.join(root, choice))) + "/"
+        if not any(path.startswith(at) for path in held):
+            return choice
+    return f"{base} {{tmdb-{tmdb_id}}}"
 
 
 def get_title_path(conn: sqlite3.Connection, kind: str, title_id: int) -> str | None:
@@ -864,6 +885,8 @@ _CONTESTED = (
 #: Why a row that was added only to be shown is flagged: it is no proof of any numbering.
 NOT_PLACED = "a new episode the stored numbering cannot place"
 CLAIMED = "the source lists a new episode at this number that the stored numbering cannot place"
+#: The SQL condition of an episode whose number a person is to settle.
+IN_DOUBT = f"(numbering_review = 1 OR review_reason = '{CLAIMED}')"
 _HELD = "the source lists an episode at this number that the stored numbering cannot place"
 _WAS_HELD = "the source listed an episode at this number that the stored numbering could not place"
 
@@ -1354,8 +1377,8 @@ def episodes_for_review(
     """
     where, params = ("AND series_id = ?", (series_id,)) if series_id is not None else ("", ())
     return conn.execute(
-        "SELECT * FROM engine_episodes WHERE (numbering_review = 1 OR review_reason = ?)"
+        f"SELECT * FROM engine_episodes WHERE {IN_DOUBT}"
         f" AND (file_id IS NOT NULL OR monitored = 1) {where}"
         " ORDER BY series_id, season_number, episode_number, id",
-        (CLAIMED, *params),
+        params,
     ).fetchall()

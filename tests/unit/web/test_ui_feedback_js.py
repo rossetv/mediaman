@@ -188,6 +188,13 @@ def test_errors_that_differ_in_a_number_that_is_not_a_countdown_are_two_toasts()
     assert _run("numbered") == {"count": 2}
 
 
+def test_a_message_stays_as_long_as_it_takes_to_read_and_goes_when_pressed() -> None:
+    out = _run("read")
+    short, long, longest = out["stays"]
+    assert short == 8000 < long < longest == 20000
+    assert (out["kept"], out["gone"]) == (False, True)
+
+
 def test_an_error_shown_three_times_in_one_tick_is_one_toast() -> None:
     assert _run("sameThrice") == {"count": 1, "same": True}
 

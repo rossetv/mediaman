@@ -26,6 +26,7 @@ from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.search.context import load_context
 from mediaman.domain.engine.search.rss import RssLoop
 from mediaman.domain.engine.search.runner import SearchRunner
+from tests.helpers.factories import insert_media_item
 
 NOW = datetime(2026, 7, 10, 12, 0, tzinfo=UTC)
 ISO = NOW.isoformat()
@@ -697,6 +698,27 @@ def test_a_file_a_person_keeps_while_the_right_one_downloads_stays(world):
     assert done.result is Result.STOPPED
     assert (world.folder(world.old) / "old.mkv").exists()
     assert store.get_episode(world.conn, world.eps[0])["file_id"] == file
+
+
+@pytest.mark.parametrize("theirs", [True, False], ids=["the other show", "this show"])
+def test_a_wrong_file_plex_lists_for_another_title_is_not_deleted_for_the_right_one(world, theirs):
+    world.add_newer()
+    world.file(world.new, [world.new_eps[0]], None)
+    file = world.file(world.old, [world.eps[0]], YEAR_AFTER)
+    world.look()
+    assert world.state_of(file) == namesakes.REPLACE
+    old = world.folder(world.old) / "old.mkv"
+    insert_media_item(world.conn, id="s1", media_type="tv_season", file_path=str(old))
+    world.conn.execute(
+        "UPDATE media_items SET tmdb_id = (SELECT tmdb_id FROM engine_series WHERE id = ?)",
+        (world.new if theirs else world.old,),
+    )
+    world.conn.commit()
+
+    done, _ = world.download(RIGHT, "b.mkv", minutes=23)
+
+    assert done.result is Result.IMPORTED
+    assert old.exists() is theirs
 
 
 @pytest.mark.parametrize("gone", ["from disk", "from the show"])

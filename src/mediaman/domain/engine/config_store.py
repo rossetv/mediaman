@@ -38,12 +38,12 @@ _PROFILE_FIELDS = frozenset(
         "name", "kind", "min_quality", "cutoff_quality", "max_quality", "upgrades_allowed",
         "upgrade_revisions", "dolby_vision_allowed", "preferred_language",
         "prefer_original_language", "refuse_without_preferred", "refused_terms",
-        "min_mb_per_min", "max_mb_per_min",
+        "min_mb_per_min", "max_mb_per_min", "for_titles", "page_made",
     }
 )  # fmt: skip
 _PROFILE_FLAGS = (
     "upgrades_allowed", "upgrade_revisions", "dolby_vision_allowed",
-    "prefer_original_language", "refuse_without_preferred",
+    "prefer_original_language", "refuse_without_preferred", "for_titles", "page_made",
 )  # fmt: skip
 _INDEXER_FIELDS = frozenset(
     {
@@ -165,7 +165,7 @@ class ProfileInUse(ValueError):
     """A profile is still used by a library setting or a title."""
 
 
-def _profile_used(conn: sqlite3.Connection, profile_id: int) -> bool:
+def profile_used(conn: sqlite3.Connection, profile_id: int) -> bool:
     for table in ("engine_library_settings", "engine_series", "engine_movies"):
         # rationale: the table name is one of the literals above, never a caller value.
         used = conn.execute(f"SELECT 1 FROM {table} WHERE profile_id = ?", (profile_id,))
@@ -175,7 +175,8 @@ def _profile_used(conn: sqlite3.Connection, profile_id: int) -> bool:
 
 
 def update_profile(conn: sqlite3.Connection, profile_id: int, rank: Rank, **changes: Any) -> None:
-    """Change fields of a profile; the bounds are checked as they will stand.
+    """Change fields of a profile; the bounds are checked as they will stand. Rules changed
+    or renamed are no longer the page's own.
 
     Raises ProfileInUse when the kind changes while a library setting or a title uses it.
     """
@@ -184,13 +185,17 @@ def update_profile(conn: sqlite3.Connection, profile_id: int, rank: Rank, **chan
         current = get_profile(conn, profile_id)
         if current is None:
             raise KeyError(profile_id)
-        if changes.get("kind", current["kind"]) != current["kind"] and _profile_used(
+        if changes.get("kind", current["kind"]) != current["kind"] and profile_used(
             conn, profile_id
         ):
-            raise ProfileInUse("A library or a title uses this profile, so its kind cannot change.")
+            raise ProfileInUse(
+                "A library or a title uses these rules, so what they are for cannot change."
+            )
         merged = {**current, **changes}
         _check(merged["kind"], PROFILE_KINDS, "profile kind")
         _check_bounds(merged, rank)
+        if changes:
+            changes["page_made"] = False
         _update(conn, "engine_quality_profiles", profile_id, _prepare(changes))
 
 
@@ -208,8 +213,8 @@ def delete_profile(conn: sqlite3.Connection, profile_id: int) -> None:
     with write_transaction(conn):
         if get_profile(conn, profile_id) is None:
             raise KeyError(profile_id)
-        if _profile_used(conn, profile_id):
-            raise ProfileInUse("A library or a title still uses this profile.")
+        if profile_used(conn, profile_id):
+            raise ProfileInUse("A library or a title still uses these rules.")
         conn.execute("DELETE FROM engine_quality_profiles WHERE id = ?", (profile_id,))
 
 

@@ -119,6 +119,21 @@
     if (window.UIFeedback) window.UIFeedback.toast(message, opts);
   }
 
+  /* A delete's answer is the server's own words, up long enough to read: what went, what stayed
+     and why one was refused. */
+  function tellDelete(message, variant) { toast(message, { variant: variant, duration: 8000 }); }
+
+  function sayDeleted(title, data) {
+    tellDelete((data && data.message) || 'Deleted ' + title + '.', 'success');
+  }
+
+  function sayNotDeleted(title, err) {
+    if (err && err.error === 'already_deleted') return tellDelete(title + ' was already deleted.', 'info');
+    if (err && err.error === 'already_deleting') return tellDelete(title + ' is being deleted.', 'info');
+    var why = window.MM.api.messageOf(err, '');
+    tellDelete(why ? title + ': ' + why : 'Couldn’t delete ' + title + '. Try again.', 'error');
+  }
+
   /* What a request is told about email: the line, and where to change it. *mail* is the
      server's word, "on", "off" (ready emails turned off), "none" (no address) or null (the
      server sends no mail, so nothing is said of email). */
@@ -844,6 +859,8 @@
     posterAt: posterAt,
     cardPoster: cardPoster,
     toast: toast,
+    sayDeleted: sayDeleted,
+    sayNotDeleted: sayNotDeleted,
     mailLine: mailLine,
     takenLine: takenLine,
     settingsUrl: SETTINGS_URL,

@@ -4,6 +4,8 @@
  *   MM.you.scroller(view)        the element that scrolls that view, in place of the window
  *   MM.you.go(path, {replace})   opens the pane at a path, or steps to it, as one entry of the history
  *   MM.you.close()               a Promise of whether the pane goes (false: kept for unsaved changes)
+ *   MM.you.up()                  one view back within a section that has views of its own
+ *   MM.you.retitle()             the bar again, once such a view knows its name
  *   MM.you.guard(group, {dirty(from, to), discard(), title, body})
  *                                asked before every way out of a view of the group; *to* is the
  *                                path it goes to, null when the pane closes or the page is left
@@ -36,9 +38,11 @@
     'profile/notifications', 'profile/audio', 'profile/subtitles', 'profile/subtitles/language', 'profile/taste',
     'history', 'settings', 'settings/overview', 'settings/general', 'settings/libraries', 'settings/cleanup',
     'settings/integrations', 'settings/tvs', 'settings/users',
-    'settings/indexers', 'settings/clients', 'settings/profiles', 'settings/media', 'settings/engine',
+    'settings/indexers', 'settings/clients', 'settings/files', 'settings/engine',
     'settings/integrations/plex', 'settings/integrations/email', 'settings/integrations/ai',
     'settings/integrations/tmdb', 'settings/integrations/omdb', 'settings/integrations/docker'];
+  // Quality & Files' views below its own: the ids in them are the server's, or a draft's.
+  var FILES_VIEW = /^settings\/files(\/turned)?\/(library-[\w-]{1,64}|rules-\d+)$|^settings\/files\/(new|doubts|turned|paths)$/;
   var H_KEYS = ['q', 'user', 'action', 'title', 'since', 'until', 'date', 'page', 'event'];
   var PAGES = { profile: '/account', history: '/history', settings: '/settings' };
   var TITLES = { profile: 'Profile', history: 'History', settings: 'Settings' };
@@ -89,29 +93,38 @@
 
   function group(p) { return p.split('/')[0]; }
   // Old addresses of sections that moved: each AI provider had a card of its own and both are
-  // the AI card now; the weekly email's section is a card in Users; Email lives with the Notification settings.
+  // the AI card now; the weekly email's section is a card in Users; Email lives with the Notification
+  // settings; quality profiles and media management are one section.
   var MOVED = {
     'settings/integrations/openai': 'settings/integrations/ai',
     'settings/integrations/anthropic': 'settings/integrations/ai',
     'settings/newsletter': 'settings/users',
-    'profile/email': 'profile/notifications'
+    'profile/email': 'profile/notifications',
+    'settings/profiles': 'settings/files',
+    'settings/media': 'settings/files'
   };
   function clean(p) {
     p = String(p || '').replace(/^\/+|\/+$/g, '');
     p = MOVED[p] || p;
-    return PATHS.indexOf(p) === -1 ? 'profile' : p;
+    return PATHS.indexOf(p) === -1 && !FILES_VIEW.test(p) ? 'profile' : p;
   }
   function allowed(p) { return admin || group(p) !== 'settings'; }
   function wide() { return wideMq.matches; }
   function section(p) { var x = p.split('/'); return x[0] === 'settings' && x[1] ? x[1] : null; }
+  /* The place above within a section that has views of its own, else null. */
+  function above(p) {
+    var x = p.split('/');
+    return section(p) === 'files' && x.length > 2 ? x.slice(0, -1).join('/') : null;
+  }
   function depth(p) {
     if (group(p) === 'profile') return p.split('/').length - 1;
-    return section(p) && !wide() ? 2 : 1;
+    return (section(p) && !wide() ? 2 : 1) + (above(p) ? p.split('/').length - 2 : 0);
   }
+  /* Beside the list, a section's views go back by their own button and the pane's Back still leaves. */
   function parent(p) {
     if (p === 'profile') return null;
     if (group(p) === 'profile') return p.split('/').slice(0, -1).join('/');
-    return section(p) && !wide() ? 'settings' : 'profile';
+    return section(p) && !wide() ? above(p) || 'settings' : 'profile';
   }
 
   /* The place an old link's hash named. */
@@ -384,6 +397,8 @@
 
   function titleOf(p) {
     var v = ready[group(p)] ? viewOf(p) : null;
+    var files = window.MM.settings && window.MM.settings.files;
+    if (v && files && above(p) && !wide()) return files.title(p);
     // A section stands alone on a narrow pane, so it is named; beside the list, the pane is Settings.
     var sec = v && section(p) && !wide() ? v.querySelector('.stx-sec[data-sec="' + section(p) + '"]') : null;
     return (sec && sec.getAttribute('data-title')) || (v && v.getAttribute('data-title')) || TITLES[group(p)];
@@ -723,8 +738,8 @@
   }
 
   /* Up goes back, where the entry before is where it leads; else it takes this entry's place. */
-  function up() {
-    var to = path && parent(path);
+  function up(to) {
+    to = to || (path && parent(path));
     if (!to) return;
     then(ask(to), function () {
       if (cameFrom[entryId()] === to) {
@@ -811,7 +826,9 @@
   window.addEventListener('keydown', function (e) {
     if (e.key !== 'Escape' || !openNow || e.defaultPrevented) return;
     e.preventDefault();
-    if (depth(path) === 2) up(); else close();
+    if (above(path)) up(above(path));
+    else if (depth(path) === 2) up();
+    else close();
   });
 
   // A form whose script has not taken it would post to Watch.
@@ -958,6 +975,8 @@
     scroller: function (view) { return viewOf(view || path || 'profile'); },
     go: go,
     close: close,
+    up: function () { if (path && above(path)) up(above(path)); },
+    retitle: function () { if (openNow && path) drawBar(path); },
     guard: function (g, def) { guards[g] = def; },
     insert: insert
   };

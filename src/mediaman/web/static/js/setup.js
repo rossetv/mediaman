@@ -1121,7 +1121,7 @@
       (arr ? srcStat('Episodes with files', sum.episodes_with_files) : '') + srcStat('Still wanted', sum.wanted) + '</dl>';
     if (!done) html += '<p class="su-fine">Still wanted: marked in your apps, but with no file yet.</p>';
     if (arr && sum.profiles && sum.profiles.length) {
-      html += '<p class="su-fine">Quality profiles: ' + esc(sum.profiles.map(function (p) { return p && p.name || p; }).join(', ')) + '</p>';
+      html += '<p class="su-fine">Quality rules: ' + esc(sum.profiles.map(function (p) { return p && p.name || p; }).join(', ')) + '</p>';
     }
     if (arr && sum.roots && sum.roots.length) {
       html += '<ul class="su-roots" aria-label="Root folders">' + sum.roots.map(function (r) {

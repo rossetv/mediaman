@@ -388,17 +388,66 @@ def test_a_refused_delete_still_says_so_and_puts_the_row_back():
     assert out["dimmed"] == 0
 
 
+def test_a_title_already_deleted_leaves_the_list_and_is_no_error():
+    out = _run("deleteAlreadyDeleted")
+    assert out["toasts"] == ["Sundial was already deleted."]
+    assert out["rows"] == ["Windward"]
+
+
+def test_a_title_being_deleted_is_said_to_be_and_its_row_is_left():
+    out = _run("deleteBeingDeleted")
+    assert out["toasts"] == ["Sundial is being deleted."]
+    assert (out["rows"], out["dimmed"]) == (["Sundial", "Windward"], 0)
+
+
+def test_a_delete_that_left_a_late_file_says_the_server_s_words_alone():
+    (said,) = _run("deleteLeftAFileThatCame")["toasts"]
+    assert said.endswith("1 file that came meanwhile stays: late.mkv")
+
+
+def test_a_delete_cut_short_says_what_went_and_stays_and_keeps_the_row():
+    out = _run("deleteCutShort")
+    (said,) = out["toasts"]
+    assert said.startswith("Sundial: 1 of 2 files were deleted")
+    assert (out["rows"], out["dimmed"]) == (["Sundial", "Windward"], 0)
+
+
+def test_a_refused_delete_says_the_server_s_reason():
+    assert _run("deleteOfASharedFolder")["toasts"] == [
+        "Sundial: Its folder is shared with another title; nothing was deleted"
+    ]
+
+
+def test_a_show_with_a_season_already_deleted_is_not_taken_off_while_the_server_lists_it():
+    out = _run("deleteShowSomeAlreadyDeleted")
+    (said,) = out["toasts"]
+    assert "already deleted" in said and not said.startswith("Couldn’t delete")
+    assert (out["rows"], out["dimmed"]) == (["Dockside"], 0)
+
+
+def test_a_show_already_deleted_leaves_once_the_server_no_longer_lists_it():
+    out = _run("deleteShowAllAlreadyDeleted")
+    assert (out["rows"], out["focus"]) == ([], "space-back")
+
+
+def test_the_focus_of_a_row_the_refresh_takes_away_goes_to_the_next_one():
+    out = _run("deleteShowGoneWithAnotherLeft")
+    assert (out["rows"], out["focus"]) == (["Windward"], "Windward")
+
+
 def test_a_whole_show_is_deleted_in_one_request_naming_its_other_seasons():
     out = _run("deleteShowInOneRequest")
-    assert out["posts"] == [["POST", "/api/media/11/delete", {"seasons": ["12", "13"]}]]
+    assert out["posts"] == [
+        ["POST", "/api/media/11/delete", {"seasons": ["12", "13"], "whole_show": True}]
+    ]
     assert out["toasts"] == ["Deleted Dockside."]
 
 
 def test_a_show_that_is_playing_is_sent_again_whole_once_it_is_confirmed():
     out = _run("deleteShowPlaying")
     assert [c[2] for c in out["posts"]] == [
-        {"seasons": ["12", "13"]},
-        {"seasons": ["12", "13"], "even_if_playing": True},
+        {"seasons": ["12", "13"], "whole_show": True},
+        {"seasons": ["12", "13"], "whole_show": True, "even_if_playing": True},
     ]
     assert out["toasts"] == ["Deleted Dockside."]
 
