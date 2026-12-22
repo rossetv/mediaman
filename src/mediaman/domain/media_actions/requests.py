@@ -45,6 +45,7 @@ from mediaman.domain.engine.api import (
     TitleKey,
     UnknownTitle,
 )
+from mediaman.domain.engine.config_store import list_library_settings
 from mediaman.domain.library import catalog as watch_catalog
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.domain.media_actions.seasons import (
@@ -581,16 +582,19 @@ def add_show_to_engine(
     key: TitleKey,
     seasons: frozenset[int] | None,
 ) -> Added:
-    """Have the engine add the show, to the anime library where TMDB has it as anime. Where that
-    add is refused as not possible (no anime library is set up, say), the show is added as any
-    other show is."""
-    if not is_anime_show(conn, secret_key, key.tmdb_id):
+    """Have the engine add the show, to the anime library where TMDB has it as anime. With no
+    anime library set up the show is added as any other show; where one is, an add the engine
+    cannot do just now is refused, never quietly filed under TV."""
+    if not _anime_library_set_up(conn) or not is_anime_show(conn, secret_key, key.tmdb_id):
         return engine.add_title(key, seasons)
-    try:
-        return engine.add_title(key, seasons, anime=True)
-    except EngineUnavailable:
-        logger.warning("Show %s could not go to the anime library", key, exc_info=True)
-        return engine.add_title(key, seasons)
+    return engine.add_title(key, seasons, anime=True)
+
+
+def _anime_library_set_up(conn: sqlite3.Connection) -> bool:
+    return any(
+        lib["kind"] == "anime" and lib["root_folder_id"] is not None
+        for lib in list_library_settings(conn)
+    )
 
 
 def is_anime_show(conn: sqlite3.Connection, secret_key: str, tmdb_id: int) -> bool:

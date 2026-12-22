@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -12,7 +13,8 @@ from mediaman.domain.engine.api import EngineUnavailable, EpisodeRef, Release, T
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library import catalog
 from mediaman.web.repository import watch_library as lib
-from mediaman.web.routes.watch import all_titles, title_seasons
+from mediaman.web.repository.seen_titles import PersonMarks
+from mediaman.web.routes.watch import all_titles, explore_api, next_api, title_seasons
 
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
 TODAY = NOW.date()
@@ -209,3 +211,89 @@ def test_an_evicted_season_coming_back_shows_the_engine_percent_and_a_film_its_y
     assert pct == 75
     fake.add_title(FILM)
     assert all_titles._told_year(FILM.tmdb_id, view) == 2024
+
+
+def _count_state_reads(fake: FakeEngine, monkeypatch) -> list[int]:
+    """The number of titles asked of each ``states`` call the engine gets."""
+    asked: list[int] = []
+    real = fake.states
+
+    def states(keys):
+        keys = list(keys)
+        asked.append(len(keys))
+        return real(keys)
+
+    monkeypatch.setattr(fake, "states", states)
+    return asked
+
+
+def test_evicted_cards_read_their_states_from_the_engine_in_one_ask(fake, monkeypatch):
+    asked = _count_state_reads(fake, monkeypatch)
+    evicted = [_evicted(None, 501), _evicted(None, 502), _evicted(1, 601)]
+    all_titles.evicted_groups(evicted, catalog.held_arr_view())
+    assert asked == [3]
+
+
+def test_a_discover_row_reads_the_states_of_its_titles_from_the_engine_in_one_ask(
+    fake, monkeypatch
+):
+    asked = _count_state_reads(fake, monkeypatch)
+    cards = next_api._Cards(
+        None,  # type: ignore[arg-type]
+        "boss",
+        catalog.LibraryIndex(),
+        catalog.held_arr_view(),
+        lambda _ref: {"library_ref": None, "watched": False},
+        PersonMarks(),
+        None,
+    )
+    items = [{"id": i, "media_type": "movie", "title": f"T{i}"} for i in (501, 502, 503)]
+    built = [build() for build in cards.lazy_tmdb(items)]
+    assert [c["title"] for c in built] == ["T501", "T502", "T503"]
+    assert asked == [3]
+
+
+def test_held_cards_read_their_states_from_the_engine_in_one_ask(fake, conn, monkeypatch):
+    asked = _count_state_reads(fake, monkeypatch)
+    monkeypatch.setattr(catalog, "hold_posters", lambda *_a: None)
+    config = SimpleNamespace(secret_key="k")
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(config=config)))
+    items = [
+        {"id": i, "media_type": "movie", "title": f"T{i}", "library_ref": f"ref{i}"}
+        for i in (501, 502, 503)
+    ]
+    cards = explore_api._held_cards(request, conn, None, "boss", items)  # type: ignore[arg-type]
+    assert len(cards) == 3
+    assert asked == [3]
+
+
+def test_a_failed_read_of_films_leaves_shows_answered(fake, monkeypatch):
+    real = fake.states
+
+    def states(keys):
+        keys = list(keys)
+        if any(k.kind == "movie" for k in keys):
+            raise EngineUnavailable("down")
+        return real(keys)
+
+    monkeypatch.setattr(fake, "states", states)
+    view = catalog.held_arr_view()
+    view.prime([("movie", FILM.tmdb_id)])
+    view.prime([("tv", SHOW.tmdb_id)])
+    assert not view.answers_for("movie")
+    assert view.answers_for("tv")
+
+
+def test_an_engine_that_is_down_answers_for_nothing_before_any_title_was_read(fake, monkeypatch):
+    def down():
+        raise EngineUnavailable("down")
+
+    monkeypatch.setattr(fake, "queue", down)
+    view = catalog.held_arr_view()
+    assert not view.answers_for("movie")
+    assert not view.answers_for("tv")
+
+
+def test_a_working_engine_answers_before_any_title_was_read(fake):
+    view = catalog.held_arr_view()
+    assert view.answers_for("movie") and view.answers_for("tv")

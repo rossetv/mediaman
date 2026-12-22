@@ -264,6 +264,10 @@ def _show_of(e: lib.Evicted) -> object:
 def evicted_groups(evicted: Sequence[lib.Evicted], arr: ArrView | None) -> list[dict[str, Any]]:
     """The evicted titles as cards show them, newest first: each film alone, a show's seasons
     together. ``step`` is the least far on of its seasons."""
+    if arr is not None:
+        arr.prime(
+            ("movie" if e.season_number is None else "tv", e.tmdb_id) for e in evicted if e.tmdb_id
+        )
     groups: dict[object, list[lib.Evicted]] = {}
     for e in evicted:
         key = ("film", e.audit_id) if e.season_number is None else ("show", _show_of(e))

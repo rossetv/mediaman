@@ -82,6 +82,20 @@ def test_a_title_asked_for_by_name_alone_shows_as_asked_for(conn, aoife, fake):
     assert _by_title(aoife)["Lantern Keepers"]["state"] == "queued"
 
 
+def test_a_title_asked_for_by_name_alone_holds_no_place_in_the_home_count(
+    conn, aoife, fake, monkeypatch
+):
+    from mediaman.domain.library import catalog
+    from mediaman.web.repository import asked
+    from mediaman.web.repository import watch_library as lib
+
+    _ask(conn, "Lantern Keepers", media_type="movie")
+    assert _by_title(aoife)["Lantern Keepers"]["state"] == "queued"
+    catalog.clear_library_index()
+    index = catalog.library_index(conn, None, ["1"], lib.library_movies, lib.library_shows)
+    assert asked.has_any(conn, "aoife", ["1"], index) is False
+
+
 def test_while_the_engine_starts_nothing_on_its_way_is_shown_and_the_row_is_incomplete(conn, aoife):
     _ask(conn, "Paper Lanterns", FILM.tmdb_id)
     body = _body(aoife)

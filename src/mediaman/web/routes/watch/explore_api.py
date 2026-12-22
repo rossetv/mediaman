@@ -144,6 +144,7 @@ def _held_cards(
     marks = card_marks(person_marks(conn, username), client)
     none_held = catalog.LibraryIndex()
     catalog.hold_posters(client, items)
+    catalog.prime_states(arr, items)
     cards = []
     for item in items:
         card = catalog.tmdb_card(item, none_held, arr)

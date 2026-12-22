@@ -55,14 +55,19 @@ class EngineView(ArrView):
     engine: Engine
     _states: dict[TitleKey, TitleState | None] = field(default_factory=dict)
     _queue: list[tuple[QueueItem, ...]] = field(default_factory=list)
-    # Set once a read of the engine failed: a title missing then may still be tracked.
-    _unread: list[bool] = field(default_factory=list)
+    # The kinds ("movie", "tv") a read of the engine failed for: a title missing then may still
+    # be tracked.
+    _unread: set[str] = field(default_factory=set)
 
     def is_current(self) -> bool:
         return True
 
     def answers_for(self, kind: str) -> bool:
-        return not self._unread
+        """Whether the engine answered for titles of *kind*. Before anything was read, it is
+        asked once, so that an engine already down is not taken for one with nothing to say."""
+        if not (self._states or self._queue or self._unread):
+            self.queue()
+        return _key(kind, 0).kind not in self._unread
 
     def prime(self, keys: Iterable[tuple[str, int]]) -> None:
         """Read the state of every title of *keys* ((kind, TMDB id)) in one ask."""
@@ -72,7 +77,7 @@ class EngineView(ArrView):
         try:
             found = self.engine.states(wanted)
         except (EngineError, sqlite3.Error):
-            self._unread.append(True)
+            self._unread.update(key.kind for key in wanted)
             found = {}
         for key in wanted:
             self._states[key] = found.get(key)
@@ -90,7 +95,7 @@ class EngineView(ArrView):
             try:
                 self._queue.append(self.engine.queue())
             except (EngineError, sqlite3.Error):
-                self._unread.append(True)
+                self._unread.update(("movie", "tv"))
                 self._queue.append(())
         return self._queue[0]
 
