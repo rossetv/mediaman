@@ -70,6 +70,26 @@ def _place(path: str) -> tuple[_Mount, str] | None:
     return best
 
 
+class MountTable:
+    """The mount table read once, to ask of many paths together. Not to be kept: a mount that
+    comes or goes later is not in it."""
+
+    def __init__(self) -> None:
+        self._points = {mount.point for mount in _mounts() or ()}
+        self._over: dict[str, str | None] = {}
+
+    def point_of(self, real: str) -> str | None:
+        """The mount point *real*, an absolute path with its links resolved, lives on, or None
+        where there is no mount table."""
+        if real in self._points:
+            return real
+        folder = posixpath.dirname(real)
+        if folder not in self._over:
+            above = [p for p in self._points if f"{folder}/".startswith(p.rstrip("/") + "/")]
+            self._over[folder] = max(above, key=len, default=None)
+        return self._over[folder]
+
+
 def is_own_mount(path: str) -> bool:
     """Whether *path* is a mount point itself, not a folder on its parent's mount. False
     where there is no mount table to tell. Raises OSError when *path* cannot be read."""

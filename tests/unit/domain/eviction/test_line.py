@@ -20,6 +20,7 @@ from mediaman.domain.eviction.line import (
     scan_zone,
 )
 from mediaman.domain.eviction.playing import PlayingNow
+from mediaman.platform.storage import deletion, mounts
 from tests.helpers.factories import insert_admin_user, insert_media_item, insert_settings
 
 NOW = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
@@ -653,3 +654,30 @@ def test_a_disk_that_cannot_be_read_has_its_available_worked_from_the_mark_it_re
     figures = _figures(conn, disk, [], ON, NOW)
     assert figures.keep_free_bytes == 20 * GB
     assert figures.available_bytes == figures.free_bytes - figures.keep_free_bytes
+
+
+def test_the_delete_roots_and_the_mounts_are_read_as_often_however_many_files_there_are(
+    conn, root, monkeypatch
+):
+    reads: list[str] = []
+    for module, name in ((deletion, "_validate_delete_roots"), (mounts, "_mounts")):
+        real = getattr(module, name)
+
+        def counted(*args, name=name, real=real):
+            reads.append(name)
+            return real(*args)
+
+        monkeypatch.setattr(module, name, counted)
+
+    def files(show):
+        return json.dumps([{"path": f"{root}/{show}/Season 1/e{n}.mkv"} for n in range(20)])
+
+    _season(conn, root, "one", 1, tracked_files=files("one"))
+    _line(conn)
+    for_one = len(reads)
+    reads.clear()
+    for show in ("two", "three", "four"):
+        _season(conn, root, show, 1, tracked_files=files(show))
+    assert {c.status for c in _line(conn)} == {"reclaimable"}
+
+    assert len(reads) == for_one <= 2
