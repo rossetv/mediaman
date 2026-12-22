@@ -45,6 +45,7 @@
   var INK_W = 100; // the width the tab's pill is scaled from
   var LIVE_MS = 2000; // how often to ask while room is made or a title comes back
   var IDLE_MS = 15000; // and otherwise, while the panel is open
+  var MISSED_MS = [5000, 15000, 60000]; // from one failed ask for the meter's first figures to the next
   var DONE_MS = 150; // keeps and deletes that end within this of each other ask for the figures once
   var AGAIN_FAST_MS = 5 * 60 * 1000; // how long a title asked for again is asked after often: one may never come
   var PLAY_MS = 1300; // from Ready to Play
@@ -70,6 +71,7 @@
   var newCount = 0; // evictions come since the Evicted tab was last looked at
   var knownEvicted = null; // the evicted rows' ids already seen
   var pollTimer = null;
+  var misses = 0; // failed asks in a row for the meter's first figures
 
   /* ── Small things ── */
 
@@ -420,10 +422,21 @@
 
   function refreshQuietly() { refresh().catch(function () {}); }
 
-  /* While open, the panel follows the server: often while room is made or a title comes back. */
+  /* The meter's figures that did not come, asked for again once somebody can see them. */
+  function askWhenSeen() {
+    if (document.visibilityState !== 'hidden') { refreshQuietly(); return; }
+    document.addEventListener('visibilitychange', function () { if (!stats) refreshQuietly(); }, { once: true });
+  }
+
+  /* While open, the panel follows the server: often while room is made or a title comes back.
+     Closed, it asks only until the meter has its first figures. */
   function schedule() {
     clearTimeout(pollTimer);
-    if (!isOpen) return;
+    if (stats) misses = 0;
+    if (!isOpen) {
+      if (!stats) pollTimer = setTimeout(MM.api.poll(askWhenSeen), MISSED_MS[Math.min(misses++, MISSED_MS.length - 1)]);
+      return;
+    }
     var now = Date.now();
     var coming = Object.keys(again).filter(function (id) { return !again[id].done; });
     var busy = stats && stats.notices.some(function (n) { return n.kind === 'making_room'; }) ||
@@ -549,20 +562,19 @@
 
   function renderMeters() {
     toArray(document.querySelectorAll('.space-meter')).forEach(function (b) {
-      if (!stats && !failed.stats) return;
+      if (!stats) return; // still loading: a call that failed is made again
       b.removeAttribute('aria-busy');
-      var s = stats && stats.storage;
-      if (!s || !s.readable || !s.total_bytes) {
+      var s = stats.storage;
+      if (!s.readable || !s.total_bytes) {
         b.textContent = '';
         b.className = 'space-meter';
-        var unset = !!stats && stats.show_storage && noPaths();
-        var words = !stats || !stats.show_storage ? 'Storage' : unset ? 'Not set up' : 'Can’t read storage';
-        if (words !== 'Storage' || !stats) b.classList.add('space-meter--off');
+        var unset = stats.show_storage && noPaths();
+        var words = !stats.show_storage ? 'Storage' : unset ? 'Not set up' : 'Can’t read storage';
+        if (words !== 'Storage') b.classList.add('space-meter--off');
         var free = el('span', 'space-meter__free', words === 'Storage' ? words : unset ? words : 'Can’t read');
         if (!unset && words !== 'Storage') free.append(el('span', 'space-meter__word', ' storage'));
         add(b, MM.dom.icon('i-hard-drive'), free);
-        b.setAttribute('aria-label', !stats ? 'Storage, couldn’t be loaded'
-          : words === 'Storage' ? words : unset ? 'Storage, not set up' : 'Storage: the disks can’t be read');
+        b.setAttribute('aria-label', words === 'Storage' ? words : unset ? 'Storage, not set up' : 'Storage: the disks can’t be read');
         return;
       }
       b.className = 'space-meter' + (s.level ? ' space-meter--' + s.level : '');
@@ -714,7 +726,7 @@
   function hide(under) {
     if (!isOpen) return;
     isOpen = false;
-    clearTimeout(pollTimer);
+    schedule();
     stay();
     var active = document.activeElement;
     left = root.contains(active) ? { node: active, key: focusKey(active) } : null;

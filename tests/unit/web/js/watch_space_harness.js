@@ -315,6 +315,27 @@ async function stoppedDisk(rise) {
 }
 
 const scenarios = {
+  // The figures do not come at first, with the panel closed.
+  async meterMissed() {
+    const p = await page((s) => { s.fail['/api/dashboard/stats'] = { status: 503 }; });
+    const m = p.$('meter');
+    const asks = () => p.server.calls.filter((c) => c[1] === '/api/dashboard/stats').length;
+    const next = () => p.waits().filter((ms) => ms >= 5000);
+    const look = () => [m.className, m.getAttribute('aria-busy'), asks(), next()];
+    const out = { missed: [look()] };
+    for (const ms of [5000, 15000, 60000]) { await p.run(ms); out.missed.push(look()); }
+    p.doc.visibilityState = 'hidden';
+    await p.run(60000);
+    out.hidden = look();
+    p.server.fail = {};
+    p.doc.visibilityState = 'visible';
+    p.doc.dispatchEvent({ type: 'visibilitychange' });
+    await settle();
+    out.came = look();
+    out.words = p.text('#meter');
+    return out;
+  },
+
   // The lines that join their parts with a dot, as they are drawn: no-break spaces left in.
   async dotLines() {
     const p = await page();
