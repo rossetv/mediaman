@@ -17,6 +17,7 @@ import sqlite3
 from collections.abc import Callable
 from datetime import timedelta
 
+from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition.build import build_radarr_from_db, build_sonarr_from_db
 from mediaman.domain.library import catalog as watch_catalog
 from mediaman.domain.library.scanner.repository import (
@@ -155,6 +156,10 @@ def build_verify_gone(conn: sqlite3.Connection, secret_key: str) -> VerifyGone:
     ``hasFile: false`` or an empty episode-file list is not proof: Radarr and
     Sonarr report that too when their storage mount is down. An entry still
     listed answers ``False``; an error asking answers ``None``.
+
+    A delete made through the download engine (kind ``engine``) is gone once none of its
+    files is on disk, or may be; with no delete folders set that cannot be told. With the
+    engine on, Radarr and Sonarr are never asked: their intents answer ``None``.
     """
 
     def entry_gone(fetch: Callable[[], object]) -> bool:
@@ -178,10 +183,20 @@ def build_verify_gone(conn: sqlite3.Connection, secret_key: str) -> VerifyGone:
             return None
         return entry_gone(lambda: client.get_series_by_id(target_id))
 
+    def engine_gone(media_item_id: str) -> bool | None:
+        roots = read_delete_allowed_roots_setting(conn, quiet=True)
+        if not roots:
+            return None
+        return not _tracked_file_on_disk(conn, media_item_id, roots)
+
     def verify_gone(intent: sqlite3.Row) -> bool | None:
         # rationale: a reconcile must never book an item deleted on doubt;
         # any failure to ask Radarr/Sonarr counts as "cannot tell".
         try:
+            if intent["target_kind"] == "engine":
+                return engine_gone(intent["media_item_id"])
+            if arr_or_engine.engine_on():
+                return None
             target_id = int(intent["target_id"])
             if intent["target_kind"] == "radarr":
                 return radarr_gone(target_id)

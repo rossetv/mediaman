@@ -1974,6 +1974,16 @@ class TestCleanupSettings:
         # turning it off, or leaving it alone, is no business of Radarr's
         assert self._put(client, evict_only_recoverable=False).status_code == 200
 
+    def test_the_check_can_be_turned_on_with_the_download_engine_on(
+        self, app_factory, authed_client, conn, monkeypatch
+    ):
+        monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+        client = _client(app_factory, authed_client, conn)
+
+        resp = self._put(client, evict_only_recoverable=True, keep_free_gb=30)
+
+        assert resp.status_code == 200
+
     def test_a_url_with_no_key_is_no_arr(self, app_factory, authed_client, conn):
         insert_settings(conn, radarr_url="http://radarr:7878", sonarr_api_key="enc", encrypted=1)
         client = _client(app_factory, authed_client, conn)

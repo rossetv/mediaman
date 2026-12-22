@@ -1,8 +1,11 @@
-"""Whether a title could be downloaded again, asked of Radarr or Sonarr before it is evicted.
+"""Whether a title could be downloaded again, asked of Radarr or Sonarr before it is evicted,
+or of the download engine when it is on.
 
 A title that cannot be found again is not evicted while "Only evict what can be downloaded
 again" is on. The answer is kept in ``copy_checks``: ``found``, and where it is not, a
-``reason`` of ``none_found``, ``hand_picked``, ``not_in_arr`` or ``error``. Each search of
+``reason`` of ``none_found``, ``hand_picked``, ``not_in_arr``, ``not_tracked`` (the engine
+does not track it) or ``error``. While the engine is not running yet nothing is answered, so
+an unknown is never kept. Each search of
 the indexers is slow and counts against their limits, so the front of each line is checked
 ahead of time, a little at a time, and the title is asked again at the moment it is evicted.
 """
@@ -20,6 +23,7 @@ from typing import Literal
 
 import requests
 
+from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition._transport import ArrError
 from mediaman.domain.acquisition.base import ArrClient
 from mediaman.domain.acquisition.build import (
@@ -29,13 +33,20 @@ from mediaman.domain.acquisition.build import (
 )
 from mediaman.domain.acquisition.releases import _copy, _takeable
 from mediaman.domain.acquisition.swap import UNDER_WAY
+from mediaman.domain.engine.api import (
+    Engine,
+    EngineError,
+    EngineUnavailable,
+    TitleKey,
+    UnknownTitle,
+)
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.platform.http import SafeHTTPError
 from mediaman.shared.time import now_utc, parse_iso_utc
 
 logger = logging.getLogger(__name__)
 
-Reason = Literal["none_found", "hand_picked", "not_in_arr", "error"]
+Reason = Literal["none_found", "hand_picked", "not_in_arr", "not_tracked", "error"]
 
 #: Titles checked ahead, from the front of each line.
 AHEAD_PER_LINE = 5
@@ -70,11 +81,15 @@ class _Title:
     radarr_id: int | None
     sonarr_id: int | None
     season_number: int | None
+    tmdb_id: int | None = None
+    tvdb_id: int | None = None
+    file_path: str | None = None
 
 
 def _title(conn: sqlite3.Connection, media_item_id: str) -> _Title | None:
     row = conn.execute(
-        "SELECT id, media_type, radarr_id, sonarr_id, season_number FROM media_items WHERE id = ?",
+        "SELECT id, media_type, radarr_id, sonarr_id, season_number, tmdb_id, tvdb_id, file_path"
+        " FROM media_items WHERE id = ?",
         (media_item_id,),
     ).fetchone()
     if row is None:
@@ -85,7 +100,23 @@ def _title(conn: sqlite3.Connection, media_item_id: str) -> _Title | None:
         row["radarr_id"],
         row["sonarr_id"],
         row["season_number"],
+        row["tmdb_id"],
+        row["tvdb_id"],
+        row["file_path"],
     )
+
+
+def _engine_key(engine: Engine, title: _Title) -> TitleKey | None:
+    """The engine's key of *title*; None when the engine does not track it."""
+    if not title.movie and title.season_number is None:
+        return None
+    found = engine.title_for(
+        "movie" if title.movie else "tv",
+        tmdb_id=title.tmdb_id,
+        tvdb_id=title.tvdb_id,
+        path=title.file_path,
+    )
+    return found.key if found is not None else None
 
 
 def hand_picked_ids(conn: sqlite3.Connection) -> set[str]:
@@ -148,7 +179,9 @@ def _without_search(
         return CopyResult(False, "not_in_arr"), None
     if media_item_id in hand_picked_ids(conn):
         return CopyResult(False, "hand_picked"), None
-    if lacks_arr_ids(title.movie, title.radarr_id, title.sonarr_id, title.season_number):
+    if not arr_or_engine.engine_on() and lacks_arr_ids(
+        title.movie, title.radarr_id, title.sonarr_id, title.season_number
+    ):
         return CopyResult(False, "not_in_arr"), None
     return None, title
 
@@ -186,7 +219,10 @@ def _search(
     secret_key: str,
     wait_for_slot: Callable[[], bool],
 ) -> CopyResult | None:
-    """Search for the title once ``wait_for_slot`` allows; None where it does not."""
+    """Search for the title once ``wait_for_slot`` allows; None where it does not, or where
+    the download engine is not running yet."""
+    if arr_or_engine.engine_on():
+        return _ask_engine(title, wait_for_slot)
     client = _client(conn, title, secret_key)
     if client is None:
         service = "radarr" if title.movie else "sonarr"
@@ -208,6 +244,26 @@ def _search(
     return CopyResult(True) if found else CopyResult(False, "none_found")
 
 
+def _ask_engine(title: _Title, wait_for_slot: Callable[[], bool]) -> CopyResult | None:
+    try:
+        engine = arr_or_engine.engine_or_none()
+        assert engine is not None
+        key = _engine_key(engine, title)
+        if key is None:
+            return CopyResult(False, "not_tracked")
+        if not wait_for_slot():
+            return None
+        found = engine.can_redownload(key, None if title.movie else title.season_number)
+    except EngineUnavailable:
+        return None
+    except UnknownTitle:
+        return CopyResult(False, "not_tracked")
+    except (EngineError, ValueError):
+        logger.warning("copies: the engine could not check a copy of %s", title.id, exc_info=True)
+        return CopyResult(False, "error")
+    return CopyResult(True) if found else CopyResult(False, "none_found")
+
+
 def check_now(
     conn: sqlite3.Connection,
     media_item_id: str,
@@ -219,8 +275,9 @@ def check_now(
 ) -> CopyResult:
     """Ask afresh, at the moment of eviction, whether the title could be downloaded again.
 
-    The stored answer is not read. A hand-picked title, or one Radarr or Sonarr do not know,
-    is answered without a search; an error counts as not found. A search waits for its place
+    The stored answer is not read. A hand-picked title, or one Radarr or Sonarr (or the
+    download engine) do not know, is answered without a search; an error counts as not found,
+    and so does a download engine not running yet, without keeping that answer. A search waits for its place
     in the pace, so a pass that evicts many titles does not search for them all at once. With
     the setting off nothing is asked and nothing is written: the title counts as found.
     """
@@ -236,7 +293,8 @@ def check_now(
     if result is None:
         assert title is not None
         result = _search(conn, title, secret_key, wait_for_slot)
-        assert result is not None
+        if result is None:
+            return CopyResult(False, "error")
     _save(conn, media_item_id, result, now or now_utc())
     return result
 
@@ -245,8 +303,9 @@ def _due(
     conn: sqlite3.Connection, line: Iterable[str], now: datetime
 ) -> list[tuple[bool, int, str]]:
     """The titles at the front of a line with no answer kept, one older than ``KEPT_FOR``, or
-    one still answered without a search (so it is asked again on every pass), as (last try
-    failed, place in the line, id). An answer a search gave, a 404 included, holds its week."""
+    one still answered without a search, or not tracked by the download engine (so it is asked
+    again on every pass), as (last try failed, place in the line, id). An answer a search gave,
+    a 404 included, holds its week."""
     due = []
     for place, media_item_id in enumerate(list(dict.fromkeys(line))[:AHEAD_PER_LINE]):
         row = conn.execute(
@@ -254,7 +313,9 @@ def _due(
         ).fetchone()
         checked = parse_iso_utc(row["checked_at"]) if row else None
         failed = bool(row) and row["reason"] == "error"
-        again = bool(row) and _without_search(conn, media_item_id)[0] is not None
+        again = bool(row) and (
+            row["reason"] == "not_tracked" or _without_search(conn, media_item_id)[0] is not None
+        )
         if checked is None or failed or again or not is_fresh(checked, now):
             due.append((failed, place, media_item_id))
     return due

@@ -1,5 +1,8 @@
 """Delete a library item through Radarr or Sonarr: preview what a delete would do, then confirm it.
 
+With the download engine on, the engine forgets the title's files and mediaman removes them
+itself, through the same guarded removal as a scheduled deletion; no Radarr or Sonarr is asked.
+
 The web route and the Claude tools both delete through `delete_confirm`, so they share one
 safety path: admin only, the daily password allowance, the rate limit, the keep and
 running-deletion checks, the playing check, Radarr/Sonarr verified against the files Plex
@@ -35,6 +38,7 @@ import requests
 if TYPE_CHECKING:
     import sqlite3
 
+from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition._room import plex_sessions
 from mediaman.domain.acquisition._types import RadarrMovie, SonarrSeries
 from mediaman.domain.acquisition.base import ArrClient, ArrError
@@ -42,11 +46,22 @@ from mediaman.domain.acquisition.build import build_radarr_from_db, build_sonarr
 from mediaman.domain.acquisition.match import verify_movie, verify_season
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth._token_hashing import hash_token
+from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable
 from mediaman.domain.eviction.playing import playing_now
+from mediaman.domain.library.scanner.deletions import why_not_deletable
 from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
+from mediaman.domain.library.scanner.repository.scheduled_actions import (
+    fetch_tracked_paths_in_folders,
+)
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.rate_limit import RateLimiter
-from mediaman.platform.storage.deletion import still_on_disk, unavailable_folder
+from mediaman.platform.storage import (
+    DeletionRefused,
+    delete_tracked_files,
+    remove_empty_folders,
+    still_on_disk,
+    unavailable_folder,
+)
 from mediaman.shared.settings_reader import plex_is_configured
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.repository.delete_intents import (
@@ -534,6 +549,163 @@ def _run_arr_delete_branch(
     )
 
 
+_ENGINE_FILES_LEFT_MESSAGE = (
+    "A file of this {what} is still on disk, so mediaman did not book it as deleted. "
+    "Press Delete again, or the next library scan will update it."
+)
+
+
+def _run_engine_delete_branch(
+    engine: Engine,
+    snapshot: MediaDeleteSnapshot,
+    *,
+    conn: sqlite3.Connection,
+    media_id: str,
+    username: str,
+    sent: list[str],
+) -> tuple[int, str | DeleteRefused]:
+    """Have the engine forget the movie's or season's files, then remove them from the delete
+    folders: the files Plex lists, and those the engine gave back that Plex does not.
+
+    Every path is checked before the engine forgets anything, so a refusal changes nothing.
+    A file the engine still tracks (another season's episode holds it), or another item tracks,
+    stays. A title the engine does not track has only Plex's files removed. *media_id* joins
+    *sent* once its delete intent is written.
+
+    Returns (intent_id, success message) or (intent_id, error response).
+
+    Raises:
+        DeleteRefused: when a check failed before anything was changed.
+    """
+    title = snapshot.title
+    movie = snapshot.media_type == "movie"
+    what = "movie" if movie else "season"
+    season = None if movie else snapshot.season_number
+    if not movie and season is None:
+        raise DeleteRefused("mediaman does not know this season’s number; nothing was deleted")
+    roots = read_delete_allowed_roots_setting(conn)
+    if not roots:
+        raise DeleteRefused(
+            "No delete folders are set in Settings, so mediaman cannot remove files; "
+            "nothing was deleted"
+        )
+    tracked = _tracked_paths(snapshot)
+    if not tracked:
+        raise DeleteRefused(
+            f"mediaman does not know this {what}’s files yet; the next library scan records "
+            "them. Nothing was deleted"
+        )
+    if other_item_uses_paths(conn, media_id, files=tracked):
+        raise DeleteRefused(f"Another library item uses files of this {what}; nothing was deleted")
+    try:
+        found = engine.title_for(
+            "movie" if movie else "tv",
+            tmdb_id=snapshot.tmdb_id,
+            tvdb_id=snapshot.tvdb_id,
+            path=snapshot.file_path,
+        )
+        key = found.key if found is not None else None
+        try:
+            before = engine.files_of(key, season) if key is not None else ()
+        except ValueError:
+            # A season the engine does not have: there is nothing of it to forget.
+            key, before = None, ()
+    except EngineUnavailable as exc:
+        raise DeleteRefused(arr_or_engine.STARTING, status=503, error="engine_starting") from exc
+    except EngineError as exc:
+        raise DeleteRefused(
+            f"The download engine could not be asked about this {what}; nothing was deleted",
+            status=502,
+            error="upstream_check_failed",
+        ) from exc
+    for path in dict.fromkeys([*tracked, *(f.path for f in before)]):
+        if (refusal := why_not_deletable(path, roots)) is not None:
+            raise DeleteRefused(f"{refusal}; nothing was deleted")
+    for path in tracked:
+        if (folder := unavailable_folder(path, roots)) is not None:
+            raise DeleteRefused(
+                f"{folder} is empty or not mounted, so mediaman cannot tell what is on disk; "
+                "nothing was deleted"
+            )
+    _recheck(conn, media_id)
+    on_disk_before = _on_disk(tracked)
+    target = f"{'movie' if movie else 'tv'}:{snapshot.tmdb_id or ''}:"
+    target += "" if season is None else str(season)
+    intent_id = _record_delete_intent(conn, media_id, "engine", target)
+    sent.append(media_id)
+    failed_detail = f"The {what} '{title}' was not deleted for {username}"
+    try:
+        given = engine.forget_files(key, season) if key is not None else ()
+        still = {os.path.normpath(path) for path in engine.imported_at()}
+    # rationale: whatever went wrong, the delete is not confirmed; the intent is closed so the
+    # reconcile cannot book the item deleted.
+    except Exception as exc:
+        _fail_delete_intent(conn, intent_id, media_id, failed_detail, str(exc), actor=username)
+        if isinstance(exc, EngineUnavailable):
+            return intent_id, DeleteRefused(
+                arr_or_engine.STARTING, status=503, error="engine_starting"
+            )
+        if isinstance(exc, EngineError):
+            return intent_id, DeleteRefused(
+                f"The download engine did not forget this {what}, so nothing was removed. "
+                "Press Delete again.",
+                status=502,
+                error="upstream_delete_failed",
+            )
+        raise
+    norm = os.path.normpath
+    plex = {norm(path) for path in tracked}
+    extra = [f for f in given if norm(f.path) not in plex]
+    kept = {f.path for f in before} - {f.path for f in given}
+    kept |= {path for path in [*tracked, *(f.path for f in extra)] if norm(path) in still}
+    beside = fetch_tracked_paths_in_folders(
+        conn, {os.path.dirname(path) for path in [*tracked, *(f.path for f in given)]}, [media_id]
+    )
+    entries = [
+        *(snapshot.tracked_files or []),
+        *({"path": f.path, "size": f.size_bytes} for f in extra),
+    ]
+    try:
+        result = delete_tracked_files(entries, allowed_roots=roots, protected_paths=kept | beside)
+    except (DeletionRefused, OSError) as exc:
+        _fail_delete_intent(conn, intent_id, media_id, failed_detail, str(exc), actor=username)
+        logger.warning("media.delete_engine_refused id=%s — %s", media_id, exc)
+        return intent_id, _unconfirmed(f"Not deleted: {exc}. Press Delete again.")
+    _remove_bare_folders(result.removed, roots)
+    left = (
+        result.failed
+        or plex & {norm(path) for path in result.skipped_protected}
+        or _still_on_disk(on_disk_before)
+    )
+    if left:
+        _fail_delete_intent(
+            conn,
+            intent_id,
+            media_id,
+            failed_detail,
+            f"A file of this {what} is still on disk",
+            actor=username,
+        )
+        return intent_id, _unconfirmed(_ENGINE_FILES_LEFT_MESSAGE.format(what=what))
+    logger.info("Deleted '%s' through the download engine", title)
+    if movie:
+        return intent_id, f"Deleted '{title}'; its files were removed"
+    return intent_id, f"Season {season} of {title} deleted; its files were removed"
+
+
+def _remove_bare_folders(removed: list[str], roots: list[str]) -> None:
+    """Remove the folders *removed* left bare, no higher than each file's own folder."""
+    try:
+        remove_empty_folders(
+            removed,
+            allowed_roots=roots,
+            boundaries={path: os.path.dirname(path) for path in removed},
+        )
+    # rationale: the files are gone; a folder left behind must not undo the delete.
+    except Exception:
+        logger.warning("media.delete_folders_failed", exc_info=True)
+
+
 def _finalise_delete(
     snapshot: MediaDeleteSnapshot,
     *,
@@ -904,9 +1076,9 @@ def delete_confirm(
             limiter.release(key, at)
 
 
-def _batch_summary(done: list[MediaDeleteSnapshot]) -> str:
+def _batch_summary(done: list[MediaDeleteSnapshot], *, by_engine: bool = False) -> str:
     """What a batch deleted, by name: the films through Radarr, the shows with their seasons
-    through Sonarr."""
+    through Sonarr; *by_engine*, without naming either."""
     films = [snap.title for snap in done if snap.media_type == "movie"]
     shows: dict[str, tuple[str, list[int]]] = {}
     for snap in done:
@@ -920,6 +1092,8 @@ def _batch_summary(done: list[MediaDeleteSnapshot]) -> str:
         which = f" ({word} {', '.join(str(n) for n in sorted(seasons))})" if seasons else ""
         show_names.append(f"{name}{which}")
     count = len(films) + len(shows)
+    if by_engine:
+        return f"Deleted {count} titles: {', '.join([*films, *show_names])}."
     if not shows:
         return f"Deleted {count} titles through Radarr: {', '.join(films)}."
     if not films:
@@ -944,7 +1118,13 @@ def _delete_all(
 ) -> DeleteResult:
     """Each item Radarr/Sonarr is asked to delete is added to *sent*, whatever came of it.
 
-    A request counts once against the rate limit, and a batch once for each of its *titles*."""
+    A request counts once against the rate limit, and a batch once for each of its *titles*.
+    With the download engine on, the engine is asked in place of Radarr/Sonarr; while it is not
+    running yet nothing is deleted."""
+    try:
+        engine = arr_or_engine.engine_or_none()
+    except EngineUnavailable as exc:
+        raise DeleteRefused(arr_or_engine.STARTING, status=503, error="engine_starting") from exc
     taken: list[float] = []
     for _ in range(titles if batch else 1):
         if (at := _DELETE_LIMITER.reserve(username)) is None:
@@ -982,14 +1162,19 @@ def _delete_all(
     outcome: str | DeleteRefused = ""
     for each, snapshot in found:
         try:
-            intent_id, outcome = _run_arr_delete_branch(
-                snapshot,
-                conn=conn,
-                media_id=each,
-                secret_key=secret_key,
-                username=username,
-                sent=sent,
-            )
+            if engine is not None:
+                intent_id, outcome = _run_engine_delete_branch(
+                    engine, snapshot, conn=conn, media_id=each, username=username, sent=sent
+                )
+            else:
+                intent_id, outcome = _run_arr_delete_branch(
+                    snapshot,
+                    conn=conn,
+                    media_id=each,
+                    secret_key=secret_key,
+                    username=username,
+                    sent=sent,
+                )
         except DeleteRefused as refused:
             logger.info("media.delete_refused id=%s reason=%s via=%s", each, refused.message, via)
             refused.deleted = list(deleted)
@@ -1003,9 +1188,10 @@ def _delete_all(
         )
         deleted.append(each)
     if len(deleted) > 1:
+        through = "" if engine is not None else " through Sonarr"
         outcome = (
-            _batch_summary([snap for _, snap in found])
+            _batch_summary([snap for _, snap in found], by_engine=engine is not None)
             if batch and titles > 1
-            else f"{len(deleted)} seasons of {found[0][1].title} deleted through Sonarr"
+            else f"{len(deleted)} seasons of {found[0][1].title} deleted{through}"
         )
     return DeleteResult(id=plan.ids[0], ids=deleted, message=str(outcome))

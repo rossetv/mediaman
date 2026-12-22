@@ -1,0 +1,300 @@
+"""The deletion pass while the download engine is on: the engine forgets a title's files and
+mediaman removes them, under the same guards, with no Radarr or Sonarr asked."""
+
+from __future__ import annotations
+
+import json
+import os
+from datetime import UTC, date, datetime
+from unittest.mock import MagicMock
+
+import pytest
+
+from mediaman.domain import arr_or_engine
+from mediaman.domain.engine.api import EpisodeRef, MediaFile, QueueStatus, Release, TitleKey
+from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.library.scanner.deletions import DeletionExecutor
+from mediaman.domain.library.scanner.repository.scheduled_actions import (
+    has_pending_unmonitors,
+    schedule_eviction,
+)
+from mediaman.shared.time import now_iso
+from tests.helpers.factories import insert_media_item
+
+NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
+FILM = TitleKey("movie", 603)
+SHOW = TitleKey("tv", 701)
+
+
+class _Boom:
+    def __getattr__(self, name: str):
+        raise AssertionError(f"the engine was asked for {name}")
+
+
+class _KeepsOne(FakeEngine):
+    """An engine that keeps one file, as one still held by an episode of another season."""
+
+    kept = ""
+
+    def forget_files(self, key: TitleKey, season: int | None = None) -> tuple[MediaFile, ...]:
+        return tuple(f for f in super().forget_files(key, season) if f.path != self.kept)
+
+    def imported_at(self):
+        return {**super().imported_at(), self.kept: NOW}
+
+
+@pytest.fixture(autouse=True)
+def _seam(monkeypatch):
+    monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
+    monkeypatch.setattr(arr_or_engine, "_published", [None])
+
+
+@pytest.fixture
+def root(tmp_path, monkeypatch):
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    (lib / "keep.txt").write_text("x")
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(lib))
+    return lib
+
+
+def _engine(root, cls=FakeEngine, movies=None):
+    return cls(
+        now=NOW,
+        roots={
+            "movie": str(movies or root / "movies"),
+            "tv": str(root / "tv"),
+            "anime": str(root / "anime"),
+        },
+    )
+
+
+def _switch_on(monkeypatch, engine):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(arr_or_engine, "_published", [engine])
+
+
+def _fetch(engine, release) -> list[str]:
+    """Download *release* into the engine's library and put its files on disk."""
+    engine.add_title(release.key)
+    engine.offer(release)
+    engine.run_searches()
+    engine.finish(next(q.ref for q in engine.queue() if q.status is not QueueStatus.SEARCHING))
+    paths = [f.path for f in engine.files_of(release.key)]
+    for path in paths:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as fh:
+            fh.write(b"x" * 100)
+    return paths
+
+
+def _film(engine) -> list[str]:
+    engine.know_movie(FILM.tmdb_id, "Glass Harbour", year=2020)
+    return _fetch(engine, Release(FILM, "g1", 1, "Indexer One", "Glass.Harbour", "1080p", 100, 3))
+
+
+def _season(engine) -> list[str]:
+    aired = date(2025, 1, 1)
+    engine.know_show(SHOW.tmdb_id, "Salt Road", tvdb_id=9701, seasons={1: [aired, aired]})
+    pack = (EpisodeRef(1, 1), EpisodeRef(1, 2))
+    return _fetch(
+        engine,
+        Release(SHOW, "g2", 1, "Indexer One", "Salt.Road.S01", "1080p", 200, 3, episodes=pack),
+    )
+
+
+def _row(conn, media_id, paths, *, season=None, tmdb_id=FILM.tmdb_id, tvdb_id=None):
+    insert_media_item(
+        conn,
+        id=media_id,
+        title=media_id,
+        media_type="movie" if season is None else "season",
+        season_number=season,
+        plex_rating_key=media_id,
+        file_path=paths[0],
+        file_size_bytes=100 * len(paths),
+        radarr_id=11 if season is None else None,
+        sonarr_id=None if season is None else 12,
+    )
+    conn.execute(
+        "UPDATE media_items SET tracked_files = ?, tmdb_id = ?, tvdb_id = ? WHERE id = ?",
+        (json.dumps([{"path": p, "size": 100} for p in paths]), tmdb_id, tvdb_id, media_id),
+    )
+    conn.execute(
+        "INSERT OR IGNORE INTO settings (key, value, updated_at) "
+        "VALUES ('plex_libraries', '[\"1\"]', '2026-01-01')"
+    )
+    conn.commit()
+    action_id = schedule_eviction(conn, media_id, "for:Lantern Bay", now_iso())
+    conn.commit()
+    return action_id
+
+
+def _run(conn, action_id, radarr=None):
+    return DeletionExecutor(conn=conn, radarr_client=radarr, sonarr_client=radarr).execute(
+        only={action_id}
+    )
+
+
+def _evicted(conn) -> list[str]:
+    rows = conn.execute("SELECT media_item_id FROM audit_log WHERE action = 'evicted'")
+    return [r[0] for r in rows]
+
+
+def _audits(conn, action) -> list[str]:
+    rows = conn.execute("SELECT detail FROM audit_log WHERE action = ? ORDER BY id", (action,))
+    return [r[0] for r in rows]
+
+
+@pytest.mark.parametrize("mode", [None, "shadow"])
+def test_off_and_shadow_remove_plex_files_as_before_and_never_ask_the_engine(
+    conn, root, monkeypatch, mode
+):
+    if mode:
+        monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
+    monkeypatch.setattr(arr_or_engine, "_published", [_Boom()])
+    film = root / "Quiet Field.mkv"
+    film.write_bytes(b"x" * 100)
+    action_id = _row(conn, "film", [str(film)])
+
+    assert _run(conn, action_id) == {"deleted": 1, "reclaimed_bytes": 100}
+    assert not film.exists()
+
+
+def test_while_the_engine_starts_nothing_is_deleted_and_no_arr_is_asked(conn, root, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    film = root / "Quiet Field.mkv"
+    film.write_bytes(b"x" * 100)
+    action_id = _row(conn, "film", [str(film)])
+    radarr = MagicMock()
+
+    assert _run(conn, action_id, radarr) == {"deleted": 0, "reclaimed_bytes": 0}
+
+    assert film.exists()
+    assert radarr.method_calls == []
+    status = "SELECT delete_status FROM scheduled_actions WHERE id = ?"
+    assert conn.execute(status, (action_id,)).fetchone()[0] == "pending"
+
+
+def test_an_evicted_film_is_forgotten_by_the_engine_then_removed_by_mediaman(
+    conn, root, monkeypatch
+):
+    engine = _engine(root)
+    paths = _film(engine)
+    _switch_on(monkeypatch, engine)
+    action_id = _row(conn, "film", paths)
+    radarr = MagicMock()
+
+    result = _run(conn, action_id, radarr)
+
+    assert result == {"deleted": 1, "reclaimed_bytes": 100}
+    assert not any(os.path.exists(p) for p in paths)
+    assert engine.files_of(FILM) == ()
+    assert engine.states([FILM])[FILM].evicted
+    assert _evicted(conn) == ["film"]
+    assert radarr.method_calls == []
+    # Still marked for Radarr/Sonarr, should the engine be switched off again.
+    assert has_pending_unmonitors(conn)
+
+
+def test_files_the_engine_gives_back_that_plex_does_not_list_go_too(conn, root, monkeypatch):
+    engine = _engine(root)
+    first, second = _season(engine)
+    _switch_on(monkeypatch, engine)
+    action_id = _row(conn, "s1", [first], season=1, tmdb_id=SHOW.tmdb_id, tvdb_id=9701)
+
+    result = _run(conn, action_id)
+
+    assert result["deleted"] == 1
+    assert not os.path.exists(first)
+    assert not os.path.exists(second)
+
+
+def test_a_file_outside_the_delete_folders_stops_the_removal_before_anything_is_forgotten(
+    conn, root, tmp_path, monkeypatch
+):
+    engine = _engine(root, movies=tmp_path / "elsewhere")
+    outside = _film(engine)
+    _switch_on(monkeypatch, engine)
+    plex = root / "Glass Harbour.mkv"
+    plex.write_bytes(b"x" * 100)
+    action_id = _row(conn, "film", [str(plex)])
+
+    assert _run(conn, action_id)["deleted"] == 0
+
+    assert plex.exists()
+    assert all(os.path.exists(p) for p in outside)
+    assert [f.path for f in engine.files_of(FILM)] == outside
+    assert any("not inside a delete folder" in d for d in _audits(conn, "delete_refused"))
+
+
+def test_a_symlink_is_never_removed_nor_its_title_forgotten(conn, root, monkeypatch):
+    engine = _engine(root)
+    _film(engine)
+    _switch_on(monkeypatch, engine)
+    target = root / "Glass Harbour.mkv"
+    target.write_bytes(b"x" * 100)
+    link = root / "linked.mkv"
+    link.symlink_to(target)
+    action_id = _row(conn, "film", [str(link)])
+
+    assert _run(conn, action_id)["deleted"] == 0
+
+    assert link.is_symlink()
+    assert target.exists()
+    assert engine.files_of(FILM) != ()
+    assert any("symlink" in d for d in _audits(conn, "delete_refused"))
+
+
+def test_a_file_the_engine_keeps_stays_on_disk_however_often_the_pass_runs(conn, root, monkeypatch):
+    engine = _engine(root, _KeepsOne)
+    first, second = _season(engine)
+    engine.kept = second
+    _switch_on(monkeypatch, engine)
+    action_id = _row(conn, "s1", [first, second], season=1, tmdb_id=SHOW.tmdb_id, tvdb_id=9701)
+
+    _run(conn, action_id)
+    _run(conn, action_id)
+
+    assert not os.path.exists(first)
+    assert os.path.exists(second)
+    assert _evicted(conn) == []
+
+
+def test_a_file_another_item_tracks_is_not_removed_with_the_files_given_back(
+    conn, root, monkeypatch
+):
+    engine = _engine(root)
+    first, second = _season(engine)
+    _switch_on(monkeypatch, engine)
+    insert_media_item(conn, id="other", title="other", plex_rating_key="other", file_path=second)
+    conn.execute(
+        "UPDATE media_items SET tracked_files = ? WHERE id = 'other'",
+        (json.dumps([{"path": second, "size": 100}]),),
+    )
+    plex = root / "elsewhere" / "Salt Road S01E01.mkv"
+    plex.parent.mkdir()
+    plex.write_bytes(b"x" * 100)
+    action_id = _row(conn, "s1", [str(plex)], season=1, tmdb_id=SHOW.tmdb_id, tvdb_id=9701)
+
+    _run(conn, action_id)
+
+    assert not plex.exists()
+    assert not os.path.exists(first)
+    assert os.path.exists(second)
+
+
+def test_a_season_row_with_no_season_number_waits_rather_than_evicting_the_whole_show(
+    conn, root, monkeypatch
+):
+    engine = _engine(root)
+    paths = _season(engine)
+    _switch_on(monkeypatch, engine)
+    action_id = _row(conn, "s", paths, season=1, tmdb_id=SHOW.tmdb_id, tvdb_id=9701)
+    conn.execute("UPDATE media_items SET season_number = NULL WHERE id = 's'")
+    conn.commit()
+
+    assert _run(conn, action_id)["deleted"] == 0
+
+    assert all(os.path.exists(p) for p in paths)
+    assert not engine.states([SHOW])[SHOW].evicted

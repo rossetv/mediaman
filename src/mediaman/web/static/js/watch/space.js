@@ -38,7 +38,7 @@
   var WHY = {
     none_found: 'No copy found', hand_picked: 'Hand-picked copy', error: 'Couldn’t check',
     later_season_stays: 'A later season stays', hardlinked: 'Hardlinked: removing it frees no space',
-    unchecked: 'Not checked yet'
+    unchecked: 'Not checked yet', not_tracked: 'Not in the download list'
   };
   var SHOW = 5; // rows of each disk's line
   var HEAVIEST = 8;

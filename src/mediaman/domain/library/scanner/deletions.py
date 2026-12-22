@@ -2,7 +2,8 @@
 
 A title Radarr or Sonarr holds files of is deleted through it, so it never lists a file
 that is gone; mediaman removes from the delete roots itself only the files of a title
-neither holds, or whose service is not set up.
+neither holds, or whose service is not set up. With the download engine on, mediaman
+removes every file itself, once the engine has forgotten the title's files.
 
 All deletion-time concerns live here:
 
@@ -36,6 +37,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, TypedDict
 import requests
 import urllib3
 
+from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition.base import ArrError
 from mediaman.domain.acquisition.match import build_arr_index, index_match_movie, index_match_season
 from mediaman.domain.acquisition.removal import (
@@ -46,6 +48,7 @@ from mediaman.domain.acquisition.removal import (
     plan_season,
 )
 from mediaman.domain.acquisition.removal import delete as arr_delete
+from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable, MediaFile
 from mediaman.domain.eviction.playing import PlayingNow, playing_now
 from mediaman.domain.library.activity.sources import PlexSession
 from mediaman.domain.library.scanner import repository
@@ -99,6 +102,7 @@ from mediaman.platform.storage import (
     DeletionRefused,
     TrackedFilesResult,
     delete_tracked_files,
+    path_on_delete_root_device,
     path_within_delete_roots,
     remove_empty_folders,
     still_on_disk,
@@ -488,6 +492,22 @@ def recover_stuck_deletions(conn: sqlite3.Connection, *, book: bool = True) -> l
 # rationale: four distinct exception types (DeletionRefused, FileNotFoundError,
 # PermissionError/OSError, Exception) each require different recovery
 # actions; splitting by exception type would separate try from except.
+def why_not_deletable(path: str, allowed_roots: list[str]) -> str | None:
+    """Why ``delete_tracked_files`` would refuse *path*, or None when it would not. Read before
+    the engine forgets a title's files, so a refusal never leaves them on disk forgotten."""
+    if not path_within_delete_roots(path, allowed_roots):
+        return f"{path} is not inside a delete folder"
+    if os.path.islink(path):
+        return f"{path} is a symlink"
+    if not path_on_delete_root_device(path, allowed_roots):
+        return f"{path} is on another disk than its delete folder"
+    return None
+
+
+def _norm(path: str) -> str:
+    return os.path.normpath(path)
+
+
 def _delete_files_on_disk(
     conn: sqlite3.Connection,
     row: DeletionRow,
@@ -997,7 +1017,12 @@ def unmonitor_deleted(
     ``unmonitor_skipped`` and the deletion stays booked either way. A title
     that came back meanwhile is left monitored; one asked for again is only
     rescanned, as Radarr/Sonarr would not fetch files it still lists.
+
+    With the download engine on, nothing is told: the marks stay, so Radarr and Sonarr are
+    still told should the engine be switched off again.
     """
+    if arr_or_engine.engine_on():
+        return
     _drop_old_marks(conn, radarr_client=radarr_client, sonarr_client=sonarr_client, turn=turn)
     for row in fetch_pending_unmonitors(conn):
         if row.id in turn.unanswered:
@@ -1065,8 +1090,11 @@ def rescan_deleted(
     already there. An entry's mark goes once its rescan is asked for or the
     service refused the entry itself, so the next call asks for one a dead
     process or a failure left. A service *turn* finds unusable is asked nothing
-    more. The marks of one without a client, so not set up, go.
+    more. The marks of one without a client, so not set up, go. With the download engine on,
+    nothing is asked and every mark stays.
     """
+    if arr_or_engine.engine_on():
+        return
     for movies, client in ((True, radarr_client), (False, sonarr_client)):
         service = "Radarr" if movies else "Sonarr"
         try:
@@ -1422,6 +1450,8 @@ class DeletionExecutor:
         # Radarr/Sonarr set up but not to be used, so their titles stay marked.
         self._unusable_arrs = frozenset(unusable_arrs)
         self._turn = ArrTurn()
+        # The download engine when it is on, resolved at the start of each live pass.
+        self._engine: Engine | None = None
 
     def execute(
         self,
@@ -1458,8 +1488,24 @@ class DeletionExecutor:
         4. Live: record which roots or folders held rows back, for the storage panel.
         5. Clean up expired snoozes unless dry-run.
         6. Live: ask Radarr/Sonarr to rescan what was unmonitored, then or by an earlier run.
+
+        With the download engine on, a live pass asks no Radarr/Sonarr and removes each title's
+        files itself once the engine has forgotten them; while the engine is not running yet it
+        deletes nothing.
         """
         now = now_utc()
+        self._engine = None
+        if not self._dry_run and arr_or_engine.engine_on():
+            try:
+                self._engine = arr_or_engine.engine_or_none()
+            except EngineUnavailable:
+                logger.warning(
+                    "engine.delete.engine_starting — the download engine is not running yet; "
+                    "deleting nothing this pass"
+                )
+                return {"deleted": 0, "reclaimed_bytes": 0}
+            self._radarr = self._sonarr = None
+            self._unusable_arrs = frozenset()
         self._unread_libraries = unread_libraries
         self._gone_libraries = {str(library) for library in gone_libraries}
         self._gone_titles = self._titles_of(gone_libraries)
@@ -2117,10 +2163,18 @@ class DeletionExecutor:
         here = [done for done in closing if done.id not in plans]
         mine = TrackedFilesResult(removed=[], bytes_freed=0, not_found=[])
         if here:
+            entries = [entry for done in here for entry in done.tracked_files or []]
+            if self._engine is not None:
+                forgotten = self._forget(self._engine, row, closing, here, allowed_roots)
+                if forgotten is None:
+                    return None
+                extra, kept = forgotten
+                entries = [*entries, *extra]
+                protected = protected | kept
             removed = _delete_files_on_disk(
                 self._conn,
                 row,
-                [entry for done in here for entry in done.tracked_files or []],
+                entries,
                 allowed_roots,
                 protected,
                 {path for done in here for path in done.removed_paths},
@@ -2133,6 +2187,92 @@ class DeletionExecutor:
             return mine, {}
         theirs, asked = self._delete_through_arr(row, closing, plans)
         return _joined(mine, theirs), asked
+
+    def _forget(
+        self,
+        engine: Engine,
+        row: DeletionRow,
+        closing: list[DeletionRow],
+        here: list[DeletionRow],
+        allowed_roots: list[str],
+    ) -> tuple[list[dict[str, Any]], set[str]] | None:
+        """Have the engine forget *here*'s files; return the files it gave back that Plex does
+        not track, to remove too, and the paths that must stay: those the engine still tracks
+        (another season's episode holds them) and other items' files beside the ones given back.
+
+        Every path to go is checked first, so nothing is forgotten that would then be refused.
+        None, the rows left pending and History told why, when the removal must wait or is
+        refused; a title the engine does not track has only Plex's files removed.
+        """
+        tracked = {_norm(path) for done in here for path in tracked_paths(done) or []}
+        try:
+            targets = []
+            for done in here:
+                movie = done.media_type == "movie"
+                if not movie and done.season_number is None:
+                    self._wait_for_engine(row, closing, "its season number is not known")
+                    return None
+                title = engine.title_for(
+                    "movie" if movie else "tv",
+                    tmdb_id=done.tmdb_id,
+                    tvdb_id=done.tvdb_id,
+                    path=done.file_path,
+                )
+                if title is None:
+                    continue
+                season = None if movie else done.season_number
+                try:
+                    before = engine.files_of(title.key, season)
+                except ValueError:
+                    # A season the engine does not have: there is nothing of it to forget.
+                    continue
+                targets.append((title.key, season, before))
+            for path in sorted(tracked | {_norm(f.path) for _, _, b in targets for f in b}):
+                if (refusal := why_not_deletable(path, allowed_roots)) is not None:
+                    self._refuse(row, closing, refusal)
+                    return None
+            # The engine writes on this thread's connection, so nothing may be left open here.
+            self._conn.commit()
+            given: list[MediaFile] = []
+            kept: set[str] = set()
+            for key, season, before in targets:
+                files = engine.forget_files(key, season)
+                given.extend(files)
+                kept |= {_norm(f.path) for f in before} - {_norm(f.path) for f in files}
+            still = {_norm(path) for path in engine.imported_at()}
+        except EngineError as exc:
+            logger.warning("engine.delete.engine_refused id=%s — %s", row.id, exc)
+            self._wait_for_engine(row, closing, f"the download engine could not be asked ({exc})")
+            return None
+        extra = {_norm(f.path): f for f in given if _norm(f.path) not in tracked}
+        kept |= {path for path in tracked | set(extra) if path in still}
+        beside = fetch_tracked_paths_in_folders(
+            self._conn,
+            {os.path.dirname(path) for path in extra},
+            [done.media_item_id for done in closing],
+        )
+        entries = [{"path": f.path, "size": f.size_bytes} for f in extra.values()]
+        return entries, kept | beside
+
+    def _refuse(self, row: DeletionRow, closing: list[DeletionRow], why: str) -> None:
+        logger.warning("engine.delete.refused id=%s — %s", row.id, why)
+        for done in closing:
+            clear_removal_intent(self._conn, done.id)
+        repository.mark_delete_status(self._conn, row.id, "pending")
+        _audit_once(self._conn, row, "delete_refused", f"Not deleted: {row.title} — {why}")
+        self._conn.commit()
+
+    def _wait_for_engine(self, row: DeletionRow, closing: list[DeletionRow], why: str) -> None:
+        for done in closing:
+            clear_removal_intent(self._conn, done.id)
+        repository.mark_delete_status(self._conn, row.id, "pending")
+        _audit_once(
+            self._conn,
+            row,
+            "delete_awaiting_scan",
+            f"Not deleted yet: {row.title} — {why}; the next pass tries again",
+        )
+        self._conn.commit()
 
     def _refuse_arr_delete(
         self,

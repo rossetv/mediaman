@@ -629,6 +629,43 @@ class TestBuildVerifyGone:
         radarr.get_movie_by_id.assert_not_called()
 
 
+class TestVerifyGoneOfAnEngineDelete:
+    """A delete made through the download engine is gone once its files are off the disk."""
+
+    @pytest.fixture
+    def film(self, conn, tmp_path, monkeypatch):
+        root = tmp_path / "lib"
+        root.mkdir()
+        (root / "keep.txt").write_text("x")
+        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(root))
+        path = root / "Glass Harbour.mkv"
+        path.write_bytes(b"x")
+        _insert_movie(conn, tracked_files=[{"path": str(path), "size": 1}])
+        return path
+
+    def test_files_left_on_disk_are_not_gone(self, conn, film):
+        assert build_verify_gone(conn, "key")(_intent(conn, "engine", "movie:550:", "m1")) is False
+
+    def test_files_off_the_disk_are_gone(self, conn, film):
+        film.unlink()
+
+        assert build_verify_gone(conn, "key")(_intent(conn, "engine", "movie:550:", "m1")) is True
+
+    def test_with_no_delete_folders_it_cannot_tell(self, conn, film, monkeypatch):
+        film.unlink()
+        monkeypatch.delenv("MEDIAMAN_DELETE_ROOTS")
+
+        assert build_verify_gone(conn, "key")(_intent(conn, "engine", "movie:550:", "m1")) is None
+
+    def test_with_the_engine_on_radarr_is_never_asked(self, conn, monkeypatch):
+        monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+        _insert_movie(conn)
+
+        with patch(VERIFY_RADARR) as build:
+            assert build_verify_gone(conn, "key")(_intent(conn, "radarr", "101", "m1")) is None
+        build.assert_not_called()
+
+
 class TestStartupReconciliationIsOffTheStartupPath:
     def test_startup_returns_without_reconciling_inline(self):
         from mediaman import app as app_factory

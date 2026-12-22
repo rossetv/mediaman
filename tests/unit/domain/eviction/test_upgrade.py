@@ -137,6 +137,15 @@ def test_the_mode_follows_what_cleanup_was(conn, monkeypatch, settings, roots, e
     assert _mode(conn) == expected
 
 
+def test_with_the_download_engine_on_and_no_arr_the_mode_reads_on(conn, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    _old_install(conn, plex_url="http://plex")
+
+    run_upgrade(conn)
+
+    assert _mode(conn) == "on"
+
+
 def test_a_mode_already_saved_is_kept(conn):
     _old_install(conn, eviction_mode="off", **_ARR)
 
