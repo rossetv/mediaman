@@ -27,7 +27,7 @@ import sqlite3
 
 # Raise whenever ENGINE_SCHEMA changes, record the new hash in ENGINE_SCHEMA_HASHES, and
 # write a migration step if an engine may already be switched on or configured.
-ENGINE_SCHEMA_VERSION = 7
+ENGINE_SCHEMA_VERSION = 6
 # The ENGINE_SCHEMA hash (see engine_schema_hash) each version was released with.
 ENGINE_SCHEMA_HASHES = {
     1: "bc396bebb1cfbf885b00af6aa91c41502aae5eb35423578ec10c3170d4325901",
@@ -36,7 +36,6 @@ ENGINE_SCHEMA_HASHES = {
     4: "0eb3b5d337bd918757184c266716b835f85208ca44d53e4d04974f2766132f0b",
     5: "e094ff63fff260e4ae28885f14b6fb1d494edf1574c21e6d8c64c69cebc252bd",
     6: "1035d04b88ece0934dba30f92d862f61036b6b7146e51942c6940bd6e9e42d3b",
-    7: "420d0a51bca9a6f57405dcfe5b4faacb4f73a034f07c5ebc5b8fcd14624ff0df",
 }
 # Every table the owner fills through settings, as opposed to engine state (titles,
 # grabs, jobs, scans, blocklist, files). A row in any of them is owner data that a
@@ -251,10 +250,7 @@ CREATE TABLE IF NOT EXISTS engine_episodes (
     -- 1 when a person accepted the episode's numbering; a refresh does not flag it again
     -- until its number, or the source's number for it, changes.
     numbering_settled INTEGER NOT NULL DEFAULT 0
-        CHECK (numbering_settled IN (0, 1)),
-    -- The night it aired where it was shown, as an ISO date and as its releases are named;
-    -- air_date_utc may be on the day after. NULL when that night is unsure.
-    aired_on TEXT
+        CHECK (numbering_settled IN (0, 1))
 );
 CREATE INDEX IF NOT EXISTS idx_engine_episodes_number
     ON engine_episodes(series_id, season_number, episode_number);
@@ -696,8 +692,6 @@ _MIGRATIONS: dict[int, tuple[str, ...]] = {
         " AND n.evicted_at IS NOT NULL)",
         "CREATE INDEX IF NOT EXISTS idx_engine_episodes_air_date ON engine_episodes(air_date_utc)",
     ),
-    # 6 -> 7: the night an episode aired where it was shown, empty until a refresh fills it.
-    6: ("ALTER TABLE engine_episodes ADD COLUMN aired_on TEXT",),
 }
 
 

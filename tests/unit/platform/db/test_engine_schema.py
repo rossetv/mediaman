@@ -704,14 +704,9 @@ def _undo_version_6(conn: sqlite3.Connection) -> None:
     _drop_series_evicted_whole(conn)
 
 
-def _undo_version_7(conn: sqlite3.Connection) -> None:
-    conn.execute("ALTER TABLE engine_episodes DROP COLUMN aired_on")
-
-
 def _as_version_4(conn: sqlite3.Connection) -> None:
     """Make the open database look as the last release before the shadow table left it."""
     conn.execute("DROP TABLE engine_shadow_decisions")
-    _undo_version_7(conn)
     _undo_version_6(conn)
     conn.execute("UPDATE engine_meta SET value = '4' WHERE key = 'schema_version'")
     conn.commit()
@@ -758,7 +753,6 @@ def test_a_version_older_than_the_oldest_step_is_still_refused_when_configured(d
 
 def _as_version_5(conn: sqlite3.Connection) -> None:
     """Make the open database look as the last release before the events table left it."""
-    _undo_version_7(conn)
     _undo_version_6(conn)
     conn.execute("UPDATE engine_meta SET value = '5' WHERE key = 'schema_version'")
     conn.commit()
@@ -835,32 +829,11 @@ def test_the_migrated_tables_are_the_ones_a_new_database_gets(db_path, tmp_path)
         def shape(c, table):
             return [tuple(r) for r in c.execute(f"PRAGMA table_info({table})")]
 
-        for table in ("engine_events", "engine_movies", "engine_series", "engine_episodes"):
+        for table in ("engine_events", "engine_movies", "engine_series"):
             assert shape(migrated, table) == shape(fresh, table)
     finally:
         migrated.close()
         fresh.close()
-
-
-def test_a_configured_version_6_database_is_migrated_and_keeps_its_episodes(db_path):
-    conn = init_db(str(db_path))
-    conn.execute(
-        "INSERT INTO engine_indexers (name, base_url, api_key, added_at)"
-        " VALUES ('Example Indexer', 'https://indexer.example', 'enc:abc', ?)",
-        (NOW,),
-    )
-    _episode(conn, _series(conn))
-    _undo_version_7(conn)
-    conn.execute("UPDATE engine_meta SET value = '6' WHERE key = 'schema_version'")
-    conn.commit()
-    conn.close()
-
-    conn = init_db(str(db_path))
-    try:
-        assert _meta(conn, "schema_version") == str(ENGINE_SCHEMA_VERSION)
-        assert [r["aired_on"] for r in conn.execute("SELECT * FROM engine_episodes")] == [None]
-    finally:
-        conn.close()
 
 
 def test_events_are_numbered_without_reuse_after_the_newest_is_deleted(conn):

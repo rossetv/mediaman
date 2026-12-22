@@ -636,3 +636,21 @@ def test_only_a_press_of_an_older_database_reads_as_asked_for(tmp_path):
     rows = conn.execute("SELECT asked FROM engine_grabs ORDER BY id").fetchall()
     assert [r[0] for r in rows] == [1, 0]
     conn.close()
+
+
+def test_episodes_stored_before_the_night_they_aired_was_kept_have_none(tmp_path):
+    path = str(tmp_path / "old.db")
+    conn = init_db(path)
+    conn.execute("INSERT INTO engine_series (tmdb_id, title, added_at) VALUES (1, 'Show', 'then')")
+    conn.execute(
+        "INSERT INTO engine_episodes (series_id, season_number, episode_number, air_date_utc)"
+        " VALUES (1, 1, 1, '2026-12-02T04:35:00+00:00')"
+    )
+    conn.execute("ALTER TABLE engine_episodes DROP COLUMN aired_on")
+    conn.commit()
+    conn.close()
+
+    conn = init_db(path)
+    rows = conn.execute("SELECT air_date_utc, aired_on FROM engine_episodes").fetchall()
+    assert [tuple(row) for row in rows] == [("2026-12-02T04:35:00+00:00", None)]
+    conn.close()
