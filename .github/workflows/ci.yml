@@ -72,6 +72,8 @@ jobs:
       - name: Install ffmpeg
         # The real-ffmpeg test for "Reduce loud sounds" skips without it. It needs
         # a full ffmpeg to make sample segments; the image's minimal build can't.
+        # Room for every bounded attempt below; a hang anywhere else ends here too.
+        timeout-minutes: 16
         env:
           CACHED: ${{ steps.ffmpeg-debs.outputs.cache-hit }}
         run: |
@@ -97,7 +99,10 @@ jobs:
             fi
             sudo rm -rf ~/ffmpeg-debs/partial ~/ffmpeg-debs/lock
           fi
-          sudo apt-get install -y --no-install-recommends ~/ffmpeg-debs/*.deb
+          # With no sources apt can only use these files: a package the mirror also lists at the
+          # same version is otherwise fetched from it again, however long that takes.
+          sudo apt-get install -y --no-install-recommends \
+            -o Dir::Etc::sourcelist=/dev/null -o Dir::Etc::sourceparts=- ~/ffmpeg-debs/*.deb
 
       # Kept at once, so that a slice whose tests fail still spares the next run the download.
       - if: steps.ffmpeg-debs.outputs.cache-hit != 'true'

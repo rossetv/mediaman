@@ -72,6 +72,12 @@ def test_a_profile_a_library_or_a_title_uses_is_not_deleted(api, conn):
         assert cs.get_profile(conn, pid) is not None
 
 
+def test_settling_another_shows_file_is_rate_limited(api):
+    for _ in range(25):
+        api.post("/api/engine/roots", json={"kind": "tv", "path": "nope"})
+    assert api.post("/api/engine/other-shows/1", json={"replace": True}).status_code == 429
+
+
 def test_an_unused_profile_is_deleted(api, conn):
     pid = _profile(conn)
     assert api.delete(f"/api/engine/profiles/{pid}").status_code == 200
@@ -257,3 +263,51 @@ def test_the_review_lists_flagged_episodes_with_their_series_and_reason(api, fla
     assert rows[0]["reason"] == "The source lists it as S02E01"
     assert rows[1]["reason"]
     assert [r["taken_by"] for r in rows] == [None, "Slack Tide"]
+
+
+# --- files of another show ---
+
+
+@pytest.fixture
+def others(conn):
+    """The files of a show's first episodes, all another show's of the same name, or maybe."""
+    series = store.add_series(conn, tmdb_id=1, title="Harbour Lights (2005)", now=NOW)
+    found = []
+    for n, how in enumerate(
+        ("replace", "lacks", "length", "runs", "unsure", "double", "outside"), 1
+    ):
+        episode = store.add_episode(conn, series, 1, n, title=f"Part {n}")
+        file = store.add_episode_file(conn, [episode], f"{n}.mkv", NOW)
+        conn.execute(
+            "UPDATE engine_episode_files SET other_show = 'Harbour Lights (2024)',"
+            " other_show_state = ? WHERE id = ?",
+            (how, file),
+        )
+        found.append(file)
+    conn.commit()
+    return found
+
+
+def test_an_admin_sees_which_files_are_another_shows_and_what_is_done(api, others):
+    rows = api.get("/api/engine/numbering-review").json()["others"]
+    assert [r["file_id"] for r in rows] == others
+    assert rows[0]["reason"] == (
+        "This is Harbour Lights (2024), not Harbour Lights. Looking for the right one."
+    )
+    assert [r["asks"] for r in rows] == [False] + [True] * 6
+    # Each doubt is told apart.
+    assert len({r["reason"] for r in rows}) == 7
+
+
+def test_an_admin_settles_what_is_done_with_a_file_in_doubt(api, conn, others):
+    _, lacks, length, *_ = others
+    assert api.post(f"/api/engine/other-shows/{lacks}", json={"replace": True}).status_code == 200
+    assert api.post(f"/api/engine/other-shows/{length}", json={"replace": False}).status_code == 200
+    assert [store.get_episode_file(conn, f)["other_show_state"] for f in (lacks, length)] == [
+        "asked",
+        "kept",
+    ]
+    rows = api.get("/api/engine/numbering-review").json()["others"]
+    assert [(r["file_id"], r["asks"]) for r in rows[:2]] == [(others[0], False), (lacks, False)]
+    assert length not in {r["file_id"] for r in rows}
+    assert api.post(f"/api/engine/other-shows/{length}", json={"replace": True}).status_code == 404

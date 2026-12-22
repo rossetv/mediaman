@@ -2,6 +2,8 @@
    grid or gap. tv.js scales the 1920x1080 stage to the window. */
 * { margin: 0; padding: 0; box-sizing: border-box; }
 html, body { width: 100%; height: 100%; overflow: hidden; background: #000; color: #fff; font-family: Arial, Helvetica, sans-serif; }
+/* No pointer shows on any screen, whatever cursor it asks for, but while one moves (tv.js). */
+html.tv-still, html.tv-still * { cursor: none !important; }
 video { position: absolute; left: 0; top: 0; width: 100%; height: 100%; background: #000; }
 video::-webkit-media-controls { display: none !important; }
 /* Subtitles tv.js draws: the app's type on a dark band that holds over any picture. Browsers size

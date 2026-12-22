@@ -30,6 +30,15 @@ SEARCH_REASONS = frozenset({"press", "new_episode", "cutoff", "backlog", "retry"
 TRIED_ANOTHER = "tried another release"
 #: The same once a person has cleared what was said of the try for another copy.
 _TRIED_ANOTHER_CLEARED = "tried another release, cleared"
+#: How the reason starts of a release that turned out to be of another show of the same name. It
+#: is blocked for the title it was fetched for alone: for the other show it is the right one.
+OTHER_SHOW = "the download is of another show: "
+#: The same where it may be.
+MAYBE_OTHER_SHOW = "the download may be of another show: "
+_BLOCKS_SQL = (
+    f"(title_id = ? OR (COALESCE(reason, '') NOT LIKE '{OTHER_SHOW}%'"
+    f" AND COALESCE(reason, '') NOT LIKE '{MAYBE_OTHER_SHOW}%'))"
+)
 IMPORT_STEPS = ("planned", "transferring", "verified", "recorded", "old_removed", "done")
 IMPORT_FAILED = "failed"
 # 'sending' is a scan claimed by the sender; a new request then plans a fresh scan.
@@ -266,14 +275,17 @@ def asked_items(
     conn: sqlite3.Connection, kind: str, title_id: int, season: int | None
 ) -> frozenset[int]:
     """``asked_of`` the movie's, season's or (with no season) show's download that last failed
-    or was turned down, when a person asked for it: having another copy fetched is asking.
-    Empty otherwise."""
+    or was turned down, when a person asked for it: having another copy fetched is asking. One
+    kept for its video failed too. Empty otherwise."""
+    # Imported here: the import writes through this module.
+    from mediaman.domain.engine.importing.run import KEPT_SQL
+
     row = conn.execute(
         "SELECT g.id, g.asked OR g.state = 'cancelled' FROM engine_grabs g"
         " JOIN engine_grab_items i ON i.grab_id = g.id"
         " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
         " WHERE g.kind = ? AND g.title_id = ?"
-        " AND (g.state = 'failed' OR (g.state = 'cancelled' AND g.last_error = ?))"
+        f" AND (g.state = 'failed' OR {KEPT_SQL} OR (g.state = 'cancelled' AND g.last_error = ?))"
         " AND (? IS NULL OR e.season_number = ?)"
         " ORDER BY g.state_since DESC, g.id DESC LIMIT 1",
         (kind, title_id, TRIED_ANOTHER, season, season),
@@ -411,9 +423,10 @@ def fail_release(
             guid = entry.get("guid")
             if guid is not None and _one(
                 conn,
-                "SELECT 1 FROM engine_blocklist WHERE kind = ? AND guid = ? LIMIT 1",
+                f"SELECT 1 FROM engine_blocklist WHERE kind = ? AND guid = ? AND {_BLOCKS_SQL} LIMIT 1",
                 row["kind"],
                 guid,
+                row["title_id"],
             ):
                 continue
             conn.execute(
@@ -475,7 +488,10 @@ def clear_replacements_asked_again(conn: sqlite3.Connection, kind: str, tmdb_id:
 def replacements_asked_again(conn: sqlite3.Connection, since: str) -> list[sqlite3.Row]:
     """The titles (kind, tmdb_id, title) whose replacement of a file a person had another copy
     looked for, at or after *since*: while the movie or an episode it was for still has a file,
-    and no grab of those since got to the client."""
+    and no grab of those since got to the client but one that failed, or is kept as only a part."""
+    # Imported here: the import writes through this module.
+    from mediaman.domain.engine.importing.run import KEPT_SQL
+
     return conn.execute(
         "SELECT g.kind, t.tmdb_id, t.title FROM engine_grabs g JOIN ("
         " SELECT 'movie' AS kind, id, tmdb_id, title FROM engine_movies UNION ALL"
@@ -489,7 +505,8 @@ def replacements_asked_again(conn: sqlite3.Connection, since: str) -> list[sqlit
         " AND NOT EXISTS (SELECT 1 FROM engine_grab_items i"
         " JOIN engine_grab_items j ON j.episode_id = i.episode_id OR j.movie_id = i.movie_id"
         " JOIN engine_grabs n ON n.id = j.grab_id"
-        " WHERE i.grab_id = g.id AND n.id > g.id AND n.state != 'failed')",
+        " WHERE i.grab_id = g.id AND n.id > g.id AND n.state != 'failed'"
+        f" AND n.id NOT IN (SELECT g.id FROM engine_grabs g WHERE {KEPT_SQL}))",
         (TRIED_ANOTHER, since),
     ).fetchall()
 
@@ -593,16 +610,22 @@ def is_blocklisted(
     guid: str | None = None,
     indexer_id: int | None = None,
     published_at: str | None = None,
+    title_id: int | None = None,
 ) -> bool:
     """True for an entry of this kind with the same guid, or the same release title
-    from the same indexer (or both without one) published within BLOCKLIST_TIME_SLACK.
+    from the same indexer (or both without one) published within BLOCKLIST_TIME_SLACK. An
+    entry for being of another show counts for the title it was made for alone, *title_id*.
 
     Matching on the title needs a readable time on both sides, so an entry without
     one blocks only its own guid.
     """
     _check(kind, _KINDS, "kind")
     if guid is not None and _one(
-        conn, "SELECT 1 FROM engine_blocklist WHERE kind = ? AND guid = ? LIMIT 1", kind, guid
+        conn,
+        f"SELECT 1 FROM engine_blocklist WHERE kind = ? AND guid = ? AND {_BLOCKS_SQL} LIMIT 1",
+        kind,
+        guid,
+        title_id,
     ):
         return True
     published = parse_iso_utc(published_at)
@@ -610,8 +633,9 @@ def is_blocklisted(
         return False
     rows = conn.execute(
         "SELECT published_at FROM engine_blocklist"
-        " WHERE kind = ? AND release_title = ? AND indexer_id IS ? AND published_at IS NOT NULL",
-        (kind, release_title, indexer_id),
+        " WHERE kind = ? AND release_title = ? AND indexer_id IS ? AND published_at IS NOT NULL"
+        f" AND {_BLOCKS_SQL}",
+        (kind, release_title, indexer_id, title_id),
     ).fetchall()
     for row in rows:
         listed = parse_iso_utc(row["published_at"])

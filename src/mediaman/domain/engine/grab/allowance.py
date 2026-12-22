@@ -2,18 +2,21 @@
 failed download found the release.
 
 What a person asks for, and what brings a missing episode or movie without replacing a file,
-is never held back.
+is never held back. But where copies a person asked for in place of a file keep turning out to be
+only parts of it, no more follow until they ask again.
 """
 
 from __future__ import annotations
 
 import os
 import sqlite3
+from collections import Counter
 from collections.abc import Callable
 from datetime import datetime, timedelta
 
 from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES
 from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.state import TRIED_ANOTHER
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.disks import library_disks
 from mediaman.domain.eviction.incoming import _by_path
@@ -74,16 +77,49 @@ def sweep_passes_over(conn: sqlite3.Connection, now: datetime) -> Callable[[Unit
     return passes_over
 
 
+def kept_enough(conn: sqlite3.Connection, unit: Unit) -> frozenset[int]:
+    """The episodes of the unit's title (or the movie) that had enough copies a person asked for in
+    place of a file kept as only a part of it, since they last asked: no more are fetched until
+    they ask again. One just found to be a part is not held yet, so its failure counts."""
+    # Imported here: the import and the grabber lead back to this.
+    from mediaman.domain.engine.failures import NOTHING_TO_IMPORT
+    from mediaman.domain.engine.grab.grabber import PRESS_PRIORITY
+    from mediaman.domain.engine.importing.run import KEPT_SQL
+
+    rows = conn.execute(
+        "SELECT COALESCE(i.episode_id, i.movie_id) AS slot,"
+        f" g.origin = 'upgrade' AND g.asked = 1 AND ({KEPT_SQL}"
+        "  OR g.state = 'failed' AND COALESCE(g.last_error, '') = ?) AS part,"
+        " g.state = 'imported' OR g.priority = ? OR COALESCE(g.last_error, '') LIKE ? AS begins"
+        " FROM engine_grabs g JOIN engine_grab_items i ON i.grab_id = g.id"
+        " WHERE g.kind = ? AND g.title_id = ? ORDER BY g.id DESC",
+        (NOTHING_TO_IMPORT, PRESS_PRIORITY, f"{TRIED_ANOTHER}%", unit.kind, unit.title_id),
+    )
+    parts: Counter[int] = Counter()
+    begun: set[int] = set()
+    for row in rows:
+        if row["slot"] not in begun:
+            parts[row["slot"]] += row["part"]
+        if row["begins"]:
+            begun.add(row["slot"])
+    return frozenset(slot for slot, found in parts.items() if found >= FAILED_COPIES)
+
+
 def _failing_seasons(conn: sqlite3.Connection, unit: Unit, now: datetime) -> set[int | None]:
     """The seasons of the unit's title (None for a movie) whose upgrades wait: enough copies
     that reached the download client have failed for their own fault since the last import,
-    the latest of them lately."""
+    the latest of them lately. One whose video is kept for a person, as only a part of a film,
+    failed too."""
+    # Imported here: the import leads back to the search queue, which imports this.
+    from mediaman.domain.engine.importing.run import KEPT_SQL
+
     rows = conn.execute(
         "SELECT e.season_number FROM engine_grabs g"
         " JOIN engine_grab_items i ON i.grab_id = g.id"
         " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
-        " WHERE g.kind = ? AND g.title_id = ? AND g.state = 'failed' AND g.origin = 'upgrade'"
-        " AND g.asked = 0 AND g.our_fault = 0 AND g.client_job_id IS NOT NULL"
+        " WHERE g.kind = ? AND g.title_id = ? AND g.origin = 'upgrade' AND g.asked = 0"
+        f" AND (g.state = 'failed' AND g.our_fault = 0 OR {KEPT_SQL})"
+        " AND g.client_job_id IS NOT NULL"
         " AND g.state_since > COALESCE((SELECT a.reset_at FROM engine_wanted_attempts a"
         "  WHERE a.kind = g.kind AND a.title_id = g.title_id"
         "  AND a.season_number = COALESCE(e.season_number, -1)), '')"

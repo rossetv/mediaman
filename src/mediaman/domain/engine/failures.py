@@ -50,6 +50,8 @@ DELETED_BY_HAND = "the download was deleted in the download client"
 NO_VIDEO = "the download holds no video to import"
 #: Why a grab whose files are no video failed.
 NOT_A_VIDEO = "the download holds no readable video"
+#: Why a grab failed whose download's videos are not what it is for, or only a part of it.
+NOTHING_TO_IMPORT = "the download holds nothing to import"
 #: Why a grab is held when nothing says whether its files are good.
 UNREAD_RUNTIME = "no file's runtime could be read"
 #: The reasons that say what was posted is bad, not that it could not be had: missing articles,
@@ -172,6 +174,7 @@ def is_blocked(
         guid=candidate.guid,
         indexer_id=candidate.indexer_id,
         published_at=candidate.published_at,
+        title_id=ctx.unit.title_id,
     ):
         return True
     size = candidate.size_bytes

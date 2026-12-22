@@ -1,5 +1,6 @@
 """Admin JSON routes for the engine's media settings: deleting quality rules, the Plex
-libraries, root folders, remote path mappings and the numbering conflicts.
+libraries, root folders, remote path mappings, the numbering conflicts and the files that are another
+show's.
 
 Every route is absent (404) while the engine gate is off. A change is checked before it is
 stored, and a refusal says in plain words what is in the way.
@@ -9,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import os
+import sqlite3
 from typing import Annotated, Any, Literal
 
 import requests as _requests
@@ -292,7 +294,8 @@ def remove_mapping(
 
 @router.get("/numbering-review")
 def list_numbering_review() -> JSONResponse:
-    from mediaman.domain.engine.library import store
+    """The episodes whose number is in doubt, and those whose file is another show's."""
+    from mediaman.domain.engine.library import namesakes, store
 
     conn = get_db()
     # The episode that holds each number in doubt besides the one asked about.
@@ -326,4 +329,60 @@ def list_numbering_review() -> JSONResponse:
                 "taken_by": holders.get(row["id"]),
             }
         )
-    return respond_ok({"episodes": items})
+    others = [
+        {
+            "file_id": row["file_id"],
+            "series_title": row["series_title"],
+            "season_number": row["season_number"],
+            "episode_number": row["episode_number"],
+            "title": row["title"],
+            "reason": _whose_file(row),
+            "asks": row["other_show_state"] in namesakes.IN_DOUBT,
+        }
+        for row in namesakes.files_of_others(conn)
+    ]
+    return respond_ok({"episodes": items, "others": others})
+
+
+def _whose_file(row: sqlite3.Row) -> str:
+    """What is known of a file that is another show's, and what is being done about it."""
+    from mediaman.domain.engine.decide.whose import plain_name
+    from mediaman.domain.engine.library import namesakes
+
+    other, show = row["other_show"], plain_name(row["series_title"])
+    doubt = {
+        namesakes.LENGTH: f"Its name says {other}, but it runs as long as this episode does.",
+        namesakes.OUTSIDE: f"This seems to be {other}, which isn’t in the library.",
+        namesakes.RUNS: f"Its name says {show}, but it runs as long as {other} does.",
+        namesakes.UNSURE: f"Its name says {other}, and its length doesn’t tell.",
+        namesakes.DOUBLE: f"It runs as long as two episodes. It may hold two, or be {other}.",
+    }.get(row["other_show_state"])
+    if doubt:
+        return f"{doubt} Replace it, or keep it?"
+    known = f"This is {other}, not {show}."
+    if row["other_show_state"] == namesakes.LACKS:
+        return f"{known} {other} has no file of this episode. Replace it, or keep it?"
+    if not row["wanted"]:
+        return f"{known} This episode isn’t wanted, so the right one isn’t looked for."
+    return f"{known} Looking for the right one."
+
+
+class _Settle(BaseModel):
+    #: The right copy takes the file's place once it is in; else the file stays as it is.
+    replace: bool
+
+
+@router.post("/other-shows/{file_id}")
+def settle_other_show(
+    file_id: int, body: _Settle, admin: str = Depends(get_current_admin)
+) -> JSONResponse:
+    from mediaman.domain.engine.library import namesakes
+
+    refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
+    if refused is not None:
+        return refused
+    try:
+        namesakes.settle(get_db(), file_id, replace=body.replace)
+    except LookupError:
+        return respond_err("not_found", status=404, message="This file was dealt with already.")
+    return respond_ok()

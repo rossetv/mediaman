@@ -23,14 +23,14 @@ import sqlite3
 import sys
 import threading
 import time
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from functools import cached_property
 from typing import TYPE_CHECKING, NamedTuple
 
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import EngineUnavailable, QueueItem
+from mediaman.domain.engine.api import EngineUnavailable, OldFile, QueueItem
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.eviction.config import EvictionConfig, read_eviction_config
 from mediaman.domain.eviction.copies import check_ahead, check_now, stale_misses
@@ -75,7 +75,11 @@ from mediaman.domain.library.scanner.repository.scheduled_actions import (
     schedule_eviction,
     tracked_paths,
 )
+from mediaman.domain.library.scanner.repository.settings import (
+    read_delete_allowed_roots_setting,
+)
 from mediaman.domain.setup import plex_server
+from mediaman.platform.storage.deletion import paths_deletable
 from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.audit import log_audit
@@ -133,6 +137,8 @@ class _Plan:
     held: list[Landing] = field(default_factory=list)
     #: The bytes of downloads there now that go by themselves.
     leaving: int = 0
+    #: The files downloads written whole are to replace.
+    replaces: tuple[OldFile, ...] = ()
 
     def short(self, free: int) -> int:
         """The bytes the disk lacks for its keep-free amount and the downloads covered, 0 when
@@ -145,8 +151,11 @@ class _Plan:
 
     def _short(self, free: int, landings: Sequence[Landing]) -> int:
         """Two things must hold: once all is done the keep-free amount is free, and until then
-        each download has the room to be written at all."""
-        alone = self.keep_free - free - self.leaving
+        each download has the room to be written at all, beside the files it replaces."""
+        old = [*self.replaces, *(file for landing in landings for file in landing.replaces)]
+        # By path, so that none counts twice.
+        gives = sum({file.path: file.bytes for file in old}.values())
+        alone = self.keep_free - free - self.leaving - gives
         staying = alone + sum(landing.bytes for landing in landings if not landing.passing)
         most = max((landing.at_once for landing in landings), default=0) - free
         return max(alone, staying if staying > _SLACK else 0, most, 0)
@@ -154,7 +163,7 @@ class _Plan:
     def look_again(self, incoming: Incoming) -> None:
         """Take up what the downloads still do to the disk now."""
         now = {(landing.download_id, landing.passing): landing for landing in incoming.landings}
-        self.leaving = incoming.leaving
+        self.leaving, self.replaces = incoming.leaving, incoming.replaces
         for held in (self.landings, self.waiting, self.held):
             known = [(landing.download_id, landing.passing) for landing in held]
             held[:] = [now[key] for key in known if key in now]
@@ -189,7 +198,9 @@ def _plan(
 
     A download either is covered whole or costs no title.
     """
-    plan = _Plan(disk.disk_key, cfg.keep_free_gb * GB, leaving=incoming.leaving)
+    plan = _Plan(
+        disk.disk_key, cfg.keep_free_gb * GB, leaving=incoming.leaving, replaces=incoming.replaces
+    )
     for landing in incoming.landings:
         if landing.passing and landing.at_once <= free:
             continue
@@ -477,6 +488,10 @@ class _Pass:
     sleep: Callable[[float], None]
     clock: Callable[[], float] = time.monotonic
     started: float = field(init=False)
+    #: What each file of the library has against its going, once the disks' lines are known.
+    against: Callable[[str], str] | None = None
+    #: Why each file a download replaces is not counted on to go, by its path.
+    uncounted: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self.started = self.clock()
@@ -504,19 +519,29 @@ class _Pass:
 
     def look(self, disk: LibraryDisk) -> tuple[int, Incoming] | None:
         """What is free on *disk* now, and what the downloads still do to it; None when it
-        cannot be read. What goes by itself is read before the free space too, and the most of
-        it taken, so that none that went in between counts as neither."""
-        before = self._incoming(disk).leaving
+        cannot be read. What goes by itself, or is replaced, is read before the free space too,
+        and the most of it taken, so that none that went in between counts as neither."""
+        before = self._incoming(disk)
         free = _free_now(disk.disk_key)
         if free is None:
             return None
         now = self._incoming(disk)
-        return free, replace(now, leaving=max(before, now.leaving))
+        return free, replace(
+            now,
+            leaving=max(before.leaving, now.leaving),
+            replaces=(*before.replaces, *now.replaces),
+        )
 
     def _incoming(self, disk: LibraryDisk) -> Incoming:
         engine = self.engine
         report = foresee_engine(engine.landing_by_disk(), self.disks, engine.still_to_write())
-        return report.by_disk.get(disk.disk_key, Incoming())
+        return report.by_disk.get(disk.disk_key, Incoming()).counting(self._goes)
+
+    def _goes(self, old: OldFile) -> bool:
+        doubt = old.doubt or (self.against(old.path) if self.against else "")
+        if doubt:
+            self.uncounted[old.path] = doubt
+        return not doubt
 
     @cached_property
     def guards(self) -> _Guards | None:
@@ -784,6 +809,9 @@ def _make_room(
             held=_held_json(plan, free, plan.named),
         )
         return False
+    if short_at_start:
+        for path, why in run.uncounted.items():
+            logger.info("eviction: %s is not counted on to go for a new copy: %s", path, why)
     by_limit = False
     # The size of a title no day's limit lets go by itself, when the line stops at one.
     over_limit = 0
@@ -1058,6 +1086,26 @@ def _prune(conn: sqlite3.Connection, now: datetime) -> None:
         forget_finished_evictions(conn)
 
 
+def _against(conn: sqlite3.Connection, lines: Iterable[list[Candidate]]) -> Callable[[str], str]:
+    """What tells why a library file may not go when a download replaces it, "" where it may."""
+    status: dict[str, set[str]] = {}
+    for candidate in (c for line in lines for c in line):
+        for path in candidate.paths:
+            status.setdefault(os.path.normpath(path), set()).add(candidate.status)
+    roots = read_delete_allowed_roots_setting(conn, quiet=True)
+
+    def against(path: str) -> str:
+        if path not in status:
+            return "Plex does not list it"
+        if held := status[path] & {"kept", "playing"}:
+            return f"it is {min(held)}"
+        if not paths_deletable([path], roots)[path]:
+            return "it is outside the folders mediaman may delete from"
+        return ""
+
+    return against
+
+
 def _nothing_to_do(
     conn: sqlite3.Connection,
     cfg: EvictionConfig,
@@ -1065,14 +1113,19 @@ def _nothing_to_do(
     report: IncomingReport,
 ) -> bool:
     """Whether a pass has nothing to do: every disk can be trusted and has its keep-free space
-    and room for what lands on it, no download cannot be told, no eviction or notice is left over.
+    and room for what lands on it, with no file counted on to be replaced, no download cannot be told, no eviction or notice is left over.
     Plex's sessions and the titles' line are then not worth reading, which is what makes a pass
     costly."""
     return (
         all(
             d.trusted
             and not _plan(
-                d, d.free_bytes, cfg, report.by_disk.get(d.disk_key, Incoming()), sys.maxsize, None
+                d,
+                d.free_bytes,
+                cfg,
+                report.by_disk.get(d.disk_key, Incoming()).counting(lambda old: False),
+                sys.maxsize,
+                None,
             ).short(d.free_bytes)
             for d in disks
         )
@@ -1150,6 +1203,7 @@ def _one_pass(
     if check_ahead(conn, ahead, now=now):
         by_disk = lines()
 
+    run.against = _against(conn, by_disk.values())
     _note_cannot_tell(conn, report.cannot_tell)
     missed = set()
     for disk in disks:

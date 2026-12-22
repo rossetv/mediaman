@@ -149,6 +149,7 @@ def file_standing(
         ),
         score=profile.language_score(languages, original_language),
         release_group=file_row["release_group"],
+        release_name=file_row["release_title"],
     )
 
 

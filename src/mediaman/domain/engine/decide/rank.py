@@ -7,6 +7,7 @@ Order, first difference wins: quality, revision, language (Dolby Vision breaks a
 count (a season pack outranks any other release, then a standard show prefers fewer episodes and
 an anime more), lowest episode, indexer priority, age (under an hour, up to a day, up to a week,
 then logarithmic buckets, newer first) and size (in 200 MB steps per episode, larger first).
+A release that may be another show's of the same name comes after all that are not.
 Deliberate differences: torrent comparisons are gone, and one post that several indexers carry
 is merged first, so it is one candidate with the others as fallbacks.
 """
@@ -20,11 +21,13 @@ from datetime import datetime
 from math import log10
 
 from mediaman.domain.engine.decide.types import Candidate, TitleContext
+from mediaman.domain.engine.decide.whose import Says
 
 #: Twins differ in size by at most this share of the larger, and in posting time by at most this.
 TWIN_SIZE_TOLERANCE = 0.001
 TWIN_WINDOW_SECONDS = 120
 _SIZE_STEP = 200 * 1024 * 1024
+_DOUBT = {Says.NOTHING: 1, Says.WRONG_YEAR: 2}
 _NOT_ALNUM = re.compile(r"[^a-z0-9]+")
 
 
@@ -105,6 +108,10 @@ def _key(
     lowest = min((numbers.get(i, (0, 0)) for i in c.episode_ids), default=(0, 0))
     count = len(c.episode_ids)
     return (
+        # Of the shows of one name, a release that proves it is this one's goes first, whatever
+        # its quality: the other show's may come in a better one. One with a year that is no
+        # show's comes last.
+        _DOUBT.get(c.whose.says, 0),
         -(quality if quality is not None else -1),
         -c.revision.real,
         -c.revision.version,
