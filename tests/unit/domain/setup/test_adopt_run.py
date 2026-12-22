@@ -619,6 +619,9 @@ def test_wanted_leaves_out_episodes_that_have_not_aired(conn, folders):
     conn.execute("UPDATE engine_episodes SET air_date_utc = '2020-01-01' WHERE file_id IS NULL")
     conn.commit()
     assert adopt_run._count_wanted(conn) == 1
+    conn.execute("UPDATE engine_episodes SET numbering_review = 1 WHERE file_id IS NULL")
+    conn.commit()
+    assert adopt_run._count_wanted(conn) == 0  # held for review: nothing searches for it
 
 
 class _SyncPlex(FakePlex):

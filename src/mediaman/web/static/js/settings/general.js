@@ -133,6 +133,8 @@
       getPayload: collectSettings,
       refreshOverviewHero: refreshOverviewHero,
     });
+    // Drawn now: until the switches and the save bar are set up, a saved secret reads as blank.
+    if (MM.settings.overview)        MM.settings.overview.paintSchedule();
   }
 
   MM.settings.general = {

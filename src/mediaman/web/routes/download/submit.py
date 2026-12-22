@@ -8,7 +8,7 @@ import logging
 import math
 import sqlite3
 from datetime import timedelta
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 import requests
 from fastapi import APIRouter, Request
@@ -35,10 +35,17 @@ from mediaman.domain.engine.api import (
 from mediaman.domain.library import catalog as watch_catalog
 from mediaman.domain.media_actions.requests import (
     add_show_to_engine,
+    being_read,
     engine_refusal,
+    held_note,
+    keep_if_read_fails,
+    noted_while_read,
+    on_its_way,
     refusal_setup,
+    removed_film_refusal,
     with_note,
 )
+from mediaman.domain.media_actions.seasons import want_whole_show
 from mediaman.domain.setup.progress import setup_note
 from mediaman.platform.crypto import generate_poll_token, validate_download_token
 from mediaman.platform.crypto.tokens import DownloadTokenPayload
@@ -50,7 +57,7 @@ from mediaman.shared.deleted_media import DeletedMedia, fill_show_tvdb_id
 from mediaman.shared.evicted import still_evicted
 from mediaman.shared.format import mask_email
 from mediaman.shared.time import now_utc, parse_iso_utc
-from mediaman.shared.title_states import ACTION_QUEUED
+from mediaman.shared.title_states import ACTION_IN_LIBRARY, ACTION_QUEUED
 from mediaman.web.cookies import read_session_token
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.responses import respond_failure
@@ -111,13 +118,15 @@ def _record_and_respond(
     username: str | None = None,
     tvdb_id: int | None = None,
     season_number: int | None = None,
+    audit_id: str | None = None,
+    kept_out: str = "",
 ) -> JSONResponse:
     """Audit, notify, commit, mint a poll token and return the success response.
 
     email is None when an admin minted the token with no notification email: no notification
     row is recorded then.
     """
-    audit_id = title
+    audit_id = audit_id or title
     if season_number is not None:
         audit_id = _redownload_audit_id(
             media_type=media_type, tmdb_id=None, tvdb_id=tvdb_id, season_number=season_number
@@ -153,12 +162,14 @@ def _record_and_respond(
     if season_number is not None:
         what = f"{season_name(season_number).lower()} of '{title}'"
     note = setup_note(conn, get_user_role(conn, username or ""))
+    message = (
+        with_note(f"Added {what}", note) if note else f"Added {what} — download starting shortly"
+    )
     return JSONResponse(
         {
             "ok": True,
-            "message": with_note(f"Added {what}", note)
-            if note
-            else f"Added {what} — download starting shortly",
+            "message": with_note(message, kept_out) if kept_out else message,
+            **({"kept_out": kept_out} if kept_out else {}),
             **({"setup": note} if note else {}),
             "service": service,
             "tmdb_id": tmdb_id,
@@ -176,6 +187,10 @@ class _AlreadyThere(Exception):
         self.state = state
         self.mail_to_come = mail_to_come
         self.releases_link = releases_link
+        #: The seasons of a whole show that stayed out, and why.
+        self.kept_out = ""
+        #: What of a title that is here is missing all the same, "" where nothing is.
+        self.waiting = ""
 
 
 def _ask_for_mail(
@@ -283,14 +298,20 @@ def _submit_to_engine(
             status=422,
         )
     movie = media_type == "movie"
+    asker = _asker(conn, payload["actor"], payload)
+    role = get_user_role(conn, asker or "")
+    if movie and (refused := removed_film_refusal(conn, engine, payload["title"], tmdb_id, role)):
+        _unmark_token_used(payload["token"])
+        return respond_failure(refused, status=403, why=refused)
     season = payload["season"]
     season_number = season.season_number if season else None
     tracked = engine.title_for("movie" if movie else "tv", tmdb_id=tmdb_id)
     tvdb_id = (season.tvdb_id if season else None) or (tracked.tvdb_id if tracked else None)
     service = "radarr" if movie else "sonarr"
+    audit_id, kept_out = None, ""
 
     def already_there(fetched: bool) -> _AlreadyThere:
-        return _already_there(
+        there = _already_there(
             payload,
             conn,
             media_type=media_type,
@@ -299,15 +320,30 @@ def _submit_to_engine(
             tvdb_id=tvdb_id,
             fetched=fetched,
         )
+        if there.state == ACTION_IN_LIBRARY and tracked is not None:
+            there.waiting = held_note(engine, tracked.key, season_number)
+        return there
 
     if tracked is not None:
         key = tracked.key
         found = engine.states([key]).get(key)
-        # Wanted, or there: the link adds nothing to it. A show it tracks is there already.
+        # A film wanted or there: the link adds nothing to it.
         fetched = found is not None and found.status is not TitleStatus.NOT_WANTED
-        if season_number is None and (fetched or not movie):
-            raise already_there(fetched)
-        if season_number is not None:
+        if season_number is None and movie and fetched:
+            raise already_there(True)
+        if season_number is None and not movie:
+            whole = want_whole_show(conn, engine, tracked, actor=asker or "")
+            if not whole.added:
+                if whole.kept_out and not on_its_way(engine, key):
+                    _unmark_token_used(payload["token"])
+                    return respond_failure(whole.kept_out, status=whole.status, why=whole.kept_out)
+                there = already_there(True)
+                there.kept_out = whole.kept_out
+                raise there
+            kept_out = whole.kept_out
+            if whole.restored and tvdb_id:
+                audit_id = f"tvdb:{tvdb_id}"
+        elif season_number is not None:
             held = (
                 next((s for s in found.seasons if s.number == season_number), None)
                 if found
@@ -322,10 +358,20 @@ def _submit_to_engine(
     else:
         key = TitleKey("movie" if movie else "tv", tmdb_id)
         seasons = None if season_number is None else frozenset({season_number})
-        if movie:
-            added = engine.add_title(key)
-        else:
-            added = add_show_to_engine(conn, payload["secret_key"], engine, key, seasons)
+        with noted_while_read(
+            conn,
+            engine,
+            key.kind,
+            tmdb_id,
+            payload["title"],
+            payload["email"],
+            payload["username"],
+            seasons,
+        ):
+            if movie:
+                added = engine.add_title(key)
+            else:
+                added = add_show_to_engine(conn, payload["secret_key"], engine, key, seasons)
         tvdb_id = tvdb_id or added.title.tvdb_id
     logger.info(
         "Download token: asked the engine for '%s' (tmdb:%s season:%s) for %s",
@@ -348,6 +394,8 @@ def _submit_to_engine(
         actor=payload["actor"],
         secret_key=payload["secret_key"],
         season_number=season_number,
+        audit_id=audit_id,
+        kept_out=kept_out,
     )
 
 
@@ -483,19 +531,31 @@ def _answer_already_there(
         extra["download_state"] = there.state
         extra["notify_by_email"] = there.mail_to_come
     said = f"'{title}' has already been added"
+    if there.waiting:
+        said = f"'{title}' is here, but {there.waiting}."
     if season_number is not None:
-        said = already_there(season_number, title)
+        said = already_there(season_number, title, there.waiting)
+    waits = f"{there.waiting}." if there.waiting else ""
+    if missing := " ".join(filter(None, (there.kept_out, waits))):
+        extra["kept_out"] = missing
+    if there.kept_out:
+        said = with_note(said, there.kept_out)
     if note:
         said, extra["setup"] = with_note(said, note), note
     return respond_failure(said, status=409, **extra)
 
 
+def _asker(conn: sqlite3.Connection, actor: str | None, dl_payload: DownloadPayload) -> str | None:
+    """Who presses the link: whoever is signed in, else the person it was sent to, where one is
+    known."""
+    return actor or dl_payload["username"] or requested.owner_of(conn, dl_payload["email"])
+
+
 def _note_asker(
     conn: sqlite3.Connection, actor: str | None, dl_payload: DownloadPayload, media_type: str
 ) -> None:
-    """Note the title as asked for by whoever is signed in, else by the person the link was
-    sent to, where one is known."""
-    asker = actor or dl_payload["username"] or requested.owner_of(conn, dl_payload["email"])
+    """Note the title as asked for by whoever presses the link."""
+    asker = _asker(conn, actor, dl_payload)
     tmdb_id = dl_payload["tmdb_id"]
     if asker and tmdb_id:
         kind = "movie" if media_type == "movie" else "tv"
@@ -535,12 +595,25 @@ def download_submit(request: Request, token: str) -> JSONResponse:
         conn, token, payload, config.secret_key, actor
     )
     title = dl_payload["title"]
+    kind: Literal["movie", "tv"] = "movie" if media_type == "movie" else "tv"
+    tmdb_id = dl_payload["tmdb_id"] or 0
+    reading = being_read(kind, tmdb_id)
+
+    def keep_ask() -> None:
+        if reading or being_read(kind, tmdb_id):
+            season = dl_payload["season"]
+            seasons = None
+            if season and season.season_number is not None:
+                seasons = [season.season_number]
+            email, username = dl_payload["email"], dl_payload["username"]
+            keep_if_read_fails(conn, kind, tmdb_id, email, username, seasons)
 
     try:
         result = _submit_to_engine(dl_payload, conn, current.engine(), media_type)
         # Phase 2 (success): the reservation row stays, so the token cannot be replayed.
         if result.status_code < 400:
             _note_asker(conn, actor, dl_payload, media_type)
+            keep_ask()
         return result
 
     except _AlreadyThere as there:
@@ -550,6 +623,7 @@ def download_submit(request: Request, token: str) -> JSONResponse:
         answer = _answer_already_there(there, dl_payload, media_type, is_redownload, note)
         # Added already: the title is on its way, and theirs to follow too.
         _note_asker(conn, actor, dl_payload, media_type)
+        keep_ask()
         return answer
     except EngineUnavailable as exc:
         _unmark_token_used(token)

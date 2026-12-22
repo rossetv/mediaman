@@ -470,7 +470,7 @@ def problems(conn: sqlite3.Connection) -> list[str]:
     marks = ", ".join("?" for _ in IN_DOUBT)
     return [
         f"{'One file' if count == 1 else f'{count} files'} of {title} may be of another show of that"
-        " name. Say in Settings, under Media management, what is to be done."
+        " name. Say in Settings, under Quality & Files, what is to be done."
         for title, count in conn.execute(
             "SELECT s.title, COUNT(*) FROM engine_episode_files f JOIN engine_series s"
             f" ON s.id = f.series_id WHERE f.other_show_state IN ({marks})"

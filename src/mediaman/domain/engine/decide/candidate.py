@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable
+from dataclasses import replace
 from datetime import UTC, datetime
 
 from mediaman.domain.engine.api import Kind
@@ -35,6 +36,10 @@ def build_candidate(
 ) -> Candidate:
     parsed = parse_release(item.title, ctx.unit.kind, ctx.series_type)
     series = parsed.series
+    # "2nd Season" in the show's own name numbers none of its seasons.
+    if series and series.season_from_title and series.normalized_title in _own_names(ctx):
+        series = replace(series, seasons=(), episodes=(), is_full_season=False)
+        parsed = replace(parsed, series=series)
     episode_ids: tuple[int, ...] = ()
     anime = ctx.series_type == "anime"
     if series is not None and not series.unparsed and not _unsure(series, ctx, anime=anime):
@@ -92,7 +97,7 @@ def ids_agree(
     pairs = [
         (item.tmdbid, tmdb_id, not tv),
         (item.tvdbid, tvdb_id, True) if tv else (None, None, False),
-        (_imdb_number(item.imdbid), _imdb_number(imdb_id), not tv),
+        (imdb_number(item.imdbid), imdb_number(imdb_id), not tv),
     ]
     compared = [(theirs, ours, refuses) for theirs, ours, refuses in pairs if theirs and ours]
     if any(theirs == ours for theirs, ours, _ in compared):
@@ -100,7 +105,7 @@ def ids_agree(
     return False if any(refuses for *_, refuses in compared) else None
 
 
-def _imdb_number(imdb_id: str | None) -> int | None:
+def imdb_number(imdb_id: str | None) -> int | None:
     digits = re.fullmatch(r"(?:tt)?0*(\d+)", (imdb_id or "").strip(), re.IGNORECASE)
     return int(digits.group(1)) if digits else None
 
@@ -111,19 +116,27 @@ def iso_utc(when: datetime | None) -> str | None:
     return when.astimezone(UTC).isoformat() if when is not None else None
 
 
+def _own_names(ctx: TitleContext) -> set[str]:
+    return {normalize_title(plain_name(n)) for n in ctx.names}
+
+
 def _unsure(series: ParsedSeries, ctx: TitleContext, *, anime: bool) -> bool:
     """Whether the name leaves open which episodes its numbers are.
 
     A part counts the show's episodes only right after the show's name: an id does not tell it
     from a part of a story. An anime's title may say a later season without saying which, and its
-    numbers would be read as the first one's; a show whose own name says so is not doubted.
+    numbers would be read as the first one's. Neither a show whose own name says so is doubted,
+    nor a number past the first season's last, which can only count through the show.
     """
-    own = {normalize_title(plain_name(n)) for n in ctx.names}
+    own = _own_names(ctx)
     if series.part:
         return series.normalized_title not in own | {normalize_title(a) for a in ctx.aliases}
     if not anime or series.seasons or not _UNSURE_SEASON.search(series.title):
         return False
-    return series.normalized_title not in own
+    if series.normalized_title in own:
+        return False
+    last = max((e.number for e in ctx.episodes if _scene_season(e) == 1), default=None)
+    return last is None or min(series.absolute_episodes, default=0) <= last
 
 
 def _episode_ids(

@@ -20,11 +20,11 @@ from __future__ import annotations
 import re
 
 from mediaman.domain.engine.api import RejectionKind
-from mediaman.domain.engine.decide.candidate import ids_agree
+from mediaman.domain.engine.decide.candidate import ids_agree, imdb_number
 from mediaman.domain.engine.decide.rank import name_key
 from mediaman.domain.engine.decide.types import Candidate, Reason, Refusal, TitleContext, Verdict
 from mediaman.domain.engine.decide.whose import length_would_tell
-from mediaman.domain.engine.release.parse_movie import normalise_title
+from mediaman.domain.engine.release.parse_movie import ParsedMovie, normalise_title
 from mediaman.domain.engine.release.parse_tv import normalize_title
 from mediaman.domain.engine.release.parsed import unfit_after
 from mediaman.domain.engine.release.profile import PREFERRED_LANGUAGE_SCORE, QualityProfile
@@ -41,8 +41,8 @@ _EARLIEST_YEAR = 1800
 _RAW_DISC = (
     re.compile(r"dis[ck][-_. ]\d+[-_. ](?:(?:480|720|1080|2160)[ip][-_. ])?Blu-?ray", re.I),
     re.compile(r"(?:(?:480|720|1080|2160)[ip]|)[-_. ]full[-_. ]Blu-?ray", re.I),
-    re.compile(r"\d?x?M?DVD-?[R59](?:[ ._]|$)", re.I),
-    re.compile(r"\b(?:BR[-_. ]?DISK|BDMV|(?:BD|UHD)[-_. ]?(?:25|50|66|100))\b", re.I),
+    re.compile(r"\d?x?M?DVD-?[R59](?![a-z\d])", re.I),
+    re.compile(r"\b(?:BR[-_. ]?DISK|BDMV|BDISO|(?:BD|UHD)[-_. ]?(?:25|50|66|100))\b", re.I),
 )
 
 _PROFILE = RejectionKind.PROFILE
@@ -109,6 +109,26 @@ def _identity(candidate: Candidate, ctx: TitleContext) -> Refusal | None:
     return None
 
 
+def year_fits(
+    year: int,
+    film_year: int,
+    release_years: frozenset[int],
+    namesake_years: frozenset[int] | None,
+) -> bool:
+    """Whether a release named with *year* can be of the film of *film_year*: in its own year,
+    or in the one before or after when that is one of *release_years*, the years of the film's
+    premiere and cinema dates, and *namesake_years*, the years of the other films known by its
+    name, has none within a year of *year*; None says those are not known."""
+    if year == film_year:
+        return True
+    return (
+        abs(year - film_year) == 1
+        and year in release_years
+        and namesake_years is not None
+        and all(abs(year - other) > 1 for other in namesake_years)
+    )
+
+
 def _title_matches(candidate: Candidate, ctx: TitleContext) -> bool:
     parsed = candidate.parsed
     if parsed.movie is not None:
@@ -121,7 +141,12 @@ def _title_matches(candidate: Candidate, ctx: TitleContext) -> bool:
         year = parsed.series.year or 0
     else:
         return False
-    if year >= _EARLIEST_YEAR and ctx.year and year != ctx.year:
+    if (
+        year >= _EARLIEST_YEAR
+        and ctx.year
+        and not year_fits(year, ctx.year, ctx.release_years, ctx.namesake_years)
+        and not (parsed.movie is not None and _names_the_film(parsed.movie, ctx))
+    ):
         return False
     known = {normalise(n) for n in (*ctx.names, *ctx.aliases)} - {""}
     offered = {normalise(t) for t in titles} - {""}
@@ -129,6 +154,14 @@ def _title_matches(candidate: Candidate, ctx: TitleContext) -> bool:
     if year >= _EARLIEST_YEAR:
         offered |= {t + str(year) for t in offered}
     return bool(known & offered)
+
+
+def _names_the_film(parsed: ParsedMovie, ctx: TitleContext) -> bool:
+    """Whether the release's name carries one of the film's own ids."""
+    imdb = imdb_number(parsed.imdb_id)
+    return (parsed.tmdb_id != 0 and parsed.tmdb_id == ctx.tmdb_id) or (
+        imdb is not None and imdb == imdb_number(ctx.imdb_id)
+    )
 
 
 # --- The release itself ---------------------------------------------------
@@ -249,6 +282,8 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
             text = "it may be of another show of that name, which nothing in it would tell"
         elif current.score >= PREFERRED_LANGUAGE_SCORE > offered.score:
             text = "it is not in the preferred language, as the file already there is"
+        elif current.language_open and offered.score < 0:
+            text = "it is not in the preferred language, as the file already there may be"
         elif (
             offered.revision.is_repack
             and offered.quality == current.quality

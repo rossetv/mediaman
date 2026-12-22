@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 import pytest
@@ -245,6 +246,28 @@ def test_an_anime_added_while_xem_is_down_is_numbered_once_it_answers_within_the
     assert run_due_refreshes(conn, NOW + timedelta(hours=1), 5, sources) == 1
     assert numbers() == [(11, 2), (12, 2), (13, 2)]
     assert run_due_refreshes(conn, NOW + timedelta(hours=2), 5, sources) == 0
+
+
+def test_an_episode_imported_while_xem_is_down_is_numbered_where_it_lies_once_it_answers(conn):
+    series = _series(conn, series_type="anime", tvdb_id=9)
+    xem = FakeXem(
+        tuple(
+            EpisodeInfo(1, n, absolute_number=10 + n, scene_season=2, scene_episode=n)
+            for n in (1, 2, 3)
+        ),
+        error=XemError("down"),
+    )
+    sources = _sources(conn, tvmaze=FakeTvmaze(seasons=_info().seasons), xem=xem)
+    refresh_title(conn, "series", series, NOW, sources)
+    episode = store.list_episodes(conn, series)[0]["id"]
+    file_id = store.add_episode_file(conn, episode, "Season 01/S01E01.mkv", NOW.isoformat())
+
+    xem.error = None
+    run_due_refreshes(conn, NOW + timedelta(hours=1), 5, sources)
+    row = store.get_episode(conn, episode)
+    assert (row["absolute_number"], row["scene_season"], row["scene_episode"]) == (11, 2, 1)
+    assert (row["season_number"], row["episode_number"], row["file_id"]) == (1, 1, file_id)
+    assert store.get_episode_file(conn, file_id)["relative_path"] == "Season 01/S01E01.mkv"
 
 
 def test_an_anime_xem_had_nothing_for_is_numbered_from_the_other_sources_while_it_is_down(conn):
@@ -651,7 +674,8 @@ def test_a_movie_refresh_with_no_date_keeps_the_stored_one(conn):
 def test_a_stored_old_release_date_lets_a_movie_rest_after_a_restart(conn):
     _movie(conn)
     conn.execute(
-        "UPDATE engine_movies SET release_date = '2020-06-01', last_refreshed_at = ?",
+        "UPDATE engine_movies SET release_date = '2020-06-01', release_years = '2020',"
+        " last_refreshed_at = ?",
         ((NOW - timedelta(days=20)).isoformat(),),
     )
     conn.commit()
@@ -698,6 +722,156 @@ def test_recent_episodes_are_read_through_the_air_date_index(conn):
     query = next(s for s in seen if "FROM engine_episodes" in s)
     plan = " ".join(str(r[3]) for r in conn.execute("EXPLAIN QUERY PLAN " + query))
     assert "idx_engine_episodes_air_date" in plan
+
+
+def test_a_movie_refresh_keeps_the_years_it_was_released_in(conn):
+    movie = _movie(conn)
+    tmdb = FakeTmdb(conn)
+    tmdb.movies[500] = MovieInfo(500, "Film 500", release_years=(2014, 2015))
+    refresh_title(conn, "movie", movie, NOW, _sources(conn, tmdb=tmdb))
+    assert store.get_movie(conn, movie)["release_years"] == "2014,2015"
+
+
+def _frozen_listing(conn, *extra, **fields):
+    """A frozen series holding S01E01 and E02, whose source lists *extra* too."""
+    series = _series(conn, numbering_source="frozen", **fields)
+    store.add_season(conn, series, 1, True)
+    for n in (1, 2):
+        store.add_episode(
+            conn, series, 1, n, tmdb_episode_id=100 + n, title=f"Part {n}",
+            air_date_utc=f"2020-01-0{n}",
+        )  # fmt: skip
+    tmdb = FakeTmdb(conn)
+    _list(tmdb, *extra)
+    return series, tmdb, _sources(conn, tmdb=tmdb)
+
+
+def _list(tmdb, *extra):
+    stored = _info(episodes=2)
+    seasons = {1: list(stored.seasons[0].episodes)}
+    for ep in extra:
+        seasons.setdefault(ep.season_number, []).append(ep)
+    listed = tuple(SeasonInfo(n, tuple(eps)) for n, eps in sorted(seasons.items()))
+    tmdb.infos[1] = replace(stored, seasons=listed)
+
+
+def _review(conn, series):
+    return [
+        (r["season_number"], r["episode_number"], r["title"])
+        for r in store.episodes_for_review(conn, series)
+    ]
+
+
+def test_a_new_episode_that_cannot_be_placed_is_put_up_for_review_and_logged_once(conn, caplog):
+    first = EpisodeInfo(3, 1, title="Later", tmdb_episode_id=301, air_date_utc="2020-03-01")
+    profile = conn.execute("SELECT id FROM engine_quality_profiles WHERE kind = 'tv'").fetchone()
+    series, tmdb, sources = _frozen_listing(conn, first, profile_id=profile["id"])
+    for day in (0, 1):
+        refresh_title(conn, "series", series, NOW + timedelta(days=day), sources)
+    assert _review(conn, series) == [(3, 1, "Later")]
+    assert caplog.text.count("S03E01") == 1
+    # Only shown: no search knows of it, or a pack of its season would be refused for it.
+    shown = store.episodes_for_review(conn, series)[0]["id"]
+    assert shown not in {e.id for e in load_context(conn, Unit("tv", series, 1), NOW).episodes}
+    # The one put up is no proof of how its season is numbered: the next is not taken.
+    then = EpisodeInfo(3, 2, title="Later still", tmdb_episode_id=302, air_date_utc="2020-03-08")
+    _list(tmdb, first, then)
+    refresh_title(conn, "series", series, NOW + timedelta(days=2), sources)
+    assert _review(conn, series) == [(3, 1, "Later"), (3, 2, "Later still")]
+
+
+def test_a_new_episode_at_a_held_number_is_noted_on_that_episode_which_stays_wanted(conn):
+    other = EpisodeInfo(1, 2, title="Other", tmdb_episode_id=999, air_date_utc="2020-02-01")
+    series, _, sources = _frozen_listing(conn, other)
+    refresh_title(conn, "series", series, NOW, sources)
+    refresh_title(conn, "series", series, NOW + timedelta(days=1), sources)
+    assert _review(conn, series) == [(1, 2, "Part 2")]
+    held = store.episodes_for_review(conn, series)[0]
+    assert not held["numbering_review"]  # what every search goes by
+    store.accept_source_numbering(conn, held["id"])
+    refresh_title(conn, "series", series, NOW + timedelta(days=2), sources)
+    assert _review(conn, series) == []
+
+
+@pytest.mark.parametrize("stored", ["on disk", "with no air date"])
+def test_a_new_episode_at_the_number_of_one_on_disk_or_undated_is_noted(conn, stored):
+    series, tmdb, sources = _frozen_listing(conn)
+    # The source lists another, later S01E02 and no longer the stored one.
+    first = _info(episodes=1).seasons[0].episodes[0]
+    other = EpisodeInfo(1, 2, title="Other", tmdb_episode_id=999, air_date_utc="2020-02-01")
+    tmdb.infos[1] = replace(tmdb.infos[1], seasons=(SeasonInfo(1, (first, other)),))
+    second = store.list_episodes(conn, series)[1]["id"]
+    if stored == "on disk":
+        store.add_episode_file(conn, second, "S01E02.mkv", LONG_AGO)
+    else:
+        conn.execute("UPDATE engine_episodes SET air_date_utc = NULL WHERE id = ?", (second,))
+        conn.commit()
+    before = store.get_episode(conn, second)
+    refresh_title(conn, "series", series, NOW, sources)
+    assert _review(conn, series) == [(1, 2, "Part 2")]
+    held = store.get_episode(conn, second)
+    assert (held["numbering_review"], held["file_id"]) == (0, before["file_id"])
+
+
+@pytest.mark.parametrize(
+    "ids", [{"tvdb_episode_id": 502}, {"tmdb_episode_id": 102}], ids=["no TMDB id", "made anew"]
+)
+def test_a_stored_episode_listed_under_other_ids_and_title_is_not_put_up(conn, ids):
+    series = _series(conn, numbering_source="frozen")
+    store.add_season(conn, series, 1, True)
+    store.add_episode(
+        conn, series, 1, 1, tmdb_episode_id=101, title="Part 1", air_date_utc="2020-01-01"
+    )
+    store.add_episode(conn, series, 1, 2, title="Part 2", air_date_utc="2020-01-02", **ids)
+    first = _info(episodes=1).seasons[0].episodes[0]
+    again = EpisodeInfo(1, 2, title="Another", tmdb_episode_id=999, air_date_utc="2020-01-02")
+    tmdb = FakeTmdb(conn)
+    _list(tmdb)
+    tmdb.infos[1] = replace(tmdb.infos[1], seasons=(SeasonInfo(1, (first, again)),))
+    refresh_title(conn, "series", series, NOW, _sources(conn, tmdb=tmdb))
+    assert _review(conn, series) == []
+
+
+@pytest.mark.parametrize(
+    ("aired", "follows"),
+    [("2019-01-01", "all"), ("2020-02-01", "none")],
+    ids=["an old one", "a show not followed"],
+)
+def test_nothing_is_put_up_for_an_episode_that_is_not_a_followed_shows_new_one(
+    conn, aired, follows
+):
+    other = EpisodeInfo(1, 2, title="Other", tmdb_episode_id=999, air_date_utc=aired)
+    series, _, sources = _frozen_listing(conn, other, monitor_new=follows)
+    refresh_title(conn, "series", series, NOW, sources)
+    assert _review(conn, series) == []
+
+
+def _rested_movies(conn, *monitored):
+    """Films refreshed two days ago and long since out, which the schedule leaves alone."""
+    for n, wanted in enumerate(monitored):
+        _movie(conn, 500 + n, monitored=wanted)
+    conn.execute(
+        "UPDATE engine_movies SET release_date = '2020-01-01', last_refreshed_at = ?",
+        ((NOW - timedelta(days=2)).isoformat(),),
+    )
+    conn.commit()
+
+
+def test_a_wanted_film_with_no_release_years_is_asked_for_them_once(conn):
+    _rested_movies(conn, 1, 0)
+    tmdb = FakeTmdb(conn)
+    tmdb.movies[500] = MovieInfo(500, "Film 500")  # TMDB has no such date for it
+    sources = _sources(conn, tmdb=tmdb)
+    assert run_due_refreshes(conn, NOW, 10, sources) == 1
+    assert run_due_refreshes(conn, NOW + timedelta(days=2), 10, sources) == 0
+
+
+def test_films_awaiting_release_years_take_only_the_slots_left_over(conn):
+    _rested_movies(conn, 1)
+    series = _series(conn)
+    refresh_title(conn, "series", series, NOW - timedelta(days=1), _sources(conn))
+    assert run_due_refreshes(conn, NOW, 1, _sources(conn)) == 1
+    assert store.get_series(conn, series)["last_refreshed_at"] == NOW.isoformat()
 
 
 # --- other shows of the same name ----------------------------------------------------------

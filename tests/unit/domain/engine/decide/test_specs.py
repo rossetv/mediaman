@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from datetime import UTC, datetime
 
@@ -9,6 +10,7 @@ import pytest
 
 from mediaman.domain.engine.api import RejectionKind, Release, TitleKey
 from mediaman.domain.engine.decide.candidate import build_candidate
+from mediaman.domain.engine.decide.profiles import file_standing
 from mediaman.domain.engine.decide.specs import evaluate
 from mediaman.domain.engine.decide.types import Episode, Reason, TitleContext, Unit, Verdict
 from mediaman.domain.engine.decide.whose import Show, Told
@@ -249,6 +251,34 @@ def test_a_movie_of_another_year_is_refused_unless_the_indexer_tags_it_with_its_
     assert _judge(name, _movie(), imdbid="0123456").accepted
 
 
+@pytest.mark.parametrize(
+    ("year", "released", "namesakes", "taken"),
+    [
+        (2015, {2014, 2015}, set(), True),
+        (2013, {2013, 2014}, {2010}, True),
+        (2015, {2014}, set(), False),  # the film was never released that year
+        (2016, {2014, 2016}, set(), False),
+        (2015, {2015}, None, False),
+        (2015, {2015}, {2015}, False),
+        (2015, {2015}, {2016}, False),  # or that one, posted a year early
+    ],
+)
+def test_a_movie_a_year_off_is_taken_only_when_it_was_released_then_and_has_no_namesake(
+    year, released, namesakes, taken
+) -> None:
+    ctx = _movie(
+        release_years=frozenset(released),
+        namesake_years=None if namesakes is None else frozenset(namesakes),
+    )
+    assert _judge(f"The.Lord.of.Things.{year}.1080p.BluRay.x264-GRP", ctx).accepted is taken
+
+
+@pytest.mark.parametrize(("imdb", "taken"), [("tt0123456", True), ("tt7654321", False)])
+def test_a_movie_a_year_off_is_taken_when_its_name_carries_the_films_id(imdb, taken) -> None:
+    name = f"The.Lord.of.Things.2015.{{imdb-{imdb}}}.1080p.BluRay.x264-GRP"
+    assert _judge(name, _movie()).accepted is taken
+
+
 def test_a_movie_with_its_file_at_the_cutoff_is_not_taken_again() -> None:
     ctx = _movie(standings={7: Standing(q.BLURAY_1080P)})
     verdict = _judge("The.Lord.of.Things.2014.1080p.BluRay.x264-GRP", ctx)
@@ -298,6 +328,24 @@ _ANY_QUALITY = QualityProfile(
         ("Example.Show.S01.COMPLETE.BLURAY-GRP", True),
         ("Example.Show.S01.D1.1080p.BluRay.AVC-GRP", True),
         ("Example.Show.S01.2160p.UHD.BluRay.HEVC.TrueHD-GRP", True),
+        ("Example.Show.S02.NTSC.DVD9-GRP", True),
+        ("Example.Show.S02.PAL.DVD9-GRP", True),
+        ("Example.Show.S02.NTSC.DVDR-GRP", True),
+        ("Example.Show.S02.GERMAN.DL.COMPLETE.BLURAY-GRP", True),
+        ("Example.Show.S02.GERMAN.DL.1080p.BluRay.x264-GRP", False),
+        ("Example.Show.S02.DVDRip.x264-GRP", False),
+        ("[Grp] Example Show S02 [BluRay 1080p HEVC 10bit AAC]", False),
+        ("[Grp] Example Show (Season 2) [1080p][BluRay][HEVC]", False),
+        ("[Grp] Example Show S02 [BluRay 1080p AVC AAC]", False),
+        ("Example.Show.S02.1080p.BluRay.AVC.AAC2.0-GRP", False),
+        # A group in brackets signs an encode, unless the name says it is a disc.
+        ("[Grp] Example Show S02 [BluRay 1080p AVC]", False),
+        ("[Grp] Example Show S02 [BluRay 2160p HEVC 10bit]", False),
+        ("[Grp] Example Show S02 [BluRay][HEVC]", False),
+        ("[Grp] Example Show S02 [COMPLETE BLURAY AVC]", True),
+        ("[Grp] Example Show S02 [BluRay 1080p AVC ISO]", True),
+        ("[Grp] Example Show S02 [BDMV]", True),
+        ("[Grp] Example Show S02 [BDISO 1080p AVC]", True),
         ("Example.Show.S01.1080p.BluRay.REMUX.AVC.DTS-HD.MA.5.1-GRP", False),
         ("Example.Show.S01.1080p.BluRay.x264.DTS-HD.MA-GRP", False),
         ("Example.Show.S01.Complete.1080p.BluRay.10bit.DDP5.1-GRP", False),
@@ -309,6 +357,7 @@ _ANY_QUALITY = QualityProfile(
 )
 def test_a_shows_raw_disc_set_is_refused(name, disc) -> None:
     ctx = _tv(
+        unit=Unit("tv", 1),
         profile=_ANY_QUALITY,
         merged=_ANY_QUALITY,
         series_type="anime" if name.startswith("[") else "standard",
@@ -332,6 +381,60 @@ def test_a_show_in_japanese_wanted_in_english_takes_only_what_may_hold_english(t
     )
     ctx = _tv(profile=profile, merged=profile, original_language="ja")
     assert _judge(f"Example.Show.S01E02.{tags}.1080p.WEB-DL-GRP", ctx).accepted is taken
+
+
+_EN_WANTED = TV_PROFILE.merged({"preferred_language": "en"})
+_EQUAL = "Example.Show.S01E02.ENGLISH.720p.WEB-DL-NEW"
+_BETTER = "Example.Show.S01E02.ENGLISH.1080p.WEB-DL-NEW"
+_DUAL_FILE = "Example.Show.S01E02.Dual.Audio.720p.WEB-DL-OLD"
+# Untagged, so in Japanese: known to hold no English.
+_BETTER_JA = "Example.Show.S01E02.1080p.WEB-DL-NEW"
+
+
+@pytest.mark.parametrize(
+    ("stored", "file_name", "quality", "offered", "taken"),
+    [
+        # What the name says today counts, not what was stored of it.
+        (["multi"], _DUAL_FILE, "WEBDL-720p", _EQUAL, False),
+        (["unknown"], "Example.Show.S01E02.720p.WEB.DUAL-OLD", "WEBDL-720p", _EQUAL, False),
+        # What the file holds cannot be told: language alone never gives it up.
+        (["multi"], None, "WEBDL-720p", _EQUAL, False),
+        (["multi", "es"], "Example.Show.S01E02.MULTi.SPANISH-OLD", "WEBDL-720p", _EQUAL, False),
+        (["multi", "es"], None, "WEBDL-1080p", _BETTER, False),
+        # Nor does a better picture known to lack it.
+        (["multi"], None, "WEBDL-720p", _BETTER_JA, False),
+        (["multi", "es"], None, "WEBDL-720p", _BETTER_JA, False),
+        (["multi"], None, "WEBDL-720p", "Example.Show.S01E02.PROPER.720p.WEB-DL-OLD", False),
+        # A better picture that may hold it, or a language known to be wrong, still does.
+        (["multi"], None, "WEBDL-720p", _BETTER, True),
+        (["multi", "es"], None, "WEBDL-720p", _BETTER, True),
+        (["multi"], None, "WEBDL-720p", "Example.Show.S01E02.MULTi.1080p.WEB-DL-NEW", True),
+        (["multi"], None, "WEBDL-720p", "Example.Show.S01E02.DUAL.1080p.WEB-DL-NEW", True),
+        (["en"], None, "WEBDL-720p", _BETTER_JA, False),
+        (["fr"], None, "WEBDL-720p", _BETTER_JA, True),
+        (["fr"], "Example.Show.S01E02.FRENCH.720p.WEB-DL-OLD", "WEBDL-720p", _EQUAL, True),
+        (["unknown"], None, "WEBDL-720p", _EQUAL, True),
+    ],
+)
+def test_a_stored_file_is_replaced_for_its_language_only_when_that_is_known(
+    stored, file_name, quality, offered, taken
+) -> None:
+    row = {
+        "quality_known": 1,
+        "quality_name": quality,
+        "revision_version": 1,
+        "revision_real": 0,
+        "languages": json.dumps(stored),
+        "release_group": "OLD",
+        "release_title": file_name,
+    }
+    ctx = _tv(
+        profile=_EN_WANTED,
+        merged=_EN_WANTED,
+        original_language="ja",
+        standings={102: file_standing(row, _EN_WANTED, "ja")},
+    )
+    assert _judge(offered, ctx).accepted is taken
 
 
 @pytest.mark.parametrize(("number", "taken"), [(2, True), (3, False)])

@@ -638,6 +638,39 @@ def test_only_a_press_of_an_older_database_reads_as_asked_for(tmp_path):
     conn.close()
 
 
+def test_an_older_database_gains_the_mark_of_rules_made_for_titles_and_keeps_its_rules(tmp_path):
+    path = str(tmp_path / "old.db")
+    conn = init_db(path)
+    conn.execute("ALTER TABLE engine_quality_profiles DROP COLUMN for_titles")
+    conn.commit()
+    conn.close()
+
+    conn = init_db(path)
+    # An older version names its columns when it stores rules.
+    conn.execute(
+        "INSERT INTO engine_quality_profiles (name, kind, min_quality, cutoff_quality,"
+        " max_quality) VALUES ('Small', 'tv', 'SDTV', 'SDTV', 'SDTV')"
+    )
+
+    marks = conn.execute("SELECT for_titles FROM engine_quality_profiles").fetchall()
+    assert [m[0] for m in marks] == [0, 0, 0]
+    conn.close()
+
+
+def test_rules_of_an_older_database_are_not_taken_for_ones_the_page_made(tmp_path):
+    path = str(tmp_path / "old.db")
+    conn = init_db(path)
+    conn.execute("ALTER TABLE engine_quality_profiles DROP COLUMN page_made")
+    conn.commit()
+    conn.close()
+
+    conn = init_db(path)
+
+    marks = conn.execute("SELECT page_made FROM engine_quality_profiles").fetchall()
+    assert [m[0] for m in marks] == [0, 0]
+    conn.close()
+
+
 def test_episodes_stored_before_the_night_they_aired_was_kept_have_none(tmp_path):
     path = str(tmp_path / "old.db")
     conn = init_db(path)

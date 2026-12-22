@@ -296,3 +296,40 @@ def test_an_episode_is_asked_for_by_its_night_or_both_days_it_may_be(conn):
         (date(2025, 8, 12),),
         (date(2025, 8, 13), date(2025, 8, 14)),
     ]
+
+
+def test_a_movie_knows_its_release_years_and_the_years_of_its_namesakes(conn):
+    profile = _profile(conn, "movie")
+
+    def film(tmdb_id, title, year):
+        return store.add_movie(
+            conn, tmdb_id=tmdb_id, title=title, now=ISO, year=year, profile_id=profile
+        )
+
+    def known():
+        ctx = load_context(conn, Unit("movie", ours), NOW)
+        return ctx.release_years, ctx.namesake_years
+
+    ours = film(1, "Example Film", 2014)
+    conn.execute("UPDATE engine_movies SET release_years = '2014,2015'")
+    film(2, "Unrelated Film", 2015)
+    assert known() == ({2014, 2015}, set())
+    other = film(3, "Another Name", 2015)
+    store.add_alias(conn, "movie", other, "Example Film", "tmdb", None)
+    assert known() == ({2014, 2015}, {2015})
+    film(4, "Example Film", None)
+    assert known() == ({2014, 2015}, None)
+
+
+def test_a_film_with_a_file_is_not_judged_a_year_off(conn):
+    film = store.add_movie(
+        conn,
+        tmdb_id=1,
+        title="Example Film",
+        now=ISO,
+        year=2014,
+        profile_id=_profile(conn, "movie"),
+    )
+    conn.execute("UPDATE engine_movies SET release_years = '2014,2015'")
+    store.add_movie_file(conn, film, "film.mkv", ISO, quality_name="HDTV-720p")
+    assert load_context(conn, Unit("movie", film), NOW).release_years == frozenset()

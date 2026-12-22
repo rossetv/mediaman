@@ -10,10 +10,15 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from mediaman.domain.engine.api import TitleKey
+from mediaman.domain.engine import failures, state
+from mediaman.domain.engine.api import EngineUnavailable, GrabRefused, TitleKey
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
-from mediaman.domain.engine.indexers.newznab import NewznabItem
+from mediaman.domain.engine.indexers.newznab import (
+    NewznabItem,
+    NewznabRateLimitedError,
+    NewznabUnsupportedSearchError,
+)
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
 from mediaman.domain.engine.library import store
@@ -60,14 +65,19 @@ class _Indexer:
 
 
 class _Grabber:
-    """Each grab is on the disk at once."""
+    """Each grab is on the disk at once, but for what a resting indexer offers or is refused."""
 
     def __init__(self, world: _World) -> None:
         self.world = world
         self.names: list[str] = []
+        self.refused: set[str] = set()
 
     def grab(self, verdict, ctx, **_):
         c = verdict.candidate
+        if self.world.status.is_blocked(c.indexer_id):
+            raise EngineUnavailable("the indexer rests")
+        if c.name in self.refused:
+            raise GrabRefused(c.name)
         self.names.append(c.name)
         now = self.world.now.isoformat()
         fields = {"quality_name": "WEBDL-1080p"}
@@ -85,6 +95,12 @@ class _World:
         self.status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: self.now)
         self.grabber = _Grabber(self)
         self.runner: SearchRunner | None = None
+        self.reads = 0
+
+    def clock(self) -> datetime:
+        """No two readings alike."""
+        self.reads += 1
+        return self.now + timedelta(microseconds=self.reads)
 
     def _profile(self, kind: str) -> int:
         return self.conn.execute(
@@ -93,14 +109,16 @@ class _World:
             (f"Example {kind}", kind),
         ).lastrowid
 
-    def season(self, episodes: int) -> Unit:
+    def season(self, episodes: int, *, last_airs: datetime | None = None) -> Unit:
         series = store.add_series(
             self.conn, tmdb_id=901, title="Example Show", now=START.isoformat(), tvdb_id=4242,
             profile_id=self._profile("tv"),
         )  # fmt: skip
         aired = (START - timedelta(days=30)).isoformat()
         for n in range(1, episodes + 1):
-            store.add_episode(self.conn, series, 1, n, air_date_utc=aired)
+            late = last_airs is not None and n == episodes
+            at = last_airs.isoformat() if late else aired
+            store.add_episode(self.conn, series, 1, n, air_date_utc=at)
         return Unit("tv", series, 1)
 
     def films(self, count: int) -> list[Unit]:
@@ -124,8 +142,14 @@ class _World:
             limit = limits[n] if limits else None
             slots.append(IndexerSlot(indexer.id, f"Indexer {n}", indexer, daily_query_limit=limit))
         self.conn.commit()
+        self._slots = slots
+        self.restart()
+
+    def restart(self) -> None:
+        if self.runner is not None:
+            self.runner.stop()
         self.runner = SearchRunner(
-            slots, self.status, self.grabber, clock=lambda: self.now,
+            self._slots, self.status, self.grabber, clock=self.clock,
             per_indexer_s=2.0, deadline_s=3.0,
         )  # fmt: skip
         self.runner.start()
@@ -141,13 +165,13 @@ class _World:
             time.sleep(0.01)
         raise AssertionError("the press did not end")
 
-    def run(self, days: float) -> None:
-        """The engine's ticks, an hour apart."""
+    def run(self, days: float, *, step: timedelta = timedelta(hours=1)) -> None:
+        """The engine's ticks, *step* apart."""
         end = self.now + timedelta(days=days)
         while self.now < end:
             ticker.queue_due(self.conn, self.now)
             ticker.search_tick(self.conn, self.runner, self.now, cap=500)
-            self.now += timedelta(hours=1)
+            self.now += step
 
     def missing(self) -> int:
         return self.conn.execute(
@@ -244,6 +268,19 @@ def test_a_good_copy_behind_a_page_of_bad_ones_is_found(world):
     assert world.grabber.names == [good]
 
 
+def test_a_film_found_on_a_later_page_is_not_asked_for_without_its_year_too(world):
+    [film] = world.films(1)
+    world.conn.execute("UPDATE engine_movies SET release_years = '2019,2020'")
+    good = FILM.format(n=0, g=1)
+    indexer = _Indexer(*(CAM.format(n=0, g=g) for g in range(150)), good)
+    world.start(indexer)
+
+    world.press(film)
+
+    assert world.grabber.names == [good]
+    assert [how for how, _, _ in indexer.asked] == ["id", "id"]
+
+
 def test_a_post_that_carries_no_id_is_found_by_its_name_and_judged_like_any_other(world):
     [film] = world.films(1)
     good, other = FILM.format(n=0, g=1), "Example.Film.0.2019.Extra.1080p.WEB-DL.x264-GRP"
@@ -269,6 +306,41 @@ def test_a_post_that_carries_no_id_is_in_the_list_a_person_picks_from(world):
     world.start(_Indexer(untagged=(good,)))
 
     assert [r.name for r in world.runner.search_releases(TitleKey("movie", 700))] == [good]
+
+
+def test_what_the_first_page_held_is_grabbed_before_an_indexer_out_of_requests_rests(world):
+    world.season(4)
+
+    class _OnePage(_Indexer):
+        def search(self, kind, *, offset=0, **kw):
+            if offset:
+                raise NewznabRateLimitedError("request limit reached")
+            return super().search(kind, offset=offset, **kw)
+
+    indexer = _OnePage(*(p for p in _posts(4, 60) if not re.search(r"E0[12]\.", p)))
+    world.start(indexer)
+
+    world.run(days=0.01)
+
+    assert world.missing() == 2
+    assert world.status.get(indexer.id).disabled_until == START + timedelta(hours=1)
+
+
+def test_a_release_deleted_by_hand_does_not_keep_a_search_from_looking_further(world):
+    [film] = world.films(1)
+    deleted, other = FILM.format(n=0, g="A"), FILM.format(n=0, g="B")
+    world.conn.commit()
+    grab = state.begin_grab(
+        world.conn, tracking_id="track-1", kind="movie", title_id=film.title_id,
+        release_title=deleted, origin="backlog", now=START.isoformat(), movie_id=film.title_id,
+    )  # fmt: skip
+    assert failures.job_deleted(world.conn, grab, now=START.isoformat())
+    world.grabber.refused.add(deleted)
+    world.start(_Indexer(deleted, *(CAM.format(n=0, g=g) for g in range(120)), other))
+
+    world.run(days=0.1)
+
+    assert world.grabber.names == [other]
 
 
 # === What it costs ===
@@ -377,19 +449,135 @@ def test_every_film_is_asked_for_within_days_however_few_queries_a_day_there_are
     assert len(set(indexer.films)) == 100
 
 
-def test_an_indexer_with_a_limit_is_asked_for_every_film_beside_one_with_none(world):
+def test_an_indexer_with_a_limit_is_asked_for_every_film_beside_one_with_none_and_through_restarts(
+    world,
+):
     world.films(40)
     limited, free = _ById(), _ById()
     world.start(limited, free, limits=(20, None))
 
-    world.run(days=6)
+    for _ in range(6):
+        world.run(days=1)
+        world.restart()
 
     assert len(set(limited.films)) == 40
     # Its films are not asked of the other any more often for it.
     assert max(Counter(free.films).values()) <= 16
 
 
+def test_of_two_indexers_the_one_with_the_smaller_limit_is_asked_for_every_film_too(world):
+    world.films(60)
+    more, less = _ById(), _ById()
+    world.start(more, less, limits=(50, 25))
+
+    world.run(days=6)
+
+    assert (len(set(more.films)), len(set(less.films))) == (60, 60)
+
+
+def test_an_indexer_that_cannot_answer_for_a_film_it_owes_does_not_have_the_others_asked_on(world):
+    [film] = world.films(1)
+
+    class _Unable(_Indexer):
+        def search(self, kind, **_):
+            raise NewznabUnsupportedSearchError("no such search")
+
+    unable, free = _Unable(), _ById()
+    world.start(unable, free, limits=(10, None))
+    for _ in range(8):
+        world.status.record_query(unable.id)
+
+    world.run(days=2)
+
+    assert 1 < len(free.films) <= 14
+    assert search_state.search_progress(world.conn, film).searches <= 11
+
+
+def test_a_film_that_came_meanwhile_is_not_searched_for_at_the_indexer_that_owed_it(world):
+    [film] = world.films(1)
+    limited, free = _Indexer(), _Indexer()
+    world.start(limited, free, limits=(10, None))
+    for _ in range(8):
+        world.status.record_query(limited.id)
+    world.run(days=0.1)
+    now = world.now.isoformat()
+    store.add_movie_file(world.conn, film.title_id, "a.mkv", now, quality_name="WEBDL-1080p")
+
+    world.run(days=1)
+
+    assert free.asked and limited.asked == []
+
+
+@pytest.mark.parametrize("hour", [1, 13, 20])
+def test_a_new_episode_is_found_at_once_at_any_hour_however_long_the_backlog(world, hour):
+    airs = START.replace(day=3, hour=hour)
+
+    class _Later(_Indexer):
+        def search(self, kind, **kw):
+            return super().search(kind, **kw) if world.now > airs else []
+
+    world.films(200)
+    world.season(1, last_airs=airs)
+    world.start(_Later(EPISODE.format(n=1, g=1)), limits=(60,))
+
+    world.run(days=(airs - START) / timedelta(days=1))
+    world.run(days=0.1)
+
+    assert world.grabber.names == [EPISODE.format(n=1, g=1)]
+
+
+def test_an_evening_of_new_episodes_is_served_within_the_hour_beside_a_backlog(world):
+    airs = START.replace(day=3, hour=20)
+    names = [f"Example.Show.{n}.S01E01.1080p.WEB-DL.x264-GRP" for n in range(5)]
+    # Films with only bad copies, so that each of their searches costs several queries.
+    bad = [CAM.format(n=n, g=g) for n in range(25) for g in range(150)]
+
+    class _Evening(_Indexer):
+        def search(self, kind, *, ids, offset=0, **kw):
+            if "tvdbid" not in ids:
+                film = int(ids["imdbid"][2:])
+                return [self._item(p) for p in bad[150 * film :][offset : min(offset + 100, 150)]]
+            n = ids["tvdbid"] - 4000
+            posted = world.now >= airs + timedelta(minutes=40)
+            return [self._item(names[n])] if posted and not offset else []
+
+    world.films(25)
+    profile = world._profile("tv")
+    for n in range(5):
+        series = store.add_series(
+            world.conn, tmdb_id=900 + n, title=f"Example Show {n}", now=START.isoformat(),
+            tvdb_id=4000 + n, profile_id=profile,
+        )  # fmt: skip
+        store.add_episode(world.conn, series, 1, 1, air_date_utc=airs.isoformat())
+    world.start(_Evening(), limits=(100,))
+    world.now = airs - timedelta(hours=20)
+
+    world.run(days=21.25 / 24, step=timedelta(minutes=15))
+
+    assert set(names) <= set(world.grabber.names)
+
+
+def test_a_new_episode_waits_for_no_indexer_at_its_limit_that_its_season_was_owed_by(world):
+    airs = START + timedelta(hours=4)
+
+    class _Later(_Indexer):
+        def search(self, kind, **kw):
+            return super().search(kind, **kw) if world.now > airs else []
+
+    world.season(2, last_airs=airs)  # the first episode is nowhere
+    limited, free = _Indexer(), _Later(EPISODE.format(n=2, g=1))
+    world.start(limited, free, limits=(10, None))
+    for _ in range(8):
+        world.status.record_query(limited.id)
+
+    world.run(days=5 / 24, step=timedelta(minutes=15))
+
+    assert world.grabber.names == [EPISODE.format(n=2, g=1)]
+    assert limited.asked == []
+
+
 def test_searches_a_limit_stopped_wait_and_go_first_the_next_day(world):
+    world.now = START.replace(hour=23)
     films = world.films(3)
     indexer = _ById()
     world.start(indexer, limits=(3,))

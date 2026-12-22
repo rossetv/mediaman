@@ -86,13 +86,15 @@ def fetch_first(
     pacer: HostPacer,
     *,
     clock: Callable[[], float] = time.monotonic,
+    on_gone: Callable[[Candidate], object] = lambda _copy: None,
 ) -> Fetched:
     """The NZB of *candidate*, else of the first of its fallbacks that serves one.
 
     The indexer that serves it has the grab counted against its daily limit. Raises
     ``ReleaseGone`` when every indexer said the release is gone or is no longer
     configured, and ``EngineUnavailable`` when any could not be asked or did not answer,
-    or ``FETCH_BUDGET_S`` ran out before the copies left were tried.
+    or ``FETCH_BUDGET_S`` ran out before the copies left were tried. *on_gone* is told of each
+    copy whose indexer said it no longer has it, however the fetch ends.
     """
     gone: list[str] = []
     unavailable: list[str] = []
@@ -115,6 +117,10 @@ def fetch_first(
         except (NewznabError, SafeHTTPRateLimited) as exc:
             is_gone, why = _failure(exc, slot, status)
             (gone if is_gone else unavailable).append(f"{slot.name}: {why}")
+            # A page that is not an NZB may be a passing fault of the indexer's: only its own
+            # word that the release is not there is one to remember.
+            if is_gone and isinstance(exc, NewznabIndexerError):
+                on_gone(copy)
             logger.info("no NZB of %s from %s (%s): %s", copy.name, slot.name, host, why)
             continue
         status.record_success(slot.id)

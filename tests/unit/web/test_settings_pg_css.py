@@ -85,7 +85,7 @@ def test_save_bar_buttons_are_a_finger_tall_on_phones() -> None:
 
 
 def test_save_bar_caption_is_never_taken_out_of_reach_of_a_screen_reader_on_phones() -> None:
-    caption = (".stx-save__text", ".sb-msg", "#save-status")
+    caption = (".stx-save__text", ".sb-msg", ".stx-save__note")
     for sheet in CSS.glob("*.css"):
         css = re.sub(r"/\*.*?\*/", "", sheet.read_text(), flags=re.S)
         for m in re.finditer(r"@media [^{]*max-width[^{]*\{", css):
@@ -106,9 +106,9 @@ def test_save_bar_caption_is_never_taken_out_of_reach_of_a_screen_reader_on_phon
 def test_a_save_error_or_what_a_save_left_out_wraps_whole_and_is_never_hidden() -> None:
     css = re.sub(r"/\*.*?\*/", "", (CSS / "_settings_pg.css").read_text(), flags=re.S)
     for state in ("is-error", "is-partial"):
-        assert "white-space: normal" in _declarations(f".stx-save.{state} #save-status", css)
+        assert "white-space: normal" in _declarations(f".stx-save.{state} .stx-save__note", css)
     for head, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
-        if "#save-status" in head and ":empty" not in head:
+        if ".stx-save__note" in head and ":empty" not in head:
             assert "display: none" not in body, head
 
 
@@ -116,13 +116,13 @@ def test_the_save_bar_note_eases_only_its_colour_so_a_refusal_does_not_slide_the
     None
 ):
     css = re.sub(r"/\*.*?\*/", "", (CSS / "_settings_pg.css").read_text(), flags=re.S)
-    assert "transition: color" in _declarations(".stx-save #save-status", css)
+    assert "transition: color" in _declarations(".stx-save .stx-save__note", css)
 
 
 def test_on_reduced_motion_the_save_bar_keeps_two_lines_for_a_refusal_so_it_does_not_grow() -> None:
     css = re.sub(r"/\*.*?\*/", "", (CSS / "_settings_pg.css").read_text(), flags=re.S)
     calm = "".join(re.findall(r"@media \(prefers-reduced-motion: reduce\) \{(.*?)\n\}", css, re.S))
-    assert "min-height" in _declarations(".stx-save #save-status", calm)
+    assert "min-height" in _declarations(".stx-save .stx-save__note", calm)
 
 
 def test_on_a_phone_an_integration_s_description_wraps_whole_with_no_clamp() -> None:
@@ -310,7 +310,7 @@ def test_on_reduced_motion_nothing_fades_a_section_in_or_the_save_bar_in_or_out(
     calm = "}".join(re.findall(r"@media \(prefers-reduced-motion: reduce\) \{(.*?)\n\}", css, re.S))
     assert "animation: none" in _declarations(".stx-sec.is-arriving", calm)
     assert "animation: none" in _declarations(".stx-save", calm)
-    assert "animation: none" in _declarations(".stx-save.is-error #save-status", calm)
+    assert "animation: none" in _declarations(".stx-save.is-error .stx-save__note", calm)
     assert "display: none" in _declarations(".stx-save.is-leaving", calm)
 
 

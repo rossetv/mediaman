@@ -12,8 +12,9 @@ again every ``RESEND_INTERVAL_S`` by the resend thread, which ``start`` starts, 
 saved by then; one ``grab`` call keeps to the client it began with. At most
 ``WAITING_CAP`` grabs wait, and a grab past that is refused with ``WaitingFull`` before
 anything is written or fetched. One still waiting after ``WAITING_LIMIT`` is failed as ours,
-unless the client is known to have it. A grab cancelled while it is sent or waits is not sent
-again, and a send of it that landed is taken back out of the client.
+unless the client is known to have it, or nothing is sent for its news server's fault. A grab
+cancelled while it is sent or waits is not sent again, and a send of it that landed is taken
+back out of the client.
 
 The waiting grabs live in memory only: after a restart, a grab still in ``sending`` must be
 looked for by its tracking id in the client, and failed as ours when the client lacks it.
@@ -37,8 +38,10 @@ from mediaman.domain.engine.api import (
     EngineUnavailable,
     Evicted,
     GrabRefused,
+    NamesNoEpisode,
     RejectionKind,
     ReleaseGone,
+    TooManyGone,
 )
 from mediaman.domain.engine.clients.base import (
     DownloadClient,
@@ -47,9 +50,10 @@ from mediaman.domain.engine.clients.base import (
     DownloadNoAnswerError,
     DownloadRefusedError,
 )
-from mediaman.domain.engine.decide.types import TitleContext, Unit, Verdict
+from mediaman.domain.engine.decide.types import Candidate, TitleContext, Unit, Verdict
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer, blocked_everywhere, fetch_first
+from mediaman.domain.engine.grab.nzb_names import names_no_episode
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.platform.db import get_db
@@ -61,9 +65,12 @@ logger = logging.getLogger(__name__)
 
 #: The download client's priority for a grab a person pressed for.
 PRESS_PRIORITY = 100
+#: For what follows of what a person asked for: the next release after theirs failed, another copy,
+#: the rest of a press. Ahead of all but a press, which alone has its number: it starts a new try.
+FOLLOW_UP_PRIORITY = 99
 #: For a new episode the RSS feed brought.
 NEW_EPISODE_PRIORITY = 50
-#: For a retry of a failed download: ahead of the backlog, behind what is new.
+#: For a retry nobody waits for: ahead of the backlog, behind what is new.
 RETRY_PRIORITY = 0
 #: For upgrades and the backlog.
 LOW_PRIORITY = -50
@@ -73,11 +80,31 @@ RESEND_INTERVAL_S = 30.0
 WAITING_CAP = 100
 #: A grab the client has not taken in this long is failed.
 WAITING_LIMIT = timedelta(hours=1)
+#: How long a release its indexer no longer has is blocklisted, as it may be posted back, and one
+#: NZBGet turned away as one it had before, which it forgets in time.
+GONE_FOR = timedelta(days=7)
+#: The blocklist's reason for one.
+GONE = "the release is gone"
+#: Gone releases of so many different titles from one indexer, within GONE_WITHIN and with none
+#: fetched between, say that its download path is broken. One title's releases can all be dead.
+GONE_IN_A_ROW = 3
+#: A broken path fails every grab as it comes, so it shows within one round of searches;
+#: releases taken down are found hours or days apart.
+GONE_WITHIN = timedelta(hours=1)
+#: An indexer that said so many of one title's releases are gone within GONE_WITHIN is asked for
+#: no more of them for now: a broken one is not asked for a whole list.
+GONE_PER_TITLE = 5
+#: How long such an indexer is then left alone.
+BROKEN_HOLD = timedelta(hours=1)
+#: The blocklist's reason for what such an indexer said is gone: off again once it serves an
+#: NZB, else after GONE_FOR like the rest.
+SUSPECT = "the release is gone, as the indexer's others are"
 
 
 class WaitingFull(EngineUnavailable):
-    """Too many grabs wait for the download client: no other release can be taken now, so a
-    caller walking a list of picks stops instead of trying the next."""
+    """Too many grabs wait for the download client, or its news server gives nothing: no other
+    release can be taken now, so a caller walking a list of picks stops instead of trying the
+    next."""
 
 
 class HeldBack(GrabRefused):
@@ -128,13 +155,15 @@ class Grabber:
         client_id: int | None = None,
         on_sent: Callable[[], None] | None = None,
         send_to: Callable[[], SendTo] | None = None,
+        look_in: Callable[[], DownloadClient | None] | None = None,
         categories: Mapping[str, str] = DEFAULT_CATEGORIES,
     ) -> None:
         """*client_id* is the download client's row in ``engine_download_clients``, written
         on each grab so the grab can be looked for in that client later. *on_sent* is called
         after the client took a grab (to wake the watcher); its failure is logged and goes no
         further. With *send_to*, each grab and resend asks it where to go, so a changed
-        client is followed; it raises ``EngineUnavailable`` while nothing may be sent.
+        client is followed; it raises ``EngineUnavailable`` while nothing may be sent. *look_in*
+        gives the client saved now even then, to look for what was sent and take it back.
         Without it, *client* is used; *categories* names its category for each kind of
         library."""
         if send_to is None:
@@ -146,6 +175,7 @@ class Grabber:
                 return fixed
 
         self._send_to = send_to
+        self._look_in = look_in or (lambda: send_to().client)
         self._on_sent = on_sent
         self._indexers = indexers
         self._status = status
@@ -157,6 +187,9 @@ class Grabber:
         self._waiting: dict[int, _Waiting] = {}
         #: Waiting grabs the client is known to hold, which only their state write is owed.
         self._in_client: set[int] = set()
+        #: By indexer, the title of each guid it lately said is gone, and when, since it last
+        #: served an NZB.
+        self._gone_in_a_row: dict[int, dict[str, tuple[tuple[str, int], datetime]]] = {}
         self._lock = threading.Lock()
         #: Held from the look at whether an upgrade may be sent until its grab is written.
         self._record_lock = threading.Lock()
@@ -199,6 +232,7 @@ class Grabber:
         requested_by: int | None = None,
         asked: bool = False,
         only_way: bool = False,
+        picked: bool = False,
     ) -> str:
         """Take the verdict's release for the title of *ctx* and return the grab's ref.
 
@@ -208,7 +242,9 @@ class Grabber:
         *asked* says a person asked for it, which ``press`` says by itself; unasked, one that
         replaces files is refused (``HeldBack``) while the allowance holds it back.
         *only_way* says nothing else brought what is missing of it.
+        A *picked* release is asked for however many of the title's are gone.
         A grab the client could not take yet is returned too: it waits for the client.
+        A pack whose NZB lists videos nobody could tell apart is not sent (``NamesNoEpisode``).
         Raises ``Evicted``, ``GrabRefused``, ``ReleaseGone`` and ``EngineUnavailable``, the
         last as ``WaitingFull`` when too many grabs already wait for the client.
         """
@@ -224,6 +260,10 @@ class Grabber:
         if not all(
             replace_existing and r.kind is RejectionKind.EXISTING_FILE for r in verdict.rejections
         ):
+            if _found_gone(conn, unit, candidate):
+                raise ReleaseGone(f"{candidate.name}: {GONE}")
+            if untold := _held_untold(conn, unit, candidate):
+                raise NamesNoEpisode(untold)
             raise GrabRefused("; ".join(r.text for r in verdict.rejections))
         if origin != "press" and failures.deleted_by_hand(
             conn, unit.kind, unit.title_id, candidate.name
@@ -234,6 +274,11 @@ class Grabber:
             raise EngineUnavailable(
                 f"{candidate.name}: every indexer that offers it is backing off or over its"
                 " daily grab limit"
+            )
+        if not picked and self._asked_enough(unit, candidate):
+            raise TooManyGone(
+                f"{candidate.name}: too many releases of the title are gone from its indexers;"
+                " tried again later"
             )
 
         with self._lock:
@@ -282,15 +327,23 @@ class Grabber:
         except state.GrabRefused as exc:
             raise GrabRefused(f"{candidate.name}: a download already covers it") from exc
 
+        gone: list[Candidate] = []
         try:
-            fetched = fetch_first(candidate, self._indexers, self._status, self._pacer)
+            fetched = fetch_first(
+                candidate, self._indexers, self._status, self._pacer, on_gone=gone.append
+            )
         except Exception as exc:
             # A link may sit in an error this module did not raise, so only ours are kept.
             error = str(exc) if isinstance(exc, EngineError) else type(exc).__name__
-            self._fail(conn, grab_id, error, our_fault=not isinstance(exc, ReleaseGone))
+            gone_everywhere = isinstance(exc, ReleaseGone)
+            self._fail(conn, grab_id, error, our_fault=not gone_everywhere, counted=False)
             raise
+        finally:
+            for copy in gone:
+                self._remember_gone(conn, unit, copy)
 
         served = fetched.candidate
+        self._serves(conn, served.indexer_id)
         if served is not candidate:
             try:
                 state.set_grab_source(
@@ -307,6 +360,9 @@ class Grabber:
         row = state.get_grab(conn, grab_id)
         if row is not None and row["state"] == "cancelled":
             return tracking_id  # cancelled while its NZB was fetched: nothing goes out
+        if _is_pack(candidate) and names_no_episode(fetched.nzb):
+            self._leave_out(conn, grab_id, unit, candidate, failures.UNNAMED)
+            raise NamesNoEpisode(failures.UNNAMED)
         waiting = _Waiting(
             grab_id,
             tracking_id,
@@ -322,7 +378,9 @@ class Grabber:
 
     def resend_waiting(self) -> None:
         """Hand each waiting grab to the client, unless the client already has it or the
-        grab has moved on; one that still cannot go waits for the next round."""
+        grab has moved on; one that still cannot go waits for the next round. Releases found
+        gone ``GONE_FOR`` ago come off the blocklist too."""
+        self._forget_gone()
         with self._lock:
             waiting = list(self._waiting.values())
         if not waiting:
@@ -348,10 +406,13 @@ class Grabber:
         if row is None or row["state"] != "sending":
             self._forget(w)
             return
+        over = self._clock() - w.since >= WAITING_LIMIT
+        if over and self._kept_back():
+            return  # nor is the client read for it at each round, however long that lasts
         self._hand_over(conn, w)
         with self._lock:
             expirable = w.grab_id in self._waiting and w.grab_id not in self._in_client
-        if expirable and self._clock() - w.since >= WAITING_LIMIT:
+        if expirable and over:
             self._forget(w)
             self._fail(
                 conn, w.grab_id, "the download client did not take it in time", our_fault=True
@@ -368,13 +429,18 @@ class Grabber:
             job_id = self._send(w, client)
         except DownloadRefusedError:
             try:
-                self._fail(conn, w.grab_id, "the download client refused it", our_fault=False)
+                why = "the download client refused it"
+                self._fail(conn, w.grab_id, why, our_fault=False, counted=False)
             except Exception:
                 logger.exception("%s was refused and its grab not failed; it waits", w.name)
                 self._hold(w, in_client=False)
                 return False
             self._forget(w)
             return False
+        except WaitingFull as exc:
+            logger.debug("%s waits: %s", w.name, exc)
+            self._wait(conn, w)
+            return True
         except Exception as exc:
             logger.warning("%s waits for the download client: %s", w.name, type(exc).__name__)
             self._wait(conn, w)
@@ -402,10 +468,10 @@ class Grabber:
         """The client's job id for the grab: from a new add to *client*, or, for a resend
         (None), found in the client saved now or added to it."""
         if client is None:
-            client = self._send_to().client
-            job = self._find(w.tracking_id, client)
+            job = self._find(w.tracking_id, self._saved_client())
             if job is not None:
                 return job.client_id
+            client = self._send_to().client
         unanswered: Exception
         try:
             return client.add_nzb(w.nzb, w.name, w.category, w.priority, w.tracking_id)
@@ -420,11 +486,28 @@ class Grabber:
             raise unanswered
         return job.client_id
 
+    def _saved_client(self) -> DownloadClient:
+        client = self._look_in()
+        if client is None:
+            raise EngineUnavailable("no download client is set up")
+        return client
+
+    def _kept_back(self) -> bool:
+        """Whether nothing may be sent just now for a reason that passes by itself: then the
+        client is not why a grab waits, and it goes on waiting."""
+        try:
+            self._send_to()
+        except WaitingFull:
+            return True
+        except EngineUnavailable:
+            return False
+        return False
+
     def _withdraw(self, w: _Waiting, client: DownloadClient | None = None) -> None:
         """Take a cancelled grab's job out of the client, where a send may have put it, and
         forget the grab; while the client cannot tell, it waits for the next round."""
         try:
-            client = client or self._send_to().client
+            client = client or self._saved_client()
             job = self._find(w.tracking_id, client)
             if job is not None:
                 client.remove(job)
@@ -474,9 +557,128 @@ class Grabber:
             self._waiting.pop(w.grab_id, None)
             self._in_client.discard(w.grab_id)
 
-    def _fail(self, conn: sqlite3.Connection, grab_id: int, error: str, *, our_fault: bool) -> None:
+    def _fail(
+        self,
+        conn: sqlite3.Connection,
+        grab_id: int,
+        error: str,
+        *,
+        our_fault: bool,
+        counted: bool = True,
+    ) -> None:
+        """Fail a grab the client never took. Unless *counted*, the title's searches do not
+        count from it."""
         # Only while sending: the watcher may already follow the grab in the client.
-        state.fail_sending_grab(conn, grab_id, self._now(), error=error, our_fault=our_fault)
+        failed = state.fail_sending_grab(
+            conn, grab_id, self._now(), error=error, our_fault=our_fault
+        )
+        if failed and not counted:
+            # Holding no item, it is no grab of the title: the count of searches and the wait
+            # between them go on, so what cannot be had is not asked for every few minutes.
+            with state.own_transaction(conn):
+                conn.execute("DELETE FROM engine_grab_items WHERE grab_id = ?", (grab_id,))
+
+    def _leave_out(
+        self, conn: sqlite3.Connection, grab_id: int, unit: Unit, candidate: Candidate, why: str
+    ) -> None:
+        """Fail a grab before it is sent and take its release for the title no more, with nothing
+        counted against either."""
+        self._fail(conn, grab_id, why, our_fault=True, counted=False)
+        for copy in (candidate, *candidate.fallbacks):
+            state.add_blocklist(
+                conn,
+                unit.kind,
+                unit.title_id,
+                copy.name,
+                self._now(),
+                guid=copy.guid,
+                indexer_id=copy.indexer_id,
+                published_at=copy.published_at,
+                size_bytes=copy.size_bytes or None,
+                reason=why,
+            )
+
+    def _remember_gone(self, conn: sqlite3.Connection, unit: Unit, copy: Candidate) -> None:
+        with self._lock:
+            streak = self._lately_gone(copy.indexer_id)
+            streak[copy.guid] = ((unit.kind, unit.title_id), self._clock())
+            broken = len({title for title, _ in streak.values()}) >= GONE_IN_A_ROW
+            guids = tuple(streak)
+        try:
+            state.add_blocklist(
+                conn,
+                unit.kind,
+                unit.title_id,
+                copy.name,
+                self._now(),
+                guid=copy.guid,
+                indexer_id=copy.indexer_id,
+                published_at=copy.published_at,
+                size_bytes=copy.size_bytes or None,
+                reason=SUSPECT if broken else GONE,
+            )
+            if broken:
+                self._rest_broken(conn, copy.indexer_id, guids)
+        except Exception:
+            # Not remembered, it is only asked for once more.
+            logger.exception("blocklisting %s, which is gone, failed", copy.name)
+
+    def _lately_gone(self, indexer_id: int) -> dict[str, tuple[tuple[str, int], datetime]]:
+        """What the indexer said is gone within ``GONE_WITHIN``; call with the lock held."""
+        since = self._clock() - GONE_WITHIN
+        streak = self._gone_in_a_row.get(indexer_id, {})
+        lately = {guid: seen for guid, seen in streak.items() if seen[1] > since}
+        self._gone_in_a_row[indexer_id] = lately
+        return lately
+
+    def _asked_enough(self, unit: Unit, candidate: Candidate) -> bool:
+        """Whether every indexer that offers the release has lately said ``GONE_PER_TITLE`` of
+        the title's releases are gone."""
+        title = (unit.kind, unit.title_id)
+        with self._lock:
+            return all(
+                [t for t, _ in self._lately_gone(c.indexer_id).values()].count(title)
+                >= GONE_PER_TITLE
+                for c in (candidate, *candidate.fallbacks)
+            )
+
+    def _rest_broken(
+        self, conn: sqlite3.Connection, indexer_id: int, guids: tuple[str, ...]
+    ) -> None:
+        """Leave the indexer alone for a while and hold what led to it as its own fault."""
+        why = "its download links all answer that the release is gone"
+        logger.warning("indexer %s is left alone: %s", indexer_id, why)
+        self._status.record_failure(indexer_id, why, minimum_backoff=BROKEN_HOLD)
+        marks = ", ".join("?" * len(guids))
+        with state.own_transaction(conn):
+            conn.execute(
+                "UPDATE engine_blocklist SET reason = ? WHERE reason = ? AND indexer_id = ?"  # nosec B608
+                f" AND guid IN ({marks})",
+                (SUSPECT, GONE, indexer_id, *guids),
+            )
+
+    def _serves(self, conn: sqlite3.Connection, indexer_id: int) -> None:
+        """The indexer served an NZB: what it said was gone while it seemed broken comes off the
+        blocklist."""
+        with self._lock:
+            self._gone_in_a_row.pop(indexer_id, None)
+        try:
+            with state.own_transaction(conn):
+                conn.execute(
+                    "DELETE FROM engine_blocklist WHERE reason = ? AND indexer_id = ?",
+                    (SUSPECT, indexer_id),
+                )
+        except Exception:
+            # They come off by their age instead.
+            logger.exception("clearing what indexer %s said was gone failed", indexer_id)
+
+    def _forget_gone(self) -> None:
+        conn = self._connect()
+        with state.own_transaction(conn):
+            conn.execute(
+                "DELETE FROM engine_blocklist WHERE reason IN (?, ?, ?) AND created_at < ?",
+                (GONE, SUSPECT, failures.SKIPPED, (self._clock() - GONE_FOR).isoformat()),
+            )
 
     def _now(self) -> str:
         return self._clock().isoformat()
@@ -490,9 +692,9 @@ class Grabber:
 
 
 def _priority(origin: str, *, replace_existing: bool, asked: bool) -> int:
-    if origin == "press":
-        return PRESS_PRIORITY
-    if replace_existing and not asked:
+    if asked:
+        return PRESS_PRIORITY if origin == "press" else FOLLOW_UP_PRIORITY
+    if replace_existing:
         return LOW_PRIORITY  # a retry of it too: it waits as any other upgrade does
     if origin == "retry":
         return RETRY_PRIORITY
@@ -506,6 +708,28 @@ def _kind(ctx: TitleContext) -> str:
     if ctx.unit.kind == "movie":
         return "movie"
     return "anime" if ctx.series_type == "anime" else "tv"
+
+
+def _found_gone(conn: sqlite3.Connection, unit: Unit, candidate: Candidate) -> bool:
+    """Whether the blocklist holds the release because its indexer no longer had it."""
+    row = conn.execute(
+        "SELECT 1 FROM engine_blocklist WHERE kind = ? AND guid = ? AND reason IN (?, ?)",
+        (unit.kind, candidate.guid, GONE, SUSPECT),
+    ).fetchone()
+    return row is not None
+
+
+def _is_pack(candidate: Candidate) -> bool:
+    return candidate.season_pack or len(candidate.episode_ids) > 1
+
+
+def _held_untold(conn: sqlite3.Connection, unit: Unit, candidate: Candidate) -> str | None:
+    """Why the release is blocklisted, where that is that nobody could tell its videos apart."""
+    rows = conn.execute(
+        "SELECT reason FROM engine_blocklist WHERE kind = ? AND guid = ? AND reason IS NOT NULL",
+        (unit.kind, candidate.guid),
+    ).fetchall()
+    return next((str(r["reason"]) for r in rows if failures.cannot_tell(r["reason"])), None)
 
 
 def _evicted(conn: sqlite3.Connection, unit: Unit, slots: tuple[int, ...]) -> bool:

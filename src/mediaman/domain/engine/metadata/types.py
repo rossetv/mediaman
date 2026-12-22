@@ -129,6 +129,8 @@ class MovieInfo:
     cinema_date: str | None = None
     digital_date: str | None = None
     physical_date: str | None = None
+    #: The years of its premiere and cinema dates in any country, in order.
+    release_years: tuple[int, ...] = ()
     runtime_minutes: int | None = None
     alt_titles: tuple[AltTitle, ...] = ()
 

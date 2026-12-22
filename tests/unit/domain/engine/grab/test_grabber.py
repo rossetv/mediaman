@@ -6,7 +6,8 @@ from __future__ import annotations
 import sqlite3
 import threading
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import NamedTuple
 
 import pytest
@@ -26,6 +27,7 @@ from mediaman.domain.engine.clients.base import (
     DownloadRefusedError,
     JobStatus,
 )
+from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.decide.types import (
     Candidate,
@@ -39,10 +41,16 @@ from mediaman.domain.engine.decide.types import (
 from mediaman.domain.engine.grab import grabber as grabber_module
 from mediaman.domain.engine.grab.grabber import Grabber, WaitingFull
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer
-from mediaman.domain.engine.indexers.newznab import NewznabIndexerError, NewznabItem
+from mediaman.domain.engine.indexers.newznab import (
+    NewznabIndexerError,
+    NewznabItem,
+    NewznabNotNzbError,
+    NewznabRateLimitedError,
+)
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
 from mediaman.domain.engine.library import store, wanted
+from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.release import quality as q
 from mediaman.domain.engine.release.profile import QualityProfile
 
@@ -218,20 +226,29 @@ def test_a_grab_is_recorded_then_appended_with_its_category_priority_and_trackin
 
 
 @pytest.mark.parametrize(
-    ("origin", "replace_existing", "priority"),
+    ("origin", "replace_existing", "asked", "priority"),
     [
-        ("rss", False, 50),
-        ("rss", True, -50),
-        ("backlog", False, -50),
-        ("upgrade", True, -50),
-        ("retry", False, 0),
-        ("press", True, 100),
+        ("rss", False, False, 50),
+        ("rss", True, False, -50),
+        ("backlog", False, False, -50),
+        ("upgrade", True, False, -50),
+        ("retry", False, False, 0),
+        ("press", True, False, 100),
+        # What a person waits for goes ahead, whatever brought it: the next release after theirs
+        # failed, another copy, the rest of a press.
+        ("retry", False, True, 99),
+        ("retry", True, True, 99),
+        ("backlog", False, True, 99),
     ],
 )
-def test_the_priority_follows_why_it_was_taken(world, origin, replace_existing, priority):
+def test_the_priority_follows_why_it_was_taken(world, origin, replace_existing, asked, priority):
     ctx = world.tv()
     world.grabber().grab(
-        Verdict(world.release(ctx)), ctx, origin=origin, replace_existing=replace_existing
+        Verdict(world.release(ctx)),
+        ctx,
+        origin=origin,
+        replace_existing=replace_existing,
+        asked=asked,
     )
     assert world.client.adds[0][3] == priority
 
@@ -855,3 +872,217 @@ def test_a_person_gets_a_release_deleted_by_hand_and_it_is_as_any_other_again(wo
     state.cancel_grab(world.conn, world.grab_row(ref)["id"], ISO, error="cancelled by request")
 
     assert grabber.grab(Verdict(release), ctx, origin="backlog")
+
+
+def _blocked(world, ctx: TitleContext, release: Candidate) -> bool:  # type: ignore[no-untyped-def]
+    return failures.is_blocked(world.conn, ctx, release, {})
+
+
+@pytest.mark.parametrize("code", [404, 410])
+def test_a_release_its_indexer_no_longer_has_is_blocklisted_for_some_days(world, code):
+    ctx = world.tv()
+    release = world.release(ctx)
+    world.sources[world.indexer_ids[0]].answers = [NewznabIndexerError("gone", code)]
+    g = world.grabber()
+    with pytest.raises(ReleaseGone):
+        g.grab(Verdict(release), ctx, origin="press")
+    world.now = NOW + timedelta(days=6)
+    g.resend_waiting()
+    assert _blocked(world, ctx, release)
+    world.now = NOW + timedelta(days=8)
+    g.resend_waiting()
+    assert not _blocked(world, ctx, release)
+
+
+@pytest.mark.parametrize(
+    ("failure", "raised"),
+    [
+        (NewznabIndexerError("HTTP 502", 502), EngineUnavailable),
+        (NewznabIndexerError("no answer", 0), EngineUnavailable),
+        (NewznabRateLimitedError("request limit reached", 500), EngineUnavailable),
+        (NewznabNotNzbError("not an NZB"), ReleaseGone),  # a passing error page, maybe
+    ],
+)
+def test_only_the_copy_its_indexer_says_is_gone_is_blocklisted(world, failure, raised):
+    ctx = world.tv()
+    alpha, beta = world.indexer_ids
+    world.sources[alpha].answers = [NewznabIndexerError("gone", 404)]
+    world.sources[beta].answers = [failure]
+    release, twin = world.release(ctx), world.release(ctx, on=1)
+    with pytest.raises(raised):
+        world.grabber().grab(Verdict(replace(release, fallbacks=(twin,))), ctx, origin="press")
+    assert _blocked(world, ctx, release) and not _blocked(world, ctx, twin)
+
+
+@pytest.mark.parametrize(
+    ("from_indexer", "from_client", "raised"),
+    [
+        (NewznabIndexerError("gone", 404), "77", ReleaseGone),
+        (NewznabIndexerError("HTTP 502", 502), "77", EngineUnavailable),
+        (NewznabIndexerError("no answer", 0), "77", EngineUnavailable),
+        (NZB, DownloadRefusedError("no"), GrabRefused),
+    ],
+)
+def test_a_release_that_never_reached_the_client_does_not_start_the_searches_afresh(
+    world, from_indexer, from_client, raised
+):
+    ctx = world.tv()
+    earlier = (NOW - timedelta(hours=1)).isoformat()
+    search_state.enqueue(world.conn, ctx.unit, "backlog", earlier)
+    world.conn.execute(
+        "UPDATE engine_search_jobs SET started_at = ?, finished_at = ?", (earlier,) * 2
+    )
+    world.conn.commit()
+    world.sources[world.indexer_ids[0]].answers = [from_indexer]
+    world.client.answers = [from_client]
+    with pytest.raises(raised):
+        world.grabber().grab(Verdict(world.release(ctx)), ctx, origin="backlog")
+    assert world.grab_row_state() == "failed"
+    assert search_state.search_progress(world.conn, ctx.unit).searches == 1
+    assert not world.conn.execute("SELECT 1 FROM engine_wanted_attempts").fetchone()
+
+
+def test_picking_a_release_found_gone_says_it_is_gone_and_asks_no_indexer(world):
+    ctx = world.tv()
+    release = world.release(ctx)
+    alpha = world.indexer_ids[0]
+    world.sources[alpha].answers = [NewznabIndexerError("gone", 404)]
+    g = world.grabber()
+    with pytest.raises(ReleaseGone):
+        g.grab(Verdict(release), ctx, origin="press")
+    listed = Refusal(RejectionKind.BLOCKLISTED, "blocklisted", Reason.BLOCKLISTED)
+    with pytest.raises(ReleaseGone, match="the release is gone"):
+        g.grab(Verdict(release, (listed,)), ctx, origin="press")
+    assert len(world.sources[alpha].links) == 1
+
+
+def _three_titles(world) -> list[tuple[TitleContext, Candidate]]:  # type: ignore[no-untyped-def]
+    """A release of each of three titles: the show and two films."""
+    film = world.movie_ctx()
+    other = store.add_movie(world.conn, tmdb_id=13, title="Other Film", now=ISO)
+    second = replace(
+        film, unit=Unit("movie", other), names=("Other Film",), wanted=frozenset({other})
+    )
+    return [
+        (world.tv(), world.release(world.tv())),
+        (film, world.release(film, name="Example.Film.2014.1080p.BluRay.x264-GRP")),
+        (second, world.release(second, name="Other.Film.2014.1080p.BluRay.x264-GRP")),
+    ]
+
+
+def test_an_indexer_with_nothing_of_several_titles_is_rested_and_loses_no_release(world):
+    world.status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: world.now)
+    alpha = world.indexer_ids[0]
+    world.sources[alpha].answers = [NewznabIndexerError("gone", 404)] * 3
+    g, titles = world.grabber(), _three_titles(world)
+    for ctx, release in titles:
+        with pytest.raises(ReleaseGone):
+            g.grab(Verdict(release), ctx, origin="backlog")
+    assert world.status.is_blocked(alpha)
+    assert all(_blocked(world, ctx, release) for ctx, release in titles)
+    world.now = NOW + timedelta(hours=2)
+    ctx = world.tv()
+    other = world.release(ctx, name="Example.Show.S01E02.1080p.WEB-DL-GRP")
+    g.grab(Verdict(other), ctx, origin="backlog")  # it serves again: the fault was its own
+    assert not any(_blocked(world, ctx, release) for ctx, release in titles)
+
+
+def test_gone_releases_with_a_fetch_between_them_rest_no_indexer(world):
+    alpha = world.indexer_ids[0]
+    gone = NewznabIndexerError("gone", 404)
+    world.sources[alpha].answers = [gone, gone, NZB, gone]
+    g, titles = world.grabber(), _three_titles(world)
+    for ctx, release in titles[:2]:
+        with pytest.raises(ReleaseGone):
+            g.grab(Verdict(release), ctx, origin="backlog")
+    ctx = world.tv()
+    fetched = world.release(ctx, name="Example.Show.S01E02.1080p.WEB-DL-GRP")
+    g.grab(Verdict(fetched), ctx, origin="backlog")
+    with pytest.raises(ReleaseGone):
+        g.grab(Verdict(titles[2][1]), titles[2][0], origin="backlog")
+    assert not world.status.is_blocked(alpha)
+    assert all(_blocked(world, ctx, release) for ctx, release in titles)
+
+
+def _copies(world, ctx: TitleContext, count: int) -> list[Candidate]:  # type: ignore[no-untyped-def]
+    """Releases of one title, best first."""
+    return [world.release(ctx, name=f"Example.Show.S01E01.1080p.WEB-DL-G{n}") for n in range(count)]
+
+
+def test_one_title_does_not_rest_a_rested_indexer_again_and_reaches_its_live_release(world):
+    world.status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: world.now)
+    alpha = world.indexer_ids[0]
+    gone = NewznabIndexerError("gone", 404)
+    world.sources[alpha].answers = [gone] * 6 + [NZB]
+    g, titles = world.grabber(), _three_titles(world)
+    for ctx, release in titles:
+        with pytest.raises(ReleaseGone):
+            g.grab(Verdict(release), ctx, origin="backlog")
+    world.now = NOW + timedelta(days=1)
+    ctx = world.tv()
+    *dead, live = _copies(world, ctx, 4)
+    for release in dead:
+        with pytest.raises(ReleaseGone):
+            g.grab(Verdict(release), ctx, origin="backlog")
+    g.grab(Verdict(live), ctx, origin="backlog")
+    assert not world.status.is_blocked(alpha)
+
+
+def test_gone_releases_of_titles_hours_apart_rest_no_indexer(world):
+    world.status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: world.now)
+    alpha = world.indexer_ids[0]
+    world.sources[alpha].answers = [NewznabIndexerError("gone", 404)] * 3
+    g = world.grabber()
+    for n, (ctx, release) in enumerate(_three_titles(world)):
+        world.now = NOW + timedelta(hours=2 * n)
+        with pytest.raises(ReleaseGone):
+            g.grab(Verdict(release), ctx, origin="backlog")
+    assert not world.status.is_blocked(alpha)
+
+
+def test_what_a_rested_indexer_said_is_gone_stays_blocklisted_for_the_full_week(world):
+    alpha = world.indexer_ids[0]
+    world.sources[alpha].answers = [NewznabIndexerError("gone", 404)] * 3
+    g, titles = world.grabber(), _three_titles(world)
+    for ctx, release in titles:
+        with pytest.raises(ReleaseGone):
+            g.grab(Verdict(release), ctx, origin="backlog")
+    world.now = NOW + timedelta(days=6)
+    g.resend_waiting()
+    assert all(_blocked(world, ctx, release) for ctx, release in titles)
+    world.now = NOW + timedelta(days=8)
+    g.resend_waiting()
+    assert not any(_blocked(world, ctx, release) for ctx, release in titles)
+
+
+def test_an_indexer_is_not_asked_for_a_titles_whole_list_of_gone_releases(world):
+    alpha = world.indexer_ids[0]
+    source = world.sources[alpha]
+    source.answers = [NewznabIndexerError("gone", 404)] * 6
+    g, ctx = world.grabber(), world.tv()
+    releases = _copies(world, ctx, 7)
+    for release in releases[:5]:
+        with pytest.raises(ReleaseGone):
+            g.grab(Verdict(release), ctx, origin="backlog")
+    for release in releases[5:]:
+        with pytest.raises(EngineUnavailable):
+            g.grab(Verdict(release), ctx, origin="backlog")
+    assert len(source.links) == 5 and not _blocked(world, ctx, releases[5])
+    world.now = NOW + timedelta(hours=2)
+    with pytest.raises(ReleaseGone):
+        g.grab(Verdict(releases[5]), ctx, origin="backlog")
+
+
+def test_a_release_a_person_picked_is_asked_for_however_many_of_the_title_are_gone(world):
+    alpha = world.indexer_ids[0]
+    source = world.sources[alpha]
+    source.answers = [NewznabIndexerError("gone", 404)] * 5
+    g, ctx = world.grabber(), world.tv()
+    *dead, picked = _copies(world, ctx, 6)
+    for release in dead:
+        with pytest.raises(ReleaseGone):
+            g.grab(Verdict(release), ctx, origin="backlog")
+    runner = SimpleNamespace(verdict_for=lambda _release, **_: (Verdict(picked), ctx))
+    engine = LiveEngine(SimpleNamespace(mode="on", grabber=g, runner=runner))  # type: ignore[arg-type]
+    engine.grab(object(), picked=True)  # type: ignore[arg-type]
+    assert len(source.links) == 6 and len(world.client.adds) == 1

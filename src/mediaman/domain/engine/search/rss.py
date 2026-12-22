@@ -16,8 +16,10 @@ daily query limit is also read no oftener than ``RSS_SHARE`` of that limit lasts
 polls never use it up and leave the feed unread until midnight: a read that took several pages,
 each of them a query, rests it that many times as long. Such a read also takes no more pages
 than an hour's share covers, so the rest is never over an hour (longer only where that share of
-the limit is under one query an hour) and a long one cannot bring a backlog that keeps it long. The thread is built with the
-loop and started only by ``start``. In shadow mode nothing is grabbed.
+the limit is under one query an hour) and a long one cannot bring a backlog that keeps it long.
+While searches of the backlog wait for the indexer's queries, its feed rests twice as long after
+a read of one page; a busier one needs its share to keep up. The thread is built with the loop and
+started only by ``start``. In shadow mode nothing is grabbed.
 """
 
 from __future__ import annotations
@@ -59,6 +61,7 @@ from mediaman.domain.engine.library.wanted import (
 from mediaman.domain.engine.release.parse_movie import normalise_title
 from mediaman.domain.engine.release.parse_tv import normalize_title
 from mediaman.domain.engine.release.parsed import parse_release
+from mediaman.domain.engine.search import turned_down
 from mediaman.domain.engine.search.context import (
     NoProfile,
     aired_ids,
@@ -303,12 +306,16 @@ class _Titles:
         lookups = {k for t in titles for k in _keys(kind, t)}
         if year >= _EARLIEST_YEAR:
             lookups |= {f"{k}{year}" for k in lookups}
-        named = {
+        found = {
             n
             for k in lookups
             for n in self._names.get((kind, k), ())
-            if (year < _EARLIEST_YEAR or n.year is None or n.year == year)
-            and (n.season is None or n.season == season)
+            if n.season is None or n.season == season
+        }
+        named = {n for n in found if year < _EARLIEST_YEAR or n.year is None or n.year == year}
+        # No title of that year: a film may be posted a year off, which the decision rules on.
+        named = named or {
+            n for n in found if kind == "movie" and n.year and abs(n.year - year) == 1
         }
         if len({n.title_id for n in named}) != 1:
             return None
@@ -426,7 +433,8 @@ class RssLoop:
 
     def _rested(self, conn: sqlite3.Connection, slot: IndexerSlot, now: datetime) -> bool:
         """Whether the feed was last read long enough ago for its daily query limit: over
-        time the polls take no more than ``RSS_SHARE`` of it."""
+        time the polls take no more than ``RSS_SHARE`` of it, and leave more of it while a backlog
+        waits."""
         if not slot.daily_query_limit:
             return True
         last = self._status.get(slot.id).last_rss_at
@@ -434,7 +442,10 @@ class RssLoop:
             return True
         cursor = _load_cursor(conn, slot.id)
         pages = 1 if cursor is None else min(cursor.pages, self._most_pages(slot))
-        return now - last >= timedelta(days=1) * pages / (slot.daily_query_limit * RSS_SHARE)
+        rest = timedelta(days=1) * pages / (slot.daily_query_limit * RSS_SHARE)
+        if pages == 1 and search_state.backlog_waits(conn, slot.id):
+            rest *= 2
+        return now - last >= rest
 
     def _fetch(self, conn: sqlite3.Connection, slot: IndexerSlot, now: datetime) -> _Fetched | None:
         """The feed read page by page back to the cursor; a feed with no cursor yet is read one
@@ -582,13 +593,21 @@ class RssLoop:
         free = free_bytes_for(conn, ctx.unit)
         aired = aired_ids(conn, ctx.unit, now)
         accepted: list[Candidate] = []
+        verdicts: list[Verdict] = []
         bad = failures.bad_uploads(conn, ctx.unit.kind, ctx.unit.title_id)
         for item, slot, _ in members:
-            candidate = build_candidate(item, ctx, indexer_priority=slot.priority)
-            blocklisted = failures.is_blocked(conn, ctx, candidate, bad)
-            verdict = evaluate(candidate, ctx, blocklisted=blocklisted, free_bytes=free)
-            if verdict.accepted and not holds_unaired(ctx.unit, candidate, aired):
-                accepted.append(candidate)
+            try:
+                candidate = build_candidate(item, ctx, indexer_priority=slot.priority)
+                blocklisted = failures.is_blocked(conn, ctx, candidate, bad)
+                verdict = evaluate(candidate, ctx, blocklisted=blocklisted, free_bytes=free)
+                verdicts.append(verdict)
+                if verdict.accepted and not holds_unaired(ctx.unit, candidate, aired):
+                    accepted.append(candidate)
+            except sqlite3.Error:
+                raise
+            except Exception as exc:
+                logger.warning("RSS: %s could not be judged: %s", item.title, type(exc).__name__)
+        turned_down.note(conn, verdicts, ctx, now)
         grabs = 0
         ranked = rank(accepted, ctx, now=now)
         for candidate in best_set(ranked, ctx):

@@ -59,6 +59,8 @@ class ParsedSeries:
     air_date: date | None = None
     release_group: str | None = None
     unparsed: bool = False
+    #: The season was read from words the title keeps ("2nd Season"), which may be its name.
+    season_from_title: bool = False
     #: What follows the season and episode numbers, or the air date, in the name.
     after: str = ""
 
@@ -279,6 +281,13 @@ _PARTS = (
         ),
         False,
     ),
+)
+
+# What makes a "Part 3" the extras that go with it, not the third episode.
+_PART_EXTRAS = _rx(
+    r"^[-_. )\]]*(?:bonus|interviews|trailers?|teaser)(?![a-z])"
+    r"|(?<![a-z])(?:extras|featurettes?|bloopers?|gag[-_. ]reels?|behind[-_. ]the[-_. ]scenes"
+    r"|deleted[-_. ]scenes|special[-_. ]features|making[-_. ]of)(?![a-z])"
 )
 
 # A season said in the words of an anime's title ("2nd Season", "Second Season", "S2").
@@ -516,6 +525,11 @@ _YEAR_IN_TITLE = re.compile(
 _EMPTY_BRACKETS = re.compile(r"\(\s*\)|\[\s*\]")
 _SPECIAL_MARKER = re.compile(r"\b(?:special|ova|ovd|ncop|nced)\b", _I)
 _SPECIAL_WORD = re.compile(r"\bspecials?\b", _I)
+# "S2 - NCOP1" is the season's opening without its credits, not the season.
+_CREDITLESS = re.compile(
+    r"(?<![a-z])(?:S|Season[-_. ]?)\d{1,2}[\])]?[-_. ]+(?:-[-_. ]+)?NC(?:OP|ED)(?:v?\d+)?(?![a-z])",
+    _I,
+)
 #: Words before "Extras" or "Specials" that say they come with what was asked for.
 BESIDE = re.compile(
     r"(?:\+|&|(?<![a-z])(?:incl(?:udes?|uding)?|with|plus|and|w))[-_. /(\[]*(?:(?:all|the)[-_. ]+)*$",
@@ -535,7 +549,15 @@ _CODEC_GAP = re.compile(r"(?<![a-z])([xh])[\s_.](?=26[456](?!\d))", _I)
 _CHANNELS = re.compile(r"(?<=[a-z+])[\s_.]?([1-7])[\s_.]([01])(?![a-z\d])", _I)
 _DUAL_AUDIO = re.compile(r"dual[\s_.-]+audio", _I)
 # What a batch says beside the release tags.
-_BATCH_WORDS = frozenset({"batch", "end", "fin", "dualaudio"})
+_BATCH_WORDS = frozenset(
+    {"batch", "end", "fin", "dualaudio", "completed", "final", "finale", "tv", "ova", "ovas"}
+    | {"oad", "special", "specials", "uncensored", "raw", "hi10", "hi10p", "hi444pp"}
+)
+# Tags that open a title's compound too rarely to count: after one, a hyphen leads to the group.
+_NEVER_IN_TITLE = frozenset(
+    {"completed", "batch", "dubbed", "uncensored", "remux", "bluray", "bdrip", "dvdrip", "hdtv"}
+    | {"web", "webdl", "webrip"}
+)
 _REPEATED_EPISODE = re.compile(r"[ex](\d{1,3})(?!\d)", _I)
 _REPEATED_SEASON = re.compile(r"(?<![a-z\d])s?(\d{1,4})(?=[ex]\d)", _I)
 _NUMBER = re.compile(r"([^\d]*)(\d+)(\.\d+)?")
@@ -609,6 +631,16 @@ def _is_tag(word: str) -> bool:
     )
 
 
+def _without_group(word: str) -> str:
+    """The last word of a name without the group on it ("BD-GRP"), when it is a tag: not
+    a compound such as "Real-Time", both halves capitalised as a title's are."""
+    head, _, group = word.rpartition("-")
+    compound = head.lower() not in _NEVER_IN_TITLE and all(
+        part.isalpha() and part.istitle() for part in (head, group)
+    )
+    return head if head and not compound and _is_tag(head) else word
+
+
 def _is_range(first: str, hyphen: str, second: str, after: str) -> bool:
     """Whether the second number of "01 - 12" ends a range, and does not start an episode's
     title ("07 - 10 Years Later"). *after* is what follows it in the name."""
@@ -623,6 +655,9 @@ def _is_range(first: str, hyphen: str, second: str, after: str) -> bool:
     after = _CHANNELS.sub(r"\1\2", _CODEC_GAP.sub(r"\1", _DUAL_AUDIO.sub("dualaudio", after)))
     words = [w for w in _NEXT_TOKEN.findall(after) if w != "-"]
     ends = ("[", "(", "{", "+")
+    last = next((i for i, w in enumerate(words) if w.startswith(ends)), len(words)) - 1
+    if last >= 0:
+        words[last] = _without_group(words[last])
     if not words or words[0].startswith(ends):
         return True
     return _is_tag(words[0]) and (len(words) == 1 or words[1].startswith(ends) or _is_tag(words[1]))
@@ -701,6 +736,12 @@ def _special_words(rest: str) -> bool:
     return found is not None and not BESIDE.search(rest, 0, found.start())
 
 
+def _part_is_extras(rest: str) -> bool:
+    """Whether what follows a part's number names extras, not as something that comes with it."""
+    found = _PART_EXTRAS.search(rest)
+    return found is not None and not BESIDE.search(rest, 0, found.start())
+
+
 def _after(name: str, simple: str, m: re.Match[str]) -> str:
     """What follows the numbers *m* found in *simple*, read in *name*, which still has its
     resolution."""
@@ -760,6 +801,10 @@ def parse_series(name: str, series_type: str = "standard") -> ParsedSeries:
         aired = _aired(name, simple, m) if groups.get("date") else None
         if groups.get("date") and aired is None:
             continue
+        if groups.get("part") and _part_is_extras(
+            simple[m.end("parts" if groups.get("parts") else "part") :]
+        ):
+            continue
 
         seasons: list[int] = []
         if groups.get("seasons"):
@@ -787,9 +832,12 @@ def parse_series(name: str, series_type: str = "standard") -> ParsedSeries:
         # A half number ("05.5") is a recap between two episodes, not either of them.
         if decimal and len(absolute) == 1:
             absolute = []
+        from_title = False
         if pattern.anime and not seasons:
-            title, said = _said_season(title)
+            whole = title
+            title, said = _said_season(whole)
             seasons = [] if said is None else [said]
+            from_title = said is not None and title == whole
         # "S2 - 05" may count within the season or through the whole show: give both.
         if seasons and groups.get("abs") and not episodes:
             episodes = list(absolute)
@@ -803,7 +851,7 @@ def parse_series(name: str, series_type: str = "standard") -> ParsedSeries:
             special = True
         named = episodes or groups.get("eps") or groups.get("abs") or groups.get("special")
         full = bool(seasons) and not (named or _EPISODE_WORD.search(rest))
-        if full and _special_words(rest):
+        if full and (_special_words(rest) or _CREDITLESS.search(rest)):
             full, special = False, True
 
         # Sonarr reads the group from the cleaned name; anchor on the title end so a
@@ -824,5 +872,6 @@ def parse_series(name: str, series_type: str = "standard") -> ParsedSeries:
             air_date=aired,
             release_group=group,
             after=_after(name, simple, m),
+            season_from_title=from_title,
         )
     return _unparsed()

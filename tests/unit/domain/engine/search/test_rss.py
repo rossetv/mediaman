@@ -8,13 +8,15 @@ import itertools
 import json
 import threading
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
 from mediaman.domain.engine import state
 from mediaman.domain.engine.api import ReleaseGone
 from mediaman.domain.engine.clients.base import DownloadJob
+from mediaman.domain.engine.decide import search_state
+from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab.grabber import Grabber, WaitingFull
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer
 from mediaman.domain.engine.indexers.newznab import NewznabIndexerError, NewznabItem
@@ -787,3 +789,62 @@ def test_a_limited_feed_reads_no_longer_at_a_time_than_lets_it_keep_up(world, mo
     assert posted and {i.guid for i in posted} <= given
     # The thirty hours since took no more than their share of half the daily limit.
     assert len(feed.asked) - before <= 50 * 30 / 24 + 2
+
+
+def test_a_feed_with_a_daily_limit_rests_twice_as_long_while_a_backlog_waits_for_its_queries(world):
+    clock = [NOW]
+    world.status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: clock[0])
+    feed = _Indexer(_old_post())
+    # Half of the limit is a read every half hour.
+    loop = world.loop(world.indexers(feed, daily_query_limit=96), clock=lambda: clock[0])
+    unit = Unit("movie", world.movie)
+
+    read_at = []
+    for quarter in range(20):
+        clock[0] = NOW + quarter * timedelta(minutes=15)
+        if quarter == 5:
+            search_state.enqueue(world.conn, unit, "backlog", ISO)
+        before = len(feed.asked)
+        loop.poll()
+        if len(feed.asked) > before:
+            read_at.append(quarter / 4)
+
+    assert read_at == [0, 0.5, 1, 2, 3, 4]
+
+
+def test_a_film_posted_under_another_year_it_was_released_in_is_grabbed(world):
+    world.conn.execute("UPDATE engine_movies SET release_years = '2014,2015'")
+    feed = _Indexer(_item(FILM.replace("2014", "2015"), 0, categories=(2040,)))
+    assert world.loop(world.indexers(feed)).poll() == 1
+
+
+def test_a_post_goes_to_the_film_of_its_own_year_before_one_a_year_off(world):
+    world.conn.execute("UPDATE engine_movies SET release_years = '2014,2015'")
+    newer = store.add_movie(
+        world.conn,
+        tmdb_id=903,
+        title="Example Film",
+        now=ISO,
+        year=2015,
+        profile_id=world.movie_profile,
+    )
+    feed = _Indexer(_item(FILM.replace("2014", "2015"), 0, categories=(2040,)))
+    assert world.loop(world.indexers(feed)).poll() == 1
+    assert [g["title_id"] for g in world.grabs()] == [newer]
+
+
+def test_a_film_posted_a_year_off_with_its_id_in_the_name_is_grabbed(world):
+    feed = _Indexer(
+        _item("Example.Film.2015.{tmdb-902}.1080p.BluRay.x264-GRP", 0, categories=(2040,))
+    )
+    assert world.loop(world.indexers(feed)).poll() == 1
+
+
+def test_a_post_that_cannot_be_judged_does_not_cost_the_poll_the_others(world):
+    unconvertible = datetime.max.replace(tzinfo=timezone(-timedelta(hours=14)))
+    feed = _Indexer(replace(_item(E01, 0, guid="bad"), pubdate=unconvertible), _item(E01, 0))
+    loop = world.loop(world.indexers(feed))
+
+    assert loop.poll() == 1
+
+    assert world.client.adds == [(E01, "mm-tv", 50)]

@@ -37,6 +37,7 @@ from mediaman.domain.library.scanner.repository._protection import (
     take_pruned_keeps,
 )
 from mediaman.platform.db import is_scan_running
+from mediaman.platform.storage import Stamp, folded
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.shared.library_selected import LIBRARY_SELECTED
@@ -76,10 +77,10 @@ __all__ = [
     "fetch_gone_library_ids",
     "fetch_kept_show_keys",
     "fetch_media_held_outside_pass",
+    "fetch_others_paths",
     "fetch_pending_deletions",
     "fetch_protected_media_ids",
     "fetch_stuck_deletions",
-    "fetch_tracked_paths_in_folders",
     "fetch_unbooked_media_ids",
     "forget_finished_evictions",
     "forget_unremoved_files",
@@ -132,11 +133,11 @@ class DeletionRow:
     removed_bytes: int = 0
     # The tracked size of each removed path; a record written without one has none.
     removed_sizes: dict[str, int] = field(default_factory=dict)
-    # Tracked paths the last pass left to remove; None when its record does not say.
+    # Paths the last pass left to remove; None when its record does not say.
     left_paths: frozenset[str] | None = None
-    # Each tracked path of a removal whose outcome is not recorded, with what told its file
+    # Each path of a removal whose outcome is not recorded, with what told its file
     # apart when the removal began; None for a file that was not there.
-    removal_intent: dict[str, list[int] | None] = field(default_factory=dict)
+    removal_intent: dict[str, Stamp | None] = field(default_factory=dict)
     # Whether the item's Plex library is ticked in Settings.
     library_selected: bool = True
     library_id: str | None = None
@@ -159,10 +160,9 @@ def tracked_paths(row: DeletionRow) -> list[str] | None:
 def is_fully_removed(row: DeletionRow) -> bool:
     """Return True when this deletion has removed every file it had to.
 
-    With no files tracked any more, what the last pass left decides.
+    What the last pass left counts, tracked or not: it may be a file only the engine has.
     """
-    files = tracked_paths(row)
-    remaining = row.left_paths or () if files is None else {str(Path(path)) for path in files}
+    remaining = {str(Path(path)) for path in tracked_paths(row) or ()}.union(row.left_paths or ())
     return bool(row.removed_paths) and row.removed_paths.issuperset(remaining)
 
 
@@ -201,7 +201,7 @@ class _RemovedFiles:
     removed_bytes: int = 0
     sizes: dict[str, int] = field(default_factory=dict)
     left: frozenset[str] | None = None
-    intent: dict[str, list[int] | None] = field(default_factory=dict)
+    intent: dict[str, Stamp | None] = field(default_factory=dict)
 
 
 def _parse_removed_files(raw: str | None) -> _RemovedFiles:
@@ -241,7 +241,7 @@ def _removed_json(
     removed_bytes: int,
     sizes: Mapping[str, int],
     left: Collection[str] | None,
-    intent: Mapping[str, list[int] | None] | None = None,
+    intent: Mapping[str, Stamp | None] | None = None,
 ) -> str:
     record: dict[str, object] = {
         "paths": sorted(paths),
@@ -255,7 +255,7 @@ def _removed_json(
 
 
 def record_removal_intent(
-    conn: sqlite3.Connection, row: DeletionRow, intent: Mapping[str, list[int] | None]
+    conn: sqlite3.Connection, row: DeletionRow, intent: Mapping[str, Stamp | None]
 ) -> None:
     """Store the files the claimed *row* is about to remove, beside what it removed before.
 
@@ -302,7 +302,7 @@ def record_removed_files(
     sizes: Mapping[str, int],
     left: Collection[str],
     *,
-    intent: Mapping[str, list[int] | None] | None = None,
+    intent: Mapping[str, Stamp | None] | None = None,
 ) -> bool:
     """Store what this deletion has removed so far, so a later pass can finish it.
 
@@ -455,13 +455,15 @@ def claim_due_deletion(conn: sqlite3.Connection, action_id: int, now_iso: str) -
 
     The pass reads its rows once, so a keep, snooze or clear made since then
     must win: the claim only succeeds while the row is still an unused,
-    pending ``scheduled_deletion`` whose time has come.
+    pending ``scheduled_deletion`` whose time has come. So must a person's delete of
+    the item, begun and not closed.
     """
     cursor = conn.execute(
         "UPDATE scheduled_actions SET delete_status = 'deleting' "
         "WHERE id = ? AND action = 'scheduled_deletion' AND token_used = 0 "
         "  AND (delete_status IS NULL OR delete_status = 'pending') "
-        "  AND execute_at <= ?",
+        "  AND execute_at <= ? AND NOT EXISTS (SELECT 1 FROM delete_intents di "
+        "    WHERE di.media_item_id = scheduled_actions.media_item_id AND di.completed_at IS NULL)",
         (action_id, now_iso),
     )
     return cursor.rowcount == 1
@@ -599,32 +601,31 @@ def claim_due_deletions_under(
 _ENTRY_PATH = "json_extract(CASE WHEN j.type = 'object' THEN j.value END, '$.path')"
 
 
-def fetch_tracked_paths_in_folders(
-    conn: sqlite3.Connection, folders: Collection[str], exclude_media_ids: Collection[str]
+def fetch_others_paths(
+    conn: sqlite3.Connection, paths: Collection[str], exclude_media_ids: Collection[str]
 ) -> set[str]:
-    """Return the tracked file paths of other media items that sit directly in *folders*.
+    """Return the file paths of other media items that sit beside one of *paths*, or have the
+    name of one: through a linked folder, or spelled another way, those may be the same file.
 
     Items in *exclude_media_ids* are left out. A row whose ``tracked_files``
-    is NULL or malformed contributes nothing.
+    is NULL or malformed gives only its ``file_path``.
     """
-    wanted = {folder.rstrip("/") or "/" for folder in folders if folder}
-    if not wanted:
-        return set()
-    ranges = " OR ".join(f"({_ENTRY_PATH} >= ? AND {_ENTRY_PATH} < ?)" for _ in wanted)
-    bounds = [bound for folder in sorted(wanted) for bound in (folder + "/", folder + "0")]
-    excluded = list(exclude_media_ids)
-    not_in = f"AND mi.id NOT IN ({','.join('?' * len(excluded))}) " if excluded else ""
-    # rationale: only fixed expressions and "?" placeholders are interpolated; every value is bound
-    rows = conn.execute(  # nosec B608
-        f"SELECT {_ENTRY_PATH} AS path FROM media_items mi, json_each("
+    names = {folded(os.path.basename(path)) for path in paths}
+    folders = {folded(os.path.dirname(path)) for path in paths}
+    rows = conn.execute(
+        f"SELECT mi.id, {_ENTRY_PATH} AS path FROM media_items mi, json_each("
         "  CASE WHEN json_valid(mi.tracked_files) THEN mi.tracked_files ELSE '[]' END) j "
-        f"WHERE mi.tracked_files IS NOT NULL {not_in}AND ({ranges})",
-        (*excluded, *bounds),
-    ).fetchall()
+        "WHERE mi.tracked_files IS NOT NULL UNION ALL SELECT id, file_path FROM media_items"
+    )
     return {
         row["path"]
         for row in rows
-        if isinstance(row["path"], str) and os.path.dirname(row["path"]) in wanted
+        if isinstance(row["path"], str)
+        and row["id"] not in exclude_media_ids
+        and (
+            folded(os.path.basename(row["path"])) in names
+            or folded(os.path.dirname(row["path"])) in folders
+        )
     }
 
 

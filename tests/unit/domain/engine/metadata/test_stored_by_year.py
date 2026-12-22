@@ -252,6 +252,24 @@ def test_a_night_with_a_file_or_that_a_person_settled_keeps_its_number(show):
     assert [rows[r["id"]]["episode_number"] for r in (filed, settled)] == [9, 10]
 
 
+@pytest.mark.parametrize("policy", ["all", "future"])
+def test_nights_a_refresh_before_could_only_show_get_their_place(conn, policy):
+    """It put them up for review under TMDB's number, in a season the show does not have."""
+    show = _Show(conn, monitor_new=policy)
+    show.adopt(8)
+    for number, (night, title) in list(enumerate(show.ours, 1))[8:14]:
+        store.show_unplaced(
+            conn, show.id, 12, number, NOW, title=title, air_date_utc=str(night),
+            tmdb_episode_id=show._id(night, title),
+        )  # fmt: skip
+    show.refresh()
+    assert show.rows() == show.expected()
+    seasons = conn.execute("SELECT season_number FROM engine_seasons ORDER BY 1").fetchall()
+    assert [n for (n,) in seasons] == [2026, 2027]
+    wanted = {r["aired_on"] for r in store.list_episodes(conn, show.id)[8:] if r["monitored"]}
+    assert wanted == {str(n) for n in NIGHTS[8:] if policy == "all" or n >= date(2026, 12, 23)}
+
+
 def _refresh_from_the_sources(show) -> None:
     class Tmdb:
         def series(self, _id):

@@ -16,10 +16,10 @@ When a missing unit is searched:
 - weekly, once its failed downloads have reached the cap and it gave up;
 - weekly while a movie's release date is still to come, and again on that date.
 
-Cutoff-unmet units are searched by a sweep that takes at most one an hour, the ones searched
-longest ago first, and none searched within the last week. Indexers allow few queries a day,
-and a better copy posted from now on arrives by their feeds: the sweep only finds what was
-there before.
+Cutoff-unmet units are searched by a sweep that takes at most one an hour, and none while its
+last one still waits to run, the ones searched longest ago first, and none searched within the
+last week. Indexers allow few queries a day, and a better copy posted from now on arrives by
+their feeds: the sweep only finds what was there before.
 """
 
 from __future__ import annotations
@@ -237,13 +237,15 @@ def _missing_due(
 def _cutoff_due(
     conn: sqlite3.Connection, items: Iterable[WantedUnit], now: datetime
 ) -> list[DueSearch]:
+    if search_state.sweep_waits(conn, now.isoformat()):
+        return []
     since = now - timedelta(hours=1)
     recent = sum(
         1
         for (created,) in conn.execute(
             # One closed unstarted asked no indexer.
             "SELECT created_at FROM engine_search_jobs WHERE reason = 'cutoff' AND created_at > ?"
-            " AND (started_at IS NOT NULL OR finished_at IS NULL)",
+            " AND started_at IS NOT NULL",
             (since.isoformat(),),
         )
         if (t := parse_iso_utc(created)) is not None and t > since
@@ -270,12 +272,19 @@ def _oldest_first(entry: tuple[datetime | None, Unit]) -> tuple[datetime, int, i
 def due_searches(conn: sqlite3.Connection, now: datetime) -> list[DueSearch]:
     """The searches to queue now: missing units that are due, then the cutoff sweep's share.
 
-    A unit with a search already waiting is left out. Old finished searches are deleted first.
+    A unit with a search already waiting is left out, unless a new episode of it is to go ahead
+    of the backlog. Old finished searches are deleted first.
     """
     search_state.prune_finished(conn, (now - JOB_KEPT_FOR).isoformat())
     found = wanted_lists(conn, now)
     waiting = search_state.waiting_units(conn)
+    ahead = search_state.waiting_units(conn, ranked_from="retry")
+    missing = [i for i in found.missing if i.unit not in ahead]
     return [
-        *_missing_due(conn, (i for i in found.missing if i.unit not in waiting), now),
+        *(
+            d
+            for d in _missing_due(conn, missing, now)
+            if d.reason == "new_episode" or d.unit not in waiting
+        ),
         *_cutoff_due(conn, (i for i in found.cutoff_unmet if i.unit not in waiting), now),
     ]
