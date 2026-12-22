@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Request
@@ -52,6 +52,16 @@ def _api_path(value: str) -> str:
     return value
 
 
+def _day(value: str) -> str:
+    try:
+        if date.fromisoformat(value).isoformat() == value:
+            return value
+    except ValueError:
+        pass
+    raise ValueError("must be a date such as 2028-01-03")
+
+
+Day = Annotated[str, AfterValidator(_day)]
 ApiPath = Annotated[str, Field(min_length=1, max_length=200), AfterValidator(_api_path)]
 Limit = Annotated[int, Field(ge=1, le=1_000_000)]
 
@@ -74,6 +84,7 @@ class _Indexer(BaseModel):
     enabled: bool | None = None
     daily_query_limit: Limit | None = None
     daily_grab_limit: Limit | None = None
+    expires_on: Day | None = None
 
 
 class _IndexerNew(_Indexer):
@@ -83,8 +94,16 @@ class _IndexerNew(_Indexer):
 
 
 def _null_field(fields: dict[str, Any]) -> str | None:
-    """The first field sent as null that may not be: only a daily limit can be cleared."""
-    return next((k for k, v in fields.items() if v is None and not k.endswith("_limit")), None)
+    """The first field sent as null that may not be: only a daily limit or the expiry date can
+    be cleared."""
+    return next(
+        (
+            k
+            for k, v in fields.items()
+            if v is None and not (k.endswith("_limit") or k == "expires_on")
+        ),
+        None,
+    )
 
 
 def _iso(value: object) -> str | None:
@@ -101,11 +120,28 @@ def _why(reason: str | None) -> str | None:
     return said[:1].upper() + said[1:] + "."
 
 
-def _shape(row: dict[str, Any], keyed: set[int], status: dict[str, Any]) -> dict[str, Any]:
+def _set_expiry(conn: sqlite3.Connection, indexer_id: int, day: str | None) -> None:
+    from mediaman.domain.engine import config_store
+    from mediaman.domain.mail import indexer_expiry
+
+    config_store.set_indexer_expiry(
+        conn,
+        indexer_id,
+        None if day is None else date.fromisoformat(day),
+        indexer_expiry.local_today(conn),
+    )
+
+
+def _shape(
+    row: dict[str, Any], keyed: set[int], status: dict[str, Any], today: date
+) -> dict[str, Any]:
     out = {k: row[k] for k in ("id", "name", "base_url", "api_path", "categories", "priority")}
     out.update({k: bool(row[k]) for k in _BOOLEANS})
     out.update({k: row[k] for k in ("daily_query_limit", "daily_grab_limit", "added_at")})
     out["has_key"] = row["id"] in keyed
+    out["expires_on"] = expires = row["expires_on"]
+    # Days are counted here, in the daily jobs' time zone, so the page and the mail agree.
+    out["expires_in"] = (date.fromisoformat(expires) - today).days if expires else None
     out["status"] = {
         "failure_count": status["failure_count"],
         "last_failure_reason": _why(status["last_failure_reason"]),
@@ -116,26 +152,31 @@ def _shape(row: dict[str, Any], keyed: set[int], status: dict[str, Any]) -> dict
 
 def _one(conn: sqlite3.Connection, secret_key: str, indexer_id: int) -> dict[str, Any] | None:
     from mediaman.domain.engine import config_store
+    from mediaman.domain.mail import indexer_expiry
 
     row = config_store.get_indexer(conn, secret_key, indexer_id)
     if row is None:
         return None
     keyed = keyed_ids(conn, "engine_indexers", "api_key")
-    return _shape(row, keyed, config_store.get_indexer_status(conn, indexer_id))
+    status = config_store.get_indexer_status(conn, indexer_id)
+    return _shape(row, keyed, status, indexer_expiry.local_today(conn))
 
 
 @router.get("")
 def list_indexers(request: Request, admin: str = Depends(get_current_admin)) -> JSONResponse:
     """``{"ok": true, "indexers": [...]}``, each indexer with ``has_key`` and its ``status``."""
     from mediaman.domain.engine import config_store
+    from mediaman.domain.mail import indexer_expiry
 
     conn = get_db()
     keyed = keyed_ids(conn, "engine_indexers", "api_key")
     rows = config_store.list_indexers(conn, request.app.state.config.secret_key)
+    today = indexer_expiry.local_today(conn)
     return respond_ok(
         {
             "indexers": [
-                _shape(r, keyed, config_store.get_indexer_status(conn, r["id"])) for r in rows
+                _shape(r, keyed, config_store.get_indexer_status(conn, r["id"]), today)
+                for r in rows
             ]
         }
     )
@@ -160,6 +201,7 @@ def add_indexer(
     if (null := _null_field(fields)) is not None:
         return _bad(f"{null} cannot be empty")
     secret_key = request.app.state.config.secret_key
+    expires_on = fields.pop("expires_on", None)
     indexer_id = config_store.add_indexer(
         conn,
         secret_key,
@@ -169,6 +211,8 @@ def add_indexer(
         now=now_iso(),
         **fields,
     )
+    if expires_on is not None:
+        _set_expiry(conn, indexer_id, expires_on)
     logger.info("engine.indexer_added id=%d", indexer_id)
     indexers_changed(request)
     return respond_ok({"indexer": _one(conn, secret_key, indexer_id)}, status=201)
@@ -183,7 +227,7 @@ def update_indexer(
     session_token: str | None = Depends(read_session_token),
 ) -> Response:
     """Change the fields sent; an empty or absent ``api_key`` keeps the stored key. A limit
-    sent as null is cleared."""
+    or the expiry date sent as null is cleared."""
     from mediaman.domain.engine import config_store
 
     conn = get_db()
@@ -202,8 +246,13 @@ def update_indexer(
         refused = reauth_refusal(conn, session_token, admin)
     if refused is not None:
         return refused
+    # Only when sent: a request without the field keeps the date.
+    dated = "expires_on" in fields
+    expires_on = fields.pop("expires_on", None)
     try:
         config_store.update_indexer(conn, secret_key, indexer_id, api_key=api_key, **fields)
+        if dated:
+            _set_expiry(conn, indexer_id, expires_on)
     except KeyError:
         return not_found()
     indexers_changed(request)

@@ -19,6 +19,7 @@ from mediaman.domain.ai.budget import (
     spent,
     until_text,
 )
+from mediaman.domain.mail.choices import admin_addresses
 from mediaman.domain.mail.email_change import mail_template, send_logged
 from mediaman.domain.mail.provider import load_mailer
 from mediaman.shared.settings_reader import get_string_setting
@@ -57,12 +58,7 @@ def mail_budget_levels(
     if mailer is None:
         _unusable_told.add(told)
         return 0
-    admins = [
-        row[0]
-        for row in conn.execute(
-            "SELECT email FROM admin_users WHERE role = 'admin' AND TRIM(COALESCE(email, '')) != ''"
-        )
-    ]
+    admins = admin_addresses(conn)
     if not admins or not claim_mail(conn, at, now):
         return 0
     sent = 0

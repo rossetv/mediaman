@@ -108,3 +108,13 @@ def mark_email_prompt_done(conn: sqlite3.Connection, token_hash: str) -> bool:
             "UPDATE admin_sessions SET email_prompt_done = 1 WHERE token_hash = ?", (token_hash,)
         )
     return cursor.rowcount > 0
+
+
+def admin_addresses(conn: sqlite3.Connection) -> list[str]:
+    """The addresses of the admins that have one."""
+    return [
+        row[0]
+        for row in conn.execute(
+            "SELECT email FROM admin_users WHERE role = 'admin' AND TRIM(COALESCE(email, '')) != ''"
+        )
+    ]

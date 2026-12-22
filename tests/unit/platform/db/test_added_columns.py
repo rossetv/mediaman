@@ -596,3 +596,22 @@ def test_an_older_database_gains_the_fit_of_each_pick_and_keeps_its_picks(tmp_pa
     row = conn.execute("SELECT title, fit_score, fit_parts, fit_at FROM user_picks").fetchone()
     assert tuple(row) == ("T", None, None, None)
     conn.close()
+
+
+def test_an_older_database_gains_the_indexers_expiry_date_and_keeps_its_indexers(tmp_path):
+    path = str(tmp_path / "old.db")
+    conn = init_db(path)
+    conn.execute(
+        "INSERT INTO engine_indexers (name, base_url, api_key, added_at)"
+        " VALUES ('Example', 'https://idx.example', 'x', '2026')"
+    )
+    for column in ("expires_on", "expiry_notice"):
+        conn.execute(f"ALTER TABLE engine_indexers DROP COLUMN {column}")
+    conn.commit()
+    conn.close()
+
+    conn = init_db(path)
+
+    row = conn.execute("SELECT name, expires_on, expiry_notice FROM engine_indexers").fetchone()
+    assert tuple(row) == ("Example", None, None)
+    conn.close()
