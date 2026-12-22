@@ -395,6 +395,19 @@ const scenarios = {
       sameAlert: p.one('#space-activity .space-say') === alert, sameButton: alert.querySelector('button') === again, focused: p.doc.activeElement === again };
   },
 
+  // Try again pressed and answered: the notice goes, and the focus with what comes.
+  async retryComes() {
+    const p = await page();
+    p.refuse(new Error('down'));
+    await p.open();
+    await p.tick();
+    const again = p.one('#space-activity .space-say button');
+    again.focus();
+    p.refuse(null);
+    await p.click(again);
+    return { drawn: !!p.one('#space-activity .act-tiles'), focus: p.doc.activeElement.id };
+  },
+
   // A 401 that MM.api handed back is the end of asking, said as signed out, not as a failure.
   async signedOut() {
     const p = await page();

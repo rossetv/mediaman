@@ -118,7 +118,7 @@ class Server {
     if (url.startsWith('/api/watch/again?')) return { titles: this.coming };
     if (url.startsWith('/api/dashboard/heaviest')) {
       const k = /kind=(\w+)/.exec(url)[1];
-      return { kind: k, titles: url.includes('kind=tv') ? 15 : 35, items: this.heavy[k] || [] };
+      return { kind: k, titles: this.heavyTitles || (url.includes('kind=tv') ? 15 : 35), items: this.heavy[k] || [] };
     }
     throw new Error('no route ' + url);
   }
@@ -144,6 +144,7 @@ class Server {
       // The server lists a title no longer once it is gone.
       if (refusal && refusal.unlisted) Object.keys(this.heavy).forEach((k) => { this.heavy[k] = this.heavy[k].slice(1); });
       if (refusal && !refusal.ok) return Promise.reject(Object.assign(new Error('refused'), { name: 'APIError', data: {}, ...refusal }));
+      if (this.heavyTitles) this.heavyTitles -= 1;
       return Promise.resolve(refusal || { ok: true });
     }
     const kept = /^\/api\/media\/(.+)\/(keep|unprotect)$/.exec(url);
@@ -558,6 +559,21 @@ const scenarios = {
     return { before, kept, undone: p.line('/media/movies'), head: p.text('#space-reclaimable .space-list-head small'), posts: p.posts().map((c) => [c[0], c[1], c[2]]), toast: p.last().message };
   },
 
+  // Undo pressed once the figures of the Keep have come: the focus goes back to the title's Keep.
+  async undoLater() {
+    const p = await page();
+    await p.open('reclaimable');
+    await p.click(p.one('[data-space-keep="1"]'));
+    await p.click(p.one('#watch-keep-menu [data-days="30"]'));
+    await p.run(1000);
+    p.last().opts.action.onClick();
+    const now = () => [p.doc.activeElement.getAttribute('data-space-keep'), p.doc.activeElement.isConnected];
+    const atOnce = now();
+    await settle();
+    await p.run(1000);
+    return { atOnce, after: now(), line: p.line('/media/movies') };
+  },
+
   async line() {
     const p = await page((s) => {
       s.stats.notices = [{ kind: 'making_room', tabs: ['storage', 'reclaimable'], disk: '/media/tv', title: 'Brightwater · Season 2', need_bytes: 41 * GB, evicted: 0, freed_bytes: 0, since: '2026-12-12T12:13:00+00:00' }];
@@ -917,6 +933,154 @@ scenarios.countUp = async () => {
     frames = null;
   }
   return out;
+};
+
+/* A making-room or waiting notice on the TV disk: *disk* and *notice* over the usual, its words. */
+async function shortNotice(disk, notice, pane = 'storage') {
+  const p = await page((s) => {
+    Object.assign(s.stats.storage.disks[1], disk);
+    s.stats.notices = [{ kind: 'making_room', tabs: ['storage', 'reclaimable'], disk: '/media/tv', name: 'TV', title: 'Brightwater · Season 2', need_bytes: 30 * GB, evicted: 0, freed_bytes: 0, ...notice }];
+  });
+  await p.open(pane);
+  return p.notices(pane)[0];
+}
+
+scenarios.makingRoomWords = async () => ({
+  aboveKeepFree: await shortNotice({ free_bytes: 120 * GB, keep_free_bytes: 100 * GB }, {}),
+  underKeepFree: await shortNotice({ free_bytes: 37 * GB, keep_free_bytes: 100 * GB }, { need_bytes: 93 * GB }),
+  underWay: await shortNotice({ free_bytes: 57 * GB, keep_free_bytes: 100 * GB }, { need_bytes: 10 * GB, evicted: 2, freed_bytes: 20 * GB }),
+  noDownload: await shortNotice({ free_bytes: 90 * GB, keep_free_bytes: 100 * GB }, { title: null, need_bytes: 10 * GB }),
+  keepsNothing: await shortNotice({ free_bytes: 5 * GB, keep_free_bytes: 0 }, {}),
+});
+
+scenarios.waitingWords = async () => {
+  const wait = (disk, notice, pane) => shortNotice(disk, { kind: 'waiting', tabs: ['storage', 'reclaimable'], ...notice }, pane);
+  return {
+    farAbove: await wait({ free_bytes: 300 * GB, keep_free_bytes: 100 * GB, reclaimable_bytes: 40 * GB }, {}),
+    nothingThere: await wait({ free_bytes: 20 * GB, reclaimable_bytes: 0 }, {}),
+    held: await wait({ free_bytes: 20 * GB, held_by: 'limit', reclaimable_bytes: 0 }, {}),
+    noDownload: await wait({ free_bytes: 15 * GB, reclaimable_bytes: 0 }, { title: null, need_bytes: 5 * GB }),
+    noDownloadList: await wait({ free_bytes: 15 * GB, reclaimable_bytes: 0 }, { title: null, need_bytes: 5 * GB }, 'reclaimable'),
+  };
+};
+
+/* Room is made and then the notice goes; *after* is what the server says next. */
+async function roomMade({ first = {}, after = [], groups = [], again = false }) {
+  const notice = { kind: 'making_room', tabs: ['storage', 'reclaimable'], disk: '/media/tv', name: 'TV', title: 'Brightwater · Season 2', need_bytes: 30 * GB, evicted: 0, freed_bytes: 0, since: MADE, ...first };
+  const p = await page((s) => { s.stats.notices = [notice]; });
+  await p.open();
+  p.server.evicted.groups.unshift(...groups);
+  p.server.stats.notices = after;
+  await p.refresh();
+  if (again) {
+    p.server.stats.notices = [notice];
+    await p.refresh();
+  }
+  return p.notices('storage');
+}
+
+const MADE = '2026-12-12T12:13:00+00:00';
+const group = (title, count, gb, disk) => ({ day: '2026-12-12', at: MADE, for_title: title, keep_free_disk: disk || null, size_bytes: gb * GB, count,
+  items: Array.from({ length: count }, () => ({ at: MADE, size_bytes: gb * GB / count })) });
+
+scenarios.roomMadeWords = async () => ({
+  // The last eviction comes between two asks: the list of what went has it.
+  // An eviction for the same title before this began is not counted.
+  counted: await roomMade({ first: { evicted: 1, freed_bytes: 11 * GB }, groups: [group('Brightwater · Season 2', 2, 23),
+    { ...group('Brightwater · Season 2', 1, 7), items: [{ at: '2026-12-10T09:00:00+00:00', size_bytes: 7 * GB }] }] }),
+  unseen: await roomMade({}),
+  noDownload: await roomMade({ first: { title: null }, groups: [group(null, 1, 11, 'TV')] }),
+  endedWaiting: await roomMade({ first: { evicted: 1, freed_bytes: 11 * GB }, after: [{ kind: 'waiting', tabs: ['storage'], disk: '/media/tv', name: 'TV', title: 'Brightwater · Season 2', need_bytes: 19 * GB }] }),
+  again: await roomMade({ first: { evicted: 1, freed_bytes: 11 * GB }, again: true }),
+});
+
+// A disk that does not answer, beside one holding no title.
+scenarios.disksWithNothingToShow = async () => {
+  const look = async (disk, on) => {
+    const p = await page((s) => {
+      Object.assign(s.stats.storage.disks[1], disk);
+      s.stats.storage.kinds.tv.disks = s.stats.storage.kinds.anime.disks = on;
+      Object.assign(s.recl.disks[1], { items: [], titles: 0 });
+    });
+    await p.open();
+    const line = p.text('[data-disk="/media/tv"] .space-disk__free');
+    const stays = p.one('[data-disk="/media/tv"] .space-disk__part--stays').style['--w'];
+    await p.click(p.$('space-tab-reclaimable'));
+    return { line, stays: String(stays), dline: p.text('[data-dline="/media/tv"]'), note: p.text('#space-reclaimable .space-note') };
+  };
+  return {
+    unread: await look({ readable: false, held_by: 'untrusted', total_bytes: 0, free_bytes: 0, reclaimable_bytes: 0 }, []),
+    empty: await look({ reclaimable_bytes: 0 }, []),
+    allKept: await look({ reclaimable_bytes: 0 }, ['/media/tv']),
+  };
+};
+
+scenarios.seeAllAfterADelete = async () => {
+  const said = async (total) => {
+    const p = await page((s) => { s.heavy.movie = [heavyItem(1, 'Sundial'), heavyItem(2, 'Windward')]; s.heavyTitles = total; });
+    await p.open();
+    await p.click(p.one('.space-cat[data-k="movie"]'));
+    await settled(p);
+    const before = p.text('.space-layer:not(.is-off) .space-all');
+    await p.click(p.one('.space-heavy__del'));
+    await settled(p);
+    await settled(p);
+    return [before, p.text('.space-layer:not(.is-off) .space-all')];
+  };
+  return { many: await said(230), eight: await said(9) };
+};
+
+scenarios.noFolders = async () => {
+  const p = await page((s) => {
+    const st = s.stats.storage;
+    Object.assign(st, { configured: false, would_be: true, disks: [], reclaimable_bytes: 0, evictable_bytes: 0 });
+    Object.values(st.kinds).forEach((k) => Object.assign(k, { titles: 0, kept: 0, reclaimable_bytes: 0, disks: [] }));
+  });
+  await p.open();
+  return { movies: p.text('.space-cat[data-k="movie"] small'), room: p.text('.space-stat[data-part="room"]') };
+};
+
+scenarios.listWithEvictionOff = async () => {
+  const p = await page((s) => { s.stats.mode = 'off'; s.stats.storage.would_be = true; });
+  await p.open('reclaimable');
+  return { head: p.text('#space-reclaimable .space-list-head small'), next: p.all('#space-reclaimable .space-next').length };
+};
+
+scenarios.neverWatched = async () => {
+  const p = await page((s) => { s.recl.disks[0].items[0] = lineItem('1', 'Brass Sparrow', 6, { last_watched_at: null, added_at: '2025-05-08T12:00:00+00:00' }); });
+  await p.open('reclaimable');
+  return p.$('space-reclaimable').querySelector('.space-item__when').textContent;
+};
+
+scenarios.heldTwoWays = async () => {
+  const p = await page((s) => {
+    s.stats.storage.disks[0].held_by = 'limit';
+    s.stats.storage.disks[1].held_by = 'stopped';
+  });
+  await p.open();
+  return p.text('.space-fig__one.is-on .space-fig__line');
+};
+
+// Where the focus is once a notice's button has done its work, or a Got it has taken its notice.
+scenarios.noticeFocus = async () => {
+  const pressed = async (notice, act) => {
+    const p = await page((s) => { s.stats.notices = [notice]; });
+    await p.open();
+    const b = p.one('[data-act="' + act + '"]');
+    b.focus();
+    await p.click(b);
+    const now = p.doc.activeElement;
+    const where = now.getAttribute('data-key') || now.id;
+    await p.refresh();
+    const after = p.doc.activeElement;
+    return { where, connected: after.isConnected && !after.closest('[inert]'), after: after.getAttribute('data-key') || after.id };
+  };
+  const base = { tabs: ['storage'], disk: '/media/tv', title: 'The Hollow Archive' };
+  return {
+    allow: await pressed({ ...base, kind: 'limit', need_bytes: 262 * GB, allow_gb: 250 }, 'allow'),
+    check: await pressed({ ...base, kind: 'stopped', reason: 'no_rise', waiting: [] }, 'check'),
+    seen: await pressed({ kind: 'upgrade', tabs: ['storage'] }, 'seen'),
+  };
 };
 
 const name = process.argv[2];
