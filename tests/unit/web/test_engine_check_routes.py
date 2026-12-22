@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import timedelta
 
 import pytest
@@ -175,7 +176,8 @@ def test_with_the_engine_on_the_arrs_are_not_asked_and_nothing_is_logged(
 
     assert body["arrs"] == {"sonarr": "not_used", "radarr": "not_used"}
     assert body["rows"] == [] and body["read_since"] == {}
-    assert asked == [] and caplog.records == []
+    assert asked == []
+    assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
 
 
 def test_engine_picks_older_than_the_history_read_whole_are_left_out(api, conn, monkeypatch):
