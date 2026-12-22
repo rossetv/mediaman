@@ -814,6 +814,28 @@ def test_an_unchecked_file_is_imported_where_there_is_none_and_held_where_it_wou
     assert (root / "Example Show" / first["relative_path"]).read_bytes() == b"new video"
 
 
+def test_a_file_known_only_by_its_header_fills_a_gap_but_never_replaces_a_file(conn, lib, show):
+    root, job = lib
+    _, eps = show
+
+    def put():
+        with (job / "main.avi").open("wb") as file:
+            file.write(b"RIFF\x00\x00\x00\x00AVI ")
+            file.truncate(300 * 1024 * 1024)
+
+    importer = _importer(conn, read=lambda _p: None, runtime_min=45)
+    put()
+    _grab(conn, [eps[0]])
+    assert importer.import_job(_job(), str(job)).result is Result.IMPORTED
+
+    old = _old_file(conn, root, [eps[1]], "Season 1/old.mkv")
+    put()
+    _grab(conn, [eps[1]], tracking="trk-2")
+    assert importer.import_job(_job("trk-2"), str(job)).result is Result.HELD
+    assert _current(conn, eps[1])["id"] == old and (job / "main.avi").exists()
+    assert (root / "Example Show" / "Season 1" / "old.mkv").read_bytes() == b"old video"
+
+
 def test_an_unchecked_file_of_a_pack_that_would_replace_one_does_not_stop_the_others(
     conn, lib, show
 ):

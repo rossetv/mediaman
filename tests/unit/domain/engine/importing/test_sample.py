@@ -176,9 +176,9 @@ def test_a_kind_of_file_the_bundled_ffmpeg_cannot_open_is_judged_by_its_size(
 ):
     _ffmpeg_says(monkeypatch, _refused(_INVALID), returncode=183)
     path = _sized(tmp_path / name, head, 71 * _MB)
-    assert detect_sample(path, 45) is SampleResult.NOT_SAMPLE
+    assert detect_sample(path, 45) is SampleResult.UNCHECKED
     assert detect_sample(path, 45, full_hd=True) is SampleResult.SAMPLE
-    assert detect_sample(path, None) is SampleResult.NOT_SAMPLE
+    assert detect_sample(path, None) is SampleResult.UNCHECKED
     _sized(path, head, 69 * _MB)
     assert detect_sample(path, 45) is SampleResult.SAMPLE
 
@@ -186,7 +186,7 @@ def test_a_kind_of_file_the_bundled_ffmpeg_cannot_open_is_judged_by_its_size(
 def test_a_short_episode_is_not_a_sample_for_being_small(monkeypatch, tmp_path):
     _ffmpeg_says(monkeypatch, _refused(_INVALID), returncode=183)
     path = _sized(tmp_path / "a.avi", _AVI, 40 * _MB)
-    assert detect_sample(path, 22) is SampleResult.NOT_SAMPLE
+    assert detect_sample(path, 22) is SampleResult.UNCHECKED
 
 
 @pytest.mark.parametrize("name", ["a.avi", "a.wmv", "a.flv"])
@@ -203,7 +203,8 @@ def test_such_a_file_without_its_containers_signature_is_left_unclear(
 def test_flash_video_is_never_a_sample(monkeypatch, tmp_path):
     _ffmpeg_says(monkeypatch, _refused(_INVALID), returncode=183)
     path = _sized(tmp_path / "a.flv", b"FLV\x01", 1 * _MB)
-    assert detect_sample(path, 45) is SampleResult.NOT_SAMPLE
+    assert detect_sample(path, 45) is SampleResult.UNCHECKED
+    assert detect_sample(path, 45, read=_runs(30)) is SampleResult.NOT_SAMPLE
 
 
 def test_an_empty_file_or_one_that_has_gone_is_left_unclear(monkeypatch, tmp_path):
@@ -213,17 +214,50 @@ def test_an_empty_file_or_one_that_has_gone_is_left_unclear(monkeypatch, tmp_pat
     assert detect_sample(tmp_path / "gone.mp4", 45) is SampleResult.INDETERMINATE
 
 
-def test_a_disk_error_ffmpeg_took_for_bad_data_is_left_unclear(monkeypatch, tmp_path):
-    class Failing(io.BytesIO):
+@pytest.mark.parametrize("bad_mb", [0, 150, 299], ids=["start", "middle", "end"])
+def test_a_disk_error_ffmpeg_took_for_bad_data_is_left_unclear(monkeypatch, tmp_path, bad_mb):
+    class Failing(io.FileIO):
         def read(self, size=-1):
-            if self.tell():
+            if self.tell() <= bad_mb * _MB < self.tell() + 8 * _MB:
                 raise OSError(errno.EIO, "Input/output error")
             return super().read(size)
 
     _ffmpeg_says(monkeypatch, _ZEROS_MP4, returncode=183)
-    path = _zeros(tmp_path / "a.mp4")
-    monkeypatch.setattr(Path, "open", lambda *_a, **_kw: Failing(bytes(4096)))
+    path = _sized(tmp_path / "a.mp4", b"", 300 * _MB)
+    monkeypatch.setattr(Path, "open", lambda self, *_a, **_kw: Failing(self))
     assert detect_sample(path, 45) is SampleResult.INDETERMINATE
+
+
+def test_only_a_part_of_a_large_bad_file_is_read(monkeypatch, tmp_path):
+    read = []
+
+    class Counting(io.FileIO):
+        def read(self, size=-1):
+            found = super().read(size)
+            read.append(len(found))
+            return found
+
+    _ffmpeg_says(monkeypatch, _ZEROS_MP4, returncode=183)
+    path = _sized(tmp_path / "a.mp4", b"", 1000 * _MB)
+    monkeypatch.setattr(Path, "open", lambda self, *_a, **_kw: Counting(self))
+    assert detect_sample(path, 45) is SampleResult.NOT_A_VIDEO
+    assert 60 * _MB < sum(read) < 70 * _MB
+
+
+@pytest.mark.parametrize(
+    "second",
+    [b"  Duration: 01:00:00.00, start: 0.000000\n", _refused(b"Input/output error"), b""],
+    ids=["reads it", "cannot reach it", "says nothing"],
+)
+def test_a_verdict_ffmpeg_does_not_give_twice_is_left_unclear(monkeypatch, tmp_path, second):
+    says = [_ZEROS_MP4, second]
+    monkeypatch.setattr(sample, "find_ffmpeg", lambda: "/usr/local/bin/ffmpeg")
+    monkeypatch.setattr(
+        sample.subprocess,
+        "run",
+        lambda args, **_kw: subprocess.CompletedProcess(args, 183, b"", says.pop(0)),
+    )
+    assert detect_sample(_zeros(tmp_path / "a.mp4"), 45) is SampleResult.INDETERMINATE
 
 
 def test_an_ffmpeg_that_takes_too_long_is_left_unclear(monkeypatch, tmp_path):

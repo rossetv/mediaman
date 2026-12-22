@@ -12,6 +12,7 @@ nothing it can open is the file no video.
 The bundled ffmpeg opens Matroska, MP4 and MPEG-TS only. A file that begins as another video
 container does is judged by its size, as Sonarr did where it could not read a runtime. The
 size is scaled to the title's own runtime here, so a short episode is not taken for a sample.
+Such a file is never more than unchecked: a header and a size do not make a video.
 """
 
 from __future__ import annotations
@@ -52,6 +53,9 @@ _OTHER_CONTAINERS = re.compile(
 # run under _SIZED_RUNTIME_S; twice it in 1080p and up.
 _SAMPLE_BYTES = 70 * 1024 * 1024
 _SIZED_RUNTIME_S = 600
+# How much of a file is read to tell a bad file from a bad disk: 64 MB in all.
+_PART_BYTES = 1024 * 1024
+_PARTS = 64
 # Flash video often reports no runtime, so it is never taken for a sample.
 _NO_CHECK = frozenset({".flv"})
 
@@ -64,7 +68,8 @@ class SampleResult(StrEnum):
     SAMPLE = "sample"
     NOT_SAMPLE = "not_sample"
     INDETERMINATE = "indeterminate"
-    #: Nothing says how long the file should run, nor whether it is a video at all.
+    #: Not seen to be short, but nothing shows it to be a video either: its runtime is not
+    #: known, or only its first bytes and its size speak for it.
     UNCHECKED = "unchecked"
     #: ffmpeg read the file and found no video in it.
     NOT_A_VIDEO = "not_a_video"
@@ -72,10 +77,24 @@ class SampleResult(StrEnum):
 
 def read_runtime(path: Path) -> float | None:
     """The runtime of the video at *path* in seconds, from ffmpeg; None when it cannot be told.
-    Raises NotAVideo when ffmpeg says the file's content is no video."""
+    Raises NotAVideo when ffmpeg says twice that the file's content is no video, and the file
+    could be read in between."""
     ffmpeg = find_ffmpeg()
     if ffmpeg is None:
         return None
+    try:
+        return _ask(ffmpeg, path)
+    except NotAVideo:
+        # A disk that failed under ffmpeg and is back by now gives a better answer the second
+        # time, or none to go by.
+        if _can_be_judged(path):
+            _ask(ffmpeg, path)
+        return None
+
+
+def _ask(ffmpeg: str, path: Path) -> float | None:
+    """One run of ffmpeg on *path*: the runtime it reads, or None. Raises NotAVideo when it
+    says the content is no video."""
     try:
         # With no output named ffmpeg exits non-zero after printing what it read.
         done = subprocess.run(
@@ -91,7 +110,7 @@ def read_runtime(path: Path) -> float | None:
     found = _DURATION.search(done.stderr)
     if found is None:
         # A negative exit code is a signal: ffmpeg was stopped.
-        if done.returncode > 0 and _REFUSED.search(done.stderr) and _can_be_judged(path):
+        if done.returncode > 0 and _REFUSED.search(done.stderr):
             raise NotAVideo(path)
         return None
     hours, minutes, seconds = found.groups()
@@ -100,8 +119,8 @@ def read_runtime(path: Path) -> float | None:
 
 def _can_be_judged(path: Path) -> bool:
     """Whether ffmpeg's verdict on the file at *path* is about its content: it is a kind the
-    bundled ffmpeg opens, and every byte of it can be read. ffmpeg takes a disk error part-way
-    for the end of the file, and then says the same as of a bad file."""
+    bundled ffmpeg opens, and its start, its end and parts between can be read. ffmpeg takes a
+    disk error part-way for the end of the file, and then says the same as of a bad file."""
     if path.suffix.lower() not in _JUDGED:
         return False
     try:
@@ -109,12 +128,27 @@ def _can_be_judged(path: Path) -> bool:
             head = file.read(16)
             if not head or _OTHER_CONTAINERS.match(head):
                 return False
-            while file.read(1024 * 1024):
-                pass
+            size = file.seek(0, os.SEEK_END)
+            for offset in _parts(size):
+                file.seek(offset)
+                if len(file.read(_PART_BYTES)) != min(_PART_BYTES, size - offset):
+                    return False
     except OSError as exc:
-        logger.warning("%s could not be read to its end: %s", path, exc)
+        logger.warning("%s could not be read: %s", path, exc)
         return False
     return True
+
+
+def _parts(size: int) -> list[int]:
+    """Where the parts to read of a file of *size* bytes start: all of a small file, else
+    _PARTS of them, a quarter at each end and the rest spread evenly between."""
+    count = -(-size // _PART_BYTES)
+    if count <= _PARTS:
+        return [n * _PART_BYTES for n in range(count)]
+    edge = _PARTS // 4
+    between = _PARTS - 2 * edge
+    middle = [edge + n * (count - 2 * edge) // between for n in range(between)]
+    return [n * _PART_BYTES for n in (*range(edge), *middle, *range(count - edge, count))]
 
 
 def _other_container_size(path: Path) -> int | None:
@@ -165,11 +199,13 @@ def detect_sample(
         logger.warning("%s is not a video ffmpeg can open", path)
         return SampleResult.NOT_A_VIDEO
     if runtime is not None:
-        short = floor is not None and runtime < floor
-    elif (size := _other_container_size(path)) is not None:
+        if floor is not None and runtime < floor and not flash:
+            return SampleResult.SAMPLE
+        return SampleResult.NOT_SAMPLE
+    if (size := _other_container_size(path)) is not None:
         limit = _SAMPLE_BYTES * (2 if full_hd else 1)
-        short = floor is not None and size < limit * floor / _SIZED_RUNTIME_S
-    else:
-        logger.warning("The runtime of %s could not be read", path)
-        return SampleResult.UNCHECKED if floor is None else SampleResult.INDETERMINATE
-    return SampleResult.SAMPLE if short and not flash else SampleResult.NOT_SAMPLE
+        if floor is not None and size < limit * floor / _SIZED_RUNTIME_S and not flash:
+            return SampleResult.SAMPLE
+        return SampleResult.UNCHECKED
+    logger.warning("The runtime of %s could not be read", path)
+    return SampleResult.UNCHECKED if floor is None else SampleResult.INDETERMINATE
