@@ -33,6 +33,7 @@ import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Protocol, cast
 
 from mediaman.domain.engine import failures, shadow, state
@@ -67,6 +68,7 @@ from mediaman.domain.engine.search.context import (
     aired_ids,
     holds_unaired,
     load_context,
+    still_wanted,
 )
 from mediaman.domain.engine.search.runner import AUTOMATIC_SHARE
 from mediaman.domain.engine.search.space import free_bytes_for, has_room
@@ -635,6 +637,7 @@ class RssLoop:
                     ctx,
                     origin="rss",
                     replace_existing=any(s in ctx.standings for s in slots),
+                    still_wanted=partial(still_wanted, ctx=ctx, slots=slots, now=self._clock()),
                 )
             except WaitingFull as exc:
                 logger.warning("RSS: %s: %s", offered.name, type(exc).__name__)

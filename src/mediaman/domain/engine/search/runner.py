@@ -54,6 +54,7 @@ from collections import OrderedDict, deque
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
 
 from mediaman.domain.engine import failures, shadow, state
 from mediaman.domain.engine.api import (
@@ -105,6 +106,7 @@ from mediaman.domain.engine.search.context import (
     aired_ids,
     holds_unaired,
     load_context,
+    still_wanted,
     unit_for,
 )
 from mediaman.domain.engine.search.further import Further
@@ -588,6 +590,7 @@ class SearchRunner:
                         requested_by=requested_by,
                         asked=theirs,
                         only_way=only_way and missing,
+                        still_wanted=partial(still_wanted, ctx=ctx, slots=slots, now=self._clock()),
                     )
                 except HeldBack as exc:
                     logger.info("%s was not taken: %s", pick.name, exc)

@@ -309,6 +309,18 @@ def test_a_release_no_better_than_the_file_is_not_grabbed(world):
     assert world.loop(world.indexers(feed)).poll() == 0
 
 
+def test_a_file_recorded_once_the_feed_was_judged_is_not_replaced(world):
+    class _Late(Grabber):
+        def grab(self, verdict, ctx, **kw):
+            store.add_episode_file(world.conn, world.episodes[0], "own.mkv", ISO)
+            return super().grab(verdict, ctx, **kw)
+
+    loop = world.loop(world.indexers(_Indexer(_item(E01, 0))), grabber_class=_Late)
+
+    assert loop.poll() == 0
+    assert world.client.adds == []
+
+
 def test_an_evicted_season_is_not_grabbed(world):
     wanted.mark_evicted(world.conn, "series", world.series, 1, ISO)
     assert world.loop(world.indexers(_Indexer(_item(E01, 0)))).poll() == 0

@@ -1890,3 +1890,50 @@ def test_a_post_that_cannot_be_judged_does_not_cost_the_search_the_others(world)
     listed = runner.search_releases(TitleKey("tv", 901), 1)
 
     assert [r.name for r in listed] == [E02]
+
+
+def _grabbing(world, indexer, before_send) -> tuple[SearchRunner, _Client]:
+    """A runner with the real grabber, where *before_send* happens between a search's decision
+    and its download being sent."""
+
+    class _Late(Grabber):
+        def grab(self, *args, **kwargs):
+            before_send()
+            return super().grab(*args, **kwargs)
+
+    slots, client = world.slots(indexer), _Client()
+    pacer = HostPacer(clock=lambda: 0.0, sleep=lambda _s: None)
+    grabber = _Late(client, {s.id: s for s in slots}, world.status, pacer=pacer, clock=lambda: NOW)
+    return world.runner(slots, grabber, **FAST), client
+
+
+@pytest.mark.parametrize("reason", ["press", "backlog"])
+def test_a_file_recorded_once_a_search_has_decided_is_not_replaced(world, reason):
+    def record():
+        if world.conn.execute("SELECT 1 FROM engine_episode_files").fetchone() is None:
+            store.add_episode_file(world.conn, world.episodes[0], "own.mkv", ISO)
+
+    runner, client = _grabbing(world, _Indexer(PACK, E01, E02), record)
+    runner.run_job(world.queue(reason))
+
+    assert [name for name, *_ in client.adds] == [E02]
+
+
+def test_an_episode_no_longer_wanted_once_a_search_has_decided_is_not_sent(world):
+    def unwant():
+        store.set_episodes_monitored(world.conn, [world.episodes[0]], False)
+
+    runner, client = _grabbing(world, _Indexer(E01, E02), unwant)
+    runner.run_job(world.queue())
+
+    assert [name for name, *_ in client.adds] == [E02]
+
+
+def test_another_copy_a_person_wants_is_sent_in_the_place_of_the_file_there(world):
+    for n, episode in enumerate(world.episodes):
+        store.add_episode_file(world.conn, episode, f"e{n}.mkv", ISO, quality_name="WEBDL-1080p")
+    runner, client = _grabbing(world, _Indexer(PACK), lambda: None)
+    runner.search_releases(TitleKey("tv", 901), 1)
+
+    assert runner.retry_next(Unit("tv", world.series, 1), frozenset(world.episodes)) == "grabbed"
+    assert [name for name, *_ in client.adds] == [PACK]
