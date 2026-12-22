@@ -19,6 +19,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from starlette.responses import Response
 
+from mediaman.domain import arr_or_engine
 from mediaman.domain.ai import claude
 from mediaman.domain.ai import client as openai_client
 from mediaman.domain.ai.budget import SETTING as BUDGET_SETTING
@@ -166,6 +167,7 @@ def settings_page(request: Request) -> Response:
             "ai_active_people": len(active_people(conn, now_utc())),
             "ai_picks_people": len(picks_people(conn, now_utc())),
             "engine_settings": engine_settings_shown(),
+            "engine_on": arr_or_engine.engine_on(),
         },
     )
     response.headers["Cache-Control"] = "no-store, private"

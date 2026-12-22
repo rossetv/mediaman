@@ -329,7 +329,10 @@
   }
 
   // Whether Radarr or Sonarr has both its address and its key entered on the page.
+  // With the download engine on there is always somewhere to ask, whatever the Radarr and Sonarr fields hold.
   function arrEntered() {
+    var tog = document.querySelector('[data-toggle][data-target="evict_only_recoverable"]');
+    if (tog && tog.getAttribute('data-engine-on') === 'true') return true;
     function has(id) { var node = document.getElementById(id); return !!node && node.value.trim() !== ''; }
     return (has('radarr_url') && has('radarr_api_key')) || (has('sonarr_url') && has('sonarr_api_key'));
   }

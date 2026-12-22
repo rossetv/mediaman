@@ -18,7 +18,7 @@ from typing import Any
 
 from mediaman.domain.eviction.config import (
     EvictionConfig,
-    arr_is_configured,
+    can_fetch_again,
     read_eviction_config,
 )
 from mediaman.domain.eviction.disks import (
@@ -418,7 +418,7 @@ def _notices(
     for n in rows:
         if n.kind == "cannot_tell":
             out.append(_notice_dict("cannot_tell", title=n.for_title, detail=n.detail))
-    has_arr = arr_is_configured(conn)
+    has_arr = can_fetch_again(conn)
     if cfg.mode == "off":
         out.append(_notice_dict("off", no_arr=not has_arr))
     if not has_arr and cfg.mode != "off":

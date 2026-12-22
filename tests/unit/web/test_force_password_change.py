@@ -141,12 +141,13 @@ def test_a_long_unbroken_word_in_a_refusal_breaks_inside_the_card() -> None:
 
 
 def test_a_sign_in_field_draws_one_ring_over_its_border_as_the_password_form_does() -> None:
-    ring = style(".login-field input:focus-visible", _LOGIN)
+    ring = style(".login-field :is(input, textarea):focus-visible", _LOGIN)
     form = style(".pwd .inp.inp:focus-visible", _PASSWORD)
     assert ring["outline"] == form["outline"] and ring["outline-offset"] == form["outline-offset"]
     assert px(ring["outline-offset"]) < 0
     assert (
-        style(".login-field input:focus-visible", _LOGIN, _FORCED)["outline-color"] == "Highlight"
+        style(".login-field :is(input, textarea):focus-visible", _LOGIN, _FORCED)["outline-color"]
+        == "Highlight"
     )
 
 

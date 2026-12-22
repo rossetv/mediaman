@@ -139,6 +139,7 @@ _WATCH_JS = (
 _WATCH_ADMIN_JS = (
     "js/core/reauth.js",
     "js/watch/admin.js",
+    "js/watch/manage.js",
     "js/watch/space.js",
     "js/watch/activity.js",
 )
@@ -161,6 +162,7 @@ BUNDLES: dict[str, tuple[str, ...]] = {
         "css/_watch_list.css",
         "css/_watch_space.css",
         "css/_watch_activity.css",
+        "css/_watch_manage.css",
     ),
     # An admin loads watch-admin.js between the two, so both roles share the rest.
     "watch.js": _WATCH_JS,
@@ -188,6 +190,7 @@ BUNDLES: dict[str, tuple[str, ...]] = {
         "js/tv/search.js",
         "js/tv/keyboard.js",
         "js/tv/tracks.js",
+        "js/tv/adapt.js",
         "js/tv/people.js",
         "js/tv/settings.js",
     ),

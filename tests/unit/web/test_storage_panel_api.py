@@ -459,6 +459,15 @@ class TestNotices:
 
         assert [n["kind"] for n in get("/api/dashboard/stats")["notices"]] == ["no_arr"]
 
+    def test_with_the_download_engine_on_no_radarr_or_sonarr_is_no_notice(
+        self, get, conn, world, monkeypatch
+    ):
+        monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+        conn.execute("DELETE FROM settings WHERE key LIKE 'radarr%'")
+        conn.commit()
+
+        assert get("/api/dashboard/stats")["notices"] == []
+
     def test_what_changed_with_the_upgrade_is_shown_until_it_is_marked_seen(
         self, get, post, conn, world
     ):

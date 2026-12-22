@@ -24,7 +24,7 @@ import pytest
 import requests
 from PIL import Image
 
-from mediaman.web.cookies import HOST_SESSION_COOKIE
+from mediaman.web.cookies import session_cookie_name
 from tests.e2e.conftest import VIEWPORT, Server, Tv
 from tests.e2e.watch.app import running
 
@@ -478,7 +478,13 @@ def _serve(data_dir: Path, port: int) -> None:
             playlist = f"#EXTM3U\nsession/{(params or {}).get('session')}/base/index.m3u8"
             return stand_in._answer(200, playlist, "application/vnd.apple.mpegurl")
         if path.endswith("/base/index.m3u8"):
-            playlist = "#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXTINF:3.0,\n00000.ts\n#EXT-X-ENDLIST\n"
+            # The same segment, again and again after a break in the timeline, for a film that
+            # plays on for as long as a test needs.
+            parts = [
+                f"{'#EXT-X-DISCONTINUITY' + chr(10) if n else ''}#EXTINF:3.0,\n{n:05d}.ts\n"
+                for n in range(int(os.environ.get("E2E_FILM_SEGMENTS", "1")))
+            ]
+            playlist = "#EXTM3U\n#EXT-X-TARGETDURATION:3\n" + "".join(parts) + "#EXT-X-ENDLIST\n"
             return stand_in._answer(200, playlist, "application/vnd.apple.mpegurl")
         if path.endswith(".ts"):
             return stand_in._answer(200, FILM_TS.read_bytes(), "video/mp2t")
@@ -526,6 +532,11 @@ class _Mediaman:
             self.port = probe.getsockname()[1]
         self.url = f"http://127.0.0.1:{self.port}"
         self.proc: subprocess.Popen | None = None
+
+    @property
+    def session_cookie(self) -> str:
+        """The name of a session cookie on this server: plain where its cookies are not Secure."""
+        return session_cookie_name(secure=self.env.get("MEDIAMAN_FORCE_SECURE_COOKIES") != "false")
 
     def start(self) -> None:
         root = Path(__file__).resolve().parents[2]
@@ -604,7 +615,7 @@ def _paired(http, mediaman: _Mediaman) -> _Screen:
     paired = http.post(
         f"{mediaman.url}/api/tvs/pair",
         data={"code": asked["code"]},
-        headers={"Cookie": f"{HOST_SESSION_COOKIE}={amy}", "Origin": mediaman.url},
+        headers={"Cookie": f"{mediaman.session_cookie}={amy}", "Origin": mediaman.url},
     )
     assert paired.status == 200, paired.text()
     me = http.get(f"{mediaman.url}/api/tv/device/me", headers={"X-TV-Token": screen.token}).json()

@@ -1456,3 +1456,31 @@ def test_a_copy_the_daily_look_grabs_for_someone_idle_leaves_them_idle(conn, rad
     asked = conn.execute("SELECT tmdb_id FROM user_download_requests").fetchall()
     assert [r[0] for r in asked] == [77]
     assert last_active(conn, "alice") == away.isoformat()
+
+
+def _rekeyed(conn):
+    """The rows carry the engine's ids: switched on once, and not yet turned back."""
+    conn.execute("INSERT INTO engine_meta (key, value) VALUES ('arr_rekeyed_at', 'x')")
+    conn.commit()
+
+
+def test_a_swap_whose_rows_carry_the_engines_ids_sends_nothing_to_the_arr(conn, radarr):
+    _press(conn)
+    _rekeyed(conn)
+
+    swap.run(conn, "secret", "401")
+
+    assert radarr.done == []
+    assert swap.load(conn, "401").step == "looking"
+
+
+def test_the_daily_look_holds_off_while_the_rows_carry_the_engines_ids(conn, radarr, monkeypatch):
+    safe = _links(radarr, conn)
+    conn.execute("UPDATE title_swaps SET step = 'waiting'")
+    _rekeyed(conn)
+    monkeypatch.setattr(swap, "_running", set())
+
+    swap.look_again(conn, "secret")
+
+    assert radarr.done == []
+    assert sorted(os.listdir(safe)) == ["held", "spare", "unknown"]

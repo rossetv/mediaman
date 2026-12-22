@@ -12,6 +12,22 @@ only ever read with GET.
 The API keys come from ``MEDIAMAN_MIGRATE_SONARR_KEY`` and
 ``MEDIAMAN_MIGRATE_RADARR_KEY``, or from the files named by ``--sonarr-key-file``
 and ``--radarr-key-file``. They are never stored or printed.
+
+``--root-map ARR=MEDIAMAN``, given once per folder, is for apps that see the library
+under other folders than mediaman does: their folders are renamed as they are adopted, and
+the engine's root folders already adopted are renamed too, which is all it does when no
+app is given. ``--refresh`` makes each title already adopted what the apps hold now (its
+files, episodes and what is wanted), until the engine is first switched on.
+The map is remembered, and a later run that reads the apps must give the same.
+``--undo-rekey`` turns the rows the engine carried over to its own ids at its first start
+switched on back to Sonarr's and Radarr's, for a rollback to the apps without restoring the
+database, and lets ``--refresh`` run again before the next switch; ``--apply`` needs the
+engine not switched on. Each is a dry run without ``--apply``.
+
+Exit status: 0 when done, or for a dry run; 1 on bad input or a failure, an applied run
+included when a title could not be adopted or refreshed for a reason that can be fixed;
+2 for a command line argparse cannot read; 3 when applied and the only titles left out are
+ones that can never be adopted, such as one with no TMDB id: the rest is in.
 """
 
 from __future__ import annotations
@@ -28,10 +44,20 @@ from pathlib import Path
 from typing import NoReturn
 
 from mediaman.config import ConfigError, load_config
+from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.engine.migrate.arr_read import ArrReader, ArrReadError
+from mediaman.domain.engine.migrate.rekey import ENGINE_ON, RekeyRefused, undo_rekey
 from mediaman.domain.engine.migrate.report import MigrationReport
+from mediaman.domain.engine.migrate.reroot import (
+    RootMap,
+    RootMapRefused,
+    apply_root_map,
+    parse_root_map,
+    rename_kept_root_map,
+)
 from mediaman.domain.engine.migrate.service import (
     KEPT,
+    MigrationError,
     MissingRootsError,
     NoRoomForCopy,
     SchemaTooOld,
@@ -48,6 +74,15 @@ from mediaman.platform.db.engine_schema import EngineSchemaChangedError
 from mediaman.shared.audit import security_event_or_raise
 
 _KEY_ENV = {"Sonarr": "MEDIAMAN_MIGRATE_SONARR_KEY", "Radarr": "MEDIAMAN_MIGRATE_RADARR_KEY"}
+_TITLE_KINDS = ("series", "movie", "series refreshed", "movie refreshed")
+# Distinct from argparse's 2, so a script can tell it from a command line nothing ran for.
+_EXIT_LEFT_OUT = 3
+_EXIT_STATUS = (
+    "exit status: 0 done, or a dry run; 1 bad input or a failure, an applied run included"
+    " when a title could not be adopted or refreshed for a reason that can be fixed; 2 a"
+    " command line that cannot be read; 3 applied, and the only titles left out can never"
+    " be adopted (no TMDB id, or another title the apps list holds it): the rest is in"
+)
 
 
 def _fail(message: str) -> NoReturn:
@@ -115,18 +150,114 @@ def _write_report(report: MigrationReport, path: Path) -> None:
     print(f"Full report: {path}")
 
 
+def _reroot_only(db_path: Path, pairs: RootMap, *, apply: bool) -> None:
+    """Rename the engine's root folders already adopted, reading no app."""
+    with _open(db_path, apply=apply) as conn:
+        try:
+            with write_transaction(conn):
+                moved = apply_root_map(conn, pairs)
+                rename_kept_root_map(conn, pairs)
+                if apply:
+                    security_event_or_raise(
+                        conn, event="migrate.roots_mapped", actor="cli", detail=dict(moved)
+                    )
+        except RootMapRefused as exc:
+            _fail(f"{exc} Nothing was changed.")
+        except sqlite3.Error as exc:
+            _fail(f"the root folders could not be renamed ({exc}). Nothing was changed.")
+    for old, new in moved:
+        print(f"Root folder {old} is now {new}.")
+    print("Applied." if apply else "Dry run: nothing was changed. Run again with --apply.")
+
+
+def _undo_rekey(db_path: Path, *, apply: bool) -> None:
+    with _open(db_path, apply=apply) as conn:
+        try:
+            done = undo_rekey(conn, refuse_on=apply)
+        except RekeyRefused as exc:
+            _fail(f"{exc}. Nothing was changed.")
+        except sqlite3.Error as exc:
+            _fail(f"the rows could not be turned back ({exc}). Nothing was changed.")
+        if apply and (done.rows or done.switch_cleared):
+            try:
+                with write_transaction(conn):
+                    security_event_or_raise(
+                        conn,
+                        event="migrate.rekey_undone",
+                        actor="cli",
+                        detail={**done.rows, "switch_cleared": done.switch_cleared},
+                    )
+            except sqlite3.Error as exc:
+                _fail(
+                    f"the rows were turned back, but the audit entry could not be written ({exc})."
+                )
+    if done.not_rekeyed:
+        print("The rows were never carried over to the engine's ids.")
+    for table, count in done.rows.items():
+        print(f"{table}: {count} rows keyed by Sonarr and Radarr ids again")
+    for line in done.unmatched:
+        print(f"No Sonarr or Radarr id for {line}; kept, naming nothing.")
+    if done.retried:
+        print(
+            f"{len(done.retried)} swaps the engine was downloading for are tried again through"
+            f" Sonarr or Radarr: {', '.join(done.retried)}."
+        )
+    if done.downloads:
+        print(
+            "The engine's own downloads for them are still going. Cancel each in NZBGet, or in"
+            " the engine's downloads, before switching the engine on again, which would import"
+            " it as well:"
+        )
+        for line in done.downloads:
+            print(f"  {line}")
+    if done.switch_cleared:
+        print(
+            "The engine no longer counts as switched on: --refresh may run before the next switch."
+        )
+    if not done.rows and not done.switch_cleared:
+        print("Nothing was changed.")
+    elif apply:
+        print("Applied.")
+    else:
+        if engine_mode() == "on":
+            print(f"--apply is refused while {ENGINE_ON}.")
+        print("Dry run: nothing was changed. Run again with --apply.")
+
+
 def migrate_arr_cli() -> None:
-    """CLI entry point. Exits 1 on bad input or any failure, saying what was kept."""
+    """CLI entry point. Exits 1 on bad input or any failure, saying what was kept, and 3
+    when applied with only titles left out that can never be adopted."""
     parser = argparse.ArgumentParser(
         description=(
             "Copy a Sonarr and Radarr library into mediaman. Without --apply it only "
             "reports what would be done and changes nothing. It may run with the engine on."
-        )
+        ),
+        epilog=_EXIT_STATUS,
     )
     parser.add_argument("--sonarr-url", help="Sonarr's address, e.g. http://sonarr:8989")
     parser.add_argument("--radarr-url", help="Radarr's address, e.g. http://radarr:7878")
     parser.add_argument("--sonarr-key-file", help="a file holding Sonarr's API key")
     parser.add_argument("--radarr-key-file", help="a file holding Radarr's API key")
+    parser.add_argument(
+        "--root-map",
+        action="append",
+        default=[],
+        metavar="ARR=MEDIAMAN",
+        help="a folder as the apps see it, and as mediaman sees it, e.g. /tv=/media/tv;"
+        " give it once per folder. Without an app it renames the adopted root folders only",
+    )
+    parser.add_argument(
+        "--refresh",
+        action="store_true",
+        help="make the titles already adopted what the apps hold now; only before the"
+        " engine is first switched on",
+    )
+    parser.add_argument(
+        "--undo-rekey",
+        action="store_true",
+        help="turn the rows carried over to the engine's ids back to the apps' ids, for a"
+        " rollback; the engine must not be switched on",
+    )
     parser.add_argument("--apply", action="store_true", help="make the changes (default: dry run)")
     parser.add_argument(
         "--report-file",
@@ -134,8 +265,17 @@ def migrate_arr_cli() -> None:
     )
     args = parser.parse_args()
 
-    if not args.sonarr_url and not args.radarr_url:
+    apps = bool(args.sonarr_url or args.radarr_url)
+    if args.undo_rekey and (apps or args.root_map or args.refresh):
+        _fail("--undo-rekey goes alone, with --apply or without.")
+    if args.refresh and not apps:
+        _fail("--refresh reads the apps: give --sonarr-url, --radarr-url or both.")
+    if not apps and not args.root_map and not args.undo_rekey:
         _fail("give --sonarr-url, --radarr-url or both.")
+    try:
+        pairs = parse_root_map(args.root_map)
+    except RootMapRefused as exc:
+        _fail(f"--root-map: {exc}")
     try:
         config = load_config()
     except ConfigError as exc:
@@ -144,6 +284,12 @@ def migrate_arr_cli() -> None:
     db_path = Path(config.data_dir) / "mediaman.db"
     if not db_path.is_file():
         _fail(f"no database at {db_path}. Check MEDIAMAN_DATA_DIR.")
+    if args.undo_rekey:
+        _undo_rekey(db_path, apply=args.apply)
+        return
+    if not apps:
+        _reroot_only(db_path, pairs, apply=args.apply)
+        return
     report = MigrationReport()
     report_path = _report_path(args.report_file, config.data_dir)
 
@@ -167,6 +313,8 @@ def migrate_arr_cli() -> None:
                 tmdb,
                 refuse_missing_roots=args.apply,
                 pause=time.sleep if args.apply else no_pause,
+                root_map=pairs,
+                refresh=args.refresh,
             )
         except MissingRootsError as exc:
             _fail(
@@ -174,6 +322,10 @@ def migrate_arr_cli() -> None:
                 f" {', '.join(exc.paths)}. Check the paths"
                 " and the container's mounts. Nothing was changed."
             )
+        except RootMapRefused as exc:
+            _fail(f"{exc} Nothing was changed.")
+        except MigrationError as exc:
+            _fail(str(exc))
         except Exception as exc:  # rationale: any failure must say what was kept, then stop
             _write_report(report, report_path)
             _fail(f"{type(exc).__name__}: {exc}. {KEPT if args.apply else 'Nothing was changed.'}")
@@ -191,4 +343,22 @@ def migrate_arr_cli() -> None:
 
     print(report.render())
     _write_report(report, report_path)
-    print("Applied." if args.apply else "Dry run: nothing was changed. Run again with --apply.")
+    if not args.apply:
+        print("Dry run: nothing was changed. Run again with --apply.")
+        return
+    left_out = sum(report.count(kind, "left out") for kind in _TITLE_KINDS)
+    failed = sum(report.count(kind, "unresolved") for kind in _TITLE_KINDS) - left_out
+    if failed:
+        titles = "1 title" if failed == 1 else f"{failed} titles"
+        _fail(
+            f"applied, but {titles} could not be adopted or refreshed; each is listed above"
+            " with why. The rest is in. Fix them and run it again."
+        )
+    if left_out:
+        titles = "1 title" if left_out == 1 else f"{left_out} titles"
+        print(
+            f"Applied. {titles} left out can never be adopted, each listed above with why;"
+            " nothing is needed from you. The rest is in."
+        )
+        sys.exit(_EXIT_LEFT_OUT)
+    print("Applied.")

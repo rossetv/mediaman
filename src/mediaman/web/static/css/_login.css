@@ -61,12 +61,12 @@
 .login-card .pwd .inp:not([aria-invalid="true"]):focus-visible { outline-color: var(--g-focus); }
 /* A browser's own fill for what it filled in shows through the card's veils: an opaque field as the
    card draws it over a dark page, its tint over the halved page and then the veil. */
-.login-card :is(.pwd-box > .inp, .login-field input):autofill {
+.login-card :is(.pwd-box > .inp, .login-field input, .login-field textarea):autofill {
   box-shadow: inset 0 0 0 99px color-mix(in srgb, color-mix(in srgb, rgb(var(--g-tint)) calc(var(--g-a) * 100%), #000), #fff 7%);
   -webkit-text-fill-color: var(--t1);
   caret-color: var(--t1);
 }
-.login-card :is(.pwd-box > .inp, .login-field input):autofill:focus {
+.login-card :is(.pwd-box > .inp, .login-field input, .login-field textarea):autofill:focus {
   box-shadow: inset 0 0 0 99px color-mix(in srgb, color-mix(in srgb, rgb(var(--g-tint)) calc(var(--g-a) * 100%), #000), #fff 11%);
 }
 .login-brand { display: flex; min-height: 1.47em; margin-bottom: 4px; font-size: 32px; }
@@ -101,7 +101,7 @@
   text-transform: uppercase;
   font-weight: 600;
 }
-.login-field input {
+.login-field :is(input, textarea) {
   width: 100%;
   background: var(--s2);
   border: 1px solid var(--hair);
@@ -111,14 +111,14 @@
   font: inherit;
   font-size: 15px;
 }
-.login-field input:focus {
+.login-field :is(input, textarea):focus {
   border-color: var(--accent);
   background: var(--s3);
 }
 /* One ring, over the field's own border, as on the password form. */
-.login-field input:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -1px; border-radius: var(--r-sm); }
+.login-field :is(input, textarea):focus-visible { outline: 2px solid var(--g-focus); outline-offset: -1px; border-radius: var(--r-sm); }
 @media (forced-colors: active) {
-  .login-field input:focus-visible { outline-color: Highlight; }
+  .login-field :is(input, textarea):focus-visible { outline-color: Highlight; }
 }
 
 /* Keep me signed in: the box drawn as the app's other boxes to tick, the whole line its target. */
@@ -202,7 +202,7 @@ form[data-busy] button[type="submit"] { opacity: .6; cursor: progress; }
 
 @media (max-width: 640px), (pointer: coarse) {
   /* 16px stops iOS zooming the page when a field is focused */
-  .login-field input { font-size: 16px; }
+  .login-field :is(input, textarea) { font-size: 16px; }
   .login-keep { min-height: 44px; margin-top: -10px; margin-bottom: 2px; }
 }
 
@@ -271,9 +271,9 @@ form[data-busy] button[type="submit"] { opacity: .6; cursor: progress; }
 
 /* Focus: a ring and a soft halo that fade in over the field, where the outline snapped on. */
 .login-box { position: relative; }
-.login-field input { text-overflow: ellipsis; }
+.login-field :is(input, textarea) { text-overflow: ellipsis; }
 /* Transparent, so forced colours still draw it. */
-.login-box input:focus-visible { outline-color: transparent; }
+.login-box :is(input, textarea):focus-visible { outline-color: transparent; }
 .login-box::before, .login-box::after {
   content: "";
   position: absolute;
@@ -285,11 +285,11 @@ form[data-busy] button[type="submit"] { opacity: .6; cursor: progress; }
   transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur) var(--ease-out);
 }
 .login-box::after { box-shadow: inset 0 0 0 2px var(--g-focus), 0 0 0 4px color-mix(in srgb, var(--g-focus) 16%, transparent); transform: scale(1.015); }
-.login-box:has(input:focus-visible)::after { opacity: 1; transform: none; }
+.login-box:has(:is(input, textarea):focus-visible)::after { opacity: 1; transform: none; }
 /* Red is for what was typed. */
 .login-box::before { box-shadow: inset 0 0 0 1px var(--danger-text); }
 .login-box.is-bad::before { opacity: 1; }
-.login-box.is-bad:has(input:focus-visible)::after { box-shadow: inset 0 0 0 2px var(--danger-text), 0 0 0 4px color-mix(in srgb, var(--danger) 14%, transparent); }
+.login-box.is-bad:has(:is(input, textarea):focus-visible)::after { box-shadow: inset 0 0 0 2px var(--danger-text), 0 0 0 4px color-mix(in srgb, var(--danger) 14%, transparent); }
 
 /* Submitting: "Sign in" lifts out and "Signing in…" rises in; the button keeps its colour. */
 .login-btn > span { grid-area: 1 / 1; display: inline-flex; align-items: center; gap: 9px; }
@@ -336,7 +336,7 @@ form[data-busy][data-hold] .login-btn .btn-hold { opacity: 1; }
   }
   .login-page--signin .login-sub { margin-bottom: 0; }
   .login-page--signin .login-field { margin-bottom: 12px; }
-  .login-page--signin .login-field input { padding-block: 10px; }
+  .login-page--signin .login-card .login-field :is(input, textarea) { padding-block: 10px; }
 }
 
 /* The motion. is-entering: the card settles, the name draws, the rest follows in a short wave.

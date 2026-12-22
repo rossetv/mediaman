@@ -7,6 +7,9 @@ rise, else eviction stops on that disk until an admin has it checked again. A do
 no title until enough of the line is known to come back to cover it whole; one that the line,
 or what is left of today's limit, cannot cover waits, and the admin is told in
 ``eviction_notices``, one row per disk.
+
+With the download engine on, what downloads and what lands where is read from the engine and
+no Radarr or Sonarr is asked; while the engine is not running yet, nothing is evicted.
 """
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ from datetime import datetime, timedelta
 from functools import cached_property
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
+from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition.build import (
     arr_key_unreadable,
     build_plex_from_db,
@@ -32,6 +36,7 @@ from mediaman.domain.acquisition.build import (
     build_sonarr_from_db,
 )
 from mediaman.domain.acquisition.removal import ArrRefused, plan_movie, plan_season
+from mediaman.domain.engine.api import EngineUnavailable, QueueItem
 from mediaman.domain.eviction.config import EvictionConfig, read_eviction_config
 from mediaman.domain.eviction.copies import check_ahead, check_now, stale_misses
 from mediaman.domain.eviction.disks import (
@@ -50,6 +55,7 @@ from mediaman.domain.eviction.incoming import (
     Landing,
     _read,
     foresee,
+    foresee_engine,
     room_made_for,
 )
 from mediaman.domain.eviction.line import (
@@ -1086,9 +1092,23 @@ def _one_pass(
         _clear_notices_but_stopped(conn)
         return
     disks = library_disks(conn)
-    clients = _arr_clients(conn, secret_key)
-    views: list[ArrView] = [_read(name, c) for name, c in clients.items() if c is not None]
-    report = foresee(views, disks)
+    queue: Sequence[Mapping[str, object]] | Sequence[QueueItem] | None
+    try:
+        engine = arr_or_engine.engine_or_none()
+        if engine is None:
+            clients = _arr_clients(conn, secret_key)
+            views: list[ArrView] = [_read(name, c) for name, c in clients.items() if c is not None]
+            report = foresee(views, disks)
+            queue = (
+                None if any(not v.readable for v in views) else [r for v in views for r in v.queue]
+            )
+        else:
+            clients = {"Radarr": None, "Sonarr": None}
+            report = foresee_engine(engine.landing_by_disk(), disks)
+            queue = engine.queue()
+    except EngineUnavailable:
+        logger.warning("eviction: the download engine is not running yet; evicting nothing")
+        return
     global _last_in_full
     if (
         _last_in_full is not None
@@ -1102,7 +1122,6 @@ def _one_pass(
     if not playing.readable:
         logger.warning("eviction: Plex's sessions could not be read; evicting nothing this pass")
         return
-    queue = None if any(not v.readable for v in views) else [r for v in views for r in v.queue]
     run = _Pass(
         conn,
         secret_key,
@@ -1112,7 +1131,7 @@ def _one_pass(
         read_libraries,
         sleep,
         clients,
-        _unusable_arrs(conn, secret_key, clients),
+        _unusable_arrs(conn, secret_key, clients) if engine is None else set(),
         disks,
         clock,
     )

@@ -89,9 +89,16 @@
     ['original', 'Original', 'As it is, where the TV plays it', 'Original'],
     ['auto', 'Automatic', 'Converted, smoother on weak Wi-Fi', 'Auto'],
     ['best', '1080p', '8 Mbps', '1080p'],
+    ['1080p-5000', '1080p', '5 Mbps', '1080p'],
     ['medium', '720p', '4 Mbps', '720p'],
+    ['720p-2000', '720p', '2 Mbps', '720p'],
     ['low', '480p', '1.5 Mbps', '480p'],
   ];
+  /* The row a play's automatic step plays on, which a hand-picked quality never has. */
+  function stepRow(what) {
+    var step = what.adapt && what.adapt.step;
+    return QUALITIES.filter(function (q) { return q[0] === step && step !== 'original' && step !== 'auto'; })[0];
+  }
   /* What the Original row says, by why the server did not send the picture as it is. */
   var ROW_WHY = {
     dolby_vision: 'Dolby Vision 5 · this TV can’t show it',
@@ -2385,7 +2392,10 @@
         // A start that failed once may well play the next time; any other reason would only convert again.
         var off = why && p.original_why !== 'start_failed';
         var side = why ? ROW_WHY[p.original_why] || ROW_NOT_PLAYED : row[2];
-        return [row[1], side, on, function () { if (!on && steers) start({ kind: 'quality', quality: row[0] }); }, off];
+        var step = on && !why && stepRow(p);
+        var now = step && (row[0] === 'auto' ? p.adapt.from === 'auto' : row[0] === 'original' && p.adapt.from === 'original');
+        if (now) side = 'Playing ' + step[1] + ' \u00b7 ' + step[2] + (row[0] === 'auto' ? ' now' : ' for now: connection too slow');
+        return [row[1], side, on, function () { if (!on && steers) start({ kind: 'quality', quality: row[0] }); }, off, undefined, !!now];
       });
       return { title: 'Quality', group: 'On ' + name(), rows: rows, stack: true, dead: !steers };
     },
@@ -2407,7 +2417,7 @@
     return {
       noOriginal: noOriginal,
       plays: asked === 'original' && noOriginal ? 'auto' : asked,
-      offered: cast && !what.quality ? [] : QUALITIES.filter(function (q) { return !cast || q[0] !== 'original'; }),
+      offered: cast && !what.quality ? [] : QUALITIES.filter(function (q) { return !cast || (q[0] !== 'original' && q[0] !== '1080p-5000' && q[0] !== '720p-2000'); }),
     };
   }
   function showQuality(what) {
@@ -2415,7 +2425,17 @@
     var on = QUALITIES.filter(function (row) { return row[0] === q.plays; })[0];
     setHidden(els.quality, !q.offered.length || !on);
     if (!on) return;
-    MM.dom.setText(els.qualityName, on[3]);
+    // Automatic, or an Original that stepped down, says what it plays now, in a quieter colour.
+    var step = !q.noOriginal && (q.plays === 'auto' || q.plays === 'original') && what.adapt && what.adapt.from === q.plays && stepRow(what);
+    var name = els.qualityName;
+    if (step) {
+      name.textContent = on[3] + ' \u00b7 ';
+      var res = name.appendChild(document.createElement('span'));
+      res.className = 'tv-rem__q-res';
+      res.textContent = step[3];
+    } else {
+      MM.dom.setText(name, on[3]);
+    }
     attr(els.quality, 'aria-label', 'Quality: ' + on[1]);
   }
 
@@ -2470,6 +2490,7 @@
     var side = document.createElement('span');
     side.className = 'player-menu-side';
     side.textContent = r[1];
+    if (r[6]) side.classList.add('is-now');
     btn.append(main, side, MM.dom.icon('i-check', 'player-menu-tick'));
   }
 

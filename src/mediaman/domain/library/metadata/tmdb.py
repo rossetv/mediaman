@@ -346,6 +346,23 @@ class TmdbClient:
             self._log_request_failure(f"{endpoint}/{tmdb_id} details", exc)
             raise
 
+    def poster_path(self, media_type: str, tmdb_id: int) -> str | None:
+        """Return a title's TMDB poster path (``/abc.jpg``), or None when it has none.
+
+        One plain request, with none of the videos and credits ``details`` appends. Raises as
+        find_by_tvdb does, and ValueError for a payload that is no title's.
+        """
+        endpoint = "movie" if media_type == "movie" else "tv"
+        try:
+            result = self._get(f"/{endpoint}/{tmdb_id}")
+        except (SafeHTTPError, requests.RequestException, ValueError) as exc:
+            self._log_request_failure(f"{endpoint}/{tmdb_id} poster", exc)
+            raise
+        if not isinstance(result, dict):
+            raise ValueError("poster lookup answered without a title")
+        path = result.get("poster_path")
+        return path if isinstance(path, str) else None
+
     def season(self, tmdb_id: int, number: int) -> dict[str, Any]:
         """Return the raw payload of a show's season with its episodes. Raises as
         find_by_tvdb does, and ValueError for a payload that is no season's."""

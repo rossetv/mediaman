@@ -1,9 +1,10 @@
 {# Cleanup — when a title is evicted, and the figures it works from. #}
 {% import "_components.html" as c %}
 
-{% set has_arr = (settings.get('radarr_url') and settings.get('radarr_api_key'))
+{# With the download engine on, an evicted title can always be downloaded again, Radarr and Sonarr or not. #}
+{% set has_arr = engine_on or (settings.get('radarr_url') and settings.get('radarr_api_key'))
                  or (settings.get('sonarr_url') and settings.get('sonarr_api_key')) %}
-{# As the eviction run reads it: a trial run saved by an earlier version is off, and a mode that is unset or unknown is on only with Radarr or Sonarr. #}
+{# As the eviction run reads it: a trial run saved by an earlier version is off, and a mode that is unset or unknown is on only with the engine on, or Radarr or Sonarr. #}
 {% set mode = (settings.get('eviction_mode') or '')|string|trim|trim('"')|lower %}
 {% if mode == 'trial' %}{% set mode = 'off' %}{% endif %}
 {% if mode not in ('on', 'off') %}{% set mode = 'on' if has_arr else 'off' %}{% endif %}
@@ -17,7 +18,7 @@
   'noarr': "Off to start with: there is no Radarr or Sonarr set up, so an evicted title could not be downloaded again. You can still turn it on.",
 } %}
 {% set recoverable_sub = {
-  'arr': "Before a title is evicted, mediaman asks Radarr or Sonarr whether a copy can still be found. If none can, the title is skipped and listed as not reclaimable. Uses a few searches a day on your indexers.",
+  'arr': "Before a title is evicted, mediaman checks that a copy can still be found on your indexers. If none can, the title is skipped and listed as not reclaimable. Uses a few searches a day on your indexers." if engine_on else "Before a title is evicted, mediaman asks Radarr or Sonarr whether a copy can still be found. If none can, the title is skipped and listed as not reclaimable. Uses a few searches a day on your indexers.",
   'noarr': "Needs Radarr or Sonarr to ask whether a copy can still be found. With neither set up nothing can be checked, so turning eviction on here evicts titles that cannot be downloaded again.",
 } %}
 
@@ -60,7 +61,7 @@
     {% endcall %}
     {% call c.setg_row("Only evict what can be downloaded again", recoverable_sub.arr if has_arr else recoverable_sub.noarr) %}
       <span class="tog {% if recoverable %}on{% endif %}" role="switch" tabindex="0" aria-label="Only evict what can be downloaded again"
-            data-toggle data-target="evict_only_recoverable"
+            data-toggle data-target="evict_only_recoverable"{% if engine_on %} data-engine-on="true"{% endif %}
             data-sub-arr="{{ recoverable_sub.arr }}" data-sub-noarr="{{ recoverable_sub.noarr }}"
             aria-checked="{{ 'true' if recoverable else 'false' }}"{% if not has_arr %} aria-disabled="true"{% endif %}></span>
       <input type="hidden" id="evict_only_recoverable" value="{{ 'true' if recoverable else 'false' }}">

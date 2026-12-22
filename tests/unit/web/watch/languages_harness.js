@@ -25,6 +25,7 @@ function page(gets) {
   ctx.MM.api = {
     get() {
       const one = gets[Math.min(asked++, gets.length - 1)];
+      if (one && one.refused) return Promise.reject(Object.assign(new Error('refused'), one.refused));
       return one === 'down' ? Promise.reject(Object.assign(new Error('down'), { status: 0 })) : Promise.resolve(one);
     },
   };
@@ -86,6 +87,35 @@ const scenarios = {
       p.langs.opened();
       await settle();
       out[minutes] = p.langs.audioRows()[0].querySelector('.lp-left').textContent;
+    }
+    return out;
+  },
+
+  /* A stuck copy names who will not put it in place: the server's word where it gives one. */
+  async stuck() {
+    const out = {};
+    for (const [name, extra] of [['plain', {}], ['engine', { service: 'mediaman' }]]) {
+      const p = page([{ ...LANGS, ...extra, copies: [{ id: 7, language: 'fr', status: 'stuck', progress: 99 }] }]);
+      p.langs.opened();
+      await settle();
+      out[name] = p.langs.audioRows()[0].querySelector('.lp-state').textContent;
+    }
+    return out;
+  },
+
+  /* A copy search that fails says so in the server's words, else names who did not answer. */
+  async searchFails() {
+    const out = {};
+    const told = { status: 409, error: 'not_ready', data: { error: 'not_ready', message: 'Not ready yet.' } };
+    const silent = { status: 502, error: 'unreachable', data: { error: 'unreachable' } };
+    for (const [name, extra, refused] of [['plain', {}, silent], ['engine', { service: 'mediaman' }, silent], ['told', { service: 'mediaman' }, told]]) {
+      const p = page([{ ...LANGS, ...extra, copies: [{ id: 7, language: 'fr', status: 'failed' }] }, { refused }]);
+      p.langs.opened();
+      await settle();
+      press(p.langs.audioRows()[0]);
+      await settle();
+      const box = p.host.querySelector('.lp-empty');
+      out[name] = [box.querySelector('.lp-empty-title').textContent, box.querySelector('.lp-empty-line').textContent];
     }
     return out;
   },

@@ -85,7 +85,7 @@ def test_each_end_says_what_happened_and_only_offers_the_way_back() -> None:
     )
     assert "finish" in said["retry"][0] and "tries again daily" in said["retry"][1]
     assert "as many times as mediaman allows" in said["limit"][1]
-    assert "Radarr or Sonarr doesn’t have this title" in said["not_in_arr"][1]
+    assert "nowhere to get another copy" in said["not_in_arr"][1]
     for v in out.values():
         assert v["shown"]["buttons"] == ["Back"] and v["waiting"] == 0
 

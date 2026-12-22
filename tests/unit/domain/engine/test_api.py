@@ -1368,3 +1368,173 @@ def test_a_failure_for_another_season_grabs_nothing_for_one_that_gave_up(world):
     driver.fail(other, "bad")
 
     assert all(item.status is QueueStatus.SEARCHING for item in engine.queue())
+
+
+def _wanted_episodes(engine: Engine, season: int | None = None) -> list[EpisodeRef]:
+    return [e.episode for e in engine.episodes(SHOW, season) if e.wanted]
+
+
+def test_episodes_list_each_one_with_its_title_air_date_file_and_quality(world):
+    engine, driver = world
+    engine.add_title(SHOW, frozenset({1}))
+    driver.finish(_grabbed(engine, driver, _pack(1, [1], "e1")))
+
+    first, second = engine.episodes(SHOW, 1)
+
+    assert (first.episode, first.title, first.air_date) == (
+        EpisodeRef(1, 1),
+        "The Lamp Room",
+        TODAY - timedelta(days=30),
+    )
+    assert (first.wanted, first.evicted, first.has_file, first.quality) == (
+        True, False, True, "WEBDL-1080p",
+    )  # fmt: skip
+    assert (second.episode, second.has_file, second.quality) == (EpisodeRef(1, 2), False, "")
+    assert [e.episode.season for e in engine.episodes(SHOW)] == [0, 1, 1, 2, 2]
+    assert _wanted_episodes(engine, 2) == []
+
+
+def test_episodes_refuse_a_movie_and_a_season_the_show_lacks(world):
+    engine, _ = world
+    engine.add_title(FILM)
+    engine.add_title(SHOW)
+
+    with pytest.raises(ValueError):
+        engine.episodes(FILM)
+    with pytest.raises(ValueError):
+        engine.episodes(SHOW, 9)
+    with pytest.raises(ValueError):
+        engine.set_episodes_wanted(FILM, frozenset({EpisodeRef(1, 1)}), True)
+    with pytest.raises(ValueError):
+        engine.set_episodes_wanted(SHOW, frozenset({EpisodeRef(1, 9)}), True)
+
+
+def test_wanting_one_episode_of_a_season_not_wanted_searches_for_it_alone(world):
+    engine, driver = world
+    engine.add_title(SHOW, frozenset({2}))
+
+    engine.set_episodes_wanted(SHOW, frozenset({EpisodeRef(1, 2)}), True)
+
+    assert _wanted_episodes(engine, 1) == [EpisodeRef(1, 2)]
+    searched = [e for item in _searching(engine) for e in item.episodes]
+    assert EpisodeRef(1, 2) in searched and EpisodeRef(1, 1) not in searched
+    driver.offer(_pack(1, [2], "e2"))
+    driver.run_searches()
+    assert [i.episodes for i in engine.queue() if i.status is QueueStatus.QUEUED] == [
+        _episodes(1, 2)
+    ]
+
+
+def test_an_episode_no_longer_wanted_is_not_searched_and_its_season_stays_wanted(world):
+    engine, _ = world
+    engine.add_title(SHOW, frozenset({1}))
+
+    engine.set_episodes_wanted(SHOW, frozenset({EpisodeRef(1, 1)}), False)
+
+    assert _wanted_episodes(engine, 1) == [EpisodeRef(1, 2)]
+    assert [item.episodes for item in _searching(engine)] == [_episodes(1, 2)]
+    season = next(s for s in engine.states([SHOW])[SHOW].seasons if s.number == 1)
+    assert (season.wanted, season.missing) == (True, 1)
+
+
+def test_unwanting_an_episode_cancels_only_downloads_left_with_nothing_wanted(world):
+    engine, driver = world
+    engine.add_title(SHOW)
+    pack = _grabbed(engine, driver, _pack(1, [1, 2], "s1"))
+    single = _grabbed(engine, driver, _pack(2, [1], "s2e1"))
+
+    engine.set_episodes_wanted(SHOW, frozenset({EpisodeRef(1, 1), EpisodeRef(2, 1)}), False)
+
+    assert [i.ref for i in engine.queue() if i.status is not QueueStatus.SEARCHING] == [pack]
+    assert [e.kind for e in engine.events() if e.ref == single][-1] is EventKind.CANCELLED
+
+
+def test_wanting_an_episode_of_an_evicted_season_raises_and_changes_nothing(world):
+    engine, driver = world
+    engine.add_title(SHOW, frozenset({1}))
+    driver.finish(_grabbed(engine, driver, _pack(1, [1, 2], "s1")))
+    engine.forget_files(SHOW, 1)
+    before = engine.episodes(SHOW)
+
+    with pytest.raises(Evicted):
+        engine.set_episodes_wanted(SHOW, frozenset({EpisodeRef(1, 1)}), True)
+
+    assert engine.episodes(SHOW) == before
+    assert _seasons(engine)[1] == (False, True)
+
+
+def test_wanting_a_whole_season_again_wants_an_episode_set_unwanted_before(world):
+    engine, _ = world
+    engine.add_title(SHOW, frozenset({1}))
+    engine.set_episodes_wanted(SHOW, frozenset({EpisodeRef(1, 1)}), False)
+
+    engine.set_wanted(SHOW, True, frozenset({1}))
+
+    assert _wanted_episodes(engine, 1) == [EpisodeRef(1, 1), EpisodeRef(1, 2)]
+
+
+def test_a_failed_release_is_listed_and_unblocking_it_lets_it_be_taken_again(world):
+    engine, driver = world
+    driver.offer(_film("bad"))
+    engine.add_title(FILM)
+    driver.run_searches()
+    driver.fail(engine.queue()[0].ref, "par repair failed")
+
+    [blocked] = engine.blocklist(FILM)
+
+    assert (blocked.key, blocked.release_name, blocked.indexer, blocked.reason) == (
+        FILM, _film("bad").name, "Indexer A", "par repair failed",
+    )  # fmt: skip
+    assert engine.unblock(FILM, frozenset({blocked.id + 1000})) == 0
+    assert engine.unblock(FILM, frozenset({blocked.id})) == 1
+    assert engine.blocklist(FILM) == ()
+    assert [r.rejections for r in engine.search_releases(FILM)] == [()]
+
+
+def test_unblocking_a_title_leaves_the_blocklist_of_another_alone(world):
+    engine, driver = world
+    engine.add_title(SHOW, frozenset({1}))
+    driver.offer(_film("bad"))
+    engine.add_title(FILM)
+    driver.offer(_pack(1, [1, 2], "badpack"))
+    driver.run_searches()
+    for item in [i for i in engine.queue() if i.status is QueueStatus.QUEUED]:
+        driver.fail(item.ref, "broken")
+
+    assert engine.unblock(FILM) == 1
+
+    assert [b.release_name for b in engine.blocklist(SHOW)] == [_pack(1, [1, 2], "badpack").name]
+
+
+def test_ids_of_names_the_title_its_episodes_and_its_files(world):
+    engine, driver = world
+    engine.add_title(SHOW, frozenset({1}))
+    driver.finish(_grabbed(engine, driver, _pack(1, [1, 2], "s1")))
+    engine.add_title(FILM)
+
+    ids = engine.ids_of(SHOW)
+
+    assert set(ids.episodes) == {e.episode for e in engine.episodes(SHOW)}
+    assert set(ids.files) == {f.path for f in engine.files_of(SHOW)}
+    assert len(set(ids.episodes.values())) == len(ids.episodes)
+    assert engine.ids_of(SHOW) == ids
+    assert engine.ids_of(FILM).episodes == {}
+    with pytest.raises(UnknownTitle):
+        engine.ids_of(TitleKey("movie", 999))
+
+
+def test_the_blocklist_lists_the_newest_refusal_first(world):
+    engine, driver = world
+    driver.offer(_film("first"))
+    driver.offer(_film("second"))
+    engine.add_title(FILM)
+    driver.run_searches()
+    driver.fail(engine.queue()[0].ref, "broken")
+    driver.advance(timedelta(minutes=5))
+
+    driver.fail(engine.queue()[0].ref, "broken")
+
+    assert [b.release_name for b in engine.blocklist(FILM)] == [
+        _film("second").name,
+        _film("first").name,
+    ]

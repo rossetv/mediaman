@@ -40,6 +40,8 @@
   var CUT_OVER_S = 5;         // played this long since the stream was loaded anew, Plex is sending it again
   var CUT_MS = 180000;       // a film Plex stopped sending is tried again by itself this long, as Plex out of reach is
   var STARVED_MS = 9000;     // a native player that froze with nothing in hand never asks again for a segment that failed
+  var SPEED_AHEAD_S = 2;     // less held than this as it stalls: the connection, not the picture
+  var HEVC_PICTURE_MS = 8000; // an HEVC stream that has played this long with no picture is one this TV cannot show
   var ASK_MS = 95000;        // past mediaman's own deadline for a play, inside the 100 s of the proxy in front of it
   var STALLS_TO_CONVERT = 3; // an original that stalls this often within STALL_WINDOW_S of play plays converted
   var STALL_WINDOW_S = 60;   // seconds played between one stall and the next for them to count together
@@ -807,6 +809,12 @@
     if (!was || was.play_id !== next.play_id) {
       if (!was || was.play_id !== retryOf || was.rating_key !== next.rating_key) retriesOver();
       if (!was || was.rating_key !== next.rating_key) { cutAt = cutSeen = cutTries = 0; clearTimeout(againTimer); againTimer = null; }
+      // The play a step brings goes on over the film's last picture, saying nothing.
+      // The new play's first poll may not carry its `adapt` yet: only one that names another run is not the step's.
+      quietOf = was && stepping && stepping.id === was.play_id && was.rating_key === next.rating_key &&
+        now() - stepping.at < STEP_QUIET_MS && (!next.adapt || next.adapt.run === stepping.run) ? next.play_id : null;
+      stepping = null;
+      if (quietOf && loaded === was.play_id) still();
       unload();
       rouse();
       asked = null;
@@ -1328,6 +1336,13 @@
     for (var i = 0; i < held.length; i++) if (held.start(i) <= at + 1 && held.end(i) > at + 2) return true;
     return false;
   }
+  /* Seconds the browser holds past where it stands. */
+  function aheadS() {
+    var held = video.buffered, at = video.currentTime, most = 0;
+    if (!held || typeof held.length !== 'number') return 0;
+    for (var i = 0; i < held.length; i++) if (held.start(i) <= at + 1 && held.end(i) - at > most) most = held.end(i) - at;
+    return most;
+  }
   /* Whether WebKit has frozen what hls.js plays: a seek made as a film starts (hls.js makes one over
      a gap at its start, and to where it starts) can leave the playhead still, though the video holds
      plenty past it and says it can play, or is seeking there still (video-dev/hls.js#8177). */
@@ -1369,6 +1384,7 @@
     begunThere = false;
     movedAt = loadedAt = now();
     countedAtLoad = counted;
+    adaptLoaded();
     if (byHls === null) byHls = !native() && sources();
     if (byHls) loadHls(play.play_id, play.url);
     else {
@@ -1401,7 +1417,7 @@
       // A 4xx, but for a timeout or too many asked at once, is mediaman's own no: asked again, it says no again.
       var code = data.response && data.response.code;
       refusedOf = !media && code >= 400 && code < 500 && code !== 408 && code !== 429 ? id : null;
-      if (media && copyFailed()) return;
+      if (media && (hevcFailed(function () { if (!copyFailed()) broke(true); }) || copyFailed())) return;
       broke(media);
     });
     h.on(window.Hls.Events.MANIFEST_PARSED, function () { if (h === hls) start(); });
@@ -1777,12 +1793,94 @@
     else finish();
   });
   video.addEventListener('error', function () {
-    if (!hls && video.getAttribute('src') && !(undecodable() && copyFailed())) broke(undecodable());
+    if (!hls && video.getAttribute('src') && !hevcFailed(function () { if (!(undecodable() && copyFailed())) broke(undecodable()); }) && !(undecodable() && copyFailed())) broke(undecodable());
   });
 
   function keepPlace(time) {
     keptAt = now();
     remember(KEPT_PLACE, play.play_id + ' ' + Math.floor(time));
+  }
+
+  /* An automatic stream's quality follows the connection: tv/adapt.js decides from what tick() sees,
+     and mediaman restarts the stream at the step it is told. A hand-picked quality has no `adapt`
+     and none of this runs. */
+  var adaptOf = null, adaptBase = 0, adaptJumped = false, hevcFrom = 0, hevcTold = null;
+  function adapter() { return play && play.adapt && window.TV && window.TV.adapt ? window.TV.adapt : null; }
+  function adaptLoaded() {
+    var a = window.TV && window.TV.adapt;
+    hevcFrom = 0;
+    if (!a) return;
+    if (adaptOf !== play.play_id) { adaptOf = play.play_id; adaptBase = counted; a.start(play.adapt || null, now()); }
+    else a.restarted(now());
+  }
+  var PROVEN_TRIES = 3, STEP_RETRY_MS = 10000;
+  var STEP_QUIET_MS = 120000;  // a step asked this long ago whose play never came is not what the next play is
+  /* The play a step was asked of, the run of its adapting (null: it has none) and when, until the play that
+     takes its place comes: that one starts without a card, and keeps the last picture. */
+  var stepping = null, quietOf = null, stepFlying = null;
+  function stepTo(what, to, kbps, refused, tries) {
+    var id = play.play_id, a = window.TV && window.TV.adapt, moves = what === 'down' || what === 'up';
+    if (what !== 'proven') {
+      asked = stepFlying = id;
+      stepping = { id: id, run: play.adapt ? play.adapt.run : null, at: now() };
+    }
+    send('step', token, { play_id: id, what: what, to: to, kbps: kbps }, ASK_MS, function (status, got) {
+      // Answered or not, the wait is over; a no leaves the usual ways of mending a stall to take over.
+      if (what !== 'proven' && asked === id) asked = null;
+      if (stepFlying === id) stepFlying = null;
+      if (status === 200) {
+        if (moves && a) a.accepted(what);
+        return;
+      }
+      if (stepping && stepping.id === id && what !== 'proven') stepping = null;
+      if (!play || play.play_id !== id) return;
+      if (what === 'proven') {
+        // Only what the TV remembers rests on it: asked again, further apart, while mediaman may answer.
+        var n = tries || 0;
+        if ((!status || status === 429 || status >= 500) && n < PROVEN_TRIES) {
+          setTimeout(function () { if (play && play.play_id === id) stepTo(what, to, kbps, null, n + 1); }, STEP_RETRY_MS * Math.pow(2, n));
+        }
+        return;
+      }
+      if (moves && a) a.refused(what, now(), status === 409 && got.error === 'not_adapting');
+      if (refused) refused();
+    });
+  }
+  /* An HEVC stream this TV cannot show goes back to H.264, once for the play. */
+  function hevcFailed(refused) {
+    if (!play || !(play.hevc || (play.adapt && play.adapt.hevc)) || hevcTold === play.play_id) return false;
+    hevcTold = play.play_id;
+    stepTo('nohevc', play.adapt ? play.adapt.step : play.quality, null, refused);
+    return true;
+  }
+  /* An HEVC play, hand-picked or not, that shows no picture: true once it has been sent back. */
+  function hevcTick(at, moving) {
+    if (!(play.hevc || (play.adapt && play.adapt.hevc)) || hevcFrom < 0) return false;
+    if (video.error) return hevcFailed(function () { if (!(undecodable() && copyFailed())) broke(undecodable()); });
+    if (!hevcFrom && ready && wanted && !video.paused && !video.seeking && moving) hevcFrom = at;
+    else if (hevcFrom && at - hevcFrom >= HEVC_PICTURE_MS) {
+      if (!video.videoWidth || !frames()) return hevcFailed(function () { broke(true); });
+      hevcFrom = -1;
+    }
+    return false;
+  }
+  function adaptTick(at, time, moving) {
+    var a = adapter();
+    if (!a || play.play_id !== adaptOf) return;
+    // A stream being mended or restarted, or one that errored, is not the connection's to judge.
+    if (video.error || mending || reloadDue || broken) return;
+    if (jumped && !adaptJumped) a.restarted(at);
+    adaptJumped = jumped;
+    if (hls) { var bw = hls.bandwidthEstimate; a.speed(bw > 0 ? bw / 1000 : 0); }
+    if (asked === play.play_id) return;
+    var d = a.tick({
+      now: at, played_s: counted - adaptBase, media_s: time, ahead_s: aheadS(),
+      stalled_ms: ready && stalled ? at - movedAt : 0,
+      seeking: !ready || video.seeking || jumped,
+      paused: !wanted || video.paused,
+      left_s: (video.duration || play.duration_s || 0) - time,
+    });
+    if (d) stepTo(d.what, d.to, d.kbps);
   }
 
   function tick() {
@@ -1825,7 +1923,8 @@
       } else if (ready && at - movedAt > STALL_MS && !stalled) {
         stalled = true;
         falteredAt = at;
-        if (play.copied && !jumped) {
+        // With the controller on, a stall with nothing in hand is the connection's, not the copy's.
+        if (play.copied && !jumped && !(play.adapt && aheadS() < SPEED_AHEAD_S)) {
           if (stallsOf !== play.play_id || counted - stallsAt > STALL_WINDOW_S) { stallsOf = play.play_id; stallsCount = 0; }
           stallsAt = counted;
           if (++stallsCount >= STALLS_TO_CONVERT) copyFailed('stalls');
@@ -1857,6 +1956,7 @@
       if (ready && wanted && there && time - play.start_s > 60) tries = 0;
       // A restart that plays a moment and fails again is the same wait for Plex.
       if (cutAt && counted - countedAtLoad > CUT_OVER_S) { cutAt = cutTries = 0; show(); }
+      if (!hevcTick(at, moving)) adaptTick(at, time, moving);
       lastTime = time;
       if (there && ready && at - keptAt > STORE_MS) keepPlace(time);
     }
@@ -2162,7 +2262,7 @@
     waiting: ['No other copy yet', 'No copy that plays here is available yet. Nothing was removed.', 'mediaman checks again daily and swaps it in when one appears.', '', 'No copy without Dolby Vision is available yet. Nothing was removed.'],
     retry: ['Couldn’t finish getting a copy', 'mediaman found a copy but couldn’t finish. The file you have is untouched.', 'mediaman tries again daily.', 'says'],
     limit: ['Swapped as often as allowed', 'This title has had its copy swapped as many times as mediaman allows. Nothing changed.'],
-    not_in_arr: ['This can’t be swapped', 'Radarr or Sonarr doesn’t have this title, so mediaman has nowhere to get another copy from. Nothing changed.', '', 'says'],
+    not_in_arr: ['This can’t be swapped', 'mediaman has nowhere to get another copy of this title from. Nothing changed.', '', 'says'],
   };
   /* {play, key, data, error, asked, lost, timer, heard, old, presses, posting}: the swap of the play's
      title as the server has it: data is its last answer, null while none was asked for. The server
@@ -2603,6 +2703,8 @@
       return art(true) + '<div class="mid start">' + SPIN + titles() + (starter() ? '<div class="sm who" id="wh"></div>' : '') + '</div>' +
         (slow ? '<div class="slow"><div class="t2">Taking longer than usual</div>' + offer([['Stop', 's']]) + '</div>' : offer([]));
     },
+    // A step's restart: the film's last picture, held, and nothing on it.
+    step: function () { return '<div class="hold"></div>'; },
     soon: function () { return art(true) + '<div class="mid start">' + SPIN + '<div class="l">Starting</div></div>' + offer([]); },
     play: function () { return overlay(false); },
     pause: function () { return overlay(true); },
@@ -2656,13 +2758,14 @@
     if (play && token && mode !== 'taken') {
       var state = play.state;
       if (away && shown !== 'buf' && !pickingUp && !(loaded && ready && !broken && overAt === null)) return 'lost';
-      if (asked === play.play_id) return shown === 'buf' ? 'buf' : 'soon';
+      // A step asked for leaves the page as it is: nothing says it is being taken.
+      if (asked === play.play_id && stepFlying !== play.play_id) return shown === 'buf' ? 'buf' : 'soon';
       if (state === 'failed') return 'err';
       if (state === 'upnext') return 'next';
       if (state === 'still' || state === 'ended') return state;
       if (broken || overAt !== null) return 'soon';
       var lost = (breaks && netBroke && begunOf === play.play_id) || cutAt;
-      if (!loaded || !ready) return (reloadDue && faltering()) || pickingUp || shown === 'buf' || lost ? 'buf' : 'load';
+      if (!loaded || !ready) return (reloadDue && faltering()) || pickingUp || shown === 'buf' || lost ? 'buf' : quietOf === play.play_id ? 'step' : 'load';
       if (!wanted) return 'pause';
       // The wait for Plex holds its page till the film has played a while: no flip with the controls.
       if (cutAt) return 'buf';
@@ -2689,7 +2792,7 @@
   /* A film's start, timed from the page that says so: through a wait or a start again, till it plays. */
   var startKey = null, startAt = 0;
   function timeStart(name) {
-    if (name === 'load') {
+    if (name === 'load' || name === 'step') {
       if (startKey !== play.rating_key) { startKey = play.rating_key; startAt = now(); }
     } else if (name !== 'buf' && name !== 'soon') {
       startKey = null;
@@ -2711,6 +2814,7 @@
   function show() {
     var name = which(), from = shown;
     timeStart(name);
+    if (name === 'play' || name === 'pause') quietOf = null;
     if (name === 'idle' && !parsed && app()) { idleHeld = true; return; }
     if (panel && !panelStays(name)) toPanel(function (p) { p.close(); });
     var heldAction = buttons[focus] && buttons[focus][1];
@@ -2755,7 +2859,7 @@
       hook('mode', name);
       if (name === 'idle') { backInApp(); fetchHlsSoon(); }
       rouse();
-      if (name === 'play' && from === 'buf') { clearTimeout(hideTimer); hidden = true; }
+      if (name === 'play' && (from === 'buf' || from === 'step')) { clearTimeout(hideTimer); hidden = true; }
       else if (name === 'play' || name === 'pause') wake();
     }
     if (pending) put('cd', codeLine());
@@ -2786,6 +2890,8 @@
     var pill = document.getElementById('nw');
     var frame = document.getElementById('fr');
     clearTimeout(waitTimer);
+    if (name === 'step') return;
+    if (shown === 'step' && name !== 'buf' && frame && frame.className === 'on') frame.className = '';
     if (name === 'buf') {
       // A restart that plays shows its film, live and undimmed, under the pill: no still, no Stop.
       // The long wait's page, with its Stop, is held through a start again that plays a moment.
@@ -2948,7 +3054,7 @@
     placeCues();
   }
 
-  var BRIGHT = { play: 1, buf: 1, load: 1, soon: 1, next: 1, credits: 1, still: 1, resuming: 1 };
+  var BRIGHT = { play: 1, buf: 1, load: 1, step: 1, soon: 1, next: 1, credits: 1, still: 1, resuming: 1 };
   // Where a press meant for the light would start a film, ask for a code, unpair or leave the page.
   var LIGHT_FIRST = { idle: 1, code: 1, unpair: 1, ended: 1, err: 1, out: 1, press: 1, old: 1, conn: 1 };
   var stirredAt = now();
@@ -3118,7 +3224,7 @@
   }
 
   function back() {
-    if (play && stopping && !stopSent && /^(play|pause|load|soon)$/.test(shown)) { if (app()) backToApp(false); else ask('stop'); return true; }
+    if (play && stopping && !stopSent && /^(play|pause|load|step|soon)$/.test(shown)) { if (app()) backToApp(false); else ask('stop'); return true; }
     if (shown === 'play' && keepMark()) return true;
     if (shown === 'play' && !hidden) { hidden = true; hush(); return true; }
     if ((shown === 'play' || shown === 'pause') && app()) { if (!stopping) backToApp(false); return true; }
@@ -3129,7 +3235,7 @@
     if (shown === 'credits') { act('w'); return true; }
     if (shown === 'err' || shown === 'ended') { act('s'); return true; }
     if (shown === 'buf' && mayLetGo()) { act('x'); return true; }
-    if (shown === 'load' || shown === 'soon') { if (!stopping) { if (app()) backToApp(false); else ask('stop'); } return true; }
+    if (shown === 'load' || shown === 'step' || shown === 'soon') { if (!stopping) { if (app()) backToApp(false); else ask('stop'); } return true; }
     return shown === 'pause' || shown === 'buf' || shown === 'still';
   }
 
@@ -3148,7 +3254,7 @@
 
   function media(key) {
     if ((shown === 'next' || shown === 'still') && (key === 'play' || key === 'both')) { act('k'); return; }
-    if (play && key === 'stop' && (shown === 'load' || shown === 'soon')) { act('s'); return; }
+    if (play && key === 'stop' && (shown === 'load' || shown === 'step' || shown === 'soon')) { act('s'); return; }
     if (!play || !loaded || !ready || (shown !== 'play' && shown !== 'pause' && shown !== 'buf' && shown !== 'credits')) return;
     if (key === 'stop') act('s');
     else if (key === 'b' || key === 'f') act(key);

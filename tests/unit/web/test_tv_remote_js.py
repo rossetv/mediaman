@@ -1467,10 +1467,10 @@ def test_a_finger_scrubbing_the_bar_takes_the_bubble_with_it_as_it_lifts() -> No
 def test_original_heads_a_tvs_qualities_as_the_default_and_a_cast_has_none() -> None:
     out = _run("qualities")
     assert out["never"][0] == ["OriginalAs it is, where the TV plays it", True]
-    assert [ticked for _, ticked in out["never"][1:]] == [False] * 4
+    assert [ticked for _, ticked in out["never"][1:]] == [False] * 6
     # Sent as it is: Original is what plays, and is ticked as such.
     assert out["stored"][0] == ["OriginalAs it is, where the TV plays it", True]
-    assert [ticked for _, ticked in out["stored"][1:]] == [False] * 4
+    assert [ticked for _, ticked in out["stored"][1:]] == [False] * 6
     # Converted in its place: Automatic is what plays, and Original says why it does not.
     too_big = "Too big to level: turn off Reduce loud sounds"
     assert out["tooBig"][0] == ["Original" + too_big, False]
@@ -1486,6 +1486,13 @@ def test_original_heads_a_tvs_qualities_as_the_default_and_a_cast_has_none() -> 
     # Said why, not just that it plays converted; the row that plays is the one ticked.
     assert out["cannotShow"][0] == ["OriginalDolby Vision 5 · this TV can’t show it", False]
     assert [text for text, ticked in out["cannotShow"] if ticked] == ["1080p8 Mbps"]
+    assert out["stepped"][1] == ["AutomaticPlaying 1080p \u00b7 5 Mbps now", True]
+    assert out["steppedOriginal"][0] == [
+        "OriginalPlaying 720p \u00b7 4 Mbps for now: connection too slow",
+        True,
+    ]
+    # A Chromecast is offered neither of the new steps.
+    assert not any(text in ("1080p5 Mbps", "720p2 Mbps") for text, _ in out["cast"])
     assert not any(text.startswith("Original") for text, _ in out["cast"])
     assert out["cast"][0] == ["AutomaticConverted, smoother on weak Wi-Fi", True]
 
@@ -1670,6 +1677,10 @@ def test_the_quality_pill_says_what_plays_and_its_card_changes_it() -> None:
     assert out["best"] == [False, "1080p", "Quality: 1080p"]
     # The original asked for but not sent: what plays is converted, and the pill says so.
     assert out["fellBack"] == [False, "Auto", "Quality: Automatic"]
+    assert out["steppedAuto"] == ["Auto \u00b7 1080p", "1080p"]
+    assert out["steppedOriginal"] == ["Original \u00b7 720p", "720p"]
+    assert out["original"] == ["Original", None]
+    assert out["picked"] == ["1080p", None]
     # A Chromecast's play with no quality offers none.
     assert out["cast"] is True
 

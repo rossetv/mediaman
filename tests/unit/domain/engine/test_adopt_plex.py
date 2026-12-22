@@ -695,3 +695,29 @@ def test_a_show_that_cannot_come_across_is_one_line_however_many_files_it_has(co
     assert [(s.title, s.reason) for s in summary.skipped] == [
         ("Example Show", "file is loose in the root folder (and 2 more files)")
     ]
+
+
+ARRIVED = datetime.fromisoformat("2023-05-04T08:00:00+00:00")
+
+
+def test_an_adopted_movie_file_dates_from_when_plex_had_it_not_the_adoption(conn, libs):
+    libs()
+    films = [{**_movie(), "added_at": ARRIVED}, _movie(title="Other", tmdb=51)]
+
+    adopt_from_plex(conn, FakePlex(movies=films), None, now=NOW)
+
+    added = conn.execute(
+        "SELECT m.tmdb_id, f.added_at FROM engine_movies m"
+        " JOIN engine_movie_files f ON f.id = m.file_id ORDER BY m.tmdb_id"
+    ).fetchall()
+    assert [tuple(r) for r in added] == [(50, ARRIVED.isoformat()), (51, NOW)]
+
+
+def test_an_adopted_episode_file_dates_from_when_plex_had_its_season(conn, libs):
+    _tv(conn, libs)
+    plex = FakePlex(seasons=[{**_season(1, [(1, EP1), (2, EP2)]), "added_at": ARRIVED}])
+
+    adopt_from_plex(conn, plex, FakeTmdb(_info()), now=NOW)
+
+    dates = {r[0] for r in conn.execute("SELECT added_at FROM engine_episode_files")}
+    assert dates == {ARRIVED.isoformat()}

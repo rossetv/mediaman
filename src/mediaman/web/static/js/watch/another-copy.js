@@ -44,7 +44,7 @@
     waiting: { title: 'No other copy yet', line: 'No copy that plays here is available yet. Nothing was removed.', lineDolby: 'No copy without Dolby Vision is available yet. Nothing was removed.', note: 'mediaman checks again daily and swaps it in when one appears.' },
     retry: { title: 'Couldn’t finish getting a copy', line: 'mediaman found a copy but couldn’t finish. The file you have is untouched.', note: 'mediaman tries again daily.', says: true },
     limit: { title: 'Swapped as often as allowed', line: 'This title has had its copy swapped as many times as mediaman allows. Nothing changed.' },
-    not_in_arr: { title: 'This can’t be swapped', line: 'Radarr or Sonarr doesn’t have this title, so mediaman has nowhere to get another copy from. Nothing changed.', says: true },
+    not_in_arr: { title: 'This can’t be swapped', line: 'mediaman has nowhere to get another copy of this title from. Nothing changed.', says: true },
   };
   var NOT_EITHER = 'The new copy didn’t play here either.';
   var START_FAILED = 'Couldn’t start it. Nothing changed. Try again in a moment.';

@@ -158,6 +158,20 @@ def test_files_of_gives_paths_with_their_episodes_and_checks_the_season(conn, tv
         reads.files_of(conn, TitleKey("tv", 404))
 
 
+def test_a_file_names_the_release_it_was_imported_from_and_one_without_names_none(
+    conn, tv_root, show
+):
+    eps = {r["episode_number"]: r["id"] for r in store.list_episodes(conn, show)}
+    store.add_episode_file(
+        conn, eps[2], "S01E02.mkv", STAMP, release_title="Example.Show.S01E02.1080p-GRP"
+    )
+
+    files = {f.path.rsplit("/", 1)[1]: f for f in reads.files_of(conn, SHOW)}
+
+    assert files["S01E02.mkv"].release_name == "Example.Show.S01E02.1080p-GRP"
+    assert files["S01E01.mkv"].release_name == ""
+
+
 def test_movie_files_and_imported_at_cover_every_tracked_file(conn, show):
     root = store.add_root_folder(conn, "movie", "/media/film", STAMP)
     mid = store.add_movie(conn, tmdb_id=21, title="Example Film", now=STAMP)

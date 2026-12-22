@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
+from mediaman.domain import arr_or_engine
 from mediaman.shared.settings_reader import get_bool_setting, get_int_setting
 
 MODES = ("on", "off")
@@ -37,6 +38,12 @@ def arr_is_configured(conn: sqlite3.Connection) -> bool:
     return {"radarr_url", "radarr_api_key"} <= keys or {"sonarr_url", "sonarr_api_key"} <= keys
 
 
+def can_fetch_again(conn: sqlite3.Connection) -> bool:
+    """Whether an evicted title could be downloaded again: the download engine is on, or
+    Radarr or Sonarr is set up."""
+    return arr_or_engine.engine_on() or arr_is_configured(conn)
+
+
 def _clamped(conn: sqlite3.Connection, key: str, default: int, bounds: tuple[int, int]) -> int:
     return min(max(get_int_setting(conn, key, default=default), bounds[0]), bounds[1])
 
@@ -44,11 +51,11 @@ def _clamped(conn: sqlite3.Connection, key: str, default: int, bounds: tuple[int
 def read_eviction_config(conn: sqlite3.Connection) -> EvictionConfig:
     """Read the eviction settings; unset or unreadable values fall back to their defaults.
 
-    ``evict_only_recoverable`` reads as false whatever is saved when neither Radarr nor
-    Sonarr is configured, as nothing could be downloaded again. With neither, and no mode
-    saved, the mode reads off, as the upgrade sets it for such a setup.
+    ``evict_only_recoverable`` reads as false whatever is saved when nothing could download
+    a title again (``can_fetch_again``). Then, with no mode saved, the mode reads off, as the
+    upgrade sets it for such a setup.
     """
-    arr = arr_is_configured(conn)
+    arr = can_fetch_again(conn)
     row = conn.execute("SELECT value FROM settings WHERE key = 'eviction_mode'").fetchone()
     mode = str(row["value"]).strip().strip('"').lower() if row and row["value"] else ""
     if mode == "trial":

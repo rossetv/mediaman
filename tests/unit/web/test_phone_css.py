@@ -26,7 +26,7 @@ def _plain(sheet: str) -> str:
 def test_fields_are_16px_on_touch_screens_whatever_their_width() -> None:
     for sheet, selector in (
         ("_forms.css", ".inp"),
-        ("_login.css", ".login-field input"),
+        ("_login.css", ".login-field :is(input, textarea)"),
         ("_password.css", ".pwd--auth .pwd-box > .inp"),
     ):
         touch = [b for head, b in _blocks(sheet) if "(pointer: coarse)" in head]

@@ -32,7 +32,7 @@ Rules every implementation keeps, and every caller may rely on:
 from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from enum import StrEnum
 from typing import Literal, Protocol
@@ -359,6 +359,48 @@ class MediaFile:
     imported_at: datetime
     #: Empty for a movie.
     episodes: tuple[EpisodeRef, ...] = ()
+    #: The release it was imported from; empty where that is not known, as of a file taken
+    #: over from before the engine.
+    release_name: str = ""
+
+
+@dataclass(frozen=True)
+class EpisodeState:
+    episode: EpisodeRef
+    title: str
+    air_date: date | None
+    #: Searched for when missing: the show, its season and the episode are wanted and the
+    #: season is not evicted.
+    wanted: bool
+    #: Its season is evicted.
+    evicted: bool
+    has_file: bool
+    #: Of the file; "" without one.
+    quality: str = ""
+
+
+@dataclass(frozen=True)
+class BlockedRelease:
+    #: Opaque; hand back to ``unblock``.
+    id: int
+    key: TitleKey
+    release_name: str
+    #: "" when the indexer is gone.
+    indexer: str
+    reason: str
+    blocked_at: datetime
+
+
+@dataclass(frozen=True)
+class TitleIds:
+    """The engine's own row ids, as migrate.rekey writes them into title_swaps and
+    language_copies (arr_id, episode_id, episode_ids, old_file_id). For those rows alone;
+    never parse elsewhere."""
+
+    title: int
+    episodes: Mapping[EpisodeRef, int] = field(default_factory=dict)
+    #: By path, the title's files.
+    files: Mapping[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -495,10 +537,12 @@ class Engine(Protocol):
 
     def forget_files(self, key: TitleKey, season: int | None = None) -> tuple[MediaFile, ...]:
         """Evict: record the movie, or the seasons, as evicted and not wanted, cancel their
-        downloads not yet importing, and forget their files. Returns those files, which are
-        still on disk for the caller to delete; call it before deleting, so a crash between
-        the two cannot bring them back. A file still in use elsewhere (by an episode of
-        another season, or an import replacing it) is kept and not returned."""
+        downloads not yet importing, and forget their files. Returns the files it forgot. Call it
+        after removing them from disk: a crash between the two leaves the title held with no
+        files, and a later call forgets it, whereas files left behind a forgotten title are
+        lost track of. Only a file imported since the caller read the title is then still on
+        disk, for the caller to delete. A file still in use elsewhere (by an episode of another
+        season, or an import replacing it) is kept and not returned."""
         ...
 
     def imported_at(self) -> Mapping[str, datetime]:
@@ -510,6 +554,38 @@ class Engine(Protocol):
         ...
 
     def health(self) -> Health: ...
+
+    def episodes(self, key: TitleKey, season: int | None = None) -> tuple[EpisodeState, ...]:
+        """Each episode of the show, or of one season, by season and number. ValueError for a
+        movie."""
+        ...
+
+    def set_episodes_wanted(
+        self, key: TitleKey, episodes: frozenset[EpisodeRef], wanted: bool
+    ) -> None:
+        """A person's press. ``True`` wants these episodes and searches at once. An episode is
+        searched for only when the show, its season and the episode are all wanted, so when
+        their season was not wanted, every other episode of it is set unwanted first, then the
+        season and show are marked wanted: only these become wanted. When the season was
+        wanted, only these episodes' flags change. It raises ``Evicted``, changing nothing,
+        when any is in an evicted season: only ``set_wanted(key, True, {season})`` clears that.
+        ``False`` stops searching for them and cancels a download only when every episode it
+        covers is now unwanted. ValueError for a movie or an episode the show does not have."""
+        ...
+
+    def blocklist(self, key: TitleKey) -> tuple[BlockedRelease, ...]:
+        """The releases refused for the title because a download of them failed, newest
+        first."""
+        ...
+
+    def unblock(self, key: TitleKey, ids: frozenset[int] | None = None) -> int:
+        """Remove these entries of the title (None: all); how many went. A later search may
+        take them."""
+        ...
+
+    def ids_of(self, key: TitleKey) -> TitleIds:
+        """See ``TitleIds``. Raises ``UnknownTitle``."""
+        ...
 
     def can_redownload(self, key: TitleKey, season: int | None = None) -> bool:
         """Whether a search finds a release the engine would take for it, evicted or not, and

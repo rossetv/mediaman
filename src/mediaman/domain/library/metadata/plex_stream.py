@@ -162,6 +162,8 @@ _ID_RE = re.compile(r"[0-9]{1,18}")
 _SEGMENT_NAME_RE = re.compile(r"[0-9]{1,6}\.(ts|m4s|mp4|vtt|aac)")
 _VARIANT_RE = re.compile(r"[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*/index\.m3u8")
 _EXTINF_RE = re.compile(r"#EXTINF:([0-9]{1,6}(?:\.[0-9]{1,9})?)(?:,.*)?")
+# The initialisation section of an fMP4 play: only a converted HEVC stream is served with one.
+_INIT_NAME_RE = re.compile(r"header|init\.mp4")
 _MAP_RE = re.compile(r'#EXT-X-MAP:URI="([^"]*)"')
 _PLAIN_TAG_VALUE_RE = re.compile(r"[A-Za-z0-9.@-]*")
 # Tags kept verbatim when their value is plain; any other tag or comment is dropped, since
@@ -192,6 +194,21 @@ _TV_PROFILE = "+".join(
         "add-limitation(scope=videoCodec&scopeName=h264&type=upperBound"
         "&name=video.bitDepth&value=8&isRequired=true)",
         "add-limitation(scope=videoCodec&scopeName=h264&type=upperBound"
+        "&name=video.frameRate&value=30&isRequired=true)",
+        "add-limitation(scope=videoAudioCodec&scopeName=aac&type=upperBound"
+        "&name=audio.channels&value=2&isRequired=true)",
+    ]
+)
+# The same limits, converted to HEVC in fragmented MP4 for the TVs that play it.
+_TV_PROFILE_HEVC = "+".join(
+    [
+        "add-transcode-target(type=videoProfile&context=streaming&protocol=hls"
+        "&container=mp4&videoCodec=hevc&audioCodec=aac&replace=true)",
+        "add-limitation(scope=videoCodec&scopeName=hevc&type=match"
+        "&name=video.profile&list=main&isRequired=true)",
+        "add-limitation(scope=videoCodec&scopeName=hevc&type=upperBound"
+        "&name=video.bitDepth&value=8&isRequired=true)",
+        "add-limitation(scope=videoCodec&scopeName=hevc&type=upperBound"
         "&name=video.frameRate&value=30&isRequired=true)",
         "add-limitation(scope=videoAudioCodec&scopeName=aac&type=upperBound"
         "&name=audio.channels&value=2&isRequired=true)",
@@ -285,6 +302,12 @@ class _Answered(PlexUnavailable):
     def __init__(self, message: str, status: int = 0) -> None:
         super().__init__(message)
         self.status = status
+
+
+class HevcNotTranscoded(Exception):
+    """Plex would not convert the video to HEVC when asked to (it copies or ignores it, or
+    sends H.264); ``start`` raises it, with its Plex session given back, for the caller to
+    start again as H.264."""
 
 
 class FileUnplayable(PlexError):
@@ -560,6 +583,8 @@ class _Stream:
     #: Place of its start among all starts: of two of the same item, the later one plays.
     order: int = 0
     tv: bool = False
+    #: Converted to HEVC in fragmented MP4: its ``.ts``-named segments are MP4 fragments.
+    hevc: bool = False
     #: A TV has read its playlist or a segment: of one started for a TV, or by a ticket, as an
     #: AirPlay TV reads a player's stream, and its player has read neither since.
     tv_read: bool = False
@@ -795,6 +820,7 @@ class StreamManager:
         tracks: Tracks | None = None,
         level: bool = False,
         deadline: float | None = None,
+        hevc: bool = False,
     ) -> str:
         """Open a Plex transcode session at offset 0 and return the new stream id.
 
@@ -820,6 +846,10 @@ class StreamManager:
         With *level* the loud parts of its audio are made quieter, where that can be done.
         A *deadline* on the manager's clock, that of the whole ask, is the start's, its retry
         included, in place of one of its own; once it has passed, ``PlexUnavailable`` is raised.
+        With *hevc*, for a *tv* and a quality other than the original, the video is converted to
+        HEVC in fragmented MP4 instead of H.264, and cannot be levelled. Where Plex does not
+        convert it to HEVC, ``HevcNotTranscoded`` is raised and nothing is left open: the
+        caller starts again without *hevc*.
         Raises ``ValueError`` for an unknown quality or a malformed rating key, and
         ``TooManyStreams`` when the user, or mediaman as a whole, is at the limit.
         """
@@ -832,6 +862,8 @@ class StreamManager:
             raise ValueError(f"unknown sound {chosen.surround!r}")
         if not _RATING_KEY_RE.fullmatch(rating_key):
             raise ValueError("rating key must be numeric")
+        if hevc and (tv is None or quality == ORIGINAL or level):
+            raise ValueError("HEVC is for a converted, unlevelled TV stream")
         if deadline is not None and self._clock() >= deadline:
             raise PlexUnavailable("Plex took too long")
         creds = self._creds()
@@ -865,6 +897,7 @@ class StreamManager:
                 tracks,
                 level,
                 deadline,
+                hevc,
             )
         finally:
             with self._lock:
@@ -901,6 +934,7 @@ class StreamManager:
         tracks: Tracks | None,
         level: bool,
         deadline: float | None,
+        hevc: bool,
     ) -> str:
         asked = quality
         base, token = creds
@@ -929,10 +963,16 @@ class StreamManager:
                     tv,
                     tracks,
                     level,
+                    hevc,
                 )
                 break
             except PlexUnavailable as exc:
                 refused = isinstance(exc, _Unservable)
+                if hevc and refused:
+                    # Output mediaman cannot serve will not be served on a second try either, and
+                    # the caller starts again as H.264.
+                    self._call_quietly("stop", session_id)
+                    raise HevcNotTranscoded from exc
                 why = str(exc)
                 self._call_quietly("stop", session_id)
                 if attempt == 1 or self._clock() >= deadline:
@@ -997,6 +1037,7 @@ class StreamManager:
                         info=dict(info or {}),
                         order=order,
                         tv=tv is not None,
+                        hevc=hevc,
                         starts=starts,
                         sound_copied=sound_copied,
                         loud=(
@@ -1074,7 +1115,7 @@ class StreamManager:
             text = raw.decode("utf-8")
         except UnicodeDecodeError:
             raise PlexUnavailable("Plex sent a playlist that is not text") from None
-        return _rewrite_playlist(text)
+        return _rewrite_playlist(text, init=stream.hevc)
 
     def claim_read(self, read: SegmentRead) -> None:
         """Take a slot for *read*; give it back with ``release_read``.
@@ -1107,13 +1148,19 @@ class StreamManager:
         """
         content_type = segment_type(name)
         stream = self._touch(read.stream_id, read.user, read=True, by_tv=read.by_tv)
+        if stream.hevc:
+            # Plex names the fragments of an fMP4 play like MPEG-TS ones.
+            content_type = _CONTENT_TYPES["mp4"]
         with self._lock:
-            number = int(name.split(".", 1)[0])
-            start = stream.starts.get(number)
-            before = stream.starts.get(number - 1, start)
+            if _INIT_NAME_RE.fullmatch(name):
+                start = before = None
+            else:
+                number = int(name.split(".", 1)[0])
+                start = stream.starts.get(number)
+                before = stream.starts.get(number - 1, start)
             if stream.tv_read and start is not None:
                 stream.read_from_s = start
-                stream.read_last = number == max(stream.starts)
+                stream.read_last = start == stream.starts[max(stream.starts)]
                 stream.tv_read_at = stream.last_access
         base, token = self._creds()
         path = f"{posixpath.dirname(stream.child_path)}/{name}"
@@ -1149,7 +1196,7 @@ class StreamManager:
             """The segment's body as it comes, and its length where Plex says it."""
             response, go_on = send()
             chunks = self._chunks(response, go_on, still_wanted)
-            if read.by_tv and name.endswith(".ts"):
+            if read.by_tv and name.endswith(".ts") and not stream.hevc:
                 return _with_picture(chunks, before, start), _length(response)
             return chunks, _length(response)
 
@@ -1750,6 +1797,7 @@ class StreamManager:
         tv: TvTracks | None,
         tracks: Tracks | None = None,
         level: bool = False,
+        hevc: bool = False,
     ) -> tuple[str, bool, dict[int, float], str | None]:
         """Open the session; return its child playlist's path, whether its segments are
         ones that can be levelled, where each segment ends, and the codec of its sound where
@@ -1763,6 +1811,7 @@ class StreamManager:
             tv,
             chosen,
             level and self._leveller is not None,
+            hevc,
         )
         session_header = {"X-Plex-Session-Identifier": session_id}
         decided = b""
@@ -1788,6 +1837,10 @@ class StreamManager:
             if action == "decision":
                 _check_playable(body)
                 decided = body
+            if action == "decision" and hevc and not _video_transcoded(body):
+                raise HevcNotTranscoded
+            if hevc and _names_other_than_hevc(body, action):
+                raise HevcNotTranscoded
             if action == "decision" and quality == ORIGINAL and not _video_copied(body):
                 raise _Unservable("Plex would not copy the video")
             if action == "decision" and chosen is not None:
@@ -1808,9 +1861,11 @@ class StreamManager:
             base, token, child_path, op="playlist", max_bytes=_PLAYLIST_MAX_BYTES, deadline=deadline
         )
         text = playlist.decode("utf-8", "replace")
-        if quality == ORIGINAL:
+        if hevc and "#EXT-X-MAP" not in text:
+            raise HevcNotTranscoded
+        if quality == ORIGINAL or hevc:
             # A copied video may be packaged in a way mediaman does not serve: know it now.
-            _rewrite_playlist(text)
+            _rewrite_playlist(text, init=hevc)
         levellable = _only_ts(text)
         if level and self._leveller is not None and levellable:
             logger.info(
@@ -2382,6 +2437,7 @@ def _session_params(
     tv: TvTracks | None = None,
     tracks: Tracks | None = None,
     level: bool = False,
+    hevc: bool = False,
 ) -> dict[str, str]:
     params = {
         "path": f"/library/metadata/{rating_key}",
@@ -2418,7 +2474,7 @@ def _session_params(
             "directStream": "0",
             "directStreamAudio": "0",
             "audioChannelCount": "2",
-            "X-Plex-Client-Profile-Extra": _TV_PROFILE,
+            "X-Plex-Client-Profile-Extra": _TV_PROFILE_HEVC if hevc else _TV_PROFILE,
         }
     elif level:
         # A TV's audio is AAC stereo already; levelling needs it so, with the video still copied.
@@ -2536,6 +2592,41 @@ def _video_copied(body: bytes) -> bool:
     )
 
 
+def _video_transcoded(body: bytes) -> bool:
+    """True when a decision says the video is converted, not copied, ignored or left out."""
+    video = [s for s in _decided_streams(body) if s.get("streamType") == "1"]
+    return bool(video) and all(s.get("decision") == "transcode" for s in video)
+
+
+_CODECS_RE = re.compile(r'CODECS="([^"]*)"')
+
+
+def _names_other_than_hevc(body: bytes, action: str) -> bool:
+    """True when what Plex says of the video it converts to names a codec that is not HEVC.
+
+    A decision names it in its transcode session, a master playlist in its ``CODECS``; where
+    nothing names one, this is False and the other checks stand."""
+    named: list[str] = []
+    if action == "decision":
+        try:
+            root = ET.fromstring(body)
+        except (ParseError, ValueError, LookupError):
+            return False
+        named = [
+            t.get("videoCodec", "").lower()
+            for t in root.iter("TranscodeSession")
+            if t.get("videoCodec")
+        ]
+    else:
+        for found in _CODECS_RE.findall(body.decode("utf-8", "replace")):
+            video = [c.strip().lower() for c in found.split(",") if c.strip()[:4] in _VIDEO_FOURCC]
+            named += ["hevc" if v[:4] in ("hvc1", "hev1") else v for v in video]
+    return any(c != "hevc" for c in named)
+
+
+_VIDEO_FOURCC = ("avc1", "avc3", "hvc1", "hev1", "vp09", "av01")
+
+
 def _only_ts(playlist: str) -> bool:
     """Whether a media playlist's segments are all MPEG-TS, with no initialisation section."""
     lines = [line.strip() for line in playlist.splitlines()]
@@ -2548,17 +2639,21 @@ def _only_ts(playlist: str) -> bool:
 
 
 def segment_type(name: str) -> str:
-    """The content type of a segment; raises ``ValueError`` for any other file name."""
+    """The content type of a segment as its name says; raises ``ValueError`` for any other file
+    name. An fMP4 play's init section is MP4, and ``segment`` gives its fragments the same."""
+    if _INIT_NAME_RE.fullmatch(name):
+        return _CONTENT_TYPES["mp4"]
     if not _SEGMENT_NAME_RE.fullmatch(name):
         raise ValueError("not a segment name")
     return _CONTENT_TYPES[name.rsplit(".", 1)[1]]
 
 
-def _rewrite_playlist(text: str) -> str:
+def _rewrite_playlist(text: str, init: bool = False) -> str:
     """Rewrite a Plex media playlist so it names only mediaman segment routes.
 
     Any URI that is not a plain segment file name (absolute, rooted, traversing, with a query)
-    rejects the whole playlist instead of being passed on.
+    rejects the whole playlist instead of being passed on. An init section is served only
+    where *init* is true.
     """
     lines = [line.strip() for line in text.splitlines()]
     if not lines or lines[0] != "#EXTM3U":
@@ -2577,7 +2672,7 @@ def _rewrite_playlist(text: str) -> str:
             map_tag = _MAP_RE.fullmatch(line)
             if map_tag is None:
                 raise _Unservable("Plex sent a playlist mediaman cannot serve")
-            out.append(f'#EXT-X-MAP:URI="{_segment_url(map_tag.group(1))}"')
+            out.append(f'#EXT-X-MAP:URI="{_segment_url(map_tag.group(1), init)}"')
             continue
         if line == "#EXT-X-KEY:METHOD=NONE":
             out.append(line)
@@ -2605,8 +2700,8 @@ def _segment_starts(playlist: str) -> dict[int, float]:
     return starts
 
 
-def _segment_url(name: str) -> str:
-    if not _SEGMENT_NAME_RE.fullmatch(name):
+def _segment_url(name: str, init: bool = False) -> str:
+    if not (_SEGMENT_NAME_RE.fullmatch(name) or (init and _INIT_NAME_RE.fullmatch(name))):
         raise _Unservable("Plex sent a playlist mediaman cannot serve")
     return f"seg/{name}"
 

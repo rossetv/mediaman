@@ -206,6 +206,7 @@
   var IMPORT_WORDS = {
     unreachable: 'mediaman couldn’t read Sonarr or Radarr, or one of them didn’t accept its API key. Check each address and key, and that they are running, then try again.',
     bad_url: 'mediaman can’t use one of those addresses. Use http:// or https:// and the machine’s name or IP, with no user name in it.',
+    bad_root_map: 'mediaman can’t use that folder map. Put one pair on each line, like /tv=/media/tv.',
     no_room: 'There isn’t enough free space next to mediaman’s database to try the import first. Free some space on the data volume, then try again.',
     schema: 'mediaman’s database can’t take this import yet. Restart mediaman so it can update itself, then try again.',
     busy: 'Another import is already running. Wait for it to finish, then try again.',
@@ -227,7 +228,7 @@
       var list = (paths || []).filter(Boolean), one = list.length === 1;
       var which = listed ? (one ? 'the folder marked above' : 'the folders marked above')
         : (one ? 'this folder' : 'these folders') + (list.length ? ': ' + list.join(', ') : '');
-      return 'mediaman can’t see ' + which + '. Mount ' + (one ? 'it' : 'each one') + ' in mediaman’s container at the same path ' + (one ? 'it has' : 'they have') + ' in Sonarr or Radarr, then check again.';
+      return 'mediaman can’t see ' + which + '. Mount ' + (one ? 'it' : 'each one') + ' in mediaman’s container at the same path ' + (one ? 'it has' : 'they have') + ' in Sonarr or Radarr, or say in the folder map where mediaman sees ' + (one ? 'it' : 'them') + ', then check again.';
     }
     return IMPORT_WORDS[code] || 'The import didn’t work. Try again.';
   }
@@ -236,14 +237,15 @@
      of folders was refused. Those words name the app and the reason, never a key. Any other code
      gets the page's own words. The command line shares them, and its "run it again" is this
      page's Try again. */
-  var OWN_WORDS = ['unreachable', 'bad_url', 'bad_choice'];
+  var OWN_WORDS = ['unreachable', 'bad_url', 'bad_choice', 'bad_root_map'];
   function importError(code, error) {
     var text = error && typeof error.message === 'string' ? error.message.trim() : '';
     if (OWN_WORDS.indexOf(code) < 0 || !text) return importWords(code);
     return text.replace(/\b([Rr])un (?:it )?again\b/g, function (m, r) { return (r === 'R' ? 'T' : 't') + 'ry again'; });
   }
 
-  /* What the Check sends from the typed fields: {body, problem}. Either app, or both; a half-filled one is a problem. */
+  /* What the Check sends from the typed fields: {body, problem}. Either app, or both; a half-filled one is a problem.
+     The folder map goes only when something is typed in it; the server reads it a line at a time. */
   function importBody(read) {
     var body = {}, problem = null, typed = 0;
     ['sonarr', 'radarr'].forEach(function (app) {
@@ -255,6 +257,8 @@
       else body[app] = { url: url, key: key };
     });
     if (!typed) problem = { id: 'src-sonarr-url', text: 'Fill in Sonarr, Radarr or both.' };
+    var map = String(read('src-root-map') || '').trim();
+    if (map) body.root_map = map;
     return { body: body, problem: problem };
   }
 
@@ -1244,6 +1248,12 @@
           var input = document.getElementById('src-' + app + '-url');
           markField(input, importError('bad_url', err));
           input.focus();
+          return;
+        }
+        if (code === 'bad_root_map') {
+          var map = document.getElementById('src-root-map');
+          markField(map, importError(code, err));
+          map.focus();
           return;
         }
         srcFail(code, '', null, importError(code, err));

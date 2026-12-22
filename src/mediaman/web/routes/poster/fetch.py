@@ -26,9 +26,11 @@ import requests
 from fastapi.responses import Response
 
 from mediaman.config import Config
+from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition import ArrError
 from mediaman.domain.acquisition.build import build_radarr_from_db, build_sonarr_from_db
 from mediaman.domain.downloads.format import extract_poster_url
+from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.platform.crypto import decrypt_value
 from mediaman.platform.http import (
     SafeHTTPClient,
@@ -81,6 +83,9 @@ _UNREACHABLE_RETRY_SECONDS = 30
 # TMDB's poster sizes, narrowest first; "original" is whatever was uploaded.
 _TMDB_POSTER_SIZES = (92, 154, 185, 342, 500, 780)
 _TMDB_IMAGE_RE = re.compile(r"(https://image\.tmdb\.org/t/p/)[a-z0-9]+(/[^/?#]+)")
+
+# How long a poster lookup of TMDB waits: the picture is a fallback, and the page asks for many.
+_TMDB_TIMEOUT_SECONDS = 3.0
 
 _WIDTH_RE = re.compile(r"[0-9]{1,5}")
 _RATING_KEY_RE = re.compile(r"[0-9]{1,12}")
@@ -362,13 +367,39 @@ def fetch_plex_art(
     return content, content_type
 
 
+def _resolve_tmdb_poster_url(
+    conn: sqlite3.Connection, row: PosterArrIds, config: Config
+) -> tuple[str | None, str | None]:
+    """Look up the TMDB poster URL of a stored media row, by its TMDB id or else its TVDB id;
+    (None, None) when it has neither, TMDB has no poster for it or TMDB cannot be reached.
+    """
+    title = row.title
+    client = TmdbClient.from_db(conn, config.secret_key, timeout=_TMDB_TIMEOUT_SECONDS, retry=False)
+    if client is None:
+        return None, title
+    kind = "movie" if row.media_type == "movie" else "tv"
+    try:
+        tmdb_id = row.tmdb_id
+        if not tmdb_id and kind == "tv" and row.tvdb_id:
+            tmdb_id = client.find_by_tvdb(row.tvdb_id)
+        path = client.poster_path(kind, tmdb_id) if tmdb_id else None
+    except (requests.RequestException, SafeHTTPError, ValueError):
+        logger.warning("Failed to look up the TMDB poster for title=%r", title, exc_info=True)
+        return None, title
+    if not path or not path.startswith("/"):
+        return None, title
+    return f"https://image.tmdb.org/t/p/original{path}", title
+
+
 def _resolve_arr_poster_url(
     conn: sqlite3.Connection, row: PosterArrIds, config: Config
 ) -> tuple[str | None, str | None]:
     """Look up the Radarr/Sonarr poster URL for a stored media row; (None, None) when the row
     has no Arr ID or the lookup fails. Network errors are swallowed at warning level and the
-    caller falls back to 404.
+    caller falls back to 404. With the engine on, TMDB is asked instead.
     """
+    if arr_or_engine.engine_on():
+        return _resolve_tmdb_poster_url(conn, row, config)
     title = row.title
     media_type = row.media_type
     radarr_id = row.radarr_id

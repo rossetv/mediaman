@@ -523,6 +523,43 @@ def is_blocklisted(
     return False
 
 
+def blocklist_of(conn: sqlite3.Connection, kind: str, title_id: int) -> list[sqlite3.Row]:
+    """The title's entries, newest first, each with its indexer's name (None once the
+    indexer is gone)."""
+    _check(kind, _KINDS, "kind")
+    return conn.execute(
+        "SELECT b.id, b.release_title, b.reason, b.created_at, i.name AS indexer"
+        " FROM engine_blocklist b LEFT JOIN engine_indexers i ON i.id = b.indexer_id"
+        " WHERE b.kind = ? AND b.title_id = ? ORDER BY b.created_at DESC, b.id DESC",
+        (kind, title_id),
+    ).fetchall()
+
+
+def remove_blocklist(
+    conn: sqlite3.Connection, kind: str, title_id: int, ids: Iterable[int] | None = None
+) -> int:
+    """Remove these entries of the title (None: all of them); how many went. An id of another
+    title is left alone."""
+    _check(kind, _KINDS, "kind")
+    picked = None if ids is None else sorted(set(ids))
+    with own_transaction(conn):
+        if picked is None:
+            cur = conn.execute(
+                "DELETE FROM engine_blocklist WHERE kind = ? AND title_id = ?", (kind, title_id)
+            )
+            return cur.rowcount
+        gone = 0
+        for start in range(0, len(picked), 500):
+            chunk = picked[start : start + 500]
+            marks = ", ".join("?" for _ in chunk)
+            cur = conn.execute(
+                f"DELETE FROM engine_blocklist WHERE kind = ? AND title_id = ? AND id IN ({marks})",
+                (kind, title_id, *chunk),
+            )
+            gone += cur.rowcount
+        return gone
+
+
 # === Search failures ===
 
 

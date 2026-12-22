@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from mediaman.domain.acquisition.releases import in_place_of
+from mediaman.domain.acquisition.releases import engine_in_place_of, in_place_of
+from mediaman.domain.engine.api import Release, TitleKey
 
 
 def _release(guid: str, title: str, height: int = 2160, **more) -> dict:
@@ -74,3 +75,23 @@ def test_a_release_rejected_only_for_the_file_already_there_is_taken() -> None:
     )
 
     assert in_place_of([rejected], 2160, refuse_dolby_vision=True).guid == "hdr10"
+
+
+def test_an_engine_copy_at_the_files_height_comes_first_and_one_named_without_lines_is_placed():
+    key = TitleKey("movie", 1)
+
+    def offered(name: str, quality: str, **more) -> Release:
+        return Release(key, name, 1, "Indexer", name, quality, 1, 1, **more)
+
+    found = engine_in_place_of(
+        [
+            offered("raw", "Raw-HD"),
+            offered("sd", "DVD"),
+            offered("dv", "WEBDL-2160p", dolby_vision=True),
+            offered("uhd", "Bluray-2160p"),
+        ],
+        2160,
+        refuse_dolby_vision=True,
+    )
+
+    assert [r.guid for r in found] == ["uhd", "raw"]

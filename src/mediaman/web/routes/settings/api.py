@@ -34,6 +34,7 @@ from pydantic import Field
 from starlette.responses import Response
 
 from mediaman.bootstrap.scan_jobs import SCHEDULE_SETTING_KEYS, reschedule_scan_jobs
+from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition.base import ArrError
 from mediaman.domain.acquisition.build import build_plex_from_db
 from mediaman.domain.ai import claude
@@ -413,7 +414,11 @@ def api_update_settings(
     if url_err is not None:
         return url_err
 
-    if body_dict.get("evict_only_recoverable") is True and not _arr_set_after(conn, body_dict):
+    if (
+        body_dict.get("evict_only_recoverable") is True
+        and not arr_or_engine.engine_on()
+        and not _arr_set_after(conn, body_dict)
+    ):
         return respond_err(
             "arr_not_configured",
             status=422,

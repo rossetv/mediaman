@@ -1182,7 +1182,10 @@ def test_a_new_password_s_field_on_the_card_takes_the_glass_s_ring_and_a_wrong_o
 def test_a_field_the_browser_fills_in_on_the_card_is_masked_opaque_as_the_card_draws_it(
     state: str, veil: str
 ) -> None:
-    mask = style(f".login-card :is(.pwd-box > .inp, .login-field input):autofill{state}", LOGIN)
+    mask = style(
+        f".login-card :is(.pwd-box > .inp, .login-field input, .login-field textarea):autofill{state}",
+        LOGIN,
+    )
     colour = mask["box-shadow"].split("99px ", 1)[1]
     colour = colour.replace("calc(var(--g-a) * 100%)", f"{float(token('--g-a')) * 100}%")
     drawn = _colour(colour, {})

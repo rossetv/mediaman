@@ -282,6 +282,26 @@ class TestDetails:
         assert client.details("movie", 1) is None
 
 
+class TestPosterPath:
+    def test_the_poster_is_read_with_one_plain_request_that_appends_nothing(
+        self, fake_http, fake_response
+    ):
+        fake_http.queue("GET", fake_response(json_data={"id": 7, "poster_path": "/p.jpg"}))
+        assert TmdbClient("token").poster_path("tv", 7) == "/p.jpg"
+        _, url, kwargs = fake_http.calls[0]
+        assert url.endswith("/tv/7")
+        assert "append_to_response" not in (kwargs.get("params") or {})
+
+    def test_a_title_without_a_poster_gives_none(self, fake_http, fake_response):
+        fake_http.queue("GET", fake_response(json_data={"id": 7, "poster_path": None}))
+        assert TmdbClient("token").poster_path("movie", 7) is None
+
+    def test_a_failed_request_raises_so_an_outage_is_not_a_missing_poster(self, fake_http):
+        fake_http.raise_on("GET", requests.ConnectionError("down"))
+        with pytest.raises(SafeHTTPError):
+            TmdbClient("token", retry=False).poster_path("movie", 7)
+
+
 class TestSeason:
     def test_a_season_is_asked_for_by_its_number(self, fake_http, fake_response):
         fake_http.queue("GET", fake_response(json_data={"overview": "A start.", "episodes": []}))
