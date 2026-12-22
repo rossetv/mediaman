@@ -121,6 +121,7 @@
 .setg-pg .ov-scan .support { margin-top: 4px; }
 .setg-pg .ov-scan .ov-foot { padding-top: 14px; }
 .setg-pg .ov-scan .when b { color: var(--t1); font-weight: 500; }
+.setg-pg .ov-scan .when a { color: var(--accent-text); }
 
 /* The services: a quiet line saying how they stand, then a tile each, logo, name and dot on one line.
    A tile is the way to its service's row; one with a problem says it in words. */
