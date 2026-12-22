@@ -580,9 +580,11 @@
         var cant = !s ? 'Can’t load' : stats.show_storage && !unset ? 'Can’t read' : '';
         var words = cant || (unset ? 'Not set up' : 'Storage');
         if (cant || unset) b.classList.add('space-meter--off');
-        var free = el('span', 'space-meter__free', words);
-        if (cant) free.append(el('span', 'space-meter__word', ' storage'));
-        add(b, MM.dom.icon('i-hard-drive'), free);
+        var said = el('span', 'space-meter__say', words);
+        if (cant) said.append(el('span', 'space-meter__word', ' storage'));
+        // The words lie over the blank room the figures would fill, so nothing in the header moves.
+        add(b, el('span', 'space-meter__bar space-meter__blank'), el('span', 'space-meter__free space-meter__room space-meter__blank'),
+          add(el('span', 'space-meter__off'), MM.dom.icon('i-hard-drive'), said));
         b.setAttribute('aria-label', !s ? 'Storage: couldn’t load' : cant ? 'Storage: the disks can’t be read' : unset ? 'Storage, not set up' : words);
         return;
       }
