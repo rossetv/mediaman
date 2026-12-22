@@ -195,13 +195,13 @@ def test_a_length_is_the_others_only_when_far_from_this_shows_and_near_the_other
     assert runs_as(seconds, OLD, places, NEW, theirs) is says
 
 
-def test_a_video_of_twice_the_length_is_the_others_only_when_named_so_and_nearer_to_it():
+def test_a_video_of_twice_the_length_is_the_others_only_when_named_so():
     def runs(minutes, *, named):
         other = replace(NEW, episodes={(1, 1): Told("Finn", "2024-02-22", 49)})
         return runs_as(minutes * 60.0, OLD, [(1, 1)], other, named=named)
 
     assert runs(49, named=True) is Says.OTHER
-    assert runs(46.2, named=True) is Says.NOTHING
+    assert runs(46.2, named=True) is Says.OTHER
     assert runs(49, named=False) is Says.NOTHING
 
 

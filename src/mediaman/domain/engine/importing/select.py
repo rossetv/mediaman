@@ -22,7 +22,7 @@ import sqlite3
 import stat
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from functools import cache
 from pathlib import Path
@@ -217,6 +217,8 @@ class Chosen:
     #: The episodes the file holds; several for a multi-episode file. Empty for a movie.
     episode_ids: tuple[int, ...] = ()
     movie_id: int | None = None
+    #: How long it runs; None when that cannot be read.
+    seconds: float | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -961,7 +963,12 @@ def select_files(
     twice = [f for f in best if any(held[e] > 1 for e in videos.episodes(f))]
     flagged += [Left(f, Reason.SAME_EPISODE) for f in twice]
     chosen = tuple(
-        Chosen(f, videos.episodes(f), grab.movie_id if grab.kind == "movie" else None)
+        Chosen(
+            f,
+            videos.episodes(f),
+            grab.movie_id if grab.kind == "movie" else None,
+            videos.length(f),
+        )
         for f in best
         if f not in twice
     )

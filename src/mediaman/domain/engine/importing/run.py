@@ -72,6 +72,7 @@ from mediaman.domain.engine.importing.sample import (
 from mediaman.domain.engine.importing.select import (
     AGREES,
     SMALL_BYTES,
+    WHOLE,
     Chosen,
     Elsewhere,
     GrabMatch,
@@ -116,6 +117,9 @@ from mediaman.shared.time import now_iso
 
 logger = logging.getLogger(__name__)
 
+#: How far, as a share of it, the length of a new file of an episode may be from that of the file it
+#: replaces, where another show has the show's name.
+_NEAR = 0.15
 #: The name an old file is moved aside to while a new file of the same name takes its place.
 ASIDE_PREFIX = ".mediaman-old-"
 #: The file that says a root folder is the library disk itself, so it counts as mounted
@@ -978,7 +982,34 @@ class Importer:
             ):
                 detail = f"nothing tells it from {grab.namesakes[0].label}"
                 return Left(chosen.file, Reason.WHOSE, f"{detail}, and the episode has a file")
-        return None
+        why = self._runs_unlike(conn, grab, ids, chosen.seconds)
+        return Left(chosen.file, Reason.WHOSE, why) if why else None
+
+    def _runs_unlike(
+        self,
+        conn: sqlite3.Connection,
+        grab: GrabMatch,
+        ids: tuple[int, ...],
+        seconds: float | None,
+    ) -> str | None:
+        """How a video that runs *seconds* differs from the file it would replace, for a person;
+        None where it does not, or nothing tells. What is known of the other shows of the name may
+        lack this very episode, so only the file there shows the new one to be another's. A
+        recording with adverts, or cut short, gives way to one that runs as the source lists; one a
+        little shorter than listed does not, as many a source counts the adverts in. A person who
+        asked for the copy has said it is the one."""
+        fetched = state.get_grab(conn, grab.grab_id)
+        if not seconds or grab.show is None or (fetched is not None and fetched["asked"]):
+            return None
+        there = self._library_length(conn, grab, ids)
+        if there is None or _near(seconds, there):
+            return None
+        listed = (
+            grab.show.runs([(e.season, e.number) for e in grab.episodes if e.id in ids]) or 0
+        ) * 60
+        if _near(seconds, listed) and not WHOLE * listed <= there <= (1 + _NEAR) * listed:
+            return None
+        return f"it runs {round(seconds / 60)} minutes, and the file there {round(there / 60)}"
 
     def _target(
         self,
@@ -1035,8 +1066,8 @@ class Importer:
         waiting = False
         copies: list[tuple[int, str, str, str | None]] = []
         mains = [s for s in steps if s["target_path"] is not None]
-        wrong = self._judged_again(grab, mains)
         items = _items(grab, [s["source_path"] for s in mains])
+        wrong = self._judged_again(conn, grab, mains, items)
         for step in mains:
             try:
                 if title is None:
@@ -1071,7 +1102,13 @@ class Importer:
             )
         return self._settle(conn, grab, flagged, held=held, stopped=stopped, waiting=waiting)
 
-    def _judged_again(self, grab: GrabMatch, mains: Sequence[sqlite3.Row]) -> dict[int, str]:
+    def _judged_again(
+        self,
+        conn: sqlite3.Connection,
+        grab: GrabMatch,
+        mains: Sequence[sqlite3.Row],
+        items: Mapping[str, tuple[int, ...]],
+    ) -> dict[int, str]:
         """Why files not placed yet are not to be, by step: an import carried on from before a
         restart was planned by what was known then of the shows that share a name."""
         if not grab.namesakes or grab.grab_id in self._planned:
@@ -1082,12 +1119,18 @@ class Importer:
         }
         files = {i: VideoFile(p, p.name, _size(str(p)) or 0) for i, p in at.items()}
         look = Videos(list(files.values()), grab, self._read)
-        return {
-            s["id"]: f"it may be another show's: {other.detail}"
-            for s in mains
-            if s["step"] in ("planned", "transferring") and _plain_file(s["source_path"])
-            if (other := look.other_show(files[s["id"]]))
-        }
+        wrong = {}
+        for step in mains:
+            if step["step"] not in ("planned", "transferring"):
+                continue
+            file, ids = files[step["id"]], items.get(step["source_path"], ())
+            if not _plain_file(step["source_path"]):
+                continue
+            other = look.other_show(file)
+            why = other.detail if other else self._runs_unlike(conn, grab, ids, look.length(file))
+            if why:
+                wrong[step["id"]] = f"it may be another show's: {why}"
+        return wrong
 
     def _run_main(
         self,
@@ -1780,6 +1823,10 @@ def _spared(
         if (rank("tv", file_quality(_file_fields(conn, grab, 0))) or 0) < there:
             return "it is better than what was fetched"
     return why
+
+
+def _near(seconds: float, whole: float) -> bool:
+    return abs(seconds - whole) <= _NEAR * whole
 
 
 def _others_file(conn: sqlite3.Connection, grab: GrabMatch, path: str) -> bool:

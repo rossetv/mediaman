@@ -21,7 +21,6 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from enum import Enum, auto
 from functools import cached_property
-from math import log
 
 from mediaman.domain.engine.release.language import is_release_word, names_a_language
 from mediaman.domain.engine.release.parse_tv import ParsedSeries, normalize_title
@@ -300,8 +299,8 @@ def runs_as(
     taken for that runs as the other show's episode does, OURS the other way round, and NOTHING
     where a length is not known or fits both or neither.
 
-    One twice as long as an episode may hold the next one too. That is not OTHER, unless its name
-    is the other show's (*named*) and it runs nearer to that one's episode than to two."""
+    One twice as long as an episode may hold the next one too. That is OTHER only where its name is
+    the other show's as well (*named*)."""
     expected, rival = ours.runs(places), other.runs(theirs or places)
     if not seconds or not expected or not rival:
         return Says.NOTHING
@@ -312,10 +311,7 @@ def runs_as(
         return Says.NOTHING
     if fits_ours:
         return Says.OURS
-    if twice(seconds, ours, places):
-        nearer = abs(log(minutes / rival)) < abs(log(minutes / (2 * expected)))
-        return Says.OTHER if named and nearer else Says.NOTHING
-    return Says.OTHER
+    return Says.OTHER if named or not twice(seconds, ours, places) else Says.NOTHING
 
 
 def fits(seconds: float | None, show: Show, places: Collection[Place]) -> bool:
