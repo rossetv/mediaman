@@ -75,6 +75,14 @@ def test_an_unfinished_setup_names_each_thing_lacking(conn, secret_key, monkeypa
     assert _codes(conn, secret_key) == ["no_nzbget", "no_folders", "no_indexer", "no_tmdb"]
 
 
+def test_missing_folders_say_whether_plex_is_there_to_choose_them_from(conn, secret_key):
+    assert _problem(conn, secret_key, "no_folders").what == "plex"
+
+    insert_settings(conn, plex_url="http://plex.example", plex_token="t", encrypted=0)
+
+    assert _problem(conn, secret_key, "no_folders").what is None
+
+
 def test_something_saved_but_switched_off_is_not_said_to_be_missing(conn, secret_key, monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     _nzbget(conn, secret_key, enabled=False)

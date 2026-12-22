@@ -46,6 +46,7 @@ from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
 from mediaman.platform.http import SSRFRefused
 from mediaman.platform.storage.deletion import delete_state
 from mediaman.platform.storage.disk_reads import DiskReads
+from mediaman.shared.settings_reader import plex_is_configured
 from mediaman.shared.time import parse_iso_utc
 
 logger = logging.getLogger(__name__)
@@ -296,6 +297,7 @@ def find(
         ),
         second_client=second is not None,
         libraries=tuple(library.fact for library in libraries),
+        plex=plex_is_configured(conn),
         may_not_delete=tuple(may_not_delete),
         not_moved_over=notice,
     )

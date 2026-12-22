@@ -185,7 +185,13 @@
         'Indexers are the sites mediaman searches. You need at least one; most ask for a yearly fee.',
         { acts: [go(BASE + '/indexer-new', 'Add an indexer')], to: BASE + '/indexer-new' });
     },
-    no_folders: function () {
+    no_folders: function (p, data) {
+      // The folders are those of Plex's libraries, so there are none to choose without it.
+      if (p.what === 'plex') {
+        return alone(data.nzbget ? 'Now connect Plex' : 'Then connect Plex',
+          'mediaman files films and shows into the folders of your Plex libraries, and Plex isn’t connected yet.',
+          { acts: [go('settings/integrations/plex', 'Connect Plex')], to: 'settings/integrations/plex' });
+      }
       return alone('Choose where films and shows go',
         'mediaman needs a library folder to file them into. TV and anime can share one.',
         { acts: [go('settings/files', 'Choose folders')], to: 'settings/files' });

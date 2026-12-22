@@ -202,6 +202,8 @@ class Facts:
     #: Another download client is saved as well.
     second_client: bool = False
     libraries: tuple[LibraryFacts, ...] = ()
+    #: Plex is connected.
+    plex: bool = True
     #: Library folders mediaman may not delete from, each with its kind.
     may_not_delete: tuple[tuple[Kind, str], ...] = ()
     #: Why rows of Sonarr and Radarr were not moved over.
@@ -270,6 +272,7 @@ def judge(facts: Facts) -> list[Problem]:
                 "no_folders",
                 "setup",
                 "No library folder is chosen, so there is nowhere to file films and shows.",
+                what=None if facts.plex else "plex",
             )
         )
     return _ordered(found)

@@ -320,3 +320,29 @@ def test_with_every_library_stuck_for_one_reason_or_another_the_card_says_needs_
 
     assert state(facts, found) == "stop"
     assert _headline(*found) == "Needs a look"
+
+
+@pytest.mark.parametrize(
+    ("plex", "place"), [(False, "settings/integrations/plex"), (True, "settings/files")]
+)
+def test_with_no_folder_chosen_the_button_leads_to_the_step_that_is_next(plex, place):
+    libraries = (LibraryFacts("movie", None), LibraryFacts("tv", None))
+    [found] = judge(Facts("on", datetime(2026, 1, 1, tzinfo=UTC), libraries=libraries, plex=plex))
+    script = (
+        "global.window = global; require(process.argv[1]);"
+        "const p = JSON.parse(process.argv[2]);"
+        "const w = MM.settings.downloadingWords.problem(p, {problems: [p]});"
+        "console.log(JSON.stringify([w.acts[0][0], w.to, w.title]))"
+    )
+    problem = {"code": found.code, "level": found.level, "what": found.what}
+    result = subprocess.run(
+        ["node", "-e", script, str(WORDS), json.dumps(problem)],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+
+    act, to, title = json.loads(result.stdout)
+    assert (act, to) == ("go:" + place, place)
+    assert ("Plex" in title) is not plex
