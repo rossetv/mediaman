@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import Any
 
 from mediaman.domain.auth.password_hash import get_user_role
@@ -15,6 +15,21 @@ from mediaman.web.repository.season_requests import (
     season_standing,
     show_ids,
 )
+
+# A season numbered this or later is a year.
+_FIRST_YEAR = 1900
+
+
+def beside(
+    here: Collection[int], tmdb_seasons: Iterable[Mapping[str, Any]]
+) -> list[Mapping[str, Any]]:
+    """TMDB's seasons that may stand in one list with those *here*. Of a show numbered by the
+    year here and by the season at TMDB, its specials alone: the rest are the same episodes."""
+    listed = list(tmdb_seasons)
+    by_year = any(n >= _FIRST_YEAR for n in here)
+    if by_year and all(s["number"] < _FIRST_YEAR for s in listed):
+        return [s for s in listed if not s["number"]]
+    return listed
 
 
 def missing_seasons(
@@ -32,7 +47,7 @@ def missing_seasons(
             "summary": "",
             "year": None,
         }
-        for s in tmdb_seasons
+        for s in beside(held, tmdb_seasons)
         if s["number"] not in held
     ]
 

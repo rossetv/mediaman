@@ -703,6 +703,18 @@ def test_the_mail_of_a_season_that_only_waits_for_plex_is_said_to_come(
     assert _now(client, "tmdb-tv-601", "mia")["mailed"] is (season == 1)
 
 
+def test_a_show_numbered_by_the_year_here_lists_none_of_tmdbs_seasons_beside_its_own(
+    client, fake, conn, monkeypatch
+):
+    fake.know_show(777, "The Late Desk", tvdb_id=8777, seasons={2025: [PAST], 2026: [PAST]})
+    fake.add_title(TitleKey("tv", 777), frozenset({2025, 2026}))
+    listed = [{"number": n, "episode_count": 100, "air_date": "2020-01-05"} for n in (0, 1, 2)]
+    told = {"title": "The Late Desk", "tmdb_seasons": listed}
+    monkeypatch.setattr(title_now.catalog, "held_details", lambda *_a: told)
+
+    assert list(_seasons(client, "mia", ref="tmdb-tv-777")) == [0, 2025, 2026]
+
+
 def test_a_ref_that_is_not_there_is_404_and_a_person_who_asks_too_often_is_429(
     client, fake, monkeypatch
 ):

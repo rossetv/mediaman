@@ -276,3 +276,12 @@ def test_a_season_somebody_stopped_part_of_can_be_asked_for_again(people, files,
     found = _fill(people, _page(1), view)
 
     assert found[1] == (status, False, True, None)
+
+
+@pytest.mark.parametrize(
+    ("here", "beside"), [([1], [0, 2]), ([2025, 2026], [0]), ([1, 2026], [0]), ([], [0, 1, 2])]
+)
+def test_tmdbs_seasons_stand_beside_plexs_unless_plex_numbers_the_show_by_the_year(here, beside):
+    found = missing_seasons([{"number": n} for n in here], [{"number": n} for n in (0, 1, 2)])
+
+    assert [s["number"] for s in found] == beside

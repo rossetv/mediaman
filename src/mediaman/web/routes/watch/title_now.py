@@ -37,7 +37,7 @@ from mediaman.web.routes.watch import all_titles
 from mediaman.web.routes.watch.catalog_api import REF_RE, _recommended, has_notice, mail_of
 from mediaman.web.routes.watch.pages import held_show_tmdb_id
 from mediaman.web.routes.watch.title_admin import _running_engine, tracked_title
-from mediaman.web.routes.watch.title_seasons import season_standings
+from mediaman.web.routes.watch.title_seasons import beside, season_standings
 
 router = APIRouter()
 
@@ -308,7 +308,6 @@ def _seasons(
         except (EngineError, sqlite3.Error):
             state = None
     engine = {s.number: s for s in state.seasons} if state else {}
-    tmdb = {s["number"]: s for s in held.get("tmdb_seasons", ())}
     parts = titles.parts(found, title.key, {n: s.aired for n, s in engine.items()})
     libraries = lib.scanned_library_ids(conn)
     evicted: dict[int, lib.Evicted] = {}
@@ -323,7 +322,9 @@ def _seasons(
                 # Newest first.
                 evicted.setdefault(e.season_number, e)
     show = show_ids(conn, title.tmdb_id, tvdb_id, title.tracked, name)
-    numbers = {*tmdb, *parts, *evicted, *library_seasons(conn, show)}
+    listed = library_seasons(conn, show)
+    tmdb = {s["number"]: s for s in beside({*engine, *listed}, held.get("tmdb_seasons", ()))}
+    numbers = {*tmdb, *parts, *evicted, *listed}
     # Specials nobody has or wants are no season of the list.
     numbers |= {n for n, s in engine.items() if n or s.with_file or s.wanted}
     standings = season_standings(
