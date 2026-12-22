@@ -269,7 +269,7 @@ class LiveEngine:
             # One already told of, as a folder that is missing, is not told of twice.
             problems.extend(
                 presence.AWAY.format(folder=folder)
-                for folder in presence.away(conn)
+                for folder in presence.disconnected(conn)
                 if not any(folder in said for said in problems)
             )
         return api.Health((*problems, *self._parts.runner.problems()))

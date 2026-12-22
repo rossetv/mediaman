@@ -15,13 +15,15 @@ from mediaman.domain.engine.live import reads, unwritten
 from mediaman.platform.storage.disk_reads import DiskReads
 
 _TABLES = {"movie": "engine_movies", "tv": "engine_series"}
+# One for the process: a disk that hangs keeps one thread, and is waited for once.
+_free_reads: DiskReads[int] = DiskReads(16, keeps=False)
 
 
 def free_bytes_for(conn: sqlite3.Connection, unit: Unit) -> int | None:
     """What is free on the disk of the title's library root, less what the downloads under way
     have still to write there, whichever library they are for; or on the disk the download
-    client downloads to first, where that has less. None when the title has no root or the root
-    cannot be read."""
+    client downloads to first, where that has less. None when the title has no root; a disk that
+    does not answer has no room."""
     table = _TABLES[unit.kind]
     row = conn.execute(
         f"SELECT r.path FROM {table} t JOIN engine_root_folders r ON r.id = t.root_folder_id"
@@ -31,21 +33,22 @@ def free_bytes_for(conn: sqlite3.Connection, unit: Unit) -> int | None:
     if row is None:
         return None
     root = str(row["path"])
-    try:
-        # Free space first: what is written after it is read is then not counted twice.
-        free = _free(root)
-    except OSError:
-        return None
+    # Free space first: what is written after it is read is then not counted twice.
+    free = _free_reads.read(root, _free)
+    if free is None:
+        return 0
     try:
         temp = current.engine().temp_disk()
     except EngineUnavailable:
         temp = None
-    temp_free = DiskReads[int](1).read(temp[0], _free) if temp else None
+    temp_free = _free_reads.read(temp[0], _free) if temp else None
     disks = unwritten.library_disks(conn)
     to_write = _still_to_write(conn, disks)
     room = free - to_write[disks.get(root, root)]
-    if temp is None or temp_free is None:
+    if temp is None:
         return room
+    if temp_free is None:
+        return 0
     folder, to_come = temp
     return min(room, temp_free - max(to_write[disks.get(folder, folder)], to_come))
 

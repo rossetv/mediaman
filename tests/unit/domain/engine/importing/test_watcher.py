@@ -2680,7 +2680,7 @@ def hung(monkeypatch):
     def hang(folder):
         def scandir(path):
             if str(path).startswith(str(folder)):
-                answers.wait()
+                answers.wait(5)
             return real(path)
 
         monkeypatch.setattr(watcher.os, "scandir", scandir)

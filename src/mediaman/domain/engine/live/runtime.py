@@ -154,6 +154,7 @@ class Runtime:
         self.runner: SearchRunner | None = None
         self.rss: RssLoop | None = None
         self.ticker = ticker.Ticker()
+        self._looking_over: threading.Thread | None = None
         self.parts: RuntimeParts | None = None
         # The settings routes and the ticker both bring the indexers up to date.
         self._reload_lock = threading.Lock()
@@ -242,7 +243,7 @@ class Runtime:
                 client_for,
                 mapper,
                 workers.hand_over,
-                tidy=importer.sweep_leftovers,
+                tidy=workers.tidy,
                 next_release=self._retry_soon,
                 categories=categories,
             )
@@ -372,10 +373,21 @@ class Runtime:
             if sources.anime is not None and _has_anime(self._connect()):
                 sources.anime.refresh()
 
+        def look_over() -> None:
+            # Not on the ticker's thread: it reads videos, and a disk that hangs would hold it.
+            try:
+                namesakes.look_over(self._connect(), should_stop=lambda: tk.stopping)
+            except Exception:
+                logger.exception("looking over the library's files failed")
+
         def prune() -> None:
             conn = self._connect()
             events.prune(conn, self._clock())
-            namesakes.look_over(conn, should_stop=lambda: tk.stopping)
+            if self._looking_over is None or not self._looking_over.is_alive():
+                self._looking_over = threading.Thread(
+                    target=look_over, name="engine-ticker-look-over", daemon=True
+                )
+                self._looking_over.start()
 
         # Queueing runs before the search tick: jobs run in the order they are registered.
         tk.register("queue-searches", QUEUE_EVERY_S, queue)

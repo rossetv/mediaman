@@ -19,7 +19,7 @@ from mediaman.domain.engine.clients.base import DownloadJob
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
-from mediaman.domain.engine.grab.grabber import Grabber, WaitingFull
+from mediaman.domain.engine.grab.grabber import Grabber, LibraryAway, WaitingFull
 from mediaman.domain.engine.grab.nzb_fetch import FETCH_BUDGET_S, HostPacer
 from mediaman.domain.engine.importing.run import not_placed_reason
 from mediaman.domain.engine.indexers import search as search_module
@@ -90,8 +90,14 @@ def _item(name: str, indexer_id: int) -> NewznabItem:
 
 class _Grabber:
     def __init__(
-        self, *gone: str, unavailable: tuple[str, ...] = (), full: tuple[str, ...] = (), each=None
+        self,
+        *gone: str,
+        unavailable: tuple[str, ...] = (),
+        full: tuple[str, ...] = (),
+        each=None,
+        away: tuple[str, ...] = (),
     ) -> None:
+        self.away = set(away)
         self.gone = set(gone)
         self.unavailable = set(unavailable)
         self.full = set(full)
@@ -107,6 +113,8 @@ class _Grabber:
             self.each()
         if verdict.candidate.name in self.gone:
             raise ReleaseGone("no longer offered")
+        if verdict.candidate.name in self.away:
+            raise LibraryAway("the library folder is not connected")
         if verdict.candidate.name in self.full:
             raise WaitingFull("too many grabs wait")
         if verdict.candidate.name in self.unavailable:
@@ -1344,6 +1352,7 @@ def _with_e01_on_disk(
     world.conn.commit()
     disk = LibraryDisk("/media/tv", ("1",), ("/media/tv",), 1000 * 1024**3, free_gb * 1024**3, True)
     monkeypatch.setattr(allowance, "library_disks", lambda conn: [disk])
+    monkeypatch.setattr(space, "_free", lambda folder: 500 * 1024**3)
     slots = world.slots(_DeadLink(*offers, dead=dead, sizes=sizes or {}))
     client = _Client()
     pacer = HostPacer(clock=lambda: 0.0, sleep=lambda _s: None)
@@ -1617,3 +1626,12 @@ def test_a_search_for_a_library_whose_disk_is_away_waits_and_runs_once_it_is_bac
 
     (library / "Example Show").mkdir()
     assert runner.run_next() == "grabbed"
+
+
+def test_a_try_for_another_copy_whose_librarys_disk_went_says_so_and_not_that_nzbget_is_busy(world):
+    runner = world.runner(world.slots(_Indexer(PACK)), _Grabber(away=(PACK,)), **FAST)
+    world.queue("retry")
+
+    assert runner.run_next() == "library_away"
+    said = jobs._other_copy(world.conn, TitleKey("tv", 901))
+    assert "disk" in said and "NZBGet" not in said

@@ -19,6 +19,8 @@ FREE = {"/media/tv": 500 * GB, "/media/film": 80 * GB}
 
 @pytest.fixture(autouse=True)
 def _disks(monkeypatch):
+    space._free_reads.reset()
+
     def statvfs(path):
         if path not in FREE:
             raise FileNotFoundError(path)
@@ -76,12 +78,12 @@ def test_a_finished_grab_no_longer_takes_room(conn):
     assert space.free_bytes_for(conn, Unit("tv", sid)) == 500 * GB
 
 
-def test_a_root_that_is_missing_or_unset_has_no_answer(conn):
+def test_a_disk_that_does_not_answer_has_no_room_and_a_title_with_no_folder_no_answer(conn):
     gone = store.add_root_folder(conn, "tv", "/media/unmounted", NOW)
     on_gone, _ = _show(conn, 1, gone)
     unplaced, _ = _show(conn, 2)
 
-    assert space.free_bytes_for(conn, Unit("tv", on_gone)) is None
+    assert space.free_bytes_for(conn, Unit("tv", on_gone)) == 0
     assert space.free_bytes_for(conn, Unit("tv", unplaced)) is None
 
 
@@ -107,3 +109,12 @@ def test_a_download_under_way_takes_only_what_it_has_still_to_write(conn, monkey
     )
 
     assert space.free_bytes_for(conn, Unit("tv", sid)) == 472 * GB
+
+
+def test_a_disk_downloads_pass_through_that_does_not_answer_has_no_room_either(conn, monkeypatch):
+    tv = store.add_root_folder(conn, "tv", "/media/tv", NOW)
+    sid, _ = _show(conn, 1, tv)
+    engine = SimpleNamespace(still_to_write=dict, temp_disk=lambda: ("/media/unmounted", 0))
+    monkeypatch.setattr(space.current, "engine", lambda: engine)
+
+    assert space.free_bytes_for(conn, Unit("tv", sid)) == 0

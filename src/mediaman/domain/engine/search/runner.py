@@ -72,7 +72,7 @@ from mediaman.domain.engine.decide.types import (
 )
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.engine.grab import allowance
-from mediaman.domain.engine.grab.grabber import Grabber, HeldBack, WaitingFull
+from mediaman.domain.engine.grab.grabber import Grabber, HeldBack, LibraryAway, WaitingFull
 from mediaman.domain.engine.indexers.newznab import plain_failure
 from mediaman.domain.engine.indexers.search import (
     UNSENT,
@@ -437,6 +437,9 @@ class SearchRunner:
                     continue
                 except Evicted:
                     return "grabbed" if grabbed else "grab_evicted"
+                except LibraryAway as exc:
+                    logger.info("%s was not taken: %s", pick.name, exc)
+                    return "grabbed" if grabbed else "library_away"
                 except WaitingFull as exc:
                     logger.warning("grabbing %s: %s", pick.name, exc)
                     return "grabbed" if grabbed else "client_busy"

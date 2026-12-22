@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+
 import pytest
 
 from mediaman.domain.engine.importing import run
@@ -102,6 +104,8 @@ def test_a_folder_that_is_always_slow_to_list_is_there_at_the_next_look(conn, li
     monkeypatch.setattr(presence, "look", slow)
     try:
         assert presence.away(conn) == [str(library)]
+        for read in [t for t in threading.enumerate() if t.name == "disk-read"]:
+            read.join(5)
         clock[0] += 60  # the ticker comes once a minute
         assert presence.away(conn) == []
     finally:
