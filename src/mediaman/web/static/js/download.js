@@ -252,7 +252,7 @@
           : 'It won’t finish until an admin sorts it out.');
       }
     }
-    var second = data.state === 'queued' ? 'Queued' : 'Looking for a copy';
+    var second = data.state === 'queued' ? 'Queued' : data.state === 'paused' ? 'Paused' : 'Looking for a copy';
     MM.dom.setText(steps.children[1].querySelector('span'), second);
     var third = data.state === 'almost_ready' ? (data.state_label || 'Almost ready')
       : data.state === 'needs_attention' ? 'Needs attention' : 'Downloading';

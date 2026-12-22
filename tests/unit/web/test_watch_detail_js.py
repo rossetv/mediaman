@@ -1629,6 +1629,21 @@ def test_a_viewer_is_told_a_stuck_film_waits_for_an_admin_as_the_download_page_s
     assert note == "It won’t finish until an admin sorts it out. Follow it in Downloads."
 
 
+def test_a_title_partly_stuck_says_it_downloads_and_tells_an_admin_of_the_part() -> None:
+    out = _run("partlyStuck")
+    for way in ("admin", "importing"):
+        assert out[way]["status"] is None, way
+        assert out[way]["pill"] == "Downloading 42%", way
+        assert out[way]["note"] == "Part of it is stuck. Follow it in Downloads.", way
+    assert out["viewer"] == {**out["admin"], "note": "Follow it in Downloads."}
+    for way in ("alone", "waiting"):
+        assert out[way]["status"] == "Needs attention", way
+
+
+def test_a_download_paused_while_followed_is_not_left_saying_downloading() -> None:
+    assert _run("pausedByPoll")["primary"] == "Queued"
+
+
 def test_a_season_held_back_is_not_called_downloading() -> None:
     out = _run("seasonsTroubled")
     assert [c[1] for c in out["chips"]] == [

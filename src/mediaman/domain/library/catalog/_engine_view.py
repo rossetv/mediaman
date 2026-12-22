@@ -30,19 +30,10 @@ from mediaman.platform.db import get_db
 from mediaman.shared.title_states import (
     ACTION_DOWNLOADING,
     ACTION_QUEUED,
-    ACTION_WAITING_FOR_SPACE,
+    most_telling,
 )
 
 from ._view import DownloadView
-
-#: What the queue may bring of a title or season, the most telling first.
-_BROUGHT: tuple[Status, ...] = (
-    "downloading",
-    "needs_attention",
-    "waiting_for_space",
-    "queued",
-    "asked",
-)
 
 
 def season_held(season: SeasonState) -> bool:
@@ -144,17 +135,18 @@ class EngineView(DownloadView):
         found = self.title_state(kind, tmdb_id)
         if found is None or found.status is TitleStatus.NOT_WANTED:
             return None, None
-        status = found.status.value
-        if found.status is TitleStatus.NEEDS_ATTENTION:
-            held = [
-                i for i in self._items(kind, tmdb_id) if i.status is QueueStatus.NEEDS_ATTENTION
+        status: str = found.status.value
+        if found.status in (TitleStatus.DOWNLOADING, TitleStatus.NEEDS_ATTENTION):
+            # The engine's word says only that there are downloads: they say how they stand.
+            live = [
+                self._told(i)
+                for i in self._items(kind, tmdb_id)
+                if i.status is not QueueStatus.SEARCHING
             ]
-            if held and all(self._waits_for_room(i) for i in held):
-                return ACTION_WAITING_FOR_SPACE, None
+            if live:
+                status = most_telling(live)
         if status not in (ACTION_QUEUED, ACTION_DOWNLOADING):
             return status, None
-        if status == ACTION_DOWNLOADING and self.waits_its_turn(kind, tmdb_id):
-            status = ACTION_QUEUED
         return status, found.progress or 0
 
     def _waits_for_room(self, item: QueueItem) -> bool:
@@ -178,13 +170,14 @@ class EngineView(DownloadView):
             for i in self._items(kind, tmdb_id)
             if season is None or any(e.season == season for e in i.episodes)
         ]
-        found = {self._told(item) for item in items}
-        return next((status for status in _BROUGHT if status in found), None)
+        found = [self._told(item) for item in items]
+        return most_telling(found) if found else None
 
     def _told(self, item: QueueItem) -> Status:
         if item.status is QueueStatus.SEARCHING:
             return "asked"
-        if item.status is QueueStatus.QUEUED:
+        # The pages this feeds have no word for paused.
+        if item.status in (QueueStatus.QUEUED, QueueStatus.PAUSED):
             return "queued"
         if item.status is QueueStatus.NEEDS_ATTENTION:
             return "waiting_for_space" if self._waits_for_room(item) else "needs_attention"
@@ -236,9 +229,7 @@ class EngineView(DownloadView):
             return None
         states = {
             s.number: PageSeasonState(
-                _season_status(
-                    s, self.brought("tv", tmdb_id, s.number), air_dates.get(s.number)
-                ),
+                _season_status(s, self.brought("tv", tmdb_id, s.number), air_dates.get(s.number)),
                 s.wanted and not s.stopped,
             )
             for s in found.seasons

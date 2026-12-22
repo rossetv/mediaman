@@ -2488,7 +2488,7 @@
     var k = cur && cur.data ? stateOf(cur.ref) : null;
     var looked = k && k.state === 'queued' ? lookedFor(cur, ['searching', 'stuck']) : null;
     var trouble = k && inFlight(k) ? troubleOf(cur) : null;
-    return (looked ? cur.ref + looked.state + looked.line : '') + (trouble ? trouble.state + fixOf(trouble) : '');
+    return (looked ? cur.ref + looked.state + looked.line : '') + (trouble ? trouble.state + fixOf(trouble) + !!movingOf(cur) : '');
   }
 
   if (window.MM.downloading) {
@@ -2906,12 +2906,16 @@
     var state = window.MM.downloading && window.MM.downloading.last();
     var refs = [c.ref, c.openedAs, c.data && c.data.library_ref];
     return (state && state.items.filter(function (item) {
-      return states.indexOf(item.state) >= 0 && item.ref && refs.indexOf(item.ref) >= 0;
+      // One waiting for room says it is almost ready, and nothing of it comes in.
+      return states.indexOf(item.state) >= 0 && !item.space && item.ref && refs.indexOf(item.ref) >= 0;
     })[0]) || null;
   }
 
   /* The card in the row of a download that will not import. */
   function troubleOf(c) { return lookedFor(c, ['needs_attention']); }
+
+  /* The card in the row of a download of it that still comes in. */
+  function movingOf(c) { return lookedFor(c, ['downloading', 'almost_ready']); }
 
   /* What an admin is told of it, as the card tells it; a viewer's card holds none. */
   function fixOf(item) {
@@ -2965,7 +2969,10 @@
     }
     var held = k.state === 'needs_attention';
     // The row may not list it yet, or ever, being somebody else's: the last poll said what it knew.
-    var trouble = inFlight(k) ? troubleOf(cur) || (held ? k.trouble || { unknown: true } : null) : null;
+    var stuck = inFlight(k) ? troubleOf(cur) : null;
+    // While something of it still comes in, what is stuck is only a part of it.
+    var part = k.state === 'downloading' && stuck && movingOf(cur) ? stuck : null;
+    var trouble = part ? null : stuck || (held ? k.trouble || { unknown: true } : null);
     if (trouble) {
       // Nothing to press: a line of how it stands, where the in-progress states have a pill.
       var status = statusLine(window.MM.downloading.label.needs_attention, 'i-triangle-exclamation', 'ttl__status--warn');
@@ -3045,7 +3052,8 @@
       var line = box.appendChild(el('div', 'dl-progress__line'));
       line.appendChild(el('span', '', k.sizeDone && k.sizeTotal ? k.sizeDone + ' of ' + k.sizeTotal : ''));
       line.appendChild(el('span', '', importing ? '' : k.eta || ''));
-      followNote(under, '');
+      // Only an admin's card says what is wrong.
+      followNote(under, part && fixOf(part) ? 'Part of it is stuck. ' : '');
       if (rec && d.download && d.download.mail) under.appendChild(emailHint(d));
       return;
     }
@@ -4166,7 +4174,7 @@
         k.sizeDone = r.size_done || '';
         k.sizeTotal = r.size_total || '';
         k.eta = r.eta || '';
-      } else if (r.state === 'queued' || r.state === 'searching') {
+      } else if (r.state === 'queued' || r.state === 'paused' || r.state === 'searching') {
         k.state = 'queued';
         k.pct = null;
       } else if (r.state === 'needs_attention') {

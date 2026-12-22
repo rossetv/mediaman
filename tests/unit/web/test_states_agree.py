@@ -48,7 +48,7 @@ EPISODES = frozenset(EpisodeRef(1, n) for n in (1, 2, 3))
 #: here, and nothing of the rest, which its seasons say.
 MEANS = {
     None: "off", "evicted": "off", "stopped": "off", "not_asked": "off",
-    "queued": "waits", "searching": "waits", "asked": "waits", "wanted": "waits",
+    "queued": "waits", "searching": "waits", "asked": "waits", "wanted": "waits", "paused": "waits",
     "downloading": "comes", "needs_attention": "stuck", "waiting_for_space": "no room",
     "in_library": "here", "held": "here", "ready": "here", "arriving": "here",
     "partial": None,
@@ -77,9 +77,9 @@ class World:
         return self.fake.grab(release)
 
     def record(self, action: str, detail: str = "") -> int:
-        media = f"tmdb:{self.key.tmdb_id}" if action == "re_downloaded" else "77"
-        if action == "re_downloaded" and self.key.kind == "tv":
-            media += ":s1"
+        media = "77"
+        if action == "re_downloaded":
+            media = "tvdb:9701:s1" if self.key.kind == "tv" else f"tmdb:{self.key.tmdb_id}"
         return log_audit(self.conn, media, action, detail)
 
 
@@ -105,6 +105,21 @@ def _no_room(w: World) -> None:
 
 def _held(w: World) -> None:
     w.fake.hold(w.grab(), "NZBGet did not unpack this download")
+
+
+def _paused(w: World) -> None:
+    w.fake.pause(w.grab())
+
+
+def _each(first: Callable[[World], None], second: Callable[[World], None]):
+    """Two downloads of one show at once, of an episode each."""
+
+    def go(w: World) -> None:
+        for number, step in enumerate((first, second), 1):
+            w.want = frozenset({EpisodeRef(1, number)})
+            step(w)
+
+    return go
 
 
 def _failed(w: World) -> None:
@@ -170,6 +185,7 @@ STATES = {
     "downloading": (_downloading, "comes"),
     "waiting-for-room": (_no_room, "no room"),
     "held": (_held, "stuck"),
+    "paused": (_paused, "waits"),
     "failed": (_failed, "waits"),
     "given-up": (_given_up, "off"),
     "in-library": (_in_library, "here"),
@@ -187,6 +203,15 @@ PARTLY = {
     if k != "given-up"
 } | {"partly-here-rest-stopped": (_then(_first_episode, _rest_stopped), "here")}
 EVERY = STATES | BESIDE_KEPT | AFTER
+#: Downloads lists each of the two by itself, so only the other places speak for the title.
+TOGETHER = {
+    "downloading-beside-held": (_each(_held, _downloading), "comes"),
+    "downloading-beside-no-room": (_each(_no_room, _downloading), "comes"),
+    "held-beside-queued": (_each(_queued, _held), "stuck"),
+    "held-beside-paused": (_each(_paused, _held), "stuck"),
+    "no-room-beside-paused": (_each(_paused, _no_room), "no room"),
+    "paused-beside-queued": (_each(_queued, _paused), "waits"),
+}
 
 
 @pytest.fixture
@@ -264,10 +289,11 @@ def _said(conn, fake, pages, tv, key: TitleKey, season: int | None) -> dict[str,
 
 @pytest.mark.parametrize(
     ("of", "state"),
-    [("film", s) for s in EVERY] + [(of, s) for of in ("season", "show") for s in EVERY | PARTLY],
+    [("film", s) for s in EVERY]
+    + [(of, s) for of in ("season", "show") for s in EVERY | PARTLY | TOGETHER],
 )
 def test_no_two_places_disagree_on_a_title(conn, fake, pages, tv, of, state):
-    go, word = (EVERY | PARTLY)[state]
+    go, word = (EVERY | PARTLY | TOGETHER)[state]
     key = FILM if of == "film" else SHOW
     season = 1 if of == "season" else None
     insert_download_notification(
@@ -280,9 +306,18 @@ def test_no_two_places_disagree_on_a_title(conn, fake, pages, tv, of, state):
     conn.commit()
 
     said = _said(conn, fake, pages, tv, key, season)
+    if state in TOGETHER:
+        assert said.pop("Downloads", None)
+        said["Downloads"] = word
     assert {p: w for p, w in said.items() if w not in (word, None)} == {}
     # Where something is on its way or stuck, Downloads lists it; else it lists nothing.
     assert ("Downloads" in said) is (word not in ("off", "here"))
+
+
+def test_a_paused_download_is_told_as_paused_before_one_that_only_waits(conn, fake):
+    _each(_queued, _paused)(World(conn, fake, SHOW))
+
+    assert engine_status(conn, fake, SHOW, None)["state"] == "paused"
 
 
 def test_a_kept_download_is_an_admins_alone_with_one_way_to_remove_it(conn, fake, pages):

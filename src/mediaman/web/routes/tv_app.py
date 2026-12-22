@@ -14,7 +14,7 @@ import logging
 import math
 import re
 import threading
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Sequence
 from concurrent.futures import Future, wait
 from functools import cache
 from typing import Annotated, Any
@@ -33,7 +33,7 @@ from mediaman.platform.db import get_db
 from mediaman.platform.idle_pool import IdlePool
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.shared.settings_reader import plex_is_configured
-from mediaman.shared.title_states import ACTION_WAITING_FOR_SPACE
+from mediaman.shared.title_states import ACTION_WAITING_FOR_SPACE, TELLING_ORDER
 from mediaman.web.repository import seen_titles
 from mediaman.web.repository import tv as repo
 from mediaman.web.repository import watch_library as lib
@@ -275,6 +275,15 @@ def _strip_state(state: object, space: object) -> str:
     return ACTION_WAITING_FOR_SPACE if space else str(state)
 
 
+def _telling_last(items: Sequence[strip.StripItem]) -> list[strip.StripItem]:
+    """*items* with the most telling last: of several of one title it stands, told after the rest."""
+    return sorted(
+        items,
+        key=lambda i: TELLING_ORDER.index(_strip_state(i.state, i.space)),
+        reverse=True,
+    )
+
+
 def _strip_held(request: Request) -> Held:
     """What Home's Downloads row says of each title it holds, for every other place to say the
     same; nothing where the strip cannot be had."""
@@ -283,7 +292,7 @@ def _strip_held(request: Request) -> Held:
     except strip.Unavailable:
         return {}
     held: Held = {}
-    for item in answer.strip.items:
+    for item in _telling_last(answer.strip.items):
         said = (_strip_state(item.state, item.space), item.percent)
         if item.tmdb_id:
             held[f"tmdb-{'movie' if item.kind == 'movie' else 'tv'}-{item.tmdb_id}"] = said
@@ -292,33 +301,32 @@ def _strip_held(request: Request) -> Held:
     return held
 
 
-def _strip_seasons(request: Request) -> dict[str, tuple[str, int, tuple[int, ...]]]:
+def _strip_seasons(request: Request) -> dict[str, dict[int, tuple[str, int]]]:
     """The seasons the downloads strip holds of each show, with the state and percent it says of
     them."""
     try:
         answer = downloads_strip.current(get_db(), request.app.state.config.secret_key)
     except strip.Unavailable:
         return {}
-    held: dict[str, tuple[str, int, tuple[int, ...]]] = {}
-    for item in answer.strip.items:
-        if item.seasons:
-            for ref in (f"tmdb-tv-{item.tmdb_id}" if item.tmdb_id else "", item.ref):
-                if ref:
-                    held[ref] = (_strip_state(item.state, item.space), item.percent, item.seasons)
+    held: dict[str, dict[int, tuple[str, int]]] = {}
+    for item in _telling_last(answer.strip.items):
+        said = (_strip_state(item.state, item.space), item.percent)
+        for ref in (f"tmdb-tv-{item.tmdb_id}" if item.tmdb_id else "", item.ref):
+            if ref and item.seasons:
+                held.setdefault(ref, {}).update(dict.fromkeys(item.seasons, said))
     return held
 
 
 def _seasons_said(
-    body: dict[str, Any], ref: str, held: dict[str, tuple[str, int, tuple[int, ...]]]
+    body: dict[str, Any], ref: str, held: dict[str, dict[int, tuple[str, int]]]
 ) -> None:
     """Each season of a show said as the strip says it where it holds that season."""
     found = next((held[r] for r in (body.get("tmdb_ref"), ref) if r in held), None)
     if found is None:
         return
-    state, done, numbers = found
     for season in [*(body.get("seasons") or []), *(body.get("more_seasons") or [])]:
-        if isinstance(season, dict) and season.get("number") in numbers:
-            season["status"] = _coming(state, done) or season.get("status")
+        if isinstance(season, dict) and (said := found.get(season.get("number"))):
+            season["status"] = _coming(*said) or season.get("status")
 
 
 def _held_as(
