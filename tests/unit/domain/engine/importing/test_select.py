@@ -247,6 +247,23 @@ def test_a_file_is_not_taken_for_a_sample_when_the_runtime_is_not_known():
     assert _summary(selection) == ({"a8f3k2.mkv": (100,)}, {}, {})
 
 
+@pytest.mark.parametrize(("quality", "sample"), [("480p", False), ("1080p", True)])
+def test_a_file_only_its_size_can_judge_is_held_to_what_its_release_says_it_is(
+    tmp_path, quality, sample
+):
+    path = tmp_path / "a8f3k2.avi"
+    with path.open("wb") as file:
+        file.write(b"RIFF\x00\x00\x00\x00AVI ")
+        file.truncate(100 * 1024 * 1024)
+    selection = select_files(
+        [VideoFile(path, path.name, path.stat().st_size)],
+        _tv(f"Example.Show.S01E04.{quality}.WEB-DL.x264-GRP", _eps((1, 4))),
+        runtime_min=45,
+        read=lambda _path: None,
+    )
+    assert bool(selection.chosen) is not sample
+
+
 def test_a_multi_episode_file_is_filed_as_every_episode_its_name_gives():
     selection = select_files(
         [_file("Example.Show.S01E01E02.mkv")],
@@ -396,6 +413,19 @@ def test_a_sample_is_told_by_its_name_when_no_runtime_is_known(relative):
     selection = select_files(files, grab, runtime_min=None, read=_reader({}))
     assert _summary(selection)[0] == {"Example.Film.2020.mkv": 9}
     assert _summary(selection)[2] == {relative: Reason.SAMPLE}
+
+
+@pytest.mark.parametrize(
+    "relative",
+    ["grp-the-interview.mkv", "grp-the.big-short.mkv", "movie-scene.mkv", "Other/movie.mkv"],
+)
+def test_a_film_named_like_an_extra_is_taken_unless_a_larger_video_is_beside_it(relative):
+    grab = GrabMatch(2, "movie", 9, "Example.Film.2020-GRP", "completed", movie_id=9)
+    alone = select_files([_file(relative, 9000), _file("b.mkv", 20)], grab, read=_reader({}))
+    assert _summary(alone)[0] == {relative: 9}
+    beside = select_files([_file(relative, 9000), _file("b.mkv", 9001)], grab, read=_reader({}))
+    assert _summary(beside)[0] == {"b.mkv": 9}
+    assert _summary(beside)[2] == {relative: Reason.EXTRA}
 
 
 @pytest.mark.parametrize("relative", ["The.Sampler.2020.mkv", "sampler/The.Sampler.2020.mkv"])

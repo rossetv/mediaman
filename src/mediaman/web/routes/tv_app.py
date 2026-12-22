@@ -15,7 +15,7 @@ import math
 import re
 import threading
 from collections.abc import Callable, Coroutine
-from concurrent.futures import Future, ThreadPoolExecutor, wait
+from concurrent.futures import Future, wait
 from functools import cache
 from typing import Annotated, Any
 from urllib.parse import parse_qs
@@ -32,6 +32,7 @@ from mediaman.domain.auth.tv_viewer import Viewer, device_viewer
 from mediaman.domain.downloads import strip
 from mediaman.domain.library import catalog
 from mediaman.platform.db import get_db
+from mediaman.platform.idle_pool import IdlePool
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.shared.settings_reader import plex_is_configured
 from mediaman.web.repository import seen_titles
@@ -79,7 +80,7 @@ _LIBRARY_ROWS = {"recent": "Recently added", "movies": "Movies", "tv": "TV", "an
 # Home waits this long for its rows, made side by side; one still being made is left to come later.
 _ROW_DEADLINE_S = 4.0
 # Eight threads: one Home has eight rows, so all are made side by side; a second Home at once waits.
-_HOME_ROWS = ThreadPoolExecutor(max_workers=8, thread_name_prefix="tv-home")
+_HOME_ROWS = IdlePool(8, "tv-home")
 # A person's row still being made, by (username, row id): a Home opened meanwhile waits on it, so a
 # row that hangs holds one thread of the pool, never one more for each Home opened.
 _MAKING: dict[tuple[str, str], Future[tuple[Any, str | None]]] = {}

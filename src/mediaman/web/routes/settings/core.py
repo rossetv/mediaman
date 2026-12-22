@@ -15,6 +15,7 @@ from urllib.parse import urlparse as _urlparse
 from fastapi.responses import JSONResponse
 
 from mediaman.platform.http import is_safe_outbound_url
+from mediaman.platform.idle_pool import IdlePool
 from mediaman.web.responses import respond_err
 
 logger = logging.getLogger(__name__)
@@ -68,9 +69,7 @@ def _refusal(netloc: str) -> str:
 _LOOKUP_TIMEOUT_SECONDS = 2.0
 
 #: One bounded pool for those lookups: a refused host must not start a thread per attempt.
-_LOOKUP_POOL = concurrent.futures.ThreadPoolExecutor(
-    max_workers=4, thread_name_prefix="settings-url-lookup"
-)
+_LOOKUP_POOL = IdlePool(4, "settings-url-lookup")
 
 
 def _not_found(host: str | None) -> bool:

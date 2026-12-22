@@ -33,6 +33,7 @@ from mediaman.domain.engine.importing.sample import (
     read_runtime,
 )
 from mediaman.domain.engine.release.parse_tv import ParsedSeries, parse_series
+from mediaman.domain.engine.release.parsed import parse_release
 
 VIDEO_EXTENSIONS = frozenset(
     {
@@ -57,6 +58,8 @@ _EXTRAS_FILE = re.compile(
 )
 
 
+# RAR, ZIP and 7z archives, whole or split.
+_ARCHIVE = re.compile(r"\.(?:rar|r\d{2}|zip|7z|\d{3})$", re.IGNORECASE)
 # A sample is told by its name too, since its runtime is not always known: a folder named
 # "sample" or "samples", or a file named "sample", or ending in "-sample" or ".sample".
 _SAMPLE_FOLDER = re.compile(r"(?:^|/)samples?/", re.IGNORECASE)
@@ -111,6 +114,8 @@ class Reason(StrEnum):
     EXTRA = "extra"
     # Flagged: a person should look.
     UNKNOWN_RUNTIME = "unknown_runtime"
+    #: ffmpeg found no video in it: nothing for a person to look at either.
+    NOT_A_VIDEO = "not_a_video"
     UNPARSED = "unparsed"
     NOT_IN_GRAB = "not_in_grab"
     AMBIGUOUS = "ambiguous"
@@ -139,6 +144,8 @@ class Selection:
     flagged: tuple[Left, ...]
     #: Samples and extras, left out as they should be.
     skipped: tuple[Left, ...]
+    #: The files, chosen or not, that nothing shows to be a video.
+    unchecked: frozenset[Path] = frozenset()
 
 
 # === Job match ===
@@ -246,6 +253,17 @@ def video_files(root: Path) -> list[VideoFile]:
     return sorted(found, key=lambda f: f.relative)
 
 
+def archive_bytes(root: Path) -> int:
+    """The size of the archives of the job at *root*, told by name; *root* was walked by
+    video_files, so it is no larger than a job may be."""
+    return sum(
+        os.lstat(os.path.join(folder, name)).st_size
+        for folder, _below, files in os.walk(root)
+        for name in files
+        if _ARCHIVE.search(name)
+    )
+
+
 # === Selection ===
 
 
@@ -256,8 +274,11 @@ def _is_named_sample(file: VideoFile, files: Sequence[VideoFile]) -> bool:
     return bool(named) and any(other.size > file.size for other in files)
 
 
-def _is_extra(file: VideoFile) -> bool:
-    return bool(_EXTRAS_FOLDER.search(file.relative) or _EXTRAS_FILE.search(file.path.name))
+def _is_extra(file: VideoFile, files: Sequence[VideoFile]) -> bool:
+    """Named like an extra, with a larger video in the job, as for a sample: a film may be
+    called ``the-interview.mkv``."""
+    named = _EXTRAS_FOLDER.search(file.relative) or _EXTRAS_FILE.search(file.path.name)
+    return bool(named) and any(other.size > file.size for other in files)
 
 
 def _lookup(
@@ -302,7 +323,7 @@ def _claim(parsed: ParsedSeries, episodes: Sequence[Episode]) -> tuple[int, ...]
 
 
 def _one_episode(
-    files: Sequence[VideoFile], unknown: set[Path], grab: GrabMatch, flagged: list[Left]
+    files: Sequence[VideoFile], unread: dict[Path, Reason], grab: GrabMatch, flagged: list[Left]
 ) -> tuple[Chosen, ...]:
     """The largest file whose name does not name other episodes holds the grab's one episode,
     whatever else its name says; the rest are flagged. When the largest file of the job names
@@ -321,12 +342,12 @@ def _one_episode(
     if not named and max(files, key=lambda f: f.size) not in fits:
         flagged += [Left(f, Reason.NOT_MAIN) for f in fits]
         return ()
-    main = _largest(fits, unknown, flagged)
+    main = _largest(fits, unread, flagged)
     return () if main is None else (Chosen(main, episode_ids=(episode_id,)),)
 
 
 def _each_file(
-    files: Sequence[VideoFile], unknown: set[Path], grab: GrabMatch, flagged: list[Left]
+    files: Sequence[VideoFile], unread: dict[Path, Reason], grab: GrabMatch, flagged: list[Left]
 ) -> tuple[Chosen, ...]:
     """Each file mapped to the episodes its own name gives, among the grab's."""
     claims: dict[Path, tuple[int, ...]] = {}
@@ -349,26 +370,24 @@ def _each_file(
             continue
         if file.path in shared:
             flagged.append(Left(file, Reason.SAME_EPISODE))
-        elif file.path in unknown:
-            flagged.append(Left(file, Reason.UNKNOWN_RUNTIME))
+        elif file.path in unread:
+            flagged.append(Left(file, unread[file.path]))
         else:
             chosen.append(Chosen(file, episode_ids=claims[file.path]))
     return tuple(chosen)
 
 
 def _largest(
-    files: Sequence[VideoFile], unknown: set[Path], flagged: list[Left]
+    files: Sequence[VideoFile], unread: dict[Path, Reason], flagged: list[Left]
 ) -> VideoFile | None:
     """The largest file, flagging the rest; None, with it flagged too, when its runtime could
-    not be read."""
+    not be read or it is no video."""
     ordered = sorted(files, key=lambda f: f.size, reverse=True)
     main, rest = ordered[0], ordered[1:]
     for file in rest:
-        flagged.append(
-            Left(file, Reason.UNKNOWN_RUNTIME if file.path in unknown else Reason.NOT_MAIN)
-        )
-    if main.path in unknown:
-        flagged.append(Left(main, Reason.UNKNOWN_RUNTIME))
+        flagged.append(Left(file, unread.get(file.path, Reason.NOT_MAIN)))
+    if main.path in unread:
+        flagged.append(Left(main, unread[main.path]))
         return None
     return main
 
@@ -383,7 +402,8 @@ def select_files(
     """Which of a finished job's *files* to import, and the episodes or movie each holds.
 
     *runtime_min* is how long one episode, or the movie, runs; None or 0 when not known, and
-    then no file is taken for a sample by its runtime. Samples are told by name or runtime,
+    then no file is taken for a sample by its runtime, and one that could not be opened is
+    chosen like any other but named in ``unchecked``. Samples are told by name or runtime,
     and extras by name. Then:
 
     - a movie takes its largest file, whatever its name;
@@ -400,21 +420,32 @@ def select_files(
     skipped: list[Left] = []
     flagged: list[Left] = []
     kept: list[VideoFile] = []
-    unknown: set[Path] = set()
+    unread: dict[Path, Reason] = {}
+    unchecked: set[Path] = set()
     special = grab.kind == "tv" and all(e.season == 0 for e in grab.episodes)
+    full_hd = (
+        parse_release(
+            grab.release_title, "movie" if grab.kind == "movie" else "tv"
+        ).quality.resolution
+        >= 1080
+    )
     for file in files:
         if _is_named_sample(file, files):
             skipped.append(Left(file, Reason.SAMPLE))
             continue
-        if _is_extra(file):
+        if _is_extra(file, files):
             skipped.append(Left(file, Reason.EXTRA))
             continue
-        result = detect_sample(file.path, runtime_min, special=special, read=read)
+        result = detect_sample(file.path, runtime_min, special=special, full_hd=full_hd, read=read)
         if result is SampleResult.SAMPLE:
             skipped.append(Left(file, Reason.SAMPLE))
             continue
         if result is SampleResult.INDETERMINATE:
-            unknown.add(file.path)
+            unread[file.path] = Reason.UNKNOWN_RUNTIME
+        elif result is SampleResult.UNCHECKED:
+            unchecked.add(file.path)
+        elif result is SampleResult.NOT_A_VIDEO:
+            unread[file.path] = Reason.NOT_A_VIDEO
         kept.append(file)
 
     chosen: tuple[Chosen, ...] = ()
@@ -423,13 +454,13 @@ def select_files(
     elif not (grab.episodes or grab.movie_id is not None):
         flagged += [Left(file, Reason.NOT_IN_GRAB) for file in kept]
     elif grab.kind == "movie":
-        if (main := _largest(kept, unknown, flagged)) is not None:
+        if (main := _largest(kept, unread, flagged)) is not None:
             chosen = (Chosen(main, movie_id=grab.movie_id),)
     elif len(grab.episodes) == 1:
-        chosen = _one_episode(kept, unknown, grab, flagged)
+        chosen = _one_episode(kept, unread, grab, flagged)
     else:
-        chosen = _each_file(kept, unknown, grab, flagged)
+        chosen = _each_file(kept, unread, grab, flagged)
 
     if not chosen:
         return Selection((), tuple(flagged + skipped), ())
-    return Selection(chosen, tuple(flagged), tuple(skipped))
+    return Selection(chosen, tuple(flagged), tuple(skipped), frozenset(unchecked))

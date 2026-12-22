@@ -19,7 +19,10 @@ from mediaman.domain.engine.clients.base import (
     JobStatus,
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.importing import select
 from mediaman.domain.engine.importing.run import (
+    NO_VIDEO,
+    NOT_A_VIDEO,
     ROOT_MARKER,
     Importer,
     Result,
@@ -27,6 +30,7 @@ from mediaman.domain.engine.importing.run import (
     mark_root,
     stop_for_eviction,
 )
+from mediaman.domain.engine.importing.sample import NotAVideo
 from mediaman.domain.engine.importing.transfer import Failed, Failure, transfer
 from mediaman.domain.engine.library import store, wanted
 from mediaman.platform.storage import TrackedFilesResult, delete_tracked_files
@@ -66,10 +70,10 @@ def show(conn, lib):
     return series, eps
 
 
-def _job(tracking="trk-1"):
+def _job(tracking="trk-1", **kw):
     return DownloadJob(
         client_id="1", tracking_id=tracking, name="job", status=JobStatus.COMPLETED,
-        category="mm-tv", total_bytes=0, remaining_bytes=0, in_history=True,
+        category="mm-tv", total_bytes=0, remaining_bytes=0, in_history=True, **kw,
     )  # fmt: skip
 
 
@@ -375,13 +379,64 @@ def test_a_multi_episode_file_replaces_both_old_files(conn, lib, show):
     assert _steps(conn, gid) == ["done", "done"]
 
 
-def test_a_download_with_no_video_fails_its_grab(conn, lib, show):
+@pytest.mark.parametrize("name", ["readme.txt", "Example.Show.S01E01.exe", "sample.mkv"])
+def test_a_download_with_no_video_or_only_a_sample_fails_and_its_folder_may_go(
+    conn, lib, show, name
+):
     _, job = lib
     _, eps = show
-    (job / "readme.txt").write_text("nothing here")
+    (job / name).write_text("nothing here")
     gid = _grab(conn, [eps[0]])
-    assert _importer(conn).import_job(_job(), str(job)).result is Result.FAILED
-    assert state.get_grab(conn, gid)["state"] == "failed"
+    result = _importer(conn, read=lambda _p: 30.0, runtime_min=45).import_job(_job(), str(job))
+    assert result.result is Result.FAILED and result.folder_removable
+    grab = state.get_grab(conn, gid)
+    assert grab["state"] == "failed" and grab["last_error"] == NO_VIDEO
+
+
+@pytest.mark.parametrize("name", ["a.rar", "a.r00", "a.7z.001", "sub/a.ZIP"])
+@pytest.mark.parametrize("unpacked", [False, True])
+def test_archives_are_held_for_nzbget_to_unpack_and_fail_only_when_it_already_did(
+    conn, lib, show, name, unpacked
+):
+    _, job = lib
+    _, eps = show
+    _video(job / name)
+    _video(job / "sample.mkv")
+    gid = _grab(conn, [eps[0]])
+    result = _importer(conn, read=lambda _p: 30.0, runtime_min=45).import_job(
+        _job(unpacked=unpacked), str(job)
+    )
+    assert result.result is (Result.FAILED if unpacked else Result.HELD)
+    assert result.folder_removable is unpacked
+    blocked = conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0]
+    assert blocked == (1 if unpacked else 0)
+    if not unpacked:
+        assert state.get_grab(conn, gid)["last_error"] == "NZBGet did not unpack this download"
+
+
+@pytest.mark.parametrize(("archive", "result"), [(500, Result.HELD), (5, Result.IMPORTED)])
+def test_a_video_beside_larger_archives_still_packed_is_not_taken_for_the_episode(
+    conn, lib, show, archive, result
+):
+    _, job = lib
+    _, eps = show
+    _video(job / "sample.mkv", b"x" * 50)
+    _video(job / "a.rar", b"x" * archive)
+    _grab(conn, [eps[0]])
+    assert _importer(conn).import_job(_job(), str(job)).result is result
+
+
+def test_a_download_too_large_to_read_is_held_with_its_files(conn, lib, show, monkeypatch):
+    _, job = lib
+    _, eps = show
+    monkeypatch.setattr(select, "MAX_ENTRIES", 1)
+    for name in ("a.mkv", "b.mkv"):
+        _video(job / name)
+    gid = _grab(conn, [eps[0]])
+    result = _importer(conn).import_job(_job(), str(job))
+    assert result.result is Result.HELD and not result.folder_removable
+    assert state.get_grab(conn, gid)["our_fault"] == 1
+    assert conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0] == 0
 
 
 def test_a_download_with_nothing_to_import_blocklists_counts_and_asks_for_the_next(conn, lib, show):
@@ -424,6 +479,100 @@ def test_unreadable_runtimes_hold_the_grab_as_our_fault(conn, lib, show):
     assert result.result is Result.HELD
     assert state.get_grab(conn, gid)["state"] == "held"
     assert (job / f"{RELEASE}.mkv").exists()
+
+
+def _reads(by_name):
+    """A runtime reader: seconds, None for unclear, or "bad" for a file that is no video."""
+
+    def read(path):
+        found = by_name[path.name]
+        if found == "bad":
+            raise NotAVideo(path)
+        return found
+
+    return read
+
+
+def test_a_download_that_is_no_video_fails_its_release_like_any_failed_download(conn, lib, show):
+    _, job = lib
+    series, eps = show
+    _video(job / "main.mp4", b"0" * 90)
+    _video(job / "main-sample.mp4")
+    gid = _grab(conn, [eps[0]])
+    asked = []
+    result = _importer(
+        conn, read=_reads({"main.mp4": "bad"}), runtime_min=45, next_release=asked.append
+    ).import_job(_job(), str(job))
+    assert result.result is Result.FAILED and result.folder_removable
+    grab = state.get_grab(conn, gid)
+    assert grab["state"] == "failed" and grab["our_fault"] == 0
+    assert [r[0] for r in conn.execute("SELECT release_title FROM engine_blocklist")] == [RELEASE]
+    assert conn.execute("SELECT failures FROM engine_wanted_attempts").fetchone()[0] == 1
+    assert [(u.title_id, u.season) for u in asked] == [(series, 1)]
+
+
+def test_one_bad_file_of_a_pack_does_not_cost_the_good_ones(conn, lib, show):
+    root, job = lib
+    _, eps = show
+    _video(job / "Example.Show.S01E01.mkv", b"good")
+    _video(job / "Example.Show.S01E02.mkv", b"bad")
+    gid = _grab(conn, eps, release="Example.Show.S01.1080p.WEB-DL.x264-GRP")
+    read = _reads({"Example.Show.S01E01.mkv": 3000.0, "Example.Show.S01E02.mkv": "bad"})
+    result = _importer(conn, read=read, runtime_min=45).import_job(_job(), str(job))
+    assert result.result is Result.IMPORTED and result.folder_removable
+    assert state.get_grab(conn, gid)["state"] == "imported"
+    placed = root / "Example Show" / _current(conn, eps[0])["relative_path"]
+    assert placed.read_bytes() == b"good"
+    assert _current(conn, eps[1]) is None
+    assert conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {"Example.Show.S01E01.mkv": "bad", "Example.Show.S01E02.mkv": None},
+        {"Example.Show.S01E01.mkv": None, "Example.Show.S01E02-sample.mkv": None},
+    ],
+    ids=["beside a bad file", "beside a sample"],
+)
+def test_a_file_that_cannot_be_judged_holds_the_grab_whatever_lies_beside_it(
+    conn, lib, show, files
+):
+    _, job = lib
+    _, eps = show
+    for name in files:
+        _video(job / name, b"x" * (5 if "sample" in name else 50))
+    gid = _grab(conn, eps, release="Example.Show.S01.1080p.WEB-DL.x264-GRP")
+    result = _importer(conn, read=_reads(files), runtime_min=45).import_job(_job(), str(job))
+    assert result.result is Result.HELD and not result.folder_removable
+    assert state.get_grab(conn, gid)["our_fault"] == 1
+    assert conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0] == 0
+
+
+def test_a_bad_main_file_beside_a_small_extra_leaves_nothing_worth_keeping(conn, lib, show):
+    _, job = lib
+    _, eps = show
+    _video(job / "main.mp4", b"0" * 900)
+    _video(job / "bonus.mkv", b"x" * 50)
+    gid = _grab(conn, [eps[0]])
+    read = _reads({"main.mp4": "bad", "bonus.mkv": 3000.0})
+    result = _importer(conn, read=read, runtime_min=45).import_job(_job(), str(job))
+    assert result.result is Result.FAILED and result.folder_removable
+    assert state.get_grab(conn, gid)["last_error"] == NOT_A_VIDEO
+
+
+@pytest.mark.parametrize("episodes", [1, 2])
+def test_a_failed_download_with_a_readable_file_left_in_it_keeps_its_folder(
+    conn, lib, show, episodes
+):
+    _, job = lib
+    _, eps = show
+    files = {"Example.Show.S01E01.mkv": "bad", "bonus.mkv": 3000.0}
+    for name, size in zip(files, (90, 50), strict=True):
+        _video(job / name, b"x" * size)
+    _grab(conn, eps[:episodes], release="Example.Show.S01.1080p.WEB-DL.x264-GRP")
+    result = _importer(conn, read=_reads(files), runtime_min=45).import_job(_job(), str(job))
+    assert result.result is Result.FAILED and not result.folder_removable
 
 
 def test_a_root_holding_only_mediamans_own_folders_counts_as_not_mounted(conn, lib, show):
@@ -689,6 +838,78 @@ def test_a_short_file_of_a_title_whose_runtime_is_not_known_is_imported(conn, li
     _grab(conn, [eps[0]])
     result = _importer(conn, read=lambda _p: 300.0).import_job(_job(), str(job))
     assert result.result is Result.IMPORTED
+
+
+def test_a_file_that_is_no_video_never_replaces_one_though_the_runtime_is_not_known(
+    conn, lib, show
+):
+    root, job = lib
+    _, eps = show
+    _old_file(conn, root, [eps[0]], "Season 1/old.mkv")
+    _video(job / "main.mp4")
+    gid = _grab(conn, [eps[0]])
+    result = _importer(conn, read=_reads({"main.mp4": "bad"})).import_job(_job(), str(job))
+    assert result.result is Result.FAILED
+    assert state.get_grab(conn, gid)["state"] == "failed"
+    assert (root / "Example Show" / "Season 1" / "old.mkv").read_bytes() == b"old video"
+
+
+def test_an_unchecked_file_is_imported_where_there_is_none_and_held_where_it_would_replace_one(
+    conn, lib, show
+):
+    root, job = lib
+    _, eps = show
+    read = _reads({"main.mkv": None})
+    _video(job / "main.mkv")
+    _grab(conn, [eps[0]])
+    assert _importer(conn, read=read).import_job(_job(), str(job)).result is Result.IMPORTED
+    first = _current(conn, eps[0])
+
+    _video(job / "main.mkv", b"newer video")
+    again = _grab(conn, [eps[0]], tracking="trk-2")
+    result = _importer(conn, read=read).import_job(_job("trk-2"), str(job))
+    assert result.result is Result.HELD and (job / "main.mkv").exists()
+    assert state.get_grab(conn, again)["our_fault"] == 1
+    assert _current(conn, eps[0])["id"] == first["id"]
+    assert (root / "Example Show" / first["relative_path"]).read_bytes() == b"new video"
+
+
+def test_a_file_known_only_by_its_header_fills_a_gap_but_never_replaces_a_file(conn, lib, show):
+    root, job = lib
+    _, eps = show
+
+    def put():
+        with (job / "main.avi").open("wb") as file:
+            file.write(b"RIFF\x00\x00\x00\x00AVI ")
+            file.truncate(300 * 1024 * 1024)
+
+    importer = _importer(conn, read=lambda _p: None, runtime_min=45)
+    put()
+    _grab(conn, [eps[0]])
+    assert importer.import_job(_job(), str(job)).result is Result.IMPORTED
+
+    old = _old_file(conn, root, [eps[1]], "Season 1/old.mkv")
+    put()
+    _grab(conn, [eps[1]], tracking="trk-2")
+    assert importer.import_job(_job("trk-2"), str(job)).result is Result.HELD
+    assert _current(conn, eps[1])["id"] == old and (job / "main.avi").exists()
+    assert (root / "Example Show" / "Season 1" / "old.mkv").read_bytes() == b"old video"
+
+
+def test_an_unchecked_file_of_a_pack_that_would_replace_one_does_not_stop_the_others(
+    conn, lib, show
+):
+    root, job = lib
+    _, eps = show
+    old = _old_file(conn, root, [eps[0]], "Season 1/old.mkv")
+    names = ("Example.Show.S01E01.mkv", "Example.Show.S01E02.mkv")
+    for name in names:
+        _video(job / name)
+    _grab(conn, eps, release="Example.Show.S01.1080p.WEB-DL.x264-GRP")
+    result = _importer(conn, read=_reads(dict.fromkeys(names))).import_job(_job(), str(job))
+    assert result.result is Result.IMPORTED and not result.folder_removable
+    assert _current(conn, eps[0])["id"] == old and _current(conn, eps[1]) is not None
+    assert (job / names[0]).exists()
 
 
 def _mount_table(monkeypatch, *points):

@@ -13,7 +13,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor, wait
+from concurrent.futures import wait
 from itertools import zip_longest
 from typing import Any
 
@@ -21,6 +21,7 @@ import requests
 
 from mediaman.domain.library.metadata.tmdb import TmdbClient, year_of
 from mediaman.platform.http import SafeHTTPError
+from mediaman.platform.idle_pool import IdlePool
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.platform.storage import disk_cache
 
@@ -49,7 +50,7 @@ MAX_QUERY_LEN = 100
 _POSTER_LOOKUPS = 4
 _POSTER_WAIT_S = 1.0
 # As many threads as a list asks at once (_POSTER_LOOKUPS); a second list waits its turn.
-_POSTER_READS = ThreadPoolExecutor(max_workers=_POSTER_LOOKUPS, thread_name_prefix="watch-poster")
+_POSTER_READS = IdlePool(_POSTER_LOOKUPS, "watch-poster")
 _POSTER_QUEUE = threading.BoundedSemaphore(16)
 _POSTER_LIMITER = RateLimiter(max_attempts=30, window_seconds=60, key="actor")
 

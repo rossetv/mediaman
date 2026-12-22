@@ -17,7 +17,7 @@ import secrets
 import sqlite3
 import threading
 from collections.abc import Callable, Coroutine
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future
 from dataclasses import asdict, replace
 from functools import partial
 from itertools import chain, count
@@ -66,6 +66,7 @@ from mediaman.domain.tv.cast.tickets import TICKET_SECONDS, Recipe, Ticket, get_
 from mediaman.domain.tv.cast.tracks import Pick, Track
 from mediaman.domain.tv.players import Choice, get_players
 from mediaman.platform.db import get_db
+from mediaman.platform.idle_pool import IdlePool
 from mediaman.platform.rate_limit import RateLimiter, get_client_ip
 from mediaman.shared.time import now_utc, parse_iso_strict_utc
 from mediaman.web.cookies import require_session_token
@@ -485,7 +486,7 @@ def _subtitle_names(
 
 
 # A hanging Plex holds these workers; more asks queue behind them instead of each starting a thread.
-_lookups = ThreadPoolExecutor(max_workers=2, thread_name_prefix="previous-episode")
+_lookups = IdlePool(2, "previous-episode")
 
 
 def _previous_within(asked: Future[dict[str, Any] | None], left: float) -> dict[str, Any] | None:
