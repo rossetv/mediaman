@@ -6,12 +6,12 @@ from __future__ import annotations
 import sqlite3
 import threading
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 
 import pytest
 
-from mediaman.domain.engine import state
+from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.api import (
     EngineUnavailable,
     Evicted,
@@ -26,6 +26,7 @@ from mediaman.domain.engine.clients.base import (
     DownloadRefusedError,
     JobStatus,
 )
+from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.decide.types import (
     Candidate,
@@ -39,7 +40,12 @@ from mediaman.domain.engine.decide.types import (
 from mediaman.domain.engine.grab import grabber as grabber_module
 from mediaman.domain.engine.grab.grabber import Grabber, WaitingFull
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer
-from mediaman.domain.engine.indexers.newznab import NewznabIndexerError, NewznabItem
+from mediaman.domain.engine.indexers.newznab import (
+    NewznabIndexerError,
+    NewznabItem,
+    NewznabNotNzbError,
+    NewznabRateLimitedError,
+)
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
 from mediaman.domain.engine.library import store, wanted
@@ -833,3 +839,63 @@ def test_a_refused_grab_whose_failure_could_not_be_written_is_failed_by_the_rese
         g.grab(Verdict(world.release(ctx)), ctx, origin="press")
     g.resend_waiting()
     assert world.conn.execute("SELECT state FROM engine_grabs").fetchone()[0] == "failed"
+
+
+def _blocked(world, ctx: TitleContext, release: Candidate) -> bool:  # type: ignore[no-untyped-def]
+    return failures.is_blocked(world.conn, ctx, release, {})
+
+
+@pytest.mark.parametrize("code", [404, 410])
+def test_a_release_its_indexer_no_longer_has_is_blocklisted_for_some_days(world, code):
+    ctx = world.tv()
+    release = world.release(ctx)
+    world.sources[world.indexer_ids[0]].answers = [NewznabIndexerError("gone", code)]
+    g = world.grabber()
+    with pytest.raises(ReleaseGone):
+        g.grab(Verdict(release), ctx, origin="press")
+    world.now = NOW + timedelta(days=6)
+    g.resend_waiting()
+    assert _blocked(world, ctx, release)
+    world.now = NOW + timedelta(days=8)
+    g.resend_waiting()
+    assert not _blocked(world, ctx, release)
+
+
+@pytest.mark.parametrize(
+    ("failure", "raised"),
+    [
+        (NewznabIndexerError("HTTP 502", 502), EngineUnavailable),
+        (NewznabIndexerError("no answer", 0), EngineUnavailable),
+        (NewznabRateLimitedError("request limit reached", 500), EngineUnavailable),
+        (NewznabNotNzbError("not an NZB"), ReleaseGone),  # a passing error page, maybe
+    ],
+)
+def test_only_the_copy_its_indexer_says_is_gone_is_blocklisted(world, failure, raised):
+    ctx = world.tv()
+    alpha, beta = world.indexer_ids
+    world.sources[alpha].answers = [NewznabIndexerError("gone", 404)]
+    world.sources[beta].answers = [failure]
+    release, twin = world.release(ctx), world.release(ctx, on=1)
+    with pytest.raises(raised):
+        world.grabber().grab(Verdict(replace(release, fallbacks=(twin,))), ctx, origin="press")
+    assert _blocked(world, ctx, release) and not _blocked(world, ctx, twin)
+
+
+@pytest.mark.parametrize("lost", ["gone from the indexer", "refused by the client"])
+def test_a_release_that_never_reached_the_client_does_not_start_the_searches_afresh(world, lost):
+    ctx = world.tv()
+    earlier = (NOW - timedelta(hours=1)).isoformat()
+    search_state.enqueue(world.conn, ctx.unit, "backlog", earlier)
+    world.conn.execute(
+        "UPDATE engine_search_jobs SET started_at = ?, finished_at = ?", (earlier,) * 2
+    )
+    world.conn.commit()
+    if lost == "gone from the indexer":
+        world.sources[world.indexer_ids[0]].answers = [NewznabIndexerError("gone", 404)]
+    else:
+        world.client.answers = [DownloadRefusedError("no")]
+    with pytest.raises((ReleaseGone, GrabRefused)):
+        world.grabber().grab(Verdict(world.release(ctx)), ctx, origin="backlog")
+    assert world.grab_row_state() == "failed"
+    assert search_state.search_progress(world.conn, ctx.unit).searches == 1
+    assert not world.conn.execute("SELECT 1 FROM engine_wanted_attempts").fetchone()

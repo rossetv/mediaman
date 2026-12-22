@@ -47,7 +47,7 @@ from mediaman.domain.engine.clients.base import (
     DownloadNoAnswerError,
     DownloadRefusedError,
 )
-from mediaman.domain.engine.decide.types import TitleContext, Unit, Verdict
+from mediaman.domain.engine.decide.types import Candidate, TitleContext, Unit, Verdict
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer, blocked_everywhere, fetch_first
 from mediaman.domain.engine.indexers.search import IndexerSlot
@@ -73,6 +73,10 @@ RESEND_INTERVAL_S = 30.0
 WAITING_CAP = 100
 #: A grab the client has not taken in this long is failed.
 WAITING_LIMIT = timedelta(hours=1)
+#: How long a release its indexer no longer has is blocklisted; it may be posted back.
+GONE_FOR = timedelta(days=7)
+#: The blocklist's reason for one.
+GONE = "the release is gone"
 
 
 class WaitingFull(EngineUnavailable):
@@ -278,13 +282,19 @@ class Grabber:
         except state.GrabRefused as exc:
             raise GrabRefused(f"{candidate.name}: a download already covers it") from exc
 
+        gone: list[Candidate] = []
         try:
-            fetched = fetch_first(candidate, self._indexers, self._status, self._pacer)
+            fetched = fetch_first(
+                candidate, self._indexers, self._status, self._pacer, on_gone=gone.append
+            )
         except Exception as exc:
             # A link may sit in an error this module did not raise, so only ours are kept.
             error = str(exc) if isinstance(exc, EngineError) else type(exc).__name__
             self._fail(conn, grab_id, error, our_fault=not isinstance(exc, ReleaseGone))
             raise
+        finally:
+            for copy in gone:
+                self._remember_gone(conn, unit, copy)
 
         served = fetched.candidate
         if served is not candidate:
@@ -318,7 +328,9 @@ class Grabber:
 
     def resend_waiting(self) -> None:
         """Hand each waiting grab to the client, unless the client already has it or the
-        grab has moved on; one that still cannot go waits for the next round."""
+        grab has moved on; one that still cannot go waits for the next round. Releases found
+        gone ``GONE_FOR`` ago come off the blocklist too."""
+        self._forget_gone()
         with self._lock:
             waiting = list(self._waiting.values())
         if not waiting:
@@ -472,7 +484,40 @@ class Grabber:
 
     def _fail(self, conn: sqlite3.Connection, grab_id: int, error: str, *, our_fault: bool) -> None:
         # Only while sending: the watcher may already follow the grab in the client.
-        state.fail_sending_grab(conn, grab_id, self._now(), error=error, our_fault=our_fault)
+        failed = state.fail_sending_grab(
+            conn, grab_id, self._now(), error=error, our_fault=our_fault
+        )
+        if failed and not our_fault:
+            # Its release never reached the client, so it is no grab of the title: holding no
+            # item, it does not start the count of searches and the wait between them again.
+            with state.own_transaction(conn):
+                conn.execute("DELETE FROM engine_grab_items WHERE grab_id = ?", (grab_id,))
+
+    def _remember_gone(self, conn: sqlite3.Connection, unit: Unit, copy: Candidate) -> None:
+        try:
+            state.add_blocklist(
+                conn,
+                unit.kind,
+                unit.title_id,
+                copy.name,
+                self._now(),
+                guid=copy.guid,
+                indexer_id=copy.indexer_id,
+                published_at=copy.published_at,
+                size_bytes=copy.size_bytes or None,
+                reason=GONE,
+            )
+        except Exception:
+            # Not remembered, it is only asked for once more.
+            logger.exception("blocklisting %s, which is gone, failed", copy.name)
+
+    def _forget_gone(self) -> None:
+        conn = self._connect()
+        with state.own_transaction(conn):
+            conn.execute(
+                "DELETE FROM engine_blocklist WHERE reason = ? AND created_at < ?",
+                (GONE, (self._clock() - GONE_FOR).isoformat()),
+            )
 
     def _now(self) -> str:
         return self._clock().isoformat()
