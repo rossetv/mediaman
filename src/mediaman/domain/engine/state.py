@@ -17,7 +17,7 @@ from __future__ import annotations
 import contextlib
 import json
 import sqlite3
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from datetime import timedelta
 from typing import Any
 
@@ -282,6 +282,28 @@ def asked_items(
         (kind, title_id, TRIED_ANOTHER, season, season),
     ).fetchone()
     return asked_of(conn, row[0]) if row is not None and row[1] else frozenset()
+
+
+def parts_since(
+    conn: sqlite3.Connection, kind: str, title_id: int, items: Collection[int], since: str
+) -> int:
+    """How many copies a person asked for in place of the files of *items* (the movie or episodes
+    of the title), sent since *since*, were only parts of it, or could not be placed."""
+    # Imported here: these write through this module.
+    from mediaman.domain.engine.failures import NOTHING_TO_IMPORT
+    from mediaman.domain.engine.importing.run import KEPT_SQL
+
+    marks = ", ".join("?" * len(items))
+    row = conn.execute(
+        "SELECT COUNT(DISTINCT g.id) FROM engine_grabs g"
+        " JOIN engine_grab_items i ON i.grab_id = g.id"
+        " WHERE g.kind = ? AND g.title_id = ? AND g.origin = 'upgrade' AND g.asked = 1"
+        " AND julianday(g.created_at) >= julianday(?)"
+        f" AND ({KEPT_SQL} OR g.state = 'failed' AND g.last_error = ?)"
+        f" AND COALESCE(i.episode_id, i.movie_id) IN ({marks})",
+        (kind, title_id, since, NOTHING_TO_IMPORT, *items),
+    ).fetchone()
+    return int(row[0])
 
 
 def set_grab_state(
