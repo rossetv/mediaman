@@ -3131,7 +3131,7 @@
   /* ── A show's seasons: the state of each, and asking for more ── */
 
   var ON_THE_WAY = { downloading: 1, needs_attention: 1, queued: 1, asked: 1 };
-  var REFUSED = { removed: 'Deleted', not_listed: 'Can’t be asked for yet', show_unmonitored: 'Downloads are off' };
+  var REFUSED = { removed: 'Deleted', not_listed: 'Can’t be asked for yet' };
 
   function held(s) { return s.status ? s.status === 'held' : !!s.in_library; }
 
@@ -3397,7 +3397,7 @@
     // Nothing to say and nothing to press: its room goes too, unless more is to come.
     hide(wrap.querySelector('.season-pick__foot'), !wrap.querySelector('.season-pick__summary').textContent &&
       wrap.querySelector('.season-pick__go').hidden && wrap.querySelector('.season-pick__why').hidden &&
-      !wrap.classList.contains('has-ask') && !wrap.classList.contains('has-starts'));
+      !wrap.classList.contains('has-ask'));
     return changed;
   }
 
@@ -3413,9 +3413,6 @@
     else part(later, ' will be downloaded' + when);
     // Seasons brought back are said by the button alone.
     if (picked.length && picked.every(function (s) { return evictedSeason(d, s); })) parts = [];
-    var also = picked.length ? startsToo(d, picked) : '';
-    wrap.classList.toggle('has-starts', (d.also_starts || []).length > 0); // its room is kept
-    if (also) parts.push([also, '']);
     // What is to be asked for stands alone beside its button, so that ticking adds no line.
     if (!parts.length || offersDownload(d)) {
       part(seasons.filter(held).length, ' in library');
@@ -3445,17 +3442,6 @@
     }
   }
 
-  /* The seasons that start with those *picked* of a show whose downloads are off. */
-  function startsToo(d, picked) {
-    var others = (d.also_starts || []).filter(function (n) { return picked.every(function (s) { return s.number !== n; }); });
-    if (!others.length) return '';
-    if (others.length > 2) return others.length + ' other seasons start too';
-    return others.map(function (n) {
-      var s = allSeasons(d).filter(function (x) { return x.number === n; })[0];
-      return s ? seasonName(s) : n === 0 ? 'Specials' : 'Season ' + n;
-    }).join(' and ') + (others.length === 1 && others[0] ? ' starts too' : ' start too');
-  }
-
   /* Why seasons that are not here cannot be asked for. */
   function whyNot(d, seasons) {
     var has = {};
@@ -3463,8 +3449,6 @@
     return [
       has.removed && 'Only an admin can bring back a deleted season.',
       has.not_listed && 'A season that isn’t listed for download yet can be asked for once it is.',
-      has.show_unmonitored && (isAdmin ? 'Downloads are off for this show, and turning them on would also start a season that was deleted.'
-        : 'Downloads are off for this show, and turning them on would also start other seasons. Ask an admin.'),
       unknown(d) && 'Can’t tell what else can be asked for right now.'
     ].filter(Boolean).join(' ');
   }
@@ -3792,7 +3776,6 @@
     d.more_seasons = data.more_seasons;
     d.seasons_pending = data.seasons_pending;
     d.seasons_request = data.seasons_request;
-    d.also_starts = data.also_starts;
     d.evicted_seasons = data.evicted_seasons;
     var noted = d.evicted_note !== data.evicted_note;
     d.evicted_note = data.evicted_note;

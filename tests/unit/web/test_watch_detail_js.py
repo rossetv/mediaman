@@ -712,9 +712,8 @@ def test_a_season_that_is_refused_says_why_and_cannot_be_asked_for() -> None:
     assert [c[1:] for c in refused["chips"][1:]] == [
         ["Deleted", False],
         ["Can’t be asked for yet", False],
-        ["Downloads are off", False],
     ]
-    for word in ("bring back", "list", "Ask an admin"):
+    for word in ("bring back", "list"):
         assert word in refused["why"]
     assert "Keep" not in refused["why"]
     assert (refused["go"], refused["posts"]) == (True, 0)
@@ -733,7 +732,7 @@ def test_seasons_are_asked_for_once_and_only_the_one_that_failed_again() -> None
     assert half["chips"] == [
         ["3", "Asked for", False],
         ["4", "8 episodes", True],
-        ["5", "Downloads are off", False],
+        ["5", "Can’t be asked for yet", False],
     ]
     assert half["said"].startswith("Added season 3. Couldn’t add season 4.")
     assert (half["error"], half["gets"]) == (True, 2)
@@ -866,14 +865,11 @@ def test_the_seasons_are_headed_by_what_they_are() -> None:
     assert out["more"] == ["More seasons", "More seasons"]
 
 
-def test_what_is_to_be_asked_for_says_when_it_comes_and_what_starts_with_it() -> None:
+def test_what_is_to_be_asked_for_says_when_it_comes() -> None:
     out = _run("seasonsSummed")
     assert out["both"] == "2 seasons will be downloaded · 1 more when it is out"
     assert out["later"] == "1 season will be downloaded when it is out"
-    assert out["starts"] == "1 season will be downloaded · Season 3 and Specials start too"
-    assert out["named"] == "2 seasons will be downloaded · Specials start too"
     assert out["none"] == "No seasons picked"
-    assert out["on"] == "1 season will be downloaded"
 
 
 def test_a_season_that_is_refused_shows_the_lock_whatever_is_here_of_it() -> None:

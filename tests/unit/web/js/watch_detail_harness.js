@@ -2310,7 +2310,7 @@ const scenarios = {
       seasons: LIB_SHOW.seasons.map((s) => Object.assign({}, s, { status: 'held', asked: false, askable: false, refusal: null })),
       more_seasons: [one(4, 'not_out', { asked: true }), one(3, 'not_asked', { askable: true })] }));
     const refused = asked('tmdb-tv-90', {});
-    refused.seasons = ['leaving', 'removed', 'not_listed', 'show_unmonitored'].map((r, i) => one(i + 1, 'not_asked', { refusal: r }));
+    refused.seasons = ['leaving', 'removed', 'not_listed'].map((r, i) => one(i + 1, 'not_asked', { refusal: r }));
     const p = load({ routes: { '/api/watch/title/tmdb-tv-90': refused } });
     p.run();
     p.ctx.MMWatch.detail.open('tmdb-tv-90', {});
@@ -2324,8 +2324,8 @@ const scenarios = {
   async seasonsAsked() {
     let reply = Object.assign({}, LIB_SHOW, { seasons_request: ASK, seasons_pending: false,
       more_seasons: [3, 4, 5].map((n) => one(n, 'not_asked', { askable: true })) });
-    let answer = { ok: true, message: 'Added season 3. Couldn’t add season 4.', also_started: [],
-      seasons: [{ number: 3, result: 'asked' }, { number: 4, result: 'failed' }, { number: 5, result: 'show_unmonitored' }] };
+    let answer = { ok: true, message: 'Added season 3. Couldn’t add season 4.', 
+      seasons: [{ number: 3, result: 'asked' }, { number: 4, result: 'failed' }, { number: 5, result: 'not_listed' }] };
     const p = load({ routes: { '/api/watch/title/show-300': () => Promise.resolve(JSON.parse(JSON.stringify(reply))) },
       posted: { '/api/search/download': () => Promise.resolve(answer) } });
     p.run();
@@ -2338,10 +2338,10 @@ const scenarios = {
     click(p.doc, go());
     const busy = go().textContent.trim();
     click(p.doc, go());
-    reply = Object.assign({}, reply, { more_seasons: [one(3, 'asked', { asked: true }), one(4, 'not_asked', { askable: true }), one(5, 'not_asked', { refusal: 'show_unmonitored' })] });
+    reply = Object.assign({}, reply, { more_seasons: [one(3, 'asked', { asked: true }), one(4, 'not_asked', { askable: true }), one(5, 'not_asked', { refusal: 'not_listed' })] });
     await settle();
     const half = { chips: chipsOf(p), said: p.text('.season-pick__out'), error: !!p.q('.season-pick__out .ttl__error'), gets: p.gets.filter((u) => u === '/api/watch/title/show-300').length };
-    answer = { ok: true, message: 'Added season 4.', seasons: [{ number: 4, result: 'asked' }], also_started: [] };
+    answer = { ok: true, message: 'Added season 4.', seasons: [{ number: 4, result: 'asked' }] };
     const again = p.q('[data-ttl-act="ask-again"]');
     again.focus();
     click(p.doc, again);
@@ -2599,18 +2599,7 @@ const scenarios = {
       press.forEach((n) => click(p.doc, p.q('.season-chip[data-season="' + n + '"]')));
       return p.text('.season-pick__summary');
     };
-    const off = { also_starts: [0, 3].reverse() };
-    // Asked for, the show is off no more.
-    const l = load({ routes: { '/api/watch/title/tmdb-tv-90': Object.assign(asked('tmdb-tv-90', {}), { seasons: [1, 2, 3].map((n) => one(n, 'not_asked', { askable: true })) }, off) } });
-    l.run();
-    l.ctx.MMWatch.detail.open('tmdb-tv-90', {});
-    await settle();
-    l.routes['/api/watch/title/tmdb-tv-90'] = Object.assign(asked('tmdb-tv-90', {}), { also_starts: [], seasons: [one(1, 'asked', { asked: true }), one(2, 'not_asked', { askable: true }), one(3, 'asked', { asked: true })] });
-    click(l.doc, l.q('.season-chip[data-season="1"]'));
-    click(l.doc, l.q('[data-ttl-act="ask-seasons"]'));
-    await settle();
-    click(l.doc, l.q('.season-chip[data-season="2"]'));
-    return { both: await run([1, 2, 4]), later: await run([4]), starts: await run([1], off), named: await run([1, 3], off), none: await run([], off), on: l.text('.season-pick__summary') };
+    return { both: await run([1, 2, 4]), later: await run([4]), none: await run([]) };
   },
 
   // Partly here and leaving, and still to come and not to be asked for.

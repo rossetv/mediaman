@@ -1149,7 +1149,6 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   /* The note under the button, which it never moves. */
   .season-pick__words { display: contents; }
   .season-pick__summary { flex: 1 0 100%; }
-  .has-ask.has-starts .season-pick__summary { min-height: 2lh; }
   .season-pick__why { order: 1; flex: 1 0 100%; }
   .season-pick__go { width: 100%; }
   .season-pick.has-ask .season-pick__foot { min-height: calc(54px + 1lh); align-content: start; }
@@ -1157,7 +1156,6 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 
 @media (max-width: 379.98px) {
   .has-ask .season-pick__summary { min-height: 2lh; }
-  .has-ask.has-starts .season-pick__summary { min-height: 3lh; }
 }
 
 /* A phone held sideways: the sheet takes the whole height. */

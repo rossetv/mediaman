@@ -9,7 +9,7 @@ from typing import Any
 from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library import catalog
-from mediaman.domain.library.seasons import ShowSeasons, is_refused_start, is_still_to_air
+from mediaman.domain.library.seasons import ShowSeasons, is_still_to_air
 from mediaman.web.repository.season_requests import (
     ShowIds,
     library_seasons,
@@ -72,7 +72,7 @@ def fill_season_status(
             status: str | None = "held"
         elif state is not None:
             status = state.status
-        elif not answered or (tracked is not None and not tracked.whole):
+        elif not answered:
             status = None
         else:
             status = _tmdb_status(season, air_dates.get(number))
@@ -89,9 +89,6 @@ def fill_season_status(
     out["download_again"] = _all_evicted(tracked is not None, seasons, evicted)
     # An engine still starting will have the states when asked for again.
     out["seasons_pending"] = view.starting
-    # An admin is told before they ask; a viewer may not ask.
-    if is_admin and tracked is not None and not tracked.monitored:
-        out["also_starts"] = sorted(tracked.wanted)
     if tmdb_id is None or engine_mode() != "on":
         return
     body = {"media_type": "tv", "tmdb_id": tmdb_id, "title": out["title"]}
@@ -119,11 +116,6 @@ def _refusal(
     refusal = refused.get(number)
     if refusal == "leaving" or (refusal == "removed" and not is_admin):
         return refusal
-    started = show.started_with(number)
-    if started and not show.whole:
-        return "show_unmonitored"
-    if is_refused_start(started, refused, (), is_admin=is_admin):
-        return "show_unmonitored"
     return None
 
 
