@@ -100,6 +100,11 @@ class GrabRefused(EngineError):
     it. The message says which."""
 
 
+class NamesNoEpisode(GrabRefused):
+    """The release is a pack whose videos' names say nothing of their episodes, so it is not
+    downloaded again, or at all. The message says so in words for a person."""
+
+
 class UnknownDownload(EngineError, LookupError):
     """No download has this ref: it was imported, cancelled or failed, or the ref is a search's."""
 

@@ -11,8 +11,10 @@ and no release is blamed. Each download that failed so is only set aside, on the
 that the next try takes another. All of them are given back, the failures counted before it was
 known are no longer counted, and what a search found and could not send is searched for again,
 once an article gets through (``got_through``). If that never comes because nothing is left to
-try, they are given back to be tried again (``try_again``). A release that fails so once more
-after that is a dead upload, unless the log says that a server failed.
+try, they are given back to be tried again (``try_again``). Only an article that got through
+proves the account well: a log that names no failing server does not, as a server that refuses
+every article need not show in it. So a release is a dead upload when it fails so once more after
+it was given back and an article has got through since.
 
 What is known is kept in the database: a restart in the middle neither blames a release nor
 sends more. Only the download watcher writes it.
@@ -72,14 +74,8 @@ def at_fault(
     if grab is None:
         return False
     down, dead = _read(conn)
-    if grab_id not in dead and _given_back(conn, grab):
-        if down is None:
-            return False
-        if server_fails(grab["created_at"]) is False:
-            if not dead:
-                # Nothing speaks against the account any more.
-                _recovered(conn, dead, now)
-            return False
+    if down is None and grab_id not in dead and _had_its_chance(conn, grab):
+        return False
     if down is None and not _lately(conn, dead, now, TOGETHER):
         dead = []
     if grab_id not in dead:
@@ -109,7 +105,17 @@ def got_through(conn: sqlite3.Connection, *, now: str) -> None:
             _write(conn, None, [])
         return
     logger.info("NZBGet downloads from its news server again")
-    _recovered(conn, dead, now)
+    unsent = conn.execute(
+        "SELECT kind, title_id, season_number, reason FROM engine_search_jobs"
+        " WHERE outcome = ? AND id IN (SELECT MAX(id) FROM engine_search_jobs"
+        " GROUP BY kind, title_id, season_number)",
+        (NOT_SENT,),
+    ).fetchall()
+    _give_back(conn, None, dead, now)
+    # What a search found last and could not send is searched for again.
+    for job in unsent:
+        unit = Unit(job["kind"], job["title_id"], job["season_number"])
+        enqueue(conn, unit, job["reason"], now)
 
 
 def try_again(conn: sqlite3.Connection, *, now: str) -> None:
@@ -139,21 +145,6 @@ def problems(conn: sqlite3.Connection) -> tuple[str, ...]:
     return () if _read(conn)[0] is None else (PROBLEM,)
 
 
-def _recovered(conn: sqlite3.Connection, dead: Sequence[int], now: str) -> None:
-    """The account is at fault no more: give back what was set aside, and search again for each
-    season or film whose last search found something and could not send it."""
-    unsent = conn.execute(
-        "SELECT kind, title_id, season_number, reason FROM engine_search_jobs"
-        " WHERE outcome = ? AND id IN (SELECT MAX(id) FROM engine_search_jobs"
-        " GROUP BY kind, title_id, season_number)",
-        (NOT_SENT,),
-    ).fetchall()
-    _give_back(conn, None, dead, now)
-    for job in unsent:
-        unit = Unit(job["kind"], job["title_id"], job["season_number"])
-        enqueue(conn, unit, job["reason"], now)
-
-
 def _lately(conn: sqlite3.Connection, dead: Sequence[int], now: str, within: timedelta) -> bool:
     """Whether the last of the grabs *dead* failed less than *within* ago (or ahead, by a clock
     set back since)."""
@@ -172,8 +163,9 @@ def _failed(conn: sqlite3.Connection, dead: Sequence[int]) -> list[sqlite3.Row]:
     return [g for g in grabs if g is not None and g["state"] == "failed"]
 
 
-def _given_back(conn: sqlite3.Connection, grab: sqlite3.Row) -> bool:
-    """Whether the grab's release was set aside once before and given back."""
+def _had_its_chance(conn: sqlite3.Connection, grab: sqlite3.Row) -> bool:
+    """Whether the grab's release was set aside before, while the account was at fault. It is not
+    now, so an article has got through since."""
     return (
         conn.execute(
             "SELECT 1 FROM engine_grabs WHERE kind = ? AND title_id = ? AND release_title = ?"

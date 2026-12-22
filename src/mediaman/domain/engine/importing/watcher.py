@@ -83,6 +83,8 @@ from mediaman.domain.engine.clients.base import (
     JobStatus,
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.decide import search_state
+from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.failures import NO_VIDEO, NOT_A_VIDEO, UNREAD_RUNTIME
 from mediaman.domain.engine.importing import cleanup
 from mediaman.domain.engine.importing.run import (
@@ -411,16 +413,20 @@ class Watcher:
         queue: dict[str, DownloadJob],
         history: dict[str, DownloadJob],
     ) -> int:
-        """Follow again each send judged lost whose job the client has after all; once something
-        replaced it, or its title was evicted, the job goes with what it fetched. Returns how many
-        are followed again."""
+        """Follow again each send judged lost whose job the client has after all. Once another
+        brought what it was for, or that is no longer wanted, the job goes with what it fetched;
+        while another is only on its way both stay. Returns how many are followed again."""
         back = 0
         for grab in late:
             tracking = grab["tracking_id"]
             job = history.get(tracking) or queue.get(tracking)
             if job is None:
                 continue
-            if not self._evicted(conn, grab) and state.take_back_grab(
+            replaced = state.replaced_by(conn, grab["id"])
+            wanted = not self._evicted(conn, grab) and _still_wanted(conn, grab["id"])
+            if wanted and replaced == "active":
+                continue
+            if wanted and state.take_back_grab(
                 conn, grab["id"], _iso(self._clock()), client_job_id=job.client_id
             ):
                 back += 1
@@ -488,7 +494,7 @@ class Watcher:
         queue = _by_tracking(jobs)
         if self._history_due(grabs, queue):
             try:
-                history = _by_tracking(client.history())
+                history = _past(client.history(), queue)
             except DownloadClientError as exc:
                 # A reply over the size cap would otherwise be fetched again every round.
                 if self._history_failed_at is None:
@@ -890,7 +896,7 @@ class Watcher:
                 return
             try:
                 queue = _by_tracking(client.queue())
-                history = _by_tracking(client.history())
+                history = _past(client.history(), queue)
             except DownloadClientError as exc:
                 logger.warning("download client history not read: %s", exc)
                 self._history_failed_at = now
@@ -1306,7 +1312,7 @@ class Watcher:
         if client is None:
             return
         try:
-            job = _by_tracking(client.history()).get(tracking)
+            job = _past(client.history(), {}).get(tracking)
         except DownloadClientError as exc:
             logger.warning("download client not read: %s", exc)
             return
@@ -1411,6 +1417,17 @@ class Watcher:
             )
             if done.outcome not in (cleanup.Outcome.REMOVED, cleanup.Outcome.ALREADY_GONE):
                 logger.warning("a file that is no video was kept: %s", done.detail)
+
+
+def _still_wanted(conn: sqlite3.Connection, grab_id: int) -> bool:
+    """Whether anything the grab was for is still to be had: a person may have stopped it."""
+    return any(
+        search_state.is_wanted(
+            conn,
+            Unit(kind, title_id, None if kind == "movie" else season),  # type: ignore[arg-type]
+        )
+        for kind, title_id, season in state.grab_units(conn, grab_id)
+    )
 
 
 def _failed_jobs(conn: sqlite3.Connection, history: Mapping[str, DownloadJob]) -> list[DownloadJob]:
@@ -1599,6 +1616,17 @@ def _speeds(
         for j in jobs
         if j.tracking_id in before and before[j.tracking_id] > j.remaining_bytes
     }
+
+
+def _past(
+    history: Sequence[DownloadJob], queue: Mapping[str, DownloadJob]
+) -> dict[str, DownloadJob]:
+    """The client's *history* by tracking id. A job sent twice, as when the first send got no
+    answer, leaves an entry of the second as a duplicate, which says nothing while the first is
+    in the *queue* or the history itself."""
+    ran = _by_tracking([j for j in history if not j.duplicate])
+    skipped = _by_tracking([j for j in history if j.duplicate])
+    return {**{t: job for t, job in skipped.items() if t not in queue}, **ran}
 
 
 def _by_tracking(jobs: list[DownloadJob]) -> dict[str, DownloadJob]:

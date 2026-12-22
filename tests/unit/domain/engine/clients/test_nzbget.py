@@ -432,6 +432,23 @@ class TestNewsServerFails:
         assert not self.ask(client, rpc, "ERROR", text, status={why: True})
 
 
+class TestRenamedAlike:
+    def told(self, client, rpc, *lines):
+        rpc.results["loadlog"] = [{"Kind": "INFO", "Text": line} for line in lines]
+        return client.renamed_alike(
+            DownloadJob("5", None, "n", JobStatus.COMPLETED, "", 1, 0, True)
+        )
+
+    def test_videos_given_one_name_are_counted(self, client, rpc):
+        lines = [f"Renamed a{n}f9.mkv to Road to X.S01.mkv" for n in range(10)]
+        srt = [f"Renamed a{n}f9.srt to Road to X.S01.srt" for n in range(12)]
+        assert self.told(client, rpc, "Unpacking x", *lines, *srt, lines[0]) == 10
+        assert rpc.params("loadlog")[0] == 5
+
+    def test_one_video_named_after_its_nzb_lost_nothing(self, client, rpc):
+        assert self.told(client, rpc, "Renamed a1f9.mkv to Film.mkv") == 0
+
+
 class TestRemove:
     def job(self, in_history):
         return DownloadJob("5", None, "n", JobStatus.QUEUED, "tv", 1, 1, in_history)

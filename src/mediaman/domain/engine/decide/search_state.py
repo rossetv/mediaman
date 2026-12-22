@@ -10,8 +10,10 @@ why, and never counts as a search. Writes commit before they return, as the stat
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
@@ -95,7 +97,13 @@ def enqueue(
         return int(row["id"])
 
 
-def _unwanted(conn: sqlite3.Connection, job: sqlite3.Row) -> str | None:
+def is_wanted(conn: sqlite3.Connection, unit: Unit) -> bool:
+    """Whether the unit is still to be searched for."""
+    job = {"kind": unit.kind, "title_id": unit.title_id, "season_number": unit.season}
+    return _unwanted(conn, job) is None
+
+
+def _unwanted(conn: sqlite3.Connection, job: sqlite3.Row | Mapping[str, Any]) -> str | None:
     """Why the job's unit is no longer to be searched for, or None while it is."""
     if job["kind"] == "movie":
         movie = conn.execute(

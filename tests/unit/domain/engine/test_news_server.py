@@ -252,19 +252,25 @@ def test_dead_uploads_of_two_titles_days_apart_are_each_blamed(world):
 
 
 @pytest.mark.parametrize("log", [False, True], ids=["names no fault", "names a fault"])
-def test_what_was_given_back_and_is_dead_again_is_blamed_unless_the_log(world, log):
+def test_what_was_given_back_blames_nothing_until_an_article_got_through_whatever_the_log(
+    world, log
+):
     world.refuses = log
     world.dies("Alpha")
     world.dies("Beta")
-    world.poll(news_server.GIVE_BACK_AFTER.total_seconds() + TIDY_SECONDS)
-    assert world.blocked() == set() and world.told()
+    for _ in range(2):
+        world.poll(news_server.GIVE_BACK_AFTER.total_seconds() + TIDY_SECONDS)
+        assert world.blocked() == set()
+        world.dies("Alpha")
+        world.dies("Beta")
+        assert world.told() and world.failures() == 0
 
+    world.send("Gamma")
+    world.gets_an_article()
     world.dies("Alpha")
-    world.dies("Beta")
 
-    assert world.told() is log
-    assert world.failures() == (0 if log else 2)
-    assert world.blocked() == {"Alpha.One", "Beta.One"}
+    assert not world.told()
+    assert world.blocked() == {"Alpha.One"} and world.failures() == 1
 
 
 def _held(world, title: str) -> int:

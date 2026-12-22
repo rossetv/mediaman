@@ -16,6 +16,7 @@ from mediaman.domain.engine.api import (
     EpisodeRef,
     Evicted,
     GrabRefused,
+    NamesNoEpisode,
     ReleaseGone,
 )
 from mediaman.domain.engine.fake import FakeEngine
@@ -570,6 +571,16 @@ def test_a_copy_the_engine_does_not_take_is_not_kept(alice, engine, monkeypatch,
     if refusal in (GrabRefused, EngineError):
         # What the search found is kept, so the same copy can be tried again.
         assert _ask(alice).status_code == 200
+
+
+def test_a_picked_pack_whose_videos_name_no_episode_says_so(alice, engine, monkeypatch):
+    def refuse(*args, **kwargs):
+        raise NamesNoEpisode("Its videos cannot be told apart")
+
+    _search(alice)
+    monkeypatch.setattr(engine, "grab", refuse)
+
+    assert "Its videos cannot be told apart. " in _ask(alice).json()["message"]
 
 
 def test_the_engine_is_read_once_however_many_copies_are_followed(alice, engine, conn, monkeypatch):

@@ -63,6 +63,17 @@ _SAME_UPLOAD_SIZE = 0.005
 _WORD_BREAK = re.compile(r"[^a-z0-9]+")
 _YEAR = re.compile(r"(19|20)\d\d")
 
+#: Why a pack is held whose videos' names, or its NZB's, say nothing of their episodes.
+UNNAMED = "The videos’ names don’t say which episode each one is"
+#: The same of one video left alone.
+UNNAMED_ONE = "The video’s name doesn’t say which episode it is"
+_ONE_NAME = "NZBGet kept 1 of the "
+#: ``LIKE`` patterns of these reasons, and of ``one_name``: a pack held for one was not at fault.
+CANNOT_TELL = (f"{UNNAMED}%", f"{UNNAMED_ONE}%", f"{_ONE_NAME}%")
+#: So many of a season's packs held so are enough: until a person removes one, no other is taken
+#: for it, as each fills the disk with videos nobody can place. Single episodes still are.
+PACKS_KEPT = 2
+
 #: The sizes of a title's unplayable releases, by the words of their names (``_upload_key``).
 BadUploads = dict[tuple[str, ...], list[int]]
 
@@ -103,15 +114,31 @@ def release_failed(
     return gave_up
 
 
-def set_aside(conn: sqlite3.Connection, grab_id: int, reason: str, *, now: str) -> bool:
+def one_name(count: int) -> str:
+    """Why a pack is held whose *count* videos NZBGet renamed to one name, each over the last."""
+    return f"{_ONE_NAME}{count} videos: it gave them all one name"
+
+
+def cannot_tell(reason: str) -> bool:
+    """Whether *reason* is one of those of ``CANNOT_TELL``."""
+    return reason.startswith(tuple(pattern[:-1] for pattern in CANNOT_TELL))
+
+
+def set_aside(
+    conn: sqlite3.Connection, grab_id: int, reason: str, *, now: str, keep: bool = False
+) -> bool:
     """Fail the grab as ours and blocklist its release for a time, with nothing counted: one the
     news server gave nothing of until it is given back (news_server), a ``SKIPPED`` one for as long
-    as one that is gone (grabber). False when the grab could not fail from where it is."""
+    as one that is gone (grabber), and one nobody can place (``CANNOT_TELL``) for good. With *keep*
+    the grab is held for the videos in its folder, its episodes free for another. False when the
+    grab could not fail from where it is."""
     grab = state.get_grab(conn, grab_id)
     if grab is None:
         return False
     entries = _blocklist_entries(conn, grab)
-    failed = state.fail_release(conn, grab_id, now, error=reason, blocklist=entries, ours=True)
+    failed = state.fail_release(
+        conn, grab_id, now, error=reason, blocklist=entries, ours=True, keep=keep
+    )
     return failed is not None
 
 
@@ -196,6 +223,8 @@ def is_blocked(
         published_at=candidate.published_at,
     ):
         return True
+    if candidate.season_pack and _packs_kept(conn, candidate.episode_ids) >= PACKS_KEPT:
+        return True
     size = candidate.size_bytes
     if not bad or not size or not candidate.parsed.release_group:
         return False
@@ -203,6 +232,18 @@ def is_blocked(
         abs(size - other) <= other * _SAME_UPLOAD_SIZE
         for other in bad.get(_upload_key(candidate.name), ())
     )
+
+
+def _packs_kept(conn: sqlite3.Connection, episode_ids: tuple[int, ...]) -> int:
+    """How many downloads of any of these episodes are held as nobody can tell their videos."""
+    marks = ", ".join("?" for _ in episode_ids)
+    like = " OR ".join("g.last_error LIKE ?" for _ in CANNOT_TELL)
+    row = conn.execute(
+        "SELECT COUNT(DISTINCT g.id) FROM engine_grabs g JOIN engine_grab_items i"
+        f" ON i.grab_id = g.id WHERE g.state = 'held' AND ({like}) AND i.episode_id IN ({marks})",
+        (*CANNOT_TELL, *episode_ids),
+    ).fetchone()
+    return int(row[0])
 
 
 def _upload_key(name: str) -> tuple[str, ...]:

@@ -50,7 +50,12 @@ from pathlib import Path
 from typing import Any
 
 from mediaman.domain.engine import failures, state
-from mediaman.domain.engine.clients.base import DownloadClient, DownloadJob, JobStatus
+from mediaman.domain.engine.clients.base import (
+    DownloadClient,
+    DownloadClientError,
+    DownloadJob,
+    JobStatus,
+)
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide.profiles import file_quality
 from mediaman.domain.engine.failures import NO_VIDEO, NOT_A_VIDEO, UNREAD_RUNTIME
@@ -64,6 +69,7 @@ from mediaman.domain.engine.importing.sample import (
 from mediaman.domain.engine.importing.select import (
     AGREES,
     SMALL_BYTES,
+    Chosen,
     Elsewhere,
     GrabMatch,
     JobTooLarge,
@@ -123,13 +129,19 @@ NOT_PLACED = "mediaman couldn’t place the video in this download"
 
 
 def is_not_placed(grab_state: str, last_error: str | None) -> bool:
-    """Whether a grab is a failed download held only so a person sees the video it keeps:
+    """Whether a grab is a finished download held only so a person sees the video it keeps:
     nothing of it is still to be downloaded or copied."""
-    return grab_state == "held" and str(last_error).startswith(NOT_PLACED)
+    reason = str(last_error)
+    return grab_state == "held" and (reason.startswith(NOT_PLACED) or failures.cannot_tell(reason))
 
 
 #: ``is_not_placed`` of a row of ``engine_grabs`` named g.
-KEPT_SQL = f"(g.state = 'held' AND COALESCE(g.last_error, '') LIKE '{NOT_PLACED}%')"
+KEPT_SQL = "(g.state = 'held' AND ({}))".format(
+    " OR ".join(
+        f"COALESCE(g.last_error, '') LIKE '{pattern}'"
+        for pattern in (f"{NOT_PLACED}%", *failures.CANNOT_TELL)
+    )
+)
 
 
 def not_placed_reason(video_bytes: int, detail: str = "") -> str:
@@ -429,9 +441,12 @@ class Importer:
         read: RuntimeReader = read_runtime,
         move: Move = transfer,
         delete: Delete = delete_tracked_files,
+        renamed_alike: Callable[[DownloadJob], int] = lambda _job: 0,
     ) -> None:
         """*next_release* grabs the next release for a season or movie whose release turned out
-        bad; without it a retry search is queued."""
+        bad; without it a retry search is queued. *renamed_alike* tells how many videos of a job
+        the download client renamed to one name."""
+        self._renamed_alike = renamed_alike
         self._connect = connect
         self._next_release = next_release
         self._request_scan = request_scan
@@ -485,11 +500,19 @@ class Importer:
         if grab.state != "importing":
             state.set_grab_state(conn, grab.grab_id, "importing", self._clock())
         try:
-            flagged = self._plan(conn, grab, local_path, unpacked=job.unpacked)
+            flagged = self._plan(conn, grab, local_path, job)
         except _Hold as hold:
             return self._held(conn, grab.grab_id, str(hold))
         except _Stop as stop:
             return self._stopped(conn, grab.grab_id, str(stop))
+        except _CannotTell as untold:
+            failed = ImportResult(Result.FAILED, grab.grab_id, str(untold), untold.flagged)
+            # Before the next release is grabbed, which may land in a folder of the same name.
+            failed = self._look_through(conn, grab, failed, local_path, unpacked=job.unpacked)
+            now, keep = self._clock(), failed.folder is not Folder.MAY_GO
+            if failures.set_aside(conn, grab.grab_id, str(untold), now=now, keep=keep):
+                failures.grab_next(conn, grab.grab_id, now=now, next_release=self._next_release)
+            return failed
         except _NothingToImport as nothing:
             failed = ImportResult(Result.FAILED, grab.grab_id, str(nothing), nothing.flagged)
             # Before the next release is grabbed, which may land in a folder of the same name.
@@ -813,10 +836,10 @@ class Importer:
     # --- planning -------------------------------------------------------------
 
     def _plan(
-        self, conn: sqlite3.Connection, grab: GrabMatch, local_path: str, *, unpacked: bool
+        self, conn: sqlite3.Connection, grab: GrabMatch, local_path: str, job: DownloadJob
     ) -> tuple[Left, ...]:
-        """Write a step for each chosen file not planned yet; returns the flagged files.
-        *unpacked* says the client unpacked the download's archives."""
+        """Write a step for each chosen file not planned yet; returns the flagged files."""
+        unpacked = job.unpacked
         live = [r for r in _steps(conn, grab.grab_id) if r["step"] != "failed"]
         planned = {r["source_path"] for r in live}
         try:
@@ -864,6 +887,8 @@ class Importer:
                 files or discs or packed >= SMALL_BYTES or not has_program(Path(local_path))
             ):
                 raise _Hold(NOT_UNPACKED)
+        if not planned and (untold := self._untold(grab, job, chosen, flagged)):
+            raise _CannotTell(untold, flagged)
         if not chosen:
             if planned:
                 left = (Reason.SAMPLE, Reason.EXTRA)
@@ -904,6 +929,37 @@ class Importer:
             plans.append((str(one.file.path), full, aside_path(full) if at_target else None, old))
         _begin_steps(conn, grab.grab_id, plans, self._clock())
         return flagged
+
+    def _untold(
+        self,
+        grab: GrabMatch,
+        job: DownloadJob,
+        chosen: Sequence[Chosen],
+        flagged: Sequence[Left],
+    ) -> str:
+        """Why nobody can tell the episode of any video of the download, for a person; empty when
+        that is not what is wrong with it. One video left of a season's pack may be any of its
+        episodes, even where only one was wanted."""
+        if grab.kind == "movie":
+            return ""
+        look = Videos([c.file for c in chosen], grab, self._read)
+        if any(look.claim(c.file) for c in chosen):
+            return ""
+        unnamed = [f for f in flagged if f.reason not in (Reason.SAMPLE, Reason.EXTRA)]
+        if (chosen and not look.is_pack) or any(f.reason is not Reason.UNPARSED for f in unnamed):
+            return ""
+        if not chosen and not unnamed:
+            return ""
+        try:
+            alike = self._renamed_alike(job)
+        except DownloadClientError as exc:
+            logger.warning("the download client's log of a job not read: %s", exc)
+            alike = 0
+        if alike > 1:
+            return failures.one_name(alike)
+        if chosen:
+            return ""
+        return failures.UNNAMED if len(unnamed) > 1 else failures.UNNAMED_ONE
 
     def _target(
         self,
@@ -1357,6 +1413,15 @@ class Importer:
 
 class _Unjudged(Exception):
     """What a download's folder holds cannot be told now."""
+
+
+class _CannotTell(Exception):
+    """Nobody can tell which episode each video of the download is, which says nothing against
+    what was posted."""
+
+    def __init__(self, reason: str, flagged: Sequence[Left]) -> None:
+        super().__init__(reason)
+        self.flagged = tuple(flagged)
 
 
 class _NothingToImport(Exception):

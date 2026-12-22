@@ -8,11 +8,13 @@ from datetime import timedelta
 import pytest
 
 from mediaman.domain.engine import failures, news_server, restart, state
+from mediaman.domain.engine.grab.grabber import FOLLOW_UP_PRIORITY, LOW_PRIORITY, PRESS_PRIORITY
 from mediaman.domain.engine.library import store
 
 from .test_runner import E01, E02, FAST, ISO, NOW, _Grabber, _Indexer, world  # noqa: F401
 
 OTHER = "Example.Show.S01.720p.HDTV.x264-OTHER"
+PAST = (NOW - timedelta(hours=1)).isoformat()
 LATER = (NOW + timedelta(minutes=5)).isoformat()
 
 
@@ -23,10 +25,17 @@ def _swap(world, *, asked: bool) -> int:  # noqa: F811
             world.conn, episode, f"e{n}.mkv", (NOW - timedelta(days=2)).isoformat(),
             quality_name="HDTV-720p",
         )  # fmt: skip
+    if asked:
+        # They pressed for another copy of an earlier download; this is what followed.
+        state.cancel_grab(world.conn, _grab(world, "dropped"), PAST, error=state.TRIED_ANOTHER)
+    return _grab(world, "swap", asked=int(asked), priority=FOLLOW_UP_PRIORITY if asked else LOW_PRIORITY)
+
+
+def _grab(world, name: str, **fields) -> int:  # noqa: F811
     return state.begin_grab(
-        world.conn, tracking_id="swap", kind="tv", title_id=world.series, guid="first",
-        release_title="Example.Show.S01.720p.HDTV.x264-FIRST", origin="upgrade", asked=int(asked),
-        now=(NOW - timedelta(hours=1)).isoformat(), episode_ids=world.episodes,
+        world.conn, tracking_id=name, kind="tv", title_id=world.series, guid=name,
+        release_title=f"Example.Show.S01.720p.HDTV.x264-{name}", origin="upgrade", now=PAST,
+        episode_ids=world.episodes, **fields,
     )  # fmt: skip
 
 
@@ -85,3 +94,29 @@ def test_a_search_that_could_send_only_some_of_its_picks_is_queued_again(world):
         "SELECT reason FROM engine_search_jobs WHERE started_at IS NULL"
     ).fetchall()
     assert [row["reason"] for row in rows] == ["backlog"]
+
+
+@pytest.mark.parametrize("ends", [_lost_in_a_restart, _set_aside, _failed])
+def test_a_copy_a_person_picked_is_followed_by_no_equal_one(world, ends):  # noqa: F811
+    _swap(world, asked=False)
+    world.conn.execute("DELETE FROM engine_grabs")
+    world.conn.commit()
+    # It may have been picked for its language: any other of its quality is not what they want.
+    ends(world, _grab(world, "picked", asked=1, priority=PRESS_PRIORITY))
+    grabber = _Grabber()
+    world.runner(world.slots(_Indexer(OTHER)), grabber, **FAST).run_next()
+    assert grabber.calls == []
+
+
+@pytest.mark.parametrize("told", [True, False], ids=["the job says so", "the job forgot"])
+def test_no_other_copy_is_fetched_once_one_was_imported(world, told):  # noqa: F811
+    _set_aside(world, _swap(world, asked=True))
+    second = _grab(world, "second", asked=1, priority=FOLLOW_UP_PRIORITY)
+    grabber = _Grabber()
+    runner = world.runner(world.slots(_Indexer(OTHER)), grabber, **FAST)
+    if told:
+        runner._replacing_jobs[1] = frozenset(world.episodes)
+    for to in ("queued", "downloading", "completed", "importing", "imported"):
+        state.set_grab_state(world.conn, second, to, (NOW + timedelta(minutes=6)).isoformat())
+    runner.run_next()
+    assert grabber.calls == []

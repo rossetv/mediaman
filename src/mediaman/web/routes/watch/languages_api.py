@@ -36,6 +36,7 @@ from mediaman.domain.engine.api import (
     EventKind,
     Evicted,
     GrabRefused,
+    NamesNoEpisode,
     QueueStatus,
     Release,
     ReleaseGone,
@@ -667,6 +668,11 @@ def get_copy(
             status=409,
             message="The indexer no longer has that copy. Nothing was asked for. Go back and look"
             " again.",
+        )
+    except NamesNoEpisode as exc:
+        _keep_found(key, everything)
+        return respond_err(
+            "refused", status=409, message=f"{exc}. Nothing was asked for; pick another."
         )
     except GrabRefused:
         _keep_found(key, everything)

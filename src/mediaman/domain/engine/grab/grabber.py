@@ -38,6 +38,7 @@ from mediaman.domain.engine.api import (
     EngineUnavailable,
     Evicted,
     GrabRefused,
+    NamesNoEpisode,
     RejectionKind,
     ReleaseGone,
 )
@@ -51,6 +52,7 @@ from mediaman.domain.engine.clients.base import (
 from mediaman.domain.engine.decide.types import Candidate, TitleContext, Unit, Verdict
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer, blocked_everywhere, fetch_first
+from mediaman.domain.engine.grab.nzb_names import names_no_episode
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.platform.db import get_db
@@ -233,6 +235,7 @@ class Grabber:
         replaces files is refused (``HeldBack``) while the allowance holds it back.
         *only_way* says nothing else brought what is missing of it.
         A grab the client could not take yet is returned too: it waits for the client.
+        A pack whose NZB lists videos nobody could tell apart is not sent (``NamesNoEpisode``).
         Raises ``Evicted``, ``GrabRefused``, ``ReleaseGone`` and ``EngineUnavailable``, the
         last as ``WaitingFull`` when too many grabs already wait for the client.
         """
@@ -250,6 +253,8 @@ class Grabber:
         ):
             if _found_gone(conn, unit, candidate):
                 raise ReleaseGone(f"{candidate.name}: {GONE}")
+            if untold := _held_untold(conn, unit, candidate):
+                raise NamesNoEpisode(untold)
             raise GrabRefused("; ".join(r.text for r in verdict.rejections))
 
         if blocked_everywhere(candidate, self._indexers, self._status):
@@ -337,6 +342,9 @@ class Grabber:
         row = state.get_grab(conn, grab_id)
         if row is not None and row["state"] == "cancelled":
             return tracking_id  # cancelled while its NZB was fetched: nothing goes out
+        if _is_pack(candidate) and names_no_episode(fetched.nzb):
+            self._leave_out(conn, grab_id, unit, candidate, failures.UNNAMED)
+            raise NamesNoEpisode(failures.UNNAMED)
         waiting = _Waiting(
             grab_id,
             tracking_id,
@@ -552,6 +560,26 @@ class Grabber:
             with state.own_transaction(conn):
                 conn.execute("DELETE FROM engine_grab_items WHERE grab_id = ?", (grab_id,))
 
+    def _leave_out(
+        self, conn: sqlite3.Connection, grab_id: int, unit: Unit, candidate: Candidate, why: str
+    ) -> None:
+        """Fail a grab before it is sent and take its release for the title no more, with nothing
+        counted against either."""
+        self._fail(conn, grab_id, why, our_fault=True, counted=False)
+        for copy in (candidate, *candidate.fallbacks):
+            state.add_blocklist(
+                conn,
+                unit.kind,
+                unit.title_id,
+                copy.name,
+                self._now(),
+                guid=copy.guid,
+                indexer_id=copy.indexer_id,
+                published_at=copy.published_at,
+                size_bytes=copy.size_bytes or None,
+                reason=why,
+            )
+
     def _remember_gone(self, conn: sqlite3.Connection, unit: Unit, copy: Candidate) -> None:
         with self._lock:
             streak = self._gone_in_a_row.setdefault(copy.indexer_id, {})
@@ -659,6 +687,19 @@ def _found_gone(conn: sqlite3.Connection, unit: Unit, candidate: Candidate) -> b
         (unit.kind, candidate.guid, GONE, SUSPECT),
     ).fetchone()
     return row is not None
+
+
+def _is_pack(candidate: Candidate) -> bool:
+    return candidate.season_pack or len(candidate.episode_ids) > 1
+
+
+def _held_untold(conn: sqlite3.Connection, unit: Unit, candidate: Candidate) -> str | None:
+    """Why the release is blocklisted, where that is that nobody could tell its videos apart."""
+    rows = conn.execute(
+        "SELECT reason FROM engine_blocklist WHERE kind = ? AND guid = ? AND reason IS NOT NULL",
+        (unit.kind, candidate.guid),
+    ).fetchall()
+    return next((str(r["reason"]) for r in rows if failures.cannot_tell(r["reason"])), None)
 
 
 def _evicted(conn: sqlite3.Connection, unit: Unit, slots: tuple[int, ...]) -> bool:

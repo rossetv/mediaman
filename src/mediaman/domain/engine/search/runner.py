@@ -290,6 +290,8 @@ class SearchRunner:
             self._rest_jobs.discard(job["id"])
             self._kept_first.discard(job["id"])
             first = self._first.pop(job["id"], None)
+        if replacing:
+            replacing -= state.imported_since(conn, unit.kind, unit.title_id, job["created_at"])
         chosen = replacing
         if job["reason"] == "retry" and not rest:
             # A restart forgets what went with a queued job; the download it follows does not.
@@ -313,8 +315,9 @@ class SearchRunner:
             return "unknown_title"
         except NoProfile:
             return "no_profile"
-        # What a person wants another copy of is replaced, whether or not the job still says so.
-        replacing |= chosen & ctx.standings.keys()
+        # What a person wants another copy of is replaced, whether or not the job still says so,
+        # and no longer once one was imported.
+        replacing |= state.another_copy_of(conn, unit.kind, unit.title_id, chosen)
         aired = aired_ids(conn, unit, now)
         if unit.kind == "movie":
             if unit.title_id not in ctx.wanted:
@@ -568,7 +571,7 @@ class SearchRunner:
             return "unknown_title"
         except NoProfile:
             return "no_profile"
-        replacing |= chosen & ctx.standings.keys()
+        replacing |= state.another_copy_of(conn, unit.kind, unit.title_id, chosen)
         if replacing:
             # A replacement is never the release the files there came from.
             there = _file_sources(conn, unit)

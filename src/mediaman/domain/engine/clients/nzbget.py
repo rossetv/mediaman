@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -62,6 +63,9 @@ _HISTORY_FIELDS = frozenset(
     }
 )
 
+#: The types of file a video of a release comes as.
+_VIDEOS = frozenset({".avi", ".m2ts", ".m4v", ".mkv", ".mov", ".mp4", ".ts", ".wmv"})
+
 #: The oldest NZBGet whose ``append`` takes the post-processing parameters.
 _MIN_MAJOR_VERSION = 16
 
@@ -85,6 +89,10 @@ _SERVER_FAILS = {
 #: How many of the log's latest entries are read. A server that fails is tried again every few
 #: seconds and says so each time.
 _LOG_ENTRIES = 200
+#: What a job's own log says of a file NZBGet renamed after it unpacked it.
+_RENAMED = re.compile(r"Renamed (?P<old>.+) to (?P<new>.+)")
+#: How many entries of a job's log are read.
+_JOB_LOG_ENTRIES = 2000
 
 
 @dataclass(frozen=True)
@@ -431,6 +439,17 @@ class NzbgetClient:
             and said.search(str(entry.get("Text"))) is not None
             for entry in self._call_list("log", [0, _LOG_ENTRIES])
         )
+
+    def renamed_alike(self, job: DownloadJob) -> int:
+        if not job.client_id.isdecimal():
+            return 0  # found on disk
+        given: dict[str, set[str]] = {}
+        for entry in self._call_list("loadlog", [int(job.client_id), 0, _JOB_LOG_ENTRIES]):
+            renamed = _RENAMED.fullmatch(str(entry.get("Text")))
+            if renamed and os.path.splitext(renamed["new"])[1].lower() in _VIDEOS:
+                given.setdefault(renamed["new"], set()).add(renamed["old"])
+        most = max(map(len, given.values()), default=0)
+        return most if most > 1 else 0
 
     def keep_history_days(self) -> int:
         return self._keep_history_days(self._config())

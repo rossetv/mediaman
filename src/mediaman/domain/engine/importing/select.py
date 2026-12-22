@@ -16,6 +16,7 @@ MediaFiles/DiskScanService.cs, Copyright (c) Team Sonarr, GPL-3.0.
 
 from __future__ import annotations
 
+import functools
 import os
 import re
 import sqlite3
@@ -461,6 +462,9 @@ class Videos:
     ) -> None:
         self.files, self._grab, self._elsewhere = files, grab, elsewhere
         self._kind: Kind = "movie" if grab.kind == "movie" else "tv"
+        release = parse_release(grab.release_title, self._kind).series
+        #: The release is a season's, whatever number of its episodes the grab is for.
+        self.is_pack = release is not None and (release.is_full_season or release.is_multi_season)
         self._read = read
         self._read_already: dict[Path, float | NotAVideo | None] = {}
         self.whole = cache(self._whole)
@@ -495,11 +499,22 @@ class Videos:
 
     def episodes(self, file: VideoFile) -> tuple[int, ...]:
         """The episodes the file is taken to hold: those its name gives, or the one episode of
-        the grab where it names none. Empty for a film's, and when that cannot be told."""
+        the grab where it names none, unless it is one of several such of a season's pack. Empty
+        for a film's, and when that cannot be told."""
         claim = self.claim(file)
-        if claim is None and len(self._grab.episodes) == 1:
+        if claim is None and len(self._grab.episodes) == 1 and not self._one_of_many():
             return (self._grab.episodes[0].id,)
         return claim if isinstance(claim, tuple) else ()
+
+    @functools.cached_property
+    def _unnamed(self) -> int:
+        """How many videos name no episode, but for those far smaller than the largest."""
+        found = {copy_name(f): f.size for f in self.files if self.claim(f) is None}
+        largest = max(found.values(), default=0)
+        return sum(size * 3 >= largest for size in found.values())
+
+    def _one_of_many(self) -> bool:
+        return self.is_pack and self._unnamed > 1
 
     def _minutes(self, file: VideoFile) -> int | None:
         """How long the film, or all the episodes the file is taken to hold, run together."""
@@ -793,7 +808,9 @@ def _grouped(
         if ids := videos.episodes(file):
             groups[ids].append(file)
         else:
-            flagged.append(Left(file, claim if isinstance(claim, Reason) else Reason.UNPARSED))
+            unread = videos.unread(file) if claim is None else None
+            why = unread if unread is Reason.NOT_A_VIDEO else Reason.UNPARSED
+            flagged.append(Left(file, claim if isinstance(claim, Reason) else why))
     if len(grab.episodes) == 1 and groups:
         # The largest names other episodes and none names this one: the job is for another.
         [fits] = groups.values()

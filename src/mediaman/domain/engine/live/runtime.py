@@ -227,6 +227,9 @@ class Runtime:
                 self._connect,
                 request_scan=scanner.request,
                 next_release=self._retry_soon,
+                renamed_alike=lambda job: (
+                    0 if (client := client_for()) is None else client.renamed_alike(job)
+                ),
             )
             workers = ImportWorkers(importer)
             watcher = Watcher(
