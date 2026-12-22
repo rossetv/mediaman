@@ -120,6 +120,10 @@ def test_email_is_promised_before_asking_only_when_on_and_after_only_when_one_wa
     assert _line("ttl_none", mail="off") == "Ready emails are off for you."
     assert promise in _line("ttl_coming")
     assert promise not in _line("ttl_coming", mailed=False)
+    # A notice kept from before may wait where no mail is sent any more.
+    assert _line("ttl_coming", mail=None) == _line("ttl_coming", mail=None, mailed=False)
+    off = _line("ttl_coming", mail="off")
+    assert promise not in off and off.endswith("Ready emails are off for you.")
     item = {**TITLES["ttl_coming"]["now"]["item"], "mine": False}
     assert _line("ttl_coming", item=item) == ""
 

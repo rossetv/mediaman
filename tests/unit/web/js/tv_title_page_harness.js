@@ -286,7 +286,7 @@ const SCENARIOS = {
   },
   // How often `now` is read: `how` names what stands, or what covers the screen.
   async reads(how) {
-    const name = { nothing: 'ttl_none', searching: 'ttl_lost' }[how] || 'ttl_coming';
+    const name = { nothing: 'ttl_none', searching: 'ttl_lost', off: 'ttl_off', starting: 'ttl_starting' }[how] || 'ttl_coming';
     const f = fixture(name);
     f.d.cast = FACES;
     const t = await titled(f);

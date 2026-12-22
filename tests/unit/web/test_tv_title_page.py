@@ -174,6 +174,8 @@ def test_the_screen_goes_by_how_the_title_stands_not_by_the_old_fields() -> None
         ("nothing", 0),
         ("coming", 12),
         ("searching", 2),
+        ("off", 2),
+        ("starting", 6),
         ("covered", 0),
         ("film", 0),
         ("hidden", 0),
@@ -183,7 +185,7 @@ def test_how_the_title_stands_is_read_only_while_it_may_change_and_is_seen(
     how: str, reads: int
 ) -> None:
     out = _run("reads", how)
-    assert out["reads"] in (reads - 1, reads) if reads else out["reads"] == 0
+    assert out["reads"] in ((reads,) if how == "starting" or not reads else (reads - 1, reads))
     # The whole title is read once: `now` alone is read again.
     assert out["whole"] == 1
     if how == "hidden":

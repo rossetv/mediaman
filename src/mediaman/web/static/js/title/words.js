@@ -216,8 +216,7 @@
   /* What is said of email: before asking, what will happen; after, only what will. */
   function mailOf(now, asked, mine) {
     if (asked && !mine) return null;
-    if (asked && now.mailed) return say(MAILED);
-    if (now.mail === 'on') return asked ? null : say(MAILED);
+    if (now.mail === 'on') return !asked || now.mailed ? say(MAILED) : null;
     if (now.mail === 'off') return say('Ready emails are off for you.', { link: { act: 'mail', text: 'Turn them on' } });
     if (now.mail === 'none') return say('', { link: { act: 'mail', text: 'Add your email to hear when it’s ready.' } });
     return null;

@@ -24,13 +24,13 @@ def test_how_often_a_title_is_read_follows_what_is_wanted_of_it() -> None:
         "ttl_soon_asked": 30000,
         "ttl_here": None,
         "ttl_none": None,
-        "ttl_off": None,
+        "ttl_off": 30000,
         "ttl_mixed": 5000,
     }
 
 
-def test_a_downloader_still_starting_is_asked_five_times_and_then_left() -> None:
-    assert _run("starting") == {"delays": [2000] * 5, "stalled": True}
+def test_a_downloader_still_starting_is_asked_five_times_and_then_slowly() -> None:
+    assert _run("starting") == {"delays": [2000] * 5 + [30000] * 3, "stalled": True}
 
 
 def test_after_a_press_it_reads_at_once_and_fast_only_for_a_minute() -> None:
@@ -57,7 +57,7 @@ def test_a_hidden_tab_and_a_closed_title_are_not_read() -> None:
 
 
 def test_a_page_shown_again_is_read_though_nothing_of_it_was_on_its_way() -> None:
-    assert _run("shownAgain") == {"idle": [None, 1], "off": [None, 1]}
+    assert _run("shownAgain") == {"idle": [None, 1], "off": [30000, 1]}
 
 
 def test_the_page_is_told_it_is_out_of_date_only_after_a_minute_unreached() -> None:

@@ -742,10 +742,9 @@
     var now = s.now;
     if (!s.data) return null;
     if (s.stale) return MOVING_MS;
-    if (now.outage === 'off') return null;
-    if (now.outage === 'starting') return s.starts < STARTING_READS ? SOON_MS : null;
+    if (now.outage === 'starting') return s.starts < STARTING_READS ? SOON_MS : WAITING_MS;
     // Nothing of it is listed while the downloader is out, wanted or not.
-    if (now.outage === 'engine' || now.outage === 'unavailable') return WAITING_MS;
+    if (now.outage === 'off' || now.outage === 'engine' || now.outage === 'unavailable') return WAITING_MS;
     var all = brought(now);
     if (!all.length) return null;
     if (Date.now() - s.pressedAt < MINUTE_MS && all.some(looking)) return SOON_MS;
