@@ -98,6 +98,15 @@
     });
   }
 
+  function checkAgain(id) {
+    var before = F.data;
+    F.reload().then(function () {
+      var mapping = F.data.mappings.filter(function (m) { return m.id === id; })[0];
+      if (mapping) F.checked(F.data !== before, mapping.local_prefix, mapping.exists);
+      list();
+    });
+  }
+
   function formHtml(client) {
     function field(label, name, placeholder) {
       return '<label class="fld"><span class="fld-lbl">' + label + '</span><input class="inp inp--mono" name="' + name +
@@ -179,7 +188,7 @@
         else if (again && again.getAttribute('aria-disabled') !== 'true') {
           again.setAttribute('aria-disabled', 'true');
           again.textContent = 'Checking…';
-          F.reload().then(function () { list(); });
+          checkAgain(Number(again.closest('.stxl-map').querySelector('[data-x]').getAttribute('data-x')));
         }
       });
       list();

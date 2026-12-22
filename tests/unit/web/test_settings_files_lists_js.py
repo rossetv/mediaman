@@ -156,5 +156,12 @@ def test_a_typed_folder_is_taken_only_once_the_server_finds_it() -> None:
     assert got["there"] == {"said": "", "chosen": "/media/films"}
 
 
+def test_checking_again_says_when_a_folder_is_still_missing() -> None:
+    assert _run("checkAgain") == {
+        "folder": ["/media/films still can’t be found"],
+        "mapping": ["/data/done still can’t be found"],
+    }
+
+
 def test_with_no_download_client_there_is_a_way_to_add_one_and_no_form() -> None:
     assert _run("pathsNoClient") == {"forms": 0, "to": "settings/clients"}

@@ -78,6 +78,14 @@
       ? F.effect.size(root.free_bytes) + ' free of ' + F.effect.size(root.total_bytes) : 'Full, ' + F.effect.size(root.total_bytes) + ' used');
   }
 
+  /* Says what a second look at a folder found; *read* is false where nothing answered. The
+     finished-download folders are checked the same way. */
+  F.checked = function (read, path, exists) {
+    if (!read) window.UIFeedback.error('mediaman didn’t answer. Try again.');
+    else if (exists) window.UIFeedback.success(path + ' is back');
+    else window.UIFeedback.error(exists === null ? 'The disk of ' + path + ' still didn’t answer' : path + ' still can’t be found');
+  };
+
   function folderRow(checked, attr, path, sub, bin) {
     return '<div class="stxf-fr"><button type="button" class="yo-pick-row" role="radio" aria-checked="' + checked + '" ' + attr + '>' +
       '<span class="yo-pick-row__text">' + F.esc(path) + (sub ? '<small>' + F.esc(sub) + '</small>' : '') + '</span>' +
@@ -264,9 +272,12 @@
       if (!again) return;
       again.disabled = true;
       again.innerHTML = '<span class="btn-spinner"></span>Checking…';
+      var before = F.data;
       F.reload().then(function () {
-        var at = F.libs.folder(F.library(id));
-        if (at && at.root && at.root.exists) window.UIFeedback.success(at.path + ' is back');
+        var entry = F.library(id);
+        if (!entry) return;
+        var at = F.libs.folder(entry);
+        if (at && at.root) F.checked(F.data !== before, at.path, at.root.exists);
         drawn.state = null;
         sync();
       });

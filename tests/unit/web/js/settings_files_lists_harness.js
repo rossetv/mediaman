@@ -388,6 +388,22 @@ const scenarios = {
       there: await add('/media/films/') };
   },
 
+  // A disk that is still away, checked again from the library's page and from the downloads'.
+  async checkAgain() {
+    const away = { id: 1, kind: 'movie', path: '/media/films', exists: false, total_bytes: null, free_bytes: null,
+      deletable: null, libraries: ['1'], titles: 0 };
+    const mapping = { id: 3, client_id: 1, client: 'NZBGet', remote_prefix: '/downloads/done', local_prefix: '/data/done', exists: false };
+    const p = await page('settings/files', { libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: 1 }],
+      roots: [away], found: [], mappings: [mapping], client: { id: 1, name: 'NZBGet' } }, {});
+    p.F.register('library', { title: () => '', draw: (v) => v.body.appendChild(p.F.folderBlock('1', false).el) });
+    await p.go('settings/files/library-1');
+    await p.press(p.top().querySelector('[data-again]'));
+    const folder = p.errors.slice();
+    await p.go('settings/files/paths');
+    await p.press(p.top().querySelector('[data-again]'));
+    return { folder, mapping: p.errors.slice(folder.length) };
+  },
+
   async pathsRemove() {
     const mapping = { id: 3, client_id: 1, client: 'NZBGet', remote_prefix: '/downloads/done', local_prefix: '/data/done', exists: true };
     const p = await page('settings/files/paths', { mappings: [mapping], client: { id: 1, name: 'NZBGet' } }, {
