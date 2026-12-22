@@ -3,10 +3,13 @@ is too busy to answer, are refused in plain words that say how long to wait."""
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from unittest.mock import patch
 
 import pytest
 
+from mediaman.domain.engine import current
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library import browse
 from mediaman.domain.library import catalog as watch_catalog
 from mediaman.domain.media_actions import deletion
@@ -100,6 +103,9 @@ def test_a_request_over_its_limit_says_how_long_to_wait(
     if name in ("_DOWNLOAD_ADMIN_LIMITER", "_DOWNLOAD_IP_LIMITER", "_REDOWNLOAD_LIMITER"):
         home, name = media_requests, name.removeprefix("_")
     monkeypatch.setattr(home, name, limiter)
+    # With downloads off a delete is refused before its limit is looked at.
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [FakeEngine(now=datetime(2026, 3, 10, tzinfo=UTC))])
     client = authed_client(app_factory(module.router, conn=conn), conn)
 
     resp = client.request(method, path, **sent)
