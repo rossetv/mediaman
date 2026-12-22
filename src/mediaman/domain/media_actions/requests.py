@@ -21,6 +21,7 @@ from typing import Literal
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth.password_hash import get_user_email, get_user_role
 from mediaman.domain.downloads import requested
+from mediaman.domain.downloads._notification_claims import STILL_LIVE, live_since
 from mediaman.domain.downloads.notifications import record_download_notification as _record_dn
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
@@ -46,7 +47,7 @@ from mediaman.domain.media_actions.seasons import (
 from mediaman.domain.setup.progress import setup_note
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.shared.audit import log_audit
-from mediaman.shared.time import now_utc
+from mediaman.shared.time import now_iso, now_utc
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.library_api import record_redownload
@@ -377,7 +378,15 @@ def finish_unread_asks(
 ) -> None:
     """Carry out, as asked, each ask a read did not see to its end: one a restart cut short, or
     one made while another's read then failed. One that cannot be yet is left for the next
-    round. With *only*, those of that title."""
+    round, until it expires: then it is closed as given up, so that its person is told. With
+    *only*, those of that title."""
+    with conn:
+        conn.execute(
+            "UPDATE download_notifications SET notified = 1, gave_up_at = ?,"
+            " gave_up_seasons = NULLIF(unread_ask, 'null'), unread_ask = NULL"
+            f" WHERE unread_ask IS NOT NULL AND notified = 0 AND NOT {STILL_LIVE}",  # nosec B608
+            (now_iso(), live_since()),
+        )
     sql = (
         "SELECT id, media_type, tmdb_id, title, username, unread_ask FROM download_notifications"
         " WHERE unread_ask IS NOT NULL AND notified = 0"

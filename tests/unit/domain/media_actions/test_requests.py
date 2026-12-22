@@ -10,6 +10,7 @@ import pytest
 
 from mediaman.domain.auth.password_hash import create_user
 from mediaman.domain.downloads.notifications import check_download_notifications
+from mediaman.domain.downloads.request_updates import send_request_updates
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     EngineUnavailable,
@@ -805,3 +806,20 @@ def test_a_second_asker_is_not_lost_when_the_first_asks_read_then_fails(
     _sync(conn)
     assert _status(fake, FILM) is TitleStatus.QUEUED
     assert _to_be_mailed(conn) == [("guest", None)]
+
+
+def test_an_ask_cut_short_long_ago_is_not_tried_and_its_person_is_told(
+    conn, users, fake, cut_short, monkeypatch
+):
+    mailer = MagicMock()
+    monkeypatch.setattr("mediaman.domain.mail.provider.load_mailer", lambda _conn, _key: mailer)
+    cut_short("tv", SHOW.tmdb_id, "Salt Road", [2, 3])
+    conn.execute("UPDATE admin_users SET email = 'guest@example.com' WHERE username = 'guest'")
+    conn.execute("UPDATE download_notifications SET created_at = '2020-01-01T12:00:00+00:00'")
+    conn.commit()
+    _sync(conn)
+    assert _status(fake, SHOW) is None
+    send_request_updates(conn, _KEY, [], now=NOW.timestamp())
+    (mail,) = mailer.send.call_args_list
+    assert mail.kwargs["to"] == "guest@example.com"
+    assert mail.kwargs["subject"].startswith("Couldn't find") and "2" in mail.kwargs["subject"]
