@@ -30,6 +30,7 @@ from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.migrate.rekey import REKEYED_KEY
 from mediaman.domain.media_actions import jobs, swap
 from mediaman.shared.audit import log_audit
+from mediaman.web.history_text import shown_detail
 from mediaman.web.repository.asked import requests_of
 
 NOW = datetime(2026, 3, 2, 12, 0, tzinfo=UTC)
@@ -1037,3 +1038,5 @@ def test_a_new_account_of_a_deleted_name_takes_over_no_swap(monkeypatch, conn, p
     assert done.step == "done"
     assert requests_of(conn, "alice") == []
     assert conn.execute("SELECT COUNT(*) FROM user_download_requests").fetchone()[0] == 0
+    [line] = conn.execute("SELECT detail FROM audit_log WHERE action = 'downloaded'").fetchone()
+    assert shown_detail("downloaded", line) == "Asked for a copy of 'Film' without Dolby Vision"
