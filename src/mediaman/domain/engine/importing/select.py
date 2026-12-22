@@ -29,6 +29,8 @@ from functools import cache
 from pathlib import Path
 
 from mediaman.domain.engine.clients.base import DownloadJob
+from mediaman.domain.engine.decide.reading import Reading, read_series, scene_season
+from mediaman.domain.engine.decide.types import Episode as ShowEpisode
 from mediaman.domain.engine.decide.whose import (
     Place,
     Says,
@@ -171,6 +173,9 @@ class GrabMatch:
     #: what tells their episodes apart.
     namesakes: tuple[Show, ...] = ()
     show: Show | None = None
+    #: The show's own title, and every episode it has, which a season said by a name is read in.
+    name: str = ""
+    show_episodes: tuple[ShowEpisode, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -293,6 +298,13 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
         "SELECT series_type FROM engine_series WHERE id = ?", (row["title_id"],)
     ).fetchone()
     others = namesakes(conn, row["title_id"])
+    name = conn.execute(f"SELECT title FROM {table} WHERE id = ?", (row["title_id"],)).fetchone()
+    listed = conn.execute(
+        "SELECT id, season_number, episode_number, absolute_number, scene_season, scene_episode,"
+        " scene_absolute FROM engine_episodes WHERE series_id = ? AND (gone_from_source_at IS NULL"
+        " OR id IN (SELECT episode_id FROM engine_grab_items WHERE grab_id = ?))",
+        (row["title_id"], grab_id),
+    ).fetchall()
     return GrabMatch(
         grab_id,
         "tv",
@@ -320,6 +332,19 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
         titles=titles,
         namesakes=others,
         show=load_show(conn, row["title_id"]) if others else None,
+        name="" if name is None else name["title"],
+        show_episodes=tuple(
+            ShowEpisode(
+                id=e["id"],
+                season=e["season_number"],
+                number=e["episode_number"],
+                absolute=e["absolute_number"],
+                scene_season=e["scene_season"],
+                scene_number=e["scene_episode"],
+                scene_absolute=e["scene_absolute"],
+            )
+            for e in listed
+        ),
     )
 
 
@@ -503,7 +528,8 @@ class Videos:
         self.claim = cache(self._claim_of)
         self.whose = cache(self._whose_of)
         self._parsed = cache(self._parse)
-        self._series = cache(lambda name: parse_series(name, grab.series_type))
+        self._reading = cache(self._read_name)
+        self._series = cache(lambda name: self._reading(name).series)
 
     def _length_of(self, path: Path) -> float | None:
         if path not in self._read_already:
@@ -599,11 +625,50 @@ class Videos:
         return runs_as(self.length(file), ours, mine, other, theirs, named=named)
 
     def _claim_of(self, file: VideoFile) -> tuple[int, ...] | Reason | None:
-        """The grab's episodes the file's name gives (see _claim); None for a film's."""
+        """The grab's episodes the file's name gives (see _claim); None for a film's.
+
+        A season said beside an anime's number is read as the search reads it, among all the
+        show's episodes."""
         if self._kind == "movie":
             return None
-        parsed = parse_series(Path(file.path.name).stem, self._grab.series_type)
-        return _claim(parsed, self._grab.episodes)
+        read = self._reading(Path(file.path.name).stem)
+        series = read.series
+        if not (
+            self._grab.series_type == "anime"
+            and read.season is not None
+            and series.absolute_episodes
+            # "105 (S02E05)" gives the season's number apart.
+            and (not series.seasons or series.episodes == series.absolute_episodes)
+        ):
+            return _claim(series, self._grab.episodes)
+        if read.unsure:
+            return self._settled(read.season)
+        ids = read.episode_ids
+        if ids and set(ids) <= {e.id for e in self._grab.episodes}:
+            return ids
+        return Reason.NOT_IN_GRAB
+
+    def _read_name(self, name: str) -> Reading:
+        return read_series(
+            parse_series(name, self._grab.series_type),
+            names=(self._grab.name,),
+            aliases=self._grab.titles,
+            episodes=self._grab.show_episodes,
+            anime=self._grab.series_type == "anime",
+        )
+
+    def _settled(self, season: int) -> tuple[int, ...] | Reason:
+        """What a file whose number says too little holds: the grab's one episode, where it is
+        of the season the name says and the download has one video to be it."""
+        episodes = self._grab.episodes
+        of_season = [e for e in episodes if scene_season(e) == season]
+        if not of_season:
+            return Reason.NOT_IN_GRAB
+        videos = [f.size for f in self.files if _named_aside(f) is None]
+        largest = max(videos, default=0)
+        if len(episodes) == 1 and sum(size * 3 >= largest for size in videos) == 1:
+            return (episodes[0].id,)
+        return Reason.AMBIGUOUS
 
     def episodes(self, file: VideoFile) -> tuple[int, ...]:
         """The episodes the file is taken to hold: those its name gives, or the one episode of

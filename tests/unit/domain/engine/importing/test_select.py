@@ -611,3 +611,76 @@ def test_a_grab_carries_every_name_of_its_title_and_how_long_each_part_of_it_run
     # A special runs any length, so the show's own says nothing of one.
     assert [(e.title, e.minutes) for e in tv.episodes] == [(None, None), ("Pilot", 90), (None, 45)]
     assert tv.titles == ("Example Show",)
+
+
+# === A season said beside a number ===
+
+
+def _anime_pack(conn, grabbed, names):
+    """What is imported of the files *names*, and why the rest are left, for a grab of the
+    places *grabbed* of a show whose numbers run through seasons of 12, 13, 12 and 12."""
+    series = store.add_series(conn, tmdb_id=2, title="Example Show", now=NOW, series_type="anime")
+    places = [(s, n) for s, size in enumerate((12, 13, 12, 12), 1) for n in range(1, size + 1)]
+    ids = {
+        place: store.add_episode(conn, series, *place, absolute_number=count, runtime_minutes=45)
+        for count, place in enumerate(places, 1)
+    }
+    state.begin_grab(
+        conn,
+        tracking_id="t1",
+        kind="tv",
+        title_id=series,
+        release_title="[Grp] Example Show",
+        origin="press",
+        now=NOW,
+        episode_ids=[ids[place] for place in grabbed],
+    )
+    files = [_file(f"[Grp] {name} [1080p].mkv") for name in names]
+    selection = select_files(files, select.find_grab(conn, _job("t1")), read=_reader({}))
+    at = {episode: place for place, episode in ids.items()}
+    named = dict(zip((f.relative for f in files), names, strict=True))
+    return (
+        {named[c.file.relative]: [at[e] for e in c.episode_ids] for c in selection.chosen},
+        {named[f.file.relative]: f.reason for f in selection.flagged},
+    )
+
+
+@pytest.mark.parametrize(
+    ("grabbed", "name"),
+    [
+        ((2, 13), "Example Show II - 13"),
+        ((4, 5), "Example Show IV - Arc - 05"),
+        ((2, 5), "Example Show Season 2 - 05"),
+        ((2, 5), "Example Show 2nd Season - 05"),
+        # A part's number says too little, and the grab of one episode settles it.
+        ((2, 9), "Example Show 2nd Season Part 2 - 02"),
+    ],
+)
+def test_a_file_is_read_within_the_season_it_says(conn, grabbed, name) -> None:
+    assert _anime_pack(conn, [grabbed], [name]) == ({name: [grabbed]}, {})
+
+
+def test_each_file_of_a_seasons_pack_is_read_within_the_season_it_says(conn) -> None:
+    season = [(2, n) for n in range(1, 14)]
+    names = ["Example Show II - 05", "Example Show 2nd Season - 13", "Example Show - 14"]
+    chosen, _ = _anime_pack(conn, season, names)
+    assert chosen == {names[0]: [(2, 5)], names[1]: [(2, 13)], names[2]: [(2, 2)]}
+
+
+@pytest.mark.parametrize(
+    ("grabbed", "name"),
+    [
+        ((2, 13), "Example Show III - 13"),
+        ((2, 13), "Example Show II - 12"),
+        ((2, 1), "Example Show II - 13"),
+        ((1, 2), "Example Show II Part 2 - 02"),
+    ],
+)
+def test_a_file_that_says_another_episode_or_season_is_refused(conn, grabbed, name) -> None:
+    assert _anime_pack(conn, [grabbed], [name]) == ({}, {name: Reason.NOT_IN_GRAB})
+
+
+@pytest.mark.parametrize("grabbed", [[(2, 2)], [(2, 1), (2, 2)]])
+def test_a_number_that_says_too_little_is_never_guessed_among_files(conn, grabbed) -> None:
+    names = ["Example Show 2nd Season Part 2 - 01", "Example Show 2nd Season Part 2 - 02"]
+    assert _anime_pack(conn, grabbed, names) == ({}, dict.fromkeys(names, Reason.AMBIGUOUS))
