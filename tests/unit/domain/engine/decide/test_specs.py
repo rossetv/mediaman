@@ -270,6 +270,12 @@ def test_a_movie_a_year_off_is_taken_only_when_it_was_released_then_and_has_no_n
     assert _judge(f"The.Lord.of.Things.{year}.1080p.BluRay.x264-GRP", ctx).accepted is taken
 
 
+@pytest.mark.parametrize(("imdb", "taken"), [("tt0123456", True), ("tt7654321", False)])
+def test_a_movie_a_year_off_is_taken_when_its_name_carries_the_films_id(imdb, taken) -> None:
+    name = f"The.Lord.of.Things.2015.{{imdb-{imdb}}}.1080p.BluRay.x264-GRP"
+    assert _judge(name, _movie()).accepted is taken
+
+
 def test_a_movie_with_its_file_at_the_cutoff_is_not_taken_again() -> None:
     ctx = _movie(standings={7: Standing(q.BLURAY_1080P)})
     verdict = _judge("The.Lord.of.Things.2014.1080p.BluRay.x264-GRP", ctx)

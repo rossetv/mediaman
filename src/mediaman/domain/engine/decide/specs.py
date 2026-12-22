@@ -21,7 +21,7 @@ import re
 
 from mediaman.domain.engine.api import RejectionKind
 from mediaman.domain.engine.decide.types import Candidate, Reason, Refusal, TitleContext, Verdict
-from mediaman.domain.engine.release.parse_movie import normalise_title
+from mediaman.domain.engine.release.parse_movie import ParsedMovie, normalise_title
 from mediaman.domain.engine.release.parse_tv import normalize_title
 from mediaman.domain.engine.release.parsed import unfit_after
 from mediaman.domain.engine.release.profile import PREFERRED_LANGUAGE_SCORE, QualityProfile
@@ -139,6 +139,7 @@ def _title_matches(candidate: Candidate, ctx: TitleContext) -> bool:
         year >= _EARLIEST_YEAR
         and ctx.year
         and not year_fits(year, ctx.year, ctx.release_years, ctx.namesake_years)
+        and not (parsed.movie is not None and _names_the_film(parsed.movie, ctx))
     ):
         return False
     known = {normalise(n) for n in (*ctx.names, *ctx.aliases)} - {""}
@@ -147,6 +148,14 @@ def _title_matches(candidate: Candidate, ctx: TitleContext) -> bool:
     if year >= _EARLIEST_YEAR:
         offered |= {t + str(year) for t in offered}
     return bool(known & offered)
+
+
+def _names_the_film(parsed: ParsedMovie, ctx: TitleContext) -> bool:
+    """Whether the release's name carries one of the film's own ids."""
+    imdb = _imdb_number(parsed.imdb_id)
+    return (parsed.tmdb_id != 0 and parsed.tmdb_id == ctx.tmdb_id) or (
+        imdb is not None and imdb == _imdb_number(ctx.imdb_id)
+    )
 
 
 def _ids_agree(candidate: Candidate, ctx: TitleContext) -> bool | None:

@@ -778,3 +778,10 @@ def test_a_post_goes_to_the_film_of_its_own_year_before_one_a_year_off(world):
     feed = _Indexer(_item(FILM.replace("2014", "2015"), 0, categories=(2040,)))
     assert world.loop(world.indexers(feed)).poll() == 1
     assert [g["title_id"] for g in world.grabs()] == [newer]
+
+
+def test_a_film_posted_a_year_off_with_its_id_in_the_name_is_grabbed(world):
+    feed = _Indexer(
+        _item("Example.Film.2015.{tmdb-902}.1080p.BluRay.x264-GRP", 0, categories=(2040,))
+    )
+    assert world.loop(world.indexers(feed)).poll() == 1

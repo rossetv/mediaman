@@ -260,3 +260,17 @@ def test_a_movie_knows_its_release_years_and_the_years_of_its_namesakes(conn):
     assert known() == ({2014, 2015}, {2015})
     film(4, "Example Film", None)
     assert known() == ({2014, 2015}, None)
+
+
+def test_a_film_with_a_file_is_not_judged_a_year_off(conn):
+    film = store.add_movie(
+        conn,
+        tmdb_id=1,
+        title="Example Film",
+        now=ISO,
+        year=2014,
+        profile_id=_profile(conn, "movie"),
+    )
+    conn.execute("UPDATE engine_movies SET release_years = '2014,2015'")
+    store.add_movie_file(conn, film, "film.mkv", ISO, quality_name="HDTV-720p")
+    assert load_context(conn, Unit("movie", film), NOW).release_years == frozenset()

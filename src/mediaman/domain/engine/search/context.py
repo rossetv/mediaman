@@ -174,7 +174,11 @@ def _movie(conn: sqlite3.Connection, unit: Unit) -> TitleContext:
     ).fetchone()
     return replace(
         base,
-        release_years=release_years(movie["release_years"]),
+        # A release a year off can be another film of the name that the library does not
+        # hold: no file is worth replacing on that.
+        release_years=release_years(movie["release_years"])
+        if movie["file_id"] is None
+        else frozenset(),
         namesake_years=_namesake_years(conn, movie, base),
         wanted=frozenset({slot}) if movie["monitored"] and not evicted else frozenset(),
         evicted=frozenset({slot}) if evicted else frozenset(),
