@@ -1,0 +1,3730 @@
+{
+ "titles": {
+  "ttl_none": {
+   "d": {
+    "ref": "tmdb-movie-501",
+    "kind": "movie",
+    "in_library": false,
+    "library_ref": null,
+    "tmdb_ref": "tmdb-movie-501",
+    "title": "Quarry",
+    "year": 2026,
+    "runtime_min": 104,
+    "play": null,
+    "kept_place": null,
+    "seasons": [],
+    "more_seasons": [],
+    "seasons_request": null,
+    "download": {
+     "answered": true,
+     "notify": false,
+     "mail": "on",
+     "service": "radarr",
+     "tmdb_id": 501,
+     "request": {
+      "url": "/api/search/download",
+      "body": {
+       "media_type": "movie",
+       "tmdb_id": 501,
+       "title": "Quarry"
+      }
+     }
+    },
+    "tmdb_configured": true
+   },
+   "now": {
+    "ok": true,
+    "library_ref": null,
+    "tracked": false,
+    "setup": "",
+    "outage": null,
+    "mail": "on",
+    "mailed": false,
+    "item": null,
+    "copy": null,
+    "evicted": null,
+    "seasons": []
+   }
+  },
+  "ttl_none_show": {
+   "d": {
+    "ref": "tmdb-tv-601",
+    "kind": "show",
+    "in_library": false,
+    "library_ref": null,
+    "tmdb_ref": "tmdb-tv-601",
+    "title": "Harbour Lights",
+    "year": 2026,
+    "runtime_min": null,
+    "play": null,
+    "kept_place": null,
+    "seasons": [],
+    "more_seasons": [
+     {
+      "number": 1,
+      "name": "Season 1",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 2,
+      "name": "Season 2",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 3,
+      "name": "Season 3",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     }
+    ],
+    "seasons_request": {
+     "url": "/api/search/download",
+     "body": {
+      "media_type": "tv",
+      "tmdb_id": 601,
+      "title": "Harbour Lights"
+     }
+    },
+    "download": {
+     "answered": true,
+     "notify": false,
+     "mail": "on",
+     "service": "sonarr",
+     "tmdb_id": 601,
+     "request": {
+      "url": "/api/search/download",
+      "body": {
+       "media_type": "tv",
+       "tmdb_id": 601,
+       "title": "Harbour Lights"
+      }
+     }
+    },
+    "tmdb_configured": true
+   },
+   "now": {
+    "ok": true,
+    "library_ref": null,
+    "tracked": false,
+    "setup": "",
+    "outage": null,
+    "mail": "on",
+    "mailed": false,
+    "item": null,
+    "copy": null,
+    "evicted": null,
+    "seasons": [
+     {
+      "number": 1,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": null,
+      "out": null,
+      "all": null,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 2,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": null,
+      "out": null,
+      "all": null,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 3,
+      "status": "not_out",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": null,
+      "out": null,
+      "all": null,
+      "stopped": 0,
+      "airs": "2027-03-14",
+      "evicted": null,
+      "part": null,
+      "coming": []
+     }
+    ]
+   }
+  },
+  "ttl_coming": {
+   "d": {
+    "ref": "tmdb-movie-501",
+    "kind": "movie",
+    "in_library": false,
+    "library_ref": null,
+    "tmdb_ref": "tmdb-movie-501",
+    "title": "Quarry",
+    "year": 2026,
+    "runtime_min": 104,
+    "play": null,
+    "kept_place": null,
+    "seasons": [],
+    "more_seasons": [],
+    "seasons_request": null,
+    "download": {
+     "answered": true,
+     "notify": false,
+     "mail": "on",
+     "service": "radarr",
+     "tmdb_id": 501,
+     "request": {
+      "url": "/api/search/download",
+      "body": {
+       "media_type": "movie",
+       "tmdb_id": 501,
+       "title": "Quarry"
+      }
+     }
+    },
+    "tmdb_configured": true
+   },
+   "now": {
+    "ok": true,
+    "library_ref": null,
+    "tracked": true,
+    "setup": "",
+    "outage": null,
+    "mail": "on",
+    "mailed": true,
+    "item": {
+     "key": "movie-501",
+     "group": "way",
+     "state": "downloading",
+     "kind": "movie",
+     "title": "Quarry",
+     "href": "/movie/quarry-501",
+     "poster_url": "/api/poster/501?w=120",
+     "percent": 34,
+     "minutes": 12,
+     "season": null,
+     "episode": null,
+     "ready": 0,
+     "of": 0,
+     "play": null,
+     "looking": false,
+     "told": null,
+     "mine": true,
+     "can": [
+      "stop"
+     ]
+    },
+    "copy": null,
+    "evicted": null,
+    "seasons": []
+   }
+  },
+  "ttl_coming_show": {
+   "d": {
+    "ref": "tmdb-tv-601",
+    "kind": "show",
+    "in_library": false,
+    "library_ref": null,
+    "tmdb_ref": "tmdb-tv-601",
+    "title": "Harbour Lights",
+    "year": 2026,
+    "runtime_min": null,
+    "play": null,
+    "kept_place": null,
+    "seasons": [],
+    "more_seasons": [
+     {
+      "number": 1,
+      "name": "Season 1",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 2,
+      "name": "Season 2",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     }
+    ],
+    "seasons_request": {
+     "url": "/api/search/download",
+     "body": {
+      "media_type": "tv",
+      "tmdb_id": 601,
+      "title": "Harbour Lights"
+     }
+    },
+    "download": {
+     "answered": true,
+     "notify": false,
+     "mail": "on",
+     "service": "sonarr",
+     "tmdb_id": 601,
+     "request": {
+      "url": "/api/search/download",
+      "body": {
+       "media_type": "tv",
+       "tmdb_id": 601,
+       "title": "Harbour Lights"
+      }
+     }
+    },
+    "tmdb_configured": true
+   },
+   "now": {
+    "ok": true,
+    "library_ref": null,
+    "tracked": true,
+    "setup": "",
+    "outage": null,
+    "mail": "on",
+    "mailed": true,
+    "item": {
+     "key": "tv-601",
+     "group": "way",
+     "state": "downloading",
+     "kind": "show",
+     "title": "Harbour Lights",
+     "href": "/show/harbour-lights-1234",
+     "poster_url": "/api/poster/501?w=120",
+     "percent": 34,
+     "minutes": 12,
+     "season": 1,
+     "episode": null,
+     "ready": 0,
+     "of": 8,
+     "play": null,
+     "looking": false,
+     "told": null,
+     "mine": true,
+     "can": [
+      "stop"
+     ]
+    },
+    "copy": null,
+    "evicted": null,
+    "seasons": [
+     {
+      "number": 1,
+      "status": "downloading",
+      "asked": true,
+      "askable": false,
+      "refusal": null,
+      "have": 0,
+      "out": 8,
+      "all": 8,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": {
+       "state": "downloading",
+       "percent": 34,
+       "minutes": 12,
+       "looking": false,
+       "told": null,
+       "day": null,
+       "stuck": null
+      },
+      "coming": []
+     },
+     {
+      "number": 2,
+      "status": "queued",
+      "asked": true,
+      "askable": false,
+      "refusal": null,
+      "have": 0,
+      "out": 8,
+      "all": 8,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": {
+       "state": "queued",
+       "percent": null,
+       "minutes": null,
+       "looking": false,
+       "told": null,
+       "day": null,
+       "stuck": null
+      },
+      "coming": []
+     }
+    ]
+   }
+  },
+  "ttl_here": {
+   "d": {
+    "ref": "movie-501",
+    "kind": "movie",
+    "in_library": true,
+    "library_ref": "movie-501",
+    "tmdb_ref": "tmdb-movie-501",
+    "title": "Quarry",
+    "year": 2026,
+    "runtime_min": 104,
+    "play": {
+     "label": "Play",
+     "href": "/watch/play/501",
+     "progress_pct": null,
+     "minutes_left": null
+    },
+    "kept_place": null,
+    "seasons": [],
+    "more_seasons": [],
+    "seasons_request": null,
+    "download": null,
+    "tmdb_configured": true
+   },
+   "now": {
+    "ok": true,
+    "library_ref": "movie-501",
+    "tracked": true,
+    "setup": "",
+    "outage": null,
+    "mail": "on",
+    "mailed": false,
+    "item": null,
+    "copy": null,
+    "evicted": null,
+    "seasons": []
+   }
+  },
+  "ttl_here_show": {
+   "d": {
+    "ref": "show-1234",
+    "kind": "show",
+    "in_library": true,
+    "library_ref": "show-1234",
+    "tmdb_ref": "tmdb-tv-601",
+    "title": "Harbour Lights",
+    "year": 2026,
+    "runtime_min": null,
+    "play": {
+     "label": "Play S1 E2",
+     "href": "/watch/play/5512",
+     "progress_pct": null,
+     "minutes_left": null
+    },
+    "kept_place": null,
+    "seasons": [
+     {
+      "number": 1,
+      "name": "Season 1",
+      "episode_count": 8,
+      "in_library": true,
+      "selected": false,
+      "key": "4401",
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 2,
+      "name": "Season 2",
+      "episode_count": 8,
+      "in_library": true,
+      "selected": false,
+      "key": "4402",
+      "watched": false,
+      "summary": "",
+      "year": null
+     }
+    ],
+    "more_seasons": [],
+    "seasons_request": {
+     "url": "/api/search/download",
+     "body": {
+      "media_type": "tv",
+      "tmdb_id": 601,
+      "title": "Harbour Lights"
+     }
+    },
+    "download": null,
+    "tmdb_configured": true
+   },
+   "now": {
+    "ok": true,
+    "library_ref": "show-1234",
+    "tracked": true,
+    "setup": "",
+    "outage": null,
+    "mail": "on",
+    "mailed": false,
+    "item": null,
+    "copy": null,
+    "evicted": null,
+    "seasons": [
+     {
+      "number": 1,
+      "status": "held",
+      "asked": true,
+      "askable": false,
+      "refusal": null,
+      "have": 8,
+      "out": 8,
+      "all": 8,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 2,
+      "status": "held",
+      "asked": true,
+      "askable": false,
+      "refusal": null,
+      "have": 8,
+      "out": 8,
+      "all": 8,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     }
+    ]
+   }
+  },
+  "ttl_evicted": {
+   "d": {
+    "ref": "tmdb-movie-501",
+    "kind": "movie",
+    "in_library": false,
+    "library_ref": null,
+    "tmdb_ref": "tmdb-movie-501",
+    "title": "Quarry",
+    "year": 2026,
+    "runtime_min": 104,
+    "play": null,
+    "kept_place": null,
+    "seasons": [],
+    "more_seasons": [],
+    "seasons_request": null,
+    "download": {
+     "answered": true,
+     "notify": false,
+     "mail": "on",
+     "service": "radarr",
+     "tmdb_id": 501,
+     "request": {
+      "url": "/api/search/download",
+      "body": {
+       "media_type": "movie",
+       "tmdb_id": 501,
+       "title": "Quarry"
+      }
+     }
+    },
+    "tmdb_configured": true
+   },
+   "now": {
+    "ok": true,
+    "library_ref": null,
+    "tracked": false,
+    "setup": "",
+    "outage": null,
+    "mail": "on",
+    "mailed": false,
+    "item": null,
+    "copy": null,
+    "evicted": {
+     "said": "Evicted yesterday to make room for Saltmarsh.",
+     "kept_place": 2520,
+     "request": {
+      "url": "/api/media/redownload",
+      "body": {
+       "title": "Quarry",
+       "tmdb_id": 501
+      }
+     }
+    },
+    "seasons": []
+   }
+  },
+  "ttl_soon": {
+   "d": {
+    "ref": "tmdb-movie-501",
+    "kind": "movie",
+    "in_library": false,
+    "library_ref": null,
+    "tmdb_ref": "tmdb-movie-501",
+    "title": "Quarry",
+    "year": 2027,
+    "runtime_min": 104,
+    "play": null,
+    "kept_place": null,
+    "seasons": [],
+    "more_seasons": [],
+    "seasons_request": null,
+    "download": {
+     "answered": true,
+     "notify": false,
+     "mail": "on",
+     "service": "radarr",
+     "tmdb_id": 501,
+     "request": {
+      "url": "/api/search/download",
+      "body": {
+       "media_type": "movie",
+       "tmdb_id": 501,
+       "title": "Quarry"
+      }
+     }
+    },
+    "tmdb_configured": true
+   },
+   "now": {
+    "ok": true,
+    "library_ref": null,
+    "tracked": false,
+    "setup": "",
+    "outage": null,
+    "mail": "on",
+    "mailed": false,
+    "item": null,
+    "copy": null,
+    "evicted": null,
+    "seasons": []
+   }
+  },
+  "ttl_soon_asked": {
+   "d": {
+    "ref": "tmdb-movie-501",
+    "kind": "movie",
+    "in_library": false,
+    "library_ref": null,
+    "tmdb_ref": "tmdb-movie-501",
+    "title": "Quarry",
+    "year": 2026,
+    "runtime_min": 104,
+    "play": null,
+    "kept_place": null,
+    "seasons": [],
+    "more_seasons": [],
+    "seasons_request": null,
+    "download": {
+     "answered": true,
+     "notify": false,
+     "mail": "on",
+     "service": "radarr",
+     "tmdb_id": 501,
+     "request": {
+      "url": "/api/search/download",
+      "body": {
+       "media_type": "movie",
+       "tmdb_id": 501,
+       "title": "Quarry"
+      }
+     }
+    },
+    "tmdb_configured": true
+   },
+   "now": {
+    "ok": true,
+    "library_ref": null,
+    "tracked": true,
+    "setup": "",
+    "outage": null,
+    "mail": "on",
+    "mailed": true,
+    "item": {
+     "key": "movie-501",
+     "group": "coming",
+     "state": "coming",
+     "kind": "movie",
+     "title": "Quarry",
+     "href": "/movie/quarry-501",
+     "poster_url": "/api/poster/501?w=120",
+     "percent": null,
+     "minutes": null,
+     "season": null,
+     "episode": null,
+     "ready": 0,
+     "of": 0,
+     "play": null,
+     "looking": false,
+     "told": null,
+     "mine": true,
+     "can": [
+      "stop"
+     ],
+     "day": "2027-03-14"
+    },
+    "copy": null,
+    "evicted": null,
+    "seasons": []
+   }
+  },
+  "ttl_lost": {
+   "d": {
+    "ref": "tmdb-movie-501",
+    "kind": "movie",
+    "in_library": false,
+    "library_ref": null,
+    "tmdb_ref": "tmdb-movie-501",
+    "title": "Quarry",
+    "year": 2026,
+    "runtime_min": 104,
+    "play": null,
+    "kept_place": null,
+    "seasons": [],
+    "more_seasons": [],
+    "seasons_request": null,
+    "download": {
+     "answered": true,
+     "notify": false,
+     "mail": "on",
+     "service": "radarr",
+     "tmdb_id": 501,
+     "request": {
+      "url": "/api/search/download",
+      "body": {
+       "media_type": "movie",
+       "tmdb_id": 501,
+       "title": "Quarry"
+      }
+     }
+    },
+    "tmdb_configured": true
+   },
+   "now": {
+    "ok": true,
+    "library_ref": null,
+    "tracked": true,
+    "setup": "",
+    "outage": null,
+    "mail": "on",
+    "mailed": true,
+    "item": {
+     "key": "movie-501",
+     "group": "looking",
+     "state": "searching",
+     "kind": "movie",
+     "title": "Quarry",
+     "href": "/movie/quarry-501",
+     "poster_url": "/api/poster/501?w=120",
+     "percent": null,
+     "minutes": null,
+     "season": null,
+     "episode": null,
+     "ready": 0,
+     "of": 0,
+     "play": null,
+     "looking": false,
+     "told": "none_taken",
+     "mine": true,
+     "can": [
+      "look",
+      "stop"
+     ],
+     "since": "2026-12-19T08:00:00+00:00",
+     "last_look": "2026-12-22T14:40:00+00:00",
+     "next_look": "2026-12-22T18:40:00+00:00",
+     "seen": {
+      "n": 14,
+      "why": "rules"
+     }
+    },
+    "copy": null,
+    "evicted": null,
+    "seasons": []
+   }
+  },
+  "ttl_stuck": {
+   "d": {
+    "ref": "tmdb-movie-501",
+    "kind": "movie",
+    "in_library": false,
+    "library_ref": null,
+    "tmdb_ref": "tmdb-movie-501",
+    "title": "Quarry",
+    "year": 2026,
+    "runtime_min": 104,
+    "play": null,
+    "kept_place": null,
+    "seasons": [],
+    "more_seasons": [],
+    "seasons_request": null,
+    "download": {
+     "answered": true,
+     "notify": false,
+     "mail": "on",
+     "service": "radarr",
+     "tmdb_id": 501,
+     "request": {
+      "url": "/api/search/download",
+      "body": {
+       "media_type": "movie",
+       "tmdb_id": 501,
+       "title": "Quarry"
+      }
+     }
+    },
+    "tmdb_configured": true
+   },
+   "now": {
+    "ok": true,
+    "library_ref": null,
+    "tracked": true,
+    "setup": "",
+    "outage": null,
+    "mail": "on",
+    "mailed": true,
+    "item": {
+     "key": "movie-501",
+     "group": "needs",
+     "state": "needs_attention",
+     "kind": "movie",
+     "title": "Quarry",
+     "href": "/movie/quarry-501",
+     "poster_url": "/api/poster/501?w=120",
+     "percent": 62,
+     "minutes": null,
+     "season": null,
+     "episode": null,
+     "ready": 0,
+     "of": 0,
+     "play": null,
+     "looking": false,
+     "told": null,
+     "mine": true,
+     "can": [
+      "another",
+      "stop"
+     ],
+     "stuck": "other",
+     "why": "The download is password protected"
+    },
+    "copy": null,
+    "evicted": null,
+    "seasons": []
+   }
+  },
+  "ttl_room": {
+   "d": {
+    "ref": "tmdb-movie-501",
+    "kind": "movie",
+    "in_library": false,
+    "library_ref": null,
+    "tmdb_ref": "tmdb-movie-501",
+    "title": "Quarry",
+    "year": 2026,
+    "runtime_min": 104,
+    "play": null,
+    "kept_place": null,
+    "seasons": [],
+    "more_seasons": [],
+    "seasons_request": null,
+    "download": {
+     "answered": true,
+     "notify": false,
+     "mail": "on",
+     "service": "radarr",
+     "tmdb_id": 501,
+     "request": {
+      "url": "/api/search/download",
+      "body": {
+       "media_type": "movie",
+       "tmdb_id": 501,
+       "title": "Quarry"
+      }
+     }
+    },
+    "tmdb_configured": true
+   },
+   "now": {
+    "ok": true,
+    "library_ref": null,
+    "tracked": true,
+    "setup": "",
+    "outage": null,
+    "mail": "on",
+    "mailed": true,
+    "item": {
+     "key": "movie-501",
+     "group": "way",
+     "state": "waiting_for_space",
+     "kind": "movie",
+     "title": "Quarry",
+     "href": "/movie/quarry-501",
+     "poster_url": "/api/poster/501?w=120",
+     "percent": null,
+     "minutes": null,
+     "season": null,
+     "episode": null,
+     "ready": 0,
+     "of": 0,
+     "play": null,
+     "looking": false,
+     "told": null,
+     "mine": true,
+     "can": [
+      "stop"
+     ],
+     "room": {
+      "disk": "Films",
+      "need": 25769803776,
+      "togo": 8589934592,
+      "share": 40,
+      "said": null
+     }
+    },
+    "copy": null,
+    "evicted": null,
+    "seasons": []
+   }
+  },
+  "ttl_mixed": {
+   "d": {
+    "ref": "show-1234",
+    "kind": "show",
+    "in_library": true,
+    "library_ref": "show-1234",
+    "tmdb_ref": "tmdb-tv-601",
+    "title": "Harbour Lights",
+    "year": 2026,
+    "runtime_min": null,
+    "play": {
+     "label": "Play S2 E1",
+     "href": "/watch/play/5521",
+     "progress_pct": null,
+     "minutes_left": null
+    },
+    "kept_place": null,
+    "seasons": [
+     {
+      "number": 2,
+      "name": "Season 2",
+      "episode_count": 8,
+      "in_library": true,
+      "selected": false,
+      "key": "4402",
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 3,
+      "name": "Season 3",
+      "episode_count": 8,
+      "in_library": true,
+      "selected": false,
+      "key": "4403",
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 13,
+      "name": "Season 13",
+      "episode_count": 8,
+      "in_library": true,
+      "selected": false,
+      "key": "4413",
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 17,
+      "name": "Season 17",
+      "episode_count": 8,
+      "in_library": true,
+      "selected": false,
+      "key": "4417",
+      "watched": false,
+      "summary": "",
+      "year": null
+     }
+    ],
+    "more_seasons": [
+     {
+      "number": 0,
+      "name": "Specials",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 1,
+      "name": "Season 1",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 4,
+      "name": "Season 4",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 5,
+      "name": "Season 5",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 6,
+      "name": "Season 6",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 7,
+      "name": "Season 7",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 8,
+      "name": "Season 8",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 9,
+      "name": "Season 9",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 10,
+      "name": "Season 10",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 11,
+      "name": "Season 11",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 12,
+      "name": "Season 12",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 14,
+      "name": "Season 14",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 15,
+      "name": "Season 15",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 16,
+      "name": "Season 16",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     }
+    ],
+    "seasons_request": {
+     "url": "/api/search/download",
+     "body": {
+      "media_type": "tv",
+      "tmdb_id": 601,
+      "title": "Harbour Lights"
+     }
+    },
+    "download": null,
+    "tmdb_configured": true
+   },
+   "now": {
+    "ok": true,
+    "library_ref": "show-1234",
+    "tracked": true,
+    "setup": "",
+    "outage": null,
+    "mail": "on",
+    "mailed": true,
+    "item": {
+     "key": "tv-601",
+     "group": "way",
+     "state": "downloading",
+     "kind": "show",
+     "title": "Harbour Lights",
+     "href": "/show/harbour-lights-1234",
+     "poster_url": "/api/poster/501?w=120",
+     "percent": 71,
+     "minutes": 4,
+     "season": 3,
+     "episode": 7,
+     "ready": 0,
+     "of": 0,
+     "play": null,
+     "looking": false,
+     "told": null,
+     "mine": true,
+     "can": [
+      "stop"
+     ]
+    },
+    "copy": null,
+    "evicted": null,
+    "seasons": [
+     {
+      "number": 0,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 2,
+      "all": 2,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 1,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 8,
+      "all": 8,
+      "stopped": 0,
+      "airs": null,
+      "evicted": {
+       "said": "Evicted yesterday to make room for Saltmarsh."
+      },
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 2,
+      "status": "held",
+      "asked": true,
+      "askable": false,
+      "refusal": null,
+      "have": 8,
+      "out": 8,
+      "all": 8,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 3,
+      "status": "partly_held",
+      "asked": true,
+      "askable": false,
+      "refusal": null,
+      "have": 6,
+      "out": 8,
+      "all": 10,
+      "stopped": 0,
+      "airs": "2027-01-02",
+      "evicted": null,
+      "part": {
+       "state": "downloading",
+       "percent": 71,
+       "minutes": 4,
+       "looking": false,
+       "told": null,
+       "day": null,
+       "stuck": null
+      },
+      "coming": [
+       {
+        "n": 7,
+        "percent": 71
+       }
+      ]
+     },
+     {
+      "number": 4,
+      "status": "downloading",
+      "asked": true,
+      "askable": false,
+      "refusal": null,
+      "have": 0,
+      "out": 8,
+      "all": 8,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": {
+       "state": "downloading",
+       "percent": 34,
+       "minutes": 12,
+       "looking": false,
+       "told": null,
+       "day": null,
+       "stuck": null
+      },
+      "coming": []
+     },
+     {
+      "number": 5,
+      "status": "asked",
+      "asked": true,
+      "askable": false,
+      "refusal": null,
+      "have": 0,
+      "out": 8,
+      "all": 8,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": {
+       "state": "searching",
+       "percent": null,
+       "minutes": null,
+       "looking": false,
+       "told": "none_taken",
+       "day": null,
+       "stuck": null,
+       "last_look": "2026-12-22T14:40:00+00:00",
+       "next_look": "2026-12-22T18:40:00+00:00",
+       "seen": {
+        "n": 14,
+        "why": "rules"
+       }
+      },
+      "coming": []
+     },
+     {
+      "number": 6,
+      "status": "queued",
+      "asked": true,
+      "askable": false,
+      "refusal": null,
+      "have": 0,
+      "out": 8,
+      "all": 8,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": {
+       "state": "queued",
+       "percent": null,
+       "minutes": null,
+       "looking": false,
+       "told": null,
+       "day": null,
+       "stuck": null
+      },
+      "coming": []
+     },
+     {
+      "number": 7,
+      "status": "waiting_for_space",
+      "asked": true,
+      "askable": false,
+      "refusal": null,
+      "have": 0,
+      "out": 8,
+      "all": 8,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": {
+       "state": "waiting_for_space",
+       "percent": null,
+       "minutes": null,
+       "looking": false,
+       "told": null,
+       "day": null,
+       "stuck": null
+      },
+      "coming": []
+     },
+     {
+      "number": 8,
+      "status": "needs_attention",
+      "asked": true,
+      "askable": false,
+      "refusal": null,
+      "have": 0,
+      "out": 8,
+      "all": 8,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": {
+       "state": "needs_attention",
+       "percent": 62,
+       "minutes": null,
+       "looking": false,
+       "told": null,
+       "day": null,
+       "stuck": "other",
+       "why": "The download is password protected"
+      },
+      "coming": []
+     },
+     {
+      "number": 9,
+      "status": "downloading",
+      "asked": true,
+      "askable": false,
+      "refusal": null,
+      "have": 0,
+      "out": 8,
+      "all": 8,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": {
+       "state": "almost_ready",
+       "percent": 100,
+       "minutes": null,
+       "looking": false,
+       "told": null,
+       "day": null,
+       "stuck": null
+      },
+      "coming": []
+     },
+     {
+      "number": 10,
+      "status": "not_out",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 0,
+      "all": 8,
+      "stopped": 0,
+      "airs": "2027-03-14",
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 11,
+      "status": "not_asked",
+      "asked": false,
+      "askable": false,
+      "refusal": "removed",
+      "have": 0,
+      "out": 8,
+      "all": 8,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 12,
+      "status": "not_asked",
+      "asked": false,
+      "askable": false,
+      "refusal": "not_listed",
+      "have": 0,
+      "out": 0,
+      "all": 0,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 13,
+      "status": "partly_held",
+      "asked": false,
+      "askable": false,
+      "refusal": null,
+      "have": 5,
+      "out": 8,
+      "all": 8,
+      "stopped": 3,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 14,
+      "status": "asked",
+      "asked": true,
+      "askable": false,
+      "refusal": null,
+      "have": 0,
+      "out": 8,
+      "all": 8,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": {
+       "state": "given_up",
+       "percent": null,
+       "minutes": null,
+       "looking": false,
+       "told": "failed",
+       "day": null,
+       "stuck": null,
+       "next_look": "2026-12-29T09:00:00+00:00"
+      },
+      "coming": []
+     },
+     {
+      "number": 15,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 8,
+      "all": 8,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 16,
+      "status": "not_out",
+      "asked": true,
+      "askable": false,
+      "refusal": null,
+      "have": 0,
+      "out": 0,
+      "all": 8,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": {
+       "state": "coming",
+       "percent": null,
+       "minutes": null,
+       "looking": false,
+       "told": null,
+       "day": "2027-03-14",
+       "stuck": null
+      },
+      "coming": []
+     },
+     {
+      "number": 17,
+      "status": "partly_held",
+      "asked": true,
+      "askable": false,
+      "refusal": null,
+      "have": 6,
+      "out": 6,
+      "all": 10,
+      "stopped": 0,
+      "airs": "2027-01-02",
+      "evicted": null,
+      "part": null,
+      "coming": []
+     }
+    ]
+   }
+  },
+  "ttl_many": {
+   "d": {
+    "ref": "show-1234",
+    "kind": "show",
+    "in_library": true,
+    "library_ref": "show-1234",
+    "tmdb_ref": "tmdb-tv-601",
+    "title": "Harbour Lights",
+    "year": 2026,
+    "runtime_min": null,
+    "play": {
+     "label": "Play S1 E1",
+     "href": "/watch/play/5501",
+     "progress_pct": null,
+     "minutes_left": null
+    },
+    "kept_place": null,
+    "seasons": [
+     {
+      "number": 1,
+      "name": "Season 1",
+      "episode_count": 8,
+      "in_library": true,
+      "selected": false,
+      "key": "4401",
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 2,
+      "name": "Season 2",
+      "episode_count": 8,
+      "in_library": true,
+      "selected": false,
+      "key": "4402",
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 3,
+      "name": "Season 3",
+      "episode_count": 8,
+      "in_library": true,
+      "selected": false,
+      "key": "4403",
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 4,
+      "name": "Season 4",
+      "episode_count": 8,
+      "in_library": true,
+      "selected": false,
+      "key": "4404",
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 5,
+      "name": "Season 5",
+      "episode_count": 8,
+      "in_library": true,
+      "selected": false,
+      "key": "4405",
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 6,
+      "name": "Season 6",
+      "episode_count": 8,
+      "in_library": true,
+      "selected": false,
+      "key": "4406",
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 7,
+      "name": "Season 7",
+      "episode_count": 8,
+      "in_library": true,
+      "selected": false,
+      "key": "4407",
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 8,
+      "name": "Season 8",
+      "episode_count": 8,
+      "in_library": true,
+      "selected": false,
+      "key": "4408",
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 9,
+      "name": "Season 9",
+      "episode_count": 8,
+      "in_library": true,
+      "selected": false,
+      "key": "4409",
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 10,
+      "name": "Season 10",
+      "episode_count": 8,
+      "in_library": true,
+      "selected": false,
+      "key": "4410",
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 11,
+      "name": "Season 11",
+      "episode_count": 8,
+      "in_library": true,
+      "selected": false,
+      "key": "4411",
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 12,
+      "name": "Season 12",
+      "episode_count": 8,
+      "in_library": true,
+      "selected": false,
+      "key": "4412",
+      "watched": false,
+      "summary": "",
+      "year": null
+     }
+    ],
+    "more_seasons": [
+     {
+      "number": 13,
+      "name": "Season 13",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 14,
+      "name": "Season 14",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 15,
+      "name": "Season 15",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 16,
+      "name": "Season 16",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 17,
+      "name": "Season 17",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 18,
+      "name": "Season 18",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 19,
+      "name": "Season 19",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 20,
+      "name": "Season 20",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 21,
+      "name": "Season 21",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 22,
+      "name": "Season 22",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 23,
+      "name": "Season 23",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 24,
+      "name": "Season 24",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 25,
+      "name": "Season 25",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 26,
+      "name": "Season 26",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 27,
+      "name": "Season 27",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 28,
+      "name": "Season 28",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 29,
+      "name": "Season 29",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 30,
+      "name": "Season 30",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 31,
+      "name": "Season 31",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 32,
+      "name": "Season 32",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 33,
+      "name": "Season 33",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 34,
+      "name": "Season 34",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 35,
+      "name": "Season 35",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 36,
+      "name": "Season 36",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 37,
+      "name": "Season 37",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 38,
+      "name": "Season 38",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 39,
+      "name": "Season 39",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 40,
+      "name": "Season 40",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 41,
+      "name": "Season 41",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 42,
+      "name": "Season 42",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 43,
+      "name": "Season 43",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 44,
+      "name": "Season 44",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 45,
+      "name": "Season 45",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 46,
+      "name": "Season 46",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 47,
+      "name": "Season 47",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 48,
+      "name": "Season 48",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 49,
+      "name": "Season 49",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 50,
+      "name": "Season 50",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 51,
+      "name": "Season 51",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 52,
+      "name": "Season 52",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 53,
+      "name": "Season 53",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 54,
+      "name": "Season 54",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 55,
+      "name": "Season 55",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 56,
+      "name": "Season 56",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 57,
+      "name": "Season 57",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 58,
+      "name": "Season 58",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 59,
+      "name": "Season 59",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 60,
+      "name": "Season 60",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     }
+    ],
+    "seasons_request": {
+     "url": "/api/search/download",
+     "body": {
+      "media_type": "tv",
+      "tmdb_id": 601,
+      "title": "Harbour Lights"
+     }
+    },
+    "download": null,
+    "tmdb_configured": true
+   },
+   "now": {
+    "ok": true,
+    "library_ref": "show-1234",
+    "tracked": true,
+    "setup": "",
+    "outage": null,
+    "mail": "on",
+    "mailed": false,
+    "item": {
+     "key": "tv-601",
+     "group": "way",
+     "state": "downloading",
+     "kind": "show",
+     "title": "Harbour Lights",
+     "href": "/show/harbour-lights-1234",
+     "poster_url": "/api/poster/501?w=120",
+     "percent": 45,
+     "minutes": 9,
+     "season": 23,
+     "episode": null,
+     "ready": 0,
+     "of": 20,
+     "play": null,
+     "looking": false,
+     "told": null,
+     "mine": false,
+     "can": []
+    },
+    "copy": null,
+    "evicted": null,
+    "seasons": [
+     {
+      "number": 1,
+      "status": "held",
+      "asked": true,
+      "askable": false,
+      "refusal": null,
+      "have": 20,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 2,
+      "status": "held",
+      "asked": true,
+      "askable": false,
+      "refusal": null,
+      "have": 20,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 3,
+      "status": "held",
+      "asked": true,
+      "askable": false,
+      "refusal": null,
+      "have": 20,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 4,
+      "status": "held",
+      "asked": true,
+      "askable": false,
+      "refusal": null,
+      "have": 20,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 5,
+      "status": "held",
+      "asked": true,
+      "askable": false,
+      "refusal": null,
+      "have": 20,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 6,
+      "status": "held",
+      "asked": true,
+      "askable": false,
+      "refusal": null,
+      "have": 20,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 7,
+      "status": "held",
+      "asked": true,
+      "askable": false,
+      "refusal": null,
+      "have": 20,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 8,
+      "status": "held",
+      "asked": true,
+      "askable": false,
+      "refusal": null,
+      "have": 20,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 9,
+      "status": "held",
+      "asked": true,
+      "askable": false,
+      "refusal": null,
+      "have": 20,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 10,
+      "status": "held",
+      "asked": true,
+      "askable": false,
+      "refusal": null,
+      "have": 20,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 11,
+      "status": "held",
+      "asked": true,
+      "askable": false,
+      "refusal": null,
+      "have": 20,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 12,
+      "status": "held",
+      "asked": true,
+      "askable": false,
+      "refusal": null,
+      "have": 20,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 13,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 14,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 15,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 16,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 17,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 18,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 19,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 20,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 21,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 22,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 23,
+      "status": "downloading",
+      "asked": true,
+      "askable": false,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": {
+       "state": "downloading",
+       "percent": 45,
+       "minutes": 9,
+       "looking": false,
+       "told": null,
+       "day": null,
+       "stuck": null
+      },
+      "coming": []
+     },
+     {
+      "number": 24,
+      "status": "queued",
+      "asked": true,
+      "askable": false,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": {
+       "state": "queued",
+       "percent": null,
+       "minutes": null,
+       "looking": false,
+       "told": null,
+       "day": null,
+       "stuck": null
+      },
+      "coming": []
+     },
+     {
+      "number": 25,
+      "status": "queued",
+      "asked": true,
+      "askable": false,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": {
+       "state": "queued",
+       "percent": null,
+       "minutes": null,
+       "looking": false,
+       "told": null,
+       "day": null,
+       "stuck": null
+      },
+      "coming": []
+     },
+     {
+      "number": 26,
+      "status": "queued",
+      "asked": true,
+      "askable": false,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": {
+       "state": "queued",
+       "percent": null,
+       "minutes": null,
+       "looking": false,
+       "told": null,
+       "day": null,
+       "stuck": null
+      },
+      "coming": []
+     },
+     {
+      "number": 27,
+      "status": "queued",
+      "asked": true,
+      "askable": false,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": {
+       "state": "queued",
+       "percent": null,
+       "minutes": null,
+       "looking": false,
+       "told": null,
+       "day": null,
+       "stuck": null
+      },
+      "coming": []
+     },
+     {
+      "number": 28,
+      "status": "queued",
+      "asked": true,
+      "askable": false,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": {
+       "state": "queued",
+       "percent": null,
+       "minutes": null,
+       "looking": false,
+       "told": null,
+       "day": null,
+       "stuck": null
+      },
+      "coming": []
+     },
+     {
+      "number": 29,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 30,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 31,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 32,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 33,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 34,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 35,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 36,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 37,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 38,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 39,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 40,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 41,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 42,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 43,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 44,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 45,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 46,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 47,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 48,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 49,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 50,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 51,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 52,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 53,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 54,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 55,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 56,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 57,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 58,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 59,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 20,
+      "all": 20,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 60,
+      "status": "not_out",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 0,
+      "all": 20,
+      "stopped": 0,
+      "airs": "2027-03-14",
+      "evicted": null,
+      "part": null,
+      "coming": []
+     }
+    ]
+   }
+  },
+  "ttl_long": {
+   "d": {
+    "ref": "tmdb-tv-601",
+    "kind": "show",
+    "in_library": false,
+    "library_ref": null,
+    "tmdb_ref": "tmdb-tv-601",
+    "title": "The Exceedingly Long and Winding Chronicle of the Harbour Lights Keepers, Their Children, and the Tide That Never Turned",
+    "year": 2026,
+    "runtime_min": null,
+    "play": null,
+    "kept_place": null,
+    "seasons": [],
+    "more_seasons": [
+     {
+      "number": 1,
+      "name": "The Exceedingly Long and Winding Chronicle of the Harbour Lights Keepers, Their Children, and the Tide That Never Turned",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     },
+     {
+      "number": 2,
+      "name": "The Exceedingly Long and Winding Chronicle of the Harbour Lights Keepers, Their Children, and the Tide That Never Turned",
+      "episode_count": 8,
+      "in_library": false,
+      "selected": false,
+      "key": null,
+      "watched": false,
+      "summary": "",
+      "year": null
+     }
+    ],
+    "seasons_request": {
+     "url": "/api/search/download",
+     "body": {
+      "media_type": "tv",
+      "tmdb_id": 601,
+      "title": "The Exceedingly Long and Winding Chronicle of the Harbour Lights Keepers, Their Children, and the Tide That Never Turned"
+     }
+    },
+    "download": {
+     "answered": true,
+     "notify": false,
+     "mail": "on",
+     "service": "sonarr",
+     "tmdb_id": 601,
+     "request": {
+      "url": "/api/search/download",
+      "body": {
+       "media_type": "tv",
+       "tmdb_id": 601,
+       "title": "The Exceedingly Long and Winding Chronicle of the Harbour Lights Keepers, Their Children, and the Tide That Never Turned"
+      }
+     }
+    },
+    "tmdb_configured": true
+   },
+   "now": {
+    "ok": true,
+    "library_ref": null,
+    "tracked": false,
+    "setup": "",
+    "outage": null,
+    "mail": "on",
+    "mailed": false,
+    "item": null,
+    "copy": null,
+    "evicted": null,
+    "seasons": [
+     {
+      "number": 1,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 8,
+      "all": 8,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     },
+     {
+      "number": 2,
+      "status": "not_asked",
+      "asked": false,
+      "askable": true,
+      "refusal": null,
+      "have": 0,
+      "out": 8,
+      "all": 8,
+      "stopped": 0,
+      "airs": null,
+      "evicted": null,
+      "part": null,
+      "coming": []
+     }
+    ]
+   }
+  },
+  "ttl_empty": {
+   "d": {
+    "ref": "tmdb-tv-601",
+    "kind": "show",
+    "in_library": false,
+    "library_ref": null,
+    "tmdb_ref": "tmdb-tv-601",
+    "title": "Harbour Lights",
+    "year": 2026,
+    "runtime_min": null,
+    "play": null,
+    "kept_place": null,
+    "seasons": [],
+    "more_seasons": [],
+    "seasons_request": {
+     "url": "/api/search/download",
+     "body": {
+      "media_type": "tv",
+      "tmdb_id": 601,
+      "title": "Harbour Lights"
+     }
+    },
+    "download": {
+     "answered": true,
+     "notify": false,
+     "mail": "on",
+     "service": "sonarr",
+     "tmdb_id": 601,
+     "request": {
+      "url": "/api/search/download",
+      "body": {
+       "media_type": "tv",
+       "tmdb_id": 601,
+       "title": "Harbour Lights"
+      }
+     }
+    },
+    "tmdb_configured": true
+   },
+   "now": {
+    "ok": true,
+    "library_ref": null,
+    "tracked": false,
+    "setup": "",
+    "outage": null,
+    "mail": "on",
+    "mailed": false,
+    "item": null,
+    "copy": null,
+    "evicted": null,
+    "seasons": []
+   }
+  },
+  "ttl_setup": {
+   "d": {
+    "ref": "tmdb-movie-501",
+    "kind": "movie",
+    "in_library": false,
+    "library_ref": null,
+    "tmdb_ref": "tmdb-movie-501",
+    "title": "Quarry",
+    "year": 2026,
+    "runtime_min": 104,
+    "play": null,
+    "kept_place": null,
+    "seasons": [],
+    "more_seasons": [],
+    "seasons_request": null,
+    "download": {
+     "answered": true,
+     "notify": false,
+     "mail": "on",
+     "service": "radarr",
+     "tmdb_id": 501,
+     "request": {
+      "url": "/api/search/download",
+      "body": {
+       "media_type": "movie",
+       "tmdb_id": 501,
+       "title": "Quarry"
+      }
+     }
+    },
+    "tmdb_configured": true
+   },
+   "now": {
+    "ok": true,
+    "library_ref": null,
+    "tracked": true,
+    "setup": "An admin still has to finish setting up downloads.",
+    "outage": null,
+    "mail": "on",
+    "mailed": false,
+    "item": {
+     "key": "movie-501",
+     "group": "way",
+     "state": "searching",
+     "kind": "movie",
+     "title": "Quarry",
+     "href": "/movie/quarry-501",
+     "poster_url": "/api/poster/501?w=120",
+     "percent": null,
+     "minutes": null,
+     "season": null,
+     "episode": null,
+     "ready": 0,
+     "of": 0,
+     "play": null,
+     "looking": false,
+     "told": null,
+     "mine": true,
+     "can": [
+      "stop"
+     ]
+    },
+    "copy": null,
+    "evicted": null,
+    "seasons": []
+   }
+  },
+  "ttl_off": {
+   "d": {
+    "ref": "tmdb-movie-501",
+    "kind": "movie",
+    "in_library": false,
+    "library_ref": null,
+    "tmdb_ref": "tmdb-movie-501",
+    "title": "Quarry",
+    "year": 2026,
+    "runtime_min": 104,
+    "play": null,
+    "kept_place": null,
+    "seasons": [],
+    "more_seasons": [],
+    "seasons_request": null,
+    "download": null,
+    "tmdb_configured": true
+   },
+   "now": {
+    "ok": true,
+    "library_ref": null,
+    "tracked": false,
+    "setup": "",
+    "outage": "off",
+    "mail": "on",
+    "mailed": false,
+    "item": null,
+    "copy": null,
+    "evicted": null,
+    "seasons": []
+   }
+  },
+  "ttl_starting": {
+   "d": {
+    "ref": "tmdb-movie-501",
+    "kind": "movie",
+    "in_library": false,
+    "library_ref": null,
+    "tmdb_ref": "tmdb-movie-501",
+    "title": "Quarry",
+    "year": 2026,
+    "runtime_min": 104,
+    "play": null,
+    "kept_place": null,
+    "seasons": [],
+    "more_seasons": [],
+    "seasons_request": null,
+    "download": {
+     "answered": false,
+     "notify": false,
+     "mail": "on",
+     "service": "radarr",
+     "tmdb_id": 501,
+     "request": {
+      "url": "/api/media/redownload",
+      "body": {
+       "title": "Quarry",
+       "tmdb_id": 501
+      }
+     }
+    },
+    "tmdb_configured": true
+   },
+   "now": {
+    "ok": true,
+    "library_ref": null,
+    "tracked": false,
+    "setup": "",
+    "outage": "starting",
+    "mail": "on",
+    "mailed": false,
+    "item": null,
+    "copy": null,
+    "evicted": null,
+    "seasons": []
+   }
+  },
+  "ttl_down": {
+   "d": {
+    "ref": "tmdb-movie-501",
+    "kind": "movie",
+    "in_library": false,
+    "library_ref": null,
+    "tmdb_ref": "tmdb-movie-501",
+    "title": "Quarry",
+    "year": 2026,
+    "runtime_min": 104,
+    "play": null,
+    "kept_place": null,
+    "seasons": [],
+    "more_seasons": [],
+    "seasons_request": null,
+    "download": {
+     "answered": true,
+     "notify": false,
+     "mail": "on",
+     "service": "radarr",
+     "tmdb_id": 501,
+     "request": {
+      "url": "/api/search/download",
+      "body": {
+       "media_type": "movie",
+       "tmdb_id": 501,
+       "title": "Quarry"
+      }
+     }
+    },
+    "tmdb_configured": true
+   },
+   "now": {
+    "ok": true,
+    "library_ref": null,
+    "tracked": true,
+    "setup": "",
+    "outage": "client",
+    "mail": "on",
+    "mailed": true,
+    "item": {
+     "key": "movie-501",
+     "group": "way",
+     "state": "downloading",
+     "kind": "movie",
+     "title": "Quarry",
+     "href": "/movie/quarry-501",
+     "poster_url": "/api/poster/501?w=120",
+     "percent": 34,
+     "minutes": null,
+     "season": null,
+     "episode": null,
+     "ready": 0,
+     "of": 0,
+     "play": null,
+     "looking": false,
+     "told": null,
+     "mine": true,
+     "can": [
+      "stop"
+     ]
+    },
+    "copy": null,
+    "evicted": null,
+    "seasons": []
+   }
+  }
+ },
+ "season": {
+  "ok": true,
+  "episodes": [],
+  "missing": [
+   {
+    "number": 8,
+    "title": "The Quiet Bell",
+    "day": "2026-10-17",
+    "state": "looking",
+    "wanted": true
+   },
+   {
+    "number": 9,
+    "title": "Low Water",
+    "day": "2026-10-24",
+    "state": "moving",
+    "wanted": true
+   },
+   {
+    "number": 10,
+    "title": "",
+    "day": "2027-01-02",
+    "state": "later",
+    "wanted": true
+   },
+   {
+    "number": 11,
+    "title": "Slack Tide",
+    "day": "2026-11-07",
+    "state": "stopped",
+    "wanted": false
+   }
+  ]
+ },
+ "find": {
+  "items": [
+   {
+    "season": 23,
+    "episode": 12,
+    "title": "The Long Tide"
+   }
+  ]
+ },
+ "card": {
+  "ok": true,
+  "size": "60.3 GB",
+  "size_bytes": 64700000000,
+  "added": "2026-11-02T19:14:00+00:00",
+  "last_watched": "2026-12-21T20:00:00+00:00",
+  "last_watched_by_you": false,
+  "last_watched_place": null,
+  "keep": {
+   "state": "none",
+   "label": "Not kept"
+  },
+  "cleanup": {
+   "label": "Reclaimable",
+   "sub": "only if its disk needs room"
+  },
+  "actions": {
+   "keep_wrapper": {
+    "id": "4403",
+    "is_tv": true,
+    "show_rk": "1234",
+    "has_rk": true,
+    "show_title": "Harbour Lights",
+    "keep": null,
+    "seasons": 3,
+    "has_keeps": false
+   },
+   "delete": {
+    "kind": "seasons",
+    "show_rk": "1234",
+    "title": "Harbour Lights"
+   }
+  },
+  "engine": {
+   "profile_id": null,
+   "library_profile": "HD 1080p",
+   "profiles": [
+    {
+     "id": 2,
+     "name": "HD 1080p",
+     "upgrades": true
+    }
+   ],
+   "files": 28,
+   "refused": 3,
+   "seasons": [
+    {
+     "number": 2,
+     "wanted": true,
+     "id": "4402",
+     "bytes": 21000000000,
+     "keep": null
+    },
+    {
+     "number": 3,
+     "wanted": true,
+     "id": "4403",
+     "bytes": 16700000000,
+     "keep": null
+    }
+   ]
+  }
+ },
+ "files": {
+  "files": [
+   {
+    "season": 3,
+    "episodes": [
+     7
+    ],
+    "quality": "WEBDL-1080p",
+    "bytes": 2790000000,
+    "file": "Harbour.Lights.S03E07.1080p-EXAMPLE.mkv",
+    "arrived": "2026-11-02T19:14:00+00:00",
+    "from": "Example Index",
+    "disk": "Media 2",
+    "library": "Shows"
+   }
+  ]
+ },
+ "refused": {
+  "items": [
+   {
+    "id": 17,
+    "season": 3,
+    "episodes": [
+     8
+    ],
+    "quality": "WEBDL-1080p",
+    "why": "The download failed",
+    "at": "2026-12-20T10:00:00+00:00",
+    "from": "Example Index",
+    "release": "Harbour.Lights.S03E08.1080p.WEB-EXAMPLE"
+   }
+  ]
+ },
+ "size": {
+  "low": 7300000000,
+  "high": 21900000000,
+  "free": 440000000000
+ }
+}

@@ -87,6 +87,18 @@ def _signed_out(files: tuple[str, ...]) -> tuple[str, ...]:
 _PLAY_ON_JS = ("js/watch/another-copy.js", "js/watch/play-on.js")
 _REMOTE_JS = ("js/watch/tracks.js", "js/tv-remote.js")
 
+#: A title's own page: what both roles load, the admin's card apart.
+_TITLE_CSS = ("css/_title_go.css", "css/_title_seasons.css", "css/_title_sheet.css")
+_TITLE_JS = (
+    "js/title/words.js",
+    "js/title/now.js",
+    "js/title/go.js",
+    "js/title/seasons.js",
+    "js/title/episodes.js",
+    "js/title/sheet.js",
+    "js/title/more.js",
+)
+
 _WATCH_CSS = (
     "css/_watch_browse.css",
     "css/_watch_lead.css",
@@ -103,6 +115,7 @@ _WATCH_CSS = (
     "css/_watch_cast.css",
     "css/_watch_collection.css",
     "css/_watch_preview.css",
+    *_TITLE_CSS,
     "css/_watch_next.css",
     "css/_you.css",
 )
@@ -132,6 +145,7 @@ _WATCH_JS = (
     "js/watch/collection.js",
     "js/watch/airplay.js",
     "js/watch/languages.js",
+    *_TITLE_JS,
     "js/watch/detail.js",
     "js/watch/carry.js",
     "js/watch/preview.js",
@@ -140,6 +154,7 @@ _WATCH_ADMIN_JS = (
     "js/core/reauth.js",
     "js/watch/admin.js",
     "js/watch/manage.js",
+    "js/title/manage.js",
     "js/watch/space.js",
     "js/watch/activity.js",
 )
