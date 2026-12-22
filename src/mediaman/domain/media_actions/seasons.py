@@ -26,6 +26,7 @@ from mediaman.web.repository.season_requests import (
     record_season,
     season_refusals,
     season_standing,
+    show_ids,
 )
 
 logger = logging.getLogger(__name__)
@@ -94,8 +95,7 @@ def add_to_engine_show(
     if found is None:
         raise UnknownTitle(f"the engine does not track {key}")
     seasons = {s.number: s for s in found.seasons}
-    # A deletion without ids is found by the engine's name; the request's is the browser's.
-    show = ShowIds(key.tmdb_id, tracked.tvdb_id, tracked.name)
+    show = show_ids(conn, key.tmdb_id, tracked.tvdb_id, tracked)
     is_admin = get_user_role(conn, actor) == "admin"
     results: dict[int, Result] = {}
     answering = recording = True

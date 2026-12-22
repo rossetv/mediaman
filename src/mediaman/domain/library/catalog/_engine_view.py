@@ -19,6 +19,7 @@ from mediaman.domain.engine.api import (
     QueueItem,
     QueueStatus,
     SeasonState,
+    Title,
     TitleKey,
     TitleState,
     TitleStatus,
@@ -147,11 +148,14 @@ class EngineView(DownloadView):
             return None
         return title.year if title is not None else None
 
-    def tvdb_id(self, tmdb_id: int) -> int | None:
+    def tracked_show(self, tmdb_id: int) -> Title | None:
         try:
-            title = self.engine.title_for("tv", tmdb_id=tmdb_id)
+            return self.engine.title_for("tv", tmdb_id=tmdb_id)
         except (EngineError, sqlite3.Error):
             return None
+
+    def tvdb_id(self, tmdb_id: int) -> int | None:
+        title = self.tracked_show(tmdb_id)
         return title.tvdb_id if title is not None else None
 
     def tmdb_id_for_tvdb(self, tvdb_id: int) -> int | None:

@@ -10,7 +10,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import EngineUnavailable
+from mediaman.domain.engine.api import EngineUnavailable, Title
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library.seasons import ShowSeasons
 
@@ -36,6 +36,9 @@ class DownloadView:
 
     def show_tracked(self, tmdb_id: int) -> bool:
         return False
+
+    def tracked_show(self, tmdb_id: int) -> Title | None:
+        return None
 
     def tvdb_id(self, tmdb_id: int) -> int | None:
         return None

@@ -5,33 +5,74 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 from mediaman.domain.downloads.notifications import record_download_notification
+from mediaman.domain.engine.api import Title
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import DeletedMedia, redownload_tokens
 from mediaman.web.repository.watch_library import scanned_library_ids
 
 Refusal = Literal["leaving", "removed"]
 
-# The seasons of a show by any id Plex gave it, or by its name when it gave none.
+# The library's rows surely of the show: by any id Plex gave it, or in the engine's folder for it.
+_SURELY = (
+    "tvdb_id = :tvdb OR tmdb_id = :tmdb OR last_tvdb_id = :tvdb OR last_tmdb_id = :tmdb"
+    " OR (:folder != '' AND (file_path = :folder"
+    " OR substr(file_path, 1, length(:folder) + 1) = :folder || '/'))"
+)
+# The seasons of a show: those, and by name those Plex gave no id. Two shows of one name are
+# told apart by their years, when more than one apart.
 _OF_SHOW = (
-    "season_number IS NOT NULL AND (tvdb_id = :tvdb OR tmdb_id = :tmdb"
-    " OR last_tvdb_id = :tvdb OR last_tmdb_id = :tmdb"
+    f"season_number IS NOT NULL AND ({_SURELY}"
     " OR (COALESCE(tvdb_id, tmdb_id, last_tvdb_id, last_tmdb_id) IS NULL"
-    " AND show_title = :title COLLATE NOCASE))"
+    " AND show_title COLLATE NOCASE IN (SELECT value FROM json_each(:titles))"
+    " AND (:year IS NULL OR year IS NULL OR abs(year - :year) <= 1)))"
 )
 
 
 @dataclass(frozen=True, slots=True)
 class ShowIds:
+    """A show as mediaman's own rows may know it; made by show_ids."""
+
     tmdb_id: int | None
     tvdb_id: int | None
-    title: str
+    titles: tuple[str, ...]
+    year: int | None = None
+    folder: str = ""
 
     def params(self) -> dict[str, int | str | None]:
-        return {"tmdb": self.tmdb_id, "tvdb": self.tvdb_id, "title": self.title}
+        return {
+            "tmdb": self.tmdb_id,
+            "tvdb": self.tvdb_id,
+            "titles": json.dumps(self.titles),
+            "year": self.year,
+            "folder": self.folder,
+        }
+
+
+def show_ids(
+    conn: sqlite3.Connection,
+    tmdb_id: int | None,
+    tvdb_id: int | None,
+    tracked: Title | None,
+    *names: str,
+) -> ShowIds:
+    """The show under *names*, the engine's name for it and the library's own: a row with no
+    id is found by name, and Plex's may not be the engine's. Never pass a name a browser sent."""
+    show = ShowIds(tmdb_id, tvdb_id, names)
+    if tracked is not None:
+        show = ShowIds(tmdb_id, tvdb_id, (*names, tracked.name), tracked.year, tracked.folder)
+    # rationale: the interpolated condition is a fixed string; every value is bound
+    rows = conn.execute(  # nosec B608
+        f"SELECT show_title FROM media_items WHERE season_number IS NOT NULL AND ({_SURELY})"
+        " AND show_title IS NOT NULL"
+        " UNION SELECT title FROM deleted_media WHERE media_type != 'movie'"
+        " AND (tvdb_id = :tvdb OR tmdb_id = :tmdb)",
+        show.params(),
+    )
+    return replace(show, titles=(*show.titles, *(row[0] for row in rows)))
 
 
 def library_seasons(conn: sqlite3.Connection, show: ShowIds) -> set[int]:
@@ -92,7 +133,8 @@ def _last_deletions(conn: sqlite3.Connection, show: ShowIds) -> dict[int | None,
     rows = conn.execute(
         "SELECT season_number, MAX(audit_id) FROM deleted_media WHERE media_type != 'movie'"
         " AND (tvdb_id = :tvdb OR tmdb_id = :tmdb"
-        " OR (tvdb_id IS NULL AND tmdb_id IS NULL AND title = :title COLLATE NOCASE))"
+        " OR (tvdb_id IS NULL AND tmdb_id IS NULL"
+        " AND title COLLATE NOCASE IN (SELECT value FROM json_each(:titles))))"
         " GROUP BY season_number",
         show.params(),
     ).fetchall()
@@ -132,7 +174,7 @@ def _removals(
 
 def _downloaded_since(conn: sqlite3.Connection, show: ShowIds, number: int, audit_id: int) -> bool:
     tokens = redownload_tokens(
-        DeletedMedia(audit_id, "tv_season", show.tmdb_id, show.tvdb_id, number, show.title)
+        DeletedMedia(audit_id, "tv_season", show.tmdb_id, show.tvdb_id, number, "")
     )
     # rationale: only "?" placeholders are interpolated; every value is bound
     found = conn.execute(  # nosec B608

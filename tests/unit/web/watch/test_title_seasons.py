@@ -232,3 +232,30 @@ def test_with_downloads_switched_off_there_is_no_way_to_ask(people, monkeypatch)
 
     assert page["seasons_request"] is None
     assert page["seasons"][0]["askable"] is False
+
+
+@pytest.mark.parametrize("linked", ["id", "folder"])
+def test_a_season_deleted_under_plexs_name_is_not_offered_on_a_page_under_another(people, linked):
+    view = _view(_sonarr_season(1, files=8), _sonarr_season(2))
+    folder = view.engine.title_for("tv", tmdb_id=SHOW.tmdb_id).folder
+    insert_media_item(
+        people,
+        id="501",
+        media_type="tv_season",
+        season_number=1,
+        show_title="The Glass Coast",
+        file_path=f"{folder}/Season 01" if linked == "folder" else "/tv/elsewhere/Season 01",
+    )
+    if linked == "id":
+        people.execute("UPDATE media_items SET tvdb_id = 5500")
+    audit = insert_audit_log(people, media_item_id="502", action="deleted", actor="boss")
+    people.execute(
+        "INSERT INTO deleted_media (audit_id, media_type, season_number, title)"
+        " VALUES (?, 'tv_season', 2, 'The Glass Coast')",
+        (audit,),
+    )
+    people.commit()
+
+    found = _fill(people, _page(2), view)
+
+    assert found[2][2:] == (False, "removed")

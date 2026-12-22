@@ -11,9 +11,9 @@ from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library import catalog
 from mediaman.domain.library.seasons import ShowSeasons, is_still_to_air
 from mediaman.web.repository.season_requests import (
-    ShowIds,
     library_seasons,
     season_standing,
+    show_ids,
 )
 
 
@@ -54,7 +54,8 @@ def fill_season_status(
     tmdb_id = tmdb_id or (view.tmdb_id_for_tvdb(tvdb_id) if tvdb_id else None)
     tvdb_id = tvdb_id or (view.tvdb_id(tmdb_id) if tmdb_id else None)
     tracked = view.show_seasons(tmdb_id, tvdb_id, air_dates)
-    show = ShowIds(tmdb_id, tvdb_id, out["title"])
+    title = view.tracked_show(tmdb_id) if tmdb_id else None
+    show = show_ids(conn, tmdb_id, tvdb_id, title, out["title"])
     numbers = {s["number"] for s in seasons}
     refused, evicted = season_standing(conn, show, numbers | (tracked.wanted if tracked else set()))
     # A season deleted lately may still be in the last scan.

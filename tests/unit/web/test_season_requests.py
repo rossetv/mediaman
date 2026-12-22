@@ -46,7 +46,11 @@ def engine(monkeypatch):
     _setup_limiters()
     fake = FakeEngine(now=NOW)
     fake.know_show(
-        SHOW.tmdb_id, "Glass Coast", tvdb_id=TVDB, seasons={n: [PAST] for n in (1, 2, 3)}
+        SHOW.tmdb_id,
+        "Glass Coast",
+        tvdb_id=TVDB,
+        year=2020,
+        seasons={n: [PAST] for n in (1, 2, 3)},
     )
     fake.add_title(SHOW, frozenset({1}))
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
@@ -174,12 +178,14 @@ def test_a_season_the_show_does_not_have_is_a_422_or_told_beside_the_others(view
     assert (beside.status_code, _results(beside)) == (200, {2: "asked", 9: "not_listed"})
 
 
-def _delete_season(db, number, *, action="deleted", actor="boss", tvdb_id=TVDB):
+def _delete_season(
+    db, number, *, action="deleted", actor="boss", tvdb_id=TVDB, title="Glass Coast"
+):
     audit = insert_audit_log(db, media_item_id="502", action=action, actor=actor)
     db.execute(
         "INSERT INTO deleted_media (audit_id, media_type, tvdb_id, season_number, title)"
-        " VALUES (?, 'tv_season', ?, ?, 'Glass Coast')",
-        (audit, tvdb_id, number),
+        " VALUES (?, 'tv_season', ?, ?, ?)",
+        (audit, tvdb_id, number, title),
     )
     db.commit()
 
@@ -328,3 +334,62 @@ def test_the_history_line_names_the_show():
     )
 
     assert _build_item(row)["title"] == "Glass Coast"
+
+
+# What Plex calls the show the engine calls "Glass Coast".
+PLEX_NAME = "The Glass Coast"
+
+
+def _plex_row(db, engine, number, *, tvdb_id=None, in_folder=False, title=PLEX_NAME, year=None):
+    """A season Plex lists, with its TVDB id, in the engine's folder for the show, or neither."""
+    db.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('plex_libraries', '[\"1\"]')")
+    folder = engine.title_for("tv", tmdb_id=SHOW.tmdb_id).folder if in_folder else "/tv/elsewhere"
+    insert_media_item(
+        db,
+        id=f"50{number}",
+        media_type="tv_season",
+        season_number=number,
+        show_title=title,
+        file_path=f"{folder}/Season {number:02d}",
+    )
+    db.execute(
+        "UPDATE media_items SET tvdb_id = ?, year = ? WHERE id = ?",
+        (tvdb_id, year, f"50{number}"),
+    )
+    db.commit()
+
+
+@pytest.mark.parametrize("linked", ["id", "folder"])
+def test_a_deletion_recorded_under_plexs_name_for_the_show_stands(viewer, db, ask, engine, linked):
+    _plex_row(db, engine, 1, tvdb_id=TVDB if linked == "id" else None, in_folder=linked == "folder")
+    _delete_season(db, 2, tvdb_id=None, title=PLEX_NAME)
+
+    resp = ask(viewer, [2], title="Anything the browser likes")
+
+    assert (resp.status_code, _results(resp)) == (403, {2: "removed"})
+
+
+@pytest.mark.parametrize("linked", ["id", "folder"])
+def test_a_season_leaving_under_plexs_name_for_the_show_is_not_added_to(
+    authed_client, db, ask, engine, linked
+):
+    if linked == "id":
+        _plex_row(db, engine, 1, tvdb_id=TVDB)
+    _plex_row(db, engine, 2, in_folder=linked == "folder")
+    insert_scheduled_action(db, media_item_id="502", action="scheduled_deletion")
+
+    resp = ask(authed_client, [2])
+
+    assert (resp.status_code, _results(resp)) == (409, {2: "leaving"})
+
+
+@pytest.mark.parametrize(
+    ("year", "result"), [(1985, "asked"), (2021, "leaving"), (None, "leaving")]
+)
+def test_a_namesake_stands_against_the_show_only_where_the_years_cannot_tell_them_apart(
+    authed_client, db, ask, engine, year, result
+):
+    _plex_row(db, engine, 2, title="Glass Coast", year=year)
+    insert_scheduled_action(db, media_item_id="502", action="scheduled_deletion")
+
+    assert _results(ask(authed_client, [2])) == {2: result}
