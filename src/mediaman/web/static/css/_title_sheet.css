@@ -1,0 +1,129 @@
+/* A title's page: its sheet (js/title/sheet.js) on the Play on sheet's glass, what its views are made
+   of, and the admin's list beside the text (js/title/manage.js). */
+
+/* ---- The sheet ---- */
+/* Over a title's page, under a confirm and the toasts. */
+.tl-over { position: fixed; inset: 0; z-index: calc(var(--z-modal) + 1); }
+.tl-over > .tl-sheet.tl-sheet { --sheet-max: min(640px, calc(100dvh - 24px)); display: block; width: var(--sheet-w, 372px); max-height: none; padding: 0; overflow: hidden; transform-origin: var(--ox, 50%) var(--oy, 0); animation: tl-grow var(--dur) var(--ease-out); }
+/* Near solid, as a toast: it lies over a list of the same kind of rows, and where a browser draws no
+   blur they would read through the names of what is to be deleted. */
+@media (min-width: 700px) { .tl-over > .tl-sheet.tl-sheet { background: rgb(var(--g-tint) / max(.94, var(--g-a))); } }
+.tl-over.is-leaving { pointer-events: none; }
+.tl-over.is-leaving > .tl-sheet.tl-sheet { animation: tl-shrink var(--dur-fast) var(--ease-exit) forwards; }
+@keyframes tl-grow { from { opacity: 0; transform: scale(.94); } }
+@keyframes tl-shrink { to { opacity: 0; transform: scale(.97); } }
+.tl-sheet .play-on__head { min-height: 52px; padding: 4px 4px 4px 18px; }
+.tl-sheet__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; outline: 0; }
+.tl-sheet .play-on__head .play-on__back { margin-left: -14px; }
+.tl-views { position: relative; display: grid; overflow: hidden; }
+.is-turning > .tl-views { transition: height var(--dur-slow) var(--ease-push); }
+.tl-view { grid-area: 1 / 1; align-self: start; min-width: 0; max-height: calc(var(--sheet-max) - 54px); padding: 2px 12px 14px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--s5) transparent; }
+.tl-view.is-in-right { animation: tl-in-right var(--dur-slow) var(--ease-push); }
+.tl-view.is-in-left { animation: tl-in-left var(--dur-slow) var(--ease-push); }
+.tl-view.is-out-left { animation: tl-out-left var(--dur-fast) var(--ease-exit) forwards; }
+.tl-view.is-out-right { animation: tl-out-right var(--dur-fast) var(--ease-exit) forwards; }
+@keyframes tl-in-right { from { opacity: 0; transform: translateX(36px); } }
+@keyframes tl-in-left { from { opacity: 0; transform: translateX(-36px); } }
+@keyframes tl-out-left { to { opacity: 0; transform: translateX(-36px); } }
+@keyframes tl-out-right { to { opacity: 0; transform: translateX(36px); } }
+
+/* ---- What a view is made of ---- */
+.tl-group { display: flex; flex-direction: column; background: var(--s2); border-radius: 14px; overflow: hidden; }
+.tl-group > * { flex-shrink: 0; }
+.tl-note { margin: 10px 6px 0; font-size: 13px; line-height: 1.45; color: var(--t3); text-wrap: pretty; }
+.tl-note b { font-weight: 600; color: var(--t1); }
+.tl-note--top { margin: 0 6px 12px; }
+.tl-wide { width: 100%; min-height: 44px; margin-top: 14px; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tl-more { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 44px; margin-top: 6px; border-radius: var(--r-pill); font-size: 14px; font-weight: 500; color: var(--accent-text); }
+.tl-more:active { background: var(--s3); }
+.tl-say { padding: 0 6px 2px; font-size: 14px; line-height: 1.5; color: var(--t2); }
+.tl-say > .btn--secondary { margin-top: 14px; min-height: 44px; }
+/* Its colours hold on the sheet's glass, where the soft red of .btn--danger would not. */
+.tl-solid-danger { background: var(--danger-solid); color: #fff; }
+.tl-solid-danger:active { background: var(--danger-solid-active); }
+@media (hover: hover) {
+  .tl-more:hover { background: var(--s2); }
+  .tl-solid-danger:hover { background: var(--danger-solid-hover); }
+}
+.tl-solid-danger[aria-disabled="true"] { background: var(--s3); color: var(--t3); opacity: 1; cursor: default; }
+.tl-fold { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows var(--dur-slow) var(--ease-push), visibility 0s var(--dur-slow); }
+.tl-fold > * { min-height: 0; overflow: hidden; }
+.tl-fold.is-open { grid-template-rows: 1fr; visibility: visible; transition-delay: 0s; }
+
+/* A file, and the copies refused. */
+.tl-facts { margin: 0; padding: 4px 16px; border-radius: 14px; background: var(--s2); font-size: 15px; }
+.tl-facts > div { display: flex; justify-content: space-between; gap: 16px; padding: 11px 0; }
+.tl-facts > div + div { border-top: 1px solid var(--hair); }
+.tl-facts dt { flex: none; color: var(--t3); }
+.tl-facts dd { min-width: 0; margin: 0; text-align: right; overflow-wrap: anywhere; }
+.tl-raw { margin: 14px 6px 0; }
+.tl-raw > span { display: block; margin-bottom: 4px; font-size: 13px; color: var(--t3); }
+.tl-raw code, .rf code { display: block; font: 12px/1.5 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: 0; color: var(--t2); overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+.rf { position: relative; display: flex; align-items: flex-start; gap: 10px; padding-right: 12px; }
+.rf + .rf::before, .tk + .tk::before { content: ""; position: absolute; top: 0; right: 0; left: 16px; border-top: 1px solid var(--hair); }
+.rf > .yo-mini { margin-top: 13px; }
+.rf__t { flex: 1; min-width: 0; padding: 10px 0 10px 16px; font-size: 15px; line-height: 1.3; text-align: left; }
+.rf__t:focus-visible { outline-offset: -2px; border-radius: 12px; }
+.rf__t > b { display: block; font-weight: 500; overflow-wrap: anywhere; }
+.rf small { display: block; margin-top: 2px; font-size: 13px; color: var(--t3); }
+.rf code { padding-top: 8px; }
+
+/* What to delete: a season a line, and the button that stays in reach at the foot. */
+.tk { position: relative; display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 16px; font-size: 15px; cursor: pointer; }
+.tk__t { flex: 1; min-width: 0; line-height: 1.3; overflow-wrap: anywhere; }
+.tk__t small { display: block; font-size: 13px; color: var(--t3); }
+.tk__v { flex: none; font-size: 14px; color: var(--t3); font-variant-numeric: tabular-nums; }
+.tk--all { font-weight: 600; }
+.tk.is-off { cursor: default; color: var(--t3); }
+.tk.is-off input { opacity: .4; }
+@media (hover: hover) { .tk:not(.is-off):hover { background: var(--s2); } }
+.tl-foot { position: sticky; bottom: -14px; margin: 0 -12px -14px; padding: 14px 12px; background: linear-gradient(transparent, color-mix(in srgb, var(--g-opaque) 94%, transparent) 14px); }
+.tl-foot .tl-wide { margin: 0; }
+
+/* ---- The admin's list ---- */
+.yo-row.adm-row { min-height: 46px; }
+.adm-row + .adm-row::before { left: 14px; }
+.adm-row > .yo-row__label { flex: 1 0 auto; max-width: 100%; }
+.adm-row:has(.yo-row__sub) > .yo-row__label { flex: 1 1 0; }
+.adm-row > .yo-row__value { flex: 0 1 auto; max-width: none; color: var(--t2); }
+.adm-row > .skel { width: 60%; }
+.adm-row__ico { flex: none; font-size: 14px; color: var(--accent-text); }
+.adm-row > .btn-spinner { flex: none; margin: 0; }
+.adm-row.is-bad > .yo-row__label { color: var(--danger-text); }
+.adm-row.is-held > .yo-row__label { color: var(--t3); }
+.adm-row[aria-disabled="true"] { cursor: default; }
+.adm-side { min-width: 0; }
+.adm-card { display: none; }
+.adm-card > .yo-group__head { margin-top: 0; }
+.adm-one { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 8px 14px; border-radius: 14px; background: var(--s2); text-align: left; transition: background-color var(--dur-fast) var(--ease-out); }
+.adm-one__ico { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--s4); font-size: 14px; }
+.adm-one__text { flex: 1; min-width: 0; font-size: 15px; line-height: 1.3; }
+.adm-one__text > b { font-weight: 500; }
+.adm-one__text > small { display: block; margin-top: 2px; font-size: 13px; color: var(--t3); }
+@media (hover: hover) { .adm-one:hover { background: var(--s3); } }
+.adm-one:active { background: var(--s3); }
+@media (min-width: 900px) {
+  .adm-card { display: block; }
+  .adm-one { display: none; }
+}
+
+/* Up from the foot of a phone, over a dim page, on solid glass as every sheet there. */
+@media (max-width: 699.98px) {
+  .tl-over { background: var(--g-dim); animation: play-on-dim var(--dur) var(--ease-out); }
+  .tl-over.is-leaving { background-color: transparent; transition: background-color var(--dur) var(--ease-exit); }
+  .tl-over > .tl-sheet.tl-sheet { --sheet-max: 86dvh; width: 100%; padding: 0; animation: play-on-up var(--dur-slow) var(--ease-push); }
+  .tl-over.is-leaving > .tl-sheet.tl-sheet { animation: play-on-down var(--dur) var(--ease-exit) forwards; }
+  .tl-sheet::before { position: absolute; top: 2px; left: 50%; translate: -50% 0; }
+  .tl-sheet .play-on__head { padding-top: 12px; touch-action: none; }
+  .tl-view { max-height: calc(var(--sheet-max) - 66px); padding: 2px 16px max(20px, env(safe-area-inset-bottom)); }
+  .tl-foot { bottom: calc(-1 * max(20px, env(safe-area-inset-bottom))); margin: 0 -16px calc(-1 * max(20px, env(safe-area-inset-bottom))); padding: 14px 16px max(20px, env(safe-area-inset-bottom)); }
+}
+@media (pointer: coarse), (max-width: 699.98px) { .rf > .yo-mini { min-height: 36px; } }
+@media (prefers-reduced-motion: reduce) {
+  .tl-over, .tl-over > .tl-sheet.tl-sheet, .tl-over.is-leaving > .tl-sheet.tl-sheet, .tl-view.tl-view { animation: none; }
+  .is-turning > .tl-views, .tl-fold { transition: none; }
+}
+@media (forced-colors: active) {
+  .tl-group, .tl-facts, .adm-one { border: 1px solid CanvasText; }
+  .tl-solid-danger { border-color: ButtonText; }
+}
