@@ -502,7 +502,7 @@ class SearchRunner:
             tried = [v for v in tried if not self._deleted(conn, v.candidate, ctx)]
         # What only want of room kept out is kept for longer: room is made for it, where what is
         # taken before it is held for room too.
-        short = _short_of_room(tried, ctx, aired, now)
+        short = _short_of_room(conn, tried, ctx, aired, now)
         self._record(
             conn,
             job["id"],
@@ -1492,10 +1492,14 @@ def _only_unnamed_packs(
 
 
 def _short_of_room(
-    verdicts: Iterable[Verdict], ctx: TitleContext, aired: frozenset[int], now: datetime
+    conn: sqlite3.Connection,
+    verdicts: Iterable[Verdict],
+    ctx: TitleContext,
+    aired: frozenset[int],
+    now: datetime,
 ) -> list[Candidate]:
-    """What the search would take of what is out and missing, were there room: what takes the place of a
-    file only where nothing else brings it."""
+    """What the search would take of what is out and missing, were there room: what takes the place
+    of a file, be it another show's, only where nothing else brings it."""
     found = [
         v.candidate
         for v in verdicts
@@ -1506,7 +1510,9 @@ def _short_of_room(
             for s in _slots(v.candidate, ctx)
         )
     ]
-    fills = [c for c in found if ctx.standings.keys().isdisjoint(_slots(c, ctx))]
+    others = allowance.with_another_shows_file(conn, {i for c in found for i in c.episode_ids})
+    there = ctx.standings.keys() | others
+    fills = [c for c in found if there.isdisjoint(_slots(c, ctx))]
     return best_set(rank(fills or found, ctx, now=now), ctx)
 
 
