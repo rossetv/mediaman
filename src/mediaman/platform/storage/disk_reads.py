@@ -33,10 +33,16 @@ class DiskReads[T]:
     read again, nor waited for, until it ends. What it then found answers for 30 s: a disk
     that is always slow would never answer otherwise. After 3 s of that a new read is made,
     and what was found stays the answer until the new read ends.
+
+    With *keeps* False nothing is kept of a read that failed or ended late, so every answer is
+    of now: for what changes while it is read, such as free space. *late_ttl* is how long a late
+    answer is kept instead, for a caller that asks less often than every 30 s.
     """
 
-    def __init__(self, slots: int) -> None:
+    def __init__(self, slots: int, *, keeps: bool = True, late_ttl: float | None = None) -> None:
         self._slots = slots
+        self._keeps = keeps
+        self._late_ttl = late_ttl
         self._changed = threading.Condition()
         self._running: dict[str, _Read[T]] = {}
         self._failed_until: dict[str, float] = {}
@@ -48,6 +54,9 @@ class DiskReads[T]:
             self._running.clear()
             self._failed_until.clear()
             self._late.clear()
+
+    def _kept_for(self) -> float:
+        return _LATE_TTL_SECONDS if self._late_ttl is None else self._late_ttl
 
     def read(self, path: str, reader: Callable[[str], T]) -> T | None:
         """Return ``reader(path)``, or None when it raises or is not back in time."""
@@ -74,7 +83,7 @@ class DiskReads[T]:
                     return None
                 late = self._late.get(path)
                 kept = late[1] if late is not None and late[0] > now else None
-                if kept and late and late[0] - _LATE_TTL_SECONDS + _LATE_FRESH_SECONDS > now:
+                if kept and late and late[0] - self._kept_for() + _LATE_FRESH_SECONDS > now:
                     return kept
                 if running := self._running.get(path):
                     return kept or running
@@ -114,7 +123,10 @@ class DiskReads[T]:
             if self._running.get(path) is read:
                 del self._running[path]
                 held = self._late.get(path)
-                if value is None:
+                if not self._keeps:
+                    if now - read.started < _DEADLINE_SECONDS:
+                        read.value = value
+                elif value is None:
                     self._late.pop(path, None)
                     self._failed_until = {
                         p: until for p, until in self._failed_until.items() if until > now
@@ -126,7 +138,7 @@ class DiskReads[T]:
                     late: _Read[T] = _Read(now)
                     late.done, late.value = True, value
                     self._late = {p: kept for p, kept in self._late.items() if kept[0] > now}
-                    self._late[path] = now + _LATE_TTL_SECONDS, late
+                    self._late[path] = now + self._kept_for(), late
             read.done = True
             self._changed.notify_all()
 

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import errno
+import os
 import shutil
 import threading
+import time
 from concurrent.futures import Future
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -43,6 +45,7 @@ from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.reasons import plain_reason
+from mediaman.platform.storage import disk_reads
 
 START = datetime(2026, 1, 1, 12, 0, tzinfo=UTC).timestamp()
 NOW = datetime.fromtimestamp(START, UTC).isoformat()
@@ -2567,3 +2570,51 @@ def test_an_unreadable_incoming_folder_never_stops_the_round_for_one_held_for_ro
     (lib[0] / "Another Film").mkdir()  # a library with something in it is mounted
     _unplugged(monkeypatch, lib[1].parent)
     make().poll()
+
+
+@pytest.fixture
+def hung(monkeypatch):
+    """Makes every listing below a folder wait; call what it gives to end that."""
+    answers, real = threading.Event(), os.scandir
+
+    def hang(folder):
+        def scandir(path):
+            if str(path).startswith(str(folder)):
+                answers.wait()
+            return real(path)
+
+        monkeypatch.setattr(watcher.os, "scandir", scandir)
+        monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.05)
+        return answers.set
+
+    yield hang
+    answers.set()
+
+
+def test_what_a_hung_disk_kept_from_being_removed_goes_once_it_answers(
+    conn, lib, client, make, hung
+):
+    root, folder = lib
+    gid = _grab(conn)
+    _at(conn, gid, "downloading")
+    failed = _job(
+        status=JobStatus.FAILED,
+        in_history=True,
+        message="par failed",
+        output_path=_done().output_path,
+    )
+    client.finished = [failed]
+    answer = hung(root)
+    w = make()
+    w.poll()
+    assert _state(conn, gid) == "failed"
+    assert folder.exists() and client.removed == []
+
+    answer()
+    ends = time.monotonic() + 5
+    while folder.exists() and time.monotonic() < ends:
+        w.clock[0] += watcher.HISTORY_SECONDS
+        w.poll()
+        time.sleep(0.01)
+
+    assert not folder.exists() and client.removed == [failed]

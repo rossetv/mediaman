@@ -55,6 +55,7 @@ Nothing runs until start() is called.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import json
 import logging
@@ -66,7 +67,7 @@ from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, cast
 
 from mediaman.domain.engine import failures, restart, state
 from mediaman.domain.engine.api import NO_ROOM
@@ -163,6 +164,9 @@ _DISK_HOLDS = (
     f"{CANNOT_READ}: [Errno%",
 )
 
+# So that a disk that hangs never holds the rounds up, and keeps one thread for each grab on it.
+_room_reads: DiskReads[tuple[int, int] | None] = DiskReads(16, keeps=False)
+
 HandOver = Callable[[DownloadJob, str], "Future[ImportResult]"]
 
 
@@ -236,6 +240,12 @@ class Watcher:
         self._disk_tries: dict[str, tuple[int, float]] = {}
         # So that a disk that hangs never holds the rounds up.
         self._disk_reads: DiskReads[str] = DiskReads(16)
+        # What _ask reads. What came too late answers a later round, up to HISTORY_SECONDS away;
+        # what decides that something goes is read afresh.
+        self._looks: DiskReads[tuple[Any, OSError | None]] = DiskReads(16, late_ttl=150.0)
+        self._fresh_looks: DiskReads[tuple[Any, OSError | None]] = DiskReads(16, keeps=False)
+        # The disks that did not answer: once one does, what was passed over there is seen to.
+        self._silent: set[str] = set()
         # The finished downloads handed over only to have their folder looked through, and those
         # whose folder could not be judged yet.
         self._looking: set[str] = set()
@@ -258,16 +268,19 @@ class Watcher:
         stray = self._stray(conn)
         busy = 0
         found = None
-        if grabs or not self._recovered or stray:
+        if grabs or not self._recovered or stray or self._silent:
             found = self._read_client(grabs)
             if found is None:
                 # The client's word is missing, not the grabs gone: keep asking quickly.
                 busy = sum(grab["state"] in _BUSY for grab in grabs)
             else:
                 queue, read = found
-                if not self._recovered and read is not None:
-                    self._recovered = True
-                    self._see_to_the_past(conn, read)
+                if read is not None:
+                    back = {disk for disk in self._silent if self._answers(disk)}
+                    self._silent -= back
+                    if back or not self._recovered:
+                        self._recovered = True
+                        self._see_to_the_past(conn, read)
                 self._sweep(conn, stray, queue, read)
                 history = read or {}
                 for grab in grabs:
@@ -448,7 +461,10 @@ class Watcher:
         folder = None if job is None else self._local(job)
         if job is None or folder is None or at is None:
             return True
-        changed = _last_change(folder)
+        try:
+            changed = self._ask("changed", folder, _last_change, afresh=True)
+        except TimeoutError:
+            return False
         if changed is None or changed > at.timestamp():
             logger.info("%s was left alone: it changed since its download was dropped", folder)
         else:
@@ -669,7 +685,7 @@ class Watcher:
             except ValueError:
                 continue
             try:
-                if local.is_dir() and not local.is_symlink():
+                if self._ask("there", str(local), _is_folder):
                     return _found_job(grab, category, name)
             except OSError as exc:
                 unreadable = _Unreadable(_found_job(grab, category, name), str(local), exc)
@@ -809,9 +825,7 @@ class Watcher:
             waiting = _waiting_for_room(conn, grab["id"])
             if waiting is None:
                 continue
-            # Deleted files need no room; with all of them gone the grab is ready to settle.
-            there = [step for step in waiting if not _deleted(step["source_path"])]
-            room = _room_for(there) if there else (0, 0)
+            room = _room_reads.read(str(grab["id"]), lambda _, left=waiting: _room_for(left))  # type: ignore[misc]
             if room is None:
                 continue
             free, needed = room
@@ -969,7 +983,12 @@ class Watcher:
         folder its files were read from while they are there, failed once they are deleted, so
         that another is grabbed. One that cannot be imported is held for that instead, as
         nothing would try it again."""
-        if all(map(_deleted, sources)):
+        try:
+            deleted = all(self._ask("deleted", s, _deleted, afresh=True) for s in sources)
+        except TimeoutError:
+            del self._tried_at_free[grab["id"]]
+            return
+        if deleted:
             if self._move(conn, grab, "importing") == "importing":
                 failures.release_failed(
                     conn,
@@ -1051,6 +1070,39 @@ class Watcher:
             return current
         return target
 
+    # --- reading a disk ------------------------------------------------------------
+
+    def _ask[T](self, what: str, path: str, read: Callable[[str], T], *, afresh: bool = False) -> T:
+        """What *read* finds at *path*, by a thread that a disk that hangs may keep; *what* names
+        the read. Raises ``TimeoutError`` when the disk does not answer in time."""
+
+        def tried(_: str) -> tuple[T | None, OSError | None]:
+            try:
+                return read(path), None
+            except OSError as exc:
+                return None, exc
+
+        disk = _disk_of(path)
+        reads = self._fresh_looks if afresh else self._looks
+        # The disk first, so that one that hangs is waited for once and not for each path on it.
+        found = reads.read(f"{what}\0{path}", tried) if self._answers(disk) else None
+        if found is None:
+            self._silent.add(disk)
+            raise TimeoutError(f"the disk of {path} does not answer")
+        if found[1] is not None:
+            raise found[1]
+        return cast(T, found[0])
+
+    def _answers(self, disk: str) -> bool:
+        """Whether the library folder *disk* can be listed in time, or says at once it cannot."""
+
+        def listed(_: str) -> tuple[None, None]:
+            with contextlib.suppress(OSError), os.scandir(disk) as entries:
+                next(entries, None)
+            return None, None
+
+        return self._looks.read(f"answers\0{disk}", listed) is not None
+
     # --- what earlier processes left ----------------------------------------------
 
     def _see_to_the_past(
@@ -1087,8 +1139,7 @@ class Watcher:
             if not category.dest_dir.strip():
                 continue
             try:
-                with os.scandir(self._mapper.map(category.dest_dir)) as entries:
-                    names.update(e.name for e in entries if e.is_dir(follow_symlinks=False))
+                names |= self._ask("names", self._mapper.map(category.dest_dir), _folder_names)
             except (OSError, ValueError):
                 continue
         return names
@@ -1119,7 +1170,13 @@ class Watcher:
             folder = None if job is None else self._local(job)
             if folder is None:
                 continue
-            size = _unplaced_bytes(folder, videos=grab["last_error"] == NOTHING_TO_IMPORT)
+            videos = grab["last_error"] == NOTHING_TO_IMPORT
+            try:
+                size = self._ask(
+                    f"unplaced {videos}", folder, functools.partial(_unplaced_bytes, videos=videos)
+                )
+            except TimeoutError:
+                continue
             if size is None:
                 continue
             reason = not_placed_reason(size)
@@ -1228,7 +1285,10 @@ class Watcher:
             folder = self._local(job)
             if folder is None:
                 continue
-            videos = _videos_in(folder)
+            try:
+                videos = self._ask("videos", folder, _videos_in)
+            except TimeoutError:
+                continue
             if videos and folder in kept and kept[folder].get("videos") == videos:
                 continue
             self._look_again(job.tracking_id or "", job)
@@ -1249,7 +1309,10 @@ class Watcher:
             for r in conn.execute("SELECT tracking_id FROM engine_grabs WHERE state = 'cancelled'")
         }
         for folder, kept in kept_folders(conn).items():
-            gone = not os.path.isdir(folder) and os.path.isdir(os.path.dirname(folder))
+            try:
+                gone = self._ask("gone", folder, _is_gone)
+            except TimeoutError:
+                gone = False
             by = set(kept.get("by", []))
             if gone or (by and by <= dropped):
                 _keep_folder(conn, folder, None)
@@ -1265,7 +1328,10 @@ class Watcher:
             size, why = why_kept(result.flagged)
             before = kept_folders(conn).get(folder, {})
             by = sorted({*before.get("by", []), tracking})
-            videos = _videos_in(folder) if judged else []
+            try:
+                videos = self._ask("videos", folder, _videos_in) if judged else []
+            except TimeoutError:
+                videos = []  # it is then looked through once more at the next start
             _keep_folder(conn, folder, {"videos": videos, "bytes": size, "by": by, "why": why})
             if judged and result.result is Result.IMPORTED and why != before.get("why"):
                 logger.warning(
@@ -1367,6 +1433,11 @@ class Watcher:
         client = self._client_for() if look is None else look[0]
         if client is None:
             return None
+        folder = self._local(job)
+        if folder is not None and not self._answers(_disk_of(folder)):
+            logger.info("the job of %s is kept until its disk answers", what)
+            self._silent.add(_disk_of(folder))
+            return cleanup.Outcome.FAILED
         try:
             if not self._may_remove(client, job, what, None if look is None else look[1]):
                 return cleanup.Outcome.ALREADY_GONE  # this grab's entry is not there
@@ -1423,7 +1494,13 @@ class Watcher:
         grabs = folder_owners(self._connect(), but=job.tracking_id)
         # The queue first: a job that finishes between the two reads is then in the history.
         jobs = client.queue() + client.history()
-        direct = functools.partial(cleanup.writes_direct, client, job, self._mapper)
+        folder = self._local(job)
+
+        def direct() -> bool:
+            # A disk that does not answer may hold it: the folder is then left to the others.
+            silent = folder is not None and not self._answers(_disk_of(folder))
+            return silent or cleanup.writes_direct(client, job, self._mapper)
+
         return cleanup.sharer_of(job, jobs, grabs, direct=direct)
 
     def _remove_bad_files(self, job: DownloadJob, flagged: Sequence[Left]) -> None:
@@ -1431,7 +1508,11 @@ class Watcher:
         for what else is in it."""
         bad = [left.file for left in flagged if left.reason is Reason.NOT_A_VIDEO]
         client = self._client_for()
-        if not bad or client is None or job.output_path is None:
+        folder = self._local(job)
+        if not bad or client is None or job.output_path is None or folder is None:
+            return
+        if not self._answers(_disk_of(folder)):
+            self._silent.add(_disk_of(folder))
             return
         try:
             if not self._may_remove(client, job, "an imported download's bad file"):
@@ -1497,15 +1578,41 @@ def _waiting_for_room(conn: sqlite3.Connection, grab_id: int) -> list[sqlite3.Ro
     return left
 
 
-def _room_for(left: Sequence[sqlite3.Row]) -> tuple[int, int] | None:
-    """The free bytes of the folder the files of the steps *left* go to, and the bytes they
-    need there; None when that cannot be told."""
+def _room_for(steps: Sequence[sqlite3.Row]) -> tuple[int, int] | None:
+    """The free bytes of the folder the files of *steps* go to, and the bytes they need there;
+    None when that cannot be told."""
+    # Deleted files need no room; with all of them gone the grab is ready to settle.
+    left = [step for step in steps if not _deleted(step["source_path"])]
+    if not left:
+        return 0, 0
     try:
         needed = sum(os.stat(r["source_path"]).st_size for r in left) + ROOM_MARGIN
         room = os.statvfs(os.path.dirname(left[0]["target_path"]))
     except OSError:
         return None
     return room.f_bavail * room.f_frsize, needed
+
+
+def _disk_of(path: str) -> str:
+    """The library folder a download at *path* is in; outside one, the folder around it."""
+    parts = Path(path).parts
+    if cleanup.INCOMING in parts:
+        return str(Path(*parts[: parts.index(cleanup.INCOMING)]))
+    return os.path.dirname(path)
+
+
+def _is_folder(path: str) -> bool:
+    return Path(path).is_dir() and not Path(path).is_symlink()
+
+
+def _is_gone(folder: str) -> bool:
+    """Whether *folder* is gone from the one around it, which is there."""
+    return not os.path.isdir(folder) and os.path.isdir(os.path.dirname(folder))
+
+
+def _folder_names(folder: str) -> set[str]:
+    with os.scandir(folder) as entries:
+        return {e.name for e in entries if e.is_dir(follow_symlinks=False)}
 
 
 def _deleted(path: str) -> bool:

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import time
 from collections.abc import Callable, Iterable
 from typing import NamedTuple
 
@@ -29,8 +30,14 @@ AWAY = (
 _SEEN = "library_seen:"
 _TITLES = {"movie": "engine_movies", "tv": "engine_series"}
 
-# One for the process: a disk that hangs keeps one thread, and is waited for once.
-_looks: DiskReads[Look] = DiskReads(16)
+#: A disk that gives no answer is waking, or slow, until it has given none for this long.
+SILENT_S = 60.0
+
+# One for the process: a disk that hangs keeps one thread, and is waited for once. A late answer
+# outlasts the wait for the next look, a minute, or a slow disk would never be there.
+_looks: DiskReads[Look] = DiskReads(16, late_ttl=150.0)
+# Since when each folder has given no answer.
+_silent: dict[str, float] = {}
 _marks: DiskReads[bool] = DiskReads(16)
 
 
@@ -86,12 +93,23 @@ def _was_marked(conn: sqlite3.Connection, folder: str) -> bool:
 
 def _away(conn: sqlite3.Connection, folders: Iterable[str]) -> list[str]:
     looks = _looks.read_all(folders, look)
+    for folder, found in looks.items():
+        if found is None:
+            _silent.setdefault(folder, time.monotonic())
+        else:
+            _silent.pop(folder, None)
     return [f for f, found in looks.items() if found is None or is_away(conn, f, found)]
 
 
 def away(conn: sqlite3.Connection) -> list[str]:
     """The library folders whose disk is away, or does not answer now."""
     return _away(conn, _folders(conn))
+
+
+def disconnected(conn: sqlite3.Connection) -> list[str]:
+    """The library folders to tell a person of as away: not one whose disk may only be waking."""
+    now = time.monotonic()
+    return [f for f in away(conn) if now - _silent.get(f, -SILENT_S) >= SILENT_S]
 
 
 def library_away(conn: sqlite3.Connection, kind: str, title_id: int) -> str | None:

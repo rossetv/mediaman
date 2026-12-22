@@ -326,6 +326,8 @@ def disk_away(path: str) -> bool:
 
 def unreadable_reason(path: str, exc: Exception) -> str:
     """Why a grab is held whose download at *path* could not be read, failing with *exc*."""
+    if isinstance(exc, TimeoutError):
+        return DISK_AWAY  # it gave no answer in time: asked again here, it could hang for ever
     return DISK_AWAY if disk_away(path) else f"{CANNOT_READ}: {exc}"
 
 

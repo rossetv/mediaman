@@ -7,6 +7,7 @@ import pytest
 from mediaman.domain.engine.importing import run
 from mediaman.domain.engine.importing.run import mark_root
 from mediaman.domain.engine.library import presence, store
+from mediaman.platform.storage import disk_reads
 from tests.helpers.factories import insert_media_item
 
 ISO = "2026-03-01T12:00:00+00:00"
@@ -85,3 +86,37 @@ def test_a_library_that_cannot_be_read_is_away(conn, library, monkeypatch):
     monkeypatch.setattr(presence.os, "scandir", broken)
 
     assert presence.away(conn) == [str(library)]
+
+
+def test_a_folder_that_is_always_slow_to_list_is_there_at_the_next_look(conn, library, monkeypatch):
+    (library / "Show").mkdir()
+    clock = [100.0]
+    monkeypatch.setattr(disk_reads.time, "monotonic", lambda: clock[0])
+    look = presence.look
+
+    def slow(folder):
+        found = look(folder)
+        clock[0] += 3
+        return found
+
+    monkeypatch.setattr(presence, "look", slow)
+    try:
+        assert presence.away(conn) == [str(library)]
+        clock[0] += 60  # the ticker comes once a minute
+        assert presence.away(conn) == []
+    finally:
+        presence._looks.reset()
+
+
+def test_a_disk_is_told_of_as_away_only_once_it_has_been_silent_for_longer_than_a_waking_one(
+    conn, library, monkeypatch
+):
+    monkeypatch.setattr(presence._looks, "read_all", lambda folders, read: dict.fromkeys(folders))
+    now = [100.0]
+    monkeypatch.setattr(presence.time, "monotonic", lambda: now[0])
+    try:
+        assert (presence.away(conn), presence.disconnected(conn)) == ([str(library)], [])
+        now[0] += presence.SILENT_S
+        assert presence.disconnected(conn) == [str(library)]
+    finally:
+        presence._silent.clear()
