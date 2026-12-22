@@ -74,6 +74,7 @@ async function page(opts = {}) {
   const doc = makeDocument();
   if (opts.player) parse(doc, '<div id="player"></div>', doc.body);
   parse(doc, TEMPLATE, doc.body);
+  if (opts.admin) doc.body.setAttribute('data-admin', '');
   if (opts.me) doc.querySelector('#tv-mini').setAttribute('data-me', opts.me);
   doc.hidden = false;
   let clock = 1e12;
@@ -2102,6 +2103,7 @@ const scenarios = {
         title: p.card(),
         line: p.$('[data-card-line]').textContent,
         labels: p.acts(),
+        bring: !p.$('[data-bring]').hidden,
         bar: p.bar().says,
         status: p.line(),
       };
@@ -2317,6 +2319,18 @@ const scenarios = {
     await settle();
     out.again = line();
     return out;
+  },
+  // The words of the three for an admin: the card, a press refused, and the sheet's say box.
+  async wrongTitleAdmin() {
+    const p = await page({ sheet: true, admin: true, tvs: [aTv({ play: aPlay({ state: 'failed', error: 'another_title' }) }), aTv({ id: 8, kind: 'page', name: 'Bedroom', play: null })] });
+    await p.open();
+    await p.pass(1100);
+    const card = p.$('[data-card-line]').textContent;
+    await p.press('#tv-remote [data-play-on]');
+    p.api.refuse = 'another_title';
+    await p.press('.play-on [data-key="tv-8"]');
+    await p.pass(300); await settle();
+    return { card, sheet: p.$('.play-on__say').textContent, row: p.$('.play-on [data-key="tv-7"] small') && p.$('.play-on [data-key="tv-7"] small').textContent };
   },
   // The sheet: a TV that refused to start, for a file Plex cannot play and for an outage.
   async sheetRefused() {

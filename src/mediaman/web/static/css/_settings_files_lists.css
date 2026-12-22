@@ -35,6 +35,8 @@
 /* files that may be another title's; a line takes the focus once the one before it is answered */
 .stxl-file:focus { outline: 0; }
 .stxl-file:focus-visible { margin-inline: -10px; padding-inline: 10px; border-radius: 12px; outline: 2px solid var(--g-focus); outline-offset: -3px; }
+/* Opened at the titles, their heading stands clear of the view's faded top edge. */
+[data-others] > h3 { scroll-margin-top: 24px; outline: 0; }
 .setg-pg .stxf-foot.stxl-files__sub { margin: 0 0 10px; }
 .setg-pg .setg-card.stxl-files { padding: 0 16px; }
 .stxl-file:first-child { border-top: 0; }

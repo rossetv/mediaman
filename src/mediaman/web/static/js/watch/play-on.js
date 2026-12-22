@@ -83,7 +83,7 @@
     track_unavailable: 'Plex can’t play the audio or subtitles chosen.',
     rate_limited: 'Too many tries. Wait a minute, then try again.',
     network_error: 'mediaman didn’t answer. Check that this device is online, then try again.',
-    another_title: 'Plex has this file under the wrong title. An admin can put it right in Plex with Fix Match.',
+    another_title: MM.anotherCopy.WRONG_TITLE.line,
     unplayable: 'This file can’t play here. Plex can’t play this file.',
     unplayable_dolby_vision_5: 'Its Dolby Vision picture can’t play there, and Plex can’t convert it.',
   };
@@ -192,7 +192,7 @@
   }
 
   function about(tv) {
-    if (tv.on && tv.play && tv.play.title && tv.play.state !== 'ended') return 'Playing ' + tv.play.title + (tv.play.mine === false ? (tv.play.joined ? ' with ' : ' for ') + namesOf([tv.play.by].concat(tv.play.together || [])) : '');
+    if (tv.on && tv.play && tv.play.title && tv.play.state !== 'ended') return (tv.play.state === 'failed' ? 'Couldn’t play ' : 'Playing ') + tv.play.title + (tv.play.mine === false ? (tv.play.joined ? ' with ' : ' for ') + namesOf([tv.play.by].concat(tv.play.together || [])) : '');
     return tv.on ? 'On and ready' : lastSeen(tv);
   }
 
@@ -261,20 +261,25 @@
     return s;
   }
 
+  /* The title and line of a start that failed with *code*. A wrong title in Plex is no TV's failing, so
+     it is not said as one. */
+  function failure(code, title, line, left) {
+    return code === 'another_title' ? { title: MM.anotherCopy.WRONG_TITLE.title, line: [line + (left || '')] }
+      : { title: title, line: [line + (left || UNCHANGED)] };
+  }
+
   /* What is said where `tv` did not start, and what that `left`. */
   function refused(tv, err, left, key) {
     var code = err && err.error;
     if (code === 'in_use') return busy(tv, err.data);
     var line = code === 'tv_off' ? 'It stopped answering. Check it still shows mediaman, then choose it again.'
       : err && err.data && err.data.message || FAILED[code] || 'Choose it again in a moment.';
-    return offerCopy({
+    return offerCopy(Object.assign(failure(code, short(tv, 'It') + ' didn’t start', line, left), {
       id: idOf(tv),
-      title: short(tv, 'It') + ' didn’t start',
-      line: [line + (left || UNCHANGED)],
       bad: true,
       again: FOR_GOOD[code] ? null : function () { startTv(tv, false); },
       playAgain: function () { startTv(tv, false); },
-    }, code, key, short(tv));
+    }), code, key, short(tv));
   }
 
   function overLimit() {
@@ -430,14 +435,13 @@
       if (code === 'too_many_streams') overLimit();
       else if (SILENT.indexOf(code) === -1) {
         var told = err && err.say;
-        tell(offerCopy({
+        tell(offerCopy(Object.assign(told ? { title: told.title, line: [told.line] }
+          : failure(code, way.label + ' didn’t start', FAILED[code] || 'Choose it again in a moment.', err && err.left), {
           id: way.id,
-          title: told ? told.title : way.label + ' didn’t start',
-          line: [told ? told.line : (FAILED[code] || 'Choose it again in a moment.') + (err && err.left || UNCHANGED)],
           bad: true,
           again: FOR_GOOD[code] ? null : function () { startWay(way); },
           playAgain: function () { startWay(way); },
-        }, code, host.what().rating_key, way.label));
+        }), code, host.what().rating_key, way.label));
       }
       draw();
     });

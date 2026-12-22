@@ -1,5 +1,5 @@
 /**
- * settings/files/doubts.js — Episodes to check: the numbers in doubt, answered a show at a time,
+ * settings/files/doubts.js — To check: the numbers in doubt, answered a show at a time,
  * and the files that are another show's of the same name, or may be.
  *
  * An answer is checked with the server first and then sent late (F.later), so that Undo takes it
@@ -14,7 +14,10 @@
   var SETTLE = '/api/engine/numbering-review/settle';
   var PAGE = 12;
   var MANY = 20; // past this each show is shut until opened
-  var NO_ANSWER = 'mediaman didn’t answer. Check these again.';
+  var SILENT = 'mediaman didn’t answer. ';
+  var NO_ANSWER = SILENT + 'Check these again.';
+
+  var REPLACING = 'Files being replaced';
 
   // Why the server holds a number in doubt, by how its reason begins.
   var WHY = [
@@ -183,8 +186,10 @@
       '. Each needs its own number.';
   }
 
-  function wordsOf(err) {
-    return err && err.status && err.status < 500 ? MM.api.messageOf(err, NO_ANSWER) : NO_ANSWER;
+  /* *then* is what to do about it, where that is not NO_ANSWER's. */
+  function wordsOf(err, then) {
+    var silent = then ? SILENT + then : NO_ANSWER;
+    return err && err.status && err.status < 500 ? MM.api.messageOf(err, silent) : silent;
   }
 
   /* Takes the answered episodes off the page and says so with Undo. */
@@ -427,8 +432,9 @@
       }, function (err) {
         busy.delete(show.id);
         refused();
-        errors.set('show-' + show.id, wordsOf(err));
+        errors.set('show-' + show.id, wordsOf(err, 'Press Done again.'));
         foot();
+        ft.scrollIntoView({ block: 'nearest' });
       });
     }
 
@@ -508,16 +514,56 @@
     return !!box && (box.contains(at) || !at || at === document.body);
   }
 
+  function lineOf(key) {
+    return Array.prototype.filter.call(view.body.querySelectorAll('[data-file]'), function (li) { return li.getAttribute('data-file') === key; })[0];
+  }
+
+  /* Does *place* for *el* now and for a moment after: the cards above it have a guessed height until
+     they come into view, and settle under it. */
+  function hold(el, place) {
+    var frames = 20;
+    (function again() {
+      if (!view || !el.isConnected) return;
+      place(el);
+      if (frames--) window.requestAnimationFrame(again);
+    })();
+  }
+
+  /* Brings *el* into view, clear of the toasts that lie over the foot of a narrow page. */
+  function reveal(el) {
+    var box = view.body.querySelector('[data-others]');
+    if (box) box.style.paddingBottom = '';
+    el.scrollIntoView({ block: 'nearest' });
+    var host = document.getElementById('ui-toast-host');
+    if (!host || !box) return;
+    var at = el.getBoundingClientRect();
+    var over = host.getBoundingClientRect();
+    if (!over.height || over.left >= at.right || over.right <= at.left || over.bottom <= at.top) return;
+    var by = Math.ceil(at.bottom + 8 - over.top);
+    if (by <= 0) return;
+    // The last ones have nothing under them to scroll by.
+    box.style.paddingBottom = by + 'px';
+    view.el.scrollTop += by;
+  }
+
   /* The focus to the file *key* itself, or to the heading: never to a button that acts, as another
      press of Enter would then answer for a file nobody chose. */
   function focusOn(key) {
-    var line = Array.prototype.filter.call(view.body.querySelectorAll('[data-file]'), function (li) { return li.getAttribute('data-file') === key; })[0];
+    var line = lineOf(key);
     // On a narrow page the heading is the bar's.
     var h2 = view.body.querySelector('h2');
     var to = line || (window.matchMedia('(min-width: 1000px)').matches ? h2 : document.querySelector('.you__title') || h2);
     if (!to) return;
     to.focus({ preventScroll: true });
-    to.scrollIntoView({ block: 'nearest' });
+    hold(to, reveal);
+  }
+
+  /* Opened for the titles: they are at the top, however many numbers wait above them. */
+  function openAtTitles() {
+    var h3 = view.body.querySelector('[data-others] h3');
+    if (!h3) return;
+    h3.focus({ preventScroll: true });
+    hold(h3, function (el) { el.scrollIntoView({ block: 'start' }); });
   }
 
   function paintFiles() {
@@ -530,7 +576,8 @@
     var kind = at && at.getAttribute('data-settle');
     var asked = others.some(function (x) { return x.asks; });
     var rest = others.length - filesShown;
-    box.innerHTML = others.length ? '<h3 class="yo-group__head">' + (asked ? 'Files that may be another title’s' : 'Files being replaced') + '</h3>' +
+    var says = asked ? 'Files that may be another title’s' : REPLACING;
+    box.innerHTML = others.length ? (says === heading ? '' : '<h3 class="yo-group__head" tabindex="-1">' + says + '</h3>') +
       '<p class="stxf-foot stxl-files__sub">Each stays until the right one is in.</p>' +
       '<div class="setg-card stxl-files"><ul class="stxl-eps">' + others.slice(0, filesShown).map(fileHtml).join('') + '</ul>' +
       (rest > 0 ? '<div class="stxl-ft"><button type="button" class="btn btn--ghost" data-morefiles>Show ' + Math.min(PAGE, rest) + ' more</button></div>' : '') +
@@ -573,8 +620,10 @@
         read();
         return;
       }
-      errors.set(key, wordsOf(err));
+      errors.set(key, wordsOf(err, 'Press ' + (replace ? 'Replace' : 'Keep') + ' again.'));
       paintFiles();
+      var line = view && lineOf(key);
+      if (line) hold(line, reveal);
     });
   }
 
@@ -673,6 +722,8 @@
       paint();
       if (goTo !== null && view) focusOn(goTo);
       goTo = null;
+      if (view && view.state.titles) openAtTitles();
+      if (view) view.state.titles = false;
     }, function () {
       failed = true;
       paint();
@@ -682,7 +733,9 @@
   F.register('doubts', {
     title: function () {
       var doubts = (F.data && F.data.doubts) || {};
-      return heading || (doubts.other_files ? (doubts.episodes ? 'To check' : 'Files to check') : 'Episodes to check');
+      if (heading) return heading;
+      if (doubts.files_to_check) return doubts.episodes ? 'To check' : 'Files to check';
+      return doubts.other_files && !doubts.episodes ? REPLACING : 'Episodes to check';
     },
     draw: function (v) {
       view = v;

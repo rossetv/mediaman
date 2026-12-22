@@ -183,11 +183,28 @@ def test_after_an_answer_the_focus_is_on_the_next_file_and_on_no_button_that_wou
     assert got["kept"] == ["li", "other-films/2"]
     # What failed keeps it, to be pressed again.
     assert got["failed"] == ["button", "other-films/2"]
+    assert got["failedSays"] == "mediaman didn’t answer. Press Replace again."
     assert got["replaced"] == ["li", "other-films/3"]
     # The page says what the server does about it, not what it might have.
     assert got["said"] == ["This film isn’t wanted, so the right one isn’t looked for."] * 2
     assert got["more"][0] == "li"
     assert got["last"] == ["h2", "Files to check"]
+
+
+def test_files_that_are_only_being_replaced_are_not_headed_as_something_to_check() -> None:
+    got = _run("onlyReplaced")
+    assert got["headings"] == ["Files being replaced"]
+    assert "to check" not in got["nav"]
+    assert got["withEpisodes"] == ["Episodes to check"]
+
+
+def test_the_first_views_row_of_titles_opens_at_the_titles_and_marks_only_what_asks() -> None:
+    got = _run("homeRows")
+    assert got["asks"] == [["1 episode to check", True], ["1 title to check", True]]
+    assert got["replaced"] == [["1 episode to check", True], ["1 title being put right", False]]
+    assert got["opensAt"] == "Files that may be another title’s"
+    # Back from there, the focus is for the row that opened it.
+    assert got["backTo"] == ["1 title to check"]
 
 
 def test_episodes_and_files_that_both_wait_are_both_named_and_the_heading_stays() -> None:
