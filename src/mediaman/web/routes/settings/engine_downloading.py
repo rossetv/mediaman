@@ -206,7 +206,10 @@ def resume(request: Request, admin: str = Depends(get_current_admin)) -> Respons
     if client is None or not client["enabled"] or client.get("unreadable"):
         return respond_err("no_nzbget", status=409, message="NZBGet is not connected.")
     try:
-        _nzbget_client(client).resume_all()
+        # As briefly as the page waits for it: a hung NZBGet must not hold a request thread.
+        health_check.bounded(
+            ("resume", client["url"], client["username"]), _nzbget_client(client).resume_all
+        )
     except DownloadLoginError:
         return respond_err("nzbget_login", status=409, message="NZBGet turned this login away.")
     except (DownloadClientError, SSRFRefused, requests.RequestException, ValueError) as exc:
@@ -342,21 +345,18 @@ def _body(request: Request) -> dict[str, Any]:
 def _read(request: Request) -> tuple[dict[str, Any], Found]:
     """The whole answer, and what it was made from."""
     from mediaman.domain.engine import health_check, problems, test_run
-    from mediaman.domain.mail import indexer_expiry
 
     conn = get_db()
     secret_key = request.app.state.config.secret_key
     engine = getattr(request.app.state, "engine", None)
     mode = engine_mode()
     now = now_utc()
-    today = indexer_expiry.local_today(conn, now)
     found = health_check.find(
         conn,
         secret_key,
         read_delete_allowed_roots_setting(conn, quiet=True),
         mode=mode,
         now=now,
-        today=today,
         started=mode != "on" or engine is not None,
         read_at=None if engine is None else engine.client_read_at(),
     )
@@ -366,7 +366,7 @@ def _read(request: Request) -> tuple[dict[str, Any], Found]:
         "mode": mode,
         "state": problems.state(found.facts, found.problems),
         "now": _iso(now),
-        "today": today.isoformat(),
+        "today": found.today.isoformat(),
         "email": _can_mail(conn, secret_key),
         "problems": [_problem_json(p) for p in found.problems],
         "indexers": [

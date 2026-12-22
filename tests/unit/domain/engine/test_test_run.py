@@ -789,3 +789,27 @@ def test_a_refused_login_is_said_and_not_told_as_nzbget_not_answering(download, 
     text = run.status()["steps"][test_run.SEND]["text"]
     assert "login" in text and "reached" not in text
     assert run.status()["code"] == "other"
+
+
+def test_a_job_nzbget_would_not_give_up_is_removed_once_it_answers_again(
+    download, work, monkeypatch
+):
+    monkeypatch.setattr(test_run, "_owed", threading.Event())
+
+    class _Away(_Nzbget):
+        away = True
+
+        def remove(self, job):
+            if self.away:
+                raise DownloadClientError("connection refused")
+            super().remove(job)
+
+    client = _Away(download)
+    TestRun(_setup(client, work)).run()
+    assert test_run.owes_cleanup() and not client.removed
+
+    client.away = False
+    test_run.clear_leftovers(str(work), client, PathMapper([]), [str(work.parent / "library")])
+
+    assert [job.category for job in client.removed] == [test_run.CATEGORY]
+    assert not test_run.owes_cleanup()

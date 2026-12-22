@@ -655,6 +655,7 @@ class TestRun:
         with _registry:
             owned = {r._tracking for r in _runs.values() if not r.finished}
         client = self.setup.client
+        _owed.clear()
         try:
             for job in (*client.history(), *client.queue()):
                 if job.category == CATEGORY and job.tracking_id not in owned:
@@ -663,6 +664,7 @@ class TestRun:
                         self._remove_download(job)
                     logger.info("the engine test removed an NZBGet job an earlier run left")
         except DownloadClientError:
+            _owed.set()
             logger.warning("the engine test could not clear NZBGet of earlier jobs", exc_info=True)
 
     # --- cleaning up ---
@@ -701,6 +703,7 @@ class TestRun:
                     "the NZBGet jobs" if "job" in self._removed else "the NZBGet job"
                 )
         except DownloadClientError:
+            _owed.set()
             logger.warning("the engine test job was not removed", exc_info=True)
             self._problems[
                 f"The NZBGet job could not be removed; delete it in the {CATEGORY} category."
@@ -775,6 +778,13 @@ _runs: dict[str, TestRun] = {}
 _registry = threading.Lock()
 # Held while leftovers are cleared, so no run sends a job that the clearing would take for one.
 _sweeping = threading.Lock()
+# Set while NZBGet could not be asked to drop a test's job.
+_owed = threading.Event()
+
+
+def owes_cleanup() -> bool:
+    """Whether a test job may still be in NZBGet because it could not be reached."""
+    return _owed.is_set()
 
 
 def clear_leftovers(

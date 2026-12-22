@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 import time
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import pytest
 
@@ -21,6 +21,7 @@ from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live.config import DbStatusStore
 from mediaman.platform.http import SSRFRefused
+from tests.helpers.factories import insert_settings
 
 NOW = "2026-01-01T12:00:00+00:00"
 NOON = datetime(2026, 1, 1, 12, tzinfo=UTC)
@@ -304,3 +305,18 @@ def test_what_nzbget_did_before_its_address_or_login_changed_does_not_count(
         conn, secret_key, [], mode="on", now=NOON, read_at=read_before
     )
     assert found.worked is proven and (found.answered_at is not None) is proven
+
+
+def test_the_days_until_an_indexer_runs_out_are_counted_from_the_day_where_it_is(
+    conn, secret_key
+):
+    insert_settings(conn, scan_timezone="Pacific/Auckland")
+    indexer = config_store.add_indexer(
+        conn, secret_key, name="A", base_url="https://idx.example", api_key="k", now=NOW
+    )
+    config_store.set_indexer_expiry(conn, indexer, date(2026, 1, 2), date(2026, 1, 1))
+    late = datetime(2026, 1, 1, 23, 30, tzinfo=UTC)  # already the 2nd there
+
+    found = health_check.find(conn, secret_key, [], mode="on", now=late)
+
+    assert [problem.days for problem in found.problems if problem.code.startswith("indexer_")] == [0]

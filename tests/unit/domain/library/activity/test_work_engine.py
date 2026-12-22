@@ -20,6 +20,7 @@ from mediaman.domain.engine.api import (
     TitleKey,
 )
 from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.engine.problems import Problem
 from mediaman.domain.library import activity
 from mediaman.domain.library.activity import _work
 
@@ -180,3 +181,12 @@ def test_a_used_up_daily_limit_is_told_as_needing_nobody(conn, fake, monkeypatch
     monkeypatch.setattr(fake, "health", lambda: Health((line,)))
 
     assert _work(conn)["care"] == [{"line": line, "needs_you": False}]
+
+
+def test_a_problem_that_passes_by_itself_needs_nobody(conn, fake, monkeypatch):
+    waiting = Problem("indexer_down", "wait", "find", "indexer", "Indexer A is away for now.")
+    stuck = Problem("indexer_key", "warn", "find", "indexer", "Indexer B refused its key.")
+    health = Health((waiting.text, stuck.text), (waiting, stuck))
+    monkeypatch.setattr(fake, "health", lambda: health)
+
+    assert [line["needs_you"] for line in _work(conn)["care"]] == [False, True]

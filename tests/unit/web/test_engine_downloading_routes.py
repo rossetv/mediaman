@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import time
 
 import pytest
 import requests
@@ -612,6 +613,20 @@ def test_a_resume_nzbget_turns_away_is_said(api, working, net, fake_http, fake_r
     fake_http.handler(lambda *_args, **_kwargs: fake_response(status=401))
     refused = api.post("/api/engine/downloading/resume")
     assert (refused.status_code, refused.json()["error"]) == (409, "nzbget_login")
+
+
+def test_a_resume_that_hangs_holds_no_page(api, working, net, fake_http, monkeypatch):
+    monkeypatch.setattr(health_check, "PROBE_SECONDS", 0.05)
+
+    def hang(*_args, **_kwargs):
+        net.release.wait(5)
+        raise requests.ConnectionError("gone")
+
+    fake_http.handler(hang)
+    started = time.monotonic()
+    refused = api.post("/api/engine/downloading/resume")
+    assert (refused.status_code, refused.json()["error"]) == (502, "nzbget_refused")
+    assert time.monotonic() - started < 2
 
 
 def test_paused_post_processing_is_told_apart_as_a_resume_cannot_end_it(api, working, net):

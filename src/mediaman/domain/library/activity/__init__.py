@@ -49,9 +49,12 @@ def _read_engine(
 
     # The queue says which held downloads need someone, so health's line for each is left out.
     held = set(held_problems(conn))
+    health = engine.health()
+    # What passes by itself needs nobody.
+    passing = {p.text for p in health.found if p.level == "wait"}
     care: list[dict[str, object]] = [
-        {"line": p, "needs_you": not p.endswith(GOES_ON)}
-        for p in engine.health().problems
+        {"line": p, "needs_you": not (p in passing or p.endswith(GOES_ON))}
+        for p in health.problems
         if p not in held
     ]
     space = Space(conn, engine)

@@ -188,6 +188,8 @@ class Library(NamedTuple):
 class Found(NamedTuple):
     """The problems, and what they were made from, for whoever shows more than the problems."""
 
+    #: The day expiry dates are counted from: today where the daily jobs run.
+    today: date
     facts: problems.Facts
     problems: list[problems.Problem]
     #: The client in use, or the first saved; None when none is saved.
@@ -213,7 +215,6 @@ def find(
     *,
     mode: str,
     now: datetime,
-    today: date | None = None,
     started: bool = True,
     paused: Callable[[], bool] | None = None,
     read_at: datetime | None = None,
@@ -223,8 +224,10 @@ def find(
     *delete_roots* are the folders mediaman may delete from. *started* is False when the
     engine should be running and is not. A running engine gives *paused*, how it learns
     whether the client is paused, and *read_at*, when it last read the client's queue.
-    *today* is the day expiry dates are counted from, by default the day of *now*.
     """
+    from mediaman.domain.mail.indexer_expiry import local_today
+
+    today = local_today(conn, now)
     client, second = client_rows(conn, secret_key)
     in_use = client if client is not None and client["enabled"] else None
     asked = ask(client, paused) if paused is not None or in_use is not None else None
@@ -238,7 +241,7 @@ def find(
     worked = answered_at is not None or (
         client is not None and _has_taken(conn, client["id"], since)
     )
-    indexers = _indexers(conn, secret_key, now, today or now.date())
+    indexers = _indexers(conn, secret_key, now, today)
     mappings = (
         [
             (m["remote_prefix"], m["local_prefix"])
@@ -273,6 +276,7 @@ def find(
         not_moved_over=notice,
     )
     return Found(
+        today,
         facts,
         problems.judge(facts),
         client,
