@@ -90,6 +90,28 @@ def test_what_may_be_told_apart_is_sent(listed):
     assert not names_no_episode(_nzb(*listed))
 
 
+@pytest.mark.parametrize(
+    "tag",
+    [
+        '<file subject="x.par2 yEnc (1/2)">',
+        '<file subject="Example.Show.S01E04.mkv yEnc (1/2)">',
+        '<file poster="Bob <b@example>" subject="&quot;x.par2&quot; yEnc (1/2)">',
+        '<file subject="&quot; &quot; yEnc (1/2)">',
+        f'<file subject="&quot;{HASHES[0]}.mkv&quot; &quot;Example.Show.S01E04.mkv&quot;">',
+        '<file poster="p">',
+        "<file>",
+        '<FILE subject="&quot;x.par2&quot; yEnc (1/2)">',
+    ],
+    ids=[
+        "no quotes, par2", "no quotes, named", "a broken poster", "blank", "two names", "no subject", "bare",
+        "capitals",
+    ],
+)  # fmt: skip
+def test_a_pack_with_a_file_whose_name_cannot_be_read_is_sent(tag):
+    nzb = _nzb(*_videos(HASHES)).replace(b"</nzb>", f"{tag}</file></nzb>".encode())
+    assert not names_no_episode(nzb)
+
+
 def test_a_list_that_cannot_be_read_or_defines_an_entity_is_not_judged():
     assert not names_no_episode(_nzb(*_videos(HASHES))[:-40])
     bomb = _nzb(*_videos(HASHES)).replace(b'nzb.dtd">', b'nzb.dtd" [<!ENTITY a "b">]>')

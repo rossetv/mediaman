@@ -3,8 +3,8 @@
 Some packs are posted as bare video files under scrambled names. NZBGet names a single video after
 its NZB, but the videos of a pack stay scrambled, or are renamed over each other, and a season's
 worth is downloaded for nothing. Only the list of files is read, and only what is sure counts: a
-name that may be a title, an archive, which may hold anything, or a par2 file, by which NZBGet can
-give the videos their own names back, lets the NZB be sent.
+name that may be a title or cannot be read, an archive, which may hold anything, or a par2 file, by
+which NZBGet can give the videos their own names back, lets the NZB be sent.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from mediaman.domain.engine.importing.select import _ARCHIVE, _SAMPLE_FILE, VIDE
 #: A file's opening tag, up to the next one. No XML parser reads the list: one keeps every element
 #: or, if not, every name of one it met, many times the size of an NZB made of such, while an honest
 #: pack's may be as large as any that is fetched.
-_FILE = re.compile(rb"<(?:\w+:)?file(\s[^<]{0,65536})")
+_FILE = re.compile(rb"<(?:\w+:)?file(?=[\s>/])([^<]{0,65536})", re.IGNORECASE)
 _SUBJECT = re.compile(rb"""\ssubject\s*=\s*(?:"([^"]*)"|'([^']*)')""")
 _END = re.compile(rb"</(?:\w+:)?nzb\s*>\s*\Z")
 _QUOTED = re.compile(r'"([^"]+)"')
@@ -48,7 +48,7 @@ def names_no_episode(nzb: bytes) -> bool:
         return False  # cut short, or its names may stand for others
     names: set[str] = set()
     for name in _file_names(nzb):
-        if _ARCHIVE.search(name) or name.lower().endswith(".par2"):
+        if not name or _ARCHIVE.search(name) or name.lower().endswith(".par2"):
             return False
         stem, extension = os.path.splitext(name)
         if extension.lower() not in VIDEO_EXTENSIONS or _SAMPLE_FILE.search(name):
@@ -73,9 +73,9 @@ def _is_scrambled(stem: str) -> bool:
 
 
 def _file_names(nzb: bytes) -> Iterator[str]:
-    """The name each file of *nzb* gives itself, one at a time; one that gives none is left out."""
+    """The name each file of *nzb* gives itself, one at a time; empty where it cannot be told."""
     for tag in _FILE.finditer(nzb):
-        if subject := _SUBJECT.search(tag[1]):
-            text = html.unescape((subject[1] or subject[2] or b"").decode(errors="replace"))
-            if found := _QUOTED.search(text):
-                yield found[1].strip()
+        subject = _SUBJECT.search(tag[1])
+        text = (subject[1] or subject[2] or b"") if subject else b""
+        found = _QUOTED.findall(html.unescape(text.decode(errors="replace")))
+        yield found[0].strip() if len(found) == 1 else ""
