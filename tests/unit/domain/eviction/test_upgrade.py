@@ -160,7 +160,7 @@ def test_it_runs_once(conn):
 
     assert _actions(conn) == [("m1", "scheduled_deletion")]
     assert _called_off(conn) == ["1"]
-    assert _mode(conn) is None
+    assert _mode(conn) == "off"
     assert _meta(conn, "upgrade_notice") is None
 
 
@@ -169,7 +169,7 @@ def test_a_fresh_install_gets_no_notice_and_no_history_line(conn):
 
     assert _meta(conn, "upgrade_notice") is None
     assert _meta(conn, "upgrade_done") == "1"
-    assert _mode(conn) is None
+    assert _mode(conn) == "off"
     assert conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0] == 0
 
 
