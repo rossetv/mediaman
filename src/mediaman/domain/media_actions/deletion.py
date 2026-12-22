@@ -34,6 +34,7 @@ import re
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, replace
 from datetime import timedelta
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -47,6 +48,7 @@ from mediaman.domain.downloads.titles import forget_built
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable, TitleKey
 from mediaman.domain.eviction.playing import playing_now, plex_sessions
+from mediaman.domain.eviction.removed import note_removal
 from mediaman.domain.library.scanner.removal import (
     RemovalItem,
     RemovalPlan,
@@ -324,6 +326,7 @@ def _run_delete(
             allowed_roots=roots,
             protected_paths=plan.protected,
             sweep_sidecars_of=before,
+            note=partial(note_removal, conn),
             stamps={path: file.stamp for path, file in files.items()},
         )
         removed, failed = result.removed, dict(result.failed)

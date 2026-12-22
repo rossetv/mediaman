@@ -514,7 +514,7 @@ def api_watch_admin_title_size(
         {
             "low": usual[0] if usual else None,
             "high": usual[1] if usual else None,
-            "free": room_in(folder) if folder else None,
+            "free": room_in(conn, folder) if folder else None,
         }
     )
 

@@ -2,17 +2,18 @@
 
 from __future__ import annotations
 
-import threading
-from types import SimpleNamespace
+from dataclasses import replace
+from datetime import datetime
 
 import pytest
 
 from mediaman.domain.engine import state
-from mediaman.domain.engine.api import DiskUse
+from mediaman.domain.engine.api import DiskUse, Way
 from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.library import store
+from mediaman.domain.engine.live import unwritten
 from mediaman.domain.engine.search import space
-from mediaman.platform.storage import disk_reads
 
 GB = 1024**3
 NOW = "2026-03-01T12:00:00+00:00"
@@ -21,13 +22,14 @@ FREE = {"/media/tv": 500 * GB, "/media/film": 80 * GB}
 
 @pytest.fixture(autouse=True)
 def _disks(monkeypatch):
-    def statvfs(path):
+    def free(path):
         if path not in FREE:
             raise FileNotFoundError(path)
-        return SimpleNamespace(f_bavail=FREE[path] // 4096, f_frsize=4096)
+        return FREE[path]
 
-    monkeypatch.setattr(space.os, "statvfs", statvfs)
-    space._room_reads.reset()
+    monkeypatch.setattr(unwritten, "free_on", free)
+    monkeypatch.setattr(unwritten, "_usage", lambda path: (10**13, free(path)))
+    monkeypatch.setattr(unwritten, "same_source", lambda path, other: path == other)
 
 
 def _show(conn, tmdb_id, root=None):
@@ -49,6 +51,16 @@ def _grab(conn, sid, episodes, size, name):
         conn, tracking_id=name, kind="tv", title_id=sid, release_title=name, origin="backlog",
         now=NOW, episode_ids=episodes, size_bytes=size,
     )  # fmt: skip
+
+
+def _engine(monkeypatch, *, uses=None, ways=None, temp=None, wishes=()):
+    """Run an engine whose downloads do *uses* and go *ways*."""
+    engine = FakeEngine(now=datetime.fromisoformat(NOW))
+    monkeypatch.setattr(engine, "still_to_write", lambda: uses or {})
+    monkeypatch.setattr(engine, "way_in", lambda root, kind: ways or (Way(root),))
+    monkeypatch.setattr(engine, "temp_room", lambda: temp)
+    monkeypatch.setattr(engine, "wishes", lambda: wishes)
+    monkeypatch.setattr(space.current, "engine", lambda: engine)
 
 
 def test_free_space_is_the_root_less_the_active_grabs_heading_to_it(conn):
@@ -79,12 +91,12 @@ def test_a_finished_grab_no_longer_takes_room(conn):
     assert space.free_bytes_for(conn, Unit("tv", sid)) == 500 * GB
 
 
-def test_a_root_that_is_missing_or_unset_has_no_answer(conn):
+def test_a_disk_that_does_not_answer_has_no_room_and_a_title_with_no_folder_no_answer(conn):
     gone = store.add_root_folder(conn, "tv", "/media/unmounted", NOW)
     on_gone, _ = _show(conn, 1, gone)
     unplaced, _ = _show(conn, 2)
 
-    assert space.free_bytes_for(conn, Unit("tv", on_gone)) is None
+    assert space.free_bytes_for(conn, Unit("tv", on_gone)) == 0
     assert space.free_bytes_for(conn, Unit("tv", unplaced)) is None
 
 
@@ -103,30 +115,36 @@ def test_a_download_under_way_takes_only_what_it_has_still_to_write(conn, monkey
         "unpacked": (DiskUse("/media/tv", 0, leaving=30 * GB),),
         "unreadable": None,
     }
-    monkeypatch.setattr(
-        space.current,
-        "engine",
-        lambda: SimpleNamespace(still_to_write=lambda: uses, temp_disk=lambda: None),
-    )
+    _engine(monkeypatch, uses=uses)
 
     assert space.free_bytes_for(conn, Unit("tv", sid)) == 472 * GB
 
 
-def test_a_library_whose_disk_hangs_is_waited_for_no_longer_than_the_deadline(conn, monkeypatch):
-    released = threading.Event()
-    monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.05)
-    monkeypatch.setattr(space, "_free", lambda root: released.wait(10) and 1)
-
-    try:
-        assert space.room_in("/media/tv") is None
-    finally:
-        released.set()
-
-
-def test_the_room_of_a_library_leaves_out_what_is_still_to_be_written_there(conn):
+def test_the_room_of_a_library_leaves_out_what_is_still_to_be_written_there(conn, monkeypatch):
     tv = store.add_root_folder(conn, "tv", "/media/tv", NOW)
     sid, eps = _show(conn, 1, tv)
     _grab(conn, sid, eps, 30 * GB, "pack")
 
-    assert space.room_in("/media/tv") == 470 * GB
-    assert space.room_in("/media/unmounted") is None
+    assert space.room_in(conn, "/media/tv") == 470 * GB
+    assert space.room_in(conn, "/media/unmounted") is None
+    _engine(monkeypatch, temp=7 * GB)
+    assert space.room_in(conn, "/media/tv") == 7 * GB
+
+
+def test_a_release_must_fit_every_disk_it_goes_through_as_often_as_it_lies_there(conn, monkeypatch):
+    tv = store.add_root_folder(conn, "tv", "/media/tv", NOW)
+    store.add_root_folder(conn, "movie", "/media/film", NOW)
+    sid, _ = _show(conn, 1, tv)
+    through = Way("/media/film", times=2, passing=True)
+    room = Unit("tv", sid)
+
+    _engine(monkeypatch, ways=(Way("/media/tv", margin=GB), through))
+    assert space.free_bytes_for(conn, room) == 40 * GB
+    _engine(monkeypatch, ways=(Way("/media/tv", margin=GB),))
+    assert space.free_bytes_for(conn, room) == 499 * GB
+    _engine(monkeypatch, ways=(Way("/media/tv"), through), temp=7 * GB)
+    assert space.free_bytes_for(conn, room) == 7 * GB
+    # What the client says nothing of holds back an upgrade alone.
+    _engine(monkeypatch, ways=(Way("/media/tv"), replace(through, unsure=True)))
+    assert space.free_bytes_for(conn, room) == 500 * GB
+    assert space.Rooms(conn, upgrade=True).for_title(room) == 40 * GB

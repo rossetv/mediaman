@@ -26,7 +26,12 @@ from mediaman.domain.engine.api import Engine, EngineUnavailable, QueueItem, Que
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.eviction.config import EvictionConfig, read_eviction_config
 from mediaman.domain.eviction.copies import hand_picked_ids, is_fresh
-from mediaman.domain.eviction.disks import LibraryDisk, library_disks, linked_titles
+from mediaman.domain.eviction.disks import (
+    LibraryDisk,
+    answering_roots,
+    library_disks,
+    linked_titles,
+)
 from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.domain.library.scanner.repository._protection import (
     fetch_kept_show_keys,
@@ -37,7 +42,6 @@ from mediaman.domain.library.scanner.repository.rekeyed import is_kept_under_ano
 from mediaman.domain.library.scanner.repository.scheduled_actions import (
     fetch_ids_without_own_files,
 )
-from mediaman.domain.library.scanner.repository.settings import read_delete_allowed_roots_setting
 from mediaman.domain.media_actions.swap import UNDER_WAY
 from mediaman.platform.storage.deletion import paths_deletable
 from mediaman.shared.arr_move import library_still_in_arr
@@ -419,7 +423,7 @@ def line_for(
             if cfg.evict_only_recoverable:
                 queue = None
     replacing = _replacing(conn)
-    within = _within_roots(rows, read_delete_allowed_roots_setting(conn, quiet=True))
+    within = _within_roots(rows, answering_roots(conn))
     # An untrusted disk's files are not read: its titles can go nowhere.
     linked = (
         linked_titles(

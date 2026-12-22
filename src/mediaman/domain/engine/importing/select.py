@@ -72,6 +72,8 @@ WHOLE = 0.65
 SURE = 0.9
 #: How near each other the lengths of two videos of the same thing are.
 AGREES = 0.97
+#: Said of a video that only the library's file shows to be short, which a padded recording does.
+SHORTER_THAN_LIBRARY = "less than the file in the library"
 
 _SKIPPED_FOLDERS = frozenset({"@eadir", "plex versions"})
 _EXTRAS_FOLDER = re.compile(
@@ -738,7 +740,14 @@ class Videos:
         if self.whole(file) is not False:
             return ""
         length = self.length(file) or 0
-        expected = max(self._expected(file) or 0, self._in_library(file))
+        had, stored = self._in_library(file), (self._minutes(file) or 0) * 60
+        if length < WHOLE * had and length >= WHOLE * stored and not self._numbers_a_part(file):
+            return (
+                f"it runs {round(length / 60)} minutes, {SHORTER_THAN_LIBRARY}"
+                f" ({round(had / 60)} minutes), which may be a recording with adverts or more"
+                " around it"
+            )
+        expected = max(self._expected(file) or 0, had)
         part = ", so it may be only a part" if length >= WHOLE * expected else ""
         return f"it runs {round(length / 60)} of {round(expected / 60)} minutes{part}"
 

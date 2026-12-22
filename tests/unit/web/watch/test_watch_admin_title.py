@@ -565,7 +565,8 @@ def held(monkeypatch):
     """What TMDB answered before of each title; it is asked nothing."""
     answers: dict[tuple[str, int], dict] = {}
     monkeypatch.setattr(catalog, "held_details", lambda kind, tmdb_id: answers.get((kind, tmdb_id)))
-    monkeypatch.setattr(title_admin, "room_in", {"/library/tv": 400, "/library/movie": 90}.get)
+    free = {"/library/tv": 400, "/library/movie": 90}
+    monkeypatch.setattr(title_admin, "room_in", lambda _conn, root: free.get(root))
     return answers
 
 
