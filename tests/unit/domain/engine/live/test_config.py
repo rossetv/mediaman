@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import io
 import json
+import socket
+import sqlite3
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
+import requests
 
 from mediaman.domain.engine import config_store as cs
 from mediaman.domain.engine import news_server, state
@@ -21,6 +25,7 @@ from mediaman.domain.engine.live.config import (
     build_slots,
     media_roots,
 )
+from mediaman.platform.http.client import _core
 
 KEY = "k" * 64
 NOW = "2026-01-01T12:00:00+00:00"
@@ -242,3 +247,75 @@ def test_media_roots_join_root_folders_and_library_folders(conn):
     assert "/media/movies" in roots
     assert "/media/tv" in roots
     assert "relative" not in roots
+
+
+def _saved_before_it_was_noted(conn, monkeypatch):
+    """An inside indexer with nothing noted, and the answer to anything asked of it."""
+    idx = _indexer(conn)
+    conn.execute(
+        "UPDATE engine_indexers SET base_url = 'http://box.example:9117', inside_address = NULL"
+    )
+    conn.commit()
+
+    def dispatch(caller, method, url, **kwargs):
+        answer = requests.Response()
+        answer.status_code = 200
+        answer.raw = io.BytesIO(b"<nzb></nzb>")
+        return answer
+
+    monkeypatch.setattr(_core, "_dispatch", dispatch)
+    return idx
+
+
+def _found_at(monkeypatch, ip):
+    def resolve(host, port, *args, **kwargs):
+        if ip is None:
+            raise socket.gaierror("no such name")
+        return [(socket.AF_INET, socket.SOCK_STREAM, 0, "", (ip, 0))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+
+
+LINK = "http://box.example:9117/a.nzb"
+
+
+def test_an_inside_indexer_not_found_at_the_start_works_once_its_name_is(conn, monkeypatch):
+    idx = _saved_before_it_was_noted(conn, monkeypatch)
+    _found_at(monkeypatch, None)
+    view = build_slots(conn, KEY, connect=lambda: conn)
+    client = view[idx].client
+    assert cs.get_indexer(conn, KEY, idx)["inside_address"] is None
+
+    _found_at(monkeypatch, "10.0.0.5")
+    assert client.fetch_nzb(LINK) == b"<nzb></nzb>"
+    assert cs.get_indexer(conn, KEY, idx)["inside_address"] == 1
+
+    # What a request found is no change of the saved row.
+    build_slots(conn, KEY, view, connect=lambda: conn)
+    assert view[idx].client is client
+
+
+def test_a_save_while_the_name_is_not_found_keeps_what_a_request_found(conn, monkeypatch):
+    idx = _saved_before_it_was_noted(conn, monkeypatch)
+    _found_at(monkeypatch, "10.0.0.5")
+    view = build_slots(conn, KEY, connect=lambda: conn)
+    client = view[idx].client
+    client.fetch_nzb(LINK)
+
+    _found_at(monkeypatch, None)
+    cs.update_indexer(conn, KEY, idx, base_url="http://box.example:9117", priority=3)
+    build_slots(conn, KEY, view, connect=lambda: conn)
+
+    assert cs.get_indexer(conn, KEY, idx)["inside_address"] == 1
+    assert view[idx].client is client
+
+
+def test_an_inside_indexer_works_even_when_that_cannot_be_noted(conn, monkeypatch):
+    idx = _saved_before_it_was_noted(conn, monkeypatch)
+    _found_at(monkeypatch, "10.0.0.5")
+
+    def no_database():
+        raise sqlite3.OperationalError("database is locked")
+
+    client = build_slots(conn, KEY, connect=no_database)[idx].client
+    assert client.fetch_nzb(LINK) == b"<nzb></nzb>"

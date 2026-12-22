@@ -8,7 +8,7 @@ import itertools
 import json
 import threading
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
@@ -799,3 +799,13 @@ def test_a_film_posted_a_year_off_with_its_id_in_the_name_is_grabbed(world):
         _item("Example.Film.2015.{tmdb-902}.1080p.BluRay.x264-GRP", 0, categories=(2040,))
     )
     assert world.loop(world.indexers(feed)).poll() == 1
+
+
+def test_a_post_that_cannot_be_judged_does_not_cost_the_poll_the_others(world):
+    unconvertible = datetime.max.replace(tzinfo=timezone(-timedelta(hours=14)))
+    feed = _Indexer(replace(_item(E01, 0, guid="bad"), pubdate=unconvertible), _item(E01, 0))
+    loop = world.loop(world.indexers(feed))
+
+    assert loop.poll() == 1
+
+    assert world.client.adds == [(E01, "mm-tv", 50)]

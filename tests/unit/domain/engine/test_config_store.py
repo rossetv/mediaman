@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import socket
 import sqlite3
 from datetime import UTC, date, datetime, timedelta, timezone
 
@@ -244,3 +245,93 @@ def test_path_mappings_list_add_remove(conn):
     assert cs.list_path_mappings(conn, a) == []
     cs.delete_client(conn, b)
     assert cs.list_path_mappings(conn) == []
+
+
+@pytest.mark.parametrize(
+    ("url", "inside"),
+    [("http://192.168.1.20:9696", 1), ("http://127.0.0.1", 1), ("https://idx.example", 0)],
+)
+def test_an_indexer_is_noted_as_inside_or_not_when_its_address_is_saved(conn, url, inside):
+    iid = cs.add_indexer(conn, KEY, name="Example", base_url=url, api_key="k", now=NOW)
+    assert cs.get_indexer(conn, KEY, iid)["inside_address"] == inside
+
+
+def _lookups(monkeypatch, *answers):
+    """Give each lookup in turn the next of *answers*, the last one from then on; None fails."""
+    left = list(answers)
+
+    def resolve(host, port, *args, **kwargs):
+        ip = left.pop(0) if len(left) > 1 else left[0]
+        if ip is None:
+            raise socket.gaierror("no such name")
+        return [(socket.AF_INET, socket.SOCK_STREAM, 0, "", (ip, 0))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+
+
+def _inside(conn, iid):
+    return cs.get_indexer(conn, KEY, iid)["inside_address"]
+
+
+def test_an_indexer_saved_while_its_name_is_not_found_is_not_known_yet(conn, monkeypatch):
+    _lookups(monkeypatch, None, "93.184.216.34")
+    iid = _indexer(conn)
+    assert _inside(conn, iid) is None
+
+
+@pytest.mark.parametrize("answer", ["192.168.1.20", None])
+def test_saving_the_same_address_keeps_what_is_known_of_it(conn, monkeypatch, answer):
+    iid = _indexer(conn)
+    _lookups(monkeypatch, answer)
+    cs.update_indexer(conn, KEY, iid, base_url="https://idx.example", priority=3)
+    assert _inside(conn, iid) == 0
+
+
+def test_saving_the_same_address_settles_what_is_not_known_yet(conn, monkeypatch):
+    _lookups(monkeypatch, None)
+    iid = _indexer(conn)
+    _lookups(monkeypatch, "192.168.1.20")
+    cs.update_indexer(conn, KEY, iid, base_url="https://idx.example")
+    assert _inside(conn, iid) == 1
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://box.example",
+        "http://idx.example",
+        "https://idx.example:8443",
+        "https://idx.example/nzb",
+    ],
+)
+@pytest.mark.parametrize(("answer", "inside"), [("192.168.1.20", 1), (None, None)])
+def test_an_edited_address_is_settled_afresh(conn, monkeypatch, url, answer, inside):
+    iid = _indexer(conn)
+    _lookups(monkeypatch, answer)
+    cs.update_indexer(conn, KEY, iid, base_url=url)
+    assert _inside(conn, iid) == inside
+
+
+def test_a_change_that_leaves_the_address_out_looks_nothing_up(conn, monkeypatch):
+    iid = _indexer(conn)
+    _lookups(monkeypatch, "192.168.1.20")
+    cs.update_indexer(conn, KEY, iid, name="Renamed")
+    assert _inside(conn, iid) == 0
+
+
+def test_a_bare_name_with_a_public_answer_is_not_settled(conn, monkeypatch):
+    # A stopped container's name can be answered by a wildcard of the DNS search domain.
+    _lookups(monkeypatch, "93.184.216.34")
+    iid = cs.add_indexer(conn, KEY, name="Box", base_url="http://box", api_key="k", now=NOW)
+    assert _inside(conn, iid) is None
+
+
+def test_what_a_request_found_is_noted_only_for_the_address_it_asked(conn, monkeypatch):
+    _lookups(monkeypatch, None)
+    iid = _indexer(conn)
+    cs.note_inside_address(conn, iid, "http://old.example", True)
+    assert _inside(conn, iid) is None
+    cs.note_inside_address(conn, iid, "https://idx.example", False)
+    assert _inside(conn, iid) == 0
+    cs.note_inside_address(conn, iid, "https://idx.example", True)
+    assert _inside(conn, iid) == 0

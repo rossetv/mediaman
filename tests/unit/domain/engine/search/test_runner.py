@@ -8,7 +8,7 @@ import threading
 import time
 from concurrent.futures import Future
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -1835,3 +1835,17 @@ def test_a_pack_not_sent_is_told_of_beside_one_kept_out_as_enough_are_held(world
     world.conn.execute("DELETE FROM engine_blocklist WHERE release_title = ?", (packs[3],))
     world.conn.commit()
     assert search() == search_state.UNNAMED_PACKS
+
+
+def test_a_post_that_cannot_be_judged_does_not_cost_the_search_the_others(world):
+    class _OneBad(_Indexer):
+        def search(self, *args, **kwargs):
+            bad, good = super().search(*args, **kwargs)
+            unconvertible = datetime.max.replace(tzinfo=timezone(-timedelta(hours=14)))
+            return [replace(bad, pubdate=unconvertible), good]
+
+    runner = world.runner(world.slots(_OneBad(E01, E02)), _Grabber())
+
+    listed = runner.search_releases(TitleKey("tv", 901), 1)
+
+    assert [r.name for r in listed] == [E02]

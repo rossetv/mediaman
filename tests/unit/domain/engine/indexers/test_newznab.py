@@ -6,6 +6,7 @@ import contextlib
 import io
 import socket
 import threading
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -25,6 +26,8 @@ from mediaman.domain.engine.indexers.newznab import (
     NewznabUnsupportedSearchError,
     SearchKind,
 )
+from mediaman.domain.engine.indexers.search import IndexerSlot, SearchRequest, search_all
+from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
 from mediaman.platform.http.client import SafeHTTPError, SafeHTTPRateLimited, _core
 
 FIX = Path(__file__).parent / "fixtures"
@@ -247,15 +250,6 @@ def _http_failing(exc: Exception) -> NewznabClient:
     return NewznabClient(NewznabConfig("https://x.example.invalid", KEY, "X", 1), http=http)
 
 
-def test_fetch_nzb_uses_strict_egress_but_the_configured_host_does_not() -> None:
-    nzb = b"<nzb></nzb>"
-    c, http = _client(_fix("caps.xml"), nzb)
-    c.caps()
-    assert not http.get.call_args.kwargs.get("strict_egress")
-    c.fetch_nzb("https://indexer.example.invalid/getnzb/a.nzb")
-    assert http.get.call_args.kwargs["strict_egress"] is True
-
-
 def test_every_call_is_a_single_attempt() -> None:
     c, http = _client(_fix("caps.xml"), _fix("results.xml"), b"<nzb></nzb>")
     c.search(SearchKind.TV, ids={"tvdbid": 1})
@@ -326,7 +320,7 @@ def _wire(body: bytes = b"", *, status: int = 200, location: str | None = None):
 
 
 def _lan_client() -> NewznabClient:
-    return NewznabClient(NewznabConfig(_LAN_BASE, KEY, "Home", 7))
+    return NewznabClient(NewznabConfig(_LAN_BASE, KEY, "Home", 7, inside_address=True))
 
 
 def test_a_lan_indexer_can_serve_its_own_nzb_link(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -530,7 +524,7 @@ _PUBLIC_BASE = "https://api.indexer.example"
 
 
 def _public_client() -> NewznabClient:
-    return NewznabClient(NewznabConfig(_PUBLIC_BASE, KEY, "Public", 8))
+    return NewznabClient(NewznabConfig(_PUBLIC_BASE, KEY, "Public", 8, inside_address=False))
 
 
 @pytest.fixture
@@ -637,3 +631,185 @@ def test_searches_at_once_on_a_new_client_ask_for_its_capabilities_once() -> Non
     for thread in threads:
         thread.join(5)
     assert len(caps_calls) == 1
+
+
+def _answer(*items: str) -> str:
+    return f"<rss><channel>{''.join(items)}</channel></rss>"
+
+
+def test_a_date_or_size_out_of_range_is_dropped_from_its_post() -> None:
+    post = "<item><guid>a</guid><pubDate>{}</pubDate><enclosure length='{}'/></item>"
+    c, _ = _client(
+        _answer(
+            post.format("Fri, 31 Dec 9999 23:59:00 -1400", 10**30),
+            post.format("Mon, 14 Dec 2026 10:00:00 +99999999999999", -1),
+            post.format("Mon, 14 Dec 2026 10:00:00 +0100", 1500),
+        )
+    )
+    items = c.rss()
+    assert [(i.pubdate, i.size) for i in items] == [
+        (datetime(2026, 12, 14, 9, tzinfo=UTC), 1500),
+        (None, None),
+        (None, None),
+    ]
+
+
+def test_only_the_first_posts_of_an_overlong_answer_are_read() -> None:
+    c, _ = _client(_answer(*(f"<item><guid>{n}</guid></item>" for n in range(1000))))
+    assert [i.guid for i in c.rss()] == [str(n) for n in range(300)]
+
+
+@pytest.mark.parametrize(
+    ("ask", "body"),
+    [
+        (NewznabClient.rss, _answer(f"<item><description>{'x' * (3 * 1024 * 1024)}</description>")),
+        (NewznabClient.caps, f"<caps><!--{'x' * (3 * 1024 * 1024)}--></caps>"),
+    ],
+    ids=["no whole post", "capabilities"],
+)
+def test_an_oversized_xml_answer_with_nothing_to_use_is_refused(
+    monkeypatch: pytest.MonkeyPatch, ask: Callable[[NewznabClient], object], body: str
+) -> None:
+    _lan_transport(monkeypatch, {f"{_LAN_BASE}/api": _wire(body.encode())})
+    with pytest.raises(NewznabIndexerError):
+        ask(_lan_client())
+
+
+def test_an_answer_nested_far_deeper_than_any_feed_is_refused() -> None:
+    c, _ = _client(f"<rss>{'<a>' * 200}{'</a>' * 200}</rss>")
+    with pytest.raises(NewznabIndexerError):
+        c.rss()
+
+
+def test_an_oversized_answer_gives_its_first_whole_posts_and_counts_as_answered(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    post = "<item><guid>{}</guid><description>" + "x" * 20_000 + "</description></item>"
+    body = _answer(*(post.format(n) for n in range(200))).encode()
+
+    def dispatch(caller, method, url, **kwargs):  # type: ignore[no-untyped-def]
+        return _wire(_fix("caps.xml") if kwargs["params"]["t"] == "caps" else body)
+
+    monkeypatch.setattr(_core, "_dispatch", dispatch)
+    status = IndexerStatusService(InMemoryStatusStore())
+    slot = IndexerSlot(id=7, name="Home", client=_lan_client())
+
+    with caplog.at_level("INFO"):
+        result = search_all([slot], SearchRequest(SearchKind.TV, query="x"), status=status)
+
+    assert [o.status for o in result.outcomes] == ["ok"]
+    # 2 MB holds 104 of these posts whole.
+    assert [h.item.guid for h in result.hits] == [str(n) for n in range(104)]
+    assert status.get(7).failure_count == 0
+    (cut,) = [r.getMessage() for r in caplog.records if "104" in r.getMessage()]
+    assert "Home" in cut
+
+
+def test_an_oversized_error_answer_to_a_download_is_not_parsed() -> None:
+    body = f"<error code='100' description='{'x' * (3 * 1024 * 1024)}'/>"
+    c, _ = _client(body)
+    with pytest.raises(NewznabNotNzbError):
+        c.fetch_nzb("https://indexer.example.invalid/get/a")
+
+
+def test_rss_gives_the_call_an_overall_time_limit() -> None:
+    c, http = _client(_answer())
+    c.rss()
+    assert http.get.call_args.kwargs["total_timeout"] == 30
+
+
+def _names(monkeypatch: pytest.MonkeyPatch, *answers: tuple[str, ...]) -> list[str]:
+    """Give each lookup in turn the next of *answers*, the last one from then on; an empty
+    answer is a failed lookup. Return the names looked up."""
+    asked: list[str] = []
+
+    def resolve(host, port, *args, **kwargs):  # type: ignore[no-untyped-def]
+        answer = answers[min(len(asked), len(answers) - 1)]
+        asked.append(host)
+        if not answer:
+            raise socket.gaierror("no such name")
+        return [(socket.AF_INET, socket.SOCK_STREAM, 0, "", (ip, 0)) for ip in answer]
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    return asked
+
+
+@pytest.mark.parametrize(
+    "ask",
+    [
+        lambda c: c.fetch_nzb(f"{_PUBLIC_BASE}/api"),
+        lambda c: c.search(SearchKind.TV, query="x"),
+        NewznabClient.rss,
+        NewznabClient.caps,
+    ],
+    ids=["download", "search", "feed", "capabilities"],
+)
+def test_a_public_indexer_is_never_reached_on_an_inside_address(
+    monkeypatch: pytest.MonkeyPatch, ask: Callable[[NewznabClient], object]
+) -> None:
+    _names(monkeypatch, ("127.0.0.1",))
+    hit = _lan_transport(monkeypatch, {f"{_PUBLIC_BASE}/api": _wire(_answer().encode())})
+    with pytest.raises(NewznabIndexerError):
+        ask(_public_client())
+    assert hit == []
+
+
+_NAMED_BASE = "http://indexer.home.example:9117"
+
+
+def _unsettled_client(base: str, noted: list[bool]) -> NewznabClient:
+    return NewznabClient(NewznabConfig(base, KEY, "Named", 9), note_inside=noted.append)
+
+
+@pytest.mark.parametrize(
+    ("base", "answer"),
+    [
+        ("http://indexer:9117", ("172.18.0.4",)),
+        ("http://localhost:9117", ("127.0.0.1",)),
+        (_NAMED_BASE, ("192.168.1.20",)),
+        (_NAMED_BASE, ("93.184.216.34", "192.168.1.20")),
+        ("http://host.docker.internal:9117", ()),
+        ("http://192.168.1.20:9117", ()),
+    ],
+)
+def test_an_inside_indexer_not_yet_settled_answers_from_the_first_request(
+    monkeypatch: pytest.MonkeyPatch, base: str, answer: tuple[str, ...]
+) -> None:
+    _names(monkeypatch, answer)
+    _lan_transport(monkeypatch, {f"{base}/api": _wire(_answer().encode())})
+    noted: list[bool] = []
+    assert _unsettled_client(base, noted).rss() == []
+    assert noted == [True]
+
+
+def test_an_indexer_whose_name_is_not_found_is_settled_once_it_is(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    url = f"{_NAMED_BASE}/api"
+    noted: list[bool] = []
+    client = _unsettled_client(_NAMED_BASE, noted)
+    _names(monkeypatch, ())
+    hit = _lan_transport(monkeypatch, {url: _wire(_answer().encode())})
+    with pytest.raises(NewznabIndexerError):
+        client.rss()
+    assert (hit, noted) == ([], [])
+
+    asked = _names(monkeypatch, ("192.168.1.20",))
+    client.rss()
+    # One lookup to settle it, and the one every request makes.
+    assert (len(asked), noted) == (2, [True])
+
+    _lan_transport(monkeypatch, {url: _wire(_answer().encode())})
+    client.rss()
+    assert (len(asked), noted) == (3, [True])
+
+
+def test_an_indexer_settled_as_public_stays_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    _names(monkeypatch, ("93.184.216.34",), ("192.168.1.20",))
+    hit = _lan_transport(monkeypatch, {f"{_NAMED_BASE}/api": _wire(_answer().encode())})
+    noted: list[bool] = []
+    client = _unsettled_client(_NAMED_BASE, noted)
+    for _ in range(2):
+        with pytest.raises(NewznabIndexerError):
+            client.rss()
+    assert (hit, noted) == ([], [False])
