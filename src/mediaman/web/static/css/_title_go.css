@@ -32,7 +32,6 @@
 .ttl-link::after { content: ""; position: absolute; inset: -12px -8px; }
 @media (hover: hover) { .ttl-link:hover { text-decoration: underline; text-underline-offset: 3px; } }
 .ttl-link:active { opacity: .6; }
-.ttl-link:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
 
 @media (prefers-reduced-motion: reduce) {
   .ttl-go, .ttl-go__face, .ttl-go__face > .ico.is-live, .ttl-go.is-fresh { animation: none; }
