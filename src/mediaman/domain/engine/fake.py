@@ -59,7 +59,7 @@ from mediaman.domain.engine.api import (
     UnknownTitle,
     Way,
 )
-from mediaman.domain.engine.importing.run import not_placed_reason
+from mediaman.domain.engine.importing.run import disk_is_away, not_placed_reason
 from mediaman.domain.engine.problems import Problem
 from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.engine.state import FAILURE_CAP
@@ -132,6 +132,7 @@ class _Grab:
     remaining: int
     added_at: datetime
     attention: str = ""
+    disk_away: bool = False
     speed: int = 0
     #: A person asked for this very download.
     asked: bool = False
@@ -262,6 +263,7 @@ class FakeEngine:
         grab = self._download(ref)
         grab.status, grab.speed = QueueStatus.NEEDS_ATTENTION, 0
         grab.attention = plain_reason(reason)
+        grab.disk_away = disk_is_away("held", reason)
 
     def finish(self, ref: str) -> None:
         """The import runs to its end."""
@@ -486,6 +488,7 @@ class FakeEngine:
                 replaces_existing=grab.replace_existing
                 and any(s in self._titles[grab.release.key].files for s in grab.slots),
                 attention=grab.attention,
+                disk_away=grab.disk_away,
                 asked=grab.asked,
                 finishing=grab.finishing,
             )

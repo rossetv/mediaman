@@ -129,7 +129,7 @@ _IDLE_SKIPS = timedelta(minutes=10)
 _last_in_full: datetime | None = None
 #: The downloads and releases the last full pass could make no room for, and the notices it left:
 #: until either changes they need no full pass, which would search for copies of titles again.
-_turned_down: tuple[frozenset[str], list[tuple[object, ...]]] | None = None
+_turned_down: tuple[frozenset[str], list[tuple[object, ...]], tuple[CannotTell, ...]] | None = None
 # One for the process: a disk that hangs keeps one thread, and is waited for once.
 _free_reads: DiskReads[int] = DiskReads(16, keeps=False)
 
@@ -1193,12 +1193,12 @@ def _nothing_to_do(
     disks: Sequence[LibraryDisk],
     report: IncomingReport,
 ) -> bool:
-    """Whether a pass has nothing to do: every disk can be trusted and has its keep-free space
-    and room for what lands on it, with no file counted on to be replaced, no download cannot be
-    told, no eviction or notice is left over but of what the last full pass could make no room
-    for. Plex's sessions and the titles' line are then not worth reading, which is what makes a
-    pass costly."""
-    refused, notices = _turned_down or (frozenset(), [])
+    """Whether a pass has nothing to do: every disk has its keep-free space and room for what
+    lands on it, with no file counted on to be replaced, or is away and told of as that; no
+    download cannot be told, no eviction or notice is left over but of what the last full pass
+    told of or could make no room for. Plex's sessions and the titles' line are then not worth
+    reading, which is what makes a pass costly."""
+    refused, notices, cannot_tell = _turned_down or (frozenset(), [], ())
     there = {one.download_id for found in report.by_disk.values() for one in found.landings}
 
     def short(disk: LibraryDisk) -> int:
@@ -1206,9 +1206,15 @@ def _nothing_to_do(
         landings = [one for one in incoming.landings if one.download_id not in refused]
         return _Look(disk.free_bytes, incoming).short(cfg.keep_free_gb * GB, landings)
 
+    def settled(disk: LibraryDisk) -> bool:
+        told = _untrusted_keys(conn, disk)
+        if disk.trusted:
+            return not told and not short(disk)
+        return bool(told) or not has_titles(conn, *disk.folders)
+
     return (
-        all(disk.trusted and not short(disk) for disk in disks)
-        and not report.cannot_tell
+        all(map(settled, disks))
+        and report.cannot_tell == cannot_tell
         and not fetch_eviction_ids(conn)
         and refused <= there
         and _notices(conn) == notices
@@ -1230,8 +1236,7 @@ def _one_pass(
         with conn:
             save_there(conn, None)  # not followed meanwhile
         return
-    disks = library_disks(conn)
-    remember_disks(conn, disks)
+    disks = remember_disks(conn, library_disks(conn), now)
     try:
         engine = current.engine()
         wishes = engine.wishes()
@@ -1311,9 +1316,9 @@ def _one_pass(
             f"AND disk_key NOT IN ({','.join('?' * len(keys))})",
             keys,
         )
-    if run.left_waiting:
+    if run.left_waiting or not all(disk.trusted for disk in disks):
         refused = frozenset(landing.download_id for landing in run.left_waiting)
-        _turned_down = refused, _notices(conn)
+        _turned_down = refused, _notices(conn), report.cannot_tell
 
 
 def run_eviction(

@@ -456,6 +456,30 @@ class TestTheWeeklyMailGoesOncePerWeek:
         assert "Heat" not in second["alice@example.com"]
         assert "Ronin" in second["alice@example.com"]
 
+    def test_a_send_cut_part_way_goes_on_with_the_rest_and_mails_nobody_twice(self, db_path):
+        conn = init_db(str(db_path))
+        _configure_mailgun(conn)
+        _add_reader(conn, "alice@example.com")
+        _add_reader(conn, "bob@example.com")
+        self._arrived(conn, "Heat", self._MONDAY - timedelta(days=1))
+
+        class Stopped(BaseException):
+            """The process stopping: nothing after it in the send runs."""
+
+        mailgun = MagicMock()
+        mailgun.send.side_effect = [None, Stopped()]
+        with (
+            patch(_PATCH_MAILGUN, return_value=mailgun),
+            patch("mediaman.domain.mail.newsletter.now_utc", return_value=self._MONDAY),
+            pytest.raises(Stopped),
+        ):
+            send_newsletter(conn, _SECRET_KEY)
+        had = mailgun.send.call_args_list[0].kwargs["to"]
+
+        later = self._send(conn, self._MONDAY + timedelta(hours=1))
+
+        assert set(later) == {"alice@example.com", "bob@example.com"} - {had}
+
 
 def test_a_week_whose_only_news_is_an_eviction_sends_nothing(db_path):
     from tests.helpers.factories import insert_audit_log

@@ -301,6 +301,8 @@ class QueueItem:
     #: the last search found a release the disk has no room for, ``UNNAMED_PACKS`` when what was
     #: found is left out for that.
     attention: str = ""
+    #: Held only while a disk is away: it goes on by itself once that is back.
+    disk_away: bool = False
     #: While searching: since when, how many searches found nothing, and the last one.
     searching_since: datetime | None = None
     searches: int = 0

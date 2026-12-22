@@ -187,9 +187,10 @@ class _World:
 
 
 @pytest.fixture
-def world(conn, monkeypatch):
+def world(conn, monkeypatch, tmp_path):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     w = _World(conn)
+    w.folder = tmp_path
     yield w
     if w.runner is not None:
         w.runner.stop()
@@ -337,10 +338,13 @@ def test_a_post_that_carries_no_id_is_in_the_list_a_person_picks_from(world):
 def _known_as(world, unit: Unit, alias: str) -> None:
     """The title had this name when its folder was made."""
     kind = "movie" if unit.kind == "movie" else "series"
+    # A folder that is there: one that is missing holds its searches back.
+    library = world.folder / kind
+    (library / alias).mkdir(parents=True, exist_ok=True)
     root = world.conn.execute(
         "INSERT INTO engine_root_folders (kind, path, added_at) VALUES (?, ?, ?)"
         " ON CONFLICT DO UPDATE SET path = excluded.path RETURNING id",
-        ("movie" if kind == "movie" else "tv", f"/library/{kind}", START.isoformat()),
+        ("movie" if kind == "movie" else "tv", str(library), START.isoformat()),
     ).fetchone()[0]
     store.add_alias(world.conn, kind, unit.title_id, alias, "tmdb")
     store.set_title_path(world.conn, kind, unit.title_id, root, alias)
@@ -821,3 +825,23 @@ def test_a_press_the_limit_stopped_is_searched_for_when_the_day_is_over(world):
     assert indexer.asked == []
     world.run(days=0.1)
     assert world.missing() == 0
+
+
+def test_a_press_held_for_its_librarys_disk_is_not_run_while_no_indexer_may_be_asked(
+    world, tmp_path
+):
+    films = world.films(2)
+    indexer = _Indexer(FILM.format(n=1, g=0))
+    world.start(indexer, limits=(10,))
+    for _ in range(10):
+        world.status.record_query(indexer.id)
+    root = store.add_root_folder(
+        world.conn, "movie", str(tmp_path / "films"), world.now.isoformat()
+    )
+    store.set_title_path(world.conn, "movie", films[0].title_id, root, "Example Film")
+    for film in films:
+        search_state.enqueue(world.conn, film, "press", world.now.isoformat())
+
+    assert world.runner.run_next() is not None  # the other's, to tell its person of the limit
+    assert world.runner.run_next() is None
+    assert films[0] in search_state.waiting_units(world.conn)

@@ -82,7 +82,7 @@ from mediaman.domain.engine.decide.types import (
 )
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.engine.grab import allowance
-from mediaman.domain.engine.grab.grabber import Grabber, HeldBack, WaitingFull
+from mediaman.domain.engine.grab.grabber import Grabber, HeldBack, LibraryAway, WaitingFull
 from mediaman.domain.engine.indexers.search import (
     REFUSED,
     UNSENT,
@@ -316,18 +316,25 @@ class SearchRunner:
 
     def run_job(self, job_id: int) -> str | None:
         """Run the search *job_id* and return how it ended; None when it no longer waits,
-        because another thread took it or it was closed."""
+        because another thread took it or it was closed, or while its library's disk is away:
+        it then goes on waiting."""
         conn = self._connect()
+        if job_id in search_state.held_for_library(conn):
+            return None
         now = self._clock()
         job = _claim(conn, job_id, now.isoformat())
         return None if job is None else self._execute(conn, job, now)
 
     def _claim_asked(self, conn: sqlite3.Connection, now: datetime) -> sqlite3.Row | None:
-        """Start the first waiting search that a person waits for, if there is one."""
+        """Start the first waiting search that a person waits for, if there is one; not one for a
+        library whose disk is away."""
+        held = search_state.held_for_library(conn)
         for job in conn.execute(
             "SELECT * FROM engine_search_jobs WHERE started_at IS NULL AND finished_at IS NULL"
             " AND reason IN ('press', 'retry') ORDER BY priority DESC, created_at, id"
         ).fetchall():
+            if job["id"] in held:
+                continue
             with self._asked_lock:
                 asked = job["reason"] == "press" or job["id"] in self._asked_jobs
                 rest = job["id"] in self._rest_jobs
@@ -610,6 +617,12 @@ class SearchRunner:
                     continue
                 except Evicted:
                     return "grabbed" if grabbed else "grab_evicted"
+                except LibraryAway as exc:
+                    logger.info("%s was not taken: %s", pick.name, exc)
+                    if not grabbed:
+                        return "library_away"
+                    self._queue_rest(ctx.unit, reason, requested_by, asked=asked)
+                    return "grabbed"
                 except WaitingFull as exc:
                     logger.warning("grabbing %s: %s", pick.name, exc)
                     if not grabbed:
