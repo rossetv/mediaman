@@ -788,8 +788,9 @@ _runs: dict[str, TestRun] = {}
 _registry = threading.Lock()
 # Held while leftovers are cleared, so no run sends a job that the clearing would take for one.
 _sweeping = threading.Lock()
-# A job a run sent and could not remove: when to try again, and how long was waited for that
-# try, in seconds of the run's clock. None when nothing is owed.
+# A job a run sent and could not remove, or one a restart may have left while NZBGet did not
+# answer: when to try again, and how long was waited for that try, in seconds of the run's
+# clock. None when nothing is owed.
 _owed: tuple[float, float] | None = None
 #: The first wait before such a job is tried again, and the longest.
 _RETRY_FIRST_S = 60.0
@@ -851,7 +852,11 @@ def clear_leftovers(
                 _sweep_folders(work_dir)
             else:
                 run = TestRun(Setup("", "movie", (), client, mapper, roots, work_dir))
-                _say_not_cleared(run._sweep_leftovers())
+                failed = run._sweep_leftovers()
+                _say_not_cleared(failed)
+                # NZBGet may only be starting: what a restart left is looked for again.
+                if failed is not None and not isinstance(failed, DownloadLoginError):
+                    _owe(time.monotonic())
     except Exception:
         logger.warning("the engine test could not clear what an earlier run left", exc_info=True)
 

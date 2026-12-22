@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -851,14 +852,22 @@ def test_a_refused_login_is_never_tried_again_by_itself(download, work, monkeypa
     assert not test_run.cleanup_due(now[0] + 10**6)
 
 
-def test_nothing_is_owed_where_no_run_of_this_process_sent_a_job(download, work, monkeypatch):
+@pytest.mark.parametrize(
+    ("fault", "tried_again"),
+    [(DownloadClientError("connection refused"), True), (DownloadLoginError("401"), False)],
+)
+def test_a_start_that_finds_nzbget_not_up_yet_looks_again_for_what_a_restart_left(
+    download, work, monkeypatch, fault, tried_again
+):
     monkeypatch.setattr(test_run, "_owed", None)
 
-    class _Silent(_Nzbget):
+    class _NotUp(_Nzbget):
         def history(self):
-            raise DownloadClientError("connection refused")
+            raise fault
 
     roots = [str(work.parent / "library")]
-    test_run.clear_leftovers(str(work), _Silent(download), PathMapper([]), roots)
+    started = time.monotonic()
+    test_run.clear_leftovers(str(work), _NotUp(download), PathMapper([]), roots)
 
-    assert not test_run.cleanup_due(10**9)
+    assert not test_run.cleanup_due(started + 59)
+    assert test_run.cleanup_due(time.monotonic() + 60) is tried_again
