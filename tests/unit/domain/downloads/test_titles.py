@@ -16,12 +16,14 @@ from mediaman.domain.engine.api import (
     EpisodeRef,
     Event,
     EventKind,
+    Health,
     QueueItem,
     QueueStatus,
     Release,
     TitleKey,
 )
 from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.engine.problems import Problem
 from mediaman.domain.library.catalog import clear_library_index
 from mediaman.shared.title_states import TELLING_ORDER
 from tests.helpers.factories import insert_media_item, insert_settings
@@ -551,6 +553,16 @@ def test_with_downloads_off_the_list_is_empty_and_says_so(
     body = titles.answer(conn, KEY, "alex", admin=admin)
 
     assert (body["outage"], body["items"]) == (outage, [])
+
+
+def test_a_download_program_that_turns_the_login_away_is_an_outage_of_the_list(
+    conn, people, fake, monkeypatch
+):
+    _download(fake)
+    refused = Problem("nzbget_login", "stop", "get", "nzbget", "The login is turned away.")
+    monkeypatch.setattr(fake, "health", lambda: Health((refused.text,), (refused,)))
+
+    assert titles.answer(conn, KEY, "alex", admin=True)["outage"] == "client"
 
 
 def test_one_build_serves_every_read_until_something_is_done(conn, people, fake, monkeypatch):
