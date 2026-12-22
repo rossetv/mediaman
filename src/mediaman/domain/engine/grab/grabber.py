@@ -79,6 +79,11 @@ WAITING_LIMIT = timedelta(hours=1)
 GONE_FOR = timedelta(days=7)
 #: The blocklist's reason for one.
 GONE = "the release is gone"
+#: So many different releases of one indexer gone, with none fetched between, say that its
+#: download path is broken, not that they are.
+GONE_IN_A_ROW = 3
+#: How long such an indexer is then left alone.
+BROKEN_HOLD = timedelta(hours=1)
 
 
 class WaitingFull(EngineUnavailable):
@@ -167,6 +172,8 @@ class Grabber:
         self._waiting: dict[int, _Waiting] = {}
         #: Waiting grabs the client is known to hold, which only their state write is owed.
         self._in_client: set[int] = set()
+        #: By indexer, the guids it has said are gone since it last served an NZB.
+        self._gone_in_a_row: dict[int, set[str]] = {}
         self._lock = threading.Lock()
         #: Held from the look at whether an upgrade may be sent until its grab is written.
         self._record_lock = threading.Lock()
@@ -306,6 +313,8 @@ class Grabber:
                 self._remember_gone(conn, unit, copy)
 
         served = fetched.candidate
+        with self._lock:
+            self._gone_in_a_row.pop(served.indexer_id, None)
         if served is not candidate:
             try:
                 state.set_grab_source(
@@ -538,7 +547,14 @@ class Grabber:
                 conn.execute("DELETE FROM engine_grab_items WHERE grab_id = ?", (grab_id,))
 
     def _remember_gone(self, conn: sqlite3.Connection, unit: Unit, copy: Candidate) -> None:
+        with self._lock:
+            streak = self._gone_in_a_row.setdefault(copy.indexer_id, set())
+            streak.add(copy.guid)
+            guids = tuple(streak)
         try:
+            if len(guids) >= GONE_IN_A_ROW:
+                self._rest_broken(conn, copy.indexer_id, guids)
+                return
             state.add_blocklist(
                 conn,
                 unit.kind,
@@ -554,6 +570,21 @@ class Grabber:
         except Exception:
             # Not remembered, it is only asked for once more.
             logger.exception("blocklisting %s, which is gone, failed", copy.name)
+
+    def _rest_broken(
+        self, conn: sqlite3.Connection, indexer_id: int, guids: tuple[str, ...]
+    ) -> None:
+        """Leave the indexer alone for a while and take its releases back off the blocklist."""
+        why = "its download links all answer that the release is gone"
+        logger.warning("indexer %s is left alone: %s", indexer_id, why)
+        self._status.record_failure(indexer_id, why, minimum_backoff=BROKEN_HOLD)
+        marks = ", ".join("?" * len(guids))
+        with state.own_transaction(conn):
+            conn.execute(
+                "DELETE FROM engine_blocklist WHERE reason = ? AND indexer_id = ?"  # nosec B608
+                f" AND guid IN ({marks})",
+                (GONE, indexer_id, *guids),
+            )
 
     def _forget_gone(self) -> None:
         conn = self._connect()
