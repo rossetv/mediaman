@@ -193,6 +193,20 @@ const scenarios = {
     await p.press(p.doc, 'Run test');
     return { before, after: steps.children.length, hidden: steps.hidden, said: p.doc.getElementById('engine-test-why').textContent };
   },
+  async heldDownloads() {
+    const p = await page({ 'GET /api/engine/health': { problems: [], held: [
+      { title: 'Example Show', episodes: 6, reason: 'no room' }, { title: 'Example Film', episodes: 0, reason: 'no folder' }] },
+      // The shadow check beside it is not what is looked at: it never answers.
+      'GET /api/engine/shadow?days=7&page=1&per_page=20': () => new Promise(() => {}) });
+    p.doc.body.appendChild(build(p.doc, ['form', { id: 'engine-test-form' },
+      ['div', { 'data-eng-seg': 'kind' }], ['div', { 'data-eng-seg': 'days' }],
+      ['div', { id: 'engine-health' }], ['div', { id: 'engine-arrs' }], ['div', { id: 'engine-verdicts' }], ['div', { id: 'engine-shadow' }],
+      ['button', { id: 'btn-engine-prev' }], ['button', { id: 'btn-engine-next' }], ['button', { id: 'btn-engine-test' }]]));
+    p.load('engine_test.js');
+    await p.shown('settings/engine');
+    const box = p.doc.getElementById('engine-health');
+    return { lines: box.querySelectorAll('.eng-check-txt').map((e) => e.textContent), link: box.querySelector('a').getAttribute('href') };
+  },
   async removeMapping() {
     const mapping = { id: 3, client_id: 1, remote_prefix: '/dl', local_prefix: '/data/dl' };
     const p = await page({ ...BASE, 'GET /api/engine/numbering-review': { episodes: [] }, 'GET /api/engine/path-mappings': { mappings: [mapping] }, 'DELETE /api/engine/path-mappings/3': { ok: true } });

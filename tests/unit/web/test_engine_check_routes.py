@@ -9,6 +9,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.acquisition.base import ArrError
+from mediaman.domain.engine import state
+from mediaman.domain.engine.library import store
 from mediaman.shared.time import now_utc
 from mediaman.web.routes.settings import engine_check
 from mediaman.web.routes.settings.engine_check import router
@@ -193,16 +195,28 @@ def test_engine_picks_older_than_the_history_read_whole_are_left_out(api, conn, 
     assert [r["verdict"] for r in body["rows"]] == ["arr_only"]
 
 
-def test_health_lists_the_problems_in_words(api, conn):
-    conn.execute(
-        "INSERT INTO engine_grabs (tracking_id, kind, title_id, release_title, origin, state,"
-        " state_since, our_fault, last_error, created_at, updated_at)"
-        " VALUES ('t1', 'tv', 1, 'Show.S01E01-GRP', 'rss', 'held', 'x', 1, 'no room', 'x', 'x')"
-    )
+def test_health_says_held_downloads_once_by_title_not_by_release_name(api, conn):
+    show = store.add_series(conn, tmdb_id=9, title="Example Show", now="2026-01-01T00:00:00+00:00")
+    for n, reason in enumerate(("no room", "no room", "no folder"), start=1):
+        episode = store.add_episode(conn, show, 1, n)
+        conn.commit()
+        state.begin_grab(
+            conn, tracking_id=f"t{n}", kind="tv", title_id=show,
+            release_title=f"Show.S01E0{n}-GRP", origin="press",
+            now="2026-01-01T00:00:00+00:00", episode_ids=[episode],
+        )  # fmt: skip
+        conn.execute(
+            "UPDATE engine_grabs SET state = 'held', our_fault = 1, last_error = ?"
+            " WHERE tracking_id = ?",
+            (reason, f"t{n}"),
+        )
     conn.commit()
     body = api.get("/api/engine/health").json()
-    assert body["ok"] is True
-    assert len(body["problems"]) == 1 and "Show.S01E01-GRP" in body["problems"][0]
+    assert body["problems"] == []
+    assert body["held"] == [
+        {"title": "Example Show", "episodes": 2, "reason": "no room"},
+        {"title": "Example Show", "episodes": 1, "reason": "no folder"},
+    ]
 
 
 def test_the_settings_package_mounts_both_routes(app_factory, authed_client, conn, monkeypatch):

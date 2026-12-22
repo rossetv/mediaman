@@ -181,6 +181,13 @@ def test_keeping_a_whole_show_leaves_those_whose_number_is_taken_and_says_so() -
     assert "another episode" in got["said"]
 
 
+def test_held_downloads_are_said_by_title_with_a_way_to_downloads() -> None:
+    assert _run("heldDownloads") == {
+        "lines": ["6 episodes of Example Show: no room", "Example Film: no folder"],
+        "link": "/downloads",
+    }
+
+
 def test_a_refused_start_clears_the_steps_of_the_run_before() -> None:
     got = _run("refusedStart")
     assert got["before"] == 1
