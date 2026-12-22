@@ -732,3 +732,18 @@ def test_a_copy_held_for_room_that_is_on_its_way_reads_as_importing(alice, conn,
     conn.commit()
 
     assert [c["status"] for c in _copies(alice)] == ["waiting_for_space"]
+
+
+def test_a_copy_a_person_picked_is_taken_as_picked_by_hand(alice, engine, monkeypatch):
+    asked = []
+    grab = engine.grab
+
+    def taken(release, **how):
+        asked.append(how)
+        return grab(release, **how)
+
+    _search(alice)
+    monkeypatch.setattr(engine, "grab", taken)
+
+    assert _ask(alice).status_code == 200
+    assert [how.get("picked") for how in asked] == [True]

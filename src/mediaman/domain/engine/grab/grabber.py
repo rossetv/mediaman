@@ -41,6 +41,7 @@ from mediaman.domain.engine.api import (
     NamesNoEpisode,
     RejectionKind,
     ReleaseGone,
+    TooManyGone,
 )
 from mediaman.domain.engine.clients.base import (
     DownloadClient,
@@ -271,7 +272,7 @@ class Grabber:
                 " daily grab limit"
             )
         if not picked and self._asked_enough(unit, candidate):
-            raise EngineUnavailable(
+            raise TooManyGone(
                 f"{candidate.name}: too many releases of the title are gone from its indexers;"
                 " tried again later"
             )
