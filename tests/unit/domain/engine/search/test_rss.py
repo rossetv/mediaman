@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import threading
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
@@ -631,17 +632,30 @@ def test_picks_for_one_title_are_not_all_checked_against_the_same_free_space(wor
     assert world.loop(world.indexers(feed)).poll() == 1
 
 
-def test_a_started_loop_is_not_started_twice_nor_while_a_stopped_thread_still_runs(world):
+def test_a_started_loop_is_not_started_twice_nor_while_a_stopped_thread_still_runs(
+    world, monkeypatch
+):
     loop = world.loop(world.indexers(_Indexer()))
+    polling, release = threading.Event(), threading.Event()
+
+    def held_poll():
+        polling.set()
+        release.wait()
+
+    # The thread polls at once and stays in the poll, so it cannot end before it is let go.
+    monkeypatch.setattr(loop, "poll", held_poll)
+    monkeypatch.setattr(loop, "_interval_s", 0)
     loop.start()
     try:
+        assert polling.wait(timeout=5)
         first = loop._thread
         loop.start()
         assert loop._thread is first
-        loop._stopping.set()  # told to stop, and not yet ended
+        loop.stop(timeout=0)  # told to stop, and not yet ended
         with pytest.raises(RuntimeError):
             loop.start()
     finally:
+        release.set()
         loop.stop(timeout=5)
 
 

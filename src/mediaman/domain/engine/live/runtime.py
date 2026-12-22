@@ -44,7 +44,7 @@ from mediaman.domain.engine.importing.watcher import Watcher
 from mediaman.domain.engine.importing.workers import ImportWorkers
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.live import actions, events, ticker
 from mediaman.domain.engine.live.config import (
     DbStatusStore,
@@ -360,7 +360,9 @@ class Runtime:
                 sources.anime.refresh()
 
         def prune() -> None:
-            events.prune(self._connect(), self._clock())
+            conn = self._connect()
+            events.prune(conn, self._clock())
+            namesakes.look_over(conn, should_stop=lambda: tk.stopping)
 
         # Queueing runs before the search tick: jobs run in the order they are registered.
         tk.register("queue-searches", QUEUE_EVERY_S, queue)

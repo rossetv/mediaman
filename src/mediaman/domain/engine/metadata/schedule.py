@@ -24,7 +24,7 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-_ENDED = frozenset({"ended", "canceled", "cancelled"})
+ENDED = frozenset({"ended", "canceled", "cancelled"})
 _TBA = "TBA"
 
 
@@ -69,7 +69,7 @@ def series_due(
 
         if last >= now - timedelta(hours=6):
             return False
-        if (status or "").lower() not in _ENDED:
+        if (status or "").lower() not in ENDED:
             return True
         return bool(aired) and max(aired) > now - timedelta(days=30)
     except (ValueError, TypeError, KeyError):

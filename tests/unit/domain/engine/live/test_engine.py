@@ -467,6 +467,16 @@ def test_health_lists_a_grab_held_for_our_fault(conn):
     assert any("Show.S01E01-GRP" in p and "no room" in p for p in problems)
 
 
+def test_health_asks_for_a_person_where_a_file_may_be_another_shows(conn):
+    series = store.add_series(conn, tmdb_id=1, title="Harbour Lights", now=NOW.isoformat())
+    episode = store.add_episode(conn, series, 1, 1)
+    store.add_episode_file(conn, [episode], "a.mkv", NOW.isoformat())
+    conn.execute("UPDATE engine_episode_files SET other_show_state = 'unsure'")
+    conn.commit()
+    problems = _on(conn, _Client()).health().problems
+    assert any("Harbour Lights" in p and "another show" in p for p in problems)
+
+
 def test_health_names_why_the_rows_kept_by_arr_ids_are_not_yet_moved(conn):
     conn.execute(
         "INSERT INTO admin_users (username, password_hash, created_at) VALUES ('admin', 'x', ?)",
