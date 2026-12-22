@@ -200,13 +200,28 @@ def test_the_picks_are_the_smallest_releases_of_the_title_that_are_under_the_cap
         ("tv", "Example.Show.S01E02.SUBPACK.720p.WEB-GRP", SMALL),
         ("tv", "Example.Show.S01E02.720p.WEB.h264-GRP.sample", SMALL),
         ("tv", "Example.Show.S01.D01.COMPLETE.BLURAY-GRP", SMALL),
+        ("tv", "Example.Show.S01E01.Trailer.1080p.WEB-GRP", SMALL),
+        ("tv", "Example.Show.S01E01.Extras.1080p-GRP", SMALL),
+        ("tv", "Example.Show.S01E01.SRT", SMALL),
+        ("tv", "Example.Show.S01E01.VobSub.1080p.WEB-GRP", SMALL),
+        ("movie", "Example.Show.2019.English.Subtitles", "Example.Show.2019.720p.WEB-GRP"),
+        ("movie", "Example.Show.2019.SRT", "Example.Show.2019.720p.WEB-GRP"),
+        ("movie", "Example.Show.2019.VobSub-GRP", "Example.Show.2019.720p.WEB-GRP"),
     ],
-    ids=["trailer", "subtitles", "sample", "raw disc"],
 )
 def test_what_no_search_would_take_is_not_picked(kind, refused, film_or_episode):
     hits = [_hit(refused, 5 * MB), _hit(film_or_episode, 50 * MB)]
     picked = [h.item.title for h in pick_releases(hits, "Example Show", kind)]
     assert picked == [film_or_episode]
+
+
+def test_a_large_sample_is_not_picked_nor_is_a_title_with_such_a_word_refused():
+    hits = [
+        _hit("Trailer.Sample.S01E01.Sample.1080p.WEB-GRP", 90 * MB),
+        _hit("Trailer.Sample.S01E02.1080p.WEB-GRP", 95 * MB),
+    ]
+    picked = [h.item.title for h in pick_releases(hits, "Trailer Sample", "tv")]
+    assert picked == ["Trailer.Sample.S01E02.1080p.WEB-GRP"]
 
 
 def test_a_run_imports_into_its_own_folder_then_removes_the_job_and_every_folder(

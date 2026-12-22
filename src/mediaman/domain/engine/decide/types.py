@@ -46,6 +46,18 @@ class Episode:
 
 
 @dataclass(frozen=True)
+class KnownName:
+    """A name a title of the library is known by."""
+
+    kind: Kind
+    title_id: int
+    year: int | None
+    #: Set when the name is an alias; ``season`` then ties it to one season, or None for all.
+    alias: str | None = None
+    season: int | None = None
+
+
+@dataclass(frozen=True)
 class TitleContext:
     """What is known of the title a release is judged for."""
 
@@ -60,6 +72,10 @@ class TitleContext:
     #: Other names for the whole title. An alias bound to one season does not belong here:
     #: it would let a release under that name pass as any season.
     aliases: tuple[str, ...] = ()
+    #: Of those that are no other title's, the ones releases likely carry, best first.
+    known_as: tuple[str, ...] = ()
+    #: The aliases that other titles of the library are known by too, with those titles' names.
+    shared: Mapping[str, frozenset[KnownName]] = field(default_factory=dict)
     year: int | None = None
     #: For a film, the years of its premiere and cinema dates in any country; empty while not
     #: known.

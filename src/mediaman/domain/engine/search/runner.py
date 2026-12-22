@@ -112,6 +112,7 @@ from mediaman.domain.engine.search.further import Further
 from mediaman.domain.engine.search.queries import (
     episode_queries,
     movie_query,
+    other_name_queries,
     searched_episodes,
     season_queries,
     yearless_movie_query,
@@ -428,6 +429,7 @@ class SearchRunner:
             found, left_out = self._look_further(
                 conn, found, ctx, aired, episodes, replacing=replacing, asked=asked,
                 searches=searches, parts=job["reason"] == "press" and engine_mode() == "on",
+                backlog=job["reason"] == "backlog",
             )  # fmt: skip
             if again := self._beside_its_year(conn, found.hits, ctx, aired):
                 # Unanswered, it leaves the film not fully looked for, which is not "nothing found".
@@ -1083,6 +1085,7 @@ class SearchRunner:
         replacing: frozenset[int] = frozenset(),
         searches: int = 0,
         parts: bool = False,
+        backlog: bool = False,
     ) -> tuple[_Found, bool]:
         """*found* with what further queries bring for what has no file and no release to take
         yet: of *episodes*, or the film. Better copies of files there are not looked for further.
@@ -1101,7 +1104,17 @@ class SearchRunner:
         there = _file_sources(conn, ctx.unit) if replacing else set()
         ends = max(found.ends, time.monotonic() + FURTHER_S)
         first = SearchResult(found.hits, found.outcomes)
-        plan = Further(ctx, found.calls, first, turn=searches, names=asked or turn == 2)
+        # The backlog asks by the other name in every other one of its turns by the name, in place
+        # of the title's own, so it costs nothing more and leaves the day's new episodes theirs.
+        other = asked or (
+            backlog
+            and searches % (2 * FURTHER_EVERY) == FURTHER_EVERY + 2
+            and bool(other_name_queries(ctx, episodes))
+        )
+        plan = Further(
+            ctx, found.calls, first, turn=searches,
+            names=asked or (turn == 2 and not other), other_names=other,
+        )  # fmt: skip
         fresh = found.hits
         while plan.calls([e for e in episodes if e.id in needed]):
             takes = {

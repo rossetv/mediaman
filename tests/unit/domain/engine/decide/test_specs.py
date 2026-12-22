@@ -448,3 +448,7 @@ def test_an_episode_with_its_own_length_is_sized_by_it(number, taken) -> None:
     ctx = _tv(profile=sized, merged=sized, runtime_minutes=45, show=show)
     verdict = _judge(f"Example.Show.S01E0{number}.1080p.WEB-DL-GRP", ctx, size=3600 * MB)
     assert verdict.accepted is taken
+
+
+def test_an_episode_titled_trailer_is_taken():
+    assert _judge("Example.Show.S01E02.Trailer.1080p.WEB-DL-GRP", _tv()).accepted

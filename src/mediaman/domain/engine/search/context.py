@@ -8,14 +8,15 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import cast
 
-from mediaman.domain.engine.api import TitleKey, UnknownTitle
+from mediaman.domain.engine.api import Kind, TitleKey, UnknownTitle
 from mediaman.domain.engine.decide.planner import aired_at, may_air_at
 from mediaman.domain.engine.decide.profiles import base_and_merged, file_standing
-from mediaman.domain.engine.decide.types import Candidate, Episode, TitleContext, Unit
+from mediaman.domain.engine.decide.types import Candidate, Episode, KnownName, TitleContext, Unit
 from mediaman.domain.engine.library import namesakes
 from mediaman.domain.engine.library.store import NOT_PLACED, normalise_alias
 from mediaman.domain.engine.metadata.refresh import awaits_xem
 from mediaman.domain.engine.release.parse_movie import normalise_title
+from mediaman.domain.engine.release.parse_tv import normalize_title
 from mediaman.domain.engine.release.series_type import SeriesType
 from mediaman.domain.engine.release.upgrade import Standing
 
@@ -101,6 +102,37 @@ def _profile_rows(
     return profile(library["profile_id"] if library else None), profile(title["profile_id"])
 
 
+def name_keys(kind: Kind, text: str) -> set[str]:
+    """The forms a name is looked up by: the store's, and the one the decision matches by."""
+    own = normalise_title(text) if kind == "movie" else normalize_title(text)
+    return {k for k in (normalise_alias(text), own) if k}
+
+
+def _shared(
+    conn: sqlite3.Connection, unit: Unit, aliases: tuple[str, ...]
+) -> dict[str, frozenset[KnownName]]:
+    """The *aliases* of *unit*'s title that other titles of its kind in the library, wanted or
+    not, are known by too, each with those titles' names."""
+    keys = {a: name_keys(unit.kind, a) for a in aliases}
+    looked_for = set().union(*keys.values())
+    if not looked_for:
+        return {}
+    table = "engine_movies" if unit.kind == "movie" else "engine_series"
+    found: dict[str, set[KnownName]] = {}
+    for title_id, year, name, alias, season in conn.execute(
+        f"SELECT id, year, title, NULL, NULL FROM {table} WHERE id != :id"  # nosec B608
+        " UNION ALL SELECT t.id, t.year, a.alias, a.alias, a.season_number"
+        f" FROM engine_title_aliases a JOIN {table} t ON t.id = a.title_id"
+        " WHERE a.kind = :kind AND t.id != :id",
+        {"id": unit.title_id, "kind": "movie" if unit.kind == "movie" else "series"},
+    ):
+        plain = name_keys(unit.kind, name)
+        for key in looked_for & {*plain, *(f"{k}{year}" for k in plain)}:
+            found.setdefault(key, set()).add(KnownName(unit.kind, title_id, year, alias, season))
+    named = {a: frozenset(n for k in ks for n in found.get(k, ())) for a, ks in keys.items()}
+    return {a: names for a, names in named.items() if names}
+
+
 def _base(conn: sqlite3.Connection, unit: Unit, title: sqlite3.Row) -> TitleContext:
     """What a movie and a show share: names, ids and profiles, with nothing wanted yet."""
     profiles = base_and_merged(*_profile_rows(conn, title), title["profile_overrides"])
@@ -112,8 +144,9 @@ def _base(conn: sqlite3.Connection, unit: Unit, title: sqlite3.Row) -> TitleCont
         " AND season_number IS NULL ORDER BY id",
         (alias_kind, unit.title_id),
     ).fetchall()
-    # Best known to releases first: the scene's own names, then the one the title had when its
-    # folder was made.
+    known = tuple(dict.fromkeys(a["alias"] for a in aliases))
+    shared = _shared(conn, unit, known)
+    # Releases go by the scene's own names, and by the one the title had when its folder was made.
     folder = normalise_alias(posixpath.basename(title["path"] or ""))
 
     def place(row: sqlite3.Row) -> int:
@@ -122,12 +155,15 @@ def _base(conn: sqlite3.Connection, unit: Unit, title: sqlite3.Row) -> TitleCont
             return 0
         return 1 if folder in (name, f"{name}{title['year']}") else 2
 
+    likely = sorted((a for a in aliases if a["alias"] not in shared and place(a) < 2), key=place)
     return TitleContext(
         unit=unit,
         names=(title["title"],),
         profile=profiles[0],
         merged=profiles[1],
-        aliases=tuple(dict.fromkeys(a["alias"] for a in sorted(aliases, key=place))),
+        aliases=known,
+        known_as=tuple(dict.fromkeys(a["alias"] for a in likely)),
+        shared=shared,
         year=title["year"],
         tmdb_id=title["tmdb_id"],
         imdb_id=title["imdb_id"],

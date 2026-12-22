@@ -277,7 +277,7 @@ def test_a_film_with_a_file_is_not_judged_a_year_off(conn):
 
 
 @pytest.mark.parametrize("kind", ["series", "movie"])
-def test_the_names_releases_most_likely_carry_come_first(conn, kind):
+def test_the_names_releases_most_likely_carry_are_the_scenes_and_the_folders(conn, kind):
     now, tv = ISO, kind == "series"
     root = store.add_root_folder(conn, "tv" if tv else "movie", "/library", now)
     added = store.add_series if tv else store.add_movie
@@ -291,5 +291,4 @@ def test_the_names_releases_most_likely_carry_come_first(conn, kind):
 
     ctx = load_context(conn, Unit("tv" if tv else "movie", title), NOW)
 
-    # The scene's own, then the one its folder was made with, then the rest.
-    assert ctx.aliases == ("Scene", "Former: Title", "Foreign")
+    assert ctx.known_as == ("Scene", "Former: Title")

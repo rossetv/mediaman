@@ -189,6 +189,13 @@ def test_a_post_under_an_alias_is_taken_when_the_name_has_joining_words(world):
     assert world.loop(world.indexers(feed)).poll() == 1
 
 
+def test_a_post_under_an_alias_that_is_the_name_of_a_show_nobody_wants_now_is_left_alone(world):
+    store.add_alias(world.conn, "series", world.series, "Other Show", "tmdb")
+    store.add_series(world.conn, tmdb_id=950, title="Other Show", now=ISO)
+    feed = _Indexer(_item("Other.Show.S01E01.1080p.WEB-DL.x264-GRP", 0))
+    assert world.loop(world.indexers(feed)).poll() == 0
+
+
 def test_an_alias_tied_to_another_season_does_not_match(world):
     store.add_alias(world.conn, "series", world.series, "Tales of the Orchard", "user", 2)
     feed = _Indexer(_item("Tales.of.the.Orchard.S01E01.1080p.WEB-DL.x264-GRP", 0))

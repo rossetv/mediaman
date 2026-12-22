@@ -3,7 +3,7 @@
 First the next page of each query whose page was full, up to ``MAX_PAGES``; then, where a season
 has more posts than those pages hold, some of its missing episodes each by itself; last the
 title by its name alone, since an indexer asked by an id leaves out the posts that carry none, and
-then by its best known other name.
+then by the other name releases likely carry.
 An indexer gets at most ``MAX_MORE`` of these a search, and no more once one of them fails, is
 refused or, for pages, brings nothing new.
 """
@@ -48,7 +48,7 @@ class Further:
 
     def __init__(
         self, ctx: TitleContext, calls: Sequence[SearchCall], first: SearchResult, *, turn: int,
-        names: bool,
+        names: bool, other_names: bool,
     ) -> None:  # fmt: skip
         self._ctx = ctx
         #: How many searches there were, so that each singles out other episodes.
@@ -67,10 +67,10 @@ class Further:
         #: The ways each indexer is still to be asked by a name alone, in turn.
         self._by_name = {
             slot_id: [
-                *([name_queries] if any(n.by_id for n in lines) else []),
-                other_name_queries,
+                *([name_queries] if names and any(n.by_id for n in lines) else []),
+                *([other_name_queries] if other_names else []),
             ]
-            for slot_id, lines in (self._lines.items() if names else ())
+            for slot_id, lines in self._lines.items()
         }
 
     def calls(self, needed: Sequence[Episode]) -> list[SearchCall]:

@@ -176,7 +176,7 @@ def test_only_a_film_that_may_be_posted_a_year_off_has_a_query_without_its_year(
 
 
 @pytest.mark.parametrize(
-    ("aliases", "asked"),
+    ("known_as", "asked"),
     [
         (("Former Show", "Another Show Name"), ["Former Show"]),
         # What these find, the show's own name finds.
@@ -186,8 +186,8 @@ def test_only_a_film_that_may_be_posted_a_year_off_has_a_query_without_its_year(
         (("Example Show US", "例の番組"), []),
     ],
 )
-def test_a_show_is_asked_for_by_the_first_other_name_that_could_find_more(aliases, asked):
-    ctx = replace(_show(Episode(1, 1, 1), Episode(2, 1, 2)), aliases=aliases)
+def test_a_show_is_asked_for_by_the_first_other_name_that_could_find_more(known_as, asked):
+    ctx = replace(_show(Episode(1, 1, 1), Episode(2, 1, 2)), known_as=known_as)
 
     found = other_name_queries(ctx, ctx.episodes)
 
@@ -196,7 +196,7 @@ def test_a_show_is_asked_for_by_the_first_other_name_that_could_find_more(aliase
 
 def test_one_anime_episode_is_asked_for_by_the_other_name_and_its_absolute_number():
     ctx = replace(
-        _show(Episode(1, 1, 1, absolute=13), series_type="anime"), aliases=("Former Show",)
+        _show(Episode(1, 1, 1, absolute=13), series_type="anime"), known_as=("Former Show",)
     )
 
     assert [r.query for r in other_name_queries(ctx, ctx.episodes)] == [

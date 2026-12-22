@@ -276,10 +276,16 @@ def test_a_post_that_carries_no_id_is_in_the_list_a_person_picks_from(world):
     assert [r.name for r in world.runner.search_releases(TitleKey("movie", 700))] == [good]
 
 
-def _known_as(world, unit: Unit, *aliases: str) -> None:
+def _known_as(world, unit: Unit, alias: str) -> None:
+    """The title had this name when its folder was made."""
     kind = "movie" if unit.kind == "movie" else "series"
-    for alias in aliases:
-        store.add_alias(world.conn, kind, unit.title_id, alias, "tmdb")
+    root = world.conn.execute(
+        "INSERT INTO engine_root_folders (kind, path, added_at) VALUES (?, ?, ?)"
+        " ON CONFLICT DO UPDATE SET path = excluded.path RETURNING id",
+        ("movie" if kind == "movie" else "tv", f"/library/{kind}", START.isoformat()),
+    ).fetchone()[0]
+    store.add_alias(world.conn, kind, unit.title_id, alias, "tmdb")
+    store.set_title_path(world.conn, kind, unit.title_id, root, alias)
 
 
 OLD_FILM = "Former.Film.2019.1080p.WEB-DL.x264-GRP"
@@ -331,6 +337,48 @@ def test_a_renamed_anime_is_found_under_the_name_it_had_without_a_press(world):
     world.run(days=2)
 
     assert sorted(world.grabber.names) == old
+
+
+def test_a_new_episode_is_not_asked_for_by_another_name_until_it_is_a_day_old(world):
+    unit = world.season(1, last_airs=START)
+    _known_as(world, unit, "Former Show")
+    indexer = _Indexer()
+    world.start(indexer)
+
+    world.run(days=1)
+    # The season is asked for by its own name meanwhile.
+    assert {how for how, _, _ in indexer.asked} == {"id", "Example Show"}
+
+    world.run(days=9)
+    assert "Former Show" in {how for how, _, _ in indexer.asked}
+
+
+@pytest.mark.parametrize("theirs", ["Former Show", "Third Show"], ids=["its name", "an alias"])
+def test_a_name_another_title_of_the_library_is_known_by_is_never_asked_by(world, theirs):
+    unit = world.season(3)
+    _known_as(world, unit, "Former Show")
+    other = store.add_series(
+        world.conn, tmdb_id=950, title=theirs, now=START.isoformat(), monitored=0
+    )
+    if theirs != "Former Show":
+        store.add_alias(world.conn, "series", other, "Former Show", "tmdb")
+    indexer = _Indexer()
+    world.start(indexer)
+
+    world.press(unit)
+
+    assert {how for how, _, _ in indexer.asked} == {"id", "Example Show"}
+
+
+def test_a_name_only_a_source_lists_is_not_asked_by(world):
+    unit = world.season(3)
+    store.add_alias(world.conn, "series", unit.title_id, "Former Show", "tmdb")
+    indexer = _Indexer(untagged=("Former.Show.S01E01.1080p.WEB-DL.x264-GRP",))
+    world.start(indexer)
+
+    world.press(unit)
+
+    assert {how for how, _, _ in indexer.asked} == {"id", "Example Show"}
 
 
 def test_a_film_its_own_name_finds_is_not_asked_for_by_another(world):
@@ -431,13 +479,17 @@ def test_a_press_for_a_season_with_a_pack_asks_once(world):
     assert len(indexer.asked) == 1
 
 
-def test_a_title_nobody_has_costs_one_more_query_a_press_and_few_a_week(world):
+@pytest.mark.parametrize("other", [[], ["Former Film"]], ids=["one name", "another name"])
+def test_a_title_nobody_has_costs_a_query_more_a_press_for_each_name_and_few_a_week(world, other):
     [film] = world.films(1)
+    for name in other:
+        _known_as(world, film, name)
     indexer = _Indexer()
     world.start(indexer)
 
     world.press(film)
-    assert [how for how, _, _ in indexer.asked] == ["id", "Example Film 0 2019"]
+    named = ["Example Film 0 2019", *(f"{name} 2019" for name in other)]
+    assert [how for how, _, _ in indexer.asked] == ["id", *named]
 
     indexer.asked.clear()
     world.run(days=10)
@@ -593,18 +645,22 @@ def test_an_evening_of_new_episodes_is_served_within_the_hour_beside_a_backlog(w
     airs = START.replace(day=3, hour=20)
     names = [f"Example.Show.{n}.S01E01.1080p.WEB-DL.x264-GRP" for n in range(5)]
     # Films with only bad copies, so that each of their searches costs several queries.
-    bad = [CAM.format(n=n, g=g) for n in range(25) for g in range(150)]
+    bad = [CAM.format(n=n, g=g) for n in range(25) for g in range(300)]
 
     class _Evening(_Indexer):
         def search(self, kind, *, ids, offset=0, **kw):
+            if not ids:
+                return []
             if "tvdbid" not in ids:
                 film = int(ids["imdbid"][2:])
-                return [self._item(p) for p in bad[150 * film :][offset : min(offset + 100, 150)]]
+                return [self._item(p) for p in bad[300 * film :][offset : offset + 100]]
             n = ids["tvdbid"] - 4000
             posted = world.now >= airs + timedelta(minutes=40)
             return [self._item(names[n])] if posted and not offset else []
 
-    world.films(25)
+    # Titles that had other names, which their searches could go on to.
+    for film in world.films(25):
+        _known_as(world, film, f"Former Film {film.title_id}")
     profile = world._profile("tv")
     for n in range(5):
         series = store.add_series(
@@ -612,6 +668,7 @@ def test_an_evening_of_new_episodes_is_served_within_the_hour_beside_a_backlog(w
             tvdb_id=4000 + n, profile_id=profile,
         )  # fmt: skip
         store.add_episode(world.conn, series, 1, 1, air_date_utc=airs.isoformat())
+        _known_as(world, Unit("tv", series, 1), f"Former Show {n}")
     world.start(_Evening(), limits=(100,))
     world.now = airs - timedelta(hours=20)
 

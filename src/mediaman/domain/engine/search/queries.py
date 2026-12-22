@@ -131,13 +131,13 @@ def name_queries(ctx: TitleContext, episodes: Iterable[Episode]) -> list[SearchR
 
 
 def other_name_queries(ctx: TitleContext, episodes: Iterable[Episode]) -> list[SearchRequest]:
-    """The movie, or the season of *episodes*, asked for by the best known of its other names, for
-    posts that do not carry the name it has now; none where no other name could find more. An
+    """The movie, or the season of *episodes*, asked for by the first of the other names it is
+    ``known_as``, for posts that do not carry its own; none where no such name could find more. An
     anime is asked for by the bare name, and one episode of it by its absolute number too."""
     own = _words(_name(ctx))
     # Releases are named in Latin letters, and a name that holds every word of the title's own
     # finds nothing that one does not.
-    other = next((a for a in ctx.aliases if _is_latin(a) and not own <= _words(a)), None)
+    other = next((a for a in ctx.known_as if _is_latin(a) and not own <= _words(a)), None)
     if other is None:
         return []
     ctx = replace(ctx, names=(other,))
