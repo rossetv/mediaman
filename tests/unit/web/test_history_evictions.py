@@ -128,7 +128,9 @@ def test_a_stopped_disk_says_why_and_is_no_title(client, conn):
     untrusted, no_rise = _items(client)
 
     assert {no_rise["line_title"], untrusted["line_title"]} == {"/media/tv"}
-    assert no_rise["summary"] == "Free space did not rise after a title was evicted"
+    assert no_rise["summary"] == (
+        "Free space did not rise after a title was evicted; something else may have used it"
+    )
     assert untrusted["summary"].startswith("The disk could not be trusted")
     labels = set(_fields(no_rise))
     assert {"Disk", "Why"} <= labels
@@ -615,7 +617,8 @@ def test_a_stop_names_the_title_whose_eviction_freed_no_space(client, conn):
 
     assert (
         stopped["summary"]
-        == "Free space did not rise after Dockside\u00a0·\u00a0Season 2 was evicted"
+        == "Free space did not rise after Dockside\u00a0·\u00a0Season 2 was evicted;"
+        " something else may have used it"
     )
     assert _fields(stopped)["Why"] == stopped["summary"]
 

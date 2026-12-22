@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 from datetime import date, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -25,10 +26,15 @@ from mediaman.domain.engine.api import (
     TitleKey,
     TitleStatus,
 )
+from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.engine.importing.run import not_placed_reason
 from mediaman.domain.engine.library import store
+from mediaman.domain.engine.live.engine import LiveEngine
+from mediaman.domain.engine.live.runtime import RuntimeParts
+from mediaman.domain.eviction import removed
 from mediaman.domain.library.catalog import clear_library_index
 from mediaman.domain.media_actions import jobs
 from mediaman.domain.media_actions import requests as media_requests
@@ -513,6 +519,59 @@ def test_only_an_admin_may_press_what_acts_on_the_downloads(fake, client, press)
 
     assert _press(client("sam"), "movie-501", press).status_code == 403
     assert fake.states([FILM])[FILM].status is not TitleStatus.NOT_WANTED
+
+
+# --- What a stopped download still has on the disks ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("press", "by"),
+    [
+        ("stop", "alex"),
+        ("stop of a better copy", "alex"),
+        ("another", "alex"),
+        ("remove", "alex"),
+        ("forget", "sam"),
+    ],
+)
+def test_the_room_of_what_a_press_stops_is_waited_for_at_once(
+    fake, client, conn, monkeypatch, tmp_path, press, by
+):
+    """No pass of the evictor and no restart may come between."""
+    stamp = now_utc().isoformat()
+    film = store.add_movie(conn, tmdb_id=FILM.tmdb_id, title="Ember Coast", now=stamp)
+    root = store.add_root_folder(conn, "movie", str(tmp_path), stamp)
+    store.set_title_path(conn, "movie", film, root, "Ember Coast (2025)")
+    if "better" in press:
+        store.record_movie_file(conn, film, "old.mkv", stamp, size_bytes=1)
+    grab = state.begin_grab(
+        conn, tracking_id="ref-1", kind="movie", title_id=film, movie_id=film,
+        release_title="Ember.Coast.2025", now=stamp, size_bytes=4096, asked=1,
+        origin="upgrade" if "better" in press else "press",
+    )  # fmt: skip
+    state.set_grab_state(conn, grab, "downloading", stamp)
+    if press in ("another", "remove"):
+        reason = not_placed_reason(9) if press == "remove" else "NZBGet said no"
+        state.set_grab_state(conn, grab, "held", stamp, error=reason, our_fault=True)
+    if by != "alex":
+        _asked(conn, by, started=True)
+    removed.save_there(conn, {"ref-1": {"/media/films": (3, 2)}, "ref-2": {"/media/films": (1, 0)}})
+    conn.commit()
+    runner = SimpleNamespace(
+        problems=list, press=lambda *a, **k: 1, retry_later=lambda *a, **k: None
+    )
+    parts = RuntimeParts(
+        mode="on", connect=lambda: downloads_act.get_db(), runner=runner, grabber=None,  # type: ignore[arg-type]
+        watcher=None, workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
+    )  # fmt: skip
+    monkeypatch.setattr(current, "_published", [LiveEngine(parts, clock=now_utc)])
+
+    _press(client(by), "kept:ref-1" if press == "remove" else "movie-501", press.split()[0])
+
+    assert state.get_grab(conn, grab)["state"] == "cancelled"
+    [waited] = removed.removals(conn)
+    assert (waited.held_for, waited.bytes) == ("ref-1", 5)
+    assert removed.read_there(conn) == {"ref-2": {"/media/films": (1, 0)}}
 
 
 # --- Cancel request -------------------------------------------------------------------------
