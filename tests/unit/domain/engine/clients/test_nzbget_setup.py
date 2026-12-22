@@ -705,7 +705,8 @@ def test_the_renaming_is_left_on_wherever_a_category_would_not_be_added(
 
 
 def test_a_restart_that_leaves_the_renaming_on_is_not_taken_as_done(client, nzbget):
-    nzbget.down_for = None
+    running = nzbget._running
+    nzbget._start = lambda: running
 
     assert refused(lambda: stop_renaming(client)).code == "nzbget_not_back"
     assert b"RenameAfterUnpack=no\n" in nzbget.file

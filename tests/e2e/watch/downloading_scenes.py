@@ -168,6 +168,11 @@ def _nocat(body: dict[str, Any]) -> None:
     body["problems"] = [_problem("category_missing", "library", "warn", kinds=["tv"])]
 
 
+def _renames(body: dict[str, Any]) -> None:
+    body["nzbget"].update(state="nzbget_renames", can_stop_renaming=True)
+    body["problems"] = [_problem("nzbget_renames", "nzbget", "warn")]
+
+
 def _unseen(body: dict[str, Any]) -> None:
     body["libraries"][0]["state"] = "folder_unseen"
     body["problems"] = [
@@ -207,6 +212,7 @@ SCENES: dict[str, Callable[[dict[str, Any]], None]] = {
     "login": _login,
     "first": _first,
     "nocat": _nocat,
+    "renames": _renames,
     "unseen": _unseen,
     "long": _long,
     "twelve": _twelve,
