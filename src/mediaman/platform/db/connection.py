@@ -201,6 +201,11 @@ _ADDED_COLUMNS = (
     ("taste_portraits", "made_by", "TEXT"),
     ("admin_users", "taste_invite_seen_at", "TEXT"),
     ("admin_users", "taste_invite_later_until", "TEXT"),
+    # 1 for rules made for single titles, which stay a named set while one library uses them.
+    ("engine_quality_profiles", "for_titles", "INTEGER NOT NULL DEFAULT 0"),
+    # 1 while rules are as the Quality & Files page made them for a library: only those are
+    # deleted when no one uses them any more.
+    ("engine_quality_profiles", "page_made", "INTEGER NOT NULL DEFAULT 0"),
     ("engine_indexers", "expires_on", "TEXT"),
     # The nearest of the 30, 14 and 7 day marks mailed, or passed when the date was typed.
     ("engine_indexers", "expiry_notice", "INTEGER"),

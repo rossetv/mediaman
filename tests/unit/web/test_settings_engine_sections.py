@@ -9,13 +9,15 @@ from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
 from mediaman.app import _TEMPLATE_DIR
+from mediaman.domain.engine.library import store
 from mediaman.web.routes.settings import router as settings_router
 from mediaman.web.routes.watch import pages as watch_pages
 from tests.helpers.templates import with_app_globals
 
 _TEMPLATES = with_app_globals(Jinja2Templates(directory=str(_TEMPLATE_DIR)))
 _TEMPLATES.env.globals["static_v"] = "v1"
-_ENGINE = ("indexers", "clients", "profiles", "media")
+_ENGINE = ("files", "indexers", "clients")
+_NOW = "2026-01-01T00:00:00+00:00"
 
 
 @pytest.fixture
@@ -56,12 +58,15 @@ def test_with_the_engine_awake_an_admin_gets_each_engine_section_with_its_link_a
 
     sections = _sections(html)
     assert set(_ENGINE) <= set(sections)
-    # Every other section stays, in its place before and after them.
-    assert sections[:5] == ["overview", "general", "libraries", "cleanup", "integrations"]
+    # Every other section stays, in its place around them.
+    assert sections[:6] == ["overview", "general", "libraries", "files", "cleanup", "integrations"]
+    assert "profiles" not in sections and "media" not in sections
     for sec in _ENGINE:
         assert f'href="/?you=settings/{sec}"' in html
-    for name in ("indexers", "clients", "profiles", "media"):
+    for name in ("indexers", "clients"):
         assert f"/static/js/settings/engine_{name}.js?v=v1" in html
+    assert "/static/js/settings/files/core.js?v=v1" in html
+    assert 'id="setg-files-bar"' in html
     assert "/static/css/_settings_engine.css?v=v1" in html
     # The bootstrap that starts the modules still runs after every one of them.
     scripts = re.search(r'data-scripts="([^"]+)"', html).group(1).split()
@@ -77,6 +82,40 @@ def test_an_engine_section_s_address_is_there_only_while_the_engine_is_awake(
 
     monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
     assert admin.get(f"/settings/{sec}").status_code == 200
+
+
+@pytest.mark.parametrize("old", ["profiles", "media"])
+def test_the_address_of_a_page_quality_and_files_replaced_is_still_served(admin, monkeypatch, old):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+
+    assert admin.get(f"/settings/{old}").status_code == 200
+
+
+def test_quality_and_files_has_a_path_for_each_view_without_an_id_and_no_other_section_one(
+    admin, monkeypatch
+):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+
+    for sub in ("new", "doubts", "turned", "paths"):
+        assert admin.get(f"/settings/files/{sub}").status_code == 200
+    for path in ("files/nothing", "files/library-2", "indexers/new"):
+        assert admin.get(f"/settings/{path}").status_code == 404
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
+    assert admin.get("/settings/files/doubts").status_code == 404
+
+
+def test_the_entry_says_how_many_episodes_wait_to_be_checked(admin, conn, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+    assert "to check" not in admin.get("/settings?pane=1").text
+    series = store.add_series(conn, tmdb_id=1, title="Harbour Lights", now=_NOW)
+    for number in (1, 2):
+        store.add_episode(conn, series, 1, number)
+    conn.execute("UPDATE engine_episodes SET numbering_review = 1, monitored = 1")
+    conn.commit()
+
+    html = admin.get("/settings?pane=1").text
+
+    assert '<span class="stx-link__sub is-warn">2 episodes to check</span>' in html
 
 
 def test_a_viewer_is_kept_from_an_engine_section_with_the_engine_on(

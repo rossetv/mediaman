@@ -88,6 +88,44 @@ def path_on_delete_root_device(path: str, allowed_roots: list[str]) -> bool:
         return True
 
 
+def _folder_on_root_device(folder: str, roots: list[str]) -> bool:
+    """Whether *folder*, fully resolved, is on the disk of the root the guard pins its files to.
+
+    The guard resolves each file's parent and pins the longest root above the file, which may
+    be the folder itself; both are done here for the folder.
+    """
+    try:
+        real = Path(folder).resolve()
+        pinned = max(
+            (
+                root
+                for root in _validate_delete_roots(roots)
+                if root == real or root in real.parents
+            ),
+            key=lambda root: len(root.parts),
+        )
+        return pinned == real or same_mount(str(real), str(pinned))
+    except (DeletionRefused, OSError, ValueError):
+        return True
+
+
+def delete_state(folder: str, roots: list[str]) -> str:
+    """``yes`` when a file in *folder* lies inside the delete roots as the deletion guard counts
+    it, ``other_disk`` when it is inside but on a different disk from its root (the guard refuses
+    those), ``unusable`` when the folder is under a root the guard refuses to use, else ``no``."""
+    if "\0" in folder:
+        return "no"
+    # The folder itself may be a root, which the guard does not count as inside one.
+    if path_within_delete_roots(os.path.join(folder, "_"), roots):
+        return "yes" if _folder_on_root_device(folder, roots) else "other_disk"
+    target = os.path.normpath(folder)
+    for root in roots:
+        for spelled in {os.path.normpath(root), os.path.realpath(root)}:
+            if target == spelled or target.startswith(os.path.join(spelled, "")):
+                return "unusable"
+    return "no"
+
+
 def paths_deletable(paths: Iterable[str], allowed_roots: list[str]) -> dict[str, bool]:
     """Whether each of *paths* passes both ``path_within_delete_roots`` and
     ``path_on_delete_root_device``, by path, for a list of many titles.
