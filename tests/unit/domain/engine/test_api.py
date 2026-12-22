@@ -1410,6 +1410,16 @@ def test_specials_added_after_a_whole_show_eviction_stay_evicted(world):
         engine.grab(special)
 
 
+def test_an_add_says_whether_it_is_what_has_later_seasons_wanted(world):
+    engine, _ = world
+    assert engine.add_title(SHOW, frozenset({1})).began_following is False
+    assert engine.add_title(SHOW, frozenset({1}), follow=True).began_following is True
+    assert engine.add_title(SHOW, frozenset({1}), follow=True).began_following is False
+    engine.unfollow(SHOW)
+    assert engine.add_title(SHOW).began_following is True
+    assert engine.add_title(FILM).began_following is False
+
+
 def test_adding_an_evicted_season_with_a_new_one_wants_the_new_one_and_says_evicted(world):
     engine, _ = world
     engine.add_title(SHOW, frozenset({1}))

@@ -194,6 +194,8 @@ class AddOutcome(StrEnum):
 class Added:
     title: Title
     outcome: AddOutcome
+    #: This add is what has the seasons the metadata source adds later wanted.
+    began_following: bool = False
 
 
 @dataclass(frozen=True)

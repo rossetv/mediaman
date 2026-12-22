@@ -344,12 +344,14 @@ class FakeEngine:
         if outcome is not AddOutcome.ALREADY_TRACKED:
             self._unblock_stopped(key)
         self._clear_unwanted(tracked, units - tracked.evicted)
+        followed = tracked.follow
         if follow:
             tracked.evict_new = False
         if (follow or seasons is None) and not tracked.evict_new:
             tracked.follow = True
         self._ask(key)
-        return Added(tracked.title, outcome)
+        began = key.kind == "tv" and tracked.follow and not followed
+        return Added(tracked.title, outcome, began)
 
     def set_wanted(
         self,

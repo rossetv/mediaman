@@ -149,7 +149,7 @@
       kind: data.kind === 'show' || (!data.kind && _service === 'sonarr') ? 'show' : 'film',
       state: data.state, percent: data.progress, minutes: data.minutes_left, season: data.season,
       episode: data.episode, ready: data.ready, of: data.of, episodes: data.episodes || [],
-      day: data.day, arriving: data.arriving, setup: data.setup, stuck: data.stuck, can: [],
+      day: data.day, arriving: data.arriving, setup: data.setup, stuck: data.stuck, told: data.told, can: [],
       looking: (data.state === 'searching' || data.state === 'stuck') && data.looking !== false
     };
   }
