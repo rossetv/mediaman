@@ -547,6 +547,12 @@ def _plan_frozen(
             and (ep.air_date_utc or "")[:10] >= newest
             and (ep.tmdb_episode_id or ep.tvdb_episode_id)
             and _place(ep) not in unfetched
+            # One at a stored episode's number that aired with it is that episode, under other
+            # ids or another title.
+            and not any(
+                _place_of(r) == _place(ep) and _within_a_day(ep.air_date_utc, r["air_date_utc"])
+                for r in rows
+            )
         ),
     )
 

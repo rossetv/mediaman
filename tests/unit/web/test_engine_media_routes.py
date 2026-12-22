@@ -453,3 +453,14 @@ def test_a_null_for_a_field_that_needs_a_value_leaves_it_as_it_is(api):
     resp = api.put(f"/api/engine/profiles/{created['id']}", json={"name": None, "kind": None})
     assert resp.status_code == 200
     assert resp.json()["profile"]["name"] == "HD"
+
+
+def test_an_episode_noted_for_review_is_listed_and_can_be_settled(api, conn):
+    series = store.add_series(conn, tmdb_id=1, title="Example Show", now=NOW)
+    noted = store.add_episode(conn, series, 1, 1)
+    conn.execute("UPDATE engine_episodes SET review_reason = ?", (store.CLAIMED,))
+    conn.commit()
+    listed = api.get("/api/engine/numbering-review").json()["episodes"]
+    assert [r["episode_id"] for r in listed] == [noted]
+    assert api.post(f"/api/engine/numbering-review/{noted}/accept").status_code == 200
+    assert api.get("/api/engine/numbering-review").json()["episodes"] == []

@@ -513,7 +513,9 @@ def accept_numbering(
         return refused
     conn = get_db()
     episode = store.get_episode(conn, episode_id)
-    if episode is None or not episode["numbering_review"]:
+    if episode is None or not (
+        episode["numbering_review"] or episode["review_reason"] == store.CLAIMED
+    ):
         return respond_err("not_found", status=404, message="No such episode waiting for review.")
     body = body or _Accept()
     try:

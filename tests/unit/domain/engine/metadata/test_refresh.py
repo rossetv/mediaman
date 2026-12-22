@@ -729,11 +729,15 @@ def _review(conn, series):
 
 def test_a_new_episode_that_cannot_be_placed_is_put_up_for_review_and_logged_once(conn, caplog):
     first = EpisodeInfo(3, 1, title="Later", tmdb_episode_id=301, air_date_utc="2020-03-01")
-    series, tmdb, sources = _frozen_listing(conn, first)
+    profile = conn.execute("SELECT id FROM engine_quality_profiles WHERE kind = 'tv'").fetchone()
+    series, tmdb, sources = _frozen_listing(conn, first, profile_id=profile["id"])
     for day in (0, 1):
         refresh_title(conn, "series", series, NOW + timedelta(days=day), sources)
     assert _review(conn, series) == [(3, 1, "Later")]
     assert caplog.text.count("S03E01") == 1
+    # Only shown: no search knows of it, or a pack of its season would be refused for it.
+    shown = store.episodes_for_review(conn, series)[0]["id"]
+    assert shown not in {e.id for e in load_context(conn, Unit("tv", series, 1), NOW).episodes}
     # The one put up is no proof of how its season is numbered: the next is not taken.
     then = EpisodeInfo(3, 2, title="Later still", tmdb_episode_id=302, air_date_utc="2020-03-08")
     _list(tmdb, first, then)
@@ -741,27 +745,51 @@ def test_a_new_episode_that_cannot_be_placed_is_put_up_for_review_and_logged_onc
     assert _review(conn, series) == [(3, 1, "Later"), (3, 2, "Later still")]
 
 
-def test_a_new_episode_at_a_held_number_flags_that_episode_until_a_person_keeps_it(conn):
+def test_a_new_episode_at_a_held_number_is_noted_on_that_episode_which_stays_wanted(conn):
     other = EpisodeInfo(1, 2, title="Other", tmdb_episode_id=999, air_date_utc="2020-02-01")
     series, _, sources = _frozen_listing(conn, other)
     refresh_title(conn, "series", series, NOW, sources)
     refresh_title(conn, "series", series, NOW + timedelta(days=1), sources)
     assert _review(conn, series) == [(1, 2, "Part 2")]
-    store.accept_source_numbering(conn, store.episodes_for_review(conn, series)[0]["id"])
+    held = store.episodes_for_review(conn, series)[0]
+    assert not held["numbering_review"]  # what every search goes by
+    store.accept_source_numbering(conn, held["id"])
     refresh_title(conn, "series", series, NOW + timedelta(days=2), sources)
     assert _review(conn, series) == []
 
 
 @pytest.mark.parametrize(
-    ("aired", "follows"),
-    [("2019-01-01", "all"), ("2020-02-01", "none")],
-    ids=["an old one", "a show not followed"],
+    "ids", [{"tvdb_episode_id": 502}, {"tmdb_episode_id": 102}], ids=["no TMDB id", "made anew"]
+)
+def test_a_stored_episode_listed_under_other_ids_and_title_is_not_put_up(conn, ids):
+    series = _series(conn, numbering_source="frozen")
+    store.add_season(conn, series, 1, True)
+    store.add_episode(
+        conn, series, 1, 1, tmdb_episode_id=101, title="Part 1", air_date_utc="2020-01-01"
+    )
+    store.add_episode(conn, series, 1, 2, title="Part 2", air_date_utc="2020-01-02", **ids)
+    first = _info(episodes=1).seasons[0].episodes[0]
+    again = EpisodeInfo(1, 2, title="Another", tmdb_episode_id=999, air_date_utc="2020-01-02")
+    tmdb = FakeTmdb(conn)
+    _list(tmdb)
+    tmdb.infos[1] = replace(tmdb.infos[1], seasons=(SeasonInfo(1, (first, again)),))
+    refresh_title(conn, "series", series, NOW, _sources(conn, tmdb=tmdb))
+    assert _review(conn, series) == []
+
+
+@pytest.mark.parametrize(
+    ("aired", "follows", "filed"),
+    [("2019-01-01", "all", False), ("2020-02-01", "none", False), ("2020-02-01", "all", True)],
+    ids=["an old one", "a show not followed", "at a number whose episode is on disk"],
 )
 def test_nothing_is_put_up_for_an_episode_that_is_not_a_followed_shows_new_one(
-    conn, aired, follows
+    conn, aired, follows, filed
 ):
     other = EpisodeInfo(1, 2, title="Other", tmdb_episode_id=999, air_date_utc=aired)
     series, _, sources = _frozen_listing(conn, other, monitor_new=follows)
+    if filed:
+        second = store.list_episodes(conn, series)[1]["id"]
+        store.add_episode_file(conn, second, "S01E02.mkv", LONG_AGO)
     refresh_title(conn, "series", series, NOW, sources)
     assert _review(conn, series) == []
 

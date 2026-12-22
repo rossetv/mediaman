@@ -841,7 +841,7 @@ _CONTESTED = (
 )
 #: Why a row that was added only to be shown is flagged: it is no proof of any numbering.
 NOT_PLACED = "a new episode the stored numbering cannot place"
-_CLAIMED = "the source lists a new episode at this number that the stored numbering cannot place"
+CLAIMED = "the source lists a new episode at this number that the stored numbering cannot place"
 _HELD = "the source lists an episode at this number that the stored numbering cannot place"
 _WAS_HELD = "the source listed an episode at this number that the stored numbering could not place"
 
@@ -1092,8 +1092,9 @@ def show_unplaced(
     **fields: Any,
 ) -> None:
     """Put a new episode a frozen series cannot place before a person: as a flagged row of its
-    own where no episode has its number, else by flagging the one that does. No refresh clears
-    either flag. *fields* are the new episode's, as ``add_episode`` takes them."""
+    own where no episode has its number, else as a note on the one that does, which lists it
+    for review and stops no search for it. *fields* are the new episode's, as ``add_episode``
+    takes them."""
     place = (series_id, season_number, episode_number)
     with write_transaction(conn):
         if _one(conn, f"SELECT 1 {_AT_NUMBER}", *place) is None:
@@ -1106,23 +1107,18 @@ def show_unplaced(
                 season_number,
             )
             episode_id = add_episode(conn, *place, monitored=int(evicted is None), **fields)
-            _flag(conn, NOT_PLACED, "id = ?", episode_id)
-        else:
-            where = "series_id = ? AND season_number = ? AND episode_number = ?"
-            _flag(
-                conn,
-                _CLAIMED,
-                f"{where} AND numbering_review = 0 AND numbering_settled = 0",
-                *place,
+            conn.execute(
+                "UPDATE engine_episodes SET numbering_review = 1, review_reason = ? WHERE id = ?",
+                (NOT_PLACED, episode_id),
             )
-
-
-def _flag(conn: sqlite3.Connection, reason: str, where: str, *params: Any) -> None:
-    """Flag the episodes *where* picks for a person alone to clear."""
-    conn.execute(
-        f"UPDATE engine_episodes SET numbering_review = 1, review_reason = ? WHERE {where}",
-        (reason, *params),
-    )
+        else:
+            # What is on disk, or has no air date to differ by, is left as it is.
+            conn.execute(
+                "UPDATE engine_episodes SET review_reason = ? WHERE series_id = ?"
+                " AND season_number = ? AND episode_number = ? AND numbering_review = 0"
+                " AND numbering_settled = 0 AND file_id IS NULL AND air_date_utc IS NOT NULL",
+                (CLAIMED, *place),
+            )
 
 
 def _pair_reissued(
@@ -1328,16 +1324,17 @@ def accept_source_numbering(
 def episodes_for_review(
     conn: sqlite3.Connection, series_id: int | None = None
 ) -> list[sqlite3.Row]:
-    """Episodes flagged numbering_review, of one series or of all, for a person to settle.
+    """Episodes for a person to settle, of one series or of all: those flagged numbering_review,
+    and those noted as having the number a new episode claims.
 
     One with no file and not wanted is left out: its number changes nothing that is
-    downloaded or where a file sits. review_reason says why a refresh flagged one; it is
+    downloaded or where a file sits. review_reason says why a refresh listed one; it is
     None for a flag a person set.
     """
     where, params = ("AND series_id = ?", (series_id,)) if series_id is not None else ("", ())
     return conn.execute(
-        "SELECT * FROM engine_episodes WHERE numbering_review = 1"
+        "SELECT * FROM engine_episodes WHERE (numbering_review = 1 OR review_reason = ?)"
         f" AND (file_id IS NOT NULL OR monitored = 1) {where}"
         " ORDER BY series_id, season_number, episode_number, id",
-        params,
+        (CLAIMED, *params),
     ).fetchall()
