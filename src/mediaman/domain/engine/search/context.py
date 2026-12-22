@@ -101,7 +101,7 @@ def _base(conn: sqlite3.Connection, unit: Unit, title: sqlite3.Row) -> TitleCont
     """What a movie and a show share: names, ids and profiles, with nothing wanted yet."""
     profiles = base_and_merged(*_profile_rows(conn, title), title["profile_overrides"])
     if profiles is None:
-        raise NoProfile(f"{title['title']} has no quality profile")
+        raise NoProfile(f"{title['title']} has no quality rules")
     alias_kind = "movie" if unit.kind == "movie" else "series"
     aliases = conn.execute(
         "SELECT alias FROM engine_title_aliases WHERE kind = ? AND title_id = ?"
