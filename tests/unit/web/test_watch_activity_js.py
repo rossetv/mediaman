@@ -142,7 +142,7 @@ def test_with_the_servers_size_set_memory_is_in_gb_and_free_and_the_rest_add_up(
     assert out["tile"] == "of 16 GB"
     assert dict(out["keys"]) == {
         "Plex": "1.0 GB",  # 6.25% of 16 GB
-        "Sonarr": "600 MB",
+        "NZBGet": "600 MB",
         "mediaman": "140 MB",
         "Everything else": "6.3 GB",  # 8 GB in use, less what the apps use
         "Free": "8.0 GB",
@@ -170,13 +170,13 @@ def test_a_cpu_figure_plex_left_out_reads_as_a_dash_and_plex_is_not_said_to_be_d
 
 def test_a_download_line_never_breaks_on_its_dots():
     sub = _run("unpacking")["sub"]
-    assert "\u00a0\u00b7\u00a0Sonarr imports it next" in sub
+    assert "\u00a0\u00b7\u00a0imported once it’s done" in sub
     assert " \u00b7 " not in sub
 
 
-def test_a_download_being_unpacked_says_which_app_takes_it_and_is_not_drawn_as_busy():
+def test_a_download_being_unpacked_is_not_drawn_as_busy():
     out = _run("unpacking")
-    assert out["sub"].endswith("Sonarr imports it next")
+    assert out["sub"].endswith("imported once it’s done")
     assert out["cls"] == "act-sub__val"
 
 
@@ -203,16 +203,6 @@ def test_a_finished_download_gives_no_time_left():
     subs = _read("queue")["subs"]
     assert subs[4] == "10.0 GB of 10.0 GB"
     assert subs[5].endswith("GB") and "left" not in subs[5]  # more done than its size
-
-
-def test_downloads_that_wont_import_say_the_next_step_and_when_never_just_working():
-    out = _run("fixing")
-    assert out["later"] == [
-        "2 downloads won’t import",
-        "Next: import its files by hand, after 12:30",
-        "Waiting",
-    ]
-    assert out["due"][1:] == ["Next: find another copy, on the next hourly check", "Due"]
 
 
 def test_last_asked_turns_to_hours_at_the_hour_and_never_says_60_min():
@@ -257,12 +247,9 @@ def test_with_up_not_known_no_up_scale_is_shown():
 
 def test_needs_you_shows_only_what_waits_on_an_admin_and_says_when_nothing_does():
     out = _run("needsYou")
-    indexer = "Sonarr can\u2019t reach any indexer, so nothing new will download."
+    indexer = "No indexer can be reached, so nothing new will download."
     assert [indexer, "Needs you"] in out["all"]
-    assert ["mediaman asked Radarr to look again.", "mediaman has tried a fix"] in out["all"]
-    assert ["Sonarr keeps trying other copies.", "Sonarr is on it"] in out["all"]
-    assert ["mediaman will ask Radarr to look again.", "Waiting"] in out["all"]
-    assert ["Plex has Show but it is still waiting in Sonarr\u2019s queue.", ""] in out["all"]
+    assert ["The download engine is starting. Try again in a minute.", ""] in out["all"]
     assert out["needs"] == [[indexer, "Needs you"]]
     assert out["checked"] == "true"
     assert out["calm"][0][0] == "Nothing needs you"

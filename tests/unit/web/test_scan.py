@@ -59,7 +59,7 @@ class TestScanTrigger:
     def test_trigger_spawns_heartbeat_thread(self, app_factory, authed_client, conn, db_path):
         """The manual scan must start a heartbeat thread
         alongside the scan worker so the lease is renewed during long
-        Plex / *arr round-trips. Pre-fix the manual route only had the
+        Plex round-trips. Pre-fix the manual route only had the
         scan worker, so a long scan would let the lease lapse and a
         cron scan would (correctly) treat the row as stale and fire a
         duplicate run.
@@ -524,7 +524,7 @@ class TestLibrarySync:
 
 class TestScanTriggerRateLimit:
     """Manual scan triggers must be rate-limited per admin so a leaked
-    session cookie cannot chain scans against Plex / Sonarr / Radarr."""
+    session cookie cannot chain scans against Plex."""
 
     def test_fourth_trigger_in_window_is_429(self, app_factory, authed_client, conn, db_path):
         app = _app(app_factory, conn, db_path)

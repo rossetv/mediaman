@@ -1,4 +1,4 @@
-"""What mediaman is busy with, by who is in charge of downloads."""
+"""What mediaman is busy with, as the download engine and its own tables tell it."""
 
 from __future__ import annotations
 
@@ -21,11 +21,6 @@ FILM = TitleKey("movie", 501)
 SHOW = TitleKey("tv", 601)
 
 
-class _Boom:
-    def __getattr__(self, name: str):
-        raise AssertionError(f"the engine was asked for {name}")
-
-
 @pytest.fixture(autouse=True)
 def _gate(monkeypatch):
     monkeypatch.setattr(current, "_published", [None])
@@ -45,18 +40,6 @@ def clock(monkeypatch):
 
 
 @pytest.fixture
-def arr_rows(conn):
-    conn.execute(
-        "INSERT INTO arr_searching_since (key, since) VALUES ('radarr:4', '2026-03-01T10:00:00+00:00')"
-    )
-    conn.execute(
-        "INSERT INTO arr_care (key, line, needs_you, tries, first_seen)"
-        " VALUES ('radarr:disk:1', 'Radarr is low on space', 1, 0, '2026-03-01T10:00:00+00:00')"
-    )
-    conn.commit()
-
-
-@pytest.fixture
 def fake(monkeypatch):
     engine = FakeEngine(now=NOW)
     engine.know_movie(FILM.tmdb_id, "Paper Lanterns", year=2024)
@@ -66,29 +49,20 @@ def fake(monkeypatch):
     return engine
 
 
-@pytest.mark.parametrize("mode", [None, "shadow"])
-def test_off_and_shadow_read_the_arr_tables_and_never_ask_the_engine(
-    mode, conn, arr_rows, monkeypatch
-):
-    if mode:
-        monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
-    monkeypatch.setattr(current, "_published", [_Boom()])
-    work = _work(conn)
-    assert work["searching"] == {"radarr": 1}
-    assert [c["line"] for c in work["care"]] == ["Radarr is low on space"]
+@pytest.mark.parametrize(
+    ("mode", "said"),
+    [("off", current.DOWNLOADS_OFF), ("shadow", current.DOWNLOADS_OFF), ("on", current.STARTING)],
+)
+def test_without_a_running_engine_the_one_care_line_says_why(mode, said, conn, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
 
-
-def test_while_the_engine_starts_the_one_care_line_says_so_and_the_arr_tables_are_not_read(
-    conn, arr_rows, monkeypatch
-):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     work = _work(conn)
-    assert work["care"] == [{"line": current.STARTING, "needs_you": False, "by": None}]
+
+    assert work["care"] == [{"line": said, "needs_you": False}]
     assert work["searching"] == {}
-    assert work["fixing"] == 0
 
 
-def test_with_the_engine_on_searches_are_counted_by_what_is_searched_for(conn, arr_rows, fake):
+def test_searches_are_counted_by_what_is_searched_for(conn, fake):
     fake.add_title(FILM)
     fake.add_title(SHOW)
     work = _work(conn)
@@ -96,9 +70,7 @@ def test_with_the_engine_on_searches_are_counted_by_what_is_searched_for(conn, a
     assert work["care"] == []
 
 
-def test_with_the_engine_on_what_it_cannot_do_and_a_stuck_download_are_for_an_admin(
-    conn, arr_rows, fake
-):
+def test_what_the_engine_cannot_do_and_a_stuck_download_are_for_an_admin(conn, fake):
     fake.add_title(SHOW)
     release = Release(
         SHOW, "g", 1, "Indexer A", "Salt.Road.S01", "WEBDL-1080p", 1_000, 2,
@@ -114,7 +86,6 @@ def test_with_the_engine_on_what_it_cannot_do_and_a_stuck_download_are_for_an_ad
     assert any("timed out" in line for line in lines)
     assert any("Salt Road needs attention" in line and "no space" in line for line in lines)
     assert all(c["needs_you"] for c in work["care"])
-    assert "Radarr is low on space" not in lines
 
 
 def _count_reads(fake, monkeypatch):

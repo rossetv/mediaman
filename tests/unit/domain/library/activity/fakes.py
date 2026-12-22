@@ -7,8 +7,8 @@ from mediaman.web.repository.settings import write_settings
 PLEX = "http://plex.test:32400"
 NZB = "http://nzbget.test:6789"
 DOCKER = "http://docker.test:2375"
-SONARR_ID = "a" * 64
-RADARR_ID = "b" * 64
+NZBGET_ID = "a" * 64
+SPARE_ID = "b" * 64
 PLEX_ID = "c" * 64
 OTHER_ID = "d" * 64
 
@@ -73,14 +73,14 @@ class Stack:
         self.released = threading.Event()
         self.calls: list[str] = []
         # Each container's CPU and the host's, in nanoseconds, as Docker counts them ever.
-        self.cpu = {SONARR_ID: 1_000, RADARR_ID: 5_000, PLEX_ID: 0, OTHER_ID: 0}
+        self.cpu = {NZBGET_ID: 1_000, SPARE_ID: 5_000, PLEX_ID: 0, OTHER_ID: 0}
         self.system = 100_000
         # What GET /info answers; None, refused as a proxy that allows only the containers.
         self.info: dict[str, object] | None = {"NCPU": 10, "MemTotal": 64 * 2**30}
         # The CPUs Docker's stats count, and each container's memory limit: the host's
         # memory unless the container is capped.
         self.online_cpus = 10
-        self.limits = {SONARR_ID: 2 * 2**30}
+        self.limits = {NZBGET_ID: 2 * 2**30}
         self.host_mem: float = 32 * 2**30
 
     def __call__(self, method, url, **kwargs):
@@ -111,8 +111,12 @@ class Stack:
         if url.endswith("/containers/json"):
             return r(
                 json_data=[
-                    {"Id": SONARR_ID, "Names": ["/sonarr"], "Image": "lscr.io/linuxserver/sonarr"},
-                    {"Id": RADARR_ID, "Names": ["/radarr"], "Image": "lscr.io/linuxserver/radarr"},
+                    {"Id": NZBGET_ID, "Names": ["/nzbget"], "Image": "lscr.io/linuxserver/nzbget"},
+                    {
+                        "Id": SPARE_ID,
+                        "Names": ["/tautulli"],
+                        "Image": "lscr.io/linuxserver/tautulli",
+                    },
                     {"Id": PLEX_ID, "Names": ["/plex"], "Image": "plexinc/pms-docker"},
                     {"Id": OTHER_ID, "Names": ["/homepage"], "Image": "ghcr.io/homepage"},
                     {"Id": "../../info", "Names": ["/sneaky"]},

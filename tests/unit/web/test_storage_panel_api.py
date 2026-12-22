@@ -82,9 +82,7 @@ def world(conn, tmp_path, monkeypatch):
         (tmp_path / name / "a-file").write_text("x")
     readings["movies"] = (700 * GB, 25 * GB)
     readings["tv"] = (938 * GB, 20 * GB)
-    insert_settings(
-        conn, radarr_url="http://radarr", radarr_api_key="k", evict_only_recoverable="false"
-    )
+    insert_settings(conn, evict_only_recoverable="false")
     insert_settings(
         conn,
         plex_libraries=json.dumps(["1", "2"]),
@@ -446,27 +444,11 @@ class TestNotices:
 
         assert (note["kind"], note["libraries"]) == ("no_folder", [{"id": "3", "kind": "movie"}])
 
-    def test_a_setup_with_no_radarr_or_sonarr_is_told_and_one_with_eviction_off_says_why(
-        self, get, conn, world
-    ):
+    def test_eviction_switched_off_is_said(self, get, conn, world):
         assert get("/api/dashboard/stats")["notices"] == []
-        conn.execute("DELETE FROM settings WHERE key LIKE 'radarr%'")
-        conn.commit()
-        # With no mode saved, such a setup reads off.
-        (off,) = get("/api/dashboard/stats")["notices"]
-        assert (off["kind"], off["no_arr"]) == ("off", True)
-        _mode(conn, "on")
+        _mode(conn, "off")
 
-        assert [n["kind"] for n in get("/api/dashboard/stats")["notices"]] == ["no_arr"]
-
-    def test_with_the_download_engine_on_no_radarr_or_sonarr_is_no_notice(
-        self, get, conn, world, monkeypatch
-    ):
-        monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-        conn.execute("DELETE FROM settings WHERE key LIKE 'radarr%'")
-        conn.commit()
-
-        assert get("/api/dashboard/stats")["notices"] == []
+        assert [n["kind"] for n in get("/api/dashboard/stats")["notices"]] == ["off"]
 
     def test_what_changed_with_the_upgrade_is_shown_until_it_is_marked_seen(
         self, get, post, conn, world
@@ -607,9 +589,9 @@ class TestReclaimable:
         ]
 
     def test_titles_the_copy_check_skipped_are_listed_apart_with_why(self, get, conn, world):
-        _film(conn, world, "gone", 10, radarr_id=1)
-        _film(conn, world, "by-hand", 11, radarr_id=2)
-        _film(conn, world, "fine", 12, added=300, radarr_id=3)
+        _film(conn, world, "gone", 10)
+        _film(conn, world, "by-hand", 11)
+        _film(conn, world, "fine", 12, added=300)
         _set(conn, evict_only_recoverable="true")
         for key, found, reason in (
             ("gone", 0, "none_found"),
@@ -636,8 +618,8 @@ class TestReclaimable:
     def test_titles_not_yet_checked_say_the_check_is_partly_done_and_the_setting_off_says_none_is_needed(
         self, get, conn, world
     ):
-        _film(conn, world, "checked", 10, added=500, radarr_id=1)
-        _film(conn, world, "unchecked", 10, added=400, radarr_id=2)
+        _film(conn, world, "checked", 10, added=500)
+        _film(conn, world, "unchecked", 10, added=400)
         _set(conn, evict_only_recoverable="true")
         conn.execute(
             "INSERT INTO copy_checks VALUES ('checked', ?, 1, NULL)", (now_utc().isoformat(),)

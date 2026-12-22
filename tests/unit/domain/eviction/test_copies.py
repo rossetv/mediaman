@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
-import requests
 
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import EngineError, EpisodeRef, Release, TitleKey, UnknownTitle
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.eviction import copies
 from mediaman.domain.eviction.copies import (
     AHEAD_PER_LINE,
@@ -17,27 +19,29 @@ from mediaman.domain.eviction.copies import (
     check_now,
     is_fresh,
 )
-from mediaman.platform.http import SafeHTTPError
 from tests.helpers.factories import insert_admin_user, insert_media_item, insert_settings
 
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
+_SHOW = TitleKey("tv", 900)
 
 
-def _release(guid="g1", **fields):
-    return {"guid": guid, "indexerId": 3, "downloadAllowed": True, **fields}
+class Searches:
+    """The engine's copy searches: what was asked for, and what stands in for its answer."""
 
+    def __init__(self, engine: FakeEngine) -> None:
+        self.engine = engine
+        self.asked: list[tuple[int, int | None]] = []
+        self.answer: bool | None = None
+        self.error: Exception | None = None
+        self.on_search = lambda: None
+        self._real = engine.can_redownload
 
-class FakeArr:
-    def __init__(self, releases=(), error=None):
-        self.releases = list(releases)
-        self.error = error
-        self.asked: list[dict] = []
-
-    def find_releases(self, **ids):
-        self.asked.append(ids)
+    def __call__(self, key: TitleKey, season: int | None = None) -> bool:
+        self.on_search()
+        self.asked.append((key.tmdb_id, season))
         if self.error:
             raise self.error
-        return self.releases
+        return self._real(key, season) if self.answer is None else self.answer
 
 
 class Clock:
@@ -59,29 +63,42 @@ def _fresh_pace(monkeypatch):
 
 
 @pytest.fixture
-def arr(monkeypatch, conn):
-    insert_settings(conn, radarr_url="http://r", radarr_api_key="k")
-    fake = FakeArr([_release()])
-    monkeypatch.setattr(copies, "build_radarr_from_db", lambda c, s: fake)
-    monkeypatch.setattr(copies, "build_sonarr_from_db", lambda c, s: fake)
-    return fake
+def engine(monkeypatch):
+    fake = FakeEngine(now=NOW)
+    searches = Searches(fake)
+    monkeypatch.setattr(fake, "can_redownload", searches)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [fake])
+    return searches
 
 
-def _movie(conn, id="m1", radarr_id=11):
-    return insert_media_item(
-        conn, id=id, plex_rating_key=id, media_type="movie", radarr_id=radarr_id
+def _movie(conn, engine, id="m1", tmdb_id=11, *, tracked=True, offered=True):
+    """A film the engine tracks, with a release on offer unless *offered* is off."""
+    if tracked:
+        key = TitleKey("movie", tmdb_id)
+        engine.engine.know_movie(tmdb_id, f"Film {tmdb_id}", year=2020)
+        engine.engine.add_title(key)
+        if offered:
+            engine.engine.offer(Release(key, id, 1, "Indexer", "Film", "1080p", 10, 1))
+    return _insert(conn, id, "movie", tmdb_id)
+
+
+def _season(conn, engine, id="s1", season=2):
+    """A season of a show the engine tracks, with a release of it on offer."""
+    aired = [date(2025, 1, 1)]
+    engine.engine.know_show(_SHOW.tmdb_id, "Show", tvdb_id=9900, seasons={1: aired, 2: aired})
+    engine.engine.add_title(_SHOW)
+    engine.engine.offer(
+        Release(_SHOW, id, 1, "Indexer", "Show.S02", "1080p", 10, 1, episodes=(EpisodeRef(2, 1),))
     )
+    return _insert(conn, id, "season", _SHOW.tmdb_id, season_number=season)
 
 
-def _season(conn, id="s1", sonarr_id=21, season=2):
-    return insert_media_item(
-        conn,
-        id=id,
-        plex_rating_key=id,
-        media_type="season",
-        sonarr_id=sonarr_id,
-        season_number=season,
-    )
+def _insert(conn, id, media_type, tmdb_id, **fields):
+    insert_media_item(conn, id=id, plex_rating_key=id, media_type=media_type, **fields)
+    conn.execute("UPDATE media_items SET tmdb_id = ? WHERE id = ?", (tmdb_id, id))
+    conn.commit()
+    return id
 
 
 def _row(conn, id):
@@ -90,111 +107,77 @@ def _row(conn, id):
 
 
 def _now(conn, id, **kw):
-    return check_now(conn, id, secret_key="s", now=NOW, **kw)
+    return check_now(conn, id, now=NOW, **kw)
 
 
 def _ahead(conn, lines, **kw):
-    return check_ahead(conn, lines, secret_key="s", now=NOW, **kw)
+    return check_ahead(conn, lines, now=NOW, **kw)
 
 
 # ── The moment of eviction ──
 
 
-def test_a_movie_with_a_release_to_take_is_found_and_the_answer_kept(conn, arr):
-    _movie(conn)
+def test_a_movie_with_a_release_to_take_is_found_and_the_answer_kept(conn, engine):
+    _movie(conn, engine)
     assert _now(conn, "m1") == CopyResult(True)
-    assert arr.asked == [{"movieId": 11}]
+    assert engine.asked == [(11, None)]
     assert _row(conn, "m1") == (True, None)
 
 
-def test_a_season_is_searched_by_its_series_and_season_number(conn, arr):
-    _season(conn)
+def test_a_season_is_searched_by_its_show_and_season_number(conn, engine):
+    _season(conn, engine)
     assert _now(conn, "s1").found
-    assert arr.asked == [{"seriesId": 21, "seasonNumber": 2}]
+    assert engine.asked == [(_SHOW.tmdb_id, 2)]
 
 
-@pytest.mark.parametrize(
-    "releases",
-    [
-        [],
-        [_release(downloadAllowed=False)],
-        [_release(rejected=True, rejections=["Unknown quality profile"])],
-    ],
-)
-def test_no_release_that_could_be_grabbed_is_none_found(conn, arr, releases):
-    _movie(conn)
-    arr.releases = releases
+def test_no_release_to_take_is_none_found(conn, engine):
+    _movie(conn, engine, offered=False)
     assert _now(conn, "m1") == CopyResult(False, "none_found")
     assert _row(conn, "m1") == (False, "none_found")
 
 
-def test_a_release_refused_only_for_the_file_there_now_still_counts(conn, arr):
-    _movie(conn)
-    arr.releases = [_release(rejected=True, rejections=["Not an upgrade for existing file"])]
-    assert _now(conn, "m1").found
-
-
-@pytest.mark.parametrize(
-    "error",
-    [
-        requests.Timeout("slow"),
-        SafeHTTPError(500, "", "http://r/api"),
-        ValueError("bad body"),
-    ],
-)
-def test_an_error_counts_as_not_found_with_the_reason_error(conn, arr, error):
-    _movie(conn)
-    arr.error = error
+@pytest.mark.parametrize("error", [EngineError("no answer"), ValueError("bad body")])
+def test_an_error_counts_as_not_found_with_the_reason_error(conn, engine, error):
+    _movie(conn, engine)
+    engine.error = error
     assert _now(conn, "m1") == CopyResult(False, "error")
     assert _row(conn, "m1") == (False, "error")
 
 
-def test_a_title_the_service_answers_404_for_is_not_in_arr(conn, arr):
-    _movie(conn)
-    arr.error = SafeHTTPError(404, "", "http://r/api")
-    assert _now(conn, "m1") == CopyResult(False, "not_in_arr")
+def test_a_title_the_engine_forgot_during_the_search_is_not_tracked(conn, engine):
+    _movie(conn, engine)
+    engine.error = UnknownTitle("gone")
+    assert _now(conn, "m1") == CopyResult(False, "not_tracked")
 
 
-def test_the_stored_answer_is_not_trusted_at_eviction(conn, arr):
-    _movie(conn)
+def test_the_stored_answer_is_not_trusted_at_eviction(conn, engine):
+    _movie(conn, engine)
     clock = Clock()
     _now(conn, "m1", clock=clock, sleep=clock.sleep)
-    arr.releases = []
+    engine.answer = False
     assert _now(conn, "m1", clock=clock, sleep=clock.sleep) == CopyResult(False, "none_found")
-    assert len(arr.asked) == 2
+    assert len(engine.asked) == 2
 
 
-@pytest.mark.parametrize(
-    "fields",
-    [{"radarr_id": None}, {"radarr_id": None, "sonarr_id": 5}],
-)
-def test_a_movie_the_service_does_not_know_is_not_in_arr_without_a_search(conn, arr, fields):
-    insert_media_item(conn, id="m1", plex_rating_key="m1", media_type="movie", **fields)
-    assert _now(conn, "m1") == CopyResult(False, "not_in_arr")
-    assert arr.asked == []
+def test_a_title_the_engine_does_not_track_is_not_searched(conn, engine):
+    _movie(conn, engine, tracked=False)
+    assert _now(conn, "m1") == CopyResult(False, "not_tracked")
+    assert engine.asked == []
 
 
-def test_a_season_with_no_season_number_is_not_in_arr(conn, arr):
-    insert_media_item(
-        conn, id="s1", plex_rating_key="s1", media_type="season", sonarr_id=4, season_number=None
-    )
-    assert _now(conn, "s1") == CopyResult(False, "not_in_arr")
-    assert arr.asked == []
+def test_a_season_with_no_season_number_is_not_searched(conn, engine):
+    _season(conn, engine, season=None)
+    assert _now(conn, "s1") == CopyResult(False, "not_tracked")
+    assert engine.asked == []
 
 
-def test_a_title_with_no_row_is_not_in_arr(conn, arr):
-    assert _now(conn, "gone") == CopyResult(False, "not_in_arr")
-    assert arr.asked == []
+def test_a_title_with_no_row_is_not_tracked(conn, engine):
+    assert _now(conn, "gone") == CopyResult(False, "not_tracked")
+    assert engine.asked == []
 
 
-def test_a_service_that_is_not_set_up_is_not_in_arr(conn, arr, monkeypatch):
-    _movie(conn)
-    monkeypatch.setattr(copies, "build_radarr_from_db", lambda c, s: None)
-    assert _now(conn, "m1") == CopyResult(False, "not_in_arr")
-
-
-def test_a_swapped_in_copy_is_hand_picked_without_a_search(conn, arr):
-    _movie(conn)
+def test_a_swapped_in_copy_is_hand_picked_without_a_search(conn, engine):
+    _movie(conn, engine)
     conn.execute(
         "INSERT INTO title_swaps (rating_key, username, name, media_id, service, arr_id,"
         " step, done_count, pressed_at, updated_at)"
@@ -202,11 +185,11 @@ def test_a_swapped_in_copy_is_hand_picked_without_a_search(conn, arr):
     )
     conn.commit()
     assert _now(conn, "m1") == CopyResult(False, "hand_picked")
-    assert arr.asked == []
+    assert engine.asked == []
 
 
-def test_a_swap_that_found_nothing_does_not_make_a_title_hand_picked(conn, arr):
-    _movie(conn)
+def test_a_swap_that_found_nothing_does_not_make_a_title_hand_picked(conn, engine):
+    _movie(conn, engine)
     conn.execute(
         "INSERT INTO title_swaps (rating_key, username, name, media_id, service, arr_id,"
         " step, done_count, pressed_at, updated_at)"
@@ -228,34 +211,34 @@ def _language_copy(conn, state, *, rating_key="e1", season_key="s1", scope="epis
 
 
 @pytest.mark.parametrize("state", ["asked", "ready", "lacks"])
-def test_a_language_copy_of_an_episode_makes_its_season_hand_picked(conn, arr, state):
-    _season(conn)
+def test_a_language_copy_of_an_episode_makes_its_season_hand_picked(conn, engine, state):
+    _season(conn, engine)
     _language_copy(conn, state)
     assert _now(conn, "s1") == CopyResult(False, "hand_picked")
-    assert arr.asked == []
+    assert engine.asked == []
 
 
-def test_a_language_copy_that_never_came_does_not_make_a_title_hand_picked(conn, arr):
-    _season(conn)
+def test_a_language_copy_that_never_came_does_not_make_a_title_hand_picked(conn, engine):
+    _season(conn, engine)
     _language_copy(conn, "gone")
     assert _now(conn, "s1").found
 
 
-def test_with_the_setting_off_nothing_is_searched_or_written(conn, arr):
-    _movie(conn)
+def test_with_the_setting_off_nothing_is_searched_or_written(conn, engine):
+    _movie(conn, engine)
     insert_settings(conn, evict_only_recoverable="false")
     assert _now(conn, "m1") == CopyResult(True)
-    assert arr.asked == []
+    assert engine.asked == []
     assert _row(conn, "m1") is None
 
 
 # ── Ahead of time ──
 
 
-def test_ahead_only_the_first_five_of_a_line_are_checked(conn, arr):
+def test_ahead_only_the_first_five_of_a_line_are_checked(conn, engine):
     ids = [f"m{i}" for i in range(AHEAD_PER_LINE + 2)]
     for i, id in enumerate(ids):
-        _movie(conn, id, radarr_id=i + 1)
+        _movie(conn, engine, id, i + 1)
     clock = Clock()
     for _ in ids:
         _ahead(conn, [ids], clock=clock)
@@ -263,38 +246,38 @@ def test_ahead_only_the_first_five_of_a_line_are_checked(conn, arr):
     assert {i for i in ids if _row(conn, i)} == set(ids[:AHEAD_PER_LINE])
 
 
-def test_ahead_searches_are_twenty_seconds_apart(conn, arr):
+def test_ahead_searches_are_twenty_seconds_apart(conn, engine):
     for i in (1, 2):
-        _movie(conn, f"m{i}", radarr_id=i)
+        _movie(conn, engine, f"m{i}", i)
     clock = Clock()
     assert list(_ahead(conn, [["m1", "m2"]], clock=clock)) == ["m1"]
     clock.at += 19
     assert _ahead(conn, [["m1", "m2"]], clock=clock) == {}
     clock.at += 1
     assert list(_ahead(conn, [["m1", "m2"]], clock=clock)) == ["m2"]
-    assert [a["movieId"] for a in arr.asked] == [1, 2]
+    assert engine.asked == [(1, None), (2, None)]
 
 
-def test_ahead_the_pace_is_shared_with_the_check_at_eviction(conn, arr):
-    _movie(conn, "m1", radarr_id=1)
-    _movie(conn, "m2", radarr_id=2)
+def test_ahead_the_pace_is_shared_with_the_check_at_eviction(conn, engine):
+    _movie(conn, engine, "m1", 1)
+    _movie(conn, engine, "m2", 2)
     clock = Clock()
     _now(conn, "m1", clock=clock)
     assert _ahead(conn, [["m2"]], clock=clock) == {}
 
 
-def test_ahead_a_title_needing_no_search_is_answered_while_the_pace_holds_the_rest(conn, arr):
-    _movie(conn, "m1", radarr_id=1)
-    _movie(conn, "m2", radarr_id=2)
-    insert_media_item(conn, id="m3", plex_rating_key="m3", media_type="movie", radarr_id=None)
+def test_ahead_a_title_needing_no_search_is_answered_while_the_pace_holds_the_rest(conn, engine):
+    _movie(conn, engine, "m1", 1)
+    _movie(conn, engine, "m2", 2)
+    _movie(conn, engine, "m3", 3, tracked=False)
     clock = Clock()
     done = _ahead(conn, [["m1", "m2", "m3"]], clock=clock)
-    assert done == {"m1": CopyResult(True), "m3": CopyResult(False, "not_in_arr")}
+    assert done == {"m1": CopyResult(True), "m3": CopyResult(False, "not_tracked")}
 
 
-def test_ahead_the_lines_are_taken_in_turn(conn, arr):
+def test_ahead_the_lines_are_taken_in_turn(conn, engine):
     for i in (1, 2, 3, 4):
-        _movie(conn, f"m{i}", radarr_id=i)
+        _movie(conn, engine, f"m{i}", i)
     clock = Clock()
     lines = [["m1", "m2"], ["m3", "m4"]]
     first = list(_ahead(conn, lines, clock=clock))
@@ -303,107 +286,78 @@ def test_ahead_the_lines_are_taken_in_turn(conn, arr):
     assert first + second == ["m1", "m3"]
 
 
-def test_ahead_an_answer_under_a_week_old_is_not_asked_again(conn, arr):
-    _movie(conn)
+def test_ahead_an_answer_under_a_week_old_is_not_asked_again(conn, engine):
+    _movie(conn, engine)
     _ahead(conn, [["m1"]], clock=Clock())
     clock = Clock()
     clock.at = 5000
     later = NOW + timedelta(days=6, hours=23)
-    assert check_ahead(conn, [["m1"]], secret_key="s", now=later, clock=clock) == {}
-    assert len(arr.asked) == 1
+    assert check_ahead(conn, [["m1"]], now=later, clock=clock) == {}
+    assert len(engine.asked) == 1
 
 
-def test_ahead_an_answer_a_week_old_is_asked_again(conn, arr):
-    _movie(conn)
+def test_ahead_an_answer_a_week_old_is_asked_again(conn, engine):
+    _movie(conn, engine)
     _ahead(conn, [["m1"]], clock=Clock())
     clock = Clock()
     clock.at = 5000
     later = NOW + timedelta(days=7)
-    assert list(check_ahead(conn, [["m1"]], secret_key="s", now=later, clock=clock)) == ["m1"]
+    assert list(check_ahead(conn, [["m1"]], now=later, clock=clock)) == ["m1"]
     assert conn.execute("SELECT checked_at FROM copy_checks").fetchone()[0] == later.isoformat()
 
 
-def test_ahead_a_failed_answer_is_tried_again_after_the_rest(conn, arr):
-    _movie(conn, "m1", radarr_id=1)
-    _movie(conn, "m2", radarr_id=2)
-    arr.error = requests.Timeout("slow")
+def test_ahead_a_failed_answer_is_tried_again_after_the_rest(conn, engine):
+    _movie(conn, engine, "m1", 1)
+    _movie(conn, engine, "m2", 2)
+    engine.error = EngineError("slow")
     clock = Clock()
     assert _ahead(conn, [["m1", "m2"]], clock=clock) == {"m1": CopyResult(False, "error")}
     clock.at += 20
-    arr.error = None
+    engine.error = None
     assert list(_ahead(conn, [["m1", "m2"]], clock=clock)) == ["m2"]
     clock.at += 20
     assert _ahead(conn, [["m1", "m2"]], clock=clock) == {"m1": CopyResult(True)}
 
 
-def test_ahead_with_the_setting_off_nothing_is_searched(conn, arr):
-    _movie(conn)
+def test_ahead_with_the_setting_off_nothing_is_searched(conn, engine):
+    _movie(conn, engine)
     insert_settings(conn, evict_only_recoverable="false")
     assert _ahead(conn, [["m1"]], clock=Clock()) == {}
-    assert arr.asked == []
+    assert engine.asked == []
     assert _row(conn, "m1") is None
 
 
-def test_ahead_an_answer_that_needs_no_search_is_asked_again_on_every_pass(conn, arr):
-    insert_media_item(conn, id="m1", plex_rating_key="m1", media_type="movie", radarr_id=None)
-    _season(conn)
+def test_ahead_an_answer_that_needs_no_search_is_asked_again_on_every_pass(conn, engine):
+    _movie(conn, engine, tracked=False)
+    _season(conn, engine)
     _language_copy(conn, "asked")
     clock = Clock()
-    both = {"m1": CopyResult(False, "not_in_arr"), "s1": CopyResult(False, "hand_picked")}
+    both = {"m1": CopyResult(False, "not_tracked"), "s1": CopyResult(False, "hand_picked")}
     assert _ahead(conn, [["m1", "s1"]], clock=clock) == both
     assert _ahead(conn, [["m1", "s1"]], clock=clock) == both
 
 
-def test_ahead_a_404_from_a_search_holds_its_week_so_the_rest_of_the_line_is_checked(conn, arr):
-    _movie(conn, "a", radarr_id=1)
-    _movie(conn, "b", radarr_id=2)
-    arr.error = SafeHTTPError(404, "", "http://r/api")
-    clock = Clock()
-    assert _ahead(conn, [["a", "b"]], clock=clock) == {"a": CopyResult(False, "not_in_arr")}
-    arr.error = None
-    clock.at += SEARCH_EVERY
-    assert _ahead(conn, [["a", "b"]], clock=clock) == {"b": CopyResult(True)}
-
-
-def test_ahead_an_answer_from_a_search_is_still_held_for_a_week(conn, arr):
-    _movie(conn)
-    arr.releases = []
+def test_ahead_an_answer_from_a_search_is_still_held_for_a_week(conn, engine):
+    _movie(conn, engine, offered=False)
     clock = Clock()
     assert _ahead(conn, [["m1"]], clock=clock) == {"m1": CopyResult(False, "none_found")}
     clock.at += SEARCH_EVERY
     assert _ahead(conn, [["m1"]], clock=clock) == {}
 
 
-def test_a_key_that_cannot_be_read_is_an_error_not_not_in_arr(conn, arr, monkeypatch):
-    _movie(conn)
-    monkeypatch.setattr(copies, "build_radarr_from_db", lambda c, s: None)
-    monkeypatch.setattr(copies, "arr_key_unreadable", lambda c, service, s: service == "radarr")
-    assert _now(conn, "m1") == CopyResult(False, "error")
-
-
-def test_ahead_a_key_that_cannot_be_read_is_tried_again_on_the_next_pass(conn, arr, monkeypatch):
-    _movie(conn)
-    monkeypatch.setattr(copies, "build_radarr_from_db", lambda c, s: None)
-    monkeypatch.setattr(copies, "arr_key_unreadable", lambda c, service, s: True)
-    clock = Clock()
-    assert _ahead(conn, [["m1"]], clock=clock) == {"m1": CopyResult(False, "error")}
-    monkeypatch.setattr(copies, "build_radarr_from_db", lambda c, s: arr)
-    assert _ahead(conn, [["m1"]], clock=clock) == {"m1": CopyResult(True)}
-
-
-def test_eviction_checks_wait_for_the_pace_one_after_another(conn, arr):
+def test_eviction_checks_wait_for_the_pace_one_after_another(conn, engine):
     for i in (1, 2, 3):
-        _movie(conn, f"m{i}", radarr_id=i)
+        _movie(conn, engine, f"m{i}", i)
     clock = Clock()
     for i in (1, 2, 3):
         _now(conn, f"m{i}", clock=clock, sleep=clock.sleep)
     assert clock.slept == [SEARCH_EVERY, SEARCH_EVERY]
-    assert len(arr.asked) == 3
+    assert len(engine.asked) == 3
 
 
-def test_eviction_check_after_a_pause_longer_than_the_pace_does_not_wait(conn, arr):
-    _movie(conn, "m1", radarr_id=1)
-    _movie(conn, "m2", radarr_id=2)
+def test_eviction_check_after_a_pause_longer_than_the_pace_does_not_wait(conn, engine):
+    _movie(conn, engine, "m1", 1)
+    _movie(conn, engine, "m2", 2)
     clock = Clock()
     _now(conn, "m1", clock=clock, sleep=clock.sleep)
     clock.at += SEARCH_EVERY + 1
@@ -411,33 +365,32 @@ def test_eviction_check_after_a_pause_longer_than_the_pace_does_not_wait(conn, a
     assert clock.slept == []
 
 
-def test_ahead_does_not_start_a_search_while_another_is_still_running(conn, arr):
-    _movie(conn, "m1", radarr_id=1)
-    _movie(conn, "m2", radarr_id=2)
+def test_ahead_does_not_start_a_search_while_another_is_still_running(conn, engine):
+    _movie(conn, engine, "m1", 1)
+    _movie(conn, engine, "m2", 2)
     clock = Clock()
     seen = []
-    find = arr.find_releases
 
-    def find_while_another_is_asked(**ids):
+    def while_another_is_asked():
         if not seen:
-            seen.append(_ahead(conn, [["m2"]], clock=clock))
-        return find(**ids)
+            seen.append(None)
+            seen[0] = _ahead(conn, [["m2"]], clock=clock)
 
-    arr.find_releases = find_while_another_is_asked
+    engine.on_search = while_another_is_asked
     _ahead(conn, [["m1"]], clock=clock)
     assert seen == [{}]
-    assert arr.asked == [{"movieId": 1}]
+    assert engine.asked == [(1, None)]
 
 
-def test_ahead_rows_older_than_a_week_and_rows_of_gone_titles_are_dropped(conn, arr):
-    _movie(conn, "m1", radarr_id=1)
-    _movie(conn, "old", radarr_id=2)
+def test_ahead_rows_older_than_a_week_and_rows_of_gone_titles_are_dropped(conn, engine):
+    _movie(conn, engine, "m1", 1)
+    _movie(conn, engine, "old", 2)
     rows = [
         ("old", NOW - KEPT_FOR),
         ("fresh", NOW - KEPT_FOR + timedelta(seconds=1)),
         ("gone", NOW),
     ]
-    _movie(conn, "fresh", radarr_id=3)
+    _movie(conn, engine, "fresh", 3)
     for id, at in rows:
         conn.execute(
             "INSERT INTO copy_checks (media_item_id, checked_at, found) VALUES (?, ?, 1)",
@@ -449,9 +402,9 @@ def test_ahead_rows_older_than_a_week_and_rows_of_gone_titles_are_dropped(conn, 
     assert kept == {"m1", "fresh"}
 
 
-def test_ahead_an_old_search_that_found_no_copy_is_kept_until_searched_again(conn, arr):
-    _movie(conn, "m1", radarr_id=1)
-    _movie(conn, "missed", radarr_id=2)
+def test_ahead_an_old_search_that_found_no_copy_is_kept_until_searched_again(conn, engine):
+    _movie(conn, engine, "m1", 1)
+    _movie(conn, engine, "missed", 2)
     conn.execute(
         "INSERT INTO copy_checks (media_item_id, checked_at, found, reason)"
         " VALUES ('missed', ?, 0, 'none_found')",

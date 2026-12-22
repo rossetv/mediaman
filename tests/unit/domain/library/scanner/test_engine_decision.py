@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
-import requests
 
+from mediaman.domain.engine import current
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library.scanner.deletions import DeletionExecutor
 from mediaman.platform.db import init_db
 from mediaman.platform.storage import TrackedFilesResult
@@ -18,6 +19,13 @@ from tests.helpers.factories import insert_media_item, insert_scheduled_action
 @pytest.fixture
 def conn(db_path):
     return init_db(str(db_path))
+
+
+@pytest.fixture(autouse=True)
+def _running_engine(monkeypatch):
+    """Nothing is deleted unless the download engine runs; these titles are not its own."""
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [FakeEngine(now=datetime.now(UTC))])
 
 
 def _track(conn, item_id, path, size, tmdb_id=None, tvdb_id=None):
@@ -126,130 +134,6 @@ class TestExecute:
 
         mock_delete.assert_not_called()
         assert result["deleted"] == 0
-
-    def test_radarr_unmonitor_called(self, conn, monkeypatch, freezer):
-        """The executor calls radarr.unmonitor_movie when radarr_id is set."""
-        now = datetime.now(UTC)
-        past = (now - timedelta(seconds=1)).isoformat()
-
-        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", "/tmp")
-        insert_media_item(
-            conn,
-            id="910",
-            title="Radarr Movie",
-            plex_rating_key="910",
-            file_path="/tmp/fake",
-            file_size_bytes=500_000,
-            radarr_id=42,
-        )
-        _track(conn, "910", "/tmp/fake", 500_000, tmdb_id=555)
-        self._insert_scheduled_deletion(conn, "910", past)
-
-        mock_radarr = MagicMock()
-        mock_radarr.get_movie_by_id.return_value = {"id": 42, "tmdbId": 555, "path": "/x/tmp"}
-
-        with patch(
-            "mediaman.domain.library.scanner.deletions.delete_tracked_files",
-            return_value=_removed(),
-        ):
-            executor = DeletionExecutor(conn=conn, radarr_client=mock_radarr)
-            executor.execute()
-
-        mock_radarr.unmonitor_movie.assert_called_once_with(42)
-
-    def test_radarr_entry_for_another_movie_is_not_unmonitored(self, conn, monkeypatch, freezer):
-        past = (datetime.now(UTC) - timedelta(seconds=1)).isoformat()
-        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", "/tmp")
-        insert_media_item(
-            conn,
-            id="911",
-            title="Radarr Movie",
-            plex_rating_key="911",
-            file_path="/tmp/fake",
-            file_size_bytes=500_000,
-            radarr_id=42,
-        )
-        _track(conn, "911", "/tmp/fake", 500_000, tmdb_id=555)
-        self._insert_scheduled_deletion(conn, "911", past)
-
-        mock_radarr = MagicMock()
-        mock_radarr.get_movie_by_id.return_value = {"id": 42, "tmdbId": 999, "path": "/x/tmp"}
-
-        with patch(
-            "mediaman.domain.library.scanner.deletions.delete_tracked_files",
-            return_value=_removed(),
-        ):
-            executor = DeletionExecutor(conn=conn, radarr_client=mock_radarr)
-            executor.execute()
-
-        mock_radarr.unmonitor_movie.assert_not_called()
-
-    def test_sonarr_unmonitor_called(self, conn, monkeypatch, freezer):
-        """The executor calls sonarr.unmonitor_season when sonarr_id + season_number set."""
-        now = datetime.now(UTC)
-        past = (now - timedelta(seconds=1)).isoformat()
-
-        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", "/tmp")
-        insert_media_item(
-            conn,
-            id="920",
-            title="Sonarr Show S1",
-            media_type="season",
-            plex_rating_key="920",
-            file_path="/tmp/fake",
-            file_size_bytes=800_000,
-            sonarr_id=99,
-            season_number=1,
-        )
-        _track(conn, "920", "/tmp/fake", 800_000, tvdb_id=777)
-        self._insert_scheduled_deletion(conn, "920", past)
-
-        mock_sonarr = MagicMock()
-        mock_sonarr.get_series_by_id.return_value = {
-            "id": 99,
-            "tvdbId": 777,
-            "path": "/x/tmp",
-            "seasons": [{"seasonNumber": 1}],
-        }
-
-        with patch(
-            "mediaman.domain.library.scanner.deletions.delete_tracked_files",
-            return_value=_removed(),
-        ):
-            executor = DeletionExecutor(conn=conn, sonarr_client=mock_sonarr)
-            executor.execute()
-
-        mock_sonarr.unmonitor_season.assert_called_once_with(99, 1)
-
-    def test_arr_failure_does_not_abort_deletion(self, conn, monkeypatch, freezer):
-        """A crash in radarr.unmonitor_movie does not prevent the item being deleted."""
-        now = datetime.now(UTC)
-        past = (now - timedelta(seconds=1)).isoformat()
-
-        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", "/tmp")
-        insert_media_item(
-            conn,
-            id="930",
-            title="Exploding Movie",
-            plex_rating_key="930",
-            file_path="/tmp/fake",
-            file_size_bytes=100_000,
-            radarr_id=7,
-        )
-        _track(conn, "930", "/tmp/fake", 100_000)
-        self._insert_scheduled_deletion(conn, "930", past)
-
-        mock_radarr = MagicMock()
-        mock_radarr.unmonitor_movie.side_effect = requests.ConnectionError("radarr down")
-
-        with patch(
-            "mediaman.domain.library.scanner.deletions.delete_tracked_files",
-            return_value=_removed(),
-        ):
-            executor = DeletionExecutor(conn=conn, radarr_client=mock_radarr)
-            result = executor.execute()
-
-        assert result["deleted"] == 1
 
     def test_scanner_skips_deletion_when_no_allowed_roots_configured(
         self,

@@ -13,8 +13,8 @@ from mediaman.domain.library.activity import history
 NOON = 1_795_867_200
 
 
-def point(down: float, cpu: float | None = 50.0, sonarr: float | None = 1.0) -> dict[str, object]:
-    return {"down": down, "up": 1.0, "cpu": cpu, "mem": 8.0, "apps": {"sonarr": [sonarr, 100.0]}}
+def point(down: float, cpu: float | None = 50.0, nzbget: float | None = 1.0) -> dict[str, object]:
+    return {"down": down, "up": 1.0, "cpu": cpu, "mem": 8.0, "apps": {"nzbget": [nzbget, 100.0]}}
 
 
 def count(conn, tier: int) -> int:
@@ -30,13 +30,13 @@ def test_no_more_than_one_point_is_kept_a_step(conn):
 
 def test_a_minute_that_ended_is_kept_as_the_mean_of_its_points(conn):
     for i, down in enumerate((10, 20, 30, 40)):
-        history.store(conn, point(down, cpu=None if i == 0 else 60.0, sonarr=i), NOON + i * 15)
+        history.store(conn, point(down, cpu=None if i == 0 else 60.0, nzbget=i), NOON + i * 15)
     history.store(conn, point(99), NOON + 60)
     (minute,) = history.rows(conn, 1, NOON)
     assert minute["at"] == NOON
     assert minute["down"] == 25
     assert minute["cpu"] == 60  # a figure not known is left out of the mean, not counted as 0
-    assert minute["apps"] == {"sonarr": [1.5, 100.0]}
+    assert minute["apps"] == {"nzbget": [1.5, 100.0]}
 
 
 def test_each_step_keeps_only_its_own_span_so_the_table_stays_bounded(conn):

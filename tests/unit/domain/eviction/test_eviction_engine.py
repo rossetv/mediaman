@@ -1,13 +1,12 @@
-"""Eviction while the download engine is on: it stays on without Radarr or Sonarr, reads what
-downloads and what lands where from the engine, asks the engine whether a title could come back,
-and evicts through it; while the engine is not running yet it evicts nothing."""
+"""Eviction and the download engine: what downloads and what lands where is read from it, it is
+asked whether a title could come back, and titles are evicted through it; while it is off or not
+running yet nothing is evicted."""
 
 from __future__ import annotations
 
 import json
 import os
 from datetime import UTC, date, datetime, timedelta
-from unittest.mock import patch
 
 import pytest
 
@@ -15,7 +14,7 @@ from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EpisodeRef, Landing, QueueStatus, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.eviction import copies, incoming, run
-from mediaman.domain.eviction.config import EvictionConfig, read_eviction_config
+from mediaman.domain.eviction.config import EvictionConfig
 from mediaman.domain.eviction.copies import CopyResult, check_ahead, check_now
 from mediaman.domain.eviction.disks import LibraryDisk
 from mediaman.domain.eviction.line import GB, line_for
@@ -70,18 +69,6 @@ def fake(root, monkeypatch):
     return engine
 
 
-@pytest.fixture
-def no_arr():
-    boom = AssertionError("an arr client was built")
-    with (
-        patch.object(run, "build_radarr_from_db", side_effect=boom),
-        patch.object(run, "build_sonarr_from_db", side_effect=boom),
-        patch.object(copies, "build_radarr_from_db", side_effect=boom),
-        patch.object(copies, "build_sonarr_from_db", side_effect=boom),
-    ):
-        yield
-
-
 def _fetch(engine, release, *, finish=True) -> list[str]:
     """Download *release* for its title; with *finish*, into the library, files on disk."""
     engine.add_title(release.key)
@@ -130,24 +117,6 @@ def _status(conn, root, *, queue=(), cfg=CHECKED):
     return {c.media_item_id: (c.status, c.reason) for c in line}
 
 
-# --- Eviction stays on without Radarr or Sonarr ---------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("mode", "expected"),
-    [(None, ("off", False)), ("shadow", ("off", False)), ("on", ("on", True))],
-)
-def test_with_no_arr_set_up_eviction_stays_on_only_while_the_engine_is(
-    conn, monkeypatch, mode, expected
-):
-    if mode:
-        monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
-
-    cfg = read_eviction_config(conn)
-
-    assert (cfg.mode, cfg.evict_only_recoverable) == expected
-
-
 # --- What lands where ------------------------------------------------------------------------
 
 
@@ -176,18 +145,6 @@ def test_a_download_room_was_made_for_is_not_asked_for_again(root):
 
 
 # --- The line ----------------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("mode", [None, "shadow"])
-def test_off_and_shadow_judge_the_line_by_arr_ids_and_never_ask_the_engine(
-    conn, root, monkeypatch, mode
-):
-    if mode:
-        monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
-    monkeypatch.setattr(current, "_published", [_Boom()])
-    _movie(conn, "film", f"{root}/film.mkv", tmdb_id=FILM.tmdb_id)
-
-    assert _status(conn, root)["film"] == ("not_reclaimable", "not_in_arr")
 
 
 def test_while_the_engine_starts_the_line_holds_every_title(conn, root, monkeypatch):
@@ -261,75 +218,58 @@ def test_only_the_season_the_engine_downloads_is_held(conn, root, fake):
 # --- Whether a title could come back ---------------------------------------------------------
 
 
-def test_a_title_the_engine_could_fetch_again_is_found_and_the_answer_kept(conn, fake, no_arr):
+def test_a_title_the_engine_could_fetch_again_is_found_and_the_answer_kept(conn, fake):
     insert_settings(conn, evict_only_recoverable="true")
     _fetch(fake, _release(FILM))
     fake.offer(_release(FILM, "g2"))
     _movie(conn, "film", "/media/film.mkv", tmdb_id=FILM.tmdb_id)
 
-    assert check_now(conn, "film", secret_key="s", now=NOW) == CopyResult(True)
+    assert check_now(conn, "film", now=NOW) == CopyResult(True)
     assert conn.execute("SELECT found FROM copy_checks").fetchone()[0] == 1
 
 
 def test_a_title_the_engine_does_not_track_is_answered_whatever_the_pace_allows(
-    conn, fake, monkeypatch, no_arr
+    conn, fake, monkeypatch
 ):
     insert_settings(conn, evict_only_recoverable="true")
     _movie(conn, "film", "/media/film.mkv", tmdb_id=FILM.tmdb_id)
     monkeypatch.setattr(copies, "_last_search", 1000.0)
 
-    answered = check_ahead(conn, [["film"]], secret_key="s", now=NOW, clock=lambda: 1000.0)
+    answered = check_ahead(conn, [["film"]], now=NOW, clock=lambda: 1000.0)
 
     assert answered == {"film": CopyResult(False, "not_tracked")}
 
 
-def test_a_title_the_engine_did_not_track_is_asked_again_once_it_does(conn, fake, no_arr):
+def test_a_title_the_engine_did_not_track_is_asked_again_once_it_does(conn, fake):
     insert_settings(conn, evict_only_recoverable="true")
     _movie(conn, "film", "/media/film.mkv", tmdb_id=FILM.tmdb_id)
-    check_ahead(conn, [["film"]], secret_key="s", now=NOW)
+    check_ahead(conn, [["film"]], now=NOW)
     _fetch(fake, _release(FILM))
     fake.offer(_release(FILM, "g2"))
 
-    answered = check_ahead(conn, [["film"]], secret_key="s", now=NOW, clock=lambda: 1e9)
+    answered = check_ahead(conn, [["film"]], now=NOW, clock=lambda: 1e9)
 
     assert answered == {"film": CopyResult(True)}
 
 
-def test_while_the_engine_starts_no_copy_is_found_and_no_answer_is_kept(conn, monkeypatch, no_arr):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+@pytest.mark.parametrize("mode", ["off", "shadow", "on"])  # on: not running yet
+def test_without_a_running_engine_no_copy_is_found_and_no_answer_is_kept(conn, monkeypatch, mode):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
     insert_settings(conn, evict_only_recoverable="true")
     _movie(conn, "film", "/media/film.mkv", tmdb_id=FILM.tmdb_id)
 
-    assert not check_now(conn, "film", secret_key="s", now=NOW).found
+    assert not check_now(conn, "film", now=NOW).found
     assert conn.execute("SELECT COUNT(*) FROM copy_checks").fetchone()[0] == 0
 
 
-def test_an_engine_that_cannot_reach_an_indexer_keeps_no_answer(conn, fake, no_arr):
+def test_an_engine_that_cannot_reach_an_indexer_keeps_no_answer(conn, fake):
     insert_settings(conn, evict_only_recoverable="true")
     _fetch(fake, _release(FILM))
     fake.set_trouble("timed out")
     _movie(conn, "film", "/media/film.mkv", tmdb_id=FILM.tmdb_id)
 
-    assert not check_now(conn, "film", secret_key="s", now=NOW).found
+    assert not check_now(conn, "film", now=NOW).found
     assert conn.execute("SELECT COUNT(*) FROM copy_checks").fetchone()[0] == 0
-
-
-@pytest.mark.parametrize("mode", [None, "shadow"])
-def test_off_and_shadow_ask_radarr_for_a_copy_and_never_the_engine(conn, monkeypatch, mode):
-    if mode:
-        monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
-    monkeypatch.setattr(current, "_published", [_Boom()])
-    insert_settings(conn, evict_only_recoverable="true", radarr_url="http://r", radarr_api_key="k")
-    _movie(conn, "film", "/media/film.mkv", tmdb_id=FILM.tmdb_id)
-    conn.execute("UPDATE media_items SET radarr_id = 5")
-    conn.commit()
-
-    class Radarr:
-        def find_releases(self, **ids):
-            return []
-
-    with patch.object(copies, "build_radarr_from_db", return_value=Radarr()):
-        assert check_now(conn, "film", secret_key="s", now=NOW) == CopyResult(False, "none_found")
 
 
 # --- The pass ----------------------------------------------------------------------------------
@@ -366,24 +306,11 @@ def _pass(conn):
     )
 
 
-@pytest.mark.parametrize("mode", [None, "shadow"])
-def test_off_and_shadow_read_radarr_and_sonarr_and_never_the_engine(
-    conn, root, full_disk, monkeypatch, mode
-):
-    if mode:
-        monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
-    monkeypatch.setattr(current, "_published", [_Boom()])
-    asked = []
-    monkeypatch.setattr(run, "_arr_clients", lambda c, k: asked.append(k) or {"Radarr": None})
-
-    assert _pass(conn)
-    assert asked == ["secret"]
-
-
-def test_while_the_engine_starts_the_pass_evicts_nothing(
-    conn, root, full_disk, monkeypatch, no_arr
-):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+@pytest.mark.parametrize("mode", ["off", "shadow", "on"])  # on: not running yet
+def test_without_a_running_engine_the_pass_evicts_nothing(conn, root, full_disk, monkeypatch, mode):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
+    if mode != "on":
+        monkeypatch.setattr(current, "_published", [_Boom()])
     path = root / "film.mkv"
     path.write_bytes(b"x")
     _movie(conn, "film", str(path), tmdb_id=FILM.tmdb_id)
@@ -392,9 +319,7 @@ def test_while_the_engine_starts_the_pass_evicts_nothing(
     assert path.exists()
 
 
-def test_a_pass_evicts_through_the_engine_until_the_disk_has_room(
-    conn, root, full_disk, fake, no_arr
-):
+def test_a_pass_evicts_through_the_engine_until_the_disk_has_room(conn, root, full_disk, fake):
     (path,) = _fetch(fake, _release(FILM))
     full_disk[path] = 10 * GB
     _movie(conn, "film", path, tmdb_id=FILM.tmdb_id)
@@ -408,7 +333,7 @@ def test_a_pass_evicts_through_the_engine_until_the_disk_has_room(
 
 
 def test_a_title_whose_file_could_not_be_removed_is_not_counted_as_freed(
-    conn, root, full_disk, fake, no_arr, monkeypatch
+    conn, root, full_disk, fake, monkeypatch
 ):
     (path,) = _fetch(fake, _release(FILM))
     full_disk[path] = 10 * GB

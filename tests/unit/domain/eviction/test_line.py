@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from mediaman.domain.engine.api import QueueItem, QueueStatus, TitleKey
 from mediaman.domain.eviction.config import EvictionConfig
 from mediaman.domain.eviction.disks import LibraryDisk
 from mediaman.domain.eviction.line import (
@@ -183,27 +184,19 @@ def test_when_plex_sessions_cannot_be_read_titles_known_to_play_stay_protected(c
     assert _status(conn, playing=playing)["film"] == ("playing", None)
 
 
-def test_titles_downloading_or_being_replaced_are_held(conn, root):
-    _movie(conn, root, "upgrading", radarr_id=7)
+def test_a_title_being_replaced_is_held(conn, root):
     _movie(conn, root, "swapping")
-    _movie(conn, root, "idle", radarr_id=8)
-    _season(conn, root, "show", 1, sonarr_id=3)
-    _season(conn, root, "show", 2, sonarr_id=3)
+    _movie(conn, root, "idle")
     conn.execute(
         "INSERT INTO title_swaps (rating_key, username, name, media_id, service, arr_id, step,"
         " pressed_at, updated_at) VALUES ('swapping', 'a', 'n', 'swapping', 'radarr', 9,"
         " 'downloading', 'x', 'x')"
     )
-    queue = [
-        {"movieId": 7, "trackedDownloadState": "downloading"},
-        {"movieId": 8, "trackedDownloadState": "imported"},
-        {"seriesId": 3, "episode": {"seasonNumber": 1}, "trackedDownloadState": "downloading"},
-    ]
 
-    status = _status(conn, queue=queue)
+    status = _status(conn)
 
-    assert status["upgrading"][0] == status["swapping"][0] == status["show-s1"][0] == "downloading"
-    assert status["idle"][0] == status["show-s2"][0] == "reclaimable"
+    assert status["swapping"][0] == "downloading"
+    assert status["idle"][0] == "reclaimable"
 
 
 def test_an_unread_queue_holds_every_title(conn, root):
@@ -224,15 +217,10 @@ def test_a_title_that_arrived_in_the_last_day_is_held(conn, root):
 
 def test_a_title_whose_dates_cannot_be_read_holds_its_show(conn, root):
     _movie(conn, root, "bad-watch")
-    _movie(conn, root, "held-by-scan")
     _season(conn, root, "show", 1)
     _season(conn, root, "show", 2)
     conn.execute("UPDATE media_items SET added_at = 'garbage' WHERE id = 'show-s2'")
     conn.execute("UPDATE media_items SET last_watched_at = 'not a date' WHERE id = 'bad-watch'")
-    conn.execute(
-        "INSERT INTO settings (key, value, updated_at) VALUES ('arr_held', ?, 'x')",
-        (json.dumps({"Radarr": ["held-by-scan"], "Sonarr": []}),),
-    )
     _movie(conn, root, "fine")
 
     line = _line(conn)
@@ -240,7 +228,6 @@ def test_a_title_whose_dates_cannot_be_read_holds_its_show(conn, root):
 
     assert {k for k, v in status.items() if v == "unreadable"} == {
         "bad-watch",
-        "held-by-scan",
         "show-s1",
         "show-s2",
     }
@@ -279,8 +266,8 @@ def test_with_no_delete_folders_nothing_is_evictable(conn, root, monkeypatch):
 
 
 def test_only_titles_with_a_fresh_found_copy_check_are_reclaimable_when_asked(conn, root):
-    for n, key in enumerate(("found", "none", "hand", "stale", "week-old", "unchecked")):
-        _movie(conn, root, key, radarr_id=n + 1)
+    for key in ("found", "none", "hand", "stale", "week-old", "unchecked"):
+        _movie(conn, root, key)
     for key, at, found, reason in (
         ("found", _ago(1), 1, None),
         ("none", _ago(1), 0, "none_found"),
@@ -474,23 +461,24 @@ def test_a_title_already_evicted_but_still_listed_is_neither_in_the_line_nor_rec
     assert _storage(conn).disks[0].reclaimable_bytes == 10 * GB
 
 
-def test_a_queue_row_with_no_season_holds_every_season_of_its_show(conn, root):
-    _season(conn, root, "show", 1, sonarr_id=3)
-    _season(conn, root, "show", 2, sonarr_id=3)
-    _season(conn, root, "other", 1, sonarr_id=4)
+def test_a_download_naming_no_episode_holds_every_season_of_its_show(conn, root):
+    _season(conn, root, "show", 1)
+    _season(conn, root, "show", 2)
+    _season(conn, root, "other", 1)
+    conn.execute("UPDATE media_items SET tmdb_id = 3 WHERE show_title = 'show'")
+    conn.commit()
+    queue = [QueueItem("ref", TitleKey("tv", 3), "Show", QueueStatus.DOWNLOADING)]
 
-    status = _status(conn, queue=[{"seriesId": 3, "trackedDownloadState": "downloading"}])
+    status = _status(conn, queue=queue)
 
     assert status["show-s1"][0] == status["show-s2"][0] == "downloading"
     assert status["other-s1"][0] == "reclaimable"
 
 
-def test_a_hand_picked_copy_or_a_title_unknown_to_radarr_is_not_reclaimable_unchecked(conn, root):
-    _movie(conn, root, "swapped", radarr_id=1)
-    _movie(conn, root, "language", radarr_id=2)
-    _movie(conn, root, "no-radarr-id")
-    _season(conn, root, "show", 1)
-    _movie(conn, root, "plain", radarr_id=3)
+def test_a_hand_picked_copy_is_not_reclaimable_unchecked(conn, root):
+    _movie(conn, root, "swapped")
+    _movie(conn, root, "language")
+    _movie(conn, root, "plain")
     conn.execute(
         "INSERT INTO title_swaps (rating_key, username, name, media_id, service, arr_id, step,"
         " done_count, pressed_at, updated_at) VALUES ('swapped', 'a', 'n', 'swapped', 'radarr',"
@@ -507,7 +495,6 @@ def test_a_hand_picked_copy_or_a_title_unknown_to_radarr_is_not_reclaimable_unch
     status = _status(conn, cfg=CHECKED)
 
     assert status["swapped"] == status["language"] == ("not_reclaimable", "hand_picked")
-    assert status["no-radarr-id"] == status["show-s1"] == ("not_reclaimable", "not_in_arr")
     assert status["plain"] == ("unchecked", None)
     assert _storage(conn, cfg=CHECKED).reclaimable_bytes == 10 * GB
 
