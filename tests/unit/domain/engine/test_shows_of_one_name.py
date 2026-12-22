@@ -1235,6 +1235,90 @@ def test_a_whole_line_is_replaced_but_not_more_than_the_person_was_shown(world):
     assert world.missing() >= {world.eps[0], world.eps[2]}
 
 
+def _marked_file(world, n, how):
+    file = _library_file(world, n, None)
+    world.conn.execute(
+        "UPDATE engine_episode_files SET other_show = ?, other_show_state = ? WHERE id = ?",
+        ("Harbour Lights (2024)", how, file),
+    )
+    world.conn.commit()
+    return file
+
+
+def _line_of(world, file):
+    return next((x for x in namesakes.lines(world.conn) if file in x.files), None)
+
+
+def _answer(world, file, *, replace):
+    line = _line_of(world, file)
+    namesakes.settle(world.conn, line.file_id, replace=replace, shown=line.shown)
+
+
+@pytest.mark.parametrize("replace", [False, True], ids=["keep", "replace"])
+@pytest.mark.parametrize("replaced", [0, 1, 2], ids=["asking", "replacing", "again"])
+@pytest.mark.parametrize("known", [namesakes.REPLACE, *namesakes.IN_DOUBT])
+def test_an_answer_goes_by_what_is_known_of_a_file_whatever_is_done_about_it(
+    world, known, replaced, replace
+):
+    world.add_newer()
+    alike = known in (namesakes.TAKEN, namesakes.DOUBLE)
+    file = _marked_file(world, 1, known)
+    unlike = _marked_file(world, 2, namesakes.UNSURE if alike else namesakes.TAKEN)
+    for _ in range(replaced):
+        for each in (file, unlike):
+            _answer(world, each, replace=True)
+    before = world.state_of(unlike)
+    line = _line_of(world, file)
+    # Never one line with a file of which something else is known.
+    assert line.files == [file]
+    assert line.asks == (not replaced and known != namesakes.REPLACE)
+    assert (line.against is None) == alike
+
+    _answer(world, file, replace=replace)
+
+    assert world.state_of(unlike) == before
+    # Only a file that nothing tells apart says anything of the episodes to come.
+    assert bool(namesakes.settled(world.conn, world.old)) == (alike and not replace)
+    if replace:
+        assert world.state_of(file) in namesakes.NOT_THERE
+        assert _line_of(world, file).against == line.against
+    else:
+        assert world.state_of(file) == (None if known == namesakes.TAKEN else namesakes.KEPT)
+        assert _line_of(world, file) is None
+
+
+def test_an_answer_is_not_taken_for_a_file_of_which_more_is_known_than_was_shown(world):
+    world.add_newer()
+    file = _marked_file(world, 1, namesakes.UNSURE)
+    [shown] = namesakes.lines(world.conn)
+    world.conn.execute("UPDATE engine_episode_files SET other_show_state = 'lacks'")
+    world.conn.commit()
+
+    with pytest.raises(namesakes.Changed):
+        namesakes.settle(world.conn, file, replace=False, shown=shown.shown)
+    assert world.state_of(file) == namesakes.LACKS
+
+
+def test_a_file_whose_episodes_title_comes_later_and_proves_it_is_asked_about_no_more(world):
+    world.add_newer()
+    world.lengths(45, 45)
+    world.conn.execute("UPDATE engine_episodes SET title = NULL WHERE id = ?", (world.eps[0],))
+    world.conn.commit()
+    done, _ = world.download(RIGHT, "a.mkv", minutes=45)
+    assert done.result is Result.IMPORTED
+    _doubted(world, 2)
+    named, silent = (store.get_episode(world.conn, e)["file_id"] for e in world.eps[:2])
+    world.look(minutes=45)
+    assert world.state_of(named) == namesakes.TAKEN
+
+    world.conn.execute(
+        "UPDATE engine_episodes SET title = ? WHERE id = ?", (OLD_S1[0], world.eps[0])
+    )
+    world.conn.commit()
+    world.look(minutes=45)
+    assert [world.state_of(f) for f in (named, silent)] == [None, namesakes.TAKEN]
+
+
 def test_downloads_in_doubt_of_one_episode_push_out_none_of_another(world):
     world.add_newer()
     world.lengths(45, 45)

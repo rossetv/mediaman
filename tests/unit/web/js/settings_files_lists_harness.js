@@ -202,7 +202,7 @@ const scenarios = {
     const p = await page('settings/files/doubts', { doubts: { episodes: 0, shows: [], show_count: 0, other_files: 2, files_to_check: 1 } }, {
       'GET /api/engine/numbering-review': { episodes: [], others: [file(1, false), file(2, true)] },
       'POST /api/engine/other-shows/1': new APIError('not_found', 'This file was dealt with already.', 404),
-      'POST /api/engine/other-shows/2': { ok: true, reason: 'Looking for the right one.', looked_for: true },
+      'POST /api/engine/other-shows/2': { ok: true, reason: 'Looking for the right one.', looked_for: true, others: [file(1, false), file(2, false)] },
     });
     const buttons = () => p.top().querySelectorAll('.stxl-file').map((li) => li.querySelectorAll('button').map((b) => b.textContent));
     const before = { buttons: buttons(), nav: p.nav(), settled: p.count('.stxl-done') };
@@ -218,7 +218,7 @@ const scenarios = {
     const film = row({ film: true, title_id: 1, shown: 'one', series_title: 'Lantern (2019)', season_number: null, episode_number: null });
     const p = await page('settings/files/doubts', { doubts: { episodes: 0, shows: [], show_count: 0, other_files: 2, files_to_check: 2 } }, {
       'GET /api/engine/numbering-review': { episodes: [], others: [show, film] },
-      'POST /api/engine/other-films/1': { ok: true },
+      'POST /api/engine/other-films/1': { ok: true, others: [show] },
       'POST /api/engine/other-shows/1': new APIError('changed', '', 409, null, { message: 'The list had changed.' }),
     });
     const rows = () => p.top().querySelectorAll('.stxl-file');
@@ -235,11 +235,14 @@ const scenarios = {
     const row = (id, more) => ({ file_id: id, title_id: id, film: true, series_title: 'Film ' + id, episodes: 1, shown: 's' + id, title: null, reason: 'May be another.', asks: true, ...more });
     let fails = true;
     const say = 'This film isn’t wanted, so the right one isn’t looked for.';
+    let rows = Array.from({ length: 25 }, (_, i) => row(i + 1));
+    const kept = (id) => () => ({ ok: true, reason: '', looked_for: false, others: (rows = rows.filter((x) => x.file_id !== id)) });
+    const replaced = () => ({ ok: true, reason: say, looked_for: false, others: (rows = rows.map((x) => (x.file_id === 2 ? row(2, { asks: false, reason: say }) : x))) });
     const p = await page('settings/files/doubts', { doubts: { episodes: 0, shows: [], show_count: 0, other_files: 25, files_to_check: 25 } }, {
-      'GET /api/engine/numbering-review': { episodes: [], others: Array.from({ length: 25 }, (_, i) => row(i + 1)) },
-      'POST /api/engine/other-films/1': { ok: true, reason: '', looked_for: false },
-      'POST /api/engine/other-films/2': () => (fails ? new APIError('unreachable', '', 500) : { ok: true, reason: say, looked_for: false }),
-      'POST /api/engine/other-films/25': { ok: true, reason: '', looked_for: false },
+      'GET /api/engine/numbering-review': { episodes: [], others: rows },
+      'POST /api/engine/other-films/1': kept(1),
+      'POST /api/engine/other-films/2': () => (fails ? new APIError('unreachable', '', 500) : replaced()),
+      'POST /api/engine/other-films/25': kept(25),
     });
     const line = (id) => p.top().querySelector('[data-file="other-films/' + id + '"]');
     const at = () => {
@@ -271,7 +274,7 @@ const scenarios = {
     const film = { file_id: 1, title_id: 1, film: true, series_title: 'Lantern (2019)', episodes: 1, shown: 's', title: null, reason: 'May be another.', asks: true };
     const p = await page('settings/files/doubts', { doubts: { episodes: 1, shows: ['Tidewater'], show_count: 1, other_files: 1, files_to_check: 1 } }, {
       'GET /api/engine/numbering-review': { episodes: [episode(2, 'Tidewater', 1, 4)], others: [film] },
-      'POST /api/engine/other-films/1': { ok: true, reason: '', looked_for: false },
+      'POST /api/engine/other-films/1': { ok: true, reason: '', looked_for: false, others: [] },
     });
     const before = { heading: p.text('h2'), nav: p.nav(), files: p.text('h3') };
     await p.press(p.top().querySelector('[data-settle="keep"]'));

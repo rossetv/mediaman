@@ -93,8 +93,12 @@ NOT_THERE_SQL = (
     "SELECT id FROM engine_episode_files WHERE other_show_state IN ('replace', 'asked', 'again')"
 )
 FILMS_NOT_THERE_SQL = "SELECT id FROM engine_movie_files WHERE other_show_state = 'again'"
-#: Those with something against them, each a question of its own. The others nothing tells apart.
+#: Those with something against them, each a question of its own.
 AGAINST = (LACKS, OUTSIDE, LENGTH, RUNS, UNSURE)
+#: Those that nothing tells apart from the other show's.
+ALIKE = (DOUBLE, TAKEN)
+#: Of a file f: what is known of it, by the word of its state, whatever a person has said since.
+_WHY_SQL = "COALESCE(f.other_show_why, f.other_show_state) AS why"
 #: Those a person decides on.
 IN_DOUBT = (LACKS, OUTSIDE, LENGTH, RUNS, UNSURE, DOUBLE, TAKEN)
 _SHOWN_SQL = "other_show_state IN ('replace', 'asked', 'lacks', 'outside', 'length', 'runs', 'unsure', 'double', 'taken', 'again')"
@@ -415,6 +419,14 @@ def _files_in_question(conn: sqlite3.Connection, series_id: int) -> list[_File]:
             # says something only where it speaks for another show.
             said = whose_name(own, ours, places, others)
             named = said.other if said.says is Says.OTHER else None
+        if (
+            proved
+            and named is None
+            and row["other_show_state"] == TAKEN
+            and row["other_show"] is not None
+        ):
+            # Its episode's title was not known when it came in.
+            _note(conn, file_id, None, None)
         path = Path(folder, row["relative_path"])
         file = _File(row, path, ours, places, _numbers(release, own, places), named, among, proved)
         if named is not None or any(_differ(file, other) for other in among):
@@ -580,6 +592,7 @@ def files_of_others(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     whether the right copy is searched for."""
     return conn.execute(
         "SELECT f.id AS file_id, f.other_show, f.other_show_state, f.release_title,"
+        f" {_WHY_SQL},"
         " s.id AS series_id, s.title AS series_title, e.season_number, e.episode_number, e.title,"
         " s.monitored AND n.monitored AND n.evicted_at IS NULL AND e.monitored"
         "  AND NOT e.numbering_review AS wanted"
@@ -595,6 +608,7 @@ def films_in_doubt(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     """The films whose file may be another film's, as ``files_of_others`` has the episodes."""
     return conn.execute(
         "SELECT f.id AS file_id, f.other_show, f.other_show_state, f.release_title,"
+        f" {_WHY_SQL},"
         " m.id AS movie_id, m.title, m.year,"
         " m.monitored AND m.evicted_at IS NULL AS wanted"
         " FROM engine_movie_files f JOIN engine_movies m ON m.file_id = f.id"
@@ -687,7 +701,7 @@ class Line:
     asks: bool
     rows: tuple[sqlite3.Row, ...]
 
-    #: What speaks for the other show (``AGAINST``); None where nothing tells.
+    #: What speaks for the other show, whether or not a person has said; None where nothing tells.
     against: str | None = None
 
     @property
@@ -700,12 +714,17 @@ class Line:
 
     @property
     def shown(self) -> str:
-        """What stands for its files in the answer of a person who was shown them."""
-        return _digest(self.files)
+        """What stands for its files, and what is said of each, in the answer of a person who was
+        shown them."""
+        return _digest(self.rows)
 
 
-def _digest(files: Collection[int]) -> str:
-    return hashlib.sha256(",".join(map(str, sorted(files))).encode()).hexdigest()[:16]
+def _digest(rows: Iterable[sqlite3.Row]) -> str:
+    said = {
+        (row["file_id"], row["other_show_state"], row["why"], row["other_show"] or "")
+        for row in rows
+    }
+    return hashlib.sha256(json.dumps(sorted(said)).encode()).hexdigest()[:16]
 
 
 def lines(conn: sqlite3.Connection) -> list[Line]:
@@ -713,9 +732,8 @@ def lines(conn: sqlite3.Connection) -> list[Line]:
     that speaks for it."""
     found: dict[tuple[object, ...], list[sqlite3.Row]] = {}
     for row in files_of_others(conn):
-        how = row["other_show_state"]
-        against = how if how in AGAINST else None
-        key = (row["series_id"], row["other_show"], how in IN_DOUBT, against)
+        against = None if row["why"] in ALIKE else row["why"]
+        key = (row["series_id"], row["other_show"], row["other_show_state"] in IN_DOUBT, against)
         found.setdefault(key, []).append(row)
     shows = [
         Line(
@@ -748,10 +766,11 @@ def settle(
     shown: str | None = None,
 ) -> None:
     """A person answers the ``Line`` a file is in, of a *film* or of episodes: the right copies
-    replace its files, or they stay and are not asked about again. Where nothing told the files
+    replace its files, or they stay and are not asked about again. Where nothing tells the files
     apart, one that stays is a file like any other, and nor are the show's later ones asked about
     that nothing tells from the same other show. Raises LookupError when there is no such line, and
-    ``Changed``, with nothing done, when it is not of the files *shown* stands for."""
+    ``Changed``, with nothing done, when it is not of the files *shown* stands for, or more is
+    known of them now."""
     table, owner, kind, slots_of = (
         ("engine_movie_files", "movie_id", "movie", "engine_movies")
         if film
@@ -762,11 +781,13 @@ def settle(
     ids = [file_id] if line is None else line.files
     marks = ", ".join("?" for _ in ids)
     files = conn.execute(
-        f"SELECT * FROM {table} WHERE id IN ({marks}) AND {_SHOWN_SQL}", ids
+        f"SELECT f.*, f.id AS file_id, {_WHY_SQL} FROM {table} f"
+        f" WHERE f.id IN ({marks}) AND f.{_SHOWN_SQL}",
+        ids,
     ).fetchall()
     if not files:
         raise LookupError(f"file {file_id} is not known to be another title's")
-    if shown is not None and shown != _digest(ids):
+    if shown is not None and shown != _digest(files):
         raise Changed(f"other files are asked about now than were shown with file {file_id}")
     title_id, other = files[0][owner], files[0]["other_show"]
     states = []
@@ -776,12 +797,14 @@ def settle(
             # Nothing in its name or length spoke against it, so it would only be fetched again.
             _block(conn, row["imported_from_grab_id"])
         how = (AGAIN if taken else ASKED) if replace else (None if taken else KEPT)
-        states.append((how, other if how else None, row["id"]))
+        states.append((how, how and other, how and row["why"], row["id"]))
     with own_transaction(conn):
         conn.executemany(
-            f"UPDATE {table} SET other_show_state = ?, other_show = ? WHERE id = ?", states
+            f"UPDATE {table} SET other_show_state = ?, other_show = ?, other_show_why = ?"
+            " WHERE id = ?",
+            states,
         )
-        if not (replace or film or files[0]["other_show_state"] in AGAINST):
+        if not (replace or film) and all(row["why"] in ALIKE for row in files):
             _settle_show(conn, title_id, other, files)
     if not replace:
         slots = [slot for (slot,) in conn.execute(

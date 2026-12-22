@@ -233,6 +233,9 @@ _ADDED_COLUMNS = (
     ("engine_episode_files", "other_show_state", "TEXT"),
     ("engine_movie_files", "other_show", "TEXT"),
     ("engine_movie_files", "other_show_state", "TEXT"),
+    # Its state from before a person answered: what was known of it, whatever is done about it.
+    ("engine_episode_files", "other_show_why", "TEXT"),
+    ("engine_movie_files", "other_show_why", "TEXT"),
     # How long the file runs, read once where that may tell two shows of one name apart.
     ("engine_episode_files", "length_seconds", "REAL"),
 )

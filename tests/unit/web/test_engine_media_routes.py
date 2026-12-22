@@ -366,6 +366,30 @@ def test_two_questions_of_one_show_each_say_why_and_are_one_title_to_check(api, 
     assert plain["title_id"] == against["title_id"] == series
 
 
+def test_what_is_replaced_still_says_what_is_known_of_it_and_what_keep_then_settles(api, conn):
+    series = store.add_series(conn, tmdb_id=1, title="Harbour Lights", now=NOW)
+    for n, how in enumerate(("taken", "taken", "lacks", "asked"), 1):
+        episode = store.add_episode(conn, series, 1, n)
+        store.add_episode_file(
+            conn, [episode], f"{n}.mkv", NOW, other_show="Harbour Lights (2024)",
+            other_show_state=how,
+        )  # fmt: skip
+    for row in api.get("/api/engine/numbering-review").json()["others"]:
+        if row["asks"]:
+            assert _answer(api, row["file_id"], replace=True).status_code == 200
+    rows = api.get("/api/engine/numbering-review").json()["others"]
+    looking = "Looking for the right one. It replaces this file once it is in."
+    assert {r["which"] or f"{r['episode_number']}": r["reason"] for r in rows} == {
+        "Season 1: 1–2": "2 episodes may be from another show of the same name, Harbour Lights"
+        " (2024). Looking for the right ones. Each replaces its file once it is in. Keep also"
+        " settles it for later episodes.",
+        "3": "This is Harbour Lights (2024), not Harbour Lights. Harbour Lights (2024) has no file"
+        f" of this episode. {looking}",
+        # One a person had replaced before what was known of it was kept.
+        "4": looking,
+    }
+
+
 def test_an_admin_sees_a_film_that_may_be_another_and_says_what_is_done(api, conn):
     film = store.add_movie(conn, tmdb_id=2, title="Lantern", now=NOW, year=2019)
     file = store.add_movie_file(
@@ -380,6 +404,6 @@ def test_an_admin_sees_a_film_that_may_be_another_and_says_what_is_done(api, con
     [row] = api.get("/api/engine/numbering-review").json()["others"]
     assert not row["asks"] and "Looking for the right one" in row["reason"]
     # The page is told the same as a read would say.
-    assert (said["reason"], said["looked_for"]) == (row["reason"], True)
+    assert (said["others"], said["looked_for"]) == ([row], True)
     assert _answer(api, file, replace=False, kind="films").status_code == 200
     assert api.get("/api/engine/numbering-review").json()["others"] == []

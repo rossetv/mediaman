@@ -551,17 +551,12 @@
     MM.api.post('/api/engine/' + key, { replace: replace, shown: file.shown }).catch(function (err) {
       // Dealt with already is what was asked for.
       if (err.error !== 'not_found') throw err;
-      return { reason: wordsOf(err), looked_for: false };
+      return { reason: wordsOf(err), looked_for: false, others: others.filter(function (x) { return keyOf(x) !== key; }) };
     }).then(function (got) {
       var held = focused();
       var next = others[others.indexOf(file) + 1];
       settling.delete(key);
-      if (!replace) others = others.filter(function (x) { return keyOf(x) !== key; });
-      others.forEach(function (x) {
-        if (keyOf(x) !== key) return;
-        x.asks = false;
-        x.reason = got.reason;
-      });
+      others = got.others;
       recount();
       window.UIFeedback.success(replace && !got.looked_for ? got.reason : file.episodes > 1
         ? F.plural(file.episodes, 'episode') + ' of ' + fileName(file) + (replace ? ' will be replaced, each once its right one is in.' : ' are kept.')
