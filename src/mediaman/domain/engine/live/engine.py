@@ -298,6 +298,14 @@ class LiveEngine:
         )
 
     def retry(self, ref: str) -> str | None:
+        # The download client may be slow, so the old job is removed by the search that fetches
+        # the next one, before it does. Were this process to stop first, the watcher removes it.
+        removals: list[actions.Removal] = []
+        runner = self._parts.runner
+
+        def next_release(unit: Unit, replacing: frozenset[int]) -> None:
+            runner.retry_later(unit, replacing, first=removals[0] if removals else None)
+
         actions.retry(
             self._conn(),
             self._parts.mode,
@@ -305,7 +313,8 @@ class LiveEngine:
             now=self._clock(),
             client=self._client(),
             mapper=self._parts.mapper,
-            next_release=self._parts.runner.retry_later,
+            next_release=next_release,
+            later=removals.append,
         )
         # The next one is fetched in the background: it has no ref yet.
         return None

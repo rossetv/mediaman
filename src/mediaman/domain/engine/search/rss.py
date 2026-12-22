@@ -544,9 +544,10 @@ class RssLoop:
         free = free_bytes_for(conn, ctx.unit)
         aired = aired_ids(conn, ctx.unit, now)
         accepted: list[Candidate] = []
+        bad = failures.bad_uploads(conn, ctx.unit.kind, ctx.unit.title_id)
         for item, slot, _ in members:
             candidate = build_candidate(item, ctx, indexer_priority=slot.priority)
-            blocklisted = failures.is_blocked(conn, ctx, candidate)
+            blocklisted = failures.is_blocked(conn, ctx, candidate, bad)
             verdict = evaluate(candidate, ctx, blocklisted=blocklisted, free_bytes=free)
             if verdict.accepted and not holds_unaired(ctx.unit, candidate, aired):
                 accepted.append(candidate)

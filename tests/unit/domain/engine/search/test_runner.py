@@ -33,6 +33,7 @@ from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.search import runner as runner_module
 from mediaman.domain.engine.search import space
 from mediaman.domain.engine.search.runner import SearchRunner
+from mediaman.platform.db import get_db
 
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 ISO = NOW.isoformat()
@@ -304,7 +305,7 @@ def test_a_full_waiting_list_stops_the_walk_down_the_picks(world):
     runner = world.runner(world.slots(_Indexer(E01, E02)), grabber, **FAST)
     world.queue()
 
-    assert runner.run_next() == "unavailable"
+    assert runner.run_next() == "client_busy"
     assert [c.name for c, _, _ in grabber.calls] == [E01]
 
 
@@ -1103,30 +1104,65 @@ def test_another_copy_with_none_kept_to_take_asks_the_indexers_and_says_so(world
 
 
 BROKEN = "Example.Show.2015.S01E01.1080p.WEB-DL.H.264.AAC-GRP"
+SAME = "S01E01.1080p.WEB-DL.H.264.AAC-GRP"
+UNPLAYABLE = "the download holds no readable video"
 
 
 @pytest.mark.parametrize(
-    ("offered", "taken"),
+    ("blocked", "reason", "offered", "taken"),
     [
         # The same upload under another name; the same size of the next episode is its own.
-        (("S01E01.1080p.WEB-DL.H.264.AAC-GRP", "S01E02.1080p.WEB-DL.H.264.AAC-GRP"), [1]),
+        (BROKEN, UNPLAYABLE, (SAME, "S01E02.1080p.WEB-DL.H.264.AAC-GRP"), [1]),
         # Another group's, though it ranks below the same upload.
-        (("S01E01.1080p.WEB-DL.H.264.AAC-GRP", "S01E01.720p.HDTV.x264-OTHER"), [1]),
+        (BROKEN, UNPLAYABLE, (SAME, "S01E01.720p.HDTV.x264-OTHER"), [1]),
         # The group's own fix of it.
-        (("S01E01.REPACK.1080p.WEB-DL.H.264.AAC-GRP",), [0]),
+        (BROKEN, UNPLAYABLE, ("S01E01.REPACK.1080p.WEB-DL.H.264.AAC-GRP",), [0]),
+        # Articles gone or taken down says nothing against the content: a repost may work.
+        (BROKEN, "par FAILURE", (SAME,), [0]),
+        # The group's other releases of the episode.
+        (
+            "Example.Show.S01E01.1080p.WEB-DL.DV.H265-GRP",
+            UNPLAYABLE,
+            ("S01E01.1080p.WEB-DL.HDR.H265-GRP",),
+            [0],
+        ),
+        (BROKEN, UNPLAYABLE, ("S01E01.1080p.AMZN.WEB-DL.H.264.AAC-GRP",), [0]),
     ],
-    ids=["another-episode", "another-group", "repack"],
+    ids=["another-episode", "another-group", "repack", "missing-articles", "hdr", "source"],
 )
-def test_the_same_upload_as_a_failed_release_is_not_taken_again(world, offered, taken):
+def test_only_the_same_upload_of_unplayable_content_is_not_taken_again(
+    world, blocked, reason, offered, taken
+):
     names = [f"Example.Show.{name}" for name in offered]
     indexer = _Indexer(*names)
     grabber = _Grabber()
     runner = world.runner(world.slots(indexer), grabber, **FAST)
     state.add_blocklist(
-        world.conn, "tv", world.series, BROKEN, ISO, guid="gone", size_bytes=2 * 1024**3
-    )
+        world.conn, "tv", world.series, blocked, ISO, guid="gone", size_bytes=2 * 1024**3,
+        reason=reason,
+    )  # fmt: skip
     world.queue()
 
     runner.run_next()
 
     assert [c.name for c, _, _ in grabber.calls] == [names[i] for i in taken]
+
+
+def test_judging_reads_the_blocked_names_once_however_many_releases_it_judges(world):
+    indexer = _Indexer(*(f"Example.Show.S01E01.1080p.WEB-DL.x264-G{n}" for n in range(20)))
+    runner = world.runner(world.slots(indexer), _Grabber(), **FAST)
+    for n in range(10):
+        state.add_blocklist(
+            world.conn, "tv", world.series, f"{BROKEN}{n}", ISO, guid=f"gone-{n}",
+            size_bytes=2 * 1024**3, reason=UNPLAYABLE,
+        )  # fmt: skip
+    world.queue()
+    statements: list[str] = []
+    # The runner's own connection on this thread.
+    get_db().set_trace_callback(statements.append)
+
+    runner.run_next()
+
+    get_db().set_trace_callback(None)
+    read = [s for s in statements if s.startswith("SELECT release_title") and "blocklist" in s]
+    assert len(read) == 1

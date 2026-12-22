@@ -936,6 +936,28 @@ def test_with_no_indexer_answering_the_engine_cannot_tell_and_says_so(world):
     assert "No indexer answered" in problem
 
 
+def test_a_retry_in_the_live_engine_waits_for_nothing_from_the_download_client(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    live = LiveWorld(tmp_path)
+    try:
+        live.know_movie(FILM.tmdb_id, "The Glass Orchard", year=2024)
+        live.engine.add_title(FILM)
+        ref = _grabbed(live.engine, live, _film("first"))
+        live.offer(_film("second"))
+
+        live.engine.retry(ref)
+
+        assert ref in live.client.jobs
+        live.run_searches()
+        assert ref not in live.client.jobs
+        [item] = live.engine.queue()
+        assert item.release_name == _film("second").name
+    finally:
+        live.close()
+
+
 def test_a_press_in_the_live_engine_searches_at_once_on_the_search_pool(tmp_path, monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     live = LiveWorld(tmp_path, presses_at_once=True)

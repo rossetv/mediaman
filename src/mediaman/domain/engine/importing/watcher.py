@@ -60,14 +60,12 @@ from mediaman.domain.engine.clients.base import (
     JobStatus,
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.failures import NO_VIDEO, NOT_A_VIDEO, UNREAD_RUNTIME
 from mediaman.domain.engine.grab.grabber import ANIME_CATEGORY, MOVIE_CATEGORY, TV_CATEGORY
 from mediaman.domain.engine.importing import cleanup
 from mediaman.domain.engine.importing.run import (
     CANNOT_READ,
-    NO_VIDEO,
-    NOT_A_VIDEO,
     NOT_UNPACKED,
-    UNREAD_RUNTIME,
     ImportResult,
     Result,
     unfinished_titles,

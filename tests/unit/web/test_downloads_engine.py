@@ -194,7 +194,7 @@ def test_on_a_title_searched_for_says_how_its_try_for_another_copy_stands(
 
 @pytest.mark.parametrize(
     ("finished", "outcome", "said"),
-    [(None, None, "looking"), (NOW.isoformat(), "none_taken", "No other copy found yet")],
+    [(None, None, "looking"), (NOW.isoformat(), "none_taken", "No better copy was found")],
     ids=["still-searching", "none-found"],
 )
 def test_on_a_replacement_asked_for_again_has_a_row_though_nothing_is_missing(
@@ -218,7 +218,7 @@ def test_on_a_replacement_asked_for_again_has_a_row_though_nothing_is_missing(
 
     cards = [*([body["hero"]] if body["hero"] else []), *body["queue"]]
     assert [(c["title"], c["other_copy"], c["other_copy_hint"]) for c in cards] == [
-        ("Ember Coast", said, "The file you have is kept")
+        ("Ember Coast", said, "The file you have stays")
     ]
 
 

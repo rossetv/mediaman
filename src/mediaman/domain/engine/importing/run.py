@@ -50,6 +50,7 @@ from typing import Any
 from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.clients.base import DownloadClient, DownloadJob, JobStatus
 from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.failures import NO_VIDEO, NOT_A_VIDEO, UNREAD_RUNTIME
 from mediaman.domain.engine.importing import cleanup, disks, naming
 from mediaman.domain.engine.importing.sample import RuntimeReader, read_runtime
 from mediaman.domain.engine.importing.select import (
@@ -95,12 +96,6 @@ ROOT_MARKER = ".mediaman-root"
 #: How long after an import's last step the sweep still looks at the folders it wrote to.
 SWEEP_DAYS = 14
 
-#: Why a grab failed whose download holds no video, or only samples and extras.
-NO_VIDEO = "the download holds no video to import"
-#: Why a grab whose files are no video failed.
-NOT_A_VIDEO = "the download holds no readable video"
-#: Why a grab is held when nothing says whether its files are good.
-UNREAD_RUNTIME = "no file's runtime could be read"
 #: Why a grab is held whose download is still packed.
 NOT_UNPACKED = "NZBGet did not unpack this download"
 #: How the reason starts of a grab held because its download's folder could not be read.

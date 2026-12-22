@@ -37,7 +37,7 @@ class _Runner:
         self.pressed.append(unit)
         return 1
 
-    def retry_later(self, unit, replacing=frozenset()) -> None:
+    def retry_later(self, unit, replacing=frozenset(), *, first=None) -> None:
         self.pressed.append(unit)
 
 
