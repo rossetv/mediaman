@@ -18,6 +18,7 @@ from datetime import date, datetime, timedelta
 
 from mediaman.domain.engine.api import (
     CLIENT_PAUSED,
+    DELETED_BY_HAND,
     EVENTS_KEPT,
     INDEXER_DOWN,
     STOPPED,
@@ -605,6 +606,12 @@ class FakeEngine:
 
     def carry_over(self) -> None:
         """The fake keeps no row by another app's id."""
+
+    def delete_in_client(self, ref: str) -> None:
+        """The download's job deleted by hand in the download client."""
+        grab = self._download(ref)
+        del self._grabs[ref]
+        self._emit(EventKind.CANCELLED, grab, reason=DELETED_BY_HAND)
 
     def cancel(self, ref: str) -> None:
         grab = self._stoppable(ref)

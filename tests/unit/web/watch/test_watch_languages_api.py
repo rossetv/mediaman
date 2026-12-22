@@ -9,14 +9,17 @@ from datetime import UTC, datetime, timedelta
 import defusedxml.ElementTree as ET
 import pytest
 
-from mediaman.domain.engine import current
+from mediaman.domain.downloads import titles
+from mediaman.domain.engine import current, news_server
 from mediaman.domain.engine.api import (
     DailyLimitUsed,
     EngineError,
+    EngineUnavailable,
     EpisodeRef,
     Evicted,
     GrabRefused,
     NamesNoEpisode,
+    PickNotServed,
     ReleaseGone,
 )
 from mediaman.domain.engine.fake import FakeEngine
@@ -571,6 +574,54 @@ def test_a_copy_the_engine_does_not_take_is_not_kept(alice, engine, monkeypatch,
     if refusal in (GrabRefused, EngineError):
         # What the search found is kept, so the same copy can be tried again.
         assert _ask(alice).status_code == 200
+
+
+def test_a_picked_copy_the_indexer_did_not_hand_over_says_why_and_is_kept(
+    alice, engine, monkeypatch
+):
+    def refuse(*args, **kwargs):
+        raise PickNotServed("Indexer did not hand over that copy.")
+
+    grab = engine.grab
+    _search(alice)
+    monkeypatch.setattr(engine, "grab", refuse)
+
+    said = _ask(alice).json()
+
+    assert said["message"] == "Indexer did not hand over that copy. Nothing was asked for."
+    monkeypatch.setattr(engine, "grab", grab)
+    assert _ask(alice).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("role", "said"),
+    [
+        ("admin", "NZBGet gets nothing from its news server"),
+        ("viewer", "An admin has to look at the downloads first"),
+    ],
+)
+def test_a_copy_asked_while_the_news_server_gives_nothing_says_so(
+    alice, engine, conn, monkeypatch, role, said
+):
+    def refuse(*args, **kwargs):
+        raise EngineUnavailable(news_server.PROBLEM)
+
+    _search(alice)
+    monkeypatch.setattr(engine, "grab", refuse)
+    conn.execute("UPDATE admin_users SET role = ? WHERE username = 'alice'", (role,))
+    conn.commit()
+
+    message = _ask(alice).json()["message"]
+
+    assert message.startswith(said) and "Nothing was asked for" in message
+
+
+def test_asking_for_a_copy_makes_the_downloads_list_anew(alice):
+    _search(alice)
+    before = titles.built_generation()
+
+    assert _ask(alice).status_code == 200
+    assert titles.built_generation() > before
 
 
 def test_a_picked_pack_whose_videos_name_no_episode_says_so(alice, engine, monkeypatch):

@@ -33,6 +33,7 @@ import sqlite3
 from collections.abc import Callable
 
 from mediaman.domain.engine import state
+from mediaman.domain.engine.api import DELETED_BY_HAND as DELETED_BY_HAND
 from mediaman.domain.engine.decide.rank import merge_twins, name_key
 from mediaman.domain.engine.decide.search_state import enqueue
 from mediaman.domain.engine.decide.types import Candidate, TitleContext, Unit
@@ -44,8 +45,6 @@ logger = logging.getLogger(__name__)
 
 #: Grabs the next release for a season or movie whose download failed.
 NextRelease = Callable[[Unit], object]
-
-DELETED_BY_HAND = "the download was deleted in the download client"
 
 #: Why a grab failed whose download holds no video, or only samples and extras.
 NO_VIDEO = "the download holds no video to import"
