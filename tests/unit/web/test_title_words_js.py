@@ -274,3 +274,28 @@ def test_a_title_the_library_cannot_play_says_why_and_promises_nothing() -> None
     )
     assert lines[0]["text"].startswith("Can’t reach Plex")
     assert lines[1] is None
+
+
+def _coming(number: int, state: str = "queued", **part) -> dict:
+    """A season of which nothing is here yet, on its way."""
+    base = TITLES["ttl_mixed"]["now"]["seasons"][4]
+    return {**base, "number": number, "part": {**base["part"], "state": state, **part}}
+
+
+def test_a_season_comes_first_only_where_more_follow_it_and_specials_never_does() -> None:
+    assert "comes first" not in _line("ttl_none_show", seasons=[_coming(2)])
+    assert "comes first" not in _line("ttl_none_show", seasons=[_coming(0), _coming(1)])
+    assert "Season 1 comes first." in _line("ttl_none_show", seasons=[_coming(1), _coming(2)])
+
+
+def test_a_season_with_one_episode_downloading_says_that_it_is_one() -> None:
+    season = _coming(4, "downloading", percent=71, minutes=4)
+    one = {**season, "coming": [{"n": 3, "percent": 71}]}
+    now = TITLES["ttl_mixed"]["now"]
+    alone, whole = _ask(
+        ["season", one, False, now], ["season", {**season, "coming": []}, False, now]
+    )
+    assert alone["text"] == "Episode 3 · 71% · 4 min left"
+    assert whole["text"] == "71% · 4 min left"
+    held = now["seasons"][2]
+    assert "episode 3, 71%" in _line("ttl_mixed", seasons=[held, one])

@@ -113,6 +113,14 @@ function setUp(name, { admin = false, facts = null } = {}) {
     press: (n) => host.querySelector('#sl-' + n).querySelector('.tl-get'),
     click: (node) => click(document, node),
     key: (node, key) => fire(document, node, 'keydown', { key }),
+    /* The row and words of what has the focus, or null where a browser would drop it to the page. */
+    focused() {
+      const n = document.activeElement;
+      const takes = n.isConnected && !n.closest('[hidden]') && (n.tagName === 'BUTTON' || n.hasAttribute('tabindex'));
+      if (!takes) return null;
+      const li = n.closest('.sl__s');
+      return [li && (li.id || 'run ' + li.getAttribute('data-run')), n.getAttribute('role') === 'switch' ? n.getAttribute('aria-label') : n.textContent];
+    },
     type(value) {
       const input = host.querySelector('input');
       input.value = value;
@@ -215,6 +223,79 @@ const scenarios = {
     return { busy, sent, wasSaid, refused, back, offered, again, final: [t.said(1), t.press(1)] };
   },
 
+  /* A press that takes away what was pressed, accepted or refused, leaves the focus in the list. */
+  async keepFocus() {
+    const t = setUp('ttl_mixed');
+    const press = async (button, seasons, answer) => {
+      button.focus();
+      t.click(button);
+      seasons.forEach((s) => Object.assign(s, { status: 'asked', asked: true, askable: false, part: { state: 'searching', looking: true } }));
+      const call = t.calls.ask[t.calls.ask.length - 1];
+      if (answer) call.reject(answer);
+      else call.resolve({ ok: true });
+      await t.settle();
+      return t.focused();
+    };
+    const accepted = await press(t.press(1), [t.season(1)]);
+    const refused = await press(t.press(15), [], { text: 'No.' });
+    const some = setUp('ttl_mixed');
+    some.click(some.host.querySelector('.tl-rest'));
+    some.host.querySelector('.tl-rest').focus();
+    [some.season(1), some.season(15)].forEach((s) => Object.assign(s, { status: 'asked', asked: true, askable: false, part: { state: 'searching' } }));
+    some.calls.ask[0].resolve({ ok: true });
+    await some.settle();
+    const many = setUp('ttl_many');
+    const get = many.host.querySelector('[data-run="13"]').querySelector('.tl-get');
+    get.focus();
+    many.click(get);
+    many.state.now.seasons.filter((s) => s.number >= 13 && s.number <= 22).forEach((s) => Object.assign(s, { status: 'asked', asked: true, askable: false, part: { state: 'searching' } }));
+    many.calls.ask[0].resolve({ ok: true });
+    await many.settle();
+    return { accepted, refused, rest: some.focused(), run: many.focused() };
+  },
+
+  /* A switch pressed off: its episodes say so while the Undo is up, and Undo, which goes with its
+     toast, leaves the focus on the switch. */
+  async undo() {
+    const t = setUp('ttl_mixed', { admin: true, facts: FACTS });
+    await t.open(3, answer([held(1)], [miss(2), miss(3)]));
+    const off = async (tog) => {
+      t.click(tog);
+      const said = t.episodes(3).filter((e) => !e.here).map((e) => e.said);
+      t.document.activeElement = t.document.body;
+      t.calls.later[t.calls.later.length - 1].undo();
+      await t.settle();
+      return { said, focused: t.focused() };
+    };
+    const season = await off(t.row(3).querySelector('.st__f'));
+    const episode = await off(t.row(3).querySelector('.ep-miss .tog'));
+    return { season, episode };
+  },
+
+  /* The seasons of a show the library does not hold count their episodes, with their year. */
+  async away() {
+    const t = setUp('ttl_none_show');
+    t.state.d.more_seasons[0].air_date = '2024-03-01';
+    t.draw();
+    return [t.said(1), t.said(2)];
+  },
+
+  /* An episode found by number in a season nothing of which is here is shown at once. */
+  async findAway() {
+    const t = setUp('ttl_many');
+    t.type('250');
+    t.click(t.host.querySelector('.sl-found').querySelector('.sl__open'));
+    await t.wait(300);
+    const row = t.row(13).querySelector('[data-k="m10"]');
+    return {
+      row: row && row.textContent,
+      open: row && t.row(13).querySelector('.sl-fold').classList.contains('is-open'),
+      scrolled: !!row && t.document.scrolled === row,
+      focused: !!row && t.document.activeElement === row && row.hasAttribute('tabindex'),
+      asked: t.calls.get.map((c) => c.url),
+    };
+  },
+
   /* "Get the other N" names its seasons; a whole show nobody follows yet names none. */
   async all() {
     const some = setUp('ttl_mixed');
@@ -226,8 +307,10 @@ const scenarios = {
     none.state.now.seasons.forEach((s) => Object.assign(s, { status: 'not_asked', asked: false, askable: true, have: 0, part: null }));
     none.draw();
     const whole = none.host.querySelector('.tl-rest');
+    const times = none.host.querySelectorAll('button').filter((b) => !b.hidden && b.textContent === 'Get all 60').length;
     none.click(whole);
     return {
+      times,
       some: { words: rest.textContent, sent: some.calls.ask[0].numbers },
       none: { words: whole.textContent, sent: none.calls.ask[0].numbers },
     };
@@ -296,6 +379,22 @@ const scenarios = {
     t.calls.later[0].resolve({ ok: true });
     await t.settle();
     return { before, after: t.calls.post.map((c) => c.body), on: tog().getAttribute('aria-checked') };
+  },
+
+  /* Look now on a season a copy of which is already on its way. */
+  async lookComing() {
+    const t = setUp('ttl_mixed', { admin: true, facts: FACTS });
+    t.season(3).part = Object.assign({}, t.season(3).part, { state: 'downloading', percent: 71, minutes: 4 });
+    await t.open(3, answer([held(1)], [miss(2)]));
+    const said = () => { const p = t.row(3).querySelector('.st__said'); return p ? p.textContent : ''; };
+    t.click(t.row(3).querySelector('.st__acts').children[0]);
+    const atOnce = said();
+    t.calls.post[0].resolve({ searching: false });
+    await t.settle();
+    const after = said();
+    t.season(3).part = null;
+    t.draw();
+    return { atOnce, sent: t.calls.post.length, after, landed: said() };
   },
 
   /* What an admin can do to a season, and what Look now comes to. */

@@ -187,6 +187,7 @@
       var d = page.data();
       var now = page.now();
       stand = window.MM.title.words.stand(d, now, page.admin);
+      var pressedUnder = under.contains(document.activeElement);
       // Said until the title stands otherwise than when it was pressed.
       if (refused && refused.mode !== stand.mode) refused = null;
       drawButton();
@@ -195,6 +196,8 @@
       if (held) attr(more, 'aria-label', 'More for ' + d.title);
       askSize(d);
       drawUnder(d, now);
+      // What was pressed under the button went with its words.
+      if (pressedUnder && !under.contains(document.activeElement)) button.focus({ preventScroll: true });
     }
 
     return { button: button, more: more, under: under, draw: draw };

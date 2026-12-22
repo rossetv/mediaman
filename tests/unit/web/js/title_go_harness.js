@@ -86,6 +86,17 @@ const face = (b) => ({
 });
 
 const SCENARIOS = {
+  /* "Try again" goes as it is pressed: the focus goes to the button above it. */
+  async retryFocus() {
+    const w = paged('ttl_none', false);
+    click(w.document, w.go.button);
+    w.state.reject({ text: 'No.' });
+    await settle();
+    const retry = w.go.under.querySelector('.ttl__retry');
+    retry.focus();
+    click(w.document, retry);
+    return { asked: w.state.asked.length, onButton: w.document.activeElement === w.go.button };
+  },
   async paces() {
     const out = {};
     for (const name of ['ttl_coming', 'ttl_lost', 'ttl_soon_asked', 'ttl_here', 'ttl_none', 'ttl_off', 'ttl_mixed']) {

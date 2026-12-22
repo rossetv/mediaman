@@ -122,3 +122,7 @@ def test_an_admin_is_told_what_a_film_would_take_asked_for_once() -> None:
     assert out["urls"] == ["/api/watch/admin/title/tmdb-movie-501/size"]
     assert out["viewer"] == 0
     assert out["line"] == "Usually 7 to 20 GB. 410 GB is free."
+
+
+def test_try_again_leaves_the_focus_on_the_button_above_it() -> None:
+    assert _run("retryFocus") == {"asked": 2, "onButton": True}

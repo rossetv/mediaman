@@ -61,6 +61,35 @@ def test_only_a_whole_show_nobody_follows_yet_is_asked_for_without_season_number
     out = _run("all")
     assert out["some"] == {"words": "Get the other 2", "sent": [1, 15]}
     assert out["none"] == {"words": "Get all 60", "sent": None}
+    assert out["times"] == 1
+
+
+def test_a_press_that_takes_its_button_away_leaves_the_focus_in_the_list():
+    out = _run("keepFocus")
+    assert out["accepted"][0] == "sl-1"
+    assert out["refused"] == ["sl-15", "Try again"]
+    assert out["rest"][0] == "sl-1"
+    assert out["run"][0] == "run 13"
+
+
+def test_a_switch_off_is_said_by_its_episodes_at_once_and_undo_gives_the_switch_the_focus():
+    out = _run("undo")
+    assert out["season"] == {
+        "said": ["Not fetched", "Not fetched"],
+        "focused": ["sl-3", "Fetch Season 3"],
+    }
+    assert out["episode"]["focused"] == ["sl-3", "Fetch episode 2"]
+
+
+def test_a_season_of_a_show_that_is_not_here_counts_its_episodes():
+    assert _run("away") == ["8 episodes · 2024", "8 episodes"]
+
+
+def test_an_episode_found_in_a_season_that_is_not_here_is_shown_at_once():
+    out = _run("findAway")
+    assert out["row"] and "Episode 250" in out["row"]
+    assert (out["open"], out["scrolled"], out["focused"]) == (True, True, True)
+    assert out["asked"] == []
 
 
 def test_an_opened_season_lists_missing_episodes_in_their_place_and_no_switch_for_a_viewer():
@@ -118,6 +147,17 @@ def test_an_admin_looks_now_keeps_and_deletes_a_season_and_a_kept_one_offers_no_
     assert out["keep"] == [["4403", "Harbour Lights", None, 3]]
     assert out["remove"] == [["1234", "Harbour Lights", [{"id": "4403", "number": 3}]]]
     assert out["kept"] == ["Look now", "Kept"]
+
+
+def test_look_now_on_a_downloading_season_says_at_once_that_it_is_downloading():
+    assert _run("lookComing") == {
+        "atOnce": "It’s already downloading.",
+        # The episodes still missing are searched for all the same.
+        "sent": 1,
+        "after": "It’s already downloading.",
+        # The copy landed: no longer said to be on its way.
+        "landed": "Nothing is missing.",
+    }
 
 
 def test_find_takes_a_number_or_a_name_and_drops_an_answer_to_what_is_no_longer_typed():

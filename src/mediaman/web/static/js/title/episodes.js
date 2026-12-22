@@ -15,7 +15,7 @@
   var looking = {};    // by season number: true while Look now is on its way, else whether it searched
 
   function page() { return MM.title.page; }
-  function el() { return MM.dom.el.apply(null, arguments); }
+  var el = MM.dom.el;
   function core() { return window.MMWatch.core; }
   function kit() { return MM.title.seasons; }
 
@@ -377,8 +377,9 @@
     var title = li.querySelector('b');
     kit().text(title, m.title || 'No name yet');
     title.classList.toggle('is-un', !m.title);
-    // Just switched off, it says so before the server does.
-    var state = on === false ? 'stopped' : m.state;
+    // Just switched off, by itself or with its season, it says so before the server does.
+    var whole = fetching[String(s.number)];
+    var state = on === false || (whole && !whole.on && m.state === 'looking') ? 'stopped' : m.state;
     kit().text(li.querySelector('small'), MM.title.words.episode({ number: m.number, title: m.title, day: m.day, state: state }, s.now || {}, page().now()));
     var tog = li.querySelector('.tog');
     // Of a season that is not fetched there is nothing to switch.
@@ -443,6 +444,8 @@
       at(s.number).sig = null;
       page().refresh();
       kit().redraw();
+      // The toast takes its Undo with it: the focus goes back to the switch, not to the title's top.
+      if (mine === loaded) kit().focus(s.number, episode === null ? '.st__f .tog' : '[data-episode="' + episode + '"] .tog');
     }
     function refused(err) {
       if (mine !== loaded) return;
