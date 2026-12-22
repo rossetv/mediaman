@@ -11,7 +11,13 @@ import threading
 import time
 
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable, QueueStatus
+from mediaman.domain.engine.api import (
+    NO_ROOM,
+    Engine,
+    EngineError,
+    EngineUnavailable,
+    QueueStatus,
+)
 from mediaman.domain.library.activity import history
 from mediaman.domain.library.activity.sampler import LIVE_EVERY, SAMPLER, Reading, Sampler
 from mediaman.platform.db import is_scan_running
@@ -32,25 +38,37 @@ _engine_read: tuple[object, float, list[dict[str, object]], dict[str, int]] | No
 _engine_error = ""
 
 
-def _read_engine(engine: Engine) -> tuple[list[dict[str, object]], dict[str, int]]:
-    """The care lines and searches counted by what is searched for, movies and shows."""
+def _read_engine(
+    conn: sqlite3.Connection, engine: Engine
+) -> tuple[list[dict[str, object]], dict[str, int]]:
+    """The care lines and searches counted by what is searched for, movies and shows. A download
+    that waits for room on its way (domain.downloads.space) needs nobody."""
+    from mediaman.domain.downloads.space import NO_ROOM_WORDS, Space
+    from mediaman.domain.engine.failures import held_problems
+
+    # The queue says which held downloads need someone, so health's line for each is left out.
+    held = set(held_problems(conn))
     care: list[dict[str, object]] = [
-        {"line": p, "needs_you": True} for p in engine.health().problems
+        {"line": p, "needs_you": True} for p in engine.health().problems if p not in held
     ]
+    space = Space(conn, engine)
     searching: dict[str, set[int]] = {}
     for item in engine.queue():
         if item.status is QueueStatus.SEARCHING:
             kind = "movies" if item.key.kind == "movie" else "shows"
             searching.setdefault(kind, set()).add(item.key.tmdb_id)
         elif item.status is QueueStatus.NEEDS_ATTENTION:
-            said = f"{item.title} needs attention" + (
-                f": {item.attention}" if item.attention else ""
-            )
+            why = item.attention
+            if why == NO_ROOM:
+                if space.waits(item.key, item.title, item.ref):
+                    continue
+                why = NO_ROOM_WORDS
+            said = f"{item.title} needs attention" + (f": {why}" if why else "")
             care.append({"line": said, "needs_you": True})
     return care, {k: len(v) for k, v in sorted(searching.items())}
 
 
-def _engine_work(work: dict[str, object]) -> None:
+def _engine_work(conn: sqlite3.Connection, work: dict[str, object]) -> None:
     """Fill *work*'s care lines and searches from the engine.
 
     The searches are counted by what is searched for, movies and shows. While the engine
@@ -67,7 +85,7 @@ def _engine_work(work: dict[str, object]) -> None:
             held = _engine_read
             if held is None or held[0] is not engine or now - held[1] >= _ENGINE_READ_EVERY:
                 try:
-                    read = _read_engine(engine)
+                    read = _read_engine(conn, engine)
                 except EngineUnavailable:
                     raise
                 except EngineError as exc:
@@ -90,7 +108,7 @@ def _work(conn: sqlite3.Connection) -> dict[str, object]:
     """What mediaman itself is busy with, from the engine and its own tables."""
     work: dict[str, object] = {"searching": {}, "scanning": False, "ai": None, "care": []}
     try:
-        _engine_work(work)
+        _engine_work(conn, work)
         work["scanning"] = is_scan_running(conn)
         row = conn.execute(
             "SELECT status, started_at FROM user_ai_runs ORDER BY id DESC LIMIT 1"

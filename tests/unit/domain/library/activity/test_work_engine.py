@@ -9,8 +9,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from mediaman.domain.engine import current
-from mediaman.domain.engine.api import EngineError, EpisodeRef, Release, TitleKey
+from mediaman.domain.downloads.space import NO_ROOM_WORDS
+from mediaman.domain.engine import current, failures
+from mediaman.domain.engine.api import EngineError, EpisodeRef, Health, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library import activity
 from mediaman.domain.library.activity import _work
@@ -86,6 +87,30 @@ def test_what_the_engine_cannot_do_and_a_stuck_download_are_for_an_admin(conn, f
     assert any("timed out" in line for line in lines)
     assert any("Salt Road needs attention" in line and "no space" in line for line in lines)
     assert all(c["needs_you"] for c in work["care"])
+
+
+def test_a_download_waiting_for_room_that_is_on_its_way_needs_nobody(conn, fake, monkeypatch):
+    for key, name in ((SHOW, "Salt.Road.S01E01"), (FILM, "Paper.Lanterns")):
+        fake.add_title(key)
+        episodes = (EpisodeRef(1, 1),) if key == SHOW else ()
+        release = Release(
+            key, name, 1, "Indexer A", name, "WEBDL-1080p", 1_000, 2, episodes=episodes
+        )
+        fake.offer(release)
+        fake.hold(fake.grab(release), "no_room: 9 bytes needed, 1 free")
+    conn.execute(
+        "INSERT INTO eviction_notices (disk_key, kind, for_title, for_key, updated_at)"
+        " VALUES ('/media', 'waiting', 'Salt Road', 'tv:601', '2026-03-10')"
+    )
+    conn.commit()
+    # A running engine also names each held download among its problems.
+    held = ("Salt.Road.S01E01 is held: The library disk is full",)
+    monkeypatch.setattr(failures, "held_problems", lambda conn: held)
+    monkeypatch.setattr(fake, "health", lambda: Health(held))
+
+    lines = [c["line"] for c in _work(conn)["care"]]
+
+    assert lines == [f"Paper Lanterns needs attention: {NO_ROOM_WORDS}"]
 
 
 def _count_reads(fake, monkeypatch):
