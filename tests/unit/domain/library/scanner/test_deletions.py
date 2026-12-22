@@ -1914,7 +1914,7 @@ class TestTrackedFiles:
         assert not (root / "Movie.mkv").exists()
         assert (root / "Movie.en.srt").exists()
 
-    def test_a_tracked_file_another_item_also_tracks_stays_and_the_item_closes_without_it(
+    def test_a_tracked_file_another_item_also_tracks_stays_and_the_item_waits(
         self, conn, tmp_path, monkeypatch
     ):
         root = self._root(tmp_path, monkeypatch, "movies")
@@ -1928,9 +1928,10 @@ class TestTrackedFiles:
         result = DeletionExecutor(conn=conn).execute()
 
         assert (root / "Movie" / "Movie.mkv").exists()
-        assert result == {"deleted": 1, "reclaimed_bytes": 0}
-        assert self._status(conn, "m1") is None
-        assert _audits(conn, "m1") == ["deleted"]
+        assert result == {"deleted": 0, "reclaimed_bytes": 0}
+        assert self._status(conn, "m1") == ("scheduled_deletion", "pending")
+        assert _audits(conn, "m1") == ["delete_refused"]
+        assert self._deleted_media(conn) == []
 
     def test_a_file_that_cannot_be_removed_leaves_the_item_pending_with_the_bytes_freed(
         self, conn, tmp_path, monkeypatch

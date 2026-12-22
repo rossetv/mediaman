@@ -628,6 +628,24 @@ def fetch_tracked_paths_in_folders(
     }
 
 
+def fetch_ids_without_own_files(conn: sqlite3.Connection) -> set[str]:
+    """Return the ids of the media items whose every tracked file another item tracks too."""
+    # rationale: only the fixed _ENTRY_PATH expression is interpolated
+    rows = conn.execute(  # nosec B608
+        f"SELECT mi.id AS id, {_ENTRY_PATH} AS path FROM media_items mi, json_each("
+        "  CASE WHEN json_valid(mi.tracked_files) THEN mi.tracked_files ELSE '[]' END) j "
+        "WHERE mi.tracked_files IS NOT NULL"
+    ).fetchall()
+    files: dict[str, set[str]] = {}
+    users: dict[str, set[str]] = {}
+    for row in rows:
+        if isinstance(row["path"], str) and row["path"]:
+            path = os.path.normpath(row["path"])
+            files.setdefault(row["id"], set()).add(path)
+            users.setdefault(path, set()).add(row["id"])
+    return {item for item, own in files.items() if all(len(users[path]) > 1 for path in own)}
+
+
 def is_latest_audit(conn: sqlite3.Connection, media_item_id: str, action: str, detail: str) -> bool:
     """Return True if the newest audit entry for *media_item_id* is *action* with *detail*."""
     row = conn.execute(

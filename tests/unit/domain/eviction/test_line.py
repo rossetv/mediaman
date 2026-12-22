@@ -564,6 +564,21 @@ def test_a_title_whose_files_are_hardlinked_elsewhere_is_not_reclaimable(conn, r
     assert status["single"] == ("reclaimable", None)
 
 
+def test_a_title_whose_every_file_another_item_tracks_is_not_reclaimable(conn, root):
+    files = {"twin": ["a.mkv"], "other": ["a.mkv"], "part": ["a.mkv", "own.mkv"]}
+    for key, names in files.items():
+        _movie(conn, root, key)
+        conn.execute(
+            "UPDATE media_items SET tracked_files = ? WHERE id = ?",
+            (json.dumps([{"path": f"{root}/{name}"} for name in names]), key),
+        )
+
+    status = _status(conn)
+
+    assert status["twin"] == status["other"] == ("not_reclaimable", "shared_file")
+    assert status["part"] == ("reclaimable", None)
+
+
 def test_reclaimable_is_not_capped_by_what_todays_limit_still_lets_go(conn, root):
     for n, key in enumerate(("first", "second", "third")):
         _movie(conn, root, key, added=300 - n, size=30 * GB)

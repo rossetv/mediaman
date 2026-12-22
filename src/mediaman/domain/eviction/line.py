@@ -34,6 +34,9 @@ from mediaman.domain.library.scanner.repository._protection import (
 )
 from mediaman.domain.library.scanner.repository.media_items import read_history_unread
 from mediaman.domain.library.scanner.repository.rekeyed import is_kept_under_another_key
+from mediaman.domain.library.scanner.repository.scheduled_actions import (
+    fetch_ids_without_own_files,
+)
 from mediaman.domain.library.scanner.repository.settings import read_delete_allowed_roots_setting
 from mediaman.domain.media_actions.swap import UNDER_WAY
 from mediaman.platform.storage.deletion import paths_deletable
@@ -58,7 +61,8 @@ class Candidate:
     titles that can come back are evicted), kept, playing, downloading, arrived_today,
     unreadable, outside_folders or not_reclaimable. ``reason`` is the copy check's reason
     (none_found, hand_picked, not_tracked, error) for not_reclaimable, hardlinked
-    for a title whose files have other links (removing it frees no space), or later_season_stays for a
+    for a title whose files have other links (removing it frees no space), shared_file for one whose
+    every file another item tracks (none would be removed), or later_season_stays for a
     season whose show has a later season that cannot go; queue_unreadable when what
     downloads could not be read; else None.
     ``untouched_at`` is the title's own last touch, None when its dates cannot be read.
@@ -423,6 +427,7 @@ def line_for(
         if disk.trusted
         else {}
     )
+    shared = fetch_ids_without_own_files(conn)
     checks = _copy_checks(conn, now)
     hand_picked = hand_picked_ids(conn) if cfg.evict_only_recoverable else set()
 
@@ -450,6 +455,8 @@ def line_for(
             return "unreadable", None
         if linked.get(r["id"]):
             return "not_reclaimable", "hardlinked"
+        if r["id"] in shared:
+            return "not_reclaimable", "shared_file"
         if not cfg.evict_only_recoverable:
             return "reclaimable", None
         if r["id"] in hand_picked:

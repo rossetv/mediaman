@@ -426,6 +426,7 @@ def _within(path: str, folder: str) -> bool:
 
 
 _ALL_SHARED = "every file of it also holds episodes of another season, which stays"
+_USED_ELSEWHERE = "another title uses its files, so they stay"
 
 
 class EngineItem(NamedTuple):
@@ -1544,7 +1545,8 @@ class DeletionExecutor:
         then have the engine forget each movie or season whose files all went.
 
         Every path to go is checked first. A file that also holds an episode of a season that
-        stays is kept, and does not hold its row back. One that fails to go keeps its title in
+        stays, or that another title uses, is kept and does not hold its row back, unless that
+        is every file of the row, which is then refused. One that fails to go keeps its title in
         the engine, and its row pending, so the next pass removes it and forgets the title then.
         None, the rows left pending and History told why, when the removal must wait or is
         refused; a title the engine does not hold has only Plex's files removed.
@@ -1560,11 +1562,6 @@ class DeletionExecutor:
             self._wait_for_engine(row, closing, f"the download engine could not be asked ({exc})")
             return None
         plex = {_norm(path) for done in closing for path in tracked_paths(done) or []}
-        for done in closing:
-            own = {_norm(path) for path in tracked_paths(done) or []}
-            if own and own <= found.shared:
-                self._refuse(row, closing, _ALL_SHARED)
-                return None
         extra = {
             _norm(f.path): f
             for target in found.targets
@@ -1578,6 +1575,12 @@ class DeletionExecutor:
         )
         protected = protected | found.kept | beside
         staying = {_norm(path) for path in protected}
+        # Removing nothing is no deletion: the title is neither booked nor forgotten.
+        for done in closing:
+            own = {_norm(path) for path in tracked_paths(done) or []}
+            if own and own <= staying:
+                self._refuse(row, closing, _ALL_SHARED if own <= found.shared else _USED_ELSEWHERE)
+                return None
         for path in sorted((plex | set(extra)) - staying):
             if (refusal := why_not_deletable(path, allowed_roots)) is not None:
                 self._refuse(row, closing, refusal)
@@ -1599,8 +1602,8 @@ class DeletionExecutor:
             return None
         failed = {_norm(path) for path, _ in result.failed}
         tried = {_norm(entry["path"]) for entry in entries}
-        # A file of the row another item tracks stays; the title is still forgotten and the row
-        # done, since that file is protected whatever the engine holds.
+        # Some file of the row another item tracks stays; the title is still forgotten and the
+        # row done, since that file is protected whatever the engine holds.
         kept_back = plex & {_norm(path) for path in result.skipped_protected}
         late: list[MediaFile] = []
         held: list[str] = []

@@ -545,3 +545,32 @@ def test_a_folder_where_a_file_should_be_stops_the_removal_before_anything_is_fo
 
     assert odd.is_dir()
     assert engine.files_of(FILM) != ()
+
+
+@pytest.mark.parametrize("kind", ["film", "season"])
+def test_a_title_whose_every_file_another_item_tracks_is_refused_and_stays_in_the_engine(
+    conn, root, monkeypatch, kind
+):
+    engine = _engine(root)
+    if kind == "film":
+        key, paths, season, ids = FILM, _film(engine), None, {}
+    else:
+        key, paths, season, ids = SHOW, _season(engine), 1, {"tmdb_id": 701, "tvdb_id": 9701}
+    _switch_on(monkeypatch, engine)
+    # Stored elsewhere: an item at the same path already holds the removal back.
+    elsewhere = str(root / "Elsewhere")
+    insert_media_item(conn, id="other", title="other", plex_rating_key="other", file_path=elsewhere)
+    conn.execute(
+        "UPDATE media_items SET tracked_files = ? WHERE id = 'other'",
+        (json.dumps([{"path": p, "size": 100} for p in paths]),),
+    )
+    action_id = _row(conn, "due", paths, season=season, **ids)
+
+    assert _run(conn, action_id) == {"deleted": 0, "reclaimed_bytes": 0}
+
+    assert all(os.path.exists(p) for p in paths)
+    assert not engine.states([key])[key].evicted
+    assert [f.path for f in engine.files_of(key)] == paths
+    assert _evicted(conn) == []
+    assert conn.execute("SELECT COUNT(*) FROM deleted_media").fetchone()[0] == 0
+    assert any("another title uses its files" in d for d in _audits(conn, "delete_refused"))
