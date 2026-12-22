@@ -200,6 +200,9 @@ _ADDED_COLUMNS = (
     ("taste_portraits", "made_by", "TEXT"),
     ("admin_users", "taste_invite_seen_at", "TEXT"),
     ("admin_users", "taste_invite_later_until", "TEXT"),
+    ("engine_indexers", "expires_on", "TEXT"),
+    # The nearest of the 30, 14 and 7 day marks mailed, or passed when the date was typed.
+    ("engine_indexers", "expiry_notice", "INTEGER"),
 )
 
 # Not in SCHEMA, which runs before an older table has these columns.

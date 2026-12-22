@@ -1,0 +1,213 @@
+"""The mail that warns admins before an indexer expires: each mark once per indexer and date."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime, timedelta
+
+import pytest
+
+from mediaman.domain.engine import config_store
+from mediaman.domain.mail import indexer_expiry
+from mediaman.domain.mail.sending import MailTransportError
+from mediaman.platform.db import init_db
+from tests.helpers.factories import insert_settings
+
+KEY = "test-secret-key-0123456789abcdef0123456789abcdef"
+EXPIRES = date(2028, 1, 3)
+
+
+class _Mailer:
+    def __init__(self) -> None:
+        self.sent: list[dict[str, str]] = []
+        self.down = False
+
+    def send(self, *, to: str, subject: str, html: str, unsubscribe_url: str | None = None) -> None:
+        if self.down:
+            raise MailTransportError("down")
+        self.sent.append({"to": to, "subject": subject, "html": html})
+
+
+@pytest.fixture(autouse=True)
+def _engine_on(monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+
+
+@pytest.fixture
+def conn(db_path):
+    connection = init_db(str(db_path))
+    connection.executemany(
+        "INSERT INTO admin_users (username, password_hash, created_at, role, email)"
+        " VALUES (?, 'x', '2026-01-01', ?, ?)",
+        [
+            ("amy", "admin", "amy@example.test"),
+            ("dan", "admin", None),
+            ("bob", "viewer", "bob@example.test"),
+        ],
+    )
+    insert_settings(connection, base_url="https://media.example.test/")
+    return connection
+
+
+@pytest.fixture
+def mailer(monkeypatch):
+    fake = _Mailer()
+    monkeypatch.setattr(indexer_expiry, "load_mailer", lambda conn, key, **kw: fake)
+    return fake
+
+
+def _before(days: int) -> date:
+    return EXPIRES - timedelta(days=days)
+
+
+def _indexer(conn, name="Example", *, expires=EXPIRES, typed=None, **options) -> int:
+    indexer_id = config_store.add_indexer(
+        conn,
+        KEY,
+        name=name,
+        base_url="https://idx.example",
+        api_key="k",
+        now="2026-01-01T00:00:00+00:00",
+        **options,
+    )
+    config_store.set_indexer_expiry(conn, indexer_id, expires, typed or _before(200))
+    return indexer_id
+
+
+def _check(conn, today: date) -> int:
+    return indexer_expiry.mail_expiring_indexers(conn, KEY, today=today)
+
+
+def test_each_mark_is_mailed_once_and_not_again_after_a_restart(conn, db_path, mailer):
+    _indexer(conn)
+
+    assert _check(conn, _before(31)) == 0
+    for mark in (30, 14, 7):
+        assert _check(conn, _before(mark)) == 1
+        restarted = init_db(str(db_path))
+        assert _check(restarted, _before(mark)) == 0
+        assert _check(restarted, _before(mark - 1)) == 0
+        restarted.close()
+
+    for mark, mail in zip((30, 14, 7), mailer.sent, strict=True):
+        assert f"in {mark} days" in mail["html"]
+    assert _check(conn, _before(0)) == 0
+
+
+def test_the_mail_names_the_indexer_the_date_and_links_to_its_settings(conn, mailer):
+    _indexer(conn, "Tom's <Index>")
+
+    _check(conn, _before(14))
+
+    (mail,) = mailer.sent
+    assert mail["to"] == "amy@example.test"
+    assert "Tom&#39;s &lt;Index&gt;" in mail["html"] and "<Index>" not in mail["html"]
+    assert "3 Jan 2028" in mail["html"] and "in 14 days" in mail["html"]
+    link = "https://media.example.test/login?next=%2F%3Fyou%3Dsettings%2Findexers"
+    assert link in mail["html"]
+
+
+def test_marks_missed_while_off_are_one_mail_with_the_true_days_left(conn, mailer):
+    _indexer(conn)
+
+    assert _check(conn, _before(10)) == 1
+    assert "in 10 days" in mailer.sent[0]["html"]
+    assert _check(conn, _before(9)) == 0
+    assert _check(conn, _before(7)) == 1
+
+
+def test_a_new_date_starts_the_notices_afresh_and_the_same_one_does_not(conn, mailer):
+    indexer_id = _indexer(conn)
+    assert _check(conn, _before(30)) == 1
+
+    config_store.set_indexer_expiry(conn, indexer_id, EXPIRES, _before(30))
+    assert _check(conn, _before(30)) == 0
+
+    renewed = EXPIRES + timedelta(days=365)
+    config_store.set_indexer_expiry(conn, indexer_id, renewed, _before(29))
+    assert _check(conn, renewed - timedelta(days=30)) == 1
+
+
+def test_a_date_typed_with_ten_days_left_is_mailed_only_at_seven(conn, mailer):
+    _indexer(conn, typed=_before(10))
+
+    assert _check(conn, _before(10)) == 0
+    assert _check(conn, _before(8)) == 0
+    assert _check(conn, _before(7)) == 1
+
+
+def test_a_date_typed_on_the_day_of_a_mark_is_mailed_that_mark(conn, mailer):
+    _indexer(conn, typed=_before(14))
+
+    assert _check(conn, _before(14)) == 1
+
+
+def _switch_off(conn, indexer_id):
+    config_store.update_indexer(conn, KEY, indexer_id, enabled=False)
+
+
+def _clear(conn, indexer_id):
+    config_store.set_indexer_expiry(conn, indexer_id, None, _before(20))
+
+
+@pytest.mark.parametrize(
+    ("change", "today"),
+    [
+        (_switch_off, _before(14)),
+        (config_store.delete_indexer, _before(14)),
+        (_clear, _before(14)),
+        (lambda conn, indexer_id: None, _before(-1)),
+    ],
+    ids=["switched off", "deleted", "no date", "expired"],
+)
+def test_nothing_is_sent_for_an_indexer_that_does_not_count(conn, mailer, change, today):
+    change(conn, _indexer(conn))
+
+    assert _check(conn, today) == 0
+    assert mailer.sent == []
+
+
+def test_nothing_is_sent_while_downloads_are_switched_off(conn, mailer, monkeypatch):
+    _indexer(conn)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
+
+    assert _check(conn, _before(14)) == 0
+
+
+def test_a_mail_that_could_not_be_sent_is_tried_at_the_next_check(conn, mailer):
+    _indexer(conn)
+    mailer.down = True
+    assert _check(conn, _before(14)) == 0
+
+    mailer.down = False
+    assert _check(conn, _before(13)) == 1
+    assert _check(conn, _before(12)) == 0
+
+
+def test_nothing_is_marked_as_mailed_while_no_admin_can_be_reached(conn, mailer):
+    _indexer(conn)
+    conn.execute("UPDATE admin_users SET email = NULL WHERE username = 'amy'")
+    conn.commit()
+    assert _check(conn, _before(14)) == 0
+
+    conn.execute("UPDATE admin_users SET email = 'amy@example.test' WHERE username = 'amy'")
+    conn.commit()
+    assert _check(conn, _before(13)) == 1
+
+
+def test_indexers_due_the_same_day_share_one_mail(conn, mailer):
+    _indexer(conn, "First")
+    _indexer(conn, "Second", expires=EXPIRES + timedelta(days=7))
+
+    assert _check(conn, _before(7)) == 1
+
+    html = mailer.sent[0]["html"]
+    assert "First" in html and "Second" in html
+    assert "in 7 days" in html and "in 14 days" in html
+
+
+def test_days_are_counted_in_the_time_zone_of_the_daily_jobs(conn):
+    noon = datetime(2027, 12, 31, 12, 0, tzinfo=UTC)
+    assert indexer_expiry.local_today(conn, noon) == date(2027, 12, 31)
+
+    insert_settings(conn, scan_timezone="Pacific/Auckland")
+    assert indexer_expiry.local_today(conn, noon) == date(2028, 1, 1)

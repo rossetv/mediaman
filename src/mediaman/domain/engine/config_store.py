@@ -25,6 +25,8 @@ LIBRARY_KINDS = frozenset({"movie", "tv", "anime"})
 SERIES_TYPES = frozenset({"standard", "anime"})
 MONITOR_NEW = frozenset({"all", "future", "none"})
 CLIENT_KINDS = frozenset({"nzbget"})
+#: The days before an indexer expires on which admins are mailed.
+EXPIRY_MARKS = (30, 14, 7)
 
 # rank(quality_name) -> its place on the quality ladder, or None for a name not on it.
 Rank = Callable[[str], int | None]
@@ -346,6 +348,24 @@ def _shape_indexer(
 def delete_indexer(conn: sqlite3.Connection, indexer_id: int) -> None:
     with write_transaction(conn):
         conn.execute("DELETE FROM engine_indexers WHERE id = ?", (indexer_id,))
+
+
+def set_indexer_expiry(
+    conn: sqlite3.Connection, indexer_id: int, expires_on: date | None, today: date
+) -> None:
+    """Keep the indexer's expiry date, or drop it. A new date starts its notices afresh, less
+    the marks already passed when it is typed; the date it already has changes nothing."""
+    text, passed = None, None
+    if expires_on is not None:
+        text = expires_on.isoformat()
+        days = (expires_on - today).days
+        passed = min((m for m in EXPIRY_MARKS if days < m), default=None)
+    with write_transaction(conn):
+        conn.execute(
+            "UPDATE engine_indexers SET expires_on = ?, expiry_notice = ?"
+            " WHERE id = ? AND expires_on IS NOT ?",
+            (text, passed, indexer_id, text),
+        )
 
 
 # === Indexer status ===

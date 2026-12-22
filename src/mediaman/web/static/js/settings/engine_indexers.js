@@ -94,7 +94,7 @@
       control = input;
     } else {
       input = el('input', 'inp');
-      input.type = spec.secret ? 'password' : 'text';
+      input.type = spec.type || (spec.secret ? 'password' : 'text');
       input.autocomplete = spec.secret ? 'new-password' : 'off';
       input.spellcheck = false;
       input.setAttribute('autocapitalize', 'none');
@@ -103,7 +103,8 @@
       input.value = value == null ? '' : String(value);
       var hint = typeof spec.placeholder === 'function' ? spec.placeholder(rec) : spec.placeholder;
       if (hint) input.placeholder = hint;
-      control = spec.secret ? secretBox(input, spec.label) : input;
+      control = spec.secret ? secretBox(input, spec.label)
+        : spec.type === 'date' ? dateBox(input, spec.label) : input;
     }
     input.id = id;
     box.appendChild(control);
@@ -160,6 +161,25 @@
     acts.appendChild(reveal);
     wrap.appendChild(input);
     wrap.appendChild(acts);
+    return wrap;
+  }
+
+  // A date field with Clear once it holds one: not every browser's picker can empty it.
+  function dateBox(input, name) {
+    input.min = '2000-01-01';
+    input.max = '9999-12-31';
+    var wrap = el('div', 'eng-date');
+    var empty = button('Clear', 'ghost', function () {
+      input.value = '';
+      input.dispatchEvent(new Event('input'));
+      input.focus();
+    });
+    empty.setAttribute('aria-label', 'Clear ' + name.toLowerCase());
+    function offer() { empty.hidden = !input.value; }
+    input.addEventListener('input', offer);
+    offer();
+    wrap.appendChild(input);
+    wrap.appendChild(empty);
     return wrap;
   }
 
@@ -259,7 +279,7 @@
       var first = null;
       fields.forEach(function (f) {
         f.clear();
-        var got = f.spec.read(f.input.value, rec);
+        var got = f.spec.read(f.input.value, rec, f.input);
         if (got.error) { f.refuse(got.error); first = first || f; return; }
         if (!got.skip) body[f.spec.name] = got.value;
       });
@@ -337,6 +357,15 @@
 
   function chosen(value) { return { value: Number(value) }; }
 
+  // A half-typed date reads as blank, which would clear the saved one, so it is refused.
+  function day(value, rec, input) {
+    var v = input.validity;
+    if (v.badInput) return { error: 'Type the whole date, or delete it.' };
+    if (v.rangeUnderflow || v.rangeOverflow) return { error: 'Type the year in full, such as 2028.' };
+    if (!value) return rec ? { value: null } : { skip: true };
+    return { value: value };
+  }
+
   /* ── the list ── */
 
   function start(cfg) {
@@ -393,6 +422,8 @@
       stLine.appendChild(el('span', 'conn-dot ' + st.tone, null, { 'aria-hidden': 'true' }));
       stLine.appendChild(el('span', '', st.text));
       txt.appendChild(stLine);
+      var note = cfg.note && cfg.note(rec);
+      if (note) txt.appendChild(note);
       if (st.why) txt.appendChild(el('div', 'eng-why', st.why));
       txt.appendChild(el('div', 'eng-sub', cfg.sub(rec)));
       line.appendChild(txt);
@@ -609,6 +640,18 @@
     return parts.join(' · ');
   }
 
+  // Nothing without a date; a warning in its last 30 days, when admins are mailed too.
+  function indexerExpiry(x) {
+    if (!x.expires_on) return null;
+    var date = new Date(x.expires_on).toLocaleDateString('en-GB',
+      { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+    var left = x.expires_in;
+    if (left < 0) return el('div', 'eng-tag eng-tag--err eng-expiry', 'Expired ' + date);
+    if (left > 30) return el('div', 'eng-sub', 'Expires ' + date);
+    var when = left === 0 ? 'today' : left === 1 ? '1 day left' : left + ' days left';
+    return el('div', 'eng-tag eng-expiry', 'Expires ' + date + ' · ' + when);
+  }
+
   function categories(value) {
     var words = value.split(/[\s,]+/).filter(Boolean);
     if (!words.every(function (w) { return /^\d{1,5}$/.test(w); })) {
@@ -640,6 +683,7 @@
     tile: indexerTile,
     state: indexerState,
     sub: indexerSub,
+    note: indexerExpiry,
     order: function (a, b) { return a.priority - b.priority || a.name.localeCompare(b.name); },
     removeWords: function (x) {
       return 'Remove ' + x.name + '? The engine stops searching it, and its saved key is deleted.';
@@ -674,6 +718,10 @@
           placeholder: 'No limit', read: whole(1, 1000000, 'clear') },
         { name: 'daily_grab_limit', label: 'Grabs a day', optional: true, inputmode: 'numeric',
           placeholder: 'No limit', read: whole(1, 1000000, 'clear') },
+      ],
+      [
+        { name: 'expires_on', label: 'Expiry date', optional: true, type: 'date',
+          sub: 'Admins are emailed 30, 14 and 7 days before.', read: day },
       ],
     ],
     switches: [

@@ -244,7 +244,7 @@ NZBGet and mediaman see the library folders under the same paths, and user 1000 
 Then, in Settings:
 
 1. **Download clients**: add NZBGet with its categories and press Test, unless you already did on the setup step Downloads. The storage panel's Activity tab reads it too.
-2. **Indexers**: add each Newznab indexer's URL and API key. Priority 1 is searched first.
+2. **Indexers**: add each Newznab indexer's URL and API key. Priority 1 is searched first. Type an expiry date and mediaman emails the admins 30, 14 and 7 days before it, once [email is set up](#email).
 3. **Media management**: add a root folder for movies, TV and anime.
 4. **Quality profiles**: a profile sets the worst and best quality worth having and where upgrades stop, and optionally language, size and refused words. Give each Plex library a profile and a root folder; nothing downloads without both.
 

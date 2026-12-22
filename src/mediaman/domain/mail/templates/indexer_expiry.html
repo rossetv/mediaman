@@ -1,0 +1,26 @@
+{%- import "_mail_base.html" as m -%}
+{%- set title = "An indexer expires soon" if indexers|length == 1 else "Some indexers expire soon" -%}
+{{ m.head(title) }}
+<body class="bg" style="margin:0;padding:0;background:#f2f2f4">
+{{ m.pre(indexers[0].name ~ " expires " ~ indexers[0].when ~ ", on " ~ indexers[0].date ~ ".") }}
+<table role="presentation" class="bg" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f2f2f4" style="background:#f2f2f4"><tr><td class="wrap" align="center" style="padding:16px 12px 40px">
+<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;border-collapse:separate;{{ m.ff }}">
+{{ m.brand("",site) }}
+<tr><td class="card" bgcolor="#ffffff" style="background:#ffffff;border-radius:18px;overflow:hidden">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="table-layout:fixed">
+<tr><td class="pad" style="padding:32px 32px 36px;{{ m.ff }};{{ m.wrap }}">
+<div class="t1 h1" style="font-size:32px;font-weight:700;letter-spacing:-.7px;line-height:1.12;color:#1d1d1f">{{ title }}</div>
+{%- for i in indexers %}
+<div class="t2" style="margin-top:14px;font-size:16px;line-height:1.55;color:#4a4a50;{{ m.wrap }}"><b class="t1" style="color:#1d1d1f">{{ i.name }}</b> expires {{ i.when }}, on <b class="t1" style="color:#1d1d1f">{{ i.date }}</b>.</div>
+{%- endfor %}
+<div class="t2" style="margin-top:14px;font-size:16px;line-height:1.55;color:#4a4a50">Renew with the indexer to keep searching it, then type the new date in mediaman’s settings.</div>
+{%- if url %}
+<div style="margin-top:28px">{{ m.btn(url,"Open indexer settings",140) }}</div>
+{%- else %}
+<div class="t2" style="margin-top:24px;font-size:14px;line-height:1.5;color:#5f5f66">You’ll find it in Settings, under Indexers.</div>
+{%- endif %}
+</td></tr></table>
+</td></tr>
+{{ m.foot("You get this because you are an admin of this mediaman.") }}
+</table></td></tr></table>
+</body></html>

@@ -56,6 +56,8 @@ _SOON_AFTER_A_START = timedelta(minutes=2)
 _FIRST_SWAP_LOOK_AFTER = timedelta(hours=1)
 # People's new picks are made daily at this hour and minute of the scan's time zone, when few watch.
 _DAILY_PICKS_AT = (4, 30)
+# The indexers about to expire are mailed at this hour of the same time zone.
+_EXPIRY_MAIL_HOUR = 9
 
 
 def _open_db_for_job() -> sqlite3.Connection:
@@ -354,6 +356,7 @@ def _register_maintenance_jobs(
     from mediaman.domain.library.catalog import fill_title_meta
     from mediaman.domain.library.plex_link.sync import read_plays
     from mediaman.domain.mail.ai_budget import mail_budget_levels
+    from mediaman.domain.mail.indexer_expiry import mail_expiring_indexers
     from mediaman.domain.media_actions.swap import look_again
 
     scheduler.add_job(
@@ -433,6 +436,18 @@ def _register_maintenance_jobs(
         lambda: mail_budget_levels(_open_db_for_job(), secret_key),
         IntervalTrigger(minutes=10),
         id="ai_budget_mail",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=_DEFAULT_MISFIRE_GRACE_SECONDS,
+        next_run_time=datetime.now(UTC) + _SOON_AFTER_A_START,
+    )
+    # Admins are mailed before an indexer expires. Once soon after a start too, for a morning
+    # the server was off.
+    scheduler.add_job(
+        lambda: mail_expiring_indexers(_open_db_for_job(), secret_key),
+        CronTrigger(hour=_EXPIRY_MAIL_HOUR, timezone=timezone),
+        id="indexer_expiry_mail",
         replace_existing=True,
         max_instances=1,
         coalesce=True,
