@@ -764,6 +764,8 @@
   var stopping = '';         // words over a film that was stopped, until the server ends it
   var stopSent = false;      // a stop asked for, neither refused nor unanswered
   var endsAt = 0;            // of the countdown
+  var heldCount = null;      // the play whose countdown a Pause held
+  var pauseNext = false;     // Pause pressed for a play still to come
   var tries = 0;             // of a play whose stream ended under it, by itself
   var triedPlay = null;
   // Plex out of reach is asked again by itself, further apart each time, for about three minutes,
@@ -800,6 +802,7 @@
         hook('end', was);
       }
       asked = null;
+      pauseNext = false;
       retriesOver();
       return;
     }
@@ -820,7 +823,8 @@
       asked = null;
       lostChange = UNCHANGED[next.unchanged] ? { play: next.play_id, said: UNCHANGED[next.unchanged] } : null;
       askNote = stopping = '';
-      wanted = !next.paused;
+      wanted = !next.paused && !pauseNext;
+      pauseNext = false;
       counted = next.played_s || 0;
       breaks = 0;
       starvedAgain = false;
@@ -831,7 +835,9 @@
       loudSaid = false;
       hook('start', next);
     }
-    endsAt = next.upnext_in_s === null || next.upnext_in_s === undefined ? 0 : now() + next.upnext_in_s * 1000;
+    endsAt = next.upnext_in_s === null || next.upnext_in_s === undefined || heldCount === next.play_id ? 0 : now() + next.upnext_in_s * 1000;
+    // Nothing is passed over by itself, a count over the credits included.
+    if (upCard && next.missing) upCard.until = 0;
     if (next.url && loaded !== next.play_id) load(lastPlace(next));
     else if (!next.url && loaded) unload();
     else if (reloadDue) { reloadDue = false; load(position()); }
@@ -899,8 +905,9 @@
     if (!play) return;
     var id = play.play_id;
     var stop = what === 'stop';
-    asked = stop || what === 'cancel' ? null : id;
+    asked = stop || what === 'cancel' || what === 'hold' ? null : id;
     if (what !== 'auto') askNote = '';
+    pauseNext = false;
     if (stop) {
       stopSent = true;
       stopping = 'Stopping';
@@ -921,8 +928,11 @@
       // Gone on from credits counted down here, it waits for the next episode, not their card.
       if (asked === id && !(status === 200 && ranOut === id)) asked = null;
       if (what === 'auto') autoAt = now() + 5000;
+      // What was to come paused does not.
+      if (status !== 200) pauseNext = false;
       if (stop && status !== 200) stopSent = false;
-      if (same && status !== 200 && got.error !== 'stale') {
+      // The countdown is held here whether or not mediaman heard of it.
+      if (same && what !== 'hold' && status !== 200 && got.error !== 'stale') {
         askNote = status ? WHY[got.error] || WHY.refused : WHY.silent;
         if (stopping && !status) stopping = 'mediaman isn’t answering. Press Stop again.';
       }
@@ -2084,7 +2094,7 @@
      it is: a jump to its end would have the stream fill again, for nothing. */
   function offerNext() {
     if (!upCard) {
-      upCard = { play: play.play_id, until: play.autoplay === false ? 0 : now() + NEXT_S * 1000 };
+      upCard = { play: play.play_id, until: play.autoplay === false || play.missing ? 0 : now() + NEXT_S * 1000 };
       show();
     }
     if (upCard.until && now() >= upCard.until) endEarly();
@@ -2517,7 +2527,7 @@
   var upLine = { of: '', html: '' };
   function nextLine(until, of) {
     if (askNote) return 'Next episode couldn’t start';
-    if (!until) return 'Next episode';
+    if (!until) return play.missing ? esc(play.missing) : 'Next episode';
     of = play.play_id + ' ' + of;
     if (upLine.of !== of) {
       var n = nextLeft(until);
@@ -2734,7 +2744,7 @@
         [[glyph('play') + 'Continue watching', 'k'], [glyph('stop') + 'Stop', 's']]).replace(BRAND, '') + '</div>';
     },
     ended: function () {
-      return art(true) + '<div class="mid end">' + titles() + '<div class="sm">' + (askNote || 'That&rsquo;s the end.') + '</div>' + offer([['Play again', 'r'], ['Close', 's']]) + '</div>';
+      return art(true) + '<div class="mid end">' + titles() + '<div class="sm">' + (askNote || (play.missing ? esc(play.missing) : 'That&rsquo;s the end.')) + '</div>' + offer([['Play again', 'r'], ['Close', 's']]) + '</div>';
     },
     err: function () {
       var asking = copyPage();
@@ -3254,9 +3264,35 @@
     try { return NAMED[window.TV && window.TV.keyOf ? window.TV.keyOf(e) : ''] || key; } catch (x) { return key; }
   }
 
+  /* A Pause holds the countdown: the next episode then waits for Play or OK. */
+  function holdCount() {
+    heldCount = play.play_id;
+    endsAt = 0;
+    ask('hold');
+    focus = 1;
+    paint();
+  }
+  /* Play or Pause for a film still on its way, which it takes as it comes. */
+  function playWhenHere(key) {
+    // Gone on from, what comes is another play; else it is this one.
+    var another = shown === 'soon' && asked === play.play_id;
+    var on = key === 'play' || (key === 'both' && (another ? pauseNext : !wanted));
+    if (another) pauseNext = !on;
+    else if (!loaded) wanted = on;
+    else if (on) go();
+    else {
+      hold();
+      // Its length known already, it is ready, paused.
+      if (described === loaded) readyPaused();
+    }
+  }
+
   function media(key) {
+    var toggles = key === 'play' || key === 'pause' || key === 'both';
+    if (shown === 'next' && endsAt && (key === 'pause' || key === 'both')) { holdCount(); return; }
     if ((shown === 'next' || shown === 'still') && (key === 'play' || key === 'both')) { act('k'); return; }
-    if (play && key === 'stop' && (shown === 'load' || shown === 'step' || shown === 'soon')) { act('s'); return; }
+    if (play && key === 'stop' && /^(load|step|soon|next|still|ended)$/.test(shown)) { act('s'); return; }
+    if (play && toggles && (shown === 'load' || shown === 'step' || shown === 'soon' || (shown === 'buf' && !ready))) { playWhenHere(key); return; }
     if (!play || !loaded || !ready || (shown !== 'play' && shown !== 'pause' && shown !== 'buf' && shown !== 'credits')) return;
     if (key === 'stop') act('s');
     else if (key === 'b' || key === 'f') act(key);
