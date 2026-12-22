@@ -311,8 +311,14 @@
 
     function button(label, busy) {
       var b = part('[data-save]');
-      b.textContent = label;
-      if (busy) b.insertAdjacentHTML('afterbegin', '<span class="btn-spinner"></span>');
+      var spinner = b.querySelector('.btn-spinner');
+      var words = b.childNodes[b.childNodes.length - 1];
+      // A field that saves on leaving calls this between the press and the release of this very
+      // button: a node replaced there gets no click, so only the words' own text is changed.
+      if (!words || words.nodeType !== 3) words = b.appendChild(document.createTextNode(''));
+      if (words.textContent !== label) words.textContent = label;
+      if (busy && !spinner) b.insertAdjacentHTML('afterbegin', '<span class="btn-spinner"></span>');
+      else if (!busy && spinner) spinner.remove();
       b.disabled = !!busy;
       part('[data-discard]').hidden = !!busy;
     }

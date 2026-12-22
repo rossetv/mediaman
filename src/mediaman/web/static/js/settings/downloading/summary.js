@@ -77,7 +77,7 @@
   function indexers(data, all) {
     var rows = data.indexers || [];
     if (!rows.length) return ['off', 'None yet'];
-    if (all.some(function (p) { return p.code === 'indexers_off'; })) return ['off', 'Switched off'];
+    if (all.some(function (p) { return p.code === 'indexers_off'; })) return ['bad', 'Switched off'];
     var ids = all.filter(function (p) { return p.about === 'indexer'; }).map(function (p) { return p.id; });
     var lines = rows.filter(function (row) { return ids.indexOf(row.id) !== -1; })
       .map(function (row) { return W.indexerLine(row, data); });

@@ -1093,10 +1093,15 @@ def answer(
     """The body of GET /api/downloads: what *username* may see of the list."""
     found = built(conn, secret_key)
     outage = found.outage if admin or not found.outage else "unavailable"
+    stops: Sequence[str] = found.response.get("stops", ())
+    if not admin:
+        # That something is stopped, never which.
+        stops = ["unavailable"] if stops and not outage else []
     body: dict[str, object] = {
         "ok": True,
         "admin": admin,
         "outage": outage or None,
+        "stops": list(stops),
         "setup": setup_note(conn, "admin" if admin else "viewer") or "",
         "items": items(conn, found, username, admin=admin),
     }

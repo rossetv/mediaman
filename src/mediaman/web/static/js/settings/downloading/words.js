@@ -5,6 +5,7 @@
  *
  *   W.problem(p, data, {again})  → {title, text, todo, brief, nav, short, tone, lead: [tone, word],
  *                                   form, acts: [[verb:arg, label, look]], to}
+ *   W.tone(p)                    → the colour of a problem wherever it shows
  *   W.indexerLine(indexer, data), W.nzbgetLine(data), W.libraryLine(library, data) → [tone, text]
  *   W.run(run, data)             → {tone, lead, title, text, more, choose, open}
  *
@@ -65,6 +66,12 @@
   function dayOf(iso) {
     var d = new Date(iso);
     return d.getDate() + ' ' + MONTHS[d.getMonth()];
+  }
+
+  /* "13:04", with its day once that is not today. */
+  function since(iso, now) {
+    var then = new Date(iso);
+    return clock(iso) + (then < new Date(now) && then.toDateString() !== new Date(now).toDateString() ? ' on ' + dayOf(iso) : '');
   }
 
   /* "at 13:04", with the day before it once it is not today. */
@@ -330,7 +337,7 @@
       var it = idx(p, data);
       var next = p.until ? 'mediaman tries it again at ' + clock(p.until) + '.' : 'It is tried again with the next search.';
       return alone(it.name + ' isn’t answering',
-        (p.since ? 'It worked until ' + clock(p.since) : 'It worked before') +
+        (p.since ? 'It worked until ' + since(p.since, data.now) : 'It worked before') +
         ', so the fault is on their side and nothing here needs changing.', {
           todo: (opts.again ? 'Still no answer just now. ' : '') + next + it.rest,
           brief: 'The fault is on their side.' + (p.until ? ' Next try at ' + clock(p.until) + '.' : ''),
@@ -398,9 +405,16 @@
           acts: [check('all', 'Check again')]
         });
     },
-    folder_checking: function (p) {
+    folder_checking: function (p, data) {
       var folders = (p.kinds || []).length > 1 ? ' folders' : ' folder';
-      return folder(p, 'Still checking the ' + (kindsOf(p) || 'library') + folders,
+      var named = 'the ' + (kindsOf(p) || 'library') + folders;
+      // The page has stopped asking by itself.
+      if (data.gaveUp) {
+        return folder(p, 'No answer yet from the disk of ' + named,
+          'mediaman stopped asking about ' + (p.path || 'it') + '. Check that the disk is connected and running.',
+          { acts: [check('all', 'Check again')] });
+      }
+      return folder(p, 'Still checking ' + named,
         'The disk has not answered for ' + (p.path || 'it') + ' yet. It may be waking up.',
         { acts: [check('all', 'Check again')] });
     },
@@ -445,10 +459,17 @@
     }));
   }
 
-  /* The line above a lead's title. Red means nothing can be downloaded, whatever the words; amber
-     that something still works. */
+  /* The colour of *p* wherever it shows: red where nothing can be downloaded because of it,
+     amber where something still works or it runs out later, grey for what is not set up yet or
+     is no trouble. */
+  function tone(p) {
+    if (p.level === 'stop') return 'bad';
+    return p.level === 'setup' || p.code === 'nzbget_second' ? 'off' : 'care';
+  }
+
+  /* The line above a lead's title. */
   function lead(p, data) {
-    if (p.code === 'folder_checking') return ['care', 'Still checking'];
+    if (p.code === 'folder_checking') return ['care', data.gaveUp ? 'Needs a look' : 'Still checking'];
     if (p.level === 'setup') return ['go', 'Not ready yet'];
     if (p.level === 'warn') return ['care', 'Downloading works, but'];
     if (p.level !== 'stop') return ['care', 'Needs a look'];
@@ -472,7 +493,7 @@
     var words = make(p, data, opts || {});
     return Object.assign({
       text: '', todo: '', brief: '', short: '', nav: words.title, form: null, acts: [], to: placeOf(p),
-      tone: p.level === 'stop' ? 'bad' : p.code === 'folder_slow' || p.level === 'warn' ? 'care' : 'off',
+      tone: tone(p),
       lead: lead(p, data)
     }, words);
   }
@@ -491,29 +512,31 @@
 
   function soon(days) { return typeof days === 'number' && days <= 30; }
 
+  /* What is switched off by choice is grey, unless that stops everything: the problem *code*. */
+  function offTone(data, code) {
+    return (data.problems || []).some(function (p) { return p.code === code; }) ? 'bad' : 'off';
+  }
+
   function indexerLine(row, data) {
     var state = row.state;
-    if (!row.enabled || state === 'off') return ['off', 'Switched off'];
-    if (state === 'unused') return ['off', 'Never used: searching and new releases are both off'];
+    if (!row.enabled || state === 'off') return [offTone(data, 'indexers_off'), 'Switched off'];
+    if (state === 'unused') return [offTone(data, 'indexers_off'), 'Never used: searching and new releases are both off'];
     var p = problemsOf(data, 'indexer', row.id).filter(function (x) { return x.code === state; })[0] || {};
     var until = row.until || p.until;
-    if (state === 'indexer_key') return ['bad', 'Refuses your key'];
-    if (state === 'indexer_key_unreadable') return ['bad', 'Needs its key again'];
+    var its = tone(p);
+    if (state === 'indexer_key') return [its, 'Refuses your key'];
+    if (state === 'indexer_key_unreadable') return [its, 'Needs its key again'];
     if (state === 'indexer_address') {
-      return ['bad', p.what === 'path' ? 'Nothing at this address'
+      return [its, p.what === 'path' ? 'Nothing at this address'
         : p.what === 'refused' ? 'mediaman may not connect to it' : 'No site at this address'];
     }
-    if (state === 'indexer_never') return ['bad', 'Has never answered'];
-    if (state === 'indexer_down') {
-      return [p.level === 'stop' ? 'bad' : 'care', 'Not answering' + (until ? '. Next try at ' + clock(until) : '')];
-    }
-    if (state === 'indexer_fault') return [p.level === 'stop' ? 'bad' : 'care', 'Isn’t working'];
+    if (state === 'indexer_never') return [its, 'Has never answered'];
+    if (state === 'indexer_down') return [its, 'Not answering' + (until ? '. Next try at ' + clock(until) : '')];
+    if (state === 'indexer_fault') return [its, 'Isn’t working'];
+    // What keeps it from being asked is said before how long it is paid for.
+    if (state === 'indexer_limited') return [its, 'At its limit' + (until ? ' until ' + clock(until) : '')];
+    if (state === 'indexer_used_up') return [its, 'Used up for today' + (until ? ', goes on ' + at(until, data.now) : '')];
     if (soon(row.expires_in)) return ['care', ranOut(row.expires_in)];
-    var stopped = p.level === 'stop' ? 'bad' : 'care';
-    if (state === 'indexer_limited') return [stopped, 'At its limit' + (until ? ' until ' + clock(until) : '')];
-    if (state === 'indexer_used_up') {
-      return [stopped, 'Used up for today' + (until ? ', goes on ' + at(until, data.now) : '')];
-    }
     if (state === 'new' || (state === 'ok' && !row.searched_at)) return ['ok', 'Not searched yet'];
     if (state === 'ok' || state === 'indexer_expiring' || state === 'indexer_expired') {
       return ['ok', (row.searched_at ? 'Searched ' + ago(row.searched_at, data.now) : 'Not searched yet') +
@@ -525,12 +548,12 @@
   function nzbgetLine(data) {
     var client = data.nzbget;
     var state = client.state;
-    if (!client.enabled || state === 'off') return ['off', 'Switched off'];
+    if (!client.enabled || state === 'off') return [offTone(data, 'nzbget_off'), 'Switched off'];
     if (state === 'ok' || state === 'nzbget_second') return ['ok', host(client.url)];
     if (state === 'nzbget_renames') return ['care', 'Can lose episodes'];
     if (state === 'nzbget_down') {
       var down = problemsOf(data, 'nzbget').filter(function (p) { return p.code === state; })[0];
-      return ['bad', 'Not answering' + (down && down.since ? ' since ' + clock(down.since) : '')];
+      return ['bad', 'Not answering' + (down && down.since ? ' since ' + since(down.since, data.now) : '')];
     }
     var words = {
       nzbget_never: 'Has never answered', nzbget_address: 'mediaman can’t reach this address',
@@ -550,17 +573,18 @@
     if (state === 'ok') return ['ok', where];
     if (state === 'slow') return ['care', 'Copied from another disk, which is slower'];
     var known = {
-      category_missing: ['bad', 'NZBGet has no place for it'],
-      folder_unseen: ['bad', 'mediaman can’t see NZBGet’s folder'],
-      not_writable: ['bad', 'mediaman can’t write there'],
-      folder_missing: ['bad', 'The folder can’t be found'],
-      folder_slow: ['care', 'Its disk is slow to answer'],
-      folder_checking: ['off', 'Still being checked'],
-      may_not_delete: ['care', 'Upgrades can’t replace files there']
+      category_missing: 'NZBGet has no place for it',
+      folder_unseen: 'mediaman can’t see NZBGet’s folder',
+      not_writable: 'mediaman can’t write there',
+      folder_missing: 'The folder can’t be found',
+      folder_slow: 'Its disk is slow to answer',
+      folder_checking: data.gaveUp ? 'Its disk hasn’t answered' : 'Still being checked',
+      may_not_delete: 'Upgrades can’t replace files there'
     }[state];
-    if (known) return known;
-    var p = (data.problems || []).filter(function (x) { return x.code === state; })[0];
-    return ['care', p && p.text ? p.text : 'Needs a look'];
+    var p = (data.problems || []).filter(function (x) {
+      return x.code === state && (!(x.kinds || []).length || x.kinds.indexOf(library.kind) !== -1);
+    })[0];
+    return [p ? tone(p) : 'care', known || (p && p.text ? p.text : 'Needs a look')];
   }
 
   /* ── A real download ── */
@@ -700,6 +724,7 @@
     codes: Object.keys(PROBLEMS),
     runCodes: Object.keys(RUNS),
     problem: problem,
+    tone: tone,
     indexerLine: indexerLine,
     nzbgetLine: nzbgetLine,
     libraryLine: libraryLine,

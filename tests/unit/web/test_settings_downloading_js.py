@@ -37,6 +37,31 @@ def test_the_page_has_words_for_every_code_the_server_gives(seen) -> None:
     assert set(seen["words"]["codes"]) == set(CODES)
 
 
+def test_the_groups_are_not_drawn_before_it_is_known_what_they_hold(seen) -> None:
+    assert seen["first"] == {"groups": [], "card": True}
+
+
+def test_red_is_where_nothing_can_download_and_amber_where_something_still_works(seen) -> None:
+    colours = seen["colours"]
+    spent = colours["spentAndRunningOut"]
+    [(words, tone)] = spent["find"]
+    assert (spent["lead"], spent["marks"][0], tone) == ("bad", "bad", "bad")
+    assert words.startswith("Used up for today")
+
+    refused = colours["oneRefused"]
+    assert (refused["lead"], refused["marks"][0]) == ("care", "care")
+    assert [tone for _, tone in refused["find"]] == ["care", "ok"]
+
+    slow = colours["disksSlow"]
+    assert (slow["lead"], slow["marks"][2]) == ("bad", "bad")
+    assert [tone for _, tone in slow["file"]] == ["bad", "bad"]
+
+    # Off by choice is grey, unless it stops everything.
+    assert [tone for _, tone in colours["oneOff"]["find"]] == ["ok", "off"]
+    assert [tone for _, tone in colours["allOff"]["find"]] == ["bad", "bad"]
+    assert [tone for _, tone in colours["nzbgetOff"]["get"]] == ["bad"]
+
+
 def test_a_code_the_page_does_not_know_shows_the_servers_words(seen) -> None:
     card = seen["verdicts"]["unknown"]
     assert "The disk is wearing out." in card["card"]

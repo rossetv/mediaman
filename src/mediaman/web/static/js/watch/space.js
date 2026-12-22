@@ -155,12 +155,12 @@
     var d = daysSince(iso);
     if (d < 1) return 'today';
     if (d === 1) return 'yesterday';
-    if (d < 7) return d + ' days ago';
+    if (d < 7) return d + '\u00a0days ago';
     if (d < 14) return 'last week';
-    if (d < 61) return Math.round(d / 7) + ' weeks ago';
+    if (d < 61) return Math.round(d / 7) + '\u00a0weeks ago';
     var months = Math.round(d / 30.44);
-    if (months < 24) return months + ' months ago';
-    return Math.floor(d / 365.25) + ' years ago';
+    if (months < 24) return months + '\u00a0months ago';
+    return Math.floor(d / 365.25) + '\u00a0years ago';
   }
 
   function sameDay(a, b) { return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate(); }
@@ -569,19 +569,21 @@
 
   function renderMeters() {
     toArray(document.querySelectorAll('.space-meter')).forEach(function (b) {
-      if (!stats) return; // still loading: a call that failed is made again
+      if (!stats && !failed.stats) return; // still loading
       b.removeAttribute('aria-busy');
-      var s = stats.storage;
-      if (!s.readable || !s.total_bytes) {
+      var s = stats && stats.storage;
+      if (!s || !s.readable || !s.total_bytes) {
         b.textContent = '';
         b.className = 'space-meter';
-        var unset = stats.show_storage && noPaths();
-        var words = !stats.show_storage ? 'Storage' : unset ? 'Not set up' : 'Can’t read storage';
-        if (words !== 'Storage') b.classList.add('space-meter--off');
-        var free = el('span', 'space-meter__free', words === 'Storage' ? words : unset ? words : 'Can’t read');
-        if (!unset && words !== 'Storage') free.append(el('span', 'space-meter__word', ' storage'));
+        var unset = !!s && stats.show_storage && noPaths();
+        // Figures that did not come are asked for again; meanwhile the meter says so.
+        var cant = !s ? 'Can’t load' : stats.show_storage && !unset ? 'Can’t read' : '';
+        var words = cant || (unset ? 'Not set up' : 'Storage');
+        if (cant || unset) b.classList.add('space-meter--off');
+        var free = el('span', 'space-meter__free', words);
+        if (cant) free.append(el('span', 'space-meter__word', ' storage'));
         add(b, MM.dom.icon('i-hard-drive'), free);
-        b.setAttribute('aria-label', words === 'Storage' ? words : unset ? 'Storage, not set up' : 'Storage: the disks can’t be read');
+        b.setAttribute('aria-label', !s ? 'Storage: couldn’t load' : cant ? 'Storage: the disks can’t be read' : unset ? 'Storage, not set up' : words);
         return;
       }
       b.className = 'space-meter' + (s.level ? ' space-meter--' + s.level : '');
@@ -590,7 +592,7 @@
       if (!bar || !count) {
         b.textContent = '';
         bar = add(el('span', 'space-meter__bar'), el('span', 'space-meter__held'), el('span', 'space-meter__fill'));
-        var words2 = el('span', 'space-meter__free');
+        var words2 = el('span', 'space-meter__free space-meter__room');
         count = el('span', 'space-count');
         add(words2, count, el('span', 'space-meter__word', ' available'));
         add(b, bar, words2);
@@ -1230,6 +1232,8 @@
     if (k) return '.' + node.classList[0] + '[data-k="' + k + '"]';
     var id = node.getAttribute('data-space-keep');
     if (id) return '[data-space-keep="' + id + '"]';
+    var note = node.closest('.space-notice');
+    if (note) return '.space-notice[data-key="' + note.getAttribute('data-key') + '"]' + (note === node ? '' : ' ' + node.tagName.toLowerCase());
     if (node.classList.contains('space-all')) return '.space-layer:not([inert]) .space-all';
     return node.classList.contains('space-back') ? '.space-layer:not([inert]) .space-back' : '';
   }
@@ -1256,16 +1260,30 @@
       (kept && arrived ? ' and ' : '') + (arrived ? (kept ? arrived : plural(arrived, unit)) + ' arrived today' : '') + '.';
   }
 
-  function fitWords(n) {
-    var d = n.at || disk(n);
-    var above = Math.max(0, d.free_bytes - d.keep_free_bytes);
-    if (!above) return 'The ' + nb(size(d.free_bytes)) + ' free there is what the disk keeps free, so ' + nb(size(n.need_bytes)) + ' is evicted first.';
-    return 'Only ' + nb(size(above)) + ' of it fits above what the disk keeps free, so ' + nb(size(Math.max(0, n.need_bytes - above))) + ' is evicted first.';
+  /* What making room has done and still lacks, as the server says it now. */
+  function progressWords(n) {
+    return n.evicted ? 'Evicted ' + plural(n.evicted, 'title') + '\u00a0·\u00a0' + size(n.freed_bytes) + ' freed\u00a0·\u00a0' + size(n.need_bytes) + ' still short'
+      : size(n.need_bytes) + ' short\u00a0·\u00a0nothing evicted yet';
   }
 
-  function progressWords(n) {
-    return n.evicted ? 'Evicted ' + plural(n.evicted, 'title') + '\u00a0·\u00a0' + size(n.freed_bytes) + ' freed\u00a0·\u00a0' + size(n.need_bytes) + ' needed'
-      : 'Evicting the longest untouched first.';
+  function progressShare(n) { return n.freed_bytes / (n.freed_bytes + n.need_bytes || 1); }
+
+  /* What making room did, once its notice is gone: null when the disk says something else of it
+     now, or nothing is known to have gone. */
+  function roomMade(m) {
+    if (stats.notices.some(function (n) { return n.disk === m.disk; })) return null;
+    // The last eviction can fall between two asks: the list of what went has it.
+    var went = [];
+    (evicted ? evicted.groups : []).forEach(function (g) {
+      if (m.title ? g.for_title !== m.title : g.for_title || g.keep_free_disk !== (m.name || m.disk)) return;
+      went = went.concat(g.items.filter(function (it) { return Date.parse(it.at) >= Date.parse(m.since); }));
+    });
+    var count = Math.max(m.evicted, went.length);
+    if (!count) return null;
+    var bytes = Math.max(m.freed_bytes, went.reduce(function (n, it) { return n + it.size_bytes; }, 0));
+    return { look: 'ok', icon: 'i-circle-check', head: 'Evicted ' + plural(count, 'title') + ', ' + size(bytes) + ', ' +
+      (m.title ? 'for ' + nbTitle(m.title) : 'on ' + (m.name || m.disk)) + '.',
+      more: 'Nothing else was touched.', where: ['storage', 'reclaimable'] };
   }
 
   var SETTINGS = '/settings#setg-cleanup';
@@ -1318,19 +1336,29 @@
     var d = n.name || n.disk;
     switch (n.kind) {
       case 'making_room':
-        return { look: 'info', icon: 'i-rotate-right', turning: true, head: 'Making room for ' + title + '.',
-          rest: ' It needs ' + nb(size(n.need_bytes)) + ' on ' + d + '. ' + fitWords(n), progress: n };
+        var keep = disk(n).keep_free_bytes;
+        return { look: 'info', icon: 'i-rotate-right', turning: true, head: title ? 'Making room for ' + title + '.' : 'Making room on ' + d + '.',
+          rest: title
+            ? ' The longest untouched titles on ' + d + ' are evicted until it fits' + (keep ? ', with ' + nb(size(keep)) + ' still kept free' : '') + '.'
+            : ' ' + d + ' has less free than the ' + nb(size(keep)) + ' it keeps, so the longest untouched titles are evicted.',
+          progress: n };
       case 'waiting':
+        var need = nb(size(n.need_bytes));
         if (where === 'reclaimable') {
-          return { look: 'warn', icon: 'i-triangle-exclamation', head: title + ' is waiting for ' + nb(size(n.need_bytes)) + ' on ' + d + '.',
+          return { look: 'warn', icon: 'i-triangle-exclamation', head: title ? title + ' is waiting for ' + need + ' on ' + d + '.' : d + ' is waiting for ' + need + ' more free space.',
             rest: ' Undo a keep, or delete something by hand, and it carries on by itself.' };
         }
         var w = disk(n);
-        return { look: 'warn', icon: 'i-triangle-exclamation', head: title + ' is waiting for space.',
-          rest: ' It needs ' + nb(size(n.need_bytes)) + ' on ' + d + '. The ' + nb(size(w.free_bytes)) + ' free there is ' +
-            (w.free_bytes > w.keep_free_bytes ? 'barely more than' : 'no more than') + ' the ' + nb(size(w.keep_free_bytes)) +
-            // A disk held for today counts nothing as reclaimable, whatever is on it.
-            ' the disk keeps free, and nothing there ' + (w.reclaimable_bytes || w.held_by === 'limit' ? 'can be evicted for it now.' : 'is reclaimable.'),
+        var free = nb(size(w.free_bytes)) + ' is free there';
+        var keeps = w.keep_free_bytes ? nb(size(w.keep_free_bytes)) : '';
+        // A disk held for today counts nothing as reclaimable, whatever is on it.
+        var tail = w.held_by === 'limit' ? 'nothing there can be evicted for it now.'
+          : !w.reclaimable_bytes ? 'nothing there is reclaimable.'
+          : w.reclaimable_bytes < n.need_bytes ? 'evicting what can go there would not be enough.' : 'nothing there could be evicted for it now.';
+        return { look: 'warn', icon: 'i-triangle-exclamation', head: title ? title + ' is waiting for space.' : d + ' is short of space.',
+          rest: title
+            ? ' It needs ' + need + ' more on ' + d + '. ' + free + (keeps ? ', the disk keeps ' + keeps + ' free' : '') + ', and ' + tail
+            : ' It needs ' + need + ' more free to keep ' + keeps + ' free. ' + free + ', and ' + tail,
           more: keptOn(n.disk), link: ['See what is kept', '/?all=library&type=kept'] };
       case 'limit':
         var day = nb(n.allow_gb + ' GB');
@@ -1400,6 +1428,7 @@
     var box = el('div', 'space-notice' + (w.look === 'info' ? ' space-notice--info' : w.look === 'ok' ? ' space-notice--ok' : ''));
     box.setAttribute('role', w.look === 'warn' ? 'alert' : 'status');
     box.setAttribute('data-key', key);
+    box.tabIndex = -1; // holds the focus of a button it no longer has
     var body = el('div');
     var first = el('p');
     add(first, el('b', '', w.head), w.rest ? text(w.rest) : null);
@@ -1413,7 +1442,7 @@
       bar.setAttribute('role', 'progressbar');
       bar.setAttribute('aria-label', 'Room made so far');
       var fill = el('i');
-      fill.style.setProperty('--p', Math.min(1, w.progress.freed_bytes / (w.progress.need_bytes || 1)));
+      fill.style.setProperty('--p', progressShare(w.progress));
       bar.append(fill);
       add(body, sayLine, bar);
     }
@@ -1440,25 +1469,18 @@
       if ((n.tabs || ['storage']).indexOf(where) < 0) return;
       var key = n.kind + ':' + (n.disk || '');
       keys[key] = true;
-      if (n.kind === 'making_room') {
-        // What it set out to do is said as it was when it began; only the progress moves.
-        var first = making[key] ? making[key].first : Object.assign({}, n, { at: Object.assign({}, disk(n)) });
-        n = Object.assign({}, n, { need_bytes: first.need_bytes, at: first.at });
-        n.first = first;
-        making[key] = n;
-      }
+      if (n.kind === 'making_room') making[key] = n;
       if (told[key] === 'gone') return;
-      var w = told[key] || noticeOf(n, where);
+      delete told[key]; // what the panel said of the last one is over
+      var w = noticeOf(n, where);
       if (w) out.push({ key: key, w: w, n: n });
     });
     // Making room that ended: what it did stays in its place.
     Object.keys(making).forEach(function (key) {
       if (keys[key]) return;
-      var m = making[key];
-      if (!told[key]) {
-        told[key] = { look: 'ok', icon: 'i-circle-check', head: 'Evicted ' + plural(m.evicted, 'title') + ', ' + size(m.freed_bytes) + ', for ' + nbTitle(m.title) + '.',
-          rest: ' It is importing now.', more: 'Nothing else was touched.', where: ['storage', 'reclaimable'] };
-      }
+      var done = roomMade(making[key]);
+      delete making[key];
+      if (done) told[key] = done;
     });
     Object.keys(told).forEach(function (key) {
       var t = told[key];
@@ -1468,8 +1490,35 @@
     return out;
   }
 
+  /* The notice's words with its figures left out. */
+  function gist(w) {
+    return [w.look, w.head, w.rest, w.act && w.act[1], w.link && w.link[0]].join('|').replace(/<?\d+(\.\d+)?(\s[KMGTP]B)?/g, '#');
+  }
+
+  /* Only figures moved: they are written where they stand, so the control with the focus stays,
+     and an alert is not read out again. */
+  function patchNotice(node, neu) {
+    var body = node.lastChild;
+    body.setAttribute('aria-live', 'off');
+    toArray(neu.lastChild.children).forEach(function (part, i) {
+      var old = body.children[i];
+      if (old.classList.contains('space-notice__say') || old.classList.contains('space-prog') || old.textContent === part.textContent) return;
+      old.textContent = '';
+      toArray(part.childNodes).forEach(function (c) { old.append(c); });
+    });
+  }
+
+  /* The notice takes another's place, the focus on the same control where the new one has it. */
+  function swapNotice(node, neu) {
+    var active = document.activeElement;
+    var held = node.contains(active);
+    var control = held && active !== node ? active.tagName.toLowerCase() : null;
+    morph(node, neu);
+    if (held) (control && neu.querySelector(control) || neu).focus({ preventScroll: true });
+  }
+
   /* Bring a tab's notices into line: a new one grows in, one that says something else takes the
-     old one's place, one that went closes up; making room's figures move in place. */
+     old one's place, one that went closes up; figures move in place. */
   function syncNotices(box, where) {
     var want = noticesFor(where);
     var have = {};
@@ -1482,22 +1531,33 @@
       var sig = sigOf(x.w);
       if (!node) {
         node = noticeNode(x.key, x.w);
-        node.__sig = sig;
         box.insertBefore(node, prev ? prev.nextSibling : box.firstChild);
         if (box.__drawn) growIn(node);
       } else if (node.__sig !== sig) {
         var neu = noticeNode(x.key, x.w);
-        neu.__sig = sig;
-        morph(node, neu);
-        node = neu;
-      } else if (x.w.progress) {
+        if (node.__gist === gist(x.w) && node.lastChild.children.length === neu.lastChild.children.length) {
+          patchNotice(node, neu);
+        } else {
+          swapNotice(node, neu);
+          node = neu;
+        }
+      }
+      node.__sig = sig;
+      node.__gist = gist(x.w);
+      if (x.w.progress) {
         say(node.querySelector('.space-notice__say'), progressWords(x.w.progress));
-        node.querySelector('.space-prog > i').style.setProperty('--p', Math.min(1, x.w.progress.freed_bytes / (x.w.progress.need_bytes || 1)));
+        node.querySelector('.space-prog > i').style.setProperty('--p', progressShare(x.w.progress));
       }
       prev = node;
     });
-    Object.keys(have).forEach(function (key) { if (!wanted[key]) collapse(have[key]); });
+    Object.keys(have).forEach(function (key) { if (!wanted[key]) closeNotice(have[key]); });
     box.__drawn = true;
+  }
+
+  /* A notice closes up, and the focus it held goes to its tab. */
+  function closeNotice(node) {
+    if (node.contains(document.activeElement)) tabButton(tab).focus({ preventScroll: true });
+    collapse(node);
   }
 
   function notices(where) {
@@ -1518,13 +1578,15 @@
     function done() { b.removeAttribute('aria-disabled'); b.removeAttribute('aria-busy'); }
     if (what === 'seen') {
       told[key] = 'gone';
-      collapse(box);
+      closeNotice(box);
       MM.api.post('/api/eviction/upgrade-notice/seen').catch(function () {});
       return;
     }
     if (!n) { done(); return; }
     var url = what === 'allow' ? '/api/eviction/allow' : '/api/eviction/check-again';
     MM.api.post(url, { disk_key: n.disk }).then(function (data) {
+      // The notice answered is gone from the server: one like it that comes after is new.
+      stats.notices = stats.notices.filter(function (x) { return x.kind + ':' + (x.disk || '') !== key; });
       told[key] = what === 'allow'
         ? { look: 'ok', icon: 'i-circle-check', head: 'Allowed ' + nb(data.allowed_gb + ' GB') + ' more today on ' + (n.name || n.disk) + '.',
           rest: n.title ? ' ' + nbTitle(n.title) + ' carries on, and room is made for it as it arrives.' : '' }
@@ -1757,14 +1819,22 @@
     if (!h.length) return head + '.';
     var others = s.disks.length - h.length;
     var paths = h.map(function (d) { return d.path; }).join(' and ');
-    var limit = h.every(function (d) { return d.held_by === 'limit'; });
+    var limited = h.filter(function (d) { return d.held_by === 'limit'; }).length;
     return head + (others ? ' on the other ' + (others === 1 ? 'disk' : 'disks') : '') + '. ' + paths + (h.length === 1 ? ' does' : ' do') +
-      ' not count while eviction is ' + (limit ? 'held there by today’s limit.' : 'stopped there.');
+      ' not count while eviction is ' + (limited === h.length ? 'held there by today’s limit.' : limited ? 'stopped or held there.' : 'stopped there.');
+  }
+
+  /* What eviction is on the disks left out: " held", " stopped" or, some each way, " stopped or held". */
+  function heldWord(h) {
+    var limited = h.filter(function (d) { return d.held_by === 'limit'; }).length;
+    return limited === h.length ? ' held' : limited ? ' stopped or held' : ' stopped';
   }
 
   function subOf(k) {
     var kind = stats.storage.kinds[k];
     if (k === 'other') return 'Not part of any title';
+    // Titles are counted by the disks they are on, and no folder says which those are.
+    if (!stats.storage.configured) return 'No folder set';
     if (!kind.titles) return 'No ' + KINDS[k].unit + 's yet';
     return plural(kind.titles, KINDS[k].unit) + (kind.kept ? '\u00a0·\u00a0' + kind.kept + ' kept' : '');
   }
@@ -2008,6 +2078,27 @@
     ], slow() + 120, { delay: delay, fill: 'backwards', easing: core.token('--ease-out', 'ease-out') }), function () { slot.classList.remove('is-moving'); });
   }
 
+  /* The link past the heaviest to all of a kind's titles, counting what there are now. */
+  function syncAll(l, k) {
+    var got = heavy[k];
+    var total = got && got.state === 'ok' ? got.titles : stats.storage.kinds[k].titles;
+    var all = l.querySelector('.space-all');
+    var words = 'See all ' + total + ' by size';
+    if (total <= HEAVIEST) {
+      if (!all) return;
+      var held = all.contains(document.activeElement);
+      all.remove();
+      if (held) focusBack();
+    } else if (all) {
+      if (all.firstChild.textContent !== words) say(all.firstChild, words);
+    } else {
+      all = el('a', 'space-all');
+      all.href = '/?all=library&type=' + KINDS[k].list + '&sort=size';
+      l.querySelector('.space-back-line').append(add(all, el('span', '', words), MM.dom.icon('i-chevron-right')));
+      if (going && going.href === all.href) all.setAttribute('aria-busy', 'true');
+    }
+  }
+
   /* The list brought to what it should show, in place: the titles that stay keep their rows, the
      rest close up and the new open where they belong. False when the order changed and the list
      has to be drawn again. */
@@ -2017,6 +2108,7 @@
     if (!list || !got || got.state === 'failed') return false;
     var head = l.querySelector('.space-back-line > span');
     if (head && head.textContent !== cutWords(k)) roll(head, cutWords(k));
+    syncAll(l, k);
     if (got.state === 'loading') {
       list.classList.add('is-waiting');
       list.setAttribute('aria-busy', 'true');
@@ -2206,16 +2298,9 @@
       l.append(o);
       return l;
     }
-    var all0 = heavy[k];
     var got = listOf(k);
-    var h = backLine(l, cutWords(k));
-    var total = all0 && all0.state === 'ok' ? all0.titles : stats.storage.kinds[k].titles;
-    if (total > HEAVIEST) {
-      var all = el('a', 'space-all');
-      all.href = '/?all=library&type=' + KINDS[k].list + '&sort=size';
-      h.append(add(all, el('span', '', 'See all ' + total + ' by size'), MM.dom.icon('i-chevron-right')));
-      if (going && going.href === all.href) all.setAttribute('aria-busy', 'true');
-    }
+    backLine(l, cutWords(k));
+    syncAll(l, k);
     if (!got || got.state === 'loading') {
       var box = el('div', 'space-heavy');
       box.setAttribute('aria-busy', 'true');
@@ -2519,7 +2604,7 @@
     var heldBytes = Math.max(0, s.evictable_bytes - s.reclaimable_bytes - s.disks.reduce(function (n, d) {
       return n + (d.readable ? 0 : d.evictable_bytes || 0);
     }, 0));
-    var unknown = !k && !idle() && blind();
+    var unknown = !k && (!s.configured || !idle() && blind());
     var nothing = !k && !idle() && !unknown && !s.reclaimable_bytes && !(h.length && heldBytes);
     var none = k === 'other' || (!!kind && !kind.reclaimable_bytes && !stopped);
     var room = k ? kind.reclaimable_bytes || 0 : s.reclaimable_bytes;
@@ -2533,7 +2618,7 @@
     setStat(st.room, none || stopped || nothing || unknown ? null : room, swap);
     (swap ? roll : say)(st.room.cap, none ? 'none of it' : unknown ? 'not checked' : nothing ? 'nothing to reclaim' : idle() ? 'with eviction on'
       : k && roomKey(k) === 'stopped' ? 'eviction stopped' : k && roomKey(k) === 'limit' ? 'held for today'
-      : !k && h.length && heldBytes ? size(heldBytes) + (h.every(function (d) { return d.held_by === 'limit'; }) ? ' held' : ' stopped')
+      : !k && h.length && heldBytes ? size(heldBytes) + heldWord(h)
       : 'evicted if needed');
     // With no Free part in the bar there is nothing to light, so a pin on it ends with it.
     var noFree = !(s.free_bytes > 0);
@@ -2581,7 +2666,7 @@
         if (!z || !z.li.isConnected) return;
         var r = idle() || d.held_by ? 0 : d.reclaimable_bytes;
         z.li.classList.toggle('space-disk--held', !!d.held_by && d.held_by !== 'limit');
-        z.stays.style.setProperty('--w', Math.max(0, 1 - (d.free_bytes + r) / (d.total_bytes || 1)));
+        z.stays.style.setProperty('--w', d.readable ? Math.max(0, 1 - (d.free_bytes + r) / (d.total_bytes || 1)) : 0);
         z.room.style.setProperty('--w', r / (d.total_bytes || 1));
         say(z.words, diskWords(d, true));
       });
@@ -2614,6 +2699,7 @@
   /* A disk's line, the same on the Storage and Reclaimable tabs: free first, then reclaimable. *strong*: the figure stands out. */
   function diskWords(d, strong) {
     var box = el('span');
+    if (d.readable === false) return 'can’t be read';
     var line = size(d.free_bytes) + ' free';
     if (d.held_by === 'limit') return line + '\u00a0·\u00a0eviction held for today';
     if (d.held_by) return line + '\u00a0·\u00a0eviction stopped';
@@ -2635,7 +2721,7 @@
       redraw(pane, function () { pane.append(failure('Couldn’t load what is reclaimable.', tryAgain)); });
       return;
     }
-    var shape = JSON.stringify([recl.disks.map(function (d) { return [d.key, !!d.items.length]; }), recl.not_reclaimable.length > 0, stats.mode, recl.summary.titles > 0]);
+    var shape = JSON.stringify([recl.disks.map(function (d) { return [d.key, d.items.length ? '' : noLineWords(d.key)]; }), recl.not_reclaimable.length > 0, stats.mode, recl.summary.titles > 0]);
     if (shape !== reclShape) {
       reclShape = shape;
       redraw(pane, drawReclaimable, function () { return pane.querySelector('.space-list-head__title'); });
@@ -2646,6 +2732,20 @@
     recl.disks.forEach(function (d) { syncLine(d); });
   }
 
+  /* Why a disk has no line. */
+  function noLineWords(key) {
+    var d = diskOf(key);
+    if (d && !d.readable) return 'This disk can’t be read, so nothing on it is evicted.';
+    var holds = LISTED.some(function (k) { return ((stats.storage.kinds[k] || {}).disks || []).indexOf(key) >= 0; });
+    return holds ? 'Nothing here is reclaimable: what is left is kept, being watched or arrived today.' : 'Nothing of your library is on this disk yet.';
+  }
+
+  /* With eviction off, or nothing evicted until something is set right, the order is only what would be. */
+  function orderWords() {
+    var none = idle() || /^(downloads_off|not_moved_in)$/.test((stats.foot || {}).state);
+    return '\u00a0·\u00a0the longest untouched ' + (none ? 'would be' : 'is') + ' evicted first';
+  }
+
   function reclHead() {
     var pane = panes.reclaimable;
     var small = pane.querySelector('.space-list-head small');
@@ -2654,7 +2754,7 @@
     if (!c) return;
     countTo(c, recl.summary.bytes);
     say(small.querySelector('[data-n]'), String(recl.summary.titles));
-    small.lastChild.textContent = (recl.summary.titles === 1 ? ' title' : ' titles') + '\u00a0·\u00a0the longest untouched is evicted first';
+    small.lastChild.textContent = (recl.summary.titles === 1 ? ' title' : ' titles') + orderWords();
   }
 
   function drawReclaimable() {
@@ -2672,7 +2772,7 @@
       n.setAttribute('data-n', '');
       var c = el('span', 'space-count', size(recl.summary.bytes));
       c.__bytes = recl.summary.bytes;
-      add(small, c, text(' in '), n, el('span', '', (recl.summary.titles === 1 ? ' title' : ' titles') + '\u00a0·\u00a0the longest untouched is evicted first'));
+      add(small, c, text(' in '), n, el('span', '', (recl.summary.titles === 1 ? ' title' : ' titles') + orderWords()));
     } else {
       small.textContent = 'Nothing is reclaimable now';
     }
@@ -2687,7 +2787,7 @@
       sub.append(dl);
       pane.append(sub);
       if (!d.items.length) {
-        pane.append(el('p', 'space-note', 'Nothing here is reclaimable: what is left is kept, being watched or arrived today.'));
+        pane.append(el('p', 'space-note', noLineWords(d.key)));
         return;
       }
       var list = el('ul', 'space-list');
@@ -2717,6 +2817,12 @@
     return 'Never watched' + (it.added_at ? '\u00a0·\u00a0added ' + ago(it.added_at) : '');
   }
 
+  function itemTitle(tag, name) {
+    var node = el(tag, 'space-item__title');
+    node.append(el('span', '', nbTitle(name)));
+    return node;
+  }
+
   function lineRow(it) {
     var li = el('li', 'space-item');
     li.setAttribute('data-id', it.media_item_id);
@@ -2725,7 +2831,7 @@
     var when = el('small', 'space-item__when');
     var w = el('span', '', whenWords(it));
     add(when, MM.dom.icon('i-clock-regular'), w);
-    add(words, titleLink(el(it.ref ? 'a' : 'span', 'space-item__title', nbTitle(name)), it.ref, it.show_title || name), when,
+    add(words, titleLink(itemTitle(it.ref ? 'a' : 'span', name), it.ref, it.show_title || name), when,
       el('small', '', (KIND_WORD[it.kind] || 'TV') + '\u00a0·\u00a0' + size(it.size_bytes)));
     var keep = el('button', 'watch-keep');
     keep.type = 'button';
@@ -2751,7 +2857,7 @@
     if (it.copy_found_at || it.reason === 'none_found') w.append(text('\u00a0·\u00a0Checked ' + ago(it.copy_found_at || it.untouched_at || it.added_at)));
     add(when, MM.dom.icon('i-lock'), w);
     var name = it.title;
-    add(words, titleLink(el(it.ref ? 'a' : 'span', 'space-item__title', nbTitle(name)), it.ref, it.show_title || name), when,
+    add(words, titleLink(itemTitle(it.ref ? 'a' : 'span', name), it.ref, it.show_title || name), when,
       el('small', '', (KIND_WORD[it.kind] || 'TV') + '\u00a0·\u00a0' + size(it.size_bytes)));
     return add(li, poster(it.poster_url, it), words, el('span', 'space-quiet', 'Skipped'));
   }
@@ -2786,7 +2892,7 @@
     });
     if (!first) arrived.forEach(growIn);
     var dk0 = diskOf(d.key);
-    markFront(list, makingOn(d.key), first, !!dk0 && ['untrusted', 'stopped', 'downloads_off', 'not_moved_in'].indexOf(dk0.held_by) >= 0);
+    markFront(list, makingOn(d.key), first, idle() || !!dk0 && ['untrusted', 'stopped', 'downloads_off', 'not_moved_in'].indexOf(dk0.held_by) >= 0);
     var more = list.nextElementSibling;
     if (more && more.classList.contains('space-more-line')) {
       var shown = {};
@@ -2866,6 +2972,8 @@
     return {
       focus: focus,
       undo: function () {
+        // The figures may have come again since: the line to put it back on is today's.
+        d = recl.disks.filter(function (x) { return x.key === d.key; })[0] || d;
         if (!d.items.some(function (x) { return x.media_item_id === id; })) {
           d.items.splice(found.i, 0, it);
           shift(1);
@@ -3066,7 +3174,7 @@
     var words = el('div', 'space-item__text');
     var when = el('small', 'space-item__when');
     when.append(el('span', '', (KIND_WORD[it.kind] || 'TV') + '\u00a0·\u00a0' + size(it.size_bytes)));
-    add(words, el('span', 'space-item__title', nbTitle(name)), when, lastLine(it) ? el('small', '', lastLine(it)) : null);
+    add(words, itemTitle('span', name), when, lastLine(it) ? el('small', '', lastLine(it)) : null);
     add(li, mini, words);
     art(mini);
     if (!it.redownload) return li;

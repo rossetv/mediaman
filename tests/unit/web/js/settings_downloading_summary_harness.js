@@ -24,6 +24,8 @@ const spent = problem('indexer_used_up', 'stop', 'indexer', { at: 'find', id: 1,
 const unconnected = problem('no_nzbget', 'setup', 'nzbget');
 const flaky = problem('indexer_down', 'wait', 'indexer', { at: 'find', id: 2, name: 'Indexer 2' });
 
+const dark = problem('indexers_off', 'stop', 'indexer', { at: 'find' });
+
 const VERDICTS = {
   ready: read('ready', [flaky], { indexers: [indexer(1, 'ok'), indexer(2, 'indexer_down')] }),
   stopped: read('stop', [down, expiring], { nzbget: client('nzbget_down'), indexers: [indexer(1, 'indexer_expiring', { expires_in: 12 })] }),
@@ -32,6 +34,7 @@ const VERDICTS = {
   used_up: read('stop', [spent], { indexers: [indexer(1, 'indexer_used_up')] }),
   setting_up: read('setup', [unconnected], { nzbget: null, indexers: [] }),
   rehearsing: read('trial', [down], { mode: 'shadow' }),
+  all_off: read('stop', [dark], { indexers: [indexer(1, 'off', { enabled: false })] }),
 };
 
 function page(answer, card) {

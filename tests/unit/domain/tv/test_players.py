@@ -226,6 +226,15 @@ def test_the_last_episode_just_ends(players):
     assert (shown["state"], shown["next"]) == ("ended", None)
 
 
+def test_a_gap_waits_for_a_press_however_long_nobody_has_pressed(players, clock):
+    play = _start(players)
+    players.set_next(TV, play.id, "next", play.next_item, "Episode 4 isn’t here.")
+    _wait(players, clock, ASK_AFTER_SECONDS)
+    shown, _ = _poll(players, _report(play, "ended", position=3000))
+    # Not "Are you still watching?", which goes on without saying what is missing.
+    assert (shown["state"], shown["upnext_in_s"]) == ("upnext", None)
+
+
 def test_learning_late_that_nothing_follows_ends_the_countdown(players, clock):
     play = _start(players, _play(next_state="unknown"))
     assert _poll(players, _report(play, "ended"))[0]["state"] == "upnext"

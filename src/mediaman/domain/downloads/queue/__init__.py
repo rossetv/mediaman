@@ -66,6 +66,8 @@ class DownloadsResponse(TypedDict):
     subtitle: str
     unreachable: list[str]
     outage: str
+    #: The codes of the engine's problems that stop all downloading.
+    stops: list[str]
     #: The speed over everything that downloads, in bytes a second; 0 when not known.
     rate: NotRequired[int]
     #: The failed downloads kept for a video nobody could place; on an admin's page alone.
@@ -109,11 +111,14 @@ def _engine_response(engine: Engine | None, why: str = "") -> DownloadsResponse:
     upcoming: list[DownloadItem] = []
     recent: list[dict[str, object]] = []
     rate, outage, unreachable = 0, why, [ENGINE_NAME] if engine is None else []
+    stops: list[str] = []
     if engine is not None:
         try:
             items, upcoming, recent, rate = engine_queue(engine, now_utc())
             found = engine.health().found
             outage = " ".join(p.text for p in found if p.code in _CLIENT_DOWN)
+            # A missing TMDB key stops only asking for new titles.
+            stops = [p.code for p in found if p.level in ("stop", "setup") and p.code != "no_tmdb"]
         except EngineError:
             logger.warning("Failed to read the download engine's queue", exc_info=True)
             return _engine_response(None, ENGINE_DOWN)
@@ -130,6 +135,7 @@ def _engine_response(engine: Engine | None, why: str = "") -> DownloadsResponse:
         "subtitle": downloads_subtitle((1 if hero else 0) + len(queue), len(upcoming), outage),
         "unreachable": unreachable,
         "outage": outage,
+        "stops": stops,
         "rate": rate,
     }
 

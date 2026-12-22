@@ -28,6 +28,12 @@ ASK_AFTER_SECONDS = 2 * 3600.0
 STILL_SECONDS = 600.0
 #: How long after its person asked for a play their remote asks whom they watch it with.
 WITH_ASK_SECONDS = 120.0
+#: With this much of an episode left, what follows it is looked up once more.
+LOOK_AGAIN_S = 180.0
+#: A look that cannot tell, as while the engine starts, is asked again, this far apart and no
+#: more times than this.
+NEAR_LOOKS_APART_S = 20.0
+NEAR_LOOKS = 6
 SAVE_SECONDS = 10.0
 #: How often where a play got to is kept where a restart finds it.
 NOTE_SECONDS = 5.0
@@ -173,6 +179,13 @@ class Play:
     error: str | None = None
     next_state: NextState = "unknown"
     next_item: Mapping[str, Any] | None = None
+    #: The words for an episode missing before what follows; nothing then follows by itself.
+    missing: str | None = None
+    #: Whether the last look could not tell whether an episode is missing.
+    unsure: bool = False
+    #: How often what follows was looked up once more, near the end, and when last.
+    near_looks: int = 0
+    near_looked_at: float = float("-inf")
     #: The episode before this one, once looked up; None for a film, the first or a special.
     previous_item: Mapping[str, Any] | None = None
     upnext_at: float | None = None
@@ -457,6 +470,9 @@ class Players:
         if play.next_state == "end":
             play.state = "ended"
             self._ended.append(play.id)
+        elif play.missing:
+            # Not among the ended: a restart brings the card back.
+            play.state, play.upnext_at = "upnext", None
         elif tv.sitting >= ASK_AFTER_EPISODES or now - tv.active_at >= ASK_AFTER_SECONDS:
             play.state, play.still_at = "still", now
         else:
@@ -827,15 +843,54 @@ class Players:
             tv.last, tv.last_id = tv.last_before
 
     def set_next(
-        self, token_hash: str, play_id: str, state: NextState, item: Mapping[str, Any] | None
+        self,
+        token_hash: str,
+        play_id: str,
+        state: NextState,
+        item: Mapping[str, Any] | None,
+        missing: str | None = None,
+        *,
+        unsure: bool = False,
     ) -> None:
         with self._lock:
             play = self._tv(token_hash).play
-            if play is not None and play.id == play_id:
-                play.next_state, play.next_item = state, item
-                if state == "end" and play.state in ("upnext", "still"):
-                    play.state, play.upnext_at, play.still_at = "ended", None, None
-                    self._ended.append(play.id)
+            if play is None or play.id != play_id:
+                return
+            # Ended for want of a next, which has landed since: it is offered for a press.
+            late = play.state == "ended" and play.next_state == "end" and state == "next"
+            play.next_state, play.next_item, play.missing = state, item, missing
+            play.unsure = unsure
+            if state == "end" and play.state in ("upnext", "still"):
+                play.state, play.upnext_at, play.still_at = "ended", None, None
+                self._ended.append(play.id)
+            elif late or (missing and state == "next" and play.state in ("upnext", "still")):
+                play.state, play.upnext_at, play.still_at = "upnext", None, None
+
+    def near_end(self, token_hash: str) -> Play | None:
+        """The episode on the TV, where it is near its end with what follows it in doubt and to be
+        looked up: once, and again while that cannot tell."""
+        with self._lock:
+            play = self._tv(token_hash).play
+            if play is None or play.hidden or play.kind != "episode":
+                return None
+            duration = play.about.get("duration_s") or 0
+            if not (play.reported and duration and play.position_s >= duration - LOOK_AGAIN_S):
+                return None
+            sure = play.next_state == "next" and not (play.missing or play.unsure)
+            if play.state == "failed" or sure or (play.near_looks and not play.unsure):
+                return None
+            now = self._clock()
+            if play.near_looks >= NEAR_LOOKS or now - play.near_looked_at < NEAR_LOOKS_APART_S:
+                return None
+            play.near_looks, play.near_looked_at = play.near_looks + 1, now
+            return play
+
+    def hold_next(self, token_hash: str, play_id: str | None) -> None:
+        """Hold the countdown: what follows waits for a press."""
+        with self._lock:
+            play = self._current(self._tv(token_hash), play_id)
+            if play.state == "upnext":
+                play.upnext_at = None
 
     def set_previous(self, token_hash: str, play_id: str, item: Mapping[str, Any] | None) -> None:
         with self._lock:
@@ -869,6 +924,11 @@ class Players:
         with self._lock:
             tv = self._tv(token_hash)
             play = self._current(tv, play_id)
+            # A Pause at the countdown holds it: what follows waits for a press.
+            if kind == "pause" and play.state == "upnext":
+                play.upnext_at = None
+                tv.sitting, tv.active_at = 0, self._clock()
+                return 0
             if play.url is None:
                 raise NotPlaying("no stream plays")
             if not self._answers(tv):
@@ -1071,6 +1131,7 @@ class Players:
             "next": play.next_item
             if play.next_item is not None or play.next_state == "end"
             else {"season": None, "episode": None, "title": None},
+            "missing": play.missing,
             "previous": play.previous_item,
             "upnext_in_s": None if upnext is None else max(0.0, upnext - now),
             "still_in_s": None if still is None else max(0.0, still + STILL_SECONDS - now),
@@ -1108,8 +1169,11 @@ def _changing(play: Play) -> bool:
 
 
 def _goes_on(play: Play) -> bool:
-    """Whether a restart is to pick up *play*, or, at its end, the episode after it."""
-    return not play.over or (play.state in ("upnext", "still") and play.next_item is not None)
+    """Whether a restart is to pick up *play*, or, at its end, the episode after it or the card
+    saying which is missing."""
+    if not play.over:
+        return True
+    return play.state in ("upnext", "still") and bool(play.next_item or play.missing)
 
 
 def _ran_out(picture_ends: tuple[float, float], report: Report) -> bool:

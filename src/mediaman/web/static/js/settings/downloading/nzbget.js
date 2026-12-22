@@ -32,7 +32,7 @@
     var client = D.data.nzbget;
     v.lead = null;
     if (!client) return null;
-    if (!client.enabled) return { key: 'off', tone: 'off', title: 'Switched off', text: ['Nothing is sent to it.'] };
+    if (!client.enabled) return { key: 'off', tone: W.nzbgetLine(D.data)[0], title: 'Switched off', text: ['Nothing is sent to it.'] };
     if (S.refused(v)) return S.refusedAway(v);
     var p = ofNzbget(D.data);
     if (p) {

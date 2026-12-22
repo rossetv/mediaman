@@ -23,6 +23,7 @@
 .act-say--warn { color: var(--g-warning-text); }
 .act-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .act-tile {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -32,7 +33,7 @@
   transition: background-color var(--dur) var(--ease-out), transform var(--dur) var(--ease-out);
 }
 .act-tile__name { font-size: 12px; font-weight: 600; color: var(--t2); }
-.act-tile__n { margin-top: 3px; font-family: var(--font-display); font-size: 24px; font-weight: 600; letter-spacing: -.02em; line-height: 1.15; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.act-tile__n { margin-top: 3px; font-family: var(--font-display); font-size: min(24px, 19cqi); font-weight: 600; letter-spacing: -.02em; line-height: 1.15; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .act-tile__sub { margin-top: 2px; font-size: 12px; color: var(--t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .act-tile.is-unknown .act-tile__n { color: var(--t3); }
 
@@ -418,8 +419,8 @@
   .act-key__name small { display: block; }
   .act-key__note::before { content: none; }
   .act-chart--net { height: 120px; }
-  .act-tile__n { font-size: 21px; }
-  .act-tile { padding: 10px 11px 11px; }
+  .act-tile__n { font-size: min(21px, 19cqi); }
+  .act-tile { padding: 10px 8px 11px; }
   .act-big { padding: 14px 16px calc(16px + env(safe-area-inset-bottom, 0px)); }
   .act-big__plot { min-height: 0; margin-left: 50px; }
   .act-big .act-x { margin-left: 50px; }

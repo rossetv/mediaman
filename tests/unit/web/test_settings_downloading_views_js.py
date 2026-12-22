@@ -256,3 +256,34 @@ def test_try_again_leaves_the_keyboard_on_what_took_the_button_s_place(seen) -> 
 def test_a_wrong_nzbget_password_leaves_the_keyboard_on_what_says_so(seen) -> None:
     wrong = seen["wrongPassword"]
     assert wrong["focused"] == wrong["title"] == "NZBGet refuses the login"
+
+
+def test_saving_what_another_tab_removed_says_so_and_goes_back_asking_nothing(seen) -> None:
+    for name, said in seen["removedElsewhere"].items():
+        assert len(said["toasts"]) == 1 and "removed" in said["toasts"][0], name
+        assert (said["asked"], said["dirty"]) == ([], False), name
+        assert "Try Again" not in said["bar"] and "Not saved" not in said["bar"], name
+        assert said["steps"][-1] in (
+            "up",
+            "go settings/downloading",
+            "replace settings/downloading",
+        ), name
+
+
+def test_an_indexers_own_page_names_it_where_the_sentence_needs_the_name(seen) -> None:
+    assert seen["headings"] == "Example is used up for today"
+
+
+def test_a_folder_given_up_on_says_so_and_offers_to_check_again(seen) -> None:
+    gave = seen["gaveUp"]
+    assert "stopped asking" not in gave["before"]
+    assert "stopped asking" in gave["stopped"]["own"]
+    assert "Check again" in gave["stopped"]["acts"]
+    assert gave["again"] > 0
+
+
+def test_a_time_that_is_not_todays_is_told_with_its_day(seen) -> None:
+    today, earlier = seen["since"]["today"], seen["since"]["earlier"]
+    assert "09:30" in today["indexer"] and "December" not in today["indexer"]
+    assert "20 December" in earlier["indexer"] and "09:30" in earlier["indexer"]
+    assert "20 December" not in today["nzbget"] and "20 December" in earlier["nzbget"]

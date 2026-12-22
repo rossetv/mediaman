@@ -74,7 +74,16 @@
     again = null;
     var checking = !!D.data && (D.data.problems || []).some(function (p) { return p.code === 'folder_checking'; });
     if (!checking) asked = 0;
-    if (!checking || asked >= AGAIN_TIMES || !onShow()) return;
+    if (!checking || !onShow()) return;
+    if (asked >= AGAIN_TIMES) {
+      // Said once: the next read is a new body.
+      if (!D.data.gaveUp) {
+        D.data.gaveUp = true;
+        frame.renderAll('data');
+        told();
+      }
+      return;
+    }
     again = setTimeout(MM.api.poll ? MM.api.poll(askAgain) : askAgain, AGAIN_MS);
   }
 
@@ -103,6 +112,8 @@
 
   function act(request, words) {
     return MM.reauth.run(request, words).then(function (answer) {
+      // A press starts the minute over.
+      asked = 0;
       // Overview's setup list reads again what is set up.
       document.dispatchEvent(new CustomEvent('mm:records-changed'));
       // Most routes answer with their own record, not with the whole page.
@@ -138,6 +149,15 @@
     bar.clear();
   }
 
+  /* What was to be saved is no longer there: said, and the section's first view shows what is. */
+  function removed() {
+    draft = null;
+    bar.clear();
+    window.UIFeedback.error('It has been removed, so nothing was saved.');
+    if (frame.top().name !== 'home') MM.you.go('settings/downloading', { replace: true });
+    load();
+  }
+
   function why(err) {
     if (err && err.error === 'reauth_cancelled') return 'Confirm it’s you to save.';
     if (err && err.status === 429) return 'Too many changes at once. Wait a minute, then try again.';
@@ -163,7 +183,8 @@
       if (typeof next === 'function') next();
     }, function (err) {
       mine.saving = false;
-      if (draft === mine) bar.failed(why(err));
+      if (err && err.status === 404 && draft === mine) removed();
+      else if (draft === mine) bar.failed(why(err));
       else window.UIFeedback.error('Your changes on Downloading weren’t saved.');
     });
   }
@@ -198,6 +219,7 @@
   }
 
   Object.assign(D, {
+    removed: removed,
     init: init,
     reload: load,
     act: act,

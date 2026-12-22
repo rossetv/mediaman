@@ -32,6 +32,7 @@ def test_the_entry_in_the_list_says_the_verdict_and_counts_what_needs_someone() 
         "used_up": ["Used up for today", True, "1 to look at"],
         "setting_up": ["Not ready yet", False, None],
         "rehearsing": ["Rehearsing", False, None],
+        "all_off": ["No indexer works", True, "1 to look at"],
     }
 
 
@@ -50,6 +51,7 @@ def test_overview_has_a_line_for_the_first_thing_that_needs_someone_and_how_bad_
         "used_up": ["Indexer 1 is used up for today", "Nothing new for now", "is-stop"],
         "setting_up": ["Start with NZBGet", "Downloading isn’t ready yet", "is-setup"],
         "rehearsing": None,
+        "all_off": ["No indexer is switched on", "Nothing new can be found", "is-stop"],
     }
 
 
@@ -63,6 +65,7 @@ def test_overview_s_two_tiles_say_how_nzbget_and_the_indexers_stand() -> None:
     assert tiles["stopped"]["nzbget"] == ["NZBGet", "err", "Not answering"]
     assert tiles["running_out"]["indexers"] == ["Indexers", "warn", "1 of 2 needs a look"]
     assert tiles["refused"]["indexers"] == ["Indexer", "err", "Refuses your key"]
+    assert tiles["all_off"]["indexers"] == ["Indexer", "err", "Switched off"]
     assert tiles["setting_up"] == {
         "nzbget": ["NZBGet", "off", "Not connected"],
         "indexers": ["Indexers", "off", "None yet"],
