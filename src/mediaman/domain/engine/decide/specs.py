@@ -28,6 +28,7 @@ from mediaman.domain.engine.release.parse_movie import ParsedMovie, normalise_ti
 from mediaman.domain.engine.release.parse_tv import normalize_title
 from mediaman.domain.engine.release.parsed import unfit_after
 from mediaman.domain.engine.release.profile import PREFERRED_LANGUAGE_SCORE, QualityProfile
+from mediaman.domain.engine.release.quality_parse import is_show_disc
 from mediaman.domain.engine.release.upgrade import Standing, is_upgrade
 
 _MB = 1024 * 1024
@@ -40,8 +41,8 @@ _EARLIEST_YEAR = 1800
 _RAW_DISC = (
     re.compile(r"dis[ck][-_. ]\d+[-_. ](?:(?:480|720|1080|2160)[ip][-_. ])?Blu-?ray", re.I),
     re.compile(r"(?:(?:480|720|1080|2160)[ip]|)[-_. ]full[-_. ]Blu-?ray", re.I),
-    re.compile(r"\d?x?M?DVD-?[R59](?:[ ._]|$)", re.I),
-    re.compile(r"\b(?:BR[-_. ]?DISK|BDMV|(?:BD|UHD)[-_. ]?(?:25|50|66|100))\b", re.I),
+    re.compile(r"\d?x?M?DVD-?[R59](?![a-z\d])", re.I),
+    re.compile(r"\b(?:BR[-_. ]?DISK|BDMV|BDISO|(?:BD|UHD)[-_. ]?(?:25|50|66|100))\b", re.I),
 )
 
 _PROFILE = RejectionKind.PROFILE
@@ -182,8 +183,12 @@ def _profile_rejection(
     series = candidate.parsed.series
     special = series is not None and series.is_special
     runtime = None
-    if ctx.runtime_minutes and not special:
-        runtime = ctx.runtime_minutes * max(1, len(candidate.episode_ids))
+    if not special:
+        # Each episode's own length, else the show's: a double-length finale is twice the size.
+        places = [(e.season, e.number) for e in ctx.episodes if e.id in candidate.episode_ids]
+        runtime = ctx.show.runs(places) if ctx.show else None
+        if runtime is None and ctx.runtime_minutes:
+            runtime = ctx.runtime_minutes * max(1, len(candidate.episode_ids))
     return profile.rejection(
         candidate.parsed.name,
         candidate.quality,
@@ -196,7 +201,14 @@ def _profile_rejection(
 
 
 def _raw_disc(candidate: Candidate) -> list[Refusal]:
-    if any(rx.search(candidate.name) for rx in _RAW_DISC):
+    series = candidate.parsed.series
+    # A disc holds several episodes, so one that is named alone is a file, however it is tagged.
+    several = series is not None and not (
+        series.episodes or series.absolute_episodes or series.part
+    )
+    if any(rx.search(candidate.name) for rx in _RAW_DISC) or (
+        several and is_show_disc(candidate.name)
+    ):
         return [Refusal(_PROFILE, "it is a raw Blu-ray or DVD disc", Reason.PROFILE)]
     return []
 
@@ -273,6 +285,8 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
             text = "it may be of another show of that name, which nothing in it would tell"
         elif current.score >= PREFERRED_LANGUAGE_SCORE > offered.score:
             text = "it is not in the preferred language, as the file already there is"
+        elif current.language_open and offered.score < 0:
+            text = "it is not in the preferred language, as the file already there may be"
         elif (
             offered.revision.is_repack
             and offered.quality == current.quality

@@ -151,6 +151,20 @@ def away(conn: sqlite3.Connection) -> list[str]:
     return _away(conn, _folders(conn))
 
 
+def titles_away(conn: sqlite3.Connection) -> set[tuple[str, int]]:
+    """The titles, as (``movie`` or ``tv``, id), whose library's disk is away."""
+    found = set()
+    for folder in away(conn):
+        for kind, table in _TITLES.items():
+            rows = conn.execute(
+                f"SELECT t.id FROM {table} t JOIN engine_root_folders r"  # nosec B608
+                " ON r.id = t.root_folder_id WHERE r.path = ?",
+                (folder,),
+            )
+            found |= {(kind, row["id"]) for row in rows}
+    return found
+
+
 def disconnected(conn: sqlite3.Connection) -> list[str]:
     """The library folders to tell a person of as away: not one whose disk may only be waking."""
     now = time.monotonic()

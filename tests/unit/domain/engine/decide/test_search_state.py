@@ -44,12 +44,68 @@ def _claimed_title(conn, now):
     return None if job is None else job["title_id"]
 
 
+def _on_disks_with_room(monkeypatch):
+    """A sweep's search for a title whose disk cannot be read is closed, not run."""
+    monkeypatch.setattr(
+        search_state.allowance, "sweep_passes_over", lambda conn, now: lambda unit: False
+    )
+
+
 def test_a_search_is_claimed_by_priority_then_age(conn, movies):
     a, b, c = movies
     search_state.enqueue(conn, Unit("movie", a), "backlog", T0)
     search_state.enqueue(conn, Unit("movie", b), "new_episode", T1)
     search_state.enqueue(conn, Unit("movie", c), "new_episode", T2)
     assert [_claimed_title(conn, T3) for _ in range(4)] == [b, c, a, None]
+
+
+def test_an_old_backlog_search_takes_turns_with_newer_ones_that_rank_higher(conn, movies):
+    old, first, second = movies
+    search_state.enqueue(conn, Unit("movie", old), "backlog", "2026-02-28T23:00:00+00:00")
+    search_state.enqueue(conn, Unit("movie", first), "new_episode", T0)
+    search_state.enqueue(conn, Unit("movie", second), "new_episode", T0)
+    assert [_claimed_title(conn, t) for t in (T1, T2, T3)] == [first, old, second]
+
+
+def test_while_the_backlog_waits_for_its_turn_an_old_one_waits_too(conn, movies):
+    old, today, new = movies
+    search_state.enqueue(conn, Unit("movie", old), "backlog", "2026-02-28T23:00:00+00:00")
+    search_state.enqueue(conn, Unit("movie", today), "backlog", T0)
+
+    def claimed(at):
+        job = search_state.claim_next(conn, at, backlog=False)
+        return job and job["title_id"]
+
+    assert claimed(T0) is None
+    search_state.enqueue(conn, Unit("movie", new), "new_episode", T0)
+    assert [claimed(t) for t in (T1, T2)] == [new, None]
+
+
+def test_a_waiting_sweep_gets_its_turn_within_hours_however_long_the_backlog(
+    conn, movies, monkeypatch
+):
+    _on_disks_with_room(monkeypatch)
+    swept, first, second = movies
+    search_state.enqueue(conn, Unit("movie", first), "backlog", "2026-03-01T00:00:00+00:00")
+    search_state.enqueue(conn, Unit("movie", second), "backlog", "2026-03-01T00:00:00+00:00")
+    search_state.enqueue(conn, Unit("movie", swept), "cutoff", "2026-03-01T01:00:00+00:00")
+    assert _claimed_title(conn, "2026-03-01T02:00:00+00:00") == first
+    assert _claimed_title(conn, "2026-03-01T09:00:00+00:00") == swept
+
+
+def test_of_sweeps_piled_up_only_the_oldest_is_left_to_run(conn, movies, monkeypatch):
+    _on_disks_with_room(monkeypatch)
+    for minute, film in enumerate(movies):
+        search_state.enqueue(
+            conn, Unit("movie", film), "cutoff", f"2026-03-01T00:0{minute}:00+00:00"
+        )
+
+    assert search_state.sweep_waits(conn, T3)
+
+    assert [_claimed_title(conn, T3) for _ in range(2)] == [movies[0], None]
+    # Closed unrun, so the sweep comes back to them.
+    assert search_state.search_progress(conn, Unit("movie", movies[1])).searches == 0
+    assert not search_state.sweep_waits(conn, T3)
 
 
 def test_asking_again_keeps_one_waiting_search_and_a_press_lifts_it(conn, movies):
@@ -200,3 +256,60 @@ def test_a_search_left_running_lifts_the_one_already_waiting_instead_of_adding_o
         "SELECT id, reason FROM engine_search_jobs WHERE finished_at IS NULL"
     ).fetchall()
     assert [tuple(r) for r in rows] == [(waiting, "press")]
+
+
+@pytest.fixture
+def library(conn, movies, tmp_path):
+    """The folder of the first film's library, not there: its disk is away."""
+    folder = tmp_path / "films"
+    root = store.add_root_folder(conn, "movie", str(folder), T0)
+    store.set_title_path(conn, "movie", movies[0], root, "Example Film 0")
+    return folder
+
+
+def test_a_search_held_for_its_librarys_disk_lets_the_next_go_and_is_claimed_once_it_is_back(
+    conn, movies, library
+):
+    for film in movies[:2]:
+        search_state.enqueue(conn, Unit("movie", film), "backlog", T0)
+
+    assert [_claimed_title(conn, T1) for _ in range(2)] == [movies[1], None]
+    (library / "Example Film").mkdir(parents=True)
+    assert _claimed_title(conn, T2) == movies[0]
+
+
+def test_a_turn_owed_to_a_film_whose_disk_is_away_goes_to_the_next_and_stays_owed(
+    conn, movies, library
+):
+    away, other = (Unit("movie", film) for film in movies[:2])
+    for unit, at in ((away, T0), (other, T1)):
+        search_state.note_turns(conn, unit, at, asked=(), missed=(7,))
+
+    assert search_state.queue_owed(conn, {7}, {away, other}) == other
+    (library / "Example Film").mkdir(parents=True)
+    assert search_state.queue_owed(conn, {7}, {away, other}) == away
+
+
+@pytest.mark.parametrize("waits_as", ["a search", "a turn owed"])
+def test_the_backlog_does_not_wait_for_an_indexer_while_all_of_it_waits_for_a_disk(
+    conn, movies, library, waits_as
+):
+    unit = Unit("movie", movies[0])
+    if waits_as == "a search":
+        search_state.enqueue(conn, unit, "backlog", T0)
+    else:
+        search_state.note_turns(conn, unit, T0, asked=(), missed=(7,))
+
+    assert not search_state.backlog_waits(conn, 7)
+    (library / "Example Film").mkdir(parents=True)
+    assert search_state.backlog_waits(conn, 7)
+
+
+def test_a_sweep_for_a_library_whose_disk_is_away_keeps_no_other_from_its_turn(
+    conn, movies, library, monkeypatch
+):
+    monkeypatch.setattr(search_state.allowance, "_spare_space", lambda conn: lambda unit: 1)
+    search_state.enqueue(conn, Unit("movie", movies[0]), "cutoff", T0)
+
+    assert _claimed_title(conn, T1) is None
+    assert not search_state.sweep_waits(conn, T1)

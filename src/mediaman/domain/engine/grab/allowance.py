@@ -16,6 +16,7 @@ from datetime import datetime, timedelta
 
 from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES
 from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.library import presence
 from mediaman.domain.engine.state import TRIED_ANOTHER
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.disks import library_disks
@@ -65,10 +66,13 @@ def held_back(
 
 def sweep_passes_over(conn: sqlite3.Connection, now: datetime) -> Callable[[Unit], bool]:
     """Tells whether the sweep is to leave a unit be, since no upgrade would be sent for it now:
-    its disk has no space to spare, or too many of its copies have failed lately."""
+    its disk is away or has no space to spare, or too many of its copies have failed lately."""
     spare_space = _spare_space(conn)
+    away = presence.titles_away(conn)
 
     def passes_over(unit: Unit) -> bool:
+        if (unit.kind, unit.title_id) in away:
+            return True
         if unit.season in _failing_seasons(conn, unit, now):
             return True
         spare = spare_space(unit)

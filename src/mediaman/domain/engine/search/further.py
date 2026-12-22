@@ -1,0 +1,123 @@
+"""What a search asks next, where the first answers left something with no release to take.
+
+First the next page of each query whose page was full, up to ``MAX_PAGES``; then, where a season
+has more posts than those pages hold, some of its missing episodes each by itself; last the
+title by its name alone, since an indexer asked by an id leaves out the posts that carry none.
+An indexer gets at most ``MAX_MORE`` of these a search, and no more once one of them fails, is
+refused or, for pages, brings nothing new.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+
+from mediaman.domain.engine.decide.types import Episode, TitleContext
+from mediaman.domain.engine.indexers.search import (
+    IndexerSlot,
+    SearchCall,
+    SearchRequest,
+    SearchResult,
+)
+from mediaman.domain.engine.search.queries import (
+    is_for,
+    name_queries,
+    single_queries,
+)
+
+#: The most pages read of one query, the first included.
+MAX_PAGES = 3
+#: The most queries one indexer is sent beyond the first ones of a search.
+MAX_MORE = 6
+
+
+@dataclass(frozen=True)
+class _Line:
+    """One query on one indexer, as last answered."""
+
+    request: SearchRequest
+    next_offset: int | None
+    by_id: bool
+    pages: int = 1
+
+
+class Further:
+    """The follow-up queries of one search, from how its indexers answered it."""
+
+    def __init__(
+        self, ctx: TitleContext, calls: Sequence[SearchCall], first: SearchResult, *, turn: int,
+        names: bool,
+    ) -> None:  # fmt: skip
+        self._ctx = ctx
+        #: How many searches there were, so that each singles out other episodes.
+        self._turn = turn
+        self._names = names
+        self._slots: dict[int, IndexerSlot] = {}
+        self._lines: dict[int, list[_Line]] = {}
+        self._asked = [(slot.id, request) for request, slot in calls]
+        self._first = len(self._asked)
+        self._named: set[int] = set()
+        self._seen = {(h.indexer_id, h.item.guid) for h in first.hits}
+        for (request, slot), outcome in zip(calls, first.outcomes, strict=True):
+            if outcome.status == "ok":
+                self._slots[slot.id] = slot
+                self._lines.setdefault(slot.id, []).append(
+                    _Line(request, outcome.next_offset, outcome.by_id)
+                )
+
+    def calls(self, needed: Sequence[Episode]) -> list[SearchCall]:
+        """What to ask now for *needed*, the episodes still without a release (none for a film);
+        empty once there is nothing more to ask."""
+        found: list[SearchCall] = []
+        for slot_id, lines in self._lines.items():
+            sent = sum(asked == slot_id for asked, _ in self._asked[self._first :])
+            for request in self._next(slot_id, lines, needed)[: MAX_MORE - sent]:
+                found.append((request, self._slots[slot_id]))
+        return found
+
+    def _next(
+        self, slot_id: int, lines: list[_Line], needed: Sequence[Episode]
+    ) -> list[SearchRequest]:
+        more = [n for n in lines if n.next_offset is not None and is_for(n.request, needed)]
+        pages = [replace(n.request, offset=n.next_offset or 0) for n in more if n.pages < MAX_PAGES]
+        if pages:
+            return pages
+        seasons = [
+            n.request for n in more if n.request.season is not None and n.request.episode is None
+        ]
+        unread = [e for e in needed if any(is_for(s, [e]) for s in seasons)]
+        singles = single_queries(self._ctx, unread, self._turn)
+        if singles := [r for r in singles if (slot_id, r) not in self._asked]:
+            return singles
+        if self._names and slot_id not in self._named and any(n.by_id for n in lines):
+            return name_queries(self._ctx, needed)
+        return []
+
+    def heard(self, calls: Sequence[SearchCall], result: SearchResult) -> None:
+        """Take in how the indexers answered *calls*, the latest ``calls`` gave."""
+        fresh = {(h.indexer_id, h.item.guid) for h in result.hits} - self._seen
+        self._seen |= fresh
+        brought = {indexer_id for indexer_id, _ in fresh}
+        for (request, slot), outcome in zip(calls, result.outcomes, strict=True):
+            self._asked.append((slot.id, request))
+            if not (request.ids or request.offset):
+                self._named.add(slot.id)
+            lines = self._lines.get(slot.id)
+            if lines is None:
+                continue
+            if outcome.status != "ok":
+                del self._lines[slot.id]
+                continue
+            before = next(
+                (n for n in lines if replace(n.request, offset=request.offset) == request), None
+            )
+            line = _Line(
+                request,
+                outcome.next_offset if slot.id in brought else None,
+                outcome.by_id,
+                before.pages + 1 if before else 1,
+            )
+            if before is None:
+                lines.append(line)
+            else:
+                lines[lines.index(before)] = line

@@ -45,8 +45,13 @@ class ParsedSeries:
     is_full_season: bool = False
     is_multi_season: bool = False
     is_special: bool = False
+    #: A miniseries' "5of10" or "Part 5": the number, and the count where the name gives it.
+    part: int | None = None
+    parts: int | None = None
     release_group: str | None = None
     unparsed: bool = False
+    #: The season was read from words the title keeps ("2nd Season"), which may be its name.
+    season_from_title: bool = False
     #: What follows the season and episode numbers in the name.
     after: str = ""
 
@@ -241,6 +246,39 @@ _PACKS = (
     ),
 )
 
+# ---- miniseries numbered in parts -------------------------------------------
+_PARTS = (
+    _Pattern(
+        _rx(  # Title 5of10, Title (5 of 10), Title Pt 5 of 6
+            r"^" + _TITLE + r"[-_. ]+[\[(]?(?:(?:Part|Pt)[-_. ]?)?(?<!\d)(?P<part>\d{1,2})"
+            r"[-_. ]?of[-_. ]?(?P<parts>\d{1,2})(?![\da-z])"
+        ),
+        False,
+    ),
+    _Pattern(
+        _rx(  # Title Part 5; not "PT.5.1", which is audio, nor before a year, as films are posted
+            r"^" + _TITLE + r"[-_. ]+(?:Part|Pt)[-_. ]?(?P<part>\d{1,2})(?![\da-z])(?!\.\d(?!\d))"
+            r"(?!.*(?<!\d)(?:19|20)\d{2}(?!\d))"
+        ),
+        False,
+    ),
+)
+
+# What makes a "Part 3" the extras that go with it, not the third episode.
+_PART_EXTRAS = _rx(
+    r"^[-_. )\]]*(?:bonus|interviews|trailers?|teaser)(?![a-z])"
+    r"|(?<![a-z])(?:extras|featurettes?|bloopers?|gag[-_. ]reels?|behind[-_. ]the[-_. ]scenes"
+    r"|deleted[-_. ]scenes|special[-_. ]features|making[-_. ]of)(?![a-z])"
+)
+
+# A season said in the words of an anime's title ("2nd Season", "Second Season", "S2").
+_ORDINALS = ("second", "third", "fourth", "fifth")
+_TITLE_SEASON = _rx(
+    r"[-_. ]\(?(?:(?P<nth>\d{1,2})(?:st|nd|rd|th)[-_. ]+Season|(?P<word>"
+    + "|".join(_ORDINALS)
+    + r")[-_. ]+Season|(?:Season[-_. ]?|S)(?P<number>\d{1,2}))\)?$"
+)
+
 # ---- anime, release group in brackets --------------------------------------
 _BRACKET = (
     _Pattern(
@@ -293,8 +331,10 @@ _BRACKET = (
         True,
     ),
     _Pattern(
-        _rx(  # [G] Title S02 / Season 2
-            _BR + _TITLE + r"[-_. ]+[\[(]?(?:S|Season[-_. ]?)(?P<season>\d{1,2})(?![ex]?\d)"
+        _rx(  # [G] Title S02 / Season 2; not "2nd Season 05" nor "S2 05", which are one episode
+            _BR + _TITLE + r"(?<!\dst)(?<!\dnd)(?<!\drd)(?<!\dth)"
+            r"[-_. ]+[\[(]?(?:S|Season[-_. ]?)(?P<season>\d{1,2})(?![ex]?\d)"
+            r"(?![-_. ]+\d{2,3}(?:v\d+)?(?![a-z\d]))"
         ),
         True,
     ),
@@ -409,7 +449,7 @@ _COMPACT = (
     ),
 )
 
-_STANDARD_ORDER = _BRACKET + _EXPLICIT + _PACKS + _COMPACT
+_STANDARD_ORDER = _BRACKET + _EXPLICIT + _PACKS + _COMPACT + _PARTS
 # An explicit SxxExx token wins over a dash-number: "S01E05-E07" is episodes, not absolute 7.
 _ANIME_ORDER = (
     _BRACKET
@@ -466,6 +506,11 @@ _YEAR_IN_TITLE = re.compile(
 _EMPTY_BRACKETS = re.compile(r"\(\s*\)|\[\s*\]")
 _SPECIAL_MARKER = re.compile(r"\b(?:special|ova|ovd|ncop|nced)\b", _I)
 _SPECIAL_WORD = re.compile(r"\bspecials?\b", _I)
+# "S2 - NCOP1" is the season's opening without its credits, not the season.
+_CREDITLESS = re.compile(
+    r"(?<![a-z])(?:S|Season[-_. ]?)\d{1,2}[\])]?[-_. ]+(?:-[-_. ]+)?NC(?:OP|ED)(?:v?\d+)?(?![a-z])",
+    _I,
+)
 #: Words before "Extras" or "Specials" that say they come with what was asked for.
 BESIDE = re.compile(
     r"(?:\+|&|(?<![a-z])(?:incl(?:udes?|uding)?|with|plus|and|w))[-_. /(\[]*(?:(?:all|the)[-_. ]+)*$",
@@ -614,6 +659,19 @@ def _without_title_number(chain: str, name: str, after: str) -> str:
     )
 
 
+def _said_season(title: str) -> tuple[str, int | None]:
+    """The season *title* says, and the title: without an "S2" or "Season 2", as before a dash,
+    and whole where the season is in words, as aliases are named that way."""
+    found = _TITLE_SEASON.search(title)
+    if found is None:
+        return title, None
+    if number := found["number"]:
+        return title[: found.start()].rstrip(" -(["), int(number)
+    if word := found["word"]:
+        return title, _ORDINALS.index(word.lower()) + 2
+    return title, int(found["nth"])
+
+
 def _clean_title(raw: str) -> tuple[str, int | None]:
     title = _EMPTY_BRACKETS.sub("", raw.replace("_", " ").replace(".", " "))
     title = re.sub(r"\s+", " ", title).strip(" -")
@@ -659,6 +717,12 @@ def _special_words(rest: str) -> bool:
     return found is not None and not BESIDE.search(rest, 0, found.start())
 
 
+def _part_is_extras(rest: str) -> bool:
+    """Whether what follows a part's number names extras, not as something that comes with it."""
+    found = _PART_EXTRAS.search(rest)
+    return found is not None and not BESIDE.search(rest, 0, found.start())
+
+
 def _after(name: str, simple: str, m: re.Match[str]) -> str:
     """What follows the numbers *m* found in *simple*, read in *name*, which still has its
     resolution."""
@@ -701,6 +765,10 @@ def parse_series(name: str, series_type: str = "standard") -> ParsedSeries:
         if not title:
             continue
         groups = m.groupdict()
+        if groups.get("part") and _part_is_extras(
+            simple[m.end("parts" if groups.get("parts") else "part") :]
+        ):
+            continue
 
         seasons: list[int] = []
         if groups.get("seasons"):
@@ -728,8 +796,14 @@ def parse_series(name: str, series_type: str = "standard") -> ParsedSeries:
         # A half number ("05.5") is a recap between two episodes, not either of them.
         if decimal and len(absolute) == 1:
             absolute = []
+        from_title = False
+        if pattern.anime and not seasons:
+            whole = title
+            title, said = _said_season(whole)
+            seasons = [] if said is None else [said]
+            from_title = said is not None and title == whole
         # "S2 - 05" may count within the season or through the whole show: give both.
-        if groups.get("season") and not episodes:
+        if seasons and groups.get("abs") and not episodes:
             episodes = list(absolute)
 
         rest = simple[m.end("title") :]
@@ -741,7 +815,7 @@ def parse_series(name: str, series_type: str = "standard") -> ParsedSeries:
             special = True
         named = episodes or groups.get("eps") or groups.get("abs") or groups.get("special")
         full = bool(seasons) and not (named or _EPISODE_WORD.search(rest))
-        if full and _special_words(rest):
+        if full and (_special_words(rest) or _CREDITLESS.search(rest)):
             full, special = False, True
 
         # Sonarr reads the group from the cleaned name; anchor on the title end so a
@@ -757,7 +831,10 @@ def parse_series(name: str, series_type: str = "standard") -> ParsedSeries:
             is_full_season=full,
             is_multi_season=full and len(set(seasons)) > 1,
             is_special=special,
+            part=int(groups["part"]) if groups.get("part") else None,
+            parts=int(groups["parts"]) if groups.get("parts") else None,
             release_group=group,
             after=_after(name, simple, m),
+            season_from_title=from_title,
         )
     return _unparsed()
