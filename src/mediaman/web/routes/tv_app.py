@@ -710,12 +710,14 @@ def _outcome(body: _DownloadRequest, answer: Response) -> str:
     told = _body(answer)
     seasons = told.get("seasons") if isinstance(told, dict) else None
     results = {s.get("result") for s in seasons or () if isinstance(s, dict)}
-    if answer.status_code < 400:
+    # A 200 for a title somebody else's ask has on its way is told as the 409s below are.
+    joined = isinstance(told, dict) and told.get("joined")
+    if answer.status_code < 400 and not joined:
         # A show's answer is a 200 when some season is here or on its way, though none is new.
         return "already_asked" if results and not results & {"asked", "unrecorded"} else "queued"
     if answer.status_code == 409 and "leaving" in results:
         return "season_leaving"
-    if answer.status_code == 409:
+    if answer.status_code == 409 or joined:
         view = catalog.download_view()
         kind = "movie" if body.media_type == "movie" else "show"
         state, _pct = view.state(kind, body.tmdb_id)

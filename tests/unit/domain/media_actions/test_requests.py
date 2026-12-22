@@ -169,18 +169,79 @@ def test_with_no_tmdb_key_a_viewer_is_not_told_downloads_are_unavailable(
     assert "no TMDB key is saved (Settings > Integrations)" in admin.message
 
 
-def test_a_film_the_engine_already_wants_is_already_there(conn, users, fake):
+def _arrive(fake, key: TitleKey, *episodes: EpisodeRef) -> None:
+    release = Release(
+        key=key,
+        guid=f"g{key.tmdb_id}",
+        indexer_id=1,
+        indexer="Indexer A",
+        name=f"Release.{key.tmdb_id}",
+        quality="WEBDL-1080p",
+        size_bytes=1_000,
+        age_days=2,
+        episodes=episodes,
+    )
+    fake.offer(release)
+    fake.finish(fake.grab(release))
+
+
+def _to_be_mailed(conn) -> list[tuple[str, int | None]]:
+    rows = conn.execute("SELECT username, season_number FROM download_notifications ORDER BY id")
+    return [tuple(r) for r in rows]
+
+
+@pytest.mark.parametrize("kind", ["movie", "tv"])
+def test_a_second_person_asking_for_a_title_on_its_way_is_noted_and_mailed_too(
+    conn, users, fake, kind
+):
+    ask = _add if kind == "movie" else lambda conn, **kw: _show(conn, **kw)
+    ask(conn)
+    result = ask(conn, user="guest")
+    assert (result.outcome, result.ok, result.status) == ("already_there", True, 200)
+    assert _to_be_mailed(conn) == [("boss", None), ("guest", None)]
+    assert _asked_count(conn) == 2
+    assert len(asked.requests_of(conn, "guest")) == 1
+
+
+def test_a_film_in_the_library_is_already_added_and_nothing_is_to_be_mailed(conn, users, fake):
     fake.add_title(FILM)
-    result = _add(conn)
-    assert (result.outcome, result.status) == ("already_there", 409)
+    _arrive(fake, FILM)
+    marked: list[bool] = []
+    result = _add(conn, user="guest", mark=lambda: marked.append(True))
+    assert (result.outcome, result.status, marked) == ("already_there", 409, [True])
+    assert _to_be_mailed(conn) == []
 
 
-def test_a_film_evicted_is_wanted_again_when_a_person_asks(conn, users, fake):
+@pytest.mark.parametrize("user", ["boss", "guest"])
+def test_a_film_evicted_for_room_is_wanted_again_when_anyone_asks(conn, users, fake, user):
     fake.add_title(FILM)
     fake.forget_files(FILM)
-    assert _status(fake, FILM) is TitleStatus.NOT_WANTED
+    _evicted(conn, "evicted")
+    assert _add(conn, user=user).outcome == "added"
+    assert _status(fake, FILM) is TitleStatus.QUEUED
+
+
+@pytest.mark.parametrize("tracked", [True, False])
+def test_a_viewers_press_does_not_bring_back_a_film_an_admin_deleted(conn, users, fake, tracked):
+    if tracked:
+        fake.add_title(FILM)
+        fake.forget_files(FILM)
+    _evicted(conn, "deleted", actor="boss")
+    result = _add(conn, user="guest")
+    assert (result.ok, result.status) == (False, 403)
+    assert _status(fake, FILM) in (None, TitleStatus.NOT_WANTED)
+    assert _asked_count(conn) == 0
+
+
+def test_an_admins_press_brings_back_a_film_an_admin_deleted_for_everyone(conn, users, fake):
+    fake.add_title(FILM)
+    fake.forget_files(FILM)
+    _evicted(conn, "deleted", actor="boss")
     assert _add(conn).outcome == "added"
     assert _status(fake, FILM) is TitleStatus.QUEUED
+    # Stopped since: it is no longer the deletion that keeps it away.
+    fake.set_wanted(FILM, False)
+    assert _add(conn, user="guest").outcome == "added"
 
 
 def test_a_title_the_engine_cannot_look_up_is_not_found(conn, users, fake):
@@ -235,10 +296,41 @@ def test_an_admin_brings_back_a_season_an_admin_deleted(conn, users, fake):
     assert _wanted(fake) == {1, 2}
 
 
-def test_a_whole_show_the_engine_tracks_is_already_there(conn, users, fake):
+def test_asking_for_a_whole_show_with_only_a_season_wanted_gets_the_rest(conn, users, fake):
     fake.add_title(SHOW, frozenset({1}))
-    assert _show(conn).status == 409
+    result = _show(conn, user="guest")
+    assert (result.outcome, result.ok) == ("added", True)
+    assert _wanted(fake) == {1, 2, 3}
+    assert _to_be_mailed(conn) == [("guest", None)]
+
+
+def test_a_viewer_asking_for_a_whole_show_gets_all_but_what_an_admin_deleted(conn, users, fake):
+    fake.add_title(SHOW, frozenset({1}))
+    _deleted_by_hand(conn, 2)
+    result = _show(conn, user="guest")
+    assert result.outcome == "added"
+    assert "Season 2 was deleted by an admin" in result.message
+    assert _wanted(fake) == {1, 3}
+    again = _show(conn, user="boss")
+    assert again.outcome == "added"
+    assert _wanted(fake) == {1, 2, 3}
+
+
+def test_a_whole_show_of_which_only_deleted_seasons_are_missing_is_refused(conn, users, fake):
+    fake.add_title(SHOW, frozenset({1}))
+    _arrive(fake, SHOW, EpisodeRef(1, 1))
+    _deleted_by_hand(conn, 2)
+    _deleted_by_hand(conn, 3)
+    result = _show(conn, user="guest")
+    assert (result.ok, result.status) == (False, 403)
     assert _wanted(fake) == {1}
+
+
+def test_a_whole_show_evicted_is_all_wanted_again(conn, users, fake):
+    fake.add_title(SHOW)
+    fake.forget_files(SHOW)
+    assert _show(conn).outcome == "added"
+    assert _wanted(fake) == {1, 2, 3}
 
 
 def _anime_tmdb(monkeypatch) -> None:
@@ -390,6 +482,7 @@ def test_an_add_is_on_the_audit_trail_with_who_asked_and_by_what_door(conn, user
 @pytest.mark.parametrize(("ask_held", "noted"), [(True, 1), (False, 0)])
 def test_a_held_title_is_the_askers_unless_the_caller_opts_out(conn, users, fake, ask_held, noted):
     fake.add_title(FILM)
+    _arrive(fake, FILM)
     assert _add(conn, ask_held=ask_held).status == 409
     assert _asked_count(conn) == noted
     assert conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0] == 0
@@ -419,8 +512,8 @@ def test_a_refused_season_ask_is_the_askers_only_when_it_is_already_there(
     assert _asked_count(conn) == noted
 
 
-def _evicted(conn, action: str) -> None:
-    audit_id = log_audit(conn, "10", action, "for:Quiet Engines")
+def _evicted(conn, action: str, actor: str | None = None) -> None:
+    audit_id = log_audit(conn, "10", action, "for:Quiet Engines", actor=actor)
     record_deleted_media(
         conn,
         audit_id,
@@ -492,7 +585,7 @@ def test_a_title_already_waiting_says_why_it_still_waits(conn, users, fake):
     fake.add_title(FILM)
     _drop_the_indexer(conn)
     result = _add(conn, user="guest")
-    assert (result.status, result.extra["setup"] in result.message) == (409, True)
+    assert (result.status, result.extra["setup"] in result.message) == (200, True)
 
 
 def test_a_bring_back_says_why_it_cannot_be_searched_for(conn, users, fake):

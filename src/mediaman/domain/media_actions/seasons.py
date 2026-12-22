@@ -76,6 +76,65 @@ def no_season() -> SeasonAnswer:
     return SeasonAnswer(False, 400, "Pick at least one season.")
 
 
+@dataclass(frozen=True)
+class WholeShow:
+    """What asking for all of a show the engine tracks did."""
+
+    #: Something was asked of the engine that was not wanted or here before.
+    added: bool
+    #: What stayed out and why, "" when none did, and what to answer with where that is all.
+    kept_out: str
+    status: int
+    #: An admin brought back deleted seasons, and nothing stayed out.
+    restored: bool
+
+
+def want_whole_show(
+    conn: sqlite3.Connection, engine: Engine, tracked: Title, *, actor: str
+) -> WholeShow:
+    """Want every season but Specials of a show the engine tracks, and those to come, for a
+    person who asks for all of it.
+
+    The rules are a season's: one about to be deleted stays out, one an admin deleted comes back
+    for an admin alone, one evicted for room for anyone. Raises as ``add_to_engine_show``."""
+    key = tracked.key
+    found = engine.states([key]).get(key)
+    if found is None:
+        raise UnknownTitle(f"the engine does not track {key}")
+    seasons = {s.number: s for s in found.seasons if s.number != 0}
+    show = show_ids(conn, key.tmdb_id, tracked.tvdb_id, tracked)
+    is_admin = get_user_role(conn, actor) == "admin"
+    refused = season_refusals(conn, show, set(seasons))
+    out: dict[int, Result] = {
+        number: why
+        for number, why in refused.items()
+        if not (why == "removed" and is_admin) and not watch_catalog.season_held(seasons[number])
+    }
+    asked = {n: s for n, s in seasons.items() if n not in out}
+    # A show with no season read yet is wanted whole, as its seasons are read.
+    added = not seasons or any(
+        not (watch_catalog.season_held(s) or (s.wanted and not s.stopped)) for s in asked.values()
+    )
+    evicted = frozenset(n for n, s in asked.items() if s.evicted)
+    if out:
+        # Season by season, so that what stays out is never wanted.
+        if rest := frozenset(asked) - evicted:
+            engine.add_title(key, rest)
+        if evicted:
+            engine.set_wanted(key, True, evicted)
+    elif evicted:
+        # The whole show: a show evicted whole follows its new seasons again only so.
+        engine.set_wanted(key, True)
+    else:
+        engine.add_title(key)
+    return WholeShow(
+        added,
+        " ".join(_sentences(out)),
+        next((status for result, status in _REFUSED if result in out.values()), 200),
+        restored=is_admin and not out and "removed" in refused.values(),
+    )
+
+
 def add_to_engine_show(
     conn: sqlite3.Connection,
     engine: Engine,
@@ -240,6 +299,16 @@ def _names(numbers: Sequence[int]) -> str:
     return "seasons " + ", ".join(str(n) for n in numbers[:-1]) + f" and {numbers[-1]}"
 
 
+def _sentences(results: dict[int, Result]) -> list[str]:
+    said = []
+    for result, one, more in _SAID:
+        if numbers := [n for n, r in results.items() if r == result]:
+            names = _names(numbers)
+            verb = one if len(numbers) == 1 else more
+            said.append(f"{names[0].upper()}{names[1:]} {verb}.")
+    return said
+
+
 def _answer(title: str, results: dict[int, Result]) -> SeasonAnswer:
     found = set(results.values())
     said = []
@@ -247,12 +316,7 @@ def _answer(title: str, results: dict[int, Result]) -> SeasonAnswer:
         added = [n for n, result in results.items() if result == "asked"]
         names, verb = _names(added), "is" if len(added) == 1 else "are"
         said.append(f"{names[0].upper()}{names[1:]} of '{title}' {verb} asked for.")
-    for result, one, more in _SAID:
-        if numbers := [n for n, r in results.items() if r == result]:
-            names = _names(numbers)
-            verb = one if len(numbers) == 1 else more
-            said.append(f"{names[0].upper()}{names[1:]} {verb}.")
-    message = " ".join(said)
+    message = " ".join([*said, *_sentences(results)])
     told: dict[str, object] = {
         "seasons": [{"number": n, "result": result} for n, result in results.items()]
     }

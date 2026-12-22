@@ -27,6 +27,7 @@ from mediaman.domain.engine.api import (
     Engine,
     EngineError,
     EngineUnavailable,
+    Title,
     TitleKey,
     TitleStatus,
     UnknownTitle,
@@ -38,6 +39,7 @@ from mediaman.domain.media_actions.seasons import (
     SeasonPicks,
     add_to_engine_show,
     no_season,
+    want_whole_show,
 )
 from mediaman.domain.setup.progress import setup_note
 from mediaman.platform.rate_limit import RateLimiter
@@ -46,6 +48,7 @@ from mediaman.shared.time import now_utc
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.library_api import record_redownload
+from mediaman.web.repository.season_requests import film_removed_by_hand
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +87,8 @@ Outcome = Literal["added", "already_there", "already_requested", "refused"]
 class AddResult:
     """What became of a request for a title.
 
-    *outcome* says it plainly: ``added`` (asked for), ``already_there`` (the service holds it),
+    *outcome* says it plainly: ``added`` (asked for), ``already_there`` (the service holds it,
+    or has it on its way, which the asker is then noted for too),
     ``already_requested`` (the same ask was just sent) or ``refused``, with a *reason* word.
     *ok* is whether anything is here or on its way; *status* and *extra* are what the web
     answers with.
@@ -231,6 +235,63 @@ def _already_there(
     return _no("already_there", "already_there", f"'{title}' has already been added", 409)
 
 
+def on_its_way(engine: Engine, key: TitleKey) -> bool:
+    """Whether the title is tracked and something of it is still to come."""
+    state = engine.states([key]).get(key)
+    return state is not None and state.status not in (
+        TitleStatus.IN_LIBRARY,
+        TitleStatus.NOT_WANTED,
+    )
+
+
+def removed_film_refusal(
+    conn: sqlite3.Connection, engine: Engine, title: str, tmdb_id: int, role: str | None
+) -> str | None:
+    """Why this person's press may not fetch the film: an admin deleted it, and the press would
+    bring it back. None when it may."""
+    key = TitleKey("movie", tmdb_id)
+    state = engine.states([key]).get(key)
+    if role == "admin" or (state is not None and state.status is not TitleStatus.NOT_WANTED):
+        return None
+    if not film_removed_by_hand(conn, tmdb_id):
+        return None
+    return f"'{title}' was deleted by an admin, so only an admin can bring it back."
+
+
+def _join_ask(
+    conn: sqlite3.Connection,
+    title: str,
+    kind: Literal["movie", "tv"],
+    tmdb_id: int,
+    tvdb_id: int | None,
+    notify_email: str | None,
+    actor: str,
+    mark: Callable[[], None] | None,
+    kept_out: str = "",
+) -> AddResult:
+    """The answer for a title somebody else's ask has on its way: this person is mailed too."""
+    try:
+        with conn:
+            if mark is not None:
+                mark()
+            _record_dn(
+                conn,
+                email=notify_email or "",
+                title=title,
+                media_type=kind,
+                tmdb_id=tmdb_id,
+                tvdb_id=tvdb_id,
+                service="radarr" if kind == "movie" else "sonarr",
+                username=actor,
+            )
+    except sqlite3.Error:
+        logger.exception("Who else asked for '%s' could not be recorded", title)
+    message = f"'{title}' is already on its way"
+    if kept_out:
+        message = with_note(message, kept_out)
+    return AddResult("already_there", message, ok=True, extra={"joined": True})
+
+
 def _from_seasons(
     answer: SeasonAnswer, mark: Callable[[], None] | None, conn: sqlite3.Connection, title: str
 ) -> AddResult:
@@ -344,7 +405,7 @@ def _ask_engine(
     try:
         engine = current.engine()
         if kind == "movie":
-            return _engine_movie(conn, engine, title, tmdb_id, notify_email, actor, via, mark)
+            return _engine_movie(conn, engine, title, tmdb_id, notify_email, actor, role, via, mark)
         return _engine_show(
             conn, engine, secret_key, title, tmdb_id, picks, notify_email, actor, via, mark
         )
@@ -361,13 +422,20 @@ def _engine_movie(
     tmdb_id: int,
     notify_email: str | None,
     actor: str,
+    role: str,
     via: str,
     mark: Callable[[], None] | None,
 ) -> AddResult:
     key = TitleKey("movie", tmdb_id)
-    outcome = engine.add_title(key).outcome
+    if refused := removed_film_refusal(conn, engine, title, tmdb_id, role):
+        return _no("refused", "removed", refused, 403)
+    added = engine.add_title(key)
+    outcome = added.outcome
     if outcome is AddOutcome.ALREADY_TRACKED:
-        return _already_there(conn, title, mark)
+        if not on_its_way(engine, key):
+            return _already_there(conn, title, mark)
+        tvdb_id = added.title.tvdb_id
+        return _join_ask(conn, title, "movie", tmdb_id, tvdb_id, notify_email, actor, mark)
     if outcome is AddOutcome.EVICTED:
         # Pressing Download on a film left unwanted wants it again.
         engine.set_wanted(key, True)
@@ -388,7 +456,10 @@ def _engine_show(
     mark: Callable[[], None] | None,
 ) -> AddResult:
     key = TitleKey("tv", tmdb_id)
+    seasons = picks.to_add()
     tracked = engine.title_for("tv", tmdb_id=tmdb_id)
+    if tracked is not None and seasons is None:
+        return _engine_whole_show(conn, engine, tracked, title, notify_email, actor, via, mark)
     if tracked is not None and not picks.search_seasons:
         return _already_there(conn, title, mark)
     if tracked is not None:
@@ -402,7 +473,6 @@ def _engine_show(
             email=notify_email,
         )
         return _from_seasons(answer, mark, conn, title)
-    seasons = picks.to_add()
     if seasons is not None and not seasons:
         return _from_seasons(no_season(), None, conn, title)
     wanted = None if seasons is None else frozenset(seasons)
@@ -415,6 +485,45 @@ def _engine_show(
     tvdb_id = added.title.tvdb_id
     _record_engine_add(conn, title, "tv", tmdb_id, tvdb_id, notify_email, actor, via, mark)
     return _added(title)
+
+
+def _engine_whole_show(
+    conn: sqlite3.Connection,
+    engine: Engine,
+    tracked: Title,
+    title: str,
+    notify_email: str | None,
+    actor: str,
+    via: str,
+    mark: Callable[[], None] | None,
+) -> AddResult:
+    key, tvdb_id = tracked.key, tracked.tvdb_id
+    asked = want_whole_show(conn, engine, tracked, actor=actor)
+    if asked.added:
+        _record_engine_add(
+            conn,
+            title,
+            "tv",
+            key.tmdb_id,
+            tvdb_id,
+            notify_email,
+            actor,
+            via,
+            mark,
+            # The name under which a season's deletion is seen to be asked for again.
+            audit_id=f"tvdb:{tvdb_id}" if asked.restored and tvdb_id else None,
+        )
+        result = _added(title)
+        if asked.kept_out:
+            return replace(result, message=with_note(result.message, asked.kept_out))
+        return result
+    if on_its_way(engine, key):
+        return _join_ask(
+            conn, title, "tv", key.tmdb_id, tvdb_id, notify_email, actor, mark, asked.kept_out
+        )
+    if asked.kept_out:
+        return _no("refused", "seasons", asked.kept_out, asked.status)
+    return _already_there(conn, title, mark)
 
 
 def _added_detail(title: str, kind: str, actor: str, via: str, tmdb_id: int) -> str:
@@ -434,6 +543,8 @@ def _record_engine_add(
     actor: str,
     via: str,
     mark: Callable[[], None] | None,
+    *,
+    audit_id: str | None = None,
 ) -> None:
     """Note what the engine took."""
     try:
@@ -452,7 +563,7 @@ def _record_engine_add(
             )
             log_audit(
                 conn,
-                title,
+                audit_id or title,
                 "downloaded",
                 _added_detail(title, kind, actor, via, tmdb_id),
                 actor=actor,

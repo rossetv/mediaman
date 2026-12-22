@@ -36,9 +36,12 @@ from mediaman.domain.library import catalog as watch_catalog
 from mediaman.domain.media_actions.requests import (
     add_show_to_engine,
     engine_refusal,
+    on_its_way,
     refusal_setup,
+    removed_film_refusal,
     with_note,
 )
+from mediaman.domain.media_actions.seasons import want_whole_show
 from mediaman.domain.setup.progress import setup_note
 from mediaman.platform.crypto import generate_poll_token, validate_download_token
 from mediaman.platform.crypto.tokens import DownloadTokenPayload
@@ -111,13 +114,14 @@ def _record_and_respond(
     username: str | None = None,
     tvdb_id: int | None = None,
     season_number: int | None = None,
+    audit_id: str | None = None,
 ) -> JSONResponse:
     """Audit, notify, commit, mint a poll token and return the success response.
 
     email is None when an admin minted the token with no notification email: no notification
     row is recorded then.
     """
-    audit_id = title
+    audit_id = audit_id or title
     if season_number is not None:
         audit_id = _redownload_audit_id(
             media_type=media_type, tmdb_id=None, tvdb_id=tvdb_id, season_number=season_number
@@ -283,11 +287,17 @@ def _submit_to_engine(
             status=422,
         )
     movie = media_type == "movie"
+    asker = _asker(conn, payload["actor"], payload)
+    role = get_user_role(conn, asker or "")
+    if movie and (refused := removed_film_refusal(conn, engine, payload["title"], tmdb_id, role)):
+        _unmark_token_used(payload["token"])
+        return respond_failure(refused, status=403)
     season = payload["season"]
     season_number = season.season_number if season else None
     tracked = engine.title_for("movie" if movie else "tv", tmdb_id=tmdb_id)
     tvdb_id = (season.tvdb_id if season else None) or (tracked.tvdb_id if tracked else None)
     service = "radarr" if movie else "sonarr"
+    audit_id = None
 
     def already_there(fetched: bool) -> _AlreadyThere:
         return _already_there(
@@ -303,11 +313,20 @@ def _submit_to_engine(
     if tracked is not None:
         key = tracked.key
         found = engine.states([key]).get(key)
-        # Wanted, or there: the link adds nothing to it. A show it tracks is there already.
+        # A film wanted or there: the link adds nothing to it.
         fetched = found is not None and found.status is not TitleStatus.NOT_WANTED
-        if season_number is None and (fetched or not movie):
-            raise already_there(fetched)
-        if season_number is not None:
+        if season_number is None and movie and fetched:
+            raise already_there(True)
+        if season_number is None and not movie:
+            whole = want_whole_show(conn, engine, tracked, actor=asker or "")
+            if not whole.added:
+                if whole.kept_out and not on_its_way(engine, key):
+                    _unmark_token_used(payload["token"])
+                    return respond_failure(whole.kept_out, status=whole.status)
+                raise already_there(True)
+            if whole.restored and tvdb_id:
+                audit_id = f"tvdb:{tvdb_id}"
+        elif season_number is not None:
             held = (
                 next((s for s in found.seasons if s.number == season_number), None)
                 if found
@@ -348,6 +367,7 @@ def _submit_to_engine(
         actor=payload["actor"],
         secret_key=payload["secret_key"],
         season_number=season_number,
+        audit_id=audit_id,
     )
 
 
@@ -490,12 +510,17 @@ def _answer_already_there(
     return respond_failure(said, status=409, **extra)
 
 
+def _asker(conn: sqlite3.Connection, actor: str | None, dl_payload: DownloadPayload) -> str | None:
+    """Who presses the link: whoever is signed in, else the person it was sent to, where one is
+    known."""
+    return actor or dl_payload["username"] or requested.owner_of(conn, dl_payload["email"])
+
+
 def _note_asker(
     conn: sqlite3.Connection, actor: str | None, dl_payload: DownloadPayload, media_type: str
 ) -> None:
-    """Note the title as asked for by whoever is signed in, else by the person the link was
-    sent to, where one is known."""
-    asker = actor or dl_payload["username"] or requested.owner_of(conn, dl_payload["email"])
+    """Note the title as asked for by whoever presses the link."""
+    asker = _asker(conn, actor, dl_payload)
     tmdb_id = dl_payload["tmdb_id"]
     if asker and tmdb_id:
         kind = "movie" if media_type == "movie" else "tv"
