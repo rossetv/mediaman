@@ -6,6 +6,9 @@ import asyncio
 import dataclasses
 import importlib
 import json
+import os
+from datetime import UTC, datetime
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -13,6 +16,9 @@ from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.oauth import store
 from mediaman.domain.auth.password_hash import create_user
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import TitleKey
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.domain.media_actions import deletion
 from mediaman.shared.audit import log_audit
@@ -28,7 +34,24 @@ from tests.unit.web.mcp.test_server import _app, _rpc
 
 SECRET = "tool-test-secret-key"
 CLIENT = "Claude on iPhone"
-RADARR = "mediaman.domain.media_actions.requests.build_radarr_from_db"
+LANTERN = TitleKey("movie", 42)
+
+
+@pytest.fixture(autouse=True)
+def engine(tmp_path, monkeypatch):
+    """The engine on, knowing the evicted film, with a delete folder that is not empty."""
+    root = tmp_path / "library"
+    root.mkdir()
+    (root / "keep.txt").write_text("x")
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(root))
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    fake = FakeEngine(
+        now=datetime(2026, 3, 10, 12, 0, tzinfo=UTC),
+        roots={kind: str(root / kind) for kind in ("movie", "tv", "anime")},
+    )
+    fake.know_movie(LANTERN.tmdb_id, "The Lantern Keepers", year=2020)
+    monkeypatch.setattr(current, "_published", [fake])
+    return fake
 
 
 @pytest.fixture(autouse=True)
@@ -86,36 +109,28 @@ def viewer(conn):
     undo()
 
 
-def _films(conn, count: int) -> MagicMock:
-    entries = {}
+def _films(conn, count: int) -> None:
+    """*count* films, each with its file in the delete folder."""
     for number in range(1, count + 1):
-        folder = f"/media/movies/Film {number} (2020)"
-        tracked = [{"path": f"{folder}/Film {number} (2020).mkv", "size": 1000 + number}]
+        name = f"Film {number} (2020)"
+        film = Path(os.environ["MEDIAMAN_DELETE_ROOTS"]) / name / f"{name}.mkv"
+        film.parent.mkdir()
+        film.write_bytes(b"x")
+        tracked = [{"path": str(film), "size": 1000 + number}]
         insert_media_item(
             conn,
             id=f"m{number}",
             title=f"Film {number}",
             media_type="movie",
             plex_rating_key=f"rk{number}",
-            file_path=tracked[0]["path"],
+            file_path=str(film),
             file_size_bytes=1000 + number,
-            radarr_id=number,
         )
         conn.execute(
             "UPDATE media_items SET tmdb_id = ?, tracked_files = ?, year = 2020 WHERE id = ?",
             (500 + number, json.dumps(tracked), f"m{number}"),
         )
-        entries[number] = {
-            "id": number,
-            "tmdbId": 500 + number,
-            "path": f"/movies/Film {number} (2020)",
-            "hasFile": True,
-            "movieFile": {"relativePath": f"Film {number} (2020).mkv", "size": 1000 + number},
-        }
     conn.commit()
-    radarr = MagicMock()
-    radarr.get_movie_by_id.side_effect = lambda radarr_id: entries[radarr_id]
-    return radarr
 
 
 def _text(result) -> str:
@@ -249,28 +264,27 @@ def _evicted(conn, action: str) -> None:
     conn.commit()
 
 
-def test_a_viewer_gets_a_fresh_copy_of_an_evicted_film_recorded_through_claude(conn, viewer):
+def test_a_viewer_gets_a_fresh_copy_of_an_evicted_film_recorded_through_claude(
+    conn, viewer, engine
+):
     _evicted(conn, "evicted")
-    radarr = MagicMock()
-    radarr.get_movie_by_tmdb.return_value = {"id": 5, "monitored": False}
-    with patch(RADARR, return_value=radarr):
-        result = _through_the_server("fresh_copy", title="The Lantern Keepers", tmdb_id=42)
+
+    result = _through_the_server("fresh_copy", title="The Lantern Keepers", tmdb_id=42)
 
     assert not result.is_error
-    radarr.remonitor_movie.assert_called_once_with(5)
+    assert LANTERN in engine.states([LANTERN])
     detail = conn.execute("SELECT detail FROM audit_log WHERE action='re_downloaded'").fetchone()
     assert f"via Claude ({CLIENT})" in detail[0]
 
 
-def test_a_viewer_is_refused_a_film_an_admin_deleted_and_any_season(conn, viewer):
+def test_a_viewer_is_refused_a_film_an_admin_deleted_and_any_season(conn, viewer, engine):
     _evicted(conn, "deleted")
-    radarr = MagicMock()
-    with patch(RADARR, return_value=radarr):
-        film = library.fresh_copy(title="The Lantern Keepers", tmdb_id=42)
-        season = library.fresh_copy(title="The Show", tvdb_id=7, season_number=2)
+
+    film = library.fresh_copy(title="The Lantern Keepers", tmdb_id=42)
+    season = library.fresh_copy(title="The Show", tvdb_id=7, season_number=2)
 
     assert film.is_error and season.is_error
-    radarr.remonitor_movie.assert_not_called()
+    assert LANTERN not in engine.states([LANTERN])
 
 
 # --- keep ----------------------------------------------------------------------------------
@@ -330,15 +344,10 @@ def test_a_keep_forever_for_a_title_gone_since_the_preview_says_so(conn, admin):
 # --- delete --------------------------------------------------------------------------------
 
 
-def _delete(conn, radarr, **args):
-    with patch.object(deletion, "build_radarr_from_db", return_value=radarr):
-        return library.delete(**args)
-
-
 def test_the_preview_says_what_goes_and_deletes_nothing(conn, admin):
-    radarr = _films(conn, 2)
+    _films(conn, 2)
 
-    result = _delete(conn, radarr, items=["m1", "m2"])
+    result = library.delete(items=["m1", "m2"])
 
     data = result.structured_content
     assert [t["name"] for t in data["titles"]] == ["Film 1", "Film 2"]
@@ -348,15 +357,15 @@ def test_the_preview_says_what_goes_and_deletes_nothing(conn, admin):
 
 
 def test_the_code_deletes_once_and_is_recorded_through_claude(conn, admin):
-    radarr = _films(conn, 1)
-    code = _delete(conn, radarr, items=["m1"]).structured_content["code"]
+    _films(conn, 1)
+    code = library.delete(items=["m1"]).structured_content["code"]
 
-    done = _delete(conn, radarr, code=code)
+    done = library.delete(code=code)
 
     assert done.structured_content["deleted"] == ["m1"] and not _exists(conn, "m1")
     audit = conn.execute("SELECT actor, detail FROM audit_log WHERE action='deleted'").fetchone()
     assert audit["actor"] == "alice" and f"via Claude ({CLIENT})" in audit["detail"]
-    assert _spent(_delete(conn, radarr, code=code))
+    assert _spent(library.delete(code=code))
 
 
 def test_a_preview_alone_asks_for_nothing_it_does_not_show(conn, admin):
@@ -365,20 +374,20 @@ def test_a_preview_alone_asks_for_nothing_it_does_not_show(conn, admin):
 
 
 def test_another_admins_code_does_not_delete(conn, admin):
-    radarr = _films(conn, 1)
-    code = _delete(conn, radarr, items=["m1"]).structured_content["code"]
+    _films(conn, 1)
+    code = library.delete(items=["m1"]).structured_content["code"]
     create_user(conn, "carol", "correct-password-99", enforce_policy=False, role="admin")
     _, undo = _as(conn, "carol")
     try:
-        assert _spent(_delete(conn, radarr, code=code))
+        assert _spent(library.delete(code=code))
     finally:
         undo()
     assert _exists(conn, "m1")
 
 
 def test_a_code_of_another_connection_of_the_same_user_does_not_delete(conn, admin):
-    radarr = _films(conn, 1)
-    code = _delete(conn, radarr, items=["m1"]).structured_content["code"]
+    _films(conn, 1)
+    code = library.delete(items=["m1"]).structured_content["code"]
     connect(conn, "alice", "Claude on the web")
     second = conn.execute("SELECT id, public_id FROM mcp_connections ORDER BY id DESC").fetchone()
     elsewhere = McpCaller(
@@ -386,58 +395,58 @@ def test_a_code_of_another_connection_of_the_same_user_does_not_delete(conn, adm
     )
     marker = set_caller(elsewhere)
     try:
-        assert _spent(_delete(conn, radarr, code=code))
+        assert _spent(library.delete(code=code))
     finally:
         reset_caller(marker)
     assert _exists(conn, "m1")
 
 
 def test_an_expired_code_does_not_delete(conn, admin):
-    radarr = _films(conn, 1)
-    code = _delete(conn, radarr, items=["m1"]).structured_content["code"]
+    _films(conn, 1)
+    code = library.delete(items=["m1"]).structured_content["code"]
     conn.execute("UPDATE mcp_confirmations SET expires_at = '2000-01-01T00:00:00+00:00'")
     conn.commit()
 
-    assert _spent(_delete(conn, radarr, code=code))
+    assert _spent(library.delete(code=code))
     assert _exists(conn, "m1")
 
 
 def test_a_changed_state_refuses_and_leaves_the_code_unspent(conn, admin):
-    radarr = _films(conn, 1)
-    code = _delete(conn, radarr, items=["m1"]).structured_content["code"]
+    _films(conn, 1)
+    code = library.delete(items=["m1"]).structured_content["code"]
     conn.execute("UPDATE media_items SET file_size_bytes = 5 WHERE id = 'm1'")
     conn.commit()
 
-    result = _delete(conn, radarr, code=code)
+    result = library.delete(code=code)
 
     assert result.is_error and "changed" in _text(result)
     assert _exists(conn, "m1")
     conn.execute("UPDATE media_items SET file_size_bytes = 1001 WHERE id = 'm1'")
     conn.commit()
-    assert _delete(conn, radarr, code=code).structured_content["deleted"] == ["m1"]
+    assert library.delete(code=code).structured_content["deleted"] == ["m1"]
 
 
 def test_a_kept_title_gets_no_code_and_a_playing_one_waits_for_a_yes(conn, admin):
-    radarr = _films(conn, 2)
+    _films(conn, 2)
     library.keep(item="m1", duration="30 days")
-    kept = _delete(conn, radarr, items=["m1"])
+    kept = library.delete(items=["m1"])
     assert kept.structured_content["kept"] is True and "code" not in kept.structured_content
 
     playing = PlayingNow(frozenset({"m2"}), frozenset(), True)
     with patch.object(deletion, "playing_now", return_value=playing):
-        held = _delete(conn, radarr, items=["m2"])
+        held = library.delete(items=["m2"])
         assert held.structured_content["playing_now"] and "code" not in held.structured_content
-        code = _delete(conn, radarr, items=["m2"], even_if_playing=True).structured_content["code"]
-        done = _delete(conn, radarr, code=code)
+        code = library.delete(items=["m2"], even_if_playing=True).structured_content["code"]
+        done = library.delete(code=code)
 
     assert done.structured_content["deleted"] == ["m2"]
 
 
 def test_a_preview_of_more_titles_than_the_delete_limit_allows_is_refused_up_front(conn, admin):
     per_minute = deletion._DELETE_LIMITER.max_attempts
-    radarr = _films(conn, per_minute + 1)
+    _films(conn, per_minute + 1)
 
-    result = _delete(conn, radarr, items=[f"m{n}" for n in range(1, per_minute + 2)])
+    result = library.delete(items=[f"m{n}" for n in range(1, per_minute + 2)])
 
     assert result.is_error
     assert _text(result) == (
@@ -448,10 +457,10 @@ def test_a_preview_of_more_titles_than_the_delete_limit_allows_is_refused_up_fro
 
 
 def test_a_batch_of_three_titles_uses_three_slots(conn, admin):
-    radarr = _films(conn, 3)
-    code = _delete(conn, radarr, items=["m1", "m2", "m3"]).structured_content["code"]
+    _films(conn, 3)
+    code = library.delete(items=["m1", "m2", "m3"]).structured_content["code"]
 
-    done = _delete(conn, radarr, code=code)
+    done = library.delete(code=code)
 
     assert done.structured_content["deleted"] == ["m1", "m2", "m3"]
     assert deletion._USER_DELETES_WITHOUT_PASSWORD.remaining("alice") == 0
@@ -460,12 +469,12 @@ def test_a_batch_of_three_titles_uses_three_slots(conn, admin):
 def test_over_the_allowance_the_link_is_returned_the_code_survives_and_a_password_unlocks_it(
     conn, admin
 ):
-    radarr = _films(conn, 2)
-    code = _delete(conn, radarr, items=["m1", "m2"]).structured_content["code"]
+    _films(conn, 2)
+    code = library.delete(items=["m1", "m2"]).structured_content["code"]
     for _ in range(2):  # the day's other deletes use up two of the three slots
         deletion._USER_DELETES_WITHOUT_PASSWORD.reserve("alice")
 
-    blocked = _delete(conn, radarr, code=code)
+    blocked = library.delete(code=code)
 
     assert blocked.is_error
     link = f"https://media.example.test/oauth/reauth?c={admin.public_id}"
@@ -473,22 +482,22 @@ def test_over_the_allowance_the_link_is_returned_the_code_survives_and_a_passwor
     assert _exists(conn, "m1") and _exists(conn, "m2")
 
     assert store.grant_reauth(conn, admin.user_id, admin.public_id)
-    done = _delete(conn, radarr, code=code)
+    done = library.delete(code=code)
 
     assert done.structured_content["deleted"] == ["m1", "m2"]
 
 
 def test_a_preview_over_the_allowance_gives_the_link_and_no_code(conn, admin):
-    radarr = _films(conn, 4)
+    _films(conn, 4)
 
-    result = _delete(conn, radarr, items=["m1", "m2", "m3", "m4"])
+    result = library.delete(items=["m1", "m2", "m3", "m4"])
 
     assert result.is_error and "/oauth/reauth?c=" in _text(result)
     assert conn.execute("SELECT COUNT(*) FROM mcp_confirmations").fetchone()[0] == 0
 
 
 def test_the_preview_names_each_title_and_the_seasons_of_a_show(conn, admin):
-    radarr = _films(conn, 1)
+    _films(conn, 1)
     for number in (1, 2, 3, 5):
         insert_media_item(
             conn,
@@ -501,7 +510,7 @@ def test_the_preview_names_each_title_and_the_seasons_of_a_show(conn, admin):
             file_size_bytes=10,
         )
 
-    result = _delete(conn, radarr, items=["m1", "s1", "s2", "s3", "s5"])
+    result = library.delete(items=["m1", "s1", "s2", "s3", "s5"])
 
     assert "Film 1 (2020) and Adventure Time (seasons 1-3, 5)" in _text(result)
     assert [t["kind"] for t in result.structured_content["titles"]] == ["movie", "tv"]
@@ -509,16 +518,16 @@ def test_the_preview_names_each_title_and_the_seasons_of_a_show(conn, admin):
 
 
 def test_a_long_preview_names_ten_titles_and_counts_the_rest(conn, admin):
-    radarr = _films(conn, 12)
+    _films(conn, 12)
     assert store.grant_reauth(conn, admin.user_id, admin.public_id)
 
-    text = _text(_delete(conn, radarr, items=[f"m{n}" for n in range(1, 13)])).splitlines()[0]
+    text = _text(library.delete(items=[f"m{n}" for n in range(1, 13)])).splitlines()[0]
 
     assert "Film 10 (2020)" in text and "Film 11" not in text and "and 2 more" in text
 
 
 def test_a_show_with_more_seasons_than_the_batch_cap_is_one_title_and_previews(conn, admin):
-    radarr = _films(conn, 1)
+    _films(conn, 1)
     seasons = deletion._DELETE_LIMITER.max_attempts + 2
     for number in range(1, seasons + 1):
         insert_media_item(
@@ -532,7 +541,7 @@ def test_a_show_with_more_seasons_than_the_batch_cap_is_one_title_and_previews(c
             file_size_bytes=10,
         )
 
-    result = _delete(conn, radarr, items=[f"s{n}" for n in range(1, seasons + 1)])
+    result = library.delete(items=[f"s{n}" for n in range(1, seasons + 1)])
 
     assert not result.is_error and result.structured_content["code"]
     assert f"Long Show (seasons 1-{seasons})" in _text(result)
@@ -540,28 +549,28 @@ def test_a_show_with_more_seasons_than_the_batch_cap_is_one_title_and_previews(c
 
 def test_a_batch_of_more_titles_than_the_limit_is_still_refused_when_seasons_are_few(conn, admin):
     per_minute = deletion._DELETE_LIMITER.max_attempts
-    radarr = _films(conn, per_minute + 1)
+    _films(conn, per_minute + 1)
 
-    result = _delete(conn, radarr, items=[f"m{n}" for n in range(1, per_minute + 2)])
+    result = library.delete(items=[f"m{n}" for n in range(1, per_minute + 2)])
 
     assert result.is_error and f"at most {per_minute} titles" in _text(result)
 
 
 def test_a_confirmed_batch_says_which_films_went_not_seasons_of_the_first(conn, admin):
-    radarr = _films(conn, 2)
-    code = _delete(conn, radarr, items=["m1", "m2"]).structured_content["code"]
+    _films(conn, 2)
+    code = library.delete(items=["m1", "m2"]).structured_content["code"]
 
-    done = _delete(conn, radarr, code=code)
+    done = library.delete(code=code)
 
     assert "Film 1" in _text(done) and "Film 2" in _text(done)
     assert "seasons of" not in _text(done) and "Sonarr" not in _text(done)
 
 
 def test_the_over_the_limit_refusal_says_what_the_request_needs_and_what_is_left(conn, admin):
-    radarr = _films(conn, 3)
+    _films(conn, 3)
     deletion._USER_DELETES_WITHOUT_PASSWORD.reserve("alice")
 
-    refused = _delete(conn, radarr, items=["m1", "m2", "m3"])
+    refused = library.delete(items=["m1", "m2", "m3"])
 
     text = _text(refused)
     assert refused.is_error and text.startswith(
@@ -571,48 +580,48 @@ def test_the_over_the_limit_refusal_says_what_the_request_needs_and_what_is_left
 
 
 def test_the_refusal_with_none_left_says_so_plainly(conn, admin):
-    radarr = _films(conn, 1)
+    _films(conn, 1)
     for _ in range(3):
         deletion._USER_DELETES_WITHOUT_PASSWORD.reserve("alice")
 
-    text = _text(_delete(conn, radarr, items=["m1"]))
+    text = _text(library.delete(items=["m1"]))
 
     assert text.startswith("No more titles can be deleted today without your password.")
     assert f"/oauth/reauth?c={admin.public_id}" in text
 
 
 def test_after_the_password_the_preview_says_how_long_the_limit_is_lifted(conn, admin):
-    radarr = _films(conn, 1)
+    _films(conn, 1)
     assert store.grant_reauth(conn, admin.user_id, admin.public_id)
 
-    text = _text(_delete(conn, radarr, items=["m1"])).splitlines()[0]
+    text = _text(library.delete(items=["m1"])).splitlines()[0]
 
     assert "daily limit is lifted for 5 minutes after they entered it" in text
 
 
 def test_a_preview_without_a_recent_password_says_nothing_of_a_lift(conn, admin):
-    radarr = _films(conn, 1)
+    _films(conn, 1)
 
-    assert "lifted" not in _text(_delete(conn, radarr, items=["m1"])).splitlines()[0]
+    assert "lifted" not in _text(library.delete(items=["m1"])).splitlines()[0]
 
 
 def test_a_kept_film_alone_is_refused_as_it_and_a_batch_as_a_title_here(conn, admin):
-    radarr = _films(conn, 2)
+    _films(conn, 2)
     library.keep(item="m1", duration="30 days")
 
-    one = _text(_delete(conn, radarr, items=["m1"])).splitlines()[0]
-    many = _text(_delete(conn, radarr, items=["m1", "m2"])).splitlines()[0]
+    one = _text(library.delete(items=["m1"])).splitlines()[0]
+    many = _text(library.delete(items=["m1", "m2"])).splitlines()[0]
 
     assert one.startswith("Not deleted: it is kept.")
     assert many.startswith("Not deleted: a title here is kept.")
 
 
 def test_a_film_alone_that_is_playing_is_refused_as_it_and_a_batch_as_a_title_here(conn, admin):
-    radarr = _films(conn, 2)
+    _films(conn, 2)
 
     with _playing("m1", "m2"):
-        one = _text(_delete(conn, radarr, items=["m1"]))
-        many = _text(_delete(conn, radarr, items=["m1", "m2"]))
+        one = _text(library.delete(items=["m1"]))
+        many = _text(library.delete(items=["m1", "m2"]))
 
     assert one.startswith("It is playing now.")
     assert many.startswith("A title here is playing now.")
@@ -621,15 +630,15 @@ def test_a_film_alone_that_is_playing_is_refused_as_it_and_a_batch_as_a_title_he
 def test_a_film_alone_that_is_being_deleted_is_refused_as_it_and_a_batch_as_one_of_these(
     conn, admin
 ):
-    radarr = _films(conn, 2)
+    _films(conn, 2)
     conn.execute(
         "INSERT INTO scheduled_actions (media_item_id, action, scheduled_at, execute_at,"
         " delete_status) VALUES ('m1', 'scheduled_deletion', '2026-01-01', '2026-01-02', 'deleting')"
     )
     conn.commit()
 
-    one = _delete(conn, radarr, items=["m1"])
-    many = _text(_delete(conn, radarr, items=["m1", "m2"]))
+    one = library.delete(items=["m1"])
+    many = _text(library.delete(items=["m1", "m2"]))
 
     assert _text(one) == "Not deleted: it is already being deleted."
     assert "code" not in one.structured_content
@@ -637,20 +646,20 @@ def test_a_film_alone_that_is_being_deleted_is_refused_as_it_and_a_batch_as_one_
 
 
 def test_after_the_password_the_preview_is_not_limited_instead_of_saying_zero_left(conn, admin):
-    radarr = _films(conn, 1)
+    _films(conn, 1)
     for _ in range(3):
         deletion._USER_DELETES_WITHOUT_PASSWORD.reserve("alice")
     assert store.grant_reauth(conn, admin.user_id, admin.public_id)
 
-    data = _delete(conn, radarr, items=["m1"]).structured_content
+    data = library.delete(items=["m1"]).structured_content
 
     assert data["deletes_left_today"] is None and data["daily_limit_lifted"] is True
 
 
 def test_without_a_password_the_preview_still_counts_what_is_left(conn, admin):
-    radarr = _films(conn, 1)
+    _films(conn, 1)
 
-    data = _delete(conn, radarr, items=["m1"]).structured_content
+    data = library.delete(items=["m1"]).structured_content
 
     assert data["deletes_left_today"] == 3 and data["daily_limit_lifted"] is False
 
@@ -669,11 +678,11 @@ def test_keep_forever_reads_without_for(conn, admin):
 
 
 def test_no_result_carries_a_secret(conn, admin):
-    radarr = _films(conn, 1)
+    _films(conn, 1)
     results = [
         library.library_list(),
         library.keep(item="m1", duration="forever"),
-        _delete(conn, radarr, items=["m1"]),
+        library.delete(items=["m1"]),
         library.delete(items=["nope"]),
     ]
     wire = " ".join(
@@ -697,152 +706,146 @@ def _playing(*ids):
 def test_a_title_that_starts_playing_after_the_preview_is_not_deleted(
     conn, admin, said_yes_to_playing
 ):
-    radarr = _films(conn, 1)
-    code = _delete(
-        conn, radarr, items=["m1"], even_if_playing=said_yes_to_playing
-    ).structured_content["code"]
+    _films(conn, 1)
+    code = library.delete(items=["m1"], even_if_playing=said_yes_to_playing).structured_content[
+        "code"
+    ]
 
     with _playing("m1"):
-        result = _delete(conn, radarr, code=code)
+        result = library.delete(code=code)
 
     assert result.is_error and "playing" in _text(result)
     assert _exists(conn, "m1")
 
 
 def test_a_playing_refusal_leaves_the_code_for_when_it_stops(conn, admin):
-    radarr = _films(conn, 1)
-    code = _delete(conn, radarr, items=["m1"]).structured_content["code"]
+    _films(conn, 1)
+    code = library.delete(items=["m1"]).structured_content["code"]
     with _playing("m1"):
-        assert _delete(conn, radarr, code=code).is_error
+        assert library.delete(code=code).is_error
 
-    done = _delete(conn, radarr, code=code)
+    done = library.delete(code=code)
 
     assert done.structured_content["deleted"] == ["m1"]
 
 
 def test_a_yes_to_playing_given_for_a_playing_title_still_deletes_it(conn, admin):
-    radarr = _films(conn, 1)
+    _films(conn, 1)
     with _playing("m1"):
-        code = _delete(conn, radarr, items=["m1"], even_if_playing=True).structured_content["code"]
-        done = _delete(conn, radarr, code=code)
+        code = library.delete(items=["m1"], even_if_playing=True).structured_content["code"]
+        done = library.delete(code=code)
 
     assert done.structured_content["deleted"] == ["m1"]
 
 
 def test_a_yes_for_one_playing_title_does_not_cover_another_that_starts_playing(conn, admin):
-    radarr = _films(conn, 2)
+    _films(conn, 2)
     with _playing("m1"):
-        code = _delete(conn, radarr, items=["m1", "m2"], even_if_playing=True).structured_content[
-            "code"
-        ]
+        code = library.delete(items=["m1", "m2"], even_if_playing=True).structured_content["code"]
 
     with _playing("m1", "m2"):
-        result = _delete(conn, radarr, code=code)
+        result = library.delete(code=code)
 
     assert result.is_error and "Film 2" in _text(result)
     assert _exists(conn, "m1") and _exists(conn, "m2")
     with _playing("m1"):
-        done = _delete(conn, radarr, code=code)
+        done = library.delete(code=code)
     assert done.structured_content["deleted"] == ["m1", "m2"]
 
 
 def test_a_yes_for_a_playing_title_does_not_cover_plex_later_not_saying(conn, admin):
-    radarr = _films(conn, 1)
+    _films(conn, 1)
     with _playing("m1"):
-        code = _delete(conn, radarr, items=["m1"], even_if_playing=True).structured_content["code"]
+        code = library.delete(items=["m1"], even_if_playing=True).structured_content["code"]
 
     with patch.object(
         deletion, "playing_now", return_value=PlayingNow(frozenset(), frozenset(), False)
     ):
-        result = _delete(conn, radarr, code=code)
+        result = library.delete(code=code)
 
     assert result.is_error and _exists(conn, "m1")
 
 
 def test_a_yes_to_plex_not_saying_deletes_the_titles_it_was_given_for(conn, admin):
-    radarr = _films(conn, 2)
+    _films(conn, 2)
     unsaid = PlayingNow(frozenset(), frozenset(), False)
     with patch.object(deletion, "playing_now", return_value=unsaid):
-        held = _delete(conn, radarr, items=["m1", "m2"])
+        held = library.delete(items=["m1", "m2"])
         assert held.structured_content["plex_unreadable"] and "code" not in held.structured_content
-        code = _delete(conn, radarr, items=["m1", "m2"], even_if_playing=True).structured_content[
-            "code"
-        ]
-        done = _delete(conn, radarr, code=code)
+        code = library.delete(items=["m1", "m2"], even_if_playing=True).structured_content["code"]
+        done = library.delete(code=code)
 
     assert done.structured_content["deleted"] == ["m1", "m2"]
 
 
 def test_a_yes_given_while_plex_could_not_say_covers_a_title_found_playing_at_confirm(conn, admin):
-    radarr = _films(conn, 2)
+    _films(conn, 2)
     with patch.object(
         deletion, "playing_now", return_value=PlayingNow(frozenset(), frozenset(), False)
     ):
-        code = _delete(conn, radarr, items=["m1", "m2"], even_if_playing=True).structured_content[
-            "code"
-        ]
+        code = library.delete(items=["m1", "m2"], even_if_playing=True).structured_content["code"]
 
     with _playing("m1"):
-        done = _delete(conn, radarr, code=code)
+        done = library.delete(code=code)
 
     assert done.structured_content["deleted"] == ["m1", "m2"]
 
 
 def test_a_plex_that_stops_answering_after_the_preview_refuses_and_keeps_the_code(conn, admin):
-    radarr = _films(conn, 1)
-    code = _delete(conn, radarr, items=["m1"]).structured_content["code"]
+    _films(conn, 1)
+    code = library.delete(items=["m1"]).structured_content["code"]
     with patch.object(
         deletion, "playing_now", return_value=PlayingNow(frozenset(), frozenset(), False)
     ):
-        assert _delete(conn, radarr, code=code).is_error
+        assert library.delete(code=code).is_error
     assert _exists(conn, "m1")
 
-    assert _delete(conn, radarr, code=code).structured_content["deleted"] == ["m1"]
+    assert library.delete(code=code).structured_content["deleted"] == ["m1"]
 
 
 def test_a_delete_rate_limit_refuses_and_leaves_the_code_unspent(conn, admin):
-    radarr = _films(conn, 1)
-    code = _delete(conn, radarr, items=["m1"]).structured_content["code"]
+    _films(conn, 1)
+    code = library.delete(items=["m1"]).structured_content["code"]
     while deletion._DELETE_LIMITER.check("alice"):
         pass
 
-    blocked = _delete(conn, radarr, code=code)
+    blocked = library.delete(code=code)
 
     assert blocked.is_error and _exists(conn, "m1")
     deletion._DELETE_LIMITER.reset()
-    assert _delete(conn, radarr, code=code).structured_content["deleted"] == ["m1"]
+    assert library.delete(code=code).structured_content["deleted"] == ["m1"]
 
 
 def test_a_batch_counts_one_slot_per_title_against_the_web_delete_limit(conn, admin):
-    radarr = _films(conn, 3)
-    code = _delete(conn, radarr, items=["m1", "m2", "m3"]).structured_content["code"]
+    _films(conn, 3)
+    code = library.delete(items=["m1", "m2", "m3"]).structured_content["code"]
     before = deletion._DELETE_LIMITER.remaining("alice")
 
-    _delete(conn, radarr, code=code)
+    library.delete(code=code)
 
     assert deletion._DELETE_LIMITER.remaining("alice") == before - 3
 
 
 def test_a_batch_wider_than_the_delete_limit_left_refuses_and_leaves_the_code_unspent(conn, admin):
-    radarr = _films(conn, 3)
-    code = _delete(conn, radarr, items=["m1", "m2", "m3"]).structured_content["code"]
+    _films(conn, 3)
+    code = library.delete(items=["m1", "m2", "m3"]).structured_content["code"]
     while deletion._DELETE_LIMITER.remaining("alice") > 2:
         deletion._DELETE_LIMITER.reserve("alice")
 
-    blocked = _delete(conn, radarr, code=code)
+    blocked = library.delete(code=code)
 
     assert blocked.is_error and all(_exists(conn, f"m{n}") for n in (1, 2, 3))
     deletion._DELETE_LIMITER.reset()
-    assert len(_delete(conn, radarr, code=code).structured_content["deleted"]) == 3
+    assert len(library.delete(code=code).structured_content["deleted"]) == 3
 
 
 def test_a_title_gone_since_the_preview_says_so_and_to_preview_again(conn, admin):
-    radarr = _films(conn, 2)
-    code = _delete(conn, radarr, items=["m1", "m2"]).structured_content["code"]
+    _films(conn, 2)
+    code = library.delete(items=["m1", "m2"]).structured_content["code"]
     conn.execute("DELETE FROM media_items WHERE id = 'm2'")
     conn.commit()
 
-    result = _delete(conn, radarr, code=code)
+    result = library.delete(code=code)
 
     assert result.is_error
     assert "no longer in the library" in _text(result) and "preview" in _text(result).lower()
@@ -977,13 +980,13 @@ def _named(caller, name):
 
 
 def test_a_client_name_cannot_forge_a_history_tag_or_a_line(conn, admin):
-    radarr = _films(conn, 2)
+    _films(conn, 2)
     marker = _named(admin, EVIL)
     try:
         named = _shared.via()
         library.keep(item="m2", duration="7 days")
-        code = _delete(conn, radarr, items=["m1"]).structured_content["code"]
-        _delete(conn, radarr, code=code)
+        code = library.delete(items=["m1"]).structured_content["code"]
+        library.delete(code=code)
     finally:
         reset_caller(marker)
 
