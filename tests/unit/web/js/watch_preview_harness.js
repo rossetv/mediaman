@@ -147,7 +147,7 @@ function load(opts = {}) {
     },
     post(url, body) {
       posts.push([url, body]);
-      return opts.post ? Promise.reject(Object.assign(new Error('http'), { status: opts.post, says: opts.says, data: opts.setup && { setup: opts.setup } })) : Promise.resolve({ ok: true, ...opts.reply });
+      return opts.post ? Promise.reject(Object.assign(new Error('http'), { status: opts.post, says: opts.says, data: opts.setup && { setup: opts.setup } })) : Promise.resolve(opts.reply || { ok: true });
     },
     messageOf: (e, fallback) => (e && e.says) || fallback,
   };
@@ -831,6 +831,23 @@ const scenarios = {
     h.pv().querySelector('.pv__first').click();
     await h.pass(50);
     return h.toasts;
+  },
+  // Somebody else's ask has it on its way; and one refused for a reason a viewer may act on.
+  async downloadSaid() {
+    const film = { ...OUTSIDE, download: { ...OUTSIDE.download, mail: 'on' } };
+    const cases = {
+      joined: { reply: { ok: true, joined: true, message: '\u2018Salt\u2019 is already on its way.' } },
+      refused: { post: 403, says: 'Only an admin can bring it back.' },
+    };
+    const out = {};
+    for (const [name, opts] of Object.entries(cases)) {
+      const h = load({ ...opts, api: { 'tmdb-movie-9': film } });
+      await h.rest('outside');
+      h.pv().querySelector('.pv__first').click();
+      await h.pass(50);
+      out[name] = h.toasts;
+    }
+    return out;
   },
   async downloadFails() {
     const out = {};

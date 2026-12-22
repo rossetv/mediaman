@@ -43,7 +43,7 @@ a.share-pill, button.share-pill { cursor: pointer; transition: background-color 
 .share-eps__list { display: grid; grid-template-columns: repeat(auto-fill, 38px); gap: 6px; animation: share-word var(--dur-slow) var(--ease-out) backwards; }
 .share-ep { display: grid; place-items: center; width: 38px; height: 38px; border-radius: var(--r-sm); font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
 /* A mark of what is here: no square, as nothing is pressed. */
-.share-ep.is-ready { border-radius: 0; box-shadow: inset 0 -3px 0 var(--success); color: var(--t1); }
+.share-ep.is-ready { border-radius: 0; background: linear-gradient(var(--success), var(--success)) bottom / 100% 3px no-repeat; color: var(--t1); }
 .share-ep.is-waits { background: color-mix(in srgb, var(--scrim) 45%, transparent); box-shadow: inset 0 0 0 1px var(--hair-strong); color: var(--t2); }
 .share-ep.is-moving { background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 62%, var(--scrim)) var(--done, 0%), color-mix(in srgb, var(--accent) 24%, var(--scrim)) 0); color: var(--t1); }
 

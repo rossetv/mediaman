@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.session_store import create_session
-from mediaman.domain.downloads import requested
+from mediaman.domain.downloads import requested, titles
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import TitleKey
 from mediaman.domain.library import catalog as catalog
@@ -914,6 +914,31 @@ class TestAnAskHeldOnlyAsAMailNotice:
         assert answer.status_code == 200
         assert answer.json()["items"] == []
         assert (_own(aoife), _titles(aoife)) == ([], [])
+
+    @pytest.mark.parametrize("kind", ["movie", "tv"])
+    def test_one_an_admin_stops_leaves_the_row_as_it_leaves_the_list(
+        self, aoife, client_of, conn, engine, kind
+    ):
+        boss = client_of("boss", "admin")
+        if kind == "movie":
+            engine.movie(12)
+            _ask(conn, "Glass Onion", 12, notified=0, at=_ago(days=2))
+        else:
+            engine.show(seasons={1: "asked"})
+            _ask(conn, "Far Shore", 77, tvdb_id=7700, notified=0, at=_ago(days=2))
+        ((key, _),) = _listed(boss)
+        assert [i["key"] for i in _body(aoife)["items"]] == [key]
+        body = {} if kind == "movie" else {"seasons": [1]}
+
+        assert boss.post(f"/api/downloads/{key}/stop", json=body).status_code == 200
+
+        assert (_listed(boss), _titles(aoife)) == ([], [])
+        # Fetched again, it is back in both, and the mail that it is there is still owed.
+        engine.set_wanted(TitleKey(kind, 12 if kind == "movie" else 77), True)
+        titles.forget_built()
+        assert _listed(boss) == [(key, False)]
+        assert [(i["key"], i["state"]) for i in _body(aoife)["items"]] == [(key, "queued")]
+        assert conn.execute("SELECT notified FROM download_notifications").fetchone()[0] == 0
 
     def test_one_deleted_since_is_not_the_persons_when_it_is_fetched_again(
         self, aoife, conn, engine

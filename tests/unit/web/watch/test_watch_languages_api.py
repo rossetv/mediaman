@@ -16,6 +16,7 @@ from mediaman.domain.engine.api import (
     EpisodeRef,
     Evicted,
     GrabRefused,
+    NamesNoEpisode,
     ReleaseGone,
 )
 from mediaman.domain.engine.fake import FakeEngine
@@ -599,6 +600,19 @@ def test_a_season_copy_with_one_download_failed_is_still_on_its_way_by_the_other
     assert [c["status"] for c in _copies(alice)] == ["downloading"]
 
 
+def test_picking_a_copy_the_indexer_no_longer_has_says_so(alice, engine, monkeypatch):
+    def gone(*args, **kwargs):
+        raise ReleaseGone("no")
+
+    _search(alice)
+    monkeypatch.setattr(engine, "grab", gone)
+
+    said = _ask(alice).json()
+
+    # Not "search_again", which the page words as a search too old.
+    assert said["error"] == "gone" and "indexer no longer has" in said["message"]
+
+
 @pytest.mark.parametrize(
     ("refusal", "status"),
     [(ReleaseGone, 409), (Evicted, 409), (GrabRefused, 409), (EngineError, 502)],
@@ -618,6 +632,16 @@ def test_a_copy_the_engine_does_not_take_is_not_kept(alice, engine, monkeypatch,
     if refusal in (GrabRefused, EngineError):
         # What the search found is kept, so the same copy can be tried again.
         assert _ask(alice).status_code == 200
+
+
+def test_a_picked_pack_whose_videos_name_no_episode_says_so(alice, engine, monkeypatch):
+    def refuse(*args, **kwargs):
+        raise NamesNoEpisode("Its videos cannot be told apart")
+
+    _search(alice)
+    monkeypatch.setattr(engine, "grab", refuse)
+
+    assert "Its videos cannot be told apart. " in _ask(alice).json()["message"]
 
 
 def test_the_engine_is_read_once_however_many_copies_are_followed(alice, engine, conn, monkeypatch):
@@ -769,3 +793,18 @@ def test_a_copy_held_for_room_that_is_on_its_way_reads_as_importing(alice, conn,
     conn.commit()
 
     assert [c["status"] for c in _copies(alice)] == ["waiting_for_space"]
+
+
+def test_a_copy_a_person_picked_is_taken_as_picked_by_hand(alice, engine, monkeypatch):
+    asked = []
+    grab = engine.grab
+
+    def taken(release, **how):
+        asked.append(how)
+        return grab(release, **how)
+
+    _search(alice)
+    monkeypatch.setattr(engine, "grab", taken)
+
+    assert _ask(alice).status_code == 200
+    assert [how.get("picked") for how in asked] == [True]

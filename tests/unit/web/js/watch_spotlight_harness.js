@@ -177,6 +177,16 @@ const scenarios = {
     return p.toasts;
   },
 
+  async joined() {
+    const p = load({ mail: 'on', reply: { joined: true, message: 'It is already on its way.' } });
+    const get = p.box.querySelector('.rec-spot__get');
+    get.wake();
+    await settle();
+    fire(p.doc, get, 'click');
+    await settle();
+    return p.toasts;
+  },
+
   // It turns by itself, round and round.
   async turns() {
     const p = load();

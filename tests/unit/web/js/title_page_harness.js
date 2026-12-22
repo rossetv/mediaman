@@ -95,8 +95,7 @@ const scenarios = {
   // A viewer's page of a film somebody else asked for, and its press to be told of it by mail.
   async joins() {
     const item = (mine) => nowOf({ mail: 'on', mailed: mine, item: Object.assign(onItsWay('searching'), { group: 'way', mine }) });
-    const refusal = Object.assign(new Error('added'), { status: 409, error: 'already_there', data: { joined: true } });
-    const p = await opened(film({ now: item(false) }), { posted: { '/api/search/download': refusal } });
+    const p = await opened(film({ now: item(false) }), { posted: { '/api/search/download': { ok: true, joined: true, message: 'It is already on its way.' } } });
     const link = () => p.q('[data-ttl-part="under"]').querySelector('.ttl-link');
     const out = { way: main(p).getAttribute('href'), says: under(p), press: link().textContent };
     p.state.now = item(true);

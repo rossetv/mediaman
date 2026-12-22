@@ -11,8 +11,8 @@
  *   isOpen()
  *   prefetch()           read once while shut, so that it opens drawn
  *
- * Needs core/api.js and dom.js, modal-a11y.js, nav.js for the drag, and say.js, list.js and act.js
- * beside it.
+ * Needs core/api.js and dom.js, downloading.js, modal-a11y.js, nav.js for the drag, and say.js,
+ * list.js and act.js beside it.
  */
 (function () {
   'use strict';
@@ -52,7 +52,7 @@
   var epoch = 0; // a read that started before a press was answered is out of date
   var hurried = {}; // by item key: {until, look} of a press whose work goes on
   var all = {};
-  var state = { open: null, busy: {}, errors: {}, plans: {} };
+  var state = { open: null, pressed: null, busy: {}, errors: {}, plans: {} };
 
   var phone = window.matchMedia('(max-width: 699.98px)');
 
@@ -157,17 +157,27 @@
     if (parts.rate.textContent !== rate) parts.rate.textContent = rate;
     list.draw({
       items: items, admin: admin, outage: outage, setup: data ? data.setup : '', asOf: readAt,
-      loading: !data && !cut, open: state.open, plans: state.plans, busy: state.busy, errors: state.errors, all: all
+      loading: !data && !cut, open: state.open, pressed: state.pressed, plans: state.plans, busy: state.busy, errors: state.errors, all: all
     }, quiet);
   }
 
   var host = {
     state: state,
     redraw: function () { draw(); },
-    take: function (answer) {
+    /* *key*: the row whose press this answers. It may stand elsewhere now, and where it was on the
+       screen it stays there. */
+    take: function (answer, key) {
+      var seen = !!key && isOpen() && inView(key);
       epoch += 1;
+      // The chip and the home page's cards say what the list says.
+      window.MM.downloading.now();
       if (!take(answer)) ask();
       else schedule();
+      if (!seen) return;
+      window.setTimeout(function () {
+        var row = isOpen() && rowOf(key);
+        if (row) toView(row);
+      }, MOVED_MS);
     },
     reread: function () { ask(); },
     hurry: function (key, act) {
@@ -204,6 +214,17 @@
 
   function calm() { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; }
 
+  function rowOf(key) { return parts.body.querySelector('[data-k="' + key + '"]'); }
+
+  function inView(key) {
+    var row = rowOf(key);
+    var r = row && row.getBoundingClientRect();
+    var b = parts.body.getBoundingClientRect();
+    return !!r && r.bottom > b.top && r.top < b.bottom;
+  }
+
+  function toView(row) { row.scrollIntoView({ block: 'nearest', behavior: calm() ? 'auto' : 'smooth' }); }
+
   function fold(row, key) {
     state.open = state.open === key ? null : key;
     delete state.plans[key];
@@ -211,7 +232,7 @@
     if (state.open !== key) return;
     // Once it has unfolded.
     window.setTimeout(function () {
-      if (row.isConnected) row.scrollIntoView({ block: 'nearest', behavior: calm() ? 'auto' : 'smooth' });
+      if (row.isConnected) toView(row);
     }, 240);
   }
 
@@ -233,6 +254,7 @@
     if (act === 'more') {
       var group = button.getAttribute('data-g');
       all[group] = !all[group];
+      if (!all[group]) state.pressed = null;
       draw();
       if (group === 'back' && all.back) parts.body.scrollTo({ top: parts.body.scrollHeight, behavior: calm() ? 'auto' : 'smooth' });
     } else if (act === 'search') search();
@@ -280,6 +302,7 @@
     if (!data && asAdmin !== undefined) admin = !!asAdmin;
     all = {};
     state.open = null;
+    state.pressed = null;
     state.errors = {};
     state.plans = {};
     root.inert = false;

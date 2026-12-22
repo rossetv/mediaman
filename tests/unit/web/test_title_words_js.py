@@ -158,6 +158,33 @@ def test_a_title_others_asked_for_is_not_said_to_be_in_ones_downloads_and_can_be
     assert said("on", mine=True)[0] is said("on", admin=True)[0] is True
 
 
+def test_a_season_whose_copy_waits_for_the_news_server_is_on_hold_as_in_the_list() -> None:
+    part = {"state": "searching", "looking": False, "told": "news_server"}
+    _, now = _title("ttl_mixed")
+    none, some = [
+        {**next(s for s in now["seasons"] if s["number"] == n), "part": part, "coming": []}
+        for n in (5, 3)
+    ]
+    rows = _ask(["season", none, True, now], ["season", some, True, now], ["run", [none], now])
+    assert [r["text"] for r in rows] == [
+        "On hold",
+        "6 of 10 here · The rest is on hold",
+        "On hold",
+    ]
+
+
+def test_a_season_with_episodes_that_wait_for_a_check_is_not_said_to_be_all_here() -> None:
+    _, now = _title("ttl_mixed")
+    held = {**next(s for s in now["seasons"] if s["number"] == 2), "checks": 2}
+
+    row, episode = _ask(
+        ["season", held, True, now], ["episode", {"number": 9, "state": "check"}, held, now]
+    )
+
+    assert (row["mark"], row["text"]) == ("part", "8 of 10 here · 2 wait for a check")
+    assert "check" in episode
+
+
 def test_a_title_that_cannot_be_asked_for_now_says_why() -> None:
     assert "switched off" in _line("ttl_off")
     assert _line("ttl_off", admin=False) == "This isn’t in the library yet."

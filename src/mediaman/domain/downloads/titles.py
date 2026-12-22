@@ -108,6 +108,7 @@ _TOLD = {
     for word in (
         "none_found",
         "none_taken",
+        "unnamed_packs",
         "no_space",
         "daily_limit",
         "unavailable",
@@ -117,10 +118,17 @@ _TOLD = {
         "another",
     )
 } | {"grab_failed": "not_fetched"}
+# How a search ends whose find could not be sent, and what is told of it while NZBGet's news server
+# is why: it goes on by itself once the server answers.
+_NOT_SENT = "client_busy"
+_HELD_UP = "news_server"
 # The same of a try for another copy that is over.
 _TRIED = (
     _TOLD
-    | dict.fromkeys(("none_found", "none_taken", "nothing_wanted", "not_wanted"), "none_better")
+    | dict.fromkeys(
+        ("none_found", "none_taken", "unnamed_packs", "nothing_wanted", "not_wanted"),
+        "none_better",
+    )
     | {"error": "unavailable"}
 )
 
@@ -309,12 +317,14 @@ def _download_part(
     )
 
 
-def _search_part(q: QueueItem, room: Mapping[str, tuple[bool, dict[str, object]]]) -> Part:
+def _search_part(
+    q: QueueItem, room: Mapping[str, tuple[bool, dict[str, object]]], *, server_down: bool
+) -> Part:
     waiting, needed = room.get(q.ref, (False, None))
     state: State = (
         "given_up" if q.gave_up else "stuck" if q.searches >= STUCK_AFTER_SEARCHES else "searching"
     )
-    told = _TOLD.get(q.outcome, "")
+    told = _HELD_UP if server_down and q.outcome == _NOT_SENT else _TOLD.get(q.outcome, "")
     part = Part(
         state=state,
         episodes=q.episodes,
@@ -552,11 +562,12 @@ def gather(
     room: Mapping[str, tuple[bool, dict[str, object]]] | None = None,
     outage: str = "",
     makes_room: bool = False,
+    server_down: bool = False,
 ) -> list[Row]:
     """A row a title of *response*, the queue's cards, of the *kept* downloads, of the *tried*
     replacements (title, name, and how the try stands) and of what *arrived*, in the list's
     order. *room* says, by ref, of each download or search short of room whether room is on its
-    way, and what it needs."""
+    way, and what it needs. *server_down*: NZBGet gets nothing from its news server."""
     room = room or {}
     main: defaultdict[TitleKey, list[Part]] = defaultdict(list)
     better: defaultdict[TitleKey, list[Part]] = defaultdict(list)
@@ -570,7 +581,7 @@ def gather(
     for card in [*([hero] if hero else []), *response["queue"]]:
         for q in cast("tuple[QueueItem, ...]", card.get("q", ())):
             if q.status is QueueStatus.SEARCHING:
-                main[q.key].append(_search_part(q, room))
+                main[q.key].append(_search_part(q, room, server_down=server_down))
             else:
                 # A better copy nobody asked for is no news of the title: it has its own row.
                 unasked = q.replaces_existing and not q.asked
@@ -588,6 +599,8 @@ def gather(
             continue
         if said == "looking":
             main[media].append(Part(state="searching", another=True, told="another", looking=True))
+        elif server_down and said == _NOT_SENT:
+            main[media].append(Part(state="searching", another=True, told=_HELD_UP))
         elif said:
             over[media] = said
 
@@ -872,6 +885,8 @@ def _build(conn: sqlite3.Connection, secret_key: str) -> Built:
     if response["unreachable"]:
         return Built(response, outage=outage)
     now = now_utc()
+    from mediaman.domain.engine import news_server
+
     try:
         engine = current.engine()
         arrived = engine.events(kinds={EventKind.IMPORTED}, since=now - READY_FOR)
@@ -884,6 +899,7 @@ def _build(conn: sqlite3.Connection, secret_key: str) -> Built:
             outage=outage,
             # "Make room" is offered nowhere while its routes (downloads_room) do nothing.
             makes_room=False,
+            server_down=bool(news_server.problems(conn)),
         )
         rows = _dress(conn, secret_key, engine, rows, now.date())
         rows = _ordered(_labelled(conn, engine, rows))

@@ -820,7 +820,7 @@ def _finish_portraits() -> None:
 
 def _forget(app: FastAPI) -> None:
     """Drop what the app holds of the state before, so the next page reads it as it now is."""
-    from mediaman.domain.downloads import coming_up, strip
+    from mediaman.domain.downloads import coming_up, strip, titles
     from mediaman.domain.library.activity.sampler import SAMPLER
     from mediaman.web.routes.download.status import _reset_status_cache_for_tests
     from mediaman.web.routes.search.download import _reset_download_dedup_for_tests
@@ -828,6 +828,7 @@ def _forget(app: FastAPI) -> None:
     _reset_status_cache_for_tests()
     _reset_download_dedup_for_tests()
     strip.shared.clear()
+    titles.forget_built()
     coming_up.forget()
     # Its last reading of Plex's sessions is kept for a while; the state's is read afresh.
     SAMPLER._last = None

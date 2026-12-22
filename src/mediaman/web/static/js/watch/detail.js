@@ -2366,7 +2366,7 @@
       return MM.api.post(url, req.body).then(function (r) {
         sent();
         // Somebody else's asking has it on its way already: said, as nothing on the page would be.
-        if (r.joined) core.toast((r.message + ' ' + core.mailLine(d.download && d.download.mail)).trim(), { variant: 'success' });
+        if (r.joined) core.toast(core.takenLine(r, title, d.download && d.download.mail), { variant: 'success' });
         if (c !== cur || !isOpen) {
           fire(c.ref, 'queued', null);
           c.told = 'queued:null';
@@ -2379,7 +2379,7 @@
         sent();
         var said = err.data || {};
         // Sent twice: how it stands says the rest.
-        if (said.duplicate || said.joined) return { ok: true };
+        if (said.duplicate) return { ok: true };
         // A viewer is not told which service failed.
         var why = err.status === 0 ? 'No answer came.' : core.viewerRefusal(err) || MM.api.messageOf(err, 'Something went wrong.');
         throw { text: said.setup || 'Couldn’t add ' + title + '. ' + why, final: !!said.setup || refusedOutright(err) };

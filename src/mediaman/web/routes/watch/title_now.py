@@ -358,6 +358,8 @@ def _seasons(
                 "out": of.aired if of else None,
                 "all": of.episodes if of else None,
                 "stopped": of.stopped if of else 0,
+                # Beside those counted: they wait for a person's check, and nothing looks for them.
+                "checks": of.held if of else 0,
                 "airs": airs,
                 "evicted": {"said": say(gone)} if gone else None,
                 "part": _part(part, admin=admin) if part else None,
@@ -438,7 +440,7 @@ def missing(
 ) -> list[dict[str, Any]]:
     """The episodes of season *number* that the engine lists and are not among *there*, by
     number: ``moving`` (a download or a file of it is on its way in), ``later`` (not aired),
-    ``stopped`` (not wanted) or ``looking``. An admin is told of each whether it is wanted."""
+    ``stopped`` (not wanted), ``check`` (its number waits for a person's check) or ``looking``. An admin is told of each whether it is wanted."""
     title = _title(conn, username, ref)
     if not isinstance(title, _Title) or title.engine is None or title.tracked is None:
         return []
@@ -467,6 +469,8 @@ def missing(
             state = "moving"
         elif episode.air_date is None or episode.air_date > today:
             state = "later"
+        elif episode.held:
+            state = "check"
         else:
             state = "looking" if episode.wanted else "stopped"
         entry = {

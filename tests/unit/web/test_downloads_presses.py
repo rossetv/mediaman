@@ -559,12 +559,13 @@ def _add(conn, name: str, *, seasons: list[int] | None = None, show: bool = Fals
     )  # fmt: skip
 
 
-def _link(conn, secret_key: str, name: str) -> str:
-    """A download link as a mail to *name* carries it."""
+def _link(conn, secret_key: str, name: str, *, show: bool = False) -> str:
+    """A download link of the film, or the whole show, as a mail to *name* carries it."""
     (uid,) = conn.execute("SELECT id FROM admin_users WHERE username = ?", (name,)).fetchone()
     return "/download/" + generate_download_token(
-        user_id=uid, action="download", title="Ember Coast", media_type="movie",
-        tmdb_id=FILM.tmdb_id, recommendation_id=None, secret_key=secret_key,
+        user_id=uid, action="download", title="Salt Road" if show else "Ember Coast",
+        media_type="tv" if show else "movie", tmdb_id=(SHOW if show else FILM).tmdb_id,
+        recommendation_id=None, secret_key=secret_key,
     )  # fmt: skip
 
 
@@ -583,7 +584,6 @@ def test_asking_again_after_cancelling_lists_it_again_and_owes_the_mail(
         TestClient(app_factory(submit.router, conn=conn)).post(_link(conn, secret_key, "sam"))
 
     assert [r.tmdb_id for r in asked.requests_of(conn, "sam")] == [FILM.tmdb_id]
-    # Maya, who asked for what was on its way, is owed one too.
     assert _mails_owed(conn) == ["maya@example.com", "sam@example.com"]
 
 
@@ -739,6 +739,26 @@ def test_a_mail_still_owed_to_a_stranger_keeps_the_title_going(fake, client, con
 
     assert _wanted(fake)
     assert _mails_owed(conn) == ["stranger@example.com"]
+
+
+@pytest.mark.parametrize("by", ["the app", "an emailed link"])
+@pytest.mark.parametrize("before", [{1}, set()], ids=["one wanted before", "all of it stopped"])
+def test_a_cancelled_ask_for_all_of_a_tracked_show_stops_the_seasons_it_added(
+    fake, client, conn, app_factory, secret_key, by, before
+):
+    fake.add_title(SHOW, frozenset({1}))
+    if not before:
+        fake.set_wanted(SHOW, False)
+    if by == "the app":
+        _add(conn, "sam", show=True)
+    else:
+        link = _link(conn, secret_key, "sam", show=True)
+        TestClient(app_factory(submit.router, conn=conn)).post(link)
+    assert _seasons_wanted(fake) == {1, 2}
+
+    _keys(_press(client("sam"), "tv-601", "forget"))
+
+    assert _still_looked_for(fake) == before
 
 
 def test_a_title_no_request_started_is_never_stopped(fake, client, conn):

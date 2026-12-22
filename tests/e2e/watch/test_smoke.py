@@ -164,11 +164,11 @@ def test_smoke_a_download_goes_queued_downloading_ready(watch_app: WatchApp) -> 
     seen = []
     for stage, percent in (("queued", 0), ("downloading", 40)):
         watch_app.download("Windward", stage, percent)
-        hero = _api(watch_app, "/api/downloads")["hero"]
-        seen.append((hero["title"], hero["state"], hero["progress"]))
+        (row,) = _api(watch_app, "/api/downloads")["items"]
+        seen.append((row["title"], row["state"], row["percent"]))
     watch_app.download("Windward", "ready")
     titles = [i["title"] for i in _api(watch_app, "/api/library?type=movie&per_page=100")["items"]]
-    assert seen == [("Windward", "queued", 0), ("Windward", "downloading", 40)]
+    assert seen == [("Windward", "queued", None), ("Windward", "downloading", 40)]
     assert "Windward" in titles
 
 

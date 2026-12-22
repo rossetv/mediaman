@@ -147,8 +147,10 @@ def test_a_delete_that_wants_the_password_asks_for_it_and_goes_through() -> None
 
 
 def test_the_admin_s_watch_scripts_bring_the_password_prompt_before_the_delete_that_asks() -> None:
-    files = [*BUNDLES["app.js"], *BUNDLES["watch-admin.js"]]
-    assert files.index("js/core/reauth.js") < files.index("js/watch/admin.js")
+    # Every signed-in page loads one of these two before its own scripts.
+    for shell in ("app.js", "app-cast.js"):
+        files = [*BUNDLES[shell], *BUNDLES["watch-admin.js"]]
+        assert files.index("js/core/reauth.js") < files.index("js/watch/admin.js")
 
 
 def test_backing_out_of_the_password_deletes_nothing_and_says_nothing_is_wrong() -> None:

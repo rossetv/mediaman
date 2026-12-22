@@ -5,6 +5,7 @@ that are not there, and the search for one by its name."""
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
@@ -13,7 +14,7 @@ from fastapi.testclient import TestClient
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.downloads import titles
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
+from mediaman.domain.engine.api import EpisodeRef, EpisodeState, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.tmdb import TmdbClient
@@ -66,7 +67,7 @@ VIEWER = {
     },
     "item": ITEM | {"since", "day", "arriving", "at", "copy", "episodes", "stuck"},
     "season": {
-        "number", "status", "asked", "askable", "refusal", "have", "out", "all", "stopped",
+        "number", "status", "asked", "askable", "refusal", "have", "out", "all", "stopped", "checks",
         "airs", "evicted", "part", "coming",
     },
     "part": {"state", "percent", "minutes", "looking", "told", "day", "stuck"},
@@ -709,6 +710,27 @@ def test_a_season_names_the_episodes_that_are_not_there_and_where_each_stands(cl
 
     first = missing("alex")[0]
     assert (first["state"], first["wanted"]) == ("stopped", False)
+
+
+def test_an_episode_that_waits_for_a_check_is_not_said_to_be_looked_for(client, fake, monkeypatch):
+    _mixed(fake)
+    states, episodes = fake.states, fake.episodes
+
+    def held(keys):
+        found = states(keys)
+        seasons = tuple(replace(s, held=int(s.number == 1)) for s in found[SHOW].seasons)
+        return {SHOW: replace(found[SHOW], seasons=seasons)}
+
+    def listed(key, season=None):
+        extra = EpisodeState(EpisodeRef(1, 5), "", PAST, True, False, False, held=True)
+        return (*episodes(key, season), extra)
+
+    monkeypatch.setattr(fake, "states", held)
+    monkeypatch.setattr(fake, "episodes", listed)
+
+    assert _seasons(client)[1]["checks"] == 1
+    season = client("alex").get("/api/watch/title/tmdb-tv-601/season/1").json()
+    assert [(m["number"], m["state"]) for m in season["missing"]][-1] == (5, "check")
 
 
 def test_an_episode_is_found_by_three_letters_of_its_name(client, fake):

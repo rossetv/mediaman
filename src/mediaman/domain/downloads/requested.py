@@ -294,6 +294,15 @@ def forget(
         return stop
 
 
+def withdraw(conn: sqlite3.Connection, media_type: str, tmdb_id: int, at: datetime) -> None:
+    """Take back what ``record`` noted at *at*. Does not commit."""
+    conn.execute(
+        "DELETE FROM user_download_requests"
+        " WHERE media_type = ? AND tmdb_id = ? AND requested_at = ?",
+        (media_type, tmdb_id, at.isoformat()),
+    )
+
+
 def owner_of(conn: sqlite3.Connection, email: str | None) -> str | None:
     """The one person whose email is *email*; None when nobody's, more than one person's, or it
     cannot be read."""

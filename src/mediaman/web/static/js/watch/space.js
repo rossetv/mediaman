@@ -1329,17 +1329,23 @@
         return { look: 'warn', icon: 'i-triangle-exclamation', head: title + ' is waiting for space.',
           rest: ' It needs ' + nb(size(n.need_bytes)) + ' on ' + d + '. The ' + nb(size(w.free_bytes)) + ' free there is ' +
             (w.free_bytes > w.keep_free_bytes ? 'barely more than' : 'no more than') + ' the ' + nb(size(w.keep_free_bytes)) +
-            ' the disk keeps free, and nothing there ' + (w.reclaimable_bytes ? 'can be evicted for it now.' : 'is reclaimable.'),
-          more: keptOn(d), link: ['See what is kept', '/?all=library&type=kept'] };
+            // A disk held for today counts nothing as reclaimable, whatever is on it.
+            ' the disk keeps free, and nothing there ' + (w.reclaimable_bytes || w.held_by === 'limit' ? 'can be evicted for it now.' : 'is reclaimable.'),
+          more: keptOn(n.disk), link: ['See what is kept', '/?all=library&type=kept'] };
       case 'limit':
+        var day = nb(n.allow_gb + ' GB');
+        var needs = title ? ' ' + title + ' needs ' + nb(size(n.need_bytes)) + ' there' : '';
         return { look: 'warn', icon: 'i-triangle-exclamation', head: 'Eviction on ' + d + ' is held by today’s limit.',
-          rest: n.next_bytes ? (title ? ' ' + title + ' needs ' + nb(size(n.need_bytes)) + ' there.' : '') +
-            ' The next title to go is ' + nb(size(n.next_bytes)) + ', more than the ' + nb(n.allow_gb + ' GB') +
+          rest: n.next_bytes ? (needs ? needs + '.' : '') +
+            ' The next title to go is ' + nb(size(n.next_bytes)) + ', more than the ' + day +
             ' a day mediaman may evict from one disk, so it stays.'
-            : title ? ' ' + title + ' needs ' + nb(size(n.need_bytes)) + ' there, more than the ' + nb(n.allow_gb + ' GB') +
-            ' a day mediaman may evict from one disk, so nothing was evicted.'
-            : ' mediaman has evicted the ' + nb(n.allow_gb + ' GB') + ' it may from one disk today.',
-          more: 'It waits until you allow more:', act: ['allow', 'Allow ' + n.allow_gb + ' GB more today'] };
+            : !needs ? ' mediaman has evicted all it may from one disk today.'
+            : !n.goes_on ? needs + ', more than the ' + day + ' a day mediaman may evict from one disk, so nothing was evicted.'
+            : !n.left_bytes ? needs + ', and nothing is left of today’s limit.'
+            : n.need_bytes > n.left_bytes ? needs + ', more than the ' + nb(size(n.left_bytes)) + ' left of today’s limit.'
+            : needs + '. Only ' + nb(size(n.left_bytes)) + ' of today’s limit is left, less than the next title to go there.',
+          more: n.goes_on ? 'It goes on by itself tomorrow, or allow more now:' : 'It waits until you allow more:',
+          act: ['allow', 'Allow ' + n.allow_gb + ' GB more today'] };
       case 'untrusted':
         return { look: 'warn', icon: 'i-triangle-exclamation', head: 'Eviction has stopped on ' + d + '.',
           rest: ' mediaman can’t trust the disk' + (n.reason ? ': ' + n.reason : '') + '.',

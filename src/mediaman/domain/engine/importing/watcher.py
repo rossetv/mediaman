@@ -36,12 +36,17 @@ unless the client forgot it and something in the folder has changed since.
 
 After a restart (engine.restart), a grab an earlier process left in ``sending`` is adopted
 when the client has its job, and handled as above when the client keeps lacking it, except
-that it is failed as ours when the client could not have dropped it (see _lost); the first
+that it is failed as ours, and searched for again, when no folder of it is there either (a job of
+it that shows up later is followed again, or removed once something replaced it); the first
 round that reads the client hands over again the finished jobs of grabs that process
 imported without cleaning up after. The job of a grab cancelled lately (an add that landed
 after the cancel, or one the client was not answering to take back) is removed whenever a
 round finds it, on every round until it is gone; once it is, the grab is not asked about
 again by this process.
+
+A news server account that has lapsed fails every download, or leaves the queue standing
+still. The watcher tells which it is (news_server) and blames no release for it. NZBGet's log is
+read only once its queue has stood still for ``STALL_SECONDS``, and no sooner again.
 
 Rounds come every few seconds while a grab is on its way and every half minute or so when
 none is; wake() brings the next one at once. An import that keeps failing is handed over
@@ -68,7 +73,7 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from mediaman.domain.engine import failures, restart, state
+from mediaman.domain.engine import failures, news_server, restart, state
 from mediaman.domain.engine.api import NO_ROOM
 from mediaman.domain.engine.clients.base import (
     ClientCategory,
@@ -78,6 +83,8 @@ from mediaman.domain.engine.clients.base import (
     JobStatus,
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.decide import search_state
+from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.failures import (
     NO_VIDEO,
     NOT_A_VIDEO,
@@ -131,6 +138,12 @@ VANISHED_SECONDS = 60.0
 #: Wait before a failed import is handed over again, doubled by each further failure, up to a cap.
 RETRY_SECONDS = 5.0
 MAX_RETRY_SECONDS = 600.0
+#: How long the client is read for the job of a send judged lost, though nothing else needs it
+#: read. When it is read later for something else, that job is looked for all the same.
+LATE_SECONDS = 3600.0
+#: How long the queue must stand still, with something to download, before the client is asked
+#: whether its news server is why, and then between two such questions.
+STALL_SECONDS = 600.0
 #: Seconds between two runs of the tidy callable.
 TIDY_SECONDS = 3600.0
 
@@ -145,6 +158,7 @@ NOT_FINISHED = "NZBGet no longer lists the download as finished"
 # The grabs a round looks at, and the ones among them the client still has work on.
 _WATCHED = ("sending", "queued", "downloading", "completed", "importing")
 _BUSY = frozenset({"sending", "queued", "downloading", "completed"})
+_NOT_FINISHED = frozenset({"sending", "queued", "downloading"})
 _OPEN_STEPS = tuple(state.IMPORT_STEPS[:-1])
 _PAST_TRANSFER = frozenset(state.IMPORT_STEPS[state.IMPORT_STEPS.index("recorded") :])
 _NO_ROOM = f"{Failure.NO_ROOM}:%"
@@ -193,6 +207,10 @@ class Watcher:
         self._queue_failed_at: float | None = None
         # Each job's bytes a second between the last two good reads, by tracking id.
         self._speeds: dict[str, int] = {}
+        # Since when the queue stands still with something to download, and when the client was
+        # last asked why.
+        self._still_since: float | None = None
+        self._asked_why_at: float | None = None
         # When the client's history was last read.
         self._history_at: float | None = None
         # When a read of it last failed, so the next waits as long as after a good one.
@@ -222,14 +240,17 @@ class Watcher:
         self._run_tidy(conn)
         marks = ", ".join("?" for _ in _WATCHED)
         grabs = conn.execute(
-            "SELECT id, tracking_id, state, state_since, kind, release_title FROM engine_grabs"
+            "SELECT id, tracking_id, state, state_since, kind, release_title, client_job_id"
+            " FROM engine_grabs"
             f" WHERE state IN ({marks}) OR (state = 'held' AND last_error = ?) ORDER BY id",
             (*_WATCHED, MISSING),
         ).fetchall()
         stray = self._stray(conn)
+        late = self._late(conn)
+        soon = _iso(self._clock() - LATE_SECONDS)
         busy = 0
         found = None
-        if grabs or not self._recovered or stray:
+        if grabs or not self._recovered or stray or any(g["state_since"] >= soon for g in late):
             found = self._read_client(grabs)
             if found is None:
                 # The client's word is missing, not the grabs gone: keep asking quickly.
@@ -241,6 +262,7 @@ class Watcher:
                     self._see_to_the_past(conn, read)
                 self._sweep(conn, stray, queue, read)
                 history = read or {}
+                busy += self._take_back(conn, late, queue, history)
                 for grab in grabs:
                     if not self._due(grab):
                         continue
@@ -316,9 +338,10 @@ class Watcher:
 
     def _run_tidy(self, conn: sqlite3.Connection) -> None:
         now = self._clock()
-        if self._next_tidy is not None and now < self._next_tidy:
-            return
+        if self._next_tidy is not None and 0 < self._next_tidy - now <= TIDY_SECONDS:
+            return  # one further off was set before the clock was set back
         self._next_tidy = now + TIDY_SECONDS
+        news_server.try_again(conn, now=_iso(now))
         if self._tidy is not None:
             try:
                 self._tidy()
@@ -378,6 +401,39 @@ class Watcher:
             if history is not None and over and self._remove_dropped(conn, tracking, since):
                 self._settled.add(tracking)
 
+    def _late(self, conn: sqlite3.Connection) -> list[sqlite3.Row]:
+        return [g for g in restart.late(conn) if g["tracking_id"] not in self._settled]
+
+    def _take_back(
+        self,
+        conn: sqlite3.Connection,
+        late: list[sqlite3.Row],
+        queue: dict[str, DownloadJob],
+        history: dict[str, DownloadJob],
+    ) -> int:
+        """Follow again each send judged lost whose job the client has after all. Once another
+        brought what it was for, or that is no longer wanted, the job goes with what it fetched;
+        while another is only on its way both stay. Returns how many are followed again."""
+        back = 0
+        for grab in late:
+            tracking = grab["tracking_id"]
+            job = history.get(tracking) or queue.get(tracking)
+            if job is None:
+                continue
+            replaced = state.replaced_by(conn, grab["id"])
+            wanted = not self._evicted(conn, grab) and _still_wanted(conn, grab["id"])
+            if wanted and replaced == "active":
+                continue
+            if wanted and state.take_back_grab(
+                conn, grab["id"], _iso(self._clock()), client_job_id=job.client_id
+            ):
+                back += 1
+                continue
+            outcome = self._remove(job, "a download something else replaced")
+            if outcome in (cleanup.Outcome.REFUSED, cleanup.Outcome.KEPT):
+                self._settled.add(tracking)
+        return back
+
     def _remove_dropped(self, conn: sqlite3.Connection, tracking: str, at: datetime | None) -> bool:
         """Remove the folder of a held download a person dropped that the client lists no more:
         with no job to remove it by, nothing else would. Told by its name alone, it is taken
@@ -426,23 +482,59 @@ class Watcher:
         except DownloadClientError as exc:
             logger.warning("download client not read: %s", exc)
             self._queue_failed_at = self._clock()
+            self._still_since = None
+            self._missing.clear()
             return None
         at = self._clock()
+        self._watch_news_server(client, jobs, at)
         self._speeds = _speeds(self._last_queue, jobs, at)
         self._last_queue = (jobs, at)
         queue = _by_tracking(jobs)
         if self._history_due(grabs, queue):
             try:
-                history = _by_tracking(client.history())
+                history = _past(client.history(), queue)
             except DownloadClientError as exc:
                 # A reply over the size cap would otherwise be fetched again every round.
                 if self._history_failed_at is None:
                     logger.warning("download client history not read: %s", exc)
                 self._history_failed_at = self._clock()
+                self._missing.clear()
                 return None
             self._history_failed_at = None
             self._history_at = self._clock()
         return queue, history
+
+    def _watch_news_server(
+        self, client: DownloadClient, jobs: Sequence[DownloadJob], at: float
+    ) -> None:
+        """Take note of what the queue just read says of the news server, against the last
+        read: that an article got through, or that nothing moves and the client says why."""
+        before = {} if self._last_queue is None else {j.client_id: j for j in self._last_queue[0]}
+        same = [(before[j.client_id], j) for j in jobs if j.client_id in before]
+        if any(new.articles_got > old.articles_got for old, new in same):
+            news_server.got_through(self._connect(), now=_iso(at))
+        waits = any(
+            j.remaining_bytes > 0
+            and j.status in (JobStatus.QUEUED, JobStatus.DOWNLOADING)
+            and not j.client_paused
+            for j in jobs
+        )
+        if not waits or any(new.remaining_bytes != old.remaining_bytes for old, new in same):
+            self._still_since = None
+        # A time still to come was taken before the clock was set back.
+        if waits and (self._still_since is None or self._still_since > at):
+            self._still_since = at
+        since, asked = self._still_since, self._asked_why_at
+        if since is None or at - since < STALL_SECONDS:
+            return
+        if asked is not None and 0 <= at - asked < STALL_SECONDS:
+            return
+        self._asked_why_at = at
+        try:
+            if client.news_server_fails(since):
+                news_server.stalled(self._connect(), now=_iso(at))
+        except DownloadClientError as exc:
+            logger.warning("the download client's log not read: %s", exc)
 
     def _history_due(self, grabs: list[sqlite3.Row], queue: dict[str, DownloadJob]) -> bool:
         """Whether this round reads the client's history: a grab on its way whose job is not
@@ -497,9 +589,13 @@ class Watcher:
         if job is None:
             return self._lacking(conn, grab, queue, history)
         self._missing.pop(tracking, None)
-        if grab["state"] == "held" and self._move(conn, grab, "downloading") != "downloading":
+        if grab["state"] == "held":
             # Held for a missing job that is back: it goes on from its download.
-            return self._state_of(conn, grab)
+            after = self._move(conn, grab, "downloading", client_job_id=job.client_id)
+            back = state.get_grab(conn, grab["id"])
+            if after != "downloading" or back is None:
+                return self._state_of(conn, grab)
+            grab = back
         if job.in_history:
             return self._finished(conn, grab, job)
         target = "downloading" if job.status is JobStatus.DOWNLOADING else "queued"
@@ -516,17 +612,22 @@ class Watcher:
     ) -> str:
         """The client has no job for *grab*. That is no proof the job was deleted by hand:
         once it has lacked it for ``VANISHED_SECONDS``, its folder is looked for, and
-        imported when found, where only a finished download can be there (_finished_apart). Otherwise the grab is held, but a send an earlier process left
-        that the client could not have dropped is failed as ours (_lost). One being sent
-        here, or being imported, is left to its sender or importer. The send of an *evicted*
-        title is failed as ours once the wait is over: nothing is wanted from it."""
+        imported when found, where only a finished download can be there (_finished_apart).
+        Otherwise the grab is held, but a send an earlier process left is failed as ours when
+        there is no folder either: the client never had it. So is one held as such a send once
+        was, which has no job number. One being sent here, or being imported, is left to its
+        sender or importer. The send of an *evicted* title is failed
+        as ours once the wait is over: nothing is wanted from it."""
         tracking, current = grab["tracking_id"], str(grab["state"])
-        if current == "held" or tracking in self._pending:
+        never_taken = current == "sending" or (current == "held" and not grab["client_job_id"])
+        if (current == "held" and not never_taken) or tracking in self._pending:
             return current
         if current == "sending" and not self._orphan(grab):
             return current
         now = self._clock()
         first = self._missing.setdefault(tracking, now)
+        if first > now:  # the clock was set back
+            first = self._missing[tracking] = now
         if now - first < VANISHED_SECONDS:
             return current
         if evicted:
@@ -534,7 +635,8 @@ class Watcher:
             restart.lost_send(conn, grab["id"], now=_iso(now))
             return self._state_of(conn, grab)
         try:
-            found = self._on_disk(grab) if self._finished_apart(queue, history) else None
+            folder = self._on_disk(grab)
+            found = folder if self._finished_apart(queue, history) else None
         except DownloadClientError as exc:
             # Unknown, not absent: ask again next round.
             logger.warning("download categories not read: %s", exc)
@@ -542,36 +644,14 @@ class Watcher:
         del self._missing[tracking]
         if found is not None:
             return self._import_from_disk(conn, grab, found)
-        if current == "sending" and self._lost(grab, now, queue, history):
-            restart.lost_send(conn, grab["id"], now=_iso(now))
+        if never_taken and folder is None:
+            self._move(conn, grab, "sending")
+            if restart.lost_send(conn, grab["id"], now=_iso(now)):
+                failures.grab_next(conn, grab["id"], now=_iso(now), next_release=self._next_release)
             return self._state_of(conn, grab)
         if current in ("completed", "importing"):
             return self._hold(conn, grab, REMOVED_BEFORE_IMPORT)
         return self._hold(conn, grab, MISSING)
-
-    def _lost(
-        self,
-        grab: sqlite3.Row,
-        now: float,
-        queue: dict[str, DownloadJob],
-        history: dict[str, DownloadJob],
-    ) -> bool:
-        """Whether the client never had the job of a send an earlier process left. Only when
-        the client's history reaches back past the send can it be trusted to list the job if
-        it had ever taken it, and only when the client lists jobs at all: one that answers
-        empty may be one that has just restarted."""
-        if not queue and not history:
-            return False
-        since = parse_iso_utc(grab["state_since"])
-        client = self._client_for()
-        if since is None or client is None:
-            return False
-        try:
-            days = client.keep_history_days()
-        except DownloadClientError as exc:
-            logger.warning("the download client's history length not read: %s", exc)
-            return False
-        return now - since.timestamp() < days * 86400
 
     def _finished_apart(
         self, queue: dict[str, DownloadJob], history: dict[str, DownloadJob]
@@ -627,13 +707,11 @@ class Watcher:
 
     def _finished(self, conn: sqlite3.Connection, grab: sqlite3.Row, job: DownloadJob) -> str:
         if job.status is JobStatus.FAILED:
-            reason = job.message or "the download failed"
-            failed = failures.release_failed(
-                conn, grab["id"], reason, now=_iso(self._clock()), next_release=self._next_release
-            )
-            if failed is not None:
+            if self._fail(conn, grab, job):
                 self._remove(job, "a failed download")
             return self._state_of(conn, grab)
+        if job.duplicate:
+            return self._skipped(conn, grab, job)
         if job.status is JobStatus.WARNING:
             return self._hold(conn, grab, job.message or "the download finished with a warning")
         if job.status is JobStatus.DELETED:
@@ -646,10 +724,64 @@ class Watcher:
             return self._state_of(conn, grab)
         if job.status is not JobStatus.COMPLETED:
             return str(grab["state"])
+        if grab["state"] in _NOT_FINISHED:
+            news_server.got_through(conn, now=_iso(self._clock()))
         after = self._move(conn, grab, "completed", client_job_id=job.client_id)
         if after in ("completed", "importing") and self._may_import(grab["tracking_id"]):
             return self._import(conn, grab, job, after)
         return after
+
+    def _skipped(self, conn: sqlite3.Connection, grab: sqlite3.Row, job: DownloadJob) -> str:
+        """The client turned *job* away as one it has or had already. Files of it still there are
+        imported, or held where they may not be finished; without them the next release is
+        grabbed, and this one is left out for a time."""
+        tracking, current = grab["tracking_id"], str(grab["state"])
+        if tracking in self._pending:
+            return current
+        try:
+            folder = self._on_disk(grab)
+        except DownloadClientError as exc:
+            logger.warning("download categories not read: %s", exc)
+            return current
+        if folder is not None:
+            if self._finished_apart({}, {tracking: job}):
+                return self._import_from_disk(conn, grab, folder)
+            return self._hold(conn, grab, job.message)
+        if current not in _NOT_FINISHED:
+            return self._hold(conn, grab, REMOVED_BEFORE_IMPORT)
+        now = _iso(self._clock())
+        if failures.set_aside(conn, grab["id"], failures.SKIPPED, now=now):
+            failures.grab_next(conn, grab["id"], now=now, next_release=self._next_release)
+        return self._state_of(conn, grab)
+
+    def _server_fails(self, since: str) -> bool | None:
+        """Whether the client's log says its news server failed since *since*; None when that
+        cannot be told."""
+        client, at = self._client_for(), parse_iso_utc(since)
+        if client is None or at is None:
+            return None
+        try:
+            return client.news_server_fails(at.timestamp())
+        except DownloadClientError as exc:
+            logger.warning("the download client's log not read: %s", exc)
+            return None
+
+    def _fail(self, conn: sqlite3.Connection, grab: sqlite3.Row, job: DownloadJob) -> bool:
+        """The client failed *job*: blame its release, unless not an article of it came and the
+        news server is why. False when the grab could not fail from where it is."""
+        now = _iso(self._clock())
+        if (
+            grab["state"] in _NOT_FINISHED
+            and job.nothing_downloaded
+            and job.articles_failed > 0
+            and news_server.at_fault(conn, grab["id"], now=now, server_fails=self._server_fails)
+        ):
+            return failures.set_aside(conn, grab["id"], news_server.SET_ASIDE, now=now)
+        reason = job.message or "the download failed"
+        failed = failures.release_failed(
+            conn, grab["id"], reason, now=now, next_release=self._next_release
+        )
+        return failed is not None
 
     def _evicted(self, conn: sqlite3.Connection, grab: sqlite3.Row) -> bool:
         if grab["tracking_id"] in self._pending:
@@ -762,7 +894,7 @@ class Watcher:
                 return
             try:
                 queue = _by_tracking(client.queue())
-                history = _by_tracking(client.history())
+                history = _past(client.history(), queue)
             except DownloadClientError as exc:
                 logger.warning("download client history not read: %s", exc)
                 self._history_failed_at = now
@@ -1178,7 +1310,7 @@ class Watcher:
         if client is None:
             return
         try:
-            job = _by_tracking(client.history()).get(tracking)
+            job = _past(client.history(), {}).get(tracking)
         except DownloadClientError as exc:
             logger.warning("download client not read: %s", exc)
             return
@@ -1283,6 +1415,17 @@ class Watcher:
             )
             if done.outcome not in (cleanup.Outcome.REMOVED, cleanup.Outcome.ALREADY_GONE):
                 logger.warning("a file that is no video was kept: %s", done.detail)
+
+
+def _still_wanted(conn: sqlite3.Connection, grab_id: int) -> bool:
+    """Whether anything the grab was for is still to be had: a person may have stopped it."""
+    return any(
+        search_state.is_wanted(
+            conn,
+            Unit(kind, title_id, None if kind == "movie" else season),  # type: ignore[arg-type]
+        )
+        for kind, title_id, season in state.grab_units(conn, grab_id)
+    )
 
 
 def _failed_jobs(conn: sqlite3.Connection, history: Mapping[str, DownloadJob]) -> list[DownloadJob]:
@@ -1471,6 +1614,17 @@ def _speeds(
         for j in jobs
         if j.tracking_id in before and before[j.tracking_id] > j.remaining_bytes
     }
+
+
+def _past(
+    history: Sequence[DownloadJob], queue: Mapping[str, DownloadJob]
+) -> dict[str, DownloadJob]:
+    """The client's *history* by tracking id. A job sent twice, as when the first send got no
+    answer, leaves an entry of the second as a duplicate, which says nothing while the first is
+    in the *queue* or the history itself."""
+    ran = _by_tracking([j for j in history if not j.duplicate])
+    skipped = _by_tracking([j for j in history if j.duplicate])
+    return {**{t: job for t, job in skipped.items() if t not in queue}, **ran}
 
 
 def _by_tracking(jobs: list[DownloadJob]) -> dict[str, DownloadJob]:

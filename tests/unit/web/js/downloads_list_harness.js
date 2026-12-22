@@ -23,11 +23,14 @@ function asABrowser() {
   // A node moved or removed with the keyboard in it loses the keyboard.
   Node.prototype.insertBefore = function (c, ref) { if (c.parentNode) drop(c); return insertBefore.call(this, c, ref); };
   Node.prototype.remove = function () { if (this.parentNode) drop(this); remove.call(this); };
+  const { get, set } = Object.getOwnPropertyDescriptor(Node.prototype, 'textContent');
+  Object.defineProperty(Node.prototype, 'textContent', { get, set(t) { this.childNodes.forEach((c) => { if (c.nodeType !== 3) drop(c); }); set.call(this, t); } });
   Object.defineProperty(Node.prototype, 'lastElementChild', { get() { return this.children[this.children.length - 1] || null; } });
   Node.prototype.scrollTo = function () {};
   Node.prototype.scrollIntoView = function () {};
   // Rows stand one under another, as a list lays them.
   Node.prototype.getBoundingClientRect = function () {
+    if (this.className === 'dlp__body') return { top: 0, bottom: 4000, left: 0, right: 400, width: 400, height: 4000 };
     const at = this.parentNode ? this.parentNode.children.indexOf(this) : 0;
     return { top: at * 80, bottom: at * 80 + 80, left: 0, right: 400, width: 400, height: 80 };
   };
@@ -53,7 +56,7 @@ function page({ phone = false, answer = answers.admin } = {}) {
     constructor(...a) { if (a.length) super(...a); else super(clock); }
     static now() { return clock; }
   }
-  const sent = { got: [], posted: [], toasts: [], errors: [], later: [], confirms: [], held: [] };
+  const sent = { got: [], posted: [], toasts: [], errors: [], later: [], confirms: [], held: [], now: 0 };
   const server = { answer, refuse: null, post: null, room: null };
   const copy = (x) => JSON.parse(JSON.stringify(x));
   const win = {
@@ -83,6 +86,7 @@ function page({ phone = false, answer = answers.admin } = {}) {
     },
     reauth: { run: (fn) => fn() },
     inertPage: { hold() {}, release() {} },
+    downloading: { now() { sent.now += 1; } },
     later: (message, what, undo) => new Promise((resolve, reject) => {
       sent.later.push({
         message,
@@ -325,14 +329,16 @@ const scenarios = {
     p.sent.later[0].go();
     await settle();
     const refused = p.told('movie-512');
+    const now = [p.sent.now];
     p.server.post = null;
     p.server.answer = without(answers.admin, 'tv-601');
     p.sent.later[1].go();
     await settle();
+    now.push(p.sent.now);
     await p.press(p.q('[data-g="back"]'));
     await p.act('movie-507:tried', 'fold');
     await p.act('movie-507:tried', 'clear');
-    return { messages, refused, gone: p.told('tv-601'), posted: p.sent.posted, cleared: p.sent.later[2].what.url, clearedSaid: p.sent.later[2].message };
+    return { messages, refused, now, gone: p.told('tv-601'), posted: p.sent.posted, cleared: p.sent.later[2].what.url, clearedSaid: p.sent.later[2].message };
   },
 
   async closedRefusal() {
@@ -581,6 +587,39 @@ const scenarios = {
     await p.advance(2000);
     out.next = p.due();
     out.posted = p.sent.posted;
+    return out;
+  },
+
+  // A stuck row whose press sends it past the rows its new group shows, and one that goes to the fold.
+  async followed() {
+    const find = (key) => answers.admin.items.find((i) => i.key === key);
+    const locked = { ...find('movie-508:better'), state: 'needs_attention', stuck: 'other', why: 'The copy is locked.', can: ['another', 'stop'] };
+    // Two more on the way, so that group is cut short.
+    const more = ['movie-601', 'movie-602'].map((key) => ({ ...find('movie-514'), key }));
+    const start = { ...answers.admin, items: answers.admin.items.flatMap((i) => (i.key === locked.key ? [locked] : i.key === 'movie-514' ? [i, ...more] : [i])) };
+    const p = page({ answer: start });
+    await p.open();
+    const seen = [];
+    const scroll = Node.prototype.scrollIntoView;
+    Node.prototype.scrollIntoView = function () { seen.push(this.getAttribute('data-k')); };
+    const way = start.items.filter((i) => i.group === 'way').length;
+    const press = async (key, act, more) => {
+      const rest = start.items.filter((i) => i.key !== key);
+      const at = more.group === 'way' ? rest.map((i) => i.group).lastIndexOf('way') + 1 : rest.length;
+      p.server.answer = { ...start, items: [...rest.slice(0, at), { ...find(key), ...more }, ...rest.slice(at)] };
+      const button = p.row(key).querySelector('[data-act="' + act + '"]');
+      button.focus();
+      await p.press(button);
+      await p.advance(400);
+      return { row: !!p.row(key), focus: !!p.row(key) && p.row(key).contains(p.doc.activeElement), heads: p.heads(), seen: seen.splice(0) };
+    };
+    const out = { way };
+    out.resumed = await press('tv-602', 'resume', { group: 'way', state: 'downloading', stuck: undefined, can: ['stop'] });
+    await p.press(p.q('[data-g="way"]'));
+    await p.press(p.q('[data-g="way"]'));
+    out.fewer = !!p.row('tv-602');
+    out.copy = await press(locked.key, 'another', { group: 'back', state: 'searching', stuck: undefined, why: undefined, told: 'another', looking: true, can: ['stop'] });
+    Node.prototype.scrollIntoView = scroll;
     return out;
   },
 

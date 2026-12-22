@@ -10,9 +10,10 @@ why, and never counts as a search. Writes commit before they return, as the stat
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
@@ -37,6 +38,8 @@ MAX_INTERRUPTIONS = 3
 
 #: How a search ends that found a release only want of room kept out.
 NO_SPACE = "no_space"
+#: How a search ends that found, of what is missing, only packs left out for their videos' names.
+UNNAMED_PACKS = "unnamed_packs"
 
 
 @dataclass(frozen=True)
@@ -56,6 +59,8 @@ class SearchProgress:
     outcome: str = ""
     #: The latest to finish found a release that only lacked room on the disk.
     no_space: bool = False
+    #: The latest to finish found only packs left out for their videos' names.
+    unnamed_packs: bool = False
 
 
 def _season_param(unit: Unit) -> int | None:
@@ -102,7 +107,13 @@ def enqueue(
         return int(row["id"])
 
 
-def _unwanted(conn: sqlite3.Connection, job: sqlite3.Row) -> str | None:
+def is_wanted(conn: sqlite3.Connection, unit: Unit) -> bool:
+    """Whether the unit is still to be searched for."""
+    job = {"kind": unit.kind, "title_id": unit.title_id, "season_number": unit.season}
+    return _unwanted(conn, job) is None
+
+
+def _unwanted(conn: sqlite3.Connection, job: sqlite3.Row | Mapping[str, Any]) -> str | None:
     """Why the job's unit is no longer to be searched for, or None while it is."""
     if job["kind"] == "movie":
         movie = conn.execute(
@@ -385,6 +396,7 @@ def progress_of_jobs(jobs: Iterable[sqlite3.Row], start: datetime | None) -> Sea
             finished.append((job["finished_at"], str(job["outcome"] or "")))
             if job["outcome"] != INTERRUPTED:
                 ended.append(finished[-1])
+    last = max(finished, default=("", ""))[1]
     return SearchProgress(
         searching_since=min(asked) if asked else None,
         searches=len(started),
@@ -392,5 +404,6 @@ def progress_of_jobs(jobs: Iterable[sqlite3.Row], start: datetime | None) -> Sea
         looking=looking,
         retrying=retrying,
         outcome=max(ended)[1] if ended else "",
-        no_space=bool(finished) and max(finished)[1] == NO_SPACE,
+        no_space=last == NO_SPACE,
+        unnamed_packs=last == UNNAMED_PACKS,
     )

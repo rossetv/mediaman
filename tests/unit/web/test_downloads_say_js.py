@@ -161,6 +161,15 @@ def test_the_episodes_say_what_is_next_only_as_far_as_it_is_known() -> None:
     assert made["one"] is None
 
 
+def test_of_several_seasons_nothing_is_said_that_is_true_of_one_alone() -> None:
+    assert _run("made")["seasons"] == {
+        "together": None,
+        "next": "The next one in 9 min.",
+        "some": "",
+        "sub": "2 seasons · 38% · for mia",
+    }
+
+
 def test_the_pill_goes_from_get_it_to_play() -> None:
     pills = {key: told["pill"] for key, told in _run("admin").items()}
     assert _run("made")["nothing"]["text"] == "Get it"

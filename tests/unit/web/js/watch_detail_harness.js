@@ -1384,6 +1384,17 @@ const scenarios = {
     return p.ttl().querySelectorAll('.ttl__failed button').map((b) => b.textContent.trim());
   },
 
+  async downloadJoined() {
+    const film = Object.assign({}, MOVIE_DL, { download: Object.assign({}, MOVIE_DL.download, { mail: 'on' }) });
+    const p = load({ routes: { '/api/watch/title/tmdb-movie-77': film },
+      posted: { '/api/search/download': { ok: true, joined: true, message: 'Meridian is already on its way.' } } });
+    p.run();
+    await openCard(p, 'tmdb-movie-77');
+    click(p.doc, p.q('[data-ttl-act="primary"]'));
+    await settle();
+    return p.toasts.map((t) => t.message);
+  },
+
   // A first answer before Radarr had: the page asks once more a little later, and draws what that says,
   // unless the person has moved on or pressed Download meanwhile.
   async radarrLate() {

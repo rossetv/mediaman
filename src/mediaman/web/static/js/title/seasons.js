@@ -177,7 +177,7 @@
     var sum = section.querySelector('.sl-sum');
     sum.hidden = !many || !!found;
     if (many) {
-      var whole = numbered.filter(function (s) { return s.now && s.now.status === 'held'; }).length;
+      var whole = numbered.filter(function (s) { return s.now && s.now.status === 'held' && !s.now.checks; }).length;
       text(sum, whole + ' of ' + numbered.length + ' seasons here');
     }
     results(section.querySelector('.sl-found'), found);
@@ -267,7 +267,7 @@
       var waits = (n.part.state === 'searching' || n.part.state === 'queued') && !n.part.stuck && !n.have;
       return waits ? 'way|' + n.status + '|' + n.part.state : null;
     }
-    if (n.status === 'held') return n.refusal ? null : 'here';
+    if (n.status === 'held') return n.refusal || n.checks ? null : 'here';
     if (n.status !== 'not_asked' || !n.askable) return null;
     return n.evicted ? 'evicted|' + n.evicted.said : 'none';
   }

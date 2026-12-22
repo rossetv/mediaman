@@ -180,15 +180,14 @@
     return MM.api.post(url, req.body).then(function (r) {
       if (r.setup) core.toast(r.setup, { variant: 'info', duration: 10000 });
       // Somebody else's asking has it on its way already.
-      else if (r.joined) core.toast(r.message, { variant: 'success' });
+      else if (r.joined) core.toast(core.takenLine(r, d.title, d.now.mail), { variant: 'success' });
       if ((r.seasons || []).some(function (s) { return s.result === 'failed' || s.result === 'unrecorded'; })) {
         core.toast(r.message || 'Couldn’t add all of those.', { variant: 'error' });
       }
       return { asked: true, setup: !!r.setup };
     }, function (err) {
       var said = err.data || {};
-      // Joined, how it stands says the rest.
-      if (said.duplicate || said.joined) return { asked: true };
+      if (said.duplicate) return { asked: true };
       var setup = said.setup;
       if (err.status === 409) {
         core.toast(setup ? d.title + ' was asked for already. ' + setup : MM.api.messageOf(err, d.title + ' has already been added.'),
@@ -198,7 +197,7 @@
       // A 4xx but 429 is final: no try again, and a viewer is not told which service refused.
       var final = err.status >= 400 && err.status < 500 && err.status !== 429;
       var why = core.viewerRefusal(err) ||
-        (final && !isAdmin() ? 'It can’t be added right now.' : MM.api.messageOf(err, final ? '' : 'Try again.'));
+        (final && !isAdmin() && err.status !== 403 ? 'It can’t be added right now.' : MM.api.messageOf(err, final ? '' : 'Try again.'));
       core.toast('Couldn’t add ' + d.title + '.' + (why ? ' ' + why : ''), { variant: 'error', duration: setup ? 10000 : 0 });
       return { asked: false };
     });

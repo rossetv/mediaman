@@ -30,6 +30,7 @@
   var _watchHref = boot.watch_href || '/';
   var _notifyByEmail = boot.notify_by_email === true;
   var _already = false;
+  var _keptOut = ''; // the seasons that stayed out of a whole show, and why
   var _pollInterval = null;
   var _pollStopped = false;
   var _pollsSent = 0;
@@ -164,8 +165,8 @@
     else if (title.state === 'paused') words = 'It’s paused for now.';
     else if ((SEARCHED[title.state] && !title.looking) || title.state === 'coming' || title.state === 'almost_ready') words = D.facts(title, null);
     else words = part || D.episodes(title) ? '' : CLOSE;
-    if (part) return 'Some episodes can be watched now. ' + (words || 'The rest follow.');
-    return [words, _notifyByEmail ? MAIL : ''].filter(Boolean).join(' ');
+    if (part) return ['Some episodes can be watched now.', words || 'The rest follow.', _keptOut].filter(Boolean).join(' ');
+    return [words, _notifyByEmail ? MAIL : '', _keptOut].filter(Boolean).join(' ');
   }
 
   /* The numbers are not buttons: the link's holder may not be signed in. */
@@ -220,11 +221,11 @@
       if (data.setup) { noted(data.setup); return; }
       _service = data.service;
       _tmdbId = data.tmdb_id;
-      follow(data.poll_token, false, _notifyByEmail);
+      follow(data.poll_token, false, _notifyByEmail, data.kept_out);
     }, showRefusal);
   }
 
-  function follow(pollToken, already, notify) {
+  function follow(pollToken, already, notify, keptOut) {
     if (pollToken) {
       _pollToken = pollToken;
       /* A fresh token means polling can authenticate again. */
@@ -232,6 +233,7 @@
     }
     _already = already;
     _notifyByEmail = notify;
+    _keptOut = keptOut || '';
     draw({ state: 'searching' });
 
     /* A 401 already stopped polling and told the visitor to reload. */
@@ -372,15 +374,17 @@
       else fail(false, '', told.setup);
       return;
     }
+    /* A reason of the person's own, which names no service. */
+    if (told.why) { fail(false, '', told.why); return; }
     if (status === 409 && told.poll_token) {
-      if (told.download_state === 'queued') follow(told.poll_token, true, told.notify_by_email === true);
+      if (told.download_state === 'queued') follow(told.poll_token, true, told.notify_by_email === true, told.kept_out);
       else if (told.download_state === 'in_library') {
         playPill();
-        sentence('', 'Already in the library.');
+        sentence('', ['Already in the library.', told.kept_out].filter(Boolean).join(' '));
       } else {
         var focused = flow.contains(document.activeElement);
         noPill();
-        sentence('', 'Already on the list. There is nothing to download for it right now.');
+        sentence('', ['Already on the list. There is nothing to download for it right now.', told.kept_out].filter(Boolean).join(' '));
         line.setAttribute('tabindex', '-1');
         if (focused) line.focus({ preventScroll: true });
       }

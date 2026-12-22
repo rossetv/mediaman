@@ -420,6 +420,7 @@
         return row('wait', p.day ? 'Out ' + day(p.day, true) : 'Not out yet');
       default:
         if (isLooking(p)) return row('look', 'Looking for a copy');
+        if (p.told === 'news_server') return row('wait', 'On hold');
         return row('lost', p.state === 'given_up' ? 'Couldn’t find it' : 'Not found yet');
     }
   }
@@ -439,6 +440,7 @@
       if (p.state === 'waiting_for_space') return 'Making room for the rest';
       if (p.state === 'paused') return 'The rest is paused';
       if (p.state === 'coming') return next;
+      if (p.told === 'news_server' && !isLooking(p)) return 'The rest is on hold';
       return now.setup ? '' : 'The rest is looked for';
     }
     if (next && s.have >= s.out) return next;
@@ -454,6 +456,11 @@
     var lead = episodes ? episodes + ' · ' : '';
     function get(text) { return s.askable && now.outage !== 'off' ? { act: 'get', text: text } : null; }
 
+    if (s.checks && !s.part && (s.status === 'held' || (s.status === 'partly_held' && !restOf(s, now)))) {
+      var whole = (s.all || 0) + s.checks;
+      return row('part', (s.have ? s.have + ' of ' + whole + ' here' : plural(whole, 'episode')) + ' · ' + s.checks + (s.checks === 1 ? ' waits' : ' wait') + ' for a check',
+        { pct: s.have / whole * 100 });
+    }
     if (s.status === 'partly_held') {
       if (!known(s.have)) return row('part', 'Partly here', { press: get('Get') });
       var here = s.have + ' of ' + count + ' here';
@@ -495,7 +502,7 @@
       if (s.part.state === 'paused') return 'Paused';
       if (!SEARCHED[s.part.state]) return 'On their way';
       if (now.setup) return 'Not looking yet';
-      return isLooking(s.part) ? 'Looking for a copy' : 'Not found yet';
+      return isLooking(s.part) ? 'Looking for a copy' : s.part.told === 'news_server' ? 'On hold' : 'Not found yet';
     }
     if (s.refusal === 'removed') return 'Deleted by an admin';
     if (s.refusal === 'leaving') return 'About to be evicted';
@@ -524,6 +531,7 @@
       }
     }
     if (m.state === 'stopped') return 'Not fetched';
+    if (m.state === 'check') return 'Waits for a check of its number';
     if (m.state === 'later') return m.day ? 'Out ' + day(m.day, true) : 'Not out yet';
     if (m.state === 'moving') {
       if (onHold('downloading', now.outage)) return 'On hold';

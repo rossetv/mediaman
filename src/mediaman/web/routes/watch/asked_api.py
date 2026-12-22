@@ -74,8 +74,6 @@ _LIMIT = 200
 _CARD_WIDTH = 360
 # A file Plex does not list by then is not one the library will hold.
 _LISTED_WITHIN = timedelta(days=2)
-# Where nothing says when its file came.
-_READY_WITHIN = timedelta(days=14)
 # How far ahead the engine's calendar is read for when a film asked for comes out.
 _RELEASES_AHEAD = timedelta(days=400)
 
@@ -315,15 +313,14 @@ class _Row:
     def _just_came(
         self, view: catalog.EngineView, request: asked.Request, kind: str, tmdb_id: int
     ) -> bool:
-        """Whether Plex may still be about to list what the engine has."""
+        """Whether Plex may still be about to list what the engine has. A mail still owed is no
+        sign of it: one of a title that was stopped stays open too."""
         key = engine_api.TitleKey("movie" if kind == "movie" else "tv", tmdb_id)
         try:
             files = view.engine.files_of(key, request.season if kind == "tv" else None)
         except (engine_api.EngineError, ValueError):
             files = ()
-        if files:
-            return self.now - max(f.imported_at for f in files) <= _LISTED_WITHIN
-        return request.waiting and self.now - request.asked_at <= _READY_WITHIN
+        return bool(files) and self.now - max(f.imported_at for f in files) <= _LISTED_WITHIN
 
     def _requested_card(self, request: asked.Request, kind: asked.Kind) -> dict[str, Any]:
         """The card of a title asked for by its name alone, which the engine cannot look up:

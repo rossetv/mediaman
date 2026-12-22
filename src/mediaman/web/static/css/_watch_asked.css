@@ -153,8 +153,8 @@
   .watch-card--asked .watch-card__poster::before,
   .asked-edge { transition: none !important; }
   .asked-play:active { transform: none; }
-  @media (hover: hover) { .asked-play:hover { transform: none; } }
 }
+@media (prefers-reduced-motion: reduce) and (hover: hover) { .asked-play:hover { transform: none; } }
 @media (forced-colors: active) {
   .asked-new { color: CanvasText; background: Canvas; outline: 1px solid CanvasText; outline-offset: -1px; }
   .watch-card--asked[data-asked-state="new"] .watch-card__poster::before { outline: 2px solid Highlight; outline-offset: -2px; }

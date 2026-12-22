@@ -2093,11 +2093,11 @@ class TestTitleDownloadNotify:
 
     def test_a_refused_download_owes_nothing_and_an_accepted_one_does(self, emailed, library, arr):
         body = {"media_type": "movie", "tmdb_id": 12, "title": "Glass Onion"}
-        arr.movie()
+        arr.movie(state="in_library")
         assert emailed.post("/api/search/download", json=body).status_code == 409
         assert self._notify(emailed, "tmdb-movie-12") is False
 
-        arr.set_wanted(TitleKey("movie", 12), False)
+        arr.forget_files(TitleKey("movie", 12))
         assert emailed.post("/api/search/download", json=body).status_code == 200
         assert self._notify(emailed, "tmdb-movie-12") is True
         row = library.execute("SELECT username FROM download_notifications").fetchone()
