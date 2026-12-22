@@ -11,8 +11,8 @@ whole, and it can simply be run again.
 
 It is offered on first run: once setup has finished nothing new starts here, though a job
 already running can still be watched and stopped. Two things may still start then: the move from
-Sonarr and Radarr, for an install that still has their settings saved, and the reading from Plex
-that finishing setup asked for and that has not ended whole. Reading Plex's libraries for the folders to
+Sonarr and Radarr, for an install that still has their settings saved or whose move may bring more,
+and the reading from Plex, while one is owed or files it did not find are left. Reading Plex's libraries for the folders to
 suggest can take minutes, so that is a job too (a ``scan``), under the same rules.
 
 The engine's modules are imported only when a job needs them, so an app with the engine off
@@ -44,7 +44,7 @@ from mediaman.domain.setup.progress import PENDING, SOURCE_KEY, read_progress
 from mediaman.platform.db import get_db, open_thread_connection
 from mediaman.platform.rate_limit import RateLimiter, get_client_ip
 from mediaman.shared import arr_move
-from mediaman.shared.arr_move import arr_is_configured, has_titles_from
+from mediaman.shared.arr_move import arr_is_configured, has_titles_from, moves_with_more
 from mediaman.shared.settings_reader import get_string_setting
 from mediaman.shared.time import now_iso
 from mediaman.web.cookies import read_session_token
@@ -651,19 +651,27 @@ def _refused_start(
     admin: str, session_token: str | None, *, from_arr: bool = False, reading: bool = False
 ) -> Response | None:
     """Why *admin* may not start, apply or choose now, or None: these need a recent password
-    and an unfinished setup, or for a move *from_arr* their saved settings, or for a *reading*
-    of Plex that it is still owed. Only what really starts is counted against the hourly
-    limit."""
+    and an unfinished setup, or for a move *from_arr* their saved settings or a move that may
+    bring more, or for a *reading* of Plex that one is owed or files were not found. Only what
+    really starts is counted against the hourly limit."""
     conn = get_db()
     if not has_recent_reauth(conn, session_token, admin):
         return _reauth_required()
     if (
         read_progress(conn)["finished"]
-        and not (from_arr and arr_is_configured(conn))
-        and not (reading and get_string_setting(conn, SOURCE_KEY) == PENDING)
+        and not (from_arr and (arr_is_configured(conn) or moves_with_more(conn)))
+        and not (reading and _reading_left(conn))
     ):
         return respond_err("setup_done", status=409, message=_SETUP_DONE)
     return None
+
+
+def _reading_left(conn: sqlite3.Connection) -> bool:
+    """Whether a reading of Plex is owed, or left out files that another may find."""
+    from mediaman.domain.engine import adopt_plex
+
+    owed = get_string_setting(conn, SOURCE_KEY) == PENDING
+    return owed or adopt_plex.files_not_found(conn) > 0
 
 
 def _over_limit(admin: str) -> Response | None:

@@ -66,9 +66,11 @@ def _plex(conn: sqlite3.Connection) -> dict[str, Any]:
 
 
 def _library(conn: sqlite3.Connection, source: str | None, finished: bool) -> dict[str, Any]:
+    from mediaman.domain.engine import adopt_plex
     from mediaman.domain.setup import adopt_run
 
     apps = [app for app in _APPS if arr_move._moved_in(conn, app)]
+    more = arr_move.moves_with_more(conn)
     # A move that brought no app's library in has answered nothing.
     if source == "arr" and not apps:
         source = None
@@ -83,8 +85,12 @@ def _library(conn: sqlite3.Connection, source: str | None, finished: bool) -> di
         state = source or ("arr" if apps else "ask")
     return {
         "state": state,
-        # Setup offers the move until it ends; an install that kept the apps' settings, after.
-        "open": not finished or arr_move.arr_is_configured(conn),
+        # Setup offers the move until it ends; after it, an install that kept the apps'
+        # settings, and one whose move may bring more.
+        "open": not finished or arr_move.arr_is_configured(conn) or bool(more),
+        "more": more,
+        # Files the last reading of Plex did not find, which another may.
+        "unfound": adopt_plex.files_not_found(conn),
         "apps": apps,
         "came": came,
         "read": not adopt_run.needs_scan(conn),

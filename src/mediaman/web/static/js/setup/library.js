@@ -215,7 +215,14 @@
     });
   }
 
-  function savedApps(ctx) { return ctx.state.old && ctx.state.old.state === 'in'; }
+  /* Whether another run of the move may bring more, or another reading of Plex. */
+  function more(library) { return (library.more || []).length > 0; }
+  function unfound(library) { return library.unfound > 0; }
+
+  function savedApps(ctx) {
+    var old = ctx.state.old;
+    return !!old && (old.state === 'in' || more(ctx.state.library));
+  }
 
   /* Towards a move: a check with the saved addresses and keys, else the form to type them. */
   function bring(body, form, btn) {
@@ -518,8 +525,9 @@
     return library.apps.filter(function (a) { return APPS[a]; }).map(function (a) { return APPS[a].name; });
   }
 
-  /* The other app, while a move may still start. */
+  /* What a move left out, else the other app, while a move may still start. */
   function theOtherApp(library) {
+    if (more(library)) return other('Bring in the rest', 'data-bring', 'secondary');
     var names = appNames(library);
     if (!library.open || names.length !== 1) return '';
     return other('Bring over from ' + (names[0] === 'Radarr' ? 'Sonarr' : 'Radarr') + ' too', 'data-bring', 'secondary');
@@ -529,7 +537,11 @@
     var state = body.ctx.state, library = state.library, job = body.ctx.job && body.ctx.job.job;
     var sum = job && job.kind === 'arr' && job.state === 'done' && job.summary;
     var names = appNames(library);
-    var view = { acts: theOtherApp(library), wire: function (el) { wireBring(body, el); } };
+    var view = {
+      acts: (unfound(library) ? main('Read it again') : '') + theOtherApp(library),
+      wire: function (el) { wireBring(body, el); },
+      submit: function (el, btn) { read(body, el, btn); },
+    };
     if (!sum) {
       view.lead = library.came ? plural(library.came, 'title', 'titles') + ' came over' + (names.length ? ' from ' + names.join(' and ') : '') + '.' : 'Your library is brought over.';
       view.html = LINE;
@@ -566,7 +578,8 @@
         : (knows ? 'mediaman knows your ' + knows + '.' : 'mediaman has read your Plex library.') + ' ' + kept + ' New episodes come by themselves.',
       html: titles(sum.skipped_total, 'title couldn’t be matched', 'titles couldn’t be matched', sum.skipped) +
         partly(sum) + specials(sum.specials) + stillToRead(sum) + (owed ? readWarning(body.ctx) : '') + LINE,
-      acts: (owed ? main('Read it again') : '') + (library.open ? other('Bring over from Sonarr or Radarr', 'data-bring', 'secondary') : ''),
+      acts: (owed || unfound(library) ? main('Read it again') : '') +
+        (library.open ? other(more(library) ? 'Bring in the rest' : 'Bring over from Sonarr or Radarr', 'data-bring', 'secondary') : ''),
       wire: function (el) { wireBring(body, el); },
       submit: function (el, btn) { read(body, el, btn); },
     };

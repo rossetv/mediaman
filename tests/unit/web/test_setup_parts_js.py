@@ -182,6 +182,19 @@ def test_a_move_that_still_holds_its_keys_is_tried_again_without_asking_for_them
     }
 
 
+def test_what_may_still_come_is_offered_where_the_library_is_shown():
+    seen = _out()["moreToCome"]
+    assert "Bring in the rest" in seen["moved"]
+    assert "Read it again" in seen["unfound"]
+    assert "Read it again" in seen["unfoundAfterAMove"]
+
+
+def test_another_plex_server_is_said_before_its_libraries_are_saved():
+    words = _out()["otherServer"]
+    assert "This is another Plex server" in words
+    assert "Saving forgets the old one’s ticks, folders and cleanup limits." in words
+
+
 def test_titles_left_behind_are_counted_and_named_with_the_servers_reason():
     seen = _out()["leftBehind"]
     assert seen["title"] == "Brought over. 3 titles stay behind"

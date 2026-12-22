@@ -367,6 +367,25 @@ const scenarios = {
     return { sent: t.sent('POST', '/api/setup/import/j1/map'), checked: t.sent('POST', '/api/setup/import/arr/dry-run').length, stage: t.stage(), keyFields: t.all('input').length };
   },
 
+  async moreToCome() {
+    const buttons = async (state, extra) => {
+      const library = { ...copy(fixtures.state[state].library), open: true, ...extra };
+      const t = await open('library', { state, over: { library } });
+      return t.all('button').map((b) => b.textContent.trim()).filter(Boolean);
+    };
+    return {
+      moved: await buttons('overview_two_left', { more: ['radarr'] }),
+      unfound: await buttons('library_from_plex', { unfound: 3 }),
+      unfoundAfterAMove: await buttons('overview_two_left', { unfound: 3 }),
+    };
+  },
+
+  async otherServer() {
+    const got = { ...libraries('found'), other_server: true };
+    const t = await open('plex', { state: 'plex_no_libraries', answers: { 'GET /api/setup/libraries?counts=1': got } });
+    return t.words();
+  },
+
   async savedKeys() {
     const job = { job: null, elsewhere: null };
     const t = await open('library', {

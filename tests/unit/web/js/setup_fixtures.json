@@ -74,7 +74,9 @@
     "open": true,
     "apps": [],
     "came": 0,
-    "read": true
+    "read": true,
+    "more": [],
+    "unfound": 0
    },
    "kinds": [],
    "first": null,
@@ -114,7 +116,9 @@
     "open": true,
     "apps": [],
     "came": 0,
-    "read": true
+    "read": true,
+    "more": [],
+    "unfound": 0
    },
    "kinds": [],
    "first": null,
@@ -154,7 +158,9 @@
     "open": true,
     "apps": [],
     "came": 0,
-    "read": true
+    "read": true,
+    "more": [],
+    "unfound": 0
    },
    "kinds": [],
    "first": null,
@@ -194,7 +200,9 @@
     "open": true,
     "apps": [],
     "came": 0,
-    "read": true
+    "read": true,
+    "more": [],
+    "unfound": 0
    },
    "kinds": [
     "movie",
@@ -236,7 +244,9 @@
     "open": true,
     "apps": [],
     "came": 0,
-    "read": true
+    "read": true,
+    "more": [],
+    "unfound": 0
    },
    "kinds": [
     "movie",
@@ -278,7 +288,9 @@
     "open": true,
     "apps": [],
     "came": 0,
-    "read": true
+    "read": true,
+    "more": [],
+    "unfound": 0
    },
    "kinds": [
     "movie",
@@ -327,7 +339,9 @@
     "open": true,
     "apps": [],
     "came": 412,
-    "read": true
+    "read": true,
+    "more": [],
+    "unfound": 0
    },
    "kinds": [
     "movie",
@@ -372,7 +386,9 @@
      "radarr"
     ],
     "came": 1326,
-    "read": true
+    "read": true,
+    "more": [],
+    "unfound": 0
    },
    "kinds": [
     "movie",
@@ -416,7 +432,9 @@
      "radarr"
     ],
     "came": 1240,
-    "read": true
+    "read": true,
+    "more": [],
+    "unfound": 0
    },
    "kinds": [
     "movie",
@@ -458,7 +476,9 @@
     "open": true,
     "apps": [],
     "came": 0,
-    "read": false
+    "read": false,
+    "more": [],
+    "unfound": 0
    },
    "kinds": [
     "movie",
@@ -500,7 +520,9 @@
     "open": true,
     "apps": [],
     "came": 0,
-    "read": true
+    "read": true,
+    "more": [],
+    "unfound": 0
    },
    "kinds": [
     "movie",
@@ -542,7 +564,9 @@
     "open": true,
     "apps": [],
     "came": 0,
-    "read": true
+    "read": true,
+    "more": [],
+    "unfound": 0
    },
    "kinds": [
     "movie",
@@ -584,7 +608,9 @@
     "open": true,
     "apps": [],
     "came": 0,
-    "read": false
+    "read": false,
+    "more": [],
+    "unfound": 0
    },
    "kinds": [
     "movie",
@@ -626,7 +652,9 @@
      "radarr"
     ],
     "came": 1326,
-    "read": true
+    "read": true,
+    "more": [],
+    "unfound": 0
    },
    "kinds": [
     "movie",
@@ -671,7 +699,9 @@
      "radarr"
     ],
     "came": 1326,
-    "read": true
+    "read": true,
+    "more": [],
+    "unfound": 0
    },
    "kinds": [
     "movie",
@@ -719,7 +749,9 @@
      "radarr"
     ],
     "came": 1326,
-    "read": true
+    "read": true,
+    "more": [],
+    "unfound": 0
    },
    "kinds": [
     "movie",
@@ -767,7 +799,9 @@
      "radarr"
     ],
     "came": 1326,
-    "read": true
+    "read": true,
+    "more": [],
+    "unfound": 0
    },
    "kinds": [
     "movie",
@@ -811,7 +845,9 @@
      "radarr"
     ],
     "came": 1326,
-    "read": true
+    "read": true,
+    "more": [],
+    "unfound": 0
    },
    "kinds": [
     "movie",
@@ -856,7 +892,9 @@
      "radarr"
     ],
     "came": 1326,
-    "read": true
+    "read": true,
+    "more": [],
+    "unfound": 0
    },
    "kinds": [
     "movie",
@@ -898,7 +936,9 @@
      "radarr"
     ],
     "came": 1326,
-    "read": true
+    "read": true,
+    "more": [],
+    "unfound": 0
    },
    "kinds": [
     "movie",
@@ -942,7 +982,9 @@
      "radarr"
     ],
     "came": 1326,
-    "read": true
+    "read": true,
+    "more": [],
+    "unfound": 0
    },
    "kinds": [
     "movie",
@@ -992,7 +1034,9 @@
      "radarr"
     ],
     "came": 1240,
-    "read": true
+    "read": true,
+    "more": [],
+    "unfound": 0
    },
    "kinds": [
     "movie",
@@ -1042,7 +1086,9 @@
      "radarr"
     ],
     "came": 1326,
-    "read": true
+    "read": true,
+    "more": [],
+    "unfound": 0
    },
    "kinds": [
     "movie",
@@ -1089,7 +1135,9 @@
     "open": false,
     "apps": [],
     "came": 0,
-    "read": false
+    "read": false,
+    "more": [],
+    "unfound": 0
    },
    "kinds": [
     "movie",
@@ -1133,7 +1181,9 @@
      "radarr"
     ],
     "came": 1326,
-    "read": true
+    "read": true,
+    "more": [],
+    "unfound": 0
    },
    "kinds": [
     "movie",
@@ -1175,7 +1225,9 @@
      "radarr"
     ],
     "came": 1326,
-    "read": true
+    "read": true,
+    "more": [],
+    "unfound": 0
    },
    "kinds": [
     "movie",

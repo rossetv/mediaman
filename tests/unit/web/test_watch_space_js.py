@@ -99,6 +99,12 @@ def test_a_plex_server_that_is_another_one_is_said_with_nothing_being_deleted():
     assert "Plex is another server." in note
 
 
+def test_a_library_not_all_brought_in_says_why_nothing_is_evicted():
+    (note,) = _run("notMovedIn")
+    assert note.startswith("Not everything Sonarr or Radarr holds has been brought in.")
+    assert "still set up" not in note
+
+
 def test_a_stopped_disk_does_not_count_and_is_named():
     out = _run("held")
     assert "/media/tv does not count while eviction is stopped there." in out["line"]

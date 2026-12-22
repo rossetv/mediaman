@@ -402,7 +402,8 @@
 
     return {
       lead: '<span data-takes>' + esc(takes(list)) + '</span>',
-      html: '<div class="fs-list">' + list.map(libRow).join('') + '</div><p class="fs-bad" role="alert" data-bad>' + esc(d.said) + '</p>',
+      html: (d.got.other_server ? ui.msg('This is another Plex server', 'Saving forgets the old one’s ticks, folders and cleanup limits.', 'warn') : '') +
+        '<div class="fs-list">' + list.map(libRow).join('') + '</div><p class="fs-bad" role="alert" data-bad>' + esc(d.said) + '</p>',
       acts: button(body.ctx.state.plex.state === 'ok' ? 'Save' : 'Use these', 'primary') + other,
       wire: function (form) {
         var bad = form.querySelector('[data-bad]'), lead = form.querySelector('[data-takes]');

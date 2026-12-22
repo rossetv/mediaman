@@ -374,8 +374,8 @@ def api_forget_arrs(
     session_token: str | None = Depends(read_session_token),
 ) -> Response:
     """Remove the saved Sonarr and Radarr addresses and keys, for an install that no longer
-    uses them: while they are saved and no library was brought in, nothing is deleted.
-    Needs a recent password.
+    uses them or gives up bringing them in: while a move of theirs is not finished, nothing is
+    deleted, and this ends it, saved settings or none. Needs a recent password.
     """
     conn = get_db()
     needs_reauth = not has_recent_reauth(conn, session_token, admin)
@@ -385,6 +385,9 @@ def api_forget_arrs(
     if needs_reauth:
         _SETTINGS_WRITE_LIMITER.release(admin, reserved)
         return _settings_reauth_required(admin)
+    from mediaman.domain.engine.migrate import adopt_titles
+    from mediaman.web.routes import setup_import
+
     marks = ",".join("?" * len(ARR_SETTING_KEYS))
     with write_transaction(conn):
         # rationale: only "?" placeholders are interpolated; every value is bound
@@ -396,6 +399,10 @@ def api_forget_arrs(
             ip=get_client_ip(request),
             detail={"removed": list(ARR_SETTING_KEYS)},
         )
+        # Not wanted only while their files might still come with the move.
+        adopt_titles.want_left_out(conn)
+    # A move waiting to be applied or tried again lets go of its keys.
+    setup_import.let_waiting_moves_go()
     current.carry_over()
     return respond_ok()
 

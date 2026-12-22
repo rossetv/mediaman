@@ -13,6 +13,7 @@ from mediaman.domain.auth.reauth import grant_recent_reauth
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.engine import config_store
 from mediaman.domain.engine.library import store
+from mediaman.domain.engine.migrate import service
 from mediaman.domain.setup import adopt_run, code, guard
 from mediaman.platform.db import init_db
 from mediaman.web.cookies import HOST_SESSION_COOKIE
@@ -275,6 +276,19 @@ def test_finishing_reads_a_library_turned_on_since_plex_was_read(
     _finish(client_for())
 
     assert jobs == (["_run_plex"] if read_again else [])
+
+
+def test_after_setup_the_library_stays_open_while_more_may_come(client_for, conn):
+    insert_settings(conn, setup_finished="true", setup_source="arr")
+    service.note_move_start(conn, "amy", ["radarr"])
+    conn.execute(
+        "INSERT INTO engine_meta (key, value) VALUES ('plex_reading_missing', '{\"1\": 3}')"
+    )
+    conn.commit()
+
+    library = client_for().get("/api/setup/state").json()["library"]
+
+    assert (library["open"], library["more"], library["unfound"]) == (True, ["radarr"], 3)
 
 
 def test_a_move_that_brought_nothing_leaves_the_library_question_open(client_for, conn, jobs):

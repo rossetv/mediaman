@@ -1634,3 +1634,36 @@ def test_a_move_an_app_broke_off_keeps_no_keys(client_for, monkeypatch):
     _until(job, "failed")
     assert job.targets is None
     assert client.get(f"/api/setup/import/{job_id}").json().get("held") is None
+
+
+def _ends_at_once(job, *_args) -> None:
+    """Stands in for a job's own work: it is done as soon as it starts."""
+    job.state = "done"
+    setup_import._end(job)
+
+
+def test_after_setup_plex_may_be_read_again_while_files_it_did_not_find_are_left(
+    client_for, conn, monkeypatch
+):
+    insert_settings(conn, plex_url="http://plex.example", plex_token="t", setup_source="plex")
+    _finish_setup(conn)
+    monkeypatch.setattr(setup_import, "_run_plex", _ends_at_once)
+    client = client_for()
+    assert client.post("/api/setup/import/plex", json={}).json()["error"] == "setup_done"
+    conn.execute(
+        "INSERT INTO engine_meta (key, value) VALUES ('plex_reading_missing', '{\"1\": 2}')"
+    )
+    conn.commit()
+
+    assert client.post("/api/setup/import/plex", json={}).status_code == 202
+
+
+def test_after_setup_a_move_may_be_run_again_while_it_may_bring_more(client_for, conn, monkeypatch):
+    _finish_setup(conn)
+    monkeypatch.setattr(setup_import, "_run_arr", _ends_at_once)
+    client = client_for()
+    body = {"radarr": BODY["radarr"]}
+    assert client.post("/api/setup/import/arr/dry-run", json=body).json()["error"] == "setup_done"
+    service.note_move_start(conn, "amy", ["radarr"])
+
+    assert client.post("/api/setup/import/arr/dry-run", json=body).status_code == 202
