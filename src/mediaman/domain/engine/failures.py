@@ -20,7 +20,8 @@ Adapted from Sonarr (https://github.com/Sonarr/Sonarr) and Radarr (https://githu
 Download/FailedDownloadService.cs and Download/RedownloadFailedDownloadService.cs, Copyright (c)
 Team Sonarr and Team Radarr, GPL-3.0: a failed download blocklists its release and searches for
 another at once. Deliberate differences: the twins on other indexers are blocklisted too, the
-next release comes from recent searches when one is kept, and failures are capped.
+same upload is refused under another name (``is_blocked``), the next release comes from recent
+searches when one is kept, and failures are capped.
 """
 
 from __future__ import annotations
@@ -30,9 +31,10 @@ import sqlite3
 from collections.abc import Callable
 
 from mediaman.domain.engine import state
+from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.decide.rank import merge_twins, name_key
 from mediaman.domain.engine.decide.search_state import enqueue
-from mediaman.domain.engine.decide.types import Candidate, Unit
+from mediaman.domain.engine.decide.types import Candidate, TitleContext, Unit
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.release.parsed import parse_release
 
@@ -42,6 +44,9 @@ logger = logging.getLogger(__name__)
 NextRelease = Callable[[Unit], object]
 
 DELETED_BY_HAND = "the download was deleted in the download client"
+#: Releases of one group and quality holding the same episodes are one upload when their sizes
+#: differ by at most this share.
+_SAME_UPLOAD_SIZE = 0.005
 
 
 def release_failed(
@@ -125,6 +130,39 @@ def held_problems(conn: sqlite3.Connection) -> tuple[str, ...]:
     )
 
 
+def is_blocked(conn: sqlite3.Connection, ctx: TitleContext, candidate: Candidate) -> bool:
+    """Whether the blocklist holds *candidate*: the release itself, or the same upload posted
+    again under another name, which would be as broken. A repack or proper of it is not."""
+    kind = ctx.unit.kind
+    if state.is_blocklisted(
+        conn,
+        kind,
+        candidate.name,
+        guid=candidate.guid,
+        indexer_id=candidate.indexer_id,
+        published_at=candidate.published_at,
+    ):
+        return True
+    group, size = candidate.parsed.release_group, candidate.size_bytes
+    if not group or not size:
+        return False
+    slack = int(size * _SAME_UPLOAD_SIZE)
+    for (title,) in conn.execute(
+        "SELECT release_title FROM engine_blocklist WHERE kind = ? AND title_id = ?"
+        " AND size_bytes BETWEEN ? AND ?",
+        (kind, ctx.unit.title_id, size - slack, size + slack),
+    ).fetchall():
+        listed = build_candidate(_item(title), ctx)
+        if (
+            (listed.parsed.release_group or "").lower() == group.lower()
+            and listed.quality == candidate.quality
+            and not candidate.revision > listed.revision
+            and listed.episode_ids == candidate.episode_ids
+        ):
+            return True
+    return False
+
+
 def _given_up(conn: sqlite3.Connection, kind: str, title_id: int, season: int) -> bool:
     row = conn.execute(
         "SELECT 1 FROM engine_wanted_attempts WHERE kind = ? AND title_id = ?"
@@ -194,23 +232,35 @@ def _candidate(entry: dict[str, object], kind: str) -> Candidate:
     title = str(entry["release_title"])
     size = entry.get("size_bytes")
     return Candidate(
-        item=NewznabItem(
-            title=title,
+        item=_item(
+            title,
             guid=str(entry["guid"]),
-            link="",
             size=size if isinstance(size, int) else None,
-            pubdate=None,
             indexer_id=int(entry["indexer_id"]),  # type: ignore[call-overload]
-            categories=(),
-            grabs=None,
-            tvdbid=None,
-            imdbid=None,
-            tmdbid=None,
-            tvmazeid=None,
         ),
         indexer_priority=0,
         parsed=parse_release(title, kind),  # type: ignore[arg-type]
         published_at=entry.get("published_at"),  # type: ignore[arg-type]
+    )
+
+
+def _item(
+    title: str, *, guid: str = "", size: int | None = None, indexer_id: int = 0
+) -> NewznabItem:
+    """A release the store holds by name, as an indexer would list it."""
+    return NewznabItem(
+        title=title,
+        guid=guid,
+        link="",
+        size=size,
+        pubdate=None,
+        indexer_id=indexer_id,
+        categories=(),
+        grabs=None,
+        tvdbid=None,
+        imdbid=None,
+        tmdbid=None,
+        tvmazeid=None,
     )
 
 

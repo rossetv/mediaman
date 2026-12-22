@@ -39,7 +39,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
-from mediaman.domain.engine import shadow, state
+from mediaman.domain.engine import failures, shadow, state
 from mediaman.domain.engine.api import (
     INDEXER_DOWN,
     EngineUnavailable,
@@ -841,14 +841,7 @@ class SearchRunner:
         aired: frozenset[int],
         free: int | None,
     ) -> Verdict:
-        blocklisted = state.is_blocklisted(
-            conn,
-            ctx.unit.kind,
-            candidate.name,
-            guid=candidate.guid,
-            indexer_id=candidate.indexer_id,
-            published_at=candidate.published_at,
-        )
+        blocklisted = failures.is_blocked(conn, ctx, candidate)
         verdict = evaluate(candidate, ctx, blocklisted=blocklisted, free_bytes=free)
         if holds_unaired(ctx.unit, candidate, aired):
             verdict = replace(verdict, rejections=(*verdict.rejections, _NOT_AIRED))

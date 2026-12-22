@@ -1100,3 +1100,33 @@ def test_another_copy_with_none_kept_to_take_asks_the_indexers_and_says_so(world
     assert world.job(job)["outcome"] == "none_taken"
     assert len(indexer.asked) > asked
     assert len(grabber.calls) == 1
+
+
+BROKEN = "Example.Show.2015.S01E01.1080p.WEB-DL.H.264.AAC-GRP"
+
+
+@pytest.mark.parametrize(
+    ("offered", "taken"),
+    [
+        # The same upload under another name; the same size of the next episode is its own.
+        (("S01E01.1080p.WEB-DL.H.264.AAC-GRP", "S01E02.1080p.WEB-DL.H.264.AAC-GRP"), [1]),
+        # Another group's, though it ranks below the same upload.
+        (("S01E01.1080p.WEB-DL.H.264.AAC-GRP", "S01E01.720p.HDTV.x264-OTHER"), [1]),
+        # The group's own fix of it.
+        (("S01E01.REPACK.1080p.WEB-DL.H.264.AAC-GRP",), [0]),
+    ],
+    ids=["another-episode", "another-group", "repack"],
+)
+def test_the_same_upload_as_a_failed_release_is_not_taken_again(world, offered, taken):
+    names = [f"Example.Show.{name}" for name in offered]
+    indexer = _Indexer(*names)
+    grabber = _Grabber()
+    runner = world.runner(world.slots(indexer), grabber, **FAST)
+    state.add_blocklist(
+        world.conn, "tv", world.series, BROKEN, ISO, guid="gone", size_bytes=2 * 1024**3
+    )
+    world.queue()
+
+    runner.run_next()
+
+    assert [c.name for c, _, _ in grabber.calls] == [names[i] for i in taken]

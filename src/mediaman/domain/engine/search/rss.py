@@ -28,7 +28,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Protocol, cast
 
-from mediaman.domain.engine import shadow, state
+from mediaman.domain.engine import failures, shadow, state
 from mediaman.domain.engine.api import EngineError, Kind, UnknownTitle
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.candidate import build_candidate
@@ -546,14 +546,7 @@ class RssLoop:
         accepted: list[Candidate] = []
         for item, slot, _ in members:
             candidate = build_candidate(item, ctx, indexer_priority=slot.priority)
-            blocklisted = state.is_blocklisted(
-                conn,
-                ctx.unit.kind,
-                candidate.name,
-                guid=candidate.guid,
-                indexer_id=candidate.indexer_id,
-                published_at=candidate.published_at,
-            )
+            blocklisted = failures.is_blocked(conn, ctx, candidate)
             verdict = evaluate(candidate, ctx, blocklisted=blocklisted, free_bytes=free)
             if verdict.accepted and not holds_unaired(ctx.unit, candidate, aired):
                 accepted.append(candidate)
