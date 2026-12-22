@@ -491,9 +491,14 @@ def test_once_setup_is_finished_the_library_step_takes_no_more_starts(fresh) -> 
     _at(page, "done")
     with page.expect_navigation(url=f"{app.url}/"):
         page.click(f'{STEP} button[type="submit"]')
-    for path in ("empty", "plex/scan", "arr/dry-run"):
+    for path, body in (("empty", {"choices": []}), ("plex/scan", {}), ("arr/dry-run", {})):
         answer = page.request.post(
-            f"{app.url}/api/setup/import/{path}", data={}, headers={"Origin": app.url}
+            f"{app.url}/api/setup/import/{path}", data=body, headers={"Origin": app.url}
         )
         assert answer.status == 409, path
         assert answer.json()["error"] == "setup_done"
+    # The step opened again offers the one way that can still start.
+    page.goto(f"{app.url}/setup/source?single=1")
+    page.wait_for_selector('.su-src-card[data-src="arr"]')
+    cards = page.locator(".su-src-card").evaluate_all("cards => cards.map(c => c.dataset.src)")
+    assert cards == ["arr"]
