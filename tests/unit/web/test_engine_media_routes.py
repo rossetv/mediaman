@@ -72,12 +72,6 @@ def test_a_profile_a_library_or_a_title_uses_is_not_deleted(api, conn):
         assert cs.get_profile(conn, pid) is not None
 
 
-def test_settling_another_shows_file_is_rate_limited(api):
-    for _ in range(25):
-        api.post("/api/engine/roots", json={"kind": "tv", "path": "nope"})
-    assert api.post("/api/engine/other-shows/1", json={"replace": True}).status_code == 429
-
-
 def test_an_unused_profile_is_deleted(api, conn):
     pid = _profile(conn)
     assert api.delete(f"/api/engine/profiles/{pid}").status_code == 200
@@ -227,12 +221,13 @@ def test_root_folder_writes_are_rate_limited(api, tmp_path):
     assert api.delete("/api/engine/roots/1").status_code == 429
 
 
-def test_deleting_rules_is_rate_limited(api, conn):
+def test_deleting_rules_and_settling_a_file_are_rate_limited(api, conn):
     pid = _profile(conn)
     for _ in range(25):
         api.post("/api/engine/roots", json={"kind": "tv", "path": "nope"})
     assert api.delete(f"/api/engine/profiles/{pid}").status_code == 429
     assert cs.get_profile(conn, pid) is not None
+    assert api.post("/api/engine/other-shows/1", json={"replace": True}).status_code == 429
 
 
 # --- numbering review ---

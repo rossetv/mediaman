@@ -196,6 +196,22 @@ async function doneAsShown(p) {
 /* ── The scenarios ── */
 
 const scenarios = {
+  async otherShows() {
+    const file = (id, asks) => ({ file_id: id, series_title: 'Example Show', season_number: 1, episode_number: id,
+      title: 'Pilot', reason: 'This is Example Show (2024), not Example Show.', asks });
+    const p = await page('settings/files/doubts', { doubts: { episodes: 0, shows: [], show_count: 0, other_files: 2, files_to_check: 1 } }, {
+      'GET /api/engine/numbering-review': { episodes: [], others: [file(1, false), file(2, true)] },
+      'POST /api/engine/other-shows/1': new APIError('not_found', 'This file was dealt with already.', 404),
+      'POST /api/engine/other-shows/2': { ok: true },
+    });
+    const buttons = () => p.top().querySelectorAll('.stxl-file').map((li) => li.querySelectorAll('button').map((b) => b.textContent));
+    const before = { buttons: buttons(), nav: p.nav(), settled: p.count('.stxl-done') };
+    await p.press(p.button('Replace'));
+    const after = { buttons: buttons(), nav: p.nav() };
+    await p.press(p.button('Keep'));
+    return { before, after, left: buttons().length, posted: p.calls, errors: p.errors };
+  },
+
   async doubtsSend() {
     const p = await doubts(two());
     const facts = p.text('small')[0];

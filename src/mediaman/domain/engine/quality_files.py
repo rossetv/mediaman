@@ -14,7 +14,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from mediaman.domain.engine import config_store
-from mediaman.domain.engine.library import store, wanted
+from mediaman.domain.engine.library import namesakes, store, wanted
 from mediaman.domain.engine.live.config import media_roots
 from mediaman.domain.engine.release import quality as q
 from mediaman.domain.engine.search import turned_down
@@ -312,10 +312,17 @@ def _doubts(conn: sqlite3.Connection) -> dict[str, Any]:
         f" FROM engine_episodes WHERE {_IN_DOUBT} GROUP BY series_id) d"
         " JOIN engine_series s ON s.id = d.series_id ORDER BY s.id"
     ).fetchall()
+    # by file: one of several episodes has a row for each
+    files = {
+        f["file_id"]: f["other_show_state"] in namesakes.IN_DOUBT
+        for f in namesakes.files_of_others(conn)
+    }
     return {
         "episodes": sum(r[1] for r in rows),
         "shows": [r[0] for r in rows[:3]],
         "show_count": len(rows),
+        "other_files": len(files),
+        "files_to_check": sum(files.values()),
     }
 
 

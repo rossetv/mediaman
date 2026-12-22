@@ -142,6 +142,24 @@ def test_a_password_the_server_no_longer_takes_is_asked_for_before_the_row_goes(
     assert _run("pathsRemoveRefused") == {"asked": 2, "rows": 1, "toasts": 1}
 
 
+def test_a_file_of_another_show_can_be_kept_and_one_in_doubt_replaced() -> None:
+    got = _run("otherShows")
+
+    assert got["before"] == {
+        "buttons": [["Keep"], ["Keep", "Replace"]],
+        "nav": "1 file to check",
+        "settled": 0,
+    }
+    assert got["after"]["buttons"] == [["Keep"], ["Keep"]]
+    assert got["after"]["nav"] != "1 file to check"
+    # one dealt with meanwhile is what was asked for
+    assert got["left"] == 1 and got["errors"] == []
+    assert got["posted"] == [
+        ["POST", "/api/engine/other-shows/2", {"replace": True}],
+        ["POST", "/api/engine/other-shows/1", {"replace": False}],
+    ]
+
+
 def test_a_folder_is_added_only_as_whole_paths_the_server_can_find() -> None:
     got = _run("pathsAdd")
     assert got["relative"]["posts"] == 0 and "slash" in got["relative"]["said"]
