@@ -2109,7 +2109,7 @@
       var to = slot.nextElementSibling || slot.previousElementSibling;
       var ids = item.media_ids.slice();
       ids.forEach(function (id) { adminSays('busy', id); });
-      postDelete(ids, item.seasons > 0).then(function () {
+      function leave() {
         ids.forEach(function (id) { adminSays('done', id); });
         forget(k, keyOf(item));
         var lost = slot.contains(document.activeElement) || document.activeElement === document.body;
@@ -2119,8 +2119,17 @@
         if (lost && isOpen) (a || { focus: focusBack }).focus({ preventScroll: true });
         var layer = list && list.isConnected ? list.closest('.space-layer') : null;
         if (layer && drill === k) patchHeavy(layer, k);
-        core.toast('Deleted ' + item.title + '.', { variant: 'success' });
+      }
+      postDelete(ids, item.seasons > 0).then(function (data) {
+        leave();
+        core.sayDeleted(item.title, data);
       }, function (err) {
+        // Of several seasons maybe only one is gone, so there the server’s list says what is left.
+        if (err && err.error === 'already_deleted' && ids.length === 1) {
+          leave();
+          core.sayNotDeleted(item.title, err);
+          return;
+        }
         // The seasons the server deleted before it stopped are not to be asked again.
         var gone = (err && err.data && err.data.deleted) || [];
         ids.forEach(function (id) { adminSays(gone.indexOf(String(id)) >= 0 ? 'done' : 'failed', id); });
@@ -2133,9 +2142,13 @@
         }
         var why = MM.api.messageOf(err, 'Try again.');
         var part = ids.filter(function (id) { return gone.indexOf(String(id)) >= 0; }).length;
-        core.toast(part === ids.length ? item.title + ' was deleted, but the server then reported a problem. ' + why
-          : part ? 'Only part of ' + item.title + ' was deleted: ' + part + ' of ' + plural(ids.length, 'season') + '. ' + why
-          : 'Couldn’t delete ' + item.title + '. ' + why, { variant: 'error' });
+        if (part) {
+          core.toast(part === ids.length ? item.title + ' was deleted, but the server then reported a problem. ' + why
+            : 'Only part of ' + item.title + ' was deleted: ' + part + ' of ' + plural(ids.length, 'season') + '. ' + why,
+            { variant: 'error', duration: 8000 });
+        } else if (err && err.error === 'already_deleted') {
+          core.toast('Part or all of ' + item.title + ' was already deleted. Nothing was deleted now.', { duration: 8000 });
+        } else core.sayNotDeleted(item.title, err);
         refreshQuietly();
       });
     });

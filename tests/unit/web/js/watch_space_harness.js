@@ -141,7 +141,10 @@ class Server {
     if (method === 'GET') return Promise.resolve(JSON.parse(JSON.stringify(this.answer(url))));
     if (/^\/api\/media\/.+\/delete$/.test(url)) {
       const refusal = this.deletes.shift();
-      return refusal ? Promise.reject(Object.assign(new Error('refused'), { name: 'APIError', data: {}, ...refusal })) : Promise.resolve({ ok: true });
+      // The server lists a title no longer once it is gone.
+      if (refusal && refusal.unlisted) Object.keys(this.heavy).forEach((k) => { this.heavy[k] = this.heavy[k].slice(1); });
+      if (refusal && !refusal.ok) return Promise.reject(Object.assign(new Error('refused'), { name: 'APIError', data: {}, ...refusal }));
+      return Promise.resolve(refusal || { ok: true });
     }
     const kept = /^\/api\/media\/(.+)\/(keep|unprotect)$/.exec(url);
     if (kept) this.keepOn(kept[1], kept[2] === 'keep');
@@ -746,6 +749,21 @@ scenarios.deleteAsksAgainWhenPlaying = () => deleting({ replies: [PLAYING] });
 scenarios.deletePlayingDeclined = () => deleting({ replies: [PLAYING], answer: [true, false] });
 scenarios.deleteBackedOutOfThePassword = () => deleting({ replies: [REAUTH], reauth: 'cancel' });
 scenarios.deleteRefused = () => deleting({ replies: [{ status: 409, error: 'kept' }] });
+const refused = (error, message) => ({ status: 409, error, message });
+scenarios.deleteAlreadyDeleted = () => deleting({ replies: [{ ...refused('already_deleted', 'It is already deleted.'), unlisted: true }] });
+scenarios.deleteBeingDeleted = () => deleting({ replies: [refused('already_deleting', 'It is already being deleted.')] });
+scenarios.deleteLeftAFileThatCame = () => deleting({
+  replies: [{ ok: true, message: "Deleted 'Sundial'; its files were removed. 1 file that came meanwhile stays: late.mkv" }] });
+scenarios.deleteCutShort = () => deleting({
+  replies: [refused('delete_unconfirmed', '1 of 2 files were deleted; 1 file is still on disk: sundial.mkv. Press Delete again.')] });
+scenarios.deleteOfASharedFolder = () => deleting({
+  replies: [refused('delete_refused', 'Its folder is shared with another title; nothing was deleted')] });
+scenarios.deleteShowSomeAlreadyDeleted = () => deleting({ kind: 'tv',
+  items: [heavyItem(11, 'Dockside', { kind: 'tv', ref: 'show-40', media_ids: ['11', '12', '13'], seasons: 3 })],
+  replies: [refused('already_deleted', 'It is already deleted.')] });
+scenarios.deleteShowAllAlreadyDeleted = () => deleting({ kind: 'tv',
+  items: [heavyItem(11, 'Dockside', { kind: 'tv', ref: 'show-40', media_ids: ['11', '12', '13'], seasons: 3 })],
+  replies: [{ ...refused('already_deleted', 'It is already deleted.'), unlisted: true }] });
 scenarios.deleteShowInOneRequest = () => deleting({ kind: 'tv', replies: [],
   items: [heavyItem(11, 'Dockside', { kind: 'tv', ref: 'show-40', media_ids: ['11', '12', '13'], seasons: 3 })] });
 scenarios.deleteShowPlaying = () => deleting({ kind: 'tv', replies: [PLAYING],
