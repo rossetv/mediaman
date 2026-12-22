@@ -137,7 +137,12 @@ class LiveEngine:
         )
 
     def set_wanted(
-        self, key: TitleKey, wanted: bool, seasons: frozenset[int] | None = None
+        self,
+        key: TitleKey,
+        wanted: bool,
+        seasons: frozenset[int] | None = None,
+        *,
+        search: bool = True,
     ) -> None:
         conn = self._conn()
         now = self._clock()
@@ -151,10 +156,14 @@ class LiveEngine:
             press=self._parts.runner.press,
             client=self._client(),
             mapper=self._parts.mapper,
+            search=search,
         )
         if not wanted:
             # Else asking for it again would take up the old search, counted from before.
             _close_waiting(conn, unit_for(conn, key), seasons, now)
+
+    def unfollow(self, key: TitleKey) -> None:
+        actions.unfollow(self._conn(), self._parts.mode, key)
 
     def states(self, keys: Iterable[TitleKey]) -> Mapping[TitleKey, api.TitleState]:
         conn = self._conn()
@@ -179,7 +188,12 @@ class LiveEngine:
         return reads.episodes(self._conn(), key, self._clock(), season)
 
     def set_episodes_wanted(
-        self, key: TitleKey, episodes: frozenset[EpisodeRef], wanted: bool
+        self,
+        key: TitleKey,
+        episodes: frozenset[EpisodeRef],
+        wanted: bool,
+        *,
+        search: bool = True,
     ) -> None:
         actions.set_episodes_wanted(
             self._conn(),
@@ -191,6 +205,7 @@ class LiveEngine:
             press=self._parts.runner.press,
             client=self._client(),
             mapper=self._parts.mapper,
+            search=search,
         )
 
     def ids_of(self, key: TitleKey) -> api.TitleIds:

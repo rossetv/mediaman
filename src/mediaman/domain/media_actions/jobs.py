@@ -860,12 +860,15 @@ def cancel_request(conn: sqlite3.Connection, row: Row, user: str) -> None:
     engine = _engine()
     try:
         title = engine.title_for(key.kind, tmdb_id=key.tmdb_id)
+        found = engine.states([key]).get(key)
         # Stopping a title drops what is kept of it for a video nobody could place.
         holds_video = any(k.key == key for k in engine.kept_downloads())
     except EngineError as exc:
         raise _engine_error(exc) from exc
     tvdb_id = title.tvdb_id if title else None
-    started = requested.forget(conn, user, key.kind, key.tmdb_id, tvdb_id, now_utc())
+    # Specials are no part of a show asked for whole.
+    every = frozenset(s.number for s in found.seasons if s.number) if found else frozenset()
+    started = requested.forget(conn, user, key.kind, key.tmdb_id, tvdb_id, now_utc(), every)
     if started != frozenset() and not holds_video:
         try:
             _stop_started(conn, row, started)
@@ -876,23 +879,26 @@ def cancel_request(conn: sqlite3.Connection, row: Row, user: str) -> None:
 
 
 def _stop_started(conn: sqlite3.Connection, row: Row, seasons: frozenset[int] | None) -> None:
-    """Stop what a request alone switched on: these *seasons* of *row*'s show, or the whole
-    title when None. A copy to take the place of one that is here is never part of it, nor is
-    a film such a copy is of."""
+    """Stop what a request alone switched on: these *seasons* of *row*'s show, with TO_COME
+    for the following of it, or the whole film when None. A copy to take the place of one that
+    is here is never part of it, nor is a film such a copy is of."""
     key = row.media
     assert key is not None  # a row with no title has no request
     copies = [d for d in row.downloads if d.replaces_existing]
-    if _looks_again(row) or (key.kind == "movie" and copies):
+    if key.kind == "movie":
+        if not (_looks_again(row) or copies):
+            stop_title(conn, row, copies=False)
         return
-    if seasons is None:
-        stop_title(conn, row, copies=False)
-        return
+    assert seasons is not None  # only a film is stopped whole
     engine = _engine()
     try:
         found = engine.states([key]).get(key)
         have = {s.number for s in found.seasons} if found else set()
-        # Switching a season off would drop a copy of it too: there only what is missing goes.
-        copied = seasons & {e.season for d in copies for e in d.episodes}
+        # Switching a season off would drop a copy of it too, or end the search for one: there
+        # only what is missing goes.
+        copied = seasons & (
+            have if _looks_again(row) else {e.season for d in copies for e in d.episodes}
+        )
         if off := frozenset((seasons & have) - copied):
             engine.set_wanted(key, False, off)
         missing = frozenset(
@@ -902,5 +908,7 @@ def _stop_started(conn: sqlite3.Connection, row: Row, seasons: frozenset[int] | 
             if not state.has_file
         )
         engine.set_episodes_wanted(key, missing, False)
+        if requested.TO_COME in seasons:
+            engine.unfollow(key)
     except EngineError as exc:
         raise _engine_error(exc) from exc

@@ -517,6 +517,8 @@ def _note_asker(
     tmdb_id = dl_payload["tmdb_id"]
     if asker and tmdb_id:
         kind = "movie" if media_type == "movie" else "tv"
+        season = dl_payload["season"]
+        number = season.season_number if season else None
         requested.record_ask(
             conn,
             asker,
@@ -525,6 +527,7 @@ def _note_asker(
             now_utc(),
             started=dl_payload.get("started", False),
             seasons=dl_payload.get("started_seasons"),
+            asked_for=None if number is None else frozenset({number}),
         )
     forget_built()
 

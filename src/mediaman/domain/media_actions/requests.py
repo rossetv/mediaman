@@ -509,6 +509,12 @@ def _told_setup(
     )
 
 
+def _asked_seasons(kind: Literal["movie", "tv"], picks: SeasonPicks) -> frozenset[int] | None:
+    """The seasons of a show *picks* asks to have; None for the whole title."""
+    numbers = None if kind == "movie" else picks.to_add()
+    return None if numbers is None else frozenset(numbers)
+
+
 def add_title(
     conn: sqlite3.Connection,
     *,
@@ -590,6 +596,7 @@ def add_title(
                 via=via,
                 started=result.started,
                 seasons=result.started_seasons,
+                asked_for=_asked_seasons(kind, picks),
             )
             if again:
                 _mail_again(conn, kind, tmdb_id, title, user, notify_email)
@@ -782,7 +789,15 @@ def _engine_redownload_season(
         season_number=season_number,
     )
     requested.record_ask(
-        conn, username, "tv", key.tmdb_id, now_utc(), via=via, started=started, seasons=seasons
+        conn,
+        username,
+        "tv",
+        key.tmdb_id,
+        now_utc(),
+        via=via,
+        started=started,
+        seasons=seasons,
+        asked_for=seasons,
     )
     return Result(True, message)
 

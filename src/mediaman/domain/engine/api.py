@@ -499,17 +499,28 @@ class Engine(Protocol):
         ...
 
     def set_wanted(
-        self, key: TitleKey, wanted: bool, seasons: frozenset[int] | None = None
+        self,
+        key: TitleKey,
+        wanted: bool,
+        seasons: frozenset[int] | None = None,
+        *,
+        search: bool = True,
     ) -> None:
         """Want it again or stop wanting it.
 
         ``True`` is a person redownloading: it is the one call that clears an eviction, it
         forgets past failed searches, and it starts searching at once. Call it only on a
         person's press. Only ``seasons=None`` clears a whole-show eviction, so seasons added
-        later are wanted again; given seasons, it clears theirs alone. ``False`` stops
-        searching and upgrading and cancels its downloads not yet importing; files stay and
-        nothing is evicted.
+        later are wanted again; given seasons, it clears theirs alone. It also lifts what a
+        ``retry`` without ``fetch_next`` stopped. ``search=False`` leaves the searching to the
+        caller. ``False`` stops searching and upgrading and cancels its downloads not yet
+        importing; files stay and nothing is evicted.
         """
+        ...
+
+    def unfollow(self, key: TitleKey) -> None:
+        """Stop wanting the seasons the metadata source adds later to a show; what is wanted
+        of the seasons it has stays."""
         ...
 
     def states(self, keys: Iterable[TitleKey]) -> Mapping[TitleKey, TitleState]:
@@ -616,7 +627,8 @@ class Engine(Protocol):
     def retry(self, ref: str, *, fetch_next: bool = True) -> str | None:
         """Stop this download, blocklist its release and fetch the next one the engine would
         take for the same episodes or movie, as a replacement where the download was one;
-        without *fetch_next* nothing is fetched in its place.
+        without *fetch_next* nothing is fetched in its place, and no search of the engine's
+        own takes the place of the files it was to replace until a person wants them again.
         Not counted as a failed download. Returns the new download's ref, None when it is not
         taken yet (it is looked for in the background) or nothing else is offered. Raises
         ``UnknownDownload``, ``AlreadyImporting`` and ``EngineUnavailable``."""
@@ -660,9 +672,15 @@ class Engine(Protocol):
         ...
 
     def set_episodes_wanted(
-        self, key: TitleKey, episodes: frozenset[EpisodeRef], wanted: bool
+        self,
+        key: TitleKey,
+        episodes: frozenset[EpisodeRef],
+        wanted: bool,
+        *,
+        search: bool = True,
     ) -> None:
-        """A person's press. ``True`` wants these episodes and searches at once. An episode is
+        """A person's press. ``True`` wants these episodes and, unless *search* is False,
+        searches at once, lifting what was stopped as ``set_wanted`` does. An episode is
         searched for only when the show, its season and the episode are all wanted, so when
         their season was not wanted, every other episode of it is set unwanted first, then the
         season and show are marked wanted: only these become wanted. When the season was

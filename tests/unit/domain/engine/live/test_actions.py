@@ -13,6 +13,7 @@ from mediaman.domain.engine.api import (
     AddOutcome,
     AlreadyImporting,
     EngineUnavailable,
+    EpisodeRef,
     Overrides,
     TitleKey,
     UnknownDownload,
@@ -20,12 +21,17 @@ from mediaman.domain.engine.api import (
 )
 from mediaman.domain.engine.clients.base import ClientCategory, DownloadJob, JobStatus
 from mediaman.domain.engine.clients.path_mapping import PathMapper
-from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.decide import planner, search_state
+from mediaman.domain.engine.decide.candidate import build_candidate
+from mediaman.domain.engine.decide.specs import evaluate
+from mediaman.domain.engine.decide.types import Reason, Unit
 from mediaman.domain.engine.importing.run import not_placed_reason
+from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live import actions, reads
 from mediaman.domain.engine.metadata.tmdb import TmdbError, TmdbNotFoundError
 from mediaman.domain.engine.metadata.types import MovieInfo, SeriesInfo
+from mediaman.domain.engine.search.context import load_context
 
 STAMP = "2026-03-01T12:00:00+00:00"
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
@@ -751,3 +757,123 @@ def test_wanting_a_title_again_lifts_what_a_stop_blocklisted_and_nothing_else(co
 
     assert not state.is_blocklisted(conn, "movie", "Rel.1", guid="g-t1")
     assert state.is_blocklisted(conn, "movie", "Bad.1", guid="g-bad")
+
+
+# --- a copy a person stopped -----------------------------------------------------------------
+
+LOW = "WEBDL-720p"
+
+
+def _upgradable(conn, film):
+    """The film with a file a better copy would take the place of."""
+    profile = conn.execute(
+        "INSERT INTO engine_quality_profiles (name, kind, min_quality, cutoff_quality,"
+        " max_quality) VALUES ('Example', 'movie', 'SDTV', 'WEBDL-1080p', 'Remux-2160p')"
+    ).lastrowid
+    conn.execute("UPDATE engine_movies SET profile_id = ?", (profile,))
+    conn.commit()
+    store.add_movie_file(conn, film, "f.mkv", STAMP, quality_name=LOW)
+
+
+def _better_copy(conn) -> set[Reason]:
+    """Why the engine by itself would not take a better copy of the film; empty when it would."""
+    film = conn.execute("SELECT id FROM engine_movies").fetchone()["id"]
+    ctx = load_context(conn, Unit("movie", film), NOW)
+    item = NewznabItem(
+        title="The.Glass.Orchard.2024.1080p.WEB-DL-GRP", guid="g-better",
+        link="https://indexer.example.invalid/get/1", size=2 * 1024**3, pubdate=NOW,
+        indexer_id=3, categories=(2040,), grabs=None, tvdbid=None, imdbid=None, tmdbid=21,
+        tvmazeid=None,
+    )  # fmt: skip
+    verdict = evaluate(build_candidate(item, ctx), ctx, blocklisted=False, free_bytes=None)
+    return {r.reason for r in verdict.rejections}
+
+
+def _swept(conn) -> bool:
+    """Whether the upgrade sweep would search for the film."""
+    return bool(planner.wanted_lists(conn, NOW).cutoff_unmet)
+
+
+def _stop_copy(conn, film) -> None:
+    _grab(conn, "movie", film, "t1", origin="upgrade")
+    actions.retry(conn, "on", "t1", now=NOW, client=None, mapper=MAPPER, next_release=None)
+
+
+@pytest.mark.parametrize("by", ["want", "want without a search", "a new ask"])
+def test_no_search_fetches_another_copy_after_a_stop_until_a_person_asks_again(
+    conn, film, press, by
+):
+    _upgradable(conn, film)
+    assert _swept(conn) and not _better_copy(conn)
+
+    _stop_copy(conn, film)
+    assert not _swept(conn) and _better_copy(conn) == {Reason.NOT_AN_UPGRADE}
+
+    if by == "a new ask":
+        _add(conn, FILM, press=press)
+    else:
+        press.clear()
+        actions.set_wanted(
+            conn, "on", FILM, True, now=NOW, press=press, client=None, mapper=MAPPER,
+            search=by == "want",
+        )  # fmt: skip
+        assert bool(press) == (by == "want")
+    assert _swept(conn) and not _better_copy(conn)
+
+
+@pytest.mark.parametrize("by", ["the season", "the episode"])
+def test_a_stopped_copy_of_episodes_holds_those_files_alone(conn, show, press, by):
+    profile = conn.execute(
+        "INSERT INTO engine_quality_profiles (name, kind, min_quality, cutoff_quality,"
+        " max_quality) VALUES ('Example', 'tv', 'SDTV', 'WEBDL-1080p', 'Bluray-1080p')"
+    ).lastrowid
+    conn.execute("UPDATE engine_series SET profile_id = ?", (profile,))
+    conn.execute("UPDATE engine_episodes SET air_date_utc = '2025-01-01'")
+    conn.commit()
+    for episode in store.list_episodes(conn, show):
+        if episode["season_number"]:
+            store.add_episode_file(
+                conn, episode["id"], f"e{episode['id']}.mkv", STAMP, quality_name=LOW
+            )
+
+    def swept() -> set[int]:
+        return {u.unit.season for u in planner.wanted_lists(conn, NOW).cutoff_unmet}
+
+    _grab(conn, "tv", show, "t1", origin="upgrade")  # both episodes of season 1
+    actions.retry(conn, "on", "t1", now=NOW, client=None, mapper=MAPPER, next_release=None)
+    assert swept() == {2}
+
+    if by == "the season":
+        actions.set_wanted(
+            conn, "on", SHOW, True, frozenset({1}), now=NOW, press=press, client=None,
+            mapper=MAPPER,
+        )  # fmt: skip
+    else:
+        actions.set_episodes_wanted(
+            conn, "on", SHOW, frozenset({EpisodeRef(1, 1)}), True, now=NOW, press=press,
+            client=None, mapper=MAPPER,
+        )  # fmt: skip
+    assert swept() == {1, 2}
+
+
+def test_stopping_the_search_for_another_copy_keeps_the_upgrade_search_off_the_file(conn, film):
+    _upgradable(conn, film)
+    _grab(conn, "movie", film, "t1", origin="upgrade")
+    actions.retry(
+        conn, "on", "t1", now=NOW, client=None, mapper=MAPPER,
+        next_release=lambda unit, replacing: search_state.enqueue(conn, unit, "retry", STAMP),
+    )  # fmt: skip
+    assert _swept(conn)
+
+    search_state.end_retries(conn, "movie", FILM.tmdb_id, STAMP)
+
+    assert not _swept(conn)
+
+
+def test_stopping_to_follow_a_show_leaves_new_seasons_unwanted_and_the_rest_as_it_was(conn, show):
+    before = _seasons(conn, SHOW)
+
+    actions.unfollow(conn, "on", SHOW)
+    store.add_episode(conn, show, 3, 1)
+
+    assert _seasons(conn, SHOW) == before | {3: (False, False)}

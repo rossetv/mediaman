@@ -62,36 +62,67 @@ class _Notice:
     named: bool  # it names the person's own account
 
 
-def requests_of(conn: sqlite3.Connection, username: str) -> list[Request]:
+@dataclass(frozen=True, slots=True)
+class _Only:
+    """The titles one read is for, by their ids."""
+
+    tmdb_ids: Collection[int]
+    tvdb_ids: Collection[int]
+
+
+def requests_of(
+    conn: sqlite3.Connection, username: str, only: _Only | None = None
+) -> list[Request]:
     """What *username* asked for and has not taken back, newest first, a title as often as it
     was asked for.
 
     The audit log names who was signed in, the notification what was asked for. A request made
     from an emailed link has no account in either: it is that of the one account with the
     address it was sent to, if it had it by then, unless the audit log says another account
-    made it.
+    made it. With *only*, those of its titles are all there, others may be left out, and only
+    what may be about those is read, however long the history.
     """
     user = conn.execute(
         "SELECT id, username, email, created_at FROM admin_users WHERE username = ?", (username,)
     ).fetchone()
     if user is None:
         return []
-    notices = _notices(conn, user)
+    notices = _notices(conn, user, only)
     written = _WrittenWith(notices)
     # Another's row only tells whose a notification naming nobody is.
     others = any(not notice.named for notice in notices)
-    # rationale: the fixed actions only; every value is bound
+    # Of *only*, the rows that name it: by a title of its mails, or by an id.
+    named_it, names = "", {}
+    if only is not None:
+        requested = [n.request for n in notices]
+        tvdb_ids = {*only.tvdb_ids, *(r.tvdb_id for r in requested if r.tvdb_id)}
+        shows = [f"tvdb:{n}" for n in tvdb_ids]
+        films = [f"tmdb:{n}" for n in only.tmdb_ids]
+        names = {
+            "names": json.dumps([*(r.title for r in requested), *films, *shows]),
+            "shows": json.dumps(shows),
+        }
+        named_it = (
+            " AND id IN (SELECT id FROM audit_log"
+            " WHERE media_item_id IN (SELECT value FROM json_each(:names))"
+            " UNION ALL SELECT a.id FROM json_each(:shows) s CROSS JOIN audit_log a"
+            # Every season of the show: ';' follows ':'.
+            " ON a.media_item_id >= s.value || ':' AND a.media_item_id < s.value || ';')"
+        )
+    # rationale: the fixed actions and the clause above only; every value is bound
     audits = conn.execute(
-        "SELECT media_item_id, detail, created_at,"
+        "SELECT media_item_id, detail, created_at,"  # nosec B608
         " actor_id = :id OR (actor_id IS NULL AND actor = :name"
         " AND julianday(created_at) >= julianday(:since)) AS mine FROM audit_log"
-        " WHERE action IN ('downloaded', 're_downloaded') AND COALESCE(actor, '') != ''"
-        " AND (:others OR actor_id = :id OR actor = :name) ORDER BY id",
+        # The plus keeps SQLite off the index on the action, which holds all of history.
+        " WHERE +action IN ('downloaded', 're_downloaded') AND COALESCE(actor, '') != ''"
+        f" AND (:others OR actor_id = :id OR actor = :name){named_it} ORDER BY id",
         {
             "id": user["id"],
             "name": user["username"],
             "since": user["created_at"],
             "others": others,
+            **names,
         },
     ).fetchall()
     found: list[Request] = []
@@ -196,23 +227,43 @@ def close_notices(
     )
 
 
-def mail_owed(conn: sqlite3.Connection, kind: str, tmdb_id: int, tvdb_id: int | None) -> bool:
-    """Whether anybody is still owed a mail of the title."""
-    row = conn.execute(
-        "SELECT 1 FROM download_notifications WHERE notified != 1"
-        " AND (media_type = 'movie') = (? = 'movie') AND (tmdb_id = ? OR tvdb_id = ?) LIMIT 1",
-        (kind, tmdb_id, tvdb_id),
-    ).fetchone()
-    return row is not None
-
-
-def _notices(conn: sqlite3.Connection, user: sqlite3.Row) -> list[_Notice]:
+def owed_seasons(
+    conn: sqlite3.Connection, kind: str, tmdb_id: int, tvdb_id: int | None
+) -> list[int | None]:
+    """The season of each mail of the title still owed to somebody with no request of it open,
+    None for one of the film or of no single season."""
     rows = conn.execute(
-        "SELECT title, media_type, tmdb_id, tvdb_id, season_number, notified, created_at,"
+        "SELECT season_number FROM download_notifications n WHERE notified != 1"
+        " AND (media_type = 'movie') = (:kind = 'movie') AND (tmdb_id = :tmdb OR tvdb_id = :tvdb)"
+        " AND NOT EXISTS (SELECT 1 FROM user_download_requests r"
+        " JOIN admin_users u ON u.id = r.user_id WHERE r.done_at IS NULL"
+        " AND r.media_type = :kind AND r.tmdb_id = :tmdb AND (u.username = n.username"
+        " OR (n.username IS NULL AND u.email = n.email COLLATE NOCASE)))",
+        {"kind": kind, "tmdb": tmdb_id, "tvdb": tvdb_id},
+    )
+    return [r[0] for r in rows]
+
+
+def _notices(conn: sqlite3.Connection, user: sqlite3.Row, only: _Only | None) -> list[_Notice]:
+    of_only, ids = "", {}
+    if only is not None:
+        ids = {
+            "tmdb": json.dumps(list(only.tmdb_ids)),
+            "tvdb": json.dumps(list(only.tvdb_ids)),
+        }
+        # Every mail of a title that has the name of one of them: an audit row says no more.
+        of_only = (
+            " AND title IN (SELECT title FROM download_notifications"
+            " WHERE tmdb_id IN (SELECT value FROM json_each(:tmdb))"
+            " UNION SELECT title FROM download_notifications"
+            " WHERE tmdb_id IS NULL AND tvdb_id IN (SELECT value FROM json_each(:tvdb)))"
+        )
+    rows = conn.execute(
+        "SELECT title, media_type, tmdb_id, tvdb_id, season_number, notified, created_at,"  # nosec B608
         f" username, {_BY_ADDRESS} AS by_address"
         " FROM download_notifications WHERE title != '' AND (email != '' OR username = :name)"
-        " AND (username IS NULL OR username = :name) ORDER BY id",
-        _account(conn, user),
+        f" AND (username IS NULL OR username = :name){of_only} ORDER BY id",
+        {**_account(conn, user), **ids},
     ).fetchall()
     found = []
     for r in rows:
@@ -450,14 +501,24 @@ def _with_plex_plays(
 def is_over(conn: sqlite3.Connection, username: str, requests: Iterable[Request]) -> set[Request]:
     """Those of *requests* whose title was deleted, or played by the person, since: for one the
     library does not hold, over and done with unless it was asked for again."""
+    requests = list(requests)
+    # Where each has a TMDB id, a deletion or a play with another one is of none of them.
+    ids = {r.tmdb_id for r in requests}
+    theirs, values = "", []
+    if all(ids):
+        theirs = " (tmdb_id IN (SELECT value FROM json_each(?)) OR tmdb_id IS NULL) AND"
+        values = [json.dumps([*ids, 0])]
+    # rationale: the fixed clause above only; every value is bound
     deleted = conn.execute(
-        "SELECT d.media_type, d.tmdb_id, d.tvdb_id, d.season_number, d.title, a.created_at"
-        " FROM deleted_media d JOIN audit_log a ON a.id = d.audit_id"
+        "SELECT d.media_type, d.tmdb_id, d.tvdb_id, d.season_number, d.title, a.created_at"  # nosec B608
+        f" FROM deleted_media d JOIN audit_log a ON a.id = d.audit_id WHERE{theirs} 1",
+        values,
     ).fetchall()
     played = conn.execute(
-        "SELECT media_type, tmdb_id, NULL AS tvdb_id, NULL AS season_number, title,"
-        " played_at AS created_at FROM played_titles WHERE username = ? AND media_type = 'movie'",
-        (username,),
+        "SELECT media_type, tmdb_id, NULL AS tvdb_id, NULL AS season_number, title,"  # nosec B608
+        f" played_at AS created_at FROM played_titles WHERE{theirs} username = ?"
+        " AND media_type = 'movie'",
+        (*values, username),
     ).fetchall()
     ends: dict[tuple[Kind, str, object], list[tuple[sqlite3.Row, datetime]]] = {}
     for row in (*deleted, *played):
@@ -545,7 +606,13 @@ def list_keys(conn: sqlite3.Connection, username: str, keys: Collection[str]) ->
     found: dict[str, bool] = {}
     # What the row has not shown of them is put to the row's rule here.
     unshown: list[tuple[str, Request]] = []
-    for request in requests_of(conn, username):
+    split = [k.partition("-")[::2] for k in keys]
+    named = [(kind, int(n)) for kind, n in split if n.isdecimal()]
+    only = _Only(
+        {n for _, n in named},
+        {tvdb for kind, n in named if kind == "tv" and (tvdb := view.tvdb_id(n))},
+    )
+    for request in requests_of(conn, username, only):
         tmdb_id = request.tmdb_id
         if not tmdb_id and request.tvdb_id:
             tmdb_id = view.tmdb_id_for_tvdb(request.tvdb_id)

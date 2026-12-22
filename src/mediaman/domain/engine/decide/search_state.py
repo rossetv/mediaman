@@ -16,7 +16,8 @@ from datetime import datetime
 
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
-from mediaman.domain.engine.state import SEARCH_REASONS, own_transaction
+from mediaman.domain.engine.library import wanted
+from mediaman.domain.engine.state import SEARCH_REASONS, TRIED_ANOTHER, own_transaction
 from mediaman.shared.time import parse_iso_utc
 
 #: How a search's job is ranked against others waiting. A person's press goes first.
@@ -188,7 +189,8 @@ def claim_next(conn: sqlite3.Connection, now: str) -> sqlite3.Row | None:
 
 def end_retries(conn: sqlite3.Connection, kind: str, tmdb_id: int, now: str) -> None:
     """Close the title's searches for another copy still waiting, unrun: a person stopped
-    them."""
+    them. Nothing takes the place of the files they were for by itself until they are wanted
+    again."""
     table = "engine_movies" if kind == "movie" else "engine_series"
     with own_transaction(conn):
         conn.execute(
@@ -197,6 +199,19 @@ def end_retries(conn: sqlite3.Connection, kind: str, tmdb_id: int, now: str) -> 
             f" AND title_id IN (SELECT id FROM {table} WHERE tmdb_id = ?)",
             (now, NOT_WANTED, kind, tmdb_id),
         )
+        grabs = conn.execute(
+            f"SELECT g.id FROM engine_grabs g WHERE g.kind = ? AND g.state = 'cancelled'"  # nosec B608
+            " AND g.origin = 'upgrade' AND g.last_error = ?"
+            f" AND g.title_id IN (SELECT id FROM {table} WHERE tmdb_id = ?)"
+            # Not one whose file a later download took the place of.
+            " AND NOT EXISTS (SELECT 1 FROM engine_grab_items i"
+            " JOIN engine_grab_items j ON j.episode_id = i.episode_id OR j.movie_id = i.movie_id"
+            " JOIN engine_grabs n ON n.id = j.grab_id"
+            " WHERE i.grab_id = g.id AND n.id > g.id AND n.state != 'failed')",
+            (kind, TRIED_ANOTHER, tmdb_id),
+        ).fetchall()
+    for grab in grabs:
+        wanted.stop_upgrades(conn, grab["id"])
 
 
 def other_copy(conn: sqlite3.Connection, kind: str, tmdb_id: int) -> str | None:

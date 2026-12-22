@@ -185,6 +185,7 @@ _ADDED_COLUMNS = (
     ("download_notifications", "gave_up_sent_at", "TEXT"),
     ("user_download_requests", "started", "INTEGER NOT NULL DEFAULT 0"),
     ("user_download_requests", "started_seasons", "TEXT"),
+    ("user_download_requests", "asked_seasons", "TEXT"),
     ("admin_users", "notify_weekly", "INTEGER"),
     ("admin_users", "notify_ready", "INTEGER NOT NULL DEFAULT 1"),
     ("admin_users", "notify_updates", "INTEGER NOT NULL DEFAULT 1"),
@@ -207,6 +208,9 @@ _ADDED_COLUMNS = (
     ("engine_indexers", "expiry_notice", "INTEGER"),
     # 1 when a person asked for the download, so that fetching its next copy is theirs too.
     ("engine_grabs", "asked", "INTEGER NOT NULL DEFAULT 0"),
+    # 1 while nothing is to take the file's place by itself: a person stopped a copy of it.
+    ("engine_movie_files", "upgrades_stopped", "INTEGER NOT NULL DEFAULT 0"),
+    ("engine_episode_files", "upgrades_stopped", "INTEGER NOT NULL DEFAULT 0"),
 )
 
 # Not in SCHEMA, which runs before an older table has these columns.

@@ -942,6 +942,75 @@ def _played(conn, key, *, watched=0, position=0, show="show"):
     conn.commit()
 
 
+class TestWhichTitlesOfTheListAreOnesOwn:
+    def test_each_is_found_however_the_ask_was_written_down(self, aoife, client_of, conn, engine):
+        engine._know_show(78, 7800)
+        for tmdb_id in (77, 78):
+            engine.add_title(TitleKey("tv", tmdb_id))
+        client_of("bea")
+        _ask(conn, "Glass House", 11)
+        _audit(conn, "Glass House")
+        _audit(conn, "tmdb:12", to="")
+        _audit(conn, "tvdb:7700:s1", to="")
+        _ask(conn, "Far Shore", tvdb_id=7800)
+        # Sent to their address, but the audit log says another account made it.
+        _ask(conn, "North Line", 14, by=None)
+        _audit(conn, "North Line", by="bea")
+        _ask(conn, "Old Mill", 15)
+        _delete(conn, "Old Mill", 15, _ago(days=1))
+        _ask(conn, "Long Road", 16)
+        _delete(conn, "Long Road", None, _ago(days=1))
+        _ask(conn, "Far Field", 17)
+        _delete(conn, "Far Field", 99, _ago(days=1))
+        keys = {f"movie-{n}" for n in (11, 12, 14, 15, 16, 17)} | {"tv-77", "tv-78", "movie-9:x"}
+
+        found = asked.list_keys(conn, "aoife", keys)
+
+        theirs = ("movie-11", "movie-12", "movie-17", "tv-77", "tv-78")
+        assert found == dict.fromkeys(theirs, True)
+
+    def test_naming_a_few_costs_no_more_for_a_long_history(self, aoife, conn):
+        def cost() -> int:
+            """The lines of the module run, and the steps of the database."""
+            ran = 0
+
+            def step() -> None:
+                nonlocal ran
+                ran += 1
+
+            def trace(frame, event, _arg):
+                if frame.f_code.co_filename != asked.__file__:
+                    return None
+                if event == "line":
+                    step()
+                return trace
+
+            before = sys.gettrace()
+            conn.set_progress_handler(step, 20)
+            sys.settrace(trace)
+            try:
+                found = asked.list_keys(conn, "aoife", {"movie-1", "movie-2"})
+            finally:
+                sys.settrace(before)
+                conn.set_progress_handler(None, 0)
+            assert found == {"movie-2": True}
+            return ran
+
+        made = 0
+        costs = []
+        for upto in (20, 160):
+            while made < upto:
+                made += 1
+                at = _ago(days=50) + timedelta(hours=made)
+                _ask(conn, f"Film {made}", made, at=at, by=None if made % 4 == 0 else "aoife")
+                _audit(conn, f"Film {made}", at=at)
+                if made != 2:
+                    _delete(conn, f"Film {made}", made, at + timedelta(minutes=1))
+            costs.append(cost())
+
+        assert costs[1] < 1.5 * costs[0]
+
+
 class TestPlayOnTheRow:
     @pytest.mark.parametrize(
         ("played", "play"),

@@ -353,6 +353,7 @@ def retry(
         state.remove_blocklist(conn, row["kind"], row["title_id"], added)
         raise AlreadyImporting(f"{ref} is being imported")
     if next_release is None:
+        wanted.stop_upgrades(conn, row["id"])
         return None
     replacing: frozenset[int] = frozenset()
     if row["origin"] == "upgrade":
@@ -429,9 +430,10 @@ def set_wanted(
     press: Press,
     client: DownloadClient | None,
     mapper: PathMapper,
+    search: bool = True,
 ) -> None:
-    """Want it again (clearing an eviction, forgetting failed searches, and searching at once)
-    or stop wanting it and cancel its downloads not yet importing."""
+    """Want it again (clearing an eviction, forgetting failed searches, and searching at once
+    unless *search* is False) or stop wanting it and cancel its downloads not yet importing."""
     _require_on(mode)
     row = _tracked(conn, key)
     stamp = now.isoformat()
@@ -442,13 +444,20 @@ def set_wanted(
         else:
             wanted.redownload_series(conn, row["id"], seasons, stamp)
         state.unblock_reason(conn, key.kind, row["id"], STOPPED)
-        _press(press, _units(key, row, scope))
+        if search:
+            _press(press, _units(key, row, scope))
         return
     _scope(conn, key, row, seasons, specials=True)
     grabs = wanted.unmonitor(
         conn, _STORE_KIND[key.kind], row["id"], None if key.kind == "movie" else seasons, stamp
     )
     _stop_grabs(conn, grabs, stamp, UNWANTED, client=client, mapper=mapper)
+
+
+def unfollow(conn: sqlite3.Connection, mode: EngineMode, key: TitleKey) -> None:
+    """Stop wanting the seasons the source adds later to a show."""
+    _require_on(mode)
+    wanted.unfollow(conn, _tracked(conn, key)["id"])
 
 
 def set_episodes_wanted(
@@ -462,9 +471,10 @@ def set_episodes_wanted(
     press: Press,
     client: DownloadClient | None,
     mapper: PathMapper,
+    search: bool = True,
 ) -> None:
-    """Want these episodes alone of their seasons and search at once, or stop wanting them
-    and cancel each download every episode of which is now unwanted."""
+    """Want these episodes alone of their seasons and search at once unless *search* is False,
+    or stop wanting them and cancel each download every episode of which is now unwanted."""
     _require_on(mode)
     if key.kind == "movie":
         raise ValueError("a movie has no episodes")
@@ -479,7 +489,8 @@ def set_episodes_wanted(
         raise Evicted(str(exc)) from None
     if wanted_now:
         state.unblock_reason(conn, key.kind, row["id"], STOPPED)
-        _press(press, _units(key, row, {e.season for e in episodes}))
+        if search:
+            _press(press, _units(key, row, {e.season for e in episodes}))
         return
     stamp = now.isoformat()
     _stop_grabs(conn, grabs, stamp, UNWANTED, client=client, mapper=mapper)

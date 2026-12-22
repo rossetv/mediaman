@@ -242,10 +242,15 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
     )
     for slot in _slots(candidate, ctx):
         current = ctx.standings.get(slot)
-        if current is None or is_upgrade(ctx.merged, current, offered, series_type=ctx.series_type):
+        if current is None or (
+            slot not in ctx.stopped
+            and is_upgrade(ctx.merged, current, offered, series_type=ctx.series_type)
+        ):
             continue
         text = "it is no better than the file already there"
-        if current.score >= PREFERRED_LANGUAGE_SCORE > offered.score:
+        if slot in ctx.stopped:
+            text = "a person stopped another copy of the file already there"
+        elif current.score >= PREFERRED_LANGUAGE_SCORE > offered.score:
             text = "it is not in the preferred language, as the file already there is"
         elif (
             offered.revision.is_repack

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from typing import cast
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict
@@ -16,7 +17,7 @@ from starlette.responses import Response
 
 from mediaman.domain.auth.middleware import get_current_user
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable
+from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable, EpisodeRef
 from mediaman.domain.library.metadata.plex_watch import PlexItem
 from mediaman.domain.media_actions import swap as swaps
 from mediaman.platform.db import get_db
@@ -189,5 +190,11 @@ def get_another_copy(
         ),
     )
     if started:
+        episode = (
+            None
+            if item.type == "movie"
+            else EpisodeRef(cast(int, item.parent_index), cast(int, item.index))
+        )
+        swaps.lift_stop(engine, target.key, episode)
         swaps.start(request.app.state.config.secret_key, rating_key)
     return respond_ok(swaps.state(swap))

@@ -345,7 +345,12 @@ class FakeEngine:
         return Added(tracked.title, outcome)
 
     def set_wanted(
-        self, key: TitleKey, wanted: bool, seasons: frozenset[int] | None = None
+        self,
+        key: TitleKey,
+        wanted: bool,
+        seasons: frozenset[int] | None = None,
+        *,
+        search: bool = True,
     ) -> None:
         tracked = self._tracked(key)
         units = self._units(key, seasons, specials=not wanted or seasons is not None)
@@ -362,11 +367,15 @@ class FakeEngine:
                 self._failures.pop((key, unit), None)
                 tracked.searches.pop(unit, None)
             self._unblock_stopped(key)
-            self._ask(key)
+            if search:
+                self._ask(key)
         else:
             tracked.wanted -= units
             self._clear_unwanted(tracked, units)
             self._stop(key, units, UNWANTED)
+
+    def unfollow(self, key: TitleKey) -> None:
+        self._tracked(key).follow = False
 
     def states(self, keys: Iterable[TitleKey]) -> Mapping[TitleKey, TitleState]:
         return {key: self._state(key) for key in keys if key in self._titles}
@@ -696,7 +705,12 @@ class FakeEngine:
         return tuple(found)
 
     def set_episodes_wanted(
-        self, key: TitleKey, episodes: frozenset[EpisodeRef], wanted: bool
+        self,
+        key: TitleKey,
+        episodes: frozenset[EpisodeRef],
+        wanted: bool,
+        *,
+        search: bool = True,
     ) -> None:
         if key.kind == "movie":
             raise ValueError("a movie has no episodes")
@@ -725,7 +739,8 @@ class FakeEngine:
             tracked.unwanted |= {e for e in known if e.season == season}
         tracked.unwanted -= episodes
         self._unblock_stopped(key)
-        self._ask(key)
+        if search:
+            self._ask(key)
 
     def blocklist(self, key: TitleKey) -> tuple[BlockedRelease, ...]:
         self._tracked(key)

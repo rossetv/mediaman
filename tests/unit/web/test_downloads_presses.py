@@ -762,6 +762,133 @@ def test_cancelling_another_s_request_answers_as_a_title_that_is_not_there(fake,
     assert _mails_owed(conn) == ["maya@example.com"]
 
 
+# --- the last to want a whole show ----------------------------------------------------------
+
+# Season 3 is one the metadata source adds after the cancel.
+NEXT_SEASON = [date(2025, 2, 1)]
+
+
+def _part_arrives(fake: FakeEngine, *numbers: int) -> None:
+    """These episodes of season 1 arrive; one of season 2 is still to air."""
+    fake.add_episodes(SHOW.tmdb_id, 2, [date.today() + timedelta(days=3)])
+    for number in numbers:
+        fake.finish(_downloading(fake, _release(SHOW, f"e{number}", EpisodeRef(1, number))))
+
+
+def _still_looked_for(fake: FakeEngine) -> set[int]:
+    """The seasons with an episode, aired or not, that is wanted and not here."""
+    return {e.episode.season for e in fake.episodes(SHOW) if e.wanted and not e.has_file}
+
+
+def _followed(fake: FakeEngine) -> bool:
+    fake.add_episodes(SHOW.tmdb_id, 3, NEXT_SEASON)
+    return 3 in _still_looked_for(fake)
+
+
+@pytest.mark.parametrize("arrived", [(1, 2), (1, 2, 3)], ids=["part here", "only unaired left"])
+def test_the_last_to_cancel_a_whole_show_ends_its_following(fake, client, conn, arrived):
+    if 3 in arrived:
+        fake.add_episodes(SHOW.tmdb_id, 1, [date(2025, 1, 1)])
+    _add(conn, "sam", show=True)
+    _part_arrives(fake, *arrived)
+
+    _keys(_press(client("sam"), "tv-601", "forget"))
+
+    assert len(fake.files_of(SHOW)) == len(arrived)
+    assert not _followed(fake) and _still_looked_for(fake) == set()
+
+
+@pytest.mark.parametrize("noted", [True, False], ids=["an ask", "an ask from before"])
+def test_a_whole_show_goes_on_until_the_last_who_asked_for_all_of_it_cancels(
+    fake, client, conn, noted
+):
+    _add(conn, "sam", show=True)
+    _add(conn, "maya", show=True)
+    if not noted:
+        conn.execute("UPDATE user_download_requests SET asked_seasons = NULL")
+    _part_arrives(fake, 1)
+
+    _keys(_press(client("sam"), "tv-601", "forget"))
+    assert _still_looked_for(fake) == {1, 2}
+
+    _keys(_press(client("maya"), "tv-601", "forget"))
+    assert not _followed(fake) and _still_looked_for(fake) == set()
+
+
+def test_a_season_another_asked_for_stays_when_the_whole_show_is_cancelled(fake, client, conn):
+    _add(conn, "sam", show=True)
+    _add(conn, "maya", seasons=[2], show=True)
+    _part_arrives(fake, 1)
+
+    _keys(_press(client("sam"), "tv-601", "forget"))
+    assert _still_looked_for(fake) == {2}
+
+    _keys(_press(client("maya"), "tv-601", "forget"))
+    assert not _followed(fake) and _still_looked_for(fake) == set()
+
+
+def test_a_season_a_stranger_is_still_owed_a_mail_of_stays(fake, client, conn):
+    _add(conn, "sam", show=True)
+    insert_download_notification(
+        conn, title="Salt Road", media_type="tv", tmdb_id=SHOW.tmdb_id, season_number=2,
+        email="stranger@example.com", created_at=now_utc(),
+    )  # fmt: skip
+
+    _keys(_press(client("sam"), "tv-601", "forget"))
+
+    assert _still_looked_for(fake) == {2} and not _followed(fake)
+
+
+def test_a_season_an_admin_wants_stays_while_the_rest_of_the_show_ends(
+    fake, client, conn, app_factory
+):
+    _add(conn, "sam", show=True)
+    _want(app_factory, conn, "show", season=2)
+
+    _keys(_press(client("sam"), "tv-601", "forget"))
+
+    assert _still_looked_for(fake) == {2}
+    assert not _followed(fake)
+
+
+@pytest.mark.parametrize("how", ["asked for it", "pressed Want"])
+def test_an_admin_s_want_of_one_season_leaves_their_want_of_the_whole_show(
+    fake, client, conn, app_factory, how
+):
+    _add(conn, "sam", show=True)
+    if how == "asked for it":
+        _add(conn, "alex", show=True)
+    else:
+        _want(app_factory, conn, "show")
+    _want(app_factory, conn, "show", season=1)
+
+    _keys(_press(client("sam"), "tv-601", "forget"))
+
+    assert _still_looked_for(fake) == {1, 2}
+    assert _followed(fake)
+
+
+@pytest.mark.parametrize("meanwhile", ["another cancelled", "an admin wanted a season"])
+def test_a_season_announced_before_the_last_cancel_ends_with_the_rest(
+    fake, client, conn, app_factory, meanwhile
+):
+    _add(conn, "sam", show=True)
+    _add(conn, "maya", show=True)
+    if meanwhile == "another cancelled":
+        _keys(_press(client("sam"), "tv-601", "forget"))
+        last, left = "maya", set()
+    else:
+        _want(app_factory, conn, "show", season=2)
+        _keys(_press(client("sam"), "tv-601", "forget"))
+        last, left = "maya", {2}
+    fake.add_episodes(SHOW.tmdb_id, 3, NEXT_SEASON)
+    _part_arrives(fake, 1)
+
+    _keys(_press(client(last), "tv-601", "forget"))
+
+    assert _still_looked_for(fake) == left
+
+
 # --- which ask started a title --------------------------------------------------------------
 
 
