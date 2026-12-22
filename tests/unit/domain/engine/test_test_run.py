@@ -34,7 +34,6 @@ def _item(title, size, indexer_id=1):
         imdbid=None,
         tmdbid=None,
         tvmazeid=None,
-        attrs={},
     )
 
 

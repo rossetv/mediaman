@@ -18,11 +18,12 @@ counted as failing once, not once per query. Searches nobody pressed for leave
 ``1 - AUTOMATIC_SHARE`` of each indexer's daily queries for the ones a person asks for. A
 search that finds nothing is no failure. In shadow mode nothing is grabbed.
 
-What each search found, the looks that grab nothing among them, is also kept in memory for
-``CANDIDATES_KEPT``, download links and all (the stored candidates leave the links out, as they
-carry the indexer's key), so a failed download's next release is grabbed by ``retry_next``, and
-a release a person picked is judged by ``verdict_for``, without asking the indexers again. After
-a restart nothing is kept, and a retry search is queued instead.
+What each search found, the looks that grab nothing among them, is also kept in memory, up to
+``KEPT_HITS`` releases for ``CANDIDATES_KEPT``, download links and all (the stored candidates
+leave the links out, as they carry the indexer's key), so a failed download's next release is
+grabbed by ``retry_next``, and a release a person picked is judged by ``verdict_for``, without
+asking the indexers again. After a restart nothing is kept, and a retry search is queued
+instead.
 """
 
 from __future__ import annotations
@@ -105,8 +106,10 @@ GRAB_BUDGET_S = 4.0
 #: those past ``MAX_QUERIES`` are left out and logged.
 JOB_WORKERS = 2
 MAX_QUERIES = 32
-#: The most titles whose search results are kept in memory for ``retry_next``.
+#: The most titles, and the most releases in all, kept in memory for ``retry_next``: one
+#: title's search can find a thousand releases, and a backlog searches title after title.
 KEPT_TITLES = 256
+KEPT_HITS = 20_000
 #: Rejections that say a release is not for this title, season or episode at all.
 _NOT_THIS_TITLE = frozenset(
     {Reason.UNPARSED, Reason.WRONG_TITLE, Reason.NO_EPISODE, Reason.WRONG_SEASON}
@@ -418,8 +421,15 @@ class SearchRunner:
                 if now - when < CANDIDATES_KEPT
             ]
             self._kept[key] = [*(k for k in fresh if k[1]), (now, list(latest.values()))]
-            while len(self._kept) > KEPT_TITLES:
-                self._kept.popitem(last=False)
+            total = sum(len(hits) for kept in self._kept.values() for _, hits in kept)
+            # Oldest title first; the title just kept is last and always stays.
+            while len(self._kept) > 1:
+                oldest = next(iter(self._kept.values()))
+                expired = now - oldest[-1][0] >= CANDIDATES_KEPT
+                if not (expired or len(self._kept) > KEPT_TITLES or total > KEPT_HITS):
+                    break
+                _, dropped = self._kept.popitem(last=False)
+                total -= sum(len(hits) for _, hits in dropped)
 
     def _kept_hits(self, unit: Unit, now: datetime) -> list[SearchHit]:
         with self._kept_lock:

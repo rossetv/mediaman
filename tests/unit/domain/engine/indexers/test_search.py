@@ -34,7 +34,7 @@ def _item(title: str, indexer_id: int) -> NewznabItem:
     return NewznabItem(
         title=title, guid=title, link="https://example.invalid/" + title, size=1,
         pubdate=None, indexer_id=indexer_id, categories=(), grabs=None, tvdbid=None,
-        imdbid=None, tmdbid=None, tvmazeid=None, attrs={},
+        imdbid=None, tmdbid=None, tvmazeid=None,
     )  # fmt: skip
 
 

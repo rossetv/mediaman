@@ -79,7 +79,6 @@ def _item(name: str, indexer_id: int) -> NewznabItem:
         imdbid=None,
         tmdbid=None,
         tvmazeid=None,
-        attrs={},
     )
 
 
@@ -798,6 +797,56 @@ def test_with_nothing_kept_from_a_search_a_failed_download_queues_a_retry_search
 
     assert grabber.calls == []
     assert search_state.waiting_units(world.conn) == {unit}
+
+
+def _another_show(world) -> int:
+    profile = world.conn.execute("SELECT profile_id FROM engine_series").fetchone()[0]
+    series = store.add_series(
+        world.conn, tmdb_id=902, title="Other Show", now=ISO, tvdb_id=4343, profile_id=profile
+    )
+    store.add_episode(world.conn, series, 1, 1, air_date_utc=(NOW - timedelta(days=3)).isoformat())
+    return series
+
+
+def test_past_the_most_releases_kept_the_oldest_title_retries_by_searching_again(
+    world, monkeypatch
+):
+    other_show = _another_show(world)
+    indexer = _Indexer(PACK, "Example.Show.S01.720p.HDTV.x264-OTHER")
+    grabber = _Grabber()
+    runner = world.runner(world.slots(indexer), grabber, **FAST)
+    monkeypatch.setattr(runner_module, "KEPT_HITS", 2)
+    world.queue()
+    assert runner.run_next() == "grabbed"
+    search_state.enqueue(world.conn, Unit("tv", other_show, 1), "backlog", ISO)
+    runner.run_next()
+    state.add_blocklist(
+        world.conn, "tv", world.series, PACK, ISO, guid=_item(PACK, indexer.id).guid
+    )
+    unit = Unit("tv", world.series, 1)
+
+    assert runner.retry_next(unit) == "none_kept"
+
+    assert len(grabber.calls) == 1
+    assert search_state.waiting_units(world.conn) == {unit}
+
+
+def test_releases_kept_six_hours_are_let_go_when_another_title_is_searched(world):
+    other_show = _another_show(world)
+    clock = [NOW]
+    runner = SearchRunner(
+        world.slots(_Indexer(PACK)), world.status, _Grabber(), clock=lambda: clock[0], **FAST
+    )
+    runner.start()
+    world.runners.append(runner)
+    world.queue()
+    runner.run_next()
+    clock[0] = NOW + timedelta(hours=6)
+    search_state.enqueue(world.conn, Unit("tv", other_show, 1), "backlog", clock[0].isoformat())
+
+    runner.run_next()
+
+    assert list(runner._kept) == [("tv", other_show)]
 
 
 class _BySeason(_Indexer):

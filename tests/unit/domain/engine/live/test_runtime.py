@@ -48,7 +48,6 @@ def _item(name: str, indexer_id: int, **ids) -> NewznabItem:
         categories=(2040,),
         grabs=None,
         tvmazeid=None,
-        attrs={},
         **fields,
     )
 

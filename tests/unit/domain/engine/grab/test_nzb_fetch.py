@@ -53,7 +53,6 @@ def _candidate(indexer_id: int, host: str = "a.example.invalid") -> Candidate:
         imdbid=None,
         tmdbid=None,
         tvmazeid=None,
-        attrs={},
     )
     return Candidate(item=item, indexer_priority=25, parsed=parse_release(name, "movie"))
 
