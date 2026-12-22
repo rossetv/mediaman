@@ -65,12 +65,13 @@ function page({ get = SHOW, posts = [], frame = true } = {}) {
         },
       },
       modal: { setupDetail: () => ({ open() { seen.opened++; }, close() {} }) },
-      dom: { holdPage: () => () => {} },
     },
     UIFeedback: { toast: (text, opts) => seen.toasts.push([text, (opts && opts.variant) || null]) },
   };
   ctx.window = ctx;
   vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(JS, 'core/dom.js'), 'utf8'), ctx);
+  ctx.MM.dom.holdPage = () => () => {};
   vm.runInContext(fs.readFileSync(path.join(JS, 'watch/manage.js'), 'utf8'), ctx);
   const api = ctx.MMWatch.manage;
   const root = () => doc.getElementById('manage-overlay');

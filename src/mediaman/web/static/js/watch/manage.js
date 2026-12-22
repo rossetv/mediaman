@@ -17,12 +17,7 @@
   var view = null;   // { ref, data, gen, open: {season: true}, busy }
   var modal = null;
 
-  function el(tag, cls, text) {
-    var n = document.createElement(tag);
-    if (cls) n.className = cls;
-    if (text != null) n.textContent = text;
-    return n;
-  }
+  var el = window.MM.dom.el;
 
   function button(cls, text, key) {
     var b = el('button', cls, text);
