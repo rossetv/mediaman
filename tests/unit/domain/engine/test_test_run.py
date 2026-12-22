@@ -596,6 +596,16 @@ def test_the_news_server_is_blamed_only_when_no_upload_gave_a_single_article(
     assert ("another title may work" in text) is not blamed, text
 
 
+def test_one_upload_with_no_article_does_not_blame_the_news_server(download, work):
+    items = _releases(1)
+    bad = {items[0].title: HEALTH | {"SuccessArticles": 0}}
+    run = TestRun(_setup(_Nzbget(download, bad=bad), work, items=items))
+    run.run()
+
+    text = run.status()["steps"][test_run.DOWNLOAD]["text"]
+    assert "news server" not in text.lower() and "another title may work" in text, text
+
+
 class _NoNzb(_Indexer):
     """Hands over no NZB for the first *misses* releases asked of it."""
 

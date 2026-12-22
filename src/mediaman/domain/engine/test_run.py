@@ -169,7 +169,8 @@ def _all_failed(failed: Sequence[_TryNext]) -> str:
     """What to say when the last release there is to try has failed too."""
     last = failed[-1]
     damaged = all(f.why == _DAMAGED for f in failed)
-    if damaged and all(f.nothing_came for f in failed):
+    # One upload gone is a dead upload; only different ones all gone point at the account.
+    if len(failed) > 1 and damaged and all(f.nothing_came for f in failed):
         return (
             "Not one article of any upload tried could be downloaded, so your news server account "
             "may be at fault. In NZBGet, look at Messages, and check the server's address, login "
