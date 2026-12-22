@@ -103,9 +103,8 @@ def ensure_tz(dt: datetime | None) -> datetime:
     Every authoritative source of datetimes in mediaman now produces
     UTC: PlexAPI's ``viewedAt`` is built with ``tz=timezone.utc``, the
     scanner uses ``datetime.now(timezone.utc).isoformat()`` for
-    ``added_at``, and Radarr/Sonarr emit ISO timestamps that
-    parse_iso_utc already treats as UTC when no offset is
-    present.
+    ``added_at``, and ISO timestamps with no offset are read as
+    UTC by parse_iso_utc.
 
     A naive input is *not* treated as local time: that would silently
     shift timestamps by the local UTC offset and disagree with
@@ -151,23 +150,6 @@ def format_bytes(n: int | None) -> str:
 def _one_place(value: float) -> str:
     text = f"{value:.1f}" if value < 100 else f"{value:.0f}"
     return text.removesuffix(".0")
-
-
-def timeleft_seconds(timeleft: object) -> int | None:
-    """Seconds in Radarr's or Sonarr's "[d.]hh:mm:ss"; None for anything else."""
-    if not isinstance(timeleft, str) or not timeleft:
-        return None
-    days, _, clock = (
-        timeleft.rpartition(".") if "." in timeleft.split(":")[0] else ("", "", timeleft)
-    )
-    parts = clock.split(":")
-    if len(parts) != 3:
-        return None
-    try:
-        hours, mins, secs = (int(p) for p in parts)
-        return int(days or 0) * 86400 + hours * 3600 + mins * 60 + secs
-    except ValueError:
-        return None
 
 
 def minutes_left(seconds: float) -> int:

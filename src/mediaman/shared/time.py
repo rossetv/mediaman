@@ -57,9 +57,9 @@ def parse_iso_utc(value: str | None) -> datetime | None:
     suffixes longer than 6 digits (sometimes emitted by .NET clients).
     Returns ``None`` for empty or unparseable inputs.
 
-    Naive datetimes (no offset marker) are assumed to represent UTC —
-    this matches Radarr/Sonarr/Plex which emit UTC timestamps but
-    sometimes omit the offset.  Callers with an authoritative non-UTC
+    Naive datetimes (no offset marker) are assumed to represent UTC:
+    Plex emits UTC timestamps but sometimes omits the
+    offset.  Callers with an authoritative non-UTC
     offset should convert before calling.
     """
     if not value:
