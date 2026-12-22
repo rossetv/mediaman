@@ -92,7 +92,8 @@
         ('plex', 'Plex'), ('radarr', 'Radarr'), ('sonarr', 'Sonarr'), ('nzbget', 'NZBGet'), ('email', 'Email'),
         ('tmdb', 'TMDB'), ('omdb', 'OMDb'), ('ai', 'AI'), ('docker', 'Docker'),
       ] %}
-      <li data-ov-service="{{ id }}">
+      {% set unused = engine_on and id in ('radarr', 'sonarr') %}
+      <li data-ov-service="{{ id }}"{% if unused %} data-unused hidden{% endif %}>
         <a class="ov-svc" href="#intg-{{ id }}">
           {{ c.logo_tile(id, mail_mark if id == 'email' else none) }}
           <span class="nm">{{ name }}</span>

@@ -574,3 +574,12 @@ def test_a_service_tile_on_the_overview_lifts_under_the_pointer_but_not_with_red
         ".setg-pg .ov-svc:hover", PANELS, "(hover: hover) and (prefers-reduced-motion: reduce)"
     )
     assert still["transform"] == "none"
+
+
+def test_services_the_page_marks_unused_are_not_asked_counted_or_shown() -> None:
+    out = _cards("unusedServices")
+    assert "sonarr" not in out["asked"] and "radarr" not in out["asked"]
+    assert "plex" in out["asked"]
+    # Seven services are counted: two connected, four optional ones not set up, and the mail.
+    assert out["summary"].replace("\u00a0", " ") == "Email not set up · 2 connected · 4 not set up"
+    assert out["hidden"] == [True, True]
