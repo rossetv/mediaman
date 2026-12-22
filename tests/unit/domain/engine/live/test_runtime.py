@@ -16,17 +16,18 @@ from pathlib import Path
 import pytest
 
 import mediaman
-from mediaman.domain.engine import given_up_mail
-from mediaman.domain.engine.api import TitleKey
-from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine import config_store, given_up_mail
+from mediaman.domain.engine.api import EngineUnavailable, TitleKey, UnknownTitle
+from mediaman.domain.engine.clients.base import DownloadClientError, DownloadJob, JobStatus
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.library import store
-from mediaman.domain.engine.live import runtime
-from mediaman.domain.engine.live.config import DownloadSetup
+from mediaman.domain.engine.live import config, runtime
+from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.ticker import Ticker
+from mediaman.domain.engine.metadata.tmdb import TmdbNotFoundError
 from mediaman.domain.engine.search import runner as runner_module
 from mediaman.domain.engine.search.runner import SearchRunner
 
@@ -35,6 +36,8 @@ ISO = NOW.isoformat()
 WAIT = 5.0  # seconds a test waits for a thread before it fails
 E01 = "Example.Show.S01E01.720p.HDTV.x264-GRP"
 FILM = "Example.Film.2014.1080p.BluRay.x264-GRP"
+URL = "http://nzbget.example.invalid"
+MOVED = "http://moved.example.invalid"
 #: Threads a shadow engine may run: its ticker, its RSS poll and its searches.
 _SHADOW_THREADS = ("engine-ticker", "engine-rss", "engine-search", "indexer-search")
 
@@ -84,6 +87,13 @@ class _Client:
         self.reading = threading.Event()
         self.release = threading.Event()
         self.release.set()
+        self.jobs: list[DownloadJob] = []
+        self.down = False
+
+    def queue(self) -> list[DownloadJob]:
+        if self.down:
+            raise DownloadClientError("no answer")
+        return list(self.jobs)
 
     def keep_history_days(self) -> int:
         self.calls.append("keep_history_days")
@@ -93,6 +103,7 @@ class _Client:
 
     def add_nzb(self, content, name, category, priority, tracking_id) -> str:
         self.calls.append("add_nzb")
+        self.sent = tracking_id
         return "77"
 
     def __getattr__(self, name):
@@ -138,9 +149,9 @@ class World:
             " VALUES ('indexer', 'https://indexer.example.invalid', 'x', ?)",
             (ISO,),
         ).lastrowid
-        client_id = conn.execute(
-            "INSERT INTO engine_download_clients (kind, name, url)"
-            " VALUES ('nzbget', 'client', 'http://nzbget.example.invalid')"
+        self.client_id = conn.execute(
+            "INSERT INTO engine_download_clients (kind, name, url) VALUES ('nzbget', 'client', ?)",
+            (URL,),
         ).lastrowid
         conn.commit()
 
@@ -149,15 +160,14 @@ class World:
         self.slots = {indexer_id: IndexerSlot(id=indexer_id, name="Indexer", client=self.indexer)}
         #: What the settings hold by the next reload.
         self.saved = dict(self.slots)
+        self.reloads = 0
         self.client = _Client()
         self.mailed: list[int] = []
         self.plex_asked: list[object] = []
         monkeypatch.setattr(runtime, "build_slots", self._build_slots)
-        monkeypatch.setattr(
-            runtime,
-            "build_download_setup",
-            lambda conn, key: DownloadSetup(self.client, client_id, PathMapper([])),  # type: ignore[arg-type]
-        )
+        #: The download client that answers at each address.
+        self.clients = {URL: self.client}
+        monkeypatch.setattr(config, "NzbgetClient", lambda made: self.clients[made.url])
         monkeypatch.setattr(
             runtime, "build_plex_from_db", lambda conn, key: self.plex_asked.append(conn)
         )
@@ -173,6 +183,7 @@ class World:
             return self.slots
         slots.clear()
         slots.update(self.saved)
+        self.reloads += 1
         return slots
 
     def _profile(self, kind: str) -> int:
@@ -245,6 +256,50 @@ def test_an_on_engine_sends_marks_its_roots_and_closes_the_given_up_requests(
     ]
 
 
+def _grabs(conn) -> list[tuple[str, int, str]]:
+    rows = conn.execute("SELECT state, client_id, tracking_id FROM engine_grabs ORDER BY id")
+    return [tuple(r) for r in rows]
+
+
+def test_a_client_saved_after_the_start_gets_the_next_grab_without_a_restart(
+    conn, monkeypatch, tmp_path, stopped
+):
+    world = World(conn, monkeypatch, tmp_path, "on")
+    stopped(world)
+    conn.execute("DELETE FROM engine_download_clients")
+    conn.commit()
+    parts = world.runtime.start()
+    assert parts is not None and world.runtime.runner is not None
+
+    world.clients[MOVED] = later = _Client()
+    saved = config_store.add_client(conn, "k" * 64, kind="nzbget", name="Later", url=MOVED)
+    series = conn.execute("SELECT id FROM engine_series").fetchone()[0]
+    world.runtime.runner.press(Unit("tv", series, 1))
+
+    world.wait_for(lambda: "add_nzb" in later.calls)
+    world.wait_for(lambda: ("queued", saved) in [g[:2] for g in _grabs(conn)])
+    assert "add_nzb" not in world.client.calls
+
+
+def test_a_download_on_its_way_is_followed_to_the_clients_new_address(
+    conn, monkeypatch, tmp_path, stopped
+):
+    world = World(conn, monkeypatch, tmp_path, "on")
+    stopped(world)
+    parts = world.runtime.start()
+    assert parts is not None and parts.watcher is not None
+    world.wait_for(lambda: "queued" in [g[0] for g in _grabs(conn)])
+    tracking = next(g[2] for g in _grabs(conn) if g[0] == "queued")
+
+    world.client.down = True
+    world.clients[MOVED] = moved = _Client()
+    moved.jobs = [DownloadJob("77", tracking, E01, JobStatus.DOWNLOADING, "mm-tv", 2, 1, False)]
+    config_store.update_client(conn, "k" * 64, world.client_id, url=MOVED)
+    parts.watcher.wake()
+
+    world.wait_for(lambda: ("downloading", world.client_id, tracking) in _grabs(conn))
+
+
 def test_an_indexer_added_in_the_settings_after_the_start_is_searched_without_a_restart(
     conn, monkeypatch, tmp_path, stopped
 ):
@@ -272,19 +327,83 @@ def test_an_indexer_added_in_the_settings_after_the_start_is_searched_without_a_
     assert added.feeds > 0
 
 
-def test_a_client_that_keeps_no_history_stops_the_start_and_starts_nothing(
-    conn, monkeypatch, tmp_path, caplog
+def test_a_client_that_keeps_no_history_is_sent_nothing_until_one_that_does_is_saved(
+    conn, monkeypatch, tmp_path, stopped, caplog
 ):
     world = World(conn, monkeypatch, tmp_path, "on")
+    stopped(world)
     world.client.keep_history = 0
-    before = set(threading.enumerate())
 
-    assert world.runtime.start() is None
-
-    assert world.runtime.parts is None
-    assert set(threading.enumerate()) <= before
-    assert world.client.calls == ["keep_history_days"]
+    parts = world.runtime.start()
+    assert parts is not None and world.runtime.rss is not None
     assert "KeepHistory is 0" in caplog.text
+    engine = LiveEngine(parts, clock=lambda: NOW)
+    episode = engine.search_releases(TitleKey("tv", 901))[0]
+    with pytest.raises(EngineUnavailable, match="KeepHistory is 0"):
+        engine.grab(episode)
+    assert "add_nzb" not in world.client.calls and _grabs(conn) == []
+
+    world.clients[MOVED] = kept = _Client()
+    config_store.update_client(conn, "k" * 64, world.client_id, url=MOVED)
+    engine.grab(episode)
+
+    assert "add_nzb" in kept.calls and "add_nzb" not in world.client.calls
+
+
+def test_an_indexer_change_is_taken_up_as_soon_as_the_engine_is_told(
+    conn, monkeypatch, tmp_path, stopped
+):
+    world = World(conn, monkeypatch, tmp_path, "shadow")
+    stopped(world)
+    parts = world.runtime.start()
+    assert parts is not None
+    world.wait_for(lambda: world.reloads)  # the ticker's own first pass is over
+    added = _Indexer()
+    added.id = conn.execute(
+        "INSERT INTO engine_indexers (name, base_url, api_key, added_at)"
+        " VALUES ('added', 'https://added.example.invalid', 'x', ?)",
+        (ISO,),
+    ).lastrowid
+    conn.commit()
+    world.saved[added.id] = IndexerSlot(id=added.id, name="Added", client=added)
+
+    LiveEngine(parts).indexers_changed()
+    parts.runner.search_releases(TitleKey("tv", 901))
+
+    assert added.searches > 0
+
+
+def test_a_tmdb_token_saved_after_the_start_is_used_for_the_next_title_added(
+    conn, monkeypatch, tmp_path, stopped
+):
+    asked: list[str] = []
+
+    class _Tmdb:
+        def __init__(self, token: str) -> None:
+            self.token = token
+
+        def movie(self, tmdb_id: int):
+            asked.append(self.token)
+            raise TmdbNotFoundError("no such film")
+
+    monkeypatch.setattr(runtime, "TmdbMetadataClient", _Tmdb)
+    world = World(conn, monkeypatch, tmp_path, "on")
+    stopped(world)
+    parts = world.runtime.start()
+    assert parts is not None
+    engine = LiveEngine(parts, sources=world.runtime.sources, clock=lambda: NOW)
+
+    for token in ("first-made-up-token", "second-made-up-token"):
+        conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value, encrypted, updated_at)"
+            " VALUES ('tmdb_read_token', ?, 0, ?)",
+            (token, ISO),
+        )
+        conn.commit()
+        with pytest.raises(UnknownTitle):
+            engine.add_title(TitleKey("movie", 5555))
+
+    assert asked == ["first-made-up-token", "second-made-up-token"]
 
 
 def test_a_stop_during_the_start_returns_at_once_and_the_start_then_starts_nothing(
@@ -479,7 +598,8 @@ def test_an_on_engine_with_no_download_client_still_notes_when_it_was_switched_o
 ):
     world = World(conn, monkeypatch, tmp_path, "on")
     stopped(world)
-    monkeypatch.setattr(runtime, "build_download_setup", lambda conn, key: None)
+    conn.execute("DELETE FROM engine_download_clients")
+    conn.commit()
 
     world.runtime.start()
 

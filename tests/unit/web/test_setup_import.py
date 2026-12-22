@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.reauth import grant_recent_reauth, revoke_reauth
 from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.engine.importing import disks
 from mediaman.domain.engine.migrate import service
 from mediaman.domain.setup import adopt_run
 from mediaman.platform.db import connection, write_transaction
@@ -414,6 +415,23 @@ def test_adopting_from_plex_prepares_the_choices_then_records_the_answer(
     assert prepared == [[choice]]
     assert client.get(f"/api/setup/import/{resp.json()['id']}").json()["summary"] == summary
     assert _setting(conn, "setup_source") == "plex"
+
+
+def test_an_empty_disk_set_up_from_plex_counts_as_mounted_without_a_restart(
+    client_for, plex_set_up, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(disks, "is_own_mount", lambda path: True)
+    summary = {"series": 0, "movies": 0, "wanted": 0, "skipped": [], "skipped_total": 0}
+    monkeypatch.setattr(adopt_run, "run", lambda conn, plex, tmdb, progress: summary)
+    (tmp_path / "films").mkdir()
+    choice = {"plex_library": "1", "kind": "movie", "folder": str(tmp_path / "films")}
+    client = client_for()
+
+    resp = client.post("/api/setup/import/plex", json={"choices": [choice]})
+    _until(_job(resp.json()["id"]), "done")
+
+    assert (tmp_path / "films" / ".mediaman-root").is_file()
 
 
 def test_a_plex_choice_the_engine_would_refuse_ends_the_job_in_its_words_and_frees_the_slot(

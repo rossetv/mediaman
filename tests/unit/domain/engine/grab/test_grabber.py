@@ -7,6 +7,7 @@ import sqlite3
 import threading
 from dataclasses import replace
 from datetime import UTC, datetime
+from typing import NamedTuple
 
 import pytest
 
@@ -104,6 +105,12 @@ class _Client:
         status = JobStatus.COMPLETED if finished else JobStatus.QUEUED
         job = DownloadJob(client_id, tracking_id, "x", status, "mm-tv", 1, 0, finished)
         (self.done if finished else self.jobs).append(job)
+
+
+class _Target(NamedTuple):
+    client: object
+    client_id: int | None = None
+    categories: dict[str, str] = {"movie": "mm-movies", "tv": "mm-tv", "anime": "mm-anime"}
 
 
 class World:
@@ -444,11 +451,11 @@ def test_a_failing_hook_does_not_undo_the_grab(world):
     assert world.grab_row(ref)["state"] == "queued"
 
 
-def test_the_client_provider_is_asked_at_each_send_so_a_swap_is_followed(world):
+def test_where_to_send_is_asked_at_each_grab_so_a_swap_is_followed(world):
     ctx = world.tv()
     other = _Client("88")
     current = [world.client]
-    g = world.grabber(client_provider=lambda: current[0])
+    g = world.grabber(send_to=lambda: _Target(current[0]))
     g.grab(Verdict(world.release(ctx)), ctx, origin="press")
     current[0] = other
     movie = world.movie_ctx()
@@ -457,6 +464,32 @@ def test_the_client_provider_is_asked_at_each_send_so_a_swap_is_followed(world):
     )
     assert len(world.client.adds) == 1
     assert [a[4] for a in other.adds] == [ref]
+
+
+def test_a_grab_under_way_finishes_with_the_client_it_began_with(world):
+    ctx = world.tv()
+    current = [world.client]
+
+    class _SavedMeanwhile(_Indexer):
+        def fetch_nzb(self, url: str) -> bytes:
+            current[0] = _Client("88")
+            return super().fetch_nzb(url)
+
+    world.sources = {i: _SavedMeanwhile() for i in world.indexer_ids}
+    add = world.client.add_nzb
+
+    def lands_unanswered(*args):
+        add(*args)
+        world.client.has(args[4])
+        raise DownloadNoAnswerError("cut off")
+
+    world.client.add_nzb = lands_unanswered
+    g = world.grabber(send_to=lambda: _Target(current[0]))
+
+    ref = g.grab(Verdict(world.release(ctx)), ctx, origin="press")
+
+    assert [a[4] for a in world.client.adds] == [ref] and current[0].adds == []
+    assert world.grab_row(ref)["state"] == "queued"
 
 
 def test_a_waiting_grab_is_not_sent_again_while_the_client_cannot_say_whether_it_has_it(world):

@@ -32,6 +32,7 @@ from starlette.responses import Response
 from mediaman.domain.auth._token_hashing import hash_token
 from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.auth.reauth import has_recent_reauth
+from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library.metadata.build import build_plex_from_db
 from mediaman.domain.setup.progress import read_progress
 from mediaman.platform.db import get_db, open_thread_connection
@@ -351,6 +352,7 @@ def _run_plex(
             except ValueError as exc:
                 _fail(job, {"code": "bad_choice", "message": str(exc)})
                 return
+            _mark_roots(conn)
             tmdb = tmdb_client(conn, secret_key)
             summary = adopt_run.run(
                 conn,
@@ -382,6 +384,18 @@ def _run_plex(
         _unexpected(job, exc)
     finally:
         _end(job)
+
+
+def _mark_roots(conn: sqlite3.Connection) -> None:
+    """Mark the folders just set up, as adding one under Settings does, so that an empty disk
+    of its own counts as mounted without waiting for a restart."""
+    if engine_mode() != "on":
+        return
+    from mediaman.domain.engine.importing.run import mark_root
+    from mediaman.domain.engine.library import store
+
+    for root in store.list_root_folders(conn):
+        mark_root(root["path"])
 
 
 def _start(work: Any, *args: Any) -> None:

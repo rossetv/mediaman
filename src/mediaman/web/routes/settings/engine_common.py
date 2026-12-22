@@ -9,7 +9,7 @@ from typing import Annotated
 from urllib.parse import urlsplit
 
 from cryptography.exceptions import InvalidTag
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import AfterValidator, Field
 
@@ -31,6 +31,14 @@ def require_engine() -> None:
     """Route dependency: the engine's routes do not exist while the engine is off."""
     if engine_mode() == "off":
         raise HTTPException(status_code=404)
+
+
+def indexers_changed(request: Request) -> None:
+    """Have the running engine take up the saved indexers now. While it is not running there
+    is nothing to tell: its start reads them."""
+    running = getattr(request.app.state, "engine", None)
+    if running is not None:
+        running.indexers_changed()
 
 
 def _clean_url(value: str) -> str:

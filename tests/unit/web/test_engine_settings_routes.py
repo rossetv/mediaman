@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -70,6 +72,21 @@ def test_the_routes_refuse_a_caller_without_a_session(app_factory, conn, path):
 
 
 # --- indexers ---
+
+
+def test_adding_changing_and_removing_an_indexer_each_tell_the_running_engine(client):
+    told: list[int] = []
+    client.app.state.engine = SimpleNamespace(
+        indexers_changed=lambda: told.append(
+            len(client.get("/api/engine/indexers").json()["indexers"])
+        )
+    )
+
+    url = f"/api/engine/indexers/{_new_indexer(client).json()['indexer']['id']}"
+    client.put(url, json={"enabled": False})
+    client.delete(url)
+
+    assert told == [1, 1, 0]
 
 
 def test_an_indexer_is_never_sent_back_with_its_key(client, conn, secret_key):

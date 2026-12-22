@@ -12,6 +12,8 @@ from mediaman.domain.engine.indexers.status import IndexerStatus, IndexerStatusS
 from mediaman.domain.engine.library.store import add_root_folder
 from mediaman.domain.engine.live.config import (
     DbStatusStore,
+    SavedClient,
+    SavedPaths,
     build_download_setup,
     build_slots,
     media_roots,
@@ -174,6 +176,24 @@ def test_each_kind_goes_to_the_category_saved_on_the_client_or_else_the_default(
         "tv": "mm-tv",
         "anime": "mm-anime",
     }
+
+
+def test_the_saved_client_is_built_again_only_when_what_is_saved_for_it_changes(conn):
+    saved = SavedClient(lambda: conn, KEY)
+    paths = SavedPaths(saved)
+    client_id = _client(conn)
+    first = saved.setup()
+    assert saved.setup() is first  # no new HTTP client for each read
+
+    cs.add_path_mapping(conn, client_id, "/remote/tv", "/local/tv")
+    assert paths.map("/remote/tv/a") == "/local/tv/a"
+
+    conn.execute("UPDATE engine_download_clients SET password = 'damaged'")
+    conn.commit()
+    assert saved.setup() is None
+
+    cs.update_client(conn, KEY, client_id, password="entered again")
+    assert saved.setup() is not None
 
 
 def test_no_client_turned_on_builds_nothing(conn):

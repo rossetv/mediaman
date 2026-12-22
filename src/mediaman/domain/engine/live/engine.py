@@ -93,14 +93,25 @@ class LiveEngine:
         self._resumed: dict[str, float] = {}
         # Web threads read and resume at once.
         self._resumed_lock = threading.Lock()
-        # The client's last answer on whether it is paused, and when (the clock's seconds).
-        self._paused_kept: tuple[float, bool] | None = None
+        # A client's last answer on whether it is paused, and when (the clock's seconds).
+        self._paused_kept: tuple[float, DownloadClient, bool] | None = None
+
+    # --- Settings -------------------------------------------------------------
+
+    def indexers_changed(self) -> None:
+        """Take up the saved indexers now."""
+        try:
+            self._parts.reload_indexers()
+        # rationale: the save is done; the ticker's own reload tries again.
+        except Exception:
+            logger.exception("the saved indexers could not be read")
 
     # --- Titles ---------------------------------------------------------------
 
     def add_title(
         self, key: TitleKey, seasons: frozenset[int] | None = None, *, anime: bool = False
     ) -> api.Added:
+        self._parts.reread_tmdb()
         return actions.add_title(
             self._conn(),
             self._parts.mode,
@@ -245,10 +256,10 @@ class LiveEngine:
             ):
                 return any(j.client_paused for j in read[0])
         kept = self._paused_kept
-        if kept is not None and now - kept[0] < PAUSE_KEPT_S:
-            return kept[1]
+        if kept is not None and kept[1] is client and now - kept[0] < PAUSE_KEPT_S:
+            return kept[2]
         paused = client_paused(client)
-        self._paused_kept = None if paused is None else (now, paused)
+        self._paused_kept = None if paused is None else (now, client, paused)
         return paused
 
     # --- Searching and grabbing -------------------------------------------------
