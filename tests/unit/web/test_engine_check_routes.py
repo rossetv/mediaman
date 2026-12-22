@@ -214,8 +214,8 @@ def test_health_says_held_downloads_once_by_title_not_by_release_name(api, conn)
     body = api.get("/api/engine/health").json()
     assert body["problems"] == []
     assert body["held"] == [
-        {"title": "Example Show", "episodes": 2, "reason": "no room"},
-        {"title": "Example Show", "episodes": 1, "reason": "no folder"},
+        {"title": "Example Show", "episodes": ["S01E01", "S01E02"], "reason": "no room"},
+        {"title": "Example Show", "episodes": ["S01E03"], "reason": "no folder"},
     ]
 
 

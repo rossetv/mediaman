@@ -218,7 +218,7 @@ CREATE TABLE IF NOT EXISTS engine_episodes (
     monitored INTEGER NOT NULL DEFAULT 1
         CHECK (monitored IN (0, 1)),
     file_id INTEGER REFERENCES engine_episode_files(id) ON DELETE SET NULL,
-    -- When the source, no longer listing this episode, gave its number to another one.
+    -- When a refresh first found the source not listing this episode; NULL while it does.
     gone_from_source_at TEXT,
     -- 1 when a refresh could not place this episode and a person should look.
     numbering_review INTEGER NOT NULL DEFAULT 0
@@ -231,8 +231,7 @@ CREATE TABLE IF NOT EXISTS engine_episodes (
     -- The last cross-check of the sources: 1 disputed, 0 agreed, NULL never checked.
     source_disputed INTEGER
         CHECK (source_disputed IN (0, 1)),
-    -- Where the source numbered this episode at the last refresh; NULL until then, and when
-    -- that refresh did not list it.
+    -- Where the source numbered this episode at the last refresh; NULL until then.
     source_season INTEGER,
     source_episode INTEGER,
     -- 1 when a person accepted the episode's numbering; a refresh does not flag it again

@@ -7,6 +7,7 @@ one already written for people, and is shown as it is.
 
 from __future__ import annotations
 
+import errno
 import re
 
 _BROKEN = "The file is broken or not a video"
@@ -79,6 +80,15 @@ _CLIENT = (
 _CLIENT_PART = re.compile("|".join(pattern for pattern, _ in _CLIENT))
 _GONE = ("the release is gone", "did not serve an NZB", "is not configured")
 _NOT_HANDED_OVER = ("failed", "rate limited", "daily grab limit", "no time left", "redirected to")
+#: An OSError as text carries the path and the file's name, so only its number is read.
+_OS_ERROR = re.compile(r"\[Errno (\d+)\] ")
+_OS_WORDS = {
+    errno.ENOSPC: "The library disk is full",
+    errno.EACCES: "mediaman isn’t allowed to write to the library folder",
+    errno.EPERM: "mediaman isn’t allowed to write to the library folder",
+    errno.EROFS: "The library disk is read-only",
+    errno.ENOENT: "A file or folder the import needed disappeared",
+}
 _CLASS_NAME = re.compile(r"[A-Za-z_]*(?:Error|Exception|Timeout|Failed|Disconnected)")
 
 
@@ -89,6 +99,8 @@ def plain_reason(reason: str) -> str:
     for start, words in _STARTS:
         if reason.startswith(start):
             return words
+    if found := _OS_ERROR.match(reason):
+        return _OS_WORDS.get(int(found[1]), "The disk reported an error")
     if reason.startswith("the root folder ") and reason.endswith(" is not mounted"):
         folder = reason.removeprefix("the root folder ").removesuffix(" is not mounted")
         return f"The library folder {folder} isn’t connected"

@@ -127,7 +127,7 @@ def test_an_episode_the_source_lacks_keeps_its_number_and_asks_nothing(conn, ser
     store.add_episode_file(conn, with_file, "a.mkv", NOW)
     store.refresh_episodes(conn, series, [_ep(102, 1, 3)], LATER)
     kept = store.get_episode(conn, with_file)
-    assert (kept["gone_from_source_at"], kept["numbering_review"]) == (None, 0)
+    assert (kept["gone_from_source_at"], kept["numbering_review"]) == (LATER, 0)
     # A TMDB-numbered series drops a wanted episode with no file: TMDB is its numbering.
     assert store.get_episode(conn, without) is None
 
@@ -681,7 +681,7 @@ def test_episodes_held_only_for_being_unlisted_are_given_back_once(conn, series)
     )
     conn.commit()
 
-    assert store.release_unlisted_episodes(conn) == 3
+    assert store.release_unlisted_episodes(conn) == 2
     flagged = {r["id"]: r["review_reason"] for r in store.episodes_for_review(conn)}
     assert set(flagged) == {disputed, person_set, taken}
     assert "another episode" in flagged[taken] and "no longer" not in flagged[disputed]
@@ -870,7 +870,7 @@ def test_a_dispute_raised_on_a_stored_episode_is_kept_through_a_refresh_that_cou
     assert ep not in _wanted_ids(conn)
 
 
-def test_an_unlisted_episode_set_aside_comes_back_when_its_number_is_free_again(conn, series):
+def test_a_flag_for_a_taken_number_stays_until_a_person_settles_it(conn, series):
     store.refresh_episodes(conn, series, [_ep(100, 1, 1)], NOW)
     ep = store.list_episodes(conn, series)[0]["id"]
     store.accept_source_numbering(conn, ep)
@@ -882,7 +882,9 @@ def test_an_unlisted_episode_set_aside_comes_back_when_its_number_is_free_again(
     assert store.get_episode(conn, ep)["gone_from_source_at"] == LATER
     assert ep not in _wanted_ids(conn)
     store.refresh_episodes(conn, series, [_ep(101, 1, 2)], LATER)
-    assert ep in _wanted_ids(conn) and store.episodes_for_review(conn) == []
+    assert ep not in _wanted_ids(conn)
+    store.accept_source_numbering(conn, ep)
+    assert ep in _wanted_ids(conn)
 
 
 def test_a_gone_episode_a_person_kept_is_never_deleted_by_a_later_refresh(conn, series):
@@ -1189,3 +1191,61 @@ def test_a_season_added_to_a_show_that_merely_follows_nothing_is_not_evicted(con
 
     three = {s["season_number"]: s for s in store.get_seasons(conn, series)}[3]
     assert (three["monitored"], three["evicted_at"]) == (0, None)
+
+
+def test_a_filed_episode_whose_number_a_listed_one_now_has_at_the_source_is_held(conn, series):
+    alpha_bravo = [_ep(100, 1, 5, title="Alpha"), _ep(101, 1, 6, title="Bravo")]
+    store.refresh_episodes(conn, series, alpha_bravo, NOW)
+    alpha, bravo = (r["id"] for r in store.list_episodes(conn, series))
+    store.add_episode_file(conn, alpha, "a.mkv", NOW)
+    store.add_episode_file(conn, bravo, "b.mkv", NOW)
+    store.refresh_episodes(conn, series, [_ep(101, 1, 5, title="Bravo")], LATER)
+    reasons = {r["id"]: r["review_reason"] for r in store.episodes_for_review(conn, series)}
+    assert "another episode" in reasons[alpha] and "S01E05" in reasons[bravo]
+    assert alpha not in _wanted_ids(conn)
+    conn.execute(
+        "UPDATE engine_episodes SET review_reason = 'the source no longer lists this episode'"
+        " WHERE id = ?",
+        (alpha,),
+    )
+    conn.commit()
+    store.release_unlisted_episodes(conn)
+    assert alpha in {r["id"] for r in store.episodes_for_review(conn, series)}
+
+
+def test_two_filed_episodes_the_source_lacks_never_share_a_number_unasked(conn, series):
+    first = store.add_episode(conn, series, 1, 1, tmdb_episode_id=100)
+    second = store.add_episode(conn, series, 1, 1, tmdb_episode_id=101)
+    store.add_episode_file(conn, first, "a.mkv", NOW)
+    store.add_episode_file(conn, second, "b.mkv", NOW)
+    store.refresh_episodes(conn, series, [_ep(102, 1, 2)], LATER)
+    assert [r["id"] for r in store.episodes_for_review(conn, series)] == [first, second]
+    with pytest.raises(ValueError):
+        store.accept_source_numbering(conn, first)
+    store.release_unlisted_episodes(conn)
+    assert [r["id"] for r in store.episodes_for_review(conn, series)] == [first, second]
+
+
+def test_a_filed_episode_reissued_under_a_new_id_is_not_fetched_again(conn, series):
+    old = _ep(100, 1, 1, title="Alpha", air_date_utc="2020-01-01")
+    store.refresh_episodes(conn, series, [old], NOW)
+    ep = store.list_episodes(conn, series)[0]["id"]
+    store.add_episode_file(conn, ep, "a.mkv", NOW)
+    store.refresh_episodes(conn, series, [{**old, "tmdb_episode_id": 900}], LATER)
+    rows = store.list_episodes(conn, series)
+    assert [(r["id"], r["tmdb_episode_id"]) for r in rows] == [(ep, 900)]
+    assert ep not in _wanted_ids(conn) and store.episodes_for_review(conn) == []
+
+
+def test_the_engine_start_gives_back_the_episodes_held_only_for_being_unlisted(conn, series):
+    from mediaman.domain.engine import restart
+
+    ep = store.add_episode(conn, series, 1, 1)
+    conn.execute(
+        "UPDATE engine_episodes SET gone_from_source_at = ?, numbering_review = 1,"
+        " review_set_by_refresh = 1, review_reason = 'the source no longer lists this episode'",
+        (NOW,),
+    )
+    conn.commit()
+    restart.reconcile(conn, now=LATER)
+    assert ep in _wanted_ids(conn)

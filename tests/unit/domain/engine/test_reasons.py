@@ -62,3 +62,17 @@ def test_why_an_indexer_failed_is_told_in_plain_words_with_no_class_name(kept, w
 
     assert words in said
     assert "Error" not in said
+
+
+@pytest.mark.parametrize(
+    ("kept", "words"),
+    [
+        ("[Errno 28] No space left on device: '/media/tv/Example Show/a.mkv'", "disk is full"),
+        ("[Errno 13] Permission denied: '/media/tv/a.mkv' -> '/media/tv/b.mkv'", "allowed"),
+        ("[Errno 5] Input/output error: '/media/tv/a.mkv'", "disk reported an error"),
+    ],
+)
+def test_a_disk_fault_is_told_without_the_path_or_file_name(kept, words):
+    said = plain_reason(kept)
+
+    assert words in said and "/" not in said and "mkv" not in said

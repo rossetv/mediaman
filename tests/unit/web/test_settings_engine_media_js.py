@@ -176,14 +176,21 @@ def test_a_shows_conflicts_stay_folded_until_opened_and_then_load_in_parts() -> 
 
 def test_keeping_a_whole_show_leaves_those_whose_number_is_taken_and_says_so() -> None:
     got = _run("keepAll")
-    assert got["posted"] == [["POST", "/api/engine/numbering-review/series/3/keep"]]
+    assert got["folded"] is False
+    assert got["posted"] == [
+        ["POST", "/api/engine/numbering-review/series/3/keep", {"episode_ids": [7, 8]}]
+    ]
     assert got["rows"] == 1
-    assert "another episode" in got["said"]
+    assert "another episode" in got["said"].lower()
 
 
 def test_held_downloads_are_said_by_title_with_a_way_to_downloads() -> None:
     assert _run("heldDownloads") == {
-        "lines": ["6 episodes of Example Show: no room", "Example Film: no folder"],
+        "lines": [
+            "S06E01, S06E04 and 3 more of Example Show: no room",
+            "S01E01 and S01E02 of Another Show: no room",
+            "Example Film: no folder",
+        ],
         "link": "/downloads",
     }
 

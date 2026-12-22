@@ -162,9 +162,14 @@
 
   /* ── what stands in its way ── */
 
-  // A title's held downloads in one line: a show's by how many episodes, a film's by its name.
+  // A title's held downloads in one line: a show's by its episodes, a film's by its name.
   function heldLine(h) {
-    var what = h.episodes ? (h.episodes === 1 ? '1 episode of ' : h.episodes + ' episodes of ') + h.title : h.title;
+    var eps = h.episodes, what = h.title;
+    if (eps.length) {
+      var named = eps.length > 3 ? eps.slice(0, 2).join(', ') + ' and ' + (eps.length - 2) + ' more'
+        : eps.length > 1 ? eps.slice(0, -1).join(', ') + ' and ' + eps[eps.length - 1] : eps[0];
+      what = named + ' of ' + h.title;
+    }
     return what + ': ' + h.reason;
   }
 

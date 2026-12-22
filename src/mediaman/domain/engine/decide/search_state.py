@@ -111,7 +111,7 @@ def _unwanted(conn: sqlite3.Connection, job: sqlite3.Row) -> str | None:
         " ON n.series_id = e.series_id AND n.season_number = e.season_number"
         " WHERE e.series_id = ? AND (? IS NULL OR e.season_number = ?)"
         " AND n.monitored = 1 AND n.evicted_at IS NULL AND e.monitored = 1"
-        " AND e.numbering_review = 0 AND e.gone_from_source_at IS NULL LIMIT 1",
+        " AND e.numbering_review = 0 LIMIT 1",
         (job["title_id"], season, season),
     ).fetchone()
     if episode is not None:

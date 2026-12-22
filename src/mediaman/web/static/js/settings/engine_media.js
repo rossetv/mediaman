@@ -404,7 +404,7 @@
   function acceptRefusal(err, moved) {
     if (err.error === 'numbering_taken') {
       return moved ? 'Another episode of this series is at that number already.'
-        : 'An episode the source lists is at this number. Move this one to another number.';
+        : 'Another episode has this number. Move this one to another number.';
     }
     return MM.api.messageOf(err, 'Couldn’t settle it. Try again.');
   }
@@ -524,16 +524,15 @@
     toggle.setAttribute('aria-controls', listId);
     toggle.appendChild(MM.dom.icon('i-chevron-right'));
     toggle.appendChild(el('span', 'engm-show-name', [el('span', 'tv-lbl', show.title), count]));
-    var status = el('p', 'tv-err');
+    var status = el('p', 'tv-err engm-show-err');
     status.setAttribute('role', 'alert');
-    var all = button('Keep all as they are', 'ghost', keepAll);
-    all.setAttribute('aria-label', 'Keep all of ' + show.title + ' as they are');
+    var all = button('', 'ghost', keepAll);
     var list = el('ul', 'engm-eps', null, { id: listId });
     var more = button('', 'ghost', function () {
       state.opened[show.id] += EPISODE_PART;
       draw();
     });
-    more.className += ' engm-more';
+    var foot = el('div', 'engm-foot', [more, all]);
     var drawn = {};
 
     function settled() {
@@ -553,29 +552,39 @@
       var rest = eps.filter(function (ep) { return !drawn[ep.episode_id]; }).length;
       more.hidden = !rest;
       more.textContent = 'Show ' + Math.min(rest, EPISODE_PART) + ' more';
+      var seen = shownIds().length;
+      all.textContent = rest ? 'Keep these ' + seen + ' as they are' : 'Keep all as they are';
+      all.setAttribute('aria-label', (rest ? 'Keep the ' + seen + ' shown of ' : 'Keep all of ') + show.title + ' as they are');
+    }
+
+    // Only what is on the page is settled: the person has seen why each is held.
+    function shownIds() {
+      return episodesOf(show.id).filter(function (ep) { return drawn[ep.episode_id]; })
+        .map(function (ep) { return ep.episode_id; });
     }
 
     function unfold() {
       var open = !!state.opened[show.id];
       toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-      list.hidden = !open;
+      list.hidden = foot.hidden = !open;
       if (open) draw();
-      else { list.replaceChildren(); drawn = {}; more.hidden = true; }
+      else { list.replaceChildren(); drawn = {}; }
     }
 
     function keepAll() {
       if (isBusy(all)) return;
       setBusy(all, 'Saving…');
       status.textContent = '';
-      MM.api.post('/api/engine/numbering-review/series/' + show.id + '/keep').then(function (got) {
+      MM.api.post('/api/engine/numbering-review/series/' + show.id + '/keep', { episode_ids: shownIds() }).then(function (got) {
         state.episodes = state.episodes.filter(function (x) { return got.kept.indexOf(x.episode_id) === -1; });
         if (got.left) {
-          state.notes[show.id] = 'The source lists another episode at this number: move ' + (got.left === 1 ? 'it' : 'each') + ' to another one.';
+          state.notes[show.id] = got.left === 1
+            ? 'One can’t stay: another episode has its number. Move it to a free one.'
+            : got.left + ' can’t stay: other episodes have their numbers. Move them to free ones.';
           state.opened[show.id] = state.opened[show.id] || EPISODE_PART;
         }
         drawReview();
         if (got.kept.length) window.UIFeedback.success(counted(got.kept.length) + ' of ' + show.title + ' kept.');
-
       }, function (err) {
         setBusy(all, '');
         status.textContent = MM.api.messageOf(err, 'Couldn’t keep them. Try again.');
@@ -583,10 +592,10 @@
     }
 
     status.textContent = state.notes[show.id] || '';
-    li.appendChild(el('div', 'engm-show-hd', [toggle, all]));
-    li.appendChild(status);
+    li.appendChild(el('div', 'engm-show-hd', toggle));
     li.appendChild(list);
-    li.appendChild(more);
+    li.appendChild(foot);
+    li.appendChild(status);
     unfold();
     return li;
   }

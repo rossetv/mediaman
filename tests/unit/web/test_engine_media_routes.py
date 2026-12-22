@@ -384,10 +384,14 @@ def test_keeping_a_show_settles_each_episode_that_can_stay(api, flagged, conn):
         (NOW, set_aside),
     )
     conn.commit()
-    got = api.post(f"/api/engine/numbering-review/series/{series}/keep").json()
+    unseen = store.add_episode(conn, series, 1, 4)
+    conn.execute("UPDATE engine_episodes SET numbering_review = 1 WHERE id = ?", (unseen,))
+    conn.commit()
+    url = f"/api/engine/numbering-review/series/{series}/keep"
+    got = api.post(url, json={"episode_ids": [first, second, set_aside]}).json()
     assert (got["kept"], got["left"]) == ([first, second], 1)
     left = api.get("/api/engine/numbering-review").json()["episodes"]
-    assert [r["episode_id"] for r in left] == [set_aside]
+    assert [r["episode_id"] for r in left] == [set_aside, unseen]
 
 
 def test_accepting_an_episode_clears_it_from_the_review(api, flagged, conn):

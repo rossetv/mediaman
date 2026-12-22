@@ -465,19 +465,30 @@ def list_numbering_review() -> JSONResponse:
     return respond_ok({"episodes": items})
 
 
+class _Keep(BaseModel):
+    """The episodes the page showed: only those are settled."""
+
+    episode_ids: Annotated[list[int], Field(max_length=10_000)]
+
+
 @router.post("/numbering-review/series/{series_id}/keep")
-def keep_numbering(series_id: int, admin: str = Depends(get_current_admin)) -> JSONResponse:
-    """Settle every flagged episode of one show where it is. ``kept`` lists those settled;
-    ``left`` counts those that cannot stay, their number being another episode's."""
+def keep_numbering(
+    series_id: int, body: _Keep, admin: str = Depends(get_current_admin)
+) -> JSONResponse:
+    """Settle the given flagged episodes of one show where they are. ``kept`` lists those
+    settled; ``left`` counts those that cannot stay, their number being another episode's."""
     from mediaman.domain.engine.library import store
 
     refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
     if refused is not None:
         return refused
     conn = get_db()
+    shown = set(body.episode_ids)
     kept: list[int] = []
     left = 0
     for row in store.episodes_for_review(conn, series_id):
+        if row["id"] not in shown:
+            continue
         try:
             store.accept_source_numbering(conn, row["id"])
         except LookupError:

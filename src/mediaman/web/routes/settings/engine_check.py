@@ -122,7 +122,8 @@ def shadow_check(
 def engine_health(request: Request) -> JSONResponse:
     """``{"ok": true, "problems": ["...", ...], "held": [{"title", "episodes", "reason"}]}``,
     each problem in plain words; both empty when all is well. Held downloads are in ``held``,
-    one entry a title and reason (``episodes`` is 0 for a film), and not again in ``problems``.
+    one entry a title and reason (``episodes`` names each, as S01E02; empty for a film), and not
+    again in ``problems``.
     The running engine's own word when there is one, which adds what only it sees (a paused
     or silent download client, a failing indexer); otherwise what its settings show."""
     from mediaman.domain.engine.failures import held_problems
@@ -151,22 +152,27 @@ def _held(conn: sqlite3.Connection) -> list[dict[str, object]]:
 
     rows = conn.execute(
         "SELECT g.kind, g.title_id, COALESCE(s.title, m.title) AS title, g.last_error,"
-        " i.episode_id FROM engine_grabs g"
+        " e.season_number, e.episode_number FROM engine_grabs g"
         " LEFT JOIN engine_series s ON g.kind = 'tv' AND s.id = g.title_id"
         " LEFT JOIN engine_movies m ON g.kind = 'movie' AND m.id = g.title_id"
         " LEFT JOIN engine_grab_items i ON i.grab_id = g.id"
+        " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
         " WHERE g.state = 'held' AND g.our_fault = 1 ORDER BY g.state_since, g.id"
     ).fetchall()
-    held: dict[tuple[str, int, str], tuple[str, set[int]]] = {}
+    held: dict[tuple[str, int, str], tuple[str, set[tuple[int, int]]]] = {}
     for row in rows:
         # Grouped by the words read, so two faults that read alike are said once.
         reason = plain_reason(row["last_error"] or "") or "no reason given"
         _, episodes = held.setdefault(
             (row["kind"], row["title_id"], reason), (row["title"] or "A title", set())
         )
-        if row["episode_id"] is not None:
-            episodes.add(row["episode_id"])
+        if row["season_number"] is not None:
+            episodes.add((row["season_number"], row["episode_number"]))
     return [
-        {"title": title, "episodes": len(episodes), "reason": reason}
+        {
+            "title": title,
+            "episodes": [f"S{season:02d}E{number:02d}" for season, number in sorted(episodes)],
+            "reason": reason,
+        }
         for (_, _, reason), (title, episodes) in held.items()
     ]

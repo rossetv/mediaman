@@ -44,6 +44,12 @@ _AIRED = (
     "(CASE WHEN length(trim(e.air_date_utc)) = 10"
     " THEN datetime(trim(e.air_date_utc), '+1 day') ELSE datetime(e.air_date_utc) END <= ?)"
 )
+# Of two episodes at one number, only the one the source lists is shown.
+_NOT_SHADOWED = (
+    "(e.gone_from_source_at IS NULL OR NOT EXISTS (SELECT 1 FROM engine_episodes l"
+    " WHERE l.series_id = e.series_id AND l.season_number = e.season_number"
+    " AND l.episode_number = e.episode_number AND l.gone_from_source_at IS NULL))"
+)
 _CHUNK = 500
 _TABLE: dict[Kind, str] = {"tv": "engine_series", "movie": "engine_movies"}
 _FILES: dict[Kind, str] = {"tv": "engine_episode_files", "movie": "engine_movie_files"}
@@ -252,10 +258,15 @@ def _seasons_of(
             f"MIN(CASE WHEN NOT {_AIRED} THEN substr(e.air_date_utc, 1, 10) END) AS next_airing "
             "FROM engine_seasons s LEFT JOIN engine_episodes e "
             "ON e.series_id = s.series_id AND e.season_number = s.season_number "
-            "AND e.gone_from_source_at IS NULL "
+            # An aired episode the source lacks, with no file, does not keep a season it
+            # lists in part from being finished.
+            "AND NOT (e.gone_from_source_at IS NOT NULL AND e.file_id IS NULL "
+            f"AND COALESCE({_AIRED}, 0) AND EXISTS (SELECT 1 FROM engine_episodes l "
+            "WHERE l.series_id = e.series_id AND l.season_number = e.season_number "
+            "AND l.gone_from_source_at IS NULL)) "
             f"WHERE s.series_id IN ({marks}) GROUP BY s.series_id, s.season_number "
             "ORDER BY s.series_id, s.season_number",
-            (now, now, now, now, *chunk),
+            (now, now, now, now, now, *chunk),
         ).fetchall()
         for r in rows:
             wanted = bool(r["monitored"])
@@ -341,8 +352,7 @@ def calendar(conn: sqlite3.Connection, start: date, end: date) -> tuple[Calendar
         "FROM engine_episodes e JOIN engine_series t ON t.id = e.series_id "
         "JOIN engine_seasons s ON s.series_id = e.series_id AND s.season_number = e.season_number "
         "WHERE t.monitored = 1 AND s.monitored = 1 AND e.monitored = 1 "
-        "AND e.gone_from_source_at IS NULL "
-        "AND e.air_date_utc >= ? AND e.air_date_utc < ?",
+        f"AND {_NOT_SHADOWED} AND e.air_date_utc >= ? AND e.air_date_utc < ?",
         (lo, after),
     ).fetchall()
     movies = conn.execute(
@@ -520,7 +530,7 @@ def episodes(
         " JOIN engine_seasons n ON n.series_id = e.series_id"
         " AND n.season_number = e.season_number"
         " LEFT JOIN engine_episode_files f ON f.id = e.file_id"
-        " WHERE e.series_id = ? AND e.gone_from_source_at IS NULL"
+        f" WHERE e.series_id = ? AND {_NOT_SHADOWED}"
         + ("" if season is None else " AND e.season_number = ?")
         + " ORDER BY e.season_number, e.episode_number",
         (series_id,) if season is None else (series_id, season),

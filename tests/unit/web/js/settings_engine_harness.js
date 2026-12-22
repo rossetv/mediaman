@@ -195,7 +195,9 @@ const scenarios = {
   },
   async heldDownloads() {
     const p = await page({ 'GET /api/engine/health': { problems: [], held: [
-      { title: 'Example Show', episodes: 6, reason: 'no room' }, { title: 'Example Film', episodes: 0, reason: 'no folder' }] },
+      { title: 'Example Show', episodes: ['S06E01', 'S06E04', 'S06E05', 'S06E06', 'S06E07'], reason: 'no room' },
+      { title: 'Another Show', episodes: ['S01E01', 'S01E02'], reason: 'no room' },
+      { title: 'Example Film', episodes: [], reason: 'no folder' }] },
       // The shadow check beside it is not what is looked at: it never answers.
       'GET /api/engine/shadow?days=7&page=1&per_page=20': () => new Promise(() => {}) });
     p.doc.body.appendChild(build(p.doc, ['form', { id: 'engine-test-form' },
@@ -265,11 +267,14 @@ const scenarios = {
       'POST /api/engine/numbering-review/series/3/keep': { kept: [7], left: 1 } });
     await p.shown('settings/media');
     const list = p.doc.querySelector('#engm-review-list');
+    const folded = list.querySelectorAll('button').some((b) => b.textContent === 'Keep all as they are');
+    await openShow(p);
     await p.press(list, 'Keep all as they are');
     return {
+      folded,
       posted: p.calls.filter((c) => c[0] === 'POST'),
       rows: list.querySelectorAll('.engm-ep').length,
-      said: list.querySelector('.engm-show > .tv-err').textContent,
+      said: list.querySelector('.engm-show-err').textContent,
     };
   },
   async mappingWords() {

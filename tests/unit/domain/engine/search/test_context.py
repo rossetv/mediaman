@@ -190,3 +190,22 @@ def test_an_episode_has_aired_from_its_air_time_not_the_end_of_its_day(conn):
 
     assert ep[1, 2] in aired and ep[1, 1] not in aired
     assert ep[2, 1] not in aired  # a bare date counts from the end of that day
+
+
+def test_an_unlisted_episode_nobody_has_or_wants_holds_no_season_pack_back(conn):
+    sid, ep = _show(conn, profile_id=_profile(conn))
+    store.add_episode_file(conn, ep[1, 2], "s01e02.mkv", ISO, quality_name="HDTV-720p")
+    conn.execute(
+        "UPDATE engine_episodes SET monitored = 0 WHERE id IN (?, ?)", (ep[1, 2], ep[1, 3])
+    )
+    conn.commit()
+    # Only S01E01 of season 1 is still listed; a frozen series keeps every row.
+    conn.execute("UPDATE engine_series SET numbering_source = 'frozen'")
+    conn.commit()
+    listed = [{"tmdb_episode_id": 90 + n, "season_number": s, "episode_number": e}
+              for n, s, e in ((0, 1, 1), (3, 2, 1))]  # fmt: skip
+    store.refresh_episodes(conn, sid, listed, ISO)
+    ctx = load_context(conn, unit_for(conn, TitleKey("tv", 901), 1), NOW)
+    there = {e.id for e in ctx.episodes}
+    # The filed one and the wanted one stay; the unwanted one with no file does not.
+    assert {ep[1, 1], ep[1, 2], ep[2, 2]} <= there and ep[1, 3] not in there
