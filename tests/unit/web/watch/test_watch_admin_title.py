@@ -25,8 +25,9 @@ GIB = 1024**3
 
 
 @pytest.fixture
-def library(conn):
-    insert_settings(conn, plex_libraries='["1"]')
+def library(conn, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    insert_settings(conn, plex_libraries='["1"]', eviction_mode="on")
     insert_media_item(
         conn, id="100", plex_rating_key="100", title="The Glasshouse", file_size_bytes=4 * GIB
     )
@@ -210,7 +211,6 @@ def test_a_movie_not_kept_is_reclaimable_only_when_its_disk_needs_room(admin):
 
 
 def _no_copy(conn, key: str, reason: str = "none_found", *, days_ago: int = 1) -> None:
-    insert_settings(conn, radarr_url="http://radarr", radarr_api_key="k")
     conn.execute(
         "INSERT INTO copy_checks (media_item_id, checked_at, found, reason) VALUES (?, ?, 0, ?)",
         (key, (datetime.now(UTC) - timedelta(days=days_ago)).isoformat(), reason),
@@ -254,6 +254,48 @@ def test_a_show_whose_latest_season_has_no_copy_is_not_evicted(admin, library):
         "label": "Not evicted",
         "sub": "no copy to download again",
     }
+
+
+@pytest.mark.parametrize(
+    ("in_the_way", "why"),
+    [
+        ("eviction off", "eviction is off"),
+        ("downloads off", "downloads are switched off"),
+        ("not moved in", "the library isn\u2019t brought in yet"),
+        ("shared", "another title uses its file"),
+    ],
+)
+def test_a_movie_eviction_could_not_take_is_not_called_reclaimable(
+    admin, library, monkeypatch, in_the_way, why
+):
+    if in_the_way == "eviction off":
+        library.execute("UPDATE settings SET value = 'off' WHERE key = 'eviction_mode'")
+    elif in_the_way == "downloads off":
+        monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
+    elif in_the_way == "not moved in":
+        insert_settings(library, radarr_url="http://radarr", radarr_api_key="k")
+    else:
+        _track(library, "100", "900")
+    library.commit()
+
+    assert _facts(admin, "movie-100")["cleanup"] == {"label": "Not evicted", "sub": why}
+
+
+def _track(conn, *keys: str) -> None:
+    """One file, tracked by each of the items *keys*."""
+    conn.execute(
+        'UPDATE media_items SET tracked_files = \'[{"path": "/films/a.mkv"}]\''
+        f" WHERE id IN ({','.join('?' * len(keys))})",
+        keys,
+    )
+
+
+@pytest.mark.parametrize(("season", "label"), [("502", "Not evicted"), ("501", "Reclaimable")])
+def test_a_show_is_held_by_a_shared_file_of_its_latest_season_alone(admin, library, season, label):
+    _track(library, season, "900")
+    library.commit()
+
+    assert _facts(admin, "show-500")["cleanup"]["label"] == label
 
 
 def test_a_kept_movie_is_never_evicted(admin, library):
