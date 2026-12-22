@@ -1,6 +1,7 @@
 // What the setup page's scripts need of a browser, over fake_dom.js: markup read into nodes, a
 // stand-in for MM.api, timers a test runs itself. `load(files, answers)` runs core/dom.js and the
-// named files of static/js in one window.
+// named files of static/js in one window; a function among the files is run in its turn, with the
+// window, to set up what the next file finds.
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -34,12 +35,16 @@ for (const name of ['hidden', 'disabled']) {
   });
 }
 Node.prototype.replaceChildren = function (...kids) { this.textContent = ''; this.append(...kids); };
+Object.defineProperty(Node.prototype, 'lastElementChild', { get() { return this.children[this.children.length - 1] || null; } });
+// Nothing is laid out here, so these have nothing to do.
+for (const name of ['select', 'scrollIntoView']) Node.prototype[name] = Node.prototype[name] || (() => {});
 
 /* answers: {'GET /api/…': value | (body) => value}; a value with `fail` is thrown as an APIError. */
 function load(files, answers = {}) {
   const doc = makeDocument();
   const calls = [];
   const timers = [];
+  const listeners = {};
   const call = (method) => (url, body) => {
     calls.push(body === undefined ? [method, url] : [method, url, body]);
     let answer = answers[method + ' ' + url];
@@ -55,7 +60,9 @@ function load(files, answers = {}) {
     requestAnimationFrame: (fn) => fn(),
     matchMedia: (query) => ({ matches: win.media[query] || false, addEventListener() {} }),
     media: { '(pointer: fine)': true },
-    addEventListener() {}, removeEventListener() {},
+    addEventListener: (type, fn) => { (listeners[type] = listeners[type] || []).push(fn); },
+    removeEventListener() {},
+    emit: (type, e) => (listeners[type] || []).forEach((fn) => fn(e || {})),
     MM: {
       api: {
         get: call('GET'), post: call('POST'), put: call('PUT'), delete: call('DELETE'),
@@ -67,6 +74,7 @@ function load(files, answers = {}) {
   win.window = win;
   vm.createContext(win);
   for (const file of ['core/dom.js', ...files]) {
+    if (typeof file === 'function') { file(win); continue; }
     vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), win, { filename: file });
   }
   // Runs the timers now waiting, as if their time had come.

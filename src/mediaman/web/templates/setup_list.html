@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% import "_password.html" as pw %}
+{# Nobody is signed in at the start, and no remote or Play on belongs over it. #}
+{% set signed_out_page = true %}
+
+{% block title %}Set up · mediaman{% endblock %}
+
+{# The parts' fields are Settings' own, which only app.css carries; watch.css has the posters. #}
+{% block head %}
+<link rel="stylesheet" href="/static/bundle/app.css?v={{ static_v }}">
+<link rel="stylesheet" href="/static/bundle/watch.css?v={{ static_v }}">
+<link rel="stylesheet" href="/static/css/_error.css?v={{ static_v }}">
+<link rel="stylesheet" href="/static/css/_password.css?v={{ static_v }}">
+<link rel="stylesheet" href="/static/css/_setup_parts.css?v={{ static_v }}">
+<link rel="stylesheet" href="/static/css/_setup_list.css?v={{ static_v }}">
+<script src="/static/bundle/setup.js?v={{ static_v }}" defer></script>
+{% endblock %}
+
+{% macro wordmark() %}<svg class="ico wordmark" viewBox="0 -735 4210 970" aria-hidden="true" focusable="false">{% include "_wordmark.html" %}</svg>{% endmacro %}
+
+{% block content %}
+{% include "settings/_logos.html" %}
+<div class="mm-sky" aria-hidden="true"><i></i><i></i></div>
+
+{# The code, the account and the refusals share one card (js/setup/door.js). #}
+<div class="fs-solo" id="fs-door" hidden>
+  <section class="login-card fs-card">
+    <div class="login-brand login-brand--drawn"><span role="img" aria-label="mediaman">{{ wordmark() }}</span></div>
+    <div class="setg-pg fs-door__in fs-swap"></div>
+  </section>
+</div>
+
+{# The list (js/setup/page.js). #}
+<div class="fs-setup" id="fs-list" hidden>
+  <div class="fs-setup__in">
+    <header class="fs-top"><span class="fs-top__w" role="img" aria-label="mediaman">{{ wordmark() }}</span><h1 class="fs-h" tabindex="-1"></h1><p class="fs-lead" role="status"></p></header>
+    <section class="login-card fs-panel fs-need" aria-label="What mediaman needs"></section>
+    <section class="login-card fs-panel fs-want" aria-label="Your first title" hidden><div class="fs-want__in setg-pg"></div></section>
+    <footer class="fs-end"><button type="button" class="btn btn--ghost btn--lg">Open mediaman</button></footer>
+  </div>
+</div>
+
+<template id="fs-account">
+  <form class="pwd pwd--auth" novalidate>
+    <h1 class="fs-h" tabindex="-1">Make your account</h1>
+    <p class="fs-lead">You’ll run mediaman with it. Others in the house can have their own later.</p>
+    <div class="pwd-in">
+      <div class="pwd-fld pwd-fld--user">
+        <label class="pwd-lbl" for="su-user">User name</label>
+        <div class="pwd-box"><input class="inp" type="text" id="su-user" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="64" aria-describedby="su-user-why" required></div>
+        {{ pw.why("su-user", "A user name is 3 characters or more.") }}
+      </div>
+      {{ pw.field("su-pass", "password", "new", "Password", "password", "new-password", "This password is on the common-password list.") }}
+      {{ pw.rules("su-pass") }}
+      {{ pw.aside("su-said") }}
+      <div class="pwd-btns"><button type="submit" class="btn btn--primary btn--lg">Create account</button></div>
+    </div>
+  </form>
+</template>
+{% endblock %}

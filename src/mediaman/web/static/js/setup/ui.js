@@ -23,8 +23,16 @@
  *     .state        GET /api/setup/state
  *     .downloading  GET /api/engine/downloading, null where there is none to ask
  *     .job          GET /api/setup/import, null until read; followed while a job runs
- *     reload()      → a Promise: reads all three again, then watchers hear of it
- *     done(name, note), finish()   what the page does when a part is connected, or it is left
+ *     libraries     GET /api/setup/libraries without counts, once Plex has libraries; {error} when
+ *                   it was refused, null until it answers
+ *     tmdb          the answer of the stored TMDB check, null until it answers
+ *     first         {phase, title} of the first title, or null. The title part sets it (phase:
+ *                   'waits', 'search', 'download', 'file', 'ready', 'none' or 'failed') and calls
+ *                   emit(); the heading follows it
+ *     reload()      → a Promise: reads all of it again, then watchers hear of it
+ *     emit()        tells the watchers that ctx changed
+ *     done(name, note), finish(to)   what the page does when a part is connected, or is left for
+ *                   the address `to` (the app by default)
  *
  *   MM.setup.ui: esc, num, say(err, words), icon(id), tile(name), mark(state), msg, field, copy,
  *     val(form, name), refuse(form, name, why), busy(button, words) → undo, text(el, words),
@@ -44,6 +52,7 @@
 
   var parts = {};
   setup.part = function (name, def) { parts[name] = def; };
+  setup.has = function (name) { return !!parts[name]; };
 
   function still() { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; }
   function fine() { return window.matchMedia('(pointer: fine)').matches; }
@@ -242,7 +251,7 @@
   setup.context = function (place) {
     var watchers = [], asked = 0, timer = 0;
     var ctx = {
-      place: place, state: null, downloading: null, job: null,
+      place: place, state: null, downloading: null, job: null, libraries: null, tmdb: null, first: null,
       done: function () {},
       finish: function () {},
       on: function (fn) {
@@ -267,10 +276,29 @@
           ctx.job = got[2];
           ctx.emit();
           follow();
+          if (ctx.state.admin) slow(turn);
           return ctx;
         });
       },
     };
+    /* What asks Plex and TMDB, which may be slow or away: the page is drawn without waiting. */
+    function slow(turn) {
+      function take(key, answer) {
+        if (turn !== asked) return;
+        ctx[key] = answer;
+        ctx.emit();
+      }
+      var plex = ctx.state.plex.state;
+      if (plex === 'ok' || plex === 'no_folders') {
+        MM.api.get('/api/setup/libraries').then(function (answer) { take('libraries', answer); },
+          function (err) { take('libraries', { error: err && err.error }); });
+      }
+      /* Asked until it has passed once: the server keeps a pass, never a failure. */
+      if (ctx.state.tmdb && !(ctx.tmdb && ctx.tmdb.ok)) {
+        MM.api.post('/api/settings/test/tmdb?auto=1').then(function (answer) { take('tmdb', answer); },
+          function (err) { take('tmdb', (err && err.data) || null); });
+      }
+    }
     function follow() {
       if (timer || !running(ctx.job)) return;
       timer = setTimeout(function () {

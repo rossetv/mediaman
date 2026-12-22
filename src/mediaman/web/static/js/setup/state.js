@@ -1,0 +1,190 @@
+/**
+ * setup/state.js — how far each part of setup is, from what the server says. No page and no
+ * request, so the setup page and the Settings Overview both ask it.
+ *
+ *   MM.setup.partsOf(state, downloading, job, more)
+ *     → {plex, tmdb, library, nzbget, indexer: {title, line, state, ok}, missing: [name]}
+ *     state: GET /api/setup/state (an admin's); downloading: GET /api/engine/downloading or null;
+ *     job: GET /api/setup/import or null; more: {libraries, tmdb}, the answers of GET
+ *     /api/setup/libraries and of the stored TMDB check, once they are in.
+ *     A part's state is '', 'now', 'bad' or 'ok'; ok says it counts as connected. missing holds what
+ *     still stands between this install and a first download, in the order it is needed.
+ *     nzbget and indexer are null with downloading switched off.
+ *   MM.setup.heading(parts, state, first) → [title, lead]; first: {phase, title} of the first title.
+ *   MM.setup.next(parts, state) → the part to open next, or null.
+ *   MM.setup.losses(parts, state, job) → what finishing now would really lose, a sentence each.
+ */
+(function () {
+  'use strict';
+
+  var MM = window.MM = window.MM || {};
+  var setup = MM.setup = MM.setup || {};
+
+  var ORDER = ['plex', 'tmdb', 'library', 'nzbget', 'indexer'];
+  var COUNTS = ['No', 'One', 'Two', 'Three', 'Four', 'Five'];
+  var APPS = { sonarr: 'Sonarr', radarr: 'Radarr' };
+
+  function num(n) { return Number(n || 0).toLocaleString('en-GB'); }
+  function many(n, one, more) { return num(n) + ' ' + (n === 1 ? one : more); }
+  function host(url) { return String(url || '').replace(/^\w+:\/\//, '').replace(/\/.*$/, ''); }
+
+  function part(title, line, state, ok) { return { title: title, line: line, state: state, ok: ok }; }
+
+  function plex(s, more) {
+    var saved = s.plex.state, read = more.libraries;
+    var title = (read && read.server) || 'Plex';
+    if (saved === 'none') return part('Plex', 'Your films and shows', '', false);
+    if (saved === 'no_libraries') return part(title, 'Choose its libraries', '', false);
+    if (saved === 'no_folders') return part(title, 'Check its libraries', '', false);
+    if (read && read.error === 'plex_unread') return part(title, 'Not answering at ' + host(s.plex.url), 'bad', true);
+    var on = ((read && read.libraries) || []).filter(function (l) { return l.on; });
+    var lost = on.filter(function (l) { return !l.seen; })[0];
+    var line = lost ? lost.name + ' has no folder yet'
+      : on.map(function (l) { return l.name; }).join(', ') || host(s.plex.url);
+    return part(title, line, 'ok', true);
+  }
+
+  function tmdb(s, more) {
+    if (!s.tmdb) return part('Titles and posters', 'From TMDB', '', false);
+    var check = more.tmdb;
+    if (check && check.ok === false) {
+      /* Only a refused token is not connected: TMDB not answering passes by itself. */
+      var refused = String(check.error || '').indexOf('auth_failed') === 0;
+      return part('Titles and posters', check.message || 'TMDB can’t be reached', 'bad', !refused);
+    }
+    return part('Titles and posters', 'From TMDB', 'ok', true);
+  }
+
+  function count(job) {
+    return job.total ? ', ' + num(job.done) + ' of ' + num(job.total) : '';
+  }
+
+  function library(s, job) {
+    var lib = s.library, j = job && job.job, elsewhere = job && job.elsewhere;
+    var ok = lib.state === 'arr' || lib.state === 'plex' || lib.state === 'empty';
+    if (elsewhere && elsewhere.state !== 'done' && elsewhere.state !== 'failed') {
+      return part('Your library', 'Being brought in from another sign-in', 'now', ok);
+    }
+    /* A scan only reads Plex's libraries; nothing is brought in by it. */
+    if (j && j.kind !== 'scan') {
+      var going = j.state === 'running' || j.state === 'applying';
+      if (going && j.kind === 'plex') {
+        return part('Your library', 'Reading it from Plex' + (j.total ? ', ' + num(j.done) + ' of ' + many(j.total, 'library', 'libraries') : ''), 'now', ok);
+      }
+      if (going) return part('Your library', (j.state === 'applying' ? 'Bringing it over' : 'Having a look') + count(j), 'now', ok);
+      if (j.state === 'ready') return part('Your library', 'Ready to bring over', 'bad', ok);
+      if (j.state === 'failed') return part('Your library', 'It stopped. Open it to carry on', 'bad', ok);
+    }
+    if (lib.state === 'ask') {
+      return lib.open ? part('Coming from Sonarr or Radarr?', 'Bring your library over', '', false)
+        : part('Your library', 'Not brought over', '', false);
+    }
+    if (lib.state === 'partly') return part('Your library', many(lib.came, 'title', 'titles') + ' came over', '', false);
+    if (lib.state === 'reading') {
+      return part('Your library', s.tmdb ? 'Still to be read from Plex' : 'Read from Plex once TMDB is connected', '', false);
+    }
+    if (lib.state === 'plex') return part('Your library', 'Read from Plex', 'ok', true);
+    if (lib.state === 'empty') return part('Your library', 'Nothing brought in', 'ok', true);
+    var from = (lib.apps || []).map(function (a) { return APPS[a] || a; }).join(' and ');
+    return part('Your library', 'Brought over' + (from ? ' from ' + from : ''), 'ok', true);
+  }
+
+  /* The problems that stop something now; a 'wait' one passes by itself and only adds its words. */
+  function problems(downloading, about, levels) {
+    return ((downloading && downloading.problems) || []).filter(function (p) {
+      return about.indexOf(p.about) > -1 && levels.indexOf(p.level) > -1;
+    });
+  }
+
+  /* With nothing read of downloading, the state's own list of gaps is all there is to go on. */
+  function unread(s, gap) { return (s.progress.missing || []).indexOf(gap) < 0; }
+
+  function nzbget(s, downloading) {
+    if (!downloading) {
+      var there = unread(s, 'client');
+      return part('Downloads', 'Through NZBGet', there ? 'ok' : '', there);
+    }
+    var saved = !!downloading.nzbget;
+    var about = ['nzbget', 'library', 'folder'];
+    var bad = problems(downloading, about, ['setup', 'stop']);
+    if (!saved) return part('Downloads', 'Through NZBGet', '', false);
+    if (bad.length) {
+      var code = bad[0].code;
+      /* Folders come from Plex's libraries: NZBGet has nothing to put right yet. */
+      if (bad.every(function (p) { return p.code === 'no_folders'; })) return part('Downloads', 'Waiting for Plex’s folders', '', false);
+      return part('Downloads', code === 'nzbget_no_news' ? 'NZBGet has no news server yet'
+        : code === 'nzbget_down' || code === 'nzbget_never' ? 'NZBGet isn’t answering' : 'NZBGet needs a little more', 'bad', false);
+    }
+    var waits = problems(downloading, about, ['wait'])[0];
+    return part('Downloads', waits ? waits.text : 'Through NZBGet', 'ok', true);
+  }
+
+  function indexer(s, downloading) {
+    if (!downloading) {
+      var there = unread(s, 'indexer');
+      return part('Somewhere to search', 'An indexer finds the files', there ? 'ok' : '', there);
+    }
+    var list = downloading.indexers || [];
+    if (!list.length) return part('Somewhere to search', 'An indexer finds the files', '', false);
+    var stop = problems(downloading, ['indexer'], ['setup', 'stop'])[0];
+    if (stop) return part('Somewhere to search', stop.text, 'bad', false);
+    var waits = problems(downloading, ['indexer'], ['wait'])[0];
+    var names = list.length > 2 ? many(list.length, 'indexer', 'indexers') : list.map(function (x) { return x.name; }).join(' and ');
+    return part('Somewhere to search', waits ? waits.text : names, 'ok', true);
+  }
+
+  setup.partsOf = function (s, downloading, job, more) {
+    more = more || {};
+    var off = s.mode === 'off';
+    var parts = {
+      plex: plex(s, more),
+      tmdb: tmdb(s, more),
+      library: library(s, job),
+      nzbget: off ? null : nzbget(s, downloading),
+      indexer: off ? null : indexer(s, downloading),
+    };
+    parts.missing = ['plex', 'tmdb', 'nzbget', 'indexer'].filter(function (name) {
+      /* On trial nothing is downloaded, so no downloader is wanted. */
+      if (name === 'nzbget' && s.mode === 'shadow') return false;
+      return parts[name] && !parts[name].ok;
+    });
+    return parts;
+  };
+
+  setup.heading = function (parts, s, first) {
+    var n = parts.missing.length, phase = first && first.phase;
+    if (n) return [(COUNTS[n] || n) + (n === 1 ? ' thing' : ' things') + ' to connect', 'Then you can ask for any film or show.'];
+    if (s.mode === 'off') return ['You can watch what you have', 'Downloading is switched off.'];
+    if (s.mode === 'shadow') return ['Everything is connected', 'On trial: mediaman searches but downloads nothing.'];
+    if (phase === 'ready') return ['Everything works', first.title + ' is in your library.'];
+    if (phase === 'none') return ['Not found yet', 'Another title may be quicker.'];
+    if (phase === 'failed') return ['One thing to fix', 'Everything is connected, but the first download failed.'];
+    if (phase) return ['On its way', 'You don’t have to wait here.'];
+    return ['Everything is connected', s.kinds && s.kinds.length ? 'Your first title shows that it works.' : 'Open mediaman when you like.'];
+  };
+
+  setup.next = function (parts, s) {
+    return ORDER.filter(function (name) {
+      if (name !== 'library') return parts.missing.indexOf(name) > -1;
+      var lib = parts.library;
+      return lib.state !== 'now' && parts.tmdb.ok && (lib.state === 'bad' || (s.library.state === 'ask' && s.library.open));
+    })[0] || null;
+  };
+
+  setup.losses = function (parts, s, job) {
+    var lines = [], m = parts.missing;
+    var downloads = [['nzbget', 'NZBGet'], ['indexer', 'an indexer']].filter(function (x) { return m.indexOf(x[0]) > -1; });
+    if (m.indexOf('plex') > -1) lines.push('mediaman has nothing to play until Plex is connected.');
+    if (m.indexOf('tmdb') > -1) lines.push('Nothing new can be asked for until TMDB is connected.');
+    else if (downloads.length) {
+      lines.push('Nothing can be downloaded until ' + downloads.map(function (x) { return x[1]; }).join(' and ') +
+        (downloads.length > 1 ? ' are' : ' is') + ' connected. Settings keeps the list.');
+    }
+    /* Their saved settings keep the move open afterwards, and an app already brought in is in. */
+    if (s.library.open && !(s.library.apps || []).length && !s.old) {
+      lines.push('Bringing your library over from Sonarr and Radarr is only possible before you finish.');
+    }
+    if (job && job.job && job.job.state === 'ready') lines.push('What you looked at to bring over is dropped.');
+    return lines;
+  };
+})();
