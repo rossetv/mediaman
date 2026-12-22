@@ -22,6 +22,7 @@ from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.migrate import rekey
+from tests.helpers.factories import insert_settings
 
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
 FILM = TitleKey("movie", 501)
@@ -470,7 +471,7 @@ def test_health_names_why_the_rows_kept_by_arr_ids_are_not_yet_moved(conn):
         " 'radarr', 4, 'downloading', 'D1', ?, ?)",
         (NOW.isoformat(), NOW.isoformat()),
     )
-    conn.commit()
+    insert_settings(conn, radarr_url="http://radarr", radarr_api_key="k")
     engine = _on(conn, _Client())
     assert any("Example Film" in p for p in engine.health().problems)
 
@@ -480,3 +481,16 @@ def test_health_names_why_the_rows_kept_by_arr_ids_are_not_yet_moved(conn):
     conn.commit()
 
     assert not any("Sonarr and Radarr" in p for p in engine.health().problems)
+
+
+def test_carry_over_moves_the_rows_kept_by_arr_ids_without_waiting_for_a_start(conn):
+    conn.execute(
+        "INSERT INTO pending_unmonitors (audit_id, radarr_id, sonarr_id) VALUES (1, 4, NULL)"
+    )
+    conn.commit()
+    engine = _on(conn, _Client())
+
+    engine.carry_over()
+
+    done = "SELECT 1 FROM engine_meta WHERE key = ?"
+    assert conn.execute(done, (rekey.REKEYED_KEY,)).fetchone()

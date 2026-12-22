@@ -41,6 +41,7 @@ from mediaman.domain.ai.models import current_model
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.auth.reauth import has_recent_reauth
+from mediaman.domain.engine import current
 from mediaman.domain.engine.current import DOWNLOADS_OFF
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library.metadata.build import build_plex_from_db
@@ -399,6 +400,7 @@ def api_forget_arrs(
             ip=get_client_ip(request),
             detail={"removed": list(ARR_SETTING_KEYS)},
         )
+    current.carry_over()
     return respond_ok()
 
 

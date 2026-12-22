@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.reauth import grant_recent_reauth, revoke_reauth
 from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.engine import current
 from mediaman.domain.engine.importing import disks
 from mediaman.domain.engine.migrate import service
 from mediaman.domain.setup import adopt_run
@@ -798,6 +799,8 @@ def test_an_install_still_on_the_apps_can_move_in_after_setup_has_finished(
 ):
     monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 1})
     monkeypatch.setattr(service, "apply", lambda *a, **_: {"series": 1})
+    carried = []
+    monkeypatch.setattr(current, "carry_over", lambda: carried.append(True))
     _finish_setup(conn)
     insert_settings(conn, sonarr_url="http://sonarr", sonarr_api_key="k")
     client = client_for()
@@ -807,6 +810,8 @@ def test_an_install_still_on_the_apps_can_move_in_after_setup_has_finished(
     applied = client.post(f"/api/setup/import/{job_id}/apply")
 
     assert applied.status_code == 202
+    _until(_job(job_id), "done")
+    assert carried == [True]
     assert client.post("/api/setup/import/empty").json()["error"] == "setup_done"
 
 

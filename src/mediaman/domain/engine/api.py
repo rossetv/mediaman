@@ -518,6 +518,12 @@ class Engine(Protocol):
         """
         ...
 
+    def carry_over(self) -> None:
+        """Move the rows mediaman keyed by Sonarr and Radarr ids over to the engine's, as a
+        start does, once what held it back may be gone: an import, or their settings removed.
+        Changes nothing where they are moved already or cannot be yet."""
+        ...
+
     def cancel(self, ref: str) -> None:
         """Stop this download. What it was for stays wanted, and its release may be fetched
         again by a later search. To stop for good, use ``set_wanted(False)``. Raises ``UnknownDownload`` and ``AlreadyImporting``."""

@@ -16,6 +16,7 @@ import pytest
 import requests
 from fastapi.responses import JSONResponse
 
+from mediaman.domain.engine import current
 from mediaman.platform.crypto import encrypt_value
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.rate_limit.instances import (
@@ -2107,8 +2108,10 @@ class TestAiBudget:
 
 @pytest.mark.parametrize(("reauthed", "status", "left"), [(False, 403, 2), (True, 200, 0)])
 def test_the_saved_apps_are_removed_only_with_a_recent_password(
-    app_factory, authed_client, conn, reauthed, status, left
+    app_factory, authed_client, conn, monkeypatch, reauthed, status, left
 ):
+    carried = []
+    monkeypatch.setattr(current, "carry_over", lambda: carried.append(True))
     insert_settings(conn, radarr_url="http://radarr", radarr_api_key="k")
     client = _client(app_factory, authed_client, conn, with_reauth=reauthed)
 
@@ -2117,3 +2120,4 @@ def test_the_saved_apps_are_removed_only_with_a_recent_password(
     assert resp.status_code == status
     rows = conn.execute("SELECT COUNT(*) FROM settings WHERE key LIKE 'radarr%'").fetchone()
     assert rows[0] == left
+    assert bool(carried) is reauthed

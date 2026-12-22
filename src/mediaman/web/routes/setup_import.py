@@ -34,6 +34,7 @@ from starlette.responses import Response
 from mediaman.domain.auth._token_hashing import hash_token
 from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.auth.reauth import has_recent_reauth
+from mediaman.domain.engine import current
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library.metadata.build import build_plex_from_db
 from mediaman.domain.setup.progress import read_progress
@@ -260,6 +261,7 @@ def _run_arr(job: _Job, db_path: str, secret_key: str) -> None:
             )
             # apply wrote the audit entry for the whole import.
             _mark(conn, secret_key, "arr")
+            current.carry_over()
         finally:
             conn.close()
         job.state = "done"

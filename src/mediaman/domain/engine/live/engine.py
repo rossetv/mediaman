@@ -298,6 +298,11 @@ class LiveEngine:
 
     # --- Downloads ----------------------------------------------------------------
 
+    def carry_over(self) -> None:
+        actions.rekey_at_switch_on(
+            self._conn(), now=self._clock(), client=self._client(), mapper=self._parts.mapper
+        )
+
     def cancel(self, ref: str) -> None:
         actions.cancel(
             self._conn(),

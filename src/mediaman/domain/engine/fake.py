@@ -501,6 +501,9 @@ class FakeEngine:
             raise GrabRefused("a download already covers it")
         return self._start(offered, replace_existing=replace_existing)
 
+    def carry_over(self) -> None:
+        """The fake keeps no row by another app's id."""
+
     def cancel(self, ref: str) -> None:
         grab = self._stoppable(ref)
         del self._grabs[ref]
