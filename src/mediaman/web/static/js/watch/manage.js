@@ -257,9 +257,14 @@
     list.id = 'mg-eps-' + s.number;
     more.setAttribute('aria-controls', list.id);
     list.hidden = !opened;
-    s.episodes.forEach(function (e) { list.appendChild(episodeRow(s, e)); });
+    // A long show has a thousand episodes: the rows of a season are made when it is opened.
+    function fill() {
+      if (!list.firstChild) s.episodes.forEach(function (e) { list.appendChild(episodeRow(s, e)); });
+    }
+    if (opened) fill();
     more.addEventListener('click', function () {
       view.open[s.number] = list.hidden;
+      if (list.hidden) fill();
       list.hidden = !list.hidden;
       more.setAttribute('aria-expanded', list.hidden ? 'false' : 'true');
     });
@@ -363,7 +368,9 @@
     }).catch(function (err) {
       if (view !== v) return;
       tell((err && err.message) || 'Couldn’t save that. Try again.', 'error');
-      draw(v.data);
+      // A refusal for a stale state (409) means the page is out of date: read it afresh.
+      if (err && err.status === 409) read();
+      else draw(v.data);
     }).then(function () {
       v.busy = false;
       frame().querySelector('.keep-dialog').removeAttribute('aria-busy');

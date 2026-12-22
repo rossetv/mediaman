@@ -36,7 +36,7 @@ def test_the_dialog_shows_the_seasons_files_and_blocked_releases_it_reads() -> N
     assert (one["sub"], one["on"], one["episodes"]) == (
         "1 of 2 downloaded",
         "true",
-        {"hidden": True, "states": ["WEBDL-1080p", "Missing"]},
+        {"hidden": True, "states": []},
     )
     # A season deleted to free space has no switch, only the way to want it again.
     assert (two["sub"], two["on"], two["buttons"]) == (
@@ -60,10 +60,23 @@ def test_an_episode_s_switch_sends_that_episode_and_the_list_stays_open_with_its
 
 def test_a_refused_change_says_why_and_shows_what_was_there() -> None:
     out = _run("refused")
-    assert out["toasts"] == [["That season was deleted to free space.", "error"]]
+    assert out["toasts"] == [["Couldn’t save that.", "error"]]
     assert out["shown"]["seasons"][0]["on"] == "true"
+    assert out["gets"] == 1
     # The switch can be pressed again.
     assert out["held"] is None
+
+
+def test_a_change_refused_as_out_of_date_reads_the_title_again() -> None:
+    out = _run("outOfDate")
+    assert out["toasts"] == [["That season was deleted to free space.", "error"]]
+    assert out["gets"] == 2
+    assert out["shown"]["seasons"][0]["on"] == "false"
+
+
+def test_the_episodes_of_a_season_are_made_only_when_it_is_opened() -> None:
+    out = _run("longShow")
+    assert (out["closed"], out["opened"], out["reopened"]) == (0, 1200, 1200)
 
 
 def test_a_change_waits_for_the_one_before_it() -> None:

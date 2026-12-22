@@ -28,7 +28,8 @@ const SHOW = {
   ],
 };
 
-/* *get*: what reading the title answers, or {status, message} for a refusal.
+/* *get*: what reading the title answers, or {status, message} for a refusal; a list answers in
+   turn and then keeps giving its last.
    *post*: what each write answers, in turn, or {status, message} for a refusal. */
 function page({ get = SHOW, posts = [], frame = true } = {}) {
   const doc = makeDocument();
@@ -43,6 +44,7 @@ function page({ get = SHOW, posts = [], frame = true } = {}) {
           ['button', { 'data-mg': 'search' }, 'Search now'],
           ['button', { 'data-action': 'close-manage' }, 'Close']]]]));
   }
+  const reads = Array.isArray(get) ? get.slice() : [get];
   const seen = { gets: [], posts: [], toasts: [], opened: 0 };
   const refuse = (r) => Object.assign(new Error(r.message || 'refused'), r);
   const ctx = {
@@ -50,7 +52,11 @@ function page({ get = SHOW, posts = [], frame = true } = {}) {
     setTimeout: (fn) => { fn(); return 1; },
     MM: {
       api: {
-        get(url) { seen.gets.push(url); return get.status ? Promise.reject(refuse(get)) : Promise.resolve(get); },
+        get(url) {
+          seen.gets.push(url);
+          const answer = reads.length > 1 ? reads.shift() : reads[0];
+          return answer.status ? Promise.reject(refuse(answer)) : Promise.resolve(answer);
+        },
         post(url, body) {
           seen.posts.push([url, body]);
           const answer = posts.length ? posts.shift() : SHOW;
@@ -123,10 +129,31 @@ const scenarios = {
     return { posts: p.seen.posts, shown: p.read() };
   },
   async refused() {
-    const p = page({ posts: [{ status: 409, message: 'That season was deleted to free space.' }] });
+    const p = page({ posts: [{ status: 500, message: 'Couldn’t save that.' }] });
     await p.open();
     await p.press('season-1');
-    return { toasts: p.seen.toasts, shown: p.read(), held: p.byKey('season-1').getAttribute('aria-disabled') };
+    return { toasts: p.seen.toasts, shown: p.read(), gets: p.seen.gets.length, held: p.byKey('season-1').getAttribute('aria-disabled') };
+  },
+  async outOfDate() {
+    const now = JSON.parse(JSON.stringify(SHOW));
+    now.seasons[0].wanted = false;
+    const p = page({ get: [SHOW, now], posts: [{ status: 409, message: 'That season was deleted to free space.' }] });
+    await p.open();
+    await p.press('season-1');
+    return { toasts: p.seen.toasts, shown: p.read(), gets: p.seen.gets.length };
+  },
+  async longShow() {
+    const long = JSON.parse(JSON.stringify(SHOW));
+    long.seasons[0].episodes = Array.from({ length: 1200 }, (_, i) => (
+      { number: i + 1, title: 'Part ' + (i + 1), air_date: '2026-02-01', wanted: true, has_file: false, quality: '' }));
+    const p = page({ get: long });
+    await p.open();
+    const closed = p.q('.mg__eps .mg__ep').length;
+    await p.press('eps-1');
+    const opened = p.q('.mg__eps .mg__ep').length;
+    await p.press('eps-1');
+    await p.press('eps-1');
+    return { closed, opened, reopened: p.q('.mg__eps .mg__ep').length, shown: p.read() };
   },
   async oneAtATime() {
     let release;
