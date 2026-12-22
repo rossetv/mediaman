@@ -83,6 +83,7 @@ from mediaman.domain.engine.indexers.search import (
 )
 from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.release.quality import UNKNOWN
+from mediaman.domain.engine.search import turned_down
 from mediaman.domain.engine.search.context import (
     NoProfile,
     aired_ids,
@@ -343,6 +344,7 @@ class SearchRunner:
             now=now,
         )
         self._record(conn, job["id"], verdicts, ranked, now)
+        turned_down.note(conn, verdicts, ctx, now)
         if not verdicts:
             return "none_found"
         if not ranked:
