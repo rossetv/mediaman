@@ -6,8 +6,10 @@ what the part it is named for would connect, and leaves setup unfinished.
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from tests.e2e.watch import library as lib
@@ -33,6 +35,20 @@ def _no_libraries(conn: sqlite3.Connection) -> None:
     _forget(conn, "plex_libraries")
 
 
+def _folders(conn: sqlite3.Connection) -> None:
+    """Give each of the stand-in Plex's libraries a folder that is there: it lists none, and a
+    library with no folder keeps the page at Plex."""
+    from mediaman.domain.setup import adopt_run
+
+    choices = []
+    for library, (_, kind, _) in lib.LIBRARIES.items():
+        folder = Path(os.environ["MEDIAMAN_DATA_DIR"]) / "setup-media" / kind
+        folder.mkdir(parents=True, exist_ok=True)
+        choices.append({"plex_library": library, "kind": kind, "folder": str(folder)})
+    conn.commit()
+    adopt_run.prepare(conn, choices)
+
+
 def _new(conn: sqlite3.Connection, secret_key: str) -> None:
     """Nothing connected: the Plex part signs in."""
     _unfinished(conn)
@@ -41,14 +57,22 @@ def _new(conn: sqlite3.Connection, secret_key: str) -> None:
 
 
 def _libraries(conn: sqlite3.Connection, secret_key: str) -> None:
-    """Plex connected and no library chosen. The stand-in's Plex lists no folders, so each
-    library asks where its folder is."""
+    """Plex connected and no library chosen yet, each with its folder filled in."""
     _unfinished(conn)
     _no_libraries(conn)
+    _folders(conn)
+
+
+def _library(conn: sqlite3.Connection, secret_key: str) -> None:
+    """Plex and TMDB connected: the library part asks about Sonarr and Radarr, whose stand-ins
+    answer any key at lib-sonarr.test:8989 and lib-radarr.test:7878."""
+    _unfinished(conn)
+    _folders(conn)
 
 
 def _tmdb(conn: sqlite3.Connection, secret_key: str) -> None:
     _unfinished(conn)
+    _folders(conn)
     _forget(conn, "tmdb_read_token")
 
 
@@ -56,7 +80,7 @@ def _saved_apps(conn: sqlite3.Connection, secret_key: str) -> None:
     """Sonarr's and Radarr's addresses and keys saved by an earlier version, neither brought in."""
     from mediaman.platform.crypto import encrypt_value
 
-    _unfinished(conn)
+    _library(conn, secret_key)
     for app, port in (("sonarr", 8989), ("radarr", 7878)):
         conn.execute(
             "INSERT OR REPLACE INTO settings (key, value, encrypted, updated_at)"
@@ -76,9 +100,7 @@ STATES: dict[str, Callable[[sqlite3.Connection, str], None]] = {
     "setup_new": _new,
     "setup_libraries": _libraries,
     "setup_tmdb": _tmdb,
-    # Plex and TMDB connected: the library part asks about Sonarr and Radarr, whose stand-ins
-    # answer any key at lib-sonarr.test:8989 and lib-radarr.test:7878.
-    "setup_library": lambda conn, secret_key: _unfinished(conn),
+    "setup_library": _library,
     "setup_saved_apps": _saved_apps,
 }
 
