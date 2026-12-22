@@ -22,8 +22,12 @@ The map is remembered, and a later run that reads the apps must give the same.
 ``--undo-rekey`` turns the rows the engine carried over to its own ids at its first start
 switched on back to Sonarr's and Radarr's, for a rollback to the apps without restoring the
 database, and lets ``--refresh`` run again before the next switch; ``--apply`` needs the
-engine not switched on. Each is a dry run without ``--apply``. A title that could not be
-adopted or refreshed makes an applied run exit 1.
+engine not switched on. Each is a dry run without ``--apply``.
+
+Exit status: 0 when done, or for a dry run; 1 on bad input or a failure, an applied run
+included when a title could not be adopted or refreshed for a reason that can be fixed;
+2 for a command line argparse cannot read; 3 when applied and the only titles left out are
+ones that can never be adopted, such as one with no TMDB id: the rest is in.
 """
 
 from __future__ import annotations
@@ -71,6 +75,14 @@ from mediaman.shared.audit import security_event_or_raise
 
 _KEY_ENV = {"Sonarr": "MEDIAMAN_MIGRATE_SONARR_KEY", "Radarr": "MEDIAMAN_MIGRATE_RADARR_KEY"}
 _TITLE_KINDS = ("series", "movie", "series refreshed", "movie refreshed")
+# Distinct from argparse's 2, so a script can tell it from a command line nothing ran for.
+_EXIT_LEFT_OUT = 3
+_EXIT_STATUS = (
+    "exit status: 0 done, or a dry run; 1 bad input or a failure, an applied run included"
+    " when a title could not be adopted or refreshed for a reason that can be fixed; 2 a"
+    " command line that cannot be read; 3 applied, and the only titles left out can never"
+    " be adopted (no TMDB id, or another title the apps list holds it): the rest is in"
+)
 
 
 def _fail(message: str) -> NoReturn:
@@ -190,6 +202,14 @@ def _undo_rekey(db_path: Path, *, apply: bool) -> None:
             f"{len(done.retried)} swaps the engine was downloading for are tried again through"
             f" Sonarr or Radarr: {', '.join(done.retried)}."
         )
+    if done.downloads:
+        print(
+            "The engine's own downloads for them are still going. Cancel each in NZBGet, or in"
+            " the engine's downloads, before switching the engine on again, which would import"
+            " it as well:"
+        )
+        for line in done.downloads:
+            print(f"  {line}")
     if done.switch_cleared:
         print(
             "The engine no longer counts as switched on: --refresh may run before the next switch."
@@ -205,12 +225,14 @@ def _undo_rekey(db_path: Path, *, apply: bool) -> None:
 
 
 def migrate_arr_cli() -> None:
-    """CLI entry point. Exits 1 on bad input or any failure, saying what was kept."""
+    """CLI entry point. Exits 1 on bad input or any failure, saying what was kept, and 3
+    when applied with only titles left out that can never be adopted."""
     parser = argparse.ArgumentParser(
         description=(
             "Copy a Sonarr and Radarr library into mediaman. Without --apply it only "
             "reports what would be done and changes nothing. It may run with the engine on."
-        )
+        ),
+        epilog=_EXIT_STATUS,
     )
     parser.add_argument("--sonarr-url", help="Sonarr's address, e.g. http://sonarr:8989")
     parser.add_argument("--radarr-url", help="Radarr's address, e.g. http://radarr:7878")
@@ -324,11 +346,19 @@ def migrate_arr_cli() -> None:
     if not args.apply:
         print("Dry run: nothing was changed. Run again with --apply.")
         return
-    failed = sum(report.count(kind, "unresolved") for kind in _TITLE_KINDS)
+    left_out = sum(report.count(kind, "left out") for kind in _TITLE_KINDS)
+    failed = sum(report.count(kind, "unresolved") for kind in _TITLE_KINDS) - left_out
     if failed:
         titles = "1 title" if failed == 1 else f"{failed} titles"
         _fail(
             f"applied, but {titles} could not be adopted or refreshed; each is listed above"
             " with why. The rest is in. Fix them and run it again."
         )
+    if left_out:
+        titles = "1 title" if left_out == 1 else f"{left_out} titles"
+        print(
+            f"Applied. {titles} left out can never be adopted, each listed above with why;"
+            " nothing is needed from you. The rest is in."
+        )
+        sys.exit(_EXIT_LEFT_OUT)
     print("Applied.")

@@ -787,6 +787,41 @@ def test_undo_rekey_turns_the_rows_back_to_arr_ids(data_dir, monkeypatch, capsys
     assert "sec:migrate.rekey_undone" in _audit_actions(data_dir)
 
 
+def test_undo_rekey_lists_the_engine_downloads_to_cancel_in_the_download_client(
+    data_dir, monkeypatch, capsys
+):
+    conn = init_db(str(data_dir / "mediaman.db"))
+    film = store.add_movie(conn, tmdb_id=60001, title="Example Film", now="2026-01-01T00:00:00Z")
+    conn.execute(
+        "INSERT INTO admin_users (username, password_hash, created_at) VALUES ('admin', 'x', 'x')"
+    )
+    conn.execute(
+        "INSERT INTO engine_grabs (tracking_id, kind, title_id, release_title, origin,"
+        " state_since, created_at, updated_at, client_job_id) VALUES ('trk-1', 'movie', ?,"
+        " 'Example.Film.2020.1080p', 'press', 'x', 'x', 'x', '42')",
+        (film,),
+    )
+    conn.execute(
+        "INSERT INTO title_swaps (rating_key, username, name, media_id, service, arr_id, step,"
+        " download_id, pressed_at, updated_at)"
+        " VALUES ('rk', 'admin', 'Example Film', 'm', 'radarr', ?, 'downloading', 'trk-1',"
+        " 'x', 'x')",
+        (film,),
+    )
+    conn.execute("INSERT INTO engine_meta (key, value) VALUES ('arr_rekeyed_at', 'x')")
+    conn.commit()
+    conn.close()
+    before = _digest(data_dir)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
+    _env(monkeypatch, data_dir, "--undo-rekey")
+
+    migrate_arr.migrate_arr_cli()
+
+    out = capsys.readouterr().out
+    assert "NZBGet" in out and "Example.Film.2020.1080p" in out and "42" in out
+    assert _digest(data_dir) == before
+
+
 def _digest(data_dir) -> list:
     conn = sqlite3.connect(str(data_dir / "mediaman.db"))
     try:
@@ -864,6 +899,28 @@ def test_an_applied_run_with_a_title_not_adopted_exits_1_saying_so(
         "engine_series": 1,
         "engine_movies": 1,
     }
+
+
+@pytest.mark.parametrize("also_failed", [False, True], ids=["only-left-out", "and-a-failure"])
+def test_an_applied_run_leaving_out_only_titles_that_can_never_be_adopted_exits_3(
+    data_dir, monkeypatch, tmp_path, capsys, also_failed
+):
+    for name in ("tv", "movies"):
+        (tmp_path / name).mkdir()
+    data = _arr_library(tmp_path)
+    # A show with neither id can never be adopted; one with a TVDB id waits for a token.
+    data["sonarr_series"][1]["tvdbId"] = None
+    if also_failed:
+        data["sonarr_series"].append({**data["sonarr_series"][1], "id": 13, "tvdbId": 70003})
+    _real_run(monkeypatch, data_dir, data, "--apply")
+
+    with pytest.raises(SystemExit) as stopped:
+        migrate_arr.migrate_arr_cli()
+
+    said = capsys.readouterr()
+    assert stopped.value.code == (1 if also_failed else 3)
+    assert ("The rest is in." in said.out) is not also_failed
+    assert _counts(data_dir, "engine_series")["engine_series"] == 1
 
 
 def test_undo_rekey_may_be_tried_while_the_engine_is_on_and_changes_nothing(

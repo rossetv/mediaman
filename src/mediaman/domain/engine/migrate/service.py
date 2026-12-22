@@ -573,8 +573,8 @@ class _SummaryReport(MigrationReport):
         self.title: Mapping[str, Any] = {}
         self.skipped_titles: list[dict[str, str]] = []
 
-    def unresolved(self, kind: str, line: str) -> None:
-        super().unresolved(kind, line)
+    def unresolved(self, kind: str, line: str, *, left_out: bool = False) -> None:
+        super().unresolved(kind, line, left_out=left_out)
         if kind in _TITLE_KINDS and len(self.skipped_titles) < SUMMARY_LIMIT:
             self.skipped_titles.append(_title_and_reason(line, self.title))
 

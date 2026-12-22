@@ -24,7 +24,9 @@ and listed in what comes back.
 arrs, clears the mark so that the next start switched on carries them over again, and lets
 the library be refreshed from the arrs before then. A swap the engine was downloading for
 is put back to be tried again, through the arr: with the engine off nothing would follow
-that download, and the engine keeps the old file until the new one is in. An engine id the
+that download, and the engine keeps the old file until the new one is in. The engine's
+download itself goes on in the download client, so each one still going is listed for
+someone to cancel there before the engine is switched on again, which would import it. An engine id the
 map lacks (a title the engine added itself) is negated and listed. The titles evicted for booked deletions stay evicted: the arrs have
 their own record of those.
 
@@ -53,6 +55,8 @@ REKEYED_KEY = "arr_rekeyed_at"
 # Swap steps not over, and those of them that have sent a download.
 _SWAP_NOT_OVER = ("looking", "downloading", "replacing", "waiting", "retry")
 _SWAP_SENT = ("downloading", "replacing")
+# The engine grab states a download is over in.
+_GRAB_OVER = ("imported", "failed", "cancelled")
 # How many swaps a refusal names before it counts the rest.
 _NAMED = 3
 # A swap's reason once the engine's download for it is let go, as the swaps word a retry.
@@ -156,13 +160,15 @@ class Unkeyed:
     none was changed; else each table's row count, and each engine id the map lacked.
     *switch_cleared* when the engine no longer counts as ever switched on, so the library
     may be refreshed from the arrs again. *retried* names the swaps the engine was
-    downloading for, put back to be tried again."""
+    downloading for, put back to be tried again; *downloads* names each of their engine
+    downloads still going, as ``swap: release (download client job id)``."""
 
     not_rekeyed: bool = False
     rows: dict[str, int] = field(default_factory=dict)
     unmatched: list[str] = field(default_factory=list)
     switch_cleared: bool = False
     retried: list[str] = field(default_factory=list)
+    downloads: list[str] = field(default_factory=list)
 
 
 ENGINE_ON = "the engine is switched on; set MEDIAMAN_ENGINE to shadow or off and restart first"
@@ -189,6 +195,7 @@ def undo_rekey(conn: sqlite3.Connection, *, refuse_on: bool = True) -> Unkeyed:
             done.not_rekeyed = True
             return done
         done.retried = _holding(conn)
+        done.downloads = _engine_downloads(conn)
         conn.execute(
             "UPDATE title_swaps SET step = 'retry', reason = ?, release = NULL,"
             f" download_id = NULL, grabbed_at = NULL, command_id = NULL WHERE {_HOLDING}",
@@ -198,6 +205,21 @@ def undo_rekey(conn: sqlite3.Connection, *, refuse_on: bool = True) -> Unkeyed:
         done.rows["title_swaps"] = _unkey_title_swaps(conn, done.unmatched)
         conn.execute("DELETE FROM engine_meta WHERE key = ?", (REKEYED_KEY,))
     return done
+
+
+def _engine_downloads(conn: sqlite3.Connection) -> list[str]:
+    """The engine downloads still going for the swaps that hold one, each as ``swap:
+    release``, with the download client's job id where it has one."""
+    return [
+        f"{name}: {release}" + (f" (download client job {job})" if job else "")
+        for name, release, job in conn.execute(
+            "SELECT s.name, g.release_title, g.client_job_id"
+            f" FROM (SELECT name, download_id FROM title_swaps WHERE {_HOLDING}) s"
+            " JOIN engine_grabs g ON g.tracking_id = s.download_id"
+            f" WHERE g.state NOT IN ({', '.join('?' * len(_GRAB_OVER))}) ORDER BY s.name, g.id",
+            (*_SWAP_NOT_OVER, *_SWAP_SENT, *_GRAB_OVER),
+        )
+    ]
 
 
 def _arr_id(

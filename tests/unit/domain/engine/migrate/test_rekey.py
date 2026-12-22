@@ -322,6 +322,30 @@ def test_a_swap_the_engine_was_downloading_for_is_tried_again_through_the_arr(
     assert done.retried == ["Film A"]
 
 
+def test_the_undo_names_each_engine_download_still_going_for_a_swap_it_lets_go(
+    conn, ids, monkeypatch
+):
+    films, *_ = ids
+    rekey(conn, now=NOW)
+    going = _grab_of(conn, films[0])
+    conn.execute("UPDATE engine_grabs SET client_job_id = '42' WHERE id = ?", (going,))
+    conn.commit()
+    over = _grab_of(conn, films[1])
+    conn.execute("UPDATE engine_grabs SET state = 'cancelled' WHERE id = ?", (over,))
+    conn.commit()
+    _swap(conn, "rk-1", "radarr", films[0], step="downloading", download_id=f"trk-{films[0]}",
+          name="Film A")  # fmt: skip
+    _swap(conn, "rk-2", "radarr", films[1], step="downloading", download_id=f"trk-{films[1]}",
+          name="Film B")  # fmt: skip
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
+
+    done = undo_rekey(conn)
+
+    assert len(done.downloads) == 1
+    assert all(fact in done.downloads[0] for fact in ("Film A", "Film.2020.1080p", "42"))
+    assert sorted(done.retried) == ["Film A", "Film B"]
+
+
 def test_undoing_before_any_rekey_changes_nothing(conn, ids, monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
     films, *_ = ids
