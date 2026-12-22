@@ -159,6 +159,23 @@ def _tracking_id(item: dict[str, object]) -> str | None:
     return None
 
 
+# A group's ``Status`` once it is downloaded and NZBGet is still working on it.
+_FINISHING = frozenset(
+    {
+        "PP_QUEUED",
+        "LOADING_PARS",
+        "VERIFYING_SOURCES",
+        "REPAIRING",
+        "VERIFYING_REPAIRED",
+        "RENAMING",
+        "UNPACKING",
+        "MOVING",
+        "EXECUTING_SCRIPT",
+        "PP_FINISHED",
+    }
+)
+
+
 class NzbgetClient:
     def __init__(self, config: NzbgetConfig) -> None:
         self._http = SafeHTTPClient(config.url.rstrip("/"))
@@ -290,6 +307,7 @@ class NzbgetClient:
                     remaining_bytes=remaining,
                     in_history=False,
                     client_paused=globally_paused,
+                    finishing=g.get("Status") in _FINISHING,
                     articles_got=_count(g.get("SuccessArticles")),
                     articles_failed=_count(g.get("FailedArticles")),
                 )

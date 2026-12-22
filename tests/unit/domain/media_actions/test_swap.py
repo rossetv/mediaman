@@ -285,7 +285,7 @@ def test_a_copy_whose_download_was_stopped_is_not_grabbed_again(monkeypatch, con
     assert after.step == "waiting" and coming(fake) == []
 
 
-@pytest.mark.parametrize("stopped", ["while it is followed", "from Downloads"])
+@pytest.mark.parametrize("stopped", ["while it is followed", "dropped", "from Downloads"])
 def test_a_copy_a_person_stopped_is_closed_and_no_other_is_looked_for(
     monkeypatch, conn, plex, stopped
 ):
@@ -293,6 +293,11 @@ def test_a_copy_a_person_stopped_is_closed_and_no_other_is_looked_for(
     pressed_film(monkeypatch, conn, plex, fake)
     if stopped == "while it is followed":
         monkeypatch.setattr(swap, "_sleep", lambda s: fake.set_wanted(FILM, False))
+        run(conn)
+    elif stopped == "dropped":
+        monkeypatch.setattr(
+            swap, "_sleep", lambda s: fake.retry(fake.queue()[0].ref, fetch_next=False)
+        )
         run(conn)
     else:
         ref = run(conn, follow=False).download_id

@@ -912,7 +912,10 @@
   }
 
   function build() {
+    // A Try again that did its work goes with its notice; the focus goes to the tab.
+    var held = pane.contains(document.activeElement);
     pane.textContent = '';
+    if (held) document.getElementById('space-tab-activity').focus({ preventScroll: true });
     pane.classList.add('act-pane');
     var body = el('div', 'act-body');
     N.say = el('p', 'act-say');

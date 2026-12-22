@@ -701,3 +701,37 @@ def test_storage_a_heavy_row_s_detail_that_wraps_leaves_no_dot_at_a_line_s_end_o
         assert dots and all(after and before for _, _, after, before in dots), dots
     finally:
         capture.close(page)
+
+
+_METER = """() => [...document.querySelectorAll('.space-meter')].filter(m => m.offsetWidth).map(m => {
+  const r = m.getBoundingClientRect(); return [r.left, r.width, r.height]; })[0]"""
+
+
+@pytest.mark.parametrize("available", [5 * GB, 1200 * GB], ids=["5GB", "1.17TB"])
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+def test_storage_the_header_does_not_move_when_the_meter_s_figures_come(
+    browser: Any, watch_state: WatchApp, viewport: str, available: int
+) -> None:
+    context = capture.new_context(
+        browser, watch_state.url, viewport=viewport, token=watch_state.token("amy")
+    )
+    held: list[Any] = []
+    context.route("**/api/dashboard/stats*", held.append)
+    try:
+        page = context.new_page()
+        with page.expect_request("**/api/dashboard/stats*"):
+            page.goto(f"{watch_state.url}/")
+        # The bar has been fitted round the placeholder. The page cannot settle: the figures are held.
+        page.wait_for_selector(".wbar.is-fit")
+        page.evaluate("() => document.fonts.ready")
+        before = page.evaluate(_METER)
+        got = held[0].fetch()
+        body = got.json()
+        body["storage"]["available_bytes"] = available
+        held[0].fulfill(response=got, body=json.dumps(body))
+        page.wait_for_selector(".space-meter:not([aria-busy])")
+        capture.settle(page)
+        after = page.evaluate(_METER)
+        assert after == pytest.approx(before, abs=1), (before, after)
+    finally:
+        capture.close(context.pages[0])

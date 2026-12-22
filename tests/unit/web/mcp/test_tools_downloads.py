@@ -22,7 +22,7 @@ from mediaman.shared.format import rk_from_audit_detail
 from mediaman.shared.time import now_utc
 from mediaman.web.mcp import confirm, registry
 from mediaman.web.mcp.tools import _shared, downloads
-from mediaman.web.routes.downloads import _ITEM_ACTION_LIMITER
+from mediaman.web.routes.downloads_act import _ITEM_ACTION_LIMITER
 from tests.unit.web.mcp.conftest import BASE, connect
 from tests.unit.web.mcp.test_server import _app, _rpc
 from tests.unit.web.mcp.twins_downloads import TWINS
@@ -356,6 +356,25 @@ def test_a_retry_over_the_limit_is_refused(conn, client, engine):
 
     assert result["isError"] is True
     assert held in _refs(engine)
+
+
+def test_a_kept_download_is_listed_as_one_and_cancel_removes_it_after_saying_so(
+    conn, client, engine
+):
+    ref = _held(engine, DUNE)
+    engine.fail_unplaced(ref)
+    token = connect(conn, "alice")
+
+    listed = call(client, token, "queue")["structuredContent"]["items"]
+    (kept,) = [i for i in listed if i.get("kept")]
+    preview = call(client, token, "cancel_download", job_ref=kept["job_ref"])["structuredContent"]
+    assert preview["preview"]["deletes_video"] is True
+    assert [q.ref for q in engine.kept_downloads()] == [ref]
+
+    done = call(client, token, "cancel_download", code=preview["code"])
+
+    assert not done.get("isError"), done
+    assert engine.kept_downloads() == ()
 
 
 def test_a_client_name_cannot_forge_a_history_tag_in_a_request(conn, client):

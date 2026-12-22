@@ -10,7 +10,6 @@ from tests.unit.web._css import rules, style, token
 
 FLOORED_SHEETS = [
     "_watch_detail.css",
-    "_download_page.css",
     "_watch_activity.css",
     "_history.css",
     "_settings_pg_panels.css",
@@ -86,7 +85,6 @@ SHEET_ORDER = [
     "_nav",
     "_buttons",
     "_tiles",
-    "_dl",
     "_download_page",
     "_settings",
     "_settings_pg",
@@ -142,11 +140,6 @@ FLOORS = {
         "dl-state--done",
     ],
     (".ttl .watch-ep__state", "_watch_detail.css"): ["watch-ep__state--active"],
-    (".share-eps .dl-ep-status-pill", "_download_page.css"): [
-        "downloading",
-        "queued",
-        "needs_attention",
-    ],
     (".act-tag--away", "_watch_activity.css"): ["act-tag"],
     (".hx-day__top.is-stuck", "_history.css"): ["is-pushed"],
     (

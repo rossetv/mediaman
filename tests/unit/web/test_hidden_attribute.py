@@ -38,9 +38,3 @@ def test_no_script_shows_or_hides_with_style_display() -> None:
         and re.search(r"\.style\.display\b", p.read_text())
     ]
     assert offenders == []
-
-
-def test_the_abandon_dialog_and_its_season_list_start_hidden() -> None:
-    html = (_TEMPLATES / "_dl_abandon_modal.html").read_text()
-    assert re.search(r'id="abandon-modal"[^>]*\shidden\b', html)
-    assert re.search(r'id="abandon-season-list"[^>]*\shidden\b', html)

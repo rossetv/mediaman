@@ -6,7 +6,7 @@ import logging
 import sqlite3
 import threading
 import time
-from typing import Literal
+from typing import Literal, cast
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
@@ -18,6 +18,7 @@ from mediaman.domain.downloads.format._types import DownloadItem
 from mediaman.domain.downloads.strip import WAITING_LINE
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineError, TitleKey
+from mediaman.domain.setup.progress import setup_note
 from mediaman.platform.crypto import generate_poll_token, validate_poll_token
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter, get_client_ip
@@ -96,9 +97,11 @@ def _status(
 ) -> DownloadItem:
     engine = current.engine()
     if service == "sonarr":
-        found = engine_status(conn, engine, TitleKey("tv", tmdb_id), season_number)
+        found = engine_status(
+            conn, engine, TitleKey("tv", tmdb_id), season_number, secret_key=secret_key
+        )
         return _playable(conn, secret_key, found, "tv", tmdb_id)
-    found = engine_status(conn, engine, TitleKey("movie", tmdb_id), None)
+    found = engine_status(conn, engine, TitleKey("movie", tmdb_id), None, secret_key=secret_key)
     title = engine.title_for("movie", tmdb_id=tmdb_id)
     year = title.year if title is not None else None
     return _playable(conn, secret_key, found, "movie", tmdb_id, year)
@@ -118,7 +121,10 @@ def _playable(
         return item
     if library_title(library_of(conn, secret_key), kind, tmdb_id, item["title"], year) is not None:
         return item
-    return {**item, "state": "almost_ready", "state_label": WAITING_LINE}
+    return cast(
+        DownloadItem,
+        {**item, "state": "almost_ready", "state_label": WAITING_LINE, "arriving": True},
+    )
 
 
 def _cached_status(
@@ -221,9 +227,11 @@ def download_status(
             "download_status error (service=%s tmdb_id=%s)", service, tmdb_id, exc_info=True
         )
         result = _UNKNOWN_ITEM
-    if not username or get_user_role(conn, username) != "admin":
+    role = get_user_role(conn, username) if username else None
+    if role != "admin":
         # What is wrong with a download is an admin's to read and act on.
         result = {**result, "attention": "", "attention_hint": ""}
+    result = cast(DownloadItem, {**result, "setup": setup_note(conn, role or "viewer") or ""})
 
     # Renew only while the download is unfinished and the chain is under 24
     # hours old, so a held token cannot be kept alive forever; an unknown

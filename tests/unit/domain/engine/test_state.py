@@ -332,6 +332,7 @@ _WRITES = {
     "advance_import_step": lambda c: state.advance_import_step(c, 1, "transferring", NOW),
     "add_blocklist": lambda c: state.add_blocklist(c, "tv", 1, "r", NOW),
     "remove_blocklist": lambda c: state.remove_blocklist(c, "tv", 1),
+    "unblock_reason": lambda c: state.unblock_reason(c, "tv", 1, "r"),
     "record_failure": lambda c: state.record_failure(c, "tv", 1, NOW),
     "reset_attempts": lambda c: state.reset_attempts(c, "tv", 1, NOW),
     "plan_scan": lambda c: state.plan_scan(c, "1", "/tv", NOW),
@@ -471,6 +472,28 @@ def test_a_failed_send_and_a_cancelled_grab_write_their_events(conn, eps):
     assert state.cancel_grab(conn, other, LATER, error="gone")
     assert not state.cancel_grab(conn, other, LATER, error="gone")
     assert _events(conn) == [("failed", "t1", "client down"), ("cancelled", "t2", "gone")]
+
+
+@pytest.mark.parametrize(
+    "cancel",
+    [
+        lambda c, gid: state.cancel_grab(c, gid, LATER, error="gone"),
+        lambda c, gid: state.set_grab_state(c, gid, "cancelled", LATER),
+    ],
+    ids=["before it is downloaded", "from any state"],
+)
+def test_a_cancel_and_the_note_of_what_it_leaves_stand_or_fall_together(
+    conn, eps, monkeypatch, cancel
+):
+    gid = _grab(conn, "t1", episodes=eps)
+
+    def fails(_conn, _ref):
+        raise sqlite3.OperationalError("disk full")
+
+    monkeypatch.setattr(state, "await_stopped", fails)
+    with pytest.raises(sqlite3.OperationalError):
+        cancel(conn, gid)
+    assert state.get_grab(conn, gid)["state"] == "sending" and _events(conn) == []
 
 
 def test_a_change_and_its_event_stand_or_fall_together(conn, eps):

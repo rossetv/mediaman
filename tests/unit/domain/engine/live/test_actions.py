@@ -13,6 +13,7 @@ from mediaman.domain.engine.api import (
     AddOutcome,
     AlreadyImporting,
     EngineUnavailable,
+    EpisodeRef,
     Overrides,
     TitleKey,
     UnknownDownload,
@@ -20,11 +21,17 @@ from mediaman.domain.engine.api import (
 )
 from mediaman.domain.engine.clients.base import ClientCategory, DownloadJob, JobStatus
 from mediaman.domain.engine.clients.path_mapping import PathMapper
-from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.decide import planner, search_state
+from mediaman.domain.engine.decide.candidate import build_candidate
+from mediaman.domain.engine.decide.specs import evaluate
+from mediaman.domain.engine.decide.types import Reason, Unit
+from mediaman.domain.engine.importing.run import not_placed_reason
+from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live import actions, reads
 from mediaman.domain.engine.metadata.tmdb import TmdbError, TmdbNotFoundError
 from mediaman.domain.engine.metadata.types import MovieInfo, SeriesInfo
+from mediaman.domain.engine.search.context import load_context
 from tests.helpers.factories import insert_media_item
 
 STAMP = "2026-03-01T12:00:00+00:00"
@@ -778,3 +785,203 @@ def test_a_retry_blocklists_the_release_before_anything_that_could_fail(conn, fi
         actions.retry(conn, "on", "t1", now=NOW, client=None, mapper=MAPPER, next_release=stopped)
 
     assert state.is_blocklisted(conn, "movie", "Rel.1", guid="g-t1")
+
+
+def test_a_download_dropped_with_nothing_to_follow_leaves_the_film_wanted_with_its_file(conn, film):
+    store.add_movie_file(conn, film, "f.mkv", STAMP)
+    gid = _grab(conn, "movie", film, "t1", origin="upgrade")
+    client = Client([_job("t1")])
+
+    actions.retry(conn, "on", "t1", now=NOW, client=client, mapper=MAPPER, next_release=None)
+
+    movie = store.get_movie(conn, film)
+    assert movie["monitored"] == 1 and movie["file_id"] is not None
+    assert _state(conn, gid) == "cancelled" and client.removed == ["t1"]
+    assert state.get_grab(conn, gid)["last_error"] == "stopped by request"
+    assert state.is_blocklisted(conn, "movie", "Rel.1", guid="g-t1")
+    assert conn.execute("SELECT COUNT(*) FROM engine_search_jobs").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize(("folder_left", "gone"), [(True, False), (False, True)])
+def test_a_kept_download_the_client_lists_no_more_has_gone_only_with_its_folder(
+    conn, film, tmp_path, folder_left, gone
+):
+    gid = _grab(conn, "movie", film, "t1", "held")
+    reason = not_placed_reason(10)
+    conn.execute("UPDATE engine_grabs SET last_error = ? WHERE id = ?", (reason, gid))
+    conn.commit()
+    video = tmp_path / "Rel.1" / "video.mkv"
+    if folder_left:
+        video.parent.mkdir()
+        video.write_bytes(b"x")
+    client = Client(root=str(tmp_path))
+
+    removed = actions.remove_kept(conn, "on", "t1", now=NOW, client=client, mapper=MAPPER)
+
+    assert removed is gone and video.exists() is folder_left
+
+
+def test_a_dropped_download_that_brings_something_missing_is_not_blocklisted(conn, film):
+    _grab(conn, "movie", film, "t1", origin="upgrade")
+
+    actions.retry(conn, "on", "t1", now=NOW, client=None, mapper=MAPPER, next_release=None)
+
+    assert not state.is_blocklisted(conn, "movie", "Rel.1", guid="g-t1")
+
+
+def test_wanting_a_title_again_lifts_what_a_stop_blocklisted_and_nothing_else(conn, film, press):
+    store.add_movie_file(conn, film, "f.mkv", STAMP)
+    _grab(conn, "movie", film, "t1", origin="upgrade")
+    actions.retry(conn, "on", "t1", now=NOW, client=None, mapper=MAPPER, next_release=None)
+    state.add_blocklist(conn, "movie", film, "Bad.1", STAMP, guid="g-bad", reason="it failed")
+
+    actions.set_wanted(conn, "on", FILM, True, now=NOW, press=press, client=None, mapper=MAPPER)
+
+    assert not state.is_blocklisted(conn, "movie", "Rel.1", guid="g-t1")
+    assert state.is_blocklisted(conn, "movie", "Bad.1", guid="g-bad")
+
+
+# --- a copy a person stopped -----------------------------------------------------------------
+
+LOW = "WEBDL-720p"
+
+
+def _upgradable(conn, film):
+    """The film with a file a better copy would take the place of."""
+    profile = conn.execute(
+        "INSERT INTO engine_quality_profiles (name, kind, min_quality, cutoff_quality,"
+        " max_quality) VALUES ('Example', 'movie', 'SDTV', 'WEBDL-1080p', 'Remux-2160p')"
+    ).lastrowid
+    conn.execute("UPDATE engine_movies SET profile_id = ?", (profile,))
+    conn.commit()
+    store.add_movie_file(conn, film, "f.mkv", STAMP, quality_name=LOW)
+
+
+def _better_copy(conn) -> set[Reason]:
+    """Why the engine by itself would not take a better copy of the film; empty when it would."""
+    film = conn.execute("SELECT id FROM engine_movies").fetchone()["id"]
+    ctx = load_context(conn, Unit("movie", film), NOW)
+    item = NewznabItem(
+        title="The.Glass.Orchard.2024.1080p.WEB-DL-GRP", guid="g-better",
+        link="https://indexer.example.invalid/get/1", size=2 * 1024**3, pubdate=NOW,
+        indexer_id=3, categories=(2040,), grabs=None, tvdbid=None, imdbid=None, tmdbid=21,
+        tvmazeid=None,
+    )  # fmt: skip
+    verdict = evaluate(build_candidate(item, ctx), ctx, blocklisted=False, free_bytes=None)
+    return {r.reason for r in verdict.rejections}
+
+
+def _swept(conn) -> bool:
+    """Whether the upgrade sweep would search for the film."""
+    return bool(planner.wanted_lists(conn, NOW).cutoff_unmet)
+
+
+def _stop_copy(conn, film) -> None:
+    _grab(conn, "movie", film, "t1", origin="upgrade")
+    actions.retry(conn, "on", "t1", now=NOW, client=None, mapper=MAPPER, next_release=None)
+
+
+@pytest.mark.parametrize("by", ["want", "want without a search", "a new ask"])
+def test_no_search_fetches_another_copy_after_a_stop_until_a_person_asks_again(
+    conn, film, press, by
+):
+    _upgradable(conn, film)
+    assert _swept(conn) and not _better_copy(conn)
+
+    _stop_copy(conn, film)
+    assert not _swept(conn) and _better_copy(conn) == {Reason.NOT_AN_UPGRADE}
+
+    if by == "a new ask":
+        _add(conn, FILM, press=press)
+    else:
+        press.clear()
+        actions.set_wanted(
+            conn, "on", FILM, True, now=NOW, press=press, client=None, mapper=MAPPER,
+            search=by == "want",
+        )  # fmt: skip
+        assert bool(press) == (by == "want")
+    assert _swept(conn) and not _better_copy(conn)
+
+
+@pytest.mark.parametrize("by", ["the season", "the episode"])
+def test_a_stopped_copy_of_episodes_holds_those_files_alone(conn, show, press, by):
+    profile = conn.execute(
+        "INSERT INTO engine_quality_profiles (name, kind, min_quality, cutoff_quality,"
+        " max_quality) VALUES ('Example', 'tv', 'SDTV', 'WEBDL-1080p', 'Bluray-1080p')"
+    ).lastrowid
+    conn.execute("UPDATE engine_series SET profile_id = ?", (profile,))
+    conn.execute("UPDATE engine_episodes SET air_date_utc = '2025-01-01'")
+    conn.commit()
+    for episode in store.list_episodes(conn, show):
+        if episode["season_number"]:
+            store.add_episode_file(
+                conn, episode["id"], f"e{episode['id']}.mkv", STAMP, quality_name=LOW
+            )
+
+    def swept() -> set[int]:
+        return {u.unit.season for u in planner.wanted_lists(conn, NOW).cutoff_unmet}
+
+    _grab(conn, "tv", show, "t1", origin="upgrade")  # both episodes of season 1
+    actions.retry(conn, "on", "t1", now=NOW, client=None, mapper=MAPPER, next_release=None)
+    assert swept() == {2}
+
+    if by == "the season":
+        actions.set_wanted(
+            conn, "on", SHOW, True, frozenset({1}), now=NOW, press=press, client=None,
+            mapper=MAPPER,
+        )  # fmt: skip
+    else:
+        actions.set_episodes_wanted(
+            conn, "on", SHOW, frozenset({EpisodeRef(1, 1)}), True, now=NOW, press=press,
+            client=None, mapper=MAPPER,
+        )  # fmt: skip
+    assert swept() == {1, 2}
+
+
+def test_a_stop_holds_for_episodes_whose_files_are_another_shows(conn, show, press):
+    conn.execute("UPDATE engine_episodes SET air_date_utc = '2025-01-01'")
+    conn.commit()
+    for episode in store.list_episodes(conn, show):
+        if episode["season_number"] == 1:
+            store.add_episode_file(conn, episode["id"], f"e{episode['id']}.mkv", STAMP)
+    conn.execute("UPDATE engine_episode_files SET other_show_state = 'replace'")
+    conn.commit()
+
+    def searched() -> list[int]:
+        lists = planner.wanted_lists(conn, NOW)
+        return [len(u.slots) for u in lists.missing if u.unit.season == 1]
+
+    _grab(conn, "tv", show, "t1", origin="backlog")
+    actions.retry(conn, "on", "t1", now=NOW, client=None, mapper=MAPPER, next_release=None)
+    assert searched() == []
+    # The only copy of the show's own episodes, maybe: nothing keeps it from being taken later.
+    assert not state.is_blocklisted(conn, "tv", "Rel.1", guid="g-t1")
+
+    actions.set_episodes_wanted(
+        conn, "on", SHOW, frozenset({EpisodeRef(1, 1)}), True, now=NOW, press=press,
+        client=None, mapper=MAPPER,
+    )  # fmt: skip
+    assert searched() == [1]
+
+
+def test_stopping_the_search_for_another_copy_keeps_the_upgrade_search_off_the_file(conn, film):
+    _upgradable(conn, film)
+    _grab(conn, "movie", film, "t1", origin="upgrade")
+    actions.retry(
+        conn, "on", "t1", now=NOW, client=None, mapper=MAPPER,
+        next_release=lambda unit, replacing: search_state.enqueue(conn, unit, "retry", STAMP),
+    )  # fmt: skip
+    assert _swept(conn)
+
+    search_state.end_retries(conn, "movie", FILM.tmdb_id, STAMP)
+
+    assert not _swept(conn)
+
+
+def test_stopping_to_follow_a_show_leaves_new_seasons_unwanted_and_the_rest_as_it_was(conn, show):
+    before = _seasons(conn, SHOW)
+
+    actions.unfollow(conn, "on", SHOW)
+    store.add_episode(conn, show, 3, 1)
+
+    assert _seasons(conn, SHOW) == before | {3: (False, False)}

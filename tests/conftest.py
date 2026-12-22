@@ -298,19 +298,19 @@ def _reset_disk_reads():
 @pytest.fixture(autouse=True)
 def _rebuild_the_queue_each_poll(monkeypatch):
     """A test changes what the engine says between two polls; the queue is not held over them."""
-    monkeypatch.setattr("mediaman.web.routes.downloads._BUILT_HOLD_S", 0.0)
+    monkeypatch.setattr("mediaman.domain.downloads.titles.HOLD_S", 0.0)
 
 
 @pytest.fixture(autouse=True)
 def _reset_download_strips():
     """What one test's downloads read left in the shared strips must not answer the next test's."""
-    from mediaman.domain.downloads import strip
+    from mediaman.domain.downloads import strip, titles
 
-    for held in (strip.shared, strip.on_page):
-        held.__init__()
+    strip.shared.__init__()
+    titles.reset()
     yield
-    for held in (strip.shared, strip.on_page):
-        held.__init__()
+    strip.shared.__init__()
+    titles.reset()
 
 
 @pytest.fixture(autouse=True)
