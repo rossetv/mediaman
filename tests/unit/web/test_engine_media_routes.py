@@ -366,6 +366,24 @@ def test_two_questions_of_one_show_each_say_why_and_are_one_title_to_check(api, 
     assert plain["title_id"] == against["title_id"] == series
 
 
+def test_a_show_told_from_another_of_its_name_has_its_year_as_the_other_has(api, conn):
+    series = store.add_series(conn, tmdb_id=1, title="Harbour Lights", now=NOW, year=2005)
+    for season, numbers in ((1, (1,)), (2, (1, 2))):
+        for number in numbers:
+            episode = store.add_episode(conn, series, season, number)
+            store.add_episode_file(
+                conn, [episode], f"{season}-{number}.mkv", NOW, other_show="Harbour Lights (2024)",
+                other_show_state="replace" if season == 2 else "lacks",
+            )  # fmt: skip
+    said = [r["reason"] for r in api.get("/api/engine/numbering-review").json()["others"]]
+    assert any(
+        s.startswith("These are Harbour Lights (2024), not Harbour Lights (2005).") for s in said
+    )
+    assert any(
+        s.startswith("This is Harbour Lights (2024), not Harbour Lights (2005).") for s in said
+    )
+
+
 def test_what_is_replaced_still_says_what_is_known_of_it_and_what_keep_then_settles(api, conn):
     series = store.add_series(conn, tmdb_id=1, title="Harbour Lights", now=NOW)
     for n, how in enumerate(("taken", "taken", "lacks", "asked"), 1):

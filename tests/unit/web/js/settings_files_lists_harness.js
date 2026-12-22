@@ -61,7 +61,7 @@ class APIError extends Error {
 }
 
 /* The pane with Quality & Files on *view*. *answers* are the server's, by "METHOD url". */
-async function page(view, data, answers) {
+async function page(view, data, answers, realHome) {
   const doc = makeDocument();
   doc.body.appendChild(build(doc, ['div', { class: 'setg-pg', 'data-stx': '' },
     ['a', { class: 'stx-link', 'data-sec': 'files' }, ['span', { class: 'stx-link__sub' }]],
@@ -132,7 +132,7 @@ async function page(view, data, answers) {
   ctx.MM.reauth.openModal = (how) => dialogs.push(how);
   const F = ctx.MM.settings.files;
   F.qualityName = (name) => ({ 'WEBDL-2160p': '4K streaming', SDTV: 'SD TV recording' }[name] || name);
-  F.register('home', { title: () => '', draw() {} });
+  if (!realHome) F.register('home', { title: () => '', draw() {} });
   ['library', 'rules'].forEach((name) => F.register(name, { title: () => name, draw: (v) => { seen.opened.push([v.path, v.state]); } }));
   F.init();
 
@@ -259,6 +259,7 @@ const scenarios = {
     const out = { heading: p.text('h2') };
     out.kept = await press(1, 'keep');
     out.failed = await press(2, 'replace');
+    out.failedSays = line(2).querySelector('.stxl-err').textContent;
     fails = false;
     out.replaced = await press(2, 'replace');
     out.said = [line(2).querySelector('small').textContent, p.toasts[p.toasts.length - 1].message];
@@ -267,6 +268,38 @@ const scenarios = {
     await p.press(more);
     out.more = at();
     out.last = await press(25, 'keep');
+    return out;
+  },
+
+  /* Only files that are being replaced: no question waits. */
+  async onlyReplaced() {
+    const show = { file_id: 1, title_id: 1, series_title: 'Example Show', season_number: 1, episode_number: 1, episodes: 1, shown: 's', title: null, reason: 'Looking for the right one.', asks: false };
+    const waits = { episodes: 0, shows: [], show_count: 0, other_files: 1, files_to_check: 0 };
+    const p = await page('settings/files/doubts', { doubts: waits }, { 'GET /api/engine/numbering-review': { episodes: [], others: [show] } });
+    const out = { headings: p.text('h2').concat(p.text('h3')), nav: p.nav() };
+    p.F.data.doubts = { ...waits, episodes: 1, shows: ['Tidewater'], show_count: 1 };
+    await p.go('settings/files');
+    await p.go('settings/files/doubts');
+    out.withEpisodes = p.text('h2');
+    return out;
+  },
+
+  /* The rows of the first view that lead to what waits, and where each opens. */
+  async homeRows() {
+    const film = { file_id: 1, title_id: 1, film: true, series_title: 'Lantern (2019)', episodes: 1, shown: 's', title: null, reason: 'May be another.', asks: true };
+    const read = { 'GET /api/engine/numbering-review': { episodes: [episode(2, 'Tidewater', 1, 4)], others: [film] } };
+    const waits = { episodes: 1, shows: ['Tidewater'], show_count: 1, other_files: 1, files_to_check: 1 };
+    const out = {};
+    for (const [name, more] of Object.entries({ asks: {}, replaced: { files_to_check: 0 } })) {
+      const p = await page('settings/files', { doubts: { ...waits, ...more } }, read, true);
+      const rows = p.top().querySelectorAll('.stxf-top button');
+      out[name] = rows.map((b) => [b.querySelector('.stxf-name').textContent, b.querySelector('.yo-row__ico').classList.contains('stxf-ico--ask')]);
+      if (name === 'asks') {
+        await p.press(rows[1]);
+        out.opensAt = p.doc.activeElement.textContent;
+        out.backTo = p.doc.querySelectorAll('[data-you-from="settings/files/doubts"], [data-you-go="settings/files/doubts"]').map((b) => b.querySelector('.stxf-name').textContent);
+      }
+    }
     return out;
   },
 

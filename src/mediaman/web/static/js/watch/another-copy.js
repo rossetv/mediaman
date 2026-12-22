@@ -13,6 +13,8 @@
  *                                  said being say()'s; o.reason and o.failed as above. Returns {press(), close()}
  *   MM.anotherCopy.say(data, why)  what is said of the server's answer: {name, kind, title, line, note},
  *                                  and `at`, `done`, `label`, as the kind has them
+ *   MM.anotherCopy.WRONG_TITLE     {title, line}: what is said of a file that no other copy mends, as Plex has
+ *                                  it under another title. tv.js, which cannot load this page's scripts, has it too
  *
  * Requires: core/api.js, core/dom.js.
  */
@@ -296,5 +298,11 @@
     return { close: close };
   }
 
-  MM.anotherCopy = { open: open, follow: follow, say: say };
+  var WRONG_TITLE = {
+    title: 'Wrong title in Plex',
+    line: 'Plex has this file under the wrong title. ' + (document.body.hasAttribute('data-admin')
+      ? 'Put it right in Plex with Fix Match.' : 'An admin can put it right in Plex with Fix Match.'),
+  };
+
+  MM.anotherCopy = { open: open, follow: follow, say: say, WRONG_TITLE: WRONG_TITLE };
 })(window);

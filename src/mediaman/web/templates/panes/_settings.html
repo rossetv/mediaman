@@ -28,7 +28,7 @@
         {% for id, name, sub, ico, tone in sections %}
         <li><a class="stx-link" href="/?you=settings/{{ id }}" data-sec="{{ id }}">
           <span class="stx-link__ico stx-tone--{{ tone }}">{{ c.icon(ico) }}</span>
-          <span class="stx-link__text"><span class="stx-link__name">{{ name }}</span>{% if id == "files" and episodes_to_check %}<span class="stx-link__sub is-warn">{{ episodes_to_check }} episode{{ "" if episodes_to_check == 1 else "s" }} to check</span>{% else %}<span class="stx-link__sub">{{ sub }}</span>{% endif %}</span>
+          <span class="stx-link__text"><span class="stx-link__name">{{ name }}</span>{% if id == "files" and files_to_check %}<span class="stx-link__sub is-warn">{{ files_to_check }} to check</span>{% else %}<span class="stx-link__sub">{{ sub }}</span>{% endif %}</span>
           {% if id == "integrations" and ai_budget_alert %}{{ c.ai_dot(ai_budget_alert.level) }}{% endif %}
           {{ c.icon("i-chevron-right", "stx-link__chev") }}
         </a></li>

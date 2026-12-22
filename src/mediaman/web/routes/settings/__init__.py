@@ -76,13 +76,16 @@ _ZONE_REGIONS = (
 )
 
 
-def _episodes_to_check(conn: sqlite3.Connection) -> int:
-    """How many episodes wait for a person to settle their number."""
+def _to_check(conn: sqlite3.Connection) -> str:
+    """What waits for a person in Quality & Files, as "7 episodes and 4 titles"; "" for nothing."""
     if not engine_settings_shown():
-        return 0
+        return ""
     from mediaman.domain.engine import quality_files
+    from mediaman.domain.engine.library import namesakes
 
-    return quality_files.episodes_to_check(conn)
+    titles = {(line.film, line.title_id) for line in namesakes.lines(conn) if line.asks}
+    counts = ((quality_files.episodes_to_check(conn), "episode"), (len(titles), "title"))
+    return " and ".join(f"{n:,} {word}{'' if n == 1 else 's'}" for n, word in counts if n)
 
 
 def _swaps_held_by_arr(conn: sqlite3.Connection) -> bool:
@@ -191,7 +194,7 @@ def settings_page(request: Request) -> Response:
             "ai_picks_people": len(picks_people(conn, now_utc())),
             "engine_settings": engine_settings_shown(),
             "engine_on": engine_mode() == "on",
-            "episodes_to_check": _episodes_to_check(conn),
+            "files_to_check": _to_check(conn),
             "move_in_path": MOVE_IN_PATH if library_still_in_arr(conn) else None,
             "arr_saved": arr_is_configured(conn),
             "arr_held": _swaps_held_by_arr(conn),

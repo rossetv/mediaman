@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import os
 import sqlite3
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import requests as _requests
@@ -329,30 +329,37 @@ def list_numbering_review() -> JSONResponse:
                 "taken_by": holders.get(row["id"]),
             }
         )
-    return respond_ok({"episodes": items, "others": _others(namesakes.lines(conn))})
+    return respond_ok({"episodes": items, "others": _others(conn, namesakes.lines(conn))})
 
 
-def _others(lines: Iterable[Line]) -> list[dict[str, object]]:
-    return [_line_shown(line) for line in lines]
+def _others(conn: sqlite3.Connection, lines: Sequence[Line]) -> list[dict[str, object]]:
+    shows = sorted({line.title_id for line in lines if not line.film})
+    marks = ", ".join("?" for _ in shows)
+    query = f"SELECT id, year FROM engine_series WHERE id IN ({marks})"  # nosec B608
+    years = dict(conn.execute(query, shows).fetchall())
+    return [
+        _line_shown(line, line.rows[0]["year"] if line.film else years.get(line.title_id))
+        for line in lines
+    ]
 
 
-def _line_shown(line: Line) -> dict[str, object]:
-    """A question for an admin, or what is being done, in the words of the page."""
+def _line_shown(line: Line, year: int | None) -> dict[str, object]:
+    """A question for an admin, or what is being done, in the words of the page. *year* is the
+    title's own."""
     first, count = line.rows[0], len(line.rows)
-    year = first["year"] if line.film else None
     one = not line.film and count == 1
     return {
         "file_id": line.file_id,
         "shown": line.shown,
         "film": line.film,
         "title_id": line.title_id,
-        "series_title": f"{line.title} ({year})" if year else line.title,
+        "series_title": f"{line.title} ({year})" if line.film and year else line.title,
         "season_number": first["season_number"] if one else None,
         "episode_number": first["episode_number"] if one else None,
         "title": first["title"] if one else None,
         "episodes": count,
         "which": "" if line.film or one else _which(line.rows),
-        "reason": _whose(line),
+        "reason": _whose(line, year),
         "asks": line.asks,
     }
 
@@ -377,7 +384,7 @@ def _which(rows: Sequence[sqlite3.Row]) -> str:
     return "; ".join(said)
 
 
-def _whose(line: Line) -> str:
+def _whose(line: Line, year: int | None) -> str:
     """What is known of the files of *line*, and what is asked or being done about them."""
     if line.asks:
         then = (
@@ -387,17 +394,20 @@ def _whose(line: Line) -> str:
         then = _put_right(line)
     if not (line.film or line.against):
         then += " Keep also settles it for later episodes."
-    return f"{_known(line)} {then}".strip()
+    return f"{_known(line, year)} {then}".strip()
 
 
-def _known(line: Line) -> str:
-    """What is known of the files of *line*; "" where that was not kept."""
+def _known(line: Line, year: int | None) -> str:
+    """What is known of the files of *line*; "" where that was not kept. The title is told from the
+    other of its name by its *year*."""
     from mediaman.domain.engine.decide.whose import plain_name
     from mediaman.domain.engine.library import namesakes
 
     count, other = len(line.rows), line.other
+    show = plain_name(line.title)
+    ours = f"{show} ({year})" if year else show
     if count == 1:
-        return _one_file(line.rows[0], "film" if line.film else "show")
+        return _one_file(line.rows[0], "film" if line.film else "show", ours)
     if line.against is None:
         if other is None:
             return (
@@ -405,14 +415,13 @@ def _known(line: Line) -> str:
                 " one isn’t known by."
             )
         return f"{count} episodes may be from another show of the same name, {other}."
-    show = plain_name(line.title)
     return {
-        namesakes.REPLACE: f"These are {other}, not {show}.",
+        namesakes.REPLACE: f"These are {other}, not {ours}.",
         namesakes.LENGTH: f"The names of {count} episodes say {other}, but they run as long as this show’s do.",
         namesakes.OUTSIDE: f"{count} episodes seem to be {other}, which isn’t in the library.",
         namesakes.RUNS: f"The names of {count} episodes say {show}, but they run as long as those of {other} do.",
         namesakes.UNSURE: f"The names of {count} episodes say {other}, and their lengths don’t tell.",
-        namesakes.LACKS: f"{count} episodes are {other}, not {show}. {other} has no files of them.",
+        namesakes.LACKS: f"{count} episodes are {other}, not {ours}. {other} has no files of them.",
     }.get(line.against, "")
 
 
@@ -429,8 +438,8 @@ def _put_right(line: Line) -> str:
     return "Looking for the right ones. Each replaces its file once it is in."
 
 
-def _one_file(row: sqlite3.Row, kind: str) -> str:
-    """What is known of a file; "" where that was not kept."""
+def _one_file(row: sqlite3.Row, kind: str, ours: str) -> str:
+    """What is known of a file; "" where that was not kept. *ours* is its title, with its year."""
     from mediaman.domain.engine.decide.whose import plain_name
     from mediaman.domain.engine.library import namesakes
 
@@ -443,13 +452,13 @@ def _one_file(row: sqlite3.Row, kind: str) -> str:
         return f"This may be another {kind} of the same name, {other}."
     show = plain_name(row["series_title"])
     return {
-        namesakes.REPLACE: f"This is {other}, not {show}.",
+        namesakes.REPLACE: f"This is {other}, not {ours}.",
         namesakes.LENGTH: f"Its name says {other}, but it runs as long as this episode does.",
         namesakes.OUTSIDE: f"This seems to be {other}, which isn’t in the library.",
         namesakes.RUNS: f"Its name says {show}, but it runs as long as {other} does.",
         namesakes.UNSURE: f"Its name says {other}, and its length doesn’t tell.",
         namesakes.DOUBLE: f"It runs as long as two episodes. It may hold two, or be {other}.",
-        namesakes.LACKS: f"This is {other}, not {show}. {other} has no file of this episode.",
+        namesakes.LACKS: f"This is {other}, not {ours}. {other} has no file of this episode.",
     }.get(row["why"], "")
 
 
@@ -496,4 +505,4 @@ def _settled(file_id: int, body: _Settle, admin: str, *, film: bool) -> JSONResp
     looked_for = line is not None and any(row["wanted"] for row in line.rows)
     said = "" if line is None else _put_right(line)
     # What is replaced now may be in one line with others that were already.
-    return respond_ok({"reason": said, "looked_for": looked_for, "others": _others(lines)})
+    return respond_ok({"reason": said, "looked_for": looked_for, "others": _others(conn, lines)})
