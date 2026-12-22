@@ -111,8 +111,8 @@ def year_fits(
 ) -> bool:
     """Whether a release named with *year* can be of the film of *film_year*: in its own year,
     or in the one before or after when that is one of *release_years*, the years of the film's
-    own release dates, and *namesake_years*, the years of the other films known by its name, has
-    none within a year of *year*; None says those are not known."""
+    premiere and cinema dates, and *namesake_years*, the years of the other films known by its
+    name, has none within a year of *year*; None says those are not known."""
     if year == film_year:
         return True
     return (

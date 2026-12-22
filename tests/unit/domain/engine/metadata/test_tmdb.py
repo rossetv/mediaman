@@ -439,18 +439,23 @@ def test_a_movie_has_its_runtime_and_a_zero_runtime_is_none() -> None:
     assert client.movie(77).runtime_minutes is None
 
 
-def test_a_movie_keeps_the_year_of_every_release_date_in_any_country() -> None:
+def test_a_movie_keeps_the_years_of_its_premiere_and_cinema_dates_in_any_country() -> None:
     payload = _movie(
         [
             {"type": 1, "release_date": "2018-09-01T00:00:00.000Z"},
             {"type": 3, "release_date": "bad"},
+            {"type": 4, "release_date": "2021-01-01T00:00:00.000Z"},
         ]
     )
     payload["release_dates"]["results"].append(
         {
             "iso_3166_1": "FR",
-            "release_dates": [{"type": 5, "release_date": "2020-01-10T00:00:00.000Z"}],
+            "release_dates": [
+                {"type": 2, "release_date": "2019-02-01T00:00:00.000Z"},
+                {"type": 5, "release_date": "2020-01-10T00:00:00.000Z"},
+                {"type": 6, "release_date": "2022-01-01T00:00:00.000Z"},
+            ],
         }
     )
     client, _ = _client(lambda path, params: payload)
-    assert client.movie(77).release_years == (2018, 2020)
+    assert client.movie(77).release_years == (2018, 2019)
