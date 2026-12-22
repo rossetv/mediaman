@@ -754,6 +754,26 @@ def test_until_the_copies_are_moved_to_the_engines_ids_no_copy_is_searched(
     assert resp.status_code == 409 and resp.json()["message"] == swap.NOT_READY
 
 
+def test_after_a_rollback_before_the_ids_are_turned_back_no_copy_is_searched_or_asked_for(
+    alice, conn, sonarr, monkeypatch
+):
+    _search(alice)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
+    conn.execute("INSERT INTO engine_meta (key, value) VALUES (?, ?)", ("arr_rekeyed_at", "x"))
+    conn.commit()
+    sonarr.searched.clear()
+
+    searched = _search(alice)
+    got = alice.post(
+        "/api/watch/languages/201/audio", json={"language": "en", "scope": "episode", "index": 0}
+    )
+
+    assert searched.status_code == got.status_code == 409
+    assert got.json()["message"] == languages_api.ROLLED_BACK
+    assert sonarr.searched == [] and sonarr.grabbed == []
+    assert conn.execute("SELECT COUNT(*) FROM language_copies").fetchone()[0] == 0
+
+
 def test_in_shadow_copies_still_come_from_sonarr(alice, sonarr, monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
     monkeypatch.setattr(arr_or_engine, "_published", [Boom()])

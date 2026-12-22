@@ -466,16 +466,26 @@ def _engine_progress(entries: list[Any]) -> int | None:
     return min(99, clamp_progress(size, left)) if size > 0 else None
 
 
+#: Said where the engine is off but the rows kept from before it still hold its ids, as after a
+#: rollback that has not yet been turned back: Sonarr's and Radarr's ids would name other titles.
+ROLLED_BACK = (
+    "The download list is being moved back to Sonarr and Radarr. Nothing changed. Try again"
+    " shortly."
+)
+
+
 def _engine_or_refusal(conn: sqlite3.Connection) -> Engine | Response | None:
     """None: Sonarr or Radarr answer, as before the engine. The engine where it is on; the
-    refusal to send while it is starting, or while the copies kept from before it are not yet
-    moved over to its ids."""
+    refusal to send while it is starting, while the copies kept from before it are not yet
+    moved over to its ids, or while it is off but they still hold its ids."""
     try:
         engine = arr_or_engine.engine_or_none()
     except EngineUnavailable as exc:
         return respond_err("engine_starting", status=503, message=str(exc))
     if engine is not None and not swaps.engine_ready(conn):
         return respond_err("not_ready", status=409, message=swaps.NOT_READY)
+    if engine is None and swaps.engine_ready(conn):
+        return respond_err("not_ready", status=409, message=ROLLED_BACK)
     return engine
 
 

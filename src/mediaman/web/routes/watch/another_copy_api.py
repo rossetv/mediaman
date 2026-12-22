@@ -29,6 +29,7 @@ from mediaman.web.responses import rate_limited, respond_err, respond_ok
 from mediaman.web.routes.search.download import _check_rate_limits
 from mediaman.web.routes.watch.languages_api import (
     _ARR_FAILURES,
+    ROLLED_BACK,
     _engine_target,
     _Target,
     _target,
@@ -225,6 +226,8 @@ def get_another_copy(
         if target is None:
             return _not_tracked(item)
     else:
+        if swaps.engine_ready(conn):  # rolled back: the swaps still hold the engine's ids
+            return _cannot(ROLLED_BACK)
         client = _client(request, conn, item)
         if client is None:
             return _not_in_arr(item, set_up=False)

@@ -370,6 +370,20 @@ def test_with_the_engine_on_a_swap_kept_from_radarr_is_told_without_naming_it(
     assert _state(alice) == ("not_in_arr", None, True)
 
 
+def test_after_a_rollback_before_the_ids_are_turned_back_a_press_writes_and_asks_nothing(
+    alice, conn, radarr, monkeypatch, started
+):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
+    conn.execute("INSERT INTO engine_meta (key, value) VALUES (?, ?)", ("arr_rekeyed_at", "x"))
+    conn.commit()
+
+    resp = _press(alice)
+
+    assert resp.json()["reason"] == languages_api.ROLLED_BACK
+    assert swap.load(conn, "401") is None and started == []
+    assert radarr.done == []
+
+
 def test_in_shadow_a_press_still_goes_through_radarr(alice, radarr, monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
     monkeypatch.setattr(arr_or_engine, "_published", [Boom()])
