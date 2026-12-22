@@ -266,14 +266,17 @@ def asked_items(
     conn: sqlite3.Connection, kind: str, title_id: int, season: int | None
 ) -> frozenset[int]:
     """``asked_of`` the movie's, season's or (with no season) show's download that last failed
-    or was turned down, when a person asked for it: having another copy fetched is asking.
-    Empty otherwise."""
+    or was turned down, when a person asked for it: having another copy fetched is asking. One
+    kept for its video failed too. Empty otherwise."""
+    # Imported here: the import writes through this module.
+    from mediaman.domain.engine.importing.run import KEPT_SQL
+
     row = conn.execute(
         "SELECT g.id, g.asked OR g.state = 'cancelled' FROM engine_grabs g"
         " JOIN engine_grab_items i ON i.grab_id = g.id"
         " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
         " WHERE g.kind = ? AND g.title_id = ?"
-        " AND (g.state = 'failed' OR (g.state = 'cancelled' AND g.last_error = ?))"
+        f" AND (g.state = 'failed' OR {KEPT_SQL} OR (g.state = 'cancelled' AND g.last_error = ?))"
         " AND (? IS NULL OR e.season_number = ?)"
         " ORDER BY g.state_since DESC, g.id DESC LIMIT 1",
         (kind, title_id, TRIED_ANOTHER, season, season),

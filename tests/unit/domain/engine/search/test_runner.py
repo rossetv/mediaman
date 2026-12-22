@@ -21,6 +21,7 @@ from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.grabber import Grabber, WaitingFull
 from mediaman.domain.engine.grab.nzb_fetch import FETCH_BUDGET_S, HostPacer
+from mediaman.domain.engine.importing.run import not_placed_reason
 from mediaman.domain.engine.indexers import search as search_module
 from mediaman.domain.engine.indexers.newznab import (
     NZB_READ_TIMEOUT_S,
@@ -1379,6 +1380,23 @@ def test_fetching_again_a_failed_episode_a_person_asked_for_asks_for_no_upgrade(
     runner.run_next()
 
     assert list(_sent(client)) == [E02]
+
+
+@pytest.mark.parametrize("kept", [False, True], ids=["bad", "kept as only a part"])
+def test_the_next_try_at_a_better_copy_a_person_asked_for_is_still_theirs(world, monkeypatch, kept):
+    runner, client = _with_e01_on_disk(world, monkeypatch, BETTER_E01)
+    failed = state.begin_grab(
+        world.conn, tracking_id="pressed", kind="tv", title_id=world.series, release_title=E01,
+        origin="upgrade", now=ISO, episode_ids=[world.episodes[0]], asked=1,
+    )  # fmt: skip
+    state.set_grab_state(world.conn, failed, "failed", ISO)
+    if kept:
+        state.hold_failed_grab(world.conn, failed, ISO, error=not_placed_reason(1))
+    world.queue("retry")
+
+    runner.run_next()
+
+    assert list(_sent(client)) == [BETTER_E01]
 
 
 def test_another_copy_cut_off_by_a_restart_is_still_the_persons(world, monkeypatch):

@@ -77,13 +77,18 @@ def sweep_passes_over(conn: sqlite3.Connection, now: datetime) -> Callable[[Unit
 def _failing_seasons(conn: sqlite3.Connection, unit: Unit, now: datetime) -> set[int | None]:
     """The seasons of the unit's title (None for a movie) whose upgrades wait: enough copies
     that reached the download client have failed for their own fault since the last import,
-    the latest of them lately."""
+    the latest of them lately. One whose video is kept for a person, as only a part of a film,
+    failed too."""
+    # Imported here: the import leads back to the search queue, which imports this.
+    from mediaman.domain.engine.importing.run import KEPT_SQL
+
     rows = conn.execute(
         "SELECT e.season_number FROM engine_grabs g"
         " JOIN engine_grab_items i ON i.grab_id = g.id"
         " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
-        " WHERE g.kind = ? AND g.title_id = ? AND g.state = 'failed' AND g.origin = 'upgrade'"
-        " AND g.asked = 0 AND g.our_fault = 0 AND g.client_job_id IS NOT NULL"
+        " WHERE g.kind = ? AND g.title_id = ? AND g.origin = 'upgrade' AND g.asked = 0"
+        f" AND (g.state = 'failed' AND g.our_fault = 0 OR {KEPT_SQL})"
+        " AND g.client_job_id IS NOT NULL"
         " AND g.state_since > COALESCE((SELECT a.reset_at FROM engine_wanted_attempts a"
         "  WHERE a.kind = g.kind AND a.title_id = g.title_id"
         "  AND a.season_number = COALESCE(e.season_number, -1)), '')"
