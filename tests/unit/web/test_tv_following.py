@@ -141,6 +141,33 @@ def test_a_second_look_that_cannot_tell_keeps_the_gap_already_known(tv, home, am
     assert tv.poll("ended", 2880)["play"]["missing"] == "Episode 5 isn’t here."
 
 
+def test_a_near_look_that_cannot_tell_does_not_use_up_the_look(
+    tv, home, amy, clock, engine, follows
+):
+    current.publish(None)
+    _play(amy, home, "504")
+    tv.poll("playing", 2750)  # near the end already, the engine still starting
+    current.publish(engine)
+    clock.now += 30
+    tv.poll("playing", 2780)
+    play = tv.poll("ended", 2880)["play"]
+    assert (play["missing"], play["upnext_in_s"]) == ("Episode 5 isn’t here.", None)
+
+
+def test_looks_that_cannot_tell_are_spaced_and_end(tv, home, amy, clock, engine, monkeypatch):
+    current.publish(None)
+    asked = []
+    monkeypatch.setattr(PlexWatch, "next_episode", lambda self, key: asked.append(key))
+    _play(amy, home, "504")
+    tv.poll("playing", 2750)
+    tv.poll("playing", 2751)
+    assert len(asked) == 2  # as it began, and once near the end: not with every poll
+    for _ in range(12):
+        clock.now += 30
+        tv.poll("playing", 2800)
+    assert len(asked) == 7
+
+
 @pytest.mark.parametrize("engine_up", [True, False])
 def test_the_card_of_a_gap_comes_back_after_a_restart(
     tv, home, amy, clock, monkeypatch, plex, engine, follows, engine_up

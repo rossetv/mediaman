@@ -30,6 +30,10 @@ STILL_SECONDS = 600.0
 WITH_ASK_SECONDS = 120.0
 #: With this much of an episode left, what follows it is looked up once more.
 LOOK_AGAIN_S = 180.0
+#: A look that cannot tell, as while the engine starts, is asked again, this far apart and no
+#: more times than this.
+NEAR_LOOKS_APART_S = 20.0
+NEAR_LOOKS = 6
 SAVE_SECONDS = 10.0
 #: How often where a play got to is kept where a restart finds it.
 NOTE_SECONDS = 5.0
@@ -179,8 +183,9 @@ class Play:
     missing: str | None = None
     #: Whether the last look could not tell whether an episode is missing.
     unsure: bool = False
-    #: Whether what follows was looked up once more, near the end.
-    looked_again: bool = False
+    #: How often what follows was looked up once more, near the end, and when last.
+    near_looks: int = 0
+    near_looked_at: float = float("-inf")
     #: The episode before this one, once looked up; None for a film, the first or a special.
     previous_item: Mapping[str, Any] | None = None
     upnext_at: float | None = None
@@ -862,18 +867,22 @@ class Players:
                 play.state, play.upnext_at, play.still_at = "upnext", None, None
 
     def near_end(self, token_hash: str) -> Play | None:
-        """The episode on the TV, the once it is near its end with what follows it in doubt."""
+        """The episode on the TV, where it is near its end with what follows it in doubt and to be
+        looked up: once, and again while that cannot tell."""
         with self._lock:
             play = self._tv(token_hash).play
-            if play is None or play.hidden or play.kind != "episode" or play.looked_again:
+            if play is None or play.hidden or play.kind != "episode":
                 return None
             duration = play.about.get("duration_s") or 0
             if not (play.reported and duration and play.position_s >= duration - LOOK_AGAIN_S):
                 return None
             sure = play.next_state == "next" and not (play.missing or play.unsure)
-            if play.state == "failed" or sure:
+            if play.state == "failed" or sure or (play.near_looks and not play.unsure):
                 return None
-            play.looked_again = True
+            now = self._clock()
+            if play.near_looks >= NEAR_LOOKS or now - play.near_looked_at < NEAR_LOOKS_APART_S:
+                return None
+            play.near_looks, play.near_looked_at = play.near_looks + 1, now
             return play
 
     def hold_next(self, token_hash: str, play_id: str | None) -> None:

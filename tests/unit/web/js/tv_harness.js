@@ -5831,6 +5831,12 @@ Object.assign(PLAYER, {
       await t.step(1000);
       t.key(code);
       await t.step(50);
+      // The one key that plays and pauses holds a countdown first: pressed again, it goes on.
+      if (card === 'next' && name === 'both') {
+        await t.step(1000);
+        t.key(code);
+        await t.step(50);
+      }
       out[name] = t.paths('ask').map((c) => c.body.what);
     }
     return out;
