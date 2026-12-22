@@ -943,9 +943,21 @@ class SearchRunner:
             if not hit.item.guid:
                 logger.debug("a release from indexer %s has no guid", hit.indexer_id)
                 continue
-            candidate = build_candidate(hit.item, ctx, indexer_priority=hit.priority)
-            if _key(candidate) not in verdicts:
-                verdicts[_key(candidate)] = self._verdict(conn, candidate, ctx, aired, free, bad)
+            try:
+                candidate = build_candidate(hit.item, ctx, indexer_priority=hit.priority)
+                if _key(candidate) not in verdicts:
+                    verdicts[_key(candidate)] = self._verdict(
+                        conn, candidate, ctx, aired, free, bad
+                    )
+            except sqlite3.Error:
+                # The database failing is no fault of this post's.
+                raise
+            except Exception as exc:
+                logger.warning(
+                    "a release from indexer %s could not be judged: %s",
+                    hit.indexer_id,
+                    type(exc).__name__,
+                )
         return list(verdicts.values())
 
     def _verdict(

@@ -14,6 +14,7 @@ import sqlite3
 import threading
 import weakref
 from collections.abc import Callable, Iterator, Mapping
+from dataclasses import replace
 from datetime import date, datetime
 from typing import Any, NamedTuple
 
@@ -81,26 +82,45 @@ _client_configs: weakref.WeakKeyDictionary[NewznabClient, NewznabConfig] = (
 )
 
 
-def _client_for(config: NewznabConfig, existing: IndexerSlot | None) -> NewznabClient:
+def _client_for(
+    config: NewznabConfig,
+    existing: IndexerSlot | None,
+    connect: Callable[[], sqlite3.Connection],
+) -> NewznabClient:
     """The client of the slot already built when it was built from this same config, whose
     cached caps and connections are worth keeping; else a new one."""
     old = existing.client if existing is not None else None
     if isinstance(old, NewznabClient) and _client_configs.get(old) == config:
         return old
-    client = NewznabClient(config)
+
+    def note_inside(inside: bool) -> None:
+        try:
+            config_store.note_inside_address(connect(), config.id, config.base_url, inside)
+        except sqlite3.Error:
+            logger.warning("could not note where indexer %d leads", config.id, exc_info=True)
+            return
+        # The saved row now says so too, and the client is still current with it.
+        _client_configs[client] = replace(config, inside_address=inside)
+
+    client = NewznabClient(config, note_inside=note_inside)
     _client_configs[client] = config
     return client
 
 
 def build_slots(
-    conn: sqlite3.Connection, secret_key: str, slots: dict[int, IndexerSlot] | None = None
+    conn: sqlite3.Connection,
+    secret_key: str,
+    slots: dict[int, IndexerSlot] | None = None,
+    *,
+    connect: Callable[[], sqlite3.Connection] = get_db,
 ) -> dict[int, IndexerSlot]:
     """The indexers that are turned on and can be asked, by id, each with its limits and flags.
 
     With *slots*, that dict is brought up to date in place and returned, so everything holding
     it sees the change; an indexer no longer set up leaves it, the others stay in it throughout.
     An indexer whose saved address, key, name and path are unchanged keeps its client.
-    A reader that walks the dict while it changes should walk a copy.
+    A reader that walks the dict while it changes should walk a copy. *connect* gives a client
+    the connection of the thread it is used on.
     """
     built: dict[int, IndexerSlot] = {}
     for listed in config_store.list_indexers(conn, secret_key):
@@ -115,11 +135,12 @@ def build_slots(
             name=row["name"],
             id=row["id"],
             api_path=row["api_path"],
+            inside_address=row["inside_address"],
         )
         built[row["id"]] = IndexerSlot(
             id=row["id"],
             name=row["name"],
-            client=_client_for(config, None if slots is None else slots.get(row["id"])),
+            client=_client_for(config, None if slots is None else slots.get(row["id"]), connect),
             priority=row["priority"],
             search_enabled=bool(row["search_enabled"]),
             rss_enabled=bool(row["rss_enabled"]),

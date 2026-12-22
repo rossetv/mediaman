@@ -8,7 +8,7 @@ import itertools
 import json
 import threading
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
@@ -771,3 +771,13 @@ def test_a_limited_feed_reads_no_longer_at_a_time_than_lets_it_keep_up(world, mo
     assert posted and {i.guid for i in posted} <= given
     # The thirty hours since took no more than their share of half the daily limit.
     assert len(feed.asked) - before <= 50 * 30 / 24 + 2
+
+
+def test_a_post_that_cannot_be_judged_does_not_cost_the_poll_the_others(world):
+    unconvertible = datetime.max.replace(tzinfo=timezone(-timedelta(hours=14)))
+    feed = _Indexer(replace(_item(E01, 0, guid="bad"), pubdate=unconvertible), _item(E01, 0))
+    loop = world.loop(world.indexers(feed))
+
+    assert loop.poll() == 1
+
+    assert world.client.adds == [(E01, "mm-tv", 50)]

@@ -186,7 +186,7 @@ class Runtime:
         conn = self._connect()
         reconcile(conn, now=self._clock().isoformat())
         self._read_tmdb(conn)
-        slots = build_slots(conn, self._secret_key)
+        slots = build_slots(conn, self._secret_key, connect=self._connect)
         status = IndexerStatusService(DbStatusStore(self._connect), clock=self._clock)
         saved = SavedClient(self._connect, self._secret_key)
         setup = saved.setup() if mode == "on" else None
@@ -273,7 +273,7 @@ class Runtime:
 
         def reload_indexers() -> None:
             with self._reload_lock:
-                build_slots(self._connect(), self._secret_key, slots)
+                build_slots(self._connect(), self._secret_key, slots, connect=self._connect)
                 runner.set_indexers(list(slots.values()))
 
         # What an engine test cut short by a restart left. On its own thread, as the download
