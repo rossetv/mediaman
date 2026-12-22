@@ -33,6 +33,7 @@ import os
 import re
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, replace
+from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -42,7 +43,7 @@ if TYPE_CHECKING:
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth._token_hashing import hash_token
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable
+from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable, TitleKey
 from mediaman.domain.eviction.playing import playing_now, plex_sessions
 from mediaman.domain.library.scanner.removal import (
     RemovalItem,
@@ -61,6 +62,7 @@ from mediaman.platform.storage import (
     DeletionRefused,
     delete_tracked_files,
     remove_empty_folders,
+    same_file,
     saw_it_go,
     still_on_disk,
     unavailable_folder,
@@ -68,6 +70,7 @@ from mediaman.platform.storage import (
 from mediaman.shared.arr_move import MOVE_IN_FIRST, library_still_in_arr
 from mediaman.shared.audit import log_audit
 from mediaman.shared.settings_reader import plex_is_configured
+from mediaman.shared.time import now_utc
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.repository.delete_intents import (
     IntentFile,
@@ -186,11 +189,13 @@ def _work_out(
     engine: Engine,
     found: list[tuple[str, MediaDeleteSnapshot]],
     roots: list[str],
+    recorded: Collection[str] = (),
 ) -> RemovalPlan:
     """Every file that goes with *found*, worked out before the first goes.
 
     The files Plex lists, and those the engine holds of the title that Plex does not. A title
     the engine does not hold, or holds in another folder, has only Plex's files removed.
+    *recorded* are the files a delete that was cut short was to remove.
 
     Raises:
         DeleteRefused: when a check failed; nothing was changed.
@@ -212,7 +217,11 @@ def _work_out(
                 "scan records them. Nothing was deleted"
             )
         season = None if movie else snapshot.season_number
-        items.append(RemovalItem(each, movie, snapshot.tmdb_id, snapshot.tvdb_id, season, tracked))
+        items.append(
+            RemovalItem(
+                each, movie, snapshot.tmdb_id, snapshot.tvdb_id, season, tracked, tuple(recorded)
+            )
+        )
     removed = {path for each, _ in found for path in open_intent_files(conn, each)}
     try:
         plan = plan_removal(conn, engine, items, roots, removed=removed)
@@ -306,7 +315,9 @@ def _run_delete(
     gone = {
         path
         for path, file in files.items()
-        if path in before or path in removed or (path not in failed and saw_it_go(path, file.stamp))
+        if path in before
+        or path in removed
+        or (path not in failed and saw_it_go(path, file.stamp, files))
     }
     gone -= set(
         still_on_disk(
@@ -450,10 +461,30 @@ def _title_of(conn: sqlite3.Connection, media_id: str) -> str:
     return str(row["title"]) if row else ""
 
 
-def finish_delete(conn: sqlite3.Connection, intent: sqlite3.Row) -> bool:
+# A TV or browser that played as mediaman stopped may go on with it for this long.
+_MAY_GO_ON = timedelta(minutes=30)
+
+
+def _why_wait(
+    conn: sqlite3.Connection, secret_key: str, media_id: str, snapshot: MediaDeleteSnapshot
+) -> str | None:
+    """Why a delete that was cut short waits for whoever watches the title; None when nobody does."""
+    plays, readable = _playing_ids(conn, secret_key, [(media_id, snapshot)])
+    lately = conn.execute(
+        "SELECT 1 FROM watch_progress WHERE media_item_id = ? AND updated_at > ?",
+        (media_id, (now_utc() - _MAY_GO_ON).isoformat()),
+    ).fetchone()
+    if plays or lately:
+        return "it is being watched, or was just now; the rest goes once nobody watches it"
+    if not readable:
+        return "mediaman cannot tell whether it is playing on Plex; the rest goes once it can"
+    return None
+
+
+def finish_delete(conn: sqlite3.Connection, intent: sqlite3.Row, secret_key: str) -> bool:
     """Finish a delete that was cut short: only the files it recorded go, and only while each is
-    still the same file. True once its intent is closed; one that cannot finish yet stays open,
-    and History says why.
+    still the same file and no other title's, and nobody watches the title. True once its intent
+    is closed; one that cannot finish yet stays open, and History says why.
     """
     media_id, intent_id = intent["media_item_id"], intent["id"]
     files = intent_files(intent) or {}
@@ -477,25 +508,31 @@ def finish_delete(conn: sqlite3.Connection, intent: sqlite3.Row) -> bool:
         engine = current.engine()
         roots = read_delete_allowed_roots_setting(conn)
         try:
-            plan = _work_out(conn, engine, found, roots)
-            plan = replace(
-                plan,
-                files=tuple(
-                    f for f in plan.files if f.path in files and files[f.path].stamp == f.stamp
-                ),
+            plan = _work_out(conn, engine, found, roots, recorded=files)
+            # One not on the disk may have been moved: that it is another's says nothing then.
+            others = [path for path in files if path in plan.stays and os.path.lexists(path)]
+            files = {path: file for path, file in files.items() if path not in others}
+            known = tuple(
+                f for f in plan.files if f.path in files and same_file(f.stamp, files[f.path].stamp)
             )
-            done = _run_delete(
-                conn,
-                engine,
-                plan,
-                media_id,
-                found[0][1],
-                intent_id=intent_id,
-                files=files,
-                before=gone,
-                roots=roots,
-                username=None,
-            )
+            since = [f.path for f in plan.files if f.path not in files]
+            plan = replace(plan, files=known)
+            if files.keys() - gone and (why := _why_wait(conn, secret_key, *found[0])):
+                raise _unconfirmed(why)
+            freed = 0
+            if files:
+                freed = _run_delete(
+                    conn,
+                    engine,
+                    plan,
+                    media_id,
+                    found[0][1],
+                    intent_id=intent_id,
+                    files=files,
+                    before=gone,
+                    roots=roots,
+                    username=None,
+                ).freed
         except DeleteRefused as refused:
             still_open = conn.execute(
                 "SELECT 1 FROM delete_intents WHERE id = ? AND completed_at IS NULL", (intent_id,)
@@ -505,13 +542,30 @@ def finish_delete(conn: sqlite3.Connection, intent: sqlite3.Row) -> bool:
                 with conn:
                     log_audit(conn, media_id, "delete_incomplete", detail)
             return not still_open
+        if others:
+            stay = "stays" if len(others) == 1 else "stay"
+            detail = (
+                f"Not deleted: {found[0][1].title} — {_count(len(others))} of it became another "
+                f"title’s since, and {stay} ({os.path.basename(min(others))})"
+            )
+            with conn:
+                log_audit(conn, media_id, "delete_incomplete", detail)
+        if since or not files:
+            record_files_left(conn, media_id, [*files, *others], {})
+            total = _count(len(files) + len(others))
+            said = f"{len(files)} of {total} were deleted" if files else "nothing was deleted"
+            if since:
+                said += f"; {_count(len(since))} came since: {os.path.basename(since[0])}"
+            detail = f"Not deleted: {found[0][1].title} — {said}"
+            _fail_delete_intent(conn, intent_id, media_id, detail, said, space_bytes=freed or None)
+            return True
         _finalise_delete(
             found[0][1],
             conn=conn,
             media_id=media_id,
             intent_id=intent_id,
             username=None,
-            freed=done.freed,
+            freed=freed,
         )
         return True
 
@@ -575,6 +629,8 @@ class DeletePlan:
     #: The preview's digest; None when nothing was shown first, as on the web, which then has
     #: no earlier state to compare with.
     digest: str | None
+    #: The seasons are the whole show, so that nothing more of it is wanted once they are gone.
+    whole_show: bool = False
 
 
 @dataclass(frozen=True)
@@ -918,26 +974,36 @@ def delete_confirm(
             limiter.release(key, at)
 
 
+def _more_to_come(engine: Engine, key: TitleKey) -> bool:
+    """Whether the engine wants, fetches or holds anything of the show."""
+    state = engine.states([key]).get(key)
+    return state is not None and (
+        state.progress is not None or any(s.wanted or s.with_file for s in state.seasons)
+    )
+
+
 def _stop_following(
     conn: sqlite3.Connection,
     engine: Engine,
     plan: RemovalPlan,
     found: list[tuple[str, MediaDeleteSnapshot]],
+    whole_show: bool,
 ) -> None:
-    """Have the engine want nothing more of a show whose every season went in this one delete:
-    a season that comes later is not fetched then. One season deleted alone leaves the show
-    followed."""
+    """Have the engine want nothing more of a show the library has no season left of: a season
+    that comes later is not fetched then. Without *whole_show* only where several seasons went
+    and the engine wants, fetches or holds no other."""
     ids: dict[str, list[str]] = {}
     for each, snap in found:
         if snap.media_type != "movie" and snap.show_rating_key:
             ids.setdefault(snap.show_rating_key, []).append(each)
     for show, seasons in ids.items():
         left = conn.execute("SELECT 1 FROM media_items WHERE show_rating_key = ?", (show,))
-        if len(seasons) < 2 or left.fetchone() is not None:
+        if left.fetchone() is not None or (len(seasons) < 2 and not whole_show):
             continue
         for key in {target.key for target in plan.targets if target.media_id in seasons}:
             try:
-                engine.forget_files(key, None, ())
+                if whole_show or not _more_to_come(engine, key):
+                    engine.forget_files(key, None, ())
             except EngineError as exc:
                 # The seasons are deleted and booked; only what comes later is still wanted.
                 logger.warning("media.delete_still_followed show=%s — %s", show, exc)
@@ -1055,7 +1121,7 @@ def _delete_all(
                 raise
             deleted.append(each)
             outcome, came = done.message, came + done.came
-        _stop_following(conn, engine, removal, found)
+        _stop_following(conn, engine, removal, found, plan.whole_show)
     if len(deleted) > 1:
         outcome = (
             _batch_summary([snap for _, snap in found])

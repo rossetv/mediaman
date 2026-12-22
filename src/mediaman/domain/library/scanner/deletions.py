@@ -76,11 +76,13 @@ from mediaman.domain.library.scanner.repository.scheduled_actions import (
 )
 from mediaman.platform.storage import (
     DeletionRefused,
+    Stamp,
     TrackedFilesResult,
     delete_tracked_files,
     file_stamp,
     path_within_delete_roots,
     remove_empty_folders,
+    same_file,
     saw_it_go,
     unavailable_folder,
 )
@@ -148,9 +150,9 @@ def _first_unavailable(paths: list[str], allowed_roots: list[str]) -> str | None
     return None
 
 
-def _stamps(rows: list[DeletionRow]) -> dict[str, list[int] | None]:
+def _stamps(rows: list[DeletionRow]) -> dict[str, Stamp | None]:
     """Return the stamp of each tracked file of *rows*; one that cannot be read counts as not there."""
-    stamps: dict[str, list[int] | None] = {}
+    stamps: dict[str, Stamp | None] = {}
     for row in rows:
         for path in tracked_paths(row) or []:
             try:
@@ -186,9 +188,12 @@ def _settle_intent(
     taken = {
         path
         for path in absent
-        if path_within_delete_roots(path, allowed_roots) and saw_it_go(path, expected[path])
+        if path_within_delete_roots(path, allowed_roots)
+        and saw_it_go(path, expected[path], expected)
     }
-    changed = any(stamp not in (None, expected[path]) for path, stamp in now.items()) or (
+    changed = any(
+        stamp is not None and not same_file(stamp, expected[path]) for path, stamp in now.items()
+    ) or (
         taken != absent
         and any(
             str(Path(path)) not in expected and os.path.lexists(path)
@@ -393,7 +398,7 @@ def _delete_files_on_disk(
     protected_paths: Collection[str],
     removed_paths: set[str],
     closing: list[DeletionRow],
-    stamps: dict[str, list[int] | None],
+    stamps: dict[str, Stamp | None],
 ) -> TrackedFilesResult | None:
     """Remove *tracked_files*, those of the *closing* rows, with their sidecars; one that is
     not as its *stamps* say is left.
@@ -1327,7 +1332,11 @@ class DeletionExecutor:
                 replaced,
             )
         # A file put there since the claim read the disk is not what was due.
-        changed = [file for file, stamp in _stamps(closing).items() if stamp != stamps.get(file)]
+        changed = [
+            file
+            for file, stamp in _stamps(closing).items()
+            if not same_file(stamp, stamps.get(file))
+        ]
         if waiting:
             self._hold_with(row, waiting)
         elif changed and not replaced:
@@ -1384,7 +1393,7 @@ class DeletionExecutor:
         row: DeletionRow,
         closing: list[DeletionRow],
         allowed_roots: list[str],
-        stamps: dict[str, list[int] | None],
+        stamps: dict[str, Stamp | None],
     ) -> _Removed | None:
         """Remove *closing*'s files and those the engine holds of them that Plex does not list,
         then have the engine forget what went.

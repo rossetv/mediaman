@@ -21,6 +21,7 @@ import os
 import re
 import stat as _stat
 import time
+import unicodedata
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -32,6 +33,11 @@ from mediaman.platform.storage._delete_roots import (
     _validate_delete_roots,
 )
 from mediaman.platform.storage.mounts import MountTable, same_mount
+
+
+def folded(path: str) -> str:
+    """*path* as a disk that tells neither letter case nor accent spelling apart takes it."""
+    return unicodedata.normalize("NFC", path).casefold()
 
 
 def path_within_delete_roots(path: str, allowed_roots: list[str]) -> bool:
@@ -192,38 +198,66 @@ def unavailable_folder(path: str, allowed_roots: list[str]) -> str | None:
     return str(closest)
 
 
-def file_stamp(path: str) -> list[int] | None:
-    """Return what tells the file at *path* from any put there after it, or None when there is none.
+#: What tells a file from any put at its path after it: its inode, then its size, modification
+#: time, birth time (None where the disk or the system has none), change time and link count,
+#: then its folder's inode. JSON keeps it as it is.
+type Stamp = list[Any]
 
-    A new file may reuse the inode, the size and a set modification time; its
-    change time cannot be set. The last number tells its folder. Raises ``OSError``
-    when the disk cannot say.
+
+def _told_by(found: os.stat_result) -> list[Any]:
+    return [found.st_size, found.st_mtime_ns, getattr(found, "st_birthtime", None)]
+
+
+def file_stamp(path: str) -> Stamp | None:
+    """Return the stamp of the file at *path*, or None when there is none.
+
+    A disk may give a new file the inode of one just removed, at once, and a new
+    file may have the size and modification time of the old one; its change time
+    cannot be set. Raises ``OSError`` when the disk cannot say.
     """
     try:
         found = os.lstat(path)
         folder = os.stat(os.path.dirname(path))
     except (FileNotFoundError, NotADirectoryError):
         return None
-    return [found.st_ino, found.st_ctime_ns, folder.st_ino]
+    return [found.st_ino, [*_told_by(found), found.st_ctime_ns, found.st_nlink], folder.st_ino]
 
 
-def saw_it_go(path: str, stamp: list[int]) -> bool:
+def same_file(now: Stamp | None, then: Stamp | None) -> bool:
+    """Return True when the stamps are of one unchanged file; any difference is a doubt, and
+    then it is not. A stamp kept by an earlier version has the change time alone.
+    """
+    if now is None or then is None or isinstance(then[1], list):
+        return bool(now == then)
+    return bool([now[0], now[1][3], now[2]] == then)
+
+
+def saw_it_go(path: str, stamp: Stamp, others: Collection[str] = ()) -> bool:
     """Return True when the folder *path* was in is there and no longer holds its file.
 
     A folder moved away, or the bare mount point of one unmounted, tells nothing; nor
-    does one that holds the file under another name.
+    does one that holds the file under another name. A file with its inode is another one
+    where it is not as *stamp* says, or is one of *others*, known to have been beside it.
     """
-    inode, _, folder_inode = stamp
+    inode, state, folder_inode = stamp
     folder = os.path.dirname(path)
+    empty = True
     try:
         with os.scandir(folder) as entries:
-            there = [entry.inode() for entry in entries]
-        return inode not in there and (bool(there) or os.stat(folder).st_ino == folder_inode)
+            for entry in entries:
+                empty = False
+                if entry.inode() != inode or os.path.join(folder, entry.name) in others:
+                    continue
+                if not isinstance(state, list):
+                    return False
+                if _told_by(entry.stat(follow_symlinks=False)) == state[:3]:
+                    return False
+        return not empty or os.stat(folder).st_ino == folder_inode
     except OSError:
         return False
 
 
-def still_on_disk(stamps: Mapping[str, list[int]], *, wait_seconds: float) -> list[str]:
+def still_on_disk(stamps: Mapping[str, Stamp], *, wait_seconds: float) -> list[str]:
     """Return which of the files *stamps*, by path, are still on disk once up to
     *wait_seconds* have passed. Another file put at a path since is not one of them.
 
@@ -235,7 +269,7 @@ def still_on_disk(stamps: Mapping[str, list[int]], *, wait_seconds: float) -> li
             now = file_stamp(path)
         except OSError:
             return True
-        return now is not None and now[0] == stamps[path][0]
+        return same_file(now, stamps[path])
 
     deadline = time.monotonic() + wait_seconds
     left = [path for path in stamps if there(path)]
@@ -301,7 +335,7 @@ def delete_tracked_files(
     allowed_roots: list[str],
     protected_paths: Collection[str] = frozenset(),
     sweep_sidecars_of: Collection[str] = frozenset(),
-    stamps: Mapping[str, list[int] | None] | None = None,
+    stamps: Mapping[str, Stamp | None] | None = None,
 ) -> TrackedFilesResult:
     """Remove each tracked file of an item and its same-stem sidecars, nothing else.
 
@@ -332,6 +366,7 @@ def delete_tracked_files(
 
     With *stamps* (path -> ``file_stamp`` when the removal was worked out) a tracked
     file that came or changed since is left, with its sidecars, and reported in ``failed``.
+    Removing one hard link changes the others: those of them that are tracked still go.
     """
     roots = _validate_delete_roots(allowed_roots)
     targets = [_checked_tracked_path(entry, roots) for entry in tracked_files]
@@ -343,6 +378,7 @@ def delete_tracked_files(
     failed: list[tuple[str, str]] = []
     freed = 0
     seen: set[Path] = set()
+    expected = dict(stamps or {})
     for target in targets:
         try:
             real = target.parent.resolve() / target.name
@@ -356,12 +392,16 @@ def delete_tracked_files(
             skipped.append(str(target))
             continue
         try:
+            links: list[str] = []
             if stamps is not None:
                 now = file_stamp(str(target))
-                if now is not None and now != stamps.get(str(target)):
+                if now is not None and not same_file(now, expected.get(str(target))):
                     failed.append((str(target), f"{target.name} came or changed meanwhile"))
                     continue
+                links = _other_links(str(target), expected)
             size = _unlink_regular_file(target, roots)
+            for link in links:
+                expected[link] = _one_link_less(link, expected[link])
         except (DeletionRefused, OSError) as exc:
             failed.append((str(target), str(exc)))
             continue
@@ -401,6 +441,35 @@ def delete_tracked_files(
         skipped_protected=skipped,
         failed=failed,
     )
+
+
+def _other_links(path: str, expected: Mapping[str, Stamp | None]) -> list[str]:
+    """The other paths of *expected* that are hard links of *path*, each still as it says."""
+    stamp = expected.get(path)
+    if stamp is None:
+        return []
+    return [
+        other
+        for other, its in expected.items()
+        if other != path
+        and its is not None
+        and its[0] == stamp[0]
+        and same_file(file_stamp(other), its)
+    ]
+
+
+def _one_link_less(path: str, before: Stamp | None) -> Stamp | None:
+    """The stamp of *path* now that another of its links went, where nothing else of it is
+    changed; else the one *before*, which it no longer matches."""
+    try:
+        now = file_stamp(path)
+    except OSError:
+        return before
+    if now is None or before is None or not isinstance(before[1], list):
+        return before
+    (*told, _, links), (*told_before, _, links_before) = now[1], before[1]
+    same = (now[0], now[2], told, links) == (before[0], before[2], told_before, links_before - 1)
+    return now if same else before
 
 
 def remove_empty_folders(

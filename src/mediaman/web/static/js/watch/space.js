@@ -2063,16 +2063,18 @@
   }
 
   /* One request deletes the title: the first of its seasons by the address, the rest in the body, so
-     a show counts once against the day's limits. A few deletes in a day ask for the password again,
+     a show counts once against the day's limits; *whole* says the show is meant, not its seasons, so
+     none that comes later is fetched. A few deletes in a day ask for the password again,
      and a title that plays now is deleted only after a second yes. */
-  function postDelete(ids) {
+  function postDelete(ids, whole) {
     var url = '/api/media/' + encodeURIComponent(ids[0]) + '/delete';
     var more = ids.slice(1).map(String);
     function send(playing) {
       var body = {};
       if (more.length) body.seasons = more;
+      if (whole) body.whole_show = true;
       if (playing) body.even_if_playing = true;
-      var go = function () { return MM.api.post(url, more.length || playing ? body : undefined); };
+      var go = function () { return MM.api.post(url, more.length || whole || playing ? body : undefined); };
       return MM.reauth ? MM.reauth.run(go, DELETE_PASSWORD) : go();
     }
     return send(false).catch(function (err) {
@@ -2107,7 +2109,7 @@
       var to = slot.nextElementSibling || slot.previousElementSibling;
       var ids = item.media_ids.slice();
       ids.forEach(function (id) { adminSays('busy', id); });
-      postDelete(ids).then(function () {
+      postDelete(ids, item.seasons > 0).then(function () {
         ids.forEach(function (id) { adminSays('done', id); });
         forget(k, keyOf(item));
         var lost = slot.contains(document.activeElement) || document.activeElement === document.body;

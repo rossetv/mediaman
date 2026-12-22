@@ -367,15 +367,17 @@ def test_a_refused_delete_still_says_so_and_puts_the_row_back():
 
 def test_a_whole_show_is_deleted_in_one_request_naming_its_other_seasons():
     out = _run("deleteShowInOneRequest")
-    assert out["posts"] == [["POST", "/api/media/11/delete", {"seasons": ["12", "13"]}]]
+    assert out["posts"] == [
+        ["POST", "/api/media/11/delete", {"seasons": ["12", "13"], "whole_show": True}]
+    ]
     assert out["toasts"] == ["Deleted Dockside."]
 
 
 def test_a_show_that_is_playing_is_sent_again_whole_once_it_is_confirmed():
     out = _run("deleteShowPlaying")
     assert [c[2] for c in out["posts"]] == [
-        {"seasons": ["12", "13"]},
-        {"seasons": ["12", "13"], "even_if_playing": True},
+        {"seasons": ["12", "13"], "whole_show": True},
+        {"seasons": ["12", "13"], "whole_show": True, "even_if_playing": True},
     ]
     assert out["toasts"] == ["Deleted Dockside."]
 

@@ -18,7 +18,9 @@ from typing import NamedTuple
 from mediaman.domain.engine.api import Engine, MediaFile, Title, TitleKey
 from mediaman.domain.library.scanner.repository.scheduled_actions import fetch_others_paths
 from mediaman.platform.storage import (
+    Stamp,
     file_stamp,
+    folded,
     path_on_delete_root_device,
     path_within_delete_roots,
     unavailable_folder,
@@ -44,6 +46,8 @@ class RemovalItem(NamedTuple):
     season: int | None
     #: The files Plex lists for it.
     paths: list[str]
+    #: The files a delete of it that was cut short was to remove.
+    recorded: tuple[str, ...] = ()
 
 
 class PlannedFile(NamedTuple):
@@ -52,7 +56,7 @@ class PlannedFile(NamedTuple):
     media_id: str
     path: str
     size_bytes: int
-    stamp: list[int]
+    stamp: Stamp
 
 
 class EngineTarget(NamedTuple):
@@ -74,7 +78,8 @@ class RemovalPlan:
     targets: tuple[EngineTarget, ...]
     #: Files of the items that also hold an episode of a season that stays, so they stay too.
     shared: frozenset[str]
-    #: Files of the items that another library item lists too, so they stay.
+    #: Files of the items that another library item lists too, or, of those a delete cut short
+    #: recorded, that the engine has for something else now: they stay.
     used_elsewhere: frozenset[str]
     #: Every path near these files that may not be removed.
     protected: frozenset[str]
@@ -91,9 +96,35 @@ def _plain(path: str) -> str:
     return str(Path(path))
 
 
-def _real(path: str) -> str:
-    """*path* with the links of its folder followed: two spellings of one file give one path."""
-    return os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path))
+type _File = tuple[object, ...]
+
+
+def _file(path: str) -> _File:
+    """What one file has in common however *path* is spelled: its folder and itself as the disk
+    knows them, and its name, which tells two hard links apart. By its spelling alone where
+    there is nothing on the disk to go by."""
+    folder, name = os.path.split(path)
+    try:
+        inode = os.lstat(path).st_ino
+    except OSError:
+        inode = None
+    try:
+        at = os.stat(folder)
+    except OSError:
+        return folded(os.path.realpath(folder)), inode, folded(name)
+    return at.st_dev, at.st_ino, inode, folded(name)
+
+
+def _is_in(path: str, folder: str) -> bool:
+    """Whether *path* is below *folder*, links followed, however either is spelled."""
+    inside, above = (Path(os.path.realpath(p)) for p in (os.path.dirname(path), folder))
+    if inside == above or above in inside.parents:
+        return True
+    same = Path(*inside.parts[: len(above.parts)])
+    try:
+        return folded(str(same)) == folded(str(above)) and os.path.samefile(same, above)
+    except OSError:
+        return False
 
 
 def why_not_deletable(path: str, allowed_roots: list[str]) -> str | None:
@@ -123,14 +154,18 @@ def _is_title(item: RemovalItem, title: Title, recorded: Iterable[MediaFile]) ->
     known = [mine == theirs for mine, theirs in pairs if mine is not None and theirs is not None]
     if known:
         return any(known)
-    return not {_real(f.path) for f in recorded}.isdisjoint(map(_real, item.paths))
+    return _has_one_of(item, recorded)
+
+
+def _has_one_of(item: RemovalItem, recorded: Iterable[MediaFile]) -> bool:
+    return not {_file(f.path) for f in recorded}.isdisjoint(map(_file, item.paths))
 
 
 def _engine_files(
     engine: Engine, items: Sequence[RemovalItem]
-) -> tuple[dict[str, tuple[TitleKey, tuple[MediaFile, ...]]], set[str]]:
-    """What the engine holds of each item, by its id, and which of those files (their real
-    paths) also hold an episode of a season not among *items*.
+) -> tuple[dict[str, tuple[TitleKey, tuple[MediaFile, ...]]], set[_File], set[str]]:
+    """What the engine holds of each item, by its id; which of those files also hold an episode
+    of a season not among *items*; and the items whose file it has for a title of other ids.
 
     A title is an item's only when its folder holds a file Plex lists: one found by its id
     alone is another copy, elsewhere, which stays as it is.
@@ -138,6 +173,7 @@ def _engine_files(
     found: dict[str, tuple[TitleKey, tuple[MediaFile, ...]]] = {}
     seasons: dict[TitleKey, set[int | None]] = {}
     whole: dict[TitleKey, tuple[MediaFile, ...]] = {}
+    contradicts: set[str] = set()
     for item in items:
         title = engine.title_for(
             "movie" if item.movie else "tv",
@@ -147,11 +183,12 @@ def _engine_files(
         )
         if title is None or not title.folder:
             continue
-        folder = os.path.realpath(title.folder)
-        if not any(_real(path).startswith(folder.rstrip(os.sep) + os.sep) for path in item.paths):
+        if not any(_is_in(path, title.folder) for path in item.paths):
             continue
         recorded = whole.setdefault(title.key, engine.files_of(title.key))
         if not _is_title(item, title, recorded):
+            if _has_one_of(item, recorded):
+                contradicts.add(item.media_id)
             continue
         try:
             files = engine.files_of(title.key, item.season)
@@ -161,13 +198,13 @@ def _engine_files(
         found[item.media_id] = title.key, files
         seasons.setdefault(title.key, set()).add(item.season)
     shared = {
-        _real(f.path)
+        _file(f.path)
         for key, closing in seasons.items()
         if key.kind == "tv"
         for f in whole[key]
         if any(episode.season not in closing for episode in f.episodes)
     }
-    return found, shared
+    return found, shared, contradicts
 
 
 def _planned(media_id: str, path: str) -> PlannedFile | None:
@@ -196,51 +233,58 @@ def plan_removal(
         RemovalRefused: when a file may not go, may be another title's, or cannot be told.
         EngineError: when the engine cannot be asked.
     """
-    held, shared = _engine_files(engine, items)
-    gone = {_real(path) for path in removed}
-    listed = {item.media_id: {_real(p): p for p in item.paths} for item in items}
+    held, shared, contradicts = _engine_files(engine, items)
+    gone = {_file(path) for path in removed}
+    listed = {item.media_id: {_file(p): p for p in item.paths} for item in items}
     recorded = {
-        item.media_id: {_real(f.path): f.path for f in held[item.media_id][1]}
+        item.media_id: {_file(f.path): f.path for f in held[item.media_id][1]}
         if item.media_id in held
         else {}
         for item in items
     }
     own = [path for one in (listed, recorded) for files in one.values() for path in files.values()]
-    names = {os.path.basename(path) for path in own}
-    folders = {os.path.dirname(path) for path in own}
+    own += [path for item in items for path in item.recorded]
+    names = {folded(os.path.basename(path)) for path in own}
+    folders = {folded(os.path.dirname(path)) for path in own}
     ours = {real for files in recorded.values() for real in files}
-    # Resolving a path reads the disk, so only those that may be one of these files are.
+    # Telling a file reads the disk, so only those that may be one of these are told.
     others = [
         path
         for path in engine.imported_at()
-        if os.path.basename(path) in names or os.path.dirname(path) in folders
+        if folded(os.path.basename(path)) in names or folded(os.path.dirname(path)) in folders
     ]
-    of_other_titles = {path for path in others if _real(path) not in ours}
+    of_other_titles = {path for path in others if _file(path) not in ours}
     of_other_items = fetch_others_paths(conn, own, [item.media_id for item in items])
-    taken = {_real(path) for path in of_other_titles}
-    elsewhere = {_real(path) for path in own}.intersection(
-        _real(path) for path in of_other_items if os.path.basename(path) in names
+    taken = {_file(path) for path in of_other_titles}
+    elsewhere = {_file(path) for path in own}.intersection(
+        _file(path) for path in of_other_items if folded(os.path.basename(path)) in names
     )
-    protected = of_other_titles | of_other_items | {p for p in own if _real(p) in shared}
+    protected = of_other_titles | of_other_items | {p for p in own if _file(p) in shared}
 
-    planned: dict[str, PlannedFile] = {}
+    planned: dict[_File, PlannedFile] = {}
     missing: dict[str, tuple[str, ...]] = {}
     targets = []
     for item in items:
         mine, engines = listed[item.media_id], recorded[item.media_id]
-        if theirs := [path for real, path in mine.items() if real in taken - shared]:
-            raise RemovalRefused(
-                item.media_id,
-                f"the download engine has {os.path.basename(theirs[0])} on record for another "
-                "title, or is replacing it just now",
-            )
         if mine and mine.keys() <= shared:
             raise RemovalRefused(
                 item.media_id, "every file of it also holds episodes of another season, which stays"
             )
         if mine and mine.keys() <= shared | elsewhere:
             raise RemovalRefused(item.media_id, "another title uses its files, so they stay")
-        lost: dict[str, str] = {}
+        if item.media_id in contradicts:
+            raise RemovalRefused(
+                item.media_id,
+                "Plex and mediaman take it for two different titles; correct its match in Plex "
+                "and scan the library again, and it can be deleted",
+            )
+        if theirs := [path for real, path in mine.items() if real in taken - shared]:
+            raise RemovalRefused(
+                item.media_id,
+                f"the download engine has {os.path.basename(theirs[0])} on record for another "
+                "title, or is replacing it just now",
+            )
+        lost: dict[_File, str] = {}
         extra = False
         for real, path in {**engines, **mine}.items():
             if real in shared or real in elsewhere:
@@ -274,15 +318,17 @@ def plan_removal(
         files=tuple(planned.values()),
         missing=missing,
         targets=tuple(targets),
-        shared=frozenset(_plain(path) for path in own if _real(path) in shared),
-        used_elsewhere=frozenset(_plain(path) for path in own if _real(path) in elsewhere),
+        shared=frozenset(_plain(path) for path in own if _file(path) in shared),
+        used_elsewhere=frozenset(
+            _plain(path) for path in own if _file(path) in elsewhere | (taken - shared)
+        ),
         protected=frozenset(protected),
     )
 
 
 def engine_targets(engine: Engine, items: Sequence[RemovalItem]) -> tuple[EngineTarget, ...]:
     """What the engine holds of *items*, their files gone already."""
-    held, _ = _engine_files(engine, items)
+    held, _, _ = _engine_files(engine, items)
     return tuple(
         EngineTarget(item.media_id, held[item.media_id][0], item.season, ())
         for item in items
@@ -297,12 +343,12 @@ def forget_gone(engine: Engine, target: EngineTarget, gone: Collection[str]) -> 
     Raises:
         EngineError: when the engine cannot be asked, or did not do it.
     """
-    really = {_real(path) for path in gone}
+    really = {_file(path) for path in gone}
     held = [f.path for f in engine.files_of(target.key, target.season)]
     forget = {
         path
         for path in held
-        if (path in target.absent or _real(path) in really) and not os.path.lexists(path)
+        if (path in target.absent or _file(path) in really) and not os.path.lexists(path)
     }
     engine.forget_files(target.key, target.season, forget)
 
@@ -312,12 +358,12 @@ def came_meanwhile(
 ) -> list[str]:
     """The files of *target* on disk that the plan did not name, or that took the place of one
     *gone*: they stay."""
-    known = {_real(f.path) for f in plan.files} | {_real(path) for path in plan.stays}
-    known -= {_real(path) for path in gone}
+    known = {_file(f.path) for f in plan.files} | {_file(path) for path in plan.stays}
+    known -= {_file(path) for path in gone}
     return [
         f.path
         for f in engine.files_of(target.key, target.season)
-        if os.path.lexists(f.path) and _real(f.path) not in known
+        if os.path.lexists(f.path) and _file(f.path) not in known
     ]
 
 

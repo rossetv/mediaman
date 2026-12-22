@@ -37,6 +37,7 @@ from mediaman.domain.library.scanner.repository._protection import (
     take_pruned_keeps,
 )
 from mediaman.platform.db import is_scan_running
+from mediaman.platform.storage import Stamp, folded
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.shared.library_selected import LIBRARY_SELECTED
@@ -136,7 +137,7 @@ class DeletionRow:
     left_paths: frozenset[str] | None = None
     # Each path of a removal whose outcome is not recorded, with what told its file
     # apart when the removal began; None for a file that was not there.
-    removal_intent: dict[str, list[int] | None] = field(default_factory=dict)
+    removal_intent: dict[str, Stamp | None] = field(default_factory=dict)
     # Whether the item's Plex library is ticked in Settings.
     library_selected: bool = True
     library_id: str | None = None
@@ -200,7 +201,7 @@ class _RemovedFiles:
     removed_bytes: int = 0
     sizes: dict[str, int] = field(default_factory=dict)
     left: frozenset[str] | None = None
-    intent: dict[str, list[int] | None] = field(default_factory=dict)
+    intent: dict[str, Stamp | None] = field(default_factory=dict)
 
 
 def _parse_removed_files(raw: str | None) -> _RemovedFiles:
@@ -240,7 +241,7 @@ def _removed_json(
     removed_bytes: int,
     sizes: Mapping[str, int],
     left: Collection[str] | None,
-    intent: Mapping[str, list[int] | None] | None = None,
+    intent: Mapping[str, Stamp | None] | None = None,
 ) -> str:
     record: dict[str, object] = {
         "paths": sorted(paths),
@@ -254,7 +255,7 @@ def _removed_json(
 
 
 def record_removal_intent(
-    conn: sqlite3.Connection, row: DeletionRow, intent: Mapping[str, list[int] | None]
+    conn: sqlite3.Connection, row: DeletionRow, intent: Mapping[str, Stamp | None]
 ) -> None:
     """Store the files the claimed *row* is about to remove, beside what it removed before.
 
@@ -301,7 +302,7 @@ def record_removed_files(
     sizes: Mapping[str, int],
     left: Collection[str],
     *,
-    intent: Mapping[str, list[int] | None] | None = None,
+    intent: Mapping[str, Stamp | None] | None = None,
 ) -> bool:
     """Store what this deletion has removed so far, so a later pass can finish it.
 
@@ -604,13 +605,13 @@ def fetch_others_paths(
     conn: sqlite3.Connection, paths: Collection[str], exclude_media_ids: Collection[str]
 ) -> set[str]:
     """Return the file paths of other media items that sit beside one of *paths*, or have the
-    name of one: through a linked folder those may be the same file.
+    name of one: through a linked folder, or spelled another way, those may be the same file.
 
     Items in *exclude_media_ids* are left out. A row whose ``tracked_files``
     is NULL or malformed gives only its ``file_path``.
     """
-    names = {os.path.basename(path) for path in paths}
-    folders = {os.path.dirname(path) for path in paths}
+    names = {folded(os.path.basename(path)) for path in paths}
+    folders = {folded(os.path.dirname(path)) for path in paths}
     rows = conn.execute(
         f"SELECT mi.id, {_ENTRY_PATH} AS path FROM media_items mi, json_each("
         "  CASE WHEN json_valid(mi.tracked_files) THEN mi.tracked_files ELSE '[]' END) j "
@@ -621,7 +622,10 @@ def fetch_others_paths(
         for row in rows
         if isinstance(row["path"], str)
         and row["id"] not in exclude_media_ids
-        and (os.path.basename(row["path"]) in names or os.path.dirname(row["path"]) in folders)
+        and (
+            folded(os.path.basename(row["path"])) in names
+            or folded(os.path.dirname(row["path"])) in folders
+        )
     }
 
 

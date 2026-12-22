@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import unicodedata
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -12,7 +13,7 @@ from unittest.mock import patch
 
 import pytest
 
-from mediaman.domain.engine import current
+from mediaman.domain.engine import current, state
 from mediaman.domain.engine.api import EngineError, TitleKey
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.library import store
@@ -26,6 +27,7 @@ from mediaman.domain.media_actions import deletion
 from mediaman.domain.media_actions.deletion import DeletePlan, DeleteRefused, delete_confirm
 from mediaman.platform.storage import deletion as storage
 from mediaman.shared.time import now_iso
+from mediaman.web.repository.dashboard import sum_reclaimed_bytes
 from mediaman.web.repository.delete_intents import (
     build_verify_gone,
     reconcile_pending_delete_intents,
@@ -142,11 +144,11 @@ def world(conn, tmp_path, monkeypatch):
         yield made
 
 
-def press(conn, *names: str) -> str:
+def press(conn, *names: str, **plan) -> str:
     """A person deletes the items; what the answer says."""
     try:
         return delete_confirm(
-            conn, DeletePlan(names, None), user="ann", role="admin", via="web", reauthed=True,
+            conn, DeletePlan(names, None, **plan), user="ann", role="admin", via="web", reauthed=True,
             even_if_playing=False, secret_key="x",
         ).message  # fmt: skip
     except DeleteRefused as refused:
@@ -264,13 +266,42 @@ def test_a_folder_that_is_a_link_to_another_films_never_takes_that_films_file(wo
 
 
 @both_doors
-def test_a_file_the_engine_has_for_another_title_is_refused(world, delete):
-    path = world.film("reed", 2, "Reed (2021)", "Film.mkv", listed=False)
-    world.item("glass", [path], tmdb=1)
+def test_a_film_plex_has_matched_to_another_title_says_how_to_put_it_right(world, delete):
+    path = world.film("glass", 1, "Glass (2020)", "Glass.mkv")
+    world.conn.execute("UPDATE media_items SET tmdb_id = 77")
+    world.conn.commit()
 
-    assert "another title" in delete(world.conn, "glass")
+    assert "correct its match in Plex" in delete(world.conn, "glass")
 
-    assert os.path.exists(path) and world.listed("glass") is not None
+    assert os.path.exists(path) and world.booked() == 0
+
+
+@both_doors
+@pytest.mark.parametrize("name", ["GLASS.mkv", "Cafe\u0301.mkv"], ids=["letter case", "accents"])
+def test_one_file_two_items_spell_differently_stays_with_the_other(world, delete, name):
+    path = world.film("glass", 1, "Glass (2020)", unicodedata.normalize("NFC", name))
+    other = str(Path(path).with_name(name if name != "GLASS.mkv" else "glass.mkv"))
+    if not os.path.exists(other):
+        pytest.skip("this disk tells the two spellings apart")
+    world.item("reed", [other], tmdb=2)
+
+    said = delete(world.conn, "reed")
+
+    assert os.path.exists(path) and world.booked() == 0
+    assert "another title" in said.lower()
+
+
+@both_doors
+def test_two_hard_links_of_one_file_both_go_at_once(world, delete):
+    path = world.film("glass", 1, "Glass (2020)", "Glass.mkv")
+    copy = path.replace("Glass.mkv", "Glass copy.mkv")
+    os.link(path, copy)
+    _lists(world, "glass", [path, copy])
+
+    delete(world.conn, "glass")
+
+    assert not os.path.exists(path) and not os.path.exists(copy)
+    assert world.booked() == 1
 
 
 # --- What goes is worked out once ------------------------------------------------------
@@ -438,6 +469,98 @@ def test_the_start_removes_nothing_more_of_a_season_kept_since(world, monkeypatc
     assert "kept" in world.history("delete_failed")[0]
 
 
+@pytest.mark.parametrize("whose", ["library", "engine"])
+def test_the_start_leaves_a_recorded_file_that_is_another_titles_by_then(world, monkeypatch, whose):
+    files = [
+        world.write(world.tv / "Salt Road" / name, 100)
+        for name in ("A/1.mkv", "A/2.mkv", "B/3.mkv")
+    ]
+    world.item("s1", files, tmdb=11, season=1)
+    with monkeypatch.context() as dying:
+        _dies_after(dying, 1)
+        with pytest.raises(_Stopped):
+            press(world.conn, "s1")
+    theirs = files[2]
+    assert os.path.exists(theirs)
+    _lists(world, "s1", files[:2])
+    if whose == "library":
+        world.item("s2", [theirs], tmdb=11, season=2)
+    else:
+        episode = store.add_episode(world.conn, world.show(12, "Salt Road/B"), 1, 1)
+        store.add_episode_file(world.conn, episode, "3.mkv", STAMP, size_bytes=100)
+    world.conn.commit()
+
+    _restart(world)
+
+    assert [os.path.exists(path) for path in files] == [False, False, True]
+    assert world.listed("s1") is None and world.booked() == 1
+    assert "3.mkv" in world.history("delete_incomplete")[0]
+
+
+def _lists(world, name: str, paths: list[str]) -> None:
+    world.conn.execute(
+        "UPDATE media_items SET tracked_files = ? WHERE id = ?",
+        (json.dumps([{"path": p, "size": 100} for p in paths]), name),
+    )
+    world.conn.commit()
+
+
+def test_the_start_books_nothing_of_a_season_whose_folder_was_moved_and_scanned_since(
+    world, monkeypatch
+):
+    left, _ = _cut_short_with_one_left(world, monkeypatch)
+    moved = left.replace("/Salt Road/", "/Salt Road (2001)/")
+    os.rename(world.tv / "Salt Road", world.tv / "Salt Road (2001)")
+    _lists(world, "s1", [moved])
+
+    _restart(world)
+
+    assert os.path.exists(moved) and world.booked() == 0
+    assert world.listed("s1")[1] == [moved]
+
+
+def test_the_start_keeps_a_season_with_an_episode_the_library_listed_since(world, monkeypatch):
+    left, _ = _cut_short_with_one_left(world, monkeypatch)
+    came = world.write(Path(left).with_name("Salt Road S01E09.mkv"), 300)
+    _lists(world, "s1", [left, came])
+
+    _restart(world)
+
+    assert not os.path.exists(left) and os.path.exists(came)
+    assert world.listed("s1") == (100, [came]) and world.booked() == 0
+
+
+@pytest.mark.parametrize("how", ["plays", "played as mediaman stopped", "Plex cannot say"])
+def test_the_start_waits_with_a_delete_while_its_title_is_watched(world, monkeypatch, how):
+    left, _ = _cut_short_with_one_left(world, monkeypatch)
+    playing = PlayingNow(
+        frozenset({"s1"} if how == "plays" else ()), frozenset(), "Plex" not in how
+    )
+    if how == "played as mediaman stopped":
+        world.conn.execute(
+            "INSERT INTO admin_users (username, password_hash, created_at, role)"
+            " VALUES ('aoife', 'x', '2020', 'viewer')"
+        )
+        world.conn.execute(
+            "INSERT INTO watch_progress (username, rating_key, media_item_id, updated_at)"
+            " VALUES ('aoife', 'e2', 's1', ?)",
+            (now_iso(),),
+        )
+        world.conn.commit()
+
+    with patch.object(deletion, "playing_now", return_value=playing):
+        _restart(world)
+
+    assert os.path.exists(left) and world.booked() == 0
+    assert "once" in world.history("delete_incomplete")[0]
+
+    world.conn.execute("UPDATE watch_progress SET updated_at = ?", (STAMP,))
+    world.conn.commit()
+    _restart(world)
+
+    assert not os.path.exists(left) and world.booked() == 1
+
+
 def test_the_start_waits_with_a_delete_while_the_disk_is_away_and_finishes_it_after(
     world, monkeypatch
 ):
@@ -499,12 +622,14 @@ def test_a_delete_that_fails_half_way_says_what_went_and_lists_what_stayed(world
     assert "2 of 3 files were deleted" in said and "S01E02" in said
     assert world.listed("s1") == (100, [files[1]])
     assert world.held() == [files[1]]
-    [state] = world.engine.states([SHOW])[SHOW].seasons
-    assert state.evicted and state.with_file == 1
+    assert sum_reclaimed_bytes(world.conn) == 200
+    [season] = world.engine.states([SHOW])[SHOW].seasons
+    assert season.evicted and season.with_file == 1
 
     press(world.conn, "s1")
 
     assert not os.path.exists(files[1]) and world.listed("s1") is None and world.held() == []
+    assert sum_reclaimed_bytes(world.conn) == 300
 
 
 def test_the_pass_that_fails_half_way_takes_what_went_off_the_engines_record(world, monkeypatch):
@@ -594,14 +719,60 @@ def test_a_disk_that_answers_with_an_error_is_not_a_missing_file(world, delete, 
 # --- Every season of a show ---------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("seasons", "wanted"), [((1, 2), False), ((1,), True)])
-def test_a_show_is_followed_no_more_once_all_its_seasons_go_in_one_delete(world, seasons, wanted):
+def _two_seasons(world) -> int:
     show = world.show(11, "Salt Road")
     for season in (1, 2):
         world.item(f"s{season}", [world.episode(show, season, 1)], tmdb=11, season=season)
+    return show
+
+
+def _third(world):
+    [third] = [s for s in world.engine.states([SHOW])[SHOW].seasons if s.number == 3]
+    return third
+
+
+@pytest.mark.parametrize(("seasons", "wanted"), [((1, 2), False), ((1,), True)])
+def test_a_show_is_followed_no_more_once_all_its_seasons_go_in_one_delete(world, seasons, wanted):
+    show = _two_seasons(world)
 
     press(world.conn, *(f"s{season}" for season in seasons))
     store.add_season(world.conn, show, 3, now=STAMP)
 
-    [third] = [s for s in world.engine.states([SHOW])[SHOW].seasons if s.number == 3]
-    assert third.wanted is wanted
+    assert _third(world).wanted is wanted
+
+
+@pytest.mark.parametrize("third", ["wanted", "downloading", "imported"])
+def test_a_show_with_another_season_wanted_or_there_stays_followed(world, third):
+    show = _two_seasons(world)
+    if third == "imported":
+        path = world.episode(show, 3, 1)
+        world.conn.execute("UPDATE engine_seasons SET monitored = 0 WHERE season_number = 3")
+    else:
+        episode = store.add_episode(world.conn, show, 3, 1, monitored=1)
+    if third == "downloading":
+        world.conn.execute("UPDATE engine_seasons SET monitored = 0 WHERE season_number = 3")
+        world.conn.commit()
+        grab = state.begin_grab(
+            world.conn, tracking_id="t1", kind="tv", title_id=show, release_title="Salt.Road.S03",
+            origin="press", now=STAMP, episode_ids=[episode],
+        )  # fmt: skip
+        state.set_grab_state(world.conn, grab, "downloading", STAMP)
+    world.conn.commit()
+
+    press(world.conn, "s1", "s2")
+
+    assert not _third(world).evicted
+    if third == "imported":
+        assert world.held(3) == [path]
+    if third == "downloading":
+        assert state.get_grab(world.conn, grab)["state"] == "downloading"
+
+
+def test_a_show_of_one_season_deleted_as_a_whole_is_followed_no_more(world):
+    show = world.show(11, "Salt Road")
+    world.item("s1", [world.episode(show, 1, 1)], tmdb=11, season=1)
+
+    press(world.conn, "s1", whole_show=True)
+    store.add_season(world.conn, show, 3, now=STAMP)
+
+    assert not _third(world).wanted

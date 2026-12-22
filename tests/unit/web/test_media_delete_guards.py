@@ -128,6 +128,19 @@ class TestWholeShow:
         assert sorted(resp.json()["ids"]) == sorted(f"s{n}" for n in range(1, 26))
         assert not any(_row_exists(conn, f"s{n}") for n in range(1, 26))
 
+    @pytest.mark.parametrize("whole", [True, False])
+    def test_the_request_says_whether_the_whole_show_is_meant(
+        self, app_factory, authed_client, conn, whole
+    ):
+        _show(conn, 1)
+        client = authed_client(_app(app_factory, conn), conn)
+
+        with patch.object(delete_route, "_stop_following") as stops:
+            resp = client.post("/api/media/s1/delete", json={"whole_show": True} if whole else None)
+
+        assert resp.status_code == 200
+        assert stops.call_args.args[-1] is whole
+
     def test_a_season_of_another_show_stops_the_whole_request_before_anything_goes(
         self, app_factory, authed_client, conn
     ):

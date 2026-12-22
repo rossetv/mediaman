@@ -28,7 +28,7 @@ from mediaman.domain.library.scanner.repository import (
     read_delete_allowed_roots_setting,
 )
 from mediaman.platform.db import write_transaction
-from mediaman.platform.storage import saw_it_go, unavailable_folder
+from mediaman.platform.storage import Stamp, saw_it_go, unavailable_folder
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.shared.time import now_utc
 from mediaman.web.repository.library_api import _parse_tracked_files
@@ -63,7 +63,7 @@ class IntentFile(NamedTuple):
     """A file a delete is to remove, as it was when that was worked out."""
 
     size_bytes: int
-    stamp: list[int]
+    stamp: Stamp
 
 
 def _files_json(files: Mapping[str, IntentFile]) -> str:
@@ -88,9 +88,10 @@ def open_intent_files(conn: sqlite3.Connection, media_item_id: str) -> dict[str,
         "WHERE media_item_id = ? AND completed_at IS NULL AND files IS NOT NULL",
         (media_item_id,),
     ).fetchall():
-        for path, file in (intent_files(intent) or {}).items():
+        files = intent_files(intent) or {}
+        for path, file in files.items():
             if intent["confirmed_at"] is not None or (
-                saw_it_go(path, file.stamp) and not os.path.lexists(path)
+                saw_it_go(path, file.stamp, files) and not os.path.lexists(path)
             ):
                 gone[path] = file
     return gone
@@ -297,6 +298,7 @@ def _reconcile_one_intent(
     intent: sqlite3.Row,
     verify_gone: VerifyGone | None = None,
     delete_roots: list[str] | None = None,
+    secret_key: str = "",
 ) -> bool:
     """Reconcile a single pending intent.  Returns ``True`` on resolution."""
     from mediaman.shared.audit import log_audit
@@ -342,7 +344,7 @@ def _reconcile_one_intent(
         if intent["files"] is not None and not confirmed:
             from mediaman.domain.media_actions.deletion import finish_delete
 
-            return finish_delete(conn, intent)
+            return finish_delete(conn, intent, secret_key)
         gone = confirmed or (verify_gone is not None and bool(verify_gone(intent)))
         on_disk = gone and _tracked_file_on_disk(
             conn, media_item_id, delete_roots or [], intent_files(intent) or ()
@@ -444,6 +446,7 @@ def reconcile_pending_delete_intents(
     *,
     started_before: str | None = None,
     delete_roots: list[str] | None = None,
+    secret_key: str = "",
 ) -> int:
     """Find unresolved delete intents and close each one.
 
@@ -455,6 +458,8 @@ def reconcile_pending_delete_intents(
     With *started_before* (an ISO timestamp as ``now_utc().isoformat()``
     writes it) only intents started earlier are touched, so a run that
     overlaps live requests leaves their in-flight deletes alone.
+
+    *secret_key* reads what plays on Plex, as a title playing now is not finished.
 
     With *delete_roots*, an item whose tracked files are missing under a folder
     that looks unmounted is kept even when its delete was confirmed.
@@ -475,12 +480,12 @@ def reconcile_pending_delete_intents(
     pending = conn.execute(sql, params).fetchall()
     resolved = 0
     for row in pending:
-        if _reconcile_one_intent(conn, row, verify_gone, delete_roots):
+        if _reconcile_one_intent(conn, row, verify_gone, delete_roots, secret_key):
             resolved += 1
     return resolved
 
 
-def reconcile_before_scan(conn: sqlite3.Connection) -> None:
+def reconcile_before_scan(conn: sqlite3.Connection, secret_key: str = "") -> None:
     """Close the delete intents a failed cleanup or a crash left open, before a scan runs.
 
     An open intent holds its item through the scan. A delete that may still be
@@ -494,6 +499,7 @@ def reconcile_before_scan(conn: sqlite3.Connection) -> None:
             verify_gone=build_verify_gone(conn),
             started_before=(now_utc() - _IN_FLIGHT).isoformat(),
             delete_roots=read_delete_allowed_roots_setting(conn),
+            secret_key=secret_key,
         )
     except Exception:
         logger.exception("delete-intent reconciliation failed before a scan; continuing")
