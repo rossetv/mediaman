@@ -2,7 +2,8 @@
  * core/later.js — a change said with Undo and sent once its toast goes.
  *
  *   MM.later(message, {method, url, body}, undo)
- *       Says *message* with Undo, and sends once the toast goes, or at once when the page does.
+ *       Says *message* with Undo, and sends once the toast goes, or at once when the page goes or
+ *       its tab is hidden.
  *       Resolves with the answer, or with null where it was undone (*undo* has run by then);
  *       rejects as MM.api does. What is too big to outlive the page is sent at once, with no Undo.
  *   MM.later.flush()
@@ -76,6 +77,10 @@
   }
 
   window.addEventListener('pagehide', flush);
+  // A phone may end a hidden tab with no other word, and what waited would be lost.
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'hidden') flush();
+  });
   later.flush = flush;
   MM.later = later;
 })();

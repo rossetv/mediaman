@@ -97,3 +97,7 @@ def test_two_that_wait_each_go_once_as_the_page_or_the_pane_goes() -> None:
 
     assert got["left"] == [["/first", True, "first"], ["/second", True, "second"]]
     assert got["hidden"] == [["/third", True, "third"]]
+
+
+def test_what_waits_goes_once_when_the_tab_is_hidden_and_its_undo_goes_with_it() -> None:
+    assert _run("tabHidden") == {"shown": [], "hidden": [True], "gone": True, "after": [True]}
