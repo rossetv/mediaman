@@ -39,7 +39,7 @@ def _profile(api, **kw):
 def test_every_route_is_absent_while_the_engine_is_off(
     app_factory, authed_client, conn, monkeypatch
 ):
-    monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
     client = authed_client(app_factory(router, conn=conn), conn)
     assert client.get("/api/engine/profiles").status_code == 404
     assert client.post("/api/engine/profiles", json=PROFILE).status_code == 404

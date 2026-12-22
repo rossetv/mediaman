@@ -45,7 +45,6 @@ def _fresh(monkeypatch):
     for limiter in (svc.DOWNLOAD_ADMIN_LIMITER, svc.DOWNLOAD_IP_LIMITER, svc.REDOWNLOAD_LIMITER):
         limiter.reset()
     svc._reset_download_dedup_for_tests()
-    monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
     monkeypatch.setattr(current, "_published", [None])
     monkeypatch.setattr(svc.TmdbClient, "from_db", classmethod(lambda *_a, **_k: None))
 

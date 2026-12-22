@@ -586,8 +586,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
        the web UI down.
     5. Startup reconciliation — best-effort sweeps of crash-stranded
        state, after the scheduler is up.
-    6. Engine — started on its own thread only when ``MEDIAMAN_ENGINE`` is
-       shadow or on; at shutdown it is stopped after the reaper, within a few seconds.
+    6. Engine — started on its own thread unless ``MEDIAMAN_ENGINE`` is
+       off; at shutdown it is stopped after the reaper, within a few seconds.
     7. Watch streams — the stream manager and its reaper. At shutdown the
        places of what plays on TVs are saved first, then the reaper is stopped.
     8. MCP — its session manager runs last and stops after the reaper has saved TV

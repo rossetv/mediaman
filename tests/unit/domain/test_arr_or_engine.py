@@ -15,12 +15,9 @@ def _fresh(monkeypatch):
     monkeypatch.setattr(current, "_published", [None])
 
 
-@pytest.mark.parametrize("mode", [None, "off", "shadow", "bogus"])
+@pytest.mark.parametrize("mode", ["off", "shadow", "bogus"])
 def test_not_on_takes_the_arr_path_even_with_an_engine_published(monkeypatch, mode):
-    if mode is None:
-        monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
-    else:
-        monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
     current.publish(object())  # type: ignore[arg-type]
     assert arr_or_engine.engine_or_none() is None
     assert arr_or_engine.engine_on() is False

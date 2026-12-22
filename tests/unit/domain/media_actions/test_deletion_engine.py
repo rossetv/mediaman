@@ -73,7 +73,6 @@ def _fresh(monkeypatch):
         deletion._USER_DELETES_WITHOUT_PASSWORD,
     ):
         limiter.reset()
-    monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
     monkeypatch.setattr(current, "_published", [None])
     nothing = PlayingNow(frozenset(), frozenset(), True)
     with patch.object(deletion, "playing_now", return_value=nothing):

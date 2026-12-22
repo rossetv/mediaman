@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import os
 import socket
 import sys
 from pathlib import Path
@@ -212,6 +213,8 @@ for _name in ("connect", "connect_ex", "sendto", "sendmsg"):
     setattr(socket.socket, _name, _guarded(getattr(socket.socket, _name)))
 # It connects without Python's sockets; without it uvicorn and asyncio use those.
 sys.modules["uvloop"] = None
+# The download engine is on unless told otherwise, and no test starts one without asking.
+os.environ["MEDIAMAN_ENGINE"] = "off"
 
 
 @pytest.hookimpl(tryfirst=True)

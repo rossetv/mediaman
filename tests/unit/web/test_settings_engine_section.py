@@ -38,7 +38,7 @@ def test_with_the_engine_awake_settings_has_the_engine_section_its_script_and_ad
 
 
 def test_with_the_engine_off_there_is_no_engine_section_or_address(admin, monkeypatch):
-    monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
 
     html = admin.get("/settings?pane=1").text
 

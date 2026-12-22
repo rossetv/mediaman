@@ -48,7 +48,6 @@ def conn(db_path):
 
 @pytest.fixture(autouse=True)
 def _gate(monkeypatch):
-    monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
     monkeypatch.setattr(current, "_published", [None])
 
 

@@ -58,7 +58,7 @@ def _new_client(client, **kw):
 
 @pytest.mark.parametrize("path", ["/api/engine/indexers", "/api/engine/clients"])
 def test_the_routes_are_absent_while_the_engine_is_off(client, monkeypatch, path):
-    monkeypatch.delenv("MEDIAMAN_ENGINE")
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
     assert client.get(path).status_code == 404
     assert client.post(path, json={}).status_code == 404
 

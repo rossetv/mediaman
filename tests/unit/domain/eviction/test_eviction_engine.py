@@ -38,7 +38,6 @@ class _Boom:
 
 @pytest.fixture(autouse=True)
 def _seam(monkeypatch):
-    monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
     monkeypatch.setattr(current, "_published", [None])
     monkeypatch.setattr(copies, "_last_search", None)
     monkeypatch.setattr(run, "_last_in_full", None)

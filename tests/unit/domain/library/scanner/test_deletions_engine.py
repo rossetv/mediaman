@@ -73,7 +73,6 @@ class _Strict(FakeEngine):
 
 @pytest.fixture(autouse=True)
 def _seam(monkeypatch):
-    monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
     monkeypatch.setattr(current, "_published", [None])
 
 

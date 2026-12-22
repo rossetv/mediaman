@@ -33,7 +33,6 @@ class _Boom:
 @pytest.fixture(autouse=True)
 def _nothing_published(monkeypatch):
     monkeypatch.setattr(current, "_published", [None])
-    monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
 
 
 @pytest.fixture

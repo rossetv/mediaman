@@ -207,12 +207,9 @@ def test_on_while_starting_the_queue_is_empty_and_says_the_engine_is_starting(co
     assert data["unreachable"]
 
 
-@pytest.mark.parametrize("mode", [None, "shadow"])
+@pytest.mark.parametrize("mode", ["off", "shadow"])
 def test_off_and_shadow_build_the_arr_queue_and_never_ask_the_engine(conn, monkeypatch, mode):
-    if mode is None:
-        monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
-    else:
-        monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
     monkeypatch.setattr(current, "_published", [_Boom()])
     for target in (
         "mediaman.domain.acquisition.build.build_radarr_from_db",
@@ -508,14 +505,11 @@ def test_on_the_arr_care_job_asks_no_arr(conn, on):
 # --- Off and shadow: each job and reader keeps to the arr path ----------------------------
 
 
-@pytest.fixture(params=[None, "shadow"])
+@pytest.fixture(params=["off", "shadow"])
 def arr_path(request, monkeypatch):
     """The engine off or in shadow, with one published that must not be asked; each arr client
     built is noted, and none is set up."""
-    if request.param is None:
-        monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
-    else:
-        monkeypatch.setenv("MEDIAMAN_ENGINE", request.param)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", request.param)
     monkeypatch.setattr(current, "_published", [_Boom()])
     built: list[str] = []
 

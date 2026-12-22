@@ -1,4 +1,4 @@
-"""With the gate unset the engine does nothing: no thread, no network, no job, no route."""
+"""With the engine off it does nothing: no thread, no network, no job, no route."""
 
 import importlib
 import pkgutil
@@ -18,8 +18,8 @@ _ALLOWED = {_GATE, _ENGINE + ".api", _ENGINE + ".current"}
 
 
 @pytest.fixture(autouse=True)
-def _gate_unset(monkeypatch):
-    monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
+def _engine_switched_off(monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
 
 
 @pytest.fixture(autouse=True)
@@ -69,7 +69,7 @@ def _functions_under_engine(functions):
     return found
 
 
-def test_a_started_app_with_the_gate_unset_loads_and_wires_no_engine_code(db_path):
+def test_a_started_app_with_the_engine_off_loads_and_wires_no_engine_code(db_path):
     from mediaman.bootstrap.scan_jobs import bootstrap_scheduling
     from mediaman.domain.library.scanner import scheduler as sched
     from mediaman.main import create_app
@@ -102,7 +102,7 @@ def test_a_started_app_with_the_gate_unset_loads_and_wires_no_engine_code(db_pat
     assert _functions_under_engine(job.func for job in jobs) == []
 
 
-def test_starting_the_app_s_engine_with_the_gate_unset_loads_and_starts_nothing():
+def test_starting_the_app_s_engine_while_it_is_off_loads_and_starts_nothing():
     from types import SimpleNamespace
 
     from mediaman.bootstrap.engine import start_engine

@@ -43,7 +43,6 @@ def _fresh(monkeypatch):
     reset_used_tokens()
     reset_download_caches()
     _DOWNLOAD_LIMITER_POST.reset()
-    monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
     monkeypatch.setattr(current, "_published", [None])
     monkeypatch.setattr(status_routes, "library_title", lambda *a: "movie-1")
 

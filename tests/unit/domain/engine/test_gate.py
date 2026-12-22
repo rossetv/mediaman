@@ -6,9 +6,9 @@ from mediaman.domain.engine import gate
 from mediaman.domain.engine.gate import engine_mode
 
 
-def test_the_engine_is_off_when_the_variable_is_unset(monkeypatch):
+def test_the_engine_is_on_when_the_variable_is_unset(monkeypatch):
     monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
-    assert engine_mode() == "off"
+    assert engine_mode() == "on"
 
 
 @pytest.mark.parametrize("value", ["off", "shadow", "on"])
@@ -53,5 +53,5 @@ def test_each_distinct_unknown_value_warns_once(monkeypatch, caplog):
 def test_an_empty_value_counts_as_unset_without_a_warning(monkeypatch, caplog, value):
     monkeypatch.setenv("MEDIAMAN_ENGINE", value)
     with caplog.at_level(logging.WARNING):
-        assert engine_mode() == "off"
+        assert engine_mode() == "on"
     assert not caplog.records

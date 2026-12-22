@@ -334,6 +334,7 @@ def main() -> None:
             "MEDIAMAN_DATA_DIR": str(data_dir),
             "MEDIAMAN_PORT": str(port),
             "MEDIAMAN_BIND_HOST": "127.0.0.1",
+            "MEDIAMAN_ENGINE": "off",
             "MEDIAMAN_ALLOWED_HOSTS": "127.0.0.1",
         }
     )

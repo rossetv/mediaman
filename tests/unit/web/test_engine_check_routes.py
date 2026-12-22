@@ -86,7 +86,7 @@ def _arrs(monkeypatch, sonarr=None, radarr=None):
 def test_both_routes_are_absent_while_the_engine_is_off(
     app_factory, authed_client, conn, monkeypatch
 ):
-    monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
     client = authed_client(app_factory(router, conn=conn), conn)
     assert client.get("/api/engine/shadow").status_code == 404
     assert client.get("/api/engine/health").status_code == 404

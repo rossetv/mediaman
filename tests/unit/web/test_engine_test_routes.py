@@ -87,7 +87,7 @@ def _start(client, **kw):
 
 
 def test_the_routes_are_absent_while_the_engine_is_off(client, monkeypatch):
-    monkeypatch.delenv("MEDIAMAN_ENGINE")
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
     assert _start(client).status_code == 404
     assert client.get("/api/engine/test-run/abc").status_code == 404
 
