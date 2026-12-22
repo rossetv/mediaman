@@ -352,7 +352,8 @@ def _count_wanted(conn: sqlite3.Connection) -> int:
         " JOIN engine_series s ON s.id = e.series_id"
         " JOIN engine_seasons n ON n.series_id = e.series_id AND n.season_number = e.season_number"
         " WHERE s.monitored = 1 AND n.monitored = 1 AND n.evicted_at IS NULL"
-        " AND e.monitored = 1 AND e.file_id IS NULL AND e.air_date_utc <= ?",
+        " AND e.monitored = 1 AND e.numbering_review = 0 AND e.file_id IS NULL"
+        " AND e.air_date_utc <= ?",
         (now_iso(),),
     ).fetchone()
     return int(movies + episodes)

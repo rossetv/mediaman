@@ -259,3 +259,10 @@ def test_an_episode_the_source_lacks_leaves_a_season_it_lists_in_part_finished(c
     assert (one.with_file, one.missing) == (1, 0)
     # A season the source lists none of is still told as missing what it is.
     assert two.missing == 1
+
+
+def test_an_aired_episode_held_for_review_with_no_file_is_not_missing(conn, show):
+    conn.execute("UPDATE engine_episodes SET numbering_review = 1 WHERE episode_number = 2")
+    conn.commit()
+    got = reads.states(conn, [SHOW], NOW)[SHOW]
+    assert (got.status, got.seasons[0].missing) == (TitleStatus.IN_LIBRARY, 0)
