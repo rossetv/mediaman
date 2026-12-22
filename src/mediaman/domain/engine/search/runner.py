@@ -105,7 +105,7 @@ from mediaman.domain.engine.search.context import (
     load_context,
     unit_for,
 )
-from mediaman.domain.engine.search.further import Further
+from mediaman.domain.engine.search.further import MAX_MORE, MORE_FOR_ROOM, Further
 from mediaman.domain.engine.search.queries import (
     episode_queries,
     movie_query,
@@ -429,14 +429,17 @@ class SearchRunner:
             if not episodes:
                 return "nothing_wanted"
             requests = episode_queries(ctx, episodes)
-        kept_out = self._out_of_turn() if job["reason"] in _SPREAD else frozenset[int]()
+        # Titles may have gone for this: it is asked for every way it can have been found.
+        roomy = wishes.with_room_now(conn, unit, job["id"])
+        spread = job["reason"] in _SPREAD and not roomy
+        kept_out = self._out_of_turn() if spread else frozenset[int]()
         found, left_out = self._search(requests, pressed=asked, kept_out=kept_out), False
         if found.answered:
             searches = search_state.search_progress(conn, unit).searches
             found, left_out = self._look_further(
                 conn, found, ctx, aired, episodes, replacing=replacing, asked=asked,
                 searches=searches, parts=job["reason"] == "press" and engine_mode() == "on",
-                backlog=job["reason"] == "backlog",
+                backlog=job["reason"] == "backlog", roomy=roomy,
             )  # fmt: skip
             if again := self._beside_its_year(conn, found.hits, ctx, aired):
                 # Unanswered, it leaves the film not fully looked for, which is not "nothing found".
@@ -1119,12 +1122,14 @@ class SearchRunner:
         searches: int = 0,
         parts: bool = False,
         backlog: bool = False,
+        roomy: frozenset[int] = frozenset(),
     ) -> tuple[_Found, bool]:
         """*found* with what further queries bring for what has no file and no release to take
         yet: of *episodes*, or the film. Better copies of files there are not looked for further.
 
         A search a person waits for keeps to about its own time. With *parts* it stops as soon
-        as there is anything to take, and the second value says whether there was more to ask."""
+        as there is anything to take, and the second value says whether there was more to ask.
+        For any of *roomy*, found before and with room only now, every way is asked at once."""
         slots = {e.id for e in episodes} if ctx.unit.kind == "tv" else {ctx.unit.title_id}
         needed = {
             s
@@ -1134,15 +1139,20 @@ class SearchRunner:
         if not needed:
             return found, False
         turn = searches % FURTHER_EVERY
-        own = other = asked
-        if not asked:
+        if roomy := roomy & needed:
+            needed = set(roomy)
+        own = other = asked or bool(roomy)
+        if not own:
             own, other = self._by_name(conn, ctx, episodes, turn, backlog=backlog)
         if not (own or other or searches <= 1 or turn == 1):
             return found, False
         there = _file_sources(conn, ctx.unit) if replacing else set()
         ends = max(found.ends, time.monotonic() + FURTHER_S)
         first = SearchResult(found.hits, found.outcomes)
-        plan = Further(ctx, found.calls, first, turn=searches, names=own, other_names=other)
+        plan = Further(
+            ctx, found.calls, first, turn=searches, names=own, other_names=other,
+            most=MORE_FOR_ROOM if roomy else MAX_MORE,
+        )  # fmt: skip
         fresh = found.hits
         while plan.calls([e for e in episodes if e.id in needed]):
             takes = {

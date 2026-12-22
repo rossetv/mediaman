@@ -31,6 +31,8 @@ from mediaman.domain.engine.search.queries import (
 MAX_PAGES = 3
 #: The most queries one indexer is sent beyond the first ones of a search.
 MAX_MORE = 6
+#: The same of one made again for what there is room for by now, which is asked for every way.
+MORE_FOR_ROOM = 9
 
 
 @dataclass(frozen=True)
@@ -48,8 +50,10 @@ class Further:
 
     def __init__(
         self, ctx: TitleContext, calls: Sequence[SearchCall], first: SearchResult, *, turn: int,
-        names: bool, other_names: bool,
+        names: bool, other_names: bool, most: int = MAX_MORE,
     ) -> None:  # fmt: skip
+        """*most* is how many queries an indexer gets beyond the first ones."""
+        self._most = most
         self._ctx = ctx
         #: How many searches there were, so that each singles out other episodes.
         self._turn = turn
@@ -79,7 +83,7 @@ class Further:
         found: list[SearchCall] = []
         for slot_id, lines in self._lines.items():
             sent = sum(asked == slot_id for asked, _ in self._asked[self._first :])
-            for request in self._next(slot_id, lines, needed)[: MAX_MORE - sent]:
+            for request in self._next(slot_id, lines, needed)[: self._most - sent]:
                 found.append((request, self._slots[slot_id]))
         return found
 

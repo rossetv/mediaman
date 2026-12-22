@@ -1668,7 +1668,7 @@ class _Sent:
 
 
 class _Hunt:
-    """A show looked for by the real search and grabber, beside 12 titles that may go and *keep*
+    """A show, or with no *files* the film, looked for by the real search and grabber, beside 12 titles that may go and *keep*
     units to keep free. Of each episode, *files* says whose file it has: none (""), or another show's,
     in the state given."""
 
@@ -1706,19 +1706,28 @@ class _Hunt:
                     (whose, file),
                 )
                 conn.commit()
-        # Only the show is looked for.
-        conn.execute("UPDATE engine_movies SET monitored = 0")
+        if files:  # only the show is looked for
+            conn.execute("UPDATE engine_movies SET monitored = 0")
         conn.execute("UPDATE settings SET value = ? WHERE key = 'keep_free_gb'", (str(keep),))
         conn.commit()
-        self.unit = Unit("tv", show, 1)
+        ((film,),) = conn.execute("SELECT id FROM engine_movies WHERE tmdb_id = 77").fetchall()
+        self.unit = Unit("tv", show, 1) if files else Unit("movie", film)
         status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: world.now)
         slots = [IndexerSlot(id=1, name="one", client=indexer)]
         grabber = Grabber(
             client, {1: slots[0]}, status, clock=lambda: world.now,
-            categories={"tv": "mm-movies"}, pacer=HostPacer(clock=lambda: 0.0, sleep=lambda _: None),
+            categories={"tv": "mm-movies", "movie": "mm-movies"},
+            pacer=HostPacer(clock=lambda: 0.0, sleep=lambda _: None),
         )  # fmt: skip
         world.may_fetch = grabber.may_fetch
-        self.runner = SearchRunner(slots, status, grabber, clock=lambda: world.now)
+        self.new_runner = lambda: SearchRunner(slots, status, grabber, clock=lambda: world.now)
+        self.runner = self.new_runner()
+
+    def restart(self) -> None:
+        """What the runner holds in memory is gone."""
+        self.runner.stop()
+        self.runner = self.new_runner()
+        self.runner.start()
 
     def __enter__(self) -> _Hunt:
         self.runner.start()
@@ -1901,6 +1910,82 @@ def test_a_pack_that_also_brings_right_copies_is_taken_only_where_no_single_does
 
     assert indexer.fetched == ["S01E03" if single else "S01"]
     assert (world.evicts() == 0) is single
+
+
+class _Hidden(_Episodes):
+    """Has one release of 12 units, which an ordinary search by the title's ids does not bring:
+    it carries none, and the *name* it is asked by, or it is on the third page."""
+
+    def __init__(self, name: str, of: str, *, page: bool) -> None:
+        super().__init__({of: 12})
+        self.name, self.page = name, page
+        self.asked: list[tuple[str, int]] = []
+        self.posted = False
+
+    def search(self, kind, *, ids=None, query=None, offset=0, **_):
+        self.asked.append(("id" if ids else str(query), offset))
+        [film] = _Indexer(12).search(kind)
+        if self.page and ids and offset < 200:
+            return [
+                replace(film, title=f"Other.Film.{offset + n}.1999.1080p", guid=f"{offset + n}")
+                for n in range(100)
+            ]
+        named = str(query).startswith(self.name)
+        if not self.posted or (not ids or offset != 200 if self.page else ids or not named):
+            return []
+        [of] = self.offered
+        title = f"{self.name.replace(' ', '.')}.{of}.1080p.WEB-DL.H.264-GRP"
+        return [replace(film, title=title, guid=of, link=f"https://dl.example.invalid/{of}")]
+
+
+@pytest.mark.parametrize(
+    ("what", "name", "page"),
+    [
+        ("an episode", "Quiet Engines", False),
+        ("an episode", "Silent Motors", False),
+        ("an episode", "Quiet Engines", True),
+        ("the film", "Silent Bay", False),
+        ("the film", "Glass Harbour", True),
+    ],
+)
+def test_what_room_was_made_for_is_asked_for_as_it_was_found(world, search, what, name, page):
+    film = what == "the film"
+    indexer = _Hidden(name, "2020" if film else "S01E01", page=page)
+    conn = world.conn
+    with _Hunt(world, [] if film else [""], indexer, _Sent(world)) as hunt:
+        conn.execute("UPDATE engine_series SET tvdb_id = 4242")
+        conn.commit()
+        table = "movie" if film else "series"
+        store.add_alias(conn, table, hunt.unit.title_id, name, "xem")
+        world.set_free(10)
+        for _ in range(8):
+            world.now += timedelta(hours=1)
+            if hunt.search() == "no_space":
+                break
+            indexer.posted = True
+        # While there is still no room, it is looked for as ever.
+        ordinary = len(indexer.asked)
+        assert _asked_again(world) == 0
+
+        assert world.evicts() == 12 and _asked_again(world) == 1
+        hunt.restart()
+        assert hunt.search() == "grabbed"
+    assert len(indexer.asked) - ordinary <= 6
+
+
+def test_without_room_a_title_is_asked_for_no_more_than_ever(world, search):
+    indexer = _Hidden("Quiet Engines", "S01E01", page=False)
+    indexer.posted = True
+    with _Hunt(world, [""], indexer, _Sent(world)) as hunt:
+        world.conn.execute("UPDATE engine_series SET tvdb_id = 4242")
+        world.conn.commit()
+        world.set_free(10)
+        while hunt.search() != "no_space":
+            world.now += timedelta(hours=1)
+        indexer.asked.clear()
+        world.now += timedelta(hours=1)
+
+        assert hunt.search() == "none_found" and [how for how, _ in indexer.asked] == ["id"]
 
 
 @pytest.mark.parametrize("last", ["", "asked"])
