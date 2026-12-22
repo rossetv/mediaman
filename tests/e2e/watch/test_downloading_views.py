@@ -184,6 +184,30 @@ def test_a_reload_keeps_each_view(browser: Any, watch_state: WatchApp, size: str
             assert unquote(page.url).endswith(f"{HOME}/{view}")
 
 
+def test_save_takes_the_first_click_while_a_field_still_has_the_focus(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    with _opened(browser, watch_state, "laptop", f"{HOME}/indexer-1", "usual") as (page, writes):
+        page.locator(f"{VIEW} [data-f=name]").fill("Renamed")
+        with page.expect_request(lambda r: r.method == "PUT"):
+            page.locator("#setg-downloading-bar [data-save]").click()
+        assert writes[0] == ("PUT", "indexers/1")
+
+
+@pytest.mark.parametrize("size", list(SIZES))
+def test_what_is_wrong_with_an_empty_name_is_told_in_sight(
+    browser: Any, watch_state: WatchApp, size: str
+) -> None:
+    with _opened(browser, watch_state, size, f"{HOME}/indexer-1", "usual") as (page, _):
+        field = page.locator(f"{VIEW} [data-f=name]")
+        field.fill("")
+        # As low as it can stand while still in sight.
+        field.evaluate("el => el.scrollIntoView({block: 'end', behavior: 'instant'})")
+        page.focus("#setg-downloading-bar [data-save]")
+        page.keyboard.press("Enter")
+        expect(page.get_by_text("It needs a name.")).to_be_in_viewport(ratio=1)
+
+
 def test_a_refused_save_keeps_what_was_typed_and_returns_to_the_field(
     browser: Any, watch_state: WatchApp
 ) -> None:

@@ -146,7 +146,7 @@ async function page(view, first, answer = () => undefined) {
   const field = (f) => $('[data-f="' + f + '"]') || {};
   const bar = () => doc.getElementById('setg-downloading-bar');
   return {
-    D, doc, seen, $, field, top,
+    D, W: ctx.MM.settings.downloadingWords, doc, seen, $, field, top,
     title: () => (own() ? own().querySelector('.dlg-now__t').textContent : null),
     own: () => (own() ? own().textContent : ''),
     text: () => top().textContent,
@@ -177,6 +177,65 @@ const scenarios = {
     const unsaved = p.bar();
     await p.save();
     return { shownKey, lit, unsaved, writes: p.writes(), asked: p.seen.asked };
+  },
+
+  // Saved from a view whose record another tab has removed: with the connection changed and not.
+  async removedElsewhere() {
+    const out = {};
+    for (const [name, view, field, value] of [['name', INDEXER_PAGE, 'name', 'Renamed'],
+      ['address', INDEXER_PAGE, 'url', 'https://other.test'], ['nzbget', NZBGET, 'url', 'http://other.test:6789']]) {
+      let there = true;
+      const p = await page(view, body(), (method, url) => {
+        if (method === 'PUT') { there = false; return { status: 404, error: 'not_found', message: 'Not found.' }; }
+        return !there && url === '/api/engine/downloading' ? body({ indexers: [], nzbget: null }) : undefined;
+      });
+      await p.type(field, value);
+      await p.save();
+      out[name] = {
+        toasts: p.seen.toasts, bar: p.bar(), asked: p.seen.confirms, steps: p.seen.steps,
+        dirty: p.D.loses('settings/general'),
+      };
+    }
+    return out;
+  },
+
+  async headings() {
+    const spent = problem('indexer_used_up', { what: 'searches' });
+    const p = await page(INDEXER_PAGE, body({ problems: [spent], indexers: [Object.assign({}, INDEXER, { state: 'indexer_used_up' })] }));
+    return p.title();
+  },
+
+  // A folder still being checked is asked about for a minute, then left.
+  async gaveUp() {
+    const checking = body({
+      problems: [problem('folder_checking', { level: 'warn', kinds: ['tv'], path: '/media/tv' })],
+      libraries: [Object.assign({}, LIBRARY, { state: 'folder_checking' })],
+    });
+    const p = await page(TV, checking);
+    const before = p.own();
+    for (let i = 0; i < 20; i++) await p.tick();
+    const reads = () => p.seen.requests.filter((r) => r[1] === '/api/engine/downloading').length;
+    const stopped = { own: p.own(), reads: reads(), acts: Array.from(p.top().querySelectorAll('[data-own] [data-act]')).map((b) => b.textContent) };
+    // A press on Check again starts the minute over.
+    await p.press('[data-own] [data-act="check:all"]');
+    await p.tick();
+    return { before, stopped, again: reads() - stopped.reads };
+  },
+
+  async since() {
+    const out = {};
+    const p = await page(INDEXER_PAGE, body());
+    const W = p.W;
+    for (const [name, at] of [['today', '2026-12-22T09:30:00+00:00'], ['earlier', '2026-12-20T09:30:00+00:00']]) {
+      const down = problem('indexer_down', { id: 1, since: at, worked: true });
+      const nz = problem('nzbget_down', { since: at, worked: true });
+      const data = body({ problems: [down, nz] });
+      out[name] = {
+        indexer: W.problem(down, data).text,
+        nzbget: W.nzbgetLine(Object.assign({}, data, { nzbget: Object.assign({}, CLIENT, { state: 'nzbget_down' }) }))[1],
+      };
+    }
+    return out;
   },
 
   async dirty() {

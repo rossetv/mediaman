@@ -94,6 +94,7 @@ async function page(first, answer = () => undefined) {
       const sent = opts.body ? JSON.parse(opts.body) : null;
       seen.requests.push([opts.method, url].concat(sent ? [sent] : []));
       let got = answer(opts.method, url, sent);
+      if (got === 'never') return new Promise(() => {});
       if (got === undefined) got = url === '/api/engine/downloading' ? read : { ok: true };
       // Whatever answered with the whole page is what a later read gives.
       if (got.problems) read = got;
@@ -162,6 +163,43 @@ const scenarios = {
       out[name] = {
         title: p.title(), card: p.card().textContent, rows: p.texts('.dlg-also__t'),
         buttons: Array.from(p.all('[data-now] .btn')).map((b) => [b.textContent, b.getAttribute('class')]),
+      };
+    }
+    return out;
+  },
+
+  // Until the first answer the groups are not known, so none is drawn to move later.
+  async first() {
+    const p = await page(body([]), () => 'never');
+    return { groups: p.texts('.yo-group__head'), card: !!p.$('.dlg-now') };
+  },
+
+  // What each place of the first view draws in which colour: the card's lead, the marks and the rows.
+  async colours() {
+    const row = (more) => Object.assign({}, INDEXER, more);
+    const two = [row({}), row({ id: 2, name: 'Other' })];
+    const disks = ['movie', 'tv'].map((kind) => ({ kind, folder: '/media/' + kind, more: 0, state: 'folder_slow' }));
+    const cases = {
+      spentAndRunningOut: body([problem('indexer_used_up', { what: 'searches' }),
+        problem('indexer_expiring', { level: 'warn', days: 9 })],
+      { indexers: [row({ state: 'indexer_used_up', expires_in: 9 })] }),
+      oneRefused: body([problem('indexer_key', { level: 'warn' })], { indexers: [two[0], two[1]].map((i) =>
+        (i.id === 1 ? Object.assign({}, i, { state: 'indexer_key' }) : i)) }),
+      disksSlow: body([problem('folder_slow', { kinds: ['movie', 'tv'], id: null })], { libraries: disks }),
+      allOff: body([problem('indexers_off', { id: null })], { indexers: two.map((i) => Object.assign({}, i, { enabled: false, state: 'off' })) }),
+      oneOff: body([], { indexers: [two[0], Object.assign({}, two[1], { enabled: false, state: 'off' })] }),
+      nzbgetOff: body([problem('nzbget_off')], { nzbget: Object.assign({}, CLIENT, { enabled: false, state: 'nzbget_off' }) }),
+    };
+    const out = {};
+    for (const [name, data] of Object.entries(cases)) {
+      const p = await page(data);
+      const lead = p.$('.dlg-lead');
+      const tones = (group) => Array.from(p.all('[data-group="' + group + '"] .yo-row__sub'))
+        .map((n) => [n.textContent, n.getAttribute('class').split(' ').pop().replace('dlg-t-', '')]);
+      out[name] = {
+        lead: lead && lead.getAttribute('class').split(' ').pop().replace('is-', ''),
+        marks: Array.from(p.all('.dlg-route .dlg-mk')).map((n) => n.getAttribute('data-state')),
+        find: tones('find'), get: tones('get'), file: tones('file'),
       };
     }
     return out;

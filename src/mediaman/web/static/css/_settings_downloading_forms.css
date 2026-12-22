@@ -25,6 +25,7 @@
 .setg-pg .dlgf .fld-sub { font-size: 13px; overflow-wrap: anywhere; }
 .setg-pg .dlgf .fld-sub[hidden] { display: none; }
 .setg-pg .dlgf .setg-refused { margin-top: 6px; }
+.setg-pg .dlgf .fld-sub.is-err { scroll-margin-bottom: 12px; }
 .dlgf-flds { display: grid; gap: 14px; }
 .setg-pg .dlgf-flds :is(.inp, .inp-wrap) { width: 100%; max-width: none; }
 .setg-pg .dlgf-flds .inp { min-height: 40px; }

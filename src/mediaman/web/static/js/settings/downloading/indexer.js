@@ -23,8 +23,6 @@
   var NO_ANSWER = 'mediaman didn’t answer. Nothing was changed.';
   var WHY = 'Your password makes sure nobody else can change where your downloads go.';
   var DOTS = { ok: 'ok', care: 'warn', bad: 'err', off: 'off' };
-  // Problems that pass by themselves, however much they stop.
-  var SOFT = ['indexer_used_up', 'indexer_limited'];
   var PRIORITIES = [['10', 'First'], ['25', 'Normal'], ['40', 'Last']];
   var SLIDE_MS = 270; // a view's slide has ended
 
@@ -89,6 +87,8 @@
     line.classList.add('is-err');
     line.setAttribute('role', 'alert');
     input.focus();
+    // Below the field, so focusing alone can leave it under the save bar.
+    if (line.scrollIntoView) line.scrollIntoView({ block: 'nearest' });
   };
 
   function unrefuse(input) {
@@ -290,7 +290,7 @@
     v.lead = key;
     return {
       key: form ? [p.about, p.id, form.field, form.label].join('|') : key,
-      tone: p.level === 'stop' && SOFT.indexOf(p.code) < 0 ? 'bad' : p.level === 'setup' ? 'off' : 'care',
+      tone: W.tone(p),
       title: words.title,
       text: [words.text, todo],
       form: form && {
@@ -355,6 +355,9 @@
       S.paint(v);
       if (!still) { say(v); return ''; }
       return skipped ? '' : W.problem(still, D.data).form.again;
+    }, function (err) {
+      if (err && err.status === 404) { D.removed(); return ''; }
+      throw err;
     });
   }
 
@@ -546,12 +549,14 @@
 
   function short(name) { return name.length > 40 ? name.slice(0, 38) + '…' : name; }
 
-  /* On its own page a problem need not name the indexer. */
+  /* On its own page a problem need not name the indexer, unless what is left is no sentence:
+     "Is used up for today". */
   function unnamed(title, name) {
     var cut = title.indexOf('… ');
     var from = title.indexOf(name + ' ') === 0 ? name.length + 1
       : cut > 0 && name.indexOf(title.slice(0, cut)) === 0 ? cut + 2 : 0;
-    return from ? title.charAt(from).toUpperCase() + title.slice(from + 1) : title;
+    var rest = title.slice(from);
+    return from && !/^(is|isn’t|has) /i.test(rest) ? rest.charAt(0).toUpperCase() + rest.slice(1) : title;
   }
 
   function answer(v) {
@@ -571,9 +576,10 @@
       a.acts = a.acts.filter(function (act) { return act[0] !== 'go:' + BASE + '/indexer-new'; });
       return a;
     }
-    if (!row.enabled) return { key: 'off', tone: 'off', title: 'Switched off', text: ['mediaman leaves it alone.'] };
+    var said = W.indexerLine(row, D.data)[0];
+    if (!row.enabled) return { key: 'off', tone: said, title: 'Switched off', text: ['mediaman leaves it alone.'] };
     if (!row.search_enabled && !row.rss_enabled) {
-      return { key: 'unused', tone: 'off', title: 'Never used', text: ['Searching and new releases are both off.'] };
+      return { key: 'unused', tone: said, title: 'Never used', text: ['Searching and new releases are both off.'] };
     }
     var check = ['check:indexer:' + row.id, 'Check now'];
     if (row.state === 'new') {
@@ -735,10 +741,6 @@
       if (!Object.keys(more).length) return Promise.resolve();
       return D.act(function () { return MM.api.put(INDEXERS + '/' + id, more); }, { title: 'Save these settings?', descText: WHY })
         .then(function () {}, function (err) {
-          if (err && err.status === 404) {
-            D.reload();
-            throw refusal('It has been removed.');
-          }
           var no = C.refusal(err);
           if (!no) throw err;
           S.refuse(field(v, INPUTS[no.field] || 'name'), no.text);

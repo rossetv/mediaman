@@ -575,6 +575,25 @@ def test_a_news_server_that_gives_nothing_is_named_as_why_the_list_stands_still(
     assert titles.answer(conn, KEY, "alex", admin=True)["outage"] == "news_server"
 
 
+def test_what_stops_all_downloading_is_named_to_an_admin_and_to_a_viewer_only_as_being_so(
+    conn, people, fake, monkeypatch
+):
+    _download(fake)
+    found = (
+        Problem("indexers_off", "stop", "find", "indexer", "None is on."),
+        Problem("folder_missing", "stop", "file", "folder", "A folder is gone."),
+        Problem("indexer_key", "warn", "find", "indexer", "One refused its key."),
+        Problem("no_tmdb", "setup", "find", "tmdb", "No key for TMDB."),
+    )
+    monkeypatch.setattr(fake, "health", lambda: Health(tuple(p.text for p in found), found))
+
+    admin = titles.answer(conn, KEY, "alex", admin=True)
+    viewer = titles.answer(conn, KEY, "sam", admin=False)
+
+    assert (admin["stops"], admin["outage"]) == (["indexers_off", "folder_missing"], None)
+    assert (viewer["stops"], viewer["outage"]) == (["unavailable"], None)
+
+
 def test_one_build_serves_every_read_until_something_is_done(conn, people, fake, monkeypatch):
     monkeypatch.setattr(titles, "HOLD_S", 60.0)
     _download(fake)
