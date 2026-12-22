@@ -11,6 +11,7 @@ from mediaman.domain.engine.decide.types import Candidate, Episode, TitleContext
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.release import quality as q
 from mediaman.domain.engine.release.profile import QualityProfile
+from mediaman.domain.engine.release.upgrade import Standing
 
 MB = 1024 * 1024
 NOW = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
@@ -239,7 +240,8 @@ def test_the_best_set_takes_episodes_that_do_not_overlap() -> None:
     e2 = _cand("Example.Show.S01E02.1080p.WEB-DL-GRP")
     e2_again = _cand("Example.Show.S01E02.720p.WEB-DL-OTHER", guid="again")
     multi = _cand("Example.Show.S01E02E03.1080p.WEB-DL-GRP", guid="multi")
-    assert _set([e1, e2, e2_again, multi]) == [e1.name, e2.name]
+    ctx = _ctx(standings={103: Standing(q.HDTV_720P)})
+    assert _set([e1, e2, e2_again, multi], ctx) == [e1.name, e2.name]
 
 
 def test_the_best_set_skips_what_holds_no_wanted_episode() -> None:
@@ -247,6 +249,25 @@ def test_the_best_set_skips_what_holds_no_wanted_episode() -> None:
     e1 = _cand("Example.Show.S01E01.1080p.WEB-DL-GRP")
     e2 = _cand("Example.Show.S01E02.1080p.WEB-DL-GRP")
     assert _set([e1, e2], ctx) == [e2.name]
+
+
+def test_a_better_single_of_an_episode_there_does_not_push_out_the_pack_with_a_missing_one() -> (
+    None
+):
+    ctx = _ctx(standings={n: Standing(q.HDTV_720P) for n in (101, 102, 103)})
+    pack = _cand("Example.Show.S01.720p.WEB-DL-GRP", ctx=ctx)
+    better = _cand("Example.Show.S01E01.1080p.WEB-DL-GRP", ctx=ctx)
+    assert _set([better, pack], ctx) == [pack.name]
+
+
+def test_a_single_of_one_missing_episode_does_not_put_another_out_of_reach() -> None:
+    ctx = _ctx(standings={n: Standing(q.HDTV_720P) for n in (101, 102)})
+    pack = _cand("Example.Show.S01.720p.WEB-DL-GRP", ctx=ctx)
+    fourth = _cand("Example.Show.S01E04.1080p.WEB-DL-GRP", ctx=ctx)
+    third = _cand("Example.Show.S01E03.720p.WEB-DL-GRP", ctx=ctx)
+    assert _set([fourth, pack], ctx) == [pack.name]
+    # With the other to be had on its own, the better singles still stand.
+    assert _set([fourth, pack, third], ctx) == [fourth.name, third.name]
 
 
 def test_a_movie_takes_the_best_one() -> None:
