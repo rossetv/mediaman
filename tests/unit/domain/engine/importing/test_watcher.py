@@ -1963,8 +1963,11 @@ def test_an_old_failed_download_that_left_a_video_is_held_for_a_person_once(
 
 @pytest.mark.parametrize("shared", [False, True], ids=["its own", "of a name another has"])
 def test_a_held_download_dropped_after_the_client_forgot_it_loses_its_folder(
-    conn, lib, client, make, shared
+    conn, lib, client, make, monkeypatch, shared
 ):
+    # A video, whatever ffmpeg would say of these bytes: the failed download's own clean-up
+    # takes a folder that holds none.
+    monkeypatch.setattr(watcher, "read_runtime", lambda _p: 3000.0)
     folder = _movie_job_folder(lib, "trk-kept")
     _ended_grab(
         conn, "trk-kept", 11, "completed", "importing", "held",
