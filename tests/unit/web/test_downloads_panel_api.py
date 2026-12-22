@@ -1,4 +1,4 @@
-"""What the downloads panel reads: who asked for each download, NZBGet's speed for an admin, and
+"""What the downloads panel reads: who asked for each download, the speed for an admin, and
 Coming up, a viewer told only of what they asked for."""
 
 from __future__ import annotations
@@ -11,8 +11,8 @@ from fastapi.testclient import TestClient
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.downloads import requested
 from mediaman.domain.downloads.coming_up import Coming
-from mediaman.domain.downloads.nzbget import NzbgetError
 from mediaman.domain.downloads.strip import Answer, Strip, StripItem
+from mediaman.domain.media_actions import jobs
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.downloads import router as downloads_router
 from tests.helpers.factories import insert_admin_user
@@ -32,9 +32,6 @@ def _item(item_id: str, tmdb_id: int, kind: str = "movie") -> dict:
         "tmdb_id": tmdb_id,
         "abandon_visible": False,
         "stuck_seasons": [],
-        "arr_id": 1,
-        "arr_link": "",
-        "arr_source": "Radarr",
     }
 
 
@@ -46,9 +43,7 @@ def _payload(*_args, **_kw):
         "recent": [],
         "subtitle": "",
         "unreachable": [],
-        "refused": [],
         "outage": "",
-        "downloads_set_up": {"movies": True, "shows": True},
         "rate": 6_500_000,
     }
 
@@ -150,17 +145,16 @@ def test_the_queue_is_built_once_for_calls_within_a_few_seconds_and_again_after_
         first = client.get("/api/downloads").json()
         second = client.get("/api/downloads").json()
         assert build.call_count == 1 and first["queue"] == second["queue"]
-        paused = {"state": "paused", "paused_ids": [5]}
         with (
-            patch("mediaman.web.routes.downloads._lookup_dl_item", return_value=paused),
-            patch("mediaman.web.routes.downloads.build_nzbget_from_db"),
+            patch("mediaman.web.routes.downloads._lookup_dl_item", return_value={}),
+            patch("mediaman.web.routes.downloads.jobs.resume_item"),
         ):
             assert client.post("/api/downloads/radarr:B%232/resume", json={}).status_code == 200
         client.get("/api/downloads")
     assert build.call_count == 2
 
 
-def test_only_an_admin_is_told_nzbget_s_speed(app_factory, conn):
+def test_only_an_admin_is_told_the_speed(app_factory, conn):
     client = _client(app_factory, conn, "alex")
     with patch("mediaman.web.routes.downloads.build_downloads_response", side_effect=_payload):
         assert client.get("/api/downloads").json()["rate"] == 6_500_000
@@ -169,8 +163,8 @@ def test_only_an_admin_is_told_nzbget_s_speed(app_factory, conn):
 
 
 SOON = [
-    Coming("tv", 3, "Saltmarsh", "2026-12-03T20:00:00Z", "https://artworks.example/3.jpg", 2, 4),
-    Coming("movie", 1, "Orchard Road", "2026-12-04", "https://image.tmdb.org/t/p/original/o.jpg"),
+    Coming("tv", 3, "Saltmarsh", "2026-12-03T20:00:00Z", 2, 4),
+    Coming("movie", 1, "Orchard Road", "2026-12-04"),
     Coming("movie", 9, "Kite Season", "2026-12-18"),
 ]
 
@@ -218,14 +212,6 @@ def test_a_title_downloading_now_still_shows_what_is_coming_up_for_it(app_factor
     going = StripItem("sonarr::3", "Saltmarsh", "show", "downloading", 40, tmdb_id=3)
     items = _coming(app_factory, conn, "alex", [going])["items"]
     assert [i["title"] for i in items] == ["Saltmarsh", "Orchard Road", "Kite Season"]
-
-
-def test_a_poster_is_given_at_mediaman_s_own_address_and_never_another_site_s(app_factory, conn):
-    items = _coming(app_factory, conn, "alex")["items"]
-    film = items[1]
-    assert film["poster_url"].startswith("/api/watch/img/tmdb/w185/")
-    assert "image.tmdb.org" not in film["poster_url"]
-    assert all("artworks" not in i["poster_url"] for i in items)
 
 
 def test_a_library_poster_coming_up_is_asked_at_the_size_the_list_draws_it(app_factory, conn):
@@ -288,16 +274,15 @@ def test_a_build_begun_before_an_action_is_not_held_after_it(app_factory, conn, 
 def test_a_resume_that_failed_still_drops_the_held_queue(app_factory, conn, monkeypatch):
     _held(monkeypatch)
     client = _client(app_factory, conn, "alex")
-    paused = {"state": "paused", "paused_ids": [5]}
     with patch(
         "mediaman.web.routes.downloads.build_downloads_response", side_effect=_payload
     ) as build:
         client.get("/api/downloads")
+        refused = jobs.JobError("failed", "The download engine didn’t take it. Try again.")
         with (
-            patch("mediaman.web.routes.downloads._lookup_dl_item", return_value=paused),
-            patch("mediaman.web.routes.downloads.build_nzbget_from_db") as nzbget,
+            patch("mediaman.web.routes.downloads._lookup_dl_item", return_value={}),
+            patch("mediaman.web.routes.downloads.jobs.resume_item", side_effect=refused),
         ):
-            nzbget.return_value.resume_groups.side_effect = NzbgetError("down")
             assert client.post("/api/downloads/radarr:B%232/resume", json={}).status_code == 502
         client.get("/api/downloads")
     assert build.call_count == 2
@@ -336,71 +321,13 @@ def test_a_viewer_and_an_admin_polling_one_held_build_are_each_told_their_own(
     assert again == first
 
 
-def _stuck(stopped: str = "") -> dict:
-    return {
-        **_item("radarr:S#9", 9),
-        "state": "needs_attention",
-        "retry_key": "radarr:9",
-        "stopped": stopped,
-    }
-
-
-def _stuck_payload(stopped: str = "", state: str = "needs_attention"):
-    def build(*_args, **_kw):
-        payload = _payload()
-        payload["queue"] = [{**_stuck(stopped), "state": state}]
-        return payload
-
-    return build
-
-
-def _retry_pending(client) -> object:
-    return client.get("/api/downloads").json()["queue"][0]["retry_pending"]
-
-
-def test_try_again_marks_the_item_pending_for_everyone_until_its_state_changes(
-    app_factory, conn, monkeypatch
-):
-    monkeypatch.setattr("mediaman.domain.media_actions.jobs._RETRY_PENDING", {})
-    monkeypatch.setattr("mediaman.web.routes.downloads.with_retrying", lambda _c, data: data)
-    monkeypatch.setattr("mediaman.domain.media_actions.jobs.try_again", lambda _c, _k: True)
+def test_try_again_hands_the_engine_the_item_looked_up(app_factory, conn):
     admin = _client(app_factory, conn, "alex")
-    insert_admin_user(conn, username="bo", role="admin")
-    other = TestClient(admin.app, raise_server_exceptions=True)
-    other.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "bo"))
-    with patch("mediaman.web.routes.downloads.build_downloads_response") as build:
-        build.side_effect = _stuck_payload("Stopped trying")
-        assert _retry_pending(admin) is False
-        with patch("mediaman.web.routes.downloads._lookup_dl_item", return_value=_stuck()):
-            assert admin.post("/api/downloads/radarr:S%239/try-again", json={}).status_code == 200
-        monkeypatch.setattr("mediaman.domain.media_actions.jobs._RETRY_GRACE_S", 0.0)
-        build.side_effect = _stuck_payload("")
-        assert _retry_pending(admin) is True and _retry_pending(other) is True
-        build.side_effect = _stuck_payload("Stopped trying")
-        assert _retry_pending(admin) is False
-        build.side_effect = _stuck_payload("")
-        assert _retry_pending(admin) is False
+    item = {"id": "engine:dl-1"}
+    with (
+        patch("mediaman.web.routes.downloads._lookup_dl_item", return_value=item),
+        patch("mediaman.web.routes.downloads.jobs.retry_item", return_value="dl-1") as retried,
+    ):
+        assert admin.post("/api/downloads/engine:dl-1/try-again", json={}).status_code == 200
 
-
-def test_try_again_drops_the_held_queue_exactly_once(app_factory, conn, monkeypatch):
-    from mediaman.domain.media_actions import jobs
-
-    monkeypatch.setattr("mediaman.domain.media_actions.jobs._RETRY_PENDING", {})
-    monkeypatch.setattr("mediaman.domain.media_actions.jobs.try_again", lambda _c, _k: True)
-    admin = _client(app_factory, conn, "alex")
-    before = jobs.built_generation()
-    with patch("mediaman.web.routes.downloads._lookup_dl_item", return_value=_stuck()):
-        assert admin.post("/api/downloads/radarr:S%239/try-again", json={}).status_code == 200
-
-    assert jobs.built_generation() == before + 1
-
-
-def test_an_item_that_searches_again_is_no_longer_pending(app_factory, conn, monkeypatch):
-    monkeypatch.setattr("mediaman.domain.media_actions.jobs._RETRY_PENDING", {"radarr:9": 0.0})
-    monkeypatch.setattr("mediaman.web.routes.downloads.with_retrying", lambda _c, data: data)
-    client = _client(app_factory, conn, "alex")
-    with patch("mediaman.web.routes.downloads.build_downloads_response") as build:
-        build.side_effect = _stuck_payload(state="searching")
-        assert _retry_pending(client) is False
-        build.side_effect = _stuck_payload()
-        assert _retry_pending(client) is False
+    retried.assert_called_once_with(item)

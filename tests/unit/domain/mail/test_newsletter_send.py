@@ -69,10 +69,6 @@ _PATCH_STORAGE = "mediaman.platform.storage.get_aggregate_disk_usage"
 # MailgunClient is imported inside the function body from mediaman.domain.mail.mailgun,
 # so patch it at the source module.
 _PATCH_MAILGUN = "mediaman.domain.mail.mailgun.MailgunClient"
-_PATCH_RADARR = "mediaman.domain.acquisition.build.build_radarr_from_db"
-_PATCH_SONARR = "mediaman.domain.acquisition.build.build_sonarr_from_db"
-_PATCH_RADARR_CACHE = "mediaman.domain.acquisition.state.build_radarr_cache"
-_PATCH_SONARR_CACHE = "mediaman.domain.acquisition.state.build_sonarr_cache"
 
 
 def _fake_disk():
@@ -105,8 +101,6 @@ class TestSendNewsletterNoMailgunConfig:
         with (
             patch(_PATCH_MAILGUN, mock_mailgun_cls),
             patch(_PATCH_STORAGE, return_value=_fake_disk()),
-            patch(_PATCH_RADARR, return_value=None),
-            patch(_PATCH_SONARR, return_value=None),
             pytest.raises(NewsletterConfigError, match="mailgun_from_address"),
         ):
             send_newsletter(conn, _SECRET_KEY)
@@ -126,8 +120,6 @@ class TestSendNewsletterNoMailgunConfig:
         with (
             patch(_PATCH_MAILGUN, mock_mailgun_cls),
             patch(_PATCH_STORAGE, return_value=_fake_disk()),
-            patch(_PATCH_RADARR, return_value=None),
-            patch(_PATCH_SONARR, return_value=None),
             pytest.raises(NewsletterConfigError, match="base_url"),
         ):
             send_newsletter(conn, _SECRET_KEY)
@@ -162,8 +154,6 @@ class TestSendNewsletterNoMailgunConfig:
         with (
             patch(_PATCH_MAILGUN, mock_mailgun_cls),
             patch(_PATCH_STORAGE, return_value=_fake_disk()),
-            patch(_PATCH_RADARR, return_value=None),
-            patch(_PATCH_SONARR, return_value=None),
             pytest.raises(NewsletterConfigError, match="base_url"),
         ):
             send_newsletter(conn, _SECRET_KEY)
@@ -183,8 +173,6 @@ class TestSendNewsletterNoMailgunConfig:
         with (
             patch(_PATCH_MAILGUN, mock_mailgun_cls),
             patch(_PATCH_STORAGE, return_value=_fake_disk()),
-            patch(_PATCH_RADARR, return_value=None),
-            patch(_PATCH_SONARR, return_value=None),
             pytest.raises(NewsletterConfigError, match="mailgun_domain"),
         ):
             send_newsletter(conn, _SECRET_KEY)
@@ -195,8 +183,6 @@ class TestSendNewsletterNoRecipients:
     def _patch_boundaries(self):
         with (
             patch(_PATCH_STORAGE, return_value=_fake_disk()),
-            patch(_PATCH_RADARR, return_value=None),
-            patch(_PATCH_SONARR, return_value=None),
         ):
             yield
 
@@ -218,8 +204,6 @@ class TestSendNewsletterWithNewTitles:
     def _patch_boundaries(self):
         with (
             patch(_PATCH_STORAGE, return_value=_fake_disk()),
-            patch(_PATCH_RADARR, return_value=None),
-            patch(_PATCH_SONARR, return_value=None),
         ):
             yield
 
@@ -342,8 +326,6 @@ class TestSendNewsletterRecipientOverride:
     def _patch_boundaries(self):
         with (
             patch(_PATCH_STORAGE, return_value=_fake_disk()),
-            patch(_PATCH_RADARR, return_value=None),
-            patch(_PATCH_SONARR, return_value=None),
         ):
             yield
 
@@ -366,11 +348,6 @@ class TestSendNewsletterRecipientOverride:
 
 
 class TestOnlyTheirOwnPicks:
-    @pytest.fixture(autouse=True)
-    def _patch_boundaries(self):
-        with patch(_PATCH_RADARR, return_value=None), patch(_PATCH_SONARR, return_value=None):
-            yield
-
     def test_a_shared_suggestion_never_reaches_the_mail_and_their_own_pick_does(self, db_path):
         import jinja2
 
@@ -402,11 +379,6 @@ class TestOnlyTheirOwnPicks:
 class TestEmptyRecipientsNotFallthrough:
     """Passing recipients=[] must send to nobody, not to everyone who gets it."""
 
-    @pytest.fixture(autouse=True)
-    def _patch_boundaries(self):
-        with patch(_PATCH_RADARR, return_value=None), patch(_PATCH_SONARR, return_value=None):
-            yield
-
     def test_empty_recipients_list_sends_to_nobody(self, db_path):
         conn = init_db(str(db_path))
         _configure_mailgun(conn)
@@ -429,8 +401,6 @@ class TestTheWeeklyMailGoesOncePerWeek:
     def _patch_boundaries(self):
         with (
             patch(_PATCH_STORAGE, return_value=_fake_disk()),
-            patch(_PATCH_RADARR, return_value=None),
-            patch(_PATCH_SONARR, return_value=None),
         ):
             yield
 
@@ -512,8 +482,6 @@ def test_a_week_whose_only_news_is_an_eviction_sends_nothing(db_path):
     mailgun = MagicMock()
     with (
         patch(_PATCH_MAILGUN, return_value=mailgun),
-        patch(_PATCH_RADARR, return_value=None),
-        patch(_PATCH_SONARR, return_value=None),
     ):
         send_newsletter(conn, _SECRET_KEY)
 
@@ -538,8 +506,6 @@ class TestSendNewsletterThroughTheChosenProvider:
     def _patch_boundaries(self):
         with (
             patch(_PATCH_STORAGE, return_value=_fake_disk()),
-            patch(_PATCH_RADARR, return_value=None),
-            patch(_PATCH_SONARR, return_value=None),
         ):
             yield
 

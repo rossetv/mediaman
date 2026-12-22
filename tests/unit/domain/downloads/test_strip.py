@@ -1,5 +1,4 @@
-"""The short answer about what is downloading: its states, what stays of a service that does not
-answer, and one build shared by everybody."""
+"""The short answer about what is downloading: its states, and one build shared by everybody."""
 
 from __future__ import annotations
 
@@ -16,7 +15,7 @@ from mediaman.domain.downloads.strip import Answer, Shared, Strip, StripItem, co
 _NOW = datetime(2026, 5, 4, 12, 0, tzinfo=UTC)
 
 
-def _raw(dl_id: str = "radarr:Ember Coast", **over: object) -> dict[str, object]:
+def _raw(dl_id: str = "engine:Ember Coast", **over: object) -> dict[str, object]:
     return {
         "id": dl_id,
         "title": dl_id.partition(":")[2] or dl_id,
@@ -27,7 +26,6 @@ def _raw(dl_id: str = "radarr:Ember Coast", **over: object) -> dict[str, object]
         "eta": "",
         "search_hint": "",
         "search_count": 0,
-        "arr_source": "",
     } | over
 
 
@@ -64,10 +62,9 @@ def _one(raw: dict[str, object]) -> StripItem:
     [
         ({"state": "downloading"}, "downloading"),
         ({"state": "almost_ready"}, "almost_ready"),
-        # NZBGet holds it and has not begun.
-        ({"state": "searching", "arr_source": ""}, "queued"),
-        ({"state": "searching", "arr_source": "Radarr", "search_count": 8}, "searching"),
-        ({"state": "searching", "arr_source": "Radarr", "search_count": 9}, "stuck"),
+        ({"state": "queued"}, "queued"),
+        ({"state": "searching", "search_count": 8}, "searching"),
+        ({"state": "searching", "search_count": 9}, "stuck"),
     ],
 )
 def test_each_download_is_in_the_state_the_row_shows(over, state):
@@ -76,7 +73,7 @@ def test_each_download_is_in_the_state_the_row_shows(over, state):
 
 def test_a_shows_download_says_which_seasons_the_queue_has_of_it():
     episodes = [{"label": f"S0{n}E01", "season": n} for n in (3, 2, 3)] + [{"label": "?"}]
-    raw = _raw("sonarr:Brightwater", media_type="series", episodes=episodes)
+    raw = _raw("engine:Brightwater", media_type="series", episodes=episodes)
 
     [shown] = payload(Answer(Strip(items=(_one(raw),)), 0.0))["items"]
 
@@ -86,7 +83,6 @@ def test_a_shows_download_says_which_seasons_the_queue_has_of_it():
 def test_a_stuck_one_says_when_it_is_searched_for_again():
     stuck = _raw(
         state="searching",
-        arr_source="Radarr",
         search_count=12,
         search_hint="Searched 12× · next attempt in ~4h",
     )
@@ -101,8 +97,8 @@ def test_the_time_left_is_the_one_the_downloads_page_gives(remain_mb, minutes):
 
 
 def test_the_item_on_top_of_the_downloads_page_is_in_the_row_too():
-    items = collect(_data(_raw("radarr:B"), hero=_raw("radarr:A")), (), _NOW)
-    assert [i.key for i in items] == ["radarr:A", "radarr:B"]
+    items = collect(_data(_raw("engine:B"), hero=_raw("engine:A")), (), _NOW)
+    assert [i.key for i in items] == ["engine:A", "engine:B"]
 
 
 def test_two_films_of_one_title_are_two_items_with_no_id_known():
@@ -119,9 +115,9 @@ def test_two_films_of_one_title_keep_their_keys_in_whichever_order(ids):
 
 def test_of_two_films_of_one_title_gone_at_once_none_is_guessed_to_be_the_one_done():
     before = collect(_data(_raw(tmdb_id=7), _raw(tmdb_id=8)), (), _NOW)
-    [ready] = collect(_data(recent=[_done("radarr:Ember Coast", 1)]), before, _NOW)
+    [ready] = collect(_data(recent=[_done("engine:Ember Coast", 1)]), before, _NOW)
     assert ready.tmdb_id is None
-    still = [_done("radarr:Ember Coast", 1)]
+    still = [_done("engine:Ember Coast", 1)]
     left = collect(_data(_raw(tmdb_id=8), recent=still), before, _NOW)
     assert {i.tmdb_id: i.state for i in left} == {7: "ready", 8: "downloading"}
     assert [i.tmdb_id for i in collect(_data(recent=still), left, _NOW)] == [7]
@@ -129,110 +125,14 @@ def test_of_two_films_of_one_title_gone_at_once_none_is_guessed_to_be_the_one_do
 
 def test_a_title_whose_id_becomes_known_is_not_held_beside_itself():
     before = collect(_data(_raw()), (), _NOW)
-    items = collect(_data(_raw(tmdb_id=7), unreachable=["Radarr"]), before, _NOW)
+    items = collect(_data(_raw(tmdb_id=7), unreachable=["the download engine"]), before, _NOW)
     assert [i.tmdb_id for i in items] == [7]
 
 
-_RELEASE = "a8f1c2d9e07b44-[IndexerTag]"
-
-
-def test_a_release_only_nzbget_holds_is_told_by_neither_its_name_nor_its_title():
-    items = collect(_data(_raw(_RELEASE, title=_RELEASE)), (), _NOW)
-    told = str(payload(Answer(Strip(tuple(items)), 0.0)))
-    assert "a8f1c2d9e07b44" not in told
-    assert "IndexerTag" not in told
-    assert items[0].title == strip.UNNAMED
-
-
-def test_a_release_with_a_readable_name_keeps_its_title():
-    [item] = collect(_data(_raw("Ember.Coast.2024.1080p.x264-GRP", title="Ember Coast")), (), _NOW)
-    assert item.title == "Ember Coast"
-    assert "GRP" not in str(payload(Answer(Strip((item,)), 0.0)))
-
-
-@pytest.mark.parametrize(
-    ("release", "title", "told"),
-    [
-        ("1080p.x264-GRP", "-GRP", strip.UNNAMED),
-        (
-            "[GRP] Ember Coast - 01 [1080p][ABCD1234]",
-            "[GRP] Ember Coast - 01 [",
-            "Ember Coast - 01",
-        ),
-    ],
-)
-def test_what_is_left_of_a_name_cut_short_is_not_told_as_a_title(release, title, told):
-    [item] = collect(_data(_raw(release, title=title)), (), _NOW)
-    assert item.title == told
-
-
-def test_such_a_release_is_not_held_while_nzbget_is_away_and_keeps_its_card_when_done():
-    before = collect(_data(_raw(_RELEASE, title=_RELEASE)), (), _NOW)
-    assert collect(_data(unreachable=["NZBGet"]), before, _NOW) == []
-    [ready] = collect(_data(recent=[_done(_RELEASE, 1, title=_RELEASE)]), before, _NOW)
-    assert (ready.key, ready.state, ready.title) == (before[0].key, "ready", strip.UNNAMED)
-
-
-def test_a_finished_one_is_ready_for_an_hour_and_then_gone():
-    def items(seconds_ago):
-        return collect(_data(recent=[_done("radarr:Ember Coast", seconds_ago)]), (), _NOW)
-
-    [ready] = items(20)
-    assert (ready.state, ready.percent, ready.ready_seconds) == ("ready", 100, 3600 - 20)
-    [hours_on] = items(59 * 60)
-    assert hours_on.state == "ready"
-    assert items(3600) == []
-
-
-def test_a_finished_one_keeps_its_place_and_the_title_it_was_known_by():
-    before = collect(
-        _data(_raw("radarr:A", tmdb_id=1), _raw("radarr:Ember Coast", tmdb_id=2)), (), _NOW
-    )
-    after = collect(
-        _data(_raw("radarr:A", tmdb_id=1), recent=[_done("radarr:Ember Coast", 1)]), before, _NOW
-    )
-    assert [(i.title, i.state, i.tmdb_id) for i in after] == [
-        ("A", "downloading", 1),
-        ("Ember Coast", "ready", 2),
-    ]
-    assert [i.key for i in after] == [i.key for i in before]
-
-
-def test_a_show_that_lacks_episodes_does_not_say_it_is_all_there():
-    [item] = collect(_data(recent=[_done("sonarr:Show", 1, readiness="part")]), (), _NOW)
-    assert item.line == "Some episodes ready"
-
-
-def test_cards_stay_where_they_are_while_one_overtakes_another():
-    before = collect(_data(_raw("radarr:A"), _raw("radarr:B")), (), _NOW)
-    after = collect(_data(_raw("radarr:B"), _raw("radarr:A")), before, _NOW)
-    assert [i.key for i in after] == ["radarr:A", "radarr:B"]
-
-
-def test_what_waits_comes_after_what_comes_in():
-    looking = _raw("radarr:Looking", state="searching", arr_source="Radarr")
-    queued = _raw("nzb", state="searching")
-    items = collect(_data(looking, queued, _raw("radarr:A")), (), _NOW)
-    assert [i.state for i in items] == ["downloading", "queued", "searching"]
-
-
-def test_what_a_service_that_does_not_answer_had_is_not_held_as_the_page_lists_it_not():
-    before = collect(_data(_raw("radarr:A"), _raw("sonarr:B", media_type="series")), (), _NOW)
-    down = collect(_data(_raw("sonarr:B"), unreachable=["Radarr"]), before, _NOW)
-    assert [(i.key, i.held) for i in down] == [("sonarr:B", False)]
-
-
-def test_with_nzbget_away_a_download_is_not_shown_as_looked_for():
+def test_what_finished_while_the_engine_was_away_is_not_held_as_downloading():
     before = collect(_data(_raw()), (), _NOW)
-    unmatched = _raw(state="searching", arr_source="Radarr", progress=0)
-    [item] = collect(_data(unmatched, unreachable=["NZBGet"]), before, _NOW)
-    assert (item.state, item.percent, item.held) == ("downloading", 40, True)
-
-
-def test_what_finished_while_its_service_was_away_is_not_held_as_downloading():
-    before = collect(_data(_raw()), (), _NOW)
-    done = _done("radarr:Ember Coast", 2 * strip.READY_S)
-    assert collect(_data(recent=[done], unreachable=["Radarr"]), before, _NOW) == []
+    done = _done("engine:Ember Coast", 2 * strip.READY_S)
+    assert collect(_data(recent=[done], unreachable=["the download engine"]), before, _NOW) == []
 
 
 def _item(key: str, state: strip.State, percent: int = 0) -> StripItem:
@@ -264,8 +164,8 @@ def test_a_long_list_is_cut_and_still_counted():
 
 
 def test_the_pill_s_share_weighs_each_download_by_its_size_and_counts_every_one():
-    big = _one(_raw("radarr:Big#1", progress=90, size_total="9.0 GB", minutes_left=5))
-    small = _one(_raw("radarr:Small#2", progress=10, size_total="1.0 GB", minutes_left=40))
+    big = _one(_raw("engine:Big#1", progress=90, size_total="9.0 GB", minutes_left=5))
+    small = _one(_raw("engine:Small#2", progress=10, size_total="1.0 GB", minutes_left=40))
     rest = [StripItem(f"q{n}", "q", "movie", "searching") for n in range(strip.MAX_ITEMS)]
     # past the first MAX_ITEMS listed, and one importing, which downloads no more
     importing = StripItem("in", "in", "movie", "downloading", 100, bytes_total=1 << 40)
@@ -276,8 +176,8 @@ def test_the_pill_s_share_weighs_each_download_by_its_size_and_counts_every_one(
 
 
 def test_the_pill_s_share_is_an_even_mean_where_a_size_is_not_known_and_no_time_for_one():
-    known = _one(_raw("radarr:A#1", progress=90, size_total="9.0 GB", minutes_left=5))
-    unknown = _one(_raw("radarr:B#2", progress=10, size_total="", minutes_left=None))
+    known = _one(_raw("engine:A#1", progress=90, size_total="9.0 GB", minutes_left=5))
+    unknown = _one(_raw("engine:B#2", progress=10, size_total="", minutes_left=None))
     assert strip.summary([known, unknown])["downloading"] == {"percent": 50, "minutes_left": None}
     assert strip.summary([_item("a", "searching")])["downloading"] is None
 

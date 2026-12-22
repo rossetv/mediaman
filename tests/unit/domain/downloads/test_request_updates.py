@@ -458,47 +458,6 @@ class TestTheMails:
         assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
 
 
-def test_asking_again_after_a_give_up_waits_for_a_ready_mail(conn):
-    from mediaman.domain.downloads.notifications import record_notification_on_its_way
-
-    _ask(conn)
-    request_updates.close_given_up(conn, _film(), None)
-
-    to_come = record_notification_on_its_way(
-        conn,
-        {"added": _iso(30 * 86_400), "hasFile": False},
-        email="a@example.com",
-        title="Dune",
-        media_type="movie",
-        service="radarr",
-        tmdb_id=42,
-    )
-
-    assert to_come is True
-
-
-def test_a_whole_show_request_partly_given_up_and_then_mailed_ready_counts_as_mailed(conn):
-    from mediaman.domain.downloads.notifications import record_notification_on_its_way
-
-    whole = _ask_show(conn)
-    request_updates.close_given_up(conn, _show(), [1])
-    conn.execute("UPDATE download_notifications SET notified = 1 WHERE id = ?", (whole,))
-    conn.commit()
-
-    to_come = record_notification_on_its_way(
-        conn,
-        {"added": _iso(30 * 86_400), "seasons": []},
-        email="a@example.com",
-        title="Severance",
-        media_type="tv",
-        service="sonarr",
-        tmdb_id=0,
-        tvdb_id=99,
-    )
-
-    assert to_come is False
-
-
 class TestThroughTheChosenProvider:
     @pytest.fixture
     def ses(self, conn, monkeypatch):

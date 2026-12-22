@@ -34,17 +34,13 @@ _STUCK = {
     "progress": 0,
     "abandon_visible": True,
     "stuck_seasons": [],
-    "arr_id": 41,
-    "arr_link": "http://radarr.internal:7878/movie/stuck-movie",
-    "arr_source": "Radarr",
     "attention": "No release matched the quality profile",
-    "attention_hint": "Check the quality profile in Radarr",
     "tmdb_id": 603,
     "queued_since": "2020-02-02T10:00:00+00:00",
 }
 
-# What only NZBGet holds is known by its release's name, which only an admin is told.
-_NZB_ONLY = {
+# A download nobody here asked for.
+_OTHERS = {
     "id": "Other.Film.2021.1080p.WEB-DL-GRP",
     "title": "Other Film",
     "media_type": "movie",
@@ -57,14 +53,12 @@ _NZB_ONLY = {
 def _payload(*_args, **_kwargs):
     return {
         "hero": None,
-        "queue": [dict(_STUCK), dict(_NZB_ONLY)],
+        "queue": [dict(_STUCK), dict(_OTHERS)],
         "upcoming": [],
         "recent": [],
         "subtitle": "1 in progress",
         "unreachable": [],
-        "refused": [],
         "outage": "",
-        "downloads_set_up": {"movies": True, "shows": True},
     }
 
 
@@ -140,18 +134,16 @@ def test_a_viewer_is_told_nothing_an_admin_alone_uses_by_the_downloads_api(signe
     item = page["queue"][0]
     assert item["title"] == "Stuck Movie"
     assert not item.get("attention") and not item.get("attention_hint")
-    assert not item.get("arr_link") and not item.get("arr_id")
     assert not item.get("abandon_visible")
-    # nor anybody else's download, which only NZBGet holds
+    # nor anybody else's download
     assert "Other Film" not in str(page)
-    assert "WEB-DL" not in str(page) and "radarr.internal" not in str(page)
 
 
 def test_an_admin_is_told_what_to_act_on_by_the_downloads_api(signed_in):
     with patch("mediaman.web.routes.downloads.build_downloads_response", side_effect=_payload):
         item = signed_in("admin").get("/api/downloads").json()["queue"][0]
 
-    assert item["arr_link"] and item["arr_id"] == 41 and item["abandon_visible"]
+    assert item["abandon_visible"]
     assert item["attention"]
 
 

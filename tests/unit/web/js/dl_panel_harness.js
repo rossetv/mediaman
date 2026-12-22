@@ -114,7 +114,6 @@ const PAGE = {
   outage: '',
   rate: 19293798,
 };
-const pending = (answer) => ({ ...answer, queue: answer.queue.map((i) => (i.id === '4' ? { ...i, retry_pending: true } : i)) });
 const COMING = { items: [
   { title: 'Brightwater', kind: 'tv', date: '2026-12-01T21:00:00Z', season: 1, episode: 7, href: '/#title=tmdb-tv-8', poster_url: '', mine: false, asked_by: ['maya'] },
   { title: 'Orchard Road', kind: 'movie', date: '2026-12-04', season: null, episode: null, href: '/#title=tmdb-movie-9', poster_url: '', mine: true, asked_by: [] },
@@ -127,20 +126,6 @@ const scenarios = {
     p.open(true);
     await settle();
     return { groups: p.groups(), asked: p.asked };
-  },
-  // An admin's row links to its page in Radarr or Sonarr in a new tab; nobody else's does, and only a web address is followed.
-  async arrLink() {
-    const at = (id, link, source) => item(id, 'searching', { arr_link: link, arr_source: source, mine: true, asked_by: [] });
-    const answer = { hero: null, queue: [at('1', 'http://radarr.lan:7878/movie/dune-2021', 'Radarr'), at('2', 'https://sonarr.example/series/bluey', 'Sonarr'), at('3', 'javascript:alert(1)', 'Radarr'), at('4', '', '')], upcoming: [], outage: '' };
-    const links = (p) => p.list.querySelectorAll('.dl-pop__act.is-arr').map((a) => ({ href: a.getAttribute('href'), target: a.getAttribute('target'), rel: a.getAttribute('rel'), label: a.getAttribute('aria-label'), title: a.getAttribute('title') }));
-    const out = {};
-    for (const admin of [true, false]) {
-      const p = page({ answers: { '/api/downloads': answer, '/api/downloads/coming-up': { items: [] } }, abandon: true });
-      p.open(admin);
-      await settle();
-      out[admin ? 'admin' : 'viewer'] = links(p);
-    }
-    return out;
   },
   // A browser strips tabs and newlines from an address, so links and pictures with them are refused.
   async unsafeHrefs() {
@@ -237,12 +222,8 @@ const scenarios = {
     return { before, after: posters(), abandon: p.list.querySelector('[data-act="abandon"]').getAttribute('data-poster') };
   },
   async tryAgain() {
-    // Once the press is taken, the server says a search is coming.
-    let tried = false;
-    const answers = { '/api/downloads': () => (tried ? pending(PAGE) : PAGE), '/api/downloads/coming-up': { items: [] } };
+    const answers = { '/api/downloads': PAGE, '/api/downloads/coming-up': { items: [] } };
     const p = page({ answers, abandon: true });
-    const post = p.win.MM.api.post;
-    p.win.MM.api.post = (url, body) => { tried = true; return post(url, body); };
     p.open(true);
     await settle();
     const again = () => p.list.querySelector('[data-act="again"]');
@@ -256,19 +237,6 @@ const scenarios = {
     const row = p.groups().find((g) => g.head.startsWith('Needs attention')).rows[0];
     const focused = p.doc.activeElement.getAttribute('class');
     return { asked, posted: p.posted, toasts: p.toasts, row, focused };
-  },
-  // After a reload, what the server says of a search to come.
-  async retryPending() {
-    const out = {};
-    for (const admin of [true, false]) {
-      const theirs = pending(PAGE);
-      const mine = { ...theirs, queue: theirs.queue.map((i) => (i.id === '4' ? { ...i, mine: true } : i)) };
-      const p = page({ answers: { '/api/downloads': admin ? theirs : mine, '/api/downloads/coming-up': { items: [] } } });
-      p.open(admin);
-      await settle();
-      out[admin ? 'admin' : 'viewer'] = p.groups().find((g) => g.head.startsWith('Needs attention')).rows[0];
-    }
-    return out;
   },
   // The page's own mark outlasts an answer asked for before the press, but not the next one.
   async tryAgainNotTaken() {
@@ -416,7 +384,7 @@ const scenarios = {
   // Shut, the panel reads its answers ahead as the pill hears of downloads, and opens drawn from them.
   async ahead() {
     const strip = { items: [{ key: 'a', title: 'T5', state: 'searching', mine: false }] };
-    const answer = { hero: null, queue: [item('5', 'searching', { mine: false, asked_by: ['sam'], abandon_visible: true, search_hint: 'Searched 20× · next attempt in ~5h', arr_link: 'http://radarr.test/movie/5', arr_source: 'Radarr' })], upcoming: [], outage: '' };
+    const answer = { hero: null, queue: [item('5', 'searching', { mine: false, asked_by: ['sam'], abandon_visible: true, search_hint: 'Searched 20× · next attempt in ~5h' })], upcoming: [], outage: '' };
     const answers = { '/api/downloads': answer, '/api/downloads/coming-up': COMING };
     const p = page({ strip, nav: true, abandon: true, answers });
     const asked = () => p.asked.splice(0);

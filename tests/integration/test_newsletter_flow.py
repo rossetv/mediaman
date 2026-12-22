@@ -13,6 +13,9 @@ from unittest.mock import patch
 
 import pytest
 
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import TitleKey
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.mail.newsletter import send_newsletter
 from mediaman.platform.crypto import validate_download_token
 from mediaman.platform.db import init_db
@@ -114,14 +117,6 @@ def _seed_week(conn) -> None:
     conn.commit()
 
 
-class _Sonarr:
-    def __init__(self, episodes):
-        self.episodes = episodes
-
-    def get_calendar(self, start, end):
-        return self.episodes
-
-
 class _Tmdb:
     def trending(self):
         return [
@@ -130,7 +125,7 @@ class _Tmdb:
         ]
 
 
-def _send(conn, *, episodes=(), at=_NOW) -> list[dict]:
+def _send(conn, *, at=_NOW) -> list[dict]:
     sent: list[dict] = []
 
     class FakeMailgunClient:
@@ -143,10 +138,6 @@ def _send(conn, *, episodes=(), at=_NOW) -> list[dict]:
     with (
         patch("mediaman.domain.mail.mailgun.MailgunClient", FakeMailgunClient),
         patch("mediaman.domain.mail.newsletter.now_utc", return_value=at),
-        patch(
-            "mediaman.domain.acquisition.build.build_sonarr_from_db",
-            return_value=_Sonarr(list(episodes)),
-        ),
         patch("mediaman.domain.library.metadata.tmdb.TmdbClient.from_db", return_value=_Tmdb()),
     ):
         send_newsletter(conn, _SECRET)
@@ -184,20 +175,18 @@ def test_no_eviction_no_deletion_and_no_storage_line_reach_the_mail(conn):
     assert "reclaimable" not in mail["html"]
 
 
-def test_a_new_episode_of_their_show_leads_the_mail(conn):
+def test_a_new_episode_of_their_show_leads_the_mail(conn, monkeypatch):
     _seed_week(conn)
-    aired = {
-        "series": {"tvdbId": 55},
-        "seasonNumber": 1,
-        "episodeNumber": 2,
-        "title": "Raku Night",
-        "airDateUtc": _ago(1),
-    }
+    engine = FakeEngine(now=_NOW)
+    aired = [(_NOW - timedelta(days=30)).date(), (_NOW - timedelta(days=1)).date()]
+    engine.know_show(9055, "Clay Show", tvdb_id=55, seasons={1: aired})
+    engine.add_title(TitleKey("tv", 9055))
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [engine])
 
-    (mail,) = _send(conn, episodes=[aired])
+    (mail,) = _send(conn)
 
     assert mail["subject"] == "New episode: Clay Show"
-    assert "Raku Night" in mail["html"]
 
 
 def test_every_recipient_s_download_links_name_their_own_account_and_no_address(conn):

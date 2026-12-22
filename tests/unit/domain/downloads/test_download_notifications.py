@@ -1,9 +1,5 @@
-"""Tests for the download-ready email path.
-
-The outer ``check_download_notifications`` function coordinates DB,
-Mailgun, Radarr, and Sonarr — too much infrastructure for a unit test.
-These tests focus on the security-critical part: the Jinja template
-must escape every TMDB-sourced field so a malicious free-text value
+"""Tests for the download-ready email path: what the engine holds decides when a mail goes,
+and the Jinja template must escape every TMDB-sourced field so a malicious free-text value
 (e.g. a crafted director string) cannot inject HTML/JS into the email.
 """
 
@@ -11,12 +7,60 @@ from __future__ import annotations
 
 import re
 import smtplib
-from datetime import UTC
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import EngineError, EpisodeRef, QueueStatus, Release, TitleKey
+from mediaman.domain.engine.fake import FakeEngine
 from tests.helpers.factories import insert_download_notification, insert_settings
+
+
+@pytest.fixture
+def engine(monkeypatch):
+    """The engine on, tracking nothing yet."""
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    fake = FakeEngine(now=datetime.now(UTC))
+    monkeypatch.setattr(current, "_published", [fake])
+    return fake
+
+
+def _raise_engine_error(*_args, **_kwargs):
+    raise EngineError("cannot tell")
+
+
+def _import(engine, key, episodes=()):
+    engine.add_title(key)
+    engine.offer(
+        Release(
+            key=key,
+            guid=f"{key.kind}-{key.tmdb_id}",
+            indexer_id=1,
+            indexer="Indexer A",
+            name=f"Release.{key.tmdb_id}.1080p",
+            quality="1080p",
+            size_bytes=1000,
+            age_days=1,
+            episodes=episodes,
+            season_pack=len(episodes) > 1,
+        )
+    )
+    engine.run_searches()
+    for item in engine.queue():
+        if item.key == key and item.status is not QueueStatus.SEARCHING:
+            engine.finish(item.ref)
+
+
+def _have_film(engine, tmdb_id):
+    engine.know_movie(tmdb_id, f"Film {tmdb_id}", year=2025)
+    _import(engine, TitleKey("movie", tmdb_id))
+
+
+def _have_show(engine, tvdb_id, tmdb_id=900):
+    engine.know_show(tmdb_id, "Severance", tvdb_id=tvdb_id, seasons={1: [date(2025, 1, 1)]})
+    _import(engine, TitleKey("tv", tmdb_id), (EpisodeRef(1, 1),))
 
 
 def _load_template():
@@ -158,17 +202,11 @@ class TestDownloadReadyTemplate:
         assert "object-fit" not in html
 
 
-class TestSonarrSeriesMatching:
-    """Regression: Sonarr completion matches on TVDB id, not TMDB.
-
-    Previously the Sonarr path stored a TVDB id in the tmdb_id column
-    and then compared it against series' ``tmdbId`` field. Series added
-    by TVDB-only carry ``tmdbId=None``, so the match always failed and
-    the notification never fired.
-    """
+class TestShowRows:
+    """A show's row may carry only its TVDB id, and is matched by it."""
 
     def _setup(self, tmp_path, monkeypatch):
-        """Wire a minimal DB and stub out Mailgun + Radarr; return conn."""
+        """Wire a minimal DB and stub out Mailgun; return conn and what it sent."""
         from unittest.mock import MagicMock
 
         from mediaman.platform.db import init_db
@@ -184,7 +222,7 @@ class TestSonarrSeriesMatching:
             mailgun_from_address="noreply@test.example.com",
         )
 
-        # Stub Mailgun + arr builders so the test never hits the network.
+        # Stub Mailgun so the test never hits the network.
         # ``check_download_notifications`` imports ``MailgunClient`` inside
         # the function body, so we patch the source module attribute —
         # that's what the local import resolves.
@@ -200,54 +238,7 @@ class TestSonarrSeriesMatching:
 
         return conn, sent_calls
 
-    def test_tvdb_only_series_matches(self, tmp_path, monkeypatch):
-        """Series with tmdbId=None must still flip notified=1 via tvdbId."""
-        from unittest.mock import MagicMock
-
-        from mediaman.domain.downloads.notifications import (
-            check_download_notifications,
-        )
-
-        conn, sent = self._setup(tmp_path, monkeypatch)
-
-        # Insert a pending Sonarr row with only a TVDB id.
-        insert_download_notification(
-            conn,
-            email="user@example.com",
-            title="Severance",
-            media_type="tv",
-            tvdb_id=370524,
-            service="sonarr",
-        )
-
-        # Sonarr reports the series with tmdbId=None but a matching tvdbId.
-        sonarr_client = MagicMock()
-        sonarr_client.get_series.return_value = [
-            {
-                "tvdbId": 370524,
-                "tmdbId": None,
-                "title": "Severance",
-                "seasons": [self._season(1, 9, 9)],
-            }
-        ]
-        monkeypatch.setattr(
-            "mediaman.domain.acquisition.build.build_sonarr_from_db",
-            lambda *a, **kw: sonarr_client,
-        )
-        monkeypatch.setattr(
-            "mediaman.domain.acquisition.build.build_radarr_from_db",
-            lambda *a, **kw: None,
-        )
-
-        check_download_notifications(conn, secret_key="x" * 64)
-
-        row = conn.execute("SELECT notified FROM download_notifications").fetchone()
-        assert row["notified"] == 1
-        assert sent, "Mailgun send should have been invoked"
-
-    def test_the_log_of_a_sent_notice_masks_the_address(self, tmp_path, monkeypatch, caplog):
-        from unittest.mock import MagicMock
-
+    def test_a_row_with_only_a_tvdb_id_is_matched(self, tmp_path, monkeypatch, engine):
         from mediaman.domain.downloads.notifications import check_download_notifications
 
         conn, sent = self._setup(tmp_path, monkeypatch)
@@ -259,16 +250,29 @@ class TestSonarrSeriesMatching:
             tvdb_id=370524,
             service="sonarr",
         )
-        sonarr_client = MagicMock()
-        sonarr_client.get_series.return_value = [
-            {"tvdbId": 370524, "title": "Severance", "seasons": [self._season(1, 9, 9)]}
-        ]
-        monkeypatch.setattr(
-            "mediaman.domain.acquisition.build.build_sonarr_from_db", lambda *a, **kw: sonarr_client
+        _have_show(engine, 370524)
+
+        check_download_notifications(conn, secret_key="x" * 64)
+
+        row = conn.execute("SELECT notified FROM download_notifications").fetchone()
+        assert row["notified"] == 1
+        assert sent, "Mailgun send should have been invoked"
+
+    def test_the_log_of_a_sent_notice_masks_the_address(
+        self, tmp_path, monkeypatch, caplog, engine
+    ):
+        from mediaman.domain.downloads.notifications import check_download_notifications
+
+        conn, sent = self._setup(tmp_path, monkeypatch)
+        insert_download_notification(
+            conn,
+            email="user@example.com",
+            title="Severance",
+            media_type="tv",
+            tvdb_id=370524,
+            service="sonarr",
         )
-        monkeypatch.setattr(
-            "mediaman.domain.acquisition.build.build_radarr_from_db", lambda *a, **kw: None
-        )
+        _have_show(engine, 370524)
 
         with caplog.at_level("INFO", logger="mediaman.domain.downloads.notifications"):
             check_download_notifications(conn, secret_key="x" * 64)
@@ -278,7 +282,7 @@ class TestSonarrSeriesMatching:
         assert "u***@example.com" in caplog.text
 
     def test_a_row_whose_send_raises_value_error_is_skipped_and_the_rest_still_go(
-        self, tmp_path, monkeypatch, caplog
+        self, tmp_path, monkeypatch, caplog, engine
     ):
         conn, sent = self._setup(tmp_path, monkeypatch)
         for who in ("first", "middle", "last"):
@@ -290,7 +294,6 @@ class TestSonarrSeriesMatching:
                 tvdb_id=1000,
                 service="sonarr",
             )
-        from unittest.mock import MagicMock
 
         from mediaman.domain.downloads.notifications import check_download_notifications
         from mediaman.domain.mail import mailgun as mailgun_module
@@ -303,16 +306,7 @@ class TestSonarrSeriesMatching:
             sent.append({"to": to, "subject": subject})
 
         mailgun.send.side_effect = send
-        sonarr = MagicMock()
-        sonarr.get_series.return_value = [
-            {"tvdbId": 1000, "title": "Example Show", "seasons": [self._season(1, 9, 9)]}
-        ]
-        monkeypatch.setattr(
-            "mediaman.domain.acquisition.build.build_sonarr_from_db", lambda *a: sonarr
-        )
-        monkeypatch.setattr(
-            "mediaman.domain.acquisition.build.build_radarr_from_db", lambda *a: None
-        )
+        _have_show(engine, 1000)
 
         with caplog.at_level("INFO", logger="mediaman.domain.downloads.notifications"):
             check_download_notifications(conn, secret_key="x" * 64)
@@ -346,9 +340,8 @@ class TestSonarrSeriesMatching:
         ],
     )
     def test_an_smtp_server_refusing_the_address_for_good_is_given_up_not_tried_for_months(
-        self, tmp_path, monkeypatch, refusal, given_up
+        self, tmp_path, monkeypatch, refusal, given_up, engine
     ):
-        from unittest.mock import MagicMock
 
         from mediaman.domain.downloads.notifications import check_download_notifications
         from mediaman.domain.mail import mailgun as mailgun_module
@@ -366,24 +359,16 @@ class TestSonarrSeriesMatching:
         error = MailTransportError("x")
         error.__cause__ = refusal
         mailgun_module.MailgunClient().send.side_effect = error
-        sonarr = MagicMock()
-        sonarr.get_series.return_value = [
-            {"tvdbId": 1000, "title": "Example Show", "seasons": [self._season(1, 9, 9)]}
-        ]
-        monkeypatch.setattr(
-            "mediaman.domain.acquisition.build.build_sonarr_from_db", lambda *a: sonarr
-        )
-        monkeypatch.setattr(
-            "mediaman.domain.acquisition.build.build_radarr_from_db", lambda *a: None
-        )
+        _have_show(engine, 1000)
 
         check_download_notifications(conn, secret_key="x" * 64)
 
         notified = conn.execute("SELECT notified FROM download_notifications").fetchone()[0]
         assert (notified == 1) is given_up
 
-    def test_the_log_of_an_smtp_give_up_masks_the_address(self, tmp_path, monkeypatch, caplog):
-        from unittest.mock import MagicMock
+    def test_the_log_of_an_smtp_give_up_masks_the_address(
+        self, tmp_path, monkeypatch, caplog, engine
+    ):
 
         from mediaman.domain.downloads.notifications import check_download_notifications
         from mediaman.domain.mail import mailgun as mailgun_module
@@ -403,16 +388,7 @@ class TestSonarrSeriesMatching:
             {"a@example.com": (550, b"5.1.1 a@example.com no such user")}
         )
         mailgun_module.MailgunClient().send.side_effect = error
-        sonarr = MagicMock()
-        sonarr.get_series.return_value = [
-            {"tvdbId": 1000, "title": "Example Show", "seasons": [self._season(1, 9, 9)]}
-        ]
-        monkeypatch.setattr(
-            "mediaman.domain.acquisition.build.build_sonarr_from_db", lambda *a: sonarr
-        )
-        monkeypatch.setattr(
-            "mediaman.domain.acquisition.build.build_radarr_from_db", lambda *a: None
-        )
+        _have_show(engine, 1000)
 
         with caplog.at_level("INFO", logger="mediaman.domain.downloads.notifications"):
             check_download_notifications(conn, secret_key="x" * 64)
@@ -421,7 +397,7 @@ class TestSonarrSeriesMatching:
         assert "a@example.com" not in caplog.text
 
     def test_an_email_that_went_out_is_not_sent_again_when_writing_so_failed(
-        self, tmp_path, monkeypatch
+        self, tmp_path, monkeypatch, engine
     ):
         conn, sent = self._setup(tmp_path, monkeypatch)
         insert_download_notification(
@@ -436,174 +412,27 @@ class TestSonarrSeriesMatching:
             "CREATE TRIGGER no_write BEFORE UPDATE OF notified ON download_notifications "
             "WHEN NEW.notified = 1 BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END"
         )
-        whole = self._season(1, 10, 10)
+        _have_show(engine, 370524)
         for _tick in range(2):
-            self._run_with_seasons(conn, monkeypatch, whole)
+            self._run(conn)
         conn.execute("DROP TRIGGER no_write")
-        self._run_with_seasons(conn, monkeypatch, whole)
+        self._run(conn)
 
         assert len(sent) == 1
         row = conn.execute("SELECT notified FROM download_notifications").fetchone()
         assert row["notified"] == 1
 
-    @staticmethod
-    def _season(number, files, wanted, *, monitored=True, aired=True):
-        stats = {"episodeFileCount": files, "episodeCount": wanted, "totalEpisodeCount": 10}
-        if aired:
-            stats["previousAiring"] = "2020-01-01T00:00:00Z"
-        return {"seasonNumber": number, "monitored": monitored, "statistics": stats}
-
-    def _run_with_seasons(self, conn, monkeypatch, *seasons) -> None:
-        from unittest.mock import MagicMock
-
+    def _run(self, conn):
         from mediaman.domain.downloads._notification_backoff import _backoff_state
         from mediaman.domain.downloads.notifications import check_download_notifications
 
         _backoff_state.clear()
-        sonarr = MagicMock()
-        sonarr.get_series.return_value = [
-            {
-                "tvdbId": 370524,
-                "title": "Severance",
-                "statistics": {
-                    "episodeFileCount": sum(s["statistics"]["episodeFileCount"] for s in seasons)
-                },
-                "seasons": list(seasons),
-            }
-        ]
-        monkeypatch.setattr(
-            "mediaman.domain.acquisition.build.build_sonarr_from_db", lambda *a: sonarr
-        )
-        monkeypatch.setattr(
-            "mediaman.domain.acquisition.build.build_radarr_from_db", lambda *a: None
-        )
         check_download_notifications(conn, secret_key="x" * 64)
 
-    def test_a_season_is_announced_only_once_that_season_is_all_there(self, tmp_path, monkeypatch):
-        conn, sent = self._setup(tmp_path, monkeypatch)
-        for season in (0, 2):
-            insert_download_notification(
-                conn,
-                email=f"s{season}@example.com",
-                title="Severance",
-                media_type="tv",
-                tvdb_id=370524,
-                service="sonarr",
-                season_number=season,
-            )
-
-        whole = self._season(1, 10, 10)
-        for files in (0, 9):
-            self._run_with_seasons(
-                conn, monkeypatch, self._season(0, 0, 2), whole, self._season(2, files, 10)
-            )
-            assert sent == []
-
-        abandoned = self._season(2, 3, 3, monitored=False)
-        self._run_with_seasons(conn, monkeypatch, self._season(0, 0, 2), whole, abandoned)
-        assert sent == []
-
-        self._run_with_seasons(
-            conn, monkeypatch, self._season(0, 0, 2), whole, self._season(2, 10, 10)
-        )
-        assert [m["to"] for m in sent] == ["s2@example.com"]
-
-    @pytest.mark.parametrize(
-        ("second", "ready"),
-        [
-            (_season(2, 0, 10), False),
-            (_season(2, 9, 10), False),
-            (_season(2, 0, 0), False),
-            (_season(2, 10, 10), True),
-            (_season(2, 4, 4), True),
-            (_season(2, 0, 0, aired=False), True),
-            (_season(2, 1, 2, monitored=False), False),
-            (_season(2, 3, 3, monitored=False), True),
-            (_season(2, 0, 0, monitored=False), True),
-            (_season(0, 0, 5), True),
-        ],
-        ids=[
-            "missing",
-            "in part",
-            "aired a moment ago",
-            "whole",
-            "whole so far",
-            "still to air",
-            "an episode wanted by itself",
-            "abandoned with files",
-            "skipped",
-            "specials",
-        ],
-    )
-    def test_a_show_is_announced_only_once_its_aired_monitored_seasons_are_all_there(
-        self, tmp_path, monkeypatch, second, ready
+    def test_a_title_the_engine_does_not_track_leaves_the_row_pending(
+        self, tmp_path, monkeypatch, engine
     ):
         conn, sent = self._setup(tmp_path, monkeypatch)
-        insert_download_notification(
-            conn,
-            email="user@example.com",
-            title="Severance",
-            media_type="tv",
-            tvdb_id=370524,
-            service="sonarr",
-        )
-
-        self._run_with_seasons(conn, monkeypatch, self._season(1, 10, 10), second)
-
-        assert len(sent) == (1 if ready else 0)
-
-    @pytest.mark.parametrize(
-        ("seasons", "ready"),
-        [
-            ([_season(1, 0, 1, monitored=False)], False),
-            ([_season(1, 1, 1, monitored=False)], False),
-            ([_season(1, 3, 3, monitored=False)], False),
-            ([_season(1, 3, 3, monitored=False), _season(2, 10, 10, monitored=False)], True),
-            ([_season(1, 10, 10, monitored=False), _season(2, 10, 10, monitored=False)], True),
-            ([_season(1, 0, 0, monitored=False)], False),
-            ([_season(1, 10, 10, aired=False)], True),
-            ([_season(1, 1, 1, aired=False)], False),
-            ([_season(0, 2, 2, monitored=False)], False),
-        ],
-        ids=[
-            "one episode wanted",
-            "one episode there",
-            "abandoned in part",
-            "one season whole, one in part",
-            "all there",
-            "nothing there",
-            "all there and undated",
-            "one file before it airs",
-            "specials alone",
-        ],
-    )
-    def test_a_show_with_no_aired_season_monitored_is_announced_only_by_a_whole_season(
-        self, tmp_path, monkeypatch, seasons, ready
-    ):
-        conn, sent = self._setup(tmp_path, monkeypatch)
-        insert_download_notification(
-            conn,
-            email="user@example.com",
-            title="Severance",
-            media_type="tv",
-            tvdb_id=370524,
-            service="sonarr",
-        )
-
-        self._run_with_seasons(conn, monkeypatch, *seasons)
-
-        assert len(sent) == (1 if ready else 0)
-
-    def test_tvdb_mismatch_leaves_row_pending(self, tmp_path, monkeypatch):
-        """If Sonarr doesn't have the series yet, notified stays 0."""
-        from unittest.mock import MagicMock
-
-        from mediaman.domain.downloads.notifications import (
-            check_download_notifications,
-        )
-
-        conn, sent = self._setup(tmp_path, monkeypatch)
-
         insert_download_notification(
             conn,
             email="user@example.com",
@@ -612,24 +441,45 @@ class TestSonarrSeriesMatching:
             tvdb_id=999999,
             service="sonarr",
         )
+        _have_show(engine, 111)
 
-        sonarr_client = MagicMock()
-        sonarr_client.get_series.return_value = [
-            {"tvdbId": 111, "tmdbId": None, "title": "Other", "statistics": {"episodeFileCount": 1}}
-        ]
-        monkeypatch.setattr(
-            "mediaman.domain.acquisition.build.build_sonarr_from_db",
-            lambda *a, **kw: sonarr_client,
-        )
-        monkeypatch.setattr(
-            "mediaman.domain.acquisition.build.build_radarr_from_db",
-            lambda *a, **kw: None,
-        )
-
-        check_download_notifications(conn, secret_key="x" * 64)
+        self._run(conn)
 
         row = conn.execute("SELECT notified FROM download_notifications").fetchone()
         assert row["notified"] == 0
+        assert not sent
+
+    def test_an_engine_that_cannot_answer_releases_the_claim_and_backs_the_row_off(
+        self, tmp_path, monkeypatch, engine
+    ):
+        from mediaman.domain.downloads._notification_backoff import _is_backed_off
+
+        conn, sent = self._setup(tmp_path, monkeypatch)
+        row_id = insert_download_notification(
+            conn, email="user@example.com", title="Item", tmdb_id=1
+        )
+        _have_film(engine, 1)
+        monkeypatch.setattr(engine, "title_for", _raise_engine_error)
+
+        self._run(conn)
+
+        row = conn.execute("SELECT notified FROM download_notifications").fetchone()
+        assert row["notified"] == 0 and not sent
+        assert _is_backed_off(row_id, datetime.now(UTC))
+
+    @pytest.mark.parametrize("mode", ["off", "shadow"])
+    def test_with_downloads_switched_off_nothing_is_claimed_so_no_mail_is_lost(
+        self, tmp_path, monkeypatch, engine, mode
+    ):
+        conn, sent = self._setup(tmp_path, monkeypatch)
+        insert_download_notification(conn, email="user@example.com", title="Item", tmdb_id=1)
+        _have_film(engine, 1)
+        monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
+
+        self._run(conn)
+
+        row = conn.execute("SELECT notified, claimed_at FROM download_notifications").fetchone()
+        assert (row["notified"], row["claimed_at"]) == (0, None)
         assert not sent
 
     def test_concurrent_check_does_not_double_send(self, tmp_path, monkeypatch):
@@ -743,7 +593,7 @@ class TestReconcileStrandedNotifications:
 
     def test_stranded_claim_is_reset(self, tmp_path):
         """notified=2 with a stale claimed_at → reset to notified=0."""
-        from datetime import datetime, timedelta
+        from datetime import datetime
 
         from mediaman.domain.downloads.notifications import (
             STRANDED_CLAIM_GRACE_SECONDS,
@@ -865,97 +715,6 @@ class TestReconcileStrandedNotifications:
         assert row["claimed_at"] != ""
 
 
-class TestNarrowedExceptClauses:
-    """The three catch clauses in the Radarr/Sonarr probes must catch the
-    concrete failure types (SafeHTTPError, requests.RequestException, ArrError)
-    and release the claim on each.  They must NOT swallow programmer errors like
-    TypeError or AttributeError.
-    """
-
-    def _make_conn(self, tmp_path):
-        from mediaman.platform.db import init_db
-
-        return init_db(str(tmp_path / "mm.db"))
-
-    def test_check_radarr_movie_handles_safe_http_error(self, tmp_path, monkeypatch):
-        """SafeHTTPError from Radarr get_movie_by_tmdb → arr_unreachable=True."""
-        from unittest.mock import MagicMock
-
-        from mediaman.domain.downloads.notifications import _check_radarr_movie
-        from mediaman.platform.http import SafeHTTPError
-
-        arr = MagicMock()
-        radarr = MagicMock()
-        radarr.get_movie_by_tmdb.side_effect = SafeHTTPError(
-            status_code=503, body_snippet="", url="https://radarr"
-        )
-        arr.radarr.return_value = radarr
-
-        result = _check_radarr_movie(arr, row_id=1, tmdb_id=12345)
-
-        assert not result.ready
-        assert result.movie is None
-        assert result.arr_unreachable is True
-
-    def test_check_radarr_movie_handles_arr_error(self, tmp_path, monkeypatch):
-        from unittest.mock import MagicMock
-
-        from mediaman.domain.acquisition.base import ArrError
-        from mediaman.domain.downloads.notifications import _check_radarr_movie
-
-        arr = MagicMock()
-        radarr = MagicMock()
-        radarr.get_movie_by_tmdb.side_effect = ArrError("Radarr down")
-        arr.radarr.return_value = radarr
-
-        result = _check_radarr_movie(arr, row_id=1, tmdb_id=12345)
-
-        assert not result.ready
-        assert result.arr_unreachable is True
-
-    def test_check_sonarr_series_handles_request_exception(self, tmp_path, monkeypatch):
-        """requests.RequestException from Sonarr → arr_unreachable=True.
-
-        With sonarr_series_index=None, _check_sonarr_series falls back to
-        _build_sonarr_index(client) which re-raises the network error.
-        """
-        from unittest.mock import MagicMock
-
-        import requests
-
-        from mediaman.domain.downloads.notifications import _check_sonarr_series
-
-        arr = MagicMock()
-        sonarr = MagicMock()
-        sonarr.get_series.side_effect = requests.ConnectionError("network down")
-        arr.sonarr.return_value = sonarr
-
-        ready, arr_unreachable = _check_sonarr_series(
-            arr, row_id=1, tvdb_id=99999, tmdb_id=None, sonarr_series_index=None
-        )
-
-        assert not ready
-        assert arr_unreachable is True
-
-    def test_check_sonarr_series_handles_arr_error(self, tmp_path):
-        from unittest.mock import MagicMock
-
-        from mediaman.domain.acquisition.base import ArrError
-        from mediaman.domain.downloads.notifications import _check_sonarr_series
-
-        arr = MagicMock()
-        sonarr = MagicMock()
-        sonarr.get_series.side_effect = ArrError("Sonarr 500")
-        arr.sonarr.return_value = sonarr
-
-        ready, arr_unreachable = _check_sonarr_series(
-            arr, row_id=1, tvdb_id=99999, tmdb_id=None, sonarr_series_index=None
-        )
-
-        assert not ready
-        assert arr_unreachable is True
-
-
 class TestClaimedNotificationRowDataclass:
     """_claim_pending_notifications must return ClaimedNotificationRow dataclasses,
     not raw sqlite3.Row objects.  Pins the field names and types so any future
@@ -1020,7 +779,7 @@ class TestClaimedNotificationRowDataclass:
         assert second == []
 
 
-class TestPollThrottleVsArrBackoff:
+class TestPollThrottleVsFailureBackoff:
     """In-progress poll throttle must NOT accumulate exponential delay.
 
     An item still downloading should be re-evaluated after ~60 s (short fixed
@@ -1069,8 +828,8 @@ class TestPollThrottleVsArrBackoff:
         finally:
             _clear_backoff(row_id)
 
-    def test_arr_failure_backoff_grows_exponentially(self):
-        """_record_arr_failure must accumulate exponential delay across retries."""
+    def test_failure_backoff_grows_exponentially(self):
+        """_record_failure must accumulate exponential delay across retries."""
         from datetime import datetime
 
         from mediaman.domain.downloads._notification_backoff import (
@@ -1078,7 +837,7 @@ class TestPollThrottleVsArrBackoff:
             _backoff_state,
             _backoff_state_lock,
             _clear_backoff,
-            _record_arr_failure,
+            _record_failure,
         )
 
         row_id = 99002
@@ -1086,72 +845,18 @@ class TestPollThrottleVsArrBackoff:
         _clear_backoff(row_id)
         try:
             base = datetime.now(UTC)
-            _record_arr_failure(row_id, base)  # attempt 1 → 60 s
+            _record_failure(row_id, base)  # attempt 1 → 60 s
             with _backoff_state_lock:
                 _, next1 = _backoff_state[row_id]
             delay1 = (next1 - base).total_seconds()
 
-            _record_arr_failure(row_id, base)  # attempt 2 → 120 s
+            _record_failure(row_id, base)  # attempt 2 → 120 s
             with _backoff_state_lock:
                 _, next2 = _backoff_state[row_id]
             delay2 = (next2 - base).total_seconds()
 
             assert delay2 > delay1, "arr-failure backoff should grow with retries"
             assert delay1 >= _BACKOFF_BASE_SECONDS - 1
-        finally:
-            _clear_backoff(row_id)
-
-    def test_quick_download_not_throttled_into_long_backoff(self, tmp_path, monkeypatch):
-        """A movie that completes on the second tick must not wait the 30-min backoff.
-
-        Tick 1: Radarr returns hasFile=False → _record_poll_attempt (short interval).
-        Tick 2: Radarr returns hasFile=True  → notification sent immediately.
-        This confirms the poll-throttle delay stays short and is cleared on success.
-        """
-        from datetime import datetime
-        from unittest.mock import MagicMock
-
-        from mediaman.domain.downloads._notification_backoff import (
-            _clear_backoff,
-            _is_backed_off,
-        )
-        from mediaman.domain.downloads.notifications import (
-            _check_radarr_movie,
-        )
-
-        # Simulate the Arr lookup returning "not ready" on first probe.
-        arr = MagicMock()
-        radarr = MagicMock()
-        radarr.get_movie_by_tmdb.return_value = {"hasFile": False, "id": 1}
-        arr.radarr.return_value = radarr
-
-        result = _check_radarr_movie(arr, row_id=42, tmdb_id=12345)
-        assert not result.ready
-        assert not result.arr_unreachable  # Radarr is reachable — just not ready yet.
-
-        # The row should NOT be in exponential backoff state.  After
-        # _process_one_notification calls _record_poll_attempt the delay
-        # should be short.  We verify by recording a poll attempt manually
-        # and checking the next retry is within the poll interval.
-        from mediaman.domain.downloads._notification_backoff import (
-            _POLL_INTERVAL_SECONDS,
-            _backoff_state,
-            _backoff_state_lock,
-            _record_poll_attempt,
-        )
-
-        row_id = 42
-        _clear_backoff(row_id)
-        now = datetime.now(UTC)
-        _record_poll_attempt(row_id, now)
-
-        try:
-            with _backoff_state_lock:
-                _, next_retry = _backoff_state[row_id]
-            delay = (next_retry - now).total_seconds()
-            assert delay <= _POLL_INTERVAL_SECONDS + 1
-            # The row IS throttled for the short interval (so we don't spam Radarr).
-            assert _is_backed_off(row_id, now)
         finally:
             _clear_backoff(row_id)
 
@@ -1176,7 +881,7 @@ class TestUnknownServiceDrain:
 
         return init_db(str(tmp_path / "mm.db"))
 
-    def test_unknown_service_marks_row_notified(self, tmp_path, monkeypatch):
+    def test_unknown_service_marks_row_notified(self, tmp_path, monkeypatch, engine):
         """A notification row with service='unknown_future' must be marked notified=1."""
         from unittest.mock import MagicMock
 
@@ -1206,13 +911,6 @@ class TestUnknownServiceDrain:
             "mediaman.domain.mail.mailgun.MailgunClient",
             lambda *a, **kw: mailgun_stub,
         )
-        monkeypatch.setattr(
-            "mediaman.domain.acquisition.build.build_radarr_from_db", lambda *a, **kw: None
-        )
-        monkeypatch.setattr(
-            "mediaman.domain.acquisition.build.build_sonarr_from_db", lambda *a, **kw: None
-        )
-
         check_download_notifications(conn, secret_key="x" * 64)
 
         row = conn.execute("SELECT notified FROM download_notifications").fetchone()
@@ -1222,7 +920,7 @@ class TestUnknownServiceDrain:
         # No email should have been sent.
         mailgun_stub.send.assert_not_called()
 
-    def test_unknown_service_logs_warning(self, tmp_path, monkeypatch, caplog):
+    def test_unknown_service_logs_warning(self, tmp_path, monkeypatch, caplog, engine):
         """A WARNING must be emitted when a row has an unrecognised service."""
         import logging
         from unittest.mock import MagicMock
@@ -1250,13 +948,6 @@ class TestUnknownServiceDrain:
             "mediaman.domain.mail.mailgun.MailgunClient",
             lambda *a, **kw: MagicMock(),
         )
-        monkeypatch.setattr(
-            "mediaman.domain.acquisition.build.build_radarr_from_db", lambda *a, **kw: None
-        )
-        monkeypatch.setattr(
-            "mediaman.domain.acquisition.build.build_sonarr_from_db", lambda *a, **kw: None
-        )
-
         with caplog.at_level(logging.WARNING, logger="mediaman.domain.downloads.notifications"):
             check_download_notifications(conn, secret_key="x" * 64)
 
@@ -1266,94 +957,9 @@ class TestUnknownServiceDrain:
         )
 
 
-class TestRadarrIndexBuiltOncePerTick:
-    """get_movies() must be called exactly once per tick regardless of
-    how many pending Radarr notification rows there are.
-
-    Previously ``_check_radarr_movie`` called ``get_movie_by_tmdb()`` once
-    per row, causing O(N) HTTP calls.  The fix pre-builds a ``{tmdbId: movie}``
-    index before the row loop and passes it in, so the loop uses O(1) dict
-    lookups and get_movies() fires exactly once.
-    """
-
-    def setup_method(self):
-        """Clear in-memory backoff state so prior tests don't bleed in."""
-        from mediaman.domain.downloads._notification_backoff import (
-            _backoff_state,
-            _backoff_state_lock,
-        )
-
-        with _backoff_state_lock:
-            _backoff_state.clear()
-
-    def _make_conn(self, tmp_path):
-        from mediaman.platform.db import init_db
-
-        return init_db(str(tmp_path / "mm.db"))
-
-    def test_get_movies_called_once_for_multiple_radarr_rows(self, tmp_path, monkeypatch):
-        """When N Radarr rows are pending, get_movies() must fire exactly once."""
-        from unittest.mock import MagicMock
-
-        from mediaman.domain.downloads.notifications import (
-            check_download_notifications,
-        )
-
-        conn = self._make_conn(tmp_path)
-        insert_settings(
-            conn,
-            mailgun_domain="test.example.com",
-            mailgun_api_key="dummy-key",
-            mailgun_from_address="noreply@test.example.com",
-        )
-        # Insert three distinct Radarr rows with different tmdb_ids.
-        for tmdb_id in (101, 202, 303):
-            insert_download_notification(
-                conn,
-                email=f"user{tmdb_id}@example.com",
-                title=f"Movie {tmdb_id}",
-                media_type="movie",
-                tmdb_id=tmdb_id,
-                service="radarr",
-            )
-
-        get_movies_call_count = 0
-
-        def mock_get_movies():
-            nonlocal get_movies_call_count
-            get_movies_call_count += 1
-            # Return no matches so all rows stay pending (we only care about call count).
-            return []
-
-        radarr_client = MagicMock()
-        radarr_client.get_movies.side_effect = mock_get_movies
-        # get_movie_by_tmdb should not be called at all when the index is built.
-        radarr_client.get_movie_by_tmdb.side_effect = AssertionError(
-            "get_movie_by_tmdb called — should use radarr_index instead"
-        )
-
-        monkeypatch.setattr(
-            "mediaman.domain.acquisition.build.build_radarr_from_db",
-            lambda *a, **kw: radarr_client,
-        )
-        monkeypatch.setattr(
-            "mediaman.domain.acquisition.build.build_sonarr_from_db", lambda *a, **kw: None
-        )
-        monkeypatch.setattr(
-            "mediaman.domain.mail.mailgun.MailgunClient",
-            lambda *a, **kw: MagicMock(),
-        )
-
-        check_download_notifications(conn, secret_key="x" * 64)
-
-        assert get_movies_call_count == 1, (
-            f"Expected get_movies() called once, got {get_movies_call_count}"
-        )
-
-
 class TestNoticeWithoutEmailAddress:
     def test_row_queued_with_a_username_is_closed_without_sending(
-        self, tmp_path, monkeypatch, caplog
+        self, tmp_path, monkeypatch, caplog, engine
     ):
         from unittest.mock import MagicMock
 
@@ -1371,6 +977,7 @@ class TestNoticeWithoutEmailAddress:
         monkeypatch.setattr(
             "mediaman.domain.mail.mailgun.MailgunClient", lambda *a, **kw: mailgun_stub
         )
+        _have_film(engine, 2)
         row_id = insert_download_notification(conn, email="alice", title="Item", tmdb_id=1)
         good_id = insert_download_notification(conn, email="bob@example.com", title="Ok", tmdb_id=2)
 
@@ -1467,7 +1074,7 @@ class TestClaimFreesStrandedRowsWhileRunning:
     """A claim held at a crash is freed by a later tick, without a restart."""
 
     def _stamp(self, conn, *, age_seconds):
-        from datetime import datetime, timedelta
+        from datetime import datetime
 
         claimed_at = (datetime.now(UTC) - timedelta(seconds=age_seconds)).isoformat()
         return insert_download_notification(
@@ -1498,7 +1105,7 @@ class TestClaimIsRestampedBeforeTheSend:
     def test_a_row_sent_late_in_a_batch_holds_a_fresh_claim_while_the_email_goes_out(
         self, conn, monkeypatch
     ):
-        from datetime import datetime, timedelta
+        from datetime import datetime
         from unittest.mock import MagicMock
 
         from mediaman.domain.downloads import notifications
@@ -1513,7 +1120,7 @@ class TestClaimIsRestampedBeforeTheSend:
         row_id = insert_download_notification(
             conn, email="u@example.com", title="T", tmdb_id=1, notified=2, claimed_at=stale
         )
-        monkeypatch.setattr(notifications, "_check_arr_availability", lambda *a, **k: (True, None))
+        monkeypatch.setattr(notifications, "_engine_ready", lambda *a: True)
         monkeypatch.setattr(notifications, "_build_email_payload", lambda *a, **k: ("s", "h"))
         seen: list[int] = []
         mailgun = MagicMock()
@@ -1549,7 +1156,7 @@ class TestAnOverlappingBatchOwnsWhatItClaimedAgain:
 
     def _two_claims(self, conn):
         from dataclasses import replace
-        from datetime import datetime, timedelta
+        from datetime import datetime
 
         from mediaman.domain.downloads._notification_claims import (
             STRANDED_CLAIM_GRACE_SECONDS,
@@ -1564,22 +1171,18 @@ class TestAnOverlappingBatchOwnsWhatItClaimedAgain:
         [second] = _claim_pending_notifications(conn)
         return replace(first, claimed_at=old), second
 
-    def _process(self, conn, row, mailgun, *, radarr_index=None):
+    def _process(self, conn, row, mailgun, *, there=True):
         from datetime import datetime
         from unittest.mock import MagicMock
 
         from mediaman.domain.downloads import notifications
 
-        index = {1: {"hasFile": True}} if radarr_index is None else radarr_index
+        engine = MagicMock()
+        state = MagicMock(status=notifications.TitleStatus.IN_LIBRARY if there else None)
+        engine.title_for.return_value.key = "film"
+        engine.states.return_value = {"film": state}
         notifications._process_one_notification(
-            conn,
-            row,
-            MagicMock(),
-            mailgun,
-            _load_template(),
-            {},
-            datetime.now(UTC),
-            radarr_index=index,
+            conn, row, engine, mailgun, _load_template(), {}, datetime.now(UTC)
         )
 
     def _state(self, conn):
@@ -1618,7 +1221,7 @@ class TestAnOverlappingBatchOwnsWhatItClaimedAgain:
 
         first, second = self._two_claims(conn)
 
-        self._process(conn, first, MagicMock(), radarr_index={1: {"hasFile": False}})
+        self._process(conn, first, MagicMock(), there=False)
 
         assert self._state(conn) == (2, second.claimed_at)
 
@@ -1702,23 +1305,6 @@ class TestAnAddressSharedByTwoAccounts:
             tmdb_id=42,
         )
 
-    def test_an_on_its_way_ask_checks_only_that_persons_own_notice(self, conn):
-        from mediaman.domain.downloads.notifications import record_notification_on_its_way
-
-        self._users(conn)
-        insert_download_notification(conn, email="shared@example.com", username="amy", tmdb_id=42)
-
-        assert not record_notification_on_its_way(
-            conn,
-            {"added": "2026-01-01T00:00:00+00:00", "hasFile": True},
-            email="shared@example.com",
-            title="Dune",
-            media_type="movie",
-            service="radarr",
-            tmdb_id=42,
-            username="bob",
-        )
-
 
 class TestAvailableEmailNamesTheSeason:
     def _payload(self, season_number):
@@ -1736,7 +1322,7 @@ class TestAvailableEmailNamesTheSeason:
             claimed_at="",
             season_number=season_number,
         )
-        return build_email_payload(row, None, {}, _load_template())
+        return build_email_payload(row, {}, _load_template())
 
     def test_two_seasons_of_one_show_do_not_send_the_same_text(self):
         subject_two, html_two = self._payload(2)
@@ -1774,7 +1360,7 @@ class TestEmailWatchButton:
         row = ClaimedNotificationRow(
             id=1, email="u@x", service="radarr", claimed_at="", **(values | fields)
         )
-        html = build_email_payload(row, None, {}, _load_template(), base_url)[1]
+        html = build_email_payload(row, {}, _load_template(), base_url)[1]
         return re.findall(r'href="([^"]*)"', html)
 
     @pytest.mark.parametrize("base_url", ["https://mm.example", "https://mm.example/"])
@@ -1813,7 +1399,7 @@ class TestEmailWatchButton:
     def test_with_no_usable_site_address_there_is_no_button(self, base_url):
         assert self._links(base_url) == []
 
-    def test_the_site_address_is_the_one_in_the_settings(self, tmp_path, monkeypatch):
+    def test_the_site_address_is_the_one_in_the_settings(self, tmp_path, monkeypatch, engine):
         from unittest.mock import MagicMock
 
         from mediaman.domain.downloads.notifications import check_download_notifications
@@ -1835,14 +1421,9 @@ class TestEmailWatchButton:
             tmdb_id=42,
             service="radarr",
         )
-        radarr, mailgun = MagicMock(), MagicMock()
-        radarr.get_movies.return_value = [{"tmdbId": 42, "hasFile": True}]
-        for name, value in (
-            ("domain.acquisition.build.build_radarr_from_db", radarr),
-            ("domain.acquisition.build.build_sonarr_from_db", None),
-            ("domain.mail.mailgun.MailgunClient", mailgun),
-        ):
-            monkeypatch.setattr(f"mediaman.{name}", lambda *a, _v=value, **kw: _v)
+        mailgun = MagicMock()
+        monkeypatch.setattr("mediaman.domain.mail.mailgun.MailgunClient", lambda *a, **kw: mailgun)
+        _have_film(engine, 42)
 
         check_download_notifications(conn, secret_key="x" * 64)
 
@@ -1866,7 +1447,7 @@ class TestEmailBackdrop:
             claimed_at="",
             season_number=None,
         )
-        return build_email_payload(row, None, {42: suggestion}, _load_template())[1]
+        return build_email_payload(row, {42: suggestion}, _load_template())[1]
 
     def _meta(self, **kw):
         from mediaman.domain.downloads._notification_email import SuggestionsMeta
@@ -1930,7 +1511,7 @@ class TestANotificationWaitingForMonthsExpires:
 
     @staticmethod
     def _days_old(days: int) -> str:
-        from datetime import datetime, timedelta
+        from datetime import datetime
 
         return (datetime.now(UTC) - timedelta(days=days)).isoformat()
 
@@ -1964,7 +1545,7 @@ class TestReadyMailFollowsTheUser:
     """A ready mail goes to the asker's address and choice at send time."""
 
     @pytest.fixture
-    def tick(self, conn, monkeypatch):
+    def tick(self, conn, monkeypatch, engine):
         from unittest.mock import MagicMock
 
         from mediaman.domain.downloads import notifications
@@ -1978,20 +1559,13 @@ class TestReadyMailFollowsTheUser:
             mailgun_from_address="noreply@test.example.com",
             base_url="https://mm.example",
         )
-        radarr, mailgun = MagicMock(), MagicMock()
-        radarr.get_movies.return_value = [{"tmdbId": 42, "hasFile": True}]
-        for name, value in (
-            ("domain.acquisition.build.build_radarr_from_db", radarr),
-            ("domain.acquisition.build.build_sonarr_from_db", None),
-            ("domain.mail.mailgun.MailgunClient", mailgun),
-        ):
-            monkeypatch.setattr(f"mediaman.{name}", lambda *a, _v=value, **kw: _v)
+        mailgun = MagicMock()
+        monkeypatch.setattr("mediaman.domain.mail.mailgun.MailgunClient", lambda *a, **kw: mailgun)
 
         def run():
             check_download_notifications(conn, secret_key="x" * 64)
             return mailgun
 
-        run.radarr = radarr
         return run
 
     @staticmethod
@@ -2014,7 +1588,8 @@ class TestReadyMailFollowsTheUser:
             "SELECT notified FROM download_notifications WHERE id = ?", (row_id,)
         ).fetchone()[0]
 
-    def test_it_goes_to_the_address_the_user_has_now(self, conn, tick):
+    def test_it_goes_to_the_address_the_user_has_now(self, conn, tick, engine):
+        _have_film(engine, 42)
         self._user(conn, "new@example.com")
         self._ask(conn)
 
@@ -2022,7 +1597,8 @@ class TestReadyMailFollowsTheUser:
 
         assert [c.kwargs["to"] for c in mailgun.send.call_args_list] == ["new@example.com"]
 
-    def test_a_row_that_names_nobody_keeps_its_stored_address(self, conn, tick):
+    def test_a_row_that_names_nobody_keeps_its_stored_address(self, conn, tick, engine):
+        _have_film(engine, 42)
         self._user(conn, "new@example.com")
         self._ask(conn, username=None)
 
@@ -2030,7 +1606,8 @@ class TestReadyMailFollowsTheUser:
 
         assert [c.kwargs["to"] for c in mailgun.send.call_args_list] == ["old@example.com"]
 
-    def test_with_ready_mails_off_the_row_is_closed_unsent(self, conn, tick):
+    def test_with_ready_mails_off_the_row_is_closed_unsent(self, conn, tick, engine):
+        _have_film(engine, 42)
         self._user(conn, "new@example.com", ready=False)
         row_id = self._ask(conn)
 
@@ -2039,22 +1616,20 @@ class TestReadyMailFollowsTheUser:
         assert mailgun.send.call_count == 0
         assert self._notified(conn, row_id) == 1
 
-    def test_a_user_with_no_email_waits_while_it_downloads(self, conn, tick):
+    def test_a_user_with_no_email_waits_while_it_downloads(self, conn, tick, engine):
         self._user(conn, None)
         row_id = self._ask(conn, email="")
-        radarr = tick.radarr
-        radarr.get_movies.return_value = [{"tmdbId": 42, "hasFile": False}]
-
         mailgun = tick()
         assert mailgun.send.call_count == 0
         assert self._notified(conn, row_id) == 0
 
         conn.execute("UPDATE admin_users SET email = 'casey@example.com'")
-        radarr.get_movies.return_value = [{"tmdbId": 42, "hasFile": True}]
+        _have_film(engine, 42)
         tick()
         assert [c.kwargs["to"] for c in mailgun.send.call_args_list] == ["casey@example.com"]
 
-    def test_a_user_with_no_email_when_it_is_ready_is_never_mailed_it(self, conn, tick):
+    def test_a_user_with_no_email_when_it_is_ready_is_never_mailed_it(self, conn, tick, engine):
+        _have_film(engine, 42)
         self._user(conn, None)
         row_id = self._ask(conn, email="")
 
@@ -2065,7 +1640,8 @@ class TestReadyMailFollowsTheUser:
         tick()
         assert mailgun.send.call_count == 0
 
-    def test_the_foot_says_why_and_links_the_users_notification_settings(self, conn, tick):
+    def test_the_foot_says_why_and_links_the_users_notification_settings(self, conn, tick, engine):
+        _have_film(engine, 42)
         self._user(conn, "new@example.com")
         self._ask(conn)
 
@@ -2075,7 +1651,8 @@ class TestReadyMailFollowsTheUser:
         settings = "https://mm.example/login?next=%2F%3Fyou%3Dprofile%2Fnotifications"
         assert f'href="{settings}"' in html
 
-    def test_a_mail_to_no_user_has_no_settings_link(self, conn, tick):
+    def test_a_mail_to_no_user_has_no_settings_link(self, conn, tick, engine):
+        _have_film(engine, 42)
         self._ask(conn, username=None)
 
         html = tick().send.call_args.kwargs["html"]
@@ -2121,7 +1698,7 @@ class TestAvailableEmailSubjectHoldsOneLine:
             claimed_at="",
             season_number=None,
         )
-        subject, _html = build_email_payload(row, None, {}, _load_template())
+        subject, _html = build_email_payload(row, {}, _load_template())
 
         validate_header_value(subject, "Subject")
         assert subject == "'Sever ance Two' is now available to watch"

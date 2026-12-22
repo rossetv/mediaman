@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import Release, TitleKey
+from mediaman.domain.engine.fake import FakeEngine
 from tests.helpers.factories import insert_download_notification, insert_settings
 
 
@@ -51,17 +55,35 @@ def _notified(path: str) -> list[int]:
         conn.close()
 
 
+def _publish_two_films(monkeypatch, gate=None):
+    """The engine on, holding both films; with *gate*, a lookup waits for it."""
+    engine = FakeEngine(now=datetime.now(UTC))
+    for tmdb_id in (1, 2):
+        key = TitleKey("movie", tmdb_id)
+        engine.know_movie(tmdb_id, f"Film {tmdb_id}", year=2025)
+        engine.add_title(key)
+        engine.offer(
+            Release(key, f"film-{tmdb_id}", 1, "Indexer A", f"Film.{tmdb_id}", "1080p", 1000, 1)
+        )
+    engine.run_searches()
+    for item in engine.queue():
+        engine.finish(item.ref)
+    if gate is not None:
+        real = engine.title_for
+
+        def title_for(*args, **kwargs):
+            gate.wait(10)
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(engine, "title_for", title_for)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [engine])
+
+
 def _wire(monkeypatch, *, movies_gate=None, send_gate=None):
-    """Radarr says both films are there; return the list each sent email lands in."""
+    """The engine holds both films; return the list each sent email lands in."""
     sent: list[str] = []
-    radarr = MagicMock()
-
-    def movies():
-        if movies_gate is not None:
-            movies_gate.wait(10)
-        return [{"tmdbId": 1, "hasFile": True}, {"tmdbId": 2, "hasFile": True}]
-
-    radarr.get_movies.side_effect = movies
+    _publish_two_films(monkeypatch, movies_gate)
     mailgun = MagicMock()
 
     def send(to, subject, html):
@@ -71,8 +93,6 @@ def _wire(monkeypatch, *, movies_gate=None, send_gate=None):
 
     mailgun.send.side_effect = send
     monkeypatch.setattr("mediaman.domain.mail.mailgun.MailgunClient", lambda *a, **kw: mailgun)
-    monkeypatch.setattr("mediaman.domain.acquisition.build.build_radarr_from_db", lambda *a: radarr)
-    monkeypatch.setattr("mediaman.domain.acquisition.build.build_sonarr_from_db", lambda *a: None)
     return sent
 
 

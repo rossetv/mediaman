@@ -20,6 +20,9 @@ from mediaman.domain.downloads._notification_email import (
     build_email_payload,
     get_notification_template,
 )
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import Release, TitleKey
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.mail.newsletter.summary import load_own_picks
 from mediaman.platform.crypto import validate_tmdb_image_token
 from mediaman.platform.db import set_connection
@@ -182,11 +185,15 @@ def test_the_ready_mail_sent_has_this_site_s_poster_when_its_address_is_set(
     insert_download_notification(
         conn, email="u@example.com", title="Dune", media_type="movie", tmdb_id=42
     )
-    movie = {"tmdbId": 42, "title": "Dune", "hasFile": True, "monitored": True}
-    radarr = MagicMock(**{"get_movies.return_value": [movie]})
-    radarr.get_movie_by_tmdb.return_value = movie
-    monkeypatch.setattr("mediaman.domain.acquisition.build.build_radarr_from_db", lambda *a: radarr)
-    monkeypatch.setattr("mediaman.domain.acquisition.build.build_sonarr_from_db", lambda *a: None)
+    engine = FakeEngine(now=datetime.now(UTC))
+    key = TitleKey("movie", 42)
+    engine.know_movie(42, "Dune", year=2021)
+    engine.add_title(key)
+    engine.offer(Release(key, "g", 1, "Indexer A", "Dune.1080p", "1080p", 1000, 1))
+    engine.run_searches()
+    engine.finish(engine.queue()[0].ref)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [engine])
     mailgun = MagicMock()
     monkeypatch.setattr("mediaman.domain.mail.mailgun.MailgunClient", lambda *a, **k: mailgun)
 
@@ -206,11 +213,7 @@ def test_the_newsletter_sent_has_this_site_s_pick_posters(conn, secret_key):
     _mail_settings(conn, base_url=SITE)
     _own_pick(conn, "https://image.tmdb.org/t/p/w300/own.jpg")
     mailgun = MagicMock()
-    with (
-        patch("mediaman.domain.mail.mailgun.MailgunClient", return_value=mailgun),
-        patch("mediaman.domain.acquisition.build.build_radarr_from_db", return_value=None),
-        patch("mediaman.domain.acquisition.build.build_sonarr_from_db", return_value=None),
-    ):
+    with patch("mediaman.domain.mail.mailgun.MailgunClient", return_value=mailgun):
         send_newsletter(conn, secret_key)
 
     html = mailgun.send.call_args.kwargs["html"]

@@ -3,7 +3,6 @@ load the script that calls an admin-only endpoint; an admin is told them all."""
 
 from __future__ import annotations
 
-import json
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
@@ -32,9 +31,6 @@ _SEARCHING = {
     "progress": 0,
     "abandon_visible": True,
     "stuck_seasons": [],
-    "arr_id": 1,
-    "arr_link": "http://radarr.internal:7878/movie/stuck-movie",
-    "arr_source": "Radarr",
     "tmdb_id": 603,
     "queued_since": "2020-02-02T10:00:00+00:00",
 }
@@ -45,9 +41,6 @@ _UPCOMING = {
     "release_label": "Soon",
     "state": "upcoming",
     "abandon_visible": False,
-    "arr_id": 9,
-    "arr_link": "http://sonarr.internal:8989/series/soon-show",
-    "arr_source": "Sonarr",
     "tmdb_id": 9,
 }
 
@@ -60,9 +53,7 @@ def _payload(*_args):
         "recent": [],
         "subtitle": "",
         "unreachable": [],
-        "refused": [],
         "outage": "",
-        "downloads_set_up": {"movies": True, "shows": True},
     }
 
 
@@ -111,32 +102,6 @@ def test_downloads_abandon_is_offered_by_the_api_and_on_watch_to_an_admin_alone(
     assert ("/static/js/dl-abandon.js" in watch.text) is shown
 
 
-def test_each_item_an_admin_may_abandon_carries_the_number_of_its_very_title(make_client):
-    body = _get_downloads(make_client(downloads_router, "admin")).json()
-
-    items = [body["hero"], *body["queue"], *body["upcoming"]]
-    assert [(i["title"], i["arr_id"]) for i in items] == [
-        ("Stuck Movie", 1),
-        ("Queued Movie", 1),
-        ("Soon Show", 9),
-    ]
-
-
-@pytest.mark.parametrize("role", ["admin", "viewer"])
-def test_where_radarr_and_sonarr_are_is_told_to_admins_alone(make_client, role):
-    api = _get_downloads(make_client(downloads_router, role))
-    body = api.json()
-    items = [body["hero"], *body["queue"], *body["upcoming"]]
-    told = [(i["arr_link"], i["arr_source"], i["arr_id"]) for i in items]
-
-    if role == "admin":
-        assert [t[2] for t in told] == [1, 1, 9]
-        assert "radarr.internal" in api.text
-    else:
-        assert told == [("", "", 0)] * 3
-        assert ".internal" not in api.text
-
-
 @pytest.mark.parametrize("role", ["admin", "viewer"])
 def test_the_ids_and_dates_kept_for_completion_are_told_to_admins_alone(make_client, role):
     api = _get_downloads(make_client(downloads_router, role))
@@ -159,15 +124,8 @@ def test_the_downloads_api_still_lists_the_items_for_a_viewer(make_client):
 
 
 @pytest.mark.parametrize("role", ["admin", "viewer"])
-def test_the_downloads_api_tells_whether_downloads_are_set_up_to_an_admin_alone(make_client, role):
-    body = _get_downloads(make_client(downloads_router, role)).json()
-
-    assert ("downloads_set_up" in body) is (role == "admin")
-
-
-@pytest.mark.parametrize("role", ["admin", "viewer"])
 def test_the_downloads_api_tells_every_role_of_an_outage_and_never_all_caught_up(make_client, role):
-    line = "Can’t reach Radarr and Sonarr"
+    line = "Downloads are switched off on this server."
     down = dict(_payload(), hero=None, queue=[], outage=line, subtitle=line)
     with patch("mediaman.web.routes.downloads.build_downloads_response", return_value=down):
         api = make_client(downloads_router, role).get("/api/downloads")
@@ -178,21 +136,7 @@ def test_the_downloads_api_tells_every_role_of_an_outage_and_never_all_caught_up
         assert body["outage"] == line
     else:
         assert body["outage"] == "Downloads aren’t available"
-        assert "Radarr and Sonarr" not in api.text
-
-
-@pytest.mark.parametrize("role", ["admin", "viewer"])
-def test_the_downloads_api_names_a_refused_key_to_an_admin_alone(make_client, role):
-    line = "Can’t sign in to Radarr"
-    down = dict(_payload(), hero=None, queue=[], outage=line, subtitle=line, refused=["Radarr"])
-    with patch("mediaman.web.routes.downloads.build_downloads_response", return_value=down):
-        body = make_client(downloads_router, role).get("/api/downloads").json()
-
-    if role == "admin":
-        assert (body["outage"], body["refused"]) == (line, ["Radarr"])
-    else:
-        assert body["refused"] == [] and body["unreachable"] == []
-        assert "Radarr" not in json.dumps(body)
+        assert "switched off" not in api.text
 
 
 @pytest.mark.parametrize("role", ["admin", "viewer"])
