@@ -528,7 +528,8 @@ class Videos:
     def other_show(self, file: VideoFile) -> Left | None:
         """*file* as left out, when it is another show's of the same name or may well be: by its
         own name or, where that says nothing, by the release's, and by how long it runs. A length
-        alone says nothing while another video in the download runs as this show's does."""
+        alone says nothing while another video, of an episode of the grab, runs as this show's
+        does."""
         ours = self._grab.show
         if ours is None:
             return None
@@ -544,8 +545,9 @@ class Videos:
                 f"but {runs}, as this does" if by_length is Says.OURS else "and nothing else tells"
             )
             return Left(file, Reason.WHOSE, f"its name says {other.label}, {told}")
+        beside = [f for f in self.files if f != file and self.episodes(f)]
         for other in said.among:
-            if any(self._runs_as(f, ours, other) is Says.OURS for f in self.files if f != file):
+            if any(self._runs_as(f, ours, other) is Says.OURS for f in beside):
                 continue
             if self._runs_as(file, ours, other) is Says.OTHER:
                 return Left(file, Reason.OTHER_SHOW, f"{other.label}, not {ours.label}")

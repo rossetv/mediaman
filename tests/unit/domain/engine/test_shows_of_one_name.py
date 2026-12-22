@@ -461,6 +461,14 @@ def test_a_shows_own_episodes_beside_those_wanted_are_kept(world, ours, theirs):
     assert [(world.job / name).exists() for name in files] == [False, False, True, True]
 
 
+def test_an_episode_not_wanted_that_runs_as_the_shows_does_vouches_for_no_other(world):
+    world.add_newer()
+    files = {f"Harbour.Lights.S01E0{n}.mkv": length for n, length in ((1, 56), (2, 56), (3, 23))}
+    done, grab = world.download(SILENT_PACK, *files, episodes=world.eps[:2], minutes=files)
+    assert (done.folder, grab["state"]) == (Folder.KEPT, "held")
+    assert all((world.job / name).exists() for name in files)
+
+
 def test_the_others_episodes_beside_those_wanted_go_with_the_folder(world):
     world.add_newer()
     files = [f"Harbour.Lights.S01E0{n}.mkv" for n in (1, 2, 3, 4)]
