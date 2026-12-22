@@ -56,6 +56,7 @@ _HISTORY_FIELDS = frozenset(
         "ScriptStatus",
         "DeleteStatus",
         "MarkStatus",
+        "SuccessArticles",
     }
 )
 
@@ -277,6 +278,7 @@ class NzbgetClient:
                     message=message,
                     our_fault=our_fault,
                     unpacked=h.get("UnpackStatus") == "SUCCESS",
+                    nothing_downloaded=h.get("SuccessArticles") == 0,
                     # NZBGet's own rule for deleting DestDir with a history entry
                     # (HistoryCoordinator::HistoryDelete); any other entry goes alone.
                     removal_deletes_files=delete_status not in ("", "NONE")
@@ -378,6 +380,15 @@ class NzbgetClient:
     def inter_dir(self) -> str:
         config = self._config()
         return config.get("InterDir", "").replace("${MainDir}", config.get("MainDir", "")).strip()
+
+    def inter_disk(self) -> tuple[int, int] | None:
+        """NZBGet says so from 24.3 on."""
+        status = self._call("status")
+        if not isinstance(status, dict) or "TotalInterDiskSpaceLo" not in status:
+            return None
+        total = _int64(status.get("TotalInterDiskSpaceHi"), status["TotalInterDiskSpaceLo"])
+        free = _int64(status.get("FreeInterDiskSpaceHi"), status.get("FreeInterDiskSpaceLo"))
+        return (total, free) if total > 0 else None
 
     def keep_history_days(self) -> int:
         return self._keep_history_days(self._config())

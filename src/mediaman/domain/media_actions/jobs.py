@@ -10,6 +10,7 @@ import base64
 import hashlib
 import json
 import logging
+import re
 import sqlite3
 import threading
 from collections.abc import Callable
@@ -25,7 +26,7 @@ from mediaman.domain.downloads.queue import (
     build_downloads_response,
     downloads_subtitle,
 )
-from mediaman.domain.downloads.queue.from_engine import key_of, ref_of
+from mediaman.domain.downloads.queue.from_engine import ID_PREFIX, kept_cards, key_of, ref_of
 from mediaman.domain.engine.api import (
     AlreadyImporting,
     Engine,
@@ -70,8 +71,10 @@ def forget_built() -> None:
 _NO_COPY = {
     "none_found": "No other copy found yet",
     "none_taken": "No other copy found yet",
+    "no_space": "A copy was found, but there’s no room on the disk for it",
     "grab_failed": "Another copy couldn’t be fetched yet",
     "unavailable": "No indexer could be searched: not answering, or at its daily limit",
+    "daily_limit": "Every indexer has used up its daily limit: ask again after midnight UTC",
     "not_fetched": "A copy was found, but the indexer didn’t hand it over",
     "client_busy": "A copy was found, but too many downloads are waiting for NZBGet",
     "error": "The search for another copy failed",
@@ -103,7 +106,8 @@ def other_copy_rows(
     conn: sqlite3.Connection, items: list[dict[str, object]]
 ) -> list[dict[str, object]]:
     """A row for each title whose replacement a person asked another copy of, while *items*
-    has none for it: with no file missing, the queue lists nothing of it."""
+    has none for it: with no file missing, the queue lists nothing of it. ``finished`` once
+    the search is over: nothing more is done, and the row stays until it is cleared."""
     if engine_mode() != "on":
         return []
     from mediaman.domain.engine import state
@@ -136,9 +140,20 @@ def other_copy_rows(
                 "tmdb_id": key.tmdb_id,
                 "other_copy": said,
                 "other_copy_hint": "The file you have stays",
+                "finished": said != "looking",
             }
         )
     return rows
+
+
+def clear_other_copy(conn: sqlite3.Connection, dl_id: str) -> bool:
+    """Clear the row *dl_id* of ``other_copy_rows``; False where there is no such row to clear."""
+    found = re.fullmatch(r"engine:replace-(movie|tv)-([0-9]{1,10})", dl_id)
+    if found is None or engine_mode() != "on":
+        return False
+    from mediaman.domain.engine import state
+
+    return state.clear_replacements_asked_again(conn, found[1], int(found[2]))
 
 
 def mark_other_copy(conn: sqlite3.Connection, items: list[dict[str, object]]) -> None:
@@ -576,6 +591,24 @@ def retry_item(item: dict[str, object]) -> str:
     finally:
         forget_built()
     return ref
+
+
+def kept_rows() -> list[dict[str, object]]:
+    """A row for each failed download kept for a video nobody could place, for an admin alone;
+    none while the engine cannot be asked."""
+    try:
+        return kept_cards(running_engine())
+    except EngineError:
+        return []
+
+
+def remove_kept(dl_id: str) -> None:
+    """Drop the download *dl_id*, kept for a video nobody could place, with its folder. Raises
+    gone when it is no longer kept."""
+    try:
+        _engine().remove_kept(dl_id.removeprefix(ID_PREFIX))
+    except EngineError as exc:
+        raise _engine_error(exc) from exc
 
 
 def retry(

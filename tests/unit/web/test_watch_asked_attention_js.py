@@ -16,7 +16,7 @@ def test_a_download_that_needs_attention_is_said_on_the_asked_row_s_way_line() -
     assert result.returncode == 0, result.stderr
 
     assert json.loads(result.stdout) == {
-        "said": "2 on their way, 1 needs attention, see Downloading",
+        "said": "2 on their way, 1 needs attention, see Downloads",
         "warn": ["1 needs attention"],
         "cards": 0,
     }
@@ -27,7 +27,7 @@ def test_a_download_all_in_is_on_its_way_with_nothing_to_fix() -> None:
     assert result.returncode == 0, result.stderr
 
     assert json.loads(result.stdout) == {
-        "said": "1 on its way, see Downloading",
+        "said": "1 on its way, see Downloads",
         "warn": [],
         "cards": 0,
     }

@@ -5,7 +5,9 @@ the step it left on its disk's worker.
 
 hand_over is the import callable the watcher is given. It returns at once; the import
 runs on the worker of the disk the title's root folder is on, and its future resolves
-when the import is over, copies and all. Nothing runs until start() is called.
+when the import is over, copies and all. A hand-over that only looks through a finished
+download's folder runs on a worker of its own, as reading many files is slow and no import
+waits for it. Nothing runs until start() is called.
 """
 
 from __future__ import annotations
@@ -30,6 +32,8 @@ logger = logging.getLogger(__name__)
 # The worker for imports whose root folder is not known or cannot be read; they hold
 # their grab at once, so they never wait long behind each other.
 _NO_DISK = "none"
+# The worker for looks through finished downloads' folders.
+_LOOK_OVER = "look-over"
 
 
 class ImportWorkers:
@@ -110,6 +114,8 @@ class ImportWorkers:
                 del self._busy[tracking_id]
 
     def _disk(self, tracking_id: str) -> object:
+        if self._importer.is_look_over(tracking_id):
+            return _LOOK_OVER
         root = self._importer.root_for(tracking_id)
         if root is None:
             return _NO_DISK

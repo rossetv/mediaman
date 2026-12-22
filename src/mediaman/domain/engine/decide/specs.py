@@ -20,6 +20,7 @@ from __future__ import annotations
 import re
 
 from mediaman.domain.engine.api import RejectionKind
+from mediaman.domain.engine.decide.rank import name_key
 from mediaman.domain.engine.decide.types import Candidate, Reason, Refusal, TitleContext, Verdict
 from mediaman.domain.engine.release.parse_movie import normalise_title
 from mediaman.domain.engine.release.parse_tv import normalize_title
@@ -233,7 +234,8 @@ def _wanted(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
 
 
 def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
-    """Every file it would replace must be worth replacing (Sonarr's season pack rule "all")."""
+    """Every file it would replace must be worth replacing (Sonarr's season pack rule "all"), and
+    none is by the release it came from, whatever is stored of it: that would bring it back."""
     offered = Standing(
         quality=candidate.quality,
         revision=candidate.revision,
@@ -242,10 +244,15 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
     )
     for slot in _slots(candidate, ctx):
         current = ctx.standings.get(slot)
-        if current is None or is_upgrade(ctx.merged, current, offered, series_type=ctx.series_type):
+        if current is None:
+            continue
+        own = name_key(current.release_name or "") == name_key(candidate.name)
+        if not own and is_upgrade(ctx.merged, current, offered, series_type=ctx.series_type):
             continue
         text = "it is no better than the file already there"
-        if current.score >= PREFERRED_LANGUAGE_SCORE > offered.score:
+        if own:
+            text = "it is the release the file already there came from"
+        elif current.score >= PREFERRED_LANGUAGE_SCORE > offered.score:
             text = "it is not in the preferred language, as the file already there is"
         elif (
             offered.revision.is_repack
