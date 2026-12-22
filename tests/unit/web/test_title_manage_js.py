@@ -149,7 +149,14 @@ def test_a_season_whose_size_is_not_read_yet_is_not_asked_about() -> None:
 
 
 def test_a_title_with_nothing_to_manage_has_no_list() -> None:
-    assert _run("nothingToManage") == {"starting": True, "reading": False, "known": False}
+    # While the facts are read no place is held for a title that is only a wish: it would be empty.
+    assert _run("nothingToManage") == {"starting": True, "reading": True, "known": False}
+
+
+def test_a_phone_s_row_holds_its_place_while_the_facts_are_read_and_offers_to_try_again() -> None:
+    out = _run("phoneRow")
+    assert (out["waiting"], out["tried"]) == ("DIV", 1)
+    assert "Try again" in out["unread"]
 
 
 def test_a_title_the_engine_does_not_track_has_its_size_and_no_files_to_open() -> None:
@@ -246,6 +253,13 @@ def test_look_is_asked_for_once_and_says_when_nothing_is_missing() -> None:
     assert (out["looking"], out["sent"]) == ("Looking…", 1)
     assert "Nothing is missing" in out["said"]
     assert out["refreshed"] == 1
+
+
+def test_looking_for_what_is_already_downloading_says_so_at_once() -> None:
+    out = _run("lookComing")
+    assert out["sent"] == 1
+    assert "already downloading" in out["atOnce"]
+    assert "already downloading" in out["after"]
 
 
 def test_a_film_that_has_not_arrived_can_be_looked_after_but_not_deleted() -> None:

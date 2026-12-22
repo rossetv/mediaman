@@ -10,9 +10,15 @@
 
   var STEP = 25;
   var PARTS_FROM = 30; // a season longer than this comes 25 at a time
+  // What Look now says of a season a copy of which is already in hand, by its part's state.
+  var COMING = {
+    downloading: 'It’s already downloading.', almost_ready: 'It’s already downloading.',
+    queued: 'A copy is already in the queue.', paused: 'A copy is already in the queue.', waiting_for_space: 'A copy is already in the queue.'
+  };
   var loaded = {};     // by season number: { data, error, busy, gen, sig, range, jumpTo }
   var fetching = {};   // the admin's switches pressed and not yet read back, by "season" or "season|episode"
   var looking = {};    // by season number: true while Look now is on its way, else whether it searched
+  var had = {};        // by season number: what was on its way when Look now was pressed, said at once
 
   function page() { return MM.title.page; }
   var el = MM.dom.el;
@@ -25,6 +31,7 @@
     loaded = {};
     fetching = {};
     looking = {};
+    had = {};
   }
 
   /* What of the season's state would make its list another one. */
@@ -473,9 +480,11 @@
     });
   }
 
-  function lookNow(number) {
+  function lookNow(s) {
+    var number = s.number;
     if (looking[number] === true) return;
     looking[number] = true;
+    had[number] = COMING[((s.now || {}).part || {}).state];
     var mine = looking;
     kit().fail(number, '');
     MM.api.post('/api/watch/manage/' + encodeURIComponent(kit().ref()) + '/search', { season: number }).then(function (got) {
@@ -493,8 +502,9 @@
 
   /* What a Look now came to, once it has: nothing to look for, or why nothing was found. */
   function lookedSaid(s) {
-    if (looking[s.number] === 'none') return 'Nothing is missing.';
     var part = s.now && s.now.part;
+    if (had[s.number] && part && COMING[part.state]) return COMING[part.state];
+    if (looking[s.number] === 'none') return 'Nothing is missing.';
     if (looking[s.number] !== 'searched' || !part || part.looking || !/^(searching|stuck|given_up)$/.test(part.state)) return '';
     return MM.title.words.told(part, page().admin, page().now().outage);
   }
@@ -508,6 +518,11 @@
     var miss = now.all !== null && now.all !== undefined && now.have < now.all;
     var on = !!row && wanted(null, s, row.wanted);
     var parts = [];
+    // The row's place, held till an admin's facts say what it offers.
+    if (page().admin && page().facts() === undefined && here) {
+      parts.push(['wait-fetch', function () { return el('span', 'st__f is-wait', el('span', 'tog')); }, function () {}]);
+      parts.push(['wait-acts', function () { return el('span', 'st__acts is-wait', el('span', 'yo-mini st-b', '\u00a0')); }, function () {}]);
+    }
     if (engine && row && now.refusal !== 'not_listed' && !now.evicted && (miss || upgrades())) {
       parts.push(['fetch', function () {
         // The words press the switch too.
@@ -556,7 +571,7 @@
           kit().attr(b, 'aria-label', act === 'look' ? face[0] + ' for ' + s.name : face[0] + ' ' + s.name);
           if (act !== 'look') b.setAttribute('aria-haspopup', 'dialog');
           b.press = function () {
-            if (act === 'look') lookNow(s.number);
+            if (act === 'look') lookNow(s);
             else if (act === 'keep') keep(s, row, b);
             else remove(s, row, b);
           };

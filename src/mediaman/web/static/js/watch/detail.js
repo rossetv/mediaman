@@ -1263,7 +1263,8 @@
     function took(facts) {
       if (c !== cur || !isOpen || asked !== c.factsAsked) return;
       c.facts = facts;
-      drawAdmin(c);
+      // The seasons and an open sheet stand on them too.
+      drawParts();
     }
     get('/api/watch/admin/title/' + encodeURIComponent(page.ref())).then(took, function (err) {
       // 404: neither the library nor the downloader knows it. Else what was read before stays.

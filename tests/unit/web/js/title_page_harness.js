@@ -127,6 +127,43 @@ const scenarios = {
     return out;
   },
 
+  // An admin's facts, which come after the title and again after each change to it.
+  async adminFacts() {
+    const { titles, card } = JSON.parse(fs.readFileSync(path.join(__dirname, 'title_fixtures.json'), 'utf8'));
+    const data = base(Object.assign(copy(titles.ttl_here_show.d), { now: copy(titles.ttl_here_show.now) }));
+    data.seasons[0].selected = true;
+    const facts = copy(card);
+    facts.engine.seasons = [{ number: 1, wanted: true, id: '4401', bytes: 1, keep: null }];
+    let send = null;
+    const p = await opened(data, { admin: true, routes: {
+      '/api/watch/title/show-1234/season/1': { key: '4401', episodes: [], missing: [] },
+      '/api/watch/admin/title/show-1234': () => new Promise((resolve) => { send = () => resolve(copy(facts)); }),
+    } });
+    const acts = () => { const span = p.q('#sl-1 .st__acts'); return span ? span.children.map((b) => b.textContent) : []; };
+    const before = !!p.q('#sl-1 .st__acts.is-wait');
+    send();
+    await settle();
+    const out = { before, come: acts() };
+    const sheet = p.ctx.MM.title.sheet;
+    const row = p.q('#sl-1');
+    sheet.show({ id: 'keep', title: () => 'Keep', draw: (node) => {
+      const button = p.doc.createElement('button');
+      button.setAttribute('data-k', 'keep');
+      button.textContent = p.ctx.MM.title.page.facts().keep.label;
+      node.appendChild(button);
+    } }, p.q('#sl-1 .sl__open'));
+    const said = () => p.doc.querySelector('#title-sheet .tl-view button');
+    said().focus();
+    facts.engine.seasons[0].keep = { label: 'Kept for 30 days' };
+    facts.keep = { state: 'none', label: '1 of 2 seasons kept' };
+    p.ctx.MM.title.page.refresh();
+    await settle();
+    send();
+    await settle();
+    return Object.assign(out, { kept: acts(), sheet: said().textContent, focus: p.doc.activeElement === said(),
+      stayed: p.q('#sl-1') === row && row.querySelector('.sl__open').getAttribute('aria-expanded') });
+  },
+
   // A film deleted from under its page stays as the title TMDB knows, with Get.
   async deleted() {
     const gone = base({ ref: 'movie-120', tmdb_ref: 'tmdb-movie-77', in_library: true, library_ref: 'movie-120',

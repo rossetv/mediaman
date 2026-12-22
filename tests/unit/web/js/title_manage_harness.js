@@ -302,6 +302,26 @@ const scenarios = {
     p.page.changed();
     return { starting, reading, known: p.host.hidden };
   },
+  // The facts are waited for, then cannot be read: a phone's one row stands throughout.
+  async phoneRow() {
+    const p = load('ttl_here_show', undefined);
+    const one = () => p.host.querySelector('.adm-one');
+    const waiting = !!one() && one().tagName;
+    p.page.f = false;
+    p.page.changed();
+    click(p.doc, one());
+    return { waiting, unread: one().textContent, tried: p.page.refreshed };
+  },
+  // Look for what is missing, where all that is waited for is already coming.
+  async lookComing() {
+    const p = load('ttl_here_show', showFacts());
+    Object.assign(p.page.n.seasons[1], { have: 3, part: { state: 'downloading', percent: 40, looking: false } });
+    p.page.changed();
+    click(p.doc, p.row('look'));
+    const atOnce = p.row('look').textContent;
+    await settle();
+    return { atOnce, sent: p.writes().length, after: p.row('look').textContent };
+  },
   async notTracked() {
     const p = film();
     Object.assign(p.page.f.engine, { files: 0, refused: 0, library_profile: 'Not set', profiles: [] });

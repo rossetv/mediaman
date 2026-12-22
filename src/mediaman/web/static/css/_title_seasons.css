@@ -87,6 +87,7 @@ button.sl__open:active::after { background: rgb(255 255 255 / .06); }
 .st-b { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 .st-b[data-bad] { color: var(--danger-text); }
 .st-b .btn-spinner { margin: 0; width: 12px; height: 12px; }
+.st > .is-wait { visibility: hidden; }
 .st__said { flex-basis: 100%; font-size: 13px; color: var(--t2); }
 
 /* A long show: find, the count, and the tiles of a folded run. */

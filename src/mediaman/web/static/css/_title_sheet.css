@@ -97,6 +97,10 @@
 .adm-side { min-width: 0; }
 .adm-card { display: none; }
 .adm-card > .yo-group__head { margin-top: 0; }
+/* What is under the card holds still as its rows come: room for Keep's, whose line of why takes two,
+   and no less where the title is kept, whose lines take one. */
+.adm-card > [aria-busy="true"] > .adm-row:first-child { min-height: 75px; }
+.adm-card > .tl-group:has(> [data-k="keep"]) { min-height: 213px; }
 .adm-one { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 8px 14px; border-radius: 14px; background: var(--s2); text-align: left; transition: background-color var(--dur-fast) var(--ease-out); }
 .adm-one__ico { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--s4); font-size: 14px; }
 .adm-one__text { flex: 1; min-width: 0; font-size: 15px; line-height: 1.3; }
@@ -104,6 +108,7 @@
 .adm-one__text > small { display: block; margin-top: 2px; font-size: 13px; color: var(--t3); }
 @media (hover: hover) { .adm-one:hover { background: var(--s3); } }
 .adm-one:active { background: var(--s3); }
+.adm-one.is-wait { pointer-events: none; }
 @media (min-width: 900px) {
   .adm-card { display: block; }
   .adm-one { display: none; }

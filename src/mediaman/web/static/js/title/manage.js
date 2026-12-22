@@ -191,16 +191,25 @@
       return s.part && s.part.last_look > at ? s.part.last_look : at;
     }, '');
     var b = row('look', on ? 'Looking…' : isShow() ? 'Look for what’s missing' : 'Look for it now', '',
-      on ? '' : mine().looked || (last ? 'Last looked ' + MM.dom.lately(last) : ''), look,
+      mine().had && downloading(now) ? 'It’s already downloading.' : on ? '' : mine().looked || (last ? 'Last looked ' + MM.dom.lately(last) : ''), look,
       on ? el('span', 'btn-spinner', null, { 'aria-hidden': 'true' }) : icon('i-magnifying-glass', 'adm-row__ico'));
     if (on) b.setAttribute('aria-disabled', 'true');
     return b;
+  }
+
+  /* Whether all of it that is waited for is downloading already. */
+  function downloading(now) {
+    function busy(x) { return !!x && (x.state === 'downloading' || x.state === 'almost_ready'); }
+    if (!isShow()) return busy(now.item);
+    var waited = (now.seasons || []).filter(function (s) { return s.asked && s.have < s.out; });
+    return waited.length > 0 && waited.every(function (s) { return busy(s.part); });
   }
 
   function look() {
     var me = mine();
     me.looking = true;
     me.looked = '';
+    me.had = downloading(T.page.now() || {});
     changed();
     MM.api.post(url('search'), {}).then(function (got) {
       if (got.searching === false) me.looked = 'Nothing is missing.';
@@ -265,11 +274,30 @@
       .filter(Boolean).join(' · ');
   }
 
+  /* Whether the facts, once read, should have something to manage: till then their place is held. */
+  function expected() {
+    var d = T.page.data();
+    if (!d || d.draft) return true;
+    var now = d.now || {};
+    return !!(d.in_library || now.tracked || now.item || now.evicted);
+  }
+
+  /* The one row of a phone, and before the facts are read its place. */
+  function oneRow(f) {
+    function face(title, sub) {
+      return [el('span', 'adm-one__ico', icon('i-sliders')), el('span', 'adm-one__text', [el('b', '', title), el('small', '', sub)])];
+    }
+    if (f === undefined) return el('div', 'adm-one is-wait', face('Manage', '\u00a0'), { 'aria-hidden': 'true' });
+    if (f === false) return button('adm-one', face('Couldn’t load this.', 'Try again'), 'retry-one', function () { T.page.refresh(); });
+    return opens(button('adm-one', face('Manage', summary()).concat(icon('i-chevron-right', 'yo-row__chev')),
+      'manage', function (b) { open(manageView, b); }), 'manage');
+  }
+
   function draw(host) {
     var f = T.page.facts();
     var list = f && rows();
     // Nothing to look after yet, as while the engine starts and all there is of the title is a wish.
-    host.hidden = f === null || (!!list && !list.length);
+    host.hidden = f === null || (list ? !list.length : f === undefined && !expected());
     if (host.hidden) return;
     host.classList.add('adm-side');
     host.setAttribute('aria-label', 'Manage');
@@ -277,12 +305,7 @@
       var shown = list || (f === false ? [el('div', 'yo-row adm-row', [label('Couldn’t load this.'), button('yo-mini', 'Try again', 'retry', function () { T.page.refresh(); })])]
         : [0, 1, 2, 3].map(function () { return el('span', 'yo-row adm-row', el('span', 'skel skel--line')); }));
       node.appendChild(el('div', 'adm-card', [el('h2', 'yo-group__head', 'Only admins see this'), group(shown, { 'aria-busy': f === undefined ? 'true' : null })]));
-      if (!f) return;
-      node.appendChild(opens(button('adm-one', [
-        el('span', 'adm-one__ico', icon('i-sliders')),
-        el('span', 'adm-one__text', [el('b', '', 'Manage'), el('small', '', summary())]),
-        icon('i-chevron-right', 'yo-row__chev')
-      ], 'manage', function (b) { open(manageView, b); }), 'manage'));
+      node.appendChild(oneRow(f));
     });
   }
 
