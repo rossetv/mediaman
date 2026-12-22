@@ -28,7 +28,16 @@ from functools import cache
 from pathlib import Path
 
 from mediaman.domain.engine.clients.base import DownloadJob
-from mediaman.domain.engine.decide.whose import Place, Says, Show, Whose, runs_as, whose_name
+from mediaman.domain.engine.decide.whose import (
+    Place,
+    Says,
+    Show,
+    Whose,
+    fits,
+    runs_as,
+    twice,
+    whose_name,
+)
 from mediaman.domain.engine.importing.sample import (
     NotAVideo,
     RuntimeReader,
@@ -192,10 +201,14 @@ class Reason(StrEnum):
     DISC = "disc"
     #: Archives the client did not unpack.
     PACKED = "packed"
-    #: Of another show of the same name: it goes with the folder.
+    #: Shown by its length to be of another show of the same name: it goes with the folder.
     OTHER_SHOW = "other_show"
-    #: Its name says another show of the same name, and its length this one.
+    #: It may be of another show of the same name.
     WHOSE = "whose"
+    #: It runs as long as two episodes, and as one of another show of the same name.
+    TWICE = "twice"
+    #: What it would replace is to stay.
+    SPARED = "spared"
 
 
 @dataclass(frozen=True)
@@ -223,6 +236,9 @@ class Selection:
     skipped: tuple[Left, ...]
     #: The files, chosen or not, that nothing shows to be a video.
     unchecked: frozenset[Path] = frozenset()
+    #: The chosen files that may be another show's of the same name, for all their names and
+    #: lengths say.
+    unproved: frozenset[Path] = frozenset()
 
 
 # === Job match ===
@@ -505,30 +521,41 @@ class Videos:
 
     def other_show(self, file: VideoFile) -> Left | None:
         """*file* as left out, when it is another show's of the same name or may well be: by its
-        own name or, where that says nothing, by the release's and by how long it runs. A length
+        own name or, where that says nothing, by the release's, and by how long it runs. A length
         alone says nothing while another video in the download runs as this show's does."""
-        ours, others = self._grab.show, self._grab.namesakes
-        if ours is None or not others:
+        ours = self._grab.show
+        if ours is None:
             return None
-        said, by_length = self.whose(file), Says.NOTHING
+        said = self.whose(file)
         if said.says is Says.OURS:
             return None
-        known = said.other if said.says is Says.OTHER else None
-        for other in (known,) if known else others:
-            by_length = self._runs_as(file, ours, other)
+        runs = f"it runs {round((self.length(file) or 0) / 60)} minutes"
+        if said.says is Says.OTHER and (other := said.other):
+            by_length = self._runs_as(file, ours, other, named=True)
             if by_length is Says.OTHER:
-                known = known or other
-                break
-        if known is None:
-            return None
-        minutes = round((self.length(file) or 0) / 60)
-        if said.says is Says.OTHER:
-            if by_length is Says.OURS:
-                why = f"its name says {known.label}, but it runs {minutes} minutes, as this does"
-                return Left(file, Reason.WHOSE, why)
-        elif any(self._runs_as(f, ours, known) is Says.OURS for f in self.files if f != file):
-            return None
-        return Left(file, Reason.OTHER_SHOW, f"{known.label}, not {ours.label}")
+                return Left(file, Reason.OTHER_SHOW, f"{other.label}, not {ours.label}")
+            told = (
+                f"but {runs}, as this does" if by_length is Says.OURS else "and nothing else tells"
+            )
+            return Left(file, Reason.WHOSE, f"its name says {other.label}, {told}")
+        for other in said.among:
+            if any(self._runs_as(f, ours, other) is Says.OURS for f in self.files if f != file):
+                continue
+            if self._runs_as(file, ours, other) is Says.OTHER:
+                return Left(file, Reason.OTHER_SHOW, f"{other.label}, not {ours.label}")
+            mine, theirs = self._places(file)
+            if twice(self.length(file), ours, mine) and fits(self.length(file), other, theirs):
+                why = f"{runs}, so it may hold two episodes, or be {other.label}"
+                return Left(file, Reason.TWICE, why)
+        return None
+
+    def unproved(self, file: VideoFile) -> bool:
+        """Whether neither the names nor the length show *file* to be this show's, where another
+        has its name."""
+        ours, said = self._grab.show, self.whose(file)
+        return ours is not None and not all(
+            self._runs_as(file, ours, other) is Says.OURS for other in said.among
+        )
 
     def _places(self, file: VideoFile) -> tuple[list[Place], set[Place]]:
         """Where the episodes *file* is taken to hold are in the show, and where a namesake has
@@ -546,7 +573,9 @@ class Videos:
             return Whose()
         places = self._places(file)[0]
         release = self._series(self._grab.release_title)
-        said = Whose() if release.unparsed else whose_name(release, ours, places, others)
+        said = Whose(Says.NOTHING, among=others)
+        if not release.unparsed:
+            said = whose_name(release, ours, places, others)
         named = self._series(file.path.name)
         if not named.unparsed:
             own = whose_name(named, ours, places, others)
@@ -554,9 +583,9 @@ class Videos:
                 return own
         return said
 
-    def _runs_as(self, file: VideoFile, ours: Show, other: Show) -> Says:
+    def _runs_as(self, file: VideoFile, ours: Show, other: Show, *, named: bool = False) -> Says:
         mine, theirs = self._places(file)
-        return runs_as(self.length(file), ours, mine, other, theirs)
+        return runs_as(self.length(file), ours, mine, other, theirs, named=named)
 
     def _claim_of(self, file: VideoFile) -> tuple[int, ...] | Reason | None:
         """The grab's episodes the file's name gives (see _claim); None for a film's."""
@@ -939,4 +968,7 @@ def select_files(
     if not chosen:
         return Selection((), tuple(flagged + skipped), ())
     unchecked = (f.path for f in best if videos.check(f) is SampleResult.UNCHECKED)
-    return Selection(chosen, tuple(flagged), tuple(skipped), frozenset(unchecked))
+    unproved = (f.path for f in best if videos.unproved(f))
+    return Selection(
+        chosen, tuple(flagged), tuple(skipped), frozenset(unchecked), frozenset(unproved)
+    )

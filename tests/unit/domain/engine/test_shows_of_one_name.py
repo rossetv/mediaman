@@ -38,6 +38,8 @@ PACK_WITH_YEAR = "Harbour.Lights.S01.2024.2160p.NF.WEB-DL.H.265-GRP"
 SILENT_PACK = "Harbour.Lights.S01.2160p.NF.WEB-DL.H.265-GRP"
 RIGHT = "Harbour.Lights.S01E01.The.Boy.on.the.Pier.1080p.WEB-DL.x264-GRP"
 RIGHT_4 = "Harbour.Lights.S01E04.The.Keepers.of.the.Rock.1080p.WEB-DL.x264-GRP"
+#: How a file of the older show's S01E01 is named once it is filed.
+FILED = "Harbour Lights - S01E01 - The Boy on the Pier WEBDL-2160p"
 RIGHT_SILENT = "Harbour.Lights.S01E01.1080p.BluRay.x264-GRP"
 
 
@@ -150,31 +152,45 @@ class World:
         RssLoop(slots, self.status, grabber, connect=lambda: self.conn, clock=lambda: NOW).poll()
         return grabber.names
 
-    def download(self, release, *files, episodes=None, minutes=60, title=None):
+    def lengths(self, older, newer):
+        for series, minutes in ((self.old, older), (self.new, newer)):
+            self.conn.execute(
+                "UPDATE engine_series SET runtime_minutes = ? WHERE id = ?", (minutes, series)
+            )
+        self.conn.commit()
+
+    def folder(self, series):
+        return Path(store.get_title_path(self.conn, "series", series))
+
+    def download(
+        self, release, *files, episodes=None, minutes=60, title=None, there=60, tracking="trk",
+        origin="backlog", asked=False, **parts,
+    ):  # fmt: skip
         """The import of a finished download of *release*, whose *files* run *minutes*, or each as
-        long as a dict of them says."""
+        long as a dict of them says; what the library has runs *there*."""
         for name in files:
             path = self.job / name
             path.write_bytes(b"new video " * 9)
         grab = state.begin_grab(
-            self.conn, tracking_id="trk", kind="tv", title_id=title or self.old,
-            release_title=release, origin="backlog", now=ISO, guid=f"guid-{release}",
-            episode_ids=episodes or [self.eps[0]],
+            self.conn, tracking_id=tracking, kind="tv", title_id=title or self.old,
+            release_title=release, origin=origin, now=ISO, guid=f"guid-{release}",
+            episode_ids=episodes or [self.eps[0]], asked=int(asked),
         )  # fmt: skip
         state.set_grab_state(self.conn, grab, "completed", ISO)
         self.next: list[Unit] = []
 
         def read(path):
             each = minutes.get(path.name) if isinstance(minutes, dict) else minutes
-            # What the library has already runs as the newer show does.
-            return 3600.0 if path.name == "old.mkv" else each and each * 60.0
+            if path.name not in files:
+                return there and there * 60.0
+            return each and each * 60.0
 
         done = Importer(
-            lambda: self.conn, clock=lambda: ISO, read=read, next_release=self.next.append
+            lambda: self.conn, clock=lambda: ISO, read=read, next_release=self.next.append, **parts
         ).import_job(
             DownloadJob(
                 client_id="1",
-                tracking_id="trk",
+                tracking_id=tracking,
                 name="job",
                 status=JobStatus.COMPLETED,
                 category="mm-tv",
@@ -238,8 +254,15 @@ def test_a_release_with_the_year_an_episode_aired_is_taken(world):
     assert len(grabber.names) == 1
 
 
-def test_a_year_that_fits_nothing_of_the_show_is_refused_with_no_other_show_known(world):
-    assert world.search(YEAR_AFTER) == []
+def test_a_year_that_fits_no_show_known_by_the_name_goes_last_and_is_never_refused(world):
+    disc = "Harbour.Lights.S01E01.2016.1080p.BluRay.x264-GRP"
+    plain = "Harbour.Lights.S01E01.720p.HDTV.x264-GRP"
+    assert world.search(disc) == [disc]
+    assert world.search("Harbour.Lights.S01.2016.1080p.BluRay.x264-GRP") != []
+    assert world.search(disc, plain) == [plain]
+    world.add_newer()
+    assert world.search(disc, SILENT, RIGHT) == [RIGHT]
+    assert world.search(disc) == [disc]
 
 
 @pytest.mark.parametrize(("tagged", "taken"), [(7901, True), (7902, False)])
@@ -263,13 +286,36 @@ def test_no_upgrade_is_the_others(world, name):
     assert world.search(name, reason="cutoff") == []
 
 
-def test_a_good_file_is_not_given_up_for_a_release_nothing_would_tell_apart(world):
+@pytest.mark.parametrize(
+    ("older", "newer", "taken"),
+    [(23, 55, True), (45, 60, False), (42, 60, False), (30, 22, False), (23, 46, False)],
+)
+def test_a_good_file_is_put_at_risk_only_where_the_length_of_the_others_would_show(
+    world, older, newer, taken
+):
     world.add_newer()
-    world.file(world.old, [world.eps[0]], None, quality="WEBDL-1080p")
-    assert world.search(SILENT, reason="cutoff") == [SILENT]  # its length will tell
-    world.conn.execute("UPDATE engine_series SET runtime_minutes = 50")
+    world.lengths(older, newer)
+    world.file(world.old, [world.eps[0]], RIGHT, quality="WEBDL-1080p")
+    assert world.search(SILENT, reason="cutoff") == ([SILENT] if taken else [])
+
+
+def test_a_good_file_is_not_put_at_risk_while_any_show_of_its_name_runs_alike(world):
+    world.add_newer()
+    world.show("Harbour Lights (2015)", 905, 2015, 24, ("One", "Two"), "2015-01-01")
+    namesakes.link(world.conn)
     world.conn.commit()
+    world.file(world.old, [world.eps[0]], RIGHT, quality="WEBDL-1080p")
     assert world.search(SILENT, reason="cutoff") == []
+
+
+@pytest.mark.parametrize(("older", "newer"), [(45, 60), (42, 60), (30, 22), (24, 24)])
+def test_a_download_nothing_tells_apart_never_takes_a_good_files_place(world, older, newer):
+    world.add_newer()
+    world.lengths(older, newer)
+    world.file(world.old, [world.eps[0]], RIGHT, quality="WEBDL-1080p")
+    done, _ = world.download(SILENT, "a.mkv", minutes=newer, there=older, origin="upgrade")
+    assert done.result is Result.FAILED and done.folder is Folder.KEPT
+    assert (world.folder(world.old) / "old.mkv").exists()
 
 
 @pytest.mark.parametrize("name", [YEAR_AFTER, OTHER_TITLE, PACK_WITH_YEAR])
@@ -303,7 +349,7 @@ def test_a_person_is_neither_offered_the_others_nor_given_it(world, name):
 
 @pytest.mark.parametrize(
     ("release", "minutes"),
-    [(YEAR_AFTER, None), (YEAR_AFTER, 60), ("Harbour.Lights.S01E01.1080p.WEB-GRP", 60)],
+    [(YEAR_AFTER, 60), ("Harbour.Lights.S01E01.1080p.WEB-GRP", 60)],
 )
 def test_a_download_of_the_others_is_refused_blocked_and_followed_by_the_next(
     world, release, minutes
@@ -373,9 +419,26 @@ def test_a_pack_that_names_nothing_is_told_by_the_length_of_its_files(world):
     assert done.result is Result.FAILED
 
 
-def test_a_name_and_a_length_that_disagree_are_left_for_a_person(world):
+def test_a_video_of_twice_the_length_waits_for_a_person_and_nothing_is_blocked_or_deleted(world):
     world.add_newer()
-    done, grab = world.download(YEAR_AFTER, "a.mkv", minutes=23)
+    done, grab = world.download("Harbour.Lights.S01E01.1080p.WEB-GRP", "a.mkv", minutes=46)
+    assert (done.result, grab["state"]) == (Result.HELD, "held")
+    assert "two episodes" in grab["last_error"]
+    assert (world.job / "a.mkv").exists()
+    assert state.blocklist_of(world.conn, "tv", world.old) == []
+
+
+def test_a_file_named_for_two_episodes_is_imported_as_both(world):
+    world.add_newer()
+    release = "Harbour.Lights.S01E01E02.1080p.WEB-GRP"
+    done, _ = world.download(release, f"{release}.mkv", episodes=world.eps[:2], minutes=46)
+    assert done.result is Result.IMPORTED
+
+
+@pytest.mark.parametrize("minutes", [23, None])
+def test_a_name_the_length_does_not_bear_out_is_left_for_a_person(world, minutes):
+    world.add_newer()
+    done, grab = world.download(YEAR_AFTER, "a.mkv", minutes=minutes)
     assert done.folder is Folder.KEPT and is_not_placed(grab["state"], grab["last_error"])
     assert (world.job / "a.mkv").exists()
 
@@ -387,25 +450,306 @@ def test_a_wrong_file_counts_as_none_and_goes_only_once_the_right_one_is_in(worl
     world.add_newer()
     world.file(world.new, [world.new_eps[0]], None)
     wrong = world.file(world.old, [world.eps[0]], YEAR_AFTER)
-    kept = Path(store.get_title_path(world.conn, "series", world.old)) / "old.mkv"
+    there = world.folder(world.old) / "old.mkv"
     assert world.eps[0] not in world.missing()
 
     assert world.look() == 1
     assert world.eps[0] in world.missing()
-    assert kept.exists()
+    assert there.exists()
     assert YEAR_AFTER not in world.search(YEAR_AFTER, RIGHT)
 
     # A try that fails leaves it.
-    world.download(SILENT, "a.mkv")
-    assert kept.exists() and store.get_episode(world.conn, world.eps[0])["file_id"] == wrong
-    world.conn.execute("UPDATE engine_grabs SET tracking_id = 'before'")
-    world.conn.commit()
+    world.download(SILENT, "a.mkv", tracking="first")
+    assert there.exists() and store.get_episode(world.conn, world.eps[0])["file_id"] == wrong
 
     done, _ = world.download(RIGHT, "b.mkv", minutes=23)
     assert done.result is Result.IMPORTED
-    assert not kept.exists()
+    assert not there.exists()
     assert world.eps[0] not in world.missing()
     assert store.get_episode_file(world.conn, wrong) is None
+    assert (world.folder(world.new) / "old.mkv").exists()
+
+
+@pytest.mark.parametrize(
+    ("release", "name", "how"),
+    [
+        (SILENT, "old.mkv", namesakes.REPLACE),
+        (None, f"{FILED}.mkv", namesakes.REPLACE),
+        (None, f"{YEAR_AFTER}.mkv", namesakes.REPLACE),
+        # Read in from its files, which are named by the show they were filed under.
+        (FILED, f"{FILED}.mkv", namesakes.RUNS),
+        # Its release and its length disagree.
+        (RIGHT, "old.mkv", namesakes.RUNS),
+    ],
+)
+def test_a_file_whose_name_does_not_give_it_away_is_found_by_its_length(world, release, name, how):
+    world.add_newer()
+    world.file(world.new, [world.new_eps[0]], None)
+    file = world.file(world.old, [world.eps[0]], release, name=name)
+    assert world.look() == 1
+    assert world.state_of(file) == how
+
+
+def test_the_right_copy_a_person_picks_replaces_a_wrong_file_nobody_has_found_yet(world):
+    world.add_newer()
+    world.file(world.old, [world.eps[0]], SILENT)
+    done, _ = world.download(RIGHT, "a.mkv", minutes=23, origin="upgrade", asked=True)
+    assert done.result is Result.IMPORTED
+
+
+def test_each_file_is_read_once_and_one_that_cannot_be_read_keeps_no_other_waiting(world):
+    world.add_newer()
+    many = [
+        store.add_episode(world.conn, world.old, 1, n, air_date_utc="2005-03-01")
+        for n in range(5, 5 + namesakes.READS_PER_LOOK + 5)
+    ]
+    for n, ep in enumerate(many):
+        store.add_episode(world.conn, world.new, 1, n + 5, air_date_utc="2024-02-22")
+        world.file(
+            world.old, [ep], f"Harbour.Lights.S01E{n + 5:02d}.1080p.WEB-GRP", name=f"{n}.mkv"
+        )
+    opened: list[str] = []
+
+    def read(path):
+        opened.append(path.name)
+        # The first few never can be.
+        return None if int(path.stem) < 5 else 23 * 60.0
+
+    def look():
+        opened.clear()
+        namesakes.look_over(world.conn, read=read)
+        return len(opened)
+
+    assert look() == namesakes.READS_PER_LOOK
+    # The rest first, then those that could not be read again; the others are known by now.
+    assert look() == 10
+    assert opened[:5] == [f"{n}.mkv" for n in range(namesakes.READS_PER_LOOK, len(many))]
+    assert look() == 5
+    assert world.missing() >= set(world.eps) and namesakes.marked(world.conn) == {}
+
+
+def test_a_look_told_to_stop_ends_between_two_files(world):
+    world.add_newer()
+    for n, ep in enumerate(world.eps[:3]):
+        world.file(world.old, [ep], f"Harbour.Lights.S01E0{n + 1}.1080p.WEB-GRP", name=f"{n}.mkv")
+    opened: list[str] = []
+
+    def read(path):
+        opened.append(path.name)
+        return 1380.0
+
+    namesakes.look_over(world.conn, read=read, should_stop=lambda: bool(opened))
+    assert len(opened) == 1
+
+
+@pytest.mark.parametrize(
+    ("older", "newer", "runs", "how"),
+    [
+        (23, 55, 23, namesakes.LENGTH),
+        (45, 45, 45, namesakes.UNSURE),
+        (None, 55, 23, namesakes.UNSURE),
+        (23, 55, None, None),  # it could not be read: a later look does
+    ],
+)
+def test_a_right_file_with_the_other_shows_year_is_never_replaced_by_itself(
+    world, older, newer, runs, how
+):
+    """A disc of the older show that came out in the newer one's year."""
+    world.add_newer()
+    world.lengths(older, newer)
+    world.file(world.new, [world.new_eps[0]], None)
+    disc = "Harbour.Lights.S01E01.2024.1080p.BluRay.x264-GRP"
+    file = world.file(world.old, [world.eps[0]], disc, quality="WEBDL-1080p")
+    for _ in range(2):
+        world.look(minutes=runs)
+        assert world.state_of(file) == how
+    assert world.eps[0] not in world.missing()
+    assert world.search("Harbour.Lights.S01E01.1080p.BluRay.x264-GRP", reason="cutoff") == (
+        [] if how else ["Harbour.Lights.S01E01.1080p.BluRay.x264-GRP"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("place", "ours", "theirs", "release"),
+    [
+        (1, "The Lamp Returns (1)", "The Lamp Returns", "The.Lamp.Returns"),
+        (1, "Renamed", "The Boy on the Pier", "The.Boy.on.the.Pier"),  # this show's S01E01
+        (1, "Shared Title", "Shared Title", "Shared.Title"),
+    ],
+)
+def test_a_title_this_show_has_too_marks_no_file(world, place, ours, theirs, release):
+    world.add_newer()
+    world.lengths(24, 24)
+    for episode, title in ((world.eps[place], ours), (world.new_eps[place], theirs)):
+        world.conn.execute("UPDATE engine_episodes SET title = ? WHERE id = ?", (title, episode))
+    world.conn.commit()
+    file = world.file(world.old, [world.eps[place]], f"Harbour.Lights.S01E02.{release}.1080p-GRP")
+    world.look(minutes=24)
+    assert world.state_of(file) is None
+
+
+def test_a_file_of_twice_the_length_is_a_persons_to_judge(world):
+    world.add_newer()
+    file = world.file(world.old, [world.eps[0]], RIGHT_SILENT)
+    world.look(minutes=46)
+    assert world.state_of(file) == namesakes.DOUBLE
+    assert world.eps[0] not in world.missing()
+
+
+@pytest.mark.parametrize("how", ["one folder", "a linked folder", "a linked file"])
+def test_a_file_both_shows_have_is_never_deleted(world, how):
+    world.add_newer()
+    file = world.file(world.old, [world.eps[0]], YEAR_AFTER)
+    theirs = world.folder(world.new)
+    name = "old.mkv"
+    if how == "one folder":
+        world.conn.execute(
+            "UPDATE engine_series SET path = (SELECT path FROM engine_series WHERE id = ?)"
+            " WHERE id = ?",
+            (world.old, world.new),
+        )
+    elif how == "a linked folder":
+        theirs.symlink_to(world.folder(world.old))
+    else:
+        theirs.mkdir()
+        name = "new.mkv"
+        (theirs / name).symlink_to(world.folder(world.old) / "old.mkv")
+    world.conn.commit()
+    store.add_episode_file(
+        world.conn, [world.new_eps[0]], name, ISO, release_title=YEAR_AFTER, size_bytes=7
+    )
+    world.look()
+    # It is no copy of the newer show's own.
+    assert world.state_of(file) == namesakes.LACKS
+    namesakes.settle(world.conn, file, replace=True)
+    done, _ = world.download(RIGHT, "b.mkv", minutes=23)
+    assert done.result is Result.IMPORTED
+    assert (world.folder(world.new) / name).exists()
+
+
+def test_a_file_a_person_keeps_while_the_right_one_downloads_stays(world):
+    world.add_newer()
+    world.lengths(24, 24)
+    world.file(world.new, [world.new_eps[0]], None)
+    file = world.file(world.old, [world.eps[0]], YEAR_AFTER)
+    world.look(minutes=24)
+    namesakes.settle(world.conn, file, replace=True)
+    assert world.eps[0] in world.missing()
+    namesakes.settle(world.conn, file, replace=False)
+    done, _ = world.download(RIGHT, "b.mkv", minutes=24, there=24)
+    assert done.result is Result.STOPPED
+    assert (world.folder(world.old) / "old.mkv").exists()
+    assert store.get_episode(world.conn, world.eps[0])["file_id"] == file
+
+
+@pytest.mark.parametrize("gone", ["from disk", "from the show"])
+def test_the_last_copy_the_other_show_has_is_kept(world, gone):
+    world.add_newer()
+    own = world.file(world.new, [world.new_eps[0]], None)
+    file = world.file(world.old, [world.eps[0]], YEAR_AFTER)
+    world.look()
+    assert world.state_of(file) == namesakes.REPLACE
+    if gone == "from disk":
+        (world.folder(world.new) / "old.mkv").unlink()
+    else:
+        world.conn.execute("UPDATE engine_episodes SET file_id = NULL WHERE file_id = ?", (own,))
+        world.conn.commit()
+    done, _ = world.download(RIGHT, "b.mkv", minutes=23)
+    assert done.result is Result.STOPPED
+    assert (world.folder(world.old) / "old.mkv").exists()
+    world.look()
+    assert world.state_of(file) == namesakes.LACKS
+
+
+def test_what_changes_between_the_import_and_the_delete_is_seen(world, monkeypatch):
+    world.add_newer()
+    world.file(world.new, [world.new_eps[0]], None)
+    file = world.file(world.old, [world.eps[0]], YEAR_AFTER)
+    world.look()
+    record = store.record_episode_file
+
+    def record_then_keep(*args, **kw):
+        new = record(*args, **kw)
+        namesakes.settle(world.conn, file, replace=False)
+        return new
+
+    monkeypatch.setattr(store, "record_episode_file", record_then_keep)
+    assert world.download(RIGHT, "b.mkv", minutes=23)[0].result is Result.IMPORTED
+    assert (world.folder(world.old) / "old.mkv").exists()
+
+
+@pytest.mark.parametrize("same_name", [False, True])
+def test_the_subtitles_of_another_show_go_with_its_file(world, same_name):
+    world.add_newer()
+    world.file(world.new, [world.new_eps[0]], None)
+    name = "Harbour Lights - S01E01 - The Boy on the Pier WEBDL-1080p"
+    folder = world.folder(world.old) / "Season 1"
+    stem = name if same_name else "old"
+    folder.mkdir(parents=True)
+    world.file(world.old, [world.eps[0]], YEAR_AFTER, name=f"Season 1/{stem}.mkv")
+    (folder / f"{stem}.en.srt").write_text("what the newer show says")
+    world.look()
+    assert world.download(RIGHT, "b.mkv", minutes=23)[0].result is Result.IMPORTED
+    assert [p.name for p in folder.iterdir()] == [f"{name}.mkv"]
+
+
+def test_an_import_planned_before_the_shows_were_known_is_judged_again(world):
+    release = "Harbour.Lights.S01E01.1080p.WEB-GRP"
+
+    def stops(*_args, **_kw):
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        world.download(release, "a.mkv", move=stops)
+    world.add_newer()
+    world.conn.commit()
+    grab = world.conn.execute("SELECT id FROM engine_grabs").fetchone()[0]
+    world.conn.execute("UPDATE engine_import_steps SET step = 'planned'")
+    world.conn.commit()
+    done = Importer(lambda: world.conn, clock=lambda: ISO, read=lambda _p: 3600.0).resume(grab)
+    assert done.result is Result.HELD
+    assert store.get_episode(world.conn, world.eps[0])["file_id"] is None
+    assert (world.job / "a.mkv").exists()
+
+
+def test_an_import_cut_short_as_its_file_was_recorded_goes_on(world, monkeypatch):
+    world.add_newer()
+    advance = state.advance_import_step
+
+    def stops(conn, step_id, step, *args, **kw):
+        if step == "recorded":
+            raise KeyboardInterrupt
+        return advance(conn, step_id, step, *args, **kw)
+
+    with monkeypatch.context() as cut:
+        cut.setattr(state, "advance_import_step", stops)
+        with pytest.raises(KeyboardInterrupt):
+            world.download(RIGHT, "a.mkv", minutes=23)
+    grab = world.conn.execute("SELECT id FROM engine_grabs").fetchone()[0]
+    done = Importer(lambda: world.conn, clock=lambda: ISO, read=lambda _p: 1380.0).resume(grab)
+    assert done.result is Result.IMPORTED
+    file = store.get_episode_file(
+        world.conn, store.get_episode(world.conn, world.eps[0])["file_id"]
+    )
+    assert (world.folder(world.old) / file["relative_path"]).exists()
+
+
+def test_two_shows_of_one_title_get_a_folder_each_and_no_folder_is_renamed(world):
+    def bare(tmdb_id, year):
+        series = store.add_series(
+            world.conn, tmdb_id=tmdb_id, title="Quiet Bay", now=ISO, year=year,
+            profile_id=world.profile, root_folder_id=world.root_id,
+        )  # fmt: skip
+        episode = store.add_episode(world.conn, series, 1, 1, title="Dawn", air_date_utc=f"{year}")
+        release = f"Quiet.Bay.{year}.S01E01.1080p.WEB-DL-GRP"
+        done, _ = world.download(
+            release, "a.mkv", episodes=[episode], title=series, tracking=release
+        )
+        assert done.result is Result.IMPORTED
+        return series
+
+    first, second = bare(911, 2005), bare(912, 2024)
+    assert [world.folder(s).name for s in (first, second)] == ["Quiet Bay", "Quiet Bay (2024)"]
 
 
 def test_a_worse_copy_is_an_upgrade_over_a_file_of_another_show(world):
@@ -460,15 +804,11 @@ def test_a_file_that_comes_in_later_is_found_at_the_next_look(world):
 @pytest.mark.parametrize(
     "release", [RIGHT, RIGHT_SILENT, None, "Harbour.Lights.S01E01.2005.1080p.WEB-DL-GRP", "x9f3"]
 )
-def test_a_file_nothing_proves_wrong_is_left_alone_and_unread(world, release):
+def test_a_file_nothing_speaks_against_is_left_alone(world, release):
     world.add_newer()
-    world.file(world.old, [world.eps[0]], release)
-
-    def read(_path):
-        raise AssertionError("no file is opened")
-
-    assert namesakes.look_over(world.conn, read=read) == 0
-    assert world.eps[0] not in world.missing()
+    file = world.file(world.old, [world.eps[0]], release)
+    assert world.look(minutes=23) == 0
+    assert world.state_of(file) is None and world.eps[0] not in world.missing()
 
 
 def test_a_file_whose_disk_is_away_waits_for_a_later_look(world):

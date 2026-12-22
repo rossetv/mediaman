@@ -33,7 +33,12 @@ _TRIED_ANOTHER_CLEARED = "tried another release, cleared"
 #: How the reason starts of a release that turned out to be of another show of the same name. It
 #: is blocked for the title it was fetched for alone: for the other show it is the right one.
 OTHER_SHOW = "the download is of another show: "
-_BLOCKS_SQL = f"(title_id = ? OR COALESCE(reason, '') NOT LIKE '{OTHER_SHOW}%')"
+#: The same where it may be.
+MAYBE_OTHER_SHOW = "the download may be of another show: "
+_BLOCKS_SQL = (
+    f"(title_id = ? OR (COALESCE(reason, '') NOT LIKE '{OTHER_SHOW}%'"
+    f" AND COALESCE(reason, '') NOT LIKE '{MAYBE_OTHER_SHOW}%'))"
+)
 IMPORT_STEPS = ("planned", "transferring", "verified", "recorded", "old_removed", "done")
 IMPORT_FAILED = "failed"
 # 'sending' is a scan claimed by the sender; a new request then plans a fresh scan.
