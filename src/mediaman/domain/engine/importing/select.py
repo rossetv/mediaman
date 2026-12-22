@@ -22,12 +22,22 @@ import sqlite3
 import stat
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from functools import cache
 from pathlib import Path
 
 from mediaman.domain.engine.clients.base import DownloadJob
+from mediaman.domain.engine.decide.whose import (
+    Place,
+    Says,
+    Show,
+    Whose,
+    fits,
+    runs_as,
+    twice,
+    whose_name,
+)
 from mediaman.domain.engine.importing.sample import (
     NotAVideo,
     RuntimeReader,
@@ -36,6 +46,7 @@ from mediaman.domain.engine.importing.sample import (
     read_runtime,
 )
 from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library.namesakes import load_show, namesakes
 from mediaman.domain.engine.release.parse_tv import ParsedSeries, parse_series
 from mediaman.domain.engine.release.parsed import ParsedRelease, parse_release
 from mediaman.domain.engine.release.quality import Kind, rank
@@ -155,6 +166,10 @@ class GrabMatch:
     titles: tuple[str, ...] = ()
     #: How long the movie runs, in minutes; None when not known.
     minutes: int | None = None
+    #: The other shows known by the show's name and, where there are any, the show itself, with
+    #: what tells their episodes apart.
+    namesakes: tuple[Show, ...] = ()
+    show: Show | None = None
 
 
 @dataclass(frozen=True)
@@ -186,6 +201,14 @@ class Reason(StrEnum):
     DISC = "disc"
     #: Archives the client did not unpack.
     PACKED = "packed"
+    #: Shown by its length to be of another show of the same name: it goes with the folder.
+    OTHER_SHOW = "other_show"
+    #: It may be of another show of the same name.
+    WHOSE = "whose"
+    #: It runs as long as two episodes, and as one of another show of the same name.
+    TWICE = "twice"
+    #: What it would replace is to stay.
+    SPARED = "spared"
 
 
 @dataclass(frozen=True)
@@ -194,6 +217,8 @@ class Chosen:
     #: The episodes the file holds; several for a multi-episode file. Empty for a movie.
     episode_ids: tuple[int, ...] = ()
     movie_id: int | None = None
+    #: How long it runs; None when that cannot be read.
+    seconds: float | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -213,6 +238,9 @@ class Selection:
     skipped: tuple[Left, ...]
     #: The files, chosen or not, that nothing shows to be a video.
     unchecked: frozenset[Path] = frozenset()
+    #: The chosen files that may be another show's of the same name, for all their names and
+    #: lengths say.
+    unproved: frozenset[Path] = frozenset()
 
 
 # === Job match ===
@@ -263,6 +291,7 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
     series = conn.execute(
         "SELECT series_type FROM engine_series WHERE id = ?", (row["title_id"],)
     ).fetchone()
+    others = namesakes(conn, row["title_id"])
     return GrabMatch(
         grab_id,
         "tv",
@@ -288,6 +317,8 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
         ),
         series_type="standard" if series is None else series["series_type"],
         titles=titles,
+        namesakes=others,
+        show=load_show(conn, row["title_id"]) if others else None,
     )
 
 
@@ -466,7 +497,9 @@ class Videos:
         self.whole = cache(self._whole)
         self.check = cache(self._check)
         self.claim = cache(self._claim_of)
+        self.whose = cache(self._whose_of)
         self._parsed = cache(self._parse)
+        self._series = cache(lambda name: parse_series(name, grab.series_type))
 
     def _length_of(self, path: Path) -> float | None:
         if path not in self._read_already:
@@ -485,6 +518,76 @@ class Videos:
             return self._length_of(file.path) or None
         except NotAVideo:
             return None
+
+    # --- Whose it is, where shows share a name ---
+
+    def other_show(self, file: VideoFile) -> Left | None:
+        """*file* as left out, when it is another show's of the same name or may well be: by its
+        own name or, where that says nothing, by the release's, and by how long it runs. A length
+        alone says nothing while another video in the download runs as this show's does."""
+        ours = self._grab.show
+        if ours is None:
+            return None
+        said = self.whose(file)
+        if said.says is Says.OURS:
+            return None
+        runs = f"it runs {round((self.length(file) or 0) / 60)} minutes"
+        if said.says is Says.OTHER and (other := said.other):
+            by_length = self._runs_as(file, ours, other, named=True)
+            if by_length is Says.OTHER:
+                return Left(file, Reason.OTHER_SHOW, f"{other.label}, not {ours.label}")
+            told = (
+                f"but {runs}, as this does" if by_length is Says.OURS else "and nothing else tells"
+            )
+            return Left(file, Reason.WHOSE, f"its name says {other.label}, {told}")
+        for other in said.among:
+            if any(self._runs_as(f, ours, other) is Says.OURS for f in self.files if f != file):
+                continue
+            if self._runs_as(file, ours, other) is Says.OTHER:
+                return Left(file, Reason.OTHER_SHOW, f"{other.label}, not {ours.label}")
+            mine, theirs = self._places(file)
+            if twice(self.length(file), ours, mine) and fits(self.length(file), other, theirs):
+                why = f"{runs}, so it may hold two episodes, or be {other.label}"
+                return Left(file, Reason.TWICE, why)
+        return None
+
+    def unproved(self, file: VideoFile) -> bool:
+        """Whether neither the names nor the length show *file* to be this show's, where another
+        has its name."""
+        ours, said = self._grab.show, self.whose(file)
+        return ours is not None and not all(
+            self._runs_as(file, ours, other) is Says.OURS for other in said.among
+        )
+
+    def _places(self, file: VideoFile) -> tuple[list[Place], set[Place]]:
+        """Where the episodes *file* is taken to hold are in the show, and where a namesake has
+        those the names give."""
+        ids = self.episodes(file)
+        mine = [(e.season, e.number) for e in self._grab.episodes if not ids or e.id in ids]
+        for parsed in (self._series(file.path.name), self._series(self._grab.release_title)):
+            if theirs := {(s, n) for s in parsed.seasons for n in parsed.episodes}:
+                return mine, theirs
+        return mine, set(mine)
+
+    def _whose_of(self, file: VideoFile) -> Whose:
+        ours, others = self._grab.show, self._grab.namesakes
+        if ours is None:
+            return Whose()
+        places = self._places(file)[0]
+        release = self._series(self._grab.release_title)
+        said = Whose(Says.NOTHING, among=others)
+        if not release.unparsed:
+            said = whose_name(release, ours, places, others)
+        named = self._series(file.path.name)
+        if not named.unparsed:
+            own = whose_name(named, ours, places, others)
+            if own.says in (Says.OURS, Says.OTHER):
+                return own
+        return said
+
+    def _runs_as(self, file: VideoFile, ours: Show, other: Show, *, named: bool = False) -> Says:
+        mine, theirs = self._places(file)
+        return runs_as(self.length(file), ours, mine, other, theirs, named=named)
 
     def _claim_of(self, file: VideoFile) -> tuple[int, ...] | Reason | None:
         """The grab's episodes the file's name gives (see _claim); None for a film's."""
@@ -839,7 +942,9 @@ def select_files(
     flagged: list[Left] = []
     kept: list[VideoFile] = []
     for file in files:
-        if aside := videos.aside(file):
+        if other := videos.other_show(file):
+            flagged.append(other)
+        elif aside := videos.aside(file):
             skipped.append(Left(file, aside))
         elif videos.check(file) is SampleResult.SAMPLE:
             skipped.append(Left(file, Reason.SAMPLE))
@@ -858,11 +963,19 @@ def select_files(
     twice = [f for f in best if any(held[e] > 1 for e in videos.episodes(f))]
     flagged += [Left(f, Reason.SAME_EPISODE) for f in twice]
     chosen = tuple(
-        Chosen(f, videos.episodes(f), grab.movie_id if grab.kind == "movie" else None)
+        Chosen(
+            f,
+            videos.episodes(f),
+            grab.movie_id if grab.kind == "movie" else None,
+            videos.length(f),
+        )
         for f in best
         if f not in twice
     )
     if not chosen:
         return Selection((), tuple(flagged + skipped), ())
     unchecked = (f.path for f in best if videos.check(f) is SampleResult.UNCHECKED)
-    return Selection(chosen, tuple(flagged), tuple(skipped), frozenset(unchecked))
+    unproved = (f.path for f in best if videos.unproved(f))
+    return Selection(
+        chosen, tuple(flagged), tuple(skipped), frozenset(unchecked), frozenset(unproved)
+    )

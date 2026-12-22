@@ -35,8 +35,15 @@ def searched_episodes(ctx: TitleContext, aired: Collection[int]) -> list[Episode
         and e.id in ctx.wanted
         and e.id not in ctx.evicted
         and e.id not in ctx.active
-        and (e.id not in ctx.standings or is_below_cutoff(ctx.merged, ctx.standings[e.id].quality))
+        and _wants_better(ctx, e.id)
     ]
+
+
+def _wants_better(ctx: TitleContext, slot: int) -> bool:
+    file = ctx.standings.get(slot)
+    if file is None:
+        return True
+    return not file.left_alone and is_below_cutoff(ctx.merged, file.quality)
 
 
 def movie_query(ctx: TitleContext) -> SearchRequest:
