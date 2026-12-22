@@ -8,8 +8,10 @@ already adopted are renamed in place. A prefix matches whole path segments only,
 the longer wins. Titles and files are stored relative to their root folder, so renaming
 the root folders moves them all.
 
-The map a run that reads the apps used is remembered: a later such run must give the same,
-else the apps' folders would come in as new root folders beside the renamed ones.
+The map a run that reads the apps used is remembered, and a later such run uses it whether it
+is given again or not, else the apps' folders would come in as new root folders beside the
+renamed ones. A later run may add pairs to it, as a second app brings folders of its own; a pair
+kept may not be given another folder of mediaman's.
 """
 
 from __future__ import annotations
@@ -86,11 +88,17 @@ def _arr_paths(data: MutableMapping[str, Any]) -> Iterable[tuple[dict[str, Any],
 
 
 def apply_root_map(
-    conn: sqlite3.Connection, pairs: RootMap, data: MutableMapping[str, Any] | None = None
+    conn: sqlite3.Connection,
+    pairs: RootMap,
+    data: MutableMapping[str, Any] | None = None,
+    kept: RootMap | None = None,
 ) -> list[tuple[str, str]]:
     """Rename the engine's root folders on *conn*, and the folders in *data* (raw arr JSON
     as ``migrate`` reads it) in place, by *pairs*; returns each root folder renamed, as
     (old, new). Joins the caller's transaction.
+
+    *kept* is the part of *pairs* an earlier run used: the root folders were renamed by it
+    then, so it renames only *data* now, and nothing need be under it.
 
     Raises:
         RootMapRefused, changing nothing: a prefix matches no root folder and nothing in
@@ -99,11 +107,13 @@ def apply_root_map(
     """
     if not pairs:
         return []
+    new_pairs = [pair for pair in pairs if pair not in (kept or [])]
     with write_transaction(conn):
-        roots = [
+        every_root = [
             (row["id"], row["path"])
             for row in conn.execute("SELECT id, path FROM engine_root_folders ORDER BY path")
         ]
+        ours = _named_by_us(conn, every_root, data, kept or [])
         found = [
             (obj, name, value)
             for obj, name in _arr_paths(data or {})
@@ -111,20 +121,23 @@ def apply_root_map(
         ]
         used = {
             hit[0]
-            for path in [p for _, p in roots] + [v for *_, v in found]
+            for path in [p for i, p in every_root if i not in ours] + [v for *_, v in found]
             if (hit := _match(posixpath.normpath(path), pairs)) is not None
         }
-        if unused := [arr for arr, _ in pairs if arr not in used]:
+        if unused := [arr for arr, _ in new_pairs if arr not in used]:
             raise RootMapRefused(
                 f"Nothing is under {', '.join(unused)}: no root folder of the engine's"
                 " and nothing the apps list. Check the folder, or whether it was renamed already."
             )
-        if bad := [ours for _, ours in pairs if not _writable(ours)]:
+        if bad := [folder for _, folder in new_pairs if not _writable(folder)]:
             raise RootMapRefused(
                 f"{', '.join(bad)} is not a folder mediaman can see and write."
                 " Check the path and the container's mounts."
             )
-        renamed = [(root_id, path, map_path(path, pairs)) for root_id, path in roots]
+        renamed = [
+            (root_id, path, path if root_id in ours else map_path(path, new_pairs))
+            for root_id, path in every_root
+        ]
         moved = [(root_id, path, new) for root_id, path, new in renamed if new != path]
         if missing := [new for *_, new in moved if not _writable(new)]:
             raise RootMapRefused(
@@ -144,6 +157,41 @@ def apply_root_map(
     for obj, name, value in found:
         obj[name] = map_path(value, pairs)
     return [(path, new) for _, path, new in moved]
+
+
+def _named_by_us(
+    conn: sqlite3.Connection,
+    roots: list[tuple[int, str]],
+    data: MutableMapping[str, Any] | None,
+    kept: RootMap,
+) -> set[int]:
+    """The root folders already under mediaman's own name, which a map for the apps' folders
+    must not rename: those an earlier map led to, and, in a run that reads the apps, a folder
+    that is here and holds no title of an app being read, as one a person chose. An app may
+    well name its folders as mediaman names others."""
+    ours = {
+        root_id
+        for root_id, path in roots
+        if any(path == folder or path.startswith(folder + "/") for _, folder in kept)
+    }
+    if data is None:
+        return ours
+    for root_id, path in roots:
+        theirs = any(
+            conn.execute(
+                f"SELECT 1 FROM {table} t JOIN arr_id_map m ON m.engine_id = t.id"
+                " AND m.service = ? AND m.arr_kind = ? WHERE t.root_folder_id = ? LIMIT 1",
+                (app, kind, root_id),
+            ).fetchone()
+            for app, kind, table in (
+                ("sonarr", "series", "engine_series"),
+                ("radarr", "movie", "engine_movies"),
+            )
+            if data.get(f"{app}_rootfolders")
+        )
+        if not theirs and os.path.isdir(path):
+            ours.add(root_id)
+    return ours
 
 
 def _writable(path: str) -> bool:
@@ -174,22 +222,26 @@ def _remember(conn: sqlite3.Connection, pairs: RootMap) -> None:
     )
 
 
-def keep_root_map(conn: sqlite3.Connection, pairs: RootMap) -> None:
-    """Remember *pairs* for a run that reads the apps; joins the caller's transaction.
+def keep_root_map(conn: sqlite3.Connection, pairs: RootMap) -> tuple[RootMap, RootMap]:
+    """The map for a run that reads the apps, and the part of it kept from the runs before:
+    that part with *pairs* added, remembered; joins the caller's transaction.
 
     Raises:
-        RootMapRefused, writing nothing: another map was used before, *pairs* empty included.
+        RootMapRefused, writing nothing: *pairs* gives a kept prefix another folder.
     """
-    before = remembered_root_map(conn)
-    if before and set(before) != set(pairs):
-        given = " ".join(f"{arr}={ours}" for arr, ours in before)
+    kept = remembered_root_map(conn)
+    before = dict(kept)
+    if changed := [arr for arr, ours in pairs if before.get(arr, ours) != ours]:
+        given = " ".join(f"{arr}={ours}" for arr, ours in kept)
         raise RootMapRefused(
             f"Sonarr's and Radarr's folders were mapped to mediaman's before, as {given}."
-            " Give that same folder map again (--root-map), or their folders would come in"
-            " as new root folders."
+            f" {', '.join(changed)} cannot be mapped to another folder now (--root-map), or"
+            " its titles would come in twice. Leave it as it was, or leave it out."
         )
-    if pairs and not before:
-        _remember(conn, pairs)
+    whole = sorted({**before, **dict(pairs)}.items(), key=lambda pair: len(pair[0]), reverse=True)
+    if len(whole) > len(kept):
+        _remember(conn, whole)
+    return whole, kept
 
 
 def rename_kept_root_map(conn: sqlite3.Connection, pairs: RootMap) -> None:

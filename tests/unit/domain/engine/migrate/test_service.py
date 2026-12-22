@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import logging
@@ -15,7 +16,9 @@ import requests
 
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.migrate import service
+from mediaman.domain.engine.migrate.reroot import RootMapRefused
 from mediaman.domain.engine.migrate.service import ArrTarget
+from mediaman.domain.setup import adopt_run
 from mediaman.platform.db import get_db, init_db, open_thread_connection
 from mediaman.platform.http.client import _core as http_core
 from mediaman.shared.arr_move import library_still_in_arr
@@ -37,6 +40,15 @@ _PROFILE = {
     "items": [{"quality": {"id": 1, "name": "Bluray-1080p"}, "allowed": True}],
 }
 _QUALITY = {"quality": {"name": "Bluray-1080p"}}
+
+
+def _on_disk(root, folder: str, name: str) -> str:
+    """*name*, also put in the title's folder where the root folder is there."""
+    if os.path.isdir(root):
+        path = os.path.join(root, folder, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        open(path, "w").close()
+    return name
 
 
 class FakeSonarr:
@@ -82,8 +94,10 @@ class FakeSonarr:
     def episode_files(self, series_id):
         return [
             {
-                "id": series_id * 100 + n, "relativePath": f"Season 01/E{n:02d}.mkv",
-                "size": 1, "quality": _QUALITY,
+                "id": series_id * 100 + n, "size": 1, "quality": _QUALITY,
+                "relativePath": _on_disk(
+                    self.root, f"Example Show {series_id}", f"Season 01/E{n:02d}.mkv"
+                ),
             }
             for n in range(1, FILES + 1)
         ]  # fmt: skip
@@ -121,8 +135,8 @@ class FakeRadarr:
 
     def movie_files(self, file_ids):
         return [
-            {"id": f, "movieId": f - 500, "relativePath": f"Film {f}.mkv", "size": 1,
-             "quality": _QUALITY}
+            {"id": f, "movieId": f - 500, "size": 1, "quality": _QUALITY,
+             "relativePath": _on_disk(self.root, f"Example Film {f - 500}", f"Film {f}.mkv")}
             for f in file_ids
         ]  # fmt: skip
 
@@ -244,8 +258,8 @@ def test_a_dry_run_sums_up_what_it_would_bring_in_and_changes_nothing(tmp_path, 
     }
     assert len(summary["profiles"]) == 2
     assert summary["roots"] == [
-        {"path": str(movies), "present": False},
-        {"path": str(tv), "present": True},
+        {"path": str(movies), "was": None, "titles": 3, "present": False},
+        {"path": str(tv), "was": None, "titles": 3, "present": True},
     ]
     assert summary["skipped"] == [
         {"title": "Example Show: The Sequel", "reason": "no TMDB id and no TVDB id to find one by"}
@@ -515,3 +529,120 @@ def test_the_summary_counts_all_notes_beside_the_ones_it_lists(tmp_path, monkeyp
 
     assert len(summary["notes"]) == 1
     assert summary["notes_total"] > 1
+
+
+def _apply(db: str, sonarr=None, radarr=None, root_map=None) -> dict:
+    conn = open_thread_connection(db)
+    try:
+        return service.apply(conn, SECRET_KEY, sonarr, radarr, _no_progress, root_map=root_map)
+    finally:
+        conn.close()
+
+
+def _query(db: str, sql: str) -> list[tuple]:
+    with contextlib.closing(sqlite3.connect(db)) as conn:
+        return conn.execute(sql).fetchall()
+
+
+_TITLES = (
+    "SELECT title, plex_library_id, profile_id, path FROM engine_series UNION ALL"
+    " SELECT title, plex_library_id, profile_id, path FROM engine_movies ORDER BY title"
+)
+_LIBRARIES = (
+    "SELECT l.plex_library_id, l.kind, p.name, r.path FROM engine_library_settings l"
+    " JOIN engine_quality_profiles p ON p.id = l.profile_id"
+    " JOIN engine_root_folders r ON r.id = l.root_folder_id ORDER BY 1"
+)
+
+
+@pytest.mark.parametrize("folders_first", [True, False])
+def test_the_move_gives_the_libraries_its_profiles_whether_their_folders_were_saved_before_or_not(
+    tmp_path, monkeypatch, folders_first
+):
+    tv, movies = _roots(tmp_path, "tv", "movies")
+    _apps(monkeypatch, FakeSonarr(tv, 3), FakeRadarr(movies, 4, with_files=2))
+    db = _database(tmp_path)
+    conn = open_thread_connection(db)
+    insert_settings(conn, plex_libraries='["1", "2"]')
+    for library, media_type, tmdb_id, tvdb_id in (
+        ("1", "movie", 2001, None),
+        ("2", "season", None, 5001),
+    ):
+        conn.execute(
+            "INSERT INTO media_items (id, title, media_type, plex_library_id, plex_rating_key,"
+            " added_at, file_path, file_size_bytes, tmdb_id, tvdb_id)"
+            " VALUES (?, 'x', ?, ?, ?, '2026', '/x', 1, ?, ?)",
+            (f"m{library}", media_type, library, f"rk{library}", tmdb_id, tvdb_id),
+        )
+    conn.commit()
+    if folders_first:
+        adopt_run.prepare(
+            conn,
+            [
+                {"plex_library": "1", "kind": "movie", "folder": str(movies)},
+                {"plex_library": "2", "kind": "tv", "folder": str(tv)},
+            ],
+        )
+    conn.close()
+
+    _apply(db, SONARR, RADARR)
+
+    assert _query(db, _LIBRARIES) == [
+        ("1", "movie", "Example HD (movies)", str(movies)),
+        ("2", "tv", "Example HD", str(tv)),
+    ]
+    titles = _query(db, _TITLES)
+    assert len(titles) == 7
+    # In their library, and with no profile of their own.
+    assert {(library, own) for _, library, own, _ in titles} == {("1", None), ("2", None)}
+
+
+def test_a_second_app_the_next_day_uses_the_folder_map_kept_and_may_add_to_it(
+    tmp_path, monkeypatch
+):
+    ours_tv, ours_movies = _roots(tmp_path, "tv", "movies")
+
+    class Renamed(FakeSonarr):
+        def root_folders(self):
+            return [{"path": "/srv/tv"}]
+
+        def series(self):
+            return [{**s, "path": f"/srv/tv/{s['title']}"} for s in super().series()]
+
+    class RenamedFilms(FakeRadarr):
+        def root_folders(self):
+            return [{"path": "/srv/films"}]
+
+        def movies(self):
+            return [{**m, "path": f"/srv/films/{m['title']}"} for m in super().movies()]
+
+    sonarr = Renamed(ours_tv, 2)
+    _apps(monkeypatch, sonarr, RenamedFilms(ours_movies, 2, with_files=2))
+    db = _database(tmp_path)
+    _apply(db, SONARR, root_map=[("/srv/tv", str(ours_tv))])
+
+    sonarr.count = 3
+    again = _apply(db, SONARR)  # no map given
+    films = _apply(db, None, RADARR, root_map=[("/srv/films", str(ours_movies))])
+
+    assert again["series"] == 3 and films["movies"] == 2
+    assert [(r["path"], r["was"], r["titles"], r["present"]) for r in films["roots"]] == [
+        (str(ours_movies), "/srv/films", 2, True),
+        (str(ours_tv), "/srv/tv", 0, True),
+    ]
+    with pytest.raises(RootMapRefused):
+        _apply(db, SONARR, root_map=[("/srv/tv", str(ours_movies))])
+
+
+def test_a_folder_that_holds_none_of_the_titles_files_is_not_taken_for_theirs(
+    tmp_path, monkeypatch
+):
+    tv, _ = _roots(tmp_path, "tv", "wrong")
+    _apps(monkeypatch, FakeSonarr(tv, 2))
+    wrong = str(tmp_path / "wrong")
+
+    summary = service.dry_run(
+        _database(tmp_path), SECRET_KEY, SONARR, None, _no_progress, root_map=[(str(tv), wrong)]
+    )
+
+    assert service.unseen_roots(summary) == [wrong]

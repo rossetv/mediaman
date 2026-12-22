@@ -128,3 +128,31 @@ def test_a_pair_that_is_not_two_absolute_folders_is_refused(value):
 def test_an_arr_folder_mapped_twice_is_refused():
     with pytest.raises(RootMapRefused):
         parse_root_map(["/srv/tv=/media/a", "/srv/tv/=/media/b"])
+
+
+def test_a_folder_chosen_here_is_not_renamed_by_a_name_an_app_uses_for_another(conn, media):
+    # What the app calls media is media/tv here, which the person chose before.
+    store.add_root_folder(conn, "tv", f"{media}/tv", NOW)
+    conn.commit()
+    data = {
+        "sonarr_rootfolders": [{"path": str(media)}],
+        "sonarr_series": [{"path": f"{media}/Example Show", "rootFolderPath": str(media)}],
+    }
+
+    assert apply_root_map(conn, parse_root_map([f"{media}={media}/tv"]), data) == []
+
+    assert _roots(conn) == [f"{media}/tv"]
+    assert data["sonarr_series"][0]["path"] == f"{media}/tv/Example Show"
+
+
+def test_a_pair_kept_from_before_does_not_rename_the_folder_it_led_to_again(conn, media):
+    tv = store.add_root_folder(conn, "tv", f"{media}/tv", NOW)
+    show = store.add_series(conn, tmdb_id=1, title="Show", now=NOW, root_folder_id=tv, path="Show")
+    conn.execute("INSERT INTO arr_id_map VALUES ('sonarr', 'series', 5, ?)", (show,))
+    conn.commit()
+    pairs = parse_root_map([f"{media}={media}/tv"])
+    data = {"sonarr_rootfolders": [{"path": str(media)}]}
+
+    assert apply_root_map(conn, pairs, data, pairs) == []
+    assert _roots(conn) == [f"{media}/tv"]
+    assert data["sonarr_rootfolders"] == [{"path": f"{media}/tv"}]

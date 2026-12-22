@@ -20,6 +20,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+import posixpath
 import shutil
 import sqlite3
 import tempfile
@@ -53,6 +54,7 @@ from mediaman.domain.engine.migrate.reroot import (
     RootMapRefused,
     apply_root_map,
     keep_root_map,
+    remembered_root_map,
 )
 from mediaman.platform.db import init_db, open_thread_connection, write_transaction
 from mediaman.platform.db.connection import SchemaTooOldError, check_schema_version
@@ -75,6 +77,8 @@ _STALE_COPY_SECONDS = 3600
 _COPY_MARGIN_BYTES = 64 * 1024 * 1024
 # The summary lists at most this many titles not adopted, and counts the rest.
 SUMMARY_LIMIT = 50
+# How many of a root folder's files are looked for on disk, to tell it is the right folder.
+FILES_LOOKED_AT = 25
 
 ADDING_TITLES = "Adding titles"
 _TITLE_KINDS = ("series", "movie")
@@ -111,13 +115,15 @@ class ArrUnreachable(MigrationError):
 
 
 class MissingRootsError(MigrationError):
-    """Root folders that titles would go in are not folders this process can see."""
+    """Root folders that titles would go in are not folders this process can see, or hold none
+    of the titles' files."""
 
     def __init__(self, paths: list[str]) -> None:
         self.paths = list(paths)
         super().__init__(
-            f"These root folders are not folders mediaman can see: {', '.join(self.paths)}."
-            " Mount them in mediaman's container at the same paths, then run it again."
+            "mediaman cannot see these root folders, or finds none of their titles' files in"
+            f" them: {', '.join(self.paths)}. Mount them in mediaman's container at the same"
+            " paths, or say what mediaman calls them, then run it again."
             f" {_NOTHING_CHANGED}"
         )
 
@@ -331,14 +337,14 @@ def run_adopters(
     folder gets a note, for a caller that lists the root folders itself.
 
     *root_map* renames the apps' folders, and the engine's root folders already adopted, in
-    the configuration's transaction (``reroot``), and is remembered: a later run must give
-    the same. With *refresh*, the titles already adopted
+    the configuration's transaction (``reroot``), and is remembered: a later run uses it too,
+    given or not, and may add to it. With *refresh*, the titles already adopted
     are made what the apps hold now, each whole, rather than skipped.
 
     Raises:
         MissingRootsError: *refuse_missing_roots* is set and a root folder titles would go
             in is missing; nothing was written.
-        RootMapRefused: *root_map* cannot be used, or is not the one used before; nothing
+        RootMapRefused: *root_map* cannot be used, or changes the one used before; nothing
             was written.
         RefreshRefused: *refresh* is set and the engine has been switched on; nothing was
             written.
@@ -350,8 +356,8 @@ def run_adopters(
         conn.execute("BEGIN IMMEDIATE")
         if refresh and engine_switched_on(conn):
             raise RefreshRefused()
-        keep_root_map(conn, root_map or [])
-        for old, new in apply_root_map(conn, root_map or [], data):
+        whole_map, kept_map = keep_root_map(conn, root_map or [])
+        for old, new in apply_root_map(conn, whole_map, data, kept_map):
             report.note(f"Root folder {old} is now {new}.")
         profiles = adopt_config(conn, data, report, now)
         missing = missing_root_folders(conn, data)
@@ -655,8 +661,63 @@ def _read(
         raise ArrUnreachable(f"{exc}. {_NOTHING_CHANGED}") from exc
 
 
+def _root_summary(conn: sqlite3.Connection, data: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Each root folder: its path, what the apps call it where that differs, how many of the
+    titles read go in it, and whether mediaman sees it, with the titles' files in it. A folder
+    that is there but holds none of a handful of them is a wrong one, not a new one."""
+    roots = conn.execute("SELECT id, path, kind FROM engine_root_folders ORDER BY path").fetchall()
+    names = remembered_root_map(conn)
+    found = []
+    for root in roots:
+        path, movies = root["path"], root["kind"] == "movie"
+        below = path.rstrip("/") + "/"
+        was = next(
+            (arr + path[len(ours) :] for arr, ours in names if below.startswith(ours + "/")), path
+        )
+        titles = sum(
+            1
+            for title in data.get("radarr_movies" if movies else "sonarr_series") or []
+            if posixpath.normpath(str(title.get("path") or "")).startswith(below)
+        )
+        found.append(
+            {
+                "path": path,
+                "was": None if was == path else was,
+                "titles": titles,
+                "present": os.path.isdir(path) and _files_seen(conn, root["id"], path, movies),
+            }
+        )
+    return found
+
+
+def _files_seen(conn: sqlite3.Connection, root_id: int, root: str, movies: bool) -> bool:
+    """Whether any of a few files the library holds under the root folder is on disk there;
+    true where it holds none."""
+    files, titles, key = (
+        ("engine_movie_files", "engine_movies", "movie_id")
+        if movies
+        else ("engine_episode_files", "engine_series", "series_id")
+    )
+    sample = conn.execute(
+        f"SELECT t.path, f.relative_path FROM {files} f JOIN {titles} t ON t.id = f.{key}"
+        " WHERE t.root_folder_id = ? ORDER BY RANDOM() LIMIT ?",
+        (root_id, FILES_LOOKED_AT),
+    ).fetchall()
+    return not sample or any(
+        os.path.isfile(posixpath.join(root, title, name)) for title, name in sample
+    )
+
+
+def unseen_roots(summary: Mapping[str, Any]) -> list[str]:
+    """The root folders of a dry run's *summary* that titles go in and mediaman does not see."""
+    return [r["path"] for r in summary["roots"] if r["titles"] and not r["present"]]
+
+
 def _summary(
-    conn: sqlite3.Connection, report: _SummaryReport, profiles: Mapping[str, Mapping[Any, int]]
+    conn: sqlite3.Connection,
+    report: _SummaryReport,
+    profiles: Mapping[str, Mapping[Any, int]],
+    data: Mapping[str, Any],
 ) -> dict[str, Any]:
     """What the library holds from the apps now, as the setup page shows it."""
     profile_ids = sorted({pid for by_arr in profiles.values() for pid in by_arr.values()})
@@ -667,10 +728,6 @@ def _summary(
             f" WHERE id IN ({', '.join('?' * len(profile_ids))}) ORDER BY name",
             profile_ids,
         )
-    ]
-    roots = [
-        {"path": row["path"], "present": os.path.isdir(row["path"])}
-        for row in conn.execute("SELECT path FROM engine_root_folders ORDER BY path")
     ]
     from_sonarr = (
         "JOIN arr_id_map m ON m.service = 'sonarr' AND m.arr_kind = 'series'"
@@ -703,7 +760,7 @@ def _summary(
         "episodes_with_files": with_files,
         "wanted": wanted_episodes + wanted_movies,
         "profiles": names,
-        "roots": roots,
+        "roots": _root_summary(conn, data),
         "skipped": list(report.skipped_titles),
         "skipped_total": sum(report.count(kind, "unresolved") for kind in _TITLE_KINDS),
         "notes": report.notes[:SUMMARY_LIMIT],
@@ -748,7 +805,7 @@ def dry_run(
             report.note(
                 "Numbering was not compared with TMDB and TVmaze, to keep this check short."
             )
-        return _summary(conn, report, profiles)
+        return _summary(conn, report, profiles, data)
 
 
 def note_move_start(conn: sqlite3.Connection, actor: str, apps: Sequence[str]) -> None:
@@ -827,4 +884,4 @@ def apply(
         security_event_or_raise(
             conn, event=MOVE_APPLIED, actor=actor, detail={**report.totals(), "apps": apps}
         )
-    return _summary(conn, report, profiles)
+    return _summary(conn, report, profiles, data)
