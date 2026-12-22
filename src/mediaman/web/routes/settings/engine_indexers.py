@@ -54,7 +54,8 @@ def _api_path(value: str) -> str:
 
 def _day(value: str) -> str:
     try:
-        if date.fromisoformat(value).isoformat() == value:
+        # The form's own floor.
+        if date.fromisoformat(value).isoformat() == value and value >= "2000-01-01":
             return value
     except ValueError:
         pass
