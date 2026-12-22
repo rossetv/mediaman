@@ -146,6 +146,8 @@ class Title:
     #: Of a movie, the day it can be had at home (the cinema date when no other is known);
     #: None when unknown, and of a show.
     release_date: date | None = None
+    #: The Plex library it is in; None when that is not known.
+    library_id: str | None = None
 
 
 class TitleStatus(StrEnum):
@@ -409,6 +411,11 @@ class MediaFile:
     #: The release it was imported from; empty where that is not known, as of a file taken
     #: over from before the engine.
     release_name: str = ""
+    #: The engine downloaded it, so ``imported_at`` is the day it arrived and not the day it was
+    #: taken over.
+    grabbed: bool = False
+    #: The indexer it was downloaded from; "" when it was not, or the indexer is gone.
+    indexer: str = ""
 
 
 @dataclass(frozen=True)
