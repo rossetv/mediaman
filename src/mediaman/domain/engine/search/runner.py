@@ -705,7 +705,8 @@ class SearchRunner:
             requests = season_queries(ctx, searched)
         if not requests:
             return False
-        hits = self._answered(requests).hits
+        # Only an eviction asks this, never a person waiting for the answer.
+        hits = self._answered(requests, pressed=False).hits
         self._keep(ctx.unit, hits, now)
         return any(_takeable(v, replace_existing=True) for v in self._judge(conn, hits, ctx, aired))
 
@@ -729,8 +730,8 @@ class SearchRunner:
             replace(ctx, wanted=frozenset(slots), evicted=frozenset(), active=frozenset()),
         )
 
-    def _answered(self, requests: list[SearchRequest]) -> _Found:
-        found = self._search(requests, pressed=True)
+    def _answered(self, requests: list[SearchRequest], *, pressed: bool = True) -> _Found:
+        found = self._search(requests, pressed=pressed)
         if not found.answered:
             raise EngineUnavailable("no indexer answered")
         return found

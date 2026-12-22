@@ -1166,3 +1166,16 @@ def test_judging_reads_the_blocked_names_once_however_many_releases_it_judges(wo
     get_db().set_trace_callback(None)
     read = [s for s in statements if s.startswith("SELECT release_title") and "blocklist" in s]
     assert len(read) == 1
+
+
+def test_a_copy_check_leaves_the_last_fifth_of_the_daily_queries_for_presses(world):
+    indexer = _Indexer(PACK)
+    slots = world.slots(indexer, daily_query_limit=10)
+    for _ in range(8):
+        world.status.record_query(indexer.id)
+    runner = world.runner(slots, _Grabber(), **FAST)
+
+    with pytest.raises(EngineUnavailable):
+        runner.can_redownload(TitleKey("tv", 901), 1)
+    assert indexer.asked == []
+    assert runner.search_releases(TitleKey("tv", 901), 1)

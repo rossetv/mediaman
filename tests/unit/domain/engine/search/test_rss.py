@@ -447,10 +447,13 @@ def test_the_first_read_of_a_feed_takes_one_page(world, small_pages):
 
 
 def test_each_page_counts_against_the_daily_share_and_stopping_short_is_a_gap(world, small_pages):
+    clock = [NOW]
+    world.status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: clock[0])
     feed = _Indexer(_old_post())
     slots = world.indexers(feed, daily_query_limit=10)
-    loop = world.loop(slots)
+    loop = world.loop(slots, clock=lambda: clock[0])
     loop.poll()
+    clock[0] = NOW + timedelta(hours=5)
     for _ in range(6):
         world.status.record_query(feed.id)
     feed.items = _filler(feed.id, rss.PAGE_SIZE * 2)
@@ -481,9 +484,9 @@ def test_a_gap_does_not_search_again_what_was_searched_within_its_backoff(world,
     )
     world.conn.commit()
 
-    # One search that found nothing holds the next back for two minutes.
-    assert len(gap_poll(timedelta(minutes=1))) == 1
-    assert len(gap_poll(timedelta(minutes=3))) == 2
+    # One search that found nothing holds the next back for a quarter of an hour.
+    assert len(gap_poll(timedelta(minutes=14))) == 1
+    assert len(gap_poll(timedelta(minutes=16))) == 2
 
 
 def test_a_page_that_reaches_the_cursor_loses_nothing(world):
@@ -666,3 +669,14 @@ def test_a_season_pack_is_taken_when_its_last_episode_airs_within_the_day(world)
     )
     feed = _Indexer(_item("Example.Show.S01.1080p.WEB-DL.x264-GRP", 0))
     assert world.loop(world.indexers(feed)).poll() == 1
+
+
+def test_a_feed_with_a_daily_limit_is_polled_only_as_often_as_half_the_limit_lasts(world):
+    clock = [NOW]
+    world.status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: clock[0])
+    feed = _Indexer(_old_post())
+    loop = world.loop(world.indexers(feed, daily_query_limit=100), clock=lambda: clock[0])
+    for n in range(96):
+        clock[0] = NOW + n * timedelta(minutes=15)
+        loop.poll()
+    assert 40 <= len(feed.asked) <= 50

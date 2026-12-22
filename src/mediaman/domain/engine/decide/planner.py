@@ -9,13 +9,16 @@ aired within the last day ranks as a new episode's, any other as the backlog's.
 When a missing unit is searched:
 
 - a new episode at 15 minutes, 30 minutes, 1, 2 and 4 hours after it airs;
-- otherwise after each search that found nothing, waiting twice as long each time, from 2
-  minutes up to a day (a movie with no release dates is searched this way from when it is
+- otherwise after each search that found nothing, waiting twice as long each time, from 15
+  minutes up to a day (a movie with no release date is searched this way from when it is
   wanted);
-- weekly, once its failed downloads have reached the cap and it gave up.
+- weekly, once its failed downloads have reached the cap and it gave up;
+- weekly while a movie's release date is still to come, and again on that date.
 
-Cutoff-unmet units are searched by a sweep that takes at most 12 an hour, the ones searched
-longest ago first, and none searched within the last day.
+Cutoff-unmet units are searched by a sweep that takes at most one an hour, the ones searched
+longest ago first, and none searched within the last week. Indexers allow few queries a day,
+and a better copy posted from now on arrives by their feeds: the sweep only finds what was
+there before.
 """
 
 from __future__ import annotations
@@ -34,11 +37,12 @@ from mediaman.shared.time import parse_iso_utc
 NEW_EPISODE_STEPS = tuple(timedelta(minutes=m) for m in (15, 30, 60, 120, 240))
 #: How long after airing a search for an episode ranks as a new episode's, not the backlog's.
 NEW_EPISODE_FOR = timedelta(days=1)
-BACKOFF_FIRST = timedelta(minutes=2)
+BACKOFF_FIRST = timedelta(minutes=15)
 BACKOFF_MAX = timedelta(hours=24)
 GAVE_UP_EVERY = timedelta(days=7)
-CUTOFF_PER_HOUR = 12
-CUTOFF_AGAIN_AFTER = timedelta(hours=24)
+NOT_OUT_EVERY = timedelta(days=7)
+CUTOFF_PER_HOUR = 1
+CUTOFF_AGAIN_AFTER = timedelta(days=7)
 #: How long a finished search is kept; longer than the give-up wait, so no backoff is lost.
 JOB_KEPT_FOR = timedelta(days=30)
 _NEVER = datetime.min.replace(tzinfo=UTC)
@@ -51,6 +55,8 @@ class WantedUnit:
     slots: tuple[int, ...]
     #: When the latest of its missing episodes aired; None for a movie and for cutoff-unmet.
     last_aired: datetime | None = None
+    #: A missing movie's release date; None when it has none, and for a season.
+    out_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -96,6 +102,7 @@ def wanted_lists(conn: sqlite3.Connection, now: datetime) -> WantedLists:
     episodes_active, movies_active = _active_slots(conn)
     missing: dict[Unit, list[int]] = {}
     aired: dict[Unit, datetime] = {}
+    out: dict[Unit, datetime | None] = {}
     cutoff: dict[Unit, list[int]] = {}
     for row in wanted.wanted_episodes(conn, below_cutoff):
         if row["id"] in episodes_active:
@@ -113,9 +120,12 @@ def wanted_lists(conn: sqlite3.Connection, now: datetime) -> WantedLists:
         if row["id"] in movies_active:
             continue
         unit = Unit("movie", row["id"])
+        out[unit] = parse_iso_utc(row["release_date"])
         (cutoff if row["file_id"] is not None else missing).setdefault(unit, []).append(row["id"])
     return WantedLists(
-        missing=tuple(WantedUnit(u, tuple(s), aired.get(u)) for u, s in missing.items()),
+        missing=tuple(
+            WantedUnit(u, tuple(s), aired.get(u), out.get(u)) for u, s in missing.items()
+        ),
         cutoff_unmet=tuple(WantedUnit(u, tuple(s)) for u, s in cutoff.items() if u not in missing),
     )
 
@@ -137,11 +147,13 @@ def next_search_at(
     searches: int = 0,
     gave_up_at: datetime | None = None,
     not_before: datetime | None = None,
+    out_at: datetime | None = None,
 ) -> datetime:
     """When a missing unit is next due; a time at or before ``now`` means it is due now.
 
     ``searches`` and ``last_searched_at`` are its searches since it was last grabbed or
-    reset; ``not_before`` is a time its failure record holds it back until.
+    reset; ``not_before`` is a time its failure record holds it back until, and ``out_at``
+    a movie's release date.
     """
     if pressed:
         return now
@@ -160,6 +172,8 @@ def next_search_at(
         )
     if due is None:
         due = now if last_searched_at is None else last_searched_at + backoff(searches)
+    if out_at is not None and out_at > now and last_searched_at is not None:
+        due = max(due, min(last_searched_at + NOT_OUT_EVERY, out_at))
     if not_before is not None and not_before > due:
         return not_before
     return due
@@ -188,6 +202,7 @@ def _missing_due(
             searches=progress.searches,
             gave_up_at=parse_iso_utc(record["gave_up_at"]) if record else None,
             not_before=parse_iso_utc(record["next_search_at"]) if record else None,
+            out_at=item.out_at,
         )
         if when <= now:
             gave_up = record is not None and record["gave_up_at"] is not None
