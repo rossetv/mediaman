@@ -119,9 +119,9 @@ def apply_root_map(
             )
         renamed = [(root_id, path, map_path(path, pairs)) for root_id, path in roots]
         moved = [(root_id, path, new) for root_id, path, new in renamed if new != path]
-        if missing := [new for *_, new in moved if not os.path.isdir(new)]:
+        if missing := [new for *_, new in moved if not _writable(new)]:
             raise RootMapRefused(
-                f"{', '.join(missing)} is not a folder mediaman can see."
+                f"{', '.join(missing)} is not a folder mediaman can see and write."
                 " Check the path and the container's mounts."
             )
         _refuse_overlaps([new for *_, new in renamed])

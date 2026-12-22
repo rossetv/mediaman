@@ -77,6 +77,7 @@ def test_the_arr_data_is_renamed_with_the_longest_prefix_winning(conn, media):
         (lambda media: [f"/srv/films={media}/tv"], ["/srv/tv"]),
         (lambda media: [f"/srv/tv={media}/tv"], ["/srv/tv", "MEDIA/tv"]),
         (lambda media: [f"/srv/tv={media}"], ["/srv/tv/a"]),
+        (lambda media: [f"/srv/tv={media}"], ["/srv/tv/locked"]),
     ],
     ids=[
         "target-not-a-folder",
@@ -84,6 +85,7 @@ def test_the_arr_data_is_renamed_with_the_longest_prefix_winning(conn, media):
         "prefix-matches-nothing",
         "lands-on-another-root",
         "renamed-root-not-on-disk",
+        "renamed-root-not-writable",
     ],
 )
 def test_a_map_that_cannot_be_used_is_refused_and_changes_nothing(conn, media, pairs, roots):

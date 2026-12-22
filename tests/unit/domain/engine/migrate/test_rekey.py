@@ -298,3 +298,16 @@ def test_undoing_before_any_rekey_changes_nothing(conn, ids, monkeypatch):
 
     assert undo_rekey(conn).not_rekeyed
     assert conn.execute("SELECT arr_id FROM language_copies").fetchone()[0] == films[0]
+
+
+def test_a_swapped_title_still_to_be_marked_does_not_hold_up_the_undo(conn, ids, monkeypatch):
+    films, *_ = ids
+    _swap(conn, "rk-1", "radarr", films[0])
+    rekey(conn, now=NOW)
+    conn.execute("INSERT INTO title_swap_marks (rating_key, mark_pending) VALUES ('rk-1', 1)")
+    conn.commit()
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+
+    undo_rekey(conn)
+
+    assert conn.execute("SELECT arr_id FROM title_swaps").fetchone()[0] == films[0]

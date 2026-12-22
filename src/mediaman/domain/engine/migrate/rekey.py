@@ -19,7 +19,9 @@ its id negated so that it never names an engine row, and listed in what comes ba
 arrs, and clears the mark so that the next start switched on carries them over again. A
 negated id was an arr id the map lacked and becomes that id again; an engine id the map
 lacks (a title the engine added itself) is negated and listed. The titles evicted for
-booked deletions stay evicted: the arrs have their own record of those.
+booked deletions stay evicted: the arrs have their own record of those. A swapped title
+still to be marked to refuse Dolby Vision does not hold it up: the arr marks it by the
+arr id it gets back.
 """
 
 from __future__ import annotations
@@ -70,6 +72,11 @@ class Rekeyed:
 def problems(conn: sqlite3.Connection) -> list[str]:
     """Why the rows cannot be carried over now, in plain words; empty when they can."""
     found = _under_way(conn)
+    marking = conn.execute(
+        "SELECT COUNT(*) FROM title_swap_marks WHERE mark_pending = 1"
+    ).fetchone()[0]
+    if marking:
+        found.append(f"{marking} swapped titles are still to be marked in Sonarr or Radarr")
     if conn.execute("SELECT 1 FROM arr_id_map LIMIT 1").fetchone() is None and _has_rows(conn):
         found.append("the move from Sonarr and Radarr has not run, so there is nothing to key by")
     return found
@@ -84,11 +91,6 @@ def _under_way(conn: sqlite3.Connection) -> list[str]:
     ).fetchone()[0]
     if swaps:
         found.append(f"{swaps} swaps for another copy are under way; let them finish first")
-    marking = conn.execute(
-        "SELECT COUNT(*) FROM title_swap_marks WHERE mark_pending = 1"
-    ).fetchone()[0]
-    if marking:
-        found.append(f"{marking} swapped titles are still to be marked in Sonarr or Radarr")
     asked = conn.execute("SELECT COUNT(*) FROM language_copies WHERE state = 'asked'").fetchone()[0]
     if asked:
         found.append(f"{asked} copies in another language are still on their way")
