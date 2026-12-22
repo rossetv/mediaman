@@ -12,6 +12,8 @@ from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey, TitleStatu
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.platform.crypto import generate_download_token
 from mediaman.platform.db import get_db
+from mediaman.shared.audit import log_audit
+from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.web.routes.download import confirm, reset_download_caches, reset_used_tokens
 from mediaman.web.routes.download import status as status_routes
 from mediaman.web.routes.download.confirm import router as confirm_router
@@ -169,15 +171,39 @@ def test_the_link_for_a_film_already_in_the_library_is_spent(app_factory, conn, 
     assert "already been used" in _post(app_factory, conn, token).json()["error"]
 
 
-def test_the_link_for_a_show_nothing_of_which_is_wanted_is_given_back(
+def test_the_link_for_a_show_nothing_of_which_is_wanted_wants_all_of_it(
     app_factory, conn, secret_key, fake
 ):
     fake.add_title(SHOW, frozenset({1}))
     fake.set_wanted(SHOW, False)
+    assert _post(app_factory, conn, _token(secret_key, "tv", SHOW.tmdb_id)).status_code == 200
+    assert [s.wanted for s in fake.states([SHOW])[SHOW].seasons] == [True, True]
+
+
+def test_the_link_for_a_show_an_admin_deleted_is_refused_and_given_back_and_owes_no_mail(
+    app_factory, conn, secret_key, fake
+):
+    fake.add_title(SHOW)
+    fake.forget_files(SHOW)
+    for season in (1, 2):
+        audit_id = log_audit(conn, "601", "deleted", "Deleted a season", actor="boss")
+        record_deleted_media(
+            conn,
+            audit_id,
+            media_type="tv_season",
+            tmdb_id=SHOW.tmdb_id,
+            tvdb_id=9701,
+            season_number=season,
+            title="Salt Road",
+        )
+    conn.commit()
     token = _token(secret_key, "tv", SHOW.tmdb_id)
     for _ in range(2):
         resp = _post(app_factory, conn, token)
-        assert (resp.status_code, resp.json()["download_state"]) == (409, "tracked")
+        assert resp.status_code == 403
+        assert "deleted by an admin" in resp.json()["error"]
+    assert _status(fake, SHOW) is TitleStatus.NOT_WANTED
+    assert conn.execute("SELECT COUNT(*) FROM download_notifications").fetchone()[0] == 0
 
 
 def test_a_used_link_whose_state_cannot_be_read_says_so(
