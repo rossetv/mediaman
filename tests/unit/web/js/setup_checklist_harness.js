@@ -90,6 +90,7 @@ const scenarios = {
   overviewShown: () => run(todo(), false, PLEX, true, finished(), { type: 'mm:you-shown', detail: { group: 'settings', view: 'settings/overview' } }),
   otherShown: () => run(todo(), false, PLEX, true, finished(), { type: 'mm:you-shown', detail: { group: 'settings', view: 'settings/users' } }),
   allSetShownAgain: () => run(finished(), false, PLEX, true, finished(), { type: 'mm:you-shown', detail: { group: 'settings', view: 'settings' } }),
+  gaps: () => run({ ok: true, progress: { steps: steps(), missing: ['indexer', 'tmdb'], next: null, finished: true } }, false, PLEX, true),
   viewer: () => run({ ok: true, has_users: true }),
   failed: () => run({ error: true }),
 };

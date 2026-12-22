@@ -643,6 +643,33 @@ def test_a_retried_replacement_asks_to_replace_only_what_it_was_for(conn, film):
     assert asked == [frozenset({film})] and new is None
 
 
+@pytest.mark.parametrize(
+    ("last_arrived", "replaced"),
+    [
+        (None, slice(-1, None)),  # still missing: only it
+        ("2026-01-01T00:00:00+00:00", slice(None)),  # every one on file: a swap, all
+        ("2026-03-05T00:00:00+00:00", slice(0)),  # it came after the download was sent
+    ],
+)
+def test_another_copy_of_a_download_that_brought_something_missing_replaces_no_other_episode(
+    conn, show, last_arrived, replaced
+):
+    episodes = [e["id"] for e in store.list_episodes(conn, show) if e["season_number"] == 1]
+    for n, episode in enumerate(episodes):
+        arrived = "2026-01-01T00:00:00+00:00" if n < len(episodes) - 1 else last_arrived
+        if arrived is not None:
+            store.add_episode_file(conn, episode, f"e{n}.mkv", arrived)
+    _grab(conn, "tv", show, "t1", origin="upgrade")
+    asked = []
+
+    actions.retry(
+        conn, "on", "t1", now=NOW, client=None, mapper=MAPPER,
+        next_release=lambda unit, replacing: asked.append(replacing),
+    )  # fmt: skip
+
+    assert asked == [frozenset(episodes[replaced])]
+
+
 def test_a_retry_with_nothing_taken_returns_none_and_one_that_fails_queues_a_search(conn, film):
     _grab(conn, "movie", film, "t1")
 

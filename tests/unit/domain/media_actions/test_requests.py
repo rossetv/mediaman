@@ -16,7 +16,7 @@ from mediaman.domain.engine.api import (
     TitleKey,
     TitleStatus,
 )
-from mediaman.domain.engine.config_store import set_library_settings
+from mediaman.domain.engine.config_store import add_client, add_indexer, set_library_settings
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.library.store import add_root_folder
 from mediaman.domain.media_actions import requests as svc
@@ -44,6 +44,14 @@ def _fresh(monkeypatch):
 
 @pytest.fixture
 def users(conn):
+    # Downloads set up, so requests are answered as on a working install.
+    add_indexer(conn, _KEY, name="A", base_url="http://indexer.test", api_key="k", now="now")
+    add_client(conn, _KEY, kind="nzbget", name="N", url="http://nzbget.test", password="p")
+    conn.execute(
+        "INSERT INTO settings (key, value, encrypted, updated_at)"
+        " VALUES ('tmdb_read_token', 't', 0, 'now')"
+    )
+    conn.commit()
     create_user(conn, "boss", "password1234", enforce_policy=False)
     create_user(conn, "guest", "password1234", role="viewer", enforce_policy=False)
 
@@ -132,6 +140,33 @@ def test_what_the_engine_said_when_it_cannot_answer_is_told_to_admins_alone(
     result = _add(conn, user=user)
     assert result.status == 503
     assert result.message.startswith(said)
+
+
+def test_with_no_indexer_a_viewer_is_told_an_admin_has_to_finish_setting_up(conn, users, fake):
+    conn.execute("DELETE FROM engine_indexers")
+    conn.commit()
+    viewer = _add(conn, user="guest")
+    admin = _show(conn)
+    assert viewer.ok and viewer.extra["setup"] in viewer.message
+    assert "an admin has to finish setting up" in viewer.extra["setup"]
+    assert "no indexer is set up (Settings > Indexers)" in admin.extra["setup"]
+
+
+def test_with_no_tmdb_key_a_viewer_is_not_told_downloads_are_unavailable(
+    conn, users, fake, monkeypatch
+):
+    conn.execute("DELETE FROM settings WHERE key = 'tmdb_read_token'")
+    conn.commit()
+
+    def refuse(*_a, **_k):
+        raise EngineUnavailable("no TMDB key is set, so a title cannot be looked up")
+
+    monkeypatch.setattr(fake, "add_title", refuse)
+    result = _add(conn, user="guest")
+    assert "an admin has to finish setting up" in result.message
+    assert result.extra["setup"] == result.message
+    admin = _add(conn, limited=False)
+    assert "no TMDB key is saved (Settings > Integrations)" in admin.message
 
 
 def test_a_film_the_engine_already_wants_is_already_there(conn, users, fake):
@@ -438,3 +473,40 @@ def test_a_note_that_cannot_be_written_takes_the_whole_record_with_it(conn, user
     assert _add(conn).ok
     assert not conn.in_transaction
     assert conn.execute("SELECT COUNT(*) FROM download_notifications").fetchone()[0] == 0
+
+
+def _drop_the_indexer(conn):
+    conn.execute("DELETE FROM engine_indexers")
+    conn.commit()
+
+
+@pytest.mark.parametrize("seasons", [[3], [1, 3]])
+def test_seasons_added_while_nothing_can_search_say_so(conn, users, fake, seasons):
+    fake.add_title(SHOW, frozenset({1}))
+    _drop_the_indexer(conn)
+    result = _show(conn, SeasonPicks(search_seasons=seasons), user="guest")
+    assert result.ok and result.extra["setup"] in result.message
+
+
+def test_a_title_already_waiting_says_why_it_still_waits(conn, users, fake):
+    fake.add_title(FILM)
+    _drop_the_indexer(conn)
+    result = _add(conn, user="guest")
+    assert (result.status, result.extra["setup"] in result.message) == (409, True)
+
+
+def test_a_bring_back_says_why_it_cannot_be_searched_for(conn, users, fake):
+    fake.add_title(FILM)
+    fake.forget_files(FILM)
+    _drop_the_indexer(conn)
+    result = _again(conn, tmdb_id=FILM.tmdb_id)
+    assert result.ok and result.setup is not None and result.setup in result.message
+
+
+def test_a_missing_tmdb_key_does_not_hold_back_a_title_already_tracked(conn, users, fake):
+    fake.add_title(FILM)
+    fake.forget_files(FILM)
+    conn.execute("DELETE FROM settings WHERE key = 'tmdb_read_token'")
+    conn.commit()
+    result = _again(conn, tmdb_id=FILM.tmdb_id)
+    assert (result.ok, result.setup) == (True, None)

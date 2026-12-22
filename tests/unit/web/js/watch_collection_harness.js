@@ -255,6 +255,14 @@ const scenarios = {
     return { first, second, sent: p.posts.map((x) => [x.url, x.body]), rows: p.rows(), events: p.events, said: p.q('.coll-dialog__said').textContent, left: p.get() };
   },
 
+  async setup() {
+    const SAID = 'It can’t be searched for yet: an admin has to finish setting up downloads.';
+    const p = await asked();
+    await p.press(p.go());
+    for (let i = 0; i < p.posts.length; i++) await p.answer(i, { ok: true, setup: SAID, message: 'Asked for it. ' + SAID });
+    return { rows: p.rows(), said: p.q('.coll-dialog__said').textContent, events: p.events };
+  },
+
   async partial() {
     const p = await asked();
     await p.press(p.go());

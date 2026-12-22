@@ -116,30 +116,23 @@ NAMES = {
 }
 
 
-def test_names_pick_the_series_and_read_season_scoped_ones() -> None:
-    client, http = _client(NAMES)
-    names = {(n.title, n.season_number) for n in client.names(7001)}
-    assert names == {("Harbour Lights", None), ("The Harbour Lights", 2), ("HL", None)}
-    kwargs = http.get.call_args.kwargs
-    assert kwargs["params"] == {"origin": "tvdb", "seasonNumbers": 1, "defaultNames": 1}
-    assert kwargs["headers"]["User-Agent"] == f"mediaman/{__version__}"
-
-
-def test_all_names_reads_every_series_in_one_call() -> None:
+def test_all_names_reads_every_series_and_season_scoped_names_in_one_call() -> None:
     client, http = _client(NAMES)
     every = client.all_names()
     assert set(every) == {7001, 9}
+    assert {(n.title, n.season_number) for n in every[7001]} == {
+        ("Harbour Lights", None),
+        ("The Harbour Lights", 2),
+        ("HL", None),
+    }
     assert {(n.title, n.season_number) for n in every[9]} == {
         ("Other Show", None),
         ("Other Show Again", 0),
     }
-    assert every[7001] == client.names(7001)
-    assert http.get.call_count == 2
-
-
-def test_names_for_an_unknown_series_are_empty() -> None:
-    client, _ = _client({"result": "success", "data": {"9": ["Other Show"]}})
-    assert client.names(7001) == ()
+    kwargs = http.get.call_args.kwargs
+    assert kwargs["params"] == {"origin": "tvdb", "seasonNumbers": 1, "defaultNames": 1}
+    assert kwargs["headers"]["User-Agent"] == f"mediaman/{__version__}"
+    assert http.get.call_count == 1
 
 
 @pytest.mark.parametrize(
@@ -153,7 +146,7 @@ def test_names_for_an_unknown_series_are_empty() -> None:
 def test_a_names_failure_is_an_error_not_an_empty_list(answer: dict[str, Any]) -> None:
     client, _ = _client(answer)
     with pytest.raises(XemResponseError):
-        client.names(7001)
+        client.all_names()
 
 
 def test_failures_are_typed() -> None:

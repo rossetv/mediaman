@@ -225,3 +225,19 @@ def test_no_import_words_tell_the_person_to_run_it_again(out: dict[str, Any]) ->
     # Nor do the server's own words, which the command line shares.
     kept = out["ownWords"]["kept"]
     assert "Radarr stopped answering" in kept and "run it again" not in kept.lower()
+
+
+def test_the_last_page_names_what_is_missing_and_never_says_all_is_connected(
+    out: dict[str, Any],
+) -> None:
+    lede = out["doneLede"]
+    assert "Everything" not in lede["gaps"]["text"]
+    assert "indexer" in lede["gaps"]["text"] and "TMDB" in lede["gaps"]["text"]
+    assert lede["clientSetUpSince"]["text"] == lede["fine"]["text"] == "Everything is connected."
+
+
+def test_the_last_page_says_a_client_is_switched_off_and_not_that_none_is_set_up(
+    out: dict[str, Any],
+) -> None:
+    text = out["doneLede"]["switchedOff"]["text"]
+    assert "switched off" in text and "no download client" not in text
