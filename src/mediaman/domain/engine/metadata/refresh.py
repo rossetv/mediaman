@@ -257,6 +257,11 @@ def _due(
     return [(kind, title_id) for _, kind, title_id in found[:limit]]
 
 
+def awaits_xem(conn: sqlite3.Connection, series_id: int) -> bool:
+    """Whether the series' numbers wait for XEM to answer."""
+    return _recall(conn, f"{_XEM_AWAITED}{series_id}") is not None
+
+
 def _keys(conn: sqlite3.Connection, prefix: str) -> set[str]:
     rows = conn.execute("SELECT key FROM engine_meta WHERE key LIKE ?", (f"{prefix}%",))
     return {key for (key,) in rows}

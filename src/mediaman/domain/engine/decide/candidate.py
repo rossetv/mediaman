@@ -26,6 +26,8 @@ def build_candidate(
     episode_ids: tuple[int, ...] = ()
     if series is not None and not series.unparsed:
         episode_ids = _episode_ids(series, ctx.episodes, anime=ctx.series_type == "anime")
+        if series.seasons:
+            episode_ids = tuple(i for i in episode_ids if i not in ctx.awaiting_xem)
     return Candidate(
         item=item,
         indexer_priority=indexer_priority,

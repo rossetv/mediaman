@@ -6,6 +6,9 @@ from datetime import datetime, timedelta
 
 import pytest
 
+from mediaman.domain.engine.decide.candidate import build_candidate
+from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.metadata.anime_lists import AnimeEntry, AnimeLookup
 from mediaman.domain.engine.metadata.refresh import (
@@ -30,6 +33,7 @@ from mediaman.domain.engine.metadata.types import (
     SeriesInfo,
 )
 from mediaman.domain.engine.metadata.xem import XemError
+from mediaman.domain.engine.search.context import load_context
 
 NOW = datetime.fromisoformat("2026-03-01T12:00:00+00:00")
 LONG_AGO = "2025-01-01T00:00:00+00:00"
@@ -242,6 +246,55 @@ def test_an_anime_xem_had_nothing_for_is_numbered_from_the_other_sources_while_i
     )
     refresh_title(conn, "series", series, NOW + timedelta(days=1), sources)
     assert [r["absolute_number"] for r in store.list_episodes(conn, series)] == [1, 2, 3, 4]
+
+
+def _taken(conn, series_id, name):
+    """The (season, episode) places a release of this name is read as holding."""
+    item = NewznabItem(
+        title=name, guid=name, link="https://indexer.example.invalid/get", size=None,
+        pubdate=None, indexer_id=1, categories=(), grabs=None, tvdbid=None, imdbid=None,
+        tmdbid=None, tvmazeid=None,
+    )  # fmt: skip
+    places = {
+        r["id"]: (r["season_number"], r["episode_number"])
+        for r in store.list_episodes(conn, series_id)
+    }
+    ctx = load_context(conn, Unit("tv", series_id), NOW)
+    return [places[i] for i in build_candidate(item, ctx).episode_ids]
+
+
+def test_while_xem_is_down_only_the_first_season_is_taken_by_season_and_episode(conn):
+    profile = conn.execute("SELECT id FROM engine_quality_profiles WHERE kind = 'tv'").fetchone()
+    series = _series(conn, series_type="anime", tvdb_id=9, profile_id=profile["id"])
+    tmdb = FakeTmdb(conn)
+    seasons = tuple(
+        SeasonInfo(s, (EpisodeInfo(s, 1, tmdb_episode_id=10 + s, air_date_utc="2020-01-01"),))
+        for s in (0, 1, 2)
+    )
+    tmdb.infos[1] = SeriesInfo(tmdb_id=1, title="Example Show", seasons=seasons)
+    xem = FakeXem(error=XemError("down"))
+    sources = _sources(conn, tmdb=tmdb, xem=xem)
+    refresh_title(conn, "series", series, NOW, sources)
+
+    assert _taken(conn, series, "Example.Show.S01E01.1080p.WEB-DL-GRP") == [(1, 1)]
+    assert _taken(conn, series, "Example.Show.S02E01.1080p.WEB-DL-GRP") == []
+    assert _taken(conn, series, "Example.Show.S00E01.1080p.WEB-DL-GRP") == []
+    assert _taken(conn, series, "Example.Show.S02.1080p.WEB-DL-GRP") == []
+
+    xem.error = None
+    refresh_title(conn, "series", series, NOW + timedelta(hours=1), sources)
+    assert _taken(conn, series, "Example.Show.S02E01.1080p.WEB-DL-GRP") == [(2, 1)]
+
+
+def test_a_frozen_anime_takes_its_stored_episodes_as_before_while_xem_is_down(conn):
+    profile = conn.execute("SELECT id FROM engine_quality_profiles WHERE kind = 'tv'").fetchone()
+    series = _series(
+        conn, series_type="anime", tvdb_id=9, numbering_source="frozen", profile_id=profile["id"]
+    )
+    store.add_season(conn, series, 2, True)
+    store.add_episode(conn, series, 2, 1, tmdb_episode_id=12, title="Part 1")
+    refresh_title(conn, "series", series, NOW, _sources(conn, xem=FakeXem(error=XemError("down"))))
+    assert _taken(conn, series, "Example.Show.S02E01.1080p.WEB-DL-GRP") == [(2, 1)]
 
 
 @pytest.mark.parametrize("known_to_xem", [True, False])
