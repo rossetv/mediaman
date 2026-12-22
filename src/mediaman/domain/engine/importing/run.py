@@ -98,6 +98,7 @@ from mediaman.domain.engine.importing.transfer import (
     Failure,
     Outcome,
     same_content,
+    sync_placed,
     transfer,
 )
 from mediaman.domain.engine.library import namesakes, store
@@ -132,6 +133,10 @@ SWEEP_DAYS = 14
 NOT_UNPACKED = "NZBGet did not unpack this download"
 #: How the reason starts of a grab held because its download's folder could not be read.
 CANNOT_READ = "the download cannot be read"
+#: How the reason starts of a grab whose download is not where the client said.
+NOT_AT = "the download is not at "
+#: Why a grab is held while the disk of its download cannot be seen; shown to people as it is.
+DISK_AWAY = "The disk with the download isn’t connected. It’s added by itself once the disk is back"
 #: How the reason starts of a failed download held so a person sees the video in its folder.
 NOT_PLACED = "mediaman couldn’t place the video in this download"
 
@@ -296,6 +301,58 @@ def _mounted(root: str) -> bool:
 def _has_content(root: str) -> bool:
     with os.scandir(root) as entries:
         return any(not entry.name.startswith(".mediaman-") for entry in entries)
+
+
+def disk_away(path: str) -> bool:
+    """Whether the disk of the download's folder or file at *path* cannot be seen, so that what
+    is not found there may be again. In a library's incoming folder that is a library that is
+    not mounted; elsewhere a folder around it that cannot be read."""
+    parts = Path(path).parts
+    if cleanup.INCOMING in parts:
+        return not _mounted(str(Path(*parts[: parts.index(cleanup.INCOMING)])))
+    try:
+        with os.scandir(os.path.dirname(path)):
+            return False
+    except OSError:
+        return True
+
+
+def unreadable_reason(path: str, exc: Exception) -> str:
+    """Why a grab is held whose download at *path* could not be read, failing with *exc*."""
+    return DISK_AWAY if disk_away(path) else f"{CANNOT_READ}: {exc}"
+
+
+def disk_look(conn: sqlite3.Connection, tracking_id: str) -> Callable[[str], str]:
+    """A look at the disks of a download held for one of them, given its folder: "" when all
+    its import needs is there, else the reason it is not. The database is read now; the look
+    reads only the disks, so it may run on another thread. Raises OSError."""
+    grab = find_grab(conn, _tracking(tracking_id))
+    title = None if grab is None else _title(conn, grab)
+    steps = [] if grab is None else _steps(conn, grab.grab_id)
+    latest = {s["source_path"]: s for s in steps if s["target_path"]}
+    left = [s for s in latest.values() if s["step"] not in _RECORDED]
+
+    def look(folder: str) -> str:
+        if disk_away(folder):
+            return DISK_AWAY
+        if title is not None and not _mounted(title.root):
+            return f"the root folder {title.root} is not mounted"
+        for step in left:
+            # A step a crash cut short may have its file at the target already.
+            moved = step["step"] != state.IMPORT_FAILED and _plain_file(step["target_path"])
+            if not (moved or os.path.lexists(step["source_path"])):
+                return f"{Failure.SOURCE_VANISHED}: {step['source_path']}"
+        if left:
+            return ""
+        try:
+            with os.scandir(folder) as entries:
+                return "" if any(entries) else f"{NOT_AT}{folder}"
+        except FileNotFoundError:
+            return f"{NOT_AT}{folder}"
+        except NotADirectoryError:
+            return ""  # the download is one file
+
+    return look
 
 
 def mark_root(root: str) -> bool:
@@ -857,11 +914,15 @@ class Importer:
         except FileNotFoundError:
             if planned:
                 return ()
-            raise _Hold(f"the download is not at {local_path}") from None
+            gone = f"{NOT_AT}{local_path}"
+            raise _Hold(DISK_AWAY if disk_away(local_path) else gone) from None
         except UnsafeJobPath as exc:
             raise _NothingToImport(str(exc), ()) from None
         except (JobTooLarge, OSError) as exc:
-            raise _Hold(f"{CANNOT_READ}: {exc}") from None
+            raise _Hold(unreadable_reason(local_path, exc)) from None
+        # Under an empty mount point the client may have made the folder again, with nothing.
+        if not (files or discs or planned) and disk_away(local_path):
+            raise _Hold(DISK_AWAY)
         selection = select_files(
             files, grab, read=self._read, elsewhere=self._elsewhere(conn, grab)
         )
@@ -1179,7 +1240,9 @@ class Importer:
                 # A rename a crash cut short of its step: the file is at the target already.
                 vanished = outcome.failure is Failure.SOURCE_VANISHED
                 if not (vanished and _plain_file(target) and not _old_file_at(target, aside)):
-                    raise _Hold(f"{outcome.failure}: {outcome.detail}", fail=True)
+                    away = not os.path.lexists(src) and disk_away(src)
+                    fault = DISK_AWAY if away else f"{outcome.failure}: {outcome.detail}"
+                    raise _Hold(fault, fail=True)
             current = self._advance(conn, step_id, "verified")
         if current == "verified":
             if cancelled:
@@ -1304,6 +1367,12 @@ class Importer:
                 _move_sidecars(target, aside)
             elif not (aside or others):
                 _move_sidecars(path, target)
+            try:
+                # A power cut must not find the old file gone and the new one not written.
+                sync_placed(target)
+            except OSError as exc:
+                logger.warning("old file %s kept for now, the new one is not synced: %s", path, exc)
+                return False
         try:
             done = self._delete(
                 [{"path": path, "size": row["size_bytes"]}],

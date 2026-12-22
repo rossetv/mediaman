@@ -35,6 +35,8 @@ _CHUNK = 8 << 20
 _FLUSH = 64 << 20
 # How much of each end of a file the check reads.
 _SAMPLE = 4 << 20
+# What a mount with no sync, or a file we may not open, answers.
+_CANNOT_SYNC = (errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EACCES, errno.EPERM)
 
 Progress = Callable[[int, int], None]
 
@@ -131,6 +133,25 @@ def outcome_of_error(exc: OSError, src: str) -> Failed:
             return Failed(Failure.SOURCE_VANISHED, str(exc))
         return Failed(Failure.TARGET_FOLDER_MISSING, str(exc))
     return Failed(Failure.IO_ERROR, str(exc))
+
+
+def sync_placed(path: str) -> None:
+    """Sync the file at *path*, which a rename leaves as unsynced as its writer did, and its
+    folder's entry. Raises OSError when the disk does not take the file's bytes. A file that
+    is not there has nothing to sync, and a mount that cannot sync it is only logged."""
+    try:
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        if exc.errno not in _CANNOT_SYNC:
+            raise
+        logger.warning("could not sync file %s: %s", path, exc)
+    _sync_folder(os.path.dirname(path))
 
 
 def same_content(a: str, b: str) -> bool:

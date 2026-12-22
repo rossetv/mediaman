@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import errno
 import shutil
 import threading
 from concurrent.futures import Future
 from dataclasses import replace
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -34,8 +36,10 @@ from mediaman.domain.engine.importing.run import (
 )
 from mediaman.domain.engine.importing.sample import NotAVideo
 from mediaman.domain.engine.importing.select import Left, Reason, VideoFile
+from mediaman.domain.engine.importing.transfer import transfer
 from mediaman.domain.engine.importing.watcher import Watcher
 from mediaman.domain.engine.library import store, wanted
+from mediaman.domain.engine.reasons import plain_reason
 
 START = datetime(2026, 1, 1, 12, 0, tzinfo=UTC).timestamp()
 NOW = datetime.fromtimestamp(START, UTC).isoformat()
@@ -2236,3 +2240,286 @@ def test_the_record_of_kept_folders_keeps_what_an_earlier_process_wrote(
     client.down = False
     w.poll()
     assert set(kept_folders(conn)) == {str(earlier), str(away), str(lib[1])}
+
+
+# --- a disk that is away ------------------------------------------------------------
+
+
+def _unplugged(monkeypatch, folder):
+    """Make looking at *folder* fail as on a mount that dropped, until the returned call."""
+    real = Path.is_dir
+    bad = {folder}
+
+    def is_dir(path, **kw):
+        if path in bad:
+            raise OSError(errno.EIO, "Input/output error", str(path))
+        return real(path, **kw)
+
+    monkeypatch.setattr(Path, "is_dir", is_dir)
+    return bad.clear
+
+
+class _Films:
+    """A movie library with finished downloads in it, watched by a real importer."""
+
+    def __init__(self, conn, tmp_path, client, **importer):
+        self.conn, self.client = conn, client
+        self.root, self.away = tmp_path / "films", tmp_path / "unplugged"
+        (self.root / "Other Film (2001)").mkdir(parents=True)
+        self.root_id = store.add_root_folder(conn, "movie", str(self.root), NOW)
+        self.searched: list[object] = []
+        self.imports = 0
+        self.importer = Importer(
+            lambda: conn, clock=lambda: NOW, read=lambda _p: 6000.0,
+            next_release=self.searched.append, **importer,
+        )  # fmt: skip
+        self.clock = [START]
+        client.categories = lambda: [
+            ClientCategory("mm-movies", "/films/.mediaman-incoming/mm-movies")
+        ]
+        self.watcher = self.restart()
+
+    def restart(self):
+        return Watcher(
+            lambda: self.conn, lambda: self.client, PathMapper([("/films", str(self.root))]),
+            self.hand_over, clock=lambda: self.clock[0],
+        )  # fmt: skip
+
+    def hand_over(self, job, local_path):
+        self.imports += 1
+        future: Future[ImportResult] = Future()
+        future.set_result(self.importer.import_job(job, local_path))
+        return future
+
+    def download(self):
+        folder = self.root / ".mediaman-incoming" / "mm-movies" / "Film.2020"
+        folder.mkdir(parents=True)
+        (folder / "Film.2020.mkv").write_bytes(b"the film")
+        movie = store.add_movie(
+            self.conn, tmdb_id=5, title="Film", year=2020, now=NOW,
+            root_folder_id=self.root_id, path="Film (2020)",
+        )  # fmt: skip
+        self.gid = state.begin_grab(
+            self.conn, tracking_id="trk-f", kind="movie", title_id=movie,
+            release_title="Film.2020", origin="press", now=NOW, movie_id=movie,
+        )  # fmt: skip
+        _at(self.conn, self.gid, "downloading")
+        self.client.finished = [
+            _done("/films/.mediaman-incoming/mm-movies/Film.2020", tracking="trk-f",
+                  category="mm-movies")
+        ]  # fmt: skip
+        self.client.remove = lambda job: self.client.finished.remove(job)
+        return folder
+
+    def unplug(self):
+        self.root.rename(self.away)
+
+    def plug(self):
+        shutil.rmtree(self.root, ignore_errors=True)
+        self.away.rename(self.root)
+
+    def rounds(self, count=2, after=watcher.HISTORY_SECONDS):
+        for _ in range(count):
+            self.clock[0] += after
+            self.watcher.poll()
+
+    def why(self):
+        return plain_reason(state.get_grab(self.conn, self.gid)["last_error"])
+
+    def placed(self):
+        return any((self.root / "Film (2020)").glob("*.mkv"))
+
+    def blocked(self):
+        return self.conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0]
+
+
+@pytest.fixture
+def films(conn, tmp_path, client):
+    return _Films(conn, tmp_path, client)
+
+
+@pytest.mark.parametrize("left_behind", ["nothing", "an empty folder under the mount point"])
+def test_a_download_finished_while_its_disk_was_away_is_imported_once_it_is_back(
+    conn, films, left_behind
+):
+    folder = films.download()
+    films.unplug()
+    if left_behind != "nothing":
+        folder.mkdir(parents=True)
+    films.rounds()
+    assert _state(conn, films.gid) == "held" and "disk" in films.why()
+    assert "connected" in films.why() and films.blocked() == 0
+    films.plug()
+    films.rounds()
+    assert _state(conn, films.gid) == "imported" and films.placed()
+    assert films.blocked() == 0 and films.searched == []
+
+
+def test_a_download_gone_from_a_disk_that_is_back_reads_as_gone_and_is_left_to_a_person(
+    conn, films
+):
+    folder = films.download()
+    films.unplug()
+    films.rounds()
+    shutil.rmtree(films.away / folder.relative_to(films.root))
+    films.plug()
+    films.rounds(3)
+    assert _state(conn, films.gid) == "held" and films.imports == 1
+    assert films.why() == "The downloaded files aren’t where NZBGet said"
+
+
+def test_a_download_whose_disk_is_back_is_imported_though_the_client_lists_it_no_more(conn, films):
+    films.download()
+    films.unplug()
+    films.rounds()
+    films.client.finished, films.client.queued = [], [_job(tracking="someone-elses")]
+    films.plug()
+    films.watcher = films.restart()
+    films.rounds()
+    assert _state(conn, films.gid) == "imported" and films.placed()
+
+
+@pytest.mark.parametrize("what", ["the disk drops", "the file is deleted"])
+def test_an_import_that_loses_its_file_goes_on_only_when_it_was_the_disk_that_went(
+    conn, tmp_path, client, what
+):
+    fail = [True]
+
+    def move(src, dest, **kw):
+        if fail.pop() if fail else False:
+            films.unplug() if what == "the disk drops" else Path(src).unlink()
+        return transfer(src, dest, **kw)
+
+    films = _Films(conn, tmp_path, client, move=move)
+    films.download()
+    films.rounds(1)
+    assert _state(conn, films.gid) == "held"
+    if what == "the disk drops":
+        films.plug()
+    films.rounds(3)
+    if what == "the disk drops":
+        assert _state(conn, films.gid) == "imported" and films.placed()
+    else:
+        assert films.imports == 1 and films.why() == "The downloaded file disappeared"
+
+
+def test_a_disk_that_keeps_failing_the_import_is_tried_less_and_less_often(
+    conn, lib, client, imports, make
+):
+    reason = "the download cannot be read: [Errno 5] Input/output error"
+    gid = _ended_grab(
+        conn, "trk-bad", 11, "completed", "importing", "held", error=reason, our_fault=True
+    )
+    (lib[0] / "Another Film").mkdir()  # a library with something in it is mounted
+    client.finished = [_done(tracking="trk-bad")]
+    w = make()
+    for _ in range(8):
+        w.poll()
+        if imports.futures and not imports.futures[-1].done():
+            imports.futures[-1].set_result(ImportResult(Result.HELD, gid, reason))
+        w.clock[0] += 1
+    # The start's own try, one at once, and one after the first wait.
+    assert len(imports.calls) == 3
+
+
+# --- one bad folder or download ----------------------------------------------------
+
+
+def _two_lost(conn, lib, client, make):
+    """Two downloading grabs whose jobs the client lost, each with its finished folder."""
+    bad, good = _grab(conn, "trk-bad"), _ended_grab(conn, "trk-good", 11, "queued")
+    conn.execute("UPDATE engine_grabs SET release_title = 'Bad' WHERE id = ?", (bad,))
+    conn.commit()
+    _at(conn, bad, "downloading")
+    state.set_grab_state(conn, good, "downloading", NOW)
+    (lib[0] / "Another Film").mkdir()  # a library with something in it is mounted
+    for name in ("Bad", "trk-good"):
+        _movie_job_folder(lib, name)
+    client.queued = [_job(tracking="someone-elses")]
+    w = make()
+    w.poll()
+    w.clock[0] += watcher.VANISHED_SECONDS
+    return w, bad, good
+
+
+def test_a_download_folder_that_cannot_be_read_is_shown_and_stops_no_other(
+    conn, lib, client, imports, make, monkeypatch
+):
+    w, bad, good = _two_lost(conn, lib, client, make)
+    readable = _unplugged(monkeypatch, lib[1].parent.parent / "mm-movies" / "Bad")
+    w.poll()
+    assert [job.tracking_id for job, _ in imports.calls] == ["trk-good"]
+    assert failures.held_problems(conn) == (
+        "Bad is held: mediaman can’t read the download’s folder",
+    )
+    readable()
+    w.clock[0] += watcher.HISTORY_SECONDS
+    w.poll()
+    assert [job.tracking_id for job, _ in imports.calls] == ["trk-good", "trk-bad"]
+
+
+def test_a_folder_that_reads_again_without_the_download_says_the_files_are_gone(
+    conn, lib, client, make, monkeypatch
+):
+    w, bad, _good = _two_lost(conn, lib, client, make)
+    folder = lib[1].parent.parent / "mm-movies" / "Bad"
+    readable = _unplugged(monkeypatch, folder)
+    w.poll()
+    readable()
+    shutil.rmtree(folder)
+    w.clock[0] += watcher.HISTORY_SECONDS
+    w.poll()
+    why = plain_reason(state.get_grab(conn, bad)["last_error"])
+    assert why == "The downloaded files aren’t where NZBGet said"
+
+
+def test_the_first_round_goes_on_past_a_folder_that_cannot_be_read(
+    conn, lib, client, imports, make, monkeypatch
+):
+    for tmdb_id, tracking in ((11, "trk-bad"), (12, "trk-good")):
+        _ended_grab(conn, tracking, tmdb_id, "completed", "importing", "imported")
+        _movie_job_folder(lib, tracking)
+    _unplugged(monkeypatch, lib[1].parent.parent / "mm-movies" / "trk-bad")
+    make().poll()
+    assert [job.tracking_id for job, _ in imports.calls] == ["trk-good"]
+
+
+def test_one_download_that_breaks_the_round_stops_no_other(conn, client, make, caplog):
+    for tmdb_id, tracking in ((11, "trk-bad"), (12, "trk-good")):
+        _ended_grab(conn, tracking, tmdb_id, "queued", "downloading")
+    client.finished = [_done(tracking="trk-bad"), _done(tracking="trk-good")]
+    handed: list[str] = []
+
+    def hand_over(job, _local):
+        if job.tracking_id == "trk-bad":
+            raise RuntimeError("boom")
+        handed.append(job.tracking_id)
+        return Future()
+
+    make(hand_over=hand_over).poll()
+    assert handed == ["trk-good"] and "trk-bad" in caplog.text
+
+
+def test_one_cancelled_download_that_breaks_its_removal_stops_no_other(conn, client, make):
+    for tmdb_id, tracking in ((11, "trk-bad"), (12, "trk-good")):
+        _ended_grab(conn, tracking, tmdb_id, "queued", "cancelled")
+    conn.execute("UPDATE engine_grabs SET state_since = ?", (NOW,))
+    conn.commit()
+    client.queued = [_job("trk-bad", client_id="1"), _job("trk-good", client_id="2")]
+
+    def remove(job):
+        if job.tracking_id == "trk-bad":
+            raise RuntimeError("boom")
+        client.removed.append(job)
+
+    client.remove = remove
+    make().poll()
+    assert [job.tracking_id for job in client.removed] == ["trk-good"]
+
+
+def test_an_unreadable_incoming_folder_never_stops_the_round_for_one_held_for_room(
+    conn, lib, client, imports, make, monkeypatch
+):
+    _held_for_room(conn, lib)
+    _unplugged(monkeypatch, lib[1].parent)
+    make().poll()

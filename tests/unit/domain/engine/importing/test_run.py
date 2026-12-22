@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import shutil
@@ -2320,3 +2321,38 @@ def test_only_a_finished_grab_with_no_step_open_is_a_look_through_its_folder(con
     assert not importer.is_look_over("trk-1")
     importer.import_job(_job(), str(job))
     assert importer.is_look_over("trk-1")
+
+
+@pytest.mark.parametrize("disk", ["sound", "failing"])
+def test_the_old_file_goes_only_once_the_new_one_and_its_folder_are_on_the_disk(
+    conn, film, monkeypatch, disk
+):
+    gid, _movie, _old_id, old, job = film
+    new = (job / f"{FILM}.mkv").stat().st_ino
+    synced: set[int] = set()
+    real = os.fsync
+
+    def fsync(fd):
+        inode = os.fstat(fd).st_ino
+        if disk == "failing" and inode == new:
+            raise OSError(errno.EIO, "Input/output error")
+        real(fd)
+        synced.add(inode)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    at_delete: list[set[int]] = []
+
+    def delete(items, **kw):
+        at_delete.append(set(synced))
+        return delete_tracked_files(items, **kw)
+
+    result = _importer(conn, delete=delete).import_job(_job(), str(job))
+    assert result.result is Result.IMPORTED
+    if disk == "sound":
+        assert {new, old.parent.stat().st_ino} <= at_delete[0] and not result.old_files_waiting
+    else:
+        assert at_delete == [] and result.old_files_waiting
+        assert Path(aside_path(str(old))).read_bytes() == b"old film"
+        monkeypatch.setattr(os, "fsync", real)
+        _importer(conn, delete=delete).resume(gid)
+        assert len(at_delete) == 1 and not Path(aside_path(str(old))).exists()
