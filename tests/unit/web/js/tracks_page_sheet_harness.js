@@ -26,7 +26,7 @@ function load() {
   // The language panel's first view: a close button and a language to pick.
   MM.languages = {
     create: (c) => ({ key: c.key, opened() {}, closed() {},
-      kindView: () => ({ el: build(doc, ['div', {}, ['button', { 'data-av-close': '' }], ['div', {}, ['button', { class: 'player-av-row', role: 'radio', 'aria-checked': 'false', 'data-subtitle': '7' }]]]) }) }),
+      pageView: () => ({ el: build(doc, ['div', {}, ['button', { 'data-av-close': '' }], ['div', {}, ['button', { class: 'player-av-row', role: 'radio', 'aria-checked': 'false', 'data-subtitle': '7' }]]]) }) }),
   };
   const host = doc.body.appendChild(doc.createElement('div'));
   const trigger = host.appendChild(doc.createElement('button'));

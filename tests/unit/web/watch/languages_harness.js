@@ -61,7 +61,138 @@ function listOnly(p) {
 
 const LANGS = { languages: [{ code: 'fr', name: 'French', native: 'Français' }], copies: [] };
 
+/* The chooser's views over a title's page, which pushes and pops them as tracks.js does, with a
+   scripted server and a clock stepped by hand. *answers* gives the server's for each path it asks. */
+const HOUSE = {
+  languages: [['en', 'English'], ['es', 'Spanish'], ['pt', 'Portuguese'], ['pl', 'Polish'], ['fr', 'French'], ['de', 'German']]
+    .map(([code, name]) => ({ code, name, native: name })),
+  household_audio: ['en', 'pt', 'de'], household_subtitles: ['es'], recent: ['pl'], subtitle_default: null,
+  have: { languages: ['en', 'fr'] }, copies: [], season: null,
+};
+
+function titlePage({ info = HOUSE, found = {}, asked = {} } = {}) {
+  const doc = makeDocument();
+  const host = doc.body.appendChild(doc.createElement('div'));
+  let clock = 1000000;
+  const ctx = {
+    document: doc, Promise, Array, Object, String, Math, Date: { now: () => clock }, encodeURIComponent,
+    setTimeout: () => 0, clearTimeout: () => {}, requestAnimationFrame: () => 0,
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(JS, 'core/dom.js'), 'utf8'), ctx);
+  const sent = [];
+  const searched = [];
+  const answer = (from, url) => {
+    const one = Object.keys(from).find((part) => url.includes(part));
+    return one ? from[one] : null;
+  };
+  ctx.MM.api = {
+    get(url) {
+      searched.push(url);
+      return Promise.resolve(answer(found, url) || info);
+    },
+    post(url, body) { sent.push([url.split('/').pop(), { ...body }]); return Promise.resolve(answer(asked, url)); },
+    messageOf: (err, fallback) => fallback,
+  };
+  ctx.MM.tracks = { fadeEnds() {}, langWords: (c) => c, nameIn: (c) => c };
+  vm.runInContext(fs.readFileSync(path.join(JS, 'watch/languages.js'), 'utf8'), ctx);
+  const stack = [];
+  let changed = 0;
+  const show = () => { host.textContent = ''; host.appendChild(stack[stack.length - 1].el); };
+  const langs = ctx.MM.languages.create({
+    key: '42',
+    state: () => ({ audio_tracks: [{ language: 'en' }, { language: 'fr' }], subtitle_tracks: [{ language: 'en', id: '1' }] }),
+    push: (v) => { stack.push(v); show(); },
+    back: () => { stack.pop(); const v = stack[stack.length - 1]; stack[stack.length - 1] = v.remake ? v.remake() : v; show(); },
+    settle: (fn) => fn(), fit() {}, isOpen: () => true, busy: () => false, home() {}, close() {},
+    changed: () => { changed++; },
+  });
+  const p = {
+    host, sent, searched,
+    changes: () => changed,
+    wait: () => { clock += 1000; },
+    open: async () => { stack.push(langs.pageView()); show(); await settle(); },
+    button: (code, part) => host.querySelector(`.lp-row[data-lang="${code}"] .lp-got[data-part="${part}"]`),
+    rows: () => host.querySelectorAll('.lp-row').map((r) => [
+      r.getAttribute('data-lang'), ...r.querySelectorAll('.lp-got').map((b) => b.getAttribute('data-is')),
+    ]),
+    said: (code) => host.querySelector(`.lp-row[data-lang="${code}"] .lp-row-words`).textContent,
+    text: (sel) => host.querySelectorAll(sel).map((n) => n.textContent),
+  };
+  return p;
+}
+
+const COPIES = [
+  { languages: ['pl', 'en'], quality: 'HD 1080p', size_bytes: 4e9, age_days: 3, season_pack: false, loses: ['fr'] },
+  { languages: ['pl'], quality: '4K', size_bytes: 2e10, age_days: 40, season_pack: false, loses: ['en', 'fr'] },
+];
+
 const scenarios = {
+  /* Over a title's page: the rows, and another language found by its first letters. */
+  async pageRows() {
+    const p = titlePage();
+    await p.open();
+    const rows = p.rows();
+    const rest = p.text('.lp-other .lp-row-say');
+    press(p.host.querySelector('.lp-other'));
+    const input = p.host.querySelector('.lp-input');
+    input.value = 'ger';
+    input.listeners.input.forEach((fn) => fn({}));
+    return { rows, rest, found: p.rows() };
+  },
+
+  /* The best copy offered alone, then a press for it: too soon, then twice. */
+  async pageAudio(pick) {
+    const p = titlePage({ found: { '/audio?': { found: COPIES } }, asked: { '/audio': { copies: [{ id: 7, language: 'pl', status: 'waiting' }] } } });
+    await p.open();
+    press(p.button('pl', 'audio'));
+    await settle();
+    const before = {
+      offered: p.text('.lp-offer-top'), says: p.text('.lp-note'), others: p.text('.lp-show'),
+      listed: p.host.querySelectorAll('.lp-opt').length,
+    };
+    const yes = () => p.host.querySelector('.lp-wide');
+    press(yes());
+    const tooSoon = p.sent.length;
+    if (pick) {
+      press(p.host.querySelector('.lp-show'));
+      press(p.host.querySelectorAll('.lp-opt')[1]);
+      before.after = p.text('.lp-note');
+    }
+    p.wait();
+    const button = yes();
+    press(button);
+    press(button);
+    await settle();
+    return { before, tooSoon, sent: p.sent, rows: p.rows(), said: p.said('pl') };
+  },
+
+  /* Subtitles added at the press, twice over, then another of those found. */
+  async pageSubtitles() {
+    const found = [{ file: 'a.srt', provider: 'Example Subs' }, { file: 'b.srt', provider: 'Example Subs' }];
+    const p = titlePage({ found: { '/subtitles?': { found } }, asked: { '/subtitles': { subtitle: '99' } } });
+    await p.open();
+    const button = p.button('pl', 'subs');
+    press(button);
+    press(button);
+    await settle();
+    const added = { said: p.said('pl'), row: p.rows().find((r) => r[0] === 'pl'), changes: p.changes(), sent: p.sent.slice() };
+    press(p.host.querySelectorAll('.lp-link').find((b) => !b.hidden));
+    press(p.host.querySelectorAll('.lp-opt')[1]);
+    await settle();
+    return { added, sent: p.sent, searches: p.searched.filter((u) => u.includes('/subtitles?')).length };
+  },
+
+  /* None found: nothing is added, and the press is there to try again. */
+  async pageNoSubtitles() {
+    const p = titlePage({ found: { '/subtitles?': { found: [] } } });
+    await p.open();
+    press(p.button('pl', 'subs'));
+    await settle();
+    return { said: p.said('pl'), row: p.rows().find((r) => r[0] === 'pl'), sent: p.sent };
+  },
+
   /* The list fails, then fails again after each Try again, then loads. */
   async tryAgain() {
     const p = page(['down', 'down', 'down', LANGS]);
@@ -117,4 +248,4 @@ const scenarios = {
   },
 };
 
-scenarios[process.argv[2]]().then((out) => process.stdout.write(JSON.stringify(out)));
+scenarios[process.argv[2]](process.argv[3]).then((out) => process.stdout.write(JSON.stringify(out)));

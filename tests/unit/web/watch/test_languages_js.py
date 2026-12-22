@@ -1,4 +1,5 @@
-"""watch/languages.js under node: the language list's failure and a copy's time left."""
+"""watch/languages.js under node: the player's language list and copies, and the languages over a
+title's page."""
 
 from __future__ import annotations
 
@@ -10,8 +11,8 @@ from tests.helpers.node_batch import run_node
 HARNESS = Path(__file__).parent / "languages_harness.js"
 
 
-def _run(scenario: str):
-    result = run_node(HARNESS, scenario, timeout=60)
+def _run(*scenario: str):
+    result = run_node(HARNESS, *scenario, timeout=60)
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)
 
@@ -49,3 +50,49 @@ def test_a_failed_copy_search_says_mediaman_did_not_answer_or_the_servers_words(
     out = _run("searchFails")
     assert out["silent"][0] == "mediaman didn’t answer"
     assert out["told"][1] == "Not ready yet."
+
+
+def test_over_a_title_three_languages_show_and_any_other_is_found_by_its_first_letters() -> None:
+    out = _run("pageRows")
+    # The household's two commonest, then this person's own: audio and subtitles, here or a press.
+    assert out["rows"] == [
+        ["en", "here", "here"],
+        ["es", "get", "get"],
+        ["pl", "get", "get"],
+    ]
+    # A language the title has and no row shows is named.
+    assert out["rest"] == ["French is here too"]
+    assert out["found"] == [["de", "get", "get"]]
+
+
+def test_the_best_copy_says_what_it_loses_and_one_meant_press_asks_for_it_once() -> None:
+    out = _run("pageAudio")
+    assert "French audio will be lost." in out["before"]["says"][0]
+    assert out["before"]["others"] == ["Show 1 other copy"]
+    assert out["before"]["listed"] == 0
+    # A press as the answer comes is not a yes; a double press asks once.
+    assert out["tooSoon"] == 0
+    assert out["sent"] == [["audio", {"language": "pl", "scope": "movie", "index": 0}]]
+    assert out["rows"][2] == ["pl", "wait", "get"]
+
+
+def test_another_copy_picked_from_the_others_says_its_own_loss_and_is_the_one_asked() -> None:
+    out = _run("pageAudio", "pick")
+    assert "English and French audio will be lost." in out["before"]["after"][0]
+    assert [body["index"] for _, body in out["sent"]] == [1]
+
+
+def test_subtitles_are_added_once_at_the_press_and_another_match_can_be_taken() -> None:
+    out = _run("pageSubtitles")
+    assert out["added"]["sent"] == [["subtitles", {"language": "pl", "index": 0}]]
+    assert out["added"]["row"] == ["pl", "get", "here"]
+    assert out["added"]["changes"] == 1
+    assert [body["index"] for _, body in out["sent"]] == [0, 1]
+    assert out["searches"] == 1
+
+
+def test_a_language_with_no_subtitles_found_adds_nothing_and_keeps_its_press() -> None:
+    out = _run("pageNoSubtitles")
+    assert out["said"] == "No subtitles found right now"
+    assert out["row"] == ["pl", "get", "get"]
+    assert out["sent"] == []

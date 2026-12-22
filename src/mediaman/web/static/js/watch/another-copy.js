@@ -10,9 +10,14 @@
  *                                  (the card is here because a play failed: a swap that is done already
  *                                  is the last copy, which did not play either, and is offered again)
  *   MM.anotherCopy.follow(key, on, o)  the same with no card: on(said) is called as the swap changes,
- *                                  said being say()'s; o.reason and o.failed as above. Returns {press(), close()}
- *   MM.anotherCopy.say(data, why)  what is said of the server's answer: {name, kind, title, line, note},
- *                                  and `at`, `done`, `label`, as the kind has them
+ *                                  said being say()'s; o.reason and o.failed as above, o.poor and
+ *                                  o.admin as for say(). Returns {press(), close()}
+ *   MM.anotherCopy.say(data, why, o)  what is said of the server's answer: {name, kind, title, line,
+ *                                  note}, and `at`, `done`, `label`, as the kind has them. With o.poor
+ *                                  the file plays but looks or sounds poor: the words say so (for an
+ *                                  admin where o.admin), with `short` for a row, `steps` for a run and
+ *                                  `again` where a done swap may be asked for once more
+ *   MM.anotherCopy.steps(at, words)   the list of a run's steps, the one under way marked
  *
  * Requires: core/api.js, core/dom.js.
  */
@@ -49,10 +54,25 @@
   var NOT_EITHER = 'The new copy didn’t play here either.';
   var START_FAILED = 'Couldn’t start it. Nothing changed. Try again in a moment.';
 
+  /* Where the file plays, but poorly. */
+  var POOR = {
+    line: 'If it stops, stutters, or looks or sounds wrong, mediaman can get a different copy.',
+    note: 'The one here stays until the new one is in.',
+    steps: ['Look for a copy', 'Download it', 'Swap it in'],
+    rows: ['Looking for another copy…', 'Another copy is coming', 'Swapping it in'],
+    leave: 'You can close this. The one here plays on until the new one is in.',
+    twice: 'It has been replaced twice, which is the most it does by itself. ',
+  };
+
   /* What is said of the server's answer *data*, whatever draws it: {name, kind, title, line,
      note}, with `at` (the step under way) for a run, and `label` for the offer, which says *why*
      the file cannot play where it is given. */
-  function say(data, why) {
+  function say(data, why, o) {
+    var said = plain(data, why);
+    return o && o.poor ? poorly(said, data, o.admin) : said;
+  }
+
+  function plain(data, why) {
     var s = data && data.step;
     if (UNDER_WAY[s] !== undefined) {
       var at = UNDER_WAY[s];
@@ -72,6 +92,36 @@
     }
     var cause = why || (data && data.reason);
     return { name: 'offer', kind: 'offer', title: OFFER_TITLE, line: data && data.again ? NOT_EITHER : cause || UNPLAYABLE, note: /Dolby Vision/.test(cause || '') ? OFFER_NOTE_DOLBY : OFFER_NOTE, label: data && data.tried ? 'Try again' : 'Get another copy' };
+  }
+
+  function poorly(v, data, admin) {
+    var twice = POOR.twice + (admin ? 'Allow a refused copy, or change the quality it aims for.' : 'If it still won’t play, an admin needs to look at it.');
+    if (v.kind === 'offer') {
+      v.title = 'Another copy';
+      v.line = POOR.line;
+      v.note = POOR.note;
+      v.label = v.short = 'Get another copy';
+    } else if (v.kind === 'run') {
+      v.steps = POOR.steps;
+      v.line = POOR.rows[v.at];
+      v.note = POOR.leave;
+      v.short = POOR.rows[v.at];
+    } else if (v.done) {
+      v.title = 'The new copy is in';
+      v.line = data.reason || 'Press play to try it.';
+      v.note = data.spent ? twice : '';
+      v.again = data.spent ? null : 'That one didn’t play either';
+      v.short = 'Replaced. Press play to try it';
+    } else if (v.name === 'limit') {
+      v.line = twice;
+      v.short = 'Replaced as often as it may be';
+    } else if (v.name === 'waiting') {
+      v.line = 'No other copy yet. Nothing was removed.';
+      v.short = 'No other copy yet. It looks again every day';
+    } else {
+      v.short = v.name === 'retry' ? 'It couldn’t finish. It tries again daily' : v.title;
+    }
+    return v;
   }
 
   // The followers of each title, so that a press from one is heard by the rest at once.
@@ -103,7 +153,7 @@
 
     function emit(data, error) {
       if (closed) return;
-      var said = say(data, o.reason);
+      var said = say(data, o.reason, o);
       // An error is said again where it is the same offer.
       if (said.name === showing && !error) return;
       showing = said.name;
@@ -228,9 +278,9 @@
     return li;
   }
 
-  function steps(at) {
+  function steps(at, words) {
     var list = el('ol', 'copy-steps');
-    STEPS.forEach(function (text, i) { list.appendChild(row(i < at ? 'done' : i === at ? 'now' : 'next', text)); });
+    (words || STEPS).forEach(function (text, i) { list.appendChild(row(i < at ? 'done' : i === at ? 'now' : 'next', text)); });
     return list;
   }
 
@@ -296,5 +346,5 @@
     return { close: close };
   }
 
-  MM.anotherCopy = { open: open, follow: follow, say: say };
+  MM.anotherCopy = { open: open, follow: follow, say: say, steps: steps };
 })(window);

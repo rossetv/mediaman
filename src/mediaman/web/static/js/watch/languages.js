@@ -4,9 +4,11 @@
  * episode, its season or the film with the audio, which mediaman finds and downloads.
  *
  * MM.languages.create(ctx) is made by the chooser for a title; ctx gives its state and its way of
- * pushing, going back and going home. It gives the rows under each of the menu's columns, the
- * title page's first view, and is told when the chooser opens and closes, so that copies on their
- * way are followed only while it is seen.
+ * pushing, going back and going home. It gives the rows under each of the menu's columns, and is
+ * told when the chooser opens and closes, so that copies on their way are followed only while it is
+ * seen. Over a title's page its first view is pageView(): a few languages, each with its audio and
+ * its subtitles, here or a press away, and any other found by its name.
+ * MM.languages.line(tracks) says in one line what a title has.
  *
  *   GET  /api/watch/languages/<key>                the languages, the household's, copies asked for
  *   GET  /api/watch/languages/<key>/subtitles      ?language: what Plex finds
@@ -53,6 +55,22 @@
 
   function fold(s) { return String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase(); }
   function andList(xs) { return xs.length < 2 ? xs.join('') : xs.slice(0, -1).join(', ') + ' and ' + xs[xs.length - 1]; }
+  /* A list short enough for a line: the first two and a count, past three. */
+  function some(xs) { return andList(xs.length > 3 ? xs.slice(0, 2).concat((xs.length - 2) + ' more') : xs); }
+
+  /* "English and French · subtitles in 6 languages": the line under a title's button. */
+  function line(state) {
+    function names(list, skip) {
+      var out = [];
+      (list || []).forEach(function (t) { var n = !t[skip] && trackLang(t); if (n && out.indexOf(n) < 0) out.push(n); });
+      return out;
+    }
+    var audio = names(state.audio_tracks, 'commentary');
+    var subs = names(state.subtitle_tracks, 'forced');
+    var many = audio.length > 3;
+    var heard = many ? 'Audio in ' + audio.length + ' languages' : andList(audio) || 'Audio language not marked';
+    return heard + ' · ' + (!subs.length ? 'no subtitles' : 'subtitles in ' + (subs.length === 1 ? subs[0] : subs.length + (many ? '' : ' languages')));
+  }
 
   var el = global.MM.dom.el;
   function span(cls, text) { return el('span', cls, text); }
@@ -143,12 +161,18 @@
     /* Each answer is drawn into what is shown, in place: the focus and the scroll stay where they
        are while a copy comes. */
     function take(data) {
+      var were = copies();
       info = data;
       BY = {};
       all().forEach(function (l) { BY[l.code] = l; });
       placeRows();
       tick();
       keepFollowing();
+      /* One gone from the list with its language now in the file has come in. */
+      var came = were.filter(function (c) { return !again(c) && !copyOf(c.id) && here('audio', c.language); });
+      came.forEach(function (c) { landed[c.language] = true; });
+      if (came.length) ctx.changed();
+      if (paint) paint();
     }
 
     function copies() { return (info && info.copies) || []; }
@@ -365,6 +389,24 @@
       return b;
     }
 
+    function searchField(label, controls) {
+      var field = el('label', 'lp-search');
+      field.appendChild(icon('i-magnifying-glass'));
+      var input = el('input', 'lp-input');
+      input.type = 'search';
+      input.setAttribute('aria-label', label);
+      input.setAttribute('autocomplete', 'off');
+      input.setAttribute('spellcheck', 'false');
+      input.setAttribute('aria-controls', controls);
+      field.appendChild(input);
+      var clear = button('lp-clear');
+      clear.setAttribute('aria-label', 'Clear the search');
+      clear.appendChild(icon('i-xmark'));
+      clear.hidden = true;
+      field.appendChild(clear);
+      return { field: field, input: input, clear: clear };
+    }
+
     /* ── The languages, for subtitles and for audio ── */
 
     function onTitle(mode, code) {
@@ -383,21 +425,10 @@
       v.appendChild(el('p', 'lp-lede', subs
         ? 'Plex searches OpenSubtitles. They’re added to this ' + thing() + ' in a few seconds.'
         : 'Audio can’t be added to a file. mediaman looks for another copy of this ' + thing() + ' that has it.'));
-      var field = el('label', 'lp-search');
-      field.appendChild(icon('i-magnifying-glass'));
-      var input = el('input', 'lp-input');
-      input.type = 'search';
-      input.setAttribute('aria-label', 'Search languages');
-      input.setAttribute('autocomplete', 'off');
-      input.setAttribute('spellcheck', 'false');
-      input.setAttribute('aria-controls', 'lp-list-' + mode);
-      field.appendChild(input);
-      var clear = button('lp-clear');
-      clear.setAttribute('aria-label', 'Clear the search');
-      clear.appendChild(icon('i-xmark'));
-      clear.hidden = true;
-      field.appendChild(clear);
-      v.appendChild(field);
+      var search = searchField('Search languages', 'lp-list-' + mode);
+      var input = search.input;
+      var clear = search.clear;
+      v.appendChild(search.field);
       var list = el('div', 'lp-list');
       list.id = 'lp-list-' + mode;
       list.setAttribute('role', 'listbox');
@@ -947,16 +978,7 @@
       function failed(err) {
         v.classList.add('lp-short');
         body.textContent = '';
-        var title = 'mediaman didn’t answer';
-        var line = 'Nothing was asked for and nothing changed. It may be busy; try again in a moment.';
-        // The server's own words, where it gives them, say what went wrong in its terms.
-        var told = err && err.status !== 429 && err.data && err.data.message;
-        if (told) { title = 'Can’t look for a copy'; line = told; }
-        else if (err && err.status === 429) { title = 'Too many searches just now'; line = MM.api.messageOf(err, 'Each one asks every indexer. Wait a minute, then look again.'); }
-        var e = emptyBox('i-triangle-exclamation', title, line,
-          [['Try again', function () { ctx.settle(search); }, true], ['Back', function () { ctx.back(); }]], 'lp-empty--error');
-        e.setAttribute('role', 'alert');
-        body.appendChild(e);
+        body.appendChild(searchFailed(err, search));
       }
 
       search();
@@ -964,6 +986,31 @@
         el: v, label: shortName(code) + ' audio',
         gone: function () { alive = false; },
       };
+    }
+
+    /* Why the search for a copy failed, with the way to try it again. */
+    function searchFailed(err, retry) {
+      var title = 'mediaman didn’t answer';
+      var words = 'Nothing was asked for and nothing changed. It may be busy; try again in a moment.';
+      // The server's own words, where it gives them, say what went wrong in its terms.
+      var told = err && err.status !== 429 && err.data && err.data.message;
+      if (told) { title = 'Can’t look for a copy'; words = told; }
+      else if (err && err.status === 429) { title = 'Too many searches just now'; words = MM.api.messageOf(err, 'Each one asks every indexer. Wait a minute, then look again.'); }
+      var e = emptyBox('i-triangle-exclamation', title, words,
+        [['Try again', function () { ctx.settle(retry); }, true], ['Back', function () { ctx.back(); }]], 'lp-empty--error');
+      e.setAttribute('role', 'alert');
+      return e;
+    }
+
+    /* Why a copy was not asked for. */
+    function refusedWords(err, code) {
+      return err && err.status === 429
+        ? 'Too many downloads asked for just now. Try again in a minute.'
+        : err && err.error === 'search_again'
+          ? 'That search is too old. Go back and look again.'
+          : err && err.error === 'already_asked'
+            ? 'A copy with ' + shortName(code) + ' audio is already on its way for this ' + thing() + '.'
+            : MM.api.messageOf(err, 'mediaman didn’t take it. Nothing was asked for; try again in a moment.');
     }
 
     function confirmView(code, scope, ver, index, found) {
@@ -1006,13 +1053,7 @@
           yes.textContent = ver.season_pack ? 'Get the season' : 'Get this copy';
           note.hidden = false;
           requestAnimationFrame(function () { reveal(note, body); });
-          note.textContent = err && err.status === 429
-            ? 'Too many downloads asked for just now. Try again in a minute.'
-            : err && err.error === 'search_again'
-              ? 'That search is too old. Go back and look again.'
-              : err && err.error === 'already_asked'
-                ? 'A copy with ' + shortName(code) + ' audio is already on its way for this ' + thing() + '.'
-              : MM.api.messageOf(err, 'mediaman didn’t take it. Nothing was asked for; try again in a moment.');
+          note.textContent = refusedWords(err, code);
         });
       });
       acts.appendChild(no);
@@ -1024,8 +1065,7 @@
     function onwayView(c) {
       var s = st();
       var v = el('div', 'lp-onway-view');
-      var page = ctx.onPage();
-      v.appendChild(head(shortName(c.language) + ' audio', page ? 'Back to Add a language' : 'Back to Audio & subtitles'));
+      v.appendChild(head(shortName(c.language) + ' audio', 'Back to Audio & subtitles'));
       var body = scroller(v);
       var dw = el('div', 'dw lp-dw');
       dw.setAttribute('data-copy', c.id);
@@ -1055,9 +1095,8 @@
       body.appendChild(dw);
       var ul = el('ul', 'lp-facts');
       function li(ic, t) { var x = el('li'); x.appendChild(icon(ic)); x.appendChild(span('', t)); ul.appendChild(x); }
-      /* Over the title's page nothing plays yet, and its menu of copies is the player's. */
-      li('i-play', page ? 'What you have plays until the new copy is in.' : 'Keep watching. This copy plays until the new one is in.');
-      li('i-download', page ? 'You’ll find it in Downloads too, and in the player under Audio until it’s done.' : 'You’ll find it in Downloads too, and here under Audio until it’s done.');
+      li('i-play', 'Keep watching. This copy plays until the new one is in.');
+      li('i-download', 'You’ll find it in Downloads too, and here under Audio until it’s done.');
       body.appendChild(ul);
       var acts = el('div', 'lp-acts lp-acts--end');
       var done = button('player-pill player-pill--primary lp-act', 'Done');
@@ -1068,64 +1107,553 @@
       return { el: v, label: shortName(c.language) + ' audio, on its way', after: function () { MM.tracks.fadeEnds(body); } };
     }
 
-    /* ── From the title page: which kind first ── */
+    /* ── Over a title's page: a few languages, here or a press away ── */
 
-    function kindView() {
-      var v = el('div', 'lp-kind-view');
-      v.appendChild(head('Add a language', 'Close', true));
-      var list = el('div', 'lp-kind');
-      var first = more('Subtitles', 'Any language · in seconds', 'i-captions', function () { ctx.push(langsView('subs')); });
-      first.setAttribute('data-first', '');
-      list.appendChild(first);
-      list.appendChild(more('Audio', 'A new copy · can take hours', 'i-volume-high', function () { ctx.push(langsView('audio')); }));
-      var body = scroller(v);
-      body.appendChild(list);
-      var has = summary(st());
-      var whose = st().wholeSeason ? 'Its next episode' : 'This ' + thing();
-      var opening = has.audio ? whose + ' has ' + has.audio + (has.all ? ' and ' : ', and ')
-        : whose + '’s audio has no language marked, and it has ';
-      var f = el('div', 'player-av-foot');
-      f.appendChild(icon('i-circle-info'));
-      var words = span('player-av-foot-text', opening + has.subtitles + '.');
-      f.appendChild(words);
-      if (has.all) {
-        var all = button('player-av-link', 'Show all');
-        all.setAttribute('aria-expanded', 'false');
-        all.addEventListener('click', function (e) {
-          e.stopPropagation();
-          /* Asked before the button hides: a browser may take the focus from it as it goes. */
-          var had = document.activeElement === all;
-          ctx.settle(function () {
-            words.textContent = opening + has.subtitles + ':';
-            var names = el('ul', 'player-av-langs');
-            has.all.forEach(function (n) { names.appendChild(el('li', '', n)); });
-            f.appendChild(names);
-            all.setAttribute('aria-expanded', 'true');
-            all.hidden = true;
-            f.classList.add('is-all');
-          });
-          MM.tracks.fadeEnds(body);
-          /* Its button gone, the keyboard is left on what it opened. */
-          if (had) {
-            words.setAttribute('tabindex', '-1');
-            words.focus({ preventScroll: true });
-          }
-        });
-        f.appendChild(all);
+    var subsAsked = {};  // by language: subtitles asked for since the chooser was made
+    var landed = {};     // languages whose copy came in while it was there
+    var paint = null;    // draws the page's list of languages again
+    var led = {};        // by view: the press that led deeper from it, which has the focus on the way out
+
+    function here(kind, code) {
+      if (kind === 'subs') return !!onTitle('subs', code) || (subsAsked[code] || {}).state === 'added';
+      return !!onTitle('audio', code) || ((info && info.have && info.have.languages) || []).indexOf(code) >= 0;
+    }
+    function copyFor(code) { return copies().filter(function (c) { return c.language === code; })[0] || null; }
+
+    function unique(codes) {
+      return codes.filter(function (c, i) { return c && codes.indexOf(c) === i; });
+    }
+
+    /* Three: the household's two commonest, then this person's own. Past them, whatever something
+       was asked for. */
+    function rowCodes() {
+      var audio = info.household_audio || [];
+      var subs = info.household_subtitles || [];
+      var house = [];
+      for (var i = 0; i < Math.max(audio.length, subs.length); i++) house.push(audio[i], subs[i]);
+      var listed = function (c) { return BY[c]; };
+      house = unique(house.filter(listed));
+      var few = unique(house.slice(0, 2).concat(info.subtitle_default, info.recent || [], house, 'en').filter(listed)).slice(0, 3);
+      return unique(few.concat(copies().map(function (c) { return c.language; }), Object.keys(subsAsked), Object.keys(landed)));
+    }
+
+    function sayOf(code) {
+      var s = subsAsked[code];
+      if (s && s.state === 'find') return 'Looking for subtitles…';
+      if (s && s.state === 'added') return 'Subtitles added. Pick them in the player.';
+      if (s && s.state === 'pending') return 'Plex is still adding them. They’ll be in the menu next time it opens.';
+      if (s && s.state === 'none') return 'No subtitles found right now';
+      if (s && s.state === 'bad') return s.why;
+      var c = copyFor(code);
+      var name = shortName(code);
+      if (!c) return landed[code] ? 'The copy with ' + name + ' audio is in' : '';
+      if (c.status === 'downloading') {
+        return showsPct(c) ? 'Copy with ' + name + ' audio: ' + c.progress + '%' + leftText(c).replace(' · ', ', ') : 'Copy with ' + name + ' audio is on its way';
       }
-      body.appendChild(f);
-      return { el: v, label: 'Add a language', sub: true, remake: kindView, after: function () { MM.tracks.fadeEnds(body); } };
+      if (c.status === 'waiting') return 'The copy you asked for is up next';
+      if (c.status === 'importing') return 'Swapping it in';
+      return statusText(c);
+    }
+
+    var PARTS = [['audio', 'Audio', 'audio'], ['subs', 'Subtitles', 'subtitles']];
+
+    function paintPart(b, part, code) {
+      var copy = copyFor(code);
+      var s = subsAsked[code];
+      var is = here(part[0], code) ? 'here'
+        : (part[0] === 'audio' ? copy && !again(copy) : s && (s.state === 'find' || s.state === 'pending')) ? 'wait' : 'get';
+      if (b.getAttribute('data-is') !== is) {
+        b.setAttribute('data-is', is);
+        b.textContent = '';
+        if (is === 'wait') b.appendChild(span('player-btn-ring lp-ring'));
+        else b.appendChild(icon(is === 'here' ? 'i-check' : 'i-plus'));
+        b.appendChild(span('', part[1]));
+      }
+      var named = shortName(code);
+      b.setAttribute('aria-label', is === 'get' ? 'Get ' + part[2] + ' in ' + named : part[1] + ' in ' + named + (is === 'here' ? ': here' : ': on the way'));
+      if (is === 'get') b.removeAttribute('aria-disabled');
+      else b.setAttribute('aria-disabled', 'true');
+      /* What cannot be pressed is passed over by Tab, but for the one the keyboard is on. */
+      b.setAttribute('tabindex', is === 'get' || b === document.activeElement ? '0' : '-1');
+    }
+
+    function langRow(code, from) {
+      var row = el('div', 'lp-row');
+      row.setAttribute('data-lang', code);
+      var text = span('lp-row-text');
+      text.appendChild(span('lp-row-name', shortName(code)));
+      var said = span('lp-row-say');
+      said.appendChild(span('lp-row-words'));
+      var link = button('lp-link', 'Not right?');
+      link.setAttribute('aria-label', 'Not right? Other ' + shortName(code) + ' subtitles');
+      link.addEventListener('click', function (e) {
+        e.stopPropagation();
+        led[from] = { code: code, part: 'subs' };
+        ctx.push(pickView(code));
+      });
+      said.appendChild(link);
+      text.appendChild(said);
+      row.appendChild(text);
+      var acts = span('lp-row-acts');
+      PARTS.forEach(function (part) {
+        var b = button('lp-got');
+        b.setAttribute('data-part', part[0]);
+        b.addEventListener('click', function (e) {
+          e.stopPropagation();
+          if (b.getAttribute('data-is') !== 'get') return;
+          if (part[0] === 'subs') { getSubs(code); return; }
+          led[from] = { code: code, part: 'audio' };
+          ctx.push(offerView(code, !episode() ? 'movie' : st().wholeSeason ? 'season' : 'episode'));
+        });
+        acts.appendChild(b);
+      });
+      row.appendChild(acts);
+      return row;
+    }
+
+    /* The rows of *codes*, in order, ahead of *tail*: those that stay are the same nodes, so that
+       the focus stays on its button. What a row newly says is read out by *said*. */
+    function paintRows(box, codes, tail, from, said) {
+      var rows = {};
+      MM.dom.qa('.lp-row', box).forEach(function (r) { rows[r.getAttribute('data-lang')] = r; });
+      codes.forEach(function (code, i) {
+        var row = rows[code] || langRow(code, from);
+        var fresh = !rows[code];
+        delete rows[code];
+        if (box.children[i] !== row) box.insertBefore(row, box.children[i] || tail);
+        row.querySelectorAll('.lp-got').forEach(function (b, n) { paintPart(b, PARTS[n], code); });
+        var words = row.querySelector('.lp-row-words');
+        var say = sayOf(code);
+        if (words.textContent !== say) {
+          words.textContent = say;
+          if (!fresh && say) said.textContent = shortName(code) + ': ' + say;
+        }
+        var s = subsAsked[code];
+        row.querySelector('.lp-link').hidden = !(s && s.state === 'added' && s.found.length > 1);
+        row.querySelector('.lp-row-say').hidden = !say;
+      });
+      Object.keys(rows).forEach(function (code) { rows[code].remove(); });
+    }
+
+    /* The press that led deeper takes the keyboard again. */
+    function returnTo(box, from) {
+      var at = led[from];
+      delete led[from];
+      if (!at) return false;
+      var b = at.other ? box.querySelector('.lp-other')
+        : box.querySelector('.lp-row[data-lang="' + at.code + '"] .lp-got[data-part="' + at.part + '"]');
+      if (!b) return false;
+      b.setAttribute('data-first', '');
+      b.setAttribute('tabindex', '0');
+      return true;
+    }
+
+    /* The languages, asked for where they are not known, with the way to ask again. */
+    function whenKnown(box, draw) {
+      if (info) return;
+      for (var i = 0; i < 3; i++) box.appendChild(skelRow());
+      ask().then(function () { ctx.settle(draw); }, function () {
+        box.textContent = '';
+        box.appendChild(emptyBox('i-triangle-exclamation', 'The languages didn’t load', 'Plex or mediaman didn’t answer. Try again in a moment.',
+          [['Try again', function () { box.textContent = ''; whenKnown(box, draw); }, true]], 'lp-empty--error'));
+      });
+    }
+
+    function pageView() {
+      var v = el('div', 'lp-page-view');
+      v.appendChild(head('Languages and subtitles', 'Close', true));
+      var body = scroller(v);
+      var said = status();
+      v.appendChild(said);
+      var group = el('div', 'lp-card');
+      var other = button('lp-other');
+      var words = span('lp-row-text');
+      words.appendChild(span('lp-row-name', 'Another language'));
+      var rest = span('lp-row-say');
+      words.appendChild(rest);
+      other.appendChild(words);
+      other.appendChild(icon('i-chevron-right', 'lp-more-go'));
+      other.addEventListener('click', function (e) {
+        e.stopPropagation();
+        led.page = { other: true };
+        ctx.push(findView(''));
+      });
+      group.appendChild(other);
+
+      function draw() {
+        if (!info) return;
+        if (!group.parentNode) {
+          body.textContent = '';
+          body.appendChild(group);
+          body.appendChild(el('p', 'lp-note', 'What you add is there for everyone.'));
+        }
+        var codes = rowCodes();
+        paintRows(group, codes, other, 'page', said);
+        var theirs = (st().audio_tracks || []).filter(function (t) { return !t.commentary; })
+          .concat((st().subtitle_tracks || []).filter(function (t) { return !t.forced; }))
+          .map(function (t) { return t.language; })
+          .filter(function (c, i, list) { return c && list.indexOf(c) === i && codes.indexOf(c) < 0; })
+          .map(shortName);
+        rest.textContent = theirs.length ? some(theirs) + (theirs.length > 1 ? ' are' : ' is') + ' here too' : '';
+        rest.hidden = !theirs.length;
+        MM.tracks.fadeEnds(body);
+      }
+
+      paint = draw;
+      draw();
+      whenKnown(body, draw);
+      if (!returnTo(group, 'page')) (group.querySelector('.lp-got[data-is="get"]') || other).setAttribute('data-first', '');
+      return { el: v, label: 'Languages and subtitles', sub: true, remake: pageView, after: function () { MM.tracks.fadeEnds(body); } };
+    }
+
+    /* Any other language, found by its first letters: never the whole list. */
+    function findView(typed) {
+      var v = el('div', 'lp-find-view');
+      v.appendChild(head('Another language', 'Back to languages'));
+      var search = searchField('Which language?', 'lp-hits');
+      var input = search.input;
+      input.placeholder = 'Which language?';
+      input.setAttribute('enterkeyhint', 'search');
+      input.value = typed;
+      v.appendChild(search.field);
+      var body = scroller(v);
+      body.id = 'lp-hits';
+      var said = status();
+      v.appendChild(said);
+      var group = el('div', 'lp-card');
+      var none = el('p', 'lp-note');
+
+      function hits(q) {
+        var starts = [];
+        var holds = [];
+        all().slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'en'); }).forEach(function (l) {
+          var names = [fold(l.name), fold(l.native)];
+          if (l.code === q || names.some(function (n) { return n.indexOf(q) === 0; })) starts.push(l.code);
+          else if (names.some(function (n) { return n.indexOf(q) > 0; })) holds.push(l.code);
+        });
+        return starts.concat(holds).slice(0, 4);
+      }
+
+      function draw() {
+        typed = input.value;
+        search.clear.hidden = !typed;
+        if (!info) return;
+        var q = fold(typed.trim());
+        var found = q ? hits(q) : [];
+        if (!group.parentNode) {
+          body.textContent = '';
+          body.appendChild(group);
+          body.appendChild(none);
+        }
+        group.hidden = !found.length;
+        paintRows(group, found, null, 'find', said);
+        none.hidden = !!found.length;
+        var words = q ? 'No language called “' + typed.trim() + '”. Check the spelling.' : 'Type the first letters.';
+        if (none.textContent !== words) none.textContent = words;
+        MM.tracks.fadeEnds(body);
+      }
+
+      input.addEventListener('input', draw);
+      search.clear.addEventListener('click', function (e) { e.stopPropagation(); input.value = ''; draw(); input.focus(); });
+      input.addEventListener('keydown', function (e) {
+        var first = group.querySelector('.lp-got[data-is="get"]');
+        if ((e.key === 'ArrowDown' || e.key === 'Enter') && first) { e.preventDefault(); first.focus(); }
+        else if (e.key === 'Escape' && input.value) { e.preventDefault(); e.stopPropagation(); input.value = ''; draw(); }
+      });
+      paint = draw;
+      draw();
+      whenKnown(body, draw);
+      if (!returnTo(group, 'find')) input.setAttribute('data-first', '');
+      return { el: v, label: 'Another language', remake: function () { return findView(typed); } };
+    }
+
+    /* ── Subtitles from the page: the best match is added at the press ── */
+
+    function redraw() { if (paint) ctx.settle(paint); }
+
+    function subsFailed(err) {
+      if (err && err.error === 'adding_already') return 'Subtitles you asked for are still being added. Try again once they’re in.';
+      if (err && err.status === 429) return MM.api.messageOf(err, 'Too many searches just now. Wait a minute, then try again.');
+      return 'Couldn’t add them: Plex didn’t answer. Try again.';
+    }
+
+    function findSubs(code) {
+      return MM.api.get(base + '/subtitles?language=' + encodeURIComponent(code)).then(function (data) { return data.found || []; });
+    }
+
+    function addSubs(code, asked, index) {
+      return MM.api.post(base + '/subtitles', { language: code, index: index }).then(function (data) {
+        asked.at = index;
+        asked.state = data.subtitle ? 'added' : 'pending';
+        if (data.subtitle) ctx.changed();
+      });
+    }
+
+    function getSubs(code) {
+      var asked = subsAsked[code] = { state: 'find', found: [], at: 0 };
+      redraw();
+      findSubs(code).then(function (found) {
+        asked.found = found;
+        if (!found.length) { asked.state = 'none'; return null; }
+        return addSubs(code, asked, 0);
+      }).then(redraw, function (err) {
+        asked.state = 'bad';
+        asked.why = subsFailed(err);
+        redraw();
+      });
+    }
+
+    /* "Not right?": the others found, one of which takes a press. */
+    function pickView(code) {
+      var v = el('div', 'lp-pick-view');
+      var alive = true;
+      var asked = subsAsked[code];
+      v.appendChild(head(shortName(code) + ' subtitles', 'Back to languages'));
+      var body = scroller(v);
+      var list = el('div', 'lp-card');
+      list.setAttribute('role', 'listbox');
+      list.setAttribute('aria-label', shortName(code) + ' subtitles found');
+      body.appendChild(list);
+      body.appendChild(el('p', 'lp-note', 'Drifting out of step, or not what you wanted? Pick another and try it.'));
+      var note = el('p', 'lp-confirm-note');
+      note.setAttribute('role', 'alert');
+      note.hidden = true;
+      body.appendChild(note);
+
+      function draw() {
+        list.textContent = '';
+        asked.found.forEach(function (r, i) {
+          var o = button('player-av-row lp-opt');
+          o.setAttribute('role', 'option');
+          o.setAttribute('aria-selected', String(i === asked.at));
+          o.setAttribute('tabindex', i === Math.max(asked.at, 0) ? '0' : '-1');
+          if (i === Math.max(asked.at, 0)) o.setAttribute('data-first', '');
+          var words = span('player-av-text');
+          words.appendChild(span('player-av-main', i === 0 ? 'Best match' : kindOf(r)));
+          var sub = span('player-av-sub lp-file', [i === 0 && kindOf(r) !== 'Full subtitles' ? kindOf(r) : '', r.provider, r.file].filter(Boolean).join(' · '));
+          sub.title = r.file;
+          words.appendChild(sub);
+          o.appendChild(words);
+          o.appendChild(icon('i-check', 'player-menu-tick'));
+          o.addEventListener('click', function (e) { e.stopPropagation(); pick(o, i); });
+          list.appendChild(o);
+        });
+      }
+
+      function say(text) {
+        note.hidden = false;
+        note.textContent = text;
+      }
+
+      function pick(o, index) {
+        if (ctx.busy()) return;
+        if (index === asked.at) { ctx.back(); return; }
+        ctx.busy(true);
+        o.setAttribute('aria-busy', 'true');
+        note.hidden = true;
+        addSubs(code, asked, index).then(function () {
+          ctx.busy(false);
+          if (alive) ctx.back();
+        }, function (err) {
+          ctx.busy(false);
+          o.removeAttribute('aria-busy');
+          if (!alive) return;
+          if (!err || err.error !== 'search_again') { say(subsFailed(err)); return; }
+          /* What was found is gone by now: looked for again, to be picked from. */
+          findSubs(code).then(function (found) {
+            asked.found = found;
+            asked.at = -1;
+            if (!alive) return;
+            draw();
+            say('That search was too old, so it looked again. Pick one.');
+          }, function (again) { if (alive) say(subsFailed(again)); });
+        });
+      }
+
+      draw();
+      arrows(list);
+      return { el: v, label: shortName(code) + ' subtitles', gone: function () { alive = false; }, after: function () { MM.tracks.fadeEnds(body); } };
+    }
+
+    /* ── A copy with that audio, from the page: the best one offered, the rest a press away ── */
+
+    function agoText(days) {
+      if (days == null) return '';
+      return days < 1 ? 'today' : ageText(days).replace(' old', ' ago');
+    }
+
+    function offerView(code, scope) {
+      var v = el('div', 'lp-offer-view');
+      var alive = true;
+      var round = 0;
+      var name = shortName(code);
+      v.appendChild(head(name + ' audio', 'Back to languages'));
+      var segEl = null;
+      if (scope !== 'movie') {
+        segEl = seg(scope, function (to) {
+          if (to === scope) return;
+          scope = to;
+          segEl.mark(to);
+          var on = segEl.querySelector('[aria-checked="true"]');
+          if (on) on.focus();
+          ctx.settle(search);
+        });
+        v.appendChild(segEl);
+      }
+      var body = scroller(v);
+      var said = status();
+      v.appendChild(said);
+
+      function what() { return scope === 'season' ? seasonName() : scope === 'episode' ? 'this episode' : 'this film'; }
+
+      function search() {
+        var mine = ++round;
+        body.textContent = '';
+        var looking = el('p', 'lp-looking');
+        looking.appendChild(span('player-btn-ring lp-ring'));
+        looking.appendChild(document.createTextNode('Looking for a copy with ' + name + ' audio…'));
+        body.appendChild(looking);
+        said.textContent = looking.textContent;
+        MM.api.get(base + '/audio?language=' + encodeURIComponent(code) + '&scope=' + scope).then(function (data) {
+          if (alive && mine === round) ctx.settle(function () { results(data.found || []); });
+        }, function (err) {
+          if (!alive || mine !== round) return;
+          ctx.settle(function () { body.textContent = ''; body.appendChild(searchFailed(err, search)); });
+        });
+      }
+
+      function results(found) {
+        body.textContent = '';
+        if (!found.length) { nothing(); return; }
+        var at = 0;
+        var shown = Date.now();
+        var card = el('div', 'lp-offer');
+        var line = el('p', 'lp-offer-top');
+        var quality = span('');
+        var size = span('lp-offer-size');
+        line.appendChild(quality);
+        line.appendChild(size);
+        var facts = el('p', 'lp-offer-facts');
+        card.appendChild(line);
+        card.appendChild(facts);
+        var effect = el('p', 'lp-note');
+        var takes = document.createTextNode('');
+        var lost = el('b');
+        effect.appendChild(takes);
+        effect.appendChild(lost);
+        var yes = button('btn btn--primary lp-act lp-wide');
+        var note = el('p', 'lp-confirm-note');
+        note.setAttribute('role', 'alert');
+        note.hidden = true;
+
+        function spokenLanguages(ver) { return some((ver.languages || []).map(shortName)); }
+        function yesWords() { return found[at].season_pack ? 'Get the season' : 'Get this copy'; }
+        function show() {
+          var ver = found[at];
+          quality.textContent = ver.quality || 'Another copy';
+          size.textContent = sizeText(ver.size_bytes);
+          var ago = agoText(ver.age_days);
+          facts.textContent = 'Audio in ' + spokenLanguages(ver) + '.' + (ago ? ' Added ' + ago + '.' : '') +
+            (ver.season_pack ? ' It holds all of ' + seasonName() + '.' : '');
+          takes.textContent = 'It takes the place of ' + (scope === 'season' ? 'the season’s episodes' : 'the one here') + ', for everyone, once it’s in. ';
+          var gone = (ver.loses || []).map(shortName);
+          lost.textContent = gone.length ? some(gone) + ' audio will be lost.' : '';
+          lost.hidden = !gone.length;
+          yes.textContent = yesWords();
+        }
+
+        yes.addEventListener('click', function (e) {
+          e.stopPropagation();
+          /* A press meant for what stood here before the answer came is not a yes. */
+          if (yes.disabled || Date.now() - shown < 300) return;
+          yes.disabled = true;
+          yes.textContent = 'Asking…';
+          note.hidden = true;
+          MM.api.post(base + '/audio', { language: code, scope: scope, index: at }).then(function (data) {
+            take(Object.assign({}, info || {}, { copies: data.copies || [] }));
+            if (alive) ctx.back();
+          }, function (err) {
+            if (!alive) return;
+            yes.disabled = false;
+            yes.textContent = yesWords();
+            note.hidden = false;
+            note.textContent = refusedWords(err, code);
+            requestAnimationFrame(function () { reveal(note, body); });
+          });
+        });
+
+        body.appendChild(card);
+        body.appendChild(effect);
+        body.appendChild(yes);
+        body.appendChild(note);
+        show();
+        said.textContent = 'Found ' + quality.textContent + ', ' + size.textContent + '. ' + effect.textContent;
+        if (found.length > 1) body.appendChild(others());
+        MM.tracks.fadeEnds(body);
+
+        function others() {
+          var box = el('div', 'lp-others');
+          var rest = found.length - 1;
+          var more = button('lp-show lp-act', 'Show ' + rest + (rest === 1 ? ' other copy' : ' other copies'));
+          more.addEventListener('click', function (e) {
+            e.stopPropagation();
+            var list = el('div', 'lp-card');
+            list.setAttribute('role', 'listbox');
+            list.setAttribute('aria-label', 'Copies');
+            found.forEach(function (ver, i) {
+              var o = button('player-av-row lp-opt');
+              o.setAttribute('role', 'option');
+              o.setAttribute('aria-selected', String(i === at));
+              o.setAttribute('tabindex', i === at ? '0' : '-1');
+              var words = span('player-av-text');
+              words.appendChild(span('player-av-main', [ver.quality, sizeText(ver.size_bytes)].filter(Boolean).join(' · ')));
+              words.appendChild(span('player-av-sub', ['Audio in ' + spokenLanguages(ver), agoText(ver.age_days)].filter(Boolean).join(' · ')));
+              o.appendChild(words);
+              o.appendChild(icon('i-check', 'player-menu-tick'));
+              o.addEventListener('click', function (ev) {
+                ev.stopPropagation();
+                if (yes.disabled) return;
+                at = i;
+                list.querySelectorAll('.lp-opt').forEach(function (x) { x.setAttribute('aria-selected', String(x === o)); });
+                ctx.settle(show);
+                said.textContent = effect.textContent;
+              });
+              list.appendChild(o);
+            });
+            arrows(list);
+            ctx.settle(function () { box.textContent = ''; box.appendChild(list); });
+            list.querySelector('.lp-opt[tabindex="0"]').focus();
+            MM.tracks.fadeEnds(body);
+          });
+          box.appendChild(more);
+          return box;
+        }
+      }
+
+      function nothing() {
+        var acts = [];
+        if (scope === 'episode') acts.push(['Look at the whole season', function () { segEl.querySelector('[data-scope="season"]').click(); }]);
+        if (code.length === 2 && !here('subs', code)) {
+          acts.push(['Look for ' + name + ' subtitles', function () { ctx.back(); getSubs(code); }]);
+        }
+        body.appendChild(emptyBox('i-magnifying-glass', 'Nothing with ' + name + ' audio right now',
+          'Copies come and go, so it is worth another try in a few days.', acts));
+        said.textContent = 'Nothing with ' + name + ' audio right now.';
+      }
+
+      search();
+      return { el: v, label: name + ' audio', gone: function () { alive = false; }, after: function () { MM.tracks.fadeEnds(body); } };
     }
 
     return {
       key: key,
       audioRows: audioRows,
       subtitleRows: subtitleRows,
-      kindView: kindView,
+      pageView: pageView,
       opened: function () { ask().catch(function () { /* the rows stand without it */ }); },
       closed: function () { clearTimeout(follow); follow = null; },
     };
   }
 
-  MM.languages = { create: create, summary: summary };
+  MM.languages = { create: create, summary: summary, line: line };
 })(window);
