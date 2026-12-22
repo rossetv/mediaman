@@ -7,9 +7,11 @@ import sqlite3
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from mediaman.domain.library.activity.sources import PlexSession
+from mediaman.domain.library.activity.sources import PlexActivity, PlexSession
 from mediaman.domain.library.metadata.plex_stream import StreamManager, get_stream_manager
 from mediaman.domain.tv.players import Players, get_players
+from mediaman.platform.http import allowed_outbound_hosts
+from mediaman.shared.settings_reader import get_string_setting
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +24,16 @@ class PlayingNow:
     show_keys: frozenset[str]
     #: False when Plex's sessions could not be read, so what plays there is not known.
     readable: bool
+
+
+def plex_sessions(conn: sqlite3.Connection, secret_key: str) -> list[PlexSession]:
+    """What plays on Plex now; raises when Plex cannot say."""
+    plex = PlexActivity(
+        get_string_setting(conn, "plex_url"),
+        get_string_setting(conn, "plex_token", secret_key=secret_key),
+        allowed_hosts=allowed_outbound_hosts(conn),
+    )
+    return plex.sessions()
 
 
 def _own_streams() -> StreamManager | None:

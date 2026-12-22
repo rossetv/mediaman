@@ -14,9 +14,9 @@ has written.
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from mediaman.domain.eviction.disks import LibraryDisk
 
@@ -98,17 +98,6 @@ def _by_path(folder: str, disks: Sequence[LibraryDisk]) -> LibraryDisk | None:
             elif shared == best_len and shared and disk not in best:
                 best.append(disk)
     return best[0] if len(best) == 1 else None
-
-
-def room_is_made_on(
-    folder: str,
-    diskspace: Callable[[], Sequence[Mapping[str, Any]]],
-    disks: Sequence[LibraryDisk],
-) -> bool:
-    """Whether the evictor makes room for what lands in the title *folder*: it is on a
-    library disk mediaman can read, and not on a pool. *diskspace* is not read."""
-    disk = _by_path(folder, disks)
-    return disk is not None and disk.trusted and not disk.pooled
 
 
 def foresee_engine(

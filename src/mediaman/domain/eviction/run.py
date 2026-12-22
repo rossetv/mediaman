@@ -57,8 +57,8 @@ from mediaman.domain.eviction.line import (
     line_for,
     scan_zone,
 )
-from mediaman.domain.eviction.playing import PlayingNow, playing_now
-from mediaman.domain.library.activity.sources import PlexActivity, PlexSession
+from mediaman.domain.eviction.playing import PlayingNow, playing_now, plex_sessions
+from mediaman.domain.library.activity.sources import PlexSession
 from mediaman.domain.library.metadata.build import build_plex_from_db
 from mediaman.domain.library.scanner.deletions import DeletionExecutor, DeletionResult
 from mediaman.domain.library.scanner.import_dates import ImportDates
@@ -74,10 +74,9 @@ from mediaman.domain.library.scanner.repository.scheduled_actions import (
     schedule_eviction,
     tracked_paths,
 )
-from mediaman.platform.http import allowed_outbound_hosts
 from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.shared.audit import log_audit
-from mediaman.shared.settings_reader import get_setting, get_string_setting
+from mediaman.shared.settings_reader import get_setting
 from mediaman.shared.time import now_iso, now_utc
 
 logger = logging.getLogger(__name__)
@@ -352,15 +351,6 @@ def _risen(
         return None
     landed = max(first - last, 0) / _RISE_WAIT_SECONDS * (clock() - since)
     return last if last + landed >= before + freed // 2 else None
-
-
-def _plex_sessions(conn: sqlite3.Connection, secret_key: str) -> Callable[[], list[PlexSession]]:
-    def read() -> list[PlexSession]:
-        url = get_string_setting(conn, "plex_url")
-        token = get_string_setting(conn, "plex_token", secret_key=secret_key)
-        return PlexActivity(url, token, allowed_hosts=allowed_outbound_hosts(conn)).sessions()
-
-    return read
 
 
 def _plex_libraries(conn: sqlite3.Connection, secret_key: str) -> Callable[[], dict[str, str]]:
@@ -1030,7 +1020,7 @@ def run_eviction(
         _one_pass(
             conn,
             now or now_utc(),
-            read_sessions or _plex_sessions(conn, secret_key),
+            read_sessions or (lambda: plex_sessions(conn, secret_key)),
             read_libraries or _plex_libraries(conn, secret_key),
             sleep,
             clock,

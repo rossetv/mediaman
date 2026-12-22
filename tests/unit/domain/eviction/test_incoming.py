@@ -7,7 +7,7 @@ import pytest
 from mediaman.domain.engine.api import Landing, TitleKey
 from mediaman.domain.eviction import incoming
 from mediaman.domain.eviction.disks import LibraryDisk
-from mediaman.domain.eviction.incoming import foresee_engine, room_is_made_on
+from mediaman.domain.eviction.incoming import foresee_engine
 
 GB = 10**9
 MOVIES = LibraryDisk("/media/movies", ("1",), ("/media/movies",), 8000 * GB, 900 * GB, True)
@@ -73,11 +73,6 @@ def test_a_download_whose_disk_cannot_be_told_costs_nothing_and_is_reported(fold
     assert report.by_disk == {}
     assert [c.title for c in report.cannot_tell] == ["Film"]
     assert reason in report.cannot_tell[0].reason
-
-
-@pytest.mark.parametrize(("folder", "made"), [("/movies/Film", True), ("/elsewhere/Film", False)])
-def test_room_is_made_only_for_a_folder_on_a_library_disk(folder, made):
-    assert room_is_made_on(folder, list, [MOVIES]) is made
 
 
 def _passes(free_each_pass, *, room_made_after_first=True):

@@ -18,7 +18,7 @@ import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, tzinfo
-from typing import Any, Literal
+from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from mediaman.domain.engine import current
@@ -362,7 +362,7 @@ def line_for(
     disk: LibraryDisk,
     *,
     playing: PlayingNow,
-    queue: Sequence[Mapping[str, Any]] | Sequence[QueueItem] | None = (),
+    queue: Sequence[QueueItem] | None = (),
     cfg: EvictionConfig | None = None,
     now: datetime | None = None,
 ) -> list[Candidate]:
@@ -398,8 +398,7 @@ def line_for(
     kept_shows = fetch_kept_show_keys(
         conn, sorted({r["show_rating_key"] for r in rows if r["show_rating_key"]}), now_text
     )
-    engine_items = [q for q in queue or () if isinstance(q, QueueItem)]
-    whole, parts = _engine_downloads(engine_items)
+    whole, parts = _engine_downloads(queue or ())
     on = engine_mode() == "on"
     tracked: set[str] | None = None
     keys: Mapping[str, TitleKey | None] = {r["id"]: _key(r) for r in rows}
@@ -541,7 +540,7 @@ def reclaimable_by_disk(
     disks: Sequence[LibraryDisk],
     *,
     playing: PlayingNow,
-    queue: Sequence[Mapping[str, Any]] | Sequence[QueueItem] | None = (),
+    queue: Sequence[QueueItem] | None = (),
     cfg: EvictionConfig | None = None,
     now: datetime | None = None,
 ) -> list[DiskFigures]:
@@ -564,7 +563,7 @@ def available(
     conn: sqlite3.Connection,
     *,
     playing: PlayingNow,
-    queue: Sequence[Mapping[str, Any]] | Sequence[QueueItem] | None = (),
+    queue: Sequence[QueueItem] | None = (),
     disks: Sequence[LibraryDisk] | None = None,
     cfg: EvictionConfig | None = None,
     now: datetime | None = None,

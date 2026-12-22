@@ -39,8 +39,7 @@ from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth._token_hashing import hash_token
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable, MediaFile
-from mediaman.domain.eviction.playing import playing_now
-from mediaman.domain.eviction.room import plex_sessions
+from mediaman.domain.eviction.playing import playing_now, plex_sessions
 from mediaman.domain.library.scanner.deletions import (
     EngineItem,
     read_engine_removal,
