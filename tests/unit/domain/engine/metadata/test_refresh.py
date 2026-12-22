@@ -246,6 +246,28 @@ def test_an_anime_added_while_xem_is_down_is_numbered_once_it_answers_within_the
     assert run_due_refreshes(conn, NOW + timedelta(hours=2), 5, sources) == 0
 
 
+def test_an_episode_imported_while_xem_is_down_is_numbered_where_it_lies_once_it_answers(conn):
+    series = _series(conn, series_type="anime", tvdb_id=9)
+    xem = FakeXem(
+        tuple(
+            EpisodeInfo(1, n, absolute_number=10 + n, scene_season=2, scene_episode=n)
+            for n in (1, 2, 3)
+        ),
+        error=XemError("down"),
+    )
+    sources = _sources(conn, tvmaze=FakeTvmaze(seasons=_info().seasons), xem=xem)
+    refresh_title(conn, "series", series, NOW, sources)
+    episode = store.list_episodes(conn, series)[0]["id"]
+    file_id = store.add_episode_file(conn, episode, "Season 01/S01E01.mkv", NOW.isoformat())
+
+    xem.error = None
+    run_due_refreshes(conn, NOW + timedelta(hours=1), 5, sources)
+    row = store.get_episode(conn, episode)
+    assert (row["absolute_number"], row["scene_season"], row["scene_episode"]) == (11, 2, 1)
+    assert (row["season_number"], row["episode_number"], row["file_id"]) == (1, 1, file_id)
+    assert store.get_episode_file(conn, file_id)["relative_path"] == "Season 01/S01E01.mkv"
+
+
 def test_an_anime_xem_had_nothing_for_is_numbered_from_the_other_sources_while_it_is_down(conn):
     series = _series(conn, series_type="anime", tvdb_id=9)
     tmdb = FakeTmdb(conn)

@@ -20,6 +20,7 @@ from typing import Any
 
 from mediaman.domain.engine.state import IMPORT_STEPS, own_transaction
 from mediaman.platform.db import write_transaction
+from mediaman.platform.storage import folded
 
 ROOT_KINDS = frozenset({"movie", "tv", "anime"})
 SERIES_TYPES = frozenset({"standard", "anime"})
@@ -221,25 +222,45 @@ def set_title_path(
 
 
 def free_folder(
-    conn: sqlite3.Connection, root_folder_id: int, folder: str, year: int | None, tmdb_id: int
+    conn: sqlite3.Connection,
+    kind: str,
+    root_folder_id: int,
+    folder: str,
+    *,
+    year: int | None,
+    tmdb_id: int,
+    tvdb_id: int | None = None,
 ) -> str:
-    """*folder*, which a new title is to get, with the title's year where another title has that
-    folder already, else with its id: two shows of one name would share their files' names too, and
-    one's could take the place of the other's."""
-    taken = {
-        str(row[0]).casefold()
+    """*folder*, which a new title is to get, with the title's year and then its id where another
+    title, tracked or only in the library, has that folder already: two shows of one name would
+    share their files' names too, and one's could take the place of the other's."""
+    taken = [
+        posixpath.join(row["root"], row["rel"])
         for table in ("engine_series", "engine_movies")
         for row in conn.execute(
-            f"SELECT path FROM {table} WHERE root_folder_id = ? AND path IS NOT NULL",
-            (root_folder_id,),
+            f"SELECT r.path AS root, t.path AS rel FROM {table} t"
+            " JOIN engine_root_folders r ON r.id = t.root_folder_id WHERE t.path IS NOT NULL"
         )
-    }
-    if folder.casefold() not in taken:
-        return folder
+    ]
+    for row in conn.execute("SELECT file_path, tmdb_id, tvdb_id, media_type FROM media_items"):
+        own = (row["media_type"] == "movie") == (kind == "movie") and (
+            row["tmdb_id"] == tmdb_id or (tvdb_id is not None and row["tvdb_id"] == tvdb_id)
+        )
+        if row["file_path"] and not own:
+            taken.append(row["file_path"])
+    # A disk may tell neither letter cases nor accents' spellings apart.
+    held = [folded(posixpath.normpath(path)) + "/" for path in taken]
+    root = conn.execute(
+        "SELECT path FROM engine_root_folders WHERE id = ?", (root_folder_id,)
+    ).fetchone()["path"]
     # Room for what is added, in a name a disk takes.
     base = folder.encode()[:200].decode(errors="ignore").rstrip(" .")
-    dated = f"{base} ({year})"
-    return dated if year and dated.casefold() not in taken else f"{base} (tmdb-{tmdb_id})"
+    dated = [f"{base} ({year})"] if year and not folder.endswith(f"({year})") else []
+    for choice in (folder, *dated):
+        at = folded(posixpath.normpath(posixpath.join(root, choice))) + "/"
+        if not any(path.startswith(at) for path in held):
+            return choice
+    return f"{base} {{tmdb-{tmdb_id}}}"
 
 
 def get_title_path(conn: sqlite3.Connection, kind: str, title_id: int) -> str | None:
@@ -697,8 +718,8 @@ def add_alias(
 
 # --- Refresh -------------------------------------------------------------
 
-# What a source says about an episode's place in the numbering; locked for an episode
-# with a file, and for every episode of a frozen series.
+# What a source says about an episode's place in the numbering. Locked for every episode of
+# a frozen series; an episode with a file only takes what it never had.
 _NUMBER_FIELDS = (
     "absolute_number",
     "scene_season",
@@ -870,6 +891,34 @@ def _given(ep: Mapping[str, Any], names: Iterable[str]) -> dict[str, Any]:
     return {f: ep[f] for f in names if ep.get(f) is not None}
 
 
+# The episodes of a series whose absolute numbers count. One the source lacks counts only where
+# it matters what is downloaded or on disk.
+_HOLDS_ABSOLUTE = (
+    "series_id = ? AND season_number > 0 AND absolute_number IS NOT NULL"
+    " AND (gone_from_source_at IS NULL OR file_id IS NOT NULL OR monitored = 1)"
+)
+
+
+def _fill_numbers(conn: sqlite3.Connection, row: sqlite3.Row, ep: Mapping[str, Any]) -> None:
+    """Give a filed episode the numbers of the source's that it has none of. The scene ones only
+    where it has none of the three, so that no scene number is made of two answers; the absolute
+    one only where no episode holds it, as two that do are both flagged."""
+    absolute, *scene = _NUMBER_FIELDS
+    names = []
+    if row[absolute] is None and ep.get(absolute) is not None:
+        holder = f"SELECT 1 FROM engine_episodes WHERE {_HOLDS_ABSOLUTE} AND absolute_number = ?"
+        if _one(conn, holder, row["series_id"], ep[absolute]) is None:
+            names.append(absolute)
+    if all(row[f] is None for f in scene):
+        names += scene
+    sets = _given(ep, names)
+    if sets:
+        conn.execute(
+            f"UPDATE engine_episodes SET {', '.join(f'{k} = ?' for k in sets)} WHERE id = ?",
+            (*sets.values(), row["id"]),
+        )
+
+
 def refresh_episodes(
     conn: sqlite3.Connection,
     series_id: int,
@@ -885,10 +934,12 @@ def refresh_episodes(
     for them. A value the source leaves as None never replaces a stored one.
 
     Numbers (season, episode, absolute, scene) of an episode with a file never change,
-    and a moved one is flagged numbering_review. A frozen series' numbers never change
-    at all; only titles and air dates follow the source, and its refresh never deletes
-    an episode. An item whose ids match no row of a frozen series is added only when it
-    is marked ``frozen_new`` (plan_refresh marks a new episode that follows the stored
+    and a moved one is flagged numbering_review. An absolute number it never had, and scene
+    numbers where it has none, are filled in once the source gives them at its own place,
+    undisputed, and an absolute one only if no episode holds it. A frozen series' numbers
+    never change at all; only titles and air dates follow the source, and its refresh never
+    deletes an episode. An item whose ids match no row of a frozen series is added only when
+    it is marked ``frozen_new`` (plan_refresh marks a new episode that follows the stored
     ones) and no row holds its number; otherwise it only flags the row at its number.
     A flag a refresh set is cleared by a later refresh that resolves it, one set
     otherwise is not.
@@ -963,6 +1014,7 @@ def refresh_episodes(
         unlisted_files = {
             _place(row) for row in rows if row["id"] not in seen and row["file_id"] is not None
         }
+        unnumbered: list[tuple[sqlite3.Row, Mapping[str, Any]]] = []
         for row, ep in pairs:
             season, number = ep["season_number"], ep["episode_number"]
             moved = _place(row) != (season, number)
@@ -995,6 +1047,8 @@ def refresh_episodes(
                 disputed = bool(row["source_disputed"])
             else:
                 disputed = sets["source_disputed"] = bool(verdict)
+            if not (frozen or row["file_id"] is None or kept or disputed):
+                unnumbered.append((row, ep))
             if not (disputed or kept) or settled:
                 if row["review_set_by_refresh"]:
                     sets |= {"numbering_review": 0, "review_set_by_refresh": 0}
@@ -1090,6 +1144,9 @@ def refresh_episodes(
                 )
             if ep.get("disputed"):
                 _flag_by_refresh(conn, ep.get("dispute") or _DISPUTED, "id = ?", episode_id)
+        # Only now does every other episode hold the number this refresh leaves it with.
+        for row, ep in unnumbered:
+            _fill_numbers(conn, row, ep)
         _flag_conflicts(conn, series_id)
         if series["series_type"] == "anime":
             _flag_repeated_absolutes(conn, series_id)
@@ -1186,13 +1243,8 @@ def _flag_repeated_absolutes(conn: sqlite3.Connection, series_id: int) -> None:
     A source that gives no number leaves the stored one, so a number one source gave can
     repeat one another source gives later.
     """
-    live = (
-        "series_id = ? AND season_number > 0 AND absolute_number IS NOT NULL"
-        # One the source lacks counts only where it matters what is downloaded or on disk.
-        " AND (gone_from_source_at IS NULL OR file_id IS NOT NULL OR monitored = 1)"
-    )
     repeated = conn.execute(
-        f"SELECT absolute_number FROM engine_episodes WHERE {live}"
+        f"SELECT absolute_number FROM engine_episodes WHERE {_HOLDS_ABSOLUTE}"
         " GROUP BY absolute_number HAVING COUNT(*) > 1",
         (series_id,),
     ).fetchall()
@@ -1200,7 +1252,7 @@ def _flag_repeated_absolutes(conn: sqlite3.Connection, series_id: int) -> None:
         _flag_by_refresh(
             conn,
             f"absolute number {number} is held by more than one episode",
-            f"{live} AND absolute_number = ? AND numbering_settled = 0",
+            f"{_HOLDS_ABSOLUTE} AND absolute_number = ? AND numbering_settled = 0",
             series_id,
             number,
         )

@@ -380,6 +380,52 @@ def test_an_episode_with_a_file_keeps_every_number_on_any_series(conn, series):
     assert (row["absolute_number"], row["scene_season"], row["scene_episode"]) == (1, 1, None)
 
 
+def test_an_episode_with_a_file_is_given_the_numbers_it_never_had_and_only_once(conn, series):
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1)], NOW)
+    ep = store.list_episodes(conn, series)[0]["id"]
+    store.add_episode_file(conn, ep, "a.mkv", NOW)
+    first = {"absolute_number": 5, "scene_season": 2, "scene_episode": 3, "scene_absolute": 5}
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1, **first)], LATER)
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1, **dict.fromkeys(first, 9))], LATER)
+    row = store.get_episode(conn, ep)
+    assert {k: row[k] for k in first} == first
+
+
+@pytest.mark.parametrize("item", [_ep(100, 1, 1, disputed=True), _ep(100, 2, 5)])
+def test_an_episode_with_a_file_is_given_no_number_while_its_place_is_in_doubt(conn, series, item):
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1)], NOW)
+    ep = store.list_episodes(conn, series)[0]["id"]
+    store.add_episode_file(conn, ep, "a.mkv", NOW)
+    store.refresh_episodes(conn, series, [item | {"absolute_number": 5, "scene_season": 2}], LATER)
+    row = store.get_episode(conn, ep)
+    assert (row["absolute_number"], row["scene_season"]) == (None, None)
+
+
+def _anime_numbered_2_and_unnumbered(conn):
+    series = store.add_series(conn, tmdb_id=7, title="A", now=NOW, series_type="anime")
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1, absolute_number=2), _ep(101, 1, 2)], NOW)
+    return series, [r["id"] for r in store.list_episodes(conn, series)]
+
+
+def test_an_episode_with_a_file_is_not_given_an_absolute_number_another_holds(conn):
+    series, (first, second) = _anime_numbered_2_and_unnumbered(conn)
+    store.add_episode_file(conn, first, "a.mkv", NOW)
+    store.add_episode_file(conn, second, "b.mkv", NOW)
+    listed = [_ep(100, 1, 1, absolute_number=1), _ep(101, 1, 2, absolute_number=2)]
+    store.refresh_episodes(conn, series, listed, LATER)
+    rows = store.list_episodes(conn, series)
+    assert [(r["absolute_number"], r["numbering_review"]) for r in rows] == [(2, 0), (None, 0)]
+
+
+def test_an_episode_with_a_file_is_given_the_absolute_number_another_leaves(conn):
+    series, (_, second) = _anime_numbered_2_and_unnumbered(conn)
+    store.add_episode_file(conn, second, "b.mkv", NOW)
+    # The episode that takes the number is listed ahead of the one that leaves it.
+    listed = [_ep(101, 1, 2, absolute_number=2), _ep(100, 1, 1, absolute_number=1)]
+    store.refresh_episodes(conn, series, listed, LATER)
+    assert [r["absolute_number"] for r in store.list_episodes(conn, series)] == [1, 2]
+
+
 # --- paths, fields, missing titles -------------------------------------------
 
 

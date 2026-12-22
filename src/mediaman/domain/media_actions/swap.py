@@ -533,14 +533,15 @@ def _note_grab(conn: sqlite3.Connection, swap: Swap, guid: str) -> None:
         kind = "movie" if swap.service == "radarr" else "tv"
         requested.record(conn, swap.username, kind, row["tmdb_id"], now_utc())
     without = " without Dolby Vision" if swap.dolby_vision else ""
+    by = f" by {swap.username}" if swap.username else ""  # none once the account is deleted
     with conn:
         log_audit(
             conn,
             swap.media_id,
             "downloaded",
-            f"Asked for a copy of '{swap.name}'{without} by {swap.username}"
+            f"Asked for a copy of '{swap.name}'{without}{by}"
             f" [rk:{swap.rating_key}] [dv-copy g:{_mark(guid)}]",
-            actor=swap.username,
+            actor=swap.username or None,
         )
 
 

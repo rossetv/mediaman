@@ -14,8 +14,9 @@
  *
  *   window.UIFeedback.toast('Saved', { variant: 'success' })
  *                          ^ string text; variant: 'success' | 'error' | 'info' (default)
- *                          auto-dismisses after 4s; an error stays while the
- *                          pointer is on it.
+ *                          auto-dismisses after 4s, or by its length up to 20s;
+ *                          a click on it takes it away, and an error stays while
+ *                          the pointer is on it.
  *
  *   window.UIFeedback.toast('Removed', {
  *     action: { label: 'Undo', onClick: function () { ... } }
@@ -216,6 +217,11 @@
     return a.replace(count, '#$1') === b.replace(count, '#$1');
   }
 
+  // How long a message stays: *least*, or as long as it takes to read, up to 20s.
+  function readingTime(message, least) {
+    return Math.max(least, Math.min(20000, String(message).length * 70));
+  }
+
   function toast(message, opts) {
     opts = opts || {};
     var variant = opts.variant || 'info';
@@ -229,7 +235,7 @@
       })[0];
       if (twin && restarts.has(twin)) {
         twin.classList.toggle('ui-toast--stay', !!opts.stay);
-        restarts.get(twin)(opts.duration || 4000);
+        restarts.get(twin)(readingTime(message, opts.duration || 4000));
         said.set(twin, message);
         if (variant === 'error') {
           // Emptied for a frame so a screen reader hears the same words again.
@@ -246,7 +252,13 @@
     var close = typeof opts.close === 'function' ? opts.close : null;
     if (!(action && action.label && typeof action.onClick === 'function')) action = null;
     if (action || close) node.appendChild(el('span', 'ui-toast__msg', message));
-    else node.textContent = message;
+    else {
+      node.textContent = message;
+      node.addEventListener('click', function () {
+        // Not a click that ends picking out its words.
+        if (!String(global.getSelection ? global.getSelection() : '')) dismissToast(node);
+      });
+    }
     if (action) {
       node.classList.add('ui-toast--action');
       var btn = el('button', 'ui-toast__action', action.label, { type: 'button' });
@@ -319,7 +331,7 @@
     });
     // Animate in on next frame
     requestAnimationFrame(function () { node.classList.add('is-visible'); });
-    var duration = opts.duration || (action ? 8000 : 4000);
+    var duration = readingTime(message, opts.duration || (action ? 8000 : 4000));
     var runs = 0; // only the newest wait expires it
     var timer = null;
     function run(ms) {

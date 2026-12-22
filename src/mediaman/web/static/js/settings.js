@@ -26,13 +26,20 @@
     if (MM.settings.tvs)          MM.settings.tvs.init();
     if (MM.settings.newsletter)   MM.settings.newsletter.init();
     if (MM.settings.sections)     MM.settings.sections.init();
+    // After the sections, which place what these views are drawn in.
+    if (MM.settings.files)        MM.settings.files.init();
     if (MM.you && MM.you.guard) {
       MM.you.guard('settings', {
         // A step to another section keeps the edits; only leaving Settings would lose them.
         dirty: function (from, to) {
-          return MM.settings.savebar.isDirty() && String(to || '').split('/')[0] !== 'settings';
+          var files = MM.settings.files;
+          return (MM.settings.savebar.isDirty() || !!(files && files.isDirty())) &&
+            String(to || '').split('/')[0] !== 'settings';
         },
-        discard: function () { MM.settings.savebar.discardNow(); },
+        discard: function () {
+          MM.settings.savebar.discardNow();
+          if (MM.settings.files) MM.settings.files.discard();
+        },
         title: 'Discard unsaved changes?',
         body: 'Every setting goes back to how it was last saved.',
       });

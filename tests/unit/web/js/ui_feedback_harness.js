@@ -561,5 +561,25 @@ function numbered() {
   ctx.UIFeedback.error('Couldn’t delete 2012.');
   return { count: doc.querySelectorAll('.ui-toast:not(.is-leaving)').length };
 }
-const scenarios = { numbered, countdown, same, sameAgain, sameThrice, slides, slidesReduced, pushedOut, leavingStill, leavingStillReduced: () => leavingStill({ reduced: true }), waits, heldTimers, confirmFullscreen, leaving, pressed, shortcutPassesOn, shortcuts, named, bar, held, stray, fullscreen, onPhone, kept, stacked: () => Promise.all([stacked(1), stacked(0), stacked(null)]) };
+/* How long messages of these lengths stay, and whether a click takes one away: with words picked out, then without. */
+function read() {
+  const doc = makeDocument();
+  const timers = [];
+  let picked = 'words';
+  const ctx = {
+    document: doc, navigator: { platform: 'Linux' }, setTimeout(fn, ms) { timers.push(ms); }, requestAnimationFrame() {}, Array, Math, Date, performance, WeakMap, parseFloat, Promise,
+    matchMedia: () => ({ matches: false }), getSelection: () => picked,
+    getComputedStyle: () => ({ transitionDuration: '0s', transitionDelay: '0s' }),
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  load(ctx);
+  const stays = [20, 200, 900].map((n) => { ctx.UIFeedback.toast('x'.repeat(n), { duration: 8000 }); return timers[timers.length - 1]; });
+  const node = ctx.UIFeedback.toast('Saved');
+  const gone = () => { (node.listeners.click || []).forEach((fn) => fn({})); return node.classList.contains('is-leaving'); };
+  const kept = gone();
+  picked = '';
+  return { stays, kept, gone: gone() };
+}
+const scenarios = { read, numbered, countdown, same, sameAgain, sameThrice, slides, slidesReduced, pushedOut, leavingStill, leavingStillReduced: () => leavingStill({ reduced: true }), waits, heldTimers, confirmFullscreen, leaving, pressed, shortcutPassesOn, shortcuts, named, bar, held, stray, fullscreen, onPhone, kept, stacked: () => Promise.all([stacked(1), stacked(0), stacked(null)]) };
 Promise.resolve(scenarios[process.argv[2]]()).then((out) => console.log(JSON.stringify(out)));

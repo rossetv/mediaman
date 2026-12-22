@@ -1369,7 +1369,7 @@ def test_storage_a_delete_the_server_refuses_leaves_the_title_where_it_was(
         page.wait_for_selector(".ui-confirm-card")
         page.wait_for_timeout(350)
         page.click(".ui-confirm-card .btn--danger")
-        page.wait_for_selector(f".ui-toast:has-text('Couldn’t delete {title}.')")
+        page.wait_for_selector(f".ui-toast--error:has-text('{title}: ')")
         capture.settle(page)
         assert title in page.locator(f"{_MOVIES} .space-heavy__row b").all_inner_texts()
         assert page.locator(f"{_MOVIES} .space-heavy__slot.is-deleting").count() == 0

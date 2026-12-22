@@ -58,6 +58,13 @@ STATES = (
     "taste_held",  # ... and a note of amy's that waits for its update until the hour is up
     "taste_moved",  # ... a scan's, an hour ago, over one with other shares she last looked over
     "taste_old",  # ... kept before styles had their anchors found, so it has no posters yet
+    # Quality & Files, in Settings:
+    "files",  # three libraries set up, numbers in doubt, copies turned down, a download folder
+    "files_first",  # nothing set up yet: what Plex lists, and the folders guessed for it
+    "files_wrong",  # a full folder that may not be deleted from, two missing, a library not set up
+    "files_many",  # seven named rules, 34 refused words and hundreds of numbers in doubt
+    "files_long",  # long folders, rules, words and titles
+    "files_trial",  # as files, the engine in shadow
 )
 #: The states with amy's taste portrait.
 TASTE = ("taste", "taste_updating", "taste_held", "taste_moved", "taste_old")
@@ -114,6 +121,17 @@ _TABLES = (
     "user_pick_opens",
     "user_picks",
     "suggestions",
+    # What Quality & Files shows of the engine's own tables.
+    "turned_down",
+    "engine_episodes",
+    "engine_episode_files",
+    "engine_seasons",
+    "engine_series",
+    "engine_movie_files",
+    "engine_movies",
+    "engine_library_settings",
+    "engine_root_folders",
+    "engine_remote_path_mappings",
 )
 
 
@@ -131,6 +149,8 @@ class World:
     """
 
     disks: dict[str, tuple[int, int] | str] = field(default_factory=dict)
+    # Quality & Files' made-up folders: (total GB, free GB, may mediaman delete there).
+    folders: dict[str, tuple[int, int, str]] = field(default_factory=dict)
     engine: FakeEngine = field(init=False)
     steps: list[Callable[[sqlite3.Connection], str]] = field(default_factory=list)
     #: (title, person) of each Plex session playing now
@@ -1643,6 +1663,412 @@ def _taste_old(conn: sqlite3.Connection, world: World) -> None:
     conn.execute("UPDATE taste_portraits SET portrait = ?", (json.dumps(raw),))
 
 
+# --- Quality & Files -------------------------------------------------------------------------
+
+_ANIME_DISK = "/media/anime"
+_DOWNLOADS = "/data/downloads/done"
+_FOLDERS = {
+    lib.MOVIES_DISK: (8000, 2100, "yes"),
+    lib.TV_DISK: (4000, 640, "yes"),
+    _ANIME_DISK: (4000, 640, "yes"),
+    _DOWNLOADS: (500, 200, "yes"),
+}
+_WORDS = (  # noqa: SIM905 - a list of thirty words reads better as text
+    "HDCAM hardsub CAMRip TELESYNC workprint screener korsub dubbed upscaled colourised 3D"
+    " half-sbs cropped watermarked sample recut subbed dual lossy vhs betamax laserdisc preair"
+    " internal readnfo nuked retail bootleg fanedit openmatte micdubbed lineaudio hc aiupscale"
+).split()
+_EPISODE_NAMES = (
+    "The Ferry", "Low Water", "The Crossing", "Fog Signal", "Number Nine", "The Lodger",
+    "First Frost", "A Letter Home", "The Old Road", "Blue Hour", "The Visitor", "Undertow",
+    "High Season", "The Map", "Two Keys", "Lamplight",
+)  # fmt: skip
+
+
+def _stand_in_folders(world: World) -> None:
+    """Have Quality & Files find *world*'s made-up folders: real ones would show the
+    stand-in's own temporary paths."""
+    from mediaman.domain.engine import quality_files
+
+    real = quality_files._read_folder
+    if getattr(real, "stands_in", False):
+        return
+
+    def read(key: str, delete_roots: list[str]) -> Any:
+        if not world.folders:
+            return real(key, delete_roots)
+        if key.startswith("\0"):
+            return [p for p in world.folders if os.path.dirname(p) == key[1:]]
+        if key not in world.folders:
+            return {"exists": False, "total_bytes": None, "free_bytes": None, "deletable": None}
+        total, free, deletable = world.folders[key]
+        return {
+            "exists": True,
+            "total_bytes": total * GB,
+            "free_bytes": free * GB,
+            "deletable": deletable,
+        }
+
+    read.stands_in = True  # type: ignore[attr-defined]
+    quality_files._read_folder = read
+
+
+def _default_profiles(conn: sqlite3.Connection) -> None:
+    """The two rules an install starts with, and no others."""
+    from mediaman.platform.db.engine_schema import DEFAULT_PROFILE_NAMES
+
+    conn.execute("DELETE FROM engine_quality_profiles")
+    conn.executemany(
+        "INSERT INTO engine_quality_profiles (name, kind, min_quality, cutoff_quality,"
+        " max_quality) VALUES (?, ?, 'HDTV-720p', 'Bluray-1080p', 'Bluray-1080p')",
+        [(name, kind) for kind, name in DEFAULT_PROFILE_NAMES.items()],
+    )
+
+
+def _rules(conn: sqlite3.Connection, name: str, kind: str, **fields: Any) -> int:
+    """Rules of their own, taking 720p to 1080p unless *fields* say otherwise."""
+    from mediaman.domain.engine import config_store
+    from mediaman.domain.engine.release import quality
+
+    ladder = quality.ladder("movie" if kind == "movie" else "tv")
+    ranks = {q.name: tier for tier, held in enumerate(ladder) for q in held}
+    bounds = {
+        "min_quality": "HDTV-720p",
+        "cutoff_quality": "Bluray-1080p",
+        "max_quality": "Bluray-1080p",
+        **fields,
+    }
+    return config_store.add_profile(conn, name=name, kind=kind, rank=ranks.get, **bounds)
+
+
+def _profile_id(conn: sqlite3.Connection, name: str) -> int:
+    found = conn.execute(
+        "SELECT id FROM engine_quality_profiles WHERE name = ?", (name,)
+    ).fetchone()
+    return int(found[0])
+
+
+def _title(conn: sqlite3.Connection, kind: str, title: str, tmdb_id: int, **fields: Any) -> int:
+    """A film or show of the engine's own tables, in its kind's library."""
+    from mediaman.domain.engine.library import store
+
+    library, folder = ("1", lib.MOVIES_DISK) if kind == "movie" else ("2", lib.TV_DISK)
+    root = conn.execute("SELECT id FROM engine_root_folders WHERE path = ?", (folder,)).fetchone()
+    add = store.add_movie if kind == "movie" else store.add_series
+    return add(
+        conn,
+        tmdb_id=tmdb_id,
+        title=title,
+        now=lib.NOW,
+        plex_library_id=library,
+        root_folder_id=root[0] if root else None,
+        **fields,
+    )
+
+
+def _doubtful(
+    conn: sqlite3.Connection,
+    series: int,
+    season: int,
+    number: int,
+    title: str,
+    reason: str,
+    *,
+    guide: tuple[int, int] | None = None,
+    filed: bool = True,
+) -> None:
+    """An episode whose number is in doubt, *guide* the one the episode guide gives it."""
+    from mediaman.domain.engine.library import store
+
+    store.add_season(conn, series, season)
+    episode = store.add_episode(conn, series, season, number, title=title, monitored=1)
+    if filed:
+        store.add_episode_file(
+            conn,
+            episode,
+            f"Season {season:02}/{number:02}.mkv",
+            lib.NOW,
+            size_bytes=2 * GB,
+            quality_name="WEBDL-1080p",
+            quality_known=1,
+        )
+    conn.execute(
+        "UPDATE engine_episodes SET numbering_review = 1, review_reason = ?, source_season = ?,"
+        " source_episode = ? WHERE id = ?",
+        (reason, *(guide or (None, None)), episode),
+    )
+
+
+def _turned_down(
+    conn: sqlite3.Connection,
+    kind: str,
+    title: int,
+    quality: str,
+    size_gb: float,
+    hours_ago: float,
+    *,
+    place: tuple[int, int] = (-1, -1),
+    release: str = "",
+    dolby_vision: bool = False,
+) -> None:
+    conn.execute(
+        "INSERT INTO turned_down (kind, title_id, season, episode, quality, release_title,"
+        " size_bytes, minutes, dolby_vision, languages, at) VALUES"
+        " (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            kind,
+            title,
+            *place,
+            quality,
+            release or f"Release.{quality}",
+            int(size_gb * GB),
+            110 if kind == "movie" else 45,
+            int(dolby_vision),
+            json.dumps(["en"]),
+            (_at(lib.NOW) - timedelta(hours=hours_ago)).isoformat(),
+        ),
+    )
+
+
+def _set_up(conn: sqlite3.Connection, world: World) -> None:
+    """The three libraries with their rules and folders."""
+    from mediaman.domain.engine import config_store
+    from mediaman.domain.engine.library import store
+
+    world.folders = dict(_FOLDERS)
+    anime = _rules(conn, "Anime", "tv", preferred_language="ja")
+    for library, kind, profile, folder in (
+        ("1", "movie", _profile_id(conn, "1080p films"), lib.MOVIES_DISK),
+        ("2", "tv", _profile_id(conn, "1080p TV"), lib.TV_DISK),
+        ("3", "anime", anime, _ANIME_DISK),
+    ):
+        root = store.add_root_folder(conn, kind, folder, lib.NOW)
+        config_store.set_library_settings(
+            conn, library, kind=kind, profile_id=profile, root_folder_id=root
+        )
+
+
+def _download_folder(conn: sqlite3.Connection, there: str, here: str) -> None:
+    """Where the client's finished downloads are found. The client itself is made before the
+    state is added."""
+    from mediaman.domain.engine import config_store
+
+    client = conn.execute("SELECT id FROM engine_download_clients").fetchone()
+    config_store.add_path_mapping(conn, client[0], there, here)
+
+
+def _doubts_usual(
+    conn: sqlite3.Connection, harbour: int, lantern: int, first: str = "The Ferry"
+) -> None:
+    filed = "the source numbers this filed episode S02E06"
+    for n, name in enumerate((first, "Low Water", "The Crossing", "Fog Signal")):
+        _doubtful(conn, harbour, 2, 5 + n, name, filed, guide=(2, 6 + n), filed=n < 3)
+    dates = "the sources give different air dates"
+    _doubtful(conn, lantern, 3, 11, "Number Nine", dates, guide=(4, 1))
+    _doubtful(conn, lantern, 3, 12, "The Lodger", dates, guide=(4, 2))
+    tide = _title(conn, "tv", "Tidewater", 7003)
+    _doubtful(
+        conn, tide, 1, 4, "Half Past Low", "the source now gives this number to another episode"
+    )
+
+
+def _on_disk(conn: sqlite3.Connection) -> None:
+    """Films and episodes with files of several qualities, so that the pages can say how many
+    are good enough and what a change of rules takes."""
+    from mediaman.domain.engine.library import store
+
+    films = (
+        ("SDTV", 1.4, 3),
+        ("WEBDL-720p", 3.5, 6),
+        ("Bluray-720p", 6.0, 9),
+        ("WEBDL-1080p", 7.5, 14),
+        ("Bluray-1080p", 12.0, 21),
+    )
+    n = 0
+    for quality, gb, count in films:
+        for _ in range(count):
+            n += 1
+            film = _title(conn, "movie", f"Archive Film {n}", 6200 + n)
+            store.add_movie_file(
+                conn, film, f"{n}.mkv", lib.NOW,
+                size_bytes=int(gb * GB), quality_name=quality, quality_known=1,
+            )  # fmt: skip
+    shows = (
+        ("Saltmarsh", "2", (("SDTV", 0.4, 24), ("WEBDL-720p", 1.1, 60), ("WEBDL-1080p", 2.2, 90))),
+        ("Cinder Vale", "3", (("WEBDL-720p", 0.9, 12), ("Bluray-1080p", 3.0, 36))),
+    )
+    for i, (name, library, held) in enumerate(shows):
+        root = conn.execute(
+            "SELECT id FROM engine_root_folders WHERE path = ?",
+            (lib.TV_DISK if library == "2" else _ANIME_DISK,),
+        ).fetchone()
+        series = store.add_series(
+            conn, tmdb_id=7300 + i, title=name, now=lib.NOW, plex_library_id=library,
+            root_folder_id=root[0],
+        )  # fmt: skip
+        number = 0
+        for quality, gb, count in held:
+            for _ in range(count):
+                number += 1
+                season, episode = 1 + (number - 1) // 24, 1 + (number - 1) % 24
+                store.add_season(conn, series, season)
+                added = store.add_episode(conn, series, season, episode, monitored=1)
+                store.add_episode_file(
+                    conn, added, f"{season}/{episode}.mkv", lib.NOW,
+                    size_bytes=int(gb * GB), quality_name=quality, quality_known=1,
+                )  # fmt: skip
+
+
+def _files(
+    conn: sqlite3.Connection,
+    world: World,
+    *,
+    show: str = "Harbour Lights",
+    film: str = "The Glass Orchard",
+    episode: str = "The Ferry",
+) -> None:
+    _set_up(conn, world)
+    conn.execute(
+        "UPDATE engine_quality_profiles SET dolby_vision_allowed = 0, refused_terms = ?,"
+        " max_mb_per_min = ? WHERE name = '1080p films'",
+        (json.dumps(["HDCAM", "hardsub"]), 40 * 1024 / 120),
+    )
+    conn.execute(
+        "UPDATE engine_quality_profiles SET refused_terms = ? WHERE name = '1080p TV'",
+        (json.dumps(["hardsub"]),),
+    )
+    small = _rules(
+        conn,
+        "Small files for kids’ shows",
+        "tv",
+        min_quality="DVD",
+        cutoff_quality="WEBDL-720p",
+        max_quality="Bluray-720p",
+        upgrades_allowed=False,
+    )
+    best = _rules(
+        conn,
+        "Best picture",
+        "movie",
+        min_quality="Bluray-1080p",
+        cutoff_quality="Remux-2160p",
+        max_quality="Remux-2160p",
+    )
+    conn.execute(
+        "UPDATE engine_quality_profiles SET for_titles = 1 WHERE id IN (?, ?)", (small, best)
+    )
+    for i, name in enumerate(("Little Comet", "Moonfall Academy")):
+        _title(conn, "tv", name, 7100 + i, profile_id=small)
+    _title(conn, "movie", "Blue Meridian", 6100, profile_id=best)
+    _download_folder(conn, "/downloads/done", _DOWNLOADS)
+
+    orchard = _title(conn, "movie", film, 6001, year=2019)
+    salt = _title(conn, "movie", "Salt Road", 6002, year=2022)
+    moons = _title(conn, "movie", "Paper Moons", 6003, year=1998)
+    harbour = _title(conn, "tv", show, 7001)
+    lantern = _title(conn, "tv", "Lantern Street", 7002)
+    _doubts_usual(conn, harbour, lantern, episode)
+    _turned_down(conn, "movie", orchard, "WEBDL-2160p", 19, 1)
+    _turned_down(conn, "tv", harbour, "SDTV", 0.4, 2, place=(2, 9))
+    _turned_down(conn, "movie", salt, "WEBDL-1080p", 7, 3, dolby_vision=True)
+    _turned_down(
+        conn,
+        "tv",
+        lantern,
+        "WEBDL-1080p",
+        2,
+        26,
+        place=(3, 12),
+        release="Lantern.Street.S03E12.1080p.hardsub",
+    )
+    _turned_down(conn, "movie", moons, "Bluray-1080p", 46, 27)
+    _on_disk(conn)
+
+
+def _files_first(conn: sqlite3.Connection, world: World) -> None:
+    """Nothing set up: Plex lists the libraries, and their folders are found under Libraries
+    & Paths."""
+    world.folders = {p: _FOLDERS[p] for p in (lib.MOVIES_DISK, lib.TV_DISK)}
+
+
+def _files_wrong(conn: sqlite3.Connection, world: World) -> None:
+    _files(conn, world)
+    world.folders[lib.MOVIES_DISK] = (8000, 0, "no")
+    del world.folders[lib.TV_DISK], world.folders[_DOWNLOADS]
+    conn.execute("DELETE FROM engine_library_settings WHERE plex_library_id = '3'")
+
+
+def _files_many(conn: sqlite3.Connection, world: World) -> None:
+    _files(conn, world)
+    conn.execute(
+        "UPDATE engine_quality_profiles SET refused_terms = ? WHERE name = '1080p films'",
+        (json.dumps(_WORDS),),
+    )
+    for name in ("Subtitled films", "Old television", "Concerts", "Documentaries", "Sport"):
+        named = _rules(conn, name, "tv" if "television" in name or name == "Sport" else "movie")
+        conn.execute("UPDATE engine_quality_profiles SET for_titles = 1 WHERE id = ?", (named,))
+    shows = (
+        "Paper Kingdom", "Night Ferry", "Copper & Pine", "Saltmarsh", "The Clockmaker’s Daughter",
+        "Winter Orchard", "Seven Bridges", "The Quiet Coast", "Ember Town", "Glasshouse",
+        "Northbound", "The Weather Station", "The Long Meadow", "Blue Harbour", "Larkfield",
+    )  # fmt: skip
+    counts = (42, 6, 1, 26, 12, 3, 8, 14, 5, 9, 2, 38, 4, 7, 13)
+    for i, (name, count) in enumerate(zip(shows, counts, strict=True)):
+        series = _title(conn, "tv", name, 7200 + i)
+        for k in range(count):
+            season, number = 1 + k // 13, 1 + k % 13
+            guide = None if i % 5 == 2 else (season, number + 1)
+            reason = (
+                "the source now gives this number to another episode"
+                if guide is None
+                else f"the source numbers this filed episode S{season:02}E{number + 1:02}"
+            )
+            _doubtful(
+                conn,
+                series,
+                season,
+                number,
+                _EPISODE_NAMES[(i + k) % len(_EPISODE_NAMES)],
+                reason,
+                guide=guide,
+                filed=k % 4 != 3,
+            )
+
+
+def _files_long(conn: sqlite3.Connection, world: World) -> None:
+    _files(
+        conn,
+        world,
+        show="The Remarkable and Entirely True Adventures of the Harbour Lights Company of"
+        " Travelling Players",
+        film="The Remarkable and Entirely True History of the Glass Orchard and Its Keepers",
+        episode="In Which the Ferry Leaves Without Anybody Noticing Until It Is Much Too Late",
+    )
+    long = "/media/family-storage-array/shared/library/films-and-documentaries/over-the-years"
+    conn.execute("UPDATE engine_root_folders SET path = ? WHERE path = ?", (long, lib.MOVIES_DISK))
+    world.folders[long] = world.folders.pop(lib.MOVIES_DISK)
+    conn.execute(
+        "UPDATE engine_quality_profiles SET name = ? WHERE name LIKE 'Small files%'",
+        (
+            "Small files for the children’s shows we only keep until everyone has grown tired"
+            " of them",
+        ),
+    )
+    conn.execute(
+        "UPDATE engine_quality_profiles SET refused_terms = ? WHERE name = '1080p films'",
+        (
+            json.dumps(
+                ["HDCAM", "a very long refused phrase carried over from an older program years ago"]
+            ),
+        ),
+    )
+    conn.execute("DELETE FROM engine_remote_path_mappings")
+    here = "/data/downloads/household/finished-and-unpacked/films-and-television"
+    there = "D:\\Household Downloads\\Finished and unpacked\\Films and television"
+    _download_folder(conn, there, here)
+    world.folders[here] = (500, 200, "yes")
+
+
 _ADDS: dict[str, Callable[[sqlite3.Connection, World], None]] = {
     "usual": lambda conn, world: None,
     "making_room": _making_room,
@@ -1671,6 +2097,12 @@ _ADDS: dict[str, Callable[[sqlite3.Connection, World], None]] = {
     "taste_held": _taste_held,
     "taste_moved": _taste_moved,
     "taste_old": _taste_old,
+    "files": _files,
+    "files_first": _files_first,
+    "files_wrong": _files_wrong,
+    "files_many": _files_many,
+    "files_long": _files_long,
+    "files_trial": _files,
 }
 
 
@@ -1685,6 +2117,9 @@ def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) ->
     world.state, world.steps, world.playing, world.returned = name, [], [], set()
     world.plex_tv, world.pin_polls = "approve", 0
     world.disks = {disk: (total * GB, free * GB) for disk, (total, free) in lib.DISKS.items()}
+    world.folders = {}
+    _stand_in_folders(world)
+    os.environ["MEDIAMAN_ENGINE"] = "shadow" if name == "files_trial" else "on"
     # An install with no account has no library yet.
     world.engine = FakeEngine(now=world.now()) if name in FRESH else _library_engine(world)
     current.publish(world.engine)
@@ -1701,6 +2136,7 @@ def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) ->
         conn.execute("DROP TRIGGER audit_log_no_delete")
         for table in _TABLES:
             conn.execute(f"DELETE FROM {table}")  # nosec B608 - names are this module's
+        _default_profiles(conn)
         # What each person did with the invitation to get to know them is the last state's too.
         conn.execute(
             "UPDATE admin_users SET taste_invite_seen_at = NULL, taste_invite_later_until = NULL"

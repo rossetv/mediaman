@@ -197,7 +197,7 @@ def manage_profile(ref: str, body: _Profile, admin: str = Depends(get_current_ad
     if body.profile_id is not None:
         profile = config_store.get_profile(conn, body.profile_id)
         if profile is None or profile["kind"] != title.key.kind:
-            return respond_err("unknown_profile", message="That quality profile is not there.")
+            return respond_err("unknown_profile", message="Those quality rules are not there.")
     try:
         engine.set_overrides(
             title.key, replace(title.overrides, quality_profile_id=body.profile_id)

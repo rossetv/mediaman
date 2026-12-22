@@ -64,9 +64,9 @@ class _Strict(FakeEngine):
 
     conn = None
 
-    def forget_files(self, key: TitleKey, season: int | None = None) -> tuple[MediaFile, ...]:
+    def forget_files(self, key, season=None, gone=None) -> tuple[MediaFile, ...]:
         assert self.conn is not None and not self.conn.in_transaction
-        return super().forget_files(key, season)
+        return super().forget_files(key, season, gone)
 
 
 @pytest.fixture(autouse=True)
@@ -366,11 +366,11 @@ class _DiesOnce(FakeEngine):
 
     died = False
 
-    def forget_files(self, key: TitleKey, season: int | None = None) -> tuple[MediaFile, ...]:
+    def forget_files(self, key, season=None, gone=None) -> tuple[MediaFile, ...]:
         if not self.died:
             self.died = True
             raise _Crash
-        return super().forget_files(key, season)
+        return super().forget_files(key, season, gone)
 
 
 def test_a_removal_cut_short_before_the_engine_forgot_has_it_forgotten_when_recovered(
@@ -394,11 +394,11 @@ def test_a_removal_cut_short_before_the_engine_forgot_has_it_forgotten_when_reco
 class _ForgetFailsOnce(FakeEngine):
     failed = False
 
-    def forget_files(self, key: TitleKey, season: int | None = None) -> tuple[MediaFile, ...]:
+    def forget_files(self, key, season=None, gone=None) -> tuple[MediaFile, ...]:
         if not self.failed:
             self.failed = True
             raise EngineError("the engine could not write")
-        return super().forget_files(key, season)
+        return super().forget_files(key, season, gone)
 
 
 def test_a_forget_that_fails_after_the_files_went_is_finished_by_the_next_pass(
