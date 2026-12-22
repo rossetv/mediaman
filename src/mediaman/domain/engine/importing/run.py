@@ -54,6 +54,7 @@ from mediaman.domain.engine.clients.base import DownloadClient, DownloadJob, Job
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide.profiles import file_quality
 from mediaman.domain.engine.failures import (
+    CUT_SHORT,
     NO_VIDEO,
     NOT_A_VIDEO,
     NOTHING_TO_IMPORT,
@@ -64,6 +65,7 @@ from mediaman.domain.engine.importing.sample import (
     NotAVideo,
     RuntimeReader,
     SampleResult,
+    is_cut_short,
     read_runtime,
 )
 from mediaman.domain.engine.importing.select import (
@@ -882,7 +884,9 @@ class Importer:
             if Reason.UNKNOWN_RUNTIME in reasons and reasons <= _UNREAD:
                 raise _Hold(UNREAD_RUNTIME)
             if _worthless(flagged):
-                bad = Reason.NOT_A_VIDEO in reasons
+                bad = [f.file.path for f in flagged if f.reason is Reason.NOT_A_VIDEO]
+                if any(map(is_cut_short, bad)):
+                    raise _NothingToImport(CUT_SHORT, flagged)
                 raise _NothingToImport(NOT_A_VIDEO if bad else NO_VIDEO, flagged)
             raise _NothingToImport(NOTHING_TO_IMPORT, flagged)
         title = _title(conn, grab)

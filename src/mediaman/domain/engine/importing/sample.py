@@ -24,6 +24,7 @@ import subprocess
 from collections.abc import Callable
 from enum import StrEnum
 from pathlib import Path
+from typing import BinaryIO
 
 from mediaman.domain.library.metadata.subtitle_files import find_ffmpeg
 
@@ -56,12 +57,21 @@ _SIZED_RUNTIME_S = 600
 # How much of a file is read to tell a bad file from a bad disk: 64 MB in all.
 _PART_BYTES = 1024 * 1024
 _PARTS = 64
+#: How much of a file may be missing before it is called cut short.
+_CUT_BYTES = 1024 * 1024
+_EBML, _SEGMENT = b"\x1a\x45\xdf\xa3", b"\x18\x53\x80\x67"
+# The most parts of an MP4 file walked through.
+_BOXES = 10_000
 # Flash video often reports no runtime, so it is never taken for a sample.
 _NO_CHECK = frozenset({".flv"})
 
 
 class NotAVideo(Exception):
     """The file was read, and holds no video ffmpeg can open."""
+
+
+class CutShort(NotAVideo):
+    """The file ends long before its own header says it does."""
 
 
 class SampleResult(StrEnum):
@@ -78,7 +88,10 @@ class SampleResult(StrEnum):
 def read_runtime(path: Path) -> float | None:
     """The runtime of the video at *path* in seconds, from ffmpeg; None when it cannot be told.
     Raises NotAVideo when ffmpeg says twice that the file's content is no video, and the file
-    could be read in between."""
+    could be read in between, and CutShort for one that is not all there: its header still tells
+    the whole runtime."""
+    if is_cut_short(path):
+        raise CutShort(path)
     ffmpeg = find_ffmpeg()
     if ffmpeg is None:
         return None
@@ -88,6 +101,62 @@ def read_runtime(path: Path) -> float | None:
         # A disk that failed under ffmpeg and is back by now gives a better answer the second
         # time, or none to go by.
         return _ask(ffmpeg, path) if _can_be_judged(path) else None
+
+
+def is_cut_short(path: Path) -> bool:
+    """Whether over ``_CUT_BYTES`` of the file at *path* are missing by the lengths written in it,
+    as when it was moved to a disk that was full. Only Matroska and MP4 tell; one written without
+    its length, or that cannot be read, is not called so."""
+    try:
+        with path.open("rb") as file:
+            size = file.seek(0, os.SEEK_END)
+            file.seek(0)
+            return _length_told(file, size) > size + _CUT_BYTES
+    except OSError:
+        return False
+
+
+def _length_told(file: BinaryIO, size: int) -> int:
+    """How long the *file* of *size* bytes is by its own word; 0 where it does not say."""
+    start = file.read(64)
+    if start.startswith(_EBML):
+        # The header, then the one element that holds all the rest.
+        header = _number(start, len(_EBML))
+        if header is None or header[0] is None:
+            return 0
+        segment = header[1] + header[0]
+        rest = start[segment:]
+        told = _number(rest, len(_SEGMENT)) if rest.startswith(_SEGMENT) else None
+        return 0 if told is None or told[0] is None else segment + told[1] + told[0]
+    if start[4:8] != b"ftyp":
+        return 0
+    end = 0
+    for _ in range(_BOXES):
+        file.seek(end)
+        head = file.read(16)
+        if len(head) < 8:
+            break
+        length = int.from_bytes(head[:4], "big")
+        if length == 1:
+            length = int.from_bytes(head[8:], "big")
+        if length < 8:  # to the end of the file, or no box
+            break
+        end += length
+        if end >= size:
+            break
+    return end
+
+
+def _number(data: bytes, at: int) -> tuple[int | None, int] | None:
+    """The Matroska length at *at* in *data*, None where it says it is not known, and where it
+    ends; None when there is none."""
+    if at >= len(data) or not data[at]:
+        return None
+    width = 9 - data[at].bit_length()
+    raw = data[at : at + width]
+    value = int.from_bytes(raw, "big") & ((1 << 7 * width) - 1)
+    known = value != (1 << 7 * width) - 1
+    return (value if known else None, at + width) if len(raw) == width else None
 
 
 def _ask(ffmpeg: str, path: Path) -> float | None:

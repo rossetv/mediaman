@@ -20,7 +20,7 @@ from mediaman.domain.engine.clients.base import (
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.failures import UNREAD_RUNTIME
-from mediaman.domain.engine.importing import run, select, watcher
+from mediaman.domain.engine.importing import run, sample, select, watcher
 from mediaman.domain.engine.importing.run import (
     NO_VIDEO,
     NOT_A_VIDEO,
@@ -35,6 +35,7 @@ from mediaman.domain.engine.importing.run import (
 from mediaman.domain.engine.importing.sample import NotAVideo
 from mediaman.domain.engine.importing.transfer import Failed, Failure, transfer
 from mediaman.domain.engine.library import store, wanted
+from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.eviction.removed import removals
 from mediaman.platform.storage import TrackedFilesResult, delete_tracked_files
 from mediaman.platform.storage import mounts as mount_table
@@ -165,6 +166,47 @@ def test_an_old_file_is_deleted_whatever_is_said_of_it_as_the_evictor_counts_on(
 
     assert _importer(conn).import_job(_job(), str(job)).result is Result.IMPORTED
     assert not old.exists()
+
+
+def _mkv(says: int, holds: int) -> bytes:
+    """A Matroska file whose header says *says* bytes follow, and that holds *holds*."""
+    head = b"\x1a\x45\xdf\xa3\x84mkv!"
+    return head + b"\x18\x53\x80\x67\x01" + says.to_bytes(7, "big") + b"\0" * holds
+
+
+@pytest.mark.parametrize("holds", [3 << 20, 9 << 20], ids=["cut short", "whole"])
+def test_a_video_cut_short_as_it_was_moved_to_a_full_disk_replaces_nothing(
+    conn, lib, show, monkeypatch, holds
+):
+    root, job = lib
+    _, eps = show
+    monkeypatch.setattr(sample, "find_ffmpeg", lambda: "ffmpeg")
+    # Its header still tells the whole length.
+    monkeypatch.setattr(sample, "_ask", lambda _ffmpeg, _path: 3000.0)
+    old = _old_file(conn, root, [eps[0]], "Season 1/old.mkv")
+    source = job / f"{RELEASE}.mkv"
+    _video(source, _mkv(9 << 20, holds))
+    gid = _grab(conn, [eps[0]])
+    again = []
+    importer = _importer(conn, read=sample.read_runtime, next_release=again.append)
+
+    done = importer.import_job(_job(), str(job))
+
+    if holds == 9 << 20:
+        assert done.result is Result.IMPORTED
+        return
+    assert done.result is Result.FAILED and done.folder_removable
+    assert _current(conn, eps[0])["id"] == old
+    assert (root / "Example Show" / "Season 1" / "old.mkv").exists()
+    assert "disk was full" in plain_reason(state.get_grab(conn, gid)["last_error"])
+    # Nothing is wrong with the release, unless it comes cut short again.
+    assert len(again) == 1
+    blocked = "SELECT COUNT(*) FROM engine_blocklist"
+    assert conn.execute(blocked).fetchone()[0] == 0
+    _video(source, _mkv(9 << 20, holds))
+    _grab(conn, [eps[0]], tracking="trk-2")
+    assert importer.import_job(_job(tracking="trk-2"), str(job)).result is Result.FAILED
+    assert conn.execute(blocked).fetchone()[0] == 1
 
 
 def test_a_copy_put_back_is_waited_for_like_any_deleted_file(conn, lib, show, monkeypatch):
