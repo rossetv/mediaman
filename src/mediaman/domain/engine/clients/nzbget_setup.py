@@ -22,7 +22,7 @@ from collections.abc import Iterable, Mapping
 from mediaman.domain.engine.importing.cleanup import INCOMING
 from mediaman.platform.http import SafeHTTPError
 
-from .base import DownloadClientError, DownloadRefusedError
+from .base import DownloadClientError, DownloadLoginError, DownloadRefusedError
 from .nzbget import NzbgetClient
 from .path_mapping import PathMapper
 
@@ -34,29 +34,23 @@ Option = tuple[str, str]
 _LOCK = threading.Lock()
 #: How long a restarted NZBGet is given to list the new categories.
 _COME_BACK_SECONDS = 30
-#: How often ``status`` is read, a second apart, for a pause a restart brought: NZBGet replays
-#: its scheduled tasks only once it has loaded its queue.
-_PAUSE_LOOKS = 4
-#: Before this version NZBGet can misread two escaped characters in a row: a value holding
-#: ``""`` loses every option after it.
+#: How long a restarted NZBGet is watched for a pause: it replays its scheduled tasks only once it
+#: has loaded its queue.
+_PAUSE_WATCH_SECONDS = 20
+#: How long the file is read again while NZBGet does not answer after a save.
+_READ_SECONDS = 5
+#: Before this version NZBGet misreads two escaped characters in a row: a value ending in two
+#: backslashes loses every option after it, and ``""`` or ``\"`` cuts its own value short.
+#: Testing builds of 25.4 itself still have that reader.
 _MIN_VERSION = (25, 4)
 _PAUSES = ("DownloadPaused", "PostPaused", "ScanPaused")
 #: Written as a comment ahead of the new lines: NZBGet appends them straight after the file's
 #: last line, and would lose the first in a comment that ends without a line break.
 _COMMENT: Option = ("# saved by mediaman", "")
 _CATEGORY_LINE = re.compile(r"category(\d+)\.", re.IGNORECASE)
-#: NZBGet sends bytes that are not UTF-8 as characters of their own, mostly U+0080 to U+00FF,
-#: and would write them back as other bytes. A Latin-1 "ä" arrives exactly as a UTF-8 one does,
-#: so every character in that range is refused.
-_MAY_CHANGE = re.compile(r"[\x80-\xff\ud800-\udfff]")
 #: What a new name or folder may not hold: control characters, what NZBGet cannot send back,
 #: and the ``${`` it expands.
 _UNWRITABLE = re.compile(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff\U00010000-\U0010ffff]|\$\{")
-#: A character beyond U+FFFF in an XML-RPC reply.
-_BEYOND_BMP = re.compile(rb"&#x(?!00)[0-9a-f]{6};")
-_XML_LOADCONFIG = (
-    b'<?xml version="1.0"?><methodCall><methodName>loadconfig</methodName></methodCall>'
-)
 
 
 class CategoriesNotAdded(Exception):
@@ -77,7 +71,7 @@ class CategoriesNotAdded(Exception):
     the categories are saved:
     ``nzbget_restart``: NZBGet was not restarted, being busy, and needs it;
     ``nzbget_not_back``: NZBGet has not come back with them from its restart;
-    ``nzbget_left_paused``: they are there, and NZBGet stayed paused after the restart.
+    ``nzbget_left_paused``: they are there, and NZBGet is paused since the restart.
     """
 
     def __init__(self, code: str, message: str) -> None:
@@ -132,7 +126,7 @@ def add_categories(client: NzbgetClient, wanted: Mapping[str, str]) -> list[str]
                 _check_goes_back_unchanged(client, before, running)
                 _write(client, before, before + lines)
         except DownloadClientError as exc:
-            if _login_refused(exc):
+            if isinstance(exc, DownloadLoginError):
                 raise _login() from None
             raise _refused(
                 "mediaman could not read NZBGet's settings, so nothing was changed."
@@ -158,8 +152,9 @@ def _check_writable(name: str, folder: str) -> None:
 
 
 def _check_version(client: NzbgetClient) -> None:
-    version = re.match(r"(\d+)\.(\d+)", client.version())
-    if not version or (int(version[1]), int(version[2])) < _MIN_VERSION:
+    version = re.match(r"(\d+)\.(\d+)(.*)", client.version())
+    number = (int(version[1]), int(version[2])) if version else (0, 0)
+    if number < _MIN_VERSION or (version and number == _MIN_VERSION and version[3]):
         raise CategoriesNotAdded(
             "nzbget_old",
             "NZBGet older than 25.4 can lose settings when another program saves them. Add the "
@@ -220,10 +215,10 @@ def _check_goes_back_unchanged(
             "NZBGet's settings file has a setting written twice. Remove one of the two, or "
             "add the category by hand."
         )
-    if any(_MAY_CHANGE.search(name + value) for name, value in options):
+    if _holds_non_ascii(client):
         raise _refused(
-            "NZBGet's settings hold accented or special letters, such as é, which saving could "
-            "change. Add the category by hand."
+            "NZBGet's settings hold accented or special characters, such as é, which saving "
+            "could change. Add the category by hand."
         )
     # loadconfig trims the end of each value; the running settings still have it.
     if any(value != value.rstrip() for _, value in running):
@@ -242,28 +237,23 @@ def _check_goes_back_unchanged(
             "NZBGet has saved settings it has not loaded yet. Restart NZBGet, then try again, "
             "or add the category by hand.",
         )
-    if _holds_beyond_bmp(client):
-        raise _refused(
-            "NZBGet's settings file holds characters, such as emoji, that saving would lose. "
-            "Add the category by hand."
-        )
 
 
-def _holds_beyond_bmp(client: NzbgetClient) -> bool:
-    """In JSON, which the list is read and sent in, NZBGet writes "." for a character beyond
-    U+FFFF. Its XML-RPC reply keeps them, so they are looked for there."""
+def _holds_non_ascii(client: NzbgetClient) -> bool:
+    """Whether the settings file holds anything but plain ASCII, which alone is sure to go
+    back as it is. NZBGet reads a byte that is not ASCII together with those after it, so the
+    text may decode to anything, ASCII too; in the reply as it is sent, though, each is a
+    ``\\u`` escape or a byte of its own. Bytes it drops at the very end of a value cannot be
+    seen."""
     try:
         reply = client._http.post(
-            "/xmlrpc",
-            data=_XML_LOADCONFIG,
-            headers={"Content-Type": "text/xml"},
-            auth=client._auth,
+            "/jsonrpc", json={"method": "loadconfig", "params": []}, auth=client._auth
         ).content
     except SafeHTTPError as exc:
-        raise DownloadClientError("NZBGet XML-RPC call 'loadconfig' failed") from exc
-    if b"<name>Name</name>" not in reply:
-        raise DownloadClientError("NZBGet XML-RPC reply for 'loadconfig' holds no option")
-    return _BEYOND_BMP.search(reply) is not None
+        raise DownloadClientError("NZBGet call 'loadconfig' failed") from exc
+    if b'"Name"' not in reply:
+        raise DownloadClientError("NZBGet reply for 'loadconfig' holds no option")
+    return not reply.isascii() or b"u" in re.findall(rb"\\(.)", reply)
 
 
 def _categories(options: list[Option]) -> tuple[dict[str, tuple[str, int]], int]:
@@ -282,10 +272,9 @@ def _categories(options: list[Option]) -> tuple[dict[str, tuple[str, int]], int]
 
 def _new_lines(options: list[Option], wanted: Mapping[str, str]) -> tuple[list[str], list[Option]]:
     """The names of *wanted* that the file lacks, and the lines that add them."""
-    values = {name.lower(): value for name, value in options}
     used = {int(m[1]) for name, _ in options if (m := _CATEGORY_LINE.match(name))}
     there, gap = _categories(options)
-    unread = {values.get(f"category{m}.name", "").lower(): m for m in used if m > gap}
+    unread = any(m > gap for m in used)
 
     added: list[str] = []
     lines: list[Option] = []
@@ -299,18 +288,18 @@ def _new_lines(options: list[Option], wanted: Mapping[str, str]) -> tuple[list[s
                 f"NZBGet's Category{other[1]} has the name mediaman wants, written with other "
                 "capitals. Change one of the two."
             )
-        if name.lower() in unread:
-            raise _refused(
-                f"NZBGet has no category number {gap}, so it does not read "
-                f"Category{unread[name.lower()]}, which has the name mediaman wants. Number "
-                "them without a gap, or add it by hand."
-            )
         while n in used:
             n += 1
         used.add(n)
         there[name.lower()] = (name, n)
         added.append(name)
         lines += [(f"Category{n}.Name", name), (f"Category{n}.DestDir", folder)]
+    # Filling the gap would have NZBGet read the categories after it, which it does not now.
+    if added and unread:
+        raise _refused(
+            f"NZBGet has no category number {gap} but has later ones, which it does not read. "
+            "Number them without a gap in NZBGet, or add the category by hand."
+        )
     return added, lines
 
 
@@ -342,16 +331,18 @@ def _write(client: NzbgetClient, before: list[Option], sent: list[Option]) -> No
     if after == sent:  # written, whether or not the answer arrived
         return
     if after == before:
-        if failure is not None and _login_refused(failure):
+        if isinstance(failure, DownloadLoginError):
             raise _login()
         raise _refused(
             "NZBGet did not save the change, so nothing was changed. Check that NZBGet may "
             "write its settings file."
         )
-    if after is not None and not _cut_short(after, sent):
+    if after is None:
+        raise _unsure()
+    if after and not _cut_inside_an_option(after, sent):
         raise _changed(
-            "NZBGet's settings were changed by someone else while the category was added, so "
-            "they were left as they are. Check them in NZBGet."
+            "NZBGet's settings are not as mediaman saved them, perhaps because someone else "
+            "changed them, so they were left as they are. Check them in NZBGet."
         )
     # NZBGet is not restarted: it goes on with the settings it has in memory.
     with contextlib.suppress(DownloadClientError):
@@ -361,8 +352,12 @@ def _write(client: NzbgetClient, before: list[Option], sent: list[Option]) -> No
             "NZBGet did not save the settings as they were sent, so they were put back as they "
             "were."
         )
-    logger.error("NZBGet's settings could not be put back after a failed save")
-    raise CategoriesNotAdded(
+    raise _unsure()
+
+
+def _unsure() -> CategoriesNotAdded:
+    logger.error("NZBGet's settings may be damaged after adding categories")
+    return CategoriesNotAdded(
         "nzbget_unsure",
         "NZBGet may not have saved its settings properly. Open its Settings and check them "
         "before you restart it.",
@@ -370,20 +365,33 @@ def _write(client: NzbgetClient, before: list[Option], sent: list[Option]) -> No
 
 
 def _read_back(client: NzbgetClient) -> list[Option] | None:
-    try:
-        return _load(client)
-    except DownloadClientError:
-        return None
+    """The file after a save: empty when NZBGet answers with no list of settings, None when it
+    does not answer."""
+    deadline = time.monotonic() + _READ_SECONDS
+    while True:
+        try:
+            return _load(client)
+        except DownloadClientError as exc:
+            if not isinstance(exc.__cause__, SafeHTTPError):
+                return []
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(1)
 
 
-def _cut_short(found: list[Option], sent: list[Option]) -> bool:
-    """Whether *found* is *sent* broken off part way: its first options, the last of them
-    perhaps with only the start of its value."""
+def _cut_inside_an_option(found: list[Option], sent: list[Option]) -> bool:
+    """Whether *found* is *sent* broken off part way through a value. Broken off between two
+    options it may as well be someone's own change."""
     if not 0 < len(found) <= len(sent):
         return False
     last = len(found) - 1
     name, value = found[last]
-    return found[:last] == sent[:last] and name == sent[last][0] and sent[last][1].startswith(value)
+    return (
+        found[:last] == sent[:last]
+        and name == sent[last][0]
+        and value != sent[last][1]
+        and sent[last][1].startswith(value)
+    )
 
 
 def _restart(client: NzbgetClient, names: list[str]) -> None:
@@ -415,36 +423,19 @@ def _restart(client: NzbgetClient, names: list[str]) -> None:
     _check_not_left_paused(client)
 
 
-def _pauses(client: NzbgetClient) -> set[str]:
-    seen: set[str] = set()
-    for _ in range(_PAUSE_LOOKS):
-        time.sleep(1)
+def _check_not_left_paused(client: NzbgetClient) -> None:
+    """NZBGet was not paused before the restart. It is never resumed from here: a person may
+    have paused it since, and errors in its settings pause it too."""
+    deadline = time.monotonic() + _PAUSE_WATCH_SECONDS
+    while True:
         with contextlib.suppress(DownloadClientError):
             status = _status(client)
-            seen.update(flag for flag in _PAUSES if status.get(flag))
-    return seen
-
-
-def _check_not_left_paused(client: NzbgetClient) -> None:
-    """NZBGet was not paused before the restart. A scheduled task it replays may have paused the
-    downloads, which is undone once. A pause of everything is errors in its settings: that is
-    for the owner to look at."""
-    paused = _pauses(client)
-    if paused == {"DownloadPaused"}:
-        with contextlib.suppress(DownloadClientError):
-            client._call("resumedownload")
-        paused = _pauses(client)
-    if paused:
-        raise CategoriesNotAdded(
-            "nzbget_left_paused",
-            "The categories are added, but NZBGet is paused since its restart. Resume it in "
-            "NZBGet; its settings may hold an error.",
-        )
-
-
-def _login_refused(exc: DownloadClientError) -> bool:
-    """Whether NZBGet turned the login away: the password, or what this login may do."""
-    cause = exc.__cause__
-    if isinstance(cause, SafeHTTPError) and cause.status_code in (401, 403):
-        return True
-    return "Access denied" in str(exc)
+            if any(status.get(flag) for flag in _PAUSES):
+                raise CategoriesNotAdded(
+                    "nzbget_left_paused",
+                    "The categories are added, but NZBGet is paused since its restart. Look in "
+                    "NZBGet, and resume it there.",
+                )
+        if time.monotonic() >= deadline:
+            return
+        time.sleep(1)

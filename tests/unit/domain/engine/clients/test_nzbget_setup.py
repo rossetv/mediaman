@@ -15,25 +15,25 @@ from mediaman.domain.engine.clients.nzbget_setup import (
     incoming_dest,
 )
 
-SECRETS = ("hasło-not-real", "control-stand-in", "token-stand-in")
+SECRETS = ("news-stand-in", "control-stand-in", "token-stand-in")
 
 #: An option in every kind of line NZBGet may hold, and a last line with no line break.
 CONFIG = (
-    "# NZBGet settings\n"
-    "MainDir=/srv/nzbget\n"
-    "DestDir=${MainDir}/completed\n"
-    "\n"
-    "# news server\n"
-    "Server1.Host=news.example.invalid\n"
-    "Server1.Username=reader\n"
-    "Server1.Password=hasło-not-real\n"
-    "ControlUsername=nzbget\n"
-    "ControlPassword=control-stand-in\n"
-    "Category1.Name=Films\n"
-    "Category1.DestDir=/srv/filmų/films\n"
-    "Notify.py:Token=token-stand-in\n"
-    "# the end"
-).encode()
+    b"# NZBGet settings\n"
+    b"MainDir=/srv/nzbget\n"
+    b"DestDir=${MainDir}/completed\n"
+    b"\n"
+    b"# news server\n"
+    b"Server1.Host=news.example.invalid\n"
+    b"Server1.Username=reader\n"
+    b"Server1.Password=news-stand-in\n"
+    b"ControlUsername=nzbget\n"
+    b"ControlPassword=control-stand-in\n"
+    b"Category1.Name=Films\n"
+    b"Category1.DestDir=/srv/filmy/films\n"
+    b"Notify.py:Token=token-stand-in\n"
+    b"# the end"
+)
 
 WANTED = {"mm-tv": "/srv/médias/tv/.mediaman-incoming/mm-tv"}
 
@@ -57,42 +57,34 @@ def _trimmed_options(data: bytes, trim: bytes) -> list[tuple[bytes, bytes]]:
 
 
 def _code_points(raw: bytes):
-    """NZBGet's reading of UTF-8 for a reply: bytes that are not UTF-8 come out as something."""
+    """NZBGet's reading of UTF-8 for a reply: the first byte of each character and what it
+    makes of it and the bytes it takes with it, whether or not they are UTF-8."""
     i = 0
     while i < len(raw):
-        cp = raw[i]
-        more = (1 if cp >> 5 == 0x6 else 2 if cp >> 4 == 0xE else 3 if cp >> 3 == 0x1E else 0) * (
-            cp > 0x80 and i + 1 < len(raw) and raw[i + 1] & 0xC0 == 0x80
-        )
+        lead = cp = raw[i]
+        more = 0
+        if cp > 0x80 and i + 1 < len(raw) and raw[i + 1] & 0xC0 == 0x80:
+            more = 1 if cp >> 5 == 0x6 else 2 if cp >> 4 == 0xE else 3 if cp >> 3 == 0x1E else 0
         if more:
+            if i + more >= len(raw):
+                return  # cut off at the end of the value
             cp &= 0x3F >> more
             for byte in raw[i + 1 : i + 1 + more]:
                 cp = (cp << 6) | (byte & 0x3F)
         i += 1 + more
-        yield cp
+        yield lead, cp
 
 
 def _json_string(raw: bytes) -> bytes:
+    short = {0x22: b'\\"', 0x5C: b"\\\\", 0x2F: b"\\/", 0x09: b"\\t", 0x0D: b"\\r"}
     out = bytearray()
-    for cp in _code_points(raw):
-        if cp in (0x22, 0x5C, 0x2F):
-            out += b"\\" + bytes([cp])
-        elif cp < 0x20 or cp > 0x80:
+    for lead, cp in _code_points(raw):
+        if lead in short:
+            out += short[lead]
+        elif lead < 0x20 or lead > 0x80:
             out += b"\\u%04x" % (cp if cp <= 0xFFFF else ord("."))
         else:
-            out.append(cp)
-    return bytes(out)
-
-
-def _xml_string(raw: bytes) -> bytes:
-    out = bytearray()
-    for cp in _code_points(raw):
-        if cp in (0x26, 0x3C, 0x3E, 0x22, 0x27):
-            out += b"&#%d;" % cp
-        elif cp < 0x20 or cp > 0x80:
-            out += b"&#x%06x;" % cp
-        else:
-            out.append(cp)
+            out.append(lead)
     return bytes(out)
 
 
@@ -117,10 +109,11 @@ class StandInNzbget:
         self.file = data
         self.login = "control"
         self.version = "26.3"
-        #: Flags of ``status`` that a restart sets: what a scheduled task or a bad setting does.
+        #: Flags of ``status`` set after a restart, by a scheduled task, a bad setting or a
+        #: person, and how many reads of the status come first.
         self.pauses_on_start: tuple[str, ...] = ()
-        #: Whether a resume leaves it paused.
-        self.stays_paused = False
+        self.pause_after_reads = 0
+        self._reads_to_pause: int | None = None
         self._after: dict[str, object] = {}
         self.status = {
             "DownloadPaused": False,
@@ -164,9 +157,8 @@ class StandInNzbget:
             body = json.dumps(kwargs["json"]).encode()  # as requests writes it
         else:
             body = kwargs["data"]
-        xml = url.endswith("/xmlrpc")
-        method = "loadconfig" if xml else json.loads(body)["method"]
-        self.methods.append(f"xml:{method}" if xml else method)
+        method = json.loads(body)["method"]
+        self.methods.append(method)
         if self._down:
             self._down -= 1
             raise requests.ConnectionError("restarting")
@@ -175,18 +167,16 @@ class StandInNzbget:
         if not self._access(method):
             denied = {"name": "JSONRPCError", "code": 401, "message": "Access denied"}
             return self._response(json_data={"error": denied})
-        if xml:
-            return self._response(
-                content=self._config(_trimmed_options(self.file, b"\n\r \t"), True)
-            )
         if method == "version":
             return self._reply(json.dumps(self.version).encode())
-        if method in ("resumedownload", "resumepost", "resumescan"):
-            flag = {"resumedownload": "DownloadPaused", "resumepost": "PostPaused"}
-            if not self.stays_paused:
-                self.status[flag.get(method, "ScanPaused")] = False
+        if method == "resumedownload":
+            self.status["DownloadPaused"] = False
             return self._reply(b"true")
         if method == "status":
+            if self._reads_to_pause is not None:
+                if not self._reads_to_pause:
+                    self.status |= dict.fromkeys(self.pauses_on_start, True)
+                self._reads_to_pause -= 1
             return self._reply(json.dumps(self.status).encode())
         if method == "listgroups":
             return self._reply(json.dumps(self.queue).encode())
@@ -201,30 +191,24 @@ class StandInNzbget:
             return self._reply(b"true" if saved else b"false")
         assert method == "reload", method
         self._running = self._start()
-        self.status = dict.fromkeys(self.status, 0) | dict.fromkeys(self.pauses_on_start, True)
+        self.status = dict.fromkeys(self.status, 0)
+        self._reads_to_pause = self.pause_after_reads
         self._down = 10**6 if self.down_for is None else self.down_for
         return self._reply(b"true")
 
     def _reply(self, result: bytes):
         return self._response(content=b'{"version": "1.1", "result": ' + result + b"}")
 
-    def _config(self, options, xml=False) -> bytes:
+    def _config(self, options) -> bytes:
         hidden = self.login == "restricted"
         items = []
         for name, value in options:
             if hidden and re.search(rb"username|password|:|controlport", name, re.IGNORECASE):
                 value = b"***"
-            if xml:
-                items.append(
-                    b"<member><name>Name</name><value><string>%s</string></value></member>"
-                    b"<member><name>Value</name><value><string>%s</string></value></member>"
-                    % (_xml_string(name), _xml_string(value))
-                )
-            else:
-                items.append(
-                    b'{"Name": "%s", "Value": "%s"}' % (_json_string(name), _json_string(value))
-                )
-        return b"".join(items) if xml else b"[" + b", ".join(items) + b"]"
+            items.append(
+                b'{"Name": "%s", "Value": "%s"}' % (_json_string(name), _json_string(value))
+            )
+        return b"[" + b", ".join(items) + b"]"
 
     def _save(self, body: bytes) -> bool:
         if self.read_only:
@@ -282,7 +266,7 @@ def client():
 
 
 #: Values of the settings file, none of which may be told.
-VALUES = (*SECRETS, "news.example.invalid", "reader", "Films", "/srv/nzbget", "/srv/filmų")
+VALUES = (*SECRETS, "news.example.invalid", "reader", "Films", "/srv/nzbget", "/srv/filmy")
 
 
 def refusal(client, wanted=WANTED) -> CategoriesNotAdded:
@@ -311,19 +295,28 @@ def test_a_category_already_there_writes_nothing_and_restarts_nothing(client, nz
     assert not {"saveconfig", "reload"} & set(nzbget.methods)
 
 
+def test_several_categories_are_added_at_once(client, nzbget):
+    wanted = {"mm-tv": "/srv/tv", "mm-movies": "/srv/films", "mm-anime": "/srv/anime"}
+
+    assert add_categories(client, wanted) == list(wanted)
+
+    assert [c.name for c in client.categories()] == ["Films", *wanted]
+
+
 def test_a_new_category_takes_the_first_number_no_line_uses(client, nzbget):
-    nzbget.file = CONFIG + b"\nCategory2.DestDir=/srv/half\nCategory4.Name=unread\n"
+    nzbget.file = CONFIG + b"\nCategory2.DestDir=/srv/half\n"
     nzbget._running = nzbget._start()
 
-    add_categories(client, {"mm-tv": "/srv/tv", "mm-movies": "/srv/films"})
+    add_categories(client, {"mm-tv": "/srv/tv"})
 
     assert b"Category3.Name=mm-tv\n" in nzbget.file
-    assert b"Category5.Name=mm-movies\n" in nzbget.file
 
 
-@pytest.mark.parametrize("name", ["mm-tv", "MM-TV"])
-def test_a_name_that_stands_after_a_gap_in_the_numbers_is_not_added_twice(client, nzbget, name):
-    nzbget.file = data = CONFIG + f"\nCategory4.Name={name}\n".encode()
+@pytest.mark.parametrize(
+    "line", ["Category4.Name=mm-tv", "Category4.Name=other", "Category9.Unpack=no"]
+)
+def test_nothing_is_added_while_a_category_line_stands_after_a_gap(client, nzbget, line):
+    nzbget.file = data = CONFIG + f"\n{line}\n".encode()
     nzbget._running = nzbget._start()
 
     error = refusal(client)
@@ -373,10 +366,26 @@ def test_nothing_is_written_when_nzbget_must_not_be_restarted_or_changed(
         b"Server2.Password=euro\x80",
         b"Server2.Password=p\xe4ss",
         "Server2.Password=pässword".encode(),
+        "Server2.Password=hasło".encode(),
+        # A Latin-1 "é" before "°": NZBGet makes one character of them and the letter after.
+        b"Server2.Password=caf\xe9\xb0x",
+        # Two bytes that it reads as a plain "A".
+        b"Server2.Password=\xc1\x81",
         "Feed1.Name=films \U0001f3ac".encode(),
         b"Server2.Notes=ends-with-a-space ",
     ],
-    ids=["written twice", "cp1252", "a lone 0x80", "Latin-1", "é", "beyond U+FFFF", "space"],
+    ids=[
+        "written twice",
+        "cp1252",
+        "a lone 0x80",
+        "Latin-1",
+        "é",
+        "beyond U+00FF",
+        "joined bytes",
+        "read as ASCII",
+        "beyond U+FFFF",
+        "space",
+    ],
 )
 def test_nothing_is_written_when_saving_would_alter_a_setting(client, nzbget, line):
     nzbget.file = data = CONFIG + b"\n" + line + b"\n"
@@ -419,19 +428,19 @@ def test_a_settings_file_nzbget_may_not_write_is_left_as_it_is(client, nzbget):
     assert "reload" not in nzbget.methods
 
 
-def _cut_once(nzbget):
-    """The disk fills up during the first write only, losing its last line."""
+def _damaged_once(nzbget, damage):
+    """The first write only comes out as *damage* makes it."""
     writes = []
 
-    def damage(data):
+    def first(data):
         writes.append(data)
-        return data if len(writes) > 1 else data[: data.rindex(b"Category2.DestDir")]
+        return data if len(writes) > 1 else damage(data)
 
-    nzbget.damage = damage
+    nzbget.damage = first
 
 
-def test_a_save_that_did_not_land_as_sent_is_put_back_without_a_restart(client, nzbget):
-    _cut_once(nzbget)
+def test_a_save_cut_inside_an_option_is_put_back_without_a_restart(client, nzbget):
+    _damaged_once(nzbget, lambda data: data[: data.index(b"/srv/m") + 3])
 
     error = refusal(client)
 
@@ -440,15 +449,28 @@ def test_a_save_that_did_not_land_as_sent_is_put_back_without_a_restart(client, 
     assert "reload" not in nzbget.methods
 
 
-def test_settings_that_cannot_be_put_back_are_said_so_and_show_no_password(client, nzbget, caplog):
-    nzbget.damage = lambda data: data[: data.index(b"Category1.DestDir")]
+def test_options_missing_from_the_end_may_be_someones_and_are_left(client, nzbget):
+    _damaged_once(nzbget, lambda data: data[: data.index(b"Category2.DestDir")])
 
-    error = refusal(client)
-
-    assert error.code == "nzbget_unsure" and "before you restart" in str(error)
+    assert refusal(client).code == "nzbget_changed"
+    assert nzbget.methods.count("saveconfig") == 1
+    assert b"Category2.DestDir" not in nzbget.file
     assert "reload" not in nzbget.methods
-    told = caplog.text + "".join(traceback.format_exception(error))
-    assert not [secret for secret in SECRETS if secret in told]
+
+
+def test_nzbget_silent_after_the_save_is_written_to_no_more(client, nzbget):
+    nzbget.after("saveconfig", lambda: setattr(nzbget, "_down", 10**6))
+
+    assert refusal(client).code == "nzbget_unsure"
+    assert nzbget.methods.count("saveconfig") == 1
+    assert "reload" not in nzbget.methods
+
+
+def test_nzbget_slow_to_answer_after_the_save_is_read_again(client, nzbget):
+    nzbget.after("saveconfig", lambda: setattr(nzbget, "_down", 3))
+
+    assert add_categories(client, WANTED) == ["mm-tv"]
+    assert nzbget.file == CONFIG + ADDED
 
 
 def test_an_unreadable_file_after_the_save_is_put_back(client, nzbget):
@@ -472,7 +494,7 @@ def _edit(nzbget, old: bytes, new: bytes):
 
 
 def test_a_save_from_nzbgets_own_page_before_ours_is_not_overwritten(client, nzbget):
-    nzbget.after("xml:loadconfig", _edit(nzbget, b"news.example", b"other.example"))
+    nzbget.after("config", _edit(nzbget, b"news.example", b"other.example"))
 
     assert refusal(client).code == "nzbget_changed"
     assert nzbget.file == CONFIG.replace(b"news.example", b"other.example")
@@ -489,7 +511,7 @@ def test_a_save_from_nzbgets_own_page_after_ours_is_left_as_it_is(client, nzbget
 
 
 def test_a_download_arriving_before_the_save_leaves_the_file(client, nzbget):
-    nzbget.after("xml:loadconfig", lambda: nzbget.queue.append({"NZBID": 1}))
+    nzbget.after("config", lambda: nzbget.queue.append({"NZBID": 1}))
 
     assert refusal(client).code == "nzbget_busy"
     assert nzbget.file == CONFIG
@@ -536,7 +558,9 @@ def test_a_login_saved_but_not_loaded_is_not_saved_over(client, nzbget, name):
     assert "saveconfig" not in nzbget.methods
 
 
-@pytest.mark.parametrize("version", ["25.3", "21.1", "16.4", "testing", ""])
+@pytest.mark.parametrize(
+    "version", ["25.3", "21.1", "16.4", "25.4-testing-20250101", "testing", ""]
+)
 def test_nzbget_older_than_25_4_or_of_unknown_version_is_refused(client, nzbget, version):
     nzbget.version = version
 
@@ -545,33 +569,35 @@ def test_nzbget_older_than_25_4_or_of_unknown_version_is_refused(client, nzbget,
     assert not {"loadconfig", "saveconfig", "reload"} & set(nzbget.methods)
 
 
-def test_nzbget_25_4_is_new_enough(client, nzbget):
-    nzbget.version = "25.4-testing-20250101"
+@pytest.mark.parametrize("version", ["25.4", "25.5-testing-20250101"])
+def test_nzbget_25_4_and_later_is_new_enough(client, nzbget, version):
+    nzbget.version = version
 
     assert add_categories(client, WANTED) == ["mm-tv"]
 
 
-def test_a_pause_the_restart_brought_is_resumed_once(client, nzbget):
-    nzbget.pauses_on_start = ("DownloadPaused",)
+@pytest.mark.parametrize(
+    "flags", [("DownloadPaused",), ("DownloadPaused", "PostPaused", "ScanPaused")]
+)
+def test_a_pause_found_after_the_restart_is_told_and_never_ended(client, nzbget, clock, flags):
+    nzbget.pauses_on_start = flags
 
+    assert refusal(client).code == "nzbget_left_paused"
+    assert nzbget.status["DownloadPaused"]
+    assert not [m for m in nzbget.methods if m.startswith("resume")]
+    assert clock.now < 1005.0
+
+
+def test_a_pause_that_comes_once_the_queue_has_loaded_is_still_seen(client, nzbget):
+    nzbget.pauses_on_start = ("DownloadPaused",)
+    nzbget.pause_after_reads = 15
+
+    assert refusal(client).code == "nzbget_left_paused"
+
+
+def test_nzbget_is_watched_for_twenty_seconds_and_no_longer(client, nzbget, clock):
     assert add_categories(client, WANTED) == ["mm-tv"]
-    assert nzbget.methods.count("resumedownload") == 1
-    assert not nzbget.status["DownloadPaused"]
-
-
-def test_a_pause_that_comes_back_is_told_and_not_resumed_again(client, nzbget):
-    nzbget.pauses_on_start = ("DownloadPaused",)
-    nzbget.stays_paused = True
-
-    assert refusal(client).code == "nzbget_left_paused"
-    assert nzbget.methods.count("resumedownload") == 1
-
-
-def test_everything_paused_after_the_restart_is_left_for_the_owner(client, nzbget):
-    nzbget.pauses_on_start = ("DownloadPaused", "PostPaused", "ScanPaused")
-
-    assert refusal(client).code == "nzbget_left_paused"
-    assert not {"resumedownload", "resumepost", "resumescan"} & set(nzbget.methods)
+    assert clock.now == 1020.0
 
 
 def test_a_write_whose_answer_was_lost_counts_when_the_file_holds_it(client, nzbget):
