@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from functools import cache
 from pathlib import Path
 
@@ -12,8 +13,8 @@ HARNESS = Path(__file__).parent / "js" / "downloads_say_harness.js"
 
 
 @cache
-def _run(scenario: str):
-    result = run_node(HARNESS, scenario)
+def _run(scenario: str, *node_args: str):
+    result = run_node(HARNESS, scenario, node_args=node_args)
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)
 
@@ -184,3 +185,30 @@ def test_an_outage_is_named_and_offers_try_again_only_where_that_can_help() -> N
     assert made["outage"]["paused"]["link"]["href"] == "/settings#setg-downloading"
     assert made["viewerOutage"]["retry"] is False
     assert made["viewerOutage"]["link"] is None
+
+
+def test_the_pill_says_the_percent_too_where_it_is_asked_to() -> None:
+    made = _run("made")
+    assert made["percent"] == [
+        "63% · 12 min left",
+        "Needs you",
+        "Not found yet",
+        "Play",
+        "Play",
+    ]
+    assert made["percentOnHold"] == "63% · On hold"
+    assert made["noPercent"] == "12 min left"
+    assert _run("admin")["movie-512"]["pill"]["text"] == "12 min left"
+
+
+def test_the_words_load_on_an_old_tv_s_browser() -> None:
+    assert _run("es5", "--expose-internals") == "ES5"
+    js = (HARNESS.parents[4] / "src/mediaman/web/static/js/downloads/say.js").read_text()
+    for new in (
+        r"\bfetch\(",
+        r"\bPromise\b",
+        r"\.(closest|dataset|forEach|includes|matches|startsWith|endsWith|append|prepend)\b",
+        r"\b(Object\.(assign|entries|values)|Array\.from|URLSearchParams|AbortController)\b",
+        r"\btoLocale\w*String\b",
+    ):
+        assert not re.search(new, js), new

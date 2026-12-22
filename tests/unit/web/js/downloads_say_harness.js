@@ -14,11 +14,11 @@ class Clocked extends Date {
   constructor(...a) { if (a.length) super(...a); else super(NOW); }
   static now() { return NOW; }
 }
-const ctx = vm.createContext({ window: {}, document: {}, Date: Clocked });
-ctx.window.window = ctx.window;
-vm.runInContext(fs.readFileSync(path.join(JS, 'core/dom.js'), 'utf8'), ctx);
-ctx.MM = ctx.window.MM;
-vm.runInContext(fs.readFileSync(path.join(JS, 'downloads/say.js'), 'utf8'), ctx);
+// Alone, as the TV app loads it: none of the pages' other scripts, and no locale formats.
+const ctx = vm.createContext({ window: {}, Date: Clocked });
+const SOURCE = fs.readFileSync(path.join(JS, 'downloads/say.js'), 'utf8');
+vm.runInContext('delete Object.assign; delete Date.prototype.toLocaleDateString; delete Date.prototype.toLocaleTimeString;', ctx);
+vm.runInContext(SOURCE, ctx);
 const D = ctx.window.MM.downloads;
 
 const find = (who, key) => answers[who].items.find((i) => i.key === key);
@@ -27,6 +27,11 @@ const all = (who, outage, setup) => Object.fromEntries(answers[who].items.map((i
 }]));
 
 const scenarios = {
+  // node's own copy of acorn reads it as ES5.
+  es5: () => {
+    const acorn = require('internal/deps/acorn/acorn/dist/acorn');
+    try { acorn.parse(SOURCE, { ecmaVersion: 5 }); return 'ES5'; } catch (e) { return e.message; }
+  },
   admin: () => all('admin'),
   viewer: () => all('viewer'),
   client: () => all('admin', 'client'),
@@ -49,6 +54,9 @@ const scenarios = {
       viewerNoneTaken: D.facts({ ...find('viewer', 'movie-503'), told: 'none_taken' }),
       plexSilent: D.why({ ...find('admin', 'movie-502'), room: { disk: 'Films', need: 1073741824, said: 'plex' } }),
       nothing: D.pill(null),
+      percent: ['movie-512', 'movie-501', 'movie-503', 'tv-601', 'movie-508:better'].map((k) => D.pill(find('admin', k), null, { percent: true }).text),
+      percentOnHold: D.pill(find('admin', 'movie-512'), 'client', { percent: true }).text,
+      noPercent: D.pill({ ...find('admin', 'movie-512'), percent: null }, null, { percent: true }).text,
       outage: Object.fromEntries(['off', 'starting', 'engine', 'client', 'paused', 'unreached'].map((c) => [c, D.outage(c, true, NOW - 2 * 60000)])),
       viewerOutage: D.outage('unavailable', false, NOW),
     };

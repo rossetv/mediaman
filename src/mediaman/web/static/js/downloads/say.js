@@ -7,12 +7,15 @@
  *   why(item)                 what holds it up, where an admin has to act, else ""
  *   facts(item, outage)       the sentences of its opened row, "" where there is nothing to add
  *   episodes(item)            {list: [{n, state, name, play}], note}, or null for fewer than two
- *   pill(item, outage)        {state, text, pct, live, play}: one button from Get it to Play
+ *   pill(item, outage, how)   {state, text, pct, live, play}: one button from Get it to Play;
+ *                             with how.percent, "34% · 12 min left"
  *   outage(code, admin, asOf) {title, line, retry, link} of the note over the list
  *   gb(bytes)                 "4.4 GB"
  *
  * *outage* is the answer's, or "unreached" where mediaman itself does not answer and
- * "signedout" where it wants a sign-in. Needs core/dom.js.
+ * "signedout" where it wants a sign-in.
+ *
+ * The TV app loads it too: ES5, no locale formats, and no other script of the pages.
  */
 (function () {
   'use strict';
@@ -22,6 +25,8 @@
 
   // What stands still while downloads are out of order.
   var HELD = { downloading: true, almost_ready: true, queued: true, waiting_for_space: true };
+  var WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   var COUNTS = ['None', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
   var NO_ROOM = 'There’s no room for it yet. It goes on once there is.';
   var TOLD = {
@@ -49,11 +54,20 @@
   function duration(minutes) {
     if (minutes < 1) return '<1 min';
     if (minutes >= 600) return Math.round(minutes / 60) + ' h';
-    return window.MM.dom.minutes(minutes < 60 ? Math.round(minutes) : Math.round(minutes / 5) * 5);
+    var n = minutes < 60 ? Math.round(minutes) : Math.round(minutes / 5) * 5;
+    return n < 60 ? n + ' min' : Math.floor(n / 60) + ' h' + (n % 60 ? ' ' + n % 60 + ' min' : '');
   }
 
-  function clock(date) { return new Date(date).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); }
-  function weekday(date) { return new Date(date).toLocaleDateString('en-GB', { weekday: 'long' }); }
+  function two(n) { return n < 10 ? '0' + n : String(n); }
+  function clock(date) { var d = new Date(date); return two(d.getHours()) + ':' + two(d.getMinutes()); }
+  function weekday(date) { return WEEKDAYS[new Date(date).getDay()]; }
+
+  /* "10 Mar", kept on one line, with the year where it is not this one. */
+  function shortDay(date) {
+    var d = new Date(date);
+    var year = d.getFullYear() === new Date(Date.now()).getFullYear() ? '' : ' ' + d.getFullYear();
+    return d.getDate() + '\u00a0' + MONTHS[d.getMonth()].slice(0, 3) + year;
+  }
 
   function daysAgo(iso) {
     var today = new Date(Date.now()).setHours(0, 0, 0, 0);
@@ -65,7 +79,7 @@
     if (days <= 0) return 'today';
     if (days === 1) return 'yesterday';
     if (days < 7) return weekday(iso);
-    return days < 14 ? 'last week' : window.MM.dom.day(iso);
+    return days < 14 ? 'last week' : shortDay(iso);
   }
 
   function arrived(iso) {
@@ -84,7 +98,7 @@
     if (!(minutes > 0)) return '';
     if (minutes < 60) return 'Next look in ' + minutes + ' min.';
     if (minutes < 1440) return 'Next look in ' + Math.round(minutes / 60) + ' h.';
-    return 'Next look ' + (minutes < 10080 ? 'on ' + weekday(iso) : 'on ' + window.MM.dom.day(iso)) + '.';
+    return 'Next look ' + (minutes < 10080 ? 'on ' + weekday(iso) : 'on ' + shortDay(iso)) + '.';
   }
 
   function seasonName(n) { return n === 0 ? 'Specials' : 'Season ' + n; }
@@ -113,7 +127,9 @@
   }
 
   function said(when, sub, more) {
-    return Object.assign({ when: when, sub: sub, pct: null, live: false, soft: true }, more);
+    var out = { when: when, sub: sub, pct: null, live: false, soft: true };
+    for (var key in more) out[key] = more[key];
+    return out;
   }
 
   D.say = function (item, outage, setup) {
@@ -167,7 +183,7 @@
         return said('Not found yet', line(kind, item.since ? 'since ' + since(item.since) : '', who));
       case 'coming': {
         var day = dayOf(item.day);
-        return said(day ? window.MM.dom.day(day) : 'Coming', line(kind, who));
+        return said(day ? shortDay(day) : 'Coming', line(kind, who));
       }
       case 'ready':
         // In place but not listed yet cannot be played.
@@ -189,7 +205,8 @@
     var parts = [];
     var gone = (room.gone || []).length;
     if (gone) parts.push((COUNTS[gone] || gone) + ' went, ' + D.gb(room.freed) + '.');
-    (room.kept_back || []).forEach(function (k) { parts.push(k.title + ' stays: ' + k.why + '.'); });
+    var kept = room.kept_back || [];
+    for (var i = 0; i < kept.length; i++) parts.push(kept[i].title + ' stays: ' + kept[i].why + '.');
     if (room.need > 0) parts.push(D.gb(room.need) + ' more is needed.');
     return parts.join(' ');
   }
@@ -256,8 +273,7 @@
       case 'coming': {
         var day = dayOf(item.day);
         if (!day) return [];
-        var month = day.toLocaleDateString('en-GB', { month: 'long' });
-        return ['Expected on ' + weekday(day) + ' ' + day.getDate() + ' ' + month + '. It’s looked for by itself from then on.'];
+        return ['Expected on ' + weekday(day) + ' ' + day.getDate() + ' ' + MONTHS[day.getMonth()] + '. It’s looked for by itself from then on.'];
       }
       case 'kept':
         return ['It wasn’t clear what this video belongs to, so it was kept for you. Removing it deletes the video and nothing else.'];
@@ -297,7 +313,7 @@
     };
   };
 
-  D.pill = function (item, outage) {
+  D.pill = function (item, outage, how) {
     if (!item) return { state: 'get', text: 'Get it', pct: null, live: false, play: null };
     var s = D.say(item, outage, item.setup);
     var there = item.state === 'ready' ? !item.arriving
@@ -308,6 +324,7 @@
     else if (item.state === 'downloading' && !outage && known(item.minutes)) text = s.when + ' left';
     else if (item.state === 'coming' && dayOf(item.day)) text = 'Out ' + s.when;
     else if (s.when === 'Looking') text = 'Looking for a copy';
+    if (how && how.percent && item.state === 'downloading' && known(item.percent)) text = Math.floor(item.percent) + '% · ' + text;
     // "ready" is the state that draws a Play button, so nothing that cannot be played answers it.
     var state = item.state !== 'ready' ? item.state : item.arriving ? 'almost_ready' : 'unreached';
     return { state: state, text: text, pct: s.pct, live: s.live, play: null };
