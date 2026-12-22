@@ -28,6 +28,7 @@ from mediaman.domain.auth._password_hash_helpers import (
 )
 from mediaman.domain.auth.login_lockout import admin_unlock
 from mediaman.domain.avatars import files as avatar_files
+from mediaman.domain.downloads.notifications import release_notifications
 from mediaman.domain.library.scanner.repository.watch_credit import keep_credited_plays
 from mediaman.domain.mail.choices import WEEKLY_SQL
 from mediaman.domain.tv.cast.tickets import get_ticket_store
@@ -99,6 +100,11 @@ def existing_username(conn: sqlite3.Connection, username: str) -> str | None:
     """Return the stored name of an account that has *username*, whatever the capitals."""
     folded = username.casefold()
     return next((name for name in _usernames(conn) if name.casefold() == folded), None)
+
+
+def _release_swaps(conn: sqlite3.Connection, username: str) -> None:
+    # A swap goes on by itself and notes each copy it grabs as its username's.
+    conn.execute("UPDATE title_swaps SET username = '' WHERE username = ?", (username,))
 
 
 def user_must_change_password(conn: sqlite3.Connection, username: str) -> bool:
@@ -174,6 +180,8 @@ def create_user(
             existing = existing_username(conn, username)
             if existing is not None:
                 raise UserExistsError(f"User '{existing}' already exists")
+            # One may still name an account of this name that was deleted.
+            _release_swaps(conn, username)
             conn.execute(
                 "INSERT INTO admin_users "
                 "(username, password_hash, created_at, must_change_password, role) "
@@ -432,10 +440,8 @@ def delete_user(
             # A user created later under this name must not inherit this
             # one's failure count, lock or requests.
             admin_unlock(conn, target_username)
-            conn.execute(
-                "UPDATE download_notifications SET username = NULL WHERE username = ?",
-                (target_username,),
-            )
+            release_notifications(conn, target_username)
+            _release_swaps(conn, target_username)
             photo = get_avatar(conn, user_id).file_name
             cursor = conn.execute(
                 "DELETE FROM admin_users WHERE id = ? AND (role != 'admin' "
