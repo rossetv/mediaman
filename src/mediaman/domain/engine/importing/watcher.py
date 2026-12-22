@@ -9,20 +9,25 @@ not in the queue is judged only on a round that read the history. A finished
 job goes to the injected import callable, and once its import is recorded and nothing was
 left for a person to look at, the folder and the client's history entry are removed. A failed
 download blocklists its release and grabs the next one (engine.failures), and its folder and
-history entry are removed. A job the client reports as deleted by hand cancels a grab not yet
-downloaded. A job the client merely lacks on every read for ``VANISHED_SECONDS`` is no proof
-of that (its history may have expired while the engine was off, or the client restarted
-empty): its folder is looked for under the client's category folders, and imported when
-found, if the client keeps downloads still on their way elsewhere; otherwise the grab is
-held for the admin, and taken up again if the job comes back. Failed downloads an earlier
-process left in the client are removed once, on the first round that reads its history, and
-a download held because it was still packed, or it or its runtime could not be read, is
-imported once more then, and one held for nothing but want of room is imported again once its
-folder has room; one the client no longer lists by then is imported from its folder, or failed once
-that is deleted. The folder of a failed download whose history entry somebody deleted is removed
-on that first round too. The job of a title evicted meanwhile, a send that landed after the eviction
-among them, is removed with its folder and its grab cancelled, and so is the job of an import
-an eviction stopped.
+history entry are removed. A failed download that left a video nobody could place is held
+with its folder, for a person to drop. A job the client reports as deleted by hand cancels a
+grab not yet downloaded. A job the client merely lacks on every read for ``VANISHED_SECONDS``
+is no proof of that (its history may have expired while the engine was off, or the client
+restarted empty): its folder is looked for under the client's category folders, and imported
+when found, if the client keeps downloads still on their way elsewhere; otherwise the grab is
+held for the admin, and taken up again if the job comes back.
+
+The first round that reads the client's history also sees to what earlier processes left. Their
+failed downloads are removed from the client, and so is the folder of one whose history entry
+somebody deleted; one that left a video is held. A download held because it was still packed,
+or it or its runtime could not be read, is imported once more. The folder of an imported one
+the client lists no more is handed over, to lose what the library has.
+
+A download held for nothing but want of room is imported again once its folder has room; one
+the client no longer lists by then is imported from its folder, or failed once that is deleted,
+and one the client has in its queue again is followed there. The job of a title evicted
+meanwhile, a send that landed after the eviction among them, is removed with its folder and
+its grab cancelled, and so is the job of an import an eviction stopped.
 
 After a restart (engine.restart), a grab an earlier process left in ``sending`` is adopted
 when the client has its job, and handled as above when the client keeps lacking it, except
@@ -73,6 +78,7 @@ from mediaman.domain.engine.importing.run import (
     ImportResult,
     Result,
     _mounted,
+    not_placed_reason,
     unfinished_titles,
 )
 from mediaman.domain.engine.importing.sample import NotAVideo, read_runtime
@@ -120,6 +126,8 @@ _BUSY = frozenset({"sending", "queued", "downloading", "completed"})
 _OPEN_STEPS = tuple(state.IMPORT_STEPS[:-1])
 _PAST_TRANSFER = frozenset(state.IMPORT_STEPS[state.IMPORT_STEPS.index("recorded") :])
 _NO_ROOM = f"{Failure.NO_ROOM}:%"
+#: Why a grab failed whose download held videos none of which could be placed.
+_NOTHING_TO_IMPORT = "the download holds nothing to import"
 
 HandOver = Callable[[DownloadJob, str], "Future[ImportResult]"]
 
@@ -207,9 +215,15 @@ class Watcher:
                 if not self._recovered and read is not None:
                     self._recovered = True
                     self._clean_up_failed(conn, read)
-                    for job in restart.uncleaned(conn, read) + _held_to_retry(conn, read):
+                    categories = self._categories_listed()
+                    self._hold_unplaced(conn, read, categories)
+                    for job in (
+                        restart.uncleaned(conn, read)
+                        + _held_to_retry(conn, read)
+                        + self._unlisted_imports(conn, read, categories)
+                    ):
                         self._hand_over_again(job)
-                self._sweep(stray, queue, read)
+                self._sweep(conn, stray, queue, read)
                 history = read or {}
                 for grab in grabs:
                     if not self._due(grab):
@@ -320,6 +334,7 @@ class Watcher:
 
     def _sweep(
         self,
+        conn: sqlite3.Connection,
         stray: list[tuple[str, str]],
         queue: dict[str, DownloadJob],
         history: dict[str, DownloadJob] | None,
@@ -338,8 +353,31 @@ class Watcher:
                     self._settled.add(tracking)
                 continue
             since = parse_iso_utc(at)
-            if history is not None and (since is None or now - since.timestamp() >= SENDING_GRACE):
+            over = since is None or now - since.timestamp() >= SENDING_GRACE
+            if history is not None and over and self._remove_dropped(conn, tracking):
                 self._settled.add(tracking)
+
+    def _remove_dropped(self, conn: sqlite3.Connection, tracking: str) -> bool:
+        """Remove the folder of a held download a person dropped that the client lists no more:
+        with no job to remove it by, nothing else would. False to try again."""
+        grab = conn.execute(
+            "SELECT id, tracking_id, kind, release_title FROM engine_grabs AS g"
+            " WHERE tracking_id = ? AND our_fault = 1 AND last_error = ?"
+            # The folder of a name another download has may hold that one's files.
+            " AND NOT EXISTS (SELECT 1 FROM engine_grabs AS o WHERE o.id != g.id"
+            " AND o.release_title = g.release_title COLLATE NOCASE AND o.state != 'cancelled')",
+            (tracking, state.TRIED_ANOTHER),
+        ).fetchone()
+        if grab is None:
+            return True
+        try:
+            job = self._on_disk(grab)
+        except DownloadClientError as exc:
+            logger.warning("download categories not read: %s", exc)
+            return False
+        if job is not None:
+            self._remove(job, "a dropped download")
+        return True
 
     # --- reading the client ---------------------------------------------------
 
@@ -702,12 +740,17 @@ class Watcher:
             tracking = grab["tracking_id"]
             job = history.get(tracking)
             if job is None and tracking in queue:
+                # The client is at it again: the grab follows it there.
+                self._move(conn, grab, "downloading")
                 continue
             self._tried_at_free[grab["id"]] = free
             if job is None or job.status is JobStatus.DELETED:
                 self._settle_unlisted(conn, client, grab, sources)
             elif job.status is JobStatus.COMPLETED:
                 self._hand_over_again(job)
+            elif self._move(conn, grab, "importing") == "importing":
+                # A held grab takes another reason only by way of an import.
+                self._hold(conn, grab, job.message or "NZBGet no longer says the download finished")
 
     def _settle_unlisted(
         self,
@@ -867,6 +910,61 @@ class Watcher:
             )
             if done.outcome not in (cleanup.Outcome.REMOVED, cleanup.Outcome.ALREADY_GONE):
                 logger.warning("the folder of a failed download was kept: %s", done.detail)
+
+    # --- what earlier processes left in the download folders ----------------------
+
+    def _categories_listed(self) -> Sequence[ClientCategory]:
+        """The client's category folders; none when it cannot be asked."""
+        client = self._client_for()
+        if client is None:
+            return ()
+        try:
+            return client.categories()
+        except DownloadClientError as exc:
+            logger.warning("download categories not read: %s", exc)
+            return ()
+
+    def _hold_unplaced(
+        self,
+        conn: sqlite3.Connection,
+        history: Mapping[str, DownloadJob],
+        categories: Sequence[ClientCategory],
+    ) -> None:
+        """Hold each grab failed as holding nothing to import whose folder still has a video,
+        so that a person sees it. A grab held so is no longer a failed one."""
+        unfinished = {grab.title.casefold() for grab in unfinished_titles(conn)}
+        for grab in conn.execute(
+            "SELECT id, tracking_id, kind, release_title FROM engine_grabs"
+            " WHERE state = 'failed' AND our_fault = 0 AND last_error = ?",
+            (_NOTHING_TO_IMPORT,),
+        ).fetchall():
+            job = history.get(grab["tracking_id"]) or self._on_disk(grab, categories)
+            if job is None or job.output_path is None:
+                continue
+            if grab["release_title"].casefold() in unfinished:
+                continue
+            try:
+                folder = Path(self._mapper.map(job.output_path))
+            except ValueError:
+                continue
+            if not folder.is_dir() or not _may_hold_a_wanted_video(folder):
+                continue
+            reason = not_placed_reason(_video_bytes(folder))
+            if state.hold_failed_grab(conn, grab["id"], _iso(self._clock()), error=reason):
+                logger.warning("the download of %s is held: %s", grab["release_title"], reason)
+
+    def _unlisted_imports(
+        self,
+        conn: sqlite3.Connection,
+        history: Mapping[str, DownloadJob],
+        categories: Sequence[ClientCategory],
+    ) -> list[DownloadJob]:
+        """A job for each folder still there of an imported grab the client lists no more."""
+        grabs = conn.execute(
+            "SELECT tracking_id, kind, release_title FROM engine_grabs WHERE state = 'imported'"
+        ).fetchall()
+        found = (self._on_disk(g, categories) for g in grabs if g["tracking_id"] not in history)
+        return [job for job in found if job is not None]
 
     # --- after an import ----------------------------------------------------------
 
@@ -1121,6 +1219,14 @@ def _may_hold_a_wanted_video(folder: Path) -> bool:
     except (OSError, JobTooLarge, UnsafeJobPath):
         return True
     return False
+
+
+def _video_bytes(folder: Path) -> int:
+    """The size of the videos in *folder*; 0 when it cannot be looked through."""
+    try:
+        return sum(file.size for file in video_files(folder))
+    except (OSError, JobTooLarge, UnsafeJobPath):
+        return 0
 
 
 def _in_category(category: ClientCategory, name: str) -> str:

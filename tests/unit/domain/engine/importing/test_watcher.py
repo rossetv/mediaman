@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 import threading
 from concurrent.futures import Future
+from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -26,6 +27,7 @@ from mediaman.domain.engine.importing.run import (
     Importer,
     ImportResult,
     Result,
+    is_not_placed,
 )
 from mediaman.domain.engine.importing.sample import NotAVideo
 from mediaman.domain.engine.importing.select import Left, Reason, VideoFile
@@ -1919,3 +1921,105 @@ def test_a_forgotten_folder_stays_while_anything_may_want_it(
         )  # fmt: skip
     make().poll()
     assert (folder / "junk.mkv").exists()
+
+
+# --- what earlier processes left in the download folders -----------------------
+
+
+def _movie_job_folder(lib, name, file="film.mkv"):
+    folder = lib[0] / ".mediaman-incoming" / "mm-movies" / name
+    folder.mkdir(parents=True)
+    (folder / file).write_bytes(b"video")
+    return folder
+
+
+@pytest.mark.parametrize("listed", [True, False], ids=["in the history", "only on disk"])
+def test_an_old_failed_download_that_left_a_video_is_held_for_a_person_once(
+    conn, lib, client, make, monkeypatch, listed
+):
+    monkeypatch.setattr(watcher, "read_runtime", lambda _p: 3000.0)
+    folder = _movie_job_folder(lib, "trk-old")
+    gid = _ended_grab(
+        conn, "trk-old", 11, "completed", "importing", "failed",
+        error="the download holds nothing to import",
+    )  # fmt: skip
+    other = _ended_grab(conn, "trk-other", 12, "completed", "importing", "failed", error="refused")
+    _movie_job_folder(lib, "trk-other")
+    path = "/downloads/.mediaman-incoming/mm-movies/trk-old"
+    client.finished = [_done(path, tracking="trk-old", category="mm-movies")] if listed else []
+    make().poll()
+    grab = state.get_grab(conn, gid)
+    assert grab["state"] == "held" and is_not_placed(grab["state"], grab["last_error"])
+    assert "(5 B)" in grab["last_error"] and grab["size_bytes"] is None
+    assert folder.exists() and client.removed == []
+    assert _state(conn, other) == "failed"
+    held_since = grab["state_since"]
+    again = make()
+    again.clock[0] += 3600
+    again.poll()
+    assert state.get_grab(conn, gid)["state_since"] == held_since
+
+
+@pytest.mark.parametrize("shared", [False, True], ids=["its own", "of a name another has"])
+def test_a_held_download_dropped_after_the_client_forgot_it_loses_its_folder(
+    conn, lib, client, make, shared
+):
+    folder = _movie_job_folder(lib, "trk-kept")
+    _ended_grab(
+        conn, "trk-kept", 11, "completed", "importing", "held",
+        error="kept", our_fault=True,
+    )  # fmt: skip
+    if shared:
+        gid = _ended_grab(conn, "trk-same", 12, "completed", "importing", "failed", error="refused")
+        conn.execute("UPDATE engine_grabs SET release_title = 'trk-kept' WHERE id = ?", (gid,))
+        conn.commit()
+    conn.execute(
+        "UPDATE engine_grabs SET state = 'cancelled', last_error = ?, state_since = ?"
+        " WHERE tracking_id = 'trk-kept'",
+        (state.TRIED_ANOTHER, EARLIER),
+    )
+    conn.commit()
+    w = make()
+    w.clock[0] += watcher.SENDING_GRACE
+    w.poll()
+    assert folder.exists() is shared
+
+
+def test_the_folder_of_an_import_the_client_forgot_is_handed_over_to_be_cleaned(
+    conn, lib, client, imports, make
+):
+    _movie_job_folder(lib, "trk-done")
+    _ended_grab(conn, "trk-done", 11, "completed", "importing", "imported")
+    _ended_grab(conn, "trk-gone", 12, "completed", "importing", "imported")
+    w = make()
+    w.poll()
+    assert [(job.tracking_id, path) for job, path in imports.calls] == [
+        ("trk-done", str(lib[0] / ".mediaman-incoming" / "mm-movies" / "trk-done"))
+    ]
+    imports.futures[0].set_result(ImportResult(Result.IMPORTED, 1))
+    w.poll()
+    assert not (lib[0] / ".mediaman-incoming" / "mm-movies" / "trk-done").exists()
+
+
+@pytest.mark.parametrize(
+    ("job", "says"),
+    [
+        (_done(tracking="trk-full", message="par FAILURE"), "held"),
+        (_job(tracking="trk-full", status=JobStatus.DOWNLOADING), "downloading"),
+    ],
+    ids=["finished no more", "in the queue again"],
+)
+def test_a_download_held_for_room_the_client_lists_otherwise_does_not_wait_in_silence(
+    conn, lib, client, imports, make, job, says
+):
+    gid = _held_for_room(conn, lib)
+    if job.in_history:
+        client.finished = [replace(job, status=JobStatus.FAILED)]
+    else:
+        client.queued = [job]
+    w = make()
+    w.poll()
+    grab = state.get_grab(conn, gid)
+    assert grab["state"] == says
+    assert says != "held" or grab["last_error"] == "par FAILURE"
+    assert imports.calls == []

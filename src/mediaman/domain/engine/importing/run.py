@@ -27,7 +27,8 @@ media safe:
 A new file that replaces several old ones carries the first on its step and lists the
 others on steps of their own that only delete, written with it, which never get ahead
 of the new file's step. A fault of ours holds the grab and tells the admin; a release with
-nothing to import fails it, which blocklists it and grabs the next one (engine.failures).
+nothing to import fails it, which blocklists it and grabs the next one (engine.failures). One
+that fails and leaves a video nobody could place is then held, so that a person sees it.
 """
 
 from __future__ import annotations
@@ -50,6 +51,7 @@ from typing import Any
 from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.clients.base import DownloadClient, DownloadJob, JobStatus
 from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.decide.profiles import file_quality
 from mediaman.domain.engine.failures import NO_VIDEO, NOT_A_VIDEO, UNREAD_RUNTIME
 from mediaman.domain.engine.importing import cleanup, disks, naming
 from mediaman.domain.engine.importing.sample import RuntimeReader, read_runtime
@@ -61,8 +63,13 @@ from mediaman.domain.engine.importing.select import (
     UnsafeJobPath,
     VideoFile,
     archive_bytes,
+    claim_of,
     find_grab,
+    has_program,
+    part_numbers,
+    same_name,
     select_files,
+    series_episodes,
     video_files,
 )
 from mediaman.domain.engine.importing.transfer import (
@@ -74,7 +81,7 @@ from mediaman.domain.engine.importing.transfer import (
 )
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.release.parsed import ParsedRelease, parse_release
-from mediaman.domain.engine.release.quality import UNKNOWN
+from mediaman.domain.engine.release.quality import UNKNOWN, Kind, rank
 from mediaman.domain.library.scanner._sync_library import mark_replaced
 from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
 from mediaman.platform.storage import (
@@ -84,6 +91,7 @@ from mediaman.platform.storage import (
     unavailable_folder,
 )
 from mediaman.platform.storage.deletion import _SIDECAR_EXTENSIONS, _extension, _is_sidecar
+from mediaman.shared.format import format_bytes
 from mediaman.shared.time import now_iso
 
 logger = logging.getLogger(__name__)
@@ -109,6 +117,11 @@ def is_not_placed(grab_state: str, last_error: str | None) -> bool:
     nothing of it is still to be downloaded or copied."""
     return grab_state == "held" and str(last_error).startswith(NOT_PLACED)
 
+
+def not_placed_reason(video_bytes: int) -> str:
+    return f"{NOT_PLACED} ({format_bytes(video_bytes)}); trying again deletes it"
+
+
 _GRAB_QUALITY = (
     "quality_source",
     "quality_resolution",
@@ -121,6 +134,8 @@ _GRAB_QUALITY = (
 _WORTHLESS = frozenset({Reason.NOT_A_VIDEO, Reason.SAMPLE, Reason.EXTRA})
 # The most a readable file beside a bad main file ten times its size may be, to be an extra.
 _SMALL_BYTES = 500 * 1024 * 1024
+# Archives under this size hold no video.
+_SMALL_PACK_BYTES = 50 * 1024 * 1024
 # Files that say nothing against the release while another's runtime is not known.
 _UNREAD = _WORTHLESS | {Reason.UNKNOWN_RUNTIME, Reason.NOT_MAIN}
 _OPEN = ("planned", "transferring", "verified", "recorded", "old_removed")
@@ -166,7 +181,7 @@ class ImportResult:
         if self.result is Result.FAILED:
             return _worthless(self.flagged)
         return self.result is Result.IMPORTED and all(
-            left.reason is Reason.NOT_A_VIDEO for left in self.flagged
+            left.reason in (Reason.NOT_A_VIDEO, Reason.DUPLICATE) for left in self.flagged
         )
 
 
@@ -408,20 +423,31 @@ class Importer:
                 now=self._clock(),
                 next_release=self._next_release,
             )
+            if not _worthless(nothing.flagged):
+                # The next release is on its way; the video this one left is a person's to judge.
+                kept = (f.file.size for f in nothing.flagged if f.reason not in _WORTHLESS)
+                state.hold_failed_grab(
+                    conn, grab.grab_id, self._clock(), error=not_placed_reason(sum(kept))
+                )
             return ImportResult(Result.FAILED, grab.grab_id, str(nothing), nothing.flagged)
         return self._finish(conn, grab, flagged)
 
     def _left_over(
         self, conn: sqlite3.Connection, grab: GrabMatch, local_path: str
     ) -> ImportResult:
-        """An imported grab: the files of its download no step took that a person should
-        look at, so its folder is kept for them. Nothing is planned or moved."""
+        """An imported grab: the files of its download no step took, those a person should
+        look at keeping its folder. Nothing is planned or moved."""
         if not local_path:
             # Handed over without its job (Path("") would read the working folder).
             return ImportResult(Result.IMPORTED, grab.grab_id)
-        taken = {r["source_path"] for r in _steps(conn, grab.grab_id)}
+        taken = {r["source_path"]: r["target_path"] for r in _steps(conn, grab.grab_id)}
         try:
-            files = [f for f in video_files(Path(local_path)) if str(f.path) not in taken]
+            # A file copied from here is done with while its copy is there.
+            files = [
+                f
+                for f in video_files(Path(local_path))
+                if not _copied(taken.get(str(f.path)), f.size)
+            ]
         except FileNotFoundError:
             files = []
         except (JobTooLarge, UnsafeJobPath, OSError) as exc:
@@ -432,6 +458,8 @@ class Importer:
         skipped = (Reason.SAMPLE, Reason.EXTRA)
         flagged = [f for f in selection.flagged if f.reason not in skipped]
         flagged += [Left(c.file, Reason.NOT_MAIN) for c in selection.chosen]
+        if flagged:
+            flagged = _mark_copies(conn, grab, flagged, taken, local_path)
         return ImportResult(Result.IMPORTED, grab.grab_id, flagged=tuple(flagged))
 
     def resume(self, grab_id: int, copied: Mapping[int, Outcome] | None = None) -> ImportResult:
@@ -597,10 +625,13 @@ class Importer:
             *(Left(c.file, Reason.UNKNOWN_RUNTIME) for c in doubtful),
         )
         # Videos smaller than the archives beside them are samples or extras of what is in them.
-        if not (unpacked or planned) and archive_bytes(Path(local_path)) > sum(
-            f.size for f in files
-        ):
-            raise _Hold(NOT_UNPACKED)
+        # With no video at all, a program beside a pack too small to hold one is bait.
+        if not (unpacked or planned):
+            packed = archive_bytes(Path(local_path))
+            if packed > sum(f.size for f in files) and (
+                files or packed >= _SMALL_PACK_BYTES or not has_program(Path(local_path))
+            ):
+                raise _Hold(NOT_UNPACKED)
         if not chosen:
             if planned:
                 left = (Reason.SAMPLE, Reason.EXTRA)
@@ -1273,6 +1304,13 @@ def _plain_file(path: str) -> bool:
     return os.path.isfile(path) and not os.path.islink(path)
 
 
+def _copied(target: str | None, size: int) -> bool:
+    try:
+        return target is not None and _plain_file(target) and os.path.getsize(target) == size
+    except OSError:
+        return False
+
+
 def _same_file(src: str, target: str) -> bool:
     try:
         return _plain_file(target) and same_content(src, target)
@@ -1393,6 +1431,64 @@ def _season_folder(conn: sqlite3.Connection, series_id: int, season: int) -> str
         return None
     parts = row["relative_path"].split("/")
     return parts[0] if len(parts) == 2 else None
+
+
+def _mark_copies(
+    conn: sqlite3.Connection,
+    grab: GrabMatch,
+    flagged: Sequence[Left],
+    taken: Mapping[str, str | None],
+    local_path: str,
+) -> list[Left]:
+    """*flagged*, what an imported grab's import did not take, with each file marked a copy
+    that holds only what the library has, in the grab's quality or better."""
+    imported = [VideoFile(Path(s), os.path.relpath(s, local_path), 0) for s in taken]
+    names = {same_name(f) for f in imported}
+    parts = {part_numbers(f) for f in imported}
+    kind: Kind = "movie" if grab.kind == "movie" else "tv"
+    episodes = () if kind == "movie" else series_episodes(conn, grab.title_id)
+    quality = rank(kind, file_quality(_file_fields(conn, grab, 0))) or 0
+    row = state.get_grab(conn, grab.grab_id)
+    # What one episode, or the film, of this release weighs.
+    weight = 0 if row is None else (row["size_bytes"] or 0) // max(len(grab.episodes), 1)
+
+    def in_library(file: VideoFile) -> bool:
+        if part_numbers(file) and part_numbers(file) not in parts:
+            return False
+        named = same_name(file) in names
+        # The file's own name may say it is better than what it came with.
+        own = rank(kind, parse_release(file.path.name, kind).quality) or 0
+        needed = max(quality, own)
+        if kind == "movie":
+            held = _old_files(conn, grab, ()) if named else []
+        else:
+            claim = claim_of(file, episodes, grab.series_type)
+            if not isinstance(claim, tuple):
+                one = named and len(grab.episodes) == 1
+                claim = (grab.episodes[0].id,) if one else ()
+            found = [store.get_episode(conn, i) for i in claim]
+            held = [e["file_id"] for e in found if e is not None and e["file_id"] is not None]
+            if len(held) != len(claim):
+                return False
+        for file_id in held:
+            current = _file_row(conn, grab.kind, file_id)
+            path = _file_path(conn, grab.kind, file_id)
+            if current is None or path is None or not _plain_file(path):
+                return False
+            from_this = current["imported_from_grab_id"] == grab.grab_id and own <= quality
+            as_good = from_this or (needed and (rank(kind, file_quality(current)) or 0) >= needed)
+            size = current["size_bytes"] or 0
+            # Under another name and far smaller, it may be something else: a featurette.
+            if not as_good or not (named or file.size * 2 >= min(size, weight or size)):
+                return False
+        return bool(held)
+
+    return [
+        Left(f.file, Reason.DUPLICATE)
+        if f.reason is not Reason.NOT_A_VIDEO and in_library(f.file)
+        else f
+        for f in flagged
+    ]
 
 
 def _parsed(grab: GrabMatch) -> ParsedRelease:

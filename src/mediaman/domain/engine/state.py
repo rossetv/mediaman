@@ -319,6 +319,23 @@ def fail_sending_grab(
     return bool(moved)
 
 
+def hold_failed_grab(conn: sqlite3.Connection, grab_id: int, now: str, *, error: str) -> bool:
+    """Hold, as a fault of ours, a grab failed for its release that left a video a person should
+    see. Its episodes or movie stay free for another release, and it keeps no size, as nothing of
+    it is still to arrive: no version of mediaman then makes room for it. False when the grab is
+    not a failed release."""
+    with own_transaction(conn):
+        return (
+            conn.execute(
+                "UPDATE engine_grabs SET state = 'held', state_since = ?, updated_at = ?,"
+                " last_error = ?, our_fault = 1, size_bytes = NULL"
+                " WHERE id = ? AND state = 'failed' AND our_fault = 0",
+                (now, now, error, grab_id),
+            ).rowcount
+            > 0
+        )
+
+
 def fail_release(
     conn: sqlite3.Connection,
     grab_id: int,

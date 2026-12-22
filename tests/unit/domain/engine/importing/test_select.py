@@ -453,3 +453,105 @@ def test_the_only_video_is_kept_whatever_its_name(name):
     grab = GrabMatch(2, "movie", 9, "Example.Film.2020-GRP", "completed", movie_id=9)
     selection = select_files([_file(name, 9000)], grab, runtime_min=None, read=_reader({}))
     assert _summary(selection)[0] == {name: 9}
+
+
+FILM = "Example.Film.2020.1080p.BluRay-GRP"
+
+
+def _film(release=FILM):
+    return GrabMatch(2, "movie", 9, release, "completed", movie_id=9)
+
+
+@pytest.mark.parametrize(
+    ("files", "runtimes"),
+    [
+        (["film.cd1.avi", "film.cd2.avi"], {}),
+        (["CD1/aaa.mkv", "CD2/bbb.mkv"], {}),
+        (["Film.Part.1.mkv", "Film.Part.2.mkv"], {}),
+        (["Example.Film.2020.part2.mkv"], {}),
+        # One part is bad: the other is still only a part.
+        (["film-cd1.mkv", "film-cd2.mkv"], {"film-cd1.mkv": "bad"}),
+        (["film.pt1.mkv", "film.pt2.mkv"], {"film.pt2.mkv": SHORT}),
+    ],
+)
+def test_a_part_of_a_split_film_is_never_taken_for_the_whole(files, runtimes):
+    def read(path):
+        if runtimes.get(path.name) == "bad":
+            raise NotAVideo(path)
+        return runtimes.get(path.name, FULL)
+
+    selection = select_files(
+        [_file(f, 1000 - n) for n, f in enumerate(files)], _film(), runtime_min=100, read=read
+    )
+    assert selection.chosen == ()
+    assert Reason.PART in _summary(selection)[1].values()
+
+
+@pytest.mark.parametrize(
+    "release",
+    ["Example.Film.Part.2.2020.1080p-GRP", "Example.Film.Part.Two.2020-GRP", "Film.Part.II-GRP"],
+)
+def test_a_film_whose_title_holds_a_part_number_is_taken(release):
+    selection = select_files([_file("Example.Film.Part.2.mkv")], _film(release), read=_reader({}))
+    assert _summary(selection)[0] == {"Example.Film.Part.2.mkv": 9}
+
+
+def test_a_language_before_the_channel_count_is_no_part_number():
+    name = "Example.Film.2020.PT.5.1.mkv"
+    assert _summary(select_files([_file(name)], _film(), read=_reader({})))[0] == {name: 9}
+
+
+@pytest.mark.parametrize(
+    ("grab", "files", "taken"),
+    [
+        (
+            _tv("Show.S01E01-GRP", (Episode(id=1, season=1, number=1),)),
+            {"Show.S01E01.mkv": 1000, "Show.S01E01.duplicate1.mkv": 1001},
+            "Show.S01E01.duplicate1.mkv",
+        ),
+        (
+            _tv("Show.S01-GRP", (Episode(1, 1, 1), Episode(2, 1, 2))),
+            {"Show.S01E01.mkv": 1000, "Show.S01E01.duplicate1.mkv": 1000, "Show.S01E02.mkv": 990},
+            "Show.S01E01.mkv",
+        ),
+        (
+            _tv("Show.S01-GRP", (Episode(1, 1, 1), Episode(2, 1, 2))),
+            {"Show.S01E01.mkv": 1000, "Show.S01E01.PROPER.mkv": 990, "Show.S01E02.mkv": 1000},
+            "Show.S01E01.PROPER.mkv",
+        ),
+        (
+            _film(),
+            {"Example.Film.mkv": 1000, "Example.Film.duplicate1.mkv": 999},
+            "Example.Film.mkv",
+        ),
+    ],
+)
+def test_of_a_file_twice_in_one_download_the_best_is_taken_and_the_other_marked_a_copy(
+    grab, files, taken
+):
+    selection = select_files(
+        [_file(name, size) for name, size in files.items()], grab, read=_reader({})
+    )
+    chosen, flagged, _ = _summary(selection)
+    assert taken in chosen
+    copies = {name for name in files if name.startswith(taken.split(".")[0]) and name not in chosen}
+    assert {name for name, why in flagged.items() if why is Reason.DUPLICATE} == copies
+    assert not set(flagged) - copies
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        # Another name and another size: it may be something else.
+        ("Show.S01E01.Making.Of.mkv", 100),
+        ("Show.S01E01.Extended.mkv", 999),
+        # Half of a split episode is no copy of the other half.
+        ("Show.S01E01.cd2.mkv", 999),
+    ],
+)
+def test_what_may_not_be_the_same_video_is_no_copy(other):
+    main = ("Show.S01E01.cd1.mkv" if "cd2" in other[0] else "Show.S01E01.mkv", 1000)
+    grab = _tv("Show.S01E01-GRP", (Episode(id=1, season=1, number=1),))
+    selection = select_files([_file(*main), _file(*other)], grab, read=_reader({}))
+    assert Reason.DUPLICATE not in _summary(selection)[1].values()
+    assert other[0] in _summary(selection)[1]

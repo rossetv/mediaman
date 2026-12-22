@@ -64,6 +64,20 @@ _ARCHIVE = re.compile(r"\.(?:rar|r\d{2}|zip|7z|\d{3})$", re.IGNORECASE)
 # "sample" or "samples", or a file named "sample", or ending in "-sample" or ".sample".
 _SAMPLE_FOLDER = re.compile(r"(?:^|/)samples?/", re.IGNORECASE)
 _SAMPLE_FILE = re.compile(r"^(?:.*[-.])?sample\.[^.]+$", re.IGNORECASE)
+# One part of a film or episode split over several files: cd1, disc 2, part 1, pt2.
+# "PT.5.1" is a language and its channels, not a part.
+_PART = re.compile(r"(?<![a-z0-9])(cd|disc|disk|part|pt)[ ._-]?([1-9])(?![a-z0-9]|\.[01](?![0-9]))")
+# A part number as a release's name gives a film's title: Part 2, Part Two, Part II.
+_TITLE_PART = re.compile(
+    r"(?<![a-z0-9])(?:part|pt)[ ._-]?([1-9]|one|two|three|iii|ii|i)(?![a-z0-9])", re.IGNORECASE
+)
+_NUMBERS = {"one": "1", "two": "2", "three": "3", "i": "1", "ii": "2", "iii": "3"}
+# What NZBGet adds to the name of a second file of one name.
+_COPY = re.compile(r"[ ._-]duplicate\d+$")
+# A later posting of the same file says so in its name.
+_REPOSTED = re.compile(r"[ ._-](?:proper|repack|rerip)\d?(?![a-z0-9])")
+# Files that run something: no release of a video needs one.
+_PROGRAM = re.compile(r"\.(?:apk|bat|cmd|com|exe|jar|lnk|msi|pif|ps1|scr|vbs)$", re.IGNORECASE)
 
 
 class JobTooLarge(Exception):
@@ -121,6 +135,10 @@ class Reason(StrEnum):
     AMBIGUOUS = "ambiguous"
     SAME_EPISODE = "same_episode"
     NOT_MAIN = "not_main"
+    #: One part of a split film or episode, which is never filed as the whole.
+    PART = "part"
+    #: One more copy of what is imported: it goes with the folder.
+    DUPLICATE = "duplicate"
 
 
 @dataclass(frozen=True)
@@ -173,13 +191,11 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
             row["state"],
             movie_id=None if item is None else int(item["movie_id"]),
         )
-    episodes = conn.execute(
-        "SELECT e.id, e.season_number, e.episode_number, e.absolute_number, e.scene_season,"
-        " e.scene_episode, e.scene_absolute FROM engine_grab_items i"
-        " JOIN engine_episodes e ON e.id = i.episode_id WHERE i.grab_id = ?"
-        " ORDER BY e.season_number, e.episode_number",
-        (grab_id,),
-    ).fetchall()
+    episodes = _episodes(
+        conn,
+        "engine_grab_items i JOIN engine_episodes e ON e.id = i.episode_id WHERE i.grab_id = ?",
+        grab_id,
+    )
     series = conn.execute(
         "SELECT series_type FROM engine_series WHERE id = ?", (row["title_id"],)
     ).fetchone()
@@ -189,19 +205,33 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
         row["title_id"],
         row["release_title"],
         row["state"],
-        episodes=tuple(
-            Episode(
-                id=e["id"],
-                season=e["season_number"],
-                number=e["episode_number"],
-                absolute=e["absolute_number"],
-                scene_season=e["scene_season"],
-                scene_number=e["scene_episode"],
-                scene_absolute=e["scene_absolute"],
-            )
-            for e in episodes
-        ),
+        episodes=episodes,
         series_type="standard" if series is None else series["series_type"],
+    )
+
+
+def series_episodes(conn: sqlite3.Connection, series_id: int) -> tuple[Episode, ...]:
+    return _episodes(conn, "engine_episodes e WHERE e.series_id = ?", series_id)
+
+
+def _episodes(conn: sqlite3.Connection, source: str, value: int) -> tuple[Episode, ...]:
+    rows = conn.execute(
+        "SELECT e.id, e.season_number, e.episode_number, e.absolute_number, e.scene_season,"
+        f" e.scene_episode, e.scene_absolute FROM {source}"
+        " ORDER BY e.season_number, e.episode_number",
+        (value,),
+    ).fetchall()
+    return tuple(
+        Episode(
+            id=e["id"],
+            season=e["season_number"],
+            number=e["episode_number"],
+            absolute=e["absolute_number"],
+            scene_season=e["scene_season"],
+            scene_number=e["scene_episode"],
+            scene_absolute=e["scene_absolute"],
+        )
+        for e in rows
     )
 
 
@@ -264,6 +294,65 @@ def archive_bytes(root: Path) -> int:
     )
 
 
+def has_program(root: Path) -> bool:
+    """Whether the job at *root*, walked by video_files, holds a file that runs something."""
+    return any(_PROGRAM.search(name) for _folder, _below, files in os.walk(root) for name in files)
+
+
+# === Parts and copies ===
+
+
+def copy_name(file: VideoFile) -> str:
+    """The file's path below the job folder as its copies share it."""
+    return _COPY.sub("", os.path.splitext(file.relative.lower())[0])
+
+
+def same_name(file: VideoFile) -> str:
+    """copy_name, without what marks a later posting."""
+    return _REPOSTED.sub("", copy_name(file))
+
+
+def part_numbers(file: VideoFile) -> tuple[str, ...]:
+    return tuple(number for _kind, number in _PART.findall(copy_name(file)))
+
+
+def _is_split(file: VideoFile, files: Sequence[VideoFile]) -> bool:
+    """Another file of the job has this one's name with another part number."""
+    numbers = part_numbers(file)
+    key = _PART.sub(r"\1", copy_name(file))
+    return bool(numbers) and any(
+        _PART.sub(r"\1", copy_name(other)) == key and part_numbers(other) != numbers
+        for other in files
+    )
+
+
+def _names_a_part(file: VideoFile, release_title: str) -> bool:
+    """Whether a film's file says it is one part of it. A part number the release's name
+    carries too is the film's title; a disc's number never is."""
+    titled = {_NUMBERS.get(n.lower(), n) for n in _TITLE_PART.findall(release_title)}
+    return any(
+        kind not in ("part", "pt") or number not in titled
+        for kind, number in _PART.findall(copy_name(file))
+    )
+
+
+def _copies(
+    main: VideoFile, files: Sequence[VideoFile], unread: dict[Path, Reason]
+) -> tuple[VideoFile, list[VideoFile]]:
+    """Of *main* and the readable files of *files* that hold it again, under its name, the one
+    to import and the rest. Another name may be another cut."""
+    found = [main] + [
+        f
+        for f in files
+        if f != main
+        and f.path not in unread
+        and part_numbers(f) == part_numbers(main)
+        and same_name(f) == same_name(main)
+    ]
+    best = max(found, key=lambda f: (parse_release(f.path.name, "tv").revision, f.size))
+    return best, [f for f in found if f != best]
+
+
 # === Selection ===
 
 
@@ -292,6 +381,13 @@ def _lookup(
             return None
         ids.append(found[0])
     return tuple(sorted(set(ids)))
+
+
+def claim_of(
+    file: VideoFile, episodes: Sequence[Episode], series_type: str
+) -> tuple[int, ...] | Reason | None:
+    """The episodes of *episodes* the file's name gives (see _claim)."""
+    return _claim(parse_series(Path(file.path.name).stem, series_type), episodes)
 
 
 def _claim(parsed: ParsedSeries, episodes: Sequence[Episode]) -> tuple[int, ...] | Reason | None:
@@ -329,10 +425,7 @@ def _one_episode(
     whatever else its name says; the rest are flagged. When the largest file of the job names
     other episodes and none names this one, the job is for another episode and nothing is taken."""
     episode_id = grab.episodes[0].id
-    claims = {
-        f.path: _claim(parse_series(Path(f.path.name).stem, grab.series_type), grab.episodes)
-        for f in files
-    }
+    claims = {f.path: claim_of(f, grab.episodes, grab.series_type) for f in files}
     fits = [f for f in files if claims[f.path] in (None, (episode_id,))]
     named = any(claims[f.path] == (episode_id,) for f in files)
     for file in files:
@@ -343,7 +436,12 @@ def _one_episode(
         flagged += [Left(f, Reason.NOT_MAIN) for f in fits]
         return ()
     main = _largest(fits, unread, flagged)
-    return () if main is None else (Chosen(main, episode_ids=(episode_id,)),)
+    if main is None:
+        return ()
+    best, copies = _copies(main, fits, unread)
+    flagged[:] = [left for left in flagged if left.file not in (best, main, *copies)]
+    flagged += [Left(f, Reason.DUPLICATE) for f in copies]
+    return (Chosen(best, episode_ids=(episode_id,)),)
 
 
 def _each_file(
@@ -352,13 +450,21 @@ def _each_file(
     """Each file mapped to the episodes its own name gives, among the grab's."""
     claims: dict[Path, tuple[int, ...]] = {}
     for file in files:
-        claim = _claim(parse_series(Path(file.path.name).stem, grab.series_type), grab.episodes)
+        claim = claim_of(file, grab.episodes, grab.series_type)
         if claim is None:
             flagged.append(Left(file, Reason.UNPARSED))
         elif isinstance(claim, Reason):
             flagged.append(Left(file, claim))
         else:
             claims[file.path] = claim
+    alike: dict[tuple[int, ...], list[VideoFile]] = defaultdict(list)
+    for file in files:
+        if file.path in claims and file.path not in unread:
+            alike[claims[file.path]].append(file)
+    for same in alike.values():
+        for copy in _copies(max(same, key=lambda f: f.size), same, unread)[1]:
+            flagged.append(Left(copy, Reason.DUPLICATE))
+            del claims[copy.path]
     by_episode: dict[int, list[Path]] = defaultdict(list)
     for path, ids in claims.items():
         for episode_id in ids:
@@ -404,7 +510,9 @@ def select_files(
     *runtime_min* is how long one episode, or the movie, runs; None or 0 when not known, and
     then no file is taken for a sample by its runtime, and one that could not be opened is
     chosen like any other but named in ``unchecked``. Samples are told by name or runtime,
-    and extras by name. Then:
+    and extras by name. A file that holds what another does, under its name, is a copy: the
+    best of them stands for all. One part of a split film or episode is
+    never taken. Then:
 
     - a movie takes its largest file, whatever its name;
     - a one-episode grab takes its largest file that does not name other episodes as that
@@ -466,11 +574,23 @@ def select_files(
         flagged += [Left(file, Reason.NOT_IN_GRAB) for file in kept]
     elif grab.kind == "movie":
         if (main := _largest(kept, unread, flagged)) is not None:
-            chosen = (Chosen(main, movie_id=grab.movie_id),)
+            best, copies = _copies(main, kept, unread)
+            flagged = [left for left in flagged if left.file not in (best, *copies)]
+            flagged += [Left(f, Reason.DUPLICATE) for f in copies]
+            chosen = (Chosen(best, movie_id=grab.movie_id),)
     elif len(grab.episodes) == 1:
         chosen = _one_episode(kept, unread, grab, flagged)
     else:
         chosen = _each_file(kept, unread, grab, flagged)
+
+    parts = [
+        c
+        for c in chosen
+        if _is_split(c.file, files)
+        or (grab.kind == "movie" and _names_a_part(c.file, grab.release_title))
+    ]
+    flagged += [Left(c.file, Reason.PART) for c in parts]
+    chosen = tuple(c for c in chosen if c not in parts)
 
     if not chosen:
         return Selection((), tuple(flagged + skipped), ())

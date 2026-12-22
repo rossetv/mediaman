@@ -27,6 +27,7 @@ from mediaman.domain.engine.importing.run import (
     Importer,
     Result,
     aside_path,
+    is_not_placed,
     mark_root,
     stop_for_eviction,
 )
@@ -595,17 +596,110 @@ def test_a_bad_main_file_beside_a_small_extra_leaves_nothing_worth_keeping(conn,
 
 
 @pytest.mark.parametrize("episodes", [1, 2])
-def test_a_failed_download_with_a_readable_file_left_in_it_keeps_its_folder(
+def test_a_failed_download_with_a_readable_file_left_in_it_is_held_for_a_person(
     conn, lib, show, episodes
 ):
     _, job = lib
-    _, eps = show
+    series, eps = show
     files = {"Example.Show.S01E01.mkv": "bad", "bonus.mkv": 3000.0}
     for name, size in zip(files, (90, 50), strict=True):
         _video(job / name, b"x" * size)
-    _grab(conn, eps[:episodes], release="Example.Show.S01.1080p.WEB-DL.x264-GRP")
-    result = _importer(conn, read=_reads(files), runtime_min=45).import_job(_job(), str(job))
+    gid = _grab(conn, eps[:episodes], release="Example.Show.S01.1080p.WEB-DL.x264-GRP", guid="g-1")
+    asked = []
+    result = _importer(
+        conn, read=_reads(files), runtime_min=45, next_release=asked.append
+    ).import_job(_job(), str(job))
     assert result.result is Result.FAILED and not result.folder_removable
+    # Its release failed like any other, and another is fetched.
+    assert [r["guid"] for r in conn.execute("SELECT guid FROM engine_blocklist")] == ["g-1"]
+    assert [(u.title_id, u.season) for u in asked] == [(series, 1)]
+    grab = state.get_grab(conn, gid)
+    assert (grab["state"], grab["our_fault"], grab["size_bytes"]) == ("held", 1, None)
+    assert is_not_placed(grab["state"], grab["last_error"]) and "50 B" in grab["last_error"]
+    # What it was for is free for that other release.
+    _grab(conn, eps[:episodes], tracking="trk-2")
+    assert (job / "bonus.mkv").exists()
+
+
+@pytest.mark.parametrize(
+    ("archive", "beside", "result"),
+    [
+        (100, "setup.exe", Result.FAILED),
+        (100, "read me.SCR", Result.FAILED),
+        (100, "notes.txt", Result.HELD),
+        (60 * 1024 * 1024, "setup.exe", Result.HELD),
+    ],
+)
+def test_a_program_beside_a_small_pack_and_no_video_fails_at_once(
+    conn, lib, show, archive, beside, result
+):
+    _, job = lib
+    _, eps = show
+    with (job / "pack.zip").open("wb") as pack:
+        pack.truncate(archive)
+    (job / beside).write_bytes(b"x")
+    gid = _grab(conn, [eps[0]], guid="g-1")
+    done = _importer(conn).import_job(_job(), str(job))
+    assert done.result is result and done.folder_removable is (result is Result.FAILED)
+    if result is Result.FAILED:
+        assert state.get_grab(conn, gid)["last_error"] == NO_VIDEO
+
+
+@pytest.mark.parametrize(
+    "release", [RELEASE, "Example.Show.S01.1080p.WEB-DL.x264-GRP"], ids=["episode", "pack"]
+)
+def test_the_second_copy_of_an_episode_goes_with_the_folder(conn, lib, show, release):
+    _, job = lib
+    _, eps = show
+    _video(job / "Example.Show.S01E01.mkv", b"x" * 90)
+    _video(job / "Example.Show.S01E01.duplicate1.mkv", b"x" * 100)
+    wanted = eps[:1] if release == RELEASE else eps
+    if release != RELEASE:
+        _video(job / "Example.Show.S01E02.mkv")
+    _grab(conn, wanted, release=release)
+    result = _importer(conn).import_job(_job(), str(job))
+    assert result.result is Result.IMPORTED and result.folder_removable
+    assert _current(conn, eps[0])["size_bytes"] == 100
+
+
+@pytest.mark.parametrize(
+    ("left", "goes"),
+    [
+        ("Example.Show.S01E01.mkv", True),
+        ("Example.Show.S01E01.720p.HDTV.mkv", True),
+        # Better than what the library has, another episode, a part, or too small to be it.
+        ("Example.Show.S01E01.2160p.BluRay.mkv", False),
+        ("Example.Show.S01E02.mkv", False),
+        ("Example.Show.S01E01.cd2.mkv", False),
+        ("Example.Show.S01E01.Making.Of.mkv", False),
+        ("another video.mkv", False),
+    ],
+)
+def test_a_file_left_by_a_past_import_goes_only_when_the_library_has_it(
+    conn, lib, show, left, goes
+):
+    _, job = lib
+    _, eps = show
+    _video(job / "Example.Show.S01E01.duplicate1.mkv", b"x" * 100)
+    # Two episodes of one release, one of them imported: the other has no file.
+    _grab(conn, [eps[0]])
+    assert _importer(conn).import_job(_job(), str(job)).result is Result.IMPORTED
+    _video(job / left, b"x" * (10 if "Making" in left else 90))
+    again = _importer(conn).import_job(_job(), str(job))
+    assert again.result is Result.IMPORTED and again.folder_removable is goes
+
+
+def test_a_copy_stays_when_the_library_file_is_gone(conn, lib, show):
+    root, job = lib
+    _, eps = show
+    _video(job / f"{RELEASE}.mkv", b"x" * 100)
+    _grab(conn, [eps[0]])
+    _importer(conn).import_job(_job(), str(job))
+    # As a copy to another disk leaves it: the file it was copied from still in the folder.
+    _video(job / f"{RELEASE}.mkv", b"x" * 100)
+    assert _importer(conn).import_job(_job(), str(job)).folder_removable
+    (root / "Example Show" / _current(conn, eps[0])["relative_path"]).unlink()
+    assert not _importer(conn).import_job(_job(), str(job)).folder_removable
 
 
 def test_a_root_holding_only_mediamans_own_folders_counts_as_not_mounted(conn, lib, show):
