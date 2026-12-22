@@ -54,6 +54,9 @@ logger = logging.getLogger(__name__)
 _BLOCK = 512
 # What the client deletes once a download is repaired.
 _REPAIR = re.compile(r"\.(?:par2|sfv)$", re.IGNORECASE)
+# Kept, so that a disk that hangs is waited for once and not by every call.
+_root_reads: DiskReads[str] = DiskReads(16)
+_inter_reads: DiskReads[bool] = DiskReads(16)
 
 # A grab and the latest step of each of its files.
 _Look = tuple[sqlite3.Row, list[sqlite3.Row]]
@@ -84,19 +87,30 @@ def read_client(
     try:
         categories, remote = client.categories(), client.inter_dir()
         inter = mapper.map(remote) if remote else ""
-        told = client.inter_disk() if inter and not os.path.isdir(inter) else None
+        seen = bool(inter) and _inter_reads.read(inter, os.path.isdir)
+        told = client.inter_disk() if inter and not seen else None
     except (DownloadClientError, ValueError) as exc:
         logger.warning("download client folders not read: %s", exc)
         return None
     on: dict[str, bool | None] = {}
     for root in roots if inter else ():
         on[root] = None
-        with contextlib.suppress(OSError):
-            if told is not None:
-                on[root] = is_same_disk(*told, *_usage(root))
-            elif os.path.isdir(inter):
-                on[root] = is_same_disk(*_usage(inter), *_usage(root))
+        if told is not None or seen:
+            on[root] = _inter_reads.read(
+                root, lambda lib: is_same_disk(*(told or _usage(inter)), *_usage(lib))
+            )
     return ClientFolders(categories, inter, on)
+
+
+def temp_disk(
+    client: ClientFolders | None, jobs: Mapping[str, DownloadJob]
+) -> tuple[str, int] | None:
+    """A folder on the disk the client downloads to before it finishes a download in its
+    category's folder, and the bytes still to come there; None where that is not known."""
+    if client is None or not client.inter:
+        return None
+    library = next((root for root, on in client.inter_on.items() if on), client.inter)
+    return library, sum(max(job.remaining_bytes, 0) for job in jobs.values())
 
 
 def _usage(folder: str) -> tuple[int, int]:
@@ -116,23 +130,26 @@ def still_to_write(
     mapper: PathMapper,
 ) -> dict[str, tuple[DiskUse, ...] | None]:
     """By tracking id, what each active download still does to each disk; None where that
-    cannot be told. One that moved on while it was looked at is left out.
+    cannot be told, and nothing where it has nothing to do. One that moved on while it was looked
+    at is left out.
 
     *jobs* are the client's by tracking id, and *folders* where it writes, None when it does not
     answer; it is asked only when a download not yet being imported needs it."""
-    libraries = _libraries(conn)
-    looks = {
-        ref: look
-        for ref, look in _looks(conn).items()
-        # All of it is here, and nothing imports it by itself.
-        if not is_not_placed(look[0]["state"], look[0]["last_error"])
-    }
+    libraries = library_disks(conn)
+    every = _looks(conn)
+    # All of it is here, and nothing imports it by itself.
+    stuck = {ref for ref, (g, _) in every.items() if is_not_placed(g["state"], g["last_error"])}
+    looks = {ref: look for ref, look in every.items() if ref not in stuck}
     client = folders() if any(not steps for _, steps in looks.values()) else None
-    reads: DiskReads[tuple[DiskUse, ...]] = DiskReads(1)
+    # A slot for each, so that one that hangs leaves the others theirs.
+    reads: DiskReads[tuple[DiskUse, ...]] = DiskReads(len(looks))
     # Before the targets: a copy that ends in between then has its target.
     parts = _parts(looks.values())
-    found: dict[str, tuple[DiskUse, ...] | None] = {}
+    found: dict[str, tuple[DiskUse, ...] | None] = dict.fromkeys(stuck, ())
     for ref, (grab, steps) in looks.items():
+        if grab["root"] not in libraries:
+            found[ref] = None
+            continue
         measure = (
             partial(_import_uses, grab, steps, parts, libraries)
             if steps
@@ -141,17 +158,24 @@ def still_to_write(
         found[ref] = reads.read(ref, lambda _ref, measure=measure: measure())  # type: ignore[misc]
     _take_off_parts(looks, found, parts)
     now = _looks(conn)
-    return {ref: uses for ref, uses in found.items() if now.get(ref) == looks[ref]}
+    return {ref: uses for ref, uses in found.items() if now.get(ref) == every[ref]}
 
 
-def _libraries(conn: sqlite3.Connection) -> dict[str, str]:
+def library_disks(conn: sqlite3.Connection) -> dict[str, str]:
     """Each library root that can be read, with the first of those on its disk, which stands for
     the disk."""
     found: dict[str, str] = {}
     for (root,) in conn.execute("SELECT path FROM engine_root_folders ORDER BY id"):
-        with contextlib.suppress(OSError):
-            found[root] = _library_on(root, found) or root
+        before = dict(found)
+        disk = _root_reads.read(root, lambda folder, before=before: _disk_of(folder, before))  # type: ignore[misc]
+        if disk is not None:
+            found[root] = disk
     return found
+
+
+def _disk_of(root: str, libraries: Mapping[str, str]) -> str:
+    _usage(root)
+    return _library_on(root, libraries) or root
 
 
 def _library_on(folder: str, libraries: Mapping[str, str]) -> str | None:
@@ -371,7 +395,7 @@ def _parts(looks: Iterable[_Look]) -> dict[str, int]:
         for step in steps
         if step["step"] not in _PAST_TRANSFER
     }
-    reads: DiskReads[int] = DiskReads(1)
+    reads: DiskReads[int] = DiskReads(len(folders))
     return {f: reads.read(f, _temp_bytes) or 0 for f in folders}
 
 

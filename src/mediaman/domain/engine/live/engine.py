@@ -240,6 +240,9 @@ class LiveEngine:
             self._conn(), self._jobs(), self._folders, self._parts.mapper
         )
 
+    def temp_disk(self) -> tuple[str, int] | None:
+        return unwritten.temp_disk(self._folders(), self._jobs())
+
     def health(self) -> api.Health:
         from mediaman.domain.engine.health_check import engine_problems
         from mediaman.domain.library.scanner.repository.settings import (

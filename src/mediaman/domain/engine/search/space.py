@@ -4,23 +4,24 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from collections import Counter
+from collections.abc import Mapping
 
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineUnavailable
 from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES
 from mediaman.domain.engine.decide.types import Unit
-from mediaman.domain.engine.live import reads
+from mediaman.domain.engine.live import reads, unwritten
+from mediaman.platform.storage.disk_reads import DiskReads
 
 _TABLES = {"movie": "engine_movies", "tv": "engine_series"}
 
 
 def free_bytes_for(conn: sqlite3.Connection, unit: Unit) -> int | None:
-    """What is free on the title's library root, less what the downloads heading to that root
-    have still to write; None when the title has no root or the root cannot be read.
-
-    Where what is still to write cannot be told, or while the engine starts, a download counts
-    at its full size.
-    """
+    """What is free on the disk of the title's library root, less what the downloads under way
+    have still to write there, whichever library they are for; or on the disk the download
+    client downloads to first, where that has less. None when the title has no root or the root
+    cannot be read."""
     table = _TABLES[unit.kind]
     row = conn.execute(
         f"SELECT r.path FROM {table} t JOIN engine_root_folders r ON r.id = t.root_folder_id"
@@ -31,27 +32,47 @@ def free_bytes_for(conn: sqlite3.Connection, unit: Unit) -> int | None:
         return None
     root = str(row["path"])
     try:
-        stat = os.statvfs(root)
+        # Free space first: what is written after it is read is then not counted twice.
+        free = _free(root)
     except OSError:
         return None
-    return int(stat.f_bavail * stat.f_frsize) - _heading(conn, root)
-
-
-def _heading(conn: sqlite3.Connection, root: str) -> int:
-    """The bytes the downloads heading to *root* have still to take there. What one is to give
-    back is taken off its own need alone: until it is gone it is not free."""
-    landings = reads.landing_by_disk(conn).get(root, ())
     try:
-        uses = current.engine().still_to_write() if landings else {}
+        temp = current.engine().temp_disk()
     except EngineUnavailable:
-        return sum(landing.bytes for landing in landings)
-    total = 0
-    for landing in landings:
-        found = uses.get(landing.ref, ())
-        if found is None:
-            total += landing.bytes
-        else:
-            total += sum(max(use.left - use.leaving, 0) for use in found if not use.passing)
+        temp = None
+    temp_free = DiskReads[int](1).read(temp[0], _free) if temp else None
+    disks = unwritten.library_disks(conn)
+    to_write = _still_to_write(conn, disks)
+    room = free - to_write[disks.get(root, root)]
+    if temp is None or temp_free is None:
+        return room
+    folder, to_come = temp
+    return min(room, temp_free - max(to_write[disks.get(folder, folder)], to_come))
+
+
+def _free(folder: str) -> int:
+    stat = os.statvfs(folder)
+    return int(stat.f_bavail * stat.f_frsize)
+
+
+def _still_to_write(conn: sqlite3.Connection, disks: Mapping[str, str]) -> Counter[str]:
+    """By disk, as *disks* names it for each library root, the bytes the downloads under way
+    have still to write there. One whose need cannot be told, or that changes just now, counts
+    at its full size on the disk of its library."""
+    by_root = reads.landing_by_disk(conn)
+    try:
+        uses = current.engine().still_to_write() if by_root else {}
+    except EngineUnavailable:
+        uses = {}
+    total: Counter[str] = Counter()
+    for root, landings in by_root.items():
+        for landing in landings:
+            found = uses.get(landing.ref)
+            if found is None:
+                total[disks.get(root, root)] += landing.bytes
+            for use in found or ():
+                folder = use.folder if use.passing else root
+                total[disks.get(folder, folder)] += use.left
     return total
 
 

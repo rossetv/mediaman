@@ -7,6 +7,7 @@ import json
 import os
 import random
 import shutil
+import threading
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -42,6 +43,7 @@ from mediaman.domain.eviction import run
 from mediaman.domain.eviction.disks import LibraryDisk
 from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.domain.library.scanner.repository.scheduled_actions import schedule_eviction
+from mediaman.platform.storage import disk_reads
 from tests.helpers.factories import insert_media_item, insert_settings
 from tests.helpers.mountinfo import container_mounts
 
@@ -62,10 +64,17 @@ class _Engine(FakeEngine):
     def landing_by_disk(self):
         return reads.landing_by_disk(self.world.conn)
 
-    def still_to_write(self):
+    def folders(self):
         w = self.world
-        client = w.client and unwritten.read_client(w.client, PathMapper([]), w.roots)
+        return w.client and unwritten.read_client(w.client, PathMapper([]), w.roots)
+
+    def still_to_write(self):
+        client = self.folders()
+        w = self.world
         return unwritten.still_to_write(w.conn, w.jobs, lambda: client, PathMapper([]))
+
+    def temp_disk(self):
+        return unwritten.temp_disk(self.folders(), self.world.jobs)
 
 
 class _Client:
@@ -876,6 +885,85 @@ def test_a_film_too_big_for_the_space_free_waits_untaken_though_titles_could_go(
 
     world.set_free(10)
     assert search(10) == "grabbed"
+
+
+def test_a_film_for_a_second_library_on_one_disk_is_not_given_the_first_ones_room(world, search):
+    beside = store.add_root_folder(world.conn, "movie", str(world.beside), ISO)
+    world.conn.execute(
+        "UPDATE engine_movies SET root_folder_id = ? WHERE title = 'Glass Harbour'", (beside,)
+    )
+    world.conn.commit()
+    world.download("Amber", 25)
+    world.download("Birch", 3, library=world.second)
+    world.set_free(27)
+
+    # Amber's 25 go to this disk, and Birch's 3 pass through it.
+    assert search(3) == "no_space"
+    world.to("Birch", "cancelled")
+    assert search(3) == "no_space"
+    assert search(2) == "grabbed"
+
+
+@pytest.mark.parametrize("where", ["second", "fast"])
+def test_a_film_too_big_for_the_disk_it_is_downloaded_to_first_waits(world, search, where):
+    inter = getattr(world, where) / ".inter"
+    inter.mkdir()
+    world.client.inter = str(inter)
+    world.download("Amber", 5, got=2)
+    world.set_free(50)
+    world.set_free(8, getattr(world, where))
+
+    assert search(6) == "no_space"
+    assert search(5) == "grabbed"
+
+
+@pytest.mark.parametrize("inter", ["", "media"])
+def test_a_disk_that_hangs_holds_neither_a_pass_nor_a_search_for_another_disk_up(
+    world, search, monkeypatch, inter
+):
+    if inter:
+        world.client.inter = str(world.library / ".inter")
+        (world.library / ".inter").mkdir()
+    for _ in range(5):
+        world.title()
+    world.download("Damson", 2, library=world.second)
+    world.download("Amber", 2)
+    world.set_free(KEEP)
+    monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.5)
+    freed, waited_out = threading.Event(), []
+
+    def hung(folder):
+        if world.disk_of(folder) == world.second:
+            waited_out.append(freed.wait(20) or "in full")
+        return world.usage(folder)
+
+    monkeypatch.setattr(unwritten, "_usage", hung)
+    try:
+        assert world.evicts() == 2
+        # Where it downloads to here first, Damson's 2 are to come as well.
+        world.set_free(9 if inter else 7)
+        assert search(6) == "no_space"
+        assert search(5) == "grabbed"
+        assert not waited_out
+    finally:
+        freed.set()
+
+
+def test_a_download_that_moves_on_while_it_is_measured_keeps_its_whole_room(
+    world, search, monkeypatch
+):
+    world.download("Amber", 5)
+    world.to("Amber", "queued")
+    world.set_free(7)
+    parts = unwritten._parts
+
+    def meanwhile(looks):
+        world.to("Amber", "downloading")
+        return parts(looks)
+
+    monkeypatch.setattr(unwritten, "_parts", meanwhile)
+
+    assert search(3) == "no_space"
 
 
 # --- Any order of things -------------------------------------------------------------------------

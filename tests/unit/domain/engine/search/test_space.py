@@ -101,7 +101,9 @@ def test_a_download_under_way_takes_only_what_it_has_still_to_write(conn, monkey
         "unreadable": None,
     }
     monkeypatch.setattr(
-        space.current, "engine", lambda: SimpleNamespace(still_to_write=lambda: uses)
+        space.current,
+        "engine",
+        lambda: SimpleNamespace(still_to_write=lambda: uses, temp_disk=lambda: None),
     )
 
-    assert space.free_bytes_for(conn, Unit("tv", sid)) == 475 * GB
+    assert space.free_bytes_for(conn, Unit("tv", sid)) == 472 * GB

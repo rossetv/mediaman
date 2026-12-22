@@ -474,6 +474,9 @@ class FakeEngine:
             by_root.setdefault(tracked.root, []).append(landing)
         return {root: tuple(landings) for root, landings in by_root.items()}
 
+    def temp_disk(self) -> tuple[str, int] | None:
+        return None
+
     def still_to_write(self) -> Mapping[str, tuple[DiskUse, ...] | None]:
         return {
             grab.ref: (

@@ -543,9 +543,14 @@ class Engine(Protocol):
 
     def still_to_write(self) -> Mapping[str, tuple[DiskUse, ...] | None]:
         """By ref, what each download still does to each disk, measured now from its files;
-        None where that cannot be told. One not in it has nothing to write, or is changing just
-        now. What is written meanwhile is taken off ``left`` already, so read a disk's free
+        None where that cannot be told, and nothing where it has nothing to do. One not in it is
+        changing just now. What is written meanwhile is taken off ``left`` already, so read a disk's free
         space before this; what goes meanwhile is off ``leaving``, so for that read it after."""
+        ...
+
+    def temp_disk(self) -> tuple[str, int] | None:
+        """A folder on the disk downloads are written to before they are finished elsewhere, and
+        the bytes still to come there; None where that is not known."""
         ...
 
     def search_now(self, key: TitleKey, seasons: frozenset[int] | None = None) -> bool:
