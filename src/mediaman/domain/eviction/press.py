@@ -23,7 +23,7 @@ from mediaman.domain.engine import current
 from mediaman.domain.engine.api import NO_ROOM, QueueItem, QueueStatus, TitleKey
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.copies import check_now
-from mediaman.domain.eviction.disks import LibraryDisk, library_disks, stamps_now
+from mediaman.domain.eviction.disks import LibraryDisk, library_disks, remember_disks, stamps_now
 from mediaman.domain.eviction.incoming import notice_key
 from mediaman.domain.eviction.line import Candidate, line_for
 from mediaman.domain.eviction.orders import (
@@ -236,7 +236,7 @@ def work_out(
         )
     now = now or now_utc()
     engine = current.engine()
-    disks = library_disks(conn)
+    disks = remember_disks(conn, library_disks(conn), now, keep=False)
     cfg = read_eviction_config(conn)
     run = _Pass(conn, engine, disks, cfg, now, read_sessions, read_libraries, looks_only=True)
     if read_there(conn) is None and not engine.client_known():

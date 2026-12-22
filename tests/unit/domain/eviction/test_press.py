@@ -325,6 +325,32 @@ def test_what_a_stopped_download_still_has_there_is_counted_as_on_its_way(home, 
     assert names(show(home, key, "Amber")) == ["old1", "old2"]
 
 
+def test_what_waits_for_a_disk_long_away_is_not_counted_as_leaving(home, monkeypatch):
+    cfg = EvictionConfig("on", 10, 8, True, False)
+    monkeypatch.setattr(run, "read_eviction_config", lambda conn: cfg)
+    monkeypatch.setattr(press, "read_eviction_config", lambda conn: cfg)
+    monkeypatch.setattr(run, "left_today", lambda *a: 0)
+    for _ in range(4):
+        home.title(5)
+    home.download("Birch", 6, library=home.second)
+    write(home.folder("Birch") / "film.mkv", 5)
+    home.set_free(1)
+    key = held(home)
+    dead = replace(home.library_disk(home.second), trusted=False, reason=NO_ANSWER)
+    monkeypatch.setattr(run, "library_disks", lambda c: [home.library_disk(home.library), dead])
+
+    # 8, and the 10 that stay free, for the 1 that is free and the 5 of Birch, which go as soon
+    # as it moves on to its own disk.
+    assert len(names(show(home, key, "Amber"))) == 3
+    for hours in range(26):
+        run.remember_disks(home.conn, run.library_disks(home.conn), NOW + timedelta(hours=hours))
+    home.now += timedelta(hours=25)
+    shown = order(home, key, "Amber")
+    assert len(shown) == 4
+    home.run_pass()
+    assert gone(home) == set(shown)
+
+
 def test_another_download_under_way_there_is_left_the_room_it_still_needs(home):
     for _ in range(4):
         home.title(4)
