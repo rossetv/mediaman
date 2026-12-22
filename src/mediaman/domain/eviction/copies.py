@@ -1,13 +1,12 @@
-"""Whether a title could be downloaded again, asked of Radarr or Sonarr before it is evicted,
-or of the download engine when it is on.
+"""Whether a title could be downloaded again, asked of the download engine before it is evicted.
 
 A title that cannot be found again is not evicted while "Only evict what can be downloaded
 again" is on. The answer is kept in ``copy_checks``: ``found``, and where it is not, a
-``reason`` of ``none_found``, ``hand_picked``, ``not_in_arr``, ``not_tracked`` (the engine
-does not track it) or ``error``. While the engine is not running yet nothing is answered, so
-an unknown is never kept. Each search of
-the indexers is slow and counts against their limits, so the front of each line is checked
-ahead of time, a little at a time, and the title is asked again at the moment it is evicted.
+``reason`` of ``none_found``, ``hand_picked``, ``not_tracked`` (the engine does not track
+it) or ``error``. While the engine is off or not running yet nothing is answered, so an
+unknown is never kept. Each search of the indexers is slow and counts against their limits,
+so the front of each line is checked ahead of time, a little at a time, and the title is
+asked again at the moment it is evicted.
 """
 
 from __future__ import annotations
@@ -21,16 +20,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal
 
-import requests
-
-from mediaman.domain import arr_or_engine
-from mediaman.domain.acquisition._transport import ArrError
-from mediaman.domain.acquisition.base import ArrClient
-from mediaman.domain.acquisition.build import (
-    arr_key_unreadable,
-    build_radarr_from_db,
-    build_sonarr_from_db,
-)
+from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     Engine,
     EngineError,
@@ -39,14 +29,12 @@ from mediaman.domain.engine.api import (
     UnknownTitle,
 )
 from mediaman.domain.eviction.config import read_eviction_config
-from mediaman.domain.media_actions.releases import _copy, _takeable
 from mediaman.domain.media_actions.swap import UNDER_WAY
-from mediaman.platform.http import SafeHTTPError
 from mediaman.shared.time import now_utc, parse_iso_utc
 
 logger = logging.getLogger(__name__)
 
-Reason = Literal["none_found", "hand_picked", "not_in_arr", "not_tracked", "error"]
+Reason = Literal["none_found", "hand_picked", "not_tracked", "error"]
 
 #: Titles checked ahead, from the front of each line.
 AHEAD_PER_LINE = 5
@@ -60,8 +48,6 @@ def is_fresh(checked_at: datetime, now: datetime) -> bool:
     """Whether an answer given at ``checked_at`` is younger than ``KEPT_FOR``."""
     return now - checked_at < KEPT_FOR
 
-
-_FAILURES = (SafeHTTPError, requests.RequestException, ArrError, ValueError)
 
 #: When the last search began, by the pace's clock.
 _last_search: float | None = None
@@ -78,8 +64,6 @@ class CopyResult:
 class _Title:
     id: str
     movie: bool
-    radarr_id: int | None
-    sonarr_id: int | None
     season_number: int | None
     tmdb_id: int | None = None
     tvdb_id: int | None = None
@@ -88,7 +72,7 @@ class _Title:
 
 def _title(conn: sqlite3.Connection, media_item_id: str) -> _Title | None:
     row = conn.execute(
-        "SELECT id, media_type, radarr_id, sonarr_id, season_number, tmdb_id, tvdb_id, file_path"
+        "SELECT id, media_type, season_number, tmdb_id, tvdb_id, file_path"
         " FROM media_items WHERE id = ?",
         (media_item_id,),
     ).fetchone()
@@ -97,8 +81,6 @@ def _title(conn: sqlite3.Connection, media_item_id: str) -> _Title | None:
     return _Title(
         row["id"],
         row["media_type"] == "movie",
-        row["radarr_id"],
-        row["sonarr_id"],
         row["season_number"],
         row["tmdb_id"],
         row["tvdb_id"],
@@ -138,29 +120,6 @@ def hand_picked_ids(conn: sqlite3.Connection) -> set[str]:
     return ids
 
 
-def lacks_arr_ids(
-    movie: bool, radarr_id: int | None, sonarr_id: int | None, season_number: int | None
-) -> bool:
-    """Whether Radarr or Sonarr cannot be asked for the title: an id it is known by is missing."""
-    ids = (radarr_id,) if movie else (sonarr_id, season_number)
-    return any(i is None for i in ids)
-
-
-def _client(conn: sqlite3.Connection, title: _Title, secret_key: str) -> ArrClient | None:
-    return (build_radarr_from_db if title.movie else build_sonarr_from_db)(conn, secret_key)
-
-
-def _can_be_found(client: ArrClient, title: _Title) -> bool:
-    if title.movie:
-        assert title.radarr_id is not None
-        releases = client.find_releases(movieId=title.radarr_id)
-    else:
-        assert title.sonarr_id is not None
-        assert title.season_number is not None
-        releases = client.find_releases(seriesId=title.sonarr_id, seasonNumber=title.season_number)
-    return any(_takeable(r) and _copy(r) is not None for r in releases)
-
-
 def _save(conn: sqlite3.Connection, media_item_id: str, result: CopyResult, now: datetime) -> None:
     with conn:
         conn.execute(
@@ -176,13 +135,9 @@ def _without_search(
     """The answer where none is needed from the indexers, else the title to search for."""
     title = _title(conn, media_item_id)
     if title is None:
-        return CopyResult(False, "not_in_arr"), None
+        return CopyResult(False, "not_tracked"), None
     if media_item_id in hand_picked_ids(conn):
         return CopyResult(False, "hand_picked"), None
-    if not arr_or_engine.engine_on() and lacks_arr_ids(
-        title.movie, title.radarr_id, title.sonarr_id, title.season_number
-    ):
-        return CopyResult(False, "not_in_arr"), None
     return None, title
 
 
@@ -213,41 +168,11 @@ def _take_slot(clock: Callable[[], float]) -> float:
         return wait
 
 
-def _search(
-    conn: sqlite3.Connection,
-    title: _Title,
-    secret_key: str,
-    wait_for_slot: Callable[[], bool],
-) -> CopyResult | None:
+def _search(title: _Title, wait_for_slot: Callable[[], bool]) -> CopyResult | None:
     """Search for the title once ``wait_for_slot`` allows; None where it does not, or where
-    the download engine is not running yet."""
-    if arr_or_engine.engine_on():
-        return _ask_engine(title, wait_for_slot)
-    client = _client(conn, title, secret_key)
-    if client is None:
-        service = "radarr" if title.movie else "sonarr"
-        # A key saved but unreadable is a service that is set up, to be tried again.
-        unreadable = arr_key_unreadable(conn, service, secret_key)
-        return CopyResult(False, "error" if unreadable else "not_in_arr")
-    if not wait_for_slot():
-        return None
+    the download engine is off or not running yet."""
     try:
-        found = _can_be_found(client, title)
-    except SafeHTTPError as exc:
-        if exc.status_code == 404:
-            return CopyResult(False, "not_in_arr")
-        logger.warning("copies: the copy search failed for %s", title.id, exc_info=True)
-        return CopyResult(False, "error")
-    except _FAILURES:
-        logger.warning("copies: the copy search failed for %s", title.id, exc_info=True)
-        return CopyResult(False, "error")
-    return CopyResult(True) if found else CopyResult(False, "none_found")
-
-
-def _ask_engine(title: _Title, wait_for_slot: Callable[[], bool]) -> CopyResult | None:
-    try:
-        engine = arr_or_engine.engine_or_none()
-        assert engine is not None
+        engine = current.engine()
         key = _engine_key(engine, title)
         if key is None:
             return CopyResult(False, "not_tracked")
@@ -268,16 +193,15 @@ def check_now(
     conn: sqlite3.Connection,
     media_item_id: str,
     *,
-    secret_key: str,
     now: datetime | None = None,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> CopyResult:
     """Ask afresh, at the moment of eviction, whether the title could be downloaded again.
 
-    The stored answer is not read. A hand-picked title, or one Radarr or Sonarr (or the
-    download engine) do not know, is answered without a search; an error counts as not found,
-    and so does a download engine not running yet, without keeping that answer. A search waits for its place
+    The stored answer is not read. A hand-picked title, or one the download engine does not
+    know, is answered without a search; an error counts as not found, and so does a download
+    engine off or not running yet, without keeping that answer. A search waits for its place
     in the pace, so a pass that evicts many titles does not search for them all at once. With
     the setting off nothing is asked and nothing is written: the title counts as found.
     """
@@ -292,7 +216,7 @@ def check_now(
     result, title = _without_search(conn, media_item_id)
     if result is None:
         assert title is not None
-        result = _search(conn, title, secret_key, wait_for_slot)
+        result = _search(title, wait_for_slot)
         if result is None:
             return CopyResult(False, "error")
     _save(conn, media_item_id, result, now or now_utc())
@@ -304,8 +228,8 @@ def _due(
 ) -> list[tuple[bool, int, str]]:
     """The titles at the front of a line with no answer kept, one older than ``KEPT_FOR``, or
     one still answered without a search, or not tracked by the download engine (so it is asked
-    again on every pass), as (last try failed, place in the line, id). An answer a search gave,
-    a 404 included, holds its week."""
+    again on every pass), as (last try failed, place in the line, id). An answer a search gave
+    holds its week."""
     due = []
     for place, media_item_id in enumerate(list(dict.fromkeys(line))[:AHEAD_PER_LINE]):
         row = conn.execute(
@@ -325,7 +249,6 @@ def check_ahead(
     conn: sqlite3.Connection,
     lines: Iterable[Iterable[str]],
     *,
-    secret_key: str,
     now: datetime | None = None,
     clock: Callable[[], float] = time.monotonic,
 ) -> dict[str, CopyResult]:
@@ -356,7 +279,7 @@ def check_ahead(
         result, title = _without_search(conn, media_item_id)
         if result is None:
             assert title is not None
-            result = _search(conn, title, secret_key, lambda: _take_slot(clock) == 0.0)
+            result = _search(title, lambda: _take_slot(clock) == 0.0)
             if result is None:
                 continue
         _save(conn, media_item_id, result, now)

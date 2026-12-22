@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import sqlite3
 
-from mediaman.domain.eviction.config import can_fetch_again
 from mediaman.domain.library.scanner.repository import (
     clear_pending_deletions,
     read_delete_allowed_roots_setting,
@@ -32,9 +31,8 @@ def run_upgrade(conn: sqlite3.Connection) -> None:
     deletion that had removed all its files but was not booked is booked as the deletion it
     was: only evictions are finished now, so nothing later would.
 
-    The mode is set only where none is stored: off without Radarr or Sonarr, off
-    where the old dry run was on, off where cleanup was off (no folder deletion may remove from),
-    else on. Every run, a saved mode of "trial" (a mode that no longer exists) becomes off.
+    The mode is set only where none is stored: off where the old dry run was on, off
+    where cleanup was off (no folder deletion may remove from), else on. Every run, a saved mode of "trial" (a mode that no longer exists) becomes off.
     """
     _retire_trial(conn)
     if _meta(conn, UPGRADE_DONE) is not None:
@@ -92,11 +90,7 @@ def _is_fresh(conn: sqlite3.Connection) -> bool:
 
 def _set_mode_if_unset(conn: sqlite3.Connection) -> None:
     # A dry run switched off by the upgrade must not become a live one, so it reads as off.
-    if (
-        not can_fetch_again(conn)
-        or _old_dry_run(conn)
-        or not read_delete_allowed_roots_setting(conn, quiet=True)
-    ):
+    if _old_dry_run(conn) or not read_delete_allowed_roots_setting(conn, quiet=True):
         mode = "off"
     else:
         mode = "on"

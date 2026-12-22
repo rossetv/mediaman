@@ -6,8 +6,6 @@
 .act-c--dl, .act-c--nzbget { --c: var(--accent); }
 .act-c--plex { --c: var(--purple); }
 .act-c--mediaman { --c: var(--orange); }
-.act-c--sonarr { --c: #64d2ff; }
-.act-c--radarr { --c: #c4a47c; }
 .act-c--other { --c: var(--grey); }
 .act-c--up { --c: rgb(255 255 255 / .82); }
 .act-c--total { --c: var(--t1); }

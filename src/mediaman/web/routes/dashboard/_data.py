@@ -1,7 +1,7 @@
 """What the storage meter and the panel's Storage tab show, and the notices over them.
 
-Figures come from `mediaman.domain.eviction.line`, so the meter, the panel, Settings and
-self-care all say the same Available. Reads of the database live in
+Figures come from `mediaman.domain.eviction.line`, so the meter, the panel and Settings
+all say the same Available. Reads of the database live in
 `mediaman.web.repository.dashboard`.
 """
 
@@ -16,11 +16,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from mediaman.domain.eviction.config import (
-    EvictionConfig,
-    can_fetch_again,
-    read_eviction_config,
-)
+from mediaman.domain.eviction.config import EvictionConfig, read_eviction_config
 from mediaman.domain.eviction.disks import (
     LibraryDisk,
     disk_name,
@@ -88,8 +84,8 @@ def _sessions(conn: sqlite3.Connection, secret_key: str) -> Callable[[], Sequenc
 
 def read_storage(conn: sqlite3.Connection, secret_key: str, cfg: EvictionConfig) -> Storage:
     """Every library disk's figures and line, read now."""
-    # Downloads under way are not read from Radarr and Sonarr: this estimates, and they are
-    # read fresh at the moment anything is evicted.
+    # Downloads under way are not read here: this estimates, and they are read fresh at the
+    # moment anything is evicted.
     return available(conn, playing=playing_now(conn, _sessions(conn, secret_key)), cfg=cfg)
 
 
@@ -418,11 +414,8 @@ def _notices(
     for n in rows:
         if n.kind == "cannot_tell":
             out.append(_notice_dict("cannot_tell", title=n.for_title, detail=n.detail))
-    has_arr = can_fetch_again(conn)
     if cfg.mode == "off":
-        out.append(_notice_dict("off", no_arr=not has_arr))
-    if not has_arr and cfg.mode != "off":
-        out.append(_notice_dict("no_arr"))
+        out.append(_notice_dict("off"))
     if read_meta(conn, "upgrade_notice") == "pending":
         out.append(_notice_dict("upgrade", called_off=fetch_deletions_called_off(conn)))
     return out

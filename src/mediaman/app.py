@@ -273,7 +273,7 @@ def _reconcile_delete_intents_in_background(secret_key: str, started_before: str
 
     Only intents started before *started_before* (this process's start) are
     touched; later ones belong to deletes still in flight. An intent is
-    booked deleted only when Radarr/Sonarr confirm the item gone.
+    booked deleted only when the item's files are seen gone.
     """
     # rationale: runs on a daemon thread; an exception here must be logged,
     # never allowed to propagate out of the thread.
@@ -314,9 +314,9 @@ def _run_startup_reconciliation(app: FastAPI) -> None:
     Three idempotent, best-effort sweeps, run after the scheduler has
     started:
 
-    1. In-flight manual delete operations that crashed between the
-       external Radarr/Sonarr call and the local DB cleanup (started on
-       a background thread).
+    1. In-flight manual delete operations that crashed between removing
+       the files and the local DB cleanup (started on a background
+       thread).
     2. ``download_notifications`` rows stranded at ``notified=2`` by a
        crashed worker.
     3. ``user_ai_runs`` rows a previous process left open.
@@ -324,8 +324,8 @@ def _run_startup_reconciliation(app: FastAPI) -> None:
     No failure aborts startup — the web UI must still come up so an
     operator can investigate.
     """
-    # Runs off the startup path: verifying an item against Radarr/Sonarr
-    # can be slow and must not hold up the web UI.
+    # Runs off the startup path: looking for an item's files on a sleeping
+    # disk can be slow and must not hold up the web UI.
     threading.Thread(
         target=_reconcile_delete_intents_in_background,
         args=(app.state.config.secret_key, now_utc().isoformat()),

@@ -32,7 +32,7 @@ _DOCKER_MAX_BYTES = 1024 * 1024
 _MB = 1024 * 1024
 _TEXT_MAX = 120
 # The apps told apart. Anything else running counts as everything else.
-APPS = ("plex", "nzbget", "sonarr", "radarr", "mediaman")
+APPS = ("plex", "nzbget", "mediaman")
 # A container is an app's when its image is named for it (the last part of the image's name,
 # without its tag), or failing that when the container is named after the app.
 _IMAGES = {
@@ -40,8 +40,6 @@ _IMAGES = {
     "pms-docker": "plex",
     "plex-media-server": "plex",
     "nzbget": "nzbget",
-    "sonarr": "sonarr",
-    "radarr": "radarr",
     "mediaman": "mediaman",
 }
 _CONTAINER_ID_RE = re.compile(r"[0-9a-f]{12,64}")
@@ -203,7 +201,6 @@ class NzbItem:
     state: str  # downloading, queued, paused, repairing, unpacking or finishing
     done: float  # bytes
     size: float
-    by: str = ""  # the app that imports it once it is done: sonarr, radarr or "" if not known
 
 
 @dataclass(frozen=True, slots=True)
@@ -241,17 +238,6 @@ def _nzb_title(name: str) -> str:
     return f"{title} · " + (f"S{season} E{int(episode)}" if episode else f"Season {season}")
 
 
-def _importer(category: str, name: str) -> str:
-    """Which app takes a download in: as its category says, else Sonarr for a season or an
-    episode."""
-    c = category.lower()
-    if any(w in c for w in ("sonarr", "tv", "series", "show")):
-        return "sonarr"
-    if any(w in c for w in ("radarr", "movie", "film")):
-        return "radarr"
-    return "sonarr" if _SEASON_RE.search(name) else ""
-
-
 def read_nzbget(client: NzbgetClient) -> NzbReading:
     """NZBGet's speed and queue; raises what the client raises when NZBGet does not answer."""
     status = client.get_status()
@@ -271,7 +257,6 @@ def read_nzbget(client: NzbgetClient) -> NzbReading:
                 state=_nzb_state(str(group.get("Status") or "")),
                 done=max(0.0, size - remain),
                 size=size,
-                by=_importer(str(group.get("Category") or ""), name),
             )
         )
     return NzbReading(rate=max(0.0, rate), left=left, items=items)

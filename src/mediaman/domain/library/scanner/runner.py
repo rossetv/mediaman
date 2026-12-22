@@ -18,25 +18,14 @@ from typing import TYPE_CHECKING, NamedTuple, TypedDict, cast
 import requests
 from plexapi.exceptions import Unauthorized
 
-from mediaman.domain import arr_or_engine
-from mediaman.domain.acquisition.base import ArrError
-from mediaman.domain.acquisition.build import arr_key_unreadable
-from mediaman.domain.acquisition.build import (
-    build_radarr_from_db as _build_radarr,
-)
-from mediaman.domain.acquisition.build import (
-    build_sonarr_from_db as _build_sonarr,
-)
 from mediaman.domain.library.metadata.build import build_plex_from_db as _build_plex
 from mediaman.domain.library.scanner import repository
-from mediaman.domain.library.scanner.repository.scheduled_actions import has_pending_unmonitors
 from mediaman.platform.http import SafeHTTPError, SSRFRefused
 from mediaman.shared.audit import log_audit
 from mediaman.shared.settings_reader import ConfigDecryptError, get_int_setting
 from mediaman.shared.time import now_iso
 
 if TYPE_CHECKING:
-    from mediaman.domain.acquisition.base import ArrClient
     from mediaman.domain.library.metadata.plex import PlexClient
 
 
@@ -367,9 +356,6 @@ def _build_plex_client(conn: sqlite3.Connection, secret_key: str) -> PlexClientB
     if the required ``plex_url`` / ``plex_token`` settings are absent
     **or** if the configured Plex URL fails the SSRF guard at use-time.
 
-    The caller is responsible for any further configuration (*arr clients,
-    etc.) before constructing a ScanEngine.
-
     PlexClient construction is delegated to
     mediaman.domain.library.metadata.build.build_plex_from_db to avoid
     duplicating the URL/token lookup and decrypt logic. The
@@ -406,9 +392,9 @@ def run_scan_from_db(conn: sqlite3.Connection, secret_key: str) -> ScanSummary:
     """Build a ScanEngine from DB settings and execute a full scan.
 
     Reads all required configuration from the ``settings`` table — Plex URL/
-    token, library IDs and optional Sonarr/Radarr URLs — then constructs the
-    relevant clients and runs the scan. The scan stores what Plex lists and
-    does its weekly follow-ups; it schedules and removes no title.
+    token and library IDs — then constructs the Plex client and runs the scan.
+    The scan stores what Plex lists and does its weekly follow-ups; it
+    schedules and removes no title.
 
     Returns the summary dict from ScanEngine.run_scan, or an empty
     dict carrying only ``skipped_reason`` if the minimum required settings
@@ -439,18 +425,6 @@ def run_scan_from_db(conn: sqlite3.Connection, secret_key: str) -> ScanSummary:
         return {"skipped_reason": SCAN_SKIPPED_PLEX_UNREACHABLE}
     plex, lib_ids, lib_types, lib_titles = result[:4]
 
-    from mediaman.domain.eviction.run import PASS_LOCK
-
-    # The rows it works from are not claimed, so an eviction pass must not work from them too.
-    with PASS_LOCK:
-        _unmonitor_deleted(conn, secret_key)
-
-    # With the engine on, the dates come from it and no arr is built or asked.
-    use_arr = not arr_or_engine.engine_on()
-    sonarr_client = _build_sonarr(conn, secret_key) if use_arr else None
-    radarr_client = _build_radarr(conn, secret_key) if use_arr else None
-    clients = {"Radarr": radarr_client, "Sonarr": sonarr_client}
-
     engine = ScanEngine(
         conn=conn,
         plex_client=plex,
@@ -458,74 +432,8 @@ def run_scan_from_db(conn: sqlite3.Connection, secret_key: str) -> ScanSummary:
         library_types=lib_types,
         library_titles=lib_titles,
         secret_key=secret_key,
-        sonarr_client=sonarr_client,
-        radarr_client=radarr_client,
-        unusable_arrs=_unreadable_keys(conn, secret_key, clients) if use_arr else (),
     )
     return _say_what_was_left_out(conn, engine.run_scan(), lib_ids, lib_titles)
-
-
-def _unreadable_keys(
-    conn: sqlite3.Connection, secret_key: str, clients: dict[str, ArrClient | None]
-) -> set[str]:
-    """Name each service of *clients* built as not set up whose saved API key cannot be read."""
-    unreadable = {
-        service
-        for service, client in clients.items()
-        if client is None and arr_key_unreadable(conn, service.lower(), secret_key)
-    }
-    for service in unreadable:
-        logger.warning(
-            "The %s API key cannot be decrypted (was MEDIAMAN_SECRET_KEY changed?) — "
-            "%s is not told of deletions until it is saved again",
-            service,
-            service,
-        )
-    return unreadable
-
-
-def _unmonitor_deleted(conn: sqlite3.Connection, secret_key: str) -> None:
-    """Tell Radarr/Sonarr of the deletions a run that died did not get to tell them of."""
-    if arr_or_engine.engine_on() or not has_pending_unmonitors(conn):
-        return
-    from mediaman.domain.library.scanner.deletions import ArrTurn, rescan_deleted, unmonitor_deleted
-
-    clients: dict[str, ArrClient | None] = {}
-    turn = ArrTurn()
-    for service, build in (("Radarr", _build_radarr), ("Sonarr", _build_sonarr)):
-        try:
-            clients[service] = build(conn, secret_key)
-        # rationale: one service's unreadable setting must not stop the other's, nor the sync.
-        except Exception:
-            logger.exception("Building the %s client failed — sync unaffected", service)
-            turn.unusable.add(service)
-    turn.unusable |= _unreadable_keys(conn, secret_key, clients)
-    radarr, sonarr = clients.get("Radarr"), clients.get("Sonarr")
-    try:
-        unmonitor_deleted(conn, radarr_client=radarr, sonarr_client=sonarr, turn=turn)
-        rescan_deleted(conn, radarr_client=radarr, sonarr_client=sonarr, turn=turn)
-    # rationale: an unreadable setting or a payload of the wrong shape must not stop the sync.
-    except Exception:
-        logger.exception("Unmonitoring deleted titles failed — sync unaffected")
-
-
-def _link_arr_ids(conn: sqlite3.Connection, secret_key: str) -> None:
-    """Keep each title's Radarr/Sonarr link current; a failure leaves the sync alone."""
-    if arr_or_engine.engine_on():
-        return
-    from mediaman.domain.library.scanner.arr_link import link_arr_ids
-
-    clients: dict[str, ArrClient | None] = {}
-    for service, build in (("Radarr", _build_radarr), ("Sonarr", _build_sonarr)):
-        try:
-            clients[service] = build(conn, secret_key)
-        # rationale: one service's unreadable setting must not stop the other's, nor the sync.
-        except Exception:
-            logger.exception("Building the %s client failed — sync unaffected", service)
-    try:
-        link_arr_ids(conn, radarr_client=clients.get("Radarr"), sonarr_client=clients.get("Sonarr"))
-    except sqlite3.Error:
-        logger.exception("Linking titles to Radarr/Sonarr failed — sync unaffected")
 
 
 class SyncBusy(Exception):
@@ -552,7 +460,6 @@ def run_library_sync(
     if not PASS_LOCK.acquire(blocking=wait):
         raise SyncBusy
     try:
-        _unmonitor_deleted(conn, secret_key)
         bundle = _build_plex_client(conn, secret_key)
         if bundle is None:
             logger.debug("Library sync skipped — Plex not configured")
@@ -567,7 +474,6 @@ def run_library_sync(
             secret_key=secret_key,
         )
         result = engine.sync_library(full=full)
-        _link_arr_ids(conn, secret_key)
     finally:
         PASS_LOCK.release()
 
@@ -576,7 +482,7 @@ def run_library_sync(
         from mediaman.domain.downloads.notifications import check_download_notifications
 
         check_download_notifications(conn, secret_key)
-    except (sqlite3.Error, requests.RequestException, SafeHTTPError, ArrError):
+    except (sqlite3.Error, requests.RequestException, SafeHTTPError):
         logger.exception("Download notification check failed — sync results unaffected")
 
     return cast(ScanSummary, result)

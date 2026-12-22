@@ -63,7 +63,7 @@ def trigger_scan(
     The scan reads Plex plays, picks and people and sends the weekly email; it clears nothing,
     which ``message`` says.
 
-    A heartbeat thread renews the scan_runs lease every minute, or a long Plex/*arr
+    A heartbeat thread renews the scan_runs lease every minute, or a long Plex
     round-trip would let it lapse and a competing cron scan would fire a duplicate run.
     Rate-limited per admin (3/min, 20/day) so a leaked session cookie cannot chain scans,
     and audit-logged via security_event(scan.triggered).

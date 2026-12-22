@@ -10,7 +10,7 @@ import sqlite3
 import threading
 import time
 
-from mediaman.domain import arr_or_engine
+from mediaman.domain.engine import current
 from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable, QueueStatus
 from mediaman.domain.library.activity import history
 from mediaman.domain.library.activity.sampler import LIVE_EVERY, SAMPLER, Reading, Sampler
@@ -35,7 +35,7 @@ _engine_error = ""
 def _read_engine(engine: Engine) -> tuple[list[dict[str, object]], dict[str, int]]:
     """The care lines and searches counted by what is searched for, movies and shows."""
     care: list[dict[str, object]] = [
-        {"line": p, "needs_you": True, "by": None} for p in engine.health().problems
+        {"line": p, "needs_you": True} for p in engine.health().problems
     ]
     searching: dict[str, set[int]] = {}
     for item in engine.queue():
@@ -46,24 +46,22 @@ def _read_engine(engine: Engine) -> tuple[list[dict[str, object]], dict[str, int
             said = f"{item.title} needs attention" + (
                 f": {item.attention}" if item.attention else ""
             )
-            care.append({"line": said, "needs_you": True, "by": None})
+            care.append({"line": said, "needs_you": True})
     return care, {k: len(v) for k, v in sorted(searching.items())}
 
 
 def _engine_work(work: dict[str, object]) -> None:
-    """Fill *work*'s care lines, searches and downloads left for an admin from the engine.
+    """Fill *work*'s care lines and searches from the engine.
 
     The searches are counted by what is searched for, movies and shows. While the engine
-    starts, or cannot be read, the one care line says so. The engine is read once for every
-    tab that polls within a few seconds; a read that fails is logged when its error changes,
-    not at each poll.
+    is off or starting, or cannot be read, the one care line says so. The engine is read once
+    for every tab that polls within a few seconds; a read that fails is logged when its error
+    changes, not at each poll.
     """
     global _engine_read, _engine_error
     care: list[dict[str, object]] = []
     try:
-        engine = arr_or_engine.engine_or_none()
-        if engine is None:
-            return
+        engine = current.engine()
         with _engine_lock:
             now = time.monotonic()
             held = _engine_read
@@ -84,45 +82,15 @@ def _engine_work(work: dict[str, object]) -> None:
         care = [dict(line) for line in held[2]]
         work["searching"] = dict(held[3])
     except EngineUnavailable as exc:
-        care = [{"line": str(exc), "needs_you": False, "by": None}]
+        care = [{"line": str(exc), "needs_you": False}]
     work["care"] = care
 
 
 def _work(conn: sqlite3.Connection) -> dict[str, object]:
-    """What mediaman itself is busy with, from its own tables."""
-    from mediaman.domain.acquisition.self_care import care_lines
-
-    work: dict[str, object] = {
-        "searching": {},
-        "fixing": 0,
-        "scanning": False,
-        "ai": None,
-        "care": [],
-    }
+    """What mediaman itself is busy with, from the engine and its own tables."""
+    work: dict[str, object] = {"searching": {}, "scanning": False, "ai": None, "care": []}
     try:
-        if arr_or_engine.engine_on():
-            _engine_work(work)
-        else:
-            work["care"] = care_lines(conn)
-            searching: dict[str, set[str]] = {}
-            for (key,) in conn.execute("SELECT key FROM arr_searching_since"):
-                service, _, rest = str(key).partition(":")
-                searching.setdefault(service, set()).add(rest.partition(":")[0])
-            work["searching"] = {k: len(v) for k, v in sorted(searching.items())}
-            # A download left for an admin, or given up on, is not being fixed.
-            fixing = conn.execute(
-                "SELECT fix_plan, next_try_at FROM arr_import_retries WHERE stuck_since IS NOT NULL"
-                " AND stopped_at IS NULL AND COALESCE(fix_plan, 'replace') != ''"
-                " ORDER BY next_try_at IS NULL, next_try_at"
-            ).fetchall()
-            work["fixing"] = len(fixing)
-            if fixing:
-                # What is done next, and when, of the one acted on soonest.
-                at = parse_iso_utc(fixing[0][1]) if fixing[0][1] else None
-                work["fix_next"] = {
-                    "plan": fixing[0][0] or "replace",
-                    "at": at.timestamp() if at else None,
-                }
+        _engine_work(work)
         work["scanning"] = is_scan_running(conn)
         row = conn.execute(
             "SELECT status, started_at FROM user_ai_runs ORDER BY id DESC LIMIT 1"
@@ -157,7 +125,7 @@ def live_payload(
             "left": nzb.left,
             "count": len(nzb.items),
             "items": [
-                {"title": i.title, "state": i.state, "done": i.done, "size": i.size, "by": i.by}
+                {"title": i.title, "state": i.state, "done": i.done, "size": i.size}
                 for i in busy[:_LISTED]
             ],
         }

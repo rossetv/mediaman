@@ -37,8 +37,6 @@
   var APPS = [
     { id: 'plex', name: 'Plex' },
     { id: 'nzbget', name: 'NZBGet' },
-    { id: 'sonarr', name: 'Sonarr' },
-    { id: 'radarr', name: 'Radarr' },
     { id: 'mediaman', name: 'mediaman' }
   ];
   var KIB = 1024;
@@ -1029,7 +1027,6 @@
   }
 
   var KIND_ICON = { tv: 'i-tv', phone: 'i-phone', tablet: 'i-tablet', web: 'i-laptop', computer: 'i-desktop' };
-  var IMPORTER = { sonarr: 'Sonarr', radarr: 'Radarr' };
   var STATE_WORD = { downloading: 'Downloading', queued: 'Queued', paused: 'Paused', repairing: 'Repairing', unpacking: 'Unpacking', finishing: 'Finishing' };
 
   /* Nothing once nothing is left: a finished download is not "a minute" away. */
@@ -1073,7 +1070,7 @@
           o.sub = (it.state === 'paused' ? 'Paused' : 'Next in the queue') + '\u00a0·\u00a0' + bytes(it.size);
           o.val = STATE_WORD[it.state];
         } else {
-          o.sub = bytes(it.size) + '\u00a0·\u00a0' + (IMPORTER[it.by] ? IMPORTER[it.by] + ' imports it next' : 'imported once it’s done');
+          o.sub = bytes(it.size) + '\u00a0·\u00a0imported once it’s done';
           o.val = STATE_WORD[it.state];
         }
         return o;
@@ -1194,7 +1191,7 @@
     if (s.plex === 'down') quiet.push({ warn: true, text: 'Plex isn’t answering, so the server’s CPU and memory aren’t known. The apps below are.' });
     else if (s.plex === 'off') quiet.push({ text: 'Set up Plex to see the server’s CPU and memory.' });
     if (s.docker === 'down') quiet.push({ warn: true, text: 'The Docker proxy isn’t answering, so apps in containers count as everything else.' });
-    else if (s.docker === 'off') quiet.push({ text: 'Add a read-only Docker proxy in Settings to tell Sonarr, Radarr and others apart, and to see memory in GB.' });
+    else if (s.docker === 'off') quiet.push({ text: 'Add a read-only Docker proxy in Settings to tell the apps apart, and to see memory in GB.' });
     else if (s.plex !== 'off' && !total) quiet.push({ text: 'Docker didn’t say how much memory the server has, so memory is shown as a share.' });
     N.resSay.textContent = '';
     quiet.forEach(function (q) {
@@ -1271,22 +1268,12 @@
     if (d.sources.nzbget === 'down') {
       list.push({ key: 'nzbdown', icon: 'i-triangle-exclamation', cls: 'act-work--warn', name: 'Downloads', sub: 'Can’t see them while NZBGet isn’t answering.', needs: true });
     }
-    // What the half-hourly look at Radarr and Sonarr found: what waits on an admin, and what mediaman did.
+    // What the download engine says: what waits on an admin, or that it is off or starting.
     (wk.care || []).forEach(function (c) {
       list.push(c.needs_you
         ? { key: 'care:' + c.line, icon: 'i-triangle-exclamation', cls: 'act-work--warn', name: c.line, sub: 'Needs you', needs: true }
-        : { key: 'care:' + c.line, icon: 'i-rotate-right', name: c.line,
-            sub: c.by === 'mediaman' ? 'mediaman has tried a fix' : c.by ? c.by + ' is on it' : /\bwaiting\b/i.test(c.line) ? '' : 'Waiting' });
+        : { key: 'care:' + c.line, icon: 'i-rotate-right', name: c.line });
     });
-    if (wk.fixing) {
-      // The step the soonest one is due, then taken on the next hourly check.
-      var next = wk.fix_next || {};
-      var step = { rename: 'rename its files', 'import': 'import its files by hand' }[next.plan] || 'find another copy';
-      var later = next.at && next.at > d.at;
-      list.push({ key: 'fix', icon: 'i-folder-tree', name: plural(wk.fixing, 'download') + ' won’t import',
-        sub: 'Next: ' + step + (later ? ', after ' + clock(next.at, next.at - d.at > 20 * 3600) : ', on the next hourly check'),
-        state: later ? 'Waiting' : 'Due', stateCls: later ? 'is-quiet' : 'is-busy' });
-    }
     var searching = Object.keys(wk.searching || {});
     var found = searching.reduce(function (s, k) { return s + wk.searching[k]; }, 0);
     if (found) {
@@ -1294,7 +1281,7 @@
         sub: searching.map(function (k) { return k.charAt(0).toUpperCase() + k.slice(1) + ' ' + wk.searching[k]; }).join('\u00a0·\u00a0'), state: 'Searching', stateCls: 'is-busy' });
     }
     if (wk.scanning) list.push({ key: 'scan', icon: 'i-rotate-right', name: 'Scanning the library', sub: 'Reading what is on the disks', state: 'Scanning', stateCls: 'is-busy' });
-    if (!list.length) list.push({ key: 'calm', icon: 'i-circle-check', cls: 'act-work--calm', name: 'Nothing to do right now', sub: 'Downloads, fixes and searches show here as they start' });
+    if (!list.length) list.push({ key: 'calm', icon: 'i-circle-check', cls: 'act-work--calm', name: 'Nothing to do right now', sub: 'Downloads and searches show here as they start' });
     if (wk.ai) {
       list.push({ key: 'ai', icon: 'i-sparkles', name: 'AI search', sub: wk.ai.running ? 'Answering a search now' : wk.ai.at ? 'Last asked ' + ago(wk.ai.at, d.at) : 'Not asked yet',
         state: wk.ai.running ? 'Thinking' : 'Idle', stateCls: wk.ai.running ? 'is-busy' : 'is-quiet' });
