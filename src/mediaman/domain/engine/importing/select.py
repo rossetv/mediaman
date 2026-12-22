@@ -36,11 +36,14 @@ from mediaman.domain.engine.decide.whose import (
     Whose,
     fits,
     runs_as,
+    same_words,
     twice,
     whose_name,
 )
 from mediaman.domain.engine.importing.named import (
     Named,
+    Said,
+    episode_in,
     film_named,
     is_pack,
     show_named,
@@ -55,7 +58,7 @@ from mediaman.domain.engine.importing.sample import (
     read_runtime,
 )
 from mediaman.domain.engine.library import store
-from mediaman.domain.engine.library.namesakes import load_show, namesakes
+from mediaman.domain.engine.library.namesakes import NOT_THERE_SQL, load_show, namesakes
 from mediaman.domain.engine.release.parse_tv import ParsedSeries, parse_series
 from mediaman.domain.engine.release.parsed import ParsedRelease, parse_release
 from mediaman.domain.engine.release.quality import Kind, rank
@@ -79,6 +82,8 @@ SURE = 0.9
 AGREES = 0.97
 #: How many times its runtime a video runs that is not taken for it: a longer cut runs less.
 FAR_LONGER = 1.8
+#: How many times its runtime a video runs at most that fits it.
+FITS = 1.15
 
 _SKIPPED_FOLDERS = frozenset({"@eadir", "plex versions"})
 _EXTRAS_FOLDER = re.compile(
@@ -176,10 +181,12 @@ class GrabMatch:
     #: what tells their episodes apart.
     namesakes: tuple[Show, ...] = ()
     show: Show | None = None
-    #: The year of the movie.
-    year: int | None = None
+    #: The year of the movie, or those the show began in and aired the seasons the grab is for.
+    years: frozenset[int] = frozenset()
     #: Every episode of the seasons the grab is for, but for those the source has dropped.
     season: tuple[Episode, ...] = ()
+    #: The episodes, or the movie, that have a file which is to stay unless this one is right.
+    filled: frozenset[int] = frozenset()
     #: A person asked for it.
     asked: bool = False
 
@@ -294,26 +301,32 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
             movie_id=None if item is None else int(item["movie_id"]),
             titles=titles,
             minutes=store.runtime_minutes(conn, "movie", row["title_id"]),
-            year=None if movie is None else movie["year"],
+            years=frozenset([movie["year"]] if movie and movie["year"] else []),
+            filled=frozenset([movie["id"]] if movie and movie["file_id"] else []),
             asked=bool(row["asked"]),
         )
     episodes = conn.execute(
         "SELECT e.id, e.season_number, e.episode_number, e.absolute_number, e.scene_season,"
-        " e.scene_episode, e.scene_absolute, e.title, e.runtime_minutes FROM engine_grab_items i"
+        " e.scene_episode, e.scene_absolute, e.title, e.runtime_minutes,"
+        f" e.file_id IS NOT NULL AND e.file_id NOT IN ({NOT_THERE_SQL}) AS filled"
+        " FROM engine_grab_items i"
         " JOIN engine_episodes e ON e.id = i.episode_id WHERE i.grab_id = ?"
         " ORDER BY e.season_number, e.episode_number",
         (grab_id,),
     ).fetchall()
     series = conn.execute(
-        "SELECT series_type FROM engine_series WHERE id = ?", (row["title_id"],)
+        "SELECT series_type, year FROM engine_series WHERE id = ?", (row["title_id"],)
     ).fetchone()
     season = conn.execute(
-        "SELECT id, season_number, episode_number, title FROM engine_episodes"
+        "SELECT id, season_number, episode_number, title, air_date_utc FROM engine_episodes"
         " WHERE series_id = ? AND gone_from_source_at IS NULL AND season_number IN"
         " (SELECT e.season_number FROM engine_grab_items i"
         " JOIN engine_episodes e ON e.id = i.episode_id WHERE i.grab_id = ?)",
         (row["title_id"], grab_id),
     ).fetchall()
+    dates = [e["air_date_utc"] or "" for e in season]
+    aired = {int(date[:4]) for date in dates if date[:4].isdigit()}
+    began = {series["year"]} if series and series["year"] else set()
     others = namesakes(conn, row["title_id"])
     return GrabMatch(
         grab_id,
@@ -346,6 +359,9 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
             Episode(e["id"], e["season_number"], e["episode_number"], title=e["title"])
             for e in season
         ),
+        # A show whose first year is not known may have begun in any.
+        years=frozenset(began | aired if began else ()),
+        filled=frozenset(e["id"] for e in episodes if e["filled"]),
         asked=bool(row["asked"]),
     )
 
@@ -615,38 +631,86 @@ class Videos:
         return parse_release(self._grab.release_title, self._kind, self._grab.series_type)
 
     @cached_property
+    def _posted_as(self) -> tuple[str, ...]:
+        """The titles the release goes by."""
+        if movie := self._release.movie:
+            return tuple(t for t in (movie.title, *movie.alternative_titles) if t)
+        series = self._release.series
+        return (series.title,) if series and series.title else ()
+
+    @cached_property
     def _known(self) -> tuple[str, ...]:
         """Every name of the title, with the release's own: that was taken for it."""
-        named = self._release.movie or self._release.series
-        return (*self._grab.titles, *([named.title] if named and named.title else []))
+        return (*self._grab.titles, *self._posted_as)
 
     @cached_property
     def _is_pack(self) -> bool:
         return self._kind == "movie" and is_pack(self._grab.release_title, self._grab.titles)
 
-    def _named(self, file: VideoFile) -> tuple[Named, str]:
-        """What the file's name says of the title it is of, and the title it names."""
-        movie, series = self._release.movie, self._release.series
+    def _named(self, file: VideoFile) -> Said:
+        """What the file's name says of the title it is of."""
+        movie, series, years = self._release.movie, self._release.series, set(self._grab.years)
         if self._kind == "movie":
+            if episode := episode_in(file.relative, self._known):
+                return Said(Named.APART, episode)
             # The year of a pack may be any of its films'.
-            years = {self._grab.year, movie.year if movie and not self._is_pack else None}
+            if movie and movie.year and not self._is_pack:
+                years.add(movie.year)
             group = movie.release_group if movie else ""
-            return film_named(file.relative, self._known, {y for y in years if y}, group)
-        title, ids = self._series(file.path.stem).title, self.episodes(file)
-        # An episode's title may stand first.
-        own = [e.title for e in self._grab.episodes if e.id in ids and e.title]
+            return film_named(file.relative, self._known, years, group)
         group = (series.release_group if series else None) or ""
-        return show_named(title, (*self._known, *own), group), title
+        ids, parsed = self.episodes(file), self._series(file.path.stem)
+        # An episode's title may stand first, alone or after the show's.
+        own = [e.title for e in self._grab.episodes if e.id in ids and e.title]
+        known = (*self._known, *own, *(f"{k} {title}" for k in self._known for title in own))
+        if self.claim(file) is None:
+            said = film_named(file.path.name, known, (), group)
+            if said.named in (Named.OTHER, Named.APART):
+                return said._replace(named=Named.DOUBT)
+            return said
+        if years and series and series.year:
+            years.add(series.year)
+        return show_named(parsed.title, parsed.year, known, years, group)
+
+    def _at_risk(self, file: VideoFile) -> bool:
+        """Whether a good file would go for *file*, which no person asked for."""
+        ids = self.episodes(file) or (self._grab.movie_id,)
+        return not self._grab.asked and not self._grab.filled.isdisjoint(ids)
+
+    def _in_its_language(self, file: VideoFile, said: Said) -> bool:
+        """Whether the title *said* may be this one's in a language it is not known in: the release
+        has the title's name and says another language, and the year or the length fits."""
+        languages = {*self._release.languages, *self._parsed(file).languages}
+        if languages <= {"en", "unknown"} or not same_words(self._posted_as, self._grab.titles):
+            return False
+        expected, length = self._expected(file), self.length(file)
+        fits = expected and length and length <= FITS * expected and self.whole(file)
+        return said.dated or bool(fits)
 
     def other_title(self, file: VideoFile) -> Left | None:
-        """*file* as left out, when its own name says it is another title or another episode."""
+        """*file* as left out, when its own name says it is another title or another episode, or
+        may be another and there is a good file it would replace."""
         if self.unread(file) is not None:
             return None
-        said, title = self.named(file)
-        if said is Named.OTHER:
-            return Left(file, Reason.NOT_MAIN, f"its name says {title}")
-        titles = {e.id: e.title for e in self._grab.season}
-        named = titled_as(self._series(file.path.stem), titles, self.episodes(file), self._known)
+        said, risk = self.named(file), self._at_risk(file)
+        if (
+            said.named is Named.APART
+            or (said.named is Named.DOUBT and risk)
+            or (said.named is Named.OTHER and (risk or not self._in_its_language(file, said)))
+        ):
+            return Left(file, Reason.NOT_MAIN, f"its name says {said.title}")
+        ids, parsed = self.episodes(file), self._series(file.path.stem)
+        if not ids:
+            return None
+        numbered = self.claim(file) is not None
+        after = parsed.after.removesuffix(f"-{parsed.release_group}")
+        named = titled_as(
+            (after, parsed.title) if numbered else (file.path.stem,),
+            {e.id: e.title for e in self._grab.season},
+            ids,
+            self._known,
+            numbered=numbered,
+        )
         for e in self._grab.season:
             if e.id == named:
                 where = f"episode {e.number} of season {e.season}"
@@ -657,17 +721,16 @@ class Videos:
         """*file* as left out, when it runs about twice as long as what it would replace. With no
         file there to lose it is taken, as the runtime may as well be what is wrong, and so is one
         a person asked for. Where another title has the name, the import weighs the lengths."""
-        if self._grab.asked or self._grab.namesakes:
-            return None
-        expected, length, there = self._expected(file), self.length(file), self._in_library(file)
-        if not (length and expected and there and self._minutes(file)):
+        listed, expected, length = self._minutes(file), self._expected(file), self.length(file)
+        if self._grab.namesakes or not (self._at_risk(file) and listed and expected and length):
             return None
         # The release may say it is a double, of which one episode is wanted.
         told, ids = self._series(self._grab.release_title).episodes, self.episodes(file)
         if length < FAR_LONGER * expected * max(1, len(told) / max(1, len(ids))):
             return None
-        runs = f"it runs {round(length / 60)} minutes, and the file there {round(there / 60)}"
-        return Left(file, Reason.NOT_MAIN, runs)
+        there = self._in_library(file)
+        than = f"and the file there {round(there / 60)}" if there else f"not the {listed} listed"
+        return Left(file, Reason.NOT_MAIN, f"it runs {round(length / 60)} minutes, {than}")
 
     def _claim_of(self, file: VideoFile) -> tuple[int, ...] | Reason | None:
         """The grab's episodes the file's name gives (see _claim); None for a film's."""
@@ -742,7 +805,7 @@ class Videos:
         def against(other: VideoFile) -> bool:
             if self.episodes(other) != ids or copy_name(other) == copy_name(file):
                 return False
-            if self.named(other)[0] is Named.OTHER:
+            if self.named(other).named in (Named.OTHER, Named.APART):
                 return False
             return length < WHOLE * (self.length(other) or 0) or (
                 other.size * 3 >= file.size
@@ -829,7 +892,7 @@ class Videos:
         release = parse_release(self._grab.release_title, self._kind)
         return (
             self.claim(file) is not None,
-            self._kind == "movie" and self.named(file)[0] is Named.OURS,
+            self._kind == "movie" and self.named(file).named is Named.OURS,
             parsed.revision,
             not _EXTRAS_FOLDER.search(file.relative),
             rank(self._kind, parsed.quality) or rank(self._kind, release.quality) or 0,
@@ -842,7 +905,7 @@ class Videos:
         doubt = Left(group[0], Reason.NOT_MAIN)
         may_be = group
         if self._is_pack and len({copy_name(f) for f in group if not self.unread(f)}) > 1:
-            may_be = [f for f in group if self.named(f)[0] is Named.OURS]
+            may_be = [f for f in group if self.named(f).named is Named.OURS]
             if not may_be:
                 why = "it holds several films, and no name says which is this one"
                 doubt = Left(group[0], Reason.AMBIGUOUS, why)
@@ -1052,7 +1115,7 @@ def select_files(
         beside = [
             f
             for f in kept
-            if f.size < largest and not videos.claim(f) and videos.named(f)[0] is Named.NOTHING
+            if f.size < largest and not videos.claim(f) and videos.named(f).named is Named.NOTHING
         ]
         flagged += [Left(f, Reason.NOT_MAIN) for f in beside]
         kept = [f for f in kept if f not in beside]

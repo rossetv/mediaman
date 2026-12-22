@@ -1,9 +1,9 @@
 """What a file's own name says of the title it holds, against the title asked for.
 
 A name speaks only when it is plain: a file that is scrambled, abbreviated or cut short says
-nothing, and nor does one that merely adds words to the title or leaves some out. It is another
-title's when both have readable words the other lacks, and a film's too when it is another part of
-a series, or its year is not the film's.
+nothing, and nor does a note of who made it. It is another title's when both have readable words
+the other lacks, when its year is not the title's, and, for a film, when it is another part of a
+series or numbers an episode. One that merely adds words to the title is a doubt.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from difflib import SequenceMatcher
 from enum import Enum, auto
+from typing import NamedTuple
 
 from mediaman.domain.engine.decide.whose import (
     _common,
@@ -22,7 +23,6 @@ from mediaman.domain.engine.decide.whose import (
     _words,
 )
 from mediaman.domain.engine.release.parse_movie import parse_movie
-from mediaman.domain.engine.release.parse_tv import ParsedSeries
 
 _NUMBER_WORDS = ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
 _ROMAN = (
@@ -42,7 +42,7 @@ _CUTS = frozenset(
 #: Words that name any video, or an extra beside one.
 _ANY_VIDEO = _PART_WORDS | {
     "cd", "complete", "deleted", "disc", "disk", "dvd", "extra", "extras", "feature", "featurette",
-    "film", "folder", "full", "interview", "main", "movie", "new", "sample", "scene", "season",
+    "file", "film", "folder", "full", "interview", "main", "movie", "new", "sample", "scene", "season",
     "series", "show", "title", "track", "trailer", "untitled", "video",
 }  # fmt: skip
 #: What a release of several films says of itself.
@@ -65,6 +65,19 @@ _ONSET = re.compile(
     r"(?:^[^aeiouy]|[bcfgkp]l|[bcdfgkptw]r|[cgkprstwz]h|[gkps]n|dw|ps|s[ckmpqtvw]|sl|t[sw]|qu"
     r"|sch|shr|sp[lr]|s[ct]r|thr)$"
 )
+#: The number of an episode in its season: S01E01, 1x01.
+_EPISODE = re.compile(
+    r"(?<![a-z0-9])(?:s\d{1,2}[ ._-]?(?:e\d{1,3})+|\d{1,2}x\d{2,3})(?![a-z0-9])", re.IGNORECASE
+)
+#: What a name says of who made or posted the file, and not of what it is.
+_NOTE = re.compile(
+    r"\b(?:encoded|ripped|uploaded|posted|shared|released|brought[\W_]+to[\W_]+you)[\W_]+by\b"
+    r"|\bdownloaded[\W_]+from\b",
+    re.IGNORECASE,
+)
+_BRACKETS = re.compile(r"\[[^\]]*\]")
+#: What stands for the title of an episode that has none yet.
+_UNTITLED = re.compile(r"(?:(?:episode|chapter|part|week|day)\W*)?\d+|tb[ad]", re.IGNORECASE)
 #: How alike two spellings of one word are.
 _ALIKE = 0.75
 
@@ -73,11 +86,23 @@ class Named(Enum):
     NOTHING = auto()
     #: The very title asked for.
     OURS = auto()
-    #: That title with words more or fewer, or cut short: it may be ours.
+    #: That title with words fewer, or cut short: it may be ours.
     LIKE = auto()
+    #: That title with more words, or words that may be no title: no proof against a file, and
+    #: not enough to replace a good one.
+    DOUBT = auto()
+    #: Other words. They may be the title in a language it is not known in.
     OTHER = auto()
-    #: Another part of the title asked for.
-    SEQUEL = auto()
+    #: Another part of a film, another year's, or an episode of a show: ours by no name.
+    APART = auto()
+
+
+class Said(NamedTuple):
+    named: Named
+    #: What the name calls it, for a person.
+    title: str = ""
+    #: The name has the title's year, or the next to it.
+    dated: bool = False
 
 
 def number(word: str) -> str | None:
@@ -96,68 +121,106 @@ def is_pack(release: str, titles: Iterable[str]) -> bool:
     return said is not None and not any(_folded(said[0]) in _folded(t) for t in titles)
 
 
-def film_named(
-    path: str, known: Collection[str], years: Collection[int], group: str = ""
-) -> tuple[Named, str]:
+def film_named(path: str, known: Collection[str], years: Collection[int], group: str = "") -> Said:
     """What the file at *path* below its download, or else the folders it is in, say of a film
-    of *years* that goes by *known*, and the film they name. *group* posted it."""
+    of *years* that goes by *known*. *group* posted it."""
     name, *folders = reversed(path.split("/"))
     for at, text in enumerate((name.rpartition(".")[0], *folders)):
+        if _NOTE.search(text):
+            continue
         found = parse_movie(f"{text}.mkv")
         titles, year = [found.title, *found.alternative_titles], found.year
+        bare = ""
         if found.unparsed or not year:
             # A folder with no year may be called anything.
-            if at or not (cut := _before_tags(text)):
+            bare = _before_tags(_BRACKETS.sub(" ", text))
+            if at or not (cut := bare or _before_tags(text)):
                 continue
             titles, year = [cut], 0
         elif at and is_pack(text, known):
             continue
         titles += [_PLACE.sub("", t) for t in titles]
-        if any(_same(f"{t} {year}", k) for t in titles for k in known):
-            return Named.OURS, ""
         said = _best(_against(t, k, group, film=True) for t in titles for k in known)
-        if (
-            said in (Named.OURS, Named.LIKE)
-            and year
-            and years
-            and all(abs(year - y) > 1 and str(y) not in text for y in years)
-        ):
-            said = Named.OTHER
-        # A film may go by its number in the series too, and then its year is right.
-        if said is Named.SEQUEL:
-            said = Named.LIKE if year in years else Named.OTHER
         # One word with no year after it may be anything: a group, a name cut short.
-        if said is Named.OTHER and not year and " " not in titles[0]:
+        if said is Named.OTHER and not year and " " not in bare:
             continue
-        if said is not Named.NOTHING:
-            return said, f"{titles[0]} ({year})" if year else titles[0]
-    return Named.NOTHING, ""
+        weighed = _by_year(said, titles, year, text, known, years)
+        if weighed.named is not Named.NOTHING:
+            return weighed
+    return Said(Named.NOTHING)
 
 
-def show_named(title: str, known: Iterable[str], group: str = "") -> Named:
-    """What *title*, which stands before the numbers in a file's name, says of a show that goes
-    by *known*."""
-    return _best(_against(title, k, group) for k in known)
+def episode_in(path: str, known: Iterable[str]) -> str:
+    """The episode of a show that *path*, in the download of a film, names; empty for none."""
+    if not any(map(_EPISODE.search, known)):
+        for text in reversed(path.split("/")):
+            if found := _EPISODE.search(text):
+                return " ".join(re.findall(r"[^\W_]+", text[: found.end()]))
+    return ""
+
+
+def show_named(
+    title: str, year: int | None, known: Collection[str], years: Collection[int], group: str = ""
+) -> Said:
+    """What *title* and *year*, which stand before the numbers in a file's name, say of a show
+    that goes by *known* and began, or aired what was asked for, in *years*."""
+    if _NOTE.search(title):
+        return Said(Named.NOTHING)
+    said = _best(_against(title, k, group) for k in known)
+    return _by_year(said, [title], year or 0, title, known, years)
+
+
+def _by_year(
+    said: Named,
+    titles: Sequence[str],
+    year: int,
+    text: str,
+    known: Iterable[str],
+    years: Collection[int],
+) -> Said:
+    """*said* of *titles*, weighed with the *year* beside them in *text*, 0 for none."""
+    title = f"{titles[0]} ({year})" if year else titles[0]
+    if year and any(_same(f"{t} {year}", k) for t in titles for k in known):
+        return Said(Named.OURS)
+    if said is Named.NOTHING:
+        return Said(said)
+    if year and years and all(abs(year - y) > 1 and str(y) not in text for y in years):
+        return Said(Named.APART, title)
+    # A film may go by its number in the series too, and then its year is right.
+    if said is Named.APART and year in years:
+        said = Named.LIKE
+    if said is Named.DOUBT and year and years:
+        said = Named.LIKE if year in years else Named.OTHER
+    return Said(said, title, dated=bool(year and years))
 
 
 def titled_as(
-    parsed: ParsedSeries,
+    names: Iterable[str],
     titles: Mapping[int, str | None],
     held: Collection[int],
-    known: Iterable[str],
+    known: Collection[str],
+    *,
+    numbered: bool,
 ) -> int | None:
-    """The episode that alone has the title in the name *parsed*, of a season whose *titles* are
-    by any key; None where that is one of those *held*, or proves nothing."""
-    if any(_common(titles.get(e)) for e in held):
-        return None  # what the episode is called is not known, or could be any one's
-    keys = {e: _title_keys(t) for e, t in titles.items() if not _common(t)}
-    words = _words(parsed.after.removesuffix(f"-{parsed.release_group}"))
-    end = _titled(words, 0, set().union(*keys.values()))
-    said = "".join(folded for _raw, folded in words[:end])
-    if not said or any(_same(said, k) for k in known):
-        return None
-    having = [e for e, own in keys.items() if said in own]
-    return having[0] if len(having) == 1 and having[0] not in held else None
+    """The episode that alone has the title one of *names* gives, with a name of *known* before it
+    or not, of a season whose *titles* are by any key; None where that is one of those *held*, or
+    proves nothing. *numbered* says the file numbers its episode as well."""
+    if numbered and any(_UNTITLED.fullmatch(titles.get(e) or "0") for e in held):
+        return None  # nothing says the title is not that episode's
+    keys = {e: _title_keys(t) for e, t in titles.items() if e in held or not _common(t)}
+    every = set().union(*keys.values())
+    for name in names:
+        words = _words(_BRACKETS.sub(" ", name))
+        for start in range(len(words)):
+            before = " ".join(raw for raw, _ in words[:start] if not raw.isdigit())
+            if before and not any(_same(before, k) for k in known):
+                continue
+            end = _titled(words, start, every)
+            said = "".join(folded for _raw, folded in words[start:end])
+            if said and not any(_same(said, k) for k in known):
+                having = [e for e, own in keys.items() if said in own]
+                return having[0] if len(having) == 1 and having[0] not in held else None
+    return None
 
 
 def _before_tags(text: str) -> str:
@@ -169,7 +232,7 @@ def _before_tags(text: str) -> str:
 
 def _best(said: Iterable[Named | None]) -> Named:
     found = set(said)
-    order = (Named.OURS, Named.SEQUEL, Named.LIKE, Named.OTHER)
+    order = (Named.OURS, Named.APART, Named.LIKE, Named.DOUBT, Named.OTHER)
     return next((n for n in order if n in found), Named.NOTHING)
 
 
@@ -212,7 +275,7 @@ def _against(title: str, known: str, group: str, *, film: bool = False) -> Named
         if part == of:
             return Named.OURS
         if part[0] == of[0]:
-            return Named.SEQUEL
+            return Named.APART
     extra = [(raw, word) for raw, word in words if not _explained(word, theirs)]
     lacking = [word for word in theirs if not _explained(word, mine)]
     if _abbreviates(title, mine, known) or _shortens(
@@ -224,11 +287,15 @@ def _against(title: str, known: str, group: str, *, film: bool = False) -> Named
     plain = _plain(extra, alone=len(mine) == 1 and bare)
     if len(extra) == len(mine) and not plain:
         return None
-    return Named.OTHER if lacking and plain else Named.LIKE
+    if not plain:
+        return Named.LIKE
+    return Named.OTHER if lacking else Named.DOUBT
 
 
 def _part(words: Sequence[str]) -> tuple[str, int] | None:
     """The series a film's title names and its place in it; None where it ends in no number."""
+    if len(words) == 1 and (joined := re.fullmatch(r"(.*[a-z])(\d{1,2})", words[0])):
+        words = joined.groups()
     *series, last = words
     if not last.isdigit() or int(last) > _LAST_PART:
         return None

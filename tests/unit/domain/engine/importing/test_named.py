@@ -25,11 +25,18 @@ NOW = "2026-01-01T12:00:00+00:00"
 
 def _pick(conn, files, *, had=None):
     """What is chosen of *files*, each a name with its size and the minutes it runs, for the grab
-    begun last; *had* is how many minutes the library's file of it runs."""
+    begun last; *had* is how many minutes the library's file of it runs, 0 for one that cannot be
+    read."""
     job = DownloadJob("7", "t", "any", JobStatus.COMPLETED, "any", 1, 0, True)
     found = [VideoFile(Path("/job") / name, name, size) for name, (size, _m) in files.items()]
     runs = {Path("/job") / name: m and m * 60.0 for name, (_size, m) in files.items()}
-    library = Elsewhere(library=lambda _ids: had and had * 60.0)
+    library = Elsewhere(library=lambda _ids: had * 60.0 if had else None)
+    if had is not None:
+        grab = find_grab(conn, job)
+        if grab.kind == "movie":
+            store.add_movie_file(conn, grab.movie_id, "old.mkv", NOW)
+        else:
+            store.add_episode_file(conn, [e.id for e in grab.episodes], "old.mkv", NOW)
     selection = select_files(found, find_grab(conn, job), read=runs.get, elsewhere=library)
     return {c.file.relative: c.episode_ids for c in selection.chosen}, {
         f.file.relative: f for f in selection.flagged
@@ -60,15 +67,17 @@ def _show(
     kind="standard",
     minutes=23,
     asked=0,
+    year=None,
+    aired=None,
 ):
     """The ids of the episodes, by number, of a show with a download begun of those *wanted*."""
     show = store.add_series(
-        conn, tmdb_id=1, title=title, now=NOW, runtime_minutes=minutes, series_type=kind
+        conn, tmdb_id=1, title=title, now=NOW, runtime_minutes=minutes, series_type=kind, year=year
     )
     for alias in aliases:
         store.add_alias(conn, "series", show, alias, "tmdb")
     ids = {
-        n: store.add_episode(conn, show, 1, n, title=name, absolute_number=n)
+        n: store.add_episode(conn, show, 1, n, title=name, absolute_number=n, air_date_utc=aired)
         for n, name in enumerate(titles, 1)
     }
     state.begin_grab(
@@ -379,3 +388,135 @@ def test_a_person_is_told_what_the_file_that_was_left_says_it_is(conn, monkeypat
     assert store.get_episode(conn, world.eps[0])["file_id"] == old and (world.job / name).exists()
     assert is_not_placed(grab["state"], grab["last_error"])
     assert plain_reason(grab["last_error"]).endswith("its name says Other Show")
+
+
+# === A name that contradicts, beside a good file ===
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Quiet.Orchard.S01E01.1080p.mkv",
+        "Lantern.S01E01.mkv",
+        "Quiet Orchard - 1x01.mkv",
+        "Quiet.Orchard.S01E01/a8f3k2.mkv",
+        "Lantern2.mkv",
+        "Lantern.Returns.2020.mkv",
+        "Lantern.Returns.1080p.mkv",
+        "Other.Film.2007.mkv",
+        "La Farola.mkv",
+    ],
+)
+def test_no_file_named_as_something_else_replaces_a_film_it_runs_as_long_as(conn, name):
+    _film(conn, "Lantern.2019.MULTi.1080p.WEB-GRP")
+    chosen, left = _pick(conn, {name: (5000, 100)}, had=100)
+    assert chosen == {}
+    assert left[name].detail.startswith("its name says ")
+
+
+@pytest.mark.parametrize(
+    "name", ["Quiet.Orchard.S01E01.1080p.mkv", "Lantern.S01E01.mkv", "Lantern2.mkv"]
+)
+def test_an_episode_or_a_sequel_is_not_the_film_with_no_file_there_either(conn, name):
+    _film(conn, "Lantern.2019.MULTi.1080p.WEB-GRP")
+    assert _pick(conn, {name: (5000, 100)})[0] == {}
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "The South Mole.mkv",
+        "Pier - The South Mole.mkv",
+        "03 - The South Mole.mkv",
+        "[Grp] Pier - The South Mole [1080p].mkv",
+        "The.South.Mole.S01E01.mkv",
+        "Pier.The.South.Mole.S01E01.mkv",
+        "Pier.1987.S01E01.mkv",
+        "Pier (2024) - S01E01.mkv",
+        "Pier.Returns.S01E01.mkv",
+        "Other.Film.2007.mkv",
+    ],
+)
+def test_no_file_named_as_something_else_replaces_an_episode_it_runs_as_long_as(conn, name):
+    _show(conn, "Pier.S01E01.1080p-GRP", year=2005, aired="2005-03-01T00:00:00+00:00")
+    chosen, left = _pick(conn, {name: (900, 23)}, had=23)
+    assert chosen == {}
+    assert left[name].detail.startswith("its name says ")
+
+
+def test_an_episode_called_pilot_has_a_title_of_its_own(conn):
+    _show(conn, "Pier.S01E01-GRP", titles=("Pilot", *TITLES[1:]))
+    assert _pick(conn, {"Pier.S01E01.The.South.Mole.mkv": (900, 23)}, had=23)[0] == {}
+
+
+@pytest.mark.parametrize(
+    ("title", "name"),
+    [
+        ("Pier", "Pier.2005.S01E01.mkv"),
+        ("Pier", "Pier.2006.S01E01.mkv"),
+        ("Pier", "Pier.2011.S01E01.mkv"),
+        ("Pier 2049", "Pier.2049.S01E01.mkv"),
+        ("Pier", "Low Tide.mkv"),
+        ("Pier", "Pier - Low Tide.mkv"),
+        ("Pier", "Pier.mkv"),
+    ],
+)
+def test_a_year_or_a_title_of_its_own_replaces_the_episode(conn, title, name):
+    _show(conn, "Pier.S01E01-GRP", title=title, year=2005, aired="2011-03-01T00:00:00+00:00")
+    assert _pick(conn, {name: (900, 23)}, had=23)[0]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Encoded by Someone.mkv",
+        "Ripped.By.Someone.Special.1080p.mkv",
+        "[TeamName] video file.mkv",
+        "video file [Team Name].mkv",
+    ],
+)
+@pytest.mark.parametrize("kind", ["film", "episode"])
+def test_a_note_or_a_tag_is_no_name(conn, name, kind):
+    if kind == "film":
+        _film(conn)
+        assert _pick(conn, {name: (5000, 100)}, had=100)[0]
+    else:
+        _show(conn, "Pier.S01E01-GRP")
+        assert _pick(conn, {name: (900, 23)}, had=23)[0]
+
+
+# === A foreign name where no file is there ===
+
+
+@pytest.mark.parametrize("tag", ["MULTi", "German", "TRUEFRENCH"])
+@pytest.mark.parametrize(
+    ("name", "minutes", "taken"),
+    [
+        ("La.Farola.2019.mkv", 130, True),
+        ("La Farola Verde.mkv", 100, True),
+        ("La.Farola.1080p.mkv", 97, True),
+        ("La Farola Verde.mkv", 130, False),
+        ("La.Farola.1987.mkv", 100, False),
+    ],
+)
+def test_a_foreign_name_in_a_foreign_release_of_the_film_is_taken_where_it_fits(
+    conn, tag, name, minutes, taken
+):
+    _film(conn, f"Lantern.2019.{tag}.1080p.WEB-GRP")
+    assert bool(_pick(conn, {name: (5000, minutes)})[0]) is taken
+
+
+@pytest.mark.parametrize(("minutes", "taken"), [(23, True), (58, False)])
+def test_a_foreign_name_in_a_foreign_release_of_the_show_is_taken_where_it_fits(
+    conn, minutes, taken
+):
+    _show(conn, "Pier.S01E01.GERMAN.1080p-GRP")
+    files = {"Der.Alte.Hafen.S01E01.mkv": (900, minutes)}
+    assert bool(_pick(conn, files)[0]) is taken
+
+
+def test_a_long_video_replaces_no_file_whose_own_length_cannot_be_read(conn):
+    _show(conn, "Pier.S01E01-GRP")
+    chosen, left = _pick(conn, {"a8f3k2.mkv": (900, 58)}, had=0)
+    assert chosen == {}
+    assert left["a8f3k2.mkv"].detail == "it runs 58 minutes, not the 23 listed"
