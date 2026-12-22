@@ -382,3 +382,34 @@ def test_a_repeated_chain_fills_the_range_only_under_a_hundred_episodes_apart():
 )
 def test_html_entities_in_the_title_are_decoded(name):
     assert parse_series(name).title == "Quiet Orchard & Brook"
+
+
+@pytest.mark.parametrize(
+    "tags",
+    [
+        "Completed",
+        "COMPLETED",
+        "Completed [1080p]",
+        "Final",
+        "TV",
+        "OVA",
+        "Specials",
+        "Hi10P",
+        "1080p-GRP",
+        "BD-GRP",
+        "BD 1080p-GRP",
+        "WEB-DL-GRP",
+        "x265-GRP[720p]",
+        "Hi10P-GRP",
+    ],
+)
+def test_a_range_from_a_later_episode_is_read_before_a_lone_tag(tags):
+    p = parse_series(f"Moon Tide - 13 - 24 {tags}", "anime")
+    assert p.absolute_episodes == tuple(range(13, 25))
+
+
+@pytest.mark.parametrize(
+    "title", ["Final Days", "TV Dinner", "Web-Slinger", "Proper-Manners", "Jean-Paul"]
+)
+def test_a_number_that_opens_an_episode_title_ends_no_range(title):
+    assert parse_series(f"Moon Tide - 07 - 10 {title}", "anime").absolute_episodes == (7,)
