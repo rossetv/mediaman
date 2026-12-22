@@ -62,7 +62,7 @@
 
 {% macro there(title, text, watch=True, trailer=False) %}
 <div class="share-stack">
-  <div class="share-done">{{ share.tick() }}<div><strong tabindex="-1">{{ title }}</strong><span>{{ text }}</span></div></div>
+  <div class="share-done">{{ share.tick() }}<div><strong tabindex="-1">{{ title }}</strong><span>{{ text }}</span><span data-kept></span></div></div>
   {% if watch or trailer %}<div class="watch-actions">
     {% if watch %}<a class="btn btn--lg watch-btn--play" href="{{ watch_href }}">{{ icon("i-play") }}Watch on mediaman</a>{% endif %}
     {% if trailer %}{{ trailer_button() }}{% endif %}

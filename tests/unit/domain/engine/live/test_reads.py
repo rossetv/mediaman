@@ -16,6 +16,7 @@ from mediaman.domain.engine.api import (
 )
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live import reads
+from mediaman.domain.library import catalog
 
 STAMP = "2026-03-01T12:00:00+00:00"
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
@@ -266,3 +267,11 @@ def test_an_aired_episode_held_for_review_with_no_file_is_not_missing(conn, show
     conn.commit()
     got = reads.states(conn, [SHOW], NOW)[SHOW]
     assert (got.status, got.seasons[0].missing) == (TitleStatus.IN_LIBRARY, 0)
+
+
+def test_a_show_with_an_episode_held_for_review_is_ready_with_a_word_of_what_is_missing(conn, show):
+    conn.execute("UPDATE engine_episodes SET numbering_review = 1 WHERE episode_number = 2")
+    conn.commit()
+    got = reads.states(conn, [SHOW], NOW)[SHOW]
+    said = "1 episode is still missing and waits for a check"
+    assert (catalog.ready_note(got, None), catalog.ready_note(got, 1)) == (said, said)

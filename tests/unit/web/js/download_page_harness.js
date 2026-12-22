@@ -168,6 +168,7 @@ const SCENARIOS = {
     out.taken = seen(taken);
     for (const [name, status, data] of [
       ['waiting', 409, { poll_token: 'p', download_state: 'queued', kept_out: 'Season 2 stays out.' }],
+      ['here', 409, { poll_token: 'p', download_state: 'in_library', kept_out: 'Season 2 stays out.' }],
       ['refused', 403, { why: 'Only an admin can bring it back.' }],
     ]) {
       const p = page();

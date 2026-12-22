@@ -339,7 +339,12 @@
     if (told.why) { fail('refused', '', told.why); return; }
     if (status === 409 && told.poll_token) {
       if (told.download_state === 'queued') showOnItsWay(told.poll_token, true, told.notify_by_email === true, told.kept_out);
-      else show(part(told.download_state === 'in_library' ? 'in-library' : 'tracked'));
+      else {
+        var there = part(told.download_state === 'in_library' ? 'in-library' : 'tracked');
+        var kept = there.querySelector('[data-kept]');
+        if (kept) kept.textContent = told.kept_out || '';
+        show(there);
+      }
       return;
     }
     if (status === 409) {

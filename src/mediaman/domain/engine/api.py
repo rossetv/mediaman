@@ -198,6 +198,9 @@ class SeasonState:
     #: Wanted, and not given up: False where episodes were stopped and no other is to be had,
     #: now or later. What is told of a season being on its way goes by this.
     active: bool
+    #: Of a wanted season: aired, wanted episodes without a file that wait for a person's check
+    #: of their numbers. Nothing searches for them, so they keep nothing from being ready.
+    held: int = 0
 
 
 @dataclass(frozen=True)

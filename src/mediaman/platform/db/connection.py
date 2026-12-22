@@ -183,6 +183,8 @@ _ADDED_COLUMNS = (
     ("download_notifications", "gave_up_at", "TEXT"),
     ("download_notifications", "gave_up_seasons", "TEXT"),
     ("download_notifications", "gave_up_sent_at", "TEXT"),
+    # Of a note whose ask the engine may not have taken: the seasons asked, as JSON, null for all.
+    ("download_notifications", "unread_ask", "TEXT"),
     # The years of a film's premiere and cinema dates, as "2014,2015"; NULL until a refresh
     # fills it, empty when TMDB has none.
     ("engine_movies", "release_years", "TEXT"),

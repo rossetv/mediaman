@@ -523,6 +523,10 @@ def check_download_notifications(conn: sqlite3.Connection, secret_key: str) -> N
     except EngineUnavailable:
         # Nothing can tell whether a title is there, so nothing is claimed.
         return
+    # Imported here: that module imports this one.
+    from mediaman.domain.media_actions.requests import finish_unread_asks
+
+    finish_unread_asks(conn, engine, secret_key)
     pending = _claim_pending_notifications(conn)
     if not pending:
         return

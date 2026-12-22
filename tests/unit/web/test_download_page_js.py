@@ -204,7 +204,7 @@ def test_no_failure_the_server_words_for_an_admin_reaches_a_guest(answers: dict)
 
 def test_what_stayed_out_of_a_show_and_why_a_press_was_refused_are_said() -> None:
     out = _run("keptOut")
-    for name in ("taken", "waiting"):
+    for name in ("taken", "waiting", "here"):
         assert "Season 2 stays out." in out[name]["words"], name
         assert not out[name]["alert"], name
     assert "Only an admin can bring it back." in out["refused"]["words"]

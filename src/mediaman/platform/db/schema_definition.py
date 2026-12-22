@@ -904,7 +904,9 @@ CREATE TABLE IF NOT EXISTS download_notifications (
     -- when the "couldn't find it" mail was claimed.
     gave_up_at TEXT,
     gave_up_seasons TEXT,
-    gave_up_sent_at TEXT
+    gave_up_sent_at TEXT,
+    -- Of a note whose ask the engine may not have taken: the seasons asked, as JSON, null for all.
+    unread_ask TEXT
 );
 
 -- What a person asked to download, for the top bar to show them their own. done_at: when the

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
 
 import pytest
 
 from mediaman.domain.auth.password_hash import create_user
+from mediaman.domain.downloads.notifications import check_download_notifications
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     EngineUnavailable,
@@ -172,10 +174,10 @@ def test_with_no_tmdb_key_a_viewer_is_not_told_downloads_are_unavailable(
 def _arrive(fake, key: TitleKey, *episodes: EpisodeRef) -> None:
     release = Release(
         key=key,
-        guid=f"g{key.tmdb_id}",
+        guid=f"g{key.tmdb_id}{episodes}",
         indexer_id=1,
         indexer="Indexer A",
-        name=f"Release.{key.tmdb_id}",
+        name=f"Release.{key.tmdb_id}{episodes}",
         quality="WEBDL-1080p",
         size_bytes=1_000,
         age_days=2,
@@ -670,3 +672,136 @@ def test_a_missing_tmdb_key_does_not_hold_back_a_title_already_tracked(conn, use
     conn.commit()
     result = _again(conn, tmdb_id=FILM.tmdb_id)
     assert (result.ok, result.setup) == (True, None)
+
+
+# --- episodes that wait for a check ----------------------------------------------------------
+
+
+def _held_for_review(monkeypatch, fake, season: int) -> None:
+    """One wanted episode of the season waits for a check, as the engine would say."""
+    states = fake.states
+
+    def held(keys):
+        return {
+            key: replace(
+                state,
+                seasons=tuple(
+                    replace(s, held=1) if s.number == season else s for s in state.seasons
+                ),
+            )
+            for key, state in states(keys).items()
+        }
+
+    monkeypatch.setattr(fake, "states", held)
+
+
+@pytest.mark.parametrize("picks", [SeasonPicks(search_seasons=[1]), None])
+def test_asking_for_what_is_here_but_for_a_held_episode_says_so(
+    conn, users, fake, monkeypatch, picks
+):
+    fake.add_title(SHOW, frozenset({1}))
+    _arrive(fake, SHOW, EpisodeRef(1, 1))
+    if picks is None:
+        for season in (2, 3):
+            fake.add_title(SHOW, frozenset({season}))
+            _arrive(fake, SHOW, EpisodeRef(season, 1))
+    _held_for_review(monkeypatch, fake, 1)
+    message = _show(conn, picks, user="guest").message
+    assert "1 episode is still missing and waits for a check" in message
+    assert "already" not in message
+
+
+def test_a_fresh_copy_of_a_season_with_a_held_episode_says_so(conn, users, fake, monkeypatch):
+    fake.add_title(SHOW, frozenset({1}))
+    _arrive(fake, SHOW, EpisodeRef(1, 1))
+    _held_for_review(monkeypatch, fake, 1)
+    result = _again(conn, tvdb_id=9701, season_number=1)
+    assert "1 episode is still missing and waits for a check" in result.message
+
+
+# --- an ask a read did not see to its end ----------------------------------------------------
+
+
+@pytest.fixture
+def cut_short(conn, fake):
+    """Leave what a restart during the read of a new title leaves."""
+    kept = []
+
+    def cut(kind, tmdb_id, title, seasons, user="guest"):
+        read = svc.noted_while_read(conn, fake, kind, tmdb_id, title, "", user, seasons)
+        read.__enter__()
+        kept.append(((kind, tmdb_id), read))  # dropped, it would be closed as a finished read is
+        svc._reading.clear()  # a new process reads nothing
+
+    yield cut
+    for key, read in kept:
+        svc._reading.append(key)
+        read.__exit__(None, None, None)
+
+
+def _sync(conn):
+    check_download_notifications(conn, _KEY)
+
+
+def test_a_season_ask_cut_short_by_a_restart_is_carried_out_as_asked(conn, users, fake, cut_short):
+    cut_short("tv", SHOW.tmdb_id, "Salt Road", [2])
+    _sync(conn)
+    assert _wanted(fake) == {2}
+    assert _to_be_mailed(conn) == [("guest", 2)]
+    fake.set_wanted(SHOW, False)
+    _sync(conn)
+    assert _wanted(fake) == set()  # carried out once
+
+
+def test_a_press_after_a_restart_cut_an_ask_short_leaves_one_note(conn, users, fake, cut_short):
+    cut_short("tv", SHOW.tmdb_id, "Salt Road", [2])
+    assert _show(conn, SeasonPicks(search_seasons=[2]), user="guest").ok
+    assert _wanted(fake) == {2}
+    assert _to_be_mailed(conn) == [("guest", 2)]
+
+
+def test_a_cut_short_ask_waits_for_seasons_not_read_yet(conn, users, fake, cut_short):
+    fake.know_show(602, "New Tides", tvdb_id=9702, seasons={})
+    fake.add_title(TitleKey("tv", 602), frozenset())
+    cut_short_engine_title = fake.title_for
+    fake.title_for = lambda *a, **k: None  # noted before the show was tracked
+    cut_short("tv", 602, "New Tides", [1])
+    fake.title_for = cut_short_engine_title
+    _sync(conn)
+    fake.know_show(602, "New Tides", tvdb_id=9702, seasons={1: [PAST]})
+    _sync(conn)
+    assert {s.number for s in fake.states([TitleKey("tv", 602)])[TitleKey("tv", 602)].seasons} == {
+        1
+    }
+    assert fake.states([TitleKey("tv", 602)])[TitleKey("tv", 602)].seasons[0].wanted
+
+
+def test_a_viewers_cut_short_ask_brings_back_no_film_an_admin_deleted_since(
+    conn, users, fake, cut_short
+):
+    cut_short("movie", FILM.tmdb_id, "Paper Lanterns", None)
+    _evicted(conn, "deleted", actor="boss")
+    _sync(conn)
+    assert fake.states([FILM]) == {}
+    assert _to_be_mailed(conn) == []
+
+
+def test_a_second_asker_is_not_lost_when_the_first_asks_read_then_fails(
+    conn, users, fake, monkeypatch
+):
+    add = fake.add_title
+    second = []
+
+    def first_read(key, *args, **kwargs):
+        monkeypatch.setattr(fake, "add_title", add)
+        add(key, *args, **kwargs)  # the row is there while the title is read
+        second.append(_add(conn, user="guest"))
+        fake._titles.pop(key)
+        raise EngineUnavailable("TMDB did not answer")
+
+    monkeypatch.setattr(fake, "add_title", first_read)
+    assert not _add(conn).ok
+    assert second[0].ok
+    _sync(conn)
+    assert _status(fake, FILM) is TitleStatus.QUEUED
+    assert _to_be_mailed(conn) == [("guest", None)]

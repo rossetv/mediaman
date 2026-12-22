@@ -8,7 +8,7 @@ import logging
 import math
 import sqlite3
 from datetime import timedelta
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 import requests
 from fastapi import APIRouter, Request
@@ -35,7 +35,10 @@ from mediaman.domain.engine.api import (
 from mediaman.domain.library import catalog as watch_catalog
 from mediaman.domain.media_actions.requests import (
     add_show_to_engine,
+    being_read,
     engine_refusal,
+    held_note,
+    keep_if_read_fails,
     noted_while_read,
     on_its_way,
     refusal_setup,
@@ -54,7 +57,7 @@ from mediaman.shared.deleted_media import DeletedMedia, fill_show_tvdb_id
 from mediaman.shared.evicted import still_evicted
 from mediaman.shared.format import mask_email
 from mediaman.shared.time import now_utc, parse_iso_utc
-from mediaman.shared.title_states import ACTION_QUEUED
+from mediaman.shared.title_states import ACTION_IN_LIBRARY, ACTION_QUEUED
 from mediaman.web.cookies import read_session_token
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.responses import respond_failure
@@ -186,6 +189,8 @@ class _AlreadyThere(Exception):
         self.releases_link = releases_link
         #: The seasons of a whole show that stayed out, and why.
         self.kept_out = ""
+        #: What of a title that is here is missing all the same, "" where nothing is.
+        self.waiting = ""
 
 
 def _ask_for_mail(
@@ -306,7 +311,7 @@ def _submit_to_engine(
     audit_id, kept_out = None, ""
 
     def already_there(fetched: bool) -> _AlreadyThere:
-        return _already_there(
+        there = _already_there(
             payload,
             conn,
             media_type=media_type,
@@ -315,6 +320,9 @@ def _submit_to_engine(
             tvdb_id=tvdb_id,
             fetched=fetched,
         )
+        if there.state == ACTION_IN_LIBRARY and tracked is not None:
+            there.waiting = held_note(engine, tracked.key, season_number)
+        return there
 
     if tracked is not None:
         key = tracked.key
@@ -351,7 +359,14 @@ def _submit_to_engine(
         key = TitleKey("movie" if movie else "tv", tmdb_id)
         seasons = None if season_number is None else frozenset({season_number})
         with noted_while_read(
-            conn, engine, key.kind, tmdb_id, payload["title"], payload["email"], payload["username"]
+            conn,
+            engine,
+            key.kind,
+            tmdb_id,
+            payload["title"],
+            payload["email"],
+            payload["username"],
+            seasons,
         ):
             if movie:
                 added = engine.add_title(key)
@@ -516,10 +531,15 @@ def _answer_already_there(
         extra["download_state"] = there.state
         extra["notify_by_email"] = there.mail_to_come
     said = f"'{title}' has already been added"
+    if there.waiting:
+        said = f"'{title}' is here, but {there.waiting}."
     if season_number is not None:
-        said = already_there(season_number, title)
+        said = already_there(season_number, title, there.waiting)
+    waits = f"{there.waiting}." if there.waiting else ""
+    if missing := " ".join(filter(None, (there.kept_out, waits))):
+        extra["kept_out"] = missing
     if there.kept_out:
-        said, extra["kept_out"] = with_note(said, there.kept_out), there.kept_out
+        said = with_note(said, there.kept_out)
     if note:
         said, extra["setup"] = with_note(said, note), note
     return respond_failure(said, status=409, **extra)
@@ -575,12 +595,25 @@ def download_submit(request: Request, token: str) -> JSONResponse:
         conn, token, payload, config.secret_key, actor
     )
     title = dl_payload["title"]
+    kind: Literal["movie", "tv"] = "movie" if media_type == "movie" else "tv"
+    tmdb_id = dl_payload["tmdb_id"] or 0
+    reading = being_read(kind, tmdb_id)
+
+    def keep_ask() -> None:
+        if reading or being_read(kind, tmdb_id):
+            season = dl_payload["season"]
+            seasons = None
+            if season and season.season_number is not None:
+                seasons = [season.season_number]
+            email, username = dl_payload["email"], dl_payload["username"]
+            keep_if_read_fails(conn, kind, tmdb_id, email, username, seasons)
 
     try:
         result = _submit_to_engine(dl_payload, conn, current.engine(), media_type)
         # Phase 2 (success): the reservation row stays, so the token cannot be replayed.
         if result.status_code < 400:
             _note_asker(conn, actor, dl_payload, media_type)
+            keep_ask()
         return result
 
     except _AlreadyThere as there:
@@ -590,6 +623,7 @@ def download_submit(request: Request, token: str) -> JSONResponse:
         answer = _answer_already_there(there, dl_payload, media_type, is_redownload, note)
         # Added already: the title is on its way, and theirs to follow too.
         _note_asker(conn, actor, dl_payload, media_type)
+        keep_ask()
         return answer
     except EngineUnavailable as exc:
         _unmark_token_used(token)

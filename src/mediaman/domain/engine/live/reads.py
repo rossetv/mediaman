@@ -273,13 +273,16 @@ def _seasons_of(
             f"COALESCE(SUM(NOT e.monitored AND e.file_id IS NULL AND {_AIRED}), 0) AS stopped, "
             # Still to be had: missing now, or to air.
             "COALESCE(SUM(e.monitored AND e.file_id IS NULL), 0) AS to_come, "
-            f"MIN(CASE WHEN NOT {_AIRED} THEN substr(e.air_date_utc, 1, 10) END) AS next_airing "
+            f"MIN(CASE WHEN NOT {_AIRED} THEN substr(e.air_date_utc, 1, 10) END) AS next_airing, "
+            "(SELECT COUNT(*) FROM engine_episodes e WHERE e.series_id = s.series_id "
+            f"AND e.season_number = s.season_number AND {_COUNTED} AND e.monitored "
+            f"AND NOT ({_NOT_HELD})) AS held "
             "FROM engine_seasons s LEFT JOIN engine_episodes e "
             "ON e.series_id = s.series_id AND e.season_number = s.season_number "
             f"AND {_COUNTED} AND {_NOT_HELD} "
             f"WHERE s.series_id IN ({marks}) GROUP BY s.series_id, s.season_number "
             "ORDER BY s.series_id, s.season_number",
-            (now, now, now, now, now, now, now, *chunk),
+            (now, now, now, now, now, now, now, now, now, *chunk),
         ).fetchall()
         for r in rows:
             wanted = bool(r["monitored"])
@@ -296,6 +299,7 @@ def _seasons_of(
                 stopped=stopped,
                 # Worked out, so that an episode a later refresh adds makes it active again.
                 active=wanted and not (stopped and not r["to_come"]),
+                held=r["held"] if wanted else 0,
             )
             out[r["series_id"]].append((state, r["wanted_aired"] if wanted else 0))
     return defaultdict(list, out)
@@ -329,7 +333,7 @@ def _show_state(
     grabs: list[tuple[str, int, int]],
 ) -> TitleState:
     shown = tuple(
-        s if monitored else replace(s, wanted=False, active=False, missing=0, stopped=0)
+        s if monitored else replace(s, wanted=False, active=False, missing=0, stopped=0, held=0)
         for s, _ in seasons
     )
     wanted_aired = sum(n for _, n in seasons) if monitored else 0
