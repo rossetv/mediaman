@@ -9,12 +9,13 @@ at import time — unconditional top-level imports of heavy dependencies are def
 from __future__ import annotations
 
 import functools
+import json
 import logging
 import sqlite3
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta, tzinfo
 from typing import TYPE_CHECKING
 
 from mediaman.platform.idle_pool import IdlePool
@@ -40,12 +41,9 @@ RatingsFn = Callable[[sqlite3.Connection, Callable[[], bool]], None]
 _scheduler: BackgroundScheduler | None = None
 _scheduler_lock = threading.Lock()
 
-# Misfire grace window for every job (in seconds). If the process is
-# paused (deploy, host reboot, long GC) for longer than this window the
-# job is *dropped* by APScheduler — we'd rather skip a stale fire than
-# stack up an hour of catch-up work. One hour is comfortably longer than
-# any routine restart, so a planned deploy never silently loses work; the
-# operator has to be down for >60 minutes before a fire is dropped.
+# How late a job may still fire (in seconds), as when the process or its host was paused; a later
+# fire is dropped rather than stacked up. It does nothing across a restart, since the jobs are
+# held in memory: see _catch_up_weekly_run for the run a restart must not lose.
 _DEFAULT_MISFIRE_GRACE_SECONDS = 3600
 # The minute-by-minute jobs start apart, so they do not all wake in the same second.
 _EVICTION_OFFSET = timedelta(seconds=20)
@@ -58,6 +56,19 @@ _FIRST_SWAP_LOOK_AFTER = timedelta(hours=1)
 _DAILY_PICKS_AT = (4, 30)
 # The indexers about to expire are mailed at this hour of the same time zone.
 _EXPIRY_MAIL_HOUR = 9
+# A missed weekly run waits this long after a start: past the five-minute lease of a scan the
+# restart cut, and time for Plex to come up after the same reboot.
+_CATCH_UP_AFTER_A_START = timedelta(minutes=10)
+# It ends in a mail, so it begins only between these hours of the scan's time zone.
+_CATCH_UP_FROM_HOUR, _CATCH_UP_UNTIL_HOUR = 9, 21
+# With the next weekly run this near, that one does for both.
+_NEXT_RUN_IS_SOON = timedelta(days=1)
+# How far back the last weekly run is looked for: under a week, so never the one before it, even
+# in the week the clocks go forward.
+_LAST_RUN_WITHIN = timedelta(days=6, hours=12)
+_CATCH_UP_JOB = "catch_up_weekly_run"
+# Settings key holding the weekly run's schedule and since when it has been in force here.
+_WEEKLY_SCHEDULE_KEY = "weekly_run_schedule"
 
 
 def _open_db_for_job() -> sqlite3.Connection:
@@ -119,6 +130,106 @@ def _add_library_sync_job(
         coalesce=True,
         misfire_grace_time=_DEFAULT_MISFIRE_GRACE_SECONDS,
     )
+
+
+def _scheduled_since(conn: sqlite3.Connection, schedule: str, now: datetime) -> datetime:
+    """Since when the weekly run has been due at *schedule*: *now*, which is then recorded, when
+    the record is of another schedule or there is none. A run due before then was never owed."""
+    from mediaman.shared.time import parse_iso_utc
+
+    row = conn.execute(
+        "SELECT value FROM settings WHERE key = ?", (_WEEKLY_SCHEDULE_KEY,)
+    ).fetchone()
+    if row is not None:
+        try:
+            held = json.loads(row["value"])
+            since = parse_iso_utc(held["since"]) if held["schedule"] == schedule else None
+        except (ValueError, TypeError, KeyError):
+            logger.warning("scheduler.weekly_schedule_unreadable")
+            since = None
+        if since is not None:
+            return since
+    with conn:
+        conn.execute(
+            "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value,"
+            " updated_at = excluded.updated_at",
+            (
+                _WEEKLY_SCHEDULE_KEY,
+                json.dumps({"schedule": schedule, "since": now.isoformat()}),
+                now.isoformat(),
+            ),
+        )
+    return now
+
+
+def _missed_weekly_run(
+    conn: sqlite3.Connection, trigger: CronTrigger, now: datetime
+) -> datetime | None:
+    """When the last weekly run was due, if no scan has finished since and it is still worth
+    running; a scan asked for by hand does the same work, so it counts."""
+    # CronTrigger's repr names every field and the time zone.
+    since = _scheduled_since(conn, repr(trigger), now)
+    due = trigger.get_next_fire_time(None, max(since, now - _LAST_RUN_WITHIN))
+    if due > now or trigger.get_next_fire_time(None, now) - now <= _NEXT_RUN_IS_SOON:
+        return None
+    finished = conn.execute(
+        "SELECT 1 FROM scan_runs WHERE status IN ('done', 'skipped') AND finished_at >= ? LIMIT 1",
+        (due.astimezone(UTC).isoformat(),),
+    ).fetchone()
+    return None if finished else due
+
+
+def _in_the_day(at: datetime, zone: tzinfo) -> datetime:
+    """*at*, or the next morning's first hour when it is outside the hours a catch-up begins in."""
+    local = at.astimezone(zone)
+    if _CATCH_UP_FROM_HOUR <= local.hour < _CATCH_UP_UNTIL_HOUR:
+        return at
+    day = local.date() + timedelta(days=local.hour >= _CATCH_UP_UNTIL_HOUR)
+    return datetime.combine(day, time(_CATCH_UP_FROM_HOUR), zone)
+
+
+def _add_catch_up_job(
+    scheduler: BackgroundScheduler,
+    scan_fn: Callable[[], None],
+    run_at: datetime,
+    not_before: datetime,
+) -> None:
+    from apscheduler.triggers.date import DateTrigger
+
+    scheduler.add_job(
+        functools.partial(_catch_up_weekly_run, scan_fn, not_before),
+        DateTrigger(run_date=run_at),
+        id=_CATCH_UP_JOB,
+        replace_existing=True,
+        misfire_grace_time=_DEFAULT_MISFIRE_GRACE_SECONDS,
+    )
+
+
+def _catch_up_weekly_run(scan_fn: Callable[[], None], not_before: datetime) -> None:
+    """Run the weekly scan, with its picks and mail, when the last one due did not finish.
+
+    It is the weekly job's own *scan_fn*, so it keeps to the same settings. When the run is owed
+    but it is before *not_before* or night, this job puts itself off and looks again then.
+    """
+    with _scheduler_lock:
+        scheduler = _scheduler
+        weekly = scheduler.get_job("weekly_scan") if scheduler is not None else None
+    if weekly is None:
+        return
+    now = datetime.now(UTC)
+    due = _missed_weekly_run(_open_db_for_job(), weekly.trigger, now)
+    if due is None:
+        return
+    at = _in_the_day(max(now, not_before), weekly.trigger.timezone)
+    if at > now:
+        logger.info("The weekly run due %s did not finish; it runs at %s", due, at)
+        with _scheduler_lock:
+            if _scheduler is scheduler:
+                _add_catch_up_job(scheduler, scan_fn, at, not_before)
+        return
+    logger.info("Running the weekly run due %s, which did not finish", due)
+    scan_fn()
 
 
 #: The executor of the jobs that run every minute; see ``start_scheduler``.
@@ -258,6 +369,9 @@ def reschedule_scan_jobs(
         # CronTrigger has no __eq__; its repr names every field and the timezone.
         if scan_job is None or repr(scan_job.trigger) != repr(trigger):
             _add_weekly_scan_job(running, scan_fn, trigger)
+            # Records the new schedule, so that no run of it already past counts as missed.
+            now = datetime.now(UTC)
+            _add_catch_up_job(running, scan_fn, now, not_before=now)
         sync_job = running.get_job("library_sync")
         if schedule.sync_interval == 0:
             if sync_job is not None:
@@ -515,12 +629,9 @@ def start_scheduler(
     Notes:
         Every job is registered with ``misfire_grace_time``. Without it
         APScheduler silently *drops* fires that are more than a few
-        seconds late — combined with ``coalesce=True`` a long restart
-        would erase an entire missed weekly scan. The
-        _DEFAULT_MISFIRE_GRACE_SECONDS window means routine
-        restarts (deploys, host reboots) still get their fire after the
-        process comes back, but a multi-hour outage is treated as
-        "skip this tick" rather than letting catch-up work pile up.
+        seconds late. The jobs are held in memory, so a restart forgets
+        what was due; only the weekly scan is caught up (see
+        _catch_up_weekly_run).
     """
     # rationale: every job must be registered inside one ``_scheduler_lock``
     # acquisition — the ``_register_*`` helpers are invoked while the lock is
@@ -551,6 +662,9 @@ def start_scheduler(
             sync_fn=sync_fn,
             sync_interval_minutes=sync_interval_minutes,
         )
+        # At once, on a job thread: it records the schedule, then waits if a run is owed.
+        now = datetime.now(UTC)
+        _add_catch_up_job(_scheduler, scan_fn, now, not_before=now + _CATCH_UP_AFTER_A_START)
         _register_maintenance_jobs(
             _scheduler, secret_key=secret_key, ratings_fn=ratings_fn, timezone=timezone
         )
