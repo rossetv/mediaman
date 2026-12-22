@@ -48,6 +48,8 @@ DAILY_LIMIT = "daily_limit"
 NO_SPACE = "no_space"
 #: The ``engine_meta`` key of the turns the indexers owe, as [indexer id, unit, since when].
 _OWED_KEY = "owed_searches"
+#: What the ``engine_meta`` keys of the backlog's last ask by a name start with, one a unit.
+_BY_NAME = "by_name:"
 #: How a search ends that found, of what is missing, only packs left out for their videos' names.
 UNNAMED_PACKS = "unnamed_packs"
 
@@ -440,6 +442,34 @@ def queue_owed(
     unit, since = first
     enqueue(conn, unit, "backlog", since)
     return unit
+
+
+# --- Turns of a title's names ---------------------------------------------
+
+
+def _by_name_key(unit: Unit) -> str:
+    return f"{_BY_NAME}{unit.kind}:{unit.title_id}:{_season_param(unit)}"
+
+
+def last_by_name(conn: sqlite3.Connection, unit: Unit) -> tuple[datetime, bool] | None:
+    """When the backlog last asked for *unit* by a name alone, and whether by its other name, so
+    that its own is next; its first search counts as such a one."""
+    row = conn.execute(
+        "SELECT value FROM engine_meta WHERE key = ?", (_by_name_key(unit),)
+    ).fetchone()
+    if row is None:
+        return None
+    at, other = json.loads(row[0])
+    return datetime.fromisoformat(at), other
+
+
+def note_by_name(conn: sqlite3.Connection, unit: Unit, now: str, *, other: bool) -> None:
+    with own_transaction(conn):
+        conn.execute(
+            "INSERT INTO engine_meta (key, value) VALUES (?, ?)"
+            " ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            (_by_name_key(unit), json.dumps([now, other])),
+        )
 
 
 def backlog_waits(conn: sqlite3.Connection, indexer_id: int) -> bool:

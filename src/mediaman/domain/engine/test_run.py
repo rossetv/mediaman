@@ -72,6 +72,8 @@ CATEGORY = "mm-test"
 FOLDER_PREFIX = "engine-test-"
 #: The largest release a test may fetch.
 SIZE_CAP = 200 * 1024 * 1024
+#: A post smaller than this is no video, whatever quality its name gives.
+_SMALLEST = 10 * 1024 * 1024
 #: How many releases a run tries while each one fails in a way another may not.
 TRIES = 3
 #: The episodes a show is searched by when its name alone finds nothing small enough.
@@ -240,10 +242,14 @@ def _fits(hit: SearchHit, title: str, kind: Kind) -> bool:
 
 
 def pick_releases(hits: Sequence[SearchHit], title: str, kind: Kind) -> list[SearchHit]:
-    """Up to TRIES releases of *title* whose size is known and under SIZE_CAP, smallest first
+    """Up to TRIES releases of *title* whose size is a video's and under SIZE_CAP, smallest first
     and on a tie the preferred indexer's; no trailer, subtitle pack or the like. A name comes
     once: it is likely the same upload."""
-    fit = [h for h in hits if h.item.size and 0 < h.item.size <= SIZE_CAP and _fits(h, title, kind)]
+    fit = [
+        h
+        for h in hits
+        if h.item.size and _SMALLEST <= h.item.size <= SIZE_CAP and _fits(h, title, kind)
+    ]
     by_name: dict[str, SearchHit] = {}
     for hit in sorted(fit, key=lambda h: (h.item.size or 0, h.priority)):
         by_name.setdefault(hit.item.title.casefold(), hit)

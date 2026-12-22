@@ -136,6 +136,9 @@ FURTHER_S = 3.0
 #: Of this many searches of a title nobody waits for, the first two look further, and only the
 #: second by the name: most titles are found without, or by nobody.
 FURTHER_EVERY = 4
+#: How long after its last turn a title of a long backlog is asked for by a name again; about as
+#: long as its searches are remembered.
+NAME_AGAIN = planner.JOB_KEPT_FOR
 #: A press starts no new grab once it has been grabbing this long; see ``FETCH_BUDGET_S``.
 GRAB_BUDGET_S = 4.0
 #: Pressed searches run side by side, up to this many; the queries come most useful first, and
@@ -1092,29 +1095,24 @@ class SearchRunner:
 
         A search a person waits for keeps to about its own time. With *parts* it stops as soon
         as there is anything to take, and the second value says whether there was more to ask."""
-        turn = searches % FURTHER_EVERY
         slots = {e.id for e in episodes} if ctx.unit.kind == "tv" else {ctx.unit.title_id}
         needed = {
             s
             for s in slots
             if s not in ctx.awaiting_xem and (s not in ctx.standings or s in replacing)
         }
-        if not needed or not (asked or searches <= 1 or turn in (1, 2)):
+        if not needed:
+            return found, False
+        turn = searches % FURTHER_EVERY
+        own = other = asked
+        if not asked:
+            own, other = self._by_name(conn, ctx, episodes, turn, backlog=backlog)
+        if not (own or other or searches <= 1 or turn == 1):
             return found, False
         there = _file_sources(conn, ctx.unit) if replacing else set()
         ends = max(found.ends, time.monotonic() + FURTHER_S)
         first = SearchResult(found.hits, found.outcomes)
-        # The backlog asks by the other name in every other one of its turns by the name, in place
-        # of the title's own, so it costs nothing more and leaves the day's new episodes theirs.
-        other = asked or (
-            backlog
-            and searches % (2 * FURTHER_EVERY) == FURTHER_EVERY + 2
-            and bool(other_name_queries(ctx, episodes))
-        )
-        plan = Further(
-            ctx, found.calls, first, turn=searches,
-            names=asked or (turn == 2 and not other), other_names=other,
-        )  # fmt: skip
+        plan = Further(ctx, found.calls, first, turn=searches, names=own, other_names=other)
         fresh = found.hits
         while plan.calls([e for e in episodes if e.id in needed]):
             takes = {
@@ -1145,6 +1143,33 @@ class SearchRunner:
                 rests=(*found.rests, *rests),
             )
         return found, False
+
+    def _by_name(
+        self,
+        conn: sqlite3.Connection,
+        ctx: TitleContext,
+        episodes: Sequence[Episode],
+        turn: int,
+        *,
+        backlog: bool,
+    ) -> tuple[bool, bool]:
+        """Whether a search nobody waits for asks by the title's own name, and by its other one.
+
+        The backlog asks by them in turns, never by both, so that new episodes keep their share
+        of the day. A long backlog comes back to a title so seldom that its searches are
+        forgotten before they count up to a turn: then it has one ``NAME_AGAIN`` after its last."""
+        due = turn == 2
+        if not backlog or not other_name_queries(ctx, episodes):
+            return due, False
+        last = search_state.last_by_name(conn, ctx.unit)
+        now = self._clock()
+        if not (due or last is None or now - last[0] >= NAME_AGAIN):
+            return False, False
+        # A first search only starts the count, after which the title's own name comes first.
+        asks = due or last is not None
+        other = last is not None and not last[1]
+        search_state.note_by_name(conn, ctx.unit, now.isoformat(), other=other or not asks)
+        return asks and not other, other
 
     @staticmethod
     def _deleted(conn: sqlite3.Connection, candidate: Candidate, ctx: TitleContext) -> bool:

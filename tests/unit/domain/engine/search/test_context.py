@@ -276,14 +276,15 @@ def test_a_film_with_a_file_is_not_judged_a_year_off(conn):
     assert load_context(conn, Unit("movie", film), NOW).release_years == frozenset()
 
 
+@pytest.mark.parametrize("tag", ["", " {tvdb-77}", " {tmdb-88} {imdb-tt0000099}", " [tvdbid-77]"])
 @pytest.mark.parametrize("kind", ["series", "movie"])
-def test_the_names_releases_most_likely_carry_are_the_scenes_and_the_folders(conn, kind):
+def test_the_names_releases_most_likely_carry_are_the_scenes_and_the_folders(conn, kind, tag):
     now, tv = ISO, kind == "series"
     root = store.add_root_folder(conn, "tv" if tv else "movie", "/library", now)
     added = store.add_series if tv else store.add_movie
     title = added(
         conn, tmdb_id=801, title="Example Title", now=now, year=2019, root_folder_id=root,
-        path="Former Title" if tv else "Former Title (2019)",
+        path=("Former Title" if tv else "Former Title (2019)") + tag,
         profile_id=_profile(conn, "tv" if tv else "movie"),
     )  # fmt: skip
     for alias, source in (("Foreign", "tmdb"), ("Former: Title", "tmdb"), ("Scene", "xem")):
@@ -292,3 +293,31 @@ def test_the_names_releases_most_likely_carry_are_the_scenes_and_the_folders(con
     ctx = load_context(conn, Unit("tv" if tv else "movie", title), NOW)
 
     assert ctx.known_as == ("Scene", "Former: Title")
+
+
+@pytest.mark.parametrize(
+    ("theirs", "year", "shared"),
+    [
+        ("Former Title (US)", 2005, True),
+        ("Former Title 1988", 1988, True),
+        ("Former Title (1988)", None, True),
+        ("Former Title (1988) (US)", 1988, True),
+        # Its year is a word of its name: it came out in another.
+        ("Former Title 1988", 2015, False),
+        ("Former Titles", 2005, False),
+    ],
+)
+def test_a_name_is_shared_with_a_title_that_only_adds_its_year_or_country(
+    conn, theirs, year, shared
+):
+    profile = _profile(conn)
+    ours = store.add_series(
+        conn, tmdb_id=801, title="Example Title", now=ISO, year=2019, profile_id=profile
+    )
+    store.add_alias(conn, "series", ours, "Former Title", "xem")
+    store.add_series(conn, tmdb_id=802, title=theirs, now=ISO, year=year)
+
+    ctx = load_context(conn, Unit("tv", ours), NOW)
+
+    assert ctx.known_as == (() if shared else ("Former Title",))
+    assert set(ctx.shared) == ({"Former Title"} if shared else set())

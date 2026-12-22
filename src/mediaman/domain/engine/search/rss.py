@@ -30,7 +30,7 @@ import math
 import re
 import sqlite3
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Protocol, cast
@@ -71,6 +71,7 @@ from mediaman.domain.engine.search.context import (
     holds_unaired,
     load_context,
     name_keys,
+    titles_known_by,
 )
 from mediaman.domain.engine.search.runner import AUTOMATIC_SHARE
 from mediaman.domain.engine.search.space import free_bytes_for, has_room
@@ -261,6 +262,15 @@ class _Titles:
     def _add(self, name: KnownName, keys: set[str]) -> None:
         for key in keys:
             self._names.setdefault((name.kind, key), set()).add(name)
+
+    def aliases_of(self, kind: Kind, units: Iterable[Unit]) -> set[str]:
+        """The keys of the aliases of the *units* of that kind."""
+        ids = {u.title_id for u in units if u.kind == kind}
+        return {
+            key
+            for (of, key), names in self._names.items()
+            if of == kind and any(n.alias and n.title_id in ids for n in names)
+        }
 
     def match(self, item: NewznabItem) -> _Match | None:
         """The unit the release belongs to, or None when it is no one's or two titles'."""
@@ -535,9 +545,12 @@ class RssLoop:
                 if match is not None:
                     groups.setdefault(match.unit, []).append((item, slot, match.season_alias))
         grabs = 0
+        library = {
+            kind: titles_known_by(conn, kind, titles.aliases_of(kind, groups)) for kind in _TABLES
+        }
         for unit, members in groups.items():
             try:
-                ctx = load_context(conn, unit, now)
+                ctx = load_context(conn, unit, now, library[unit.kind])
             except (NoProfile, UnknownTitle, ValueError) as exc:
                 logger.info("RSS: %s %s is skipped: %s", unit.kind, unit.title_id, exc)
                 continue

@@ -498,6 +498,26 @@ def test_a_title_nobody_has_costs_a_query_more_a_press_for_each_name_and_few_a_w
     assert how["name"] <= how["id"] // 4 + 1
 
 
+@pytest.mark.parametrize("a_day", [10, 6], ids=["a search a week", "a search in two or three"])
+def test_a_backlog_too_long_for_its_days_gets_to_each_titles_other_name(world, a_day):
+    for film in world.films(50):
+        _known_as(world, film, f"Former Film {film.title_id}")
+
+    class _Known(_ById):
+        def search(self, kind, *, ids=None, query=None, **kw):
+            if not ids:
+                named.add(query)
+            return super().search(kind, ids=ids, query=query, **kw)
+
+    named: set[str] = set()
+    world.start(_Known(), limits=(a_day,))
+
+    world.run(days=100, step=timedelta(hours=3))
+
+    assert sum(q.startswith("Former") for q in named) == 50
+    assert sum(q.startswith("Example") for q in named) == 50
+
+
 def test_a_title_with_only_bad_copies_is_asked_for_a_few_pages_at_most(world):
     [film] = world.films(1)
     indexer = _Indexer(*(CAM.format(n=0, g=g) for g in range(1000)))

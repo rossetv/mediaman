@@ -196,6 +196,28 @@ def test_a_post_under_an_alias_that_is_the_name_of_a_show_nobody_wants_now_is_le
     assert world.loop(world.indexers(feed)).poll() == 0
 
 
+def test_the_names_of_the_library_are_read_once_for_a_feed_however_many_titles_it_has(world):
+    posts = []
+    aired = (NOW - timedelta(days=3)).isoformat()
+    for n in range(4):
+        series = store.add_series(
+            world.conn, tmdb_id=960 + n, title=f"Show {n}", now=ISO, profile_id=world.tv_profile
+        )
+        store.add_episode(world.conn, series, 1, 1, air_date_utc=aired)
+        store.add_alias(world.conn, "series", series, f"Former {n}", "tmdb")
+        posts.append(_item(f"Former.{n}.S01E01.1080p.WEB-DL.x264-GRP", 0))
+    # Another title is known by the first one's.
+    store.add_series(world.conn, tmdb_id=970, title="Former 0", now=ISO)
+    loop = world.loop(world.indexers(_Indexer(*posts)))
+    reads: list[str] = []
+    world.conn.set_trace_callback(reads.append)
+
+    assert loop.poll() == 3
+
+    world.conn.set_trace_callback(None)
+    assert len([r for r in reads if "UNION ALL SELECT t.id" in r]) == 1
+
+
 def test_an_alias_tied_to_another_season_does_not_match(world):
     store.add_alias(world.conn, "series", world.series, "Tales of the Orchard", "user", 2)
     feed = _Indexer(_item("Tales.of.the.Orchard.S01E01.1080p.WEB-DL.x264-GRP", 0))
@@ -547,10 +569,10 @@ def test_a_post_that_fails_unexpectedly_leaves_the_others_grabbed_and_the_cursor
         monkeypatch.setattr(rss, "parse_release", lambda n, k: boom(n) or real_parse(n, k))
     if breaks == "loading":
 
-        def load(conn, unit, now):
+        def load(conn, unit, now, *rest):
             if unit.kind == "movie":
                 raise RuntimeError("unexpected")
-            return real_load(conn, unit, now)
+            return real_load(conn, unit, now, *rest)
 
         monkeypatch.setattr(rss, "load_context", load)
     if breaks == "judging":
