@@ -43,7 +43,7 @@ from mediaman.domain.engine.importing.workers import ImportWorkers
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library import store
-from mediaman.domain.engine.live import events, ticker
+from mediaman.domain.engine.live import actions, events, ticker
 from mediaman.domain.engine.live.config import DbStatusStore, build_download_setup, build_slots
 from mediaman.domain.engine.metadata.anime_lists import AnimeLists
 from mediaman.domain.engine.metadata.refresh import RefreshSources, run_due_refreshes
@@ -187,6 +187,12 @@ class Runtime:
             return None
         if mode == "on":
             mark_switched_on(conn, now=self._clock().isoformat())
+            actions.rekey_at_switch_on(
+                conn,
+                now=self._clock(),
+                client=None if setup is None else setup.client,
+                mapper=PathMapper([]) if setup is None else setup.mapper,
+            )
         self._check_stop()
 
         grabber: Grabber | None = None

@@ -2234,3 +2234,17 @@ def test_only_an_admin_s_home_has_the_storage_meter_and_keep(
 
     assert ('data-space-open="storage"' in html) is as_admin
     assert ("watch-admin.js" in html) is as_admin
+
+
+@pytest.mark.parametrize(
+    ("as_admin", "mode", "shown"),
+    [(True, "on", True), (False, "on", False), (True, "shadow", False), (True, "off", False)],
+)
+def test_only_an_admin_s_page_has_the_manage_dialog_and_only_while_the_engine_is_on(
+    app_factory, conn, library, plex, monkeypatch, admin, as_admin, mode, shown
+):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
+
+    html = _page(app_factory, conn, monkeypatch, "/", admin if as_admin else "aoife").text
+
+    assert ('id="manage-overlay"' in html) is shown

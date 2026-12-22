@@ -14,13 +14,13 @@ class MigrationReport:
         self._counts: dict[str, dict[str, int]] = {}
         self._titles: list[str] = []
         self._unresolved: list[str] = []
+        self._left_out: list[str] = []
         self._numbering: list[str] = []
         self._notes: list[str] = []
 
     def _bump(self, kind: str, outcome: str, count: int) -> None:
-        self._counts.setdefault(kind, {"adopted": 0, "skipped": 0, "unresolved": 0})[outcome] += (
-            count
-        )
+        counts = self._counts.setdefault(kind, {"adopted": 0, "skipped": 0, "unresolved": 0})
+        counts[outcome] = counts.get(outcome, 0) + count
 
     def adopted(self, kind: str, count: int = 1) -> None:
         self._bump(kind, "adopted", count)
@@ -29,10 +29,15 @@ class MigrationReport:
         """Left out on purpose, or already there from an earlier run."""
         self._bump(kind, "skipped", count)
 
-    def unresolved(self, kind: str, line: str) -> None:
-        """One that could not be adopted; ``line`` says which and why, in plain words."""
+    def unresolved(self, kind: str, line: str, *, left_out: bool = False) -> None:
+        """One that could not be adopted; ``line`` says which and why, in plain words.
+        *left_out*: it never can be, and nothing anyone does here would change that."""
         self._bump(kind, "unresolved", 1)
-        (self._titles if kind in _TITLE_KINDS else self._unresolved).append(f"{kind}: {line}")
+        if left_out:
+            self._bump(kind, "left out", 1)
+            self._left_out.append(f"{kind}: {line}")
+        else:
+            (self._titles if kind in _TITLE_KINDS else self._unresolved).append(f"{kind}: {line}")
 
     def numbering_difference(self, line: str) -> None:
         self._numbering.append(line)
@@ -65,6 +70,7 @@ class MigrationReport:
             lines.append("Nothing was adopted.")
         for heading, found in (
             ("Titles not adopted:", self._titles),
+            ("Titles that cannot be adopted, needing nothing from you:", self._left_out),
             ("Other things not adopted as they were:", self._unresolved),
             ("Numbering differs from the other source:", self._numbering),
         ):

@@ -434,3 +434,90 @@ def want(
         conn.execute("UPDATE engine_series SET monitored = 1 WHERE id = ?", (title_id,))
         if follow and not show_evicted(conn, title_id):
             conn.execute(f"UPDATE engine_series SET {_FOLLOW_NEW} WHERE id = ?", (title_id,))
+
+
+class SeasonEvicted(Exception):
+    """An episode asked for is in an evicted season; nothing was changed."""
+
+
+def set_episodes_wanted(
+    conn: sqlite3.Connection,
+    series_id: int,
+    episodes: Collection[tuple[int, int]],
+    wanted_now: bool,
+) -> list[int]:
+    """Want, or stop wanting, these (season, number) episodes of a series, in one transaction.
+
+    An episode is searched for only with the show, its season and itself all wanted. Wanting
+    one of a season not wanted wants that season with only the episodes given; wanting one of
+    a show not wanted first sets the show's other seasons unwanted, so that only what was
+    asked for becomes wanted. Raises SeasonEvicted, changing nothing, for an episode of an
+    evicted season, ValueError for one the show does not have, LookupError for no series.
+    Returns, when stopping, the ids of the active grabs every episode of which is now
+    unwanted, for the caller to cancel; else nothing."""
+    picked = set(episodes)
+    with own_transaction(conn):
+        show = conn.execute(
+            "SELECT monitored FROM engine_series WHERE id = ?", (series_id,)
+        ).fetchone()
+        if show is None:
+            raise LookupError(f"no series {series_id}")
+        ids: dict[tuple[int, int], int] = {}
+        # A number the source dropped and gave again: the episode it lists now wins.
+        for r in conn.execute(
+            "SELECT id, season_number, episode_number FROM engine_episodes WHERE series_id = ?"
+            " ORDER BY gone_from_source_at IS NULL, id",
+            (series_id,),
+        ):
+            ids[(r["season_number"], r["episode_number"])] = r["id"]
+        if missing := picked - set(ids):
+            raise ValueError(f"no episode {sorted(missing)} of series {series_id}")
+        seasons = {
+            r["season_number"]: r
+            for r in conn.execute(
+                "SELECT season_number, monitored, evicted_at FROM engine_seasons"
+                " WHERE series_id = ?",
+                (series_id,),
+            )
+        }
+        touched = sorted({s for s, _ in picked})
+        chosen = [ids[e] for e in sorted(picked)]
+        marks = ", ".join("?" for _ in chosen)
+        if not wanted_now:
+            conn.execute(f"UPDATE engine_episodes SET monitored = 0 WHERE id IN ({marks})", chosen)
+            rows = conn.execute(
+                "SELECT DISTINCT i.grab_id FROM engine_grab_items i"
+                f" WHERE i.active = 1 AND i.episode_id IN ({marks})"
+                " AND NOT EXISTS (SELECT 1 FROM engine_grab_items o"
+                " JOIN engine_episodes e ON e.id = o.episode_id"
+                " WHERE o.grab_id = i.grab_id AND e.monitored = 1)"
+                " ORDER BY i.grab_id",
+                chosen,
+            ).fetchall()
+            return [r[0] for r in rows]
+        if any(s in seasons and seasons[s]["evicted_at"] is not None for s in touched):
+            raise SeasonEvicted(f"a season of series {series_id} asked for is evicted")
+        show_wanted = bool(show["monitored"])
+        if not show_wanted:
+            conn.execute(
+                "UPDATE engine_seasons SET monitored = 0 WHERE series_id = ?", (series_id,)
+            )
+        for season in touched:
+            row = seasons.get(season)
+            if not (show_wanted and row is not None and row["monitored"]):
+                conn.execute(
+                    "UPDATE engine_episodes SET monitored = 0"
+                    " WHERE series_id = ? AND season_number = ?",
+                    (series_id, season),
+                )
+            conn.execute(
+                "INSERT OR IGNORE INTO engine_seasons (series_id, season_number) VALUES (?, ?)",
+                (series_id, season),
+            )
+            conn.execute(
+                "UPDATE engine_seasons SET monitored = 1 WHERE series_id = ? AND season_number = ?",
+                (series_id, season),
+            )
+        conn.execute(f"UPDATE engine_episodes SET monitored = 1 WHERE id IN ({marks})", chosen)
+        conn.execute("UPDATE engine_series SET monitored = 1 WHERE id = ?", (series_id,))
+        return []

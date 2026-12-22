@@ -23,6 +23,8 @@ from mediaman.domain.engine.api import (
     AddOutcome,
     AlreadyImporting,
     EngineUnavailable,
+    EpisodeRef,
+    Evicted,
     Kind,
     MediaFile,
     Overrides,
@@ -329,6 +331,39 @@ def set_wanted(
     _stop_grabs(conn, grabs, stamp, "no longer wanted", client=client, mapper=mapper)
 
 
+def set_episodes_wanted(
+    conn: sqlite3.Connection,
+    mode: EngineMode,
+    key: TitleKey,
+    episodes: frozenset[EpisodeRef],
+    wanted_now: bool,
+    *,
+    now: datetime,
+    press: Press,
+    client: DownloadClient | None,
+    mapper: PathMapper,
+) -> None:
+    """Want these episodes alone of their seasons and search at once, or stop wanting them
+    and cancel each download every episode of which is now unwanted."""
+    _require_on(mode)
+    if key.kind == "movie":
+        raise ValueError("a movie has no episodes")
+    row = _tracked(conn, key)
+    if not episodes:
+        return
+    try:
+        grabs = wanted.set_episodes_wanted(
+            conn, row["id"], [(e.season, e.number) for e in episodes], wanted_now
+        )
+    except wanted.SeasonEvicted as exc:
+        raise Evicted(str(exc)) from None
+    if wanted_now:
+        _press(press, _units(key, row, {e.season for e in episodes}))
+        return
+    stamp = now.isoformat()
+    _stop_grabs(conn, grabs, stamp, "no longer wanted", client=client, mapper=mapper)
+
+
 def add_title(
     conn: sqlite3.Connection,
     mode: EngineMode,
@@ -538,3 +573,57 @@ def set_overrides(
         overrides.quality_profile_id,
         json.dumps(changes) if changes else None,
     )
+
+
+def unblock(
+    conn: sqlite3.Connection, mode: EngineMode, key: TitleKey, ids: frozenset[int] | None
+) -> int:
+    """Remove these blocklist entries of the title (None: all); how many went."""
+    _require_on(mode)
+    row = _tracked(conn, key)
+    return state.remove_blocklist(conn, key.kind, row["id"], ids)
+
+
+# === Switching on ===
+
+
+def rekey_at_switch_on(
+    conn: sqlite3.Connection,
+    *,
+    now: datetime,
+    client: DownloadClient | None,
+    mapper: PathMapper,
+) -> None:
+    """Carry the rows mediaman keyed by Sonarr and Radarr ids over to the engine's ids
+    (``migrate.rekey``; a run after one that finished changes nothing), and cancel the
+    downloads of the titles a booked deletion evicted. A refusal is logged and the next start
+    tries again; until then ``health`` names it."""
+    from mediaman.domain.engine.migrate import rekey
+
+    try:
+        done = rekey.rekey(conn, now=now.isoformat())
+    except rekey.RekeyRefused as exc:
+        logger.error(
+            "the rows kept by Sonarr and Radarr ids were not moved to the engine (%s);"
+            " the next start tries again",
+            exc,
+        )
+        return
+    except Exception:
+        # The engine runs on without it; the next start tries again.
+        logger.exception("moving the rows kept by Sonarr and Radarr ids to the engine failed")
+        return
+    if not done.already_done:
+        logger.warning(
+            "moved the rows kept by Sonarr and Radarr ids to the engine: %s; %d titles"
+            " evicted for deletions the arrs were never told of; %d ids not found. To roll"
+            " back to the arrs, set MEDIAMAN_ENGINE to off, restart and run"
+            " mediaman-migrate-arr --undo-rekey --apply",
+            ", ".join(f"{n} {table}" for table, n in done.rows.items()) or "no rows",
+            done.evicted,
+            len(done.unmatched),
+        )
+    if done.grabs:
+        _stop_grabs(
+            conn, done.grabs, now.isoformat(), "the title was evicted", client=client, mapper=mapper
+        )

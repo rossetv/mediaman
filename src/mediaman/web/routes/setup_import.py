@@ -46,6 +46,7 @@ if TYPE_CHECKING:
     import sqlite3
 
     from mediaman.domain.engine.metadata.tmdb import TmdbMetadataClient
+    from mediaman.domain.engine.migrate.reroot import RootMap
     from mediaman.domain.engine.migrate.service import ArrTarget
 
 logger = logging.getLogger(__name__)
@@ -98,6 +99,8 @@ class _Job:
     kind: Kind
     # The keys live here, and only while the job runs or waits to be applied.
     targets: tuple[ArrTarget | None, ArrTarget | None] | None = field(default=None, repr=False)
+    # The apps' folders as mediaman sees them, for the dry run and the apply alike.
+    root_map: RootMap = field(default_factory=list)
     id: str = field(default_factory=lambda: secrets.token_urlsafe(16))
     state: State = "running"
     phase: str = ""
@@ -222,11 +225,14 @@ def _mark(
 def _run_arr(job: _Job, db_path: str, secret_key: str) -> None:
     """Dry run, wait to be applied, apply; the keys go when this ends, however it ends."""
     from mediaman.domain.engine.migrate import service
+    from mediaman.domain.engine.migrate.reroot import RootMapRefused
 
     try:
         assert job.targets is not None
         _sync_first(job, db_path, secret_key)
-        job.summary = service.dry_run(db_path, secret_key, *job.targets, job.note)
+        job.summary = service.dry_run(
+            db_path, secret_key, *job.targets, job.note, root_map=job.root_map
+        )
         with job.lock:
             if job.stop:
                 raise _Stopped
@@ -241,7 +247,12 @@ def _run_arr(job: _Job, db_path: str, secret_key: str) -> None:
         conn = open_thread_connection(db_path)
         try:
             job.summary = service.apply(
-                conn, secret_key, *job.targets, job.note, actor=job.username
+                conn,
+                secret_key,
+                *job.targets,
+                job.note,
+                actor=job.username,
+                root_map=job.root_map,
             )
             # apply wrote the audit entry for the whole import.
             _mark(conn, secret_key, "arr")
@@ -252,6 +263,8 @@ def _run_arr(job: _Job, db_path: str, secret_key: str) -> None:
         _fail(job, _CANCELLED)
     except service.MigrationError as exc:
         _fail(job, _migration_error(exc))
+    except RootMapRefused as exc:
+        _fail(job, {"code": "bad_root_map", "message": str(exc)})
     except Exception as exc:  # rationale: a job's last guard; the page must hear it ended.
         _unexpected(job, exc)
     finally:
@@ -432,6 +445,8 @@ class _ArrBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     sonarr: _Arr | None = None
     radarr: _Arr | None = None
+    # One ARR=MEDIAMAN pair a line, for apps that see the library under other folders.
+    root_map: Annotated[str, Field(max_length=4096)] = ""
 
 
 class _Choice(BaseModel):
@@ -471,17 +486,22 @@ def start_arr_import(
         return refused
     if body.sonarr is None and body.radarr is None:
         return respond_err("no_app", message="Give Sonarr, Radarr or both.")
+    from mediaman.domain.engine.migrate.reroot import RootMapRefused, parse_root_map
     from mediaman.domain.engine.migrate.service import ArrTarget, validate_arr_url
 
     for label, given in (("Sonarr", body.sonarr), ("Radarr", body.radarr)):
         why = None if given is None else validate_arr_url(given.url)
         if why is not None:
             return respond_err("bad_url", message=f"{label}: {why}", app=label.lower())
+    try:
+        root_map = parse_root_map(line for line in body.root_map.splitlines() if line.strip())
+    except RootMapRefused as exc:
+        return respond_err("bad_root_map", message=str(exc))
     sonarr, radarr = (
         None if given is None else ArrTarget(given.url, given.key.get_secret_value())
         for given in (body.sonarr, body.radarr)
     )
-    job = _Job(username=admin, kind="arr", targets=(sonarr, radarr))
+    job = _Job(username=admin, kind="arr", targets=(sonarr, radarr), root_map=root_map)
     code = _keep(_session(session_token), job)
     if code is not None:
         job.targets = None

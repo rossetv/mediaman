@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, NamedTuple, TypedDict, cast
 import requests
 from plexapi.exceptions import Unauthorized
 
+from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition.base import ArrError
 from mediaman.domain.acquisition.build import arr_key_unreadable
 from mediaman.domain.acquisition.build import (
@@ -446,8 +447,10 @@ def run_scan_from_db(conn: sqlite3.Connection, secret_key: str) -> ScanSummary:
     with PASS_LOCK:
         _unmonitor_deleted(conn, secret_key)
 
-    sonarr_client = _build_sonarr(conn, secret_key)
-    radarr_client = _build_radarr(conn, secret_key)
+    # With the engine on, the dates come from it and no arr is built or asked.
+    use_arr = not arr_or_engine.engine_on()
+    sonarr_client = _build_sonarr(conn, secret_key) if use_arr else None
+    radarr_client = _build_radarr(conn, secret_key) if use_arr else None
     clients = {"Radarr": radarr_client, "Sonarr": sonarr_client}
 
     engine = ScanEngine(
@@ -459,7 +462,7 @@ def run_scan_from_db(conn: sqlite3.Connection, secret_key: str) -> ScanSummary:
         secret_key=secret_key,
         sonarr_client=sonarr_client,
         radarr_client=radarr_client,
-        unusable_arrs=_unreadable_keys(conn, secret_key, clients),
+        unusable_arrs=_unreadable_keys(conn, secret_key, clients) if use_arr else (),
     )
     return _say_what_was_left_out(conn, engine.run_scan(), lib_ids, lib_titles)
 
@@ -485,7 +488,7 @@ def _unreadable_keys(
 
 def _unmonitor_deleted(conn: sqlite3.Connection, secret_key: str) -> None:
     """Tell Radarr/Sonarr of the deletions a run that died did not get to tell them of."""
-    if not has_pending_unmonitors(conn):
+    if arr_or_engine.engine_on() or not has_pending_unmonitors(conn):
         return
     from mediaman.domain.library.scanner.deletions import ArrTurn, rescan_deleted, unmonitor_deleted
 
@@ -510,6 +513,8 @@ def _unmonitor_deleted(conn: sqlite3.Connection, secret_key: str) -> None:
 
 def _link_arr_ids(conn: sqlite3.Connection, secret_key: str) -> None:
     """Keep each title's Radarr/Sonarr link current; a failure leaves the sync alone."""
+    if arr_or_engine.engine_on():
+        return
     from mediaman.domain.library.scanner.arr_link import link_arr_ids
 
     clients: dict[str, ArrClient | None] = {}

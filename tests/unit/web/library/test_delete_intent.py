@@ -3,14 +3,18 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
 import requests
 
 from mediaman.bootstrap import scan_jobs
+from mediaman.domain import arr_or_engine
+from mediaman.domain.engine.api import EngineError, QueueStatus, Release, TitleKey
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library.scanner.phases.delete import remove_orphans
+from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
 from mediaman.domain.media_actions import deletion as delete_route
 from mediaman.platform.http import SafeHTTPError
 from mediaman.shared.scheduled_action_kinds import (
@@ -627,6 +631,128 @@ class TestBuildVerifyGone:
         with patch(VERIFY_RADARR, return_value=radarr):
             assert build_verify_gone(conn, "key")(_intent(conn, "radarr", "none", "m1")) is None
         radarr.get_movie_by_id.assert_not_called()
+
+
+class TestVerifyGoneOfAnEngineDelete:
+    """A delete made through the download engine is gone once its files are off the disk."""
+
+    @pytest.fixture
+    def film(self, conn, tmp_path, monkeypatch):
+        root = tmp_path / "lib"
+        root.mkdir()
+        (root / "keep.txt").write_text("x")
+        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(root))
+        path = root / "Glass Harbour.mkv"
+        path.write_bytes(b"x")
+        _insert_movie(conn, tracked_files=[{"path": str(path), "size": 1}])
+        return path
+
+    def test_files_left_on_disk_are_not_gone(self, conn, film):
+        assert build_verify_gone(conn, "key")(_intent(conn, "engine", "movie:550:", "m1")) is False
+
+    def test_files_off_the_disk_are_gone(self, conn, film):
+        film.unlink()
+
+        assert build_verify_gone(conn, "key")(_intent(conn, "engine", "movie:550:", "m1")) is True
+
+    def test_with_no_delete_folders_it_cannot_tell(self, conn, film, monkeypatch):
+        film.unlink()
+        monkeypatch.delenv("MEDIAMAN_DELETE_ROOTS")
+
+        assert build_verify_gone(conn, "key")(_intent(conn, "engine", "movie:550:", "m1")) is None
+
+    def test_with_no_files_recorded_it_cannot_tell(self, conn, film):
+        conn.execute("UPDATE media_items SET tracked_files = NULL")
+        conn.commit()
+
+        assert build_verify_gone(conn, "key")(_intent(conn, "engine", "movie:550:", "m1")) is None
+
+    def test_with_the_engine_on_radarr_is_never_asked(self, conn, monkeypatch):
+        monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+        _insert_movie(conn)
+
+        with patch(VERIFY_RADARR) as build:
+            assert build_verify_gone(conn, "key")(_intent(conn, "radarr", "101", "m1")) is None
+        build.assert_not_called()
+
+
+class TestReconcilingAnEngineDeleteCutShort:
+    """Files unlinked but the engine not told to forget: not booked while it holds the title."""
+
+    FILM = TitleKey("movie", 550)
+
+    @pytest.fixture
+    def held(self, conn, tmp_path, monkeypatch):
+        lib = tmp_path / "lib"
+        lib.mkdir()
+        (lib / "keep.txt").write_text("x")
+        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(lib))
+        monkeypatch.setattr(arr_or_engine, "_published", [None])
+        engine = FakeEngine(
+            now=datetime(2026, 3, 10, 12, 0, tzinfo=UTC),
+            roots={"movie": str(lib), "tv": str(lib), "anime": str(lib)},
+        )
+        engine.know_movie(550, "Glass Harbour", year=2020)
+        engine.add_title(self.FILM)
+        engine.offer(Release(self.FILM, "g1", 1, "Indexer One", "Glass.Harbour", "1080p", 100, 3))
+        engine.run_searches()
+        engine.finish(next(q.ref for q in engine.queue() if q.status is not QueueStatus.SEARCHING))
+        paths = [f.path for f in engine.files_of(self.FILM)]
+        assert paths
+        # The delete already unlinked them: they are not on disk.
+        _insert_movie(conn, tracked_files=[{"path": p, "size": 100} for p in paths])
+        _record_delete_intent(conn, "m1", "engine", "movie:550:")
+        return engine
+
+    def _reconcile(self, conn) -> int:
+        return reconcile_pending_delete_intents(
+            conn,
+            verify_gone=build_verify_gone(conn, "key"),
+            delete_roots=read_delete_allowed_roots_setting(conn),
+        )
+
+    def _booked(self, conn) -> bool:
+        return conn.execute("SELECT 1 FROM media_items WHERE id = 'm1'").fetchone() is None
+
+    def test_with_the_engine_on_it_forgets_the_title_before_the_delete_is_booked(
+        self, conn, held, monkeypatch
+    ):
+        monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+        monkeypatch.setattr(arr_or_engine, "_published", [held])
+
+        assert self._reconcile(conn) == 1
+
+        assert self._booked(conn)
+        assert held.files_of(self.FILM) == ()
+
+    def test_when_the_engine_cannot_forget_the_delete_stays_pending(self, conn, held, monkeypatch):
+        monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+        monkeypatch.setattr(arr_or_engine, "_published", [held])
+        monkeypatch.setattr(held, "forget_files", MagicMock(side_effect=EngineError("down")))
+
+        assert self._reconcile(conn) == 0
+
+        assert not self._booked(conn)
+        assert conn.execute("SELECT completed_at FROM delete_intents").fetchone()[0] is None
+
+    def test_when_the_engine_is_not_running_yet_the_delete_stays_pending(
+        self, conn, held, monkeypatch
+    ):
+        monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+
+        assert self._reconcile(conn) == 0
+
+        assert not self._booked(conn)
+
+    def test_with_the_engine_off_the_delete_is_booked_and_the_engine_is_not_asked(
+        self, conn, held, monkeypatch
+    ):
+        monkeypatch.setattr(arr_or_engine, "_published", [held])
+        monkeypatch.setattr(held, "forget_files", MagicMock(side_effect=AssertionError("asked")))
+
+        assert self._reconcile(conn) == 1
+
+        assert self._booked(conn)
 
 
 class TestStartupReconciliationIsOffTheStartupPath:

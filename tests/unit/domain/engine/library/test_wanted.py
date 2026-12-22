@@ -327,6 +327,7 @@ _WRITES = {
     "mark_evicted": lambda c, s: wanted.mark_evicted(c, "series", s, 1, LATER),
     "file_vanished": lambda c, s: wanted.file_vanished(c, "episode", 1),
     "redownload": lambda c, s: wanted.redownload(c, "series", s, 1, now=LATER),
+    "set_episodes_wanted": lambda c, s: wanted.set_episodes_wanted(c, s, [(1, 1)], True),
 }
 
 
@@ -545,3 +546,30 @@ def test_a_season_the_source_adds_to_a_wholly_evicted_show_is_evicted_as_it_appe
     store.add_season(conn, series, 3, now=LATER)
 
     assert _season(conn, series, 3)["evicted_at"] == LATER
+
+
+def _wanted_pairs(conn):
+    return [(r["season_number"], r["episode_number"]) for r in wanted.wanted_episodes(conn, _never)]
+
+
+def test_wanting_an_episode_of_a_show_not_wanted_wants_it_alone(conn, series):
+    conn.execute("UPDATE engine_series SET monitored = 0")
+    conn.commit()
+
+    assert wanted.set_episodes_wanted(conn, series, [(1, 2)], True) == []
+
+    assert _wanted_pairs(conn) == [(1, 2)]
+
+
+def test_stopping_an_episode_returns_only_the_grabs_left_with_nothing_wanted(conn, series):
+    ids = {
+        (e["season_number"], e["episode_number"]): e["id"]
+        for e in store.list_episodes(conn, series)
+    }
+    both = _grab(conn, "a", episode_ids=[ids[(1, 1)], ids[(1, 2)]])
+    alone = _grab(conn, "b", episode_ids=[ids[(2, 1)]])
+
+    stopped = wanted.set_episodes_wanted(conn, series, [(1, 1), (2, 1)], False)
+
+    assert stopped == [alone] and both not in stopped
+    assert _wanted_pairs(conn) == [(1, 2)]

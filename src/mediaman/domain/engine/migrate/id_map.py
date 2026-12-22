@@ -15,11 +15,18 @@ def record(
     conn: sqlite3.Connection, service: str, arr_kind: str, arr_id: int, engine_id: int
 ) -> None:
     """Note that the arr record became the engine row, in place of any row it became
-    before; joins the caller's transaction."""
+    before, and in place of any other record of the arr's that became that row: one arr
+    record per engine row, so a row keyed by the engine's id turns back into one arr id.
+    Joins the caller's transaction."""
     if service not in SERVICES:
         raise ValueError(f"unknown service: {service!r}")
     if arr_kind not in ARR_KINDS:
         raise ValueError(f"unknown arr kind: {arr_kind!r}")
+    conn.execute(
+        "DELETE FROM arr_id_map WHERE service = ? AND arr_kind = ? AND engine_id = ?"
+        " AND arr_id != ?",
+        (service, arr_kind, engine_id, arr_id),
+    )
     conn.execute(
         "INSERT OR REPLACE INTO arr_id_map (service, arr_kind, arr_id, engine_id) VALUES (?, ?, ?, ?)",
         (service, arr_kind, arr_id, engine_id),

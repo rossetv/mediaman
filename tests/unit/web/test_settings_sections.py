@@ -395,6 +395,17 @@ def test_the_check_is_off_and_shut_with_no_radarr_or_sonarr_whatever_is_stored()
     assert "there is no Radarr or Sonarr set up" in html
 
 
+def test_with_the_engine_on_the_check_needs_no_radarr_or_sonarr() -> None:
+    env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
+    html = env.get_template("settings/_sec_cleanup.html").render(settings={}, engine_on=True)
+    switch = _tag(html, "span", **{"data-target": "evict_only_recoverable"})
+    assert "tog on" in switch and 'aria-disabled="true"' not in switch
+    assert 'data-engine-on="true"' in switch
+    assert 'value="true"' in _tag(html, "input", id="evict_only_recoverable")
+    assert 'value="on"' in _tag(html, "input", id="eviction_mode")
+    assert "Radarr" not in re.search(r'data-sub-arr="([^"]*)"', switch).group(1)
+
+
 def test_the_check_is_on_by_default_once_an_arr_is_set_up() -> None:
     html = _cleanup(sonarr_url="http://sonarr:8989", sonarr_api_key="****")
     switch = _tag(html, "span", **{"data-target": "evict_only_recoverable"})
@@ -415,3 +426,22 @@ def test_the_downloads_folder_is_set_under_libraries_and_paths_and_not_under_cle
     )
     assert 'value="/downloads/done"' in _tag(libraries, "input", id="import_fix_folder")
     assert "import_fix_folder" not in _cleanup()
+
+
+def _extras(**context: object) -> str:
+    env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
+    html = env.get_template("settings/_sec_overview.html").render(**context)
+    return html[html.index('id="ov-extras-h"') :] if 'id="ov-extras-h"' in html else ""
+
+
+def test_the_overview_offers_cleanup_only_when_eviction_is_off_by_default() -> None:
+    assert 'href="#setg-cleanup"' in _extras(settings={})
+    # with the engine on, eviction starts on without Radarr or Sonarr, as the cleanup section shows it
+    assert 'href="#setg-cleanup"' not in _extras(settings={}, engine_on=True)
+    assert 'href="#setg-cleanup"' not in _extras(settings={**_ARR})
+
+
+def test_the_page_is_given_whether_the_engine_is_on(client, monkeypatch) -> None:
+    assert client.get("/settings?pane=1").json()["engine_on"] is False
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    assert client.get("/settings?pane=1").json()["engine_on"] is True

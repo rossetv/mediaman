@@ -102,6 +102,7 @@ __all__ = [
     "is_show_kept",
     "is_show_kept_pure",
     "mark_delete_status",
+    "mark_for_unmonitor",
     "mark_unanswered",
     "record_arr_delete_asked",
     "record_removal_intent",
@@ -1060,6 +1061,28 @@ def book_deletion(
             ),
         )
     delete_scheduled_action(conn, row.id)
+
+
+def mark_for_unmonitor(
+    conn: sqlite3.Connection,
+    audit_id: int,
+    *,
+    radarr_id: int | None,
+    sonarr_id: int | None,
+    tracked_files: list[dict[str, object]] | None,
+) -> None:
+    """Leave the mark ``book_deletion`` leaves for a deletion booked elsewhere, under its
+    ``deleted`` audit entry; one already there stays. Does not commit."""
+    conn.execute(
+        "INSERT OR IGNORE INTO pending_unmonitors "
+        "(audit_id, radarr_id, sonarr_id, tracked_files, removed_files) VALUES (?, ?, ?, ?, NULL)",
+        (
+            audit_id,
+            radarr_id,
+            sonarr_id,
+            None if tracked_files is None else json.dumps(tracked_files),
+        ),
+    )
 
 
 # When a mark's service last gave it no answer; NULL, so first in order, while it never did.

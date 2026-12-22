@@ -24,19 +24,22 @@ import hashlib
 import logging
 import os
 import posixpath
+import re
 import shutil
 import sqlite3
 import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import timedelta
+from functools import partial
 from pathlib import PurePosixPath
 from typing import Any, Literal
 
 import requests
 from plexapi.exceptions import NotFound
 
+from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition._room import available_on
 from mediaman.domain.acquisition._transport import ArrError
 from mediaman.domain.acquisition.base import ArrClient
@@ -45,8 +48,28 @@ from mediaman.domain.acquisition.build import (
     build_radarr_from_db,
     build_sonarr_from_db,
 )
-from mediaman.domain.acquisition.releases import in_place_of
+from mediaman.domain.acquisition.releases import engine_in_place_of, in_place_of
 from mediaman.domain.downloads import requested
+from mediaman.domain.engine.api import (
+    AlreadyImporting,
+    Engine,
+    EngineError,
+    EngineUnavailable,
+    EpisodeRef,
+    Event,
+    EventKind,
+    Evicted,
+    GrabRefused,
+    Kind,
+    MediaFile,
+    QueueStatus,
+    Release,
+    ReleaseGone,
+    TitleIds,
+    TitleKey,
+    UnknownDownload,
+    UnknownTitle,
+)
 from mediaman.platform.db import get_db, write_transaction
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.storage import path_within_delete_roots
@@ -352,14 +375,14 @@ def told(conn: sqlite3.Connection, swap: Swap) -> dict[str, object]:
     return {**said, "step": "limit", "reason": _SAYS["limit"]}
 
 
-def _stop(conn: sqlite3.Connection, client: ArrClient | None, swap: Swap) -> Swap | None:
+def _stop(conn: sqlite3.Connection, swap: Swap, drop: Callable[[Swap], None]) -> Swap | None:
     """Where the swaps sharing the file stop this one now: done where one of them replaced the
     file since this one was pressed, at the limit once the file has had the most replacements,
     and held where it is behind one pressed before it that is not over; None where it goes on.
-    A swap stopped done or at the limit has its copy taken off the queue."""
+    A swap stopped done or at the limit has its copy stopped by *drop*."""
     others = _others(conn, swap)
     if any(o.step == "done" and o.updated_at > swap.pressed_at for o in others):
-        _drop_download(client, swap)
+        drop(swap)
         # The file was replaced: the old one is not put back beside it.
         _let_go(swap.safety_link)
         return _save(
@@ -374,7 +397,7 @@ def _stop(conn: sqlite3.Connection, client: ArrClient | None, swap: Swap) -> Swa
             sent=None,
         )
     if swap.done_count + sum(o.done_count for o in others) >= MOST_REPLACEMENTS:
-        _drop_download(client, swap)
+        drop(swap)
         return _save(
             conn,
             swap,
@@ -689,7 +712,7 @@ def _look(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key: s
                 episode_ids=file.episode_ids or swap.episode_ids,
             )
         # The episodes of the file are known now: a swap of another of them may share it.
-        if (stopped := _stop(conn, client, swap)) is not None:
+        if (stopped := _stop(conn, swap, partial(_drop_download, client))) is not None:
             return stopped
         chosen = _choose(client, swap, file)
         title_folder = _title_folder(client, swap) if chosen is not None else None
@@ -751,10 +774,16 @@ def _ended(
     conn: sqlite3.Connection, client: ArrClient, swap: Swap, step: Step, reason: str
 ) -> Swap:
     """The swap over with nothing swapped, and not counted: the title is gone, or a different
-    copy is in place. The title has a file, or none to put back: the link is let go. A copy
-    grabbed is taken off the service's queue, so that it does not put it in."""
-    _let_go(swap.safety_link)
+    copy is in place. A copy grabbed is taken off the service's queue, so that it does not put
+    it in."""
     _drop_download(client, swap)
+    return _close(conn, swap, step, reason)
+
+
+def _close(conn: sqlite3.Connection, swap: Swap, step: Step, reason: str) -> Swap:
+    """The swap over with nothing swapped, and not counted. The title has a file, or none to put
+    back: the link is let go."""
+    _let_go(swap.safety_link)
     return _save(
         conn,
         swap,
@@ -1225,7 +1254,7 @@ def _replace(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key
             _let_go(swap.safety_link)
             return _retry(conn, swap, _NO_ROOM, safety_link=None)
         return _retry(conn, swap, _NO_ROOM)
-    if (stopped := _stop(conn, client, swap)) is not None:
+    if (stopped := _stop(conn, swap, partial(_drop_download, client))) is not None:
         return stopped
     link = _keep_safe(conn, swap, file, title_folder)
     swap = _save(
@@ -1372,15 +1401,22 @@ def _client(conn: sqlite3.Connection, secret_key: str, service: str) -> ArrClien
 
 def run(conn: sqlite3.Connection, secret_key: str, rating_key: str, *, follow: bool = True) -> None:
     """Carry the title's swap on as far as it goes now: from a look again, or from where it is;
-    and mark the title where its mark is pending. Not *follow*: it stops at its download."""
+    and mark the title where its mark is pending. Not *follow*: it stops at its download. With
+    the download engine on, through it alone; with it off while the rows still hold its ids
+    (a rollback before ``--undo-rekey``), not at all."""
     swap = load(conn, rating_key)
     if swap is None:
         return
     over = swap.step in ("done", "limit", "not_in_arr")
     if over and not swap.mark_pending:
         return
+    if arr_or_engine.engine_on():
+        _run_engine(conn, secret_key, swap, follow=follow)
+        return
+    if engine_ready(conn):  # rolled back, not yet turned back: its ids are the engine's
+        return
     client = _client(conn, secret_key, swap.service)
-    if not over and _stop(conn, client, swap) is not None:
+    if not over and _stop(conn, swap, partial(_drop_download, client)) is not None:
         return
     if client is None:
         if not over:
@@ -1409,6 +1445,455 @@ def run(conn: sqlite3.Connection, secret_key: str, rating_key: str, *, follow: b
             after = _download(conn, client, swap, secret_key)
         elif swap.step == "replacing":
             after = _replace(conn, client, swap, secret_key)
+        else:
+            return
+        if after.step == swap.step:
+            return  # still under way: carried on at the next look
+        swap = after
+
+
+# ── Through the download engine, when it is on ──
+#
+# The engine keeps the old file until the new one is in, so there is no room check, safety
+# link or import by hand: the copy is grabbed as a replacement and followed until the engine
+# says it is in. A swap's row names the title, its episodes and the file it replaces by the
+# engine's own row ids (``Engine.ids_of``).
+
+#: Told while the engine is on but the swaps and language copies kept from before it still
+#: name titles by Radarr's and Sonarr's ids: they are moved over at a start switched on.
+NOT_READY = (
+    "This isn’t ready yet: the download engine is still setting up. Nothing changed. Try again"
+    " later."
+)
+_NO_SEARCH = "mediaman couldn’t search for a copy just now."
+_STOPPED = "The download was stopped."
+_ENDS = (EventKind.IMPORTED, EventKind.FAILED, EventKind.CANCELLED)
+_NOT_ALNUM = re.compile(r"[^a-z0-9]+")
+
+
+def engine_ready(conn: sqlite3.Connection) -> bool:
+    """Whether the rows kept from before the engine name titles by its ids. Until a start
+    switched on has moved them over they hold Radarr's and Sonarr's, which name other titles
+    to the engine."""
+    from mediaman.domain.engine.migrate.rekey import REKEYED_KEY
+
+    found = conn.execute("SELECT 1 FROM engine_meta WHERE key = ?", (REKEYED_KEY,)).fetchone()
+    return found is not None
+
+
+def not_tracked_reason(kind: Kind) -> str:
+    """Why a title the engine does not have cannot be swapped, in a person's words."""
+    what = "film" if kind == "movie" else "show"
+    return (
+        f"The download engine doesn’t have this {what}, so mediaman can’t get another copy."
+        " Nothing changed."
+    )
+
+
+def _not_the_engines_file(kind: Kind) -> str:
+    what = "film" if kind == "movie" else "episode"
+    return (
+        f"The copy that plays here isn’t the download engine’s file for this {what}, so"
+        " mediaman can’t replace it. Nothing changed."
+    )
+
+
+def _kind(swap: Swap) -> Kind:
+    return "movie" if swap.service == "radarr" else "tv"
+
+
+def title_key(
+    conn: sqlite3.Connection, engine: Engine, media_id: str, kind: Kind
+) -> TitleKey | None:
+    """The engine's title of the library film or season *media_id*; None where it has none."""
+    row = conn.execute(
+        "SELECT tmdb_id, tvdb_id, file_path FROM media_items WHERE id = ?", (media_id,)
+    ).fetchone()
+    if row is None:
+        return None
+    title = engine.title_for(
+        kind,
+        tmdb_id=row["tmdb_id"],
+        tvdb_id=row["tvdb_id"] if kind == "tv" else None,
+        path=row["file_path"] or None,
+    )
+    return None if title is None else title.key
+
+
+def _engine_title(
+    conn: sqlite3.Connection, engine: Engine, swap: Swap
+) -> tuple[TitleKey, TitleIds] | None:
+    """The engine's title of the swap, with its row ids. None where the engine has none, or
+    where that title is not the one the row names: a row is never acted on through the ids of
+    another title."""
+    if swap.arr_id <= 0:
+        return None
+    key = title_key(conn, engine, swap.media_id, _kind(swap))
+    if key is None:
+        return None
+    try:
+        ids = engine.ids_of(key)
+    except UnknownTitle:
+        return None
+    return (key, ids) if ids.title == swap.arr_id else None
+
+
+def _episode(swap: Swap, ids: TitleIds) -> EpisodeRef | None:
+    return next((e for e, row_id in ids.episodes.items() if row_id == swap.episode_id), None)
+
+
+def _release_of(file: MediaFile) -> str:
+    """The release the file came from, or its name where that is not known."""
+    return file.release_name or posixpath.splitext(posixpath.basename(file.path))[0]
+
+
+def _same_release(a: str, b: str) -> bool:
+    """Whether two names are one release, spelt with other case or separators."""
+    return _NOT_ALNUM.sub("", a.lower()) == _NOT_ALNUM.sub("", b.lower())
+
+
+def _engine_file(
+    engine: Engine, key: TitleKey, ids: TitleIds, episode: EpisodeRef | None, plays: _File | None
+) -> _File | None:
+    """The engine's file of the film or of the episode: of a film with more than one, the one
+    Plex plays; None where it has none."""
+    files = [
+        f
+        for f in engine.files_of(key, episode.season if episode else None)
+        if f.path in ids.files and (episode is None or episode in f.episodes)
+    ]
+    file = next((f for f in files if plays and f.path == plays.path), files[0] if files else None)
+    if file is None:
+        return None
+    held = tuple(ids.episodes[e] for e in file.episodes if e in ids.episodes)
+    return _File(ids.files[file.path], file.path, _release_of(file), held, file.size_bytes)
+
+
+def _cancel(conn: sqlite3.Connection, engine: Engine, swap: Swap) -> None:
+    """Stop the swap's download, if it grabbed one, so that it does not put the copy in."""
+    if not swap.download_id:
+        return
+    conn.commit()
+    try:
+        engine.cancel(swap.download_id)
+    except (UnknownDownload, AlreadyImporting):
+        pass  # over already, or too far on to stop
+    except EngineError:
+        logger.warning("swap: the download of %s could not be stopped", swap.name, exc_info=True)
+
+
+def _closed(conn: sqlite3.Connection, engine: Engine, swap: Swap, step: Step, reason: str) -> Swap:
+    _cancel(conn, engine, swap)
+    return _close(conn, swap, step, reason)
+
+
+def _look_engine(
+    conn: sqlite3.Connection,
+    engine: Engine,
+    swap: Swap,
+    key: TitleKey,
+    ids: TitleIds,
+    secret_key: str,
+) -> Swap:
+    """Search for a copy and grab it as a replacement, with the old file left as it is. The
+    engine's file must be the one Plex plays: a press on a copy the engine does not keep
+    replaces nothing. One whose file is gone, or that Plex no longer has, is left as it is, as
+    is one whose file is not the one first seen."""
+    episode = _episode(swap, ids)
+    if key.kind == "tv" and episode is None:
+        return _closed(conn, engine, swap, "not_in_arr", not_tracked_reason(key.kind))
+    try:
+        plays = _plex_file(conn, secret_key, swap.rating_key)
+    except _NotInPlex:
+        return _closed(conn, engine, swap, "not_in_arr", _REMOVED)
+    try:
+        file = _engine_file(engine, key, ids, episode, plays)
+    except EngineError:
+        logger.warning("swap: the download engine could not be read", exc_info=True)
+        return _retry(conn, swap, _NO_SEARCH)
+    if file is None:
+        if swap.old_file_id is not None:
+            return _closed(conn, engine, swap, "not_in_arr", _REMOVED)
+    elif plays is None:
+        return _retry(conn, swap, _UNREACHABLE.format(service="Plex"))
+    elif swap.old_file_id is not None and not _is_old(file, swap):
+        return _closed(conn, engine, swap, "done", _CHANGED)
+    elif not _same_file(file, plays):
+        logger.warning(
+            "swap: the engine's file %s is not the one Plex plays for %s, %s",
+            file.path,
+            swap.rating_key,
+            plays.path,
+        )
+        return _save(conn, swap, step="not_in_arr", reason=_not_the_engines_file(key.kind))
+    if file is not None:
+        swap = _save(
+            conn,
+            swap,
+            old_file_id=file.id,
+            old_path=plays.path if plays else swap.old_path,
+            old_size=file.size,
+            episode_ids=file.episode_ids or swap.episode_ids,
+        )
+    # The episodes of the file are known now: a swap of another of them may share it.
+    if (stopped := _stop(conn, swap, partial(_cancel, conn, engine))) is not None:
+        return stopped
+    held = set(swap.episode_ids)
+    covers = frozenset(e for e, row_id in ids.episodes.items() if row_id in held)
+    try:
+        found = (
+            engine.search_releases(key)
+            if episode is None
+            else engine.search_releases(key, episode.season, episode.number)
+        )
+    except EngineError:
+        logger.warning("swap: the download engine could not search", exc_info=True)
+        return _retry(conn, swap, _NO_SEARCH)
+    # Of a show, only a release of just the file's episodes: any other would replace other files.
+    # Never the release of the file there now, which would bring the same copy back.
+    there = file.scene_name if file else None
+    left = [
+        r
+        for r in found
+        if _mark(r.guid) not in swap.grabbed
+        and not (there and _same_release(r.name, there))
+        and (key.kind == "movie" or (not r.season_pack and frozenset(r.episodes) == covers))
+    ]
+    chosen = engine_in_place_of(left, swap.height, refuse_dolby_vision=swap.dolby_vision)
+    if chosen and swap.dolby_vision:
+        # Marked first, so that no pick of the engine's own takes Dolby Vision meanwhile, as one
+        # after a failed download would; ``_finish_engine`` marks it again where this failed.
+        _mark_engine(conn, engine, key)
+    for release in chosen:
+        conn.commit()
+        try:
+            ref = engine.grab(release, replace_existing=True)
+        except (GrabRefused, ReleaseGone):
+            logger.info("swap: %s was not taken; the next copy is tried", release.name)
+            continue
+        except Evicted:
+            return _close(conn, swap, "not_in_arr", _REMOVED)
+        except EngineError:
+            logger.warning("swap: the grab could not be sent", exc_info=True)
+            return _retry(conn, swap, _NO_SEARCH)
+        _note_grab(conn, swap, release.guid)
+        return _save(
+            conn,
+            swap,
+            step="downloading",
+            reason=_SAYS["downloading"],
+            grabbed=(*swap.grabbed, _mark(release.guid)),
+            release=release.name,
+            download_id=ref,
+            grabbed_at=now_utc().isoformat(),
+        )
+    return _save(conn, swap, step="waiting", reason=_SAYS["waiting"])
+
+
+def _old_release(engine: Engine, key: TitleKey, ids: TitleIds, swap: Swap) -> str | None:
+    """The release of the file the swap replaces; None where it is not the engine's."""
+    episode = _episode(swap, ids)
+    return next(
+        (
+            _release_of(f)
+            for f in engine.files_of(key, episode.season if episode else None)
+            if swap.old_file_id is not None and ids.files.get(f.path) == swap.old_file_id
+        ),
+        None,
+    )
+
+
+def _engine_retry(
+    conn: sqlite3.Connection,
+    engine: Engine,
+    swap: Swap,
+    key: TitleKey,
+    ids: TitleIds,
+    failed: Event,
+) -> Swap | None:
+    """The engine's own download in the place of the swap's failed one, followed as the swap's
+    where the swap would have taken its release; None where there is none. One it would not
+    have taken (the release of the file there, or one its height or Dolby Vision rule passes
+    over) is stopped, and the swap looks for its own."""
+    try:
+        item = next(
+            (
+                q
+                for q in engine.queue()
+                if q.key == key
+                and q.replaces_existing
+                and q.ref != failed.ref
+                and frozenset(q.episodes) == frozenset(failed.episodes)
+                and (q.added_at is None or q.added_at >= failed.at)
+            ),
+            None,
+        )
+        old = None if item is None else _old_release(engine, key, ids, swap)
+    except EngineError:
+        logger.warning("swap: the engine's retry could not be read", exc_info=True)
+        return None
+    if item is None:
+        return None
+    judged = Release(
+        key, "", 0, "", item.release_name, item.quality, item.size_bytes, 0, item.episodes
+    )
+    if not (old and _same_release(item.release_name, old)) and engine_in_place_of(
+        [judged], swap.height, refuse_dolby_vision=swap.dolby_vision
+    ):
+        return _save(
+            conn,
+            swap,
+            release=item.release_name,
+            download_id=item.ref,
+            grabbed_at=now_utc().isoformat(),
+        )
+    logger.info("swap: the engine's retry %s is not one to take; it is stopped", item.release_name)
+    _cancel(conn, engine, replace(swap, download_id=item.ref))
+    return _save(
+        conn, swap, step="looking", reason=_SAYS["looking"], release=None, download_id=None
+    )
+
+
+def _follow_engine(
+    conn: sqlite3.Connection,
+    engine: Engine,
+    swap: Swap,
+    key: TitleKey,
+    ids: TitleIds,
+    secret_key: str,
+) -> Swap:
+    """Follow the download until the engine has put the copy in, it fails or is stopped, or a
+    day has gone. A failure the engine fetches another release for goes on with that one."""
+    if not swap.download_id:
+        return _save(conn, swap, step="looking", reason=_SAYS["looking"])
+    grabbed = parse_iso_utc(swap.grabbed_at) if swap.grabbed_at else None
+    since = grabbed - timedelta(minutes=1) if grabbed else None
+    after = 0
+    until = now_utc() + _DOWNLOAD_FOR
+    while True:
+        if _deleted(conn, swap):
+            # Not followed to its end: the engine would put it in, bringing the title back.
+            return _closed(conn, engine, swap, "not_in_arr", _REMOVED)
+        try:
+            # The queue first: a download that leaves it meanwhile has its end in the events.
+            item = next((q for q in engine.queue() if q.ref == swap.download_id), None)
+            found = engine.events(after, kinds=_ENDS, since=since)
+        except EngineError:
+            logger.warning("swap: the download could not be followed", exc_info=True)
+        else:
+            end = next((e for e in found if e.ref == swap.download_id), None)
+            # Read on from there; past an end, only once it is dealt with, as a retry taken on
+            # may have ended in the same read.
+            after = end.seq if end is not None else (found[-1].seq if found else after)
+            if end is not None and end.kind is EventKind.IMPORTED:
+                return _finish_engine(conn, engine, swap, key, secret_key)
+            if end is not None and end.kind is EventKind.FAILED and end.retrying:
+                taken = _engine_retry(conn, engine, swap, key, ids, end)
+                if taken is not None and taken.step == "looking":
+                    return taken
+                if taken is not None:
+                    swap = taken
+                    continue
+            if end is not None or item is None:
+                said = _STOPPED if end is not None and end.kind is EventKind.CANCELLED else None
+                return _retry(conn, swap, said or _DOWNLOAD_FAILED, release=None, download_id=None)
+            if item.status is QueueStatus.IMPORTING and swap.step != "replacing":
+                swap = _save(conn, swap, step="replacing", reason=_SAYS["replacing"])
+        if now_utc() >= until:
+            return _retry(conn, swap, _NOT_DOWN)
+        _sleep(_DOWNLOAD_EVERY_S)
+
+
+def _mark_engine(conn: sqlite3.Connection, engine: Engine, key: TitleKey) -> bool:
+    """Have the engine refuse Dolby Vision for the title; whether it took it."""
+    try:
+        title = engine.title_for(key.kind, tmdb_id=key.tmdb_id)
+        if title is None:
+            return False
+        if title.overrides.dolby_vision_allowed is not False:
+            conn.commit()
+            engine.set_overrides(key, replace(title.overrides, dolby_vision_allowed=False))
+    except EngineError:
+        logger.warning("swap: the title was not marked to refuse Dolby Vision", exc_info=True)
+        return False
+    return True
+
+
+def _finish_engine(
+    conn: sqlite3.Connection, engine: Engine, swap: Swap, key: TitleKey, secret_key: str
+) -> Swap:
+    """The new file is in: the title is marked where its Dolby Vision could not play, the mark
+    left pending for the daily look where the engine did not take it, and Plex scans its
+    folder; the replacement is counted once Plex has the new file."""
+    pending = not _mark_engine(conn, engine, key) if swap.dolby_vision else swap.mark_pending
+    file = None
+    try:
+        ids = engine.ids_of(key)
+        file = _engine_file(engine, key, ids, _episode(swap, ids), None)
+    except EngineError:
+        logger.warning("swap: the new file could not be read", exc_info=True)
+    folder = _plex_folder(swap, file) if file else None
+    if file and folder:
+        _scan(conn, secret_key, swap.section_id, folder)
+        _wait_for_plex(conn, secret_key, swap, file)
+    from mediaman.domain.library import catalog as watch_catalog
+
+    watch_catalog.invalidate()
+    return _save(
+        conn,
+        swap,
+        step="done",
+        reason=_SAYS["done"],
+        done_count=swap.done_count + 1,
+        release=None,
+        download_id=None,
+        old_file_id=file.id if file else None,
+        old_path=None,
+        safety_link=None,
+        command_id=None,
+        sent=None,
+        mark_pending=pending,
+    )
+
+
+def _run_engine(conn: sqlite3.Connection, secret_key: str, swap: Swap, *, follow: bool) -> None:
+    """``run`` through the engine. Left as it is while the engine is starting, and while the
+    rows kept from before it are not yet moved over to its ids."""
+    try:
+        engine = arr_or_engine.engine_or_none()
+    except EngineUnavailable:
+        return
+    if engine is None or not engine_ready(conn):
+        return
+    over = swap.step in ("done", "limit", "not_in_arr")
+    if not over and _stop(conn, swap, partial(_cancel, conn, engine)) is not None:
+        return
+    try:
+        found = _engine_title(conn, engine, swap)
+    except EngineError:
+        logger.warning("swap: the download engine could not be read", exc_info=True)
+        return
+    if found is None:
+        if not over:
+            _close(conn, swap, "not_in_arr", not_tracked_reason(_kind(swap)))
+        return
+    key, ids = found
+    if swap.mark_pending and _mark_engine(conn, engine, key):
+        swap = _save(conn, swap, mark_pending=False)
+    if over:
+        return
+    if swap.step in AGAIN:
+        # A copy coming is followed again; else another is looked for.
+        again: Step = "downloading" if swap.download_id else "looking"
+        swap = _save(conn, swap, step=again, reason=_SAYS[again])
+    # Twice round: a retry of the engine's that is stopped sends the swap back to looking.
+    for _ in range(2 * len(UNDER_WAY)):
+        if swap.step != "looking" and not follow:
+            return
+        if swap.step == "looking":
+            after = _look_engine(conn, engine, swap, key, ids, secret_key)
+        elif swap.step in ("downloading", "replacing"):
+            after = _follow_engine(conn, engine, swap, key, ids, secret_key)
         else:
             return
         if after.step == swap.step:
@@ -1581,7 +2066,22 @@ def look_again(conn: sqlite3.Connection, secret_key: str) -> None:
     since a restart, and each done one whose title is still to be marked. A swap with a copy
     coming is handed to a follower of its own, so that no download holds the look up. The
     safety links no swap holds are settled first, but for those of a swap that runs, which may
-    be making one; none starts meanwhile."""
+    be making one; none starts meanwhile. With the download engine on, nothing is done while it
+    is starting, nor while the rows kept from before it are not yet moved over to its ids."""
+    if arr_or_engine.engine_on():
+        try:
+            arr_or_engine.engine_or_none()
+        except EngineUnavailable:
+            return
+        if not engine_ready(conn):
+            logger.info("swap: the daily look waits until the swaps are moved over to the engine")
+            return
+    elif engine_ready(conn):
+        logger.warning(
+            "swap: the daily look waits: the swaps still name titles by the engine's ids;"
+            " run mediaman-migrate-arr --undo-rekey --apply"
+        )
+        return
     with _running_lock:
         _let_go_of_spare_links(conn, set(_running))
     rows = conn.execute(

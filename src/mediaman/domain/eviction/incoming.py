@@ -1,4 +1,5 @@
-"""What Radarr and Sonarr are about to put on each library disk.
+"""What Radarr and Sonarr, or the download engine when it is on, are about to put on each
+library disk.
 
 A download is tied to a disk by its title's folder: the library folder at that path, else
 the one whose path ends as the service's root folder does (``/movies`` and
@@ -16,6 +17,9 @@ queue: as it is copied in or unpacked, free space falls by what it writes, which
 made already covers. Until a covered download has landed its bytes still count against free
 space for the downloads that come after it, less what the disk's fall in free space shows it
 has written; one a service holds for lack of space is asked for again.
+
+The download engine names each download's title folder in mediaman's own paths and asks for
+its whole size, so its downloads are tied to a disk by that folder alone.
 """
 
 from __future__ import annotations
@@ -39,6 +43,7 @@ from mediaman.platform.storage.disk_usage import is_same_disk
 
 if TYPE_CHECKING:
     from mediaman.domain.acquisition.base import ArrClient
+    from mediaman.domain.engine import api as engine_api
 
 logger = logging.getLogger(__name__)
 
@@ -327,6 +332,49 @@ def foresee(views: Sequence[ArrView], disks: Sequence[LibraryDisk]) -> IncomingR
     if all(view.readable for view in views):
         for gone in [d for d in _room_made if d not in queued]:
             del _room_made[gone]
+    return _report(landings, cannot, disks)
+
+
+def foresee_engine(
+    by_root: Mapping[str, Sequence[engine_api.Landing]], disks: Sequence[LibraryDisk]
+) -> IncomingReport:
+    """The bytes about to land on each disk, from the download engine's
+    ``landing_by_disk``, and the downloads whose disk cannot be told."""
+    landings: dict[str, list[Landing]] = {}
+    cannot: list[CannotTell] = []
+    queued: set[str] = set()
+    for items in by_root.values():
+        for item in items:
+            queued.add(item.ref)
+            if item.ref in _room_made or item.bytes <= 0:
+                continue
+            disk = _by_path(item.folder, disks)
+            if disk is None:
+                cannot.append(CannotTell(item.title, "it goes to a folder on no library disk"))
+            elif not disk.trusted:
+                cannot.append(CannotTell(item.title, "it goes to a disk mediaman cannot read"))
+            elif disk.pooled:
+                cannot.append(
+                    CannotTell(
+                        item.title,
+                        "it goes to a pooled disk, where mediaman cannot tell which drive it "
+                        "lands on",
+                    )
+                )
+            else:
+                landings.setdefault(disk.disk_key, []).append(
+                    Landing(item.title, item.bytes, item.ref)
+                )
+    for gone in [d for d in _room_made if d not in queued]:
+        del _room_made[gone]
+    return _report(landings, cannot, disks)
+
+
+def _report(
+    landings: Mapping[str, list[Landing]],
+    cannot: list[CannotTell],
+    disks: Sequence[LibraryDisk],
+) -> IncomingReport:
     reserved = _reserved(disks)
     by_disk = {
         key: DiskIncoming(

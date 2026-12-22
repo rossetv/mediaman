@@ -2262,7 +2262,7 @@
     waiting: ['No other copy yet', 'No copy that plays here is available yet. Nothing was removed.', 'mediaman checks again daily and swaps it in when one appears.', '', 'No copy without Dolby Vision is available yet. Nothing was removed.'],
     retry: ['Couldn’t finish getting a copy', 'mediaman found a copy but couldn’t finish. The file you have is untouched.', 'mediaman tries again daily.', 'says'],
     limit: ['Swapped as often as allowed', 'This title has had its copy swapped as many times as mediaman allows. Nothing changed.'],
-    not_in_arr: ['This can’t be swapped', 'Radarr or Sonarr doesn’t have this title, so mediaman has nowhere to get another copy from. Nothing changed.', '', 'says'],
+    not_in_arr: ['This can’t be swapped', 'mediaman has nowhere to get another copy of this title from. Nothing changed.', '', 'says'],
   };
   /* {play, key, data, error, asked, lost, timer, heard, old, presses, posting}: the swap of the play's
      title as the server has it: data is its last answer, null while none was asked for. The server

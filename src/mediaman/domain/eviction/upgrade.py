@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from mediaman.domain.eviction.config import arr_is_configured
+from mediaman.domain.eviction.config import can_fetch_again
 from mediaman.domain.library.scanner.repository import (
     clear_pending_deletions,
     read_delete_allowed_roots_setting,
@@ -93,7 +93,7 @@ def _is_fresh(conn: sqlite3.Connection) -> bool:
 def _set_mode_if_unset(conn: sqlite3.Connection) -> None:
     # A dry run switched off by the upgrade must not become a live one, so it reads as off.
     if (
-        not arr_is_configured(conn)
+        not can_fetch_again(conn)
         or _old_dry_run(conn)
         or not read_delete_allowed_roots_setting(conn, quiet=True)
     ):

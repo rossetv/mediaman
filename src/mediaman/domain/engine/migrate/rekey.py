@@ -11,9 +11,28 @@ should the switch be rolled back.
 
 It runs once, when the engine is switched on, after the migration has filled
 ``arr_id_map``: the arr code still in charge before that reads these rows by arr ids. It
-refuses while a swap or a language copy is under way, since those are followed through the
-arr. A run after one that finished changes nothing. A row whose id the map lacks is kept,
-its id negated so that it never names an engine row, and listed in what comes back.
+refuses only while a swap holds something in the arr: a download sent, or the old file held
+by a safety link; those finish with the engine in shadow or off. A swap waiting or to be
+tried again and a title still to be marked to refuse Dolby Vision are carried over like the
+rest. So is a language copy asked for: no row records its download in the arr, which the
+arr finishes on its own, and the copy settles from what Plex then holds. A run after one
+that finished changes nothing.
+A row whose id the map lacks is kept, its id negated so that it never names an engine row,
+and listed in what comes back.
+
+``undo_rekey`` turns the rows back to arr ids through the same map, for a rollback to the
+arrs, clears the mark so that the next start switched on carries them over again, and lets
+the library be refreshed from the arrs before then. A swap the engine was downloading for
+is put back to be tried again, through the arr: with the engine off nothing would follow
+that download, and the engine keeps the old file until the new one is in. The engine's
+download itself goes on in the download client, so each one still going is listed for
+someone to cancel there before the engine is switched on again, which would import it. An engine id the
+map lacks (a title the engine added itself) is negated and listed. The titles evicted for booked deletions stay evicted: the arrs have
+their own record of those.
+
+A negated id means one thing in each state, as the run that made it left it: carried over,
+an arr id the map lacked; turned back, an engine id the map lacked. So each run turns the
+other's negations back as they were, and a rollback done twice gives back the same ids.
 """
 
 from __future__ import annotations
@@ -22,17 +41,26 @@ import logging
 import sqlite3
 from dataclasses import dataclass, field
 
+from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.engine.library import wanted
 from mediaman.domain.engine.migrate import id_map
 from mediaman.domain.engine.state import own_transaction
+from mediaman.platform.db.engine_schema import SWITCHED_ON_KEY
 
 logger = logging.getLogger(__name__)
 
 #: The ``engine_meta`` key set, with the time, by the run that rewrote the rows.
 REKEYED_KEY = "arr_rekeyed_at"
 
-# Swap steps that still move on through the arr: under way, or waiting to go again.
-_SWAP_UNDER_WAY = ("looking", "downloading", "replacing", "waiting", "retry")
+# Swap steps not over, and those of them that have sent a download.
+_SWAP_NOT_OVER = ("looking", "downloading", "replacing", "waiting", "retry")
+_SWAP_SENT = ("downloading", "replacing")
+# The engine grab states a download is over in.
+_GRAB_OVER = ("imported", "failed", "cancelled")
+# How many swaps a refusal names before it counts the rest.
+_NAMED = 3
+# A swap's reason once the engine's download for it is let go, as the swaps word a retry.
+_NOT_FOLLOWED = "The download didn’t finish. mediaman tries again every day."
 _TITLE_KIND = {"radarr": "movie", "sonarr": "series"}
 _FILE_KIND = {"radarr": "moviefile", "sonarr": "episodefile"}
 
@@ -63,23 +91,37 @@ class Rekeyed:
 def problems(conn: sqlite3.Connection) -> list[str]:
     """Why the rows cannot be carried over now, in plain words; empty when they can."""
     found = []
-    marks = ", ".join("?" for _ in _SWAP_UNDER_WAY)
-    swaps = conn.execute(
-        f"SELECT COUNT(*) FROM title_swaps WHERE step IN ({marks})", _SWAP_UNDER_WAY
-    ).fetchone()[0]
-    if swaps:
-        found.append(f"{swaps} swaps for another copy are under way; let them finish first")
-    marking = conn.execute(
-        "SELECT COUNT(*) FROM title_swap_marks WHERE mark_pending = 1"
-    ).fetchone()[0]
-    if marking:
-        found.append(f"{marking} swapped titles are still to be marked in Sonarr or Radarr")
-    asked = conn.execute("SELECT COUNT(*) FROM language_copies WHERE state = 'asked'").fetchone()[0]
-    if asked:
-        found.append(f"{asked} copies in another language are still on their way")
+    names = _holding(conn)
+    if names:
+        shown = ", ".join(names[:_NAMED]) + (
+            f" and {len(names) - _NAMED} more" if len(names) > _NAMED else ""
+        )
+        found.append(
+            f"{len(names)} swaps for another copy hold a download through Radarr or Sonarr, or"
+            f" the old file ({shown}); set MEDIAMAN_ENGINE to shadow until they finish, then"
+            " switch it on again"
+        )
     if conn.execute("SELECT 1 FROM arr_id_map LIMIT 1").fetchone() is None and _has_rows(conn):
         found.append("the move from Sonarr and Radarr has not run, so there is nothing to key by")
     return found
+
+
+_HOLDING = (
+    f"step IN ({', '.join('?' * len(_SWAP_NOT_OVER))}) AND (step IN"
+    f" ({', '.join('?' * len(_SWAP_SENT))}) OR download_id IS NOT NULL OR safety_link IS NOT NULL)"
+)
+
+
+def _holding(conn: sqlite3.Connection) -> list[str]:
+    """The names of the swaps holding a download sent, or the old file by a safety link,
+    which a change of keys would lose track of."""
+    return [
+        row[0]
+        for row in conn.execute(
+            f"SELECT name FROM title_swaps WHERE {_HOLDING} ORDER BY name",
+            (*_SWAP_NOT_OVER, *_SWAP_SENT),
+        )
+    ]
 
 
 def rekey(conn: sqlite3.Connection, *, now: str) -> Rekeyed:
@@ -112,6 +154,144 @@ def rekey(conn: sqlite3.Connection, *, now: str) -> Rekeyed:
     return done
 
 
+@dataclass
+class Unkeyed:
+    """What ``undo_rekey`` did: *not_rekeyed* when the rows were never carried over, so
+    none was changed; else each table's row count, and each engine id the map lacked.
+    *switch_cleared* when the engine no longer counts as ever switched on, so the library
+    may be refreshed from the arrs again. *retried* names the swaps the engine was
+    downloading for, put back to be tried again; *downloads* names each of their engine
+    downloads still going, as ``swap: release (download client job id)``."""
+
+    not_rekeyed: bool = False
+    rows: dict[str, int] = field(default_factory=dict)
+    unmatched: list[str] = field(default_factory=list)
+    switch_cleared: bool = False
+    retried: list[str] = field(default_factory=list)
+    downloads: list[str] = field(default_factory=list)
+
+
+ENGINE_ON = "the engine is switched on; set MEDIAMAN_ENGINE to shadow or off and restart first"
+
+
+def undo_rekey(conn: sqlite3.Connection, *, refuse_on: bool = True) -> Unkeyed:
+    """Turn the rows ``rekey`` carried over back to arr ids, clear its mark and the note
+    that the engine was switched on; see the module note. Commits on its own: call with no
+    transaction open. *refuse_on* False is for a dry run on a copy of the database.
+
+    Raises:
+        RekeyRefused, changing nothing: *refuse_on* and the engine is switched on, which
+            would read the rows by engine ids meanwhile and carry them over again at its
+            next start.
+    """
+    done = Unkeyed()
+    if refuse_on and engine_mode() == "on":
+        raise RekeyRefused([ENGINE_ON])
+    with own_transaction(conn):
+        done.switch_cleared = (
+            conn.execute("DELETE FROM engine_meta WHERE key = ?", (SWITCHED_ON_KEY,)).rowcount > 0
+        )
+        if not _finished(conn):
+            done.not_rekeyed = True
+            return done
+        done.retried = _holding(conn)
+        done.downloads = _engine_downloads(conn)
+        conn.execute(
+            "UPDATE title_swaps SET step = 'retry', reason = ?, release = NULL,"
+            f" download_id = NULL, grabbed_at = NULL, command_id = NULL WHERE {_HOLDING}",
+            (_NOT_FOLLOWED, *_SWAP_NOT_OVER, *_SWAP_SENT),
+        )
+        done.rows["language_copies"] = _unkey_language_copies(conn, done.unmatched)
+        done.rows["title_swaps"] = _unkey_title_swaps(conn, done.unmatched)
+        conn.execute("DELETE FROM engine_meta WHERE key = ?", (REKEYED_KEY,))
+    return done
+
+
+def _engine_downloads(conn: sqlite3.Connection) -> list[str]:
+    """The engine downloads still going for the swaps that hold one, each as ``swap:
+    release``, with the download client's job id where it has one."""
+    return [
+        f"{name}: {release}" + (f" (download client job {job})" if job else "")
+        for name, release, job in conn.execute(
+            "SELECT s.name, g.release_title, g.client_job_id"
+            f" FROM (SELECT name, download_id FROM title_swaps WHERE {_HOLDING}) s"
+            " JOIN engine_grabs g ON g.tracking_id = s.download_id"
+            f" WHERE g.state NOT IN ({', '.join('?' * len(_GRAB_OVER))}) ORDER BY s.name, g.id",
+            (*_SWAP_NOT_OVER, *_SWAP_SENT, *_GRAB_OVER),
+        )
+    ]
+
+
+def _arr_id(
+    conn: sqlite3.Connection,
+    service: str,
+    arr_kind: str,
+    engine: int | None,
+    where: str,
+    unmatched: list[str] | None,
+) -> int | None:
+    """The arr id of an engine id, as the map gives it: one only, else negated and noted
+    (in *unmatched*, unless it is None)."""
+    if engine is None:
+        return None
+    if engine < 0:
+        return -engine
+    rows = conn.execute(
+        "SELECT arr_id FROM arr_id_map WHERE service = ? AND arr_kind = ? AND engine_id = ?",
+        (service, arr_kind, engine),
+    ).fetchall()
+    if len(rows) == 1:
+        return int(rows[0][0])
+    if unmatched is not None:
+        unmatched.append(f"{where}={engine}")
+    return -engine
+
+
+def _unkey_language_copies(conn: sqlite3.Connection, unmatched: list[str]) -> int:
+    rows = conn.execute(
+        "SELECT id, service, arr_id, episode_id FROM language_copies ORDER BY id"
+    ).fetchall()
+    for row in rows:
+        service, where = row["service"], f"language_copies {row['id']}"
+        arr_id = _arr_id(
+            conn, service, _TITLE_KIND[service], row["arr_id"], f"{where} arr_id", unmatched
+        )
+        episode = _arr_id(conn, "sonarr", "episode", row["episode_id"], f"{where} episode_id",
+                          unmatched)  # fmt: skip
+        conn.execute(
+            "UPDATE language_copies SET arr_id = ?, episode_id = ? WHERE id = ?",
+            (arr_id, episode, row["id"]),
+        )
+    return len(rows)
+
+
+def _unkey_title_swaps(conn: sqlite3.Connection, unmatched: list[str]) -> int:
+    rows = conn.execute(
+        "SELECT rating_key, service, arr_id, episode_id, episode_ids, old_file_id"
+        " FROM title_swaps ORDER BY rating_key"
+    ).fetchall()
+    for row in rows:
+        service, where = row["service"], f"title_swaps {row['rating_key']}"
+        arr_id = _arr_id(
+            conn, service, _TITLE_KIND[service], row["arr_id"], f"{where} arr_id", unmatched
+        )
+        episode = _arr_id(conn, "sonarr", "episode", row["episode_id"], f"{where} episode_id",
+                          unmatched)  # fmt: skip
+        episodes = [
+            _arr_id(conn, "sonarr", "episode", int(i), f"{where} episode_ids", unmatched)
+            for i in str(row["episode_ids"] or "").split(",")
+            if i.strip()
+        ]
+        # As when carried over, a replaced file long gone is not a miss.
+        old_file = _arr_id(conn, service, _FILE_KIND[service], row["old_file_id"], where, None)
+        conn.execute(
+            "UPDATE title_swaps SET arr_id = ?, episode_id = ?, episode_ids = ?, old_file_id = ?"
+            " WHERE rating_key = ?",
+            (arr_id, episode, ",".join(str(i) for i in episodes), old_file, row["rating_key"]),
+        )
+    return len(rows)
+
+
 def _finished(conn: sqlite3.Connection) -> bool:
     return (
         conn.execute("SELECT 1 FROM engine_meta WHERE key = ?", (REKEYED_KEY,)).fetchone()
@@ -134,8 +314,11 @@ def _mapped(
     where: str,
     unmatched: list[str],
 ) -> int | None:
-    if arr_id is None or arr_id < 0:
-        return arr_id
+    """The engine id of an arr id, as the map gives it, else negated and noted."""
+    if arr_id is None:
+        return None
+    if arr_id < 0:
+        return -arr_id
     engine = id_map.engine_id(conn, service, arr_kind, arr_id)
     if engine is None:
         unmatched.append(f"{where}={arr_id}")

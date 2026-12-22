@@ -24,6 +24,8 @@ class PosterArrIds:
     media_type: str
     radarr_id: int | None
     sonarr_id: int | None
+    tmdb_id: int | None = None
+    tvdb_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -43,7 +45,8 @@ class StoredPlexCredentials:
 
 def fetch_arr_ids(conn: sqlite3.Connection, rating_key: str) -> PosterArrIds | None:
     row = conn.execute(
-        "SELECT title, media_type, radarr_id, sonarr_id FROM media_items WHERE id = ?",
+        "SELECT title, media_type, radarr_id, sonarr_id, tmdb_id, tvdb_id "
+        "FROM media_items WHERE id = ?",
         (rating_key,),
     ).fetchone()
     if row is None:
@@ -53,6 +56,8 @@ def fetch_arr_ids(conn: sqlite3.Connection, rating_key: str) -> PosterArrIds | N
         media_type=row["media_type"] or "movie",
         radarr_id=row["radarr_id"],
         sonarr_id=row["sonarr_id"],
+        tmdb_id=row["tmdb_id"],
+        tvdb_id=row["tvdb_id"],
     )
 
 

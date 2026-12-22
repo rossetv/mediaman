@@ -137,6 +137,13 @@ def test_the_import_check_sends_only_the_apps_typed_and_trims_them(out: dict[str
     assert fill["noKey"]["body"] == {}
 
 
+def test_a_folder_map_typed_is_sent_with_the_apps_trimmed(out: dict[str, Any]) -> None:
+    assert out["fill"]["mapped"]["body"] == {
+        "sonarr": {"url": "http://s", "key": "a"},
+        "root_map": "/tv=/media/tv\n/films=/media/films",
+    }
+
+
 def test_only_the_root_folders_mediaman_cannot_see_are_listed_as_missing(
     out: dict[str, Any],
 ) -> None:

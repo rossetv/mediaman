@@ -113,7 +113,7 @@ def test_text_stays_readable_and_phone_inputs_do_not_trigger_zoom():
     for selector, sheet, narrow in (
         (".inp", "_forms.css", "(max-width: 639.98px)"),
         (".setg-pg .inp", "_settings_pg.css", "(max-width: 639.98px)"),
-        (".login-field input", "_login.css", "(max-width: 640px)"),
+        (".login-field :is(input, textarea)", "_login.css", "(max-width: 640px)"),
     ):
         for phone in (narrow, "(pointer: coarse)"):
             assert px(style(selector, sheet, phone)["font-size"]) >= 16, (selector, phone)

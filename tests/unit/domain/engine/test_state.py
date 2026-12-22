@@ -328,6 +328,7 @@ _WRITES = {
     "begin_import_step": lambda c: state.begin_import_step(c, 1, "/dl/a", NOW),
     "advance_import_step": lambda c: state.advance_import_step(c, 1, "transferring", NOW),
     "add_blocklist": lambda c: state.add_blocklist(c, "tv", 1, "r", NOW),
+    "remove_blocklist": lambda c: state.remove_blocklist(c, "tv", 1),
     "record_failure": lambda c: state.record_failure(c, "tv", 1, NOW),
     "reset_attempts": lambda c: state.reset_attempts(c, "tv", 1, NOW),
     "plan_scan": lambda c: state.plan_scan(c, "1", "/tv", NOW),
@@ -337,7 +338,7 @@ _WRITES = {
 
 
 def test_every_write_of_the_state_store_is_guarded():
-    readers = {"get_grab", "grab_units", "is_blocklisted", "own_transaction"}
+    readers = {"get_grab", "grab_units", "is_blocklisted", "blocklist_of", "own_transaction"}
     public = {
         name
         for name, value in vars(state).items()

@@ -50,6 +50,11 @@
           {{ src_field("src-radarr-url", "Radarr address", false, "http://192.168.1.20:7878") }}
           {{ src_field("src-radarr-key", "Radarr API key", true) }}
         </fieldset>
+        <div class="login-field su-src-map">
+          <label for="src-root-map">Folder map <span class="su-opt">optional</span></label>
+          <div class="login-box"><textarea class="inp" id="src-root-map" rows="2" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="/tv=/media/tv"></textarea></div>
+          <p class="su-hint">Only if Sonarr or Radarr see your library under other folders than mediaman does. One per line: the folder as they see it, then = and the folder as mediaman sees it.</p>
+        </div>
         <div class="login-field su-src-tmdb" id="src-tmdb">
           <label for="src-tmdb-token">TMDB Read Token <span class="su-opt">optional</span></label>
           <div class="login-box"><div class="pwd-box"><input class="inp pwd-inp" id="src-tmdb-token" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="eyJhbGci…"><button type="button" class="pwd-eye" aria-pressed="false" aria-label="Show TMDB Read Token" aria-controls="src-tmdb-token" title="Show"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="lid" d="M2.800 12C5.100 7.900 8.300 5.800 12 5.800s6.900 2.100 9.200 6.200c-2.300 4.100-5.500 6.200-9.200 6.200S5.100 16.100 2.800 12Z"/><circle class="ball" cx="12" cy="12" r="2.800"/><path class="cut" pathLength="1" d="M5 5 19 19"/><path class="slash" pathLength="1" d="M5 5 19 19"/></svg></button></div></div>

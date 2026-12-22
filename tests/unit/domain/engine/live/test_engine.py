@@ -21,6 +21,7 @@ from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
+from mediaman.domain.engine.migrate import rekey
 
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
 FILM = TitleKey("movie", 501)
@@ -64,6 +65,8 @@ def shadow(conn):
         lambda e: e.resume("ref-1"),
         lambda e: e.forget_files(FILM),
         lambda e: e.set_overrides(FILM, Overrides(refused_terms=("cam",))),
+        lambda e: e.set_episodes_wanted(TitleKey("tv", 601), frozenset(), True),
+        lambda e: e.unblock(FILM),
     ],
     ids=[
         "add_title",
@@ -75,6 +78,8 @@ def shadow(conn):
         "resume",
         "forget_files",
         "set_overrides",
+        "set_episodes_wanted",
+        "unblock",
     ],
 )
 def test_a_shadow_engine_refuses_each_change_and_changes_nothing(shadow, conn, change):
@@ -453,3 +458,26 @@ def test_a_client_that_hangs_holds_one_probe_however_often_health_is_asked(conn,
         assert all(CLIENT_NOT_ANSWERING in a for a in answers)
     finally:
         release.set()
+
+
+def test_health_names_why_the_rows_kept_by_arr_ids_are_not_yet_moved(conn):
+    conn.execute(
+        "INSERT INTO admin_users (username, password_hash, created_at) VALUES ('admin', 'x', ?)",
+        (NOW.isoformat(),),
+    )
+    conn.execute(
+        "INSERT INTO title_swaps (rating_key, username, name, media_id, service, arr_id, step,"
+        " download_id, pressed_at, updated_at) VALUES ('rk-1', 'admin', 'Example Film', 'm',"
+        " 'radarr', 4, 'downloading', 'D1', ?, ?)",
+        (NOW.isoformat(), NOW.isoformat()),
+    )
+    conn.commit()
+    engine = _on(conn, _Client())
+    assert any("Example Film" in p for p in engine.health().problems)
+
+    conn.execute(
+        "INSERT INTO engine_meta (key, value) VALUES (?, ?)", (rekey.REKEYED_KEY, NOW.isoformat())
+    )
+    conn.commit()
+
+    assert not any("Sonarr and Radarr" in p for p in engine.health().problems)
