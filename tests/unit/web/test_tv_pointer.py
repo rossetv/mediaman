@@ -34,6 +34,16 @@ def test_pointer_mode_comes_with_a_real_move_and_goes_at_an_arrow_key() -> None:
     assert out["again"] == {"on": True, "focused": "h3"} and out["errors"] == []
 
 
+def test_over_a_film_a_pointer_hides_until_it_really_moves_then_after_a_rest_or_at_an_arrow() -> (
+    None
+):
+    out = _run("film")
+    assert out["app"] is False
+    assert (out["rests"], out["untouched"]) == (True, True)
+    assert (out["moved"], out["soon"], out["left"]) == (False, False, True)
+    assert (out["again"], out["keyed"], out["errors"]) == (False, True, [])
+
+
 def test_back_shows_to_a_pointer_only_above_the_first_level_and_a_click_on_it_goes_back() -> None:
     out = _run("back")
     assert out["home"] == "tva-bar is-root"

@@ -14,6 +14,8 @@ const STAGE = template('tv.html').match(/<main id="s">(.*?)<\/main>/s)[1]
 // The TV app's own markup, as tv.html has it, and its files in the order the page's bundle joins them.
 const APP_MARKUP = template('tv.html').match(/<div id="tva".*?(?=\n\s*<script)/s)[0]
   .replace(/\{% include "([^"]+)" %\}/g, (all, name) => template(name)).replace(/\{#.*?#\}/gs, '');
+// The classes the page's root opens with.
+const ROOT_CLASS = (template('tv.html').match(/<html[^>]* class="([^"]*)"/) || ['', ''])[1];
 const APP_FILES = fs.readFileSync(path.join(WEB, '../bundles.py'), 'utf8').match(/js\/tv\/[\w-]+\.js/g);
 const { parse, appDocument } = require('./tv_dom');
 
@@ -130,6 +132,7 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
   const reloads = [];
   const appDoc = app ? appDocument((e) => document.onclick && document.onclick(e)) : null;
   if (appDoc) parse(appDoc, APP_MARKUP, appDoc.body);
+  if (appDoc) appDoc.documentElement.className = ROOT_CLASS;
   // What is drawn on the page is found by its id while it is drawn.
   const document = {
     body, createElement: (tag) => (appDoc ? appDoc.createElement(tag) : element()), on: {}, opts: {},
@@ -251,8 +254,8 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
     parsed() { (document.on.DOMContentLoaded || []).forEach((fn) => fn({})); },
     appDoc, hist, errors, win: ctx, press, fireWin,
     // A pointer's move over a node, at x, y.
-    hover(node, x, y = 0) {
-      const e = { target: node, clientX: x, clientY: y };
+    hover(node, x, y = 0, more = {}) {
+      const e = { target: node, clientX: x, clientY: y, ...more };
       (document.on.mousemove || []).forEach((fn) => fn(e));
       document.onmousemove(e);
     },
@@ -5847,6 +5850,37 @@ const POINTER = {
     const drifted = { on: pointing(t), focused: t.focused() };
     t.hover(node('h3'), 430, 500);
     return { first, moved, keyed, drifted, again: { on: pointing(t), focused: t.focused() }, errors: t.errors };
+  },
+  // A film a phone started plays under a pointer at rest mid-screen; then it moves, is left, and a key is pressed.
+  async film() {
+    const t = await opened();
+    const body = t.appDoc.body, hides = () => t.appDoc.documentElement.classList.contains('tv-still');
+    const move = (x, y, bars = 100) => t.hover(body, x, y, { screenX: x, screenY: y + bars });
+    move(900, 500);
+    t.now = film();
+    await t.step(1100);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(1000);
+    const out = { app: t.up(), rests: hides() };
+    // The browser tells of a move as something new lies under it, and as its bars go for full screen.
+    move(900, 500);
+    move(900, 600, 0);
+    out.untouched = hides();
+    // Small steps add up to a move, though the browser tells of its place again between them.
+    move(912, 600, 0);
+    move(912, 600, 0);
+    move(924, 600, 0);
+    out.moved = hides();
+    await t.step(2900);
+    out.soon = hides();
+    await t.step(200);
+    out.left = hides();
+    move(1000, 600, 0);
+    out.again = hides();
+    t.key(RIGHT);
+    out.keyed = hides();
+    return { ...out, errors: t.errors };
   },
   // Back is hidden from a pointer on the first level, where it would ask to leave; a click on it goes back.
   async back() {
