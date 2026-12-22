@@ -373,8 +373,7 @@ def _engine_show(
         answer = add_to_engine_show(
             conn,
             engine,
-            tmdb_id=tmdb_id,
-            tvdb_id=tracked.tvdb_id,
+            tracked=tracked,
             title=title,
             numbers=picks.search_seasons or (),
             actor=actor,

@@ -15,6 +15,7 @@ from mediaman.domain.engine.api import (
     Engine,
     EngineUnavailable,
     SeasonState,
+    Title,
     TitleKey,
     UnknownTitle,
 )
@@ -76,8 +77,7 @@ def add_to_engine_show(
     conn: sqlite3.Connection,
     engine: Engine,
     *,
-    tmdb_id: int,
-    tvdb_id: int | None,
+    tracked: Title,
     title: str,
     numbers: Sequence[int],
     actor: str,
@@ -89,12 +89,13 @@ def add_to_engine_show(
     same request can be sent twice. A season evicted is wanted again. Each season is recorded as
     it is added. Raises ``UnknownTitle`` for a show the engine does not track, and
     ``EngineUnavailable`` when it cannot be asked at all."""
-    key = TitleKey("tv", tmdb_id)
+    key = tracked.key
     found = engine.states([key]).get(key)
     if found is None:
         raise UnknownTitle(f"the engine does not track {key}")
     seasons = {s.number: s for s in found.seasons}
-    show = ShowIds(tmdb_id, tvdb_id, title)
+    # A deletion without ids is found by the engine's name; the request's is the browser's.
+    show = ShowIds(key.tmdb_id, tracked.tvdb_id, tracked.name)
     is_admin = get_user_role(conn, actor) == "admin"
     results: dict[int, Result] = {}
     answering = recording = True
