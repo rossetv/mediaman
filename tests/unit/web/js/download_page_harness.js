@@ -158,6 +158,24 @@ const SCENARIOS = {
     }
     return out;
   },
+  // setup lacks something: the link's answer says so, taken or refused
+  async setup() {
+    const SAID = 'It can’t be searched for yet: an admin has to finish setting up downloads.';
+    const out = {};
+    const taken = page();
+    taken.answer = () => Promise.resolve({ ok: true, setup: SAID, message: "Added 'Film'. " + SAID, service: 'radarr', tmdb_id: 1, poll_token: 'p' });
+    taken.start();
+    await press(taken);
+    out.taken = { ...seen(taken), polls: taken.asked };
+    for (const [name, status, more] of [['refused', 503, {}], ['waiting', 409, { poll_token: 'p', download_state: 'queued' }]]) {
+      const p = page();
+      p.start();
+      p.refuse(status, { setup: SAID, message: SAID, ...more });
+      await press(p);
+      out[name] = { ...seen(p), polls: p.asked };
+    }
+    return out;
+  },
   async retry() {
     const p = page();
     const good = p.answer;

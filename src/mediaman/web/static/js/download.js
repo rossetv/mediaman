@@ -99,6 +99,7 @@
     btn.focus();
 
     MM.api.post('/download/' + _token).then(function(data) {
+      if (data.setup) { fail('refused', 'Asked for.', data.setup); return; }
       _service = data.service;
       _tmdbId = data.tmdb_id;
       showOnItsWay(data.poll_token, false, _notifyByEmail);
@@ -332,6 +333,7 @@
   function showRefusal(err) {
     var told = err.data || {};
     var status = err.status || 0;
+    if (told.setup) { fail('refused', told.poll_token ? 'Asked for.' : '', told.setup); return; }
     if (status === 409 && told.poll_token) {
       if (told.download_state === 'queued') showOnItsWay(told.poll_token, true, told.notify_by_email === true);
       else show(part(told.download_state === 'in_library' ? 'in-library' : 'tracked'));

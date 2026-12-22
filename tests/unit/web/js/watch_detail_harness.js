@@ -1925,6 +1925,23 @@ const scenarios = {
     return { err, posts: p.posts.length, events: p.events };
   },
 
+  // Setup lacks something: the server's sentence, whether it took the ask or refused it.
+  async downloadSetup() {
+    const SAID = 'It can’t be searched for yet: an admin has to finish setting up downloads.';
+    const refused = new APIError(503, 'unavailable', SAID);
+    refused.data.setup = SAID;
+    const run = async (answer) => {
+      const p = load({ routes: { '/api/watch/title/tmdb-movie-77': MOVIE_DL }, posted: { '/api/search/download': answer } });
+      p.run();
+      await openCard(p, 'tmdb-movie-77');
+      click(p.doc, p.q('[data-ttl-act="primary"]'));
+      await settle();
+      return { under: p.text('[data-ttl-part="under"]'), toasts: p.toasts.map((t) => t.message), events: p.events,
+        viewer: p.ctx.MMWatch.core.viewerRefusal(refused) };
+    };
+    return { taken: await run(() => Promise.resolve({ ok: true, setup: SAID, message: 'Asked for Meridian. ' + SAID })), refused: await run(refused) };
+  },
+
   // Radarr refused the request itself: the reason, with no Try again, as pressing again would be refused again.
   async downloadRefused() {
     const refused = new APIError(502, 'arr_failed', "Radarr didn't take it.");

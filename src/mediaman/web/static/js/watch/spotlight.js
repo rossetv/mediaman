@@ -159,14 +159,15 @@
       if (!url) return;
       sending = true;
       b.setAttribute('aria-busy', 'true');
-      MM.api.post(url, seasonsOf(data, req.body)).then(function () {
+      MM.api.post(url, seasonsOf(data, req.body)).then(function (r) {
+        if (r && r.setup) { core.toast(r.setup, { variant: 'info' }); return; }
         core.toast(item.title + ' is queued.', { variant: 'success' });
         settled('Queued', 'i-clock');
         document.dispatchEvent(new CustomEvent('mm:title-changed', {
           detail: { ref: item.pick_ref, download_state: 'queued', download_pct: null, title: item.title, kind: item.kind, year: item.year }
         }));
       }, function (err) {
-        if (err && err.status === 409) {
+        if (err && err.status === 409 && !(err.data && err.data.setup)) {
           settled('Queued', 'i-clock');
           core.toast(MM.api.messageOf(err, item.title + ' has already been added.'), { variant: 'info' });
           return;

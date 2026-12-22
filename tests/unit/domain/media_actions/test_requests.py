@@ -147,8 +147,9 @@ def test_with_no_indexer_a_viewer_is_told_an_admin_has_to_finish_setting_up(conn
     conn.commit()
     viewer = _add(conn, user="guest")
     admin = _show(conn)
-    assert viewer.ok and "until an admin has finished setting up" in viewer.message
-    assert admin.message == "Asked for Salt Road"
+    assert viewer.ok and viewer.extra["setup"] in viewer.message
+    assert "an admin has to finish setting up" in viewer.extra["setup"]
+    assert "no indexer is set up (Settings > Indexers)" in admin.extra["setup"]
 
 
 def test_with_no_tmdb_key_a_viewer_is_not_told_downloads_are_unavailable(
@@ -162,10 +163,10 @@ def test_with_no_tmdb_key_a_viewer_is_not_told_downloads_are_unavailable(
 
     monkeypatch.setattr(fake, "add_title", refuse)
     result = _add(conn, user="guest")
-    assert (
-        result.message
-        == "An admin has to finish setting up downloads before this can be asked for."
-    )
+    assert "an admin has to finish setting up" in result.message
+    assert result.extra["setup"] == result.message
+    admin = _add(conn, limited=False)
+    assert "no TMDB key is saved (Settings > Integrations)" in admin.message
 
 
 def test_a_film_the_engine_already_wants_is_already_there(conn, users, fake):
@@ -472,3 +473,31 @@ def test_a_note_that_cannot_be_written_takes_the_whole_record_with_it(conn, user
     assert _add(conn).ok
     assert not conn.in_transaction
     assert conn.execute("SELECT COUNT(*) FROM download_notifications").fetchone()[0] == 0
+
+
+def _drop_the_indexer(conn):
+    conn.execute("DELETE FROM engine_indexers")
+    conn.commit()
+
+
+@pytest.mark.parametrize("seasons", [[3], [1, 3]])
+def test_seasons_added_while_nothing_can_search_say_so(conn, users, fake, seasons):
+    fake.add_title(SHOW, frozenset({1}))
+    _drop_the_indexer(conn)
+    result = _show(conn, SeasonPicks(search_seasons=seasons), user="guest")
+    assert result.ok and result.extra["setup"] in result.message
+
+
+def test_a_title_already_waiting_says_why_it_still_waits(conn, users, fake):
+    fake.add_title(FILM)
+    _drop_the_indexer(conn)
+    result = _add(conn, user="guest")
+    assert (result.status, result.extra["setup"] in result.message) == (409, True)
+
+
+def test_a_bring_back_says_why_it_cannot_be_searched_for(conn, users, fake):
+    fake.add_title(FILM)
+    fake.forget_files(FILM)
+    _drop_the_indexer(conn)
+    result = _again(conn, tmdb_id=FILM.tmdb_id)
+    assert result.ok and result.setup is not None and result.setup in result.message

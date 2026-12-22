@@ -1133,6 +1133,7 @@
         : down ? (down === 1 ? '1 service is not answering' : down + ' services are not answering')
         : !known.length || known.indexOf('unknown') !== -1 ? neutral
         : known.indexOf('ok') === -1 ? 'No services are set up yet'
+        : !missing ? neutral
         : missing.length ? 'Downloads aren’t set up yet'
         : 'Everything is connected';
       settings.textContent = text;
@@ -1145,7 +1146,10 @@
       if (!settings) return;
       MM.api.get('/api/setup/state').then(function (state) {
         if (me === asked) saySettings((state.progress && state.progress.missing) || []);
-      }, function () { /* It keeps what it says. */ });
+      }, function () {
+        // Setup unknown: a service that fails is still said, and nothing is said to be connected.
+        if (me === asked) saySettings(null);
+      });
     };
   }
 

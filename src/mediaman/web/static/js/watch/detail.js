@@ -3637,6 +3637,7 @@
     drawSeasons();
     MM.api.post(url, Object.assign({}, req.body, { search_seasons: numbers })).then(function (r) {
       var ok = r || {};
+      if (ok.setup) back = false;
       tookSeasons(c, numbers, ok.seasons, back ? queuedAgain(d.title || c.title, d) : ok.message || plural(numbers.length, 'season', 'seasons') + ' asked for.', true, false, back);
     }, function (err) {
       if (err && err.data && err.data.duplicate) {
@@ -3867,6 +3868,7 @@
     redrawActions(ref);
     MM.api.post(url, payload).then(function (r) {
       k.busy = false;
+      if (r && r.setup) { saidSetup(c, ref, k, ticked, r); return; }
       k.state = 'queued';
       k.pct = null;
       k.sentAt = Date.now();
@@ -3891,6 +3893,7 @@
       }
     }).catch(function (err) {
       var each = err && err.data && err.data.seasons;
+      if (!each && err && err.data && err.data.setup) { saidSetup(c, ref, k, ticked, err.data); return; }
       if (each) {
         // The show is there, and each season has its own answer.
         k.busy = false;
@@ -3929,6 +3932,19 @@
       redrawActions(ref);
       if (c === cur && isOpen) reveal(root.querySelector('[data-ttl-part="under"] .ttl__error'));
     });
+  }
+
+  /* Setup keeps it from being searched for: the server's sentence, and nothing said to be queued. */
+  function saidSetup(c, ref, k, ticked, r) {
+    if (r.seasons) {
+      k.tracked = true;
+      redrawActions(ref);
+      tookSeasons(c, ticked, r.seasons, r.message, true, false, false);
+      return;
+    }
+    k.error = r.setup;
+    k.errorFinal = true;
+    redrawActions(ref);
   }
 
   /* Whether an accepted download of a pick will be emailed to this person is

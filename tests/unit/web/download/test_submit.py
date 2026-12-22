@@ -74,7 +74,7 @@ def test_a_link_pressed_before_setup_is_finished_does_not_promise_a_download(
     app_factory, conn, secret_key
 ):
     data = _post(app_factory, conn, _make_token(secret_key)).json()
-    assert "until an admin has finished setting up" in data["message"]
+    assert data["setup"] in data["message"] and "starting shortly" not in data["message"]
 
 
 def test_a_film_link_asks_for_it_and_answers_with_a_poll_token(
@@ -240,3 +240,10 @@ def test_a_link_pressed_too_often_is_refused_with_a_wait(app_factory, conn):
         client.post("/download/this-is-garbage")
     refused = client.post("/download/this-is-garbage")
     assert (refused.status_code, refused.headers["Retry-After"]) == (429, "60")
+
+
+def test_a_link_for_a_film_already_waiting_says_why_it_still_waits(app_factory, conn, secret_key):
+    current.engine().add_title(FILM)
+    resp = _post(app_factory, conn, _make_token(secret_key))
+    assert resp.status_code == 409
+    assert resp.json()["setup"] in resp.json()["message"]

@@ -509,3 +509,12 @@ def test_a_download_somebody_stopped_is_said_so_and_followed_no_more() -> None:
 
     assert "The download was stopped." in seen["words"] and seen["alert"]
     assert seen["buttons"] == ["Reload this page"] and not seen["polling"]
+
+
+def test_while_setup_lacks_something_the_link_says_so_and_promises_nothing() -> None:
+    out = _run("setup", notify_by_email=True)
+    for case in ("taken", "refused", "waiting"):
+        words = out[case]["words"]
+        assert "searched for yet" in words, case
+        assert "carries on" not in words and "Try again" not in words, case
+        assert "Looking for a copy" not in words and out[case]["polls"] == [], case

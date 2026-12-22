@@ -234,3 +234,10 @@ def test_the_last_page_names_what_is_missing_and_never_says_all_is_connected(
     assert "Everything" not in lede["gaps"]["text"]
     assert "indexer" in lede["gaps"]["text"] and "TMDB" in lede["gaps"]["text"]
     assert lede["clientSetUpSince"]["text"] == lede["fine"]["text"] == "Everything is connected."
+
+
+def test_the_last_page_says_a_client_is_switched_off_and_not_that_none_is_set_up(
+    out: dict[str, Any],
+) -> None:
+    text = out["doneLede"]["switchedOff"]["text"]
+    assert "switched off" in text and "no download client" not in text

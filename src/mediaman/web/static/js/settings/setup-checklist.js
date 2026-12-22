@@ -41,6 +41,7 @@
   /* No step of setup asks for these: each has a row only while it is missing. */
   var GAPS = {
     indexer: ['Indexer', 'Nothing can be found to download until one is added.', '#setg-indexers', 'i-magnifying-glass'],
+    indexer_off: ['Indexer', 'No indexer is switched on, so nothing can be found to download.', '#setg-indexers', 'i-magnifying-glass'],
     tmdb: ['TMDB key', 'No new film or show can be added until one is saved.', '#setg-integrations', 'i-film']
   };
 

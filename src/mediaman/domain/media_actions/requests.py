@@ -13,7 +13,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
@@ -25,8 +25,10 @@ from mediaman.domain.engine.api import (
     Added,
     AddOutcome,
     Engine,
+    EngineError,
     EngineUnavailable,
     TitleKey,
+    TitleStatus,
     UnknownTitle,
 )
 from mediaman.domain.library import catalog as watch_catalog
@@ -37,7 +39,7 @@ from mediaman.domain.media_actions.seasons import (
     add_to_engine_show,
     no_season,
 )
-from mediaman.domain.setup.progress import download_gaps
+from mediaman.domain.setup.progress import setup_note
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.shared.audit import log_audit
 from mediaman.shared.time import now_utc
@@ -115,19 +117,16 @@ class Result:
     message: str
     status: int = 200
     error: str | None = None
+    #: Why it cannot be searched for yet, for the page to show in place of its own words.
+    setup: str | None = None
 
 
-def unsearchable_note(conn: sqlite3.Connection, role: str | None) -> str:
-    """What to add to a request accepted from anyone but an admin while nothing can search for
-    it, else nothing."""
-    if role == "admin" or not {"indexer", "client"} & set(download_gaps(conn)):
-        return ""
-    return ". It can’t be searched for until an admin has finished setting up downloads."
+def with_note(message: str, note: str) -> str:
+    return f"{message.rstrip('.')}. {note}"
 
 
-def _added(conn: sqlite3.Connection, title: str, actor: str) -> AddResult:
-    note = unsearchable_note(conn, get_user_role(conn, actor))
-    return AddResult("added", f"Asked for {title}{note}", ok=True)
+def _added(title: str) -> AddResult:
+    return AddResult("added", f"Asked for {title}", ok=True)
 
 
 def _no(outcome: Outcome, reason: str, message: str, status: int, **extra: object) -> AddResult:
@@ -254,20 +253,29 @@ def _from_seasons(
     return AddResult(outcome, answer.message, ok=True, extra=answer.extra)
 
 
+def refusal_setup(conn: sqlite3.Connection, role: str | None, exc: EngineUnavailable) -> str | None:
+    """The setup sentence where unfinished setup is why the engine refused, else None."""
+    if str(exc) in (current.STARTING, current.DOWNLOADS_OFF):
+        return None
+    return setup_note(conn, role, refused=True)
+
+
 def engine_refusal(conn: sqlite3.Connection, role: str | None, exc: EngineUnavailable) -> str:
     """What a person is told while the engine cannot be asked: that it is starting or that
     downloads are switched off, or that setup is unfinished; anything else it said, to an admin
     only."""
+    if note := refusal_setup(conn, role, exc):
+        return note
     said = str(exc)
     if said in (current.STARTING, current.DOWNLOADS_OFF) or role == "admin":
         return said
-    if "tmdb" in download_gaps(conn):
-        return "An admin has to finish setting up downloads before this can be asked for."
     return "Downloads aren’t answering right now."
 
 
 def _engine_unavailable(conn: sqlite3.Connection, role: str, exc: EngineUnavailable) -> AddResult:
-    return _no("refused", "unanswered", engine_refusal(conn, role, exc), 503)
+    note = refusal_setup(conn, role, exc)
+    extra = {"setup": note} if note else {}
+    return _no("refused", "unanswered", engine_refusal(conn, role, exc), 503, **extra)
 
 
 def add_show_to_engine(
@@ -364,7 +372,7 @@ def _engine_movie(
         # Pressing Download on a film left unwanted wants it again.
         engine.set_wanted(key, True)
     _record_engine_add(conn, title, "movie", tmdb_id, None, notify_email, actor, via, mark)
-    return _added(conn, title, actor)
+    return _added(title)
 
 
 def _engine_show(
@@ -406,7 +414,7 @@ def _engine_show(
         return _already_there(conn, title, mark)
     tvdb_id = added.title.tvdb_id
     _record_engine_add(conn, title, "tv", tmdb_id, tvdb_id, notify_email, actor, via, mark)
-    return _added(conn, title, actor)
+    return _added(title)
 
 
 def _added_detail(title: str, kind: str, actor: str, via: str, tmdb_id: int) -> str:
@@ -452,6 +460,41 @@ def _record_engine_add(
     except sqlite3.Error:
         # The engine took the add: the answer says so, whatever could be noted of it.
         logger.exception("'%s' was asked for but could not be recorded", title)
+
+
+def _waiting(kind: Literal["movie", "tv"], tmdb_id: int) -> bool:
+    """Whether the engine still has something of the title to search for."""
+    key = TitleKey(kind, tmdb_id)
+    try:
+        state = current.engine().states([key]).get(key)
+    except EngineError:
+        return False
+    return state is not None and state.status in (TitleStatus.QUEUED, TitleStatus.PARTIAL)
+
+
+def _told_setup(
+    conn: sqlite3.Connection,
+    role: str,
+    result: AddResult,
+    kind: Literal["movie", "tv"],
+    tmdb_id: int,
+) -> AddResult:
+    """*result* with the setup sentence, where what was asked for now waits on setup."""
+    seasons = result.extra.get("seasons")
+    if result.outcome == "already_there":
+        if not _waiting(kind, tmdb_id):
+            return result
+    elif not result.ok or (
+        isinstance(seasons, list)
+        and not {s["result"] for s in seasons} & {"asked", "already_asked", "unrecorded"}
+    ):
+        return result
+    note = setup_note(conn, role)
+    if note is None:
+        return result
+    return replace(
+        result, message=with_note(result.message, note), extra={**result.extra, "setup": note}
+    )
 
 
 def add_title(
@@ -515,6 +558,7 @@ def add_title(
             via=via,
             mark=mark,
         )
+        result = _told_setup(conn, role, result, kind, tmdb_id)
     except BaseException:
         if limited:
             _release_download(user, tmdb_id, kind, token)
@@ -576,7 +620,13 @@ def _engine_redownload(
                 conn, engine, secret_key, title, tvdb_id, season_number, username, via
             )
     except EngineUnavailable as exc:
-        return Result(False, engine_refusal(conn, role, exc), 503, "engine_unavailable")
+        return Result(
+            False,
+            engine_refusal(conn, role, exc),
+            503,
+            "engine_unavailable",
+            setup=refusal_setup(conn, role, exc),
+        )
     except UnknownTitle:
         text = f"The download service doesn’t know '{title}'."
         return Result(False, text, 404, "not_found")
@@ -701,8 +751,14 @@ def redownload(
     try:
         engine = current.engine()
     except EngineUnavailable as exc:
-        return Result(False, engine_refusal(conn, role, exc), 503, "engine_unavailable")
-    return _engine_redownload(
+        return Result(
+            False,
+            engine_refusal(conn, role, exc),
+            503,
+            "engine_unavailable",
+            setup=refusal_setup(conn, role, exc),
+        )
+    result = _engine_redownload(
         conn,
         engine,
         item_ref,
@@ -712,3 +768,7 @@ def redownload(
         via=via,
         secret_key=secret_key,
     )
+    note = setup_note(conn, role) if result.ok else None
+    if note is None:
+        return result
+    return replace(result, message=with_note(result.message, note), setup=note)

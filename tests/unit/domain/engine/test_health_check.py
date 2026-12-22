@@ -229,3 +229,10 @@ def test_a_history_setting_that_hangs_is_a_problem_within_the_bound(conn, secret
     finally:
         release.set()
         _wait_for_probes(health_check)
+
+
+def test_something_saved_but_switched_off_is_not_said_to_be_missing(conn, secret_key, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    _nzbget(conn, secret_key, enabled=False)
+    said = " ".join(engine_problems(conn, secret_key, []))
+    assert "download client is switched off" in said and "No download client" not in said

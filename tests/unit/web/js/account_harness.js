@@ -439,6 +439,7 @@ const scenarios = {
       const p = page({
         get: (url) => {
           asked.push(url);
+          if (url === '/api/setup/state' && !missing) return Promise.reject(new Error('down'));
           if (url === '/api/setup/state') return Promise.resolve({ ok: true, progress: { missing } });
           return Promise.resolve(url.indexOf('/api/history') === 0 ? { items } : { sessions: [] });
         },
@@ -465,6 +466,7 @@ const scenarios = {
       oneRefused: await hub([], [['plex', 'ok'], ['openai', 'err is-refused']]),
       fine: await hub([event('amy', -30, { action: 'downloaded', action_label: 'downloaded', line_title: 'Weapons' })], [['plex', 'ok'], ['sonarr', 'ok'], ['radarr', 'off']]),
       lacking: await hub([], [['plex', 'ok']], 'admin', ['indexer']),
+      stateDown: await hub([], [['plex', 'err']], 'admin', null),
       limited: await hub([], [['plex', 'ok'], ['sonarr', 'warn']]),
       testing: await hub([], [['plex', 'ok'], ['sonarr', 'untested']]),
       none: await hub([], [['plex', 'off'], ['sonarr', 'off']]),

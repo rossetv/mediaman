@@ -34,6 +34,10 @@ PROBE_SECONDS = 2.0
 _GAP_PROBLEMS = {
     "indexer": "No indexer is set up, so nothing can be found to download. Add one in Settings,"
     " under Indexers.",
+    "indexer_off": "No indexer is switched on, so nothing can be found to download. Switch one"
+    " on in Settings, under Indexers.",
+    "client_off": "The download client is switched off, so nothing can be downloaded. Switch it"
+    " on in Settings, under Download clients.",
     "client": "No download client is set up, so nothing can be downloaded. Add NZBGet in"
     " Settings, under Download clients.",
     "tmdb": "No TMDB key is saved, so no new film or show can be added. Save a TMDB API Read"

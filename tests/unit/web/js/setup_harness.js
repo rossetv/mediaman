@@ -75,6 +75,7 @@ const out = {
   doneLede: {
     gaps: S.doneLede(['indexer', 'tmdb'], { apps: true }, 0),
     clientSetUpSince: S.doneLede(['client'], { apps: true }, 0),
+    switchedOff: S.doneLede(['client_off'], {}, 1),
     fine: S.doneLede([], { apps: true }, 0),
   },
   words: Object.fromEntries(

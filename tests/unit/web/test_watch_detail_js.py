@@ -2576,3 +2576,13 @@ def test_a_title_opened_draws_only_the_rows_its_window_can_show_before_its_first
     out = _run("hugeSeason")
     # A 900 px window shows no more than 19 rows of at least 48 px.
     assert [out["huge"]["atFirst"], out["usual"]["atFirst"]] == [19, 19]
+
+
+def test_while_setup_lacks_something_a_download_says_so_and_never_that_it_is_queued() -> None:
+    out = _run("downloadSetup")
+    for case in ("taken", "refused"):
+        said = out[case]["under"] + " ".join(out[case]["toasts"])
+        assert "searched for yet" in said, case
+        assert "queued" not in said and "Try again" not in said, case
+        assert not [e for e in out[case]["events"] if "queued" in str(e)], case
+    assert "searched for yet" in out["refused"]["viewer"]

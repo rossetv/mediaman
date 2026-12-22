@@ -3185,17 +3185,18 @@
     a = again[id] = { item: found.it, group: groupKey(found.g), groupData: groupData, step: 'queued', pct: 0, since: Date.now() };
     var name = found.it.title;
     paintGo(li, a);
-    core.toastQueuedAgainAsking(name);
-    MM.api.post('/api/media/redownload', found.it.redownload).then(function () {
+    function unqueue() {
+      delete again[id];
+      var row = rowOf(id);
+      if (row) row.replaceWith(evictedRow(found.it));
+    }
+    MM.api.post('/api/media/redownload', found.it.redownload).then(function (r) {
+      if (r && r.setup) { unqueue(); core.toast(r.setup, { variant: 'info' }); return; }
+      core.toastQueuedAgainAsking(name);
       a.asked = true;
       schedule();
     }, function (err) {
-      delete again[id];
-      var row = rowOf(id);
-      if (row) {
-        var fresh = evictedRow(found.it);
-        row.replaceWith(fresh);
-      }
+      unqueue();
       core.toast(MM.api.messageOf(err, 'Couldn’t ask for ' + name + ' again. Try again.'), { variant: 'error' });
     });
   }
