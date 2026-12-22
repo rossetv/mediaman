@@ -239,9 +239,15 @@
       me.stopping = false;
       if (own === me) changed();
     }
+    /* The Undo goes with its message: the focus goes back to the switch, in the sheet or on the page. */
+    function undone() {
+      over();
+      var tog = MM.dom.qa('[data-k="fetch"]').filter(function (n) { return n.getClientRects().length; })[0];
+      if (own === me && tog) tog.focus({ preventScroll: true });
+    }
     me.stopping = true;
     changed();
-    MM.later('No longer looking for ' + T.page.data().title, { method: 'POST', url: '/api/downloads/' + encodeURIComponent(key) + '/stop' }, over)
+    MM.later('No longer looking for ' + T.page.data().title, { method: 'POST', url: '/api/downloads/' + encodeURIComponent(key) + '/stop', body: {} }, undone)
       .then(function (sent) {
         if (sent && own === me) T.page.refresh();
       }, function (err) {

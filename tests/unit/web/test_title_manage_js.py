@@ -306,7 +306,8 @@ def test_a_film_that_has_not_arrived_can_be_looked_after_but_not_deleted() -> No
 
 def test_a_film_is_no_longer_looked_for_only_after_its_undo() -> None:
     out = _run("stopLooking")
-    assert out["late"] == [{"method": "POST", "url": "/api/downloads/movie-501/stop"}]
+    assert out["late"] == [{"method": "POST", "url": "/api/downloads/movie-501/stop", "body": {}}]
+    assert out["focus"] == "fetch", "the switch has it back from the Undo"
     assert (out["off"], out["undone"], out["sent"]) == ("false", "true", [])
 
 

@@ -211,6 +211,25 @@ def test_a_title_that_is_in_place_offers_the_mail_of_the_season_that_came() -> N
     assert line["link"]["seasons"] == [2]
 
 
+def test_a_season_an_admin_deleted_is_told_so_and_an_admin_may_get_it_back() -> None:
+    d, now = _title("ttl_here_show")
+    now["seasons"] = [{**s, "airs": None} for s in now["seasons"][:1]]
+    gone = {
+        **now["seasons"][0], "number": 9, "status": "not_asked", "asked": False, "askable": True,
+        "refusal": "removed", "have": 0, "part": None, "evicted": None,
+    }  # fmt: skip
+    now["seasons"].append(gone)
+    line, row, theirs = _ask(
+        ["line", d, now, True],
+        ["season", gone, True, now],
+        ["season", {**gone, "askable": False}, False, now],
+    )
+    assert line["text"] == "Season 9 was deleted by an admin."
+    assert line["link"] == {"act": "get", "text": "Get it back", "seasons": [9]}
+    assert (row["text"], row["press"]["act"]) == ("Deleted by an admin", "get")
+    assert (theirs["text"], theirs["press"]) == ("Deleted by an admin", None)
+
+
 def test_a_title_that_cannot_be_asked_for_now_says_why() -> None:
     assert "switched off" in _line("ttl_off")
     assert _line("ttl_off", admin=False) == "This isn’t in the library yet."

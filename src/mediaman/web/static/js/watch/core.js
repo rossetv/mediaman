@@ -26,8 +26,9 @@
   }
 
   /* The download state on a poster, or null when the title can be downloaded. *inLibrary* counts
-     as Ready where nothing is downloading or wrong with it. */
-  function stateBadge(state, pct, inLibrary) {
+     as Ready where nothing is downloading or wrong with it. *says* is what the title's own page says of
+     one on its way, {text, icon}, where it has been open. */
+  function stateBadge(state, pct, inLibrary, says) {
     var look;
     var kind;
     var text;
@@ -68,6 +69,10 @@
       text = 'Ready';
     } else {
       return null;
+    }
+    if (says && says.text && kind !== 'in' && !said) {
+      text = says.text;
+      look = says.icon || look;
     }
     var badge = el('span', 'watch-badge watch-badge--state watch-badge--' + kind);
     badge.appendChild(window.MM.dom.icon(look));

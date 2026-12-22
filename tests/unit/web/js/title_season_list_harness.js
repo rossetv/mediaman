@@ -510,6 +510,17 @@ const scenarios = {
     return { number, waiting, urls, late, nothing, after: { hits: hits(), list: t.host.querySelector('.sl--all').hidden } };
   },
 
+  /* Seasons and episodes that are not here, found: what a second Enter would press. */
+  async jumpMissing() {
+    const t = setUp('ttl_mixed', { admin: true, facts: FACTS });
+    const at = () => { const a = t.document.activeElement; return [a.tagName, a.className.split(' ')[0]]; };
+    t.seasons.open(15);
+    await t.wait(1000);
+    const season = at();
+    const n = t.calls.ask.length;
+    return { season, asked: n };
+  },
+
   /* A found episode: its run unfolds, its season opens at its part, and it takes the focus. */
   async jump() {
     const t = setUp('ttl_many');

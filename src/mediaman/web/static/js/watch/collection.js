@@ -191,9 +191,10 @@
     changed(film, 'queued', null);
   }
 
-  function changed(film, state, pct) {
+  function changed(film, state, pct, says) {
     film.download_state = state;
     film.download_pct = pct;
+    film.download_says = says;
     film.can_request = false;
     film.why_not = /^(queued|downloading|needs_attention|waiting_for_space)$/.test(state || '') ? 'requested' : 'held';
   }
@@ -835,7 +836,7 @@
       coll.films.forEach(function (f) {
         if (!isOf(f, d.ref) && !(d.kind === 'movie' && f.title === d.title && f.year === d.year)) return;
         if (d.download_state) {
-          changed(f, d.download_state, d.download_pct);
+          changed(f, d.download_state, d.download_pct, d.download_says);
           gotElsewhere(f);
         } else {
           if (view) view.stale = true;

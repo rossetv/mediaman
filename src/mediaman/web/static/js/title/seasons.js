@@ -704,12 +704,9 @@
     }
     var to = row || li;
     to.scrollIntoView({ block: row ? 'center' : 'start', behavior: calm ? 'auto' : 'smooth' });
-    var control = to.querySelector('a, button, [tabindex="0"]');
-    // The hit that led here is gone: what holds no control takes the focus itself.
-    if (!control) {
-      control = to;
-      to.setAttribute('tabindex', '-1');
-    }
+    // Its head, or an episode here: never a press that asks for something, which a second Enter would send.
+    var control = row ? row.querySelector('a.watch-ep') || row : li.querySelector('.sl__open');
+    if (!/^(A|BUTTON)$/.test(control.tagName)) control.setAttribute('tabindex', '-1');
     control.focus({ preventScroll: true });
     to.classList.add('is-found');
     setTimeout(function () { to.classList.remove('is-found'); }, 1400);

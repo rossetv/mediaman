@@ -130,3 +130,9 @@ def test_try_again_leaves_the_focus_on_the_button_above_it() -> None:
 
 def test_a_film_evicted_as_it_is_read_has_the_whole_title_read_again() -> None:
     assert _run("evicted") == {"changed": 0, "arrived": 1, "held": True}
+
+
+def test_the_line_of_a_show_that_plays_keeps_its_room_while_there_is_nothing_to_say() -> None:
+    out = _run("roomKept")
+    assert (out["quiet"]["text"], out["quiet"]["hidden"]) == ("", False)
+    assert "is on its way" in out["then"]["text"]

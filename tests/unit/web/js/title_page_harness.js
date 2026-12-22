@@ -41,7 +41,7 @@ async function opened(data, opts = {}) {
   const p = load(Object.assign({ routes: Object.assign({
     ['/api/watch/title/' + ref]: () => Promise.resolve(copy(state.data)),
     ['/api/watch/title/' + ref + '/now']: () => Promise.resolve(copy(state.now)),
-  }, opts.routes) }, { admin: opts.admin, posted: opts.posted }));
+  }, opts.routes) }, { admin: opts.admin, posted: opts.posted, manage: opts.manage }));
   p.run();
   p.ctx.MMWatch.detail.open(ref, { push: true });
   await settle();
@@ -61,7 +61,8 @@ const scenarios = {
     const button = main(p);
     await press(p, button);
     return { posts: posts(p), same: main(p) === button, button: primary(p).text,
-      told: p.events.filter((e) => e.ref === 'tmdb-movie-77').map((e) => e.download_state) };
+      told: p.events.filter((e) => e.ref === 'tmdb-movie-77').map((e) => e.download_state),
+      says: p.events.filter((e) => e.ref === 'tmdb-movie-77').map((e) => e.download_says).pop() };
   },
 
   // What each press asks for of a show: all of one not followed yet, the seasons of one that is.
@@ -176,14 +177,57 @@ const scenarios = {
   },
 
   // A film deleted from under its page stays as the title TMDB knows, with Get.
+  // An admin's film that nobody follows yet: what there is to look after comes with the asking.
+  async adminAsks() {
+    const { card } = JSON.parse(fs.readFileSync(path.join(__dirname, 'title_fixtures.json'), 'utf8'));
+    let known = false;
+    const gone = Object.assign(new Error('none'), { status: 404 });
+    const p = await opened(film(), { admin: true, manage: true, routes: {
+      '/api/watch/admin/title/tmdb-movie-77': () => (known ? Promise.resolve(copy(card)) : Promise.reject(gone)),
+    } });
+    const shown = (sel) => { const n = p.q(sel); return !!n && !n.closest('[hidden]'); };
+    const before = shown('.adm-card');
+    known = true;
+    p.state.now = nowOf({ tracked: true, item: onItsWay('searching') });
+    await press(p, main(p));
+    return { before, after: shown('.adm-card'), rows: shown('.adm-one') };
+  },
+
+  // The admin's card fails to load, and its Try again is pressed; the facts then come. And a press on the
+  // card while the title is read again.
+  async cardFocus() {
+    const { card, titles } = JSON.parse(fs.readFileSync(path.join(__dirname, 'title_fixtures.json'), 'utf8'));
+    const data = base(Object.assign(copy(titles.ttl_here_show.d), { now: copy(titles.ttl_here_show.now) }));
+    let ok = false;
+    const p = await opened(data, { admin: true, manage: true, routes: {
+      '/api/watch/title/show-1234/season/1': { key: '4401', episodes: [], missing: [] },
+      '/api/watch/admin/title/show-1234': () => (ok ? Promise.resolve(copy(card)) : Promise.reject(Object.assign(new Error('no'), { status: 500 }))),
+    } });
+    const at = () => { const a = p.doc.activeElement; return a === p.doc.body ? 'BODY' : a.getAttribute('data-k') || a.id || a.tagName; };
+    const retry = p.q('.adm-card [data-k="retry"]');
+    retry.focus();
+    ok = true;
+    click(p.doc, retry);
+    const waiting = at();
+    await settle();
+    const come = at();
+    const quality = p.q('.adm-card [data-k="quality"]');
+    quality.focus();
+    p.state.data = Object.assign(copy(data), { overview: 'Another text.' });
+    p.ctx.MM.title.page.refresh();
+    await settle();
+    return { waiting, come, kept: at() };
+  },
+
   async deleted() {
     const gone = base({ ref: 'movie-120', tmdb_ref: 'tmdb-movie-77', in_library: true, library_ref: 'movie-120',
       play: { label: 'Play', href: '/watch/play/120', progress_pct: null, minutes_left: null } });
     const p = await opened(gone, { admin: true, routes: { '/api/watch/title/tmdb-movie-77': film() } });
     delete p.routes['/api/watch/title/movie-120'];
+    main(p).focus();
     p.ctx.MM.title.page.refresh();
     await settle();
-    return { open: !p.ttl().hidden, hash: p.loc.hash, button: primary(p).text };
+    return { open: !p.ttl().hidden, hash: p.loc.hash, button: primary(p).text, focus: p.doc.activeElement.id };
   },
 };
 

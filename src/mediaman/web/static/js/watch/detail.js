@@ -130,14 +130,14 @@
 
   /* Cards of the title under another ref (a pick, a result) are found by what
      they print: its title, kind and year, whichever title is open by now. */
-  function fire(ref, state, pct) {
+  function fire(ref, state, pct, says) {
     if (typeof CustomEvent !== 'function') return;
     var k = known[ref] || {};
     telling = true;
     try {
       document.dispatchEvent(new CustomEvent('mm:title-changed', {
         detail: {
-          ref: ref, download_state: state, download_pct: pct === undefined ? null : pct,
+          ref: ref, download_state: state, download_pct: pct === undefined ? null : pct, download_says: says || null,
           title: k.title, kind: k.kind, year: k.year
         }
       }));
@@ -1258,7 +1258,10 @@
     c.outOfLibrary = true;
     c.data = null;
     c.facts = undefined;
+    // The question's button had the focus, and what opened it is gone.
+    var had = focused() || document.activeElement === document.body;
     renderLoading();
+    if (had) titleEl.focus({ preventScroll: true });
     load(c);
   }
 
@@ -1658,6 +1661,7 @@
   function renderContent(fresh, old) {
     var d = cur.data;
     var key = focusKey();
+    var had = focused();
     root.removeAttribute('aria-busy');
     renderHead(d, fresh, old);
     // Drawn again where it stands: what is still true stays in view. Its seasons stay as they are, open ones and all.
@@ -1721,6 +1725,7 @@
       if (old) goOn(old);
     }
     restoreFocus(key);
+    refocus(had);
     if (view) settleView(view);
     letPageOn();
   }
@@ -2240,13 +2245,27 @@
     return go;
   }
 
+  /* What had the focus before some of the page was drawn anew has it still, or what was drawn in its
+     place, or else the title's name: it is never dropped to the page. */
+  function refocus(was) {
+    if (!was || was === root || !root.hidden && root.contains(document.activeElement)) return;
+    function shown(n) { return n && root.contains(n) && n.getClientRects().length ? n : null; }
+    var k = was.getAttribute && was.getAttribute('data-k');
+    var to = shown(was) || (k && toArray(root.querySelectorAll('[data-k="' + k + '"]')).filter(shown)[0]) || titleEl;
+    to.focus({ preventScroll: true });
+  }
+
+  function focused() { return root.contains(document.activeElement) ? document.activeElement : null; }
+
   /* What stands on `now` and on the admin's facts, drawn over in place. */
   function drawParts() {
     if (!cur || !cur.data || !cur.go || root.hidden) return;
+    var had = focused();
     cur.go.draw();
     if (cur.seasons && cur.seasons.parentNode === body && !cur.data.draft) window.MM.title.seasons.draw(cur.seasons);
     drawAdmin(cur);
     window.MM.title.sheet.render();
+    refocus(had);
     tell(cur);
   }
 
@@ -2265,12 +2284,15 @@
     var state = !item ? null : item.state === 'downloading' || item.state === 'almost_ready' ? 'downloading'
       : item.state === 'needs_attention' || item.state === 'waiting_for_space' ? item.state : 'queued';
     var pct = state !== 'downloading' ? null : item.state === 'almost_ready' ? 100 : Math.floor(item.percent || 0);
-    var says = state + ':' + pct;
+    // Its cards say it as its button does; how far a download is has a number of its own.
+    var stand = window.MM.title.words.stand(d, d.now, isAdmin);
+    var says = state && (state !== 'downloading' || pct === 100) ? { text: stand.text, icon: stand.icon } : null;
+    var told = [state, pct, says && says.text].join(':');
     var first = c.told === undefined;
-    if (c.told === says) return;
-    c.told = says;
+    if (c.told === told) return;
+    c.told = told;
     // Opened on a title nothing brings, its cards are told too, where the server has answered for it.
-    if (state || !first || (d.download && d.download.answered === true)) fire(c.ref, state, pct);
+    if (state || !first || (d.download && d.download.answered === true)) fire(c.ref, state, pct, says);
   }
 
   function stopNow() {
@@ -2282,8 +2304,10 @@
     stopNow();
     if (!isOpen || !c.data || c.data.draft) return;
     reader = window.MM.title.now.watch(apiUrl(c.ref) + '/now', c.data.now, function (now) {
+      var followed = now.tracked !== c.data.now.tracked;
       c.data.now = now;
       drawParts();
+      if (isAdmin && followed) loadFacts(c);
     }, refresh);
   }
 
@@ -2361,6 +2385,8 @@
       function sent() {
         c.asks++;
         if (done) done();
+        // What an admin looks after of it begins with the asking.
+        if (isAdmin && c === cur && isOpen) loadFacts(c);
       }
       c.asks++;
       return MM.api.post(url, req.body).then(function (r) {

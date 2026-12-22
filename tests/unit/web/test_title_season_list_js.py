@@ -222,3 +222,8 @@ def test_a_season_plex_lists_opens_though_the_downloader_has_no_file_of_it():
 
 def test_a_viewer_can_ask_for_seasons_while_nothing_moves_and_not_while_downloads_are_out():
     assert _run("viewerWaits") == {"waiting": [True] * 3, "out": [False] * 3}
+
+
+def test_a_missing_season_found_has_the_focus_on_its_head_and_not_on_get():
+    out = _run("jumpMissing")
+    assert out["season"][1] == "sl__open"

@@ -25,6 +25,7 @@ def test_get_asks_once_and_the_same_button_then_says_how_it_stands() -> None:
     assert out["same"] and out["button"] == "Looking for a copy"
     # The page's cards hear of it.
     assert out["told"][-1] == "queued"
+    assert out["says"] == {"text": "Looking for a copy", "icon": "i-magnifying-glass"}
 
 
 def test_a_new_show_is_asked_for_whole_and_a_followed_one_or_one_season_by_number() -> None:
@@ -89,6 +90,7 @@ def test_a_film_deleted_from_under_its_page_stays_with_get() -> None:
         "open": True,
         "hash": "#title=tmdb-movie-77",
         "button": "Get this film",
+        "focus": "ttl-title",
     }
 
 
@@ -99,3 +101,13 @@ def test_a_viewer_joins_what_somebody_else_asked_for_and_is_then_told_of_the_mai
     assert out["sent"] == 1
     assert "You’ll get an email" in out["then"] and "Couldn’t" not in out["then"]
     assert out["after"] == "/?dl=1"
+
+
+def test_an_admin_has_the_card_of_a_film_as_soon_as_it_is_asked_for() -> None:
+    assert _run("adminAsks") == {"before": False, "after": True, "rows": True}
+
+
+def test_the_focus_stays_on_the_page_as_the_card_is_read_and_drawn_again() -> None:
+    out = _run("cardFocus")
+    assert "BODY" not in out.values()
+    assert out["kept"] == "quality"

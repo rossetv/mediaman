@@ -230,6 +230,17 @@ const SCENARIOS = {
     fire(p.document, p.go.button, 'keydown', { key: 'Enter' });
     return { asked: p.state.asked, tab: p.go.button.getAttribute('tabindex') };
   },
+  /* A show that plays with nothing to say, a season of it asked for, and back. */
+  async roomKept() {
+    const p = paged('ttl_here_show');
+    p.state.now.follows = false;
+    p.state.now.seasons.forEach((s) => Object.assign(s, { status: 'held', askable: false, part: null, airs: null }));
+    p.go.draw();
+    const quiet = { text: p.go.under.textContent, hidden: p.go.under.hasAttribute('hidden') };
+    p.state.now.seasons[0].part = { state: 'queued' };
+    p.go.draw();
+    return { quiet, then: { text: p.go.under.textContent, hidden: p.go.under.hasAttribute('hidden') } };
+  },
   async line() {
     const p = paged('ttl_stuck', true);
     const line = p.go.under.querySelector('.ttl__status');

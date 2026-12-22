@@ -296,13 +296,18 @@
     var have = false;
     var can = [];
     var fresh = null;
+    var removed = null;
     var soon = null;
     for (var i = 0; i < seasons.length; i++) {
       var s = seasons[i];
       if (s.part && isStuck(s.part) && !stuck) stuck = s;
       if (s.status === 'held' || s.status === 'partly_held') have = true;
       if (s.number && s.askable) can.push(s);
-      if (s.number && s.askable && s.status === 'not_asked' && !s.evicted && !fresh) fresh = s;
+      if (s.number && s.askable && s.status === 'not_asked' && !s.evicted) {
+        // An admin alone may bring back what one deleted.
+        if (s.refusal === 'removed') removed = removed || s;
+        else fresh = fresh || s;
+      }
       if (s.status === 'not_out' && !soon) soon = s;
     }
     if (stuck) {
@@ -328,6 +333,9 @@
     if (now.copy) return copyLine(d, now.copy, now, admin);
     if (have && fresh) {
       return say(nameOf(d, fresh.number) + ' is out, but not here yet.', { link: { act: 'get', text: 'Get it', seasons: [fresh.number] } });
+    }
+    if (have && removed && admin) {
+      return say(nameOf(d, removed.number) + ' was deleted by an admin.', { link: { act: 'get', text: 'Get it back', seasons: [removed.number] } });
     }
     if (!have && can.length > 1) {
       var out = can.filter(function (s) { return s.status !== 'not_out'; }).length;
@@ -486,7 +494,7 @@
       return row('part', rest ? here + ' · ' + rest : here, far);
     }
     if (s.part) return broughtRow(s, admin, now);
-    if (s.refusal === 'removed') return row('off', 'Deleted by an admin');
+    if (s.refusal === 'removed') return row('off', 'Deleted by an admin', { press: admin ? get('Get back') : null });
     if (s.refusal === 'leaving') return row('here', lead + 'About to be evicted', { press: admin ? { act: 'keep', text: 'Keep' } : null });
     if (s.refusal === 'not_listed') return row('off', lead + 'Can’t be asked for yet');
     if (s.status === 'held') return row('here', s.airs && s.out ? 'All ' + s.out + ' out so far are here' : episodes || 'Here');

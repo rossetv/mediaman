@@ -543,8 +543,9 @@ const scenarios = {
     const off = p.row('fetch').getAttribute('aria-checked');
     click(p.doc, p.row('fetch'));
     const late = p.late.map((l) => l.what);
+    p.doc.activeElement = p.doc.body;
     p.late[0].undo();
-    return { off, late, undone: p.row('fetch').getAttribute('aria-checked'), sent: p.writes() };
+    return { focus: p.focus(), off, late, undone: p.row('fetch').getAttribute('aria-checked'), sent: p.writes() };
   },
   async files() {
     const p = show();

@@ -169,8 +169,9 @@
       nodes.forEach(function (n, i) {
         if (under.childNodes[i] !== n) under.insertBefore(n, under.childNodes[i] || null);
       });
-      // Its room is kept while there is something to wait for, so that nothing below jumps.
-      attr(under, 'hidden', stand.mode === 'play' && !nodes.length ? '' : null);
+      // Its room is kept, so that nothing below jumps under a finger: of a show that plays, a season asked
+      // for has a line of its own.
+      attr(under, 'hidden', d.kind === 'movie' && stand.mode === 'play' && !nodes.length ? '' : null);
     }
 
     /* What a film would take, which only an admin is told before asking. */
