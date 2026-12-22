@@ -501,8 +501,23 @@ def test_a_part_number_of_the_release_keeps_a_film_whose_length_says_nothing():
 @pytest.mark.parametrize("title", ["The Storm: Part 1", "The Storm (1)"])
 def test_an_episodes_title_may_number_a_part(title):
     episodes = _eps((1, 1), (1, 2), e0={"title": title})
-    files = {"Show.S01E01.The.Storm.Part.1.mkv": (900, 44), "Show.S01E02.Part.1.mkv": (900, 44)}
+    files = {"Show.S01E01.The.Storm.Part.1.mkv": (900, 44), "Show.S01E02.CD1.mkv": (900, 44)}
     assert _taken(files, _tv("Show.S01-GRP", episodes))[0] == {"Show.S01E01.The.Storm.Part.1.mkv"}
+
+
+@pytest.mark.parametrize(
+    ("files", "whole"),
+    [
+        ({"Show.S01E01.Part.1.mkv": (900, 44)}, True),
+        ({"Show.S01E01.Part.1.mkv": (900, 44), "Show.S01E01.Part.2.mkv": (300, 40)}, False),
+        ({"Show.Part.1.mkv": (900, 44)}, False),
+    ],
+    ids=["alone", "beside its other half", "with no episode named"],
+)
+def test_a_part_number_alone_does_not_refuse_the_episode_a_name_gives(files, whole):
+    assert _taken(files, _tv("Show.S01E01-GRP", _eps((1, 1))))[0] == (
+        set(files) if whole else set()
+    )
 
 
 @pytest.mark.parametrize(
@@ -618,10 +633,12 @@ def test_a_grab_carries_every_name_of_its_title_and_how_long_each_part_of_it_run
 # === A season said beside a number ===
 
 
-def _anime_pack(conn, grabbed, names):
+def _anime_pack(conn, grabbed, names, series_type="anime"):
     """What is imported of the files *names*, and why the rest are left, for a grab of the
     places *grabbed* of a show whose numbers run through seasons of 12, 13, 12 and 12."""
-    series = store.add_series(conn, tmdb_id=2, title="Example Show", now=NOW, series_type="anime")
+    series = store.add_series(
+        conn, tmdb_id=2, title="Example Show", now=NOW, series_type=series_type
+    )
     places = [(s, n) for s, size in enumerate((12, 13, 12, 12), 1) for n in range(1, size + 1)]
     ids = {
         place: store.add_episode(conn, series, *place, absolute_number=count, runtime_minutes=45)
@@ -694,6 +711,19 @@ def test_one_episode_with_a_short_season_before_more_words_is_no_seasons_pack() 
     grab = _tv("[Grp] Example Show S2 Part 2 - 17", _eps((2, 5)), "anime")
     selection = select_files(files, grab, read=_reader({}))
     assert _summary(selection)[0] == {"abc.mkv": (100,)}
+
+
+@pytest.mark.parametrize("series_type", ["anime", "standard"])
+def test_a_number_beside_a_season_is_that_seasons_whatever_else_the_batch_holds(conn, series_type):
+    # The 13th of the season, and the 13th of the show is the season's first.
+    names = ["Example Show S2 - 13", "Example Show S2 - 01"]
+    chosen, _ = _anime_pack(conn, [(2, 1), (2, 13)], names, series_type)
+    assert chosen == {names[0]: [(2, 13)], names[1]: [(2, 1)]}
+
+
+def test_a_number_the_season_does_not_have_counts_through_the_show(conn):
+    name = "Example Show S2 - 14"
+    assert _anime_pack(conn, [(2, 2)], [name], "standard") == ({name: [(2, 2)]}, {})
 
 
 def test_a_special_beside_a_seasons_pack_takes_no_episode_from_it(conn) -> None:

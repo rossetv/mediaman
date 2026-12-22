@@ -796,8 +796,8 @@ class Videos:
     def _claim_of(self, file: VideoFile) -> tuple[int, ...] | Reason | None:
         """The grab's episodes the file's name gives (see _claim); None for a film's.
 
-        A season said beside an anime's number is read as the search reads it, among all the
-        show's episodes."""
+        A season said beside a number that may count through the show is read as the search reads
+        an anime's, among all the show's episodes."""
         if self._kind == "movie":
             return None
         read = self._reading(Path(file.path.name).stem)
@@ -805,8 +805,7 @@ class Videos:
         if series.air_date:
             return self._aired_claim(series)
         if not (
-            self._grab.series_type == "anime"
-            and read.season is not None
+            read.season is not None
             and series.absolute_episodes
             # "105 (S02E05)" gives the season's number apart.
             and (not series.seasons or series.episodes == series.absolute_episodes)
@@ -829,7 +828,9 @@ class Videos:
             names=(self._grab.name,),
             aliases=self._grab.titles,
             episodes=self._grab.show_episodes,
-            anime=self._grab.series_type == "anime",
+            # "S2 - 05" is so read whatever the show is called.
+            anime=self._grab.series_type == "anime"
+            or bool(series.seasons and series.absolute_episodes),
         )
 
     def _settled(self, season: int) -> tuple[int, ...] | Reason:
@@ -1104,7 +1105,7 @@ class Videos:
         found = [f for f in found if (self.length(f) or 0) >= WHOLE * longest]
         largest = max(f.size for f in found)
         best = max((f for f in found if f.size >= WHOLE * largest), key=self._worth)
-        if self._numbers_a_part(best):
+        if self._numbers_a_part(best) and not self._part_of_its_title(best, group):
             return None, Left(best, Reason.PART, "its name says it is only a part")
 
         def rivals(other: VideoFile) -> bool:
@@ -1121,6 +1122,16 @@ class Videos:
         if any(rivals(f) for f in group):
             return None, Left(best, Reason.AMBIGUOUS, "more than one video in it may be the one")
         return best, nothing
+
+    def _part_of_its_title(self, file: VideoFile, group: Sequence[VideoFile]) -> bool:
+        """Whether the "Part 1" in the name of *file* may be what its episode is called, for all
+        that the title known here lacks it: the name gives the episode, and no other video of
+        *group* numbers a part of it."""
+        return (
+            isinstance(self.claim(file), tuple)
+            and all(kind == "part" for kind, _ in _markers(file.path.stem.lower()))
+            and not any(part_numbers(f) for f in group if copy_name(f) != copy_name(file))
+        )
 
     def _numbers_a_part(self, file: VideoFile) -> bool:
         """Whether the name of *file* numbers a part that no title of what it holds does."""
