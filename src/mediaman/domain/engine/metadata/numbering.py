@@ -45,7 +45,7 @@ from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any
 
-from mediaman.domain.engine.library.store import normalise_alias
+from mediaman.domain.engine.library.store import NOT_PLACED, normalise_alias
 from mediaman.domain.engine.metadata.anime_lists import AnimeEntry
 from mediaman.domain.engine.metadata.tmdb import EpisodeGroup
 from mediaman.domain.engine.metadata.types import Dispute, EpisodeInfo, SeasonInfo, SeriesInfo
@@ -66,12 +66,15 @@ class RefreshPlan:
     the regular episodes an admin-picked group does not place, and the specials it leaves
     out at a number it gives another special. The group's left-out episodes are also in
     episodes, marked ``unplaced``, so the store never deletes their rows. runtime_minutes
-    is the series' typical episode length: TMDB's, else the middle one of the episodes'."""
+    is the series' typical episode length: TMDB's, else the middle one of the episodes'.
+    new_unplaced holds a frozen series' unmatched regular episodes that aired no earlier than
+    its newest stored one, for a person to see."""
 
     episodes: tuple[dict[str, Any], ...]
     disputes: tuple[Dispute, ...]
     unmatched: tuple[EpisodeInfo, ...] = ()
     runtime_minutes: int | None = None
+    new_unplaced: tuple[EpisodeInfo, ...] = ()
 
 
 def check_numbering_source(value: str) -> str:
@@ -486,6 +489,9 @@ def _plan_frozen(
     ]
     claims = Counter(r["id"] for found in near for r in found)
     unmatched: list[EpisodeInfo] = []
+    # One shown only because it could not be placed says nothing of how its season is numbered.
+    shown = {r["id"] for r in rows if dict(r).get("review_reason") == NOT_PLACED}
+    proven = [r for r in rows if r["id"] not in shown]
     in_group = _group_positions(absolute_group, _episodes(tmdb.seasons))
     absolutes = _Absolutes(rows, in_group) if anime else None
     for ep, candidates in zip(left, near, strict=True):
@@ -497,7 +503,9 @@ def _plan_frozen(
         elif _place(ep) in unfetched:
             # It may be a stored episode under another title: only its TVDB id would say.
             unmatched.append(ep)
-        elif _follows(ep, rows, matched) and (ep.tmdb_episode_id or ep.tvdb_episode_id):
+        elif _follows(
+            ep, proven, [m for m in matched if not any(r["id"] in shown for r in m[1])]
+        ) and (ep.tmdb_episode_id or ep.tvdb_episode_id):
             item: dict[str, Any] = {
                 **_ids_and_number(ep),
                 "title": ep.title,
@@ -522,11 +530,24 @@ def _plan_frozen(
             items.append(item)
         else:
             unmatched.append(ep)
+    newest = max(
+        (r["air_date_utc"][:10] for r in proven if r["season_number"] > 0 and r["air_date_utc"]),
+        default=None,
+    )
     return RefreshPlan(
         episodes=tuple(items),
         disputes=(),
         unmatched=tuple(unmatched),
         runtime_minutes=_series_runtime(tmdb, items),
+        new_unplaced=tuple(
+            ep
+            for ep in unmatched
+            if newest
+            and ep.season_number > 0
+            and (ep.air_date_utc or "")[:10] >= newest
+            and (ep.tmdb_episode_id or ep.tvdb_episode_id)
+            and _place(ep) not in unfetched
+        ),
     )
 
 

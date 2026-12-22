@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 import pytest
@@ -693,3 +694,72 @@ def test_a_movie_refresh_keeps_the_years_it_was_released_in(conn):
     tmdb.movies[500] = MovieInfo(500, "Film 500", release_years=(2014, 2015))
     refresh_title(conn, "movie", movie, NOW, _sources(conn, tmdb=tmdb))
     assert store.get_movie(conn, movie)["release_years"] == "2014,2015"
+
+
+def _frozen_listing(conn, *extra, **fields):
+    """A frozen series holding S01E01 and E02, whose source lists *extra* too."""
+    series = _series(conn, numbering_source="frozen", **fields)
+    store.add_season(conn, series, 1, True)
+    for n in (1, 2):
+        store.add_episode(
+            conn, series, 1, n, tmdb_episode_id=100 + n, title=f"Part {n}",
+            air_date_utc=f"2020-01-0{n}",
+        )  # fmt: skip
+    tmdb = FakeTmdb(conn)
+    _list(tmdb, *extra)
+    return series, tmdb, _sources(conn, tmdb=tmdb)
+
+
+def _list(tmdb, *extra):
+    stored = _info(episodes=2)
+    seasons = {1: list(stored.seasons[0].episodes)}
+    for ep in extra:
+        seasons.setdefault(ep.season_number, []).append(ep)
+    listed = tuple(SeasonInfo(n, tuple(eps)) for n, eps in sorted(seasons.items()))
+    tmdb.infos[1] = replace(stored, seasons=listed)
+
+
+def _review(conn, series):
+    return [
+        (r["season_number"], r["episode_number"], r["title"])
+        for r in store.episodes_for_review(conn, series)
+    ]
+
+
+def test_a_new_episode_that_cannot_be_placed_is_put_up_for_review_and_logged_once(conn, caplog):
+    first = EpisodeInfo(3, 1, title="Later", tmdb_episode_id=301, air_date_utc="2020-03-01")
+    series, tmdb, sources = _frozen_listing(conn, first)
+    for day in (0, 1):
+        refresh_title(conn, "series", series, NOW + timedelta(days=day), sources)
+    assert _review(conn, series) == [(3, 1, "Later")]
+    assert caplog.text.count("S03E01") == 1
+    # The one put up is no proof of how its season is numbered: the next is not taken.
+    then = EpisodeInfo(3, 2, title="Later still", tmdb_episode_id=302, air_date_utc="2020-03-08")
+    _list(tmdb, first, then)
+    refresh_title(conn, "series", series, NOW + timedelta(days=2), sources)
+    assert _review(conn, series) == [(3, 1, "Later"), (3, 2, "Later still")]
+
+
+def test_a_new_episode_at_a_held_number_flags_that_episode_until_a_person_keeps_it(conn):
+    other = EpisodeInfo(1, 2, title="Other", tmdb_episode_id=999, air_date_utc="2020-02-01")
+    series, _, sources = _frozen_listing(conn, other)
+    refresh_title(conn, "series", series, NOW, sources)
+    refresh_title(conn, "series", series, NOW + timedelta(days=1), sources)
+    assert _review(conn, series) == [(1, 2, "Part 2")]
+    store.accept_source_numbering(conn, store.episodes_for_review(conn, series)[0]["id"])
+    refresh_title(conn, "series", series, NOW + timedelta(days=2), sources)
+    assert _review(conn, series) == []
+
+
+@pytest.mark.parametrize(
+    ("aired", "follows"),
+    [("2019-01-01", "all"), ("2020-02-01", "none")],
+    ids=["an old one", "a show not followed"],
+)
+def test_nothing_is_put_up_for_an_episode_that_is_not_a_followed_shows_new_one(
+    conn, aired, follows
+):
+    other = EpisodeInfo(1, 2, title="Other", tmdb_episode_id=999, air_date_utc=aired)
+    series, _, sources = _frozen_listing(conn, other, monitor_new=follows)
+    refresh_title(conn, "series", series, NOW, sources)
+    assert _review(conn, series) == []

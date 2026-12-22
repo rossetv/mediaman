@@ -839,6 +839,9 @@ _CONTESTED = (
     " OR (o.gone_from_source_at IS NULL AND o.source_season = k.season_number"
     " AND o.source_episode = k.episode_number)))"
 )
+#: Why a row that was added only to be shown is flagged: it is no proof of any numbering.
+NOT_PLACED = "a new episode the stored numbering cannot place"
+_CLAIMED = "the source lists a new episode at this number that the stored numbering cannot place"
 _HELD = "the source lists an episode at this number that the stored numbering cannot place"
 _WAS_HELD = "the source listed an episode at this number that the stored numbering could not place"
 
@@ -1078,6 +1081,48 @@ def refresh_episodes(
         conn.execute(
             "UPDATE engine_series SET last_refreshed_at = ? WHERE id = ?", (now, series_id)
         )
+
+
+def show_unplaced(
+    conn: sqlite3.Connection,
+    series_id: int,
+    season_number: int,
+    episode_number: int,
+    now: str,
+    **fields: Any,
+) -> None:
+    """Put a new episode a frozen series cannot place before a person: as a flagged row of its
+    own where no episode has its number, else by flagging the one that does. No refresh clears
+    either flag. *fields* are the new episode's, as ``add_episode`` takes them."""
+    place = (series_id, season_number, episode_number)
+    with write_transaction(conn):
+        if _one(conn, f"SELECT 1 {_AT_NUMBER}", *place) is None:
+            add_season(conn, series_id, season_number, now=now)
+            evicted = _one(
+                conn,
+                "SELECT 1 FROM engine_seasons WHERE series_id = ? AND season_number = ?"
+                " AND evicted_at IS NOT NULL",
+                series_id,
+                season_number,
+            )
+            episode_id = add_episode(conn, *place, monitored=int(evicted is None), **fields)
+            _flag(conn, NOT_PLACED, "id = ?", episode_id)
+        else:
+            where = "series_id = ? AND season_number = ? AND episode_number = ?"
+            _flag(
+                conn,
+                _CLAIMED,
+                f"{where} AND numbering_review = 0 AND numbering_settled = 0",
+                *place,
+            )
+
+
+def _flag(conn: sqlite3.Connection, reason: str, where: str, *params: Any) -> None:
+    """Flag the episodes *where* picks for a person alone to clear."""
+    conn.execute(
+        f"UPDATE engine_episodes SET numbering_review = 1, review_reason = ? WHERE {where}",
+        (reason, *params),
+    )
 
 
 def _pair_reissued(

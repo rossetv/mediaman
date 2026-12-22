@@ -91,6 +91,7 @@ _TMDB_NAME = "tmdb_name:"  # frozen series id
 _TVDB_IDS = "tvdb_ids:"  # series' TMDB id
 _XEM_UNMAPPED = "xem_unmapped:"  # series id: XEM last had no mapping for it
 _XEM_AWAITED = "xem_awaited:"  # series id: its numbers wait for XEM to answer
+_UNPLACED = "unplaced:"  # frozen series id: the new episodes already put up for review
 #: TMDB's code for an absolute-order episode group.
 _ABSOLUTE_GROUP = 2
 #: Episodes older than this are not read for the schedule, which looks 30 days back at most.
@@ -381,6 +382,7 @@ def _without_numbers(plan: RefreshPlan, *, frozen: bool) -> RefreshPlan:
     stored ones."""
     if frozen:
         kept = tuple(e for e in plan.episodes if not e.get("frozen_new"))
+        return replace(plan, episodes=kept, new_unplaced=())
     else:
         kept = tuple({k: v for k, v in e.items() if k not in _XEM_NUMBERS} for e in plan.episodes)
     return replace(plan, episodes=kept)
@@ -509,6 +511,41 @@ def _write_series(conn: sqlite3.Connection, series_id: int, read: _Series, stamp
     if read.xem_mapped is not None:
         _remember(conn, f"{_XEM_UNMAPPED}{series_id}", None if read.xem_mapped else "1")
     _remember(conn, f"{_XEM_AWAITED}{series_id}", "1" if read.awaits_xem else None)
+    if row["monitored"] and row["monitor_new"] != "none":
+        _show_unplaced(conn, row, read.plan.new_unplaced, stamp)
+
+
+def _show_unplaced(
+    conn: sqlite3.Connection, row: sqlite3.Row, episodes: tuple[EpisodeInfo, ...], stamp: str
+) -> None:
+    """Log each new episode the series cannot place and put it up for review, once."""
+    if not episodes:
+        return
+    key = f"{_UNPLACED}{row['id']}"
+    told = set(json.loads(_recall(conn, key) or "[]"))
+    for ep in episodes:
+        ident = ep.tmdb_episode_id or -(ep.tvdb_episode_id or 0)
+        if ident in told:
+            continue
+        told.add(ident)
+        logger.warning(
+            "%s: the source lists S%02dE%02d, which the stored numbering cannot place",
+            row["title"],
+            ep.season_number,
+            ep.episode_number,
+        )
+        store.show_unplaced(
+            conn,
+            row["id"],
+            ep.season_number,
+            ep.episode_number,
+            stamp,
+            tmdb_episode_id=ep.tmdb_episode_id,
+            tvdb_episode_id=ep.tvdb_episode_id,
+            title=ep.title,
+            air_date_utc=ep.air_date_utc,
+        )
+    _remember(conn, key, json.dumps(sorted(told)))
 
 
 def _release_date(info: MovieInfo) -> str | None:
