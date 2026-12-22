@@ -4,16 +4,22 @@
 
 {% call c.setg_block("setg-overview", "Overview", "Jump to any section to make changes") %}
 
-  {# Sonarr or Radarr is saved and its library was never brought in: say why nothing is deleted. #}
-  {% if move_in_path %}
-  <section class="setup-card" data-arr-waiting aria-labelledby="arr-waiting-title">
+  {# Sonarr or Radarr saved: its library never brought in says why nothing is deleted, a swap still
+     waiting on it why no copy can be had; else the quiet choice below the extras removes them. #}
+  {% if move_in_path or arr_held %}
+  <section class="setup-card" data-arr-card aria-labelledby="arr-card-title">
     <div class="setup-card-hd">
       <div>
-        <h3 id="arr-waiting-title">Nothing is deleted yet</h3>
+        {% if move_in_path %}
+        <h3 id="arr-card-title">Nothing is deleted yet</h3>
         <p class="setup-card-count">Sonarr or Radarr is still set up and not everything they hold has been brought into mediaman, so deleting and eviction are off: they would download it all again. Bring each one in or, if you no longer use them, remove their saved addresses and keys. Then stop both, or they download the files again.</p>
+        {% else %}
+        <h3 id="arr-card-title" data-arr-held>Another copy can’t be asked for</h3>
+        <p class="setup-card-count">A swap started through Sonarr or Radarr never finished. Let the previous version of mediaman finish it or, if you no longer use them, remove their saved addresses and keys: the swap is then tried again by mediaman, and an old file it holds is put back.</p>
+        {% endif %}
       </div>
       <p class="setup-card-acts">
-        <a class="btn btn--primary btn--sm" href="{{ move_in_path }}">Bring the library in</a>
+        {% if move_in_path %}<a class="btn btn--primary btn--sm" href="{{ move_in_path }}">Bring the library in</a>{% endif %}
         <button type="button" class="btn btn--ghost btn--sm" data-arr-forget>Remove their settings</button>
       </p>
       <p class="setup-card-count" data-arr-msg role="alert" hidden></p>
@@ -134,6 +140,20 @@
       </li>
       {% endfor %}
     </ul>
+  </section>
+  {% endif %}
+
+  {% if arr_saved and not move_in_path and not arr_held %}
+  <section class="ov-extras" data-arr-card aria-labelledby="arr-card-title">
+    <h3 id="arr-card-title">Sonarr and Radarr</h3>
+    <ul class="ov-extras-list" role="list">
+      <li>
+        <span class="glyph setup-card-plain" aria-hidden="true">{{ c.icon("i-plug") }}</span>
+        <span class="ov-extras-text"><b>No longer used</b><small>Your library is in mediaman, and their addresses and keys are still saved.</small></span>
+        <button type="button" class="btn-test" data-arr-forget>Remove their settings</button>
+      </li>
+    </ul>
+    <p class="setup-card-count" data-arr-msg role="alert" hidden></p>
   </section>
   {% endif %}
 
