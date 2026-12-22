@@ -73,13 +73,14 @@ def _needs_file(
 
 
 # The episodes asking for a season again wants: the listed ones, those with a file or kept
-# by a person, and, in a season the source lacks altogether, the aired ones, which came with
-# the library and are real. One already wanted is left as it is.
+# by a person, and, in a season the source lacks altogether, all of them, which came with the
+# library and are real. One yet to air, or with no date, is searched for once it has aired.
+# One already wanted is left as it is.
 _ASKABLE = (
     "(gone_from_source_at IS NULL OR file_id IS NOT NULL OR numbering_settled = 1"
-    " OR (substr(air_date_utc, 1, 10) <= date('now') AND NOT EXISTS ("
+    " OR NOT EXISTS ("
     "SELECT 1 FROM engine_episodes l WHERE l.series_id = engine_episodes.series_id"
-    " AND l.season_number = engine_episodes.season_number AND l.gone_from_source_at IS NULL)))"
+    " AND l.season_number = engine_episodes.season_number AND l.gone_from_source_at IS NULL))"
 )
 
 _EPISODES_FROM = (
