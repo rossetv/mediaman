@@ -1,69 +1,12 @@
-/* Watch page: the row of what is downloading. A card is the title's picture in
-   grey that takes its colour from the left as the title comes in. */
+/* A card of something on its way, in Add a language and a title's preview: its picture in grey
+   that takes its colour from the left as it comes in. */
 @property --p { syntax: "<number>"; inherits: true; initial-value: 0; }
 
-/* Closed, the row and the space a row has above it are not there. */
-.dlx {
-  --rows-gap: 30px;
-  display: grid;
-  grid-template-rows: 0fr;
-  margin-top: calc(-1 * var(--rows-gap));
-  opacity: 0;
-  transition: grid-template-rows var(--dur-slow) var(--ease-out), margin-top var(--dur-slow) var(--ease-out), opacity var(--dur) var(--ease-out);
-}
-.dlx[hidden] { display: none; }
-.dlx.is-open { grid-template-rows: 1fr; margin-top: 0; opacity: 1; }
-.dlx__in { min-height: 0; min-width: 0; overflow: hidden; }
-.dlx.is-resting > .dlx__in { overflow: visible; }
-/* Only watch/downloading.js fills the room the page holds. */
-@media (scripting: none) { .dlx.is-resting { display: none; } }
-@media (max-width: 599.98px) {
-  .dlx { --rows-gap: 22px; }
-}
-
-.dlx__count {
-  align-self: center;
-  display: inline-grid;
-  place-items: center;
-  min-width: 20px;
-  height: 20px;
-  margin-left: -3px;
-  padding: 0 6px;
-  border-radius: var(--r-md);
-  background: var(--rgba-accent-chip);
-  color: var(--accent-text);
-  font-size: 12px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-@media (max-width: 599.98px) { .dlx__count { margin-left: 0; } }
-/* The row shows what this person asked for alone; everybody's is in Downloading. */
-.dlx__mine { margin-left: auto; flex: none; font-size: 13px; color: var(--t3); white-space: nowrap; }
-.dlx__notes { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--dur-slow) var(--ease-out); }
-.dlx__notes.is-on { grid-template-rows: 1fr; }
-.dlx__notes > div { min-height: 0; overflow: hidden; }
-.dlx__note { display: flex; align-items: baseline; gap: 8px; margin: 0 var(--pad) 10px; font-size: 13px; color: var(--warning); text-wrap: pretty; }
-.dlx__note[hidden] { display: none; }
-.dlx__note > .ico { flex: none; align-self: center; }
-
-/* What holds the row's room until watch/downloading.js draws it: a heading and cards of its size. */
-.dlx-skel__title { width: 150px; line-height: 1.1; height: 1lh; min-height: 20px; } /* as tall as the heading and its See all */
-.dlx-skel__card { flex: 1 0 auto; min-height: 104px; border-radius: var(--r-lg); }
-
-.dlx .watch-row__scroll > .dw { flex: 0 0 auto; width: 340px; }
-.dlx .watch-row__scroll > .dw.is-sole { width: min(520px, calc(100cqi - 2 * var(--pad))); }
-@media (max-width: 599.98px) {
-  .dlx .watch-row__scroll > .dw { width: calc(100cqi - 2 * var(--pad) - 36px); }
-  .dlx .watch-row__scroll > .dw.is-sole { width: calc(100cqi - 2 * var(--pad)); }
-}
-.dlx .watch-row__arrow { top: 36px; }
 /* watch-rows.js sets its own snapping inline. */
 .watch-row__scroll.is-still { scroll-snap-type: none !important; }
 
 .dw { transition: --p 1s var(--ease-out), width var(--dur-slow) var(--ease-out); }
 .dw.is-leaving { pointer-events: none; }
-/* A card taller than the rest, for the words of a stuck one, takes the row's others with it. */
-.dlx .watch-row__scroll > .dw { display: flex; flex-direction: column; }
 .dw__link {
   position: relative;
   isolation: isolate;

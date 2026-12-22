@@ -8,7 +8,7 @@ from datetime import date, timedelta
 import pytest
 
 from mediaman.domain.auth.session_store import create_session
-from mediaman.domain.downloads import coming_up, requested, strip
+from mediaman.domain.downloads import coming_up, requested, strip, titles
 from mediaman.domain.downloads.queue import _reset_previous_queue
 from mediaman.domain.downloads.strip import StripItem
 from mediaman.domain.engine import current
@@ -18,7 +18,6 @@ from mediaman.domain.library.catalog import LibraryIndex, clear_library_index
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.middleware.viewer_guard import ViewerGuardMiddleware
-from mediaman.web.routes import downloads
 from mediaman.web.routes.downloads import router as downloads_router
 from mediaman.web.routes.downloads_strip import mark_playable, router
 from mediaman.web.routes.watch import ratings_warm
@@ -33,7 +32,6 @@ def engine(monkeypatch):
     def clear():
         _reset_previous_queue()
         strip.shared.clear()
-        strip.on_page.clear()
         coming_up.forget()
         clear_library_index()
 
@@ -179,7 +177,6 @@ def test_a_viewer_is_told_only_of_their_own_titles_coming_soon(engine, viewer, c
     _coming_soon(engine, 13, "Lanterns")
     _coming_soon(engine, 20, "Tides")
     assert _get(viewer).json()["soon"] == 1
-    assert viewer.get("/api/downloads").json()["strip"]["soon"] == 1
     _as_admin(conn, asked=False)
     assert _get(viewer).json()["soon"] == 2
 
@@ -199,7 +196,7 @@ def test_an_engine_that_stops_answering_leaves_in_the_row_only_what_downloads_sh
     _break(engine, monkeypatch)
     resp = _get(viewer)
     body = resp.json()
-    assert body["items"] == viewer.get("/api/downloads").json()["queue"] == []
+    assert body["items"] == viewer.get("/api/downloads").json()["items"] == []
     assert body["outage"] == "Downloads aren’t available"
     assert "10.0.0.9" not in resp.text
 
@@ -210,12 +207,13 @@ def test_when_nothing_is_known_and_it_fails_it_says_so_rather_than_nothing_downl
     def broken(*_args):
         raise RuntimeError("no")
 
-    monkeypatch.setattr("mediaman.web.routes.downloads_strip.build_downloads_response", broken)
+    monkeypatch.setattr("mediaman.domain.downloads.titles.build_downloads_response", broken)
     resp = _get(viewer)
     assert (resp.status_code, resp.json()["error"]) == (503, "busy")
 
 
 def test_two_people_asking_cost_the_engine_one_ask(engine, viewer, monkeypatch):
+    monkeypatch.setattr(titles, "HOLD_S", strip.HOLD_S)
     asked = []
     real = engine.queue
     monkeypatch.setattr(engine, "queue", lambda: asked.append(1) or real())
@@ -276,21 +274,11 @@ def test_a_title_the_library_holds_has_the_library_s_poster_though_tmdb_told_of_
     conn.execute("UPDATE media_items SET tmdb_id = 13 WHERE id = '901'")
 
     strip_poster = _held_harbour(engine, viewer, conn)["poster_url"]
-    page = viewer.get("/api/downloads").json()
-    listed = _by_title([page["hero"], *page["queue"]])
-    (coming,) = viewer.get("/api/downloads/coming-up").json()["items"]
+    listed = _by_title(viewer.get("/api/downloads").json()["items"])
 
-    assert strip_poster == listed["Dry Harbour"]["poster_url"] == "/api/poster/900?w=360"
-    assert coming["poster_url"].startswith("/api/poster/901?")
-
-
-def test_only_what_is_shown_is_looked_up(engine, viewer, asked):
-    over = strip.MAX_ITEMS + 5
-    for n in range(100, 100 + over - 2):
-        _download(engine, n, f"Film No{n}")
-    body = _get(viewer).json()
-    assert body["summary"]["total"] == over
-    assert len(set(asked[1])) == strip.MAX_ITEMS
+    assert strip_poster == "/api/poster/900?w=360"
+    assert listed["Dry Harbour"]["poster_url"].startswith("/api/poster/900?")
+    assert listed["Salt Road"]["poster_url"].startswith("/api/poster/901?")
 
 
 def test_a_title_whose_lookup_fails_takes_no_other_down(engine, viewer, asked):
@@ -354,43 +342,6 @@ def test_what_is_ready_says_what_each_person_marked_it_as(viewer, conn, monkeypa
     assert not {"level", "watched"} & {*coming, *unknown}
 
 
-def test_the_downloads_page_s_poll_tells_the_ring_and_asks_the_engine_nothing_more(
-    engine, viewer, monkeypatch
-):
-    asked, by_the_ring = [], []
-    real, ring = engine.queue, downloads._ring
-    monkeypatch.setattr(engine, "queue", lambda: asked.append(1) or real())
-
-    def counted(*args, **kwargs):
-        before = len(asked)
-        made = ring(*args, **kwargs)
-        by_the_ring.append(len(asked) - before)
-        return made
-
-    monkeypatch.setattr(downloads, "_ring", counted)
-    told = viewer.get("/api/downloads").json()["strip"]
-    assert told["summary"]["total"] == 2 and told["summary"]["percent"] == 40
-    # Who and what they are the page knows already; a viewer is told no more by this.
-    assert told["items"] == []
-    assert by_the_ring == [0]
-    # As prompt as the page: the next poll has what it found, with no held answer before it.
-    engine.progress(_ref(engine, 11), 200)
-    again = viewer.get("/api/downloads").json()["strip"]
-    assert again["summary"]["percent"] == 60
-    assert _get(viewer).json()["summary"] == again["summary"]
-
-
-def test_an_engine_that_stops_answering_leaves_the_ring_on_downloads_what_it_shows(
-    engine, viewer, monkeypatch
-):
-    monkeypatch.setattr("mediaman.web.routes.downloads._BUILT_HOLD_S", 0.0)
-    viewer.get("/api/downloads")
-    _break(engine, monkeypatch)
-    after = viewer.get("/api/downloads").json()
-    assert after["strip"]["summary"]["total"] == len(after["queue"]) + bool(after["hero"]) == 0
-    assert after["strip"]["outage"] == "Downloads aren’t available"
-
-
 def test_a_download_carries_what_critics_scored_it_as_the_ratings_cache_holds(engine, viewer, conn):
     conn.execute(
         "INSERT INTO ratings_cache (tmdb_id, media_type, imdb_rating, rt_rating, metascore,"
@@ -426,93 +377,17 @@ def _every_state(engine, conn):
     conn.commit()
 
 
-def _page_items(body):
-    return [*([body["hero"]] if body["hero"] else []), *body["queue"], *body["upcoming"]]
-
-
-def test_every_download_on_the_page_opens_the_title_the_row_s_card_opens(engine, viewer, conn):
+def test_every_title_in_the_list_opens_what_the_row_s_card_opens(engine, viewer, conn):
     _every_state(engine, conn)
 
-    items = _get(viewer).json()["items"]
-    row = {i["title"]: i["title_ref"] for i in items}
-    page = {
-        i["title"]: (i["state"], i["title_ref"])
-        for i in _page_items(viewer.get("/api/downloads").json())
-    }
+    strip_items = _get(viewer).json()["items"]
+    row = {i["title"]: i["href"] for i in strip_items}
+    listed = {i["title"]: i["href"] for i in viewer.get("/api/downloads").json()["items"]}
 
-    assert page == {
-        "Ember Coast": ("downloading", "tmdb-movie-11"),
-        "Dry Harbour": ("downloading", "movie-900"),
-        "Lanterns": ("upcoming", "tmdb-movie-13"),
-        "Quiet Field": ("searching", "tmdb-movie-14"),
-        "Grey Pier": ("needs_attention", "tmdb-movie-15"),
-    }
-    assert row == {i["title"]: i["ref"] for i in items}
-    assert {t: ref for t, (_, ref) in page.items() if t in row} == row
-
-
-def test_the_page_and_the_row_carry_what_critics_scored_each_download_as_the_cache_holds(
-    engine, viewer, conn, monkeypatch
-):
-    monkeypatch.setattr(ratings_warm, "_wanted", {})
-    conn.execute(
-        "INSERT INTO ratings_cache (tmdb_id, media_type, imdb_rating, rt_rating, metascore,"
-        " fetched_at) VALUES (11, 'movie', '7.1', '93%', NULL, '2026-01-01T00:00:00+00:00'),"
-        " (12, 'movie', '6.4', NULL, NULL, '2026-01-01T00:00:00+00:00')"
-    )
-    conn.commit()
-
-    page = {i["title"]: i["scores"] for i in _page_items(viewer.get("/api/downloads").json())}
-    row = {i["title"]: i["scores"] for i in _get(viewer).json()["items"]}
-
-    assert (
-        page
-        == row
-        == {
-            "Ember Coast": {"rt": 93, "imdb": "7.1"},
-            "Dry Harbour": {"rt": None, "imdb": "6.4"},
-        }
-    )
-    # The scores are read from the cache; OMDb is left to the background job.
-    assert set(ratings_warm._wanted) == {("movie", 11), ("movie", 12)}
-
-
-def test_a_title_coming_soon_has_no_scores_where_the_cache_holds_none(engine, viewer):
-    _coming_soon(engine, 13, "Lanterns")
-
-    (soon,) = viewer.get("/api/downloads").json()["upcoming"]
-
-    assert (soon["title_ref"], soon["scores"]) == ("tmdb-movie-13", None)
-
-
-def test_a_title_looking_for_a_copy_tells_an_admin_alone_since_when_it_has_been_searched(
-    engine, viewer, conn
-):
-    _every_state(engine, conn)
-    _as_admin(conn)
-
-    items = _by_title(_page_items(viewer.get("/api/downloads").json()))
-
-    assert items["Quiet Field"]["searching_since"] > 0
-    assert items["Ember Coast"]["searching_since"] == 0.0
-
-    conn.execute("UPDATE admin_users SET role = 'viewer'")
-    conn.commit()
-    items = _by_title(_page_items(viewer.get("/api/downloads").json()))
-    assert "searching_since" not in items["Quiet Field"]
-
-
-def test_titles_the_row_does_not_show_are_noted_for_their_scores_by_the_page(
-    engine, viewer, monkeypatch
-):
-    monkeypatch.setattr(strip, "MAX_ITEMS", 1)
-    _coming_soon(engine, 13, "Lanterns")
-    _get(viewer)
-    monkeypatch.setattr(ratings_warm, "_wanted", {})
-
-    viewer.get("/api/downloads")
-
-    assert set(ratings_warm._wanted) == {("movie", 11), ("movie", 12), ("movie", 13)}
+    assert sorted(listed) == [
+        "Dry Harbour", "Ember Coast", "Grey Pier", "Lanterns", "Quiet Field",
+    ]  # fmt: skip
+    assert row and {t: listed[t] for t in row} == row
 
 
 def test_what_finished_says_when_it_did_and_how_big_its_file_is(engine, viewer, conn):

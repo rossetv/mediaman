@@ -61,7 +61,8 @@
 .nav-noscript,
 .nav-end,
 .nav-glass .watch-search,
-.profile-panel {
+.profile-panel,
+.dlp__panel {
   --s1: var(--g-s1);
   --s2: var(--g-s2);
   --s3: var(--g-s3);
@@ -76,6 +77,7 @@
 }
 /* The keyboard's ring where it lies on an island's glass, light enough to stand out there. */
 .profile-panel :focus-visible,
+.dlp__panel :focus-visible,
 .nav-end :focus-visible { outline-color: var(--g-focus); }
 .brand { display: inline-flex; align-items: center; font-size: 19px; color: var(--t1); }
 /* Its padding is the room its island, when it has one, takes. Its margin pulls that room out past
@@ -280,53 +282,28 @@
 
 .profile-ava { position: relative; display: grid; flex: none; }
 
-/* The download chip: an icon only, there while one of this person's own requests downloads (an
-   arrow in a ring that fills) or is looked for (a magnifier in a turning arc). Its slot opens to
-   the chip's width and fades, so the bar beside it eases aside; closed, it takes no room. */
-.dl-chip-slot {
-  display: inline-flex;
-  flex: none;
-  width: 0;
-  margin-left: -4px;
-  /* Cut to its width while it opens, never above or below, where the chip's lens passes the
-     island's edge; once open, not at all. */
-  clip-path: inset(-24px 0);
-  opacity: 0;
-  visibility: hidden;
-  transition: width var(--dur) var(--ease-out), margin var(--dur) var(--ease-out),
-              opacity var(--dur) var(--ease-out), visibility 0s linear var(--dur);
-}
-.dl-chip-slot.is-on {
-  margin-left: 0;
-  clip-path: inset(-24px -24px);
-  opacity: 1;
-  visibility: visible;
-  transition: width var(--dur) var(--ease-out), margin var(--dur) var(--ease-out),
-              opacity var(--dur) var(--ease-out), clip-path 0s linear var(--dur);
-}
-/* Drawn open by the server, before nav.js has put a pixel width on it: as wide as the chip from the
-   first frame, so the bar does not shift when the script arrives. */
-.dl-chip-slot.is-on:not([style]) { width: auto; }
+/* The download chip (downloads/chip.js): an arrow in a ring that fills as the next title arrives,
+   a mark on its shoulder, and how long beside it. It never comes and goes, so nothing in the bar
+   jumps. */
 .dl-chip {
   position: relative;
   isolation: isolate;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
   flex: none;
-  width: max-content;
   min-width: 44px;
   min-height: 44px;
-  padding: 0 10px;
+  padding: 0 8px;
   border-radius: var(--r-pill);
   font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
   color: var(--t2);
   white-space: nowrap;
   transition: color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
-.dl-chip[aria-expanded="true"],
-.dl-chip.is-ready { color: var(--t1); }
+.dl-chip[aria-expanded="true"] { color: var(--t1); }
 .dl-chip:active::before { opacity: 1; }
 @media (min-width: 700px) { .dl-chip[aria-expanded="true"]::before { opacity: 1; } }
 .dl-chip:active { transform: scale(.97); }
@@ -336,77 +313,46 @@
   .dl-chip:hover::before,
   .dl-chip:focus-visible::before { opacity: 1; }
 }
-.dl-chip__icon { position: relative; display: grid; place-items: center; width: 24px; height: 24px; flex: none; }
-.dl-chip.is-ready .dl-chip__icon { display: none; }
-.dl-chip__icon > .ico { grid-area: 1 / 1; font-size: 11px; transition: opacity var(--dur) var(--ease-out); }
-.dl-chip__look,
-.dl-chip.is-look .dl-chip__down { opacity: 0; }
-.dl-chip.is-look .dl-chip__look { opacity: 1; }
+.dl-chip__mark { position: relative; display: grid; place-items: center; flex: none; width: 28px; height: 28px; font-size: 13px; color: var(--t1); }
 .dl-chip__ring { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
-.dl-chip__ring circle { fill: none; stroke-width: 2.2; }
+.dl-chip__ring circle { fill: none; stroke-width: 2.5; }
 .dl-chip__track { stroke: color-mix(in srgb, var(--t1) 22%, transparent); }
 .dl-chip__fill {
   stroke: var(--g-accent);
   stroke-linecap: round;
   stroke-dasharray: 100;
   stroke-dashoffset: calc(100 - var(--dl-p, 0));
-  transition: stroke-dashoffset var(--dur-slow) var(--ease-out), stroke var(--dur) var(--ease-out);
+  opacity: 0;
+  transition: stroke-dashoffset var(--dur-draw) var(--ease-out), opacity var(--dur) var(--ease-out);
 }
-/* Looked for: a short arc turns, in the colour of waiting. */
-.dl-chip.is-look .dl-chip__fill { stroke: var(--g-warning-text); stroke-dashoffset: 72; transform-box: fill-box; transform-origin: 50% 50%; animation: dl-chip-turn 1.4s linear infinite; }
-@keyframes dl-chip-turn { to { transform: rotate(360deg); } }
-/* Ready: a tick, the title and a Play, for a few seconds (nav.js). */
-.dl-chip__ready { display: none; align-items: center; gap: 8px; }
-.dl-chip.is-ready .dl-chip__ready { display: inline-flex; animation: dl-chip-say var(--dur) var(--ease-out); }
-@keyframes dl-chip-say { from { opacity: 0; transform: translateY(3px); } }
-.dl-chip__ok {
-  box-sizing: content-box;
-  padding: 4px;
-  border-radius: 50%;
-  font-size: 8px;
-  color: #fff;
-  background: color-mix(in srgb, var(--success) 70%, #000);
-}
-.dl-chip__said { color: var(--t2); }
-.dl-chip__name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; font-weight: 600; color: var(--t1); }
-.dl-chip__play {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 26px;
-  margin-right: -4px;
-  padding: 0 11px 0 9px;
-  border-radius: var(--r-pill);
-  background: var(--t1);
-  color: #000;
-  font-size: 12px;
-  font-weight: 600;
-}
-.dl-chip__play > .ico { font-size: 9px; }
-.dl-chip__say:empty { display: none; }
-.dl-chip__say { margin-right: 4px; font-size: 13px; font-weight: 600; color: var(--t1); font-variant-numeric: tabular-nums; }
-.dl-chip__say > b { font-weight: 600; }
-/* The time after the share, lighter. */
-.dl-chip__say > span { font-weight: 400; color: var(--t3); }
-.dl-chip.is-ready .dl-chip__say { display: none; }
-/* An admin's pill with nothing on its way: the arrow alone, no ring. */
-.dl-chip:not(.is-dl):not(.is-look):not(.is-ready) .dl-chip__ring { opacity: 0; }
-.dl-chip:not(.is-dl):not(.is-look):not(.is-ready) .dl-chip__down { font-size: 14px; }
-/* One needs attention: a red dot on the ring's shoulder. */
-.dl-chip__dot {
+.dl-chip.is-going .dl-chip__fill { opacity: 1; }
+.dl-chip__badge {
   position: absolute;
-  top: -2px;
-  right: -2px;
-  width: 9px;
-  height: 9px;
+  left: 25px;
+  top: 4px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
-  background: var(--danger);
+  font-size: 11px;
+  line-height: 1;
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--scrim) 70%, transparent);
   opacity: 0;
   transform: scale(.4);
-  transition: opacity var(--dur) var(--ease-out), transform var(--dur) var(--ease-out);
+  transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-slow) var(--ease-out);
 }
-.dl-chip.is-alert .dl-chip__dot { opacity: 1; transform: none; }
+.dl-chip__badge > .ico { font-size: 9px; }
+.dl-chip__badge > b { font-weight: 800; }
+.dl-chip[data-mark="needs"] .dl-chip__badge,
+.dl-chip[data-mark="off"] .dl-chip__badge { opacity: 1; transform: none; background: var(--warning); color: var(--color-on-warning); }
+.dl-chip[data-mark="ready"] .dl-chip__badge { opacity: 1; transform: none; background: var(--success); color: var(--color-on-success); }
+.dl-chip:not([data-mark="ready"]) .dl-chip__badge > .ico,
+.dl-chip[data-mark="ready"] .dl-chip__badge > b { display: none; }
+.dl-chip__say { overflow: hidden; width: 0; transition: width var(--dur-slow) var(--ease-out), margin var(--dur-slow) var(--ease-out); }
+.dl-chip__say > span { display: inline-block; }
+.dl-chip.has-say .dl-chip__say { margin: 0 6px 0 9px; }
+@media (max-width: 899.98px) { .dl-chip__say { display: none; } }
 
 /* The AI budget's warning: a red dot on the way into Settings (_components.html ai_dot). It sits
    after the words it marks, and on the avatar's shoulder, as the download pill's does. */
@@ -430,198 +376,6 @@
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--scrim) 70%, transparent);
 }
 .profile-item > .ai-dot { margin-left: auto; }
-
-/* What the pill opens: glass under the bar, as the profile menu is. */
-.dl-pop {
-  position: fixed;
-  z-index: calc(var(--z-nav) + 1);
-  top: calc(var(--nav-h) + 4px);
-  right: var(--pad);
-  visibility: hidden;
-  pointer-events: none;
-  transform: translateY(-6px) scale(.97);
-  transform-origin: 100% 0;
-  transition: transform var(--dur-fast) var(--ease-out), visibility 0s linear var(--dur-fast);
-}
-.dl-pop[open] { visibility: visible; pointer-events: auto; transform: none; transition: transform var(--dur) var(--ease-out); }
-.dl-pop__panel {
-  display: flex;
-  flex-direction: column;
-  width: 400px;
-  max-height: calc(100vh - var(--nav-h) - 16px);
-  max-height: calc(100dvh - var(--nav-h) - 16px);
-  opacity: 0;
-  /* Solid: where blur is weak or missing, the page's words read through a tint. */
-  background: var(--g-opaque);
-  border: 1px solid var(--g-edge);
-  border-top-color: var(--g-lit);
-  border-radius: 20px;
-  box-shadow: var(--g-inset), var(--g-shadow);
-  transition: opacity var(--dur-fast) var(--ease-out);
-}
-.dl-pop__panel:focus { outline: none; }
-.dl-pop[open] .dl-pop__panel { opacity: 1; transition: opacity var(--dur) var(--ease-out); }
-/* Above the list, so once the rows have scrolled up under it (dl-panel.js) it draws an edge, and a
-   soft shade, on them. */
-.dl-pop__head {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 16px 20px 5px;
-  border-bottom: 1px solid transparent;
-  transition: border-color var(--dur-fast) var(--ease-out);
-}
-.dl-pop__head::after {
-  content: "";
-  position: absolute;
-  top: 100%;
-  right: 0;
-  left: 0;
-  height: 14px;
-  background: linear-gradient(to bottom, rgb(0 0 0 / .35), transparent);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--dur-fast) var(--ease-out);
-}
-.dl-pop__panel.is-scrolled .dl-pop__head { border-bottom-color: var(--hair-strong); }
-.dl-pop__panel.is-scrolled .dl-pop__head::after { opacity: 1; }
-.dl-pop__titles { flex: 1; min-width: 0; }
-.dl-pop__title { margin: 0; font-size: 17px; font-weight: 600; line-height: 1.25; color: var(--t1); }
-.dl-pop__sub { margin: 2px 0 0; font-size: 12px; color: var(--t3); }
-.dl-pop__close { display: none; }
-.dl-pop__list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 8px 8px; }
-.dl-pop__group { padding: 10px 0 6px; }
-.dl-pop__group + .dl-pop__group { border-top: 1px solid var(--hair); }
-.dl-pop__label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  padding: 4px 12px 6px;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: .08em;
-  text-transform: uppercase;
-  color: var(--t2);
-}
-.dl-pop__n {
-  display: inline-grid;
-  place-items: center;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 6px;
-  border-radius: var(--r-pill);
-  background: var(--s3);
-  font-size: 12px;
-  letter-spacing: 0;
-  color: var(--t1);
-  font-variant-numeric: tabular-nums;
-}
-.dl-pop__group.is-attention .dl-pop__label { color: var(--danger-text); }
-.dl-pop__group.is-attention .dl-pop__n { background: color-mix(in srgb, var(--danger) 30%, transparent); }
-.dl-pop__rate { margin-left: auto; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--t2); font-variant-numeric: tabular-nums; }
-.dl-pop__when { margin: 6px 12px 2px; font-size: 12px; color: var(--t2); }
-.dl-pop__rows { margin: 0; padding: 0; list-style: none; }
-.dl-pop__item {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 8px 12px;
-  border-radius: var(--r-sm);
-  color: var(--t1);
-  transition: background var(--dur-fast) var(--ease-out);
-}
-.dl-pop__item.is-coming { align-items: center; }
-a.dl-pop__item:focus-visible { background: var(--s3); }
-@media (hover: hover) { a.dl-pop__item:hover { background: var(--s3); } }
-.dl-pop__item:focus-visible { outline-offset: -2px; }
-.dl-pop__poster { flex: none; width: 36px; height: 54px; overflow: hidden; border-radius: 5px; background: var(--s3); }
-.dl-pop__item.is-coming .dl-pop__poster { width: 30px; height: 45px; margin: 0 3px; }
-.dl-pop__poster > img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.dl-pop__text { display: grid; flex: 1; min-width: 0; gap: 2px; }
-.dl-pop__top { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
-.dl-pop__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; line-height: 1.35; }
-.dl-pop__ep { margin-left: 6px; font-weight: 400; color: var(--t2); }
-.dl-pop__pct,
-.dl-pop__date { flex: none; font-size: 13px; color: var(--t1); font-variant-numeric: tabular-nums; }
-.dl-pop__pct { font-weight: 600; }
-.dl-pop__line { font-size: 13px; line-height: 1.4; color: var(--t2); font-variant-numeric: tabular-nums; }
-.dl-pop__line.is-looking { color: var(--g-warning-text); }
-.dl-pop__line.is-alert { color: var(--danger-text); }
-.dl-pop__line.is-ready { color: color-mix(in srgb, var(--success) 50%, var(--t1)); }
-.dl-pop__hint,
-.dl-pop__who { font-size: 12px; line-height: 1.45; color: var(--t3); }
-.dl-pop__who { display: flex; align-items: center; gap: 7px; }
-.dl-pop__dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--t3); }
-.dl-pop__dot.is-you { background: var(--accent); }
-.dl-pop__bar { display: block; height: 3px; margin-top: 8px; overflow: hidden; border-radius: 3px; background: var(--rgba-overlay-lg); }
-.dl-pop__bar > i { display: block; height: 100%; border-radius: inherit; background: var(--g-accent); transition: width var(--dur-slow) var(--ease-out); }
-/* Importing: no share to show, a light that runs along the bar instead. */
-.dl-pop__bar.is-importing > i {
-  background: linear-gradient(90deg, transparent 0 20%, color-mix(in srgb, var(--success) 75%, transparent) 40% 60%, transparent 80% 100%) no-repeat;
-  background-size: 50% 100%;
-  animation: dl-pop-run 1.8s linear infinite;
-}
-@keyframes dl-pop-run { from { background-position: -100% 0; } to { background-position: 200% 0; } }
-/* A row's controls are round icons at its end, over the room its link leaves them, so the link's
-   light runs under them. */
-.dl-pop__row { position: relative; }
-.dl-pop__row:has(> .dl-pop__acts) > .dl-pop__item { padding-right: 56px; }
-.dl-pop__row:has(> .dl-pop__acts > .dl-pop__act + .dl-pop__act) > .dl-pop__item { padding-right: 96px; }
-.dl-pop__acts { position: absolute; top: 50%; right: 12px; display: flex; gap: 6px; transform: translateY(-50%); }
-.dl-pop__act {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  min-width: 34px;
-  height: 34px;
-  padding: 0;
-  border-radius: var(--r-pill);
-  background: color-mix(in srgb, var(--t1) 9%, transparent);
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--t2);
-  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
-}
-.dl-pop__act > .ico { font-size: 13px; }
-.dl-pop__act:focus-visible { background: color-mix(in srgb, var(--t1) 16%, transparent); color: var(--t1); }
-.dl-pop__act.is-abandon:focus-visible { background: var(--rgba-danger-bg-hover); color: var(--danger-text); }
-/* Play, as the Watch page's ready row and the chip draw it: white, the one thing to press. */
-.dl-pop__act.is-play,
-.dl-pop__act.is-play:focus-visible { background: var(--t1); color: #000; }
-.dl-pop__act.is-play > .ico { margin-left: 2px; }
-@media (hover: hover) {
-  .dl-pop__act:hover { background: color-mix(in srgb, var(--t1) 16%, transparent); color: var(--t1); }
-  .dl-pop__act.is-abandon:hover { background: var(--rgba-danger-bg-hover); color: var(--danger-text); }
-  .dl-pop__act.is-play:hover { background: color-mix(in srgb, var(--t1) 82%, transparent); color: #000; }
-}
-.dl-pop__act:focus-visible { outline-offset: 2px; }
-.dl-pop__act:active { transform: scale(.92); }
-/* Try again, pressed once: the question, a white pill as the chip's Play, to be pressed again. */
-.dl-pop__act.is-armed,
-.dl-pop__act.is-armed:focus-visible { padding: 0 14px 0 12px; background: var(--t1); color: #000; animation: dl-pop-ask var(--dur) var(--ease-out); }
-.dl-pop__act.is-armed > .ico { font-size: 11px; }
-@keyframes dl-pop-ask { from { opacity: .4; transform: scale(.9); } }
-/* It lies over the row's end, so nothing in the row moves: the words it covers fade out under it. */
-.dl-pop__row:has(.dl-pop__act.is-armed) .dl-pop__text {
-  -webkit-mask-image: linear-gradient(to left, transparent 64px, #000 88px);
-  mask-image: linear-gradient(to left, transparent 64px, #000 88px);
-}
-/* A finger's reach on a touch screen wider than a phone, without the icon growing. */
-@media (pointer: coarse) { .dl-pop__act::after { content: ""; position: absolute; inset: -5px; } }
-.dl-pop__note { margin: 8px 12px; font-size: 13px; line-height: 1.4; color: var(--g-warning-text); }
-.dl-pop__note.is-quiet { color: var(--t3); }
-.dl-pop__empty { display: flex; align-items: center; gap: 14px; margin: 8px 4px 4px; padding: 14px 16px; border-radius: var(--r-md); background: color-mix(in srgb, var(--t1) 6%, transparent); }
-.dl-pop__tick { display: grid; flex: none; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: color-mix(in srgb, var(--success) 22%, transparent); color: var(--success); font-size: 14px; }
-.dl-pop__empty-words { display: grid; gap: 3px; min-width: 0; }
-.dl-pop__empty-words > b { font-size: 14px; font-weight: 600; color: var(--t1); }
-.dl-pop__empty-words > span { font-size: 13px; color: var(--t2); }
-.dl-pop__foot { display: flex; align-items: center; gap: 8px; margin: 0; padding: 12px 20px 14px; border-top: 1px solid var(--hair); font-size: 12px; line-height: 1.4; color: var(--t3); }
-.dl-pop__foot > .ico { flex: none; font-size: 11px; }
 
 /* Profile menu. Closed: invisible and out of the tab order once the fade-out
    ends. One step above the nav surfaces and page dropdowns. */
@@ -770,56 +524,6 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   .profile-item { min-height: 50px; font-size: 16px; gap: 14px; }
   .profile-item > .ico { font-size: 17px; }
   .profile-who-name { font-size: 16px; }
-
-  /* The chip's list is a sheet too, with a way to close it, as the page under it is inert. */
-  .dl-pop {
-    inset: 0;
-    display: flex;
-    align-items: flex-end;
-    justify-content: center;
-    transform: none;
-    padding: 0;
-    transition: background-color var(--dur-slow) var(--ease-exit), visibility 0s linear var(--dur-slow);
-  }
-  .dl-pop[open] { background-color: var(--g-dim); transition: background-color var(--dur) var(--ease-out); }
-  /* The sheet slides from the foot and back, as the Profile and Storage sheets do; it does not fade. */
-  .dl-pop__panel {
-    width: 100%;
-    max-height: calc(100dvh - 24px);
-    padding-bottom: env(safe-area-inset-bottom, 0px);
-    border-width: 1px 0 0;
-    border-radius: 20px 20px 0 0;
-    opacity: 1;
-    transform: translateY(100%);
-    transition: transform var(--dur-slow) var(--ease-exit);
-  }
-  .dl-pop[open] .dl-pop__panel { transform: none; transition: transform var(--dur-slow) var(--ease-out); }
-  .dl-pop__grab { flex: none; height: 22px; margin: 0; }
-  .dl-pop__grab::before { top: 9px; }
-  .dl-pop__head { padding: 0 12px 5px 20px; }
-  .dl-pop__title { font-size: 20px; }
-  .dl-pop__sub { font-size: 13px; }
-  .dl-pop__close { display: grid; flex: none; place-items: center; width: 44px; height: 44px; margin: -6px 0 0; border-radius: 50%; font-size: 16px; color: var(--t2); }
-  .dl-pop__close:active { background: var(--s3); color: var(--t1); }
-  .dl-pop__close:focus-visible { border-radius: 50%; outline-offset: -2px; }
-  .dl-pop__name { font-size: 15px; }
-  .dl-pop__line { font-size: 14px; }
-  .dl-pop__hint,
-  .dl-pop__who { font-size: 13px; }
-  .dl-pop__row:has(> .dl-pop__acts) > .dl-pop__item { padding-right: 64px; }
-  .dl-pop__row:has(> .dl-pop__acts > .dl-pop__act + .dl-pop__act) > .dl-pop__item { padding-right: 114px; }
-  .dl-pop__act { min-width: 44px; height: 44px; font-size: 14px; }
-  .dl-pop__act > .ico { font-size: 15px; }
-  /* Ready, on a phone: the tick alone, its words in its label and the toast. A phone has no room
-     for the meter's bar and figure beside it, so the figure stays, whole, and the bar gives way. */
-  .dl-chip__say,
-  .dl-chip__said,
-  .dl-chip__colon,
-  .dl-chip__name,
-  .dl-chip__play { display: none; }
-  .nav-glass .nav-end:has(.dl-chip.is-ready) .space-meter > .space-meter__free { display: inline; overflow: visible; }
-  .nav-end:has(.dl-chip.is-ready) .space-meter > :is(.space-meter__bar, .space-meter__leaving),
-  .nav-end:has(.dl-chip.is-ready) .space-meter__word { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -831,39 +535,16 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   .profile-menu *,
   .profile-btn > .ico,
   .nav-back > .ico { transition: none; }
-  /* The chip only fades and the arc stands still; the list below closes at once, with no fade. */
-  .dl-chip-slot { transition: opacity var(--dur) var(--ease-out), visibility 0s linear var(--dur); }
-  .dl-chip-slot.is-on { transition: opacity var(--dur) var(--ease-out); }
   .dl-chip,
-  .dl-chip:active,
-  .dl-pop,
-  .dl-pop[open],
-  .dl-pop__panel { transform: none; }
-  /* Shut, it is gone at once, not drawn on over the page until a fade that does not play ends,
-     nor a part of it for a frame as its visibility eases. */
-  .dl-pop,
-  .dl-pop[open],
-  .dl-pop *,
-  .dl-pop *::before,
-  .dl-pop *::after { transition: none; }
-  /* Let go of its handle, the sheet stands where it is put, back or shut, with no slide. */
-  .dl-pop__panel,
-  .dl-pop[open] .dl-pop__panel { transition-property: opacity; }
-  .dl-chip.is-look .dl-chip__fill,
-  .dl-chip.is-ready .dl-chip__ready,
-  .dl-pop__bar.is-importing > i { animation: none; }
-  .dl-pop__bar.is-importing > i { background: color-mix(in srgb, var(--success) 60%, transparent); }
+  .dl-chip:active { transform: none; }
   .dl-chip__fill,
-  .dl-chip__dot,
-  .dl-pop__bar > i { transition: none; }
-  .dl-pop__act:active { transform: none; }
-  .dl-pop__act.is-armed { animation: none; }
+  .dl-chip__badge,
+  .dl-chip__say { transition: none; }
   .nav-glass .brand { transition: none; }
   /* The item still lights, but nothing grows. */
   .profile-btn:focus-visible .profile-ava { transform: none; }
   .profile-menu,
-  .profile-panel,
-  .dl-pop__panel { transform: none; }
+  .profile-panel { transform: none; }
   .avatar--pic img.is-new { animation: none; }
 }
 @media (hover: hover) and (prefers-reduced-motion: reduce) {
@@ -881,13 +562,8 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   .profile-sep { background: CanvasText; }
   .dl-chip__fill { stroke: Highlight; }
   .dl-chip__track { stroke: GrayText; }
-  .dl-chip__dot,
-  .dl-pop__dot,
+  .dl-chip__badge { border: 1px solid CanvasText; }
   .ai-dot { background: Mark; forced-color-adjust: none; }
-  .dl-pop__bar > i,
-  .dl-pop__bar.is-importing > i { background: Highlight; forced-color-adjust: none; }
-  .dl-pop__act { border: 1px solid ButtonText; }
-  .dl-pop__act.is-armed { border-color: Highlight; }
 }
 
 /* Where glass cannot be drawn, or is not wanted, the glass tokens turn solid (_tokens.css). */
@@ -1059,7 +735,7 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
      chip fades, the picture shrinks out, the name follows and the bar goes. */
   html.is-leaving .profile-menu[open] .profile-panel { transform-origin: 0 0; animation: mm-fold calc(var(--dur) * 1.5) calc(var(--dur) * .7) var(--ease-out) both; }
   html.is-leaving.is-leaving-flat .profile-menu[open] .profile-panel { animation: mm-out calc(var(--dur) * 1.5) calc(var(--dur) * .7) var(--ease-out) both; }
-  html.is-leaving .nav-glass .dl-chip-slot { animation: mm-out var(--dur-fast) calc(var(--dur) * 1.9) var(--ease-out) both; }
+  html.is-leaving .nav-glass .dl-chip { animation: mm-out var(--dur-fast) calc(var(--dur) * 1.9) var(--ease-out) both; }
   html.is-leaving .nav-glass .profile-ava .avatar { animation: mm-pop-out var(--dur-slow) calc(var(--dur) * 2.35) var(--ease-out) both; }
   html.is-leaving .nav-glass :is(.profile-btn-name, .profile-btn > .ico) { animation: mm-out var(--dur) calc(var(--dur) * 2.8) var(--ease-out) both; }
   html.is-leaving .nav-glass .space-meter { animation: mm-out var(--dur) calc(var(--dur) * 2.5) var(--ease-out) both; }

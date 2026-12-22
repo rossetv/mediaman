@@ -3286,7 +3286,7 @@
   function followDownloads() {
     var ids = Object.keys(again).filter(function (id) { return again[id].asked && !again[id].done; });
     if (!ids.length) return;
-    var downloads = MM.api.get('/api/downloads').then(function (data) { return [data.hero].concat(data.queue || []).filter(Boolean); }, function () { return []; });
+    var downloads = MM.api.get('/api/downloads').then(function (data) { return data.items || []; }, function () { return []; });
     Promise.all([MM.api.get(againUrl(ids)), downloads]).then(function (got) {
       ids.forEach(function (id) {
         var a = again[id];
@@ -3298,10 +3298,11 @@
         // Deleted by an admin since, it is not coming back nor evicted: its row leaves, unannounced.
         if (left.step === 'gone') { a.done = true; backOnDisk(id); return; }
         var d = got[1].filter(function (x) {
-          return r.tmdb_id ? x.tmdb_id === r.tmdb_id : (x.media_type === 'series' || x.media_type === 'tv') && x.title === showOf(r.title);
+          if (!r.tmdb_id) return x.kind === 'show' && x.title === showOf(r.title);
+          return x.key === (r.season_number == null ? 'movie-' : 'tv-') + r.tmdb_id;
         })[0];
-        if (d) a.ref = d.title_ref || a.ref;
-        if (d && d.state === 'downloading' && d.progress >= 1) step(id, 'downloading', Math.min(100, Math.round(d.progress)));
+        if (d) a.ref = 'tmdb-' + d.key;
+        if (d && d.state === 'downloading' && d.percent >= 1) step(id, 'downloading', Math.min(100, Math.round(d.percent)));
         else if (left.step === 'downloading') step(id, 'downloading', Math.min(100, left.pct || 1));
         else if (left.step === 'arriving') step(id, 'arriving');
         else if (HELD[left.step]) step(id, left.step);

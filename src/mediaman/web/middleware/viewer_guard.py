@@ -155,7 +155,7 @@ _VIEWER_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("GET", "/downloads"),
         ("GET", "/api/downloads"),
         ("GET", "/api/downloads/strip"),
-        ("GET", "/api/downloads/coming-up"),
+        ("POST", "/api/downloads/{key}/forget"),
         ("GET", "/api/download/status"),
         ("GET", "/recommended"),
         ("POST", "/api/recommended/{recommendation_id}/download"),

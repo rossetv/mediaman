@@ -1970,7 +1970,7 @@ def test_no_place_is_held_for_what_stands_in_continue_watching(
 def test_the_row_of_what_was_asked_for_opens_as_a_grid(get):
     ctx = get("/?all=asked").json()
 
-    assert (ctx["grid"]["title"], ctx["grid"]["loads_later"]) == ("You asked for these", True)
+    assert (ctx["grid"]["title"], ctx["grid"]["loads_later"]) == ("You asked for", True)
     assert ctx["page_data"]["grid"]["id"] == "asked"
 
 

@@ -169,7 +169,7 @@ def test_progress_counts_the_searches_of_a_season_and_of_its_whole_show(conn, sh
     _ran(conn, Unit("tv", show, 2), T2, T2)
     search_state.enqueue(conn, season, "backlog", T3)
     assert search_state.search_progress(conn, season) == search_state.SearchProgress(
-        searching_since=_at(T0), searches=2, last_searched_at=_at(T1)
+        searching_since=_at(T0), searches=2, last_searched_at=_at(T1), looking=True
     )
 
 

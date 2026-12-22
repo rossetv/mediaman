@@ -102,7 +102,7 @@ class Server {
     this.stats = stats();
     this.recl = reclaimable();
     this.evicted = evicted();
-    this.downloads = { hero: null, queue: [] };
+    this.downloads = { items: [] };
     this.coming = []; // the evicted films and seasons on their way back, as /api/watch/again says them
     this.calls = [];
     this.fail = {}; // url part: { status, error }
@@ -600,11 +600,11 @@ const scenarios = {
     // The server drops the row once it is asked for again; it stays while it comes back.
     p.server.evicted.groups.shift();
     p.server.coming = [{ tmdb_id: 6014, tvdb_id: null, season: null, step: 'queued', pct: null }];
-    p.server.downloads = { hero: { title: 'Windward', media_type: 'movie', tmdb_id: 6014, state: 'downloading', progress: 40, title_ref: 'tmdb-movie-6014' }, queue: [] };
+    p.server.downloads = { items: [{ key: 'movie-6014', kind: 'film', title: 'Windward', state: 'downloading', percent: 40 }] };
     await p.run(2000);
     steps.push(button().textContent);
     // The download gone without the title being back is not Ready.
-    p.server.downloads = { hero: null, queue: [] };
+    p.server.downloads = { items: [] };
     await p.run(2000);
     steps.push(button().textContent);
     p.server.coming = [];
