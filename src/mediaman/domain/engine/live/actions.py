@@ -40,7 +40,9 @@ from mediaman.domain.engine.clients.base import DownloadClientError
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.importing import cleanup
 from mediaman.domain.engine.importing.run import (
+    CANNOT_MARK,
     DISK_AWAY,
+    FINISH_AWAY,
     folder_owners,
     is_not_placed,
     waits_for_disk,
@@ -328,7 +330,9 @@ def retry(
             return ref
         if waits_for_disk("held", missing):
             words = plain_reason(missing)
-            if missing != DISK_AWAY:
+            if missing.endswith(CANNOT_MARK):
+                words += ". It’s added by itself once it can"
+            elif missing not in (DISK_AWAY, FINISH_AWAY):
                 words += ". It’s added by itself once the disk is back"
             raise EngineUnavailable(words)
     stamp = now.isoformat()

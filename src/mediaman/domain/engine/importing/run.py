@@ -148,6 +148,11 @@ NOT_AT = "the download is not at "
 DISK_AWAY = "The disk with the download isn’t connected. It’s added by itself once the disk is back"
 #: How the reason ends of one held as its library folder is new and mediaman cannot write there.
 CANNOT_MARK = "cannot be marked as a library"
+#: Why a grab is held whose download the client could not move there; shown to people as it is.
+FINISH_AWAY = (
+    "The library’s disk isn’t connected. NZBGet finishes the download by itself once the disk is"
+    " back"
+)
 #: How the reason starts of a failed download held so a person sees the video in its folder.
 NOT_PLACED = "mediaman couldn’t place the video in this download"
 
@@ -165,7 +170,12 @@ def waits_for_disk(grab_state: str, last_error: str | None) -> bool:
     unmounted = why.startswith("the root folder ") and why.endswith(
         (" is not mounted", CANNOT_MARK)
     )
-    return grab_state == "held" and (why == DISK_AWAY or unmounted)
+    return grab_state == "held" and (why in (DISK_AWAY, FINISH_AWAY) or unmounted)
+
+
+def disk_is_away(grab_state: str, last_error: str | None) -> bool:
+    """``waits_for_disk``, but for a disk that is there and mediaman cannot write to."""
+    return waits_for_disk(grab_state, last_error) and not str(last_error).endswith(CANNOT_MARK)
 
 
 #: ``is_not_placed`` of a row of ``engine_grabs`` named g.

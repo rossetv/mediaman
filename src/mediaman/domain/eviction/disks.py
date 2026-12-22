@@ -11,7 +11,8 @@ import sqlite3
 import stat
 from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import NamedTuple
+from datetime import datetime, timedelta
+from typing import Any, NamedTuple
 
 from mediaman.domain.engine.library import presence
 from mediaman.domain.engine.library.presence import has_titles as has_titles
@@ -20,6 +21,7 @@ from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.platform.storage.disk_usage import is_same_disk
 from mediaman.platform.storage.mounts import disk_key
 from mediaman.shared.settings_reader import get_setting
+from mediaman.shared.time import now_utc, parse_iso_utc
 
 logger = logging.getLogger(__name__)
 
@@ -139,6 +141,8 @@ class LibraryDisk:
     reason: str | None = None
     pooled: bool = False
     label: str = ""
+    #: Untrusted at every look for ``LONG_AWAY``, as ``remember_disks`` tells it.
+    long_away: bool = False
 
     @property
     def name(self) -> str:
@@ -325,32 +329,61 @@ def library_disks(conn: sqlite3.Connection) -> list[LibraryDisk]:
     return _named(conn, sorted(out, key=lambda disk: disk.disk_key))
 
 
+#: After this long away, what waits for a disk is no longer expected to move on soon.
+LONG_AWAY = timedelta(days=1)
+#: Looks further apart than this, as while mediaman was off, do not make one absence.
+_ONE_ABSENCE = timedelta(hours=1)
 #: The ``eviction_meta`` key of the disks as the evictor last read them.
 _KNOWN_KEY = "disks"
 
 
-def remember_disks(conn: sqlite3.Connection, disks: Sequence[LibraryDisk]) -> None:
-    """Keep what names and places each of *disks*, for a page that must not read a disk. Commits."""
-    kept = [
-        {
-            "disk_key": d.disk_key,
-            "folders": d.folders,
-            "label": d.label,
-            "trusted": d.trusted,
-            "pooled": d.pooled,
-        }
-        for d in disks
-    ]
+def remember_disks(
+    conn: sqlite3.Connection, disks: Sequence[LibraryDisk], now: datetime | None = None
+) -> list[LibraryDisk]:
+    """Keep what names and places each of *disks*, for a page that must not read a disk; returns
+    them, each that is untrusted with whether it has long been so. Commits."""
+    now = now or now_utc()
+    before = {d["disk_key"]: d for d in _remembered(conn)}
+    found, kept = [], []
+    for d in disks:
+        since = None if d.trusted else _away_since(before.get(d.disk_key, {}), now)
+        found.append(replace(d, long_away=since is not None and now - since >= LONG_AWAY))
+        kept.append(
+            {
+                "disk_key": d.disk_key,
+                "folders": d.folders,
+                "label": d.label,
+                "trusted": d.trusted,
+                "pooled": d.pooled,
+                "away_since": since and since.isoformat(),
+                "looked_at": now.isoformat(),
+            }
+        )
     conn.execute(
         "INSERT OR REPLACE INTO eviction_meta (key, value) VALUES (?, ?)",
         (_KNOWN_KEY, json.dumps(kept)),
     )
     conn.commit()
+    return found
+
+
+def _away_since(before: Mapping[str, str | None], now: datetime) -> datetime:
+    """Since when a disk found away *now* has been so at every look, *before* being what was kept
+    of the last one."""
+    since = parse_iso_utc(before.get("away_since"))
+    looked = parse_iso_utc(before.get("looked_at"))
+    if since is None or looked is None or not timedelta(0) <= now - looked <= _ONE_ABSENCE:
+        return now
+    return since
+
+
+def _remembered(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    row = conn.execute("SELECT value FROM eviction_meta WHERE key = ?", (_KNOWN_KEY,)).fetchone()
+    return list(json.loads(row[0])) if row else []
 
 
 def known_disks(conn: sqlite3.Connection) -> list[LibraryDisk]:
     """The disks as last remembered, with no figures; none before the evictor's first pass."""
-    row = conn.execute("SELECT value FROM eviction_meta WHERE key = ?", (_KNOWN_KEY,)).fetchone()
     return [
         LibraryDisk(
             d["disk_key"],
@@ -362,7 +395,7 @@ def known_disks(conn: sqlite3.Connection) -> list[LibraryDisk]:
             pooled=d["pooled"],
             label=d["label"],
         )
-        for d in (json.loads(row[0]) if row else [])
+        for d in _remembered(conn)
     ]
 
 

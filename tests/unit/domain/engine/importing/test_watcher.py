@@ -3448,22 +3448,36 @@ def test_a_dropped_download_the_client_forgot_is_waited_for_until_its_disk_is_ba
     assert films.watcher.taken_out(conn, "trk-f") == "gone" and not folder.exists()
 
 
-def test_a_download_nzbget_could_not_move_is_not_finished_again_onto_a_bare_mount_point(
-    conn, films
+@pytest.mark.parametrize("status", [JobStatus.FAILED, JobStatus.WARNING])
+def test_a_download_nzbget_could_not_move_to_an_absent_disk_says_so_and_is_finished_once_it_is_back(
+    conn, films, monkeypatch, status
 ):
     films.download()
     presence.note_seen(conn, mark_root)
     films.client.finished = [
-        replace(films.client.finished[0], status=JobStatus.FAILED, message="move FAILURE")
+        replace(films.client.finished[0], status=status, message="move FAILURE")
     ]
     asked = []
-    films.client.finish_again = asked.append
+
+    def finish_again(job):
+        asked.append(job)
+        films.client.queued = [replace(job, status=JobStatus.DOWNLOADING, in_history=False)]
+        films.client.finished = []
+
+    films.client.finish_again = finish_again
     films.unplug()
     films.root.mkdir()
 
     films.rounds(3)
+    # Not onto the bare mount point.
     assert _state(conn, films.gid) == "held" and asked == [] and films.blocked() == 0
+    assert "connected" in films.why() and "full" not in films.why()
 
+    free = [0]
+    monkeypatch.setattr(os, "statvfs", lambda _: SimpleNamespace(f_bavail=free[0], f_frsize=1))
     films.plug()
-    films.rounds(2, after=watcher.FINISH_AGAIN_SECONDS)
-    assert asked
+    films.rounds()
+    assert films.why() == NO_ROOM and asked == []
+    free[0] = 1 << 40
+    films.rounds()
+    assert len(asked) == 1 and _state(conn, films.gid) == "downloading"

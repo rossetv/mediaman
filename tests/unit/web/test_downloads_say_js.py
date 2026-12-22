@@ -92,6 +92,7 @@ def test_a_viewer_is_told_nothing_of_an_admin_s() -> None:
         "soft": True,
     }
     assert told["movie-501"]["say"]["sub"] == "An admin has to sort this one out."
+    assert "disk isn’t connected" in _run("made")["viewersDisk"]["sub"]
     assert told["movie-501"]["facts"] == "You don’t need to do anything."
     assert told["movie-501"]["pill"]["text"] == "Delayed"
     words = json.dumps(told)

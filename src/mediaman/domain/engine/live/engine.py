@@ -38,7 +38,7 @@ from mediaman.domain.engine.clients.base import DownloadClientError, DownloadJob
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
-from mediaman.domain.engine.importing.run import KEPT_SQL
+from mediaman.domain.engine.importing.run import KEPT_SQL, disk_is_away
 from mediaman.domain.engine.importing.watcher import MISSING, REMOVED_BEFORE_IMPORT
 from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.library.namesakes import NOT_THERE_SQL
@@ -628,6 +628,7 @@ class LiveEngine:
                     replaces_existing=g["origin"] == "upgrade",
                     asked=bool(g["asked"]),
                     attention=plain_reason(g["last_error"] or "") if g["state"] == "held" else "",
+                    disk_away=disk_is_away(g["state"], g["last_error"]),
                 )
             )
         return items

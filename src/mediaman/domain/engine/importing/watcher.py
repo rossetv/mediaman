@@ -103,6 +103,7 @@ from mediaman.domain.engine.importing.run import (
     CANNOT_MARK,
     CANNOT_READ,
     DISK_AWAY,
+    FINISH_AWAY,
     KEPT_FOLDERS,
     KEPT_SQL,
     NOT_AT,
@@ -898,7 +899,7 @@ class Watcher:
 
     def _finished(self, conn: sqlite3.Connection, grab: sqlite3.Row, job: DownloadJob) -> str:
         if job.status in (JobStatus.FAILED, JobStatus.WARNING) and self._lacked_room(grab, job):
-            return self._hold(conn, grab, f"{Failure.NO_ROOM}: NZBGet says {job.message}")
+            return self._hold(conn, grab, self._why_unfinished(job))
         if job.status is JobStatus.FAILED:
             if self._fail(conn, grab, job):
                 self._remove(job, "a failed download")
@@ -1058,8 +1059,8 @@ class Watcher:
             "SELECT id, tracking_id, state, kind, release_title, size_bytes, last_error"
             " FROM engine_grabs WHERE state = 'held' AND our_fault = 1"
             # The bare word of the client is how an earlier version held one.
-            " AND (last_error LIKE ? OR last_error LIKE ? OR last_error = ?)",
-            (_NO_ROOM, f"{NOT_FINISHED}%", _UNPACK_FULL),
+            " AND (last_error LIKE ? OR last_error LIKE ? OR last_error IN (?, ?))",
+            (_NO_ROOM, f"{NOT_FINISHED}%", _UNPACK_FULL, FINISH_AWAY),
         ).fetchall():
             if grab["tracking_id"] in self._pending:
                 continue
@@ -1299,6 +1300,11 @@ class Watcher:
             self._say(conn, grab, MISSING)
             return
         if job.status in (JobStatus.WARNING, JobStatus.FAILED):
+            why = self._why_unfinished(job)
+            if FINISH_AWAY in (why, grab["last_error"]):
+                self._say(conn, grab, why)
+            if why == FINISH_AWAY:
+                return
             now = self._clock()
             if now - self._finished_again.get(grab["id"], -math.inf) < FINISH_AGAIN_SECONDS:
                 return
@@ -1315,6 +1321,27 @@ class Watcher:
             self._finished_again[grab["id"]] = now
         # The client is at it again, or done: the grab follows it there.
         self._move(conn, grab, "downloading")
+
+    def _why_unfinished(self, job: DownloadJob) -> str:
+        """Why *job*, which the client could not finish, is held until it can: its library's disk
+        is away, or full."""
+        client = self._client_for()
+        try:
+            dest = client and self._finishes_in(client, job)
+        except DownloadClientError as exc:
+            logger.warning("download client not read: %s", exc)
+            dest = None
+        if dest and self._is_away(_disk_of(str(dest))):
+            return FINISH_AWAY
+        return f"{Failure.NO_ROOM}: NZBGet says {job.message}"
+
+    def _finishes_in(self, client: DownloadClient, job: DownloadJob) -> Path | None:
+        """The folder the client finishes *job* in. Raises DownloadClientError."""
+        for category in client.categories():
+            if category.name == job.category:
+                with contextlib.suppress(ValueError):
+                    return Path(self._mapper.map(category.dest_dir))
+        return None
 
     def _lacked_room(self, grab: sqlite3.Row, job: DownloadJob) -> bool:
         """Whether what the client says of the *job* it did not finish comes of a full disk."""
@@ -1334,17 +1361,10 @@ class Watcher:
         downloads to, by its own word, as much; None when the folder cannot be read. Raises
         DownloadClientError."""
         needed = max(job.total_bytes, grab["size_bytes"] or 0) + ROOM_MARGIN
-        try:
-            dest = next(
-                Path(self._mapper.map(c.dest_dir))
-                for c in client.categories()
-                if c.name == job.category
-            )
-        except (StopIteration, ValueError):
+        dest = self._finishes_in(client, job)
+        if dest is None:
             return None
-
-        library = _disk_of(str(dest))
-        if self._is_away(library):
+        if self._is_away(_disk_of(str(dest))):
             return False  # what stands there meanwhile is another disk
 
         def read(_: str) -> int:
