@@ -52,7 +52,6 @@ from pathlib import Path
 from typing import Any
 
 from mediaman.domain.engine import failures, state
-from mediaman.domain.engine.api import TitleKey
 from mediaman.domain.engine.clients.base import DownloadClient, DownloadJob, JobStatus
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide.profiles import file_quality
@@ -1057,10 +1056,7 @@ class Importer:
         row = title.row
         folder = row["path"]
         if folder is None:
-            from mediaman.domain.engine.live.actions import _folder_name  # it imports this module
-
-            key = TitleKey("movie" if title.kind == "movie" else "tv", row["tmdb_id"])
-            name = _folder_name(key, row["title"], row["year"])
+            name = naming.title_folder(row["title"], row["year"], row["tmdb_id"])
             folder = store.free_folder(conn, title.root_id, name, row["year"], row["tmdb_id"])
         if title.kind == "movie":
             return naming.movie_target(row["title"], row["year"], file.path.suffix, folder=folder)

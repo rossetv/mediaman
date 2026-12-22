@@ -12,7 +12,6 @@ from __future__ import annotations
 import functools
 import json
 import logging
-import re
 import sqlite3
 from collections.abc import Callable, Collection
 from datetime import datetime
@@ -65,7 +64,6 @@ NextRelease = Callable[[Unit, frozenset[int]], object]
 _TABLE: dict[Kind, str] = {"tv": "engine_series", "movie": "engine_movies"}
 _STORE_KIND: dict[Kind, str] = {"tv": "series", "movie": "movie"}
 _FINISHED = ("imported", "failed", "cancelled")
-_UNSAFE_IN_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
 
 def _require_on(mode: EngineMode) -> None:
@@ -499,15 +497,6 @@ def _unevicted(
     return frozenset(r[0] for r in rows)
 
 
-def _folder_name(key: TitleKey, name: str, year: int | None) -> str:
-    """The folder a new title gets, ``Title (Year) {tmdb-id}``: Plex reads the id in braces, and
-    so takes the title for no other of its name."""
-    base = " ".join(_UNSAFE_IN_NAME.sub(" ", name).split()).strip(" .") or f"tmdb-{key.tmdb_id}"
-    shown = f" ({year})" if year and not base.endswith(f"({year})") else ""
-    tail = f"{shown} {{tmdb-{key.tmdb_id}}}"
-    return naming.cut(base, naming.MAX_COMPONENT_BYTES - len(tail)).rstrip(" .") + tail
-
-
 def _create(
     conn: sqlite3.Connection,
     key: TitleKey,
@@ -549,7 +538,7 @@ def _create(
         "path": store.free_folder(
             conn,
             library["root_folder_id"],
-            _folder_name(key, info.title, info.year),
+            naming.title_folder(info.title, info.year, key.tmdb_id),
             info.year,
             key.tmdb_id,
         ),
