@@ -60,8 +60,11 @@ from mediaman.shared.time import now_utc
 logger = logging.getLogger(__name__)
 
 
-#: The download client's priority for a grab a person waits for.
+#: The download client's priority for a grab a person pressed for.
 PRESS_PRIORITY = 100
+#: For what follows of what a person asked for: the next release after theirs failed, another copy,
+#: the rest of a press. Ahead of all but a press, which alone has its number: it starts a new try.
+FOLLOW_UP_PRIORITY = 99
 #: For a new episode the RSS feed brought.
 NEW_EPISODE_PRIORITY = 50
 #: For a retry nobody waits for: ahead of the backlog, behind what is new.
@@ -607,7 +610,7 @@ class Grabber:
 
 def _priority(origin: str, *, replace_existing: bool, asked: bool) -> int:
     if asked:
-        return PRESS_PRIORITY
+        return PRESS_PRIORITY if origin == "press" else FOLLOW_UP_PRIORITY
     if replace_existing:
         return LOW_PRIORITY  # a retry of it too: it waits as any other upgrade does
     if origin == "retry":

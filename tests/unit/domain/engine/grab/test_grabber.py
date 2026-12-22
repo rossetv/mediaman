@@ -234,9 +234,9 @@ def test_a_grab_is_recorded_then_appended_with_its_category_priority_and_trackin
         ("press", True, False, 100),
         # What a person waits for goes ahead, whatever brought it: the next release after theirs
         # failed, another copy, the rest of a press.
-        ("retry", False, True, 100),
-        ("retry", True, True, 100),
-        ("backlog", False, True, 100),
+        ("retry", False, True, 99),
+        ("retry", True, True, 99),
+        ("backlog", False, True, 99),
     ],
 )
 def test_the_priority_follows_why_it_was_taken(world, origin, replace_existing, asked, priority):
