@@ -351,6 +351,12 @@ const scenarios = {
       const got = await run(TV, code, 409);
       out[code] = { title: got.title, own: got.own, acts: got.acts };
     }
+    const second = await run(TV, 'nzbget_adding', 409);
+    // The other press's answer arrives: the category is there.
+    await second.p.read(body());
+    out.adding = { own: second.own, acts: second.acts, after: second.p.title() };
+    const post = await page(NZBGET, body({ problems: [problem('nzbget_paused', { what: 'post' })] }));
+    out.post = { acts: Array.from(post.top().querySelectorAll('[data-own] .btn')).map((b) => b.textContent) };
     const nz = await run(NZBGET, 'nzbget_login', 409);
     out.onNzbget = { before: nz.before, own: nz.own, acts: nz.acts };
     await nz.p.press('[data-act="check:nzbget"]');

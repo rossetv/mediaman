@@ -51,7 +51,7 @@
     if (lib.state === 'with_tv') {
       return { key: 'with_tv', tone: 'off', title: 'Anime goes with TV', text: ['With no folder of its own, anime is filed with TV.'] };
     }
-    if (v.refused) return S.refusedAnswer(v, ', as below.');
+    if (S.refused(v)) return S.refusedAnswer(v, ', as below.');
     var p = troubleOf(v.arg);
     if (p) {
       var a = S.fromProblem(v, p);

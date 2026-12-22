@@ -252,7 +252,15 @@
           acts: [check('nzbget', 'Check again'), ['visit', 'Open NZBGet', 'ghost']]
         });
     },
-    nzbget_paused: function () {
+    nzbget_paused: function (p) {
+      // A pause of what follows a download, which Resume does not end.
+      if (p.what === 'post') {
+        return alone('NZBGet isn’t finishing its downloads',
+          'It has paused what it does after a download, so nothing is filed. Its settings may hold an error.', {
+            todo: 'Look them over in NZBGet, and resume it there.',
+            acts: [['visit', 'Open NZBGet', 'primary'], ['check:nzbget', 'Check again', 'ghost']]
+          });
+      }
       return alone('NZBGet is paused', 'It is paused, so everything mediaman sends waits there.',
         { acts: [['resume', 'Resume', 'primary']] });
     },
@@ -588,6 +596,8 @@
       'It could not save them back unchanged, so nothing was changed.', ['check', 'visit'], true],
     nzbget_login: ['This login may not change NZBGet’s settings',
       'NZBGet keeps that to its main login.', ['check', 'visit'], true],
+    nzbget_adding: ['The categories are already being added',
+      'This takes a minute or so. The page shows how it went by itself.', []],
     nzbget_busy: ['NZBGet is downloading',
       'Adding restarts NZBGet. Try again when nothing is downloading or being unpacked.', ['again']],
     nzbget_paused: ['NZBGet is paused',

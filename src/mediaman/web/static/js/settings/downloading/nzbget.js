@@ -30,7 +30,7 @@
     v.lead = null;
     if (!client) return null;
     if (!client.enabled) return { key: 'off', tone: 'off', title: 'Switched off', text: ['Nothing is sent to it.'] };
-    if (v.refused) return refused(v);
+    if (S.refused(v)) return refused(v);
     var p = ofNzbget(D.data);
     if (p) {
       var a = S.fromProblem(v, p);

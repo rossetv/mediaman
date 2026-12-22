@@ -208,3 +208,14 @@ def test_nzbgets_page_shows_a_missing_category_and_where_to_copy_it_from(seen) -
     assert "writes NZBGet’s settings and restarts NZBGet" in there["before"]
     assert there["acts"] == ["Check again", "Open NZBGet", "Show TV"]
     assert there["after"] == "NZBGet has no place for TV"
+
+
+def test_a_second_press_of_adding_waits_for_the_first_ones_result(seen) -> None:
+    adding = seen["refusals"]["adding"]
+    assert "already being added" in adding["own"]
+    assert adding["acts"] == []
+    assert adding["after"] == "Working"
+
+
+def test_a_pause_that_resume_does_not_end_offers_no_resume(seen) -> None:
+    assert seen["refusals"]["post"]["acts"] == ["Open NZBGet", "Check again"]

@@ -80,7 +80,7 @@
 .dlgf-pad { padding: 4px 0 14px; }
 
 /* A row just added */
-.yo-row.is-new { animation: dlgf-new 1.4s var(--ease-out); }
+.yo-row.is-new { animation: dlgf-new calc(var(--dur-slow) * 6) var(--ease-out); }
 @keyframes dlgf-new { from { background-color: var(--rgba-accent-bg-hover); } }
 
 @media (max-width: 699.98px), (pointer: coarse) {

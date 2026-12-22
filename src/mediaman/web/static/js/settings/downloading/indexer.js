@@ -28,7 +28,6 @@
   var SLIDE_MS = 270; // a view's slide has ended
 
   var esc = D.esc;
-  function ico(name, cls) { return D.ico('i-' + name, cls); }
 
   var S = D.sub = {};
 
@@ -69,7 +68,7 @@
       (saved ? ' placeholder="New ' + noun + '"' : '') + '><span class="inp-secret-acts">' +
       '<button type="button" class="inp-reveal" aria-label="Show ' + label + '">Show</button>' +
       '<button type="button" class="inp-cancel" aria-label="Keep the saved ' + noun + '">Cancel</button></span>' +
-      '<div class="inp-saved"><span class="inp-saved-st">' + ico('lock', 'inp-saved-ico') + 'Saved</span><span class="inp-secret-acts">' +
+      '<div class="inp-saved"><span class="inp-saved-st">' + D.ico('i-lock', 'inp-saved-ico') + 'Saved</span><span class="inp-secret-acts">' +
       '<button type="button" class="inp-replace" aria-label="Replace the saved ' + noun + '">Replace</button></span></div></div>';
   };
 
@@ -410,6 +409,15 @@
       });
   };
 
+  /* The refusal still to be shown, if any. */
+  S.refused = function (v) {
+    // Another press is adding them: its result takes this one's place.
+    if (v.refused && v.refused.code === 'nzbget_adding' && !problems().some(function (p) { return p.code === 'category_missing'; })) {
+      v.refused = null;
+    }
+    return v.refused;
+  };
+
   /* The answer for such a refusal. *byHand* says where the names and folders to copy are. */
   S.refusedAnswer = function (v, byHand) {
     var words = W.categories(v.refused.code, v.refused.message);
@@ -573,7 +581,7 @@
   function flds(lead, inner) { return '<div class="dlgf-flds' + (lead ? ' dlgf-flds--lead' : '') + '">' + inner + '</div>'; }
 
   function rarely(inner) {
-    return '<details class="fold-more dlgf-fold"><summary>' + ico('chevron-down') + 'Rarely needed</summary>' + flds(false, inner) + '</details>';
+    return '<details class="fold-more dlgf-fold"><summary>' + D.ico('i-chevron-down') + 'Rarely needed</summary>' + flds(false, inner) + '</details>';
   }
 
   function categoriesField(id, value) {
