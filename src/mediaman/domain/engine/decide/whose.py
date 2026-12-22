@@ -64,6 +64,8 @@ class Told:
     #: The day it aired, as an ISO 8601 date or time.
     aired: str | None = None
     minutes: int | None = None
+    #: Whether that is the very day where it was shown, and not one that may be a day off.
+    sure: bool = True
 
 
 @dataclass(frozen=True)

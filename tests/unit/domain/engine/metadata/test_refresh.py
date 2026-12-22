@@ -767,22 +767,32 @@ def _raises(error):
     return ask
 
 
-def test_a_late_show_is_known_by_the_night_it_aired_and_as_one_posted_by_date(conn):
-    """TVmaze gives the time in UTC, which is past midnight, and TMDB the night."""
-    series = _series(conn)
-    tmdb, night = FakeTmdb(conn), "2026-02-24"
-    ours = EpisodeInfo(1, 1, tmdb_episode_id=11, air_date_utc=night)
-    theirs = EpisodeInfo(1, 1, air_date_utc="2026-02-25T04:35:00+00:00", aired_on=night)
-    tmdb.infos[1] = SeriesInfo(1, "Example Show", seasons=(SeasonInfo(1, (ours,)),), by_date=True)
-    tvmaze = FakeTvmaze(seasons=(SeasonInfo(1, (theirs,)),))
+def test_a_show_after_midnight_gets_its_night_and_keeps_it_while_tvmaze_is_silent(conn):
+    """TMDB gives the day after the night that TVmaze, and those who post it, give."""
+    series = _series(conn, tvdb_id=4242)
     conn.execute("UPDATE engine_series SET tvmaze_id = 77 WHERE id = ?", (series,))
     conn.commit()
+    guests = ("Ada Example", "Bob Someone", "Cleo Other")
+    ours = tuple(
+        EpisodeInfo(1, n, title=guest, tmdb_episode_id=n, air_date_utc=f"2026-02-{16 + n}")
+        for n, guest in enumerate(guests, 1)
+    )
+    theirs = tuple(
+        EpisodeInfo(1, n, title=guest, air_date_utc=f"2026-02-{16 + n}T05:35:00+00:00",
+                    aired_on=f"2026-02-{15 + n}", after_midnight=True)
+        for n, guest in enumerate(guests, 1)
+    )  # fmt: skip
+    tmdb = FakeTmdb(conn)
+    tmdb.infos[1] = SeriesInfo(1, "Example Show", seasons=(SeasonInfo(1, ours),), by_date=True)
+    tvmaze = FakeTvmaze(seasons=(SeasonInfo(1, theirs),))
 
-    refresh_title(conn, "series", series, NOW, _sources(conn, tmdb=tmdb, tvmaze=tvmaze))
-
-    [row] = store.list_episodes(conn, series)
-    assert (row["air_date_utc"], row["aired_on"]) == ("2026-02-25T04:35:00+00:00", night)
+    for error in (None, TvmazeError("down")):
+        tvmaze.error = error
+        refresh_title(conn, "series", series, NOW, _sources(conn, tmdb=tmdb, tvmaze=tvmaze))
+        nights = [row["aired_on"] for row in store.list_episodes(conn, series)]
+        assert nights == ["2026-02-16", "2026-02-17", "2026-02-18"]
     assert airs_by_date(conn, series)
-    tmdb.infos[1] = SeriesInfo(1, "Example Show", seasons=(SeasonInfo(1, (ours,)),))
+
+    tmdb.infos[1] = SeriesInfo(1, "Example Show", seasons=(SeasonInfo(1, ours),))
     refresh_title(conn, "series", series, NOW, _sources(conn, tmdb=tmdb, tvmaze=tvmaze))
     assert not airs_by_date(conn, series)

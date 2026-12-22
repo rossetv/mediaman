@@ -252,8 +252,8 @@ CREATE TABLE IF NOT EXISTS engine_episodes (
     -- until its number, or the source's number for it, changes.
     numbering_settled INTEGER NOT NULL DEFAULT 0
         CHECK (numbering_settled IN (0, 1)),
-    -- The day it aired where it was shown, as an ISO date, when air_date_utc is a time, which may
-    -- be on the next day in UTC; NULL when no source gives it, or air_date_utc is that day.
+    -- The night it aired where it was shown, as an ISO date and as its releases are named;
+    -- air_date_utc may be on the day after. NULL when that night is unsure.
     aired_on TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_engine_episodes_number
@@ -696,7 +696,7 @@ _MIGRATIONS: dict[int, tuple[str, ...]] = {
         " AND n.evicted_at IS NOT NULL)",
         "CREATE INDEX IF NOT EXISTS idx_engine_episodes_air_date ON engine_episodes(air_date_utc)",
     ),
-    # 6 -> 7: the day an episode aired where it was shown, empty until a refresh fills it.
+    # 6 -> 7: the night an episode aired where it was shown, empty until a refresh fills it.
     6: ("ALTER TABLE engine_episodes ADD COLUMN aired_on TEXT",),
 }
 

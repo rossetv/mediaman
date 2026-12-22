@@ -2,21 +2,26 @@
 
 Adapted from Sonarr (https://github.com/Sonarr/Sonarr), Copyright (c) Team Sonarr, GPL-3.0: of
 ``Tv/EpisodeService.cs``, an episode found by its air date, and a part's number counting the
-episodes of one day. Deliberate differences: a day off is allowed for a time zone, a title tells
-episodes of one day apart too, and a special counts as any other episode.
+episodes of one day. Deliberate differences: a title tells more than the day, which sources give a
+day apart for a show after midnight, a day off is allowed for a time zone, and a special is taken
+by its title alone.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
+from datetime import date
+from itertools import pairwise
 
 from mediaman.domain.engine.decide.whose import (
+    _GROUP_ONLY,
     _PART,
     Place,
     Told,
     _by_title,
     _day,
+    _tag,
     _title_keys,
     _words,
 )
@@ -27,58 +32,97 @@ _PART_NUMBER = re.compile(
     r"(?<![a-z0-9])(?:part|pt)[-_. ]?(\d{1,2})(?!\.\d(?!\d))(?![a-z\d])", re.I
 )
 _PARTS_ON = re.compile(r"[-_. ]*(?:[-&+]|and|to)[-_. ]*\d{1,2}(?![\da-z])", re.I)
+#: What is shown beside an episode and posted under its day.
+_BESIDE_IT = re.compile(
+    r"(?<![a-z])(?:qualifying|qualification|practice|sprint|warm[-_. ]?up|prelims?|preliminaries"
+    r"|(?:pre|post|after)[-_. ]?(?:race|show|game|match|fight)|weigh[-_. ]?ins?|countdown"
+    r"|kick[-_. ]?off|press[-_. ]conference|highlights?|recap|preview|web[-_. ]?(?:extra|exclusive)"
+    r"|extended[-_. ]interview|behind[-_. ]the[-_. ]scenes)(?![a-z])",
+    re.I,
+)
 
 
-def aired_then(parsed: ParsedSeries, told: Mapping[Place, Told]) -> tuple[Place, ...]:
+def aired_then(
+    parsed: ParsedSeries, told: Mapping[Place, Told], *, by_date: bool
+) -> tuple[Place, ...]:
     """The episodes of *told* that *parsed*, named by a day, may be: one where that is settled,
-    several of one day that nothing tells apart, none where no episode is known to fit.
-
-    A day off counts only for a show with no other episode within the week: of a nightly one, the
-    episode of the named day may only not be listed yet. A time in UTC may be the next day's or
-    the day's before, so it is never taken for the very day."""
+    several of one day that nothing tells apart, none where no episode is known to fit. *by_date*
+    says the show's releases are mostly named so."""
     day = parsed.air_date
     if day is None:
         return ()
     days = {place: aired for place, t in told.items() if (aired := _day(t.aired))}
     near = sorted(place for place, aired in days.items() if abs((aired - day).days) <= 1)
-    timed = {place for place in near if len((told[place].aired or "").strip()) > len("YYYY-MM-DD")}
-    if any(days[place] == day and place not in timed for place in near):
-        found = [place for place in near if days[place] == day or place in timed]
-        return (found[0],) if len(found) == 1 else _told_apart(parsed.after, found, told)
-    if len(near) == 1:
-        [only] = near
-        if all(p == only or abs((d - days[only]).days) >= 7 for p, d in days.items()):
-            return (only,)
-    return ()
+    number, words = _part_said(parsed.after)
+    titles = {place: told[place].title or "" for place in near}
+    said = _by_title(_words(words), [_title_keys(titles[place]) for place in near])[0]
+    named = {near[at] for at in said}
+    found = [place for place in near if days[place] == day and told[place].sure]
+    if named and not named & set(found):
+        found = sorted(named)
+    elif found:
+        # One that may have aired that day as well.
+        found = [place for place in near if days[place] == day]
+        found = [place for place in found if place in named] or found
+    elif not by_date and not _says_more(words) and _may_be_a_day_off(near, days):
+        found = near
+    if number is not None:
+        found = _of_part(number, found, titles)
+    if len(found) == 1 and not found[0][0] and found[0] not in named:
+        return ()
+    beside = [_run_on(what) for what in _BESIDE_IT.findall(words)]
+    return tuple(p for p in found if all(what in _run_on(titles[p]) for what in beside))
 
 
-def _told_apart(
-    after: str, found: Sequence[Place], told: Mapping[Place, Told]
-) -> tuple[Place, ...]:
-    """The one of *found*, episodes of one day, that *after*, what follows the date in the name,
-    says by its title or its part; all of them where it says none, or two."""
-    titles = [told[place].title or "" for place in found]
+def _run_on(text: str) -> str:
+    return re.sub(r"[-_. ]", "", text).lower()
+
+
+def gives_only_a_day(parsed: ParsedSeries) -> bool:
+    """Whether a name says nothing of which episode it is but the day it aired."""
+    number, words = _part_said(parsed.after)
+    return parsed.air_date is not None and number is None and not _says_more(words)
+
+
+def _says_more(after: str) -> bool:
+    """Whether words nobody knows stand before the tags in *after*."""
+    words = [] if _GROUP_ONLY.fullmatch(after) else _words(after)
+    return bool(words) and not _tag(words[0])
+
+
+def _may_be_a_day_off(near: Collection[Place], days: Mapping[Place, date]) -> bool:
+    """Whether the one episode *near* the day may be meant by it, as in another time zone. Not of
+    a show that ever aired two days in a row or twice in that week, nor of one with a single day
+    listed: its episode of the very day may only not be listed yet."""
+    aired = sorted({day for (season, _), day in days.items() if season})
+    if len(near) != 1 or len(aired) < 2:
+        return False
+    [only] = near
+    return all((later - day).days > 1 for day, later in pairwise(aired)) and all(
+        place == only or abs((day - days[only]).days) >= 7 for place, day in days.items()
+    )
+
+
+def _part_said(after: str) -> tuple[int | None, str]:
+    """The number of the part *after*, what follows the date in a name, says it is, None for none
+    and 0 for several, and the name without it."""
     parts = list(_PART_NUMBER.finditer(after))
-    by_part: set[int] | None = None
-    if parts:
-        start, end = parts[0].span()
-        alone = len(parts) == 1 and not _PARTS_ON.match(after, end)
-        by_part = _of_part(int(parts[0][1]), titles, found) if alone else set()
-        after = after[:start] + after[end:]
-    picked = _by_title(_words(after), [_title_keys(title) for title in titles])[0]
-    if by_part is not None:
-        picked = picked & by_part if picked else by_part
-    return (found[picked.pop()],) if len(picked) == 1 else tuple(found)
+    if not parts:
+        return None, after
+    start, end = parts[0].span()
+    alone = len(parts) == 1 and not _PARTS_ON.match(after, end)
+    return int(parts[0][1]) if alone else 0, after[:start] + after[end:]
 
 
-def _of_part(number: int, titles: Sequence[str], found: Sequence[Place]) -> set[int]:
-    """Which of *found* is part *number*: by what their *titles* number, else in order."""
-    own = [part[0] if (part := _PART.search(title)) else "" for title in titles]
-    if any(own):
-        numbers = [re.search(r"\d+", part) for part in own]
+def _of_part(number: int, found: Sequence[Place], titles: Mapping[Place, str]) -> list[Place]:
+    """Those of *found* that are part *number*: by what their titles number, else in the order of
+    the day. One episode whose title numbers no part is the whole, not a part."""
+    own = {place: part[0] for place in found if (part := _PART.search(titles[place]))}
+    if own:
         # A part in words or numerals is not compared.
-        if any(part and not n for part, n in zip(own, numbers, strict=True)):
-            return set()
-        return {i for i, n in enumerate(numbers) if n and int(n[0]) == number}
+        numbers = {place: re.search(r"\d+", part) for place, part in own.items()}
+        if not all(numbers.values()):
+            return []
+        return [place for place, n in numbers.items() if n and int(n[0]) == number]
     one_season = len({season for season, _ in found}) == 1
-    return {number - 1} if one_season and 1 <= number <= len(found) else set()
+    return [found[number - 1]] if one_season and 1 <= number <= len(found) > 1 else []

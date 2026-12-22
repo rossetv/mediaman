@@ -635,6 +635,35 @@ def test_a_file_named_by_its_day_is_that_days_episode_or_held(
     assert list(flagged.values()) == ([reason] if reason else [])
 
 
+def test_a_file_of_a_release_a_title_moved_to_the_night_beside_it_goes_with_it():
+    """The release says it is the night after's; its file says the same day and no more."""
+    nights = {
+        (1, 1): Told("Ada Example", "2026-12-01"),
+        (1, 2): Told("Bob Someone", "2026-12-02"),
+    }
+    grab = replace(_tv(DATED.format(".Bob.Someone"), (Episode(101, 1, 2),)), told=nights)
+
+    def taken(name):
+        return set(_summary(select_files([_file(name)], grab, read=_reader({})))[0].values())
+
+    assert taken(DATED.format(".Bob.Someone") + ".mkv") == {(101,)}
+    assert taken(DATED.format("") + ".mkv") == {(101,)}
+    assert taken(DATED.format(".Ada.Example") + ".mkv") == set()
+    assert taken(DATED.format(".Part.2") + ".mkv") == set()
+
+
+def test_a_file_a_day_off_is_that_episodes_only_for_a_show_that_is_not_daily():
+    weekly = {(1, n): Told(None, day) for n, day in ((1, "2026-12-09"), (2, "2026-12-02"))}
+    grab = replace(_tv("Made.Up.Tonight.S01.1080p-GRP", (Episode(101, 1, 2),)), told=weekly)
+    for by_date, chosen in ((False, 1), (True, 0)):
+        files = [_file("Made.Up.Tonight.2026.12.01.mkv")]
+        found = select_files(
+            files, replace(grab, by_date=by_date, episodes=(*grab.episodes, Episode(102, 1, 1))),
+            read=_reader({}),
+        )  # fmt: skip
+        assert len(found.chosen) == chosen
+
+
 def test_a_grab_carries_what_aired_when_in_its_show(conn):
     series = store.add_series(conn, tmdb_id=1, title="Made Up Tonight", now=NOW)
     late = store.add_episode(
@@ -645,5 +674,11 @@ def test_a_grab_carries_what_aired_when_in_its_show(conn):
         conn, tracking_id="aaa", release_title=DATED.format(""), episode_ids=[late],
         kind="tv", title_id=series, origin="press", now=NOW,
     )  # fmt: skip
-    told = select.find_grab(conn, _job("aaa")).told
-    assert {p: t.aired for p, t in told.items()} == {(1, 1): "2026-12-01", (1, 2): "2026-12-02"}
+    match = select.find_grab(conn, _job("aaa"))
+    told = {place: (t.aired, t.sure) for place, t in match.told.items()}
+    assert told == {(1, 1): ("2026-12-01", True), (1, 2): ("2026-12-02", False)}
+    assert not match.by_date
+    conn.execute(
+        "INSERT INTO engine_meta (key, value) VALUES (?, '1')", (f"posted_by_date:{series}",)
+    )
+    assert select.find_grab(conn, _job("aaa")).by_date

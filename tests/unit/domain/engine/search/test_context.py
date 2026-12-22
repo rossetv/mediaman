@@ -254,7 +254,7 @@ def _aired_every(conn, *gaps, series_type="standard"):
 
 
 def _asked_days(conn, sid):
-    return [e.asked_day for e in load_context(conn, Unit("tv", sid, 1), NOW).episodes]
+    return [e.asked_days for e in load_context(conn, Unit("tv", sid, 1), NOW).episodes]
 
 
 @pytest.mark.parametrize(
@@ -283,11 +283,13 @@ def test_a_weekly_show_is_asked_for_by_date_once_a_post_named_by_date_was_taken(
     assert all(_asked_days(conn, sid))
 
 
-def test_a_day_is_asked_for_only_where_the_night_it_aired_is_known(conn):
-    sid = _aired_every(conn, 7)
-    conn.execute("INSERT INTO engine_meta (key, value) VALUES (?, '1')", (f"posted_by_date:{sid}",))
-    [first, second, *_] = store.list_episodes(conn, sid)
+def test_an_episode_is_asked_for_by_its_night_or_both_days_it_may_be(conn):
+    sid = _aired_every(conn, 1)
+    [first, *_] = store.list_episodes(conn, sid)
     conn.execute("UPDATE engine_episodes SET air_date_utc = air_date_utc || 'T04:35:00+00:00'")
     conn.execute("UPDATE engine_episodes SET aired_on = '2025-08-12' WHERE id = ?", (first["id"],))
     conn.commit()
-    assert _asked_days(conn, sid)[:2] == [date(2025, 8, 12), None]
+    assert _asked_days(conn, sid)[:2] == [
+        (date(2025, 8, 12),),
+        (date(2025, 8, 13), date(2025, 8, 14)),
+    ]

@@ -210,7 +210,13 @@ def test_a_nightly_show_posted_by_date_is_found_for_one_query_more(world):
     nights = [START - timedelta(days=n) for n in range(10, 0, -1)]
     for n, night in enumerate(nights, 2):
         store.add_episode(
-            world.conn, unit.title_id, 1, n, air_date_utc=night.date().isoformat(), monitored=0
+            world.conn,
+            unit.title_id,
+            1,
+            n,
+            air_date_utc=night.isoformat(),
+            aired_on=night.date().isoformat(),
+            monitored=0,
         )
     last = nights[-1]
     world.conn.execute(

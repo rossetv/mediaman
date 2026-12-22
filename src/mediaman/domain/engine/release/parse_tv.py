@@ -21,7 +21,12 @@ from dataclasses import dataclass
 from datetime import date
 from typing import NamedTuple
 
-from mediaman.domain.engine.release.air_date import AIR_DATE, holds_a_date, read_air_date
+from mediaman.domain.engine.release.air_date import (
+    AIR_DATE,
+    holds_a_date,
+    is_a_range,
+    read_air_date,
+)
 from mediaman.domain.engine.release.entities import unescape_entities
 from mediaman.domain.engine.release.language import (
     is_release_word,
@@ -711,7 +716,7 @@ def _aired(name: str, simple: str, m: re.Match[str]) -> date | None:
     """The air date *m* found in *simple*; None for one that is not sure to be the episode's: the
     name holds another, a part's number stands before it, or it comes after the tags, which *name*
     still has, as the day of the post does."""
-    if holds_a_date(m["title"]) or holds_a_date(simple[m.end("date") :]):
+    if holds_a_date(m["title"]) or is_a_range(simple[m.end("date") :]):
         return None
     if any(p.regex.match(m["title"]) for p in _PARTS):
         return None

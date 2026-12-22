@@ -139,16 +139,15 @@ def _scene(e: Episode) -> tuple[int, int]:
 def _asked(e: Episode) -> list[tuple[int, int | str]]:
     """The season and number indexers know it by and, where its show is posted by date, the year
     and the day, which they take in place of those."""
-    day = e.asked_day
-    return [_scene(e), *([(day.year, f"{day:%m/%d}")] if day else [])]
+    return [_scene(e), *((day.year, f"{day:%m/%d}") for day in e.asked_days)]
 
 
 def _by_season(episodes: Iterable[Episode]) -> list[tuple[int, list[int | str]]]:
     """What the *episodes* are asked for by, season after season and then year after year."""
     seasons: dict[tuple[int, int], list[int | str]] = {}
     for e in sorted(episodes, key=_scene):
-        for by_date, (season, number) in enumerate(_asked(e)):
-            seasons.setdefault((by_date, season), []).append(number)
+        for at, (season, number) in enumerate(_asked(e)):
+            seasons.setdefault((min(at, 1), season), []).append(number)
     return [(season, numbers) for (_, season), numbers in sorted(seasons.items())]
 
 

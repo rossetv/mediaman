@@ -167,6 +167,12 @@ def test_an_episode_is_asked_for_by_its_year_and_day(caps, sent) -> None:
     assert sent.items() <= _params(http).items()
 
 
+def test_a_year_of_dated_posts_is_asked_for_in_words_as_the_year() -> None:
+    c, http = _client(_fix("caps_minimal.xml"), _fix("results.xml"))
+    c.search(SearchKind.TV, query="Show", season=2026)
+    assert _params(http)["q"] == "Show 2026"
+
+
 def test_imdb_only_is_sent_without_tt_prefix() -> None:
     c, http = _client(_fix("caps.xml"), _fix("results.xml"))
     c.search(SearchKind.MOVIE, ids={"imdbid": "tt0137523", "tmdbid": 550})

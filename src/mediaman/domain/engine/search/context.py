@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterable
 from dataclasses import replace
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import cast
 
 from mediaman.domain.engine.api import TitleKey, UnknownTitle
@@ -13,17 +12,14 @@ from mediaman.domain.engine.decide.planner import aired_at, may_air_at
 from mediaman.domain.engine.decide.profiles import base_and_merged, file_standing
 from mediaman.domain.engine.decide.types import Candidate, Episode, TitleContext, Unit
 from mediaman.domain.engine.library import namesakes
-from mediaman.domain.engine.metadata.refresh import airs_by_date, awaits_xem
-from mediaman.domain.engine.release.air_date import holds_a_date
-from mediaman.domain.engine.release.parse_tv import parse_series
+from mediaman.domain.engine.library.dated import asked_days, posted_by_date
+from mediaman.domain.engine.metadata.refresh import awaits_xem
 from mediaman.domain.engine.release.series_type import SeriesType
 from mediaman.domain.engine.release.upgrade import Standing
 
 #: A season pack is taken once every episode in it has aired, or airs within this. Only the
 #: pack rule has this allowance: a search asks for and grabs only what ``aired_ids`` gives.
 AIRS_SOON = timedelta(days=1)
-#: The days that eight on four days of each week span at most.
-_TWO_WEEKS = timedelta(days=11)
 
 
 class NoProfile(LookupError):
@@ -161,36 +157,6 @@ def _movie(conn: sqlite3.Connection, unit: Unit) -> TitleContext:
     )
 
 
-def _day_shown(episode: sqlite3.Row) -> date | None:
-    """The day it aired where it was shown; None where only a time in UTC is known, which may be
-    the next day's."""
-    try:
-        return date.fromisoformat((episode["aired_on"] or episode["air_date_utc"] or "").strip())
-    except ValueError:
-        return None
-
-
-def _posted_by_date(
-    conn: sqlite3.Connection,
-    series: sqlite3.Row,
-    episodes: Iterable[sqlite3.Row],
-    files: Iterable[sqlite3.Row],
-) -> bool:
-    """Whether the show's releases are named by the day they aired, so that it is searched for by
-    date too, which costs queries: news or a talk show, one that aired on four days or more of a
-    week for two weeks, or one with a file that came from such a release."""
-    if series["series_type"] == "anime":
-        return False
-    if airs_by_date(conn, series["id"]):
-        return True
-    aired = {day for e in episodes if e["season_number"] and (day := _day_shown(e))}
-    days = sorted(aired)
-    if any(last - first <= _TWO_WEEKS for first, last in zip(days, days[7:], strict=False)):
-        return True
-    names = (f["release_title"] or "" for f in files)
-    return any(holds_a_date(name) and parse_series(name).air_date for name in names)
-
-
 def _series(conn: sqlite3.Connection, unit: Unit, now: datetime) -> TitleContext:
     series = _title(conn, "engine_series", unit)
     base = _base(conn, unit, series)
@@ -219,7 +185,7 @@ def _series(conn: sqlite3.Connection, unit: Unit, now: datetime) -> TitleContext
         " ORDER BY season_number, episode_number, id",
         (unit.title_id,),
     ).fetchall()
-    by_date = _posted_by_date(conn, series, rows, files.values())
+    by_date = posted_by_date(conn, series, rows)
     episodes: list[Episode] = []
     wanted: set[int] = set()
     evicted: set[int] = set()
@@ -245,7 +211,6 @@ def _series(conn: sqlite3.Connection, unit: Unit, now: datetime) -> TitleContext
         ):
             continue
         aired = aired_at(row["air_date_utc"])
-        day = _day_shown(row) if by_date else None
         episodes.append(
             Episode(
                 id=row["id"],
@@ -260,7 +225,7 @@ def _series(conn: sqlite3.Connection, unit: Unit, now: datetime) -> TitleContext
                 aired=row["gone_from_source_at"] is not None
                 if aired is None
                 else aired <= now + AIRS_SOON,
-                asked_day=day,
+                asked_days=asked_days(row) if by_date else (),
             )
         )
         if evicted_season:

@@ -412,6 +412,10 @@ def test_an_episode_after_a_season_with_no_dash_is_not_a_season_pack(name, title
         ("Made.Up.Tonight.2026.12.01.Part.2.1080p.WEB-GRP", "Made Up Tonight", None, "2026-12-01"),
         ("Newsroom.360.2026.12.01.1080p.WEB-GRP", "Newsroom 360", None, "2026-12-01"),
         ("Made.Up.Tonight.2026.12.01.The.911.Call.1080p.WEB-GRP", "Made Up Tonight", None, "2026-12-01"),
+        ("Made.Up.Tonight.2026.12.01.10th.Anniversary.1080p.WEB-GRP", "Made Up Tonight", None, "2026-12-01"),
+        ("Made.Up.Tonight.2026.12.01.12.Angry.Guests.1080p.WEB-GRP", "Made Up Tonight", None, "2026-12-01"),
+        ("Made Up Tonight - 2026-12-01 - 24 Hours in Example [1080p]", "Made Up Tonight", None, "2026-12-01"),
+        ("Made.Up.Tonight.2026.12.01.30fps.1080p.WEB-GRP", "Made Up Tonight", None, "2026-12-01"),
         ("made.up.tonight.2026.12.01.mkv", "made up tonight", None, "2026-12-01"),
     ],
 )  # fmt: skip
@@ -433,6 +437,12 @@ def test_a_name_with_an_air_date_gives_the_show_and_the_day(name, title, year, a
         "Made.Up.Tonight.2026.12.01-05.1080p.WEB-GRP",
         "Made.Up.Tonight.2026.12.01-2026.12.05.1080p.WEB-GRP",
         "Made.Up.Tonight.2026.12.01.and.2026.12.02.1080p.WEB-GRP",
+        "Made.Up.Tonight.2026.12.01.and.02.1080p.WEB-GRP",
+        "Made.Up.Tonight.2026.12.01-12.05.1080p.WEB-GRP",
+        "Made.Up.Tonight.2026.12.01-05.Some.Guest.1080p.WEB-GRP",
+        "Made.Up.Tonight.2026.12.01.05.1080p.WEB-GRP",
+        "Made.Up.Tonight.2026.12.01.05.WEB-GRP",
+        "Made.Up.Tonight.2026.12.01.05-GRP",
         "Made.Up.Tonight.Special.1080p.WEB.H264-GRP.20261201",  # the day it was posted
         "Made.Up.Tonight.Special.1080p.WEB.H264-GRP.2026.12.01",
         "Made.Up.Tonight.2026.1080p.WEB-GRP",

@@ -134,6 +134,7 @@ def plan_refresh(
     )
     # A TVmaze with no regular episode has nothing to compare: the series is not listed.
     listing = tvmaze if tvmaze is not None and _episodes(tvmaze, regular=True) else None
+    late = None if tvmaze is None else any(e.after_midnight for e in _episodes(tvmaze))
     scene = {_place(x): x for x in xem if x.season_number > 0}
     anime = series_type == "anime"
     if numbering_source == "frozen":
@@ -144,6 +145,7 @@ def plan_refresh(
             scene if anime else None,
             absolute_group if anime else None,
             unfetched,
+            late,
         )
     episodes = _episodes(tmdb.seasons)
     unplaced: list[EpisodeInfo] = []
@@ -185,8 +187,9 @@ def plan_refresh(
             continue
         place = _place(ep)
         dispute = disputed.get(place)
-        if trusted(place):
-            ep = _with_tvmaze(ep, their_places.get(place))
+        other = their_places.get(place) if trusted(place) else None
+        night = _night(ep, other, late)
+        ep = _with_tvmaze(ep, other)
         item: dict[str, Any] = {
             "season_number": ep.season_number,
             "episode_number": ep.episode_number,
@@ -194,10 +197,10 @@ def plan_refresh(
             "tvdb_episode_id": ep.tvdb_episode_id,
             "title": ep.title,
             "air_date_utc": ep.air_date_utc,
-            "aired_on": ep.aired_on,
             "runtime_minutes": ep.runtime_minutes,
             "absolute_number": absolute.get(place),
             "disputed": True if dispute else (False if listing is not None else None),
+            **night,
         }
         if dispute is not None:
             item["dispute"] = _dispute_text(dispute)
@@ -347,7 +350,6 @@ def _in_group_order(
                     episode_number=special if only_specials else n,
                     title=known.title if known else None,
                     air_date_utc=known.air_date_utc if known else None,
-                    aired_on=known.aired_on if known else None,
                     tmdb_episode_id=tmdb_id,
                     tvdb_episode_id=known.tvdb_episode_id if known else None,
                 )
@@ -444,6 +446,7 @@ def _plan_frozen(
     scene: Mapping[Place, EpisodeInfo] | None,
     absolute_group: EpisodeGroup | None,
     unfetched: set[Place],
+    late: bool | None,
 ) -> RefreshPlan:
     """scene is given for anime only; unfetched holds the places of the episodes whose
     TVDB id was not fetched. A new regular episode is disputed when TVmaze does not
@@ -475,7 +478,7 @@ def _plan_frozen(
         if not all(r["id"] in used for r in found):
             # Another part of an episode the stored numbering keeps as one adds nothing.
             fresh = [r for r in found if r["id"] not in used]
-            items += _frozen_items(ep, fresh, used, theirs, anime)
+            items += _frozen_items(ep, fresh, used, theirs, anime, late)
     # Sonarr keeps a UTC date and TMDB the network's local one, so an evening airing in
     # the Americas is a day apart; within a day, the title must fit one episode each way.
     near = [
@@ -493,7 +496,7 @@ def _plan_frozen(
     for ep, candidates in zip(left, near, strict=True):
         if len(candidates) == 1 and claims[candidates[0]["id"]] == 1:
             matched.append((_place(ep), candidates))
-            items += _frozen_items(ep, candidates, used, theirs, anime)
+            items += _frozen_items(ep, candidates, used, theirs, anime, late)
         elif candidates:
             unmatched.append(ep)
         elif _place(ep) in unfetched:
@@ -507,11 +510,12 @@ def _plan_frozen(
                 "frozen_new": True,
             }
             doubt = _unconfirmed(ep, theirs)
+            other = theirs.get(_place(ep)) if theirs is not None and doubt is None else None
+            item |= _night(ep, other, late)
             if doubt is None and theirs is not None and ep.season_number > 0:
-                confirmed = _with_tvmaze(ep, theirs.get(_place(ep)))
+                confirmed = _with_tvmaze(ep, other)
                 item |= {
                     "air_date_utc": confirmed.air_date_utc,
-                    "aired_on": confirmed.aired_on,
                     "runtime_minutes": confirmed.runtime_minutes,
                 }
             if scene is not None and absolutes is not None and ep.season_number > 0:
@@ -645,6 +649,7 @@ def _frozen_items(
     used: set[int],
     theirs: Mapping[Place, EpisodeInfo] | None,
     anime: bool,
+    late: bool | None,
 ) -> list[dict[str, Any]]:
     """Items that keep each stored row's own number and ids, so the store pairs them.
 
@@ -673,14 +678,14 @@ def _frozen_items(
         # A source episode the stored numbering splits in two gives neither part its title.
         if len(rows) == 1:
             place = _place_of(row)
-            known = ep
-            if theirs is not None and _unconfirmed(ep, theirs, place) is None:
-                known = _with_tvmaze(ep, theirs.get(place))
+            sure = theirs is not None and _unconfirmed(ep, theirs, place) is None
+            other = theirs.get(place) if theirs is not None and sure else None
+            known = _with_tvmaze(ep, other)
             item |= {
                 "title": ep.title,
                 "air_date_utc": known.air_date_utc,
-                "aired_on": known.aired_on,
                 "runtime_minutes": known.runtime_minutes,
+                **_night(ep, other, late),
             }
             if item["tmdb_episode_id"] is None:
                 item["tmdb_episode_id"] = ep.tmdb_episode_id
@@ -725,8 +730,25 @@ def _with_tvmaze(ep: EpisodeInfo, other: EpisodeInfo | None) -> EpisodeInfo:
         and len(theirs) > len("YYYY-MM-DD")
         and (given is None or (len(given) == len("YYYY-MM-DD") and _within_a_day(given, theirs)))
     ):
-        changes |= {"air_date_utc": theirs, "aired_on": given or other.aired_on}
+        changes["air_date_utc"] = theirs
     return replace(ep, **changes) if changes else ep
+
+
+def _night(ep: EpisodeInfo, other: EpisodeInfo | None, late: bool | None) -> dict[str, str | None]:
+    """The item's ``aired_on``: the night TMDB's *ep* aired, or None where that is unsure. *other*
+    is TVmaze's episode, where it has the same, and *late* whether TVmaze has any of the show start
+    after midnight; None when it was not asked, and then nothing is said.
+
+    Those who post an episode shown after midnight name it by the night, as TVmaze does, while TMDB
+    may give the day after. So TMDB's day stands only where no such thing is known of the show."""
+    if late is None:
+        return {}
+    ours, theirs = ep.air_date_utc, None
+    if other is not None and ep.season_number > 0:
+        theirs = other.aired_on
+        if other.after_midnight:
+            return {"aired_on": theirs}
+    return {"aired_on": None if late and theirs != ours else ours or theirs}
 
 
 def _series_runtime(tmdb: SeriesInfo, items: Sequence[Mapping[str, Any]]) -> int | None:

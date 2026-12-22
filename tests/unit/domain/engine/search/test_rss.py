@@ -183,7 +183,8 @@ def test_a_post_tagged_with_the_shows_id_is_taken_whatever_its_name(world):
 
 def test_a_post_named_by_the_day_an_episode_aired_is_taken_for_that_episode(world):
     world.conn.execute(
-        "UPDATE engine_episodes SET air_date_utc = '2026-02-28' WHERE id = ?", (world.episodes[1],)
+        "UPDATE engine_episodes SET air_date_utc = '2026-02-28', aired_on = '2026-02-28' WHERE id = ?",
+        (world.episodes[1],),
     )
     world.conn.commit()
     dated = "Example.Show.2026.02.28.Some.Guest.1080p.WEB-DL.x264-GRP"

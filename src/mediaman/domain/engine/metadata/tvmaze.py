@@ -145,14 +145,14 @@ class TvmazeClient:
                 if found is None:
                     continue
                 season = found
-            aired, day = _air_time(entry), _text(entry.get("airdate"))
             by_season.setdefault(season, []).append(
                 EpisodeInfo(
                     season_number=season,
                     episode_number=number,
                     title=_text(entry.get("name")),
-                    air_date_utc=aired,
-                    aired_on=None if aired == day else day,
+                    air_date_utc=_air_time(entry),
+                    aired_on=_text(entry.get("airdate")),
+                    after_midnight="00:00" <= (_text(entry.get("airtime")) or "") <= "05:00",
                     runtime_minutes=_positive(entry.get("runtime")),
                 )
             )

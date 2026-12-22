@@ -152,7 +152,7 @@ def test_a_long_anime_season_keeps_every_absolute_number_query_ahead_of_episode_
 
 def _dated(*days: tuple[int, date]) -> TitleContext:
     """A show posted by date, with an episode of season 9 by its number for each of *days*."""
-    return _show(*(Episode(n, 9, n, asked_day=day) for n, day in days))
+    return _show(*(Episode(n, 9, n, asked_days=(day,)) for n, day in days))
 
 
 def test_an_episode_of_a_show_posted_by_date_is_also_asked_for_by_its_day():
@@ -192,4 +192,14 @@ def test_a_dated_show_is_asked_for_by_name_and_day_where_its_posts_carry_no_id()
     assert _shape(name_queries(ctx, ctx.episodes)) == [
         (SearchKind.TV, False, 9, 1, "Example Show"),
         (SearchKind.TV, False, 2026, "12/01", "Example Show"),
+    ]
+
+
+def test_an_episode_whose_night_is_unsure_is_asked_for_by_both_days():
+    ctx = _show(Episode(1, 9, 1, asked_days=(date(2026, 12, 31), date(2027, 1, 1))))
+
+    assert [(r.season, r.episode) for r in episode_queries(ctx, ctx.episodes)] == [
+        (9, 1),
+        (2026, "12/31"),
+        (2027, "01/01"),
     ]

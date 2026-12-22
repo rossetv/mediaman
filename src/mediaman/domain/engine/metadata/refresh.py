@@ -470,7 +470,8 @@ def _scene_names(
 def _read_tvmaze(
     row: sqlite3.Row, tvdb_id: int | None, imdb_id: str | None, sources: RefreshSources
 ) -> tuple[int | None, tuple[SeasonInfo, ...] | None]:
-    """TVmaze's id for the series and its seasons; None for what it does not have or cannot say."""
+    """TVmaze's id for the series, None for one it does not have, and its seasons, None where it was
+    not asked or did not answer."""
     tvmaze_id = row["tvmaze_id"]
     if sources.tvmaze is None:
         return tvmaze_id, None
@@ -479,9 +480,9 @@ def _read_tvmaze(
             tvmaze_id = sources.tvmaze.lookup(tvdb_id=tvdb_id).tvmaze_id
         elif tvmaze_id is None and imdb_id is not None:
             tvmaze_id = sources.tvmaze.lookup(imdb_id=imdb_id).tvmaze_id
-        return tvmaze_id, None if tvmaze_id is None else sources.tvmaze.episodes(tvmaze_id)
+        return tvmaze_id, () if tvmaze_id is None else sources.tvmaze.episodes(tvmaze_id)
     except TvmazeNotFoundError:
-        return tvmaze_id, None
+        return tvmaze_id, ()
     except TvmazeError as exc:
         logger.warning("TVmaze could not be read for series %d: %s", row["id"], exc)
         return tvmaze_id, None

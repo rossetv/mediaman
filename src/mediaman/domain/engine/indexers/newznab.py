@@ -406,6 +406,9 @@ class NewznabClient:
             params["q"] = query
             if isinstance(episode, str):
                 params["q"] += f" {season} {episode.replace('/', ' ')}"
+            elif episode is None and (season or 0) >= 1900:
+                # The year of a show posted by date.
+                params["q"] += f" {season}"
             elif not movie and season is not None:
                 params["q"] += f" S{season:02d}" + (
                     f"E{episode:02d}" if episode is not None else ""

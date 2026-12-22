@@ -818,10 +818,26 @@ def _keeps_air_time(stored: str | None, given: str | None) -> bool:
     """
     if not stored or not given or len(stored) <= len("YYYY-MM-DD") or len(given.strip()) != 10:
         return False
+    return _within_a_day(stored, given)
+
+
+def _within_a_day(one: str, other: str) -> bool:
     try:
-        return abs((date.fromisoformat(stored[:10]) - date.fromisoformat(given.strip())).days) <= 1
+        return (
+            abs((date.fromisoformat(one[:10]) - date.fromisoformat(other.strip()[:10])).days) <= 1
+        )
     except ValueError:
         return False
+
+
+def _loses_its_night(stored: str | None, ep: Mapping[str, Any]) -> bool:
+    """Whether the night an episode is stored to have aired no longer holds, where the source's
+    item *ep* gives none: it aired on another day, or that night is only the day the source gives,
+    which the item says is unsure."""
+    given = ep.get("air_date_utc")
+    if not stored or not given or ep.get("aired_on"):
+        return False
+    return not _within_a_day(stored, given) or ("aired_on" in ep and stored == given[:10])
 
 
 def _flag_by_refresh(conn: sqlite3.Connection, reason: str, where: str, *params: Any) -> None:
@@ -968,10 +984,9 @@ def refresh_episodes(
             moved = _place(row) != (season, number)
             sets: dict[str, Any] = _given(ep, _INFO_FIELDS)
             if _keeps_air_time(row["air_date_utc"], sets.get("air_date_utc")):
-                # The day it aired where it was shown, which the time in UTC may not fall on.
-                sets["aired_on"] = sets.pop("air_date_utc").strip()
-            elif "air_date_utc" in sets:
-                sets.setdefault("aired_on", None)
+                del sets["air_date_utc"]
+            if _loses_its_night(row["aired_on"], ep):
+                sets["aired_on"] = None
             # renumbered: the row takes the source's number now; kept: it keeps its own.
             renumbered = kept = False
             if frozen:

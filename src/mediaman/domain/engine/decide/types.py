@@ -44,8 +44,8 @@ class Episode:
     scene_absolute: int | None = None
     #: Aired, or airs within a day: a season pack is taken only once all of it has.
     aired: bool = True
-    #: The day it aired, where the show's releases are named by it, to be searched for by.
-    asked_day: date | None = None
+    #: The day it aired, or both it may have, where the show's releases are named by it.
+    asked_days: tuple[date, ...] = ()
 
 
 @dataclass(frozen=True)
