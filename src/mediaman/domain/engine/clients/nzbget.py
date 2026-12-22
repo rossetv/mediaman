@@ -276,6 +276,12 @@ class NzbgetClient:
                     output_path=str(h.get("FinalDir") or h.get("DestDir") or "") or None,
                     message=message,
                     our_fault=our_fault,
+                    unpacked=h.get("UnpackStatus") == "SUCCESS",
+                    # NZBGet's own rule for deleting DestDir with a history entry
+                    # (HistoryCoordinator::HistoryDelete); any other entry goes alone.
+                    removal_deletes_files=delete_status not in ("", "NONE")
+                    or h.get("ParStatus") == "FAILURE"
+                    or h.get("UnpackStatus") in ("FAILURE", "PASSWORD"),
                 )
             )
         return jobs
@@ -316,9 +322,9 @@ class NzbgetClient:
         return JobStatus.COMPLETED, "", False
 
     def remove(self, job: DownloadJob) -> None:
-        """Delete the job from the queue or history. NZBGet's history commands never delete
-        files and a group's file cleanup follows its own setting, so files on disk are the
-        caller's to remove."""
+        """Delete the job from the queue or history. With a history entry NZBGet deletes the
+        job's folder only when the job was deleted or its par-check or unpack failed (the
+        job's ``removal_deletes_files``); a finished job's files are the caller's to remove."""
         command = "HistoryFinalDelete" if job.in_history else "GroupFinalDelete"
         if self._call("editqueue", [command, 0, "", [int(job.client_id)]]) is not True:
             raise DownloadNoMatchError(f"NZBGet did not run {command}")

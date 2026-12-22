@@ -77,6 +77,8 @@ _REAPER_STOP_SECONDS = 2.0
 # stop before it, the whole shutdown stays inside 8 s of the 10 s Docker allows.
 _PARTS_STOP_SECONDS = STOP_SECONDS
 SYNC_REQUEST_THREADS = 40
+# The liveness probe's own, so that it never waits behind a route.
+_PROBE_THREAD = anyio.CapacityLimiter(1)
 
 _STATIC_DIR = Path(__file__).parent / "web" / "static"
 
@@ -800,9 +802,12 @@ def _register_probes(app: FastAPI) -> None:
         Returns 200 with a tiny JSON body whenever the ASGI event loop
         is responsive. Deliberately no DB or Plex round-trip — those are
         failure modes the healthcheck should not conflate with the
-        process being alive. Runs on the loop, so it answers while stream
-        starts hold the worker threads.
+        process being alive. Waits for no route's worker thread, so it answers
+        while stream starts hold them all.
         """
+        # AnyIO ends idle worker threads, and so closes their database connections, only
+        # when one is asked for: without this an idle app keeps every thread of its last burst.
+        await anyio.to_thread.run_sync(lambda: None, limiter=_PROBE_THREAD)
         return {"status": "ok"}
 
     last_reason: str | None = None

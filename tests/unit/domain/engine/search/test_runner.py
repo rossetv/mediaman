@@ -782,7 +782,7 @@ def test_a_retry_does_not_take_a_pack_that_also_covers_a_season_that_gave_up(wor
     for _ in range(state.FAILURE_CAP):
         state.record_failure(world.conn, "tv", world.series, ISO, season_number=2)
 
-    assert runner.retry_next(unit) == "none_taken"
+    assert runner.retry_next(unit, asked=False) == "none_taken"
 
     assert grabber.calls == []
     assert search_state.waiting_units(world.conn) == {unit}
@@ -793,7 +793,7 @@ def test_with_nothing_kept_from_a_search_a_failed_download_queues_a_retry_search
     runner = world.runner(world.slots(_Indexer(PACK)), grabber, **FAST)
     unit = Unit("tv", world.series, 1)
 
-    runner.retry_next(unit)
+    runner.retry_next(unit, asked=False)
 
     assert grabber.calls == []
     assert search_state.waiting_units(world.conn) == {unit}
@@ -825,7 +825,7 @@ def test_past_the_most_releases_kept_the_oldest_title_retries_by_searching_again
     )
     unit = Unit("tv", world.series, 1)
 
-    assert runner.retry_next(unit) == "none_kept"
+    assert runner.retry_next(unit, asked=False) == "none_kept"
 
     assert len(grabber.calls) == 1
     assert search_state.waiting_units(world.conn) == {unit}
@@ -940,8 +940,11 @@ def _another_copy(world, runner, kept: bool, grabber) -> list[tuple[str, bool]]:
         runner.run_next()
     before = len(grabber.calls)
     runner.retry_next(Unit("tv", world.series, 1), frozenset({world.episodes[1]}))
-    if not kept:
-        assert world.finished(_retry_job(world)["id"])
+    # Whatever was queued has run to its end before what was grabbed is read.
+    queued = world.conn.execute("SELECT id FROM engine_search_jobs WHERE reason = 'retry'")
+    jobs = [job for (job,) in queued]
+    assert kept or jobs
+    assert all(world.finished(job) for job in jobs)
     return [(c.name, replacing) for c, _, replacing in grabber.calls[before:]]
 
 

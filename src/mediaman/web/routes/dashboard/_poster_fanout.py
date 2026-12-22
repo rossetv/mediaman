@@ -4,13 +4,14 @@ import logging
 import sqlite3
 import threading
 import time
-from concurrent.futures import CancelledError, ThreadPoolExecutor, as_completed
+from concurrent.futures import CancelledError, as_completed
 from functools import lru_cache
 
 import requests
 
 from mediaman.domain.library.catalog import tmdb_image_url
 from mediaman.platform.http import SafeHTTPError
+from mediaman.platform.idle_pool import IdlePool
 
 logger = logging.getLogger(__name__)
 
@@ -41,14 +42,11 @@ def _remember(title: str, url: str) -> None:
 
 
 @lru_cache(maxsize=1)
-def _get_poster_executor() -> ThreadPoolExecutor:
+def _get_poster_executor() -> IdlePool:
     """Return the shared poster-fanout executor, created lazily and never shut down so repeated
     renders share one thread pool.
     """
-    return ThreadPoolExecutor(
-        max_workers=_POSTER_FANOUT_WORKERS,
-        thread_name_prefix="dashboard_poster",
-    )
+    return IdlePool(_POSTER_FANOUT_WORKERS, "dashboard_poster")
 
 
 def _fill_tmdb_posters(

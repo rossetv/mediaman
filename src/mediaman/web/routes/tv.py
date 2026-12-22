@@ -18,7 +18,7 @@ import secrets
 import sqlite3
 import threading
 from collections.abc import Callable, Coroutine, Mapping, Sequence
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future
 from dataclasses import asdict, replace
 from functools import partial
 from hashlib import sha256
@@ -71,6 +71,7 @@ from mediaman.domain.tv.players import (
 )
 from mediaman.platform.crypto import generate_tv_resume_ticket, validate_tv_resume_ticket
 from mediaman.platform.db import close_db, get_db
+from mediaman.platform.idle_pool import IdlePool
 from mediaman.platform.rate_limit import RateLimiter, get_client_ip
 from mediaman.platform.storage import disk_cache
 from mediaman.shared.audit import security_event
@@ -133,7 +134,7 @@ _STEADY = frozenset(("playing", "paused"))
 
 # What follows may take Plex long to say: apart from the server's worker threads, and from a
 # start's answer.
-_LOOKUPS = ThreadPoolExecutor(max_workers=4, thread_name_prefix="tv-next")
+_LOOKUPS = IdlePool(4, "tv-next")
 _LOOKUP_WAIT_S = 4.0
 
 # How long after it last heard of mediaman a TV may have what it played start again by itself.
