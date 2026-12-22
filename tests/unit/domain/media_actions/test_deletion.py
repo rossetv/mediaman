@@ -130,7 +130,7 @@ def test_a_preview_flags_a_kept_title_and_a_confirm_refuses_it(conn):
     assert preview.kept
     assert refused.value.error == "kept"
     assert _exists(conn, "m1")
-    radarr.delete_movie.assert_not_called()
+    assert _film_path(1).exists()
 
 
 def test_a_viewer_can_neither_preview_nor_delete(conn):
@@ -143,7 +143,7 @@ def test_a_viewer_can_neither_preview_nor_delete(conn):
 
     assert seen.value.status == refused.value.status == 403
     assert _exists(conn, "m1")
-    radarr.delete_movie.assert_not_called()
+    assert _film_path(1).exists()
 
 
 def test_an_unknown_id_is_forbidden_not_missing(conn):
@@ -162,7 +162,7 @@ def test_a_title_playing_now_is_not_deleted_without_a_yes(conn):
             _confirm(conn, ["m1"])
         assert refused.value.error == "playing"
         assert _exists(conn, "m1")
-        radarr.delete_movie.assert_not_called()
+        assert _film_path(1).exists()
 
         result = _confirm(conn, ["m1"], even_if_playing=True)
 
@@ -181,7 +181,7 @@ def test_a_plan_whose_state_moved_since_the_preview_is_refused(conn):
 
     assert refused.value.error == "plan_changed"
     assert _exists(conn, "m1")
-    radarr.delete_movie.assert_not_called()
+    assert _film_path(1).exists()
 
 
 def test_a_confirmed_plan_removes_the_file_and_audits(conn):
