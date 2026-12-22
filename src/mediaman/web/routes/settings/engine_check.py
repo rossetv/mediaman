@@ -20,6 +20,7 @@ from fastapi.responses import JSONResponse
 from mediaman.domain.acquisition.base import ArrError
 from mediaman.domain.acquisition.build import build_radarr_from_db, build_sonarr_from_db
 from mediaman.domain.auth.middleware import get_current_admin
+from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
 from mediaman.platform.db import get_db
 from mediaman.platform.http import SafeHTTPError
@@ -34,7 +35,7 @@ router = APIRouter(
     prefix="/api/engine", dependencies=[Depends(require_engine), Depends(get_current_admin)]
 )
 
-ArrState = Literal["ok", "not_set_up", "unreachable"]
+ArrState = Literal["ok", "not_set_up", "unreachable", "not_used"]
 _ARRS: tuple[tuple[str, Literal["movie", "tv"]], ...] = (("sonarr", "tv"), ("radarr", "movie"))
 
 
@@ -55,7 +56,8 @@ def shadow_check(
 
     A pick is ``{"release_title", "quality", "release_group", "indexer", "size_bytes",
     "episodes": [[season, episode]], "at", "reason"}`` (``reason`` on the engine's side only).
-    A state is ``ok``, ``not_set_up`` or ``unreachable``; the movies (Radarr) or shows (Sonarr)
+    A state is ``ok``, ``not_set_up``, ``unreachable`` or ``not_used`` (the engine is on, so
+    the arrs are not asked); the movies (Radarr) or shows (Sonarr)
     of an arr not ``ok`` are left out, as nothing they did could be set beside the engine's.
     ``read_since`` gives, for each arr read, the time from which its history was read whole
     (later than ``since`` when the window held too many grabs); engine picks before it are left
@@ -76,6 +78,9 @@ def shadow_check(
     # history is read back that far, not only to the start of the window.
     read_from = min([since, *(datetime.fromisoformat(p.at) for p in decided)])
     for name, kind in _ARRS:
+        if engine_mode() == "on":
+            arrs[name] = "not_used"
+            continue
         build = build_sonarr_from_db if kind == "tv" else build_radarr_from_db
         try:
             client = build(conn, secret_key)

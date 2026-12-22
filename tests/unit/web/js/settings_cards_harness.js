@@ -199,6 +199,33 @@ const scenarios = {
     };
   },
 
+  // With the engine on the page marks Sonarr and Radarr unused: they are not asked, counted or shown.
+  async unusedServices() {
+    const p = load(['overview.js', 'integrations.js']);
+    const services = ['plex', 'sonarr', 'radarr', 'nzbget', 'docker', 'email', 'ai', 'tmdb', 'omdb'];
+    const unused = ['sonarr', 'radarr'];
+    const page = p.doc.body.appendChild(build(p.doc, ['div', { class: 'setg-pg' },
+      ['p', { id: 'ov-services-sum' }, 'Checking services…'],
+      ['ul', {}, ...services.map((s) => ['li', { 'data-ov-service': s, ...(unused.includes(s) ? { 'data-unused': '' } : {}) },
+        ['a', { class: 'ov-svc', href: '#intg-' + s }, ['span', { 'data-ov-word': '' }], ['span', { class: 'conn-dot' }]]])],
+      ...services.map((s) => ['span', { class: 'conn untested', 'data-conn': s }])]));
+    const cards = {};
+    unused.forEach((s) => { cards[s] = card(p.doc, page, s, s); });
+    ['plex_url', 'plex_token', 'sonarr_url', 'sonarr_api_key', 'radarr_url', 'radarr_api_key', 'nzbget_url'].forEach((id) => {
+      p.doc.body.appendChild(build(p.doc, ['input', { id }])).value = 'v';
+    });
+    const asked = [];
+    p.post = (u) => { asked.push(u); return Promise.resolve({}); };
+    p.ctx.MM.settings.integrations.init();
+    p.timers.splice(0).forEach((fn) => fn());
+    await settle();
+    return {
+      asked: asked.map((u) => u.split('/').pop().split('?')[0]).sort(),
+      summary: p.doc.getElementById('ov-services-sum').textContent,
+      hidden: unused.map((s) => cards[s].hidden === true),
+    };
+  },
+
   // The open card's Save, as drawn for a card with edits and one without, and what pressing it does.
   async saveInCard() {
     const p = load(['toggles.js', 'integrations.js'], { edited: ['radarr_api_key'] });

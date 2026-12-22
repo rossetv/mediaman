@@ -177,7 +177,6 @@ class World:
             imdbid=None,
             tmdbid=None,
             tvmazeid=None,
-            attrs={},
         )
         return build_candidate(item, ctx)
 

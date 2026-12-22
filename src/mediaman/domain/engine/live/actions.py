@@ -54,9 +54,9 @@ RefreshTitle = Callable[
 ]
 #: Starts a search a person asked for.
 Press = Callable[[Unit], object]
-#: Grabs the next release for a unit, as a replacement when the flag is set, or queues a
-#: search when none is taken.
-NextRelease = Callable[[Unit, bool], object]
+#: Grabs the next release for a unit, or queues a search when none is taken. The ids are the
+#: episodes (or the movie) whose files the download was replacing.
+NextRelease = Callable[[Unit, frozenset[int]], object]
 
 _TABLE: dict[Kind, str] = {"tv": "engine_series", "movie": "engine_movies"}
 _STORE_KIND: dict[Kind, str] = {"tv": "series", "movie": "movie"}
@@ -256,12 +256,20 @@ def retry(
             size_bytes=entry.get("size_bytes"),  # type: ignore[arg-type]
             reason="tried another release",
         )
-    replace = row["origin"] == "upgrade"
+    replacing: frozenset[int] = frozenset()
+    if row["origin"] == "upgrade":
+        replacing = frozenset(
+            r[0]
+            for r in conn.execute(
+                "SELECT COALESCE(episode_id, movie_id) FROM engine_grab_items WHERE grab_id = ?",
+                (row["id"],),
+            )
+        )
     fetched: str | None = None
     for kind, title_id, season in state.grab_units(conn, row["id"]):
         unit = Unit(kind, title_id, None if kind == "movie" else season)  # type: ignore[arg-type]
         try:
-            next_release(unit, replace)
+            next_release(unit, replacing)
         except Exception:
             logger.exception("fetching the next release after a retry failed")
             _search_again(conn, unit, stamp)

@@ -154,7 +154,6 @@ class _Indexer:
             imdbid=None,
             tmdbid=None,
             tvmazeid=None,
-            attrs={},
         )
 
     def fetch_nzb(self, url: str) -> bytes:

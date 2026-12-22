@@ -57,7 +57,6 @@ def _cand(
         imdbid=None,
         tmdbid=None,
         tvmazeid=None,
-        attrs={},
     )
     return build_candidate(item, ctx or _ctx(), indexer_priority=priority)
 
