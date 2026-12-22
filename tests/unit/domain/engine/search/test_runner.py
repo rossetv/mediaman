@@ -975,6 +975,27 @@ def test_another_copy_replaces_only_the_episode_whose_download_failed(world, kep
     ]
 
 
+@pytest.mark.parametrize("kept", [True, False], ids=["kept results", "queued search"])
+@pytest.mark.parametrize(
+    ("offered", "file"),
+    [
+        ("Example.Show.S01E02.720p.WEB-DL.x264-GRP", {"revision_version": 2}),
+        ("Example.Show.S01E02.FRENCH.720p.WEB-DL.x264-GRP", {"languages": '["English"]'}),
+    ],
+    ids=["older revision", "less wanted language"],
+)
+def test_another_copy_of_the_same_quality_is_never_a_step_down(world, kept, offered, file):
+    world.conn.execute("UPDATE engine_quality_profiles SET preferred_language = 'English'")
+    world.conn.commit()
+    store.add_episode_file(
+        world.conn, world.episodes[1], "e.mkv", ISO, quality_name="WEBDL-720p", **file
+    )
+    grabber = _Grabber()
+    runner, _, _ = _clocked(world, grabber, offered)
+
+    assert _another_copy(world, runner, kept, grabber) == []
+
+
 class _BySeason(_Indexer):
     """Answers a season's query with that season's first episode, after ``delay`` or once
     every call has reached ``gate``."""

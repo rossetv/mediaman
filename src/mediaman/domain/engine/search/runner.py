@@ -475,21 +475,32 @@ class SearchRunner:
         replacing: frozenset[int],
     ) -> bool:
         """Whether the engine grabs the verdict's release: by the normal rules, where the
-        files of *replacing* count as absent unless the release is of a lower quality than
-        them. A file whose quality cannot be ranked stays."""
+        files of *replacing* count as absent unless the release is a step down from them:
+        a lower quality, or the same with a lower revision or language score. A file whose
+        quality cannot be ranked stays."""
         if verdict.accepted:
             return True
-        offered = ctx.merged.rank(verdict.candidate.quality)
+        if not replacing:
+            return False
+        candidate = verdict.candidate
+        offered = ctx.merged.rank(candidate.quality)
+        score = ctx.merged.language_score(list(candidate.languages), ctx.original_language)
         kept = {}
         for slot, file in ctx.standings.items():
             there = None if file.quality == UNKNOWN else ctx.merged.rank(file.quality)
-            if slot not in replacing or offered is None or there is None or offered < there:
+            if (
+                slot not in replacing
+                or offered is None
+                or there is None
+                or offered < there
+                or (offered == there and (candidate.revision < file.revision or score < file.score))
+            ):
                 kept[slot] = file
         if len(kept) == len(ctx.standings):
             return False
         ctx = replace(ctx, standings=kept)
         free = free_bytes_for(conn, ctx.unit)
-        return self._verdict(conn, verdict.candidate, ctx, aired, free).accepted
+        return self._verdict(conn, candidate, ctx, aired, free).accepted
 
     def _keep(self, unit: Unit, hits: list[SearchHit], now: datetime) -> None:
         """Keep what a search found for its title, each release once: its latest finding."""
