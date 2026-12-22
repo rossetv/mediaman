@@ -82,11 +82,15 @@ WAITING_LIMIT = timedelta(hours=1)
 GONE_FOR = timedelta(days=7)
 #: The blocklist's reason for one.
 GONE = "the release is gone"
-#: So many different releases of one indexer gone, with none fetched between, say that its
-#: download path is broken, not that they are.
+#: Gone releases of so many different titles from one indexer, with none fetched between, say
+#: that its download path is broken. One title's releases can all be dead.
 GONE_IN_A_ROW = 3
 #: How long such an indexer is then left alone.
 BROKEN_HOLD = timedelta(hours=1)
+#: The blocklist's reason for what such an indexer said is gone: off again once it serves an
+#: NZB, and after SUSPECT_FOR if it serves none. Longer than the planner's longest wait.
+SUSPECT = "the release is gone, as the indexer's others are"
+SUSPECT_FOR = timedelta(days=2)
 
 
 class WaitingFull(EngineUnavailable):
@@ -175,8 +179,8 @@ class Grabber:
         self._waiting: dict[int, _Waiting] = {}
         #: Waiting grabs the client is known to hold, which only their state write is owed.
         self._in_client: set[int] = set()
-        #: By indexer, the guids it has said are gone since it last served an NZB.
-        self._gone_in_a_row: dict[int, set[str]] = {}
+        #: By indexer, the title of each guid it said is gone since it last served an NZB.
+        self._gone_in_a_row: dict[int, dict[str, tuple[str, int]]] = {}
         self._lock = threading.Lock()
         #: Held from the look at whether an upgrade may be sent until its grab is written.
         self._record_lock = threading.Lock()
@@ -316,8 +320,7 @@ class Grabber:
                 self._remember_gone(conn, unit, copy)
 
         served = fetched.candidate
-        with self._lock:
-            self._gone_in_a_row.pop(served.indexer_id, None)
+        self._serves(conn, served.indexer_id)
         if served is not candidate:
             try:
                 state.set_grab_source(
@@ -551,13 +554,11 @@ class Grabber:
 
     def _remember_gone(self, conn: sqlite3.Connection, unit: Unit, copy: Candidate) -> None:
         with self._lock:
-            streak = self._gone_in_a_row.setdefault(copy.indexer_id, set())
-            streak.add(copy.guid)
+            streak = self._gone_in_a_row.setdefault(copy.indexer_id, {})
+            streak[copy.guid] = (unit.kind, unit.title_id)
+            broken = len(set(streak.values())) >= GONE_IN_A_ROW
             guids = tuple(streak)
         try:
-            if len(guids) >= GONE_IN_A_ROW:
-                self._rest_broken(conn, copy.indexer_id, guids)
-                return
             state.add_blocklist(
                 conn,
                 unit.kind,
@@ -568,8 +569,10 @@ class Grabber:
                 indexer_id=copy.indexer_id,
                 published_at=copy.published_at,
                 size_bytes=copy.size_bytes or None,
-                reason=GONE,
+                reason=SUSPECT if broken else GONE,
             )
+            if broken:
+                self._rest_broken(conn, copy.indexer_id, guids)
         except Exception:
             # Not remembered, it is only asked for once more.
             logger.exception("blocklisting %s, which is gone, failed", copy.name)
@@ -577,24 +580,46 @@ class Grabber:
     def _rest_broken(
         self, conn: sqlite3.Connection, indexer_id: int, guids: tuple[str, ...]
     ) -> None:
-        """Leave the indexer alone for a while and take its releases back off the blocklist."""
+        """Leave the indexer alone for a while and hold what led to it as its own fault."""
         why = "its download links all answer that the release is gone"
         logger.warning("indexer %s is left alone: %s", indexer_id, why)
         self._status.record_failure(indexer_id, why, minimum_backoff=BROKEN_HOLD)
         marks = ", ".join("?" * len(guids))
         with state.own_transaction(conn):
             conn.execute(
-                "DELETE FROM engine_blocklist WHERE reason = ? AND indexer_id = ?"  # nosec B608
+                "UPDATE engine_blocklist SET reason = ? WHERE reason = ? AND indexer_id = ?"  # nosec B608
                 f" AND guid IN ({marks})",
-                (GONE, indexer_id, *guids),
+                (SUSPECT, GONE, indexer_id, *guids),
             )
+
+    def _serves(self, conn: sqlite3.Connection, indexer_id: int) -> None:
+        """The indexer served an NZB: what it said was gone while it seemed broken comes off the
+        blocklist."""
+        with self._lock:
+            self._gone_in_a_row.pop(indexer_id, None)
+        try:
+            with state.own_transaction(conn):
+                conn.execute(
+                    "DELETE FROM engine_blocklist WHERE reason = ? AND indexer_id = ?",
+                    (SUSPECT, indexer_id),
+                )
+        except Exception:
+            # They come off by their age instead.
+            logger.exception("clearing what indexer %s said was gone failed", indexer_id)
 
     def _forget_gone(self) -> None:
         conn = self._connect()
         with state.own_transaction(conn):
             conn.execute(
-                "DELETE FROM engine_blocklist WHERE reason IN (?, ?) AND created_at < ?",
-                (GONE, failures.SKIPPED, (self._clock() - GONE_FOR).isoformat()),
+                "DELETE FROM engine_blocklist WHERE reason IN (?, ?) AND created_at < ?"
+                " OR reason = ? AND created_at < ?",
+                (
+                    GONE,
+                    failures.SKIPPED,
+                    (self._clock() - GONE_FOR).isoformat(),
+                    SUSPECT,
+                    (self._clock() - SUSPECT_FOR).isoformat(),
+                ),
             )
 
     def _now(self) -> str:
@@ -630,8 +655,8 @@ def _kind(ctx: TitleContext) -> str:
 def _found_gone(conn: sqlite3.Connection, unit: Unit, candidate: Candidate) -> bool:
     """Whether the blocklist holds the release because its indexer no longer had it."""
     row = conn.execute(
-        "SELECT 1 FROM engine_blocklist WHERE kind = ? AND guid = ? AND reason = ?",
-        (unit.kind, candidate.guid, GONE),
+        "SELECT 1 FROM engine_blocklist WHERE kind = ? AND guid = ? AND reason IN (?, ?)",
+        (unit.kind, candidate.guid, GONE, SUSPECT),
     ).fetchone()
     return row is not None
 

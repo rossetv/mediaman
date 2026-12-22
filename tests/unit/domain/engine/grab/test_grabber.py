@@ -923,34 +923,49 @@ def test_picking_a_release_found_gone_says_it_is_gone_and_asks_no_indexer(world)
     assert len(world.sources[alpha].links) == 1
 
 
-def _three_releases(world, ctx: TitleContext) -> list[Candidate]:  # type: ignore[no-untyped-def]
-    return [world.release(ctx, name=f"Example.Show.S01E01.1080p.WEB-DL-GRP{n}") for n in "ABC"]
+def _three_titles(world) -> list[tuple[TitleContext, Candidate]]:  # type: ignore[no-untyped-def]
+    """A release of each of three titles: the show and two films."""
+    film = world.movie_ctx()
+    other = store.add_movie(world.conn, tmdb_id=13, title="Other Film", now=ISO)
+    second = replace(
+        film, unit=Unit("movie", other), names=("Other Film",), wanted=frozenset({other})
+    )
+    return [
+        (world.tv(), world.release(world.tv())),
+        (film, world.release(film, name="Example.Film.2014.1080p.BluRay.x264-GRP")),
+        (second, world.release(second, name="Other.Film.2014.1080p.BluRay.x264-GRP")),
+    ]
 
 
-def test_an_indexer_whose_every_release_is_gone_is_rested_and_none_is_blocklisted(world):
-    ctx = world.tv()
+def test_an_indexer_with_nothing_of_several_titles_is_rested_and_loses_no_release(world):
+    world.status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: world.now)
     alpha = world.indexer_ids[0]
     world.sources[alpha].answers = [NewznabIndexerError("gone", 404)] * 3
-    g, releases = world.grabber(), _three_releases(world, ctx)
-    for release in releases:
+    g, titles = world.grabber(), _three_titles(world)
+    for ctx, release in titles:
         with pytest.raises(ReleaseGone):
             g.grab(Verdict(release), ctx, origin="backlog")
-    assert not any(_blocked(world, ctx, r) for r in releases)
     assert world.status.is_blocked(alpha)
-
-
-def test_gone_releases_with_a_fetch_between_them_are_each_blocklisted(world):
+    assert all(_blocked(world, ctx, release) for ctx, release in titles)
+    world.now = NOW + timedelta(hours=2)
     ctx = world.tv()
+    other = world.release(ctx, name="Example.Show.S01E02.1080p.WEB-DL-GRP")
+    g.grab(Verdict(other), ctx, origin="backlog")  # it serves again: the fault was its own
+    assert not any(_blocked(world, ctx, release) for ctx, release in titles)
+
+
+def test_gone_releases_with_a_fetch_between_them_rest_no_indexer(world):
     alpha = world.indexer_ids[0]
     gone = NewznabIndexerError("gone", 404)
     world.sources[alpha].answers = [gone, gone, NZB, gone]
-    g, releases = world.grabber(), _three_releases(world, ctx)
-    for release in releases[:2]:
+    g, titles = world.grabber(), _three_titles(world)
+    for ctx, release in titles[:2]:
         with pytest.raises(ReleaseGone):
             g.grab(Verdict(release), ctx, origin="backlog")
-    other = world.release(ctx, name="Example.Show.S01E02.1080p.WEB-DL-GRP")
-    g.grab(Verdict(other), ctx, origin="backlog")
+    ctx = world.tv()
+    fetched = world.release(ctx, name="Example.Show.S01E02.1080p.WEB-DL-GRP")
+    g.grab(Verdict(fetched), ctx, origin="backlog")
     with pytest.raises(ReleaseGone):
-        g.grab(Verdict(releases[2]), ctx, origin="backlog")
-    assert all(_blocked(world, ctx, r) for r in releases)
+        g.grab(Verdict(titles[2][1]), titles[2][0], origin="backlog")
     assert not world.status.is_blocked(alpha)
+    assert all(_blocked(world, ctx, release) for ctx, release in titles)

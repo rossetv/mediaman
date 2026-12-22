@@ -1581,3 +1581,57 @@ def test_a_film_is_asked_for_without_its_year_only_when_the_year_found_nothing(
 
     assert indexer.asked == asked
     assert [c.name for c, *_ in grabber.calls] == [name]
+
+
+class _Words(_Indexer):
+    """Answers a text query with the releases listed for its words; has no NZB for those in
+    *dead*, and fails a query in *down*."""
+
+    def __init__(self, listing: dict[str, tuple[str, ...]], *, dead=(), down=()) -> None:
+        super().__init__()
+        self.listing, self.dead, self.down = listing, dead, down
+
+    def search(self, kind, *, query=None, **_):
+        self.asked.append(query)
+        if query in self.down:
+            raise NewznabIndexerError("the indexer is down")
+        found = [_item(name, self.id) for name in self.listing.get(query, ())]
+        return [replace(i, link=f"{i.link}&name={i.title}") for i in found]
+
+    def fetch_nzb(self, url: str) -> bytes:
+        if url.rsplit("name=", 1)[1] in self.dead:
+            raise NewznabIndexerError("gone", 404)
+        return NZB
+
+
+def _film(world, tmdb_id: int, title: str, released: str | None = None) -> Unit:
+    profile = world.conn.execute(
+        "INSERT INTO engine_quality_profiles (name, kind, min_quality, cutoff_quality,"
+        " max_quality) VALUES (?, 'movie', 'HDTV-720p', 'Bluray-1080p', 'Bluray-1080p')",
+        (f"Profile of {title}",),
+    ).lastrowid
+    movie = store.add_movie(
+        world.conn, tmdb_id=tmdb_id, title=title, now=ISO, year=2014, profile_id=profile
+    )
+    world.conn.execute("UPDATE engine_movies SET release_years = ? WHERE id = ?", (released, movie))
+    world.conn.commit()
+    return Unit("movie", movie)
+
+
+def test_a_films_dead_releases_leave_the_next_to_that_press_and_the_indexer_to_others(world):
+    dead = tuple(f"Example.Film.2014.1080p.BluRay.x264-{group}" for group in ("AAA", "BBB", "CCC"))
+    alive, others = "Example.Film.2014.1080p.WEB-DL.x264-DDD", "Other.Film.2014.1080p.WEB-DL-GRP"
+    indexer = _Words({"Example Film 2014": (*dead, alive), "Other Film 2014": (others,)}, dead=dead)
+    slots = world.slots(indexer)
+    client = _Client()
+    pacer = HostPacer(clock=lambda: 0.0, sleep=lambda _s: None)
+    grabber = Grabber(
+        client, {s.id: s for s in slots}, world.status, pacer=pacer, clock=lambda: NOW
+    )
+    runner = world.runner(slots, grabber, **FAST)
+    film, other = _film(world, 902, "Example Film"), _film(world, 903, "Other Film")
+
+    for unit in (film, other):
+        runner.run_job(search_state.enqueue(world.conn, unit, "press", ISO))
+
+    assert [name for name, *_ in client.adds] == [alive, others]
