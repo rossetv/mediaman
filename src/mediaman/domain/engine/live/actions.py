@@ -440,6 +440,7 @@ def add_title(
     seasons: frozenset[int] | None = None,
     *,
     anime: bool = False,
+    follow: bool = False,
     now: datetime,
     sources: RefreshSources,
     refresh_title: RefreshTitle,
@@ -459,6 +460,8 @@ def add_title(
         wanted.want(conn, "movie", row["id"])
     else:
         wanted.want(conn, "series", row["id"], scope, follow=seasons is None)
+        if follow:
+            wanted.follow_later(conn, row["id"])
     title = reads.title_for(conn, key.kind, tmdb_id=key.tmdb_id)
     assert title is not None  # it was found or created above
     _press(press, _units(key, row, _unevicted(conn, key, row, scope)))
@@ -564,9 +567,9 @@ def _create(
                     title=info.title,
                     now=stamp,
                     series_type="anime" if anime else "standard",
-                    # Nothing is wanted until the episodes are read and the seasons asked for
-                    # chosen.
-                    monitor_new="none",
+                    # A whole show is wanted as it is read, so a restart meanwhile loses nothing;
+                    # one asked for by season, only once its seasons are chosen.
+                    monitor_new="all" if seasons is None else "none",
                     tvdb_id=tvdb_id,
                     **where,
                 )

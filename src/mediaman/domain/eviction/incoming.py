@@ -66,6 +66,8 @@ class CannotTell:
 
     title: str
     reason: str
+    #: Whether an admin can put it right, with the library's folder or its disk.
+    admin_fixes: bool = False
 
 
 @dataclass(frozen=True)
@@ -135,7 +137,7 @@ def foresee_engine(
             continue
         home = _by_path(item.folder, disks)
         if why := _untold(home, found):
-            cannot.append(CannotTell(item.title, why))
+            cannot.append(CannotTell(item.title, *why))
         for use in found or ():
             disk = _by_path(f"{use.folder}/-", disks) if use.passing else home
             if disk is None or not disk.trusted or disk.pooled:
@@ -165,20 +167,22 @@ def foresee_engine(
     )
 
 
-def _untold(home: LibraryDisk | None, uses: tuple[engine_api.DiskUse, ...] | None) -> str | None:
-    """Why mediaman cannot tell the room a download needs on the disk of its library, *home*;
-    None where it can."""
+def _untold(
+    home: LibraryDisk | None, uses: tuple[engine_api.DiskUse, ...] | None
+) -> tuple[str, bool] | None:
+    """Why mediaman cannot tell the room a download needs on the disk of its library, *home*,
+    and whether an admin can put that right; None where it can tell."""
     if home is None:
-        return "it goes to a folder on no library disk"
+        return "Going to a folder on no library disk", True
     if not home.trusted:
-        return "it goes to a disk mediaman cannot read"
+        return "Going to a disk mediaman cannot read", True
     if home.pooled:
-        return "it goes to a pooled disk, where mediaman cannot tell which drive it lands on"
+        why = "Going to a pooled disk, where mediaman cannot tell which drive each file lands on"
+        return why, False
     if uses is None:
-        return "mediaman cannot read how much of it is still to come, so it evicts nothing for it"
+        why = "The size still to come cannot be read, so nothing is evicted to make room"
+        return why, False
     if any(use.guessed for use in uses):
-        return (
-            "mediaman cannot see where NZBGet has put what it has so far, so it evicts nothing"
-            " more for that part"
-        )
+        why = "What NZBGet has downloaded cannot be found, so no more is evicted for that part"
+        return why, False
     return None

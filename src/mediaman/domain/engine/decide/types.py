@@ -61,6 +61,12 @@ class TitleContext:
     #: it would let a release under that name pass as any season.
     aliases: tuple[str, ...] = ()
     year: int | None = None
+    #: For a film, the years of its premiere and cinema dates in any country; empty while not
+    #: known.
+    release_years: frozenset[int] = frozenset()
+    #: For a film, the years of the other films known by one of its names, so that a release
+    #: a year off is taken only when none of them can be meant; None while not known.
+    namesake_years: frozenset[int] | None = None
     tmdb_id: int | None = None
     tvdb_id: int | None = None
     imdb_id: str | None = None

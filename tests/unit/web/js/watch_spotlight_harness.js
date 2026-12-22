@@ -48,8 +48,8 @@ function load(opts = {}) {
     requestAnimationFrame: (fn) => fn(),
     MutationObserver: class { constructor(fn) { observers.push(fn); } observe() { watching.observe++; } disconnect() { watching.disconnect++; } },
     IntersectionObserver: class { constructor(fn) { sights.push(fn); } observe() {} disconnect() {} },
-    MM: { api: { get: (url) => { asked.push(url); return Promise.resolve({ in_library: false, download: { state: opts.state || null, request: { url: '/api/x' } } }); },
-      post: () => (opts.post ? Promise.reject(opts.post) : Promise.resolve({})), messageOf: (e, f) => f },
+    MM: { api: { get: (url) => { asked.push(url); return Promise.resolve({ in_library: false, download: { state: opts.state || null, mail: opts.mail, request: { url: '/api/x' } } }); },
+      post: () => (opts.post ? Promise.reject(opts.post) : Promise.resolve(opts.reply || {})), messageOf: (e, f) => f },
       downloading: { label: { waiting_for_space: 'Waiting for space' } } },
     UIFeedback: { toast: (m) => toasts.push(m) },
     addEventListener() {}, removeEventListener() {},
@@ -134,6 +134,16 @@ const scenarios = {
 
   async kept() {
     const p = load({ post: { status: 409, data: { setup: 'It can’t be searched for yet.' } } });
+    const get = p.box.querySelector('.rec-spot__get');
+    get.wake();
+    await settle();
+    fire(p.doc, get, 'click');
+    await settle();
+    return p.toasts;
+  },
+
+  async joined() {
+    const p = load({ mail: 'on', reply: { joined: true, message: 'It is already on its way.' } });
     const get = p.box.querySelector('.rec-spot__get');
     get.wake();
     await settle();

@@ -12,6 +12,7 @@ from mediaman.domain.engine.decide.planner import aired_at, may_air_at
 from mediaman.domain.engine.decide.profiles import base_and_merged, file_standing
 from mediaman.domain.engine.decide.types import Candidate, Episode, TitleContext, Unit
 from mediaman.domain.engine.library import namesakes
+from mediaman.domain.engine.library.store import NOT_PLACED
 from mediaman.domain.engine.metadata.refresh import awaits_xem
 from mediaman.domain.engine.release.series_type import SeriesType
 from mediaman.domain.engine.release.upgrade import Standing
@@ -132,6 +133,11 @@ def _title(conn: sqlite3.Connection, table: str, unit: Unit) -> sqlite3.Row:
     return row
 
 
+def release_years(stored: str | None) -> frozenset[int]:
+    """The years a film's row keeps of its release dates."""
+    return frozenset(int(year) for year in (stored or "").split(",") if year)
+
+
 def _movie(conn: sqlite3.Connection, unit: Unit) -> TitleContext:
     movie = _title(conn, "engine_movies", unit)
     base = _base(conn, unit, movie)
@@ -148,10 +154,18 @@ def _movie(conn: sqlite3.Connection, unit: Unit) -> TitleContext:
         "SELECT 1 FROM engine_grab_items WHERE active = 1 AND movie_id = ? LIMIT 1", (slot,)
     ).fetchone()
     film, *others = namesakes.films(conn, slot)
+    years = {movie["year"], *(o.year for o in others)}
     return replace(
         base,
         show=film,
         namesakes=tuple(others),
+        # A release a year off can be another film of the name that the library does not
+        # hold: no file is worth replacing on that.
+        release_years=release_years(movie["release_years"])
+        if movie["file_id"] is None
+        else frozenset(),
+        # The film's own is among them where another of its year is known.
+        namesake_years=None if None in years else frozenset(o.year for o in others if o.year),
         wanted=frozenset({slot}) if movie["monitored"] and not evicted else frozenset(),
         evicted=frozenset({slot}) if evicted else frozenset(),
         standings=standings,
@@ -195,6 +209,10 @@ def _series(conn: sqlite3.Connection, unit: Unit, now: datetime) -> TitleContext
         (r["season_number"], r["episode_number"]) for r in rows if r["gone_from_source_at"] is None
     }
     for row in rows:
+        if row["review_reason"] == NOT_PLACED:
+            # Only shown to a person: were it known here, a pack of its season would be
+            # refused for holding it.
+            continue
         season = seasons.get(row["season_number"])
         evicted_season = season is not None and season["evicted_at"] is not None
         asked = bool(

@@ -225,6 +225,10 @@ def test_a_pick_already_asked_for_says_how_it_is_getting_on_and_cannot_be_asked_
     }
 
 
+def test_a_pick_somebody_else_has_on_its_way_says_so_and_that_an_email_comes() -> None:
+    assert _run("joined") == ["It is already on its way. You’ll get an email when it’s ready."]
+
+
 def test_a_pick_kept_before_setup_is_finished_is_not_said_to_have_failed() -> None:
     [said] = _run("kept")
     assert "asked for already" in said and "searched for yet" in said

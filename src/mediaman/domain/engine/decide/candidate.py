@@ -86,7 +86,7 @@ def ids_agree(
     pairs = [
         (item.tmdbid, tmdb_id, not tv),
         (item.tvdbid, tvdb_id, True) if tv else (None, None, False),
-        (_imdb_number(item.imdbid), _imdb_number(imdb_id), not tv),
+        (imdb_number(item.imdbid), imdb_number(imdb_id), not tv),
     ]
     compared = [(theirs, ours, refuses) for theirs, ours, refuses in pairs if theirs and ours]
     if any(theirs == ours for theirs, ours, _ in compared):
@@ -94,7 +94,7 @@ def ids_agree(
     return False if any(refuses for *_, refuses in compared) else None
 
 
-def _imdb_number(imdb_id: str | None) -> int | None:
+def imdb_number(imdb_id: str | None) -> int | None:
     digits = re.fullmatch(r"(?:tt)?0*(\d+)", (imdb_id or "").strip(), re.IGNORECASE)
     return int(digits.group(1)) if digits else None
 

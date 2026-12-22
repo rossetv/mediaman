@@ -1,4 +1,4 @@
-"""What stands against asking for a season of a tracked show, and the record of one asked for."""
+"""What stands against asking for a film or a season, and the record of a season asked for."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from mediaman.domain.downloads.notifications import record_download_notification
 from mediaman.domain.engine.api import Title
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import DeletedMedia, redownload_tokens
-from mediaman.web.repository.watch_library import scanned_library_ids
+from mediaman.web.repository.watch_library import asked_since, scanned_library_ids
 
 Refusal = Literal["leaving", "removed"]
 
@@ -143,17 +143,30 @@ def _last_deletions(conn: sqlite3.Connection, show: ShowIds) -> dict[int | None,
 
 def _is_automatic(conn: sqlite3.Connection, audit_id: int) -> bool:
     """Whether mediaman removed it on its own: an eviction, or a scheduled deletion, which
-    carries no actor and has no delete intent (an admin's has one, even where it is confirmed
-    later by the verifier, which writes no actor either)."""
+    carries no actor and has no delete intent (an admin's has one that did not fail, even where
+    it is confirmed later by the verifier, which writes no actor either)."""
     return (
         conn.execute(
             "SELECT 1 FROM audit_log a WHERE a.id = ? AND (a.action = 'evicted' OR"
             " (a.action = 'deleted' AND a.actor IS NULL AND NOT EXISTS"
-            " (SELECT 1 FROM delete_intents di WHERE di.media_item_id = a.media_item_id)))",
+            " (SELECT 1 FROM delete_intents di WHERE di.media_item_id = a.media_item_id"
+            " AND di.last_error IS NULL)))",
             (audit_id,),
         ).fetchone()
         is not None
     )
+
+
+def film_removed_by_hand(conn: sqlite3.Connection, tmdb_id: int) -> bool:
+    """Whether an admin deleted the film, and nobody downloaded it again since."""
+    row = conn.execute(
+        "SELECT audit_id, media_type, title, season_number, tmdb_id, tvdb_id FROM deleted_media"
+        " WHERE media_type = 'movie' AND tmdb_id = ? ORDER BY audit_id DESC LIMIT 1",
+        (tmdb_id,),
+    ).fetchone()
+    if row is None or _is_automatic(conn, row["audit_id"]):
+        return False
+    return row["audit_id"] not in asked_since(conn, [row])
 
 
 def _removals(

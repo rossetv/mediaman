@@ -234,8 +234,8 @@ def _page_payload(
     data = built
     index = library_of(conn, secret_key)
     active = [*([data["hero"]] if data["hero"] else []), *data["queue"]]
-    jobs.mark_other_copy(conn, active)
-    replacing = jobs.other_copy_rows(conn, active)
+    jobs.mark_other_copy(conn, active, admin=admin)
+    replacing = jobs.other_copy_rows(conn, active, admin=admin)
     kept = jobs.kept_rows() if admin else []
     every = [*active, *replacing, *kept, *data["upcoming"], *data["recent"]]
     _hold_posters(conn, secret_key, every)

@@ -184,6 +184,11 @@ _ADDED_COLUMNS = (
     ("download_notifications", "gave_up_at", "TEXT"),
     ("download_notifications", "gave_up_seasons", "TEXT"),
     ("download_notifications", "gave_up_sent_at", "TEXT"),
+    # Of a note whose ask the engine may not have taken: the seasons asked, as JSON, null for all.
+    ("download_notifications", "unread_ask", "TEXT"),
+    # The years of a film's premiere and cinema dates, as "2014,2015"; NULL until a refresh
+    # fills it, empty when TMDB has none.
+    ("engine_movies", "release_years", "TEXT"),
     ("admin_users", "notify_weekly", "INTEGER"),
     ("admin_users", "notify_ready", "INTEGER NOT NULL DEFAULT 1"),
     ("admin_users", "notify_updates", "INTEGER NOT NULL DEFAULT 1"),
@@ -209,6 +214,8 @@ _ADDED_COLUMNS = (
     ("engine_indexers", "expires_on", "TEXT"),
     # The nearest of the 30, 14 and 7 day marks mailed, or passed when the date was typed.
     ("engine_indexers", "expiry_notice", "INTEGER"),
+    # 1 when the address led to this machine or its network when first asked; NULL until then.
+    ("engine_indexers", "inside_address", "INTEGER"),
     # 1 when a person asked for the download, so that fetching its next copy is theirs too.
     ("engine_grabs", "asked", "INTEGER NOT NULL DEFAULT 0"),
     # 1 when a person chose this very release, and so said that it is the title's.

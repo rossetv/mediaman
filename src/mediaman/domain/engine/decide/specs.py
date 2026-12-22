@@ -21,11 +21,11 @@ import re
 from dataclasses import replace
 
 from mediaman.domain.engine.api import RejectionKind
-from mediaman.domain.engine.decide.candidate import ids_agree
+from mediaman.domain.engine.decide.candidate import ids_agree, imdb_number
 from mediaman.domain.engine.decide.rank import name_key
 from mediaman.domain.engine.decide.types import Candidate, Reason, Refusal, TitleContext, Verdict
 from mediaman.domain.engine.decide.whose import Show, length_would_tell, names_another, same_words
-from mediaman.domain.engine.release.parse_movie import normalise_title
+from mediaman.domain.engine.release.parse_movie import ParsedMovie, normalise_title
 from mediaman.domain.engine.release.parse_tv import normalize_title
 from mediaman.domain.engine.release.parsed import unfit_after
 from mediaman.domain.engine.release.profile import PREFERRED_LANGUAGE_SCORE, QualityProfile
@@ -170,6 +170,26 @@ def _titles_and_year(candidate: Candidate) -> tuple[tuple[str, ...], int]:
     return ((series.title,), series.year or 0) if series is not None else ((), 0)
 
 
+def year_fits(
+    year: int,
+    film_year: int,
+    release_years: frozenset[int],
+    namesake_years: frozenset[int] | None,
+) -> bool:
+    """Whether a release named with *year* can be of the film of *film_year*: in its own year,
+    or in the one before or after when that is one of *release_years*, the years of the film's
+    premiere and cinema dates, and *namesake_years*, the years of the other films known by its
+    name, has none within a year of *year*; None says those are not known."""
+    if year == film_year:
+        return True
+    return (
+        abs(year - film_year) == 1
+        and year in release_years
+        and namesake_years is not None
+        and all(abs(year - other) > 1 for other in namesake_years)
+    )
+
+
 def _title_matches(candidate: Candidate, ctx: TitleContext) -> bool:
     parsed = candidate.parsed
     if parsed.movie is not None:
@@ -182,7 +202,12 @@ def _title_matches(candidate: Candidate, ctx: TitleContext) -> bool:
         year = parsed.series.year or 0
     else:
         return False
-    if year >= _EARLIEST_YEAR and ctx.year and year != ctx.year:
+    if (
+        year >= _EARLIEST_YEAR
+        and ctx.year
+        and not year_fits(year, ctx.year, ctx.release_years, ctx.namesake_years)
+        and not (parsed.movie is not None and _names_the_film(parsed.movie, ctx))
+    ):
         return False
     known = {normalise(n) for n in (*ctx.names, *ctx.aliases)} - {""}
     offered = {normalise(t) for t in titles} - {""}
@@ -190,6 +215,14 @@ def _title_matches(candidate: Candidate, ctx: TitleContext) -> bool:
     if year >= _EARLIEST_YEAR:
         offered |= {t + str(year) for t in offered}
     return bool(known & offered)
+
+
+def _names_the_film(parsed: ParsedMovie, ctx: TitleContext) -> bool:
+    """Whether the release's name carries one of the film's own ids."""
+    imdb = imdb_number(parsed.imdb_id)
+    return (parsed.tmdb_id != 0 and parsed.tmdb_id == ctx.tmdb_id) or (
+        imdb is not None and imdb == imdb_number(ctx.imdb_id)
+    )
 
 
 # --- The release itself ---------------------------------------------------

@@ -209,6 +209,13 @@ def test_download_is_sent_once_and_every_card_is_told() -> None:
     assert out["now"] == "Queued"
 
 
+def test_a_second_asker_and_a_refused_viewer_read_what_the_server_says() -> None:
+    assert _run("downloadSaid") == {
+        "joined": ["‘Salt’ is already on its way. You’ll get an email when it’s ready."],
+        "refused": ["Couldn’t add Salt. Only an admin can bring it back."],
+    }
+
+
 def test_a_download_that_fails_can_be_tried_again_and_one_already_there_cannot() -> None:
     assert _run("downloadFails") == {
         "500": ["Download", True, 1],
