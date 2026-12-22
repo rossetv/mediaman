@@ -30,8 +30,10 @@ function page() {
   };
   ['watch/tracks.js', 'watch/languages.js', 'watch/another-copy.js', 'title/more.js']
     .forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
-  ctx.MM.tracks.create = () => {
+  const picks = [];
+  ctx.MM.tracks.create = (opts) => {
     let state = null;
+    picks.push(opts.pick);
     return { set: (s) => { state = s; }, close() {}, openLanguages: () => choosers.push(state) };
   };
   const pane = doc.body.appendChild(doc.createElement('div'));
@@ -45,7 +47,7 @@ function page() {
   const press = async (b) => { b.focus(); b.listeners.click.forEach((fn) => fn({ stopPropagation() {}, detail: 1 })); await settle(); };
   const answer = async (data) => { reads[reads.length - 1].resolve(data); await settle(); };
   const refuse = async (status) => { reads[reads.length - 1].reject({ status }); await settle(); };
-  return { doc, ctx, pane, sheet, reads, choosers, press, answer, refuse };
+  return { doc, ctx, pane, sheet, reads, choosers, picks, press, answer, refuse };
 }
 
 const film = (p) => p.doc.body.appendChild(p.ctx.MM.title.more.line({ key: '42', title: 'Quarry', episode: null }));
@@ -87,6 +89,31 @@ const scenarios = {
     const askedTwice = p.reads.length;
     await p.answer(ENGLISH);
     return { failed, waiting, askedTwice, came: line.textContent, focused: p.doc.activeElement === line };
+  },
+
+  /* What the chooser has a person pick, or put back to their defaults, is kept for them. */
+  async kept() {
+    const p = page();
+    const sent = [];
+    const toasts = [];
+    let refused = false;
+    const send = (method, url, body) => {
+      sent.push([method, url, body || null]);
+      return refused ? Promise.reject({ status: 503 }) : Promise.resolve({ audio_tracks: [track('fr')], subtitle_tracks: [] });
+    };
+    p.ctx.MM.api.put = (url, body) => send('PUT', url, body);
+    p.ctx.MM.api.delete = (url) => send('DELETE', url);
+    p.ctx.UIFeedback = { success: (m) => toasts.push(['kept', m]), error: (m) => toasts.push(['refused', m]) };
+    const line = film(p);
+    await p.answer(ENGLISH);
+    await p.press(line);
+    p.picks[0]({ audio: '7' });
+    await settle();
+    const after = line.textContent;
+    refused = true;
+    p.picks[0]({ reset: true });
+    await settle();
+    return { sent, after, still: line.textContent, refused: toasts.filter((t) => t[0] === 'refused').map((t) => t[1]), kept: toasts.length - 1 };
   },
 
   async notInPlex() {

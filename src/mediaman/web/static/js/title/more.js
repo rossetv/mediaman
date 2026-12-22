@@ -91,6 +91,7 @@
           wraps: [],
           host: document.getElementById('ttl') || document.body,
           placed: function (box) { place(box, m.by); },
+          pick: function (change) { keep(m, change); },
           changed: function () { read(m); }
         });
       }
@@ -100,6 +101,23 @@
     }
     if (m.data) show();
     else read(m).then(show);
+  }
+
+  /* A choice of audio or subtitles is kept as this person's own; a reset puts their defaults back. */
+  function keep(m, change) {
+    var url = '/api/watch/tracks/' + encodeURIComponent(m.item.key);
+    var sent = change.reset ? MM.api.delete(url)
+      : MM.api.put(url, change.audio !== undefined ? { audio: change.audio } : { subtitle: change.subtitle });
+    sent.then(function (data) {
+      m.data = data;
+      m.chooser.set(state(m));
+      told(m);
+      // Subtitles just added are already said to play.
+      if (!global.UIFeedback || change.reset || change.added) return;
+      global.UIFeedback.success(MM.tracks.said(change.audio !== undefined ? 'audio' : 'subtitle', Object.assign({ title: m.item.title }, data)));
+    }, function () {
+      if (global.UIFeedback) global.UIFeedback.error('Couldn’t keep that choice. Try again.');
+    });
   }
 
   // A chooser is not left open over another title.

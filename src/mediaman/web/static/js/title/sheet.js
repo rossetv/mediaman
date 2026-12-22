@@ -10,7 +10,8 @@
  *   top()                the view on show, or null
  *   redraw(node, draw)   draws *node* again, by draw(fresh node): only what differs is replaced, and
  *                        the focus stays on the control with the same data-k. So a press reads what
- *                        is so as it is pressed, never what was so as it was drawn
+ *                        is so as it is pressed, never what was so as it was drawn. Where what had
+ *                        it, or was to have it back from a confirm, is drawn away, a title takes it
  *
  * A view: {id, title(), draw(node), wide, closed()}, wide being its width in px and closed, which it
  * may have, called once it is gone. The focus goes to its title, or to what it marks with
@@ -45,6 +46,8 @@
     draw(fresh);
     var active = document.activeElement;
     var had = node.contains(active) && active !== node;
+    var owed = []; // what in here a confirm opened from it gives the focus back to
+    global.ModalA11y.handOn(function (was) { if (node.contains(was)) owed.push(was); return null; });
     var kids = Array.prototype.slice.call(fresh.childNodes);
     kids.forEach(function (kid, i) {
       var old = node.childNodes[i];
@@ -52,14 +55,17 @@
       else if (!old.isEqualNode(kid)) old.replaceWith(kid);
     });
     Array.prototype.slice.call(node.childNodes, kids.length).forEach(function (n) { n.remove(); });
+    function gone(was) { return !document.documentElement.contains(was); }
     function again(was) {
-      var key = !document.documentElement.contains(was) && was.getAttribute('data-k');
+      var key = gone(was) && was.getAttribute('data-k');
       return key ? MM.dom.findByAttr(node, 'data-k', key) : null;
     }
-    global.ModalA11y.handOn(again);
+    /* The sheet's title, or the page's for what stands on the page. */
+    function heading() { return parts && parts.box.contains(node) ? title() : document.getElementById('ttl-title'); }
+    global.ModalA11y.handOn(function (was) { return again(was) || (owed.indexOf(was) >= 0 && gone(was) ? heading() : null); });
     if (opener) opener = again(opener) || opener;
     if (!had || node.contains(active)) return;
-    var to = again(active) || node.querySelector('button') || (parts && parts.box.contains(node) && title());
+    var to = again(active) || node.querySelector('button') || heading();
     if (to) to.focus({ preventScroll: true });
   }
 

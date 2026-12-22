@@ -69,3 +69,16 @@ def test_an_episode_s_more_sheet_is_of_that_episode_and_only_an_admin_s_has_its_
     assert out["sheetClosed"] == 1
     assert out["chooser"] == [["7002", "Harbour Lights", True]]
     assert out["viewer"] == ["Languages and subtitles", "It won’t play properly"]
+
+
+def test_a_pick_is_kept_and_a_put_back_that_is_refused_says_so() -> None:
+    assert _run("kept") == {
+        "sent": [
+            ["PUT", "/api/watch/tracks/42", {"audio": "7"}],
+            ["DELETE", "/api/watch/tracks/42", None],
+        ],
+        "after": "French · no subtitles",
+        "still": "French · no subtitles",
+        "refused": ["Couldn’t keep that choice. Try again."],
+        "kept": 1,
+    }
