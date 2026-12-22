@@ -53,6 +53,7 @@ from mediaman.domain.engine.api import (
     UnknownDownload,
     UnknownTitle,
 )
+from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.engine.state import FAILURE_CAP
 
 #: An episode, or None for a movie's one file.
@@ -233,7 +234,8 @@ class FakeEngine:
 
     def hold(self, ref: str, reason: str) -> None:
         grab = self._download(ref)
-        grab.status, grab.attention, grab.speed = QueueStatus.NEEDS_ATTENTION, reason, 0
+        grab.status, grab.speed = QueueStatus.NEEDS_ATTENTION, 0
+        grab.attention = plain_reason(reason)
 
     def finish(self, ref: str) -> None:
         """The import runs to its end."""

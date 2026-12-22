@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, date, datetime, timedelta
 from unittest.mock import MagicMock
 
@@ -23,7 +24,11 @@ from mediaman.domain.engine.api import (
 )
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.media_actions import jobs
-from tests.helpers.factories import insert_download_notification, insert_settings
+from tests.helpers.factories import (
+    insert_download_notification,
+    insert_media_item,
+    insert_settings,
+)
 
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 # Searched for long enough that Abandon is offered.
@@ -250,19 +255,123 @@ def test_a_download_the_evictor_is_making_room_for_says_so(conn, fake):
     assert (item.space, item.line) == ("making_room", "Making room")
 
 
+def _eviction(conn, tmp_path, mode: str, folder: str = "movies") -> None:
+    """Eviction in *mode*, with the one library folder *folder* on a disk mediaman can read."""
+    library = tmp_path / folder
+    library.mkdir()
+    insert_settings(
+        conn,
+        eviction_mode=mode,
+        plex_libraries=json.dumps(["1"]),
+        disk_thresholds=json.dumps({"1": {"path": str(library)}}),
+    )
+
+
+NO_ROOM = "no_room: 5 bytes needed, 1 free"
+
+
 @pytest.mark.parametrize(
-    ("reason", "space"), [("no_room: 5 bytes needed, 1 free", "waiting"), ("broken", None)]
+    ("mode", "folder", "reason", "state", "space"),
+    [
+        ("on", "movies", NO_ROOM, "almost_ready", "waiting"),
+        ("off", "movies", NO_ROOM, "needs_attention", None),
+        # Eviction is on, and the film lands on no disk it makes room on.
+        ("on", "elsewhere", NO_ROOM, "needs_attention", None),
+        ("on", "movies", "broken", "needs_attention", None),
+    ],
 )
-def test_only_a_download_held_for_want_of_room_is_told_as_waiting_for_space(
-    conn, fake, reason, space
+def test_a_held_download_waits_for_space_only_where_eviction_makes_room_for_it(
+    conn, fake, tmp_path, mode, folder, reason, state, space
 ):
     ref = _fill(fake)
     fake.hold(ref, reason)
+    _eviction(conn, tmp_path, mode, folder)
 
     card = _card(build_downloads_response(conn), FILM)
 
-    assert card.get("space") == space
-    assert card["state"] == ("almost_ready" if space else "needs_attention")
+    assert (card["state"], card.get("space")) == (state, space)
+    if reason == NO_ROOM and not space:
+        assert card["attention"] == "There’s no room on the disk for it"
+        assert card["stopped"] == "It’s added by itself once there is room"
+
+
+@pytest.mark.parametrize("mode", ["on", "off"])
+def test_one_held_for_room_can_be_swapped_for_another_copy(conn, fake, tmp_path, mode):
+    ref = _fill(fake)
+    fake.offer(_release(FILM, "Ember.Coast.Smaller.720p"))
+    fake.hold(ref, NO_ROOM)
+    _eviction(conn, tmp_path, mode)
+
+    done = jobs.retry(conn, _job(conn, FILM), user="admin", role="admin", via="mcp", secret_key=KEY)
+
+    assert done == {"action": "retried"}
+    assert [q.release_name for q in fake.queue() if q.key == FILM] == ["Ember.Coast.Smaller.720p"]
+
+
+def _job(conn, key: TitleKey) -> str:
+    """The job_ref MCP's queue gives the admin for the title."""
+    rows = jobs.queue(conn, KEY, user="admin", role="admin")["items"]
+    (row,) = [r for r in rows if r.get("no_room")]
+    assert jobs.find_item(build_downloads_response(conn), jobs._open(row["job_ref"]))
+    return row["job_ref"]
+
+
+@pytest.mark.parametrize("mode", ["on", "off"])
+def test_a_film_held_for_room_can_be_stopped(conn, fake, tmp_path, mode):
+    ref = _fill(fake)
+    fake.hold(ref, NO_ROOM)
+    _eviction(conn, tmp_path, mode)
+
+    jobs.cancel(conn, KEY, _job(conn, FILM), user="admin", role="admin", via="mcp")
+
+    assert not [q for q in fake.queue() if q.key == FILM]
+
+
+def test_stopping_a_held_episode_stops_that_episode_alone(conn, fake):
+    fake.know_show(SHOW.tmdb_id, "Salt Road", tvdb_id=9502, seasons={1: _past(2)})
+    fake.add_title(SHOW)
+    fake.offer(_release(SHOW, "Salt.Road.S01E01.1080p", (EpisodeRef(1, 1),)))
+    fake.run_searches()
+    (grab,) = [q for q in fake.queue() if q.status is not QueueStatus.SEARCHING]
+    fake.hold(grab.ref, NO_ROOM)
+
+    card = jobs.find_item(build_downloads_response(conn), f"engine:{grab.ref}")
+    jobs.cancel_item(conn, card, user="admin", via="web", seasons=[])
+
+    assert [e for q in fake.queue() for e in q.episodes] == [EpisodeRef(1, 2)]
+
+
+# --- Whose a notice is --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("title", "key", "space"),
+    [
+        # A show of the film's name, and another film of it, are not the film.
+        ("Ember Coast", "tv:501", None),
+        ("Ember Coast", "movie:999", None),
+        ("Another Name", "movie:501", "waiting"),
+        # Written without a key, a notice is matched by its title.
+        ("Ember Coast", None, "waiting"),
+    ],
+)
+def test_a_notice_marks_the_title_it_is_for_by_kind_and_id(conn, fake, title, key, space):
+    _fill(fake)
+    _notice(conn, "waiting", title=title)
+    conn.execute("UPDATE eviction_notices SET for_key = ?", (key,))
+    conn.commit()
+
+    assert _card(build_downloads_response(conn), FILM).get("space") == space
+
+
+def test_a_download_the_notice_lists_as_waiting_is_matched_by_its_key_too(conn, fake):
+    _fill(fake)
+    listed = {"title": "Ember Coast", "key": "movie:999", "kind": "waiting", "need": 1}
+    _notice(conn, "waiting", title="")
+    conn.execute("UPDATE eviction_notices SET held = ?", (json.dumps([listed]),))
+    conn.commit()
+
+    assert "space" not in _card(build_downloads_response(conn), FILM)
 
 
 # --- Abandon, try again, resume -----------------------------------------------------------
@@ -493,3 +602,32 @@ def test_a_film_out_today_is_still_looked_for_not_coming_up(conn, fake):
     data = build_downloads_response(conn)
     assert _card(data, SOON)["state"] == "searching"
     assert data["upcoming"] == []
+
+
+# --- Films of one title -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("other", ["downloading too", "in the library", None])
+def test_a_film_is_named_by_its_year_only_where_another_has_its_title(conn, fake, other):
+    _fill(fake)
+    if other == "downloading too":
+        fake.know_movie(505, "Ember Coast", year=1999)
+        fake.add_title(TitleKey("movie", 505))
+        fake.offer(_release(TitleKey("movie", 505), "Ember.Coast.1999.1080p"))
+        fake.run_searches()
+    elif other:
+        insert_media_item(conn, id="old", title="ember coast", media_type="movie")
+        conn.execute("UPDATE media_items SET tmdb_id = 505 WHERE id = 'old'")
+        conn.commit()
+
+    rows = jobs.queue(conn, KEY, user="admin", role="admin")["items"]
+
+    names = sorted(r["title"] for r in rows if r["title"].startswith("Ember Coast"))
+    assert (
+        names
+        == {
+            "downloading too": ["Ember Coast (1999)", "Ember Coast (2025)"],
+            "in the library": ["Ember Coast (2025)"],
+            None: ["Ember Coast"],
+        }[other]
+    )

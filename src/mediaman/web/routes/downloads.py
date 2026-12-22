@@ -285,7 +285,7 @@ def _lookup_dl_item(conn: sqlite3.Connection, dl_id: str) -> dict[str, object] |
     stale client-side state. Raises 503 when the queue cannot be read.
     """
     try:
-        return jobs.find_item(build_downloads_response(conn), dl_id)
+        return jobs.find_item(build_downloads_response(conn, hints=False), dl_id)
     except jobs.JobError as exc:
         raise _http(exc) from exc
 
@@ -382,12 +382,12 @@ def downloads_abandon(
     dl_id: str = Path(..., description="dl_id of the item to abandon"),
     admin: str = Depends(get_current_admin),
 ) -> JSONResponse:
-    """Stop wanting a title stuck searching, or not out yet.
+    """Stop wanting a title stuck searching or not out yet, or a download held for want of room.
 
-    Movies ignore seasons; a series needs at least one season number. Returns 404 if the
-    item is no longer in the queue (another tab abandoned it, or a release was just
-    grabbed), 409 if it no longer offers Abandon (it started downloading, or has not searched
-    long enough) and 400 for a malformed request (empty seasons on a series).
+    Movies and held downloads ignore seasons; a series searched for needs at least one season
+    number. Returns 404 if the item is no longer in the queue (another tab abandoned it, or a
+    release was just grabbed), 409 if it no longer offers Abandon (it started downloading, or
+    has not searched long enough) and 400 for a malformed request (empty seasons on a series).
     """
     conn = get_db()
     try:
@@ -437,8 +437,8 @@ def downloads_try_again(
     dl_id: str = Path(..., description="dl_id of the item to try again"),
     admin: str = Depends(get_current_admin),
 ) -> JSONResponse:
-    """Drop the download of an item that needs a person and fetch another copy. 404 when it is
-    no longer listed, 409 when it needs none."""
+    """Drop the download of an item that needs a person, or is held for want of room, and fetch
+    another copy. 404 when it is no longer listed, 409 when it is neither."""
     conn = get_db()
     try:
         item = _lookup_dl_item(conn, dl_id)

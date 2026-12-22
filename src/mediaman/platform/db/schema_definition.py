@@ -1040,7 +1040,8 @@ CREATE TABLE IF NOT EXISTS eviction_notices (
     updated_at TEXT,
     reclaimable_bytes INTEGER,
     held TEXT,
-    free_bytes INTEGER
+    free_bytes INTEGER,
+    for_key TEXT
 );
 
 -- What an eviction event knew, by its audit entry: the disk, how much room was short when it

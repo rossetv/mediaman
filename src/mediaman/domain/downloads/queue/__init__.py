@@ -119,17 +119,23 @@ def _engine_response(engine: Engine | None, why: str = "") -> DownloadsResponse:
     }
 
 
-def build_downloads_response(conn: sqlite3.Connection) -> DownloadsResponse:
+def build_downloads_response(conn: sqlite3.Connection, *, hints: bool = True) -> DownloadsResponse:
     """The download queue: {"hero", "queue", "upcoming", "recent", "subtitle", "unreachable",
     "outage", "rate"}. While the engine cannot be asked, because downloads are switched off, it
-    is starting or it cannot be read, the queue is empty and outage says why."""
+    is starting or it cannot be read, the queue is empty and outage says why. Without *hints*,
+    for a caller that shows nobody how much room on which disk, the disks are not read for it."""
     try:
         engine = current.engine()
     except EngineUnavailable as exc:
         return _engine_response(None, str(exc))
-    from mediaman.domain.downloads.queue.from_engine import mark_space
+    from mediaman.domain.downloads.queue.from_engine import key_of, label_films, ref_of
+    from mediaman.domain.downloads.space import Space
 
     response = _engine_response(engine)
     hero = response["hero"]
-    mark_space(conn, cast("list[DownloadItem]", [*([hero] if hero else []), *response["queue"]]))
+    cards = cast("list[DownloadItem]", [*([hero] if hero else []), *response["queue"]])
+    space = Space(conn, engine, hints=hints)
+    for card in cards:
+        space.mark(card, key_of(card), [ref_of(card)])
+    label_films(conn, engine, [*cards, *cast("list[DownloadItem]", response["upcoming"])])
     return response

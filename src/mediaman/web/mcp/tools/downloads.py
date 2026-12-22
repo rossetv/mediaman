@@ -108,9 +108,10 @@ def coming_up(page: int = 1, per_page: int = 25) -> CallToolResult:
 
 @tool(role="admin", twin="POST /api/downloads/{dl_id}/abandon", destructive=True)
 def cancel_download(job_ref: str | None = None, code: str | None = None) -> CallToolResult:
-    """Cancel a download that is stuck or has not started (admin). Two steps. First call with
-    the job_ref from the queue: it returns what would be cancelled and a code. Show that to the
-    user and get a clear yes in the chat; only then call again with the code (and no job_ref)."""
+    """Cancel a download that is stuck, has not started or has no_room (admin). Two steps.
+    First call with the job_ref from the queue: it returns what would be cancelled and a code.
+    Show that to the user and get a clear yes in the chat; only then call again with the code
+    (and no job_ref)."""
     caller = current_caller()
     conn = get_db()
     secret_key = _shared.config().secret_key
@@ -159,8 +160,8 @@ def cancel_download(job_ref: str | None = None, code: str | None = None) -> Call
 
 @tool(role="admin", twin="POST /api/downloads/{dl_id}/try-again")
 def retry_download(job_ref: str) -> CallToolResult:
-    """Try a stuck download again, or resume a paused one (admin). Use the job_ref from the
-    queue."""
+    """Try a stuck download again, or resume a paused one (admin). One with no_room is replaced
+    by another copy, which may be smaller. Use the job_ref from the queue."""
     caller = current_caller()
     if (limited := _shared.over_limit(_ITEM_ACTION_LIMITER)) is not None:
         return limited

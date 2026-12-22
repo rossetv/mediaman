@@ -47,6 +47,8 @@ class Landing:
     title: str
     bytes: int
     download_id: str = ""
+    #: ``notice_key`` of the title it is of, by which a notice names it.
+    key: str = ""
 
 
 @dataclass(frozen=True)
@@ -100,6 +102,18 @@ def _by_path(folder: str, disks: Sequence[LibraryDisk]) -> LibraryDisk | None:
     return best[0] if len(best) == 1 else None
 
 
+def notice_key(key: engine_api.TitleKey) -> str:
+    """The kind and TMDB id of a title, as an eviction notice stores it."""
+    return f"{key.kind}:{key.tmdb_id}"
+
+
+def room_is_made_on(folder: str, disks: Sequence[LibraryDisk]) -> bool:
+    """Whether room is made for what lands in the engine's title *folder*: it is on a library
+    disk mediaman can read, and not on a pool."""
+    disk = _by_path(folder, disks)
+    return disk is not None and disk.trusted and not disk.pooled
+
+
 def foresee_engine(
     by_root: Mapping[str, Sequence[engine_api.Landing]], disks: Sequence[LibraryDisk]
 ) -> IncomingReport:
@@ -128,7 +142,7 @@ def foresee_engine(
                 )
             else:
                 landings.setdefault(disk.disk_key, []).append(
-                    Landing(item.title, item.bytes, item.ref)
+                    Landing(item.title, item.bytes, item.ref, notice_key(item.key))
                 )
     for gone in [d for d in _room_made if d not in queued]:
         del _room_made[gone]

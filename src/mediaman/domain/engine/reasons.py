@@ -10,6 +10,8 @@ from __future__ import annotations
 import errno
 import re
 
+from mediaman.domain.engine.api import NO_ROOM
+
 _BROKEN = "The file is broken or not a video"
 _NO_ROOT = "No library folder is set for this title"
 _UNFETCHED = "The download couldn’t be fetched from the indexer"
@@ -50,7 +52,7 @@ _STARTS = (
     ("the folder for ", "The library folder couldn’t be made"),
     ("the placed file is gone", "The new file disappeared from the library"),
     ("the episodes of ", "mediaman couldn’t tell which episodes the file holds"),
-    ("no_room: ", "The library disk is full"),
+    ("no_room: ", NO_ROOM),
     ("verify_failed: ", "The copy in the library didn’t match the download"),
     ("permission_denied: ", "mediaman isn’t allowed to write to the library folder"),
     ("target_exists: ", "Another file is already where this one goes"),

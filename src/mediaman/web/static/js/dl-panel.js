@@ -20,6 +20,7 @@
   var DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   var ADMIN_FIX = 'Won’t finish until an admin sorts it out';
+  var NO_ROOM = 'There’s no room on the disk for it';
   // A viewer is told no disk, only that it carries on by itself.
   var SPACE = {
     waiting: ['Waiting for space', 'It carries on by itself once there is room. An admin has been told.'],
@@ -120,10 +121,10 @@
     var state = item.state;
     if (state === 'ready' && item.playable === false) return ['importing', item.line || 'In your library soon', ''];
     if (state === 'ready') return ['ready', item.line || 'Ready to watch', ''];
-    if (state === 'needs_attention' && searchingSoon(item)) return ['attention', LOOKING, admin ? item.attention || '' : '', '', true];
+    if ((state === 'needs_attention' || item.held_for_room) && searchingSoon(item)) return ['attention', LOOKING, admin ? item.attention || '' : '', '', true];
     if (state === 'needs_attention') {
       if (admin) return ['attention', item.attention || LABEL.needs_attention, item.attention_hint || item.stopped || ''];
-      return ['attention', ADMIN_FIX, ''];
+      return item.held_for_room ? ['attention', NO_ROOM, item.stopped || ''] : ['attention', ADMIN_FIX, ''];
     }
     var space = spaceOf(item);
     if (space) return ['importing', space[0], admin ? item.attention_hint || '' : space[1], '', true];
@@ -144,10 +145,16 @@
   }
 
   function searchingSoon(item) { return !!again[item.id] || !!sending[item.id]; }
-  function canTryAgain(item) { return admin && item.state === 'needs_attention' && !!item.stopped && !!item.id && !searchingSoon(item); }
-  // Abandon stops a search, so it is offered only on what is searched for.
+  /* One held for want of room may be swapped for another copy, or stopped, whether or not it is
+     waited for. */
+  function canTryAgain(item) {
+    var stuck = item.held_for_room || (item.state === 'needs_attention' && !!item.stopped);
+    return admin && !!stuck && !!item.id && !searchingSoon(item);
+  }
+  // Abandon stops a search, so it is offered on what is searched for, and what is held for room.
   function canAbandon(item) {
-    return admin && !!item.abandon_visible && !!item.id && !!(window.MM && window.MM.dlAbandon) && (item.state === 'searching' || item.state === 'stuck');
+    var searched = !!item.abandon_visible && (item.state === 'searching' || item.state === 'stuck');
+    return admin && (searched || (!!item.held_for_room && !searchingSoon(item))) && !!item.id && !!(window.MM && window.MM.dlAbandon);
   }
 
   /* The poster at the size the list draws it; an answer from before there was one, at its own. */
@@ -246,7 +253,9 @@
       redo.addEventListener('mousedown', function (e) { if (armed === String(item.id)) e.preventDefault(); });
     }
     if (canAbandon(item)) {
-      var stop = act('abandon', 'i-xmark', 'Abandon ' + title, 'Abandon');
+      var word = item.held_for_room ? 'Stop' : 'Abandon';
+      var stop = act('abandon', 'i-xmark', word + ' ' + title, word);
+      if (item.held_for_room) stop.setAttribute('data-held', '');
       stop.setAttribute('data-dl-id', String(item.id));
       stop.setAttribute('data-kind', item.media_type === 'movie' ? 'movie' : 'series');
       stop.setAttribute('data-title', item.title || '');

@@ -280,3 +280,25 @@ def test_an_engine_that_is_down_answers_for_nothing_before_any_title_was_read(fa
 def test_a_working_engine_answers_before_any_title_was_read(fake):
     view = catalog.download_view()
     assert view.answers_for("movie") and view.answers_for("tv")
+
+
+def test_a_title_held_for_room_reads_as_coming_in_only_where_room_is_on_its_way(conn, fake):
+    fake.add_title(FILM)
+    fake.add_title(SHOW, frozenset({1}))
+    for release in (_film(), _season(1, "s1")):
+        fake.hold(_grab(fake, release), "no_room: 4000 bytes needed, 0 free")
+
+    def said():
+        view = catalog.download_view()
+        seasons = view.show_seasons(SHOW.tmdb_id, None, {})
+        return view.state("movie", FILM.tmdb_id), seasons.states[1].status
+
+    assert said() == (("needs_attention", None), "needs_attention")
+    for key in (FILM, SHOW):
+        conn.execute(
+            "INSERT INTO eviction_notices (disk_key, kind, for_title, for_key)"
+            " VALUES (?, 'waiting', 'x', ?)",
+            (f"/{key.kind}", f"{key.kind}:{key.tmdb_id}"),
+        )
+    conn.commit()
+    assert said() == (("downloading", 100), "downloading")

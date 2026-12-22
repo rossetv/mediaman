@@ -177,6 +177,7 @@ _ADDED_COLUMNS = (
     ("tv_people", "quality", "TEXT"),
     ("eviction_notices", "free_bytes", "INTEGER"),
     ("eviction_facts", "evicted_title", "TEXT"),
+    ("eviction_notices", "for_key", "TEXT"),
     ("download_notifications", "looking_sent_at", "TEXT"),
     ("download_notifications", "gave_up_at", "TEXT"),
     ("download_notifications", "gave_up_seasons", "TEXT"),

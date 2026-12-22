@@ -44,6 +44,9 @@ EVENTS_KEPT = timedelta(days=30)
 #: The problem ``health`` names for an indexer left alone after failing, given its name and
 #: why it failed.
 INDEXER_DOWN = "{name} can’t be used for now: {why}. It is tried again later."
+#: What a download's ``attention`` says while it is held for want of room on its library disk;
+#: the engine imports it once there is room.
+NO_ROOM = "The library disk is full"
 #: The problem ``health`` names while the whole download client is paused.
 CLIENT_PAUSED = (
     "The download client is paused, so nothing downloads. Resume downloads in the download client."

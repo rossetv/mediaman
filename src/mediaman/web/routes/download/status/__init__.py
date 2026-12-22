@@ -96,9 +96,9 @@ def _status(
 ) -> DownloadItem:
     engine = current.engine()
     if service == "sonarr":
-        found = engine_status(engine, TitleKey("tv", tmdb_id), season_number)
+        found = engine_status(conn, engine, TitleKey("tv", tmdb_id), season_number)
         return _playable(conn, secret_key, found, "tv", tmdb_id)
-    found = engine_status(engine, TitleKey("movie", tmdb_id), None)
+    found = engine_status(conn, engine, TitleKey("movie", tmdb_id), None)
     title = engine.title_for("movie", tmdb_id=tmdb_id)
     year = title.year if title is not None else None
     return _playable(conn, secret_key, found, "movie", tmdb_id, year)

@@ -32,6 +32,7 @@ from mediaman.domain.engine.api import (
     Engine,
     EngineError,
     EngineUnavailable,
+    EpisodeRef,
     TitleKey,
     UnknownDownload,
     UnknownTitle,
@@ -199,7 +200,7 @@ def find_item(payload: DownloadsResponse, dl_id: str) -> dict[str, object] | Non
 
 def _lookup(conn: sqlite3.Connection, secret_key: str, job_ref: str) -> dict[str, object]:
     dl_id = _open(job_ref)
-    item = find_item(build_downloads_response(conn), dl_id)
+    item = find_item(build_downloads_response(conn, hints=False), dl_id)
     if item is None:
         raise JobError("gone", "It’s no longer in the queue.")
     return item
@@ -268,9 +269,9 @@ def scope(conn: sqlite3.Connection, data: DownloadsResponse, user: str, *, admin
 def queue(conn: sqlite3.Connection, secret_key: str, *, user: str, role: str) -> dict[str, object]:
     """What is downloading, for *user*: {"items": [...], "subtitle", "outage"}. Each item has
     job_ref (an admin's only), title, kind, year, progress, state, mine and, for an admin,
-    asked_by."""
+    asked_by, with no_room on one held for want of room."""
     admin = role == "admin"
-    data = build_downloads_response(conn)
+    data = build_downloads_response(conn, hints=False)
     every = [*([data["hero"]] if data["hero"] else []), *data["queue"], *data["upcoming"]]
     facts: dict[int, tuple[str | None, int | None]] = {}
     for item in every:
@@ -295,6 +296,8 @@ def queue(conn: sqlite3.Connection, secret_key: str, *, user: str, role: str) ->
         }
         if admin:
             row["asked_by"] = item.get("asked_by", [])
+            if item.get("held_for_room"):
+                row["no_room"] = True
         items.append(row)
     return {"items": items, "subtitle": data["subtitle"], "outage": outage}
 
@@ -373,7 +376,10 @@ def coming_up(
 
 def _check_cancellable(item: dict[str, object]) -> None:
     """Raise not_cancellable when *item* is no longer stuck searching: a confirm left open while
-    it started downloading must not stop it being wanted."""
+    it started downloading must not stop it being wanted. One held for want of room may always
+    be stopped."""
+    if item.get("held_for_room"):
+        return
     if item.get("state") != "upcoming" and not item.get("abandon_visible"):
         raise JobError("not_cancellable", "It’s no longer stuck searching. Reload and try again.")
 
@@ -417,12 +423,18 @@ def cancel_preview(
     item = _lookup(conn, secret_key, job_ref)
     _check_cancellable(item)
     seasons = [] if item.get("kind") == "movie" else _stuck_seasons(item)
+    episodes = item.get("episodes")
+    held = item.get("held_for_room") and isinstance(episodes, list)
     return {
         "job_ref": job_ref,
         "title": item["title"],
         "kind": kind_of(item),
         "state": item.get("state"),
         "seasons": seasons,
+        # A download stopped as it is held stops these episodes alone of a show.
+        **(
+            {"episodes": [e["label"] for e in cast(list[dict[str, str]], episodes)]} if held else {}
+        ),
         "digest": _digest(item, seasons),
     }
 
@@ -461,7 +473,8 @@ def cancel_item(
 ) -> dict[str, object]:
     """Cancel *item*, a download already found in the queue, by the way of *via*. A series
     that is stuck takes *seasons*, or all of its stuck seasons where none are given; of one not
-    out yet, all of it. Its files stay. The caller has checked that the user may cancel.
+    out yet, all of it; of a download held for want of room, the episodes it holds. Its files
+    stay. The caller has checked that the user may cancel.
     *before* runs after every check that can refuse, and before the engine is asked."""
     _check_cancellable(item)
     stuck = _stuck_seasons(item)
@@ -472,7 +485,8 @@ def cancel_item(
     key = key_of(item)
     if key is None:
         raise JobError("invalid", "The download engine doesn’t track it.")
-    whole = movie or item.get("state") == "upcoming"
+    held = bool(item.get("held_for_room"))
+    whole = movie or held or item.get("state") == "upcoming"
     if not whole and not chosen:
         raise JobError("invalid", "Choose at least one season.")
     if not whole and not set(chosen) <= set(stuck):
@@ -481,7 +495,10 @@ def cancel_item(
     if before is not None:
         before()
     try:
-        engine.set_wanted(key, False, None if whole else frozenset(chosen))
+        if held and not movie:
+            engine.set_episodes_wanted(key, _episodes_of(engine, ref_of(item)), False)
+        else:
+            engine.set_wanted(key, False, None if whole else frozenset(chosen))
     except EngineError as exc:
         raise _engine_error(exc) from exc
     except ValueError as exc:
@@ -495,6 +512,18 @@ def cancel_item(
             logger.exception("downloads.cancel_audit_failed dl_id=%s via=%s", item["id"], via)
     done = [0] if key.kind == "movie" else [] if whole else sorted(chosen)
     return {"kind": "movie" if movie else "series", "succeeded": done, "failed": []}
+
+
+def _episodes_of(engine: Engine, ref: str) -> frozenset[EpisodeRef]:
+    """The episodes of the download *ref*; raises gone when it is no longer in the queue."""
+    try:
+        queued = engine.queue()
+    except EngineError as exc:
+        raise _engine_error(exc) from exc
+    for found in queued:
+        if found.ref == ref:
+            return frozenset(found.episodes)
+    raise JobError("gone", "It’s no longer in the queue.")
 
 
 def _engine() -> Engine:
@@ -529,9 +558,9 @@ def resume_item(item: dict[str, object]) -> None:
 
 
 def retry_item(item: dict[str, object]) -> str:
-    """Have the engine drop the download of *item*, which needs a person, and fetch another
-    copy; returns its ref. Raises not_retryable when it needs none."""
-    if item.get("state") != "needs_attention":
+    """Have the engine drop the download of *item*, which needs a person or is held for want of
+    room, and fetch another copy; returns its ref. Raises not_retryable otherwise."""
+    if item.get("state") != "needs_attention" and not item.get("held_for_room"):
         raise JobError("not_retryable", "It isn’t stuck. Reload.")
     ref = ref_of(item)
     try:

@@ -24,8 +24,10 @@ from starlette.responses import Response
 
 from mediaman.domain.auth.middleware import get_current_user
 from mediaman.domain.downloads import requested
+from mediaman.domain.downloads.space import Space
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
+    NO_ROOM,
     Engine,
     EngineError,
     EngineUnavailable,
@@ -257,6 +259,7 @@ def _engine_reader(
         logger.warning("watch.languages: the download engine could not be read", exc_info=True)
         return _nothing_read
     episodes = {row_id: ref for ref, row_id in ids.episodes.items()}
+    space = Space(conn, engine)
 
     def read(copy: Asked) -> tuple[str, int | None, int | None] | None:
         if copy.arr_id != ids.title:
@@ -272,9 +275,11 @@ def _engine_reader(
 
         entries = [q for q in queue if ours(q.episodes)]
         if entries:
-            if any(q.status is QueueStatus.NEEDS_ATTENTION for q in entries):
+            held = [q for q in entries if q.status is QueueStatus.NEEDS_ATTENTION]
+            # One that waits for room on its way is being imported, not stuck.
+            if not all(q.attention == NO_ROOM and space.waits(q.key, q.title, q.ref) for q in held):
                 return "stuck", _engine_progress(entries), None
-            if any(q.status is QueueStatus.IMPORTING for q in entries):
+            if held or any(q.status is QueueStatus.IMPORTING for q in entries):
                 return "importing", _engine_progress(entries), None
             left = [q.seconds_left for q in entries if q.seconds_left]
             return "downloading", _engine_progress(entries), round(max(left) / 60) if left else None

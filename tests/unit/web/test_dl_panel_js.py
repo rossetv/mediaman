@@ -312,3 +312,15 @@ def test_a_show_with_no_poster_gets_the_tv_glyph_not_the_film_one() -> None:
     assert rows["Quiet Show"]["tv"] is True
     assert rows["Quiet Show"]["href"] == "/show/quiet-show-tmdb5"
     assert rows["Elsewhere"]["tv"] is False
+
+
+def test_a_download_held_for_room_offers_try_again_and_stop_waited_for_or_not() -> None:
+    out = _run("heldForRoom")
+    waits, stuck = sorted(out["admin"], key=lambda r: r["line"] != "Waiting for space")
+    assert waits["acts"] == ["Try T8 again", "Stop T8"]
+    assert stuck["acts"] == ["Try T7 again", "Stop T7"]
+    # A viewer is offered nothing, and told the truth of one that is not waited for.
+    assert [r["acts"] for r in out["viewer"]] == [[], []]
+    assert ("There’s no room on the disk for it", "It’s added by itself once there is room") in [
+        (r["line"], r["hint"]) for r in out["viewer"]
+    ]

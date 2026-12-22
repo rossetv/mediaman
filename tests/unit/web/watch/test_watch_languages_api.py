@@ -678,3 +678,20 @@ def test_an_engine_that_cannot_be_read_refuses_in_plain_words(alice, engine, mon
     assert resp.status_code == 502 and "download engine" in resp.json()["message"]
     # The copies asked for are still listed.
     _copies(alice)
+
+
+def test_a_copy_held_for_room_that_is_on_its_way_reads_as_importing(alice, conn, engine):
+    _ask_episode(alice)
+    ref = _going(engine)
+    engine.hold(ref, "no_room: 4000 bytes needed, 0 free")
+    (key,) = [q.key for q in engine.queue() if q.ref == ref]
+    assert [c["status"] for c in _copies(alice)] == ["stuck"]
+
+    conn.execute(
+        "INSERT INTO eviction_notices (disk_key, kind, for_title, for_key)"
+        " VALUES ('/tv', 'waiting', 'x', ?)",
+        (f"tv:{key.tmdb_id}",),
+    )
+    conn.commit()
+
+    assert [c["status"] for c in _copies(alice)] == ["importing"]

@@ -231,7 +231,11 @@
     if (!_pollStopped) {
       act.querySelector('[data-say]').hidden = held;
       stuck.hidden = !held;
-      if (held) MM.dom.setText(stuck, 'It won’t finish until an admin sorts it out.');
+      if (held) {
+        MM.dom.setText(stuck, data.held_for_room
+          ? 'There’s no room on the disk for it. It’s added by itself once there is room.'
+          : 'It won’t finish until an admin sorts it out.');
+      }
     }
     var second = data.state === 'queued' ? 'Queued' : 'Looking for a copy';
     MM.dom.setText(steps.children[1].querySelector('span'), second);

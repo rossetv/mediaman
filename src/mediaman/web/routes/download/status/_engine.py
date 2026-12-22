@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import sqlite3
+
 from mediaman.domain.downloads.format import build_item
 from mediaman.domain.downloads.format._types import DownloadItem
+from mediaman.domain.downloads.space import Space
 from mediaman.domain.engine.api import (
+    NO_ROOM,
     Engine,
     QueueItem,
     QueueStatus,
@@ -25,9 +29,12 @@ _STATES = (
 )
 
 
-def engine_status(engine: Engine, key: TitleKey, season_number: int | None) -> DownloadItem:
-    """How the download of the title, or of its season *season_number*, stands. "ready" means
-    the engine holds all of it; the caller checks the library has it too."""
+def engine_status(
+    conn: sqlite3.Connection, engine: Engine, key: TitleKey, season_number: int | None
+) -> DownloadItem:
+    """How the download of the title, or of its season *season_number*, stands, and whether it
+    waits for room, as the Downloads list tells it. "ready" means the engine holds all of it;
+    the caller checks the library has it too."""
     items = [
         item
         for item in engine.queue()
@@ -40,7 +47,9 @@ def engine_status(engine: Engine, key: TitleKey, season_number: int | None) -> D
     media_type = "movie" if key.kind == "movie" else "series"
     dl_id = f"{'radarr' if key.kind == 'movie' else 'sonarr'}:{name}" if name else ""
     if items:
-        return _downloading(dl_id, name, media_type, items)
+        status = _downloading(dl_id, name, media_type, items)
+        Space(conn, engine).mark(status, key, [item.ref for item in items])
+        return status
     found = engine.states([key]).get(key)
     if _is_there(found, season_number):
         state, progress = "ready", 100
@@ -91,5 +100,9 @@ def _downloading(dl_id: str, name: str, media_type: str, items: list[QueueItem])
         size_done=format_bytes(size - left),
         size_total=format_bytes(size),
         release_label=items[0].release_name,
-        attention=next((item.attention for item in items if item.attention), ""),
+        # Held for want of room only where nothing else is wrong with any of them.
+        attention=next(
+            (i.attention for i in items if i.attention and i.attention != NO_ROOM),
+            next((i.attention for i in items if i.attention), ""),
+        ),
     )

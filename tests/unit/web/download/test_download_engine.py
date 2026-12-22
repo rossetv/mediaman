@@ -11,6 +11,7 @@ from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey, TitleStatus
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.platform.crypto import generate_download_token
+from mediaman.platform.db import get_db
 from mediaman.web.routes.download import confirm, reset_download_caches, reset_used_tokens
 from mediaman.web.routes.download import status as status_routes
 from mediaman.web.routes.download.confirm import router as confirm_router
@@ -276,3 +277,31 @@ def test_the_poll_while_the_engine_starts_is_unknown(db_path, secret_key, monkey
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     data = client.get(f"/api/download/status?service=radarr&tmdb_id={FILM.tmdb_id}").json()
     assert data["state"] == "unknown"
+
+
+@pytest.mark.parametrize(
+    ("noticed", "shown"),
+    [
+        (False, ("needs_attention", "Needs attention", None)),
+        (True, ("almost_ready", "Waiting for space", "waiting")),
+    ],
+)
+def test_the_poll_tells_a_film_held_for_room_as_the_downloads_list_does(
+    db_path, secret_key, fake, noticed, shown
+):
+    client = _authed_client(db_path, secret_key)
+    fake.add_title(FILM)
+    fake.offer(_film())
+    fake.hold(fake.grab(_film()), "no_room: 4000 bytes needed, 0 free")
+    if noticed:
+        conn = get_db()
+        conn.execute(
+            "INSERT INTO eviction_notices (disk_key, kind, for_title, for_key)"
+            " VALUES ('/library/movies', 'waiting', 'Paper Lanterns', 'movie:501')"
+        )
+        conn.commit()
+
+    data = client.get(f"/api/download/status?service=radarr&tmdb_id={FILM.tmdb_id}").json()
+
+    assert (data["state"], data["state_label"], data.get("space")) == shown
+    assert data["held_for_room"] is True

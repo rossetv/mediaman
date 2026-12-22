@@ -65,3 +65,5 @@ class DownloadItem(TypedDict):
     # Of one that waits for room on its disk, or has room made for it: "waiting" or "making_room".
     # It is told as importing.
     space: NotRequired[str]
+    # Of one the engine holds for want of room: another copy of it may be asked for, or it stopped.
+    held_for_room: NotRequired[bool]

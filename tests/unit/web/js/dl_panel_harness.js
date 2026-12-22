@@ -312,6 +312,21 @@ const scenarios = {
     await settle();
     return p.groups()[0].rows[0].acts;
   },
+  // One held for want of room, waited for or not, may be swapped for another copy or stopped.
+  async heldForRoom() {
+    const held = (id, state, extra) => item(id, state, { held_for_room: true, mine: true, asked_by: [], stopped: '', ...extra });
+    const answer = { hero: null, queue: [
+      held('7', 'needs_attention', { attention: 'There’s no room on the disk for it', stopped: 'It’s added by itself once there is room' }),
+      held('8', 'almost_ready', { space: 'waiting' }),
+    ], upcoming: [], outage: '' };
+    const read = async (admin) => {
+      const p = page({ answers: { '/api/downloads': answer, '/api/downloads/coming-up': { items: [] } }, abandon: true });
+      p.open(admin);
+      await settle();
+      return p.groups().flatMap((g) => g.rows).map((r) => ({ line: r.line, hint: r.hint, acts: r.acts }));
+    };
+    return { admin: await read(true), viewer: await read(false) };
+  },
   // While the tab is hidden the panel stops asking; shown again, it asks at once.
   async hidden() {
     const p = page({ answers: { '/api/downloads': PAGE, '/api/downloads/coming-up': { items: [] } } });

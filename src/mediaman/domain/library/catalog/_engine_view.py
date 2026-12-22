@@ -11,7 +11,9 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date
 
+from mediaman.domain.downloads.space import Space
 from mediaman.domain.engine.api import (
+    NO_ROOM,
     Engine,
     EngineError,
     QueueItem,
@@ -23,6 +25,7 @@ from mediaman.domain.engine.api import (
 )
 from mediaman.domain.library.seasons import SeasonState as PageSeasonState
 from mediaman.domain.library.seasons import ShowSeasons, Status, is_still_to_air
+from mediaman.platform.db import get_db
 from mediaman.shared.title_states import ACTION_DOWNLOADING, ACTION_QUEUED
 
 from ._view import DownloadView
@@ -57,6 +60,7 @@ class EngineView(DownloadView):
     # The kinds ("movie", "tv") a read of the engine failed for: a title missing then may still
     # be tracked.
     _unread: set[str] = field(default_factory=set)
+    _space: list[Space] = field(default_factory=list)
 
     def answers_for(self, kind: str) -> bool:
         """Whether the engine answered for titles of *kind*. Before anything was read, it is
@@ -104,11 +108,26 @@ class EngineView(DownloadView):
         if found is None or found.status is TitleStatus.NOT_WANTED:
             return None, None
         status = found.status.value
+        if found.status is TitleStatus.NEEDS_ATTENTION:
+            held = [
+                i for i in self._items(kind, tmdb_id) if i.status is QueueStatus.NEEDS_ATTENTION
+            ]
+            if held and all(self._waits_for_room(i) for i in held):
+                return ACTION_DOWNLOADING, 100  # which a page says as "Importing"
         if status not in (ACTION_QUEUED, ACTION_DOWNLOADING):
             return status, None
         if status == ACTION_DOWNLOADING and self.waits_its_turn(kind, tmdb_id):
             status = ACTION_QUEUED
         return status, found.progress or 0
+
+    def _waits_for_room(self, item: QueueItem) -> bool:
+        """Whether *item* is held for want of room that is on its way: the download is then told
+        as coming in, as the Downloads list tells it."""
+        if item.status is not QueueStatus.NEEDS_ATTENTION or item.attention != NO_ROOM:
+            return False
+        if not self._space:
+            self._space.append(Space(get_db(), self.engine))
+        return self._space[0].waits(item.key, item.title, item.ref)
 
     def waits_its_turn(self, kind: str, tmdb_id: int) -> bool:
         items = [i for i in self._items(kind, tmdb_id) if i.status is not QueueStatus.SEARCHING]
@@ -172,10 +191,10 @@ class EngineView(DownloadView):
             for number in {e.season for e in item.episodes}:
                 if item.status is QueueStatus.QUEUED:
                     found.setdefault(number, "queued")
-                elif item.status is QueueStatus.NEEDS_ATTENTION:
+                elif item.status is QueueStatus.NEEDS_ATTENTION and not self._waits_for_room(item):
                     if found.get(number) != "downloading":
                         found[number] = "needs_attention"
-                elif item.status in _COMING_IN:
+                elif item.status in _COMING_IN or item.status is QueueStatus.NEEDS_ATTENTION:
                     found[number] = "downloading"
         return found
 
