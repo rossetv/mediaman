@@ -17,6 +17,7 @@ from __future__ import annotations
 import contextlib
 import json
 import sqlite3
+from collections import Counter
 from collections.abc import Collection, Iterable, Iterator, Mapping
 from datetime import timedelta
 from typing import Any
@@ -36,6 +37,9 @@ _TRIED_ANOTHER_CLEARED = "tried another release, cleared"
 OTHER_SHOW = "the download is of another show: "
 #: The same where it may be.
 MAYBE_OTHER_SHOW = "the download may be of another show: "
+#: The most downloads of a film, or of an episode, kept for a person to say whether they are another
+#: title's: each takes the room of a film.
+MOST_IN_DOUBT = 3
 _BLOCKS_SQL = (
     f"(title_id = ? OR (COALESCE(reason, '') NOT LIKE '{OTHER_SHOW}%'"
     f" AND COALESCE(reason, '') NOT LIKE '{MAYBE_OTHER_SHOW}%'))"
@@ -81,7 +85,8 @@ _GRAB_COLUMNS = frozenset(
     {
         "guid", "indexer_id", "client_id", "client_job_id", "size_bytes", "quality_source",
         "quality_resolution", "quality_modifier", "quality_name", "revision_version",
-        "revision_real", "priority", "requested_by", "asked",
+        "revision_real", "priority", "requested_by", "asked", "picked", "in_doubt",
+        "unsure",
     }
 )  # fmt: skip
 
@@ -309,7 +314,7 @@ def parts_since(
         " JOIN engine_grab_items i ON i.grab_id = g.id"
         " WHERE g.kind = ? AND g.title_id = ? AND g.origin = 'upgrade' AND g.asked = 1"
         " AND julianday(g.created_at) >= julianday(?)"
-        f" AND ({KEPT_SQL} OR g.state = 'failed' AND g.last_error = ?)"
+        f" AND ({KEPT_SQL} OR {LET_GO_SQL} OR g.state = 'failed' AND g.last_error = ?)"
         f" AND COALESCE(i.episode_id, i.movie_id) IN ({marks})",
         (kind, title_id, since, NOTHING_TO_IMPORT, *items),
     ).fetchone()
@@ -435,21 +440,74 @@ def fail_sending_grab(
     return bool(moved)
 
 
-def hold_failed_grab(conn: sqlite3.Connection, grab_id: int, now: str, *, error: str) -> bool:
+def hold_failed_grab(
+    conn: sqlite3.Connection, grab_id: int, now: str, *, error: str, in_doubt: bool = False
+) -> bool:
     """Hold, as a fault of ours, a grab failed for its release that left a video a person should
     see. Its episodes or movie stay free for another release, and it keeps no size, as nothing of
-    it is still to arrive: no version of mediaman then makes room for it. False when the grab is
-    not a failed release."""
+    it is still to arrive: no version of mediaman then makes room for it. *in_doubt* says it is
+    kept as it may be another title's. False when the grab is not a failed release."""
     with own_transaction(conn):
         return (
             conn.execute(
                 "UPDATE engine_grabs SET state = 'held', state_since = ?, updated_at = ?,"
-                " last_error = ?, our_fault = 1, size_bytes = NULL"
+                " last_error = ?, our_fault = 1, size_bytes = NULL, in_doubt = ?"
                 " WHERE id = ? AND state = 'failed' AND our_fault = 0",
-                (now, now, error, grab_id),
+                (now, now, error, int(in_doubt), grab_id),
             ).rowcount
             > 0
         )
+
+
+def kept_in_doubt(
+    conn: sqlite3.Connection, kind: str, title_id: int, slots: Collection[int] | None = None
+) -> list[sqlite3.Row]:
+    """The downloads of the title kept as they may be another title's, newest first; with *slots*,
+    those for nothing but these episodes, or this movie."""
+    rows = conn.execute(
+        "SELECT * FROM engine_grabs WHERE kind = ? AND title_id = ? AND state = 'held'"
+        " AND in_doubt = 1 ORDER BY id DESC",
+        (kind, title_id),
+    ).fetchall()
+    if slots is None:
+        return rows
+    return [row for row in rows if grab_slots(conn, row["id"]) <= set(slots)]
+
+
+def in_doubt_by_slot(conn: sqlite3.Connection, kind: str, title_id: int) -> Counter[int]:
+    """How many downloads of each episode of the title, or of the movie, are kept in doubt, or
+    were until they were removed for being nobody's to look at, since one was last imported."""
+    rows = conn.execute(
+        "SELECT COALESCE(i.episode_id, i.movie_id) FROM engine_grabs g"
+        " JOIN engine_grab_items i ON i.grab_id = g.id"
+        " WHERE g.kind = ? AND g.title_id = ? AND g.in_doubt = 1 AND (g.state = 'held'"
+        "  OR g.state = 'failed' AND NOT EXISTS (SELECT 1 FROM engine_grab_items j"
+        "   JOIN engine_grabs n ON n.id = j.grab_id WHERE n.id > g.id AND n.state = 'imported'"
+        "   AND (j.episode_id = i.episode_id OR j.movie_id = i.movie_id)))",
+        (kind, title_id),
+    )
+    return Counter(slot for (slot,) in rows)
+
+
+def grab_slots(conn: sqlite3.Connection, grab_id: int) -> set[int]:
+    """The episodes, or the movie, that a grab is for."""
+    return {
+        row[0]
+        for row in conn.execute(
+            "SELECT COALESCE(episode_id, movie_id) FROM engine_grab_items WHERE grab_id = ?",
+            (grab_id,),
+        )
+    }
+
+
+#: A row of ``engine_grabs`` named g, once kept in doubt and let go: a try that brought nothing.
+LET_GO_SQL = "(g.state = 'cancelled' AND g.in_doubt = 1)"
+
+
+def drop_in_doubt(conn: sqlite3.Connection, grab_id: int, now: str) -> None:
+    """Let go a download kept in doubt that nobody needs any more; the watcher removes its folder."""
+    with contextlib.suppress(ValueError):  # a person let it go meanwhile
+        set_grab_state(conn, grab_id, "cancelled", now, error="no longer needed")
 
 
 def release_kept(conn: sqlite3.Connection, grab_id: int, now: str) -> None:
@@ -630,7 +688,7 @@ def replacements_asked_again(conn: sqlite3.Connection, since: str) -> list[sqlit
         " JOIN engine_grab_items j ON j.episode_id = i.episode_id OR j.movie_id = i.movie_id"
         " JOIN engine_grabs n ON n.id = j.grab_id"
         " WHERE i.grab_id = g.id AND n.id > g.id AND n.state != 'failed'"
-        f" AND n.id NOT IN (SELECT g.id FROM engine_grabs g WHERE {KEPT_SQL}))",
+        f" AND n.id NOT IN (SELECT g.id FROM engine_grabs g WHERE {KEPT_SQL} OR {LET_GO_SQL}))",
         (TRIED_ANOTHER, since),
     ).fetchall()
 

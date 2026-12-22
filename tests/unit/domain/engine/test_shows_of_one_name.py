@@ -7,18 +7,21 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from mediaman.domain.engine import current, failures, state
-from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
+from mediaman.domain.engine.api import EpisodeRef, GrabRefused, Release, TitleKey
 from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
 from mediaman.domain.engine.decide import planner, search_state
-from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.decide.candidate import build_candidate
+from mediaman.domain.engine.decide.types import Unit, Verdict
 from mediaman.domain.engine.decide.whose import Show, Told
 from mediaman.domain.engine.fake import FakeEngine
-from mediaman.domain.engine.health_check import engine_problems
+from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.importing.run import Folder, Importer, Result, is_not_placed
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.indexers.search import IndexerSlot
@@ -50,9 +53,11 @@ RIGHT_SILENT = "Harbour.Lights.S01E01.1080p.BluRay.x264-GRP"
 class _Indexer:
     def __init__(self, *names: str) -> None:
         self.names, self.id = names, 0
+        #: What its items say instead: an id they are tagged with, or their categories.
+        self.tags: dict = {}
 
     def _items(self) -> list[NewznabItem]:
-        return [
+        items = [
             NewznabItem(
                 title=name, guid=f"guid-{name}", link="https://dl.example.invalid/get",
                 size=2 * 1024**3, pubdate=NOW - timedelta(hours=3), indexer_id=self.id,
@@ -61,6 +66,7 @@ class _Indexer:
             )
             for name in self.names
         ]  # fmt: skip
+        return [replace(item, **self.tags) for item in items]
 
     def search(self, *_args, **_kw):
         return self._items()
@@ -72,9 +78,11 @@ class _Indexer:
 class _Grabber:
     def __init__(self) -> None:
         self.names: list[str] = []
+        self.picked: list[bool] = []
 
-    def grab(self, verdict, _ctx, **_kw):
+    def grab(self, verdict, _ctx, *, picked=False, **_kw):
         self.names.append(verdict.candidate.name)
+        self.picked.append(picked)
         return "ref"
 
 
@@ -97,6 +105,10 @@ class World:
         conn.commit()
         self.root_id = store.add_root_folder(conn, "tv", str(self.root), ISO)
         self.old, self.eps = self.show("Harbour Lights", 901, 2005, 23, OLD_S1, "2005-02-21")
+        #: What is asked for.
+        self.unit = Unit("tv", self.old, 1)
+        self.tags: dict = {}
+        self.job_names: list[str] = []
         self.status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: NOW)
 
     def show(self, title, tmdb_id, year, minutes, titles, aired):
@@ -130,6 +142,7 @@ class World:
 
     def slots(self, *names):
         indexer = _Indexer(*names)
+        indexer.tags = self.tags
         indexer.id = self.conn.execute(
             "INSERT INTO engine_indexers (name, base_url, api_key, added_at)"
             " VALUES ('one', 'https://one.example.invalid', 'x', ?)",
@@ -146,9 +159,9 @@ class World:
         return runner, grabber
 
     def search(self, *names, reason="backlog"):
-        """What an automatic search of the older show's season takes of *names*."""
+        """What an automatic search for the older show's season takes of *names*."""
         runner, grabber = self.runner(*names)
-        search_state.enqueue(self.conn, Unit("tv", self.old, 1), reason, ISO)
+        search_state.enqueue(self.conn, self.unit, reason, ISO)
         runner.run_next()
         return grabber.names
 
@@ -170,25 +183,30 @@ class World:
 
     def download(
         self, release, *files, episodes=None, minutes=60, title=None, there=60, tracking="trk",
-        origin="backlog", asked=False, **parts,
+        origin="backlog", asked=False, picked=False, **parts,
     ):  # fmt: skip
         """The import of a finished download of *release*, whose *files* run *minutes*, or each as
         long as a dict of them says; what the library has runs *there*."""
         for name in files:
             path = self.job / name
-            path.write_bytes(b"new video " * 9)
+            path.write_bytes(f"new video|{tracking}|{name}|".encode().ljust(90, b"x"))
+        film = self.unit.kind == "movie"
         grab = state.begin_grab(
-            self.conn, tracking_id=tracking, kind="tv", title_id=title or self.old,
-            release_title=release, origin=origin, now=ISO, guid=f"guid-{release}",
-            episode_ids=episodes or [self.eps[0]], asked=int(asked),
+            self.conn, tracking_id=tracking, kind=self.unit.kind,
+            title_id=title or self.unit.title_id, release_title=release, origin=origin, now=ISO,
+            guid=f"guid-{release}", episode_ids=() if film else episodes or [self.eps[0]],
+            movie_id=self.unit.title_id if film else None, asked=int(asked or picked),
+            **({"picked": 1} if picked else {}),
         )  # fmt: skip
         state.set_grab_state(self.conn, grab, "completed", ISO)
         self.next: list[Unit] = []
 
         def read(path):
-            each = minutes.get(path.name) if isinstance(minutes, dict) else minutes
-            if path.name not in files:
+            # Told by what it holds, as it is read where it was placed too.
+            what, *whose = path.read_bytes().decode().split("|")
+            if what != "new video" or whose[0] != tracking:
                 return there and there * 60.0
+            each = minutes.get(whose[1]) if isinstance(minutes, dict) else minutes
             return each and each * 60.0
 
         done = Importer(
@@ -241,6 +259,20 @@ def test_a_search_takes_no_release_that_proves_to_be_the_others(world, name):
 def test_a_release_that_proves_itself_goes_before_a_better_one_that_does_not(world):
     world.add_newer()
     assert world.search(SILENT, RIGHT) == [RIGHT]
+
+
+def test_an_episode_that_proves_itself_goes_before_a_season_that_does_not(world):
+    world.add_newer()
+    assert world.search(SILENT_PACK, RIGHT) == [RIGHT]
+
+
+@pytest.mark.parametrize(("quality", "taken"), [("1080p", "episode"), ("2160p", "season")])
+def test_an_episode_by_the_shows_name_goes_before_a_season_as_good_known_by_its_id_alone(
+    world, quality, taken
+):
+    world.tags = {"tvdbid": 7901}
+    season = f"BBC.Harbour.Lights.S01.{quality}.WEB-DL.x264-GRP"
+    assert world.search(season, RIGHT) == [RIGHT if taken == "episode" else season]
 
 
 def test_a_name_that_tells_nothing_is_still_taken_where_nothing_better_is_offered(world):
@@ -348,6 +380,121 @@ def test_a_person_is_neither_offered_the_others_nor_given_it(world, name):
     )  # fmt: skip
     verdict, _ = runner.verdict_for(picked, replace_existing=True)
     assert "Harbour Lights (2024)" in verdict.rejections[0].text
+
+
+# --- A name that is the show's by an alias alone ------------------------------
+
+
+@pytest.fixture
+def aliased(world):
+    """The newer show is Pier Lights, as the older one is known too."""
+    world.add_newer()
+    world.conn.execute("UPDATE engine_series SET title = 'Pier Lights' WHERE id = ?", (world.new,))
+    store.add_alias(world.conn, "series", world.old, "Pier Lights", "tmdb")
+    namesakes.link(world.conn)
+    world.conn.commit()
+    return world
+
+
+PIER = "Pier.Lights.S01E04.Into.the.Dark.2160p.NF.WEB-DL.H.265-GRP"
+
+
+def test_an_alias_that_is_another_shows_title_brings_nothing_of_that_show(aliased):
+    aliased.file(aliased.old, [aliased.eps[3]], RIGHT_4, quality="WEBDL-1080p")
+    assert aliased.search(PIER, reason="cutoff") == [] == aliased.feed(PIER)
+    runner, _ = aliased.runner(PIER)
+    assert runner.search_releases(TitleKey("tv", 901), 1) == ()
+
+    done, _ = aliased.download(PIER, "a.mkv", episodes=[aliased.eps[3]], origin="upgrade")
+    assert done.result is Result.FAILED
+    assert (aliased.folder(aliased.old) / "old.mkv").exists()
+
+
+def test_an_alias_that_tells_nothing_puts_no_good_file_at_risk(aliased):
+    aliased.lengths(45, 45)
+    aliased.file(aliased.old, [aliased.eps[0]], RIGHT, quality="WEBDL-1080p")
+    silent = "Pier.Lights.S01E01.2160p.NF.WEB-DL.H.265-GRP"
+    assert aliased.search(silent, reason="cutoff") == []
+    assert aliased.search(SILENT, reason="cutoff") == [SILENT]  # only this show has that name
+
+
+def test_a_file_named_by_the_shows_own_title_is_not_taken_for_that_of_a_show_with_its_alias(
+    aliased,
+):
+    aliased.file(aliased.new, [aliased.new_eps[0]], None)
+    file = aliased.file(aliased.old, [aliased.eps[0]], SILENT)
+    aliased.look(minutes=55)
+    assert aliased.state_of(file) is None
+
+
+# --- An id that the name contradicts ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Harbour.Nights.S01E01.1080p.WEB-DL.H.264-GRP",
+        "Harbour.Lights.2.S01E01.1080p.WEB-DL.H.264-GRP",
+        "Harbour.Lights.1987.S01E01.1080p.WEB-DL.H.264-GRP",
+        "Harbour.Lights.Nights.S01E01.1080p.WEB-DL.H.264-GRP",
+    ],
+)
+def test_the_shows_id_does_not_make_another_shows_release_its_own(world, name):
+    world.tags = {"tvdbid": 7901}
+    assert world.search(name) == [] == world.feed(name)
+    assert world.runner(name)[0].search_releases(TitleKey("tv", 901), 1) == ()
+
+
+@pytest.mark.parametrize(
+    ("name", "replaces"),
+    [
+        ("Hafenlichter.S01E01.GERMAN.DL.1080p.WEB-DL.H.264-GRP", False),
+        ("Harbour.Lights.US.S01E01.1080p.WEB-DL.H.264-GRP", True),
+        ("Harbor.Lights.S01E01.1080p.WEB-DL.H.264-GRP", False),
+        ("Lights.S01E01.1080p.WEB-DL.H.264-GRP", False),
+        ("Harbours.Light.S01E01.1080p.WEB-DL.H.264-GRP", False),
+        ("BBC.Harbour.Lights.S01E01.1080p.WEB-DL.H.264-GRP", False),
+    ],
+)
+def test_an_id_stands_in_for_a_name_nobody_knows_but_puts_no_file_at_risk(world, name, replaces):
+    world.tags = {"tvdbid": 7901}
+    assert world.search(name) == [name]
+    world.file(world.old, [world.eps[0]], RIGHT, quality="WEBDL-720p")
+    assert world.search(name, reason="cutoff") == ([name] if replaces else [])
+
+
+@pytest.mark.parametrize("known", ["by its title", "by an alias"])
+def test_a_name_that_is_anothers_in_the_library_is_not_a_spin_offs_whatever_its_id_tag(
+    world, known
+):
+    if known == "by an alias":
+        store.add_alias(world.conn, "series", world.old, "The Pier", "tmdb")
+        world.conn.commit()
+    title = "The Pier Junior" if known == "by an alias" else "Harbour Lights Junior"
+    junior, _ = world.show(title, 903, 2020, 23, ("One",), "2020-02-21")
+    world.conn.commit()
+    world.unit, world.tags = Unit("tv", junior, 1), {"tvdbid": 7903}
+    name = f"{title.removesuffix(' Junior').replace(' ', '.')}.S01E01.1080p.WEB-DL.H.264-GRP"
+    assert world.search(name) == [] == world.feed(name)
+    assert world.runner(name)[0].search_releases(TitleKey("tv", 903), 1) == ()
+
+
+@pytest.mark.parametrize("title", ["Harbour Lights (2020)", "Harbour Lights (US)"])
+def test_a_show_told_from_another_by_a_year_or_a_country_keeps_its_own_releases(world, title):
+    later, _ = world.show(title, 903, 2020, 23, ("One",), "2020-02-21")
+    namesakes.link(world.conn)
+    world.conn.commit()
+    world.unit, world.tags = Unit("tv", later, 1), {"tvdbid": 7903}
+    name = "Harbour.Lights.S01E01.1080p.WEB-DL.H.264-GRP"
+    assert world.search(name) == [name]
+
+
+def test_a_show_with_letters_for_a_name_may_be_posted_without_their_dots(world):
+    tide, _ = world.show("Maker's Agents of T.I.D.E.", 903, 2020, 23, ("One",), "2020-02-21")
+    world.conn.commit()
+    world.unit, world.tags = Unit("tv", tide, 1), {"tvdbid": 7903}
+    name = "Agents.of.TIDE.S01E01.1080p.WEB-DL.H.264-GRP"
+    assert world.search(name) == [name]
 
 
 # --- A finished download ----------------------------------------------------
@@ -504,6 +651,14 @@ def test_a_name_the_length_does_not_bear_out_is_left_for_a_person(world, minutes
     assert (world.job / "a.mkv").exists()
 
 
+def test_a_copy_overtaken_by_a_better_file_is_left_for_a_person_and_not_deleted(world):
+    world.add_newer()
+    world.file(world.old, [world.eps[0]], None)
+    done, grab = world.download("Harbour.Lights.S01E01.720p.WEB-GRP", "a.mkv", minutes=23, there=23)
+    assert done.folder is Folder.KEPT and is_not_placed(grab["state"], grab["last_error"])
+    assert (world.job / "a.mkv").exists() and (world.folder(world.old) / "old.mkv").exists()
+
+
 # --- Files the library has already --------------------------------------------
 
 
@@ -554,7 +709,7 @@ def test_a_file_whose_name_does_not_give_it_away_is_found_by_its_length(world, r
 def test_the_right_copy_a_person_picks_replaces_a_wrong_file_nobody_has_found_yet(world):
     world.add_newer()
     world.file(world.old, [world.eps[0]], SILENT)
-    done, _ = world.download(RIGHT, "a.mkv", minutes=23, origin="upgrade", asked=True)
+    done, _ = world.download(RIGHT, "a.mkv", minutes=23, origin="upgrade", picked=True)
     assert done.result is Result.IMPORTED
 
 
@@ -885,10 +1040,10 @@ def test_a_copy_refused_for_its_length_is_kept_told_of_and_not_fetched_again(wor
     assert blocked == [True, False]
 
 
-def test_a_copy_a_person_asked_for_may_run_as_it_likes(world, third_season):
+def test_a_copy_a_person_picked_may_run_as_it_likes(world, third_season):
     done, _ = world.download(
         UNLISTED, "a.mkv", episodes=[third_season], minutes=60, there=24, origin="upgrade",
-        asked=True,
+        picked=True,
     )  # fmt: skip
     assert done.result is Result.IMPORTED
 
@@ -904,13 +1059,13 @@ def test_no_file_goes_by_itself_for_a_show_the_library_lacks(world, release):
     assert world.eps[0] not in world.missing()
 
 
-def test_an_admin_is_told_of_the_files_in_doubt_a_show_at_a_time(world, secret_key):
+def test_an_admin_is_told_of_the_files_in_doubt_a_show_at_a_time(world):
     world.add_newer()
     for n in range(3):
         name = f"Harbour.Lights.S01E0{n + 1}.2024.1080p.WEB-GRP"
         world.file(world.old, [world.eps[n]], name, name=f"{n}.mkv")
     world.look()
-    told = [p for p in engine_problems(world.conn, secret_key, []) if "another show" in p]
+    told = namesakes.problems(world.conn)
     assert len(told) == 1 and "3 files of Harbour Lights" in told[0]
 
 
@@ -929,7 +1084,10 @@ def test_two_shows_of_one_title_get_a_folder_each_and_no_folder_is_renamed(world
         return series
 
     first, second = bare(911, 2005), bare(912, 2024)
-    assert [world.folder(s).name for s in (first, second)] == ["Quiet Bay", "Quiet Bay (2024)"]
+    assert [world.folder(s).name for s in (first, second)] == [
+        "Quiet Bay (2005) {tmdb-911}",
+        "Quiet Bay (2024) {tmdb-912}",
+    ]
 
 
 def test_a_worse_copy_is_an_upgrade_over_a_file_of_another_show(world):
@@ -981,6 +1139,243 @@ def test_a_file_that_comes_in_later_is_found_at_the_next_look(world):
     assert world.look() == 1
 
 
+def test_an_episode_fetched_in_doubt_is_marked_and_a_sure_copy_replaces_it_by_itself(world):
+    world.add_newer()
+    # Both shows run alike, but for the first episode of the newer one.
+    world.lengths(45, 45)
+    assert world.download(RIGHT_SILENT, "a.mkv", minutes=45)[0].result is Result.IMPORTED
+    file = store.get_episode(world.conn, world.eps[0])["file_id"]
+    assert world.state_of(file) == namesakes.TAKEN
+    [row] = namesakes.files_of_others(world.conn)
+    assert row["other_show"] == "Harbour Lights (2024)"
+    # No look takes the mark off, and what tells as little replaces nothing.
+    world.look(minutes=45)
+    assert world.state_of(file) == namesakes.TAKEN
+    assert world.search(SILENT, reason="cutoff") == []
+
+    assert world.search(RIGHT.replace("1080p", "720p"), reason="cutoff") == []
+    sure = RIGHT.replace("WEB-DL", "BluRay")
+    assert world.search(sure, reason="cutoff") == [sure]
+    done, _ = world.download(sure, "b.mkv", minutes=45, there=45, origin="upgrade", tracking="2")
+    assert done.result is Result.IMPORTED
+    assert store.get_episode_file(world.conn, file) is None
+    assert namesakes.marked(world.conn) == {}
+
+
+@pytest.mark.parametrize(
+    ("languages", "replaced"),
+    [('["multi"]', False), ('["multi", "es"]', False), ('["de"]', True), ('["en"]', False)],
+)
+def test_a_doubtful_file_that_may_hold_the_wanted_language_goes_for_none_known_to_lack_it(
+    world, languages, replaced
+):
+    world.conn.execute("UPDATE engine_quality_profiles SET preferred_language = 'en'")
+    world.conn.execute("UPDATE engine_series SET original_language = 'ja'")
+    file = _library_file(world, 1, None)
+    world.conn.execute(
+        "UPDATE engine_episode_files SET other_show = 'Harbour Lights (2024)',"
+        " other_show_state = 'taken', languages = ? WHERE id = ?",
+        (languages, file),
+    )
+    world.conn.commit()
+    german = RIGHT.replace("1080p", "GERMAN.1080p")
+    assert world.search(german, reason="cutoff") == ([german] if replaced else [])
+
+
+def _doubted(world, *numbers):
+    """Those episodes of the older show, fetched with nothing to show whose they are."""
+    for n in numbers:
+        name = f"Harbour.Lights.S01E0{n}.1080p.WEB-DL.H.264-GRP"
+        done, _ = world.download(
+            name, f"{name}.mkv", minutes=45, episodes=[world.eps[n - 1]], tracking=name
+        )
+        assert done.result is Result.IMPORTED
+
+
+def test_the_files_of_a_show_in_doubt_over_one_other_are_one_question_kept_for_good(world):
+    world.add_newer()
+    world.lengths(45, 45)
+    _doubted(world, 1, 2, 3)
+    [line] = namesakes.lines(world.conn)
+    assert (line.asks, len(line.rows), line.other) == (True, 3, "Harbour Lights (2024)")
+
+    namesakes.settle(world.conn, line.file_id, replace=False, shown=line.shown)
+    # A later one is asked about no more, and all are files like any other.
+    _doubted(world, 4)
+    world.look(minutes=45)
+    assert namesakes.lines(world.conn) == [] and namesakes.marked(world.conn) == {}
+    better = RIGHT.replace("1080p", "2160p")
+    assert world.search(better, reason="cutoff") == [better]
+
+
+def _library_file(world, n, release):
+    return world.file(
+        world.old, [world.eps[n - 1]], release, name=f"{n}.mkv", quality="WEBDL-1080p"
+    )
+
+
+def test_a_file_with_something_against_it_is_a_question_of_its_own_a_keep_does_not_settle(world):
+    world.add_newer()
+    world.lengths(45, 45)
+    _doubted(world, 1, 2)
+    plain = _library_file(world, 4, OTHER_TITLE)
+    world.look(minutes=45)
+    ordinary, against = sorted(namesakes.lines(world.conn), key=lambda line: -len(line.rows))
+    assert (len(ordinary.rows), ordinary.against) == (2, None)
+    assert (against.files, against.against) == ([plain], namesakes.UNSURE)
+
+    namesakes.settle(world.conn, ordinary.file_id, replace=False, shown=ordinary.shown)
+    assert world.state_of(plain) == namesakes.UNSURE
+    # A later file that the other show's year speaks against is asked about all the same.
+    later = _library_file(world, 3, "Harbour.Lights.S01E03.2024.1080p.WEB-GRP")
+    world.look(minutes=45)
+    [line] = namesakes.lines(world.conn)
+    assert line.files == sorted([plain, later])
+
+    namesakes.settle(world.conn, line.file_id, replace=False, shown=line.shown)
+    assert [world.state_of(f) for f in line.files] == [namesakes.KEPT] * 2
+    another = _library_file(world, 1, YEAR_AFTER)
+    world.look(minutes=45)
+    assert [x.files for x in namesakes.lines(world.conn)] == [[another]]
+
+
+def test_a_later_file_as_long_as_the_other_shows_is_asked_about_after_a_keep(world):
+    world.add_newer()
+    world.lengths(45, 45)
+    _doubted(world, 1)
+    [line] = namesakes.lines(world.conn)
+    namesakes.settle(world.conn, line.file_id, replace=False, shown=line.shown)
+    # The other show is listed longer now, and a file of this one runs so.
+    world.lengths(23, 55)
+    file = _library_file(world, 2, "Harbour.Lights.S01E02.1080p.WEB-GRP")
+    world.look(minutes=55)
+    assert world.state_of(file) == namesakes.LACKS
+
+
+def test_a_whole_line_is_replaced_but_not_more_than_the_person_was_shown(world):
+    world.add_newer()
+    world.lengths(45, 45)
+    _doubted(world, 1, 2)
+    [line] = namesakes.lines(world.conn)
+    # As many episodes as were shown, and one of them another.
+    world.conn.execute(
+        "UPDATE engine_episode_files SET other_show_state = NULL WHERE id = ?", (line.files[1],)
+    )
+    world.conn.commit()
+    _doubted(world, 3)
+    for replace_them in (True, False):
+        with pytest.raises(namesakes.Changed):
+            namesakes.settle(world.conn, line.file_id, replace=replace_them, shown=line.shown)
+    [now] = namesakes.lines(world.conn)
+    assert now.asks and len(now.rows) == len(line.rows) and now.files != line.files
+
+    namesakes.settle(world.conn, now.file_id, replace=True, shown=now.shown)
+    [line] = namesakes.lines(world.conn)
+    assert not line.asks and line.files == now.files
+    assert world.missing() >= {world.eps[0], world.eps[2]}
+
+
+def _marked_file(world, n, how):
+    file = _library_file(world, n, None)
+    world.conn.execute(
+        "UPDATE engine_episode_files SET other_show = ?, other_show_state = ? WHERE id = ?",
+        ("Harbour Lights (2024)", how, file),
+    )
+    world.conn.commit()
+    return file
+
+
+def _line_of(world, file):
+    return next((x for x in namesakes.lines(world.conn) if file in x.files), None)
+
+
+def _answer(world, file, *, replace):
+    line = _line_of(world, file)
+    namesakes.settle(world.conn, line.file_id, replace=replace, shown=line.shown)
+
+
+@pytest.mark.parametrize("replace", [False, True], ids=["keep", "replace"])
+@pytest.mark.parametrize("replaced", [0, 1, 2], ids=["asking", "replacing", "again"])
+@pytest.mark.parametrize("known", [namesakes.REPLACE, *namesakes.IN_DOUBT])
+def test_an_answer_goes_by_what_is_known_of_a_file_whatever_is_done_about_it(
+    world, known, replaced, replace
+):
+    world.add_newer()
+    alike = known in (namesakes.TAKEN, namesakes.DOUBLE)
+    file = _marked_file(world, 1, known)
+    unlike = _marked_file(world, 2, namesakes.UNSURE if alike else namesakes.TAKEN)
+    for _ in range(replaced):
+        for each in (file, unlike):
+            _answer(world, each, replace=True)
+    before = world.state_of(unlike)
+    line = _line_of(world, file)
+    # Never one line with a file of which something else is known.
+    assert line.files == [file]
+    assert line.asks == (not replaced and known != namesakes.REPLACE)
+    assert (line.against is None) == alike
+
+    _answer(world, file, replace=replace)
+
+    assert world.state_of(unlike) == before
+    # Only a file that nothing tells apart says anything of the episodes to come.
+    assert bool(namesakes.settled(world.conn, world.old)) == (alike and not replace)
+    if replace:
+        assert world.state_of(file) in namesakes.NOT_THERE
+        assert _line_of(world, file).against == line.against
+    else:
+        assert world.state_of(file) == (None if known == namesakes.TAKEN else namesakes.KEPT)
+        assert _line_of(world, file) is None
+
+
+def test_an_answer_is_not_taken_for_a_file_of_which_more_is_known_than_was_shown(world):
+    world.add_newer()
+    file = _marked_file(world, 1, namesakes.UNSURE)
+    [shown] = namesakes.lines(world.conn)
+    world.conn.execute("UPDATE engine_episode_files SET other_show_state = 'lacks'")
+    world.conn.commit()
+
+    with pytest.raises(namesakes.Changed):
+        namesakes.settle(world.conn, file, replace=False, shown=shown.shown)
+    assert world.state_of(file) == namesakes.LACKS
+
+
+def test_a_file_whose_episodes_title_comes_later_and_proves_it_is_asked_about_no_more(world):
+    world.add_newer()
+    world.lengths(45, 45)
+    world.conn.execute("UPDATE engine_episodes SET title = NULL WHERE id = ?", (world.eps[0],))
+    world.conn.commit()
+    done, _ = world.download(RIGHT, "a.mkv", minutes=45)
+    assert done.result is Result.IMPORTED
+    _doubted(world, 2)
+    named, silent = (store.get_episode(world.conn, e)["file_id"] for e in world.eps[:2])
+    world.look(minutes=45)
+    assert world.state_of(named) == namesakes.TAKEN
+
+    world.conn.execute(
+        "UPDATE engine_episodes SET title = ? WHERE id = ?", (OLD_S1[0], world.eps[0])
+    )
+    world.conn.commit()
+    world.look(minutes=45)
+    assert [world.state_of(f) for f in (named, silent)] == [None, namesakes.TAKEN]
+
+
+def test_downloads_in_doubt_of_one_episode_push_out_none_of_another(world):
+    world.add_newer()
+    world.lengths(45, 45)
+    for n in (1, 2):
+        world.file(world.old, [world.eps[n - 1]], None, name=f"{n}.mkv", quality="WEBDL-1080p")
+    for n in (1, 1, 1, 1, 2):
+        name = f"Harbour.Lights.S01E0{n}.2160p.WEB-DL.H.265-GRP{len(world.job_names)}"
+        world.job_names.append(name)
+        done, _ = world.download(
+            name, f"{name}.mkv", minutes=45, there=45, episodes=[world.eps[n - 1]],
+            origin="upgrade", tracking=name,
+        )  # fmt: skip
+        assert done.folder is Folder.KEPT
+    waiting = [g["release_title"] for g in state.kept_in_doubt(world.conn, "tv", world.old)]
+    assert waiting == world.job_names[:0:-1]
+
+
 @pytest.mark.parametrize(
     "release", [RIGHT, RIGHT_SILENT, None, "Harbour.Lights.S01E01.2005.1080p.WEB-DL-GRP", "x9f3"]
 )
@@ -999,6 +1394,38 @@ def test_a_file_whose_disk_is_away_waits_for_a_later_look(world):
     assert world.look() == 0
     path.with_suffix(".away").rename(path)
     assert world.look() == 1
+
+
+def test_while_the_disk_of_the_other_show_is_away_its_files_are_neither_read_nor_judged(world):
+    world.add_newer()
+    away = world.root.with_name("away")
+    away.mkdir()
+    (away / "Quiet Orchard").mkdir()
+    other = store.add_root_folder(world.conn, "tv", str(away), ISO)
+    store.set_title_path(world.conn, "series", world.new, other, "Harbour Lights (2024)")
+    world.conn.commit()
+    world.file(world.new, [world.new_eps[0]], None)
+    wrong = world.file(world.old, [world.eps[0]], YEAR_AFTER)
+    world.look()
+    row = store.get_episode_file(world.conn, wrong)
+    at = {(1, 1)}, world.folder(world.old) / "old.mkv"
+    assert row["other_show_state"] == namesakes.REPLACE
+    assert namesakes.spared(world.conn, row, *at, upgrades=False, asked=False) is None
+
+    away.rename(away.with_name("elsewhere"))
+    world.look()
+    # Nothing is asked for a disk that comes back, and nothing goes meanwhile.
+    assert world.state_of(wrong) == namesakes.REPLACE
+    assert namesakes.spared(world.conn, row, *at, upgrades=False, asked=False)
+    # So the right copy would be fetched only to be stopped, again and again.
+    waits = partial(namesakes.waits_for_another, world.conn, "tv", world.old)
+    assert waits({world.eps[0]}) and not waits({world.eps[1]})
+    ctx = load_context(world.conn, world.unit, NOW)
+    right = build_candidate(_Indexer(RIGHT)._items()[0], ctx)
+    to = SimpleNamespace(client=None, client_id=None, categories={})
+    grabber = Grabber(None, {}, world.status, connect=lambda: world.conn, send_to=lambda: to)
+    with pytest.raises(GrabRefused, match="disk is away"):
+        grabber.grab(Verdict(right), ctx, origin="backlog", pressed=True)
 
 
 # --- What it costs ------------------------------------------------------------
@@ -1024,3 +1451,130 @@ def test_a_library_of_a_thousand_shows_costs_a_search_nothing_and_a_look_a_few_r
     world.look()
     assert (cost(search), cost(world.look)) == few
     assert not any(sql.startswith(("UPDATE", "INSERT")) for sql in asked)
+
+
+# --- A name two titles of the library share -------------------------------------
+
+
+def _with_a_shared_alias(world):
+    """This show is known by "The Pier" too, which another only adds its country to."""
+    store.add_alias(world.conn, "series", world.old, "The Pier", "tmdb")
+    world.new, world.new_eps = world.show("The Pier (US)", 903, 2020, 23, NEW_S1, "2020-02-21")
+    world.conn.execute("UPDATE engine_series SET monitored = 0 WHERE id = ?", (world.new,))
+    namesakes.link(world.conn)
+    world.conn.commit()
+
+
+@pytest.mark.parametrize(("title", "ours"), [("The.Boy.on.the.Pier.", True), ("", False)])
+def test_under_a_shared_name_only_what_the_episode_proves_is_taken_and_is_then_filed(
+    world, title, ours
+):
+    _with_a_shared_alias(world)
+    name = f"The.Pier.S01E01.{title}1080p.WEB-DL.H.264-GRP"
+    assert world.search(name) == ([name] if ours else [])
+    if ours:
+        done, _ = world.download(name, "a.mkv", minutes=23)
+        file = store.get_episode(world.conn, world.eps[0])["file_id"]
+        assert done.result is Result.IMPORTED and world.state_of(file) is None
+
+
+US = "Harbour.Lights.US.S01E01.1080p.WEB-DL.H.264-GRP"
+
+
+def test_a_name_with_the_others_country_is_the_others_though_this_show_has_it_as_an_alias(world):
+    store.add_alias(world.conn, "series", world.old, "Harbour Lights US", "tmdb")
+    world.new, world.new_eps = world.show(
+        "Harbour Lights (US)", 903, 2024, 23, NEW_S1, "2024-02-21"
+    )
+    namesakes.link(world.conn)
+    world.conn.commit()
+    assert world.search(US) == []
+
+    # The id tag says that it is this one's, but not so surely that a good file goes for it.
+    world.tags = {"tvdbid": 7901}
+    world.file(world.old, [world.eps[0]], None, quality="WEBDL-720p")
+    assert world.search(US, reason="cutoff") == []
+    done, _ = world.download(US, "a.mkv", minutes=23, episodes=[world.eps[1]])
+    file = store.get_episode(world.conn, world.eps[1])["file_id"]
+    assert done.result is Result.IMPORTED and world.state_of(file) == namesakes.TAKEN
+
+    # Of the other show itself, whose very name it is, nothing is in doubt.
+    world.conn.execute("DELETE FROM engine_title_aliases")
+    world.conn.commit()
+    namesakes.link(world.conn)
+    world.conn.commit()
+    unit = Unit("tv", world.new, 1)
+    item = _Indexer(US)._items()[0]
+    ctx = load_context(world.conn, unit, NOW)
+    assert build_candidate(item, ctx).whose.among == ()
+
+
+def test_a_show_named_with_its_bare_year_is_of_the_same_name(world):
+    world.new, world.new_eps = world.show(
+        "Harbour Lights 2024", 902, 2024, 23, NEW_S1, "2024-02-22"
+    )
+    world.conn.commit()
+    namesakes.link(world.conn)
+    world.file(world.old, [world.eps[0]], None, quality="WEBDL-720p")
+    # Nothing tells it from the other's, and it would take the place of a good file.
+    assert world.search(RIGHT_SILENT, reason="cutoff") == []
+    assert world.search(RIGHT, reason="cutoff") == [RIGHT]
+
+
+# --- An anime's later season -----------------------------------------------------
+
+
+def _anime(world, title="Kaze Harbour", tmdb_id=905, year=2015, long=()):
+    """A show of two seasons of twenty-four, whose episodes at *long* run twice as long."""
+    series, _ = world.show(title, tmdb_id, year, 24, (), "")
+    episodes = [
+        store.add_episode(
+            world.conn, series, 1 + n // 24, 1 + n % 24, absolute_number=n + 1,
+            air_date_utc="2016-01-01",
+            runtime_minutes=48 if (1 + n // 24, 1 + n % 24) in long else 24,
+        )
+        for n in range(48)
+    ]  # fmt: skip
+    world.conn.execute("UPDATE engine_series SET series_type = 'anime' WHERE id = ?", (series,))
+    world.conn.commit()
+    return series, episodes
+
+
+SECOND = "[GRP] Kaze Harbour II - 05 [1080p][WEB-DL]"
+
+
+@pytest.mark.parametrize("a_title", [False, True])
+def test_a_sequels_numeral_after_the_shows_name_is_its_season_unless_it_is_a_title(world, a_title):
+    series, episodes = _anime(world)
+    if a_title:
+        world.show("Kaze Harbour II", 906, 2019, 24, ("One",), "2019-01-01")
+    world.unit, world.tags = Unit("tv", series, 2), {"tvdbid": 7905}
+    world.conn.commit()
+    assert world.search(SECOND) == ([] if a_title else [SECOND])
+    if a_title:
+        return
+    done, _ = world.download(SECOND, f"{SECOND}.mkv", minutes=24, episodes=[episodes[28]])
+    file = store.get_episode(world.conn, episodes[28])["file_id"]
+    # Taken by the one and doubted by the other, it would be asked about for nothing.
+    assert done.result is Result.IMPORTED and world.state_of(file) is None
+    better = SECOND.replace("1080p", "2160p")
+    assert world.search(better, reason="cutoff") == [better]
+
+
+@pytest.mark.parametrize(
+    ("title", "release", "at", "long"),
+    [
+        # Its number may count within the part, so it says no episode of either show.
+        ("Kaze Harbour", "[GRP] Kaze Harbour S2 Part 2 - 05 [1080p]", (2, 17), (2, 17)),
+        # The words are the show's name, and the other's second season has nothing to do with it.
+        ("Kaze 2nd Season", "[GRP] Kaze 2nd Season - 05 [1080p]", (1, 5), (2, 5)),
+    ],
+)
+def test_a_season_a_name_leaves_open_marks_no_file(world, title, release, at, long):
+    series, episodes = _anime(world, title)
+    _anime(world, f"{title} (2024)", 907, 2024, long=(long,))
+    namesakes.link(world.conn)
+    world.conn.commit()
+    file = world.file(series, [episodes[(at[0] - 1) * 24 + at[1] - 1]], release)
+    world.look(minutes=48)
+    assert world.state_of(file) is None

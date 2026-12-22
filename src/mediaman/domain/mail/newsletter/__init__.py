@@ -159,11 +159,11 @@ def send_newsletter(
 
     With *mark_notified* this is the weekly mail: its window runs from when the last one went,
     and once this week's has gone a later one before the next slot goes only to those it
-    missed. A person's goes only when something in it is new for them (see ``worth_sending``);
-    someone mediaman knows nothing of yet, while picks can be made, is asked to the check-in
-    once, by whichever send reaches them first. Without it (an admin's send to
-    chosen recipients) it covers the last 7 days and goes to everyone named whose mail would
-    not be empty, leaving the weekly record alone.
+    missed, also when the send was cut part-way. A person's goes only when something in it is
+    new for them (see ``worth_sending``); someone mediaman knows nothing of yet, while picks can
+    be made, is asked to the check-in once, by whichever send reaches them first. Without it (an
+    admin's send to chosen recipients) it covers the last 7 days and goes to everyone named
+    whose mail would not be empty, leaving the weekly record alone.
 
     Returns how many addresses were mailed out of how many were tried, and whether email
     is configured at all.
@@ -225,35 +225,34 @@ def send_newsletter(
         base_url=base_url,
         secret_key=secret_key,
     )
-    successfully_sent, invited, attempted = _send_to_recipients(
+    had_it = set(week.to)
+
+    def record(email: str, invited: bool) -> None:
+        if invited:
+            write_invited(conn, [email])
+        if not mark_notified:
+            return
+        had_it.add(email)
+        write_sent(conn, Sent(since, week.at, frozenset(had_it)))
+        picked = [(p["media_type"], p["tmdb_id"]) for p in own_picks.get(email, []) if p["tmdb_id"]]
+        write_mailed_picks(conn, {email: picked})
+
+    sent, attempted = _send_to_recipients(
         recipient_emails=recipient_emails,
         shared=shared,
         persons=people(conn, recipient_emails),
         template=_template(),
         mailer=build_mailer(mail_settings.provider, mail_settings.values),
         weekly=mark_notified,
+        on_sent=record,
     )
 
-    if mark_notified and successfully_sent:
-        write_sent(conn, Sent(since, week.at, week.to | set(successfully_sent)))
-        write_mailed_picks(
-            conn,
-            {
-                e: [(p["media_type"], p["tmdb_id"]) for p in own_picks.get(e, []) if p["tmdb_id"]]
-                for e in successfully_sent
-            },
-        )
+    if mark_notified and sent:
         # An admin's send is recorded by the route that asked for it.
-        security_event(conn, event="newsletter.sent", detail={"sent_to": len(successfully_sent)})
+        security_event(conn, event="newsletter.sent", detail={"sent_to": sent})
 
-    if invited:
-        write_invited(conn, invited)
-
-    logger.info(
-        "newsletter.sent",
-        extra={"sent": len(successfully_sent), "total": len(recipient_emails)},
-    )
-    return SendResult(sent=len(successfully_sent), attempted=attempted)
+    logger.info("newsletter.sent", extra={"sent": sent, "total": len(recipient_emails)})
+    return SendResult(sent=sent, attempted=attempted)
 
 
 __all__ = ["NewsletterConfigError", "SendResult", "send_newsletter"]

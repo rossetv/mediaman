@@ -53,12 +53,16 @@ class Level(StrEnum):
     PROBLEM = "problem"
     #: Works, but imports will be copied instead of renamed.
     SLOWER = "slower"
+    #: Works, but may lose files.
+    CARE = "care"
 
 
 @dataclass(frozen=True)
 class CheckResult:
     level: Level
     text: str
+    #: The category the line is about, where it is one that works.
+    category: str = ""
 
 
 def check_nzbget(
@@ -76,14 +80,22 @@ def check_nzbget(
     if not reachable:
         return results
     try:
-        found = {c.name: c.dest_dir for c in client.categories()}
+        settings = client.settings()
     except DownloadClientError as exc:
-        logger.info("could not read the categories of NZBGet: %s", exc)
-        results.append(_problem("Could not read NZBGet's categories."))
-        found = None
-    results.append(_check_history_kept(client))
-    if found is None:
+        logger.info("could not read the settings of NZBGet: %s", exc)
+        results.append(_problem("Could not read NZBGet's settings, its categories among them."))
         return results
+    found = {c.name: c.dest_dir for c in settings.categories}
+    results.append(_check_history_kept(settings.history_days))
+    if settings.renames:
+        results.append(
+            CheckResult(
+                Level.CARE,
+                "NZBGet gives files with scrambled names the name of the download, so the "
+                "episodes of a season pack replace each other. Set RenameAfterUnpack to no in "
+                "NZBGet under Settings, Download queue.",
+            )
+        )
 
     mapper = PathMapper(mappings)
     wanted = {c: [r] if isinstance(r, str) else list(r) for c, r in categories.items()}
@@ -166,17 +178,12 @@ def _check_login(client: NzbgetClient) -> tuple[list[CheckResult], bool]:
     return results, True
 
 
-def _check_history_kept(client: NzbgetClient) -> CheckResult:
-    try:
-        days = client.keep_history_days()
-    except DownloadClientError as exc:
-        logger.info("could not read the history setting of NZBGet: %s", exc)
-        return _problem("Could not read NZBGet's history setting.")
+def _check_history_kept(days: int) -> CheckResult:
     if days > 0:
         return CheckResult(Level.OK, f"NZBGet keeps its history for {days} days.")
     return _problem(
         "NZBGet's KeepHistory is 0, so finished downloads vanish before mediaman can import "
-        "them. Set it above 0 in NZBGet under Settings, Incoming NZBs."
+        "them. Set it above 0 in NZBGet under Settings, Download queue."
     )
 
 
@@ -232,6 +239,7 @@ class _Category:
             Level.SLOWER,
             f"{label}: {dest} is on a different disk from {self._root}, so imports will be "
             "copied, which is slower.",
+            self._name,
         )
 
     def _inside_a_root(self, folder: str) -> bool:

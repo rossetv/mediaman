@@ -86,6 +86,7 @@ class TestUnsubscribeUrlFormat:
             template=_get_jinja_env().get_template("newsletter.html"),
             mailer=mailer,
             weekly=False,
+            on_sent=lambda *_: None,
         )
 
         mailer.send.assert_called_once()

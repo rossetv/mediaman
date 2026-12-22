@@ -112,10 +112,14 @@ def plain_reason(reason: str) -> str:
     if reason.startswith(OTHER_SHOW):
         return f"This is {reason.removeprefix(OTHER_SHOW)}"
     if reason.startswith(MAYBE_OTHER_SHOW):
-        return f"This may be another show: {reason.removeprefix(MAYBE_OTHER_SHOW)}"
+        return f"This may be another title: {reason.removeprefix(MAYBE_OTHER_SHOW)}"
     if reason.startswith("the root folder ") and reason.endswith(" is not mounted"):
         folder = reason.removeprefix("the root folder ").removesuffix(" is not mounted")
         return f"The library folder {folder} isn’t connected"
+    if reason.startswith("the root folder ") and reason.endswith(" cannot be marked as a library"):
+        folder = reason.removeprefix("the root folder ")
+        folder = folder.removesuffix(" cannot be marked as a library")
+        return f"mediaman can’t write to the library folder {folder}"
     if reason.endswith(" was not imported"):
         return "One of the files couldn’t be added to the library"
     if all(_CLIENT_PART.fullmatch(part) for part in reason.split("; ")):

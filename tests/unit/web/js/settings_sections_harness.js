@@ -82,6 +82,26 @@ async function libraries(opts, usage, answer) {
 }
 
 const scenarios = {
+  // The section on show after an old link, and after a step the pane holds back to ask about.
+  async sectionSteps() {
+    const p = page([
+      ['div', { class: 'stx__body' }, ['section', { class: 'stx-sec', 'data-sec': 'general' }],
+        ['section', { class: 'stx-sec', 'data-sec': 'downloading' }]],
+      ['a', { id: 'old', href: '#setg-indexers' }],
+      ['a', { id: 'list', class: 'stx-link', 'data-sec': 'general', href: '/?you=settings/general' }],
+    ], []);
+    p.doc.querySelector('.setg-pg').setAttribute('data-stx', '');
+    p.ctx.location = { search: '' };
+    vm.runInContext(fs.readFileSync(path.join(JS, 'settings', 'sections.js'), 'utf8'), p.ctx);
+    p.ctx.MM.settings.sections.init();
+    const on = () => p.doc.querySelectorAll('.stx-sec.is-on').map((e) => e.getAttribute('data-sec'));
+    p.click(p.id('old'));
+    const old = on();
+    p.ctx.MM.you = { shown: () => true, go() {} };
+    p.click(p.id('list'));
+    return { old, held: on() };
+  },
+
   async pills() {
     const p = await libraries({});
     const look = (n) => [p.pill(n).tagName, p.pill(n).type, p.pill(n).getAttribute('aria-pressed')];

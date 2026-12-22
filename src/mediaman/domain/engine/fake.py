@@ -18,6 +18,7 @@ from datetime import date, datetime, timedelta
 
 from mediaman.domain.engine.api import (
     CLIENT_PAUSED,
+    DELETED_BY_HAND,
     EVENTS_KEPT,
     INDEXER_DOWN,
     STOPPED,
@@ -58,7 +59,8 @@ from mediaman.domain.engine.api import (
     UnknownTitle,
     Way,
 )
-from mediaman.domain.engine.importing.run import not_placed_reason
+from mediaman.domain.engine.importing.run import disk_is_away, not_placed_reason
+from mediaman.domain.engine.problems import Problem
 from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.engine.state import FAILURE_CAP
 
@@ -130,6 +132,7 @@ class _Grab:
     remaining: int
     added_at: datetime
     attention: str = ""
+    disk_away: bool = False
     speed: int = 0
     #: A person asked for this very download.
     asked: bool = False
@@ -260,6 +263,7 @@ class FakeEngine:
         grab = self._download(ref)
         grab.status, grab.speed = QueueStatus.NEEDS_ATTENTION, 0
         grab.attention = plain_reason(reason)
+        grab.disk_away = disk_is_away("held", reason)
 
     def finish(self, ref: str) -> None:
         """The import runs to its end."""
@@ -484,6 +488,7 @@ class FakeEngine:
                 replaces_existing=grab.replace_existing
                 and any(s in self._titles[grab.release.key].files for s in grab.slots),
                 attention=grab.attention,
+                disk_away=grab.disk_away,
                 asked=grab.asked,
                 finishing=grab.finishing,
             )
@@ -596,7 +601,12 @@ class FakeEngine:
         return tuple(found)
 
     def grab(
-        self, release: Release, *, replace_existing: bool = False, picked: bool = False
+        self,
+        release: Release,
+        *,
+        replace_existing: bool = False,
+        pressed: bool = False,
+        picked: bool = False,
     ) -> str:
         self._answering()
         tracked = self._tracked(release.key)
@@ -622,6 +632,26 @@ class FakeEngine:
 
     def carry_over(self) -> None:
         """The fake keeps no row by another app's id."""
+
+    def indexer_answered(
+        self, indexer_id: int, reason: str | None = None, retry_after: float | None = None
+    ) -> None:
+        """The fake keeps no status of an indexer."""
+
+    def indexers_changed(self) -> None:
+        """The fake reads no saved indexer."""
+
+    def client_resumed(self) -> None:
+        self._client_paused = False
+
+    def client_read_at(self) -> datetime | None:
+        return None
+
+    def delete_in_client(self, ref: str) -> None:
+        """The download's job deleted by hand in the download client."""
+        grab = self._download(ref)
+        del self._grabs[ref]
+        self._emit(EventKind.CANCELLED, grab, reason=DELETED_BY_HAND)
 
     def cancel(self, ref: str) -> None:
         grab = self._stoppable(ref)
@@ -704,7 +734,10 @@ class FakeEngine:
             else []
         )
         problems = tuple(INDEXER_DOWN.format(name=n, why=self._trouble) for n in names)
-        return Health(problems + ((CLIENT_PAUSED,) if self._client_paused else ()))
+        if not self._client_paused:
+            return Health(problems)
+        paused = Problem("nzbget_paused", "stop", "get", "nzbget", CLIENT_PAUSED)
+        return Health((*problems, CLIENT_PAUSED), (paused,))
 
     def can_redownload(self, key: TitleKey, season: int | None = None) -> bool:
         self._answering()

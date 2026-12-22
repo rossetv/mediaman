@@ -7,7 +7,7 @@ A movie has one slot, its title id; a show has one per episode, the episode's id
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from enum import StrEnum
@@ -49,6 +49,18 @@ class Episode:
 
 
 @dataclass(frozen=True)
+class KnownName:
+    """A name a title of the library is known by."""
+
+    kind: Kind
+    title_id: int
+    year: int | None
+    #: Set when the name is an alias; ``season`` then ties it to one season, or None for all.
+    alias: str | None = None
+    season: int | None = None
+
+
+@dataclass(frozen=True)
 class TitleContext:
     """What is known of the title a release is judged for."""
 
@@ -63,6 +75,10 @@ class TitleContext:
     #: Other names for the whole title. An alias bound to one season does not belong here:
     #: it would let a release under that name pass as any season.
     aliases: tuple[str, ...] = ()
+    #: Of those that are no other title's, the ones releases likely carry, best first.
+    known_as: tuple[str, ...] = ()
+    #: The aliases that other titles of the library are known by too, with those titles' names.
+    shared: Mapping[str, frozenset[KnownName]] = field(default_factory=dict)
     year: int | None = None
     #: For a film, the years of its premiere and cinema dates in any country; empty while not
     #: known.
@@ -81,11 +97,11 @@ class TitleContext:
     episodes: tuple[Episode, ...] = ()
     #: Episodes XEM has yet to number for releases: none is taken for one by season and episode.
     awaiting_xem: frozenset[int] = frozenset()
-    #: The show with what tells its episodes from another's; None for a movie.
+    #: The show with what tells its episodes from another's, or the film with its length.
     show: Show | None = None
     #: Whether the show is news, a talk show or on most days of the week.
     daily: bool = False
-    #: The other shows known by its name.
+    #: The other shows, or films of about its year, known by a name of it.
     namesakes: tuple[Show, ...] = ()
     #: Slots wanted in the library, with a file or not.
     wanted: frozenset[int] = frozenset()
@@ -94,6 +110,12 @@ class TitleContext:
     #: The file each slot has, scored with ``merged.language_score``; a slot with no file, or
     #: with one that is another show's, is absent.
     standings: Mapping[int, Standing] = field(default_factory=dict)
+    #: Slots whose file counts as none, as it is another title's: the right copy takes its place.
+    mistaken: frozenset[int] = frozenset()
+    #: How many downloads that may be another title's wait for a person, by slot.
+    in_doubt: Mapping[int, int] = field(default_factory=dict)
+    #: The names of the library's other titles that are one of those given.
+    known_elsewhere: Callable[[Collection[str]], Collection[KnownName]] = lambda _names: ()
     #: Slots an active grab already covers.
     active: frozenset[int] = frozenset()
     #: Slots whose file a person stopped a copy of: nothing takes its place by itself.
@@ -112,7 +134,7 @@ class Candidate:
     episode_ids: tuple[int, ...] = ()
     #: When the indexer says it was posted, ISO 8601 in UTC; None when it does not say.
     published_at: str | None = None
-    #: Whether it is the title's, or another show's of the same name.
+    #: Whether it is the title's, or another's of the same name.
     whose: Whose = field(default_factory=Whose)
     #: The same post on other indexers, best first, to fetch when this one fails.
     fallbacks: tuple[Candidate, ...] = field(default=(), repr=False)

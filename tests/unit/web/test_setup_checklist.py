@@ -64,9 +64,9 @@ def test_plex_is_not_asked_while_neither_plex_step_is_done() -> None:
     assert {r["text"]: r["why"] for r in out["rows"]}["Download client"] == "NZBGet"
 
 
-def test_where_settings_has_download_clients_the_download_step_opens_it() -> None:
+def test_where_settings_has_downloading_the_download_step_opens_it() -> None:
     row = _run("clientsTodo")["rows"][3]
-    assert (row["text"], row["link"]) == ("Download client", "#setg-clients")
+    assert (row["text"], row["link"]) == ("Download client", "#setg-downloading")
     assert "NZBGet" in row["why"]
 
 
@@ -99,8 +99,13 @@ def test_a_missing_indexer_and_tmdb_key_keep_the_card_open_with_a_link_each() ->
     out = _run("gaps")
     assert (out["title"], out["badge"]) == ("Finish setting up", "2")
     links = {r["text"]: r["link"] for r in out["rows"]}
-    assert links["Indexer"] == "#setg-indexers"
+    assert links["Indexer"] == "#setg-downloading"
     assert links["TMDB key"] == "#setg-integrations"
+
+
+@pytest.mark.parametrize(("scenario", "hidden"), [("gaps", False), ("finishedSeen", True)])
+def test_the_line_on_downloading_is_told_once_the_card_is_up_or_gone(scenario, hidden) -> None:
+    assert _run(scenario)["told"][-1:] == [hidden]
 
 
 def test_all_done_says_all_set_once_and_the_card_is_gone_after() -> None:

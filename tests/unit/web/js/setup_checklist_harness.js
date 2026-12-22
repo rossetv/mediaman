@@ -30,6 +30,8 @@ async function run(answer, seen, plex, clients, later, event) {
       ...TILES.map((name) => ['span', { 'data-tile': name }, ['span', { class: 'glyph', 'data-mark': name }]])]]));
   const card = doc.querySelector('[data-setup-checklist]');
   const asked = [];
+  // Whether the card was hidden each time it told Overview's line on downloading of itself.
+  const told = [];
   let now = answer;
   const store = new Map(seen ? [['mm.setup.allSetSeen', '1']] : []);
   const ctx = vm.createContext({
@@ -39,7 +41,7 @@ async function run(answer, seen, plex, clients, later, event) {
       asked.push(url);
       const reply = url === '/api/plex/libraries' ? (plex || { libraries: [] }) : now;
       return reply.error ? Promise.reject(reply) : Promise.resolve(reply);
-    } } },
+    } }, settings: { downloadingSummary: { paint: () => told.push(!!card.hidden) } } },
   });
   ctx.window = ctx;
   vm.runInContext(fs.readFileSync(path.join(JS, 'core/dom.js'), 'utf8'), ctx);
@@ -64,7 +66,7 @@ async function run(answer, seen, plex, clients, later, event) {
   const mark = link.querySelector('.stx-badge');
   const shut = (n) => (n.hidden !== undefined ? !!n.hidden : n.hasAttribute('hidden'));
   return {
-    asked, rows, hidden: shut(card), listHidden: shut(list),
+    asked, rows, hidden: shut(card), listHidden: shut(list), told,
     title: card.querySelector('[data-setup-title]').textContent,
     count: card.querySelector('[data-setup-count]').textContent, bar: [bar.value, bar.max],
     seen: store.has('mm.setup.allSetSeen'),

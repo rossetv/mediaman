@@ -151,6 +151,15 @@ def test_an_older_pages_poll_reads_all_it_did_and_the_new_fields_too(tv, home, a
     assert play["audio"] == "21" and play["via"] == "phone"
 
 
+def test_the_poll_tells_whether_the_person_chosen_is_an_admin(tv, home, conn):
+    said = []
+    for role in ("admin", "viewer"):
+        conn.execute("UPDATE admin_users SET role = ? WHERE username = 'amy'", (role,))
+        conn.commit()
+        said.append(tv.poll()["admin"])
+    assert said == [True, False]
+
+
 # ── the credential ──
 
 _ROUTES = [

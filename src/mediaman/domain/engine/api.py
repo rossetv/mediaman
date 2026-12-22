@@ -35,7 +35,10 @@ from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from enum import StrEnum
-from typing import Literal, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
+
+if TYPE_CHECKING:
+    from mediaman.domain.engine.problems import Problem
 
 Kind = Literal["movie", "tv"]
 
@@ -67,13 +70,20 @@ NO_ROOM = "The library disk is full"
 #: What the ``attention`` of a season still searched for says when all that was found of it are packs
 #: left out for their videos' names.
 UNNAMED_PACKS = "Only packs whose videos’ names don’t say their episodes were found"
+#: What the ``attention`` of what is still searched for says when copies of it wait for an admin.
+MAYBE_ANOTHER = "A copy was found that may be another title. An admin has to say"
 #: The reason of a ``CANCELLED`` event of a download stopped as its title, or what it was for of
 #: it, is no longer wanted.
 UNWANTED = "no longer wanted"
 #: The same of a download a person dropped with nothing fetched in its place; also why a release
 #: so dropped is blocklisted, until a person wants the title again.
 STOPPED = "stopped by request"
+#: The same of a download deleted by hand in the download client.
+DELETED_BY_HAND = "the download was deleted in the download client"
 #: The problem ``health`` names while the whole download client is paused.
+#: What went wrong when an indexer was last asked. ``silent`` is no answer or a server error,
+#: ``fault`` anything else.
+IndexerFailure = Literal["key", "name", "refused", "path", "silent", "limited", "fault"]
 CLIENT_PAUSED = (
     "The download client is paused, so nothing downloads. Resume downloads in the download client."
 )
@@ -102,6 +112,11 @@ class DailyLimitUsed(EngineUnavailable):
 
     def __init__(self) -> None:
         super().__init__("Every indexer has used up its daily limit. Try again after midnight UTC.")
+
+
+class PickNotServed(EngineUnavailable):
+    """The indexer did not hand over the release a person waits for. The message says why in words
+    for them."""
 
 
 class TooManyGone(EngineUnavailable):
@@ -286,8 +301,10 @@ class QueueItem:
     replaces_existing: bool = False
     #: What is wrong, in plain words, when it needs attention; while searching, ``NO_ROOM`` when
     #: the last search found a release the disk has no room for, ``UNNAMED_PACKS`` when what was
-    #: found is left out for that.
+    #: found is left out for that, ``MAYBE_ANOTHER`` when what was found waits for an admin.
     attention: str = ""
+    #: Held only while a disk is away: it goes on by itself once that is back.
+    disk_away: bool = False
     #: While searching: since when, how many searches found nothing, and the last one.
     searching_since: datetime | None = None
     searches: int = 0
@@ -381,7 +398,8 @@ class Landing:
     title: str
     folder: str
     bytes: int
-    #: A better copy of files there that nobody asked for: no title goes for its room.
+    #: A better copy of files there that nobody asked for, or one that may be another title's: no
+    #: title goes for its room.
     unasked: bool = False
 
 
@@ -548,6 +566,8 @@ class TitleIds:
 class Health:
     #: Each in plain words, for an admin; empty when all is well.
     problems: tuple[str, ...] = ()
+    #: Those of ``problems.judge``, each with its code; no other line has one.
+    found: tuple[Problem, ...] = ()
 
     @property
     def ok(self) -> bool:
@@ -707,7 +727,12 @@ class Engine(Protocol):
         ...
 
     def grab(
-        self, release: Release, *, replace_existing: bool = False, picked: bool = False
+        self,
+        release: Release,
+        *,
+        replace_existing: bool = False,
+        pressed: bool = False,
+        picked: bool = False,
     ) -> str:
         """Fetch *release* and return the download's ref.
 
@@ -720,8 +745,13 @@ class Engine(Protocol):
         ``EXISTING_FILE`` is taken. Raises ``ReleaseGone``, ``Evicted``, ``GrabRefused`` and
         ``EngineUnavailable``.
 
-        *picked* says a person chose this very release by hand: it is asked for even when so
-        many of the title's releases were just gone that no other would be.
+        *pressed* says a person waits for this copy: it is asked for even when so many of the
+        title's releases were just gone that no other would be, and though its indexer is resting
+        after a failure. Raises ``PickNotServed`` when the indexer does not hand it over. *picked*
+        says the same, and that they chose this very release by hand, so that it is the title's:
+        any other takes the place of a file only where its name and length show it to be this
+        title's and not another's of the name, and is refused, or left for a person once down,
+        where in doubt.
         """
         ...
 
@@ -779,6 +809,25 @@ class Engine(Protocol):
         ...
 
     def health(self) -> Health: ...
+
+    def indexers_changed(self) -> None:
+        """Take up the saved indexers now."""
+        ...
+
+    def indexer_answered(
+        self, indexer_id: int, reason: str | None = None, retry_after: float | None = None
+    ) -> None:
+        """Keep how a check of an indexer went where its searches are kept: *reason* is why
+        it failed, None for a pass. *retry_after* is the wait a rate limit asked for."""
+        ...
+
+    def client_resumed(self) -> None:
+        """The download client's pause has been ended: read it again at once."""
+        ...
+
+    def client_read_at(self) -> datetime | None:
+        """When the download client's queue was last read; None before the first read."""
+        ...
 
     def episodes(self, key: TitleKey, season: int | None = None) -> tuple[EpisodeState, ...]:
         """Each episode of the show, or of one season, by season and number. ValueError for a

@@ -165,7 +165,11 @@ def foresee_engine(
     """What the downloads still do to each disk, those that have begun first and *wishes*, the
     releases that wait for room, last, and the downloads of which that cannot be told. *by_root*
     is the download engine's ``landing_by_disk``, and *uses* its ``still_to_write``. *known* is
-    what was on each disk of those of which nothing can be told now, as while the client is down."""
+    what was on each disk of those of which nothing can be told now, as while the client is down.
+
+    While the disk of its library is away a download asks for no room. What it has on another
+    disk still counts as leaving that by itself, or a title would go there for each look the first
+    disk misses, until that has long been away. One never measured may have all of it anywhere."""
     landings: dict[str, list[Landing]] = {}
     leaving: dict[str, int] = {}
     there: dict[str, dict[str, tuple[int, int]]] = {}
@@ -186,8 +190,14 @@ def foresee_engine(
             continue  # nothing goes for it, and it is told as having no room
         if why:
             cannot.append(CannotTell(item.title, *why))
+        away = home is not None and not home.trusted
+        if home is not None and home.long_away:
+            continue
         if found is None or all(u.guessed and not (u.left or u.leaving) for u in found):
-            for key, (going, _) in (known or {}).get(item.ref, {}).items():
+            held = (known or {}).get(item.ref)
+            if held is None and away:
+                held = {d.disk_key: (item.bytes, 0) for d in disks if d.trusted and not d.pooled}
+            for key, (going, _) in (held or {}).items():
                 leaving[key] = leaving.get(key, 0) + going
             measured = False
         else:
@@ -204,6 +214,8 @@ def foresee_engine(
                 # What passes through is all counted as leaving.
                 stays += 0 if use.passing else written
                 there[key][item.ref] = goes + use.leaving, stays
+            if away:
+                continue
             if use.left:
                 landings.setdefault(key, []).append(
                     Landing(

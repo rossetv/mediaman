@@ -17,6 +17,7 @@ from typing import NamedTuple
 from mediaman.domain.engine.api import DiskUse, Kind, Landing, TitleKey
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.library.wanted import (
     _EPISODES_FROM,
     _EPISODES_WHERE,
@@ -35,7 +36,7 @@ _WAITING = (
     "SELECT j.*, c.rank, MAX(c.size_bytes) AS size, c.parsed FROM engine_search_jobs j"
     " JOIN engine_release_candidates c ON c.search_job_id = j.id"
     # Nothing goes for a better copy nobody asked for.
-    " WHERE j.outcome = ? AND j.reason != 'cutoff' AND c.rank IS NOT NULL AND c.expires_at > ?"
+    " WHERE j.outcome IN (?, ?) AND j.reason != 'cutoff' AND c.rank IS NOT NULL AND c.expires_at > ?"
     " AND NOT EXISTS (SELECT 1 FROM engine_search_jobs l WHERE l.kind = j.kind"
     "  AND l.title_id = j.title_id AND l.started_at IS NOT NULL AND l.id > j.id"
     # A search of the whole show and one of a season may have found the same release.
@@ -58,12 +59,16 @@ class Wish(NamedTuple):
     root: str
     library: str
     folder: str
+    #: It may be another title's, so no title goes for it: it waits for room to spare.
+    unsure: bool = False
 
 
 def waiting(conn: sqlite3.Connection, now: datetime) -> list[Wish]:
     """Every release that waits for room, the longest waiting first."""
     found = []
-    for row in conn.execute(_WAITING, (search_state.NO_SPACE, now.isoformat())).fetchall():
+    for row in conn.execute(
+        _WAITING, (search_state.NO_SPACE, search_state.UNSURE_NO_SPACE, now.isoformat())
+    ).fetchall():
         title = _missing(conn, row, now)
         if title is None or not row["size"]:
             continue
@@ -80,6 +85,7 @@ def waiting(conn: sqlite3.Connection, now: datetime) -> list[Wish]:
                 title["root"],
                 title["library"],
                 posixpath.join(title["root"], title["path"] or ""),
+                bool(json.loads(row["parsed"] or "{}").get("unsure")),
             )
         )
     return found
@@ -118,8 +124,8 @@ def claims(
     conn: sqlite3.Connection, now: datetime
 ) -> tuple[tuple[Landing, tuple[DiskUse, ...]], ...]:
     """``Engine.wishes``. One that a disk outside the library has no room for is left out, as
-    room made in the library would not get it fetched."""
-    found = waiting(conn, now)
+    room made in the library would not get it fetched, and so is one that may be another title's."""
+    found = [wish for wish in waiting(conn, now) if not wish.unsure]
     rooms = Rooms(conn) if found else None
     out = []
     for wish in found:
@@ -150,7 +156,13 @@ def search_again(conn: sqlite3.Connection, now: datetime) -> int:
     ready = {}
     for wish in found:
         assert rooms is not None
-        if wish.unit not in ready and has_room(rooms.into(wish.root, wish.library), wish.size):
+        if wish.unit in ready:
+            continue
+        if wish.unsure:
+            there = wish.size <= (allowance.spare_room(conn, wish.unit) or 0)
+        else:
+            there = has_room(rooms.into(wish.root, wish.library), wish.size)
+        if there:
             ready[wish.unit] = wish
     for wish in ready.values():
         search_state.enqueue(

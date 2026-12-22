@@ -1,11 +1,12 @@
 """Which TMDB titles are already in the library.
 
 A title matches on its TMDB id: the one Plex gave the library item, or for a show the one
-its TVDB id maps to (through the download engine, or through TMDB itself). Failing that it
-matches on its title and year together, the year read from a "(2005)" in the title or in the
-folder Plex holds it in; without one, an exact title counts only when the engine reports the
-title downloaded and the years, where both are known, are at most one apart, so a remake
-that shares a title is left out of the library rather than hidden.
+its TVDB id maps to (through the download engine, or through TMDB itself). Failing that, a
+library item with no TMDB id of its own matches on its title and year together, the year read
+from a "(2005)" in the title or in the folder Plex holds it in; without one, an exact title
+counts only when the engine reports the title downloaded and the years, where both are known,
+are at most one apart, so a remake that shares a title is left out of the library rather than
+hidden.
 """
 
 from __future__ import annotations
@@ -138,11 +139,17 @@ class LibraryIndex:
         if tmdb_id:
             by_tmdb.setdefault(tmdb_id, ref)
             self.tmdb_of.setdefault(ref, tmdb_id)
-        (self.movies_by_title if movie else self.shows_by_title).setdefault(name, ref)
+        self._add_name(self.movies_by_title if movie else self.shows_by_title, name, ref)
         if year:
             self.year_of[ref] = year
             by_title_year = self.movies_by_title_year if movie else self.shows_by_title_year
-            by_title_year.setdefault((name, year), ref)
+            self._add_name(by_title_year, (name, year), ref)
+
+    def _add_name[K](self, by_name: dict[K, str], name: K, ref: str) -> None:
+        # Only an item with no TMDB id can be found by name, so it goes before a namesake.
+        held = by_name.setdefault(name, ref)
+        if held in self.tmdb_of and ref not in self.tmdb_of:
+            by_name[name] = ref
 
     def library_ref(
         self,
@@ -159,8 +166,8 @@ class LibraryIndex:
         name = normalise_title(title)
 
         def same_title(ref: str) -> bool:
-            # A show the library knows under another TMDB id is another show.
-            return kind == "movie" or self.tmdb_of.get(ref, tmdb_id) == tmdb_id
+            # A title the library knows under another TMDB id is another title.
+            return self.tmdb_of.get(ref, tmdb_id) == tmdb_id
 
         if kind == "movie":
             found = self.movies_by_tmdb.get(tmdb_id)

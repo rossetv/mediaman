@@ -261,6 +261,7 @@ def _run_arr(job: _Job, db_path: str, secret_key: str) -> None:
             )
             # apply wrote the audit entry for the whole import.
             _mark(conn, secret_key, "arr")
+            _mark_roots(conn)
             current.carry_over()
         finally:
             conn.close()
@@ -392,15 +393,14 @@ def _run_plex(
 
 
 def _mark_roots(conn: sqlite3.Connection) -> None:
-    """Mark the folders just set up, as adding one under Settings does, so that an empty disk
-    of its own counts as mounted without waiting for a restart."""
+    """Mark the folders just set up, as adding one under Settings does, so that an empty one
+    counts as there without waiting for the engine's next look."""
     if engine_mode() != "on":
         return
     from mediaman.domain.engine.importing.run import mark_root
-    from mediaman.domain.engine.library import store
+    from mediaman.domain.engine.library import presence
 
-    for root in store.list_root_folders(conn):
-        mark_root(root["path"])
+    presence.note_seen(conn, mark_root)
 
 
 def _start(work: Any, *args: Any) -> None:

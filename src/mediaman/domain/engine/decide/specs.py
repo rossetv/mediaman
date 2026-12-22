@@ -18,31 +18,55 @@ there is ``EXISTING_FILE``: everything else stops a grab with ``replace_existing
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
+from dataclasses import replace
 
-from mediaman.domain.engine.api import RejectionKind
+from mediaman.domain.engine.api import Kind, RejectionKind
 from mediaman.domain.engine.decide.candidate import ids_agree, imdb_number
 from mediaman.domain.engine.decide.rank import name_key
-from mediaman.domain.engine.decide.types import Candidate, Reason, Refusal, TitleContext, Verdict
-from mediaman.domain.engine.decide.whose import length_would_tell
+from mediaman.domain.engine.decide.reading import season_aside
+from mediaman.domain.engine.decide.types import (
+    Candidate,
+    KnownName,
+    Reason,
+    Refusal,
+    TitleContext,
+    Verdict,
+)
+from mediaman.domain.engine.decide.whose import (
+    Says,
+    Show,
+    length_would_tell,
+    names_another,
+    same_words,
+)
 from mediaman.domain.engine.release.parse_movie import ParsedMovie, normalise_title
 from mediaman.domain.engine.release.parse_tv import normalize_title
 from mediaman.domain.engine.release.parsed import unfit_after
 from mediaman.domain.engine.release.profile import PREFERRED_LANGUAGE_SCORE, QualityProfile
+from mediaman.domain.engine.release.quality import UNKNOWN
 from mediaman.domain.engine.release.quality_parse import is_show_disc
-from mediaman.domain.engine.release.upgrade import Standing, is_upgrade
+from mediaman.domain.engine.release.upgrade import Standing, gives_up_language, is_upgrade
+from mediaman.domain.engine.state import MOST_IN_DOUBT
 
 _MB = 1024 * 1024
 #: A release named "sample" and smaller than this is a sample, not the episode or film.
 SAMPLE_MAX_BYTES = 70 * _MB
 #: What must stay free on the disk once the release has landed.
 MIN_FREE_AFTER_BYTES = 100 * _MB
-_EARLIEST_YEAR = 1800
+EARLIEST_YEAR = 1800
 # Sonarr's and Radarr's raw disc names, and the disc tags their TV quality parser does not read.
 _RAW_DISC = (
     re.compile(r"dis[ck][-_. ]\d+[-_. ](?:(?:480|720|1080|2160)[ip][-_. ])?Blu-?ray", re.I),
     re.compile(r"(?:(?:480|720|1080|2160)[ip]|)[-_. ]full[-_. ]Blu-?ray", re.I),
     re.compile(r"\d?x?M?DVD-?[R59](?![a-z\d])", re.I),
     re.compile(r"\b(?:BR[-_. ]?DISK|BDMV|BD[-_. ]?ISO|(?:BD|UHD)[-_. ]?(?:25|50|66|100))\b", re.I),
+)
+
+#: What numbers an episode, wherever it stands, and a season, after a year.
+_EPISODE = re.compile(r"(?<![a-z0-9])S\d{1,3}[-_. ]?E\d{1,4}(?!\d)", re.I)
+_SEASON = re.compile(
+    r"(?<![a-z0-9])(?:S\d{2}|\d{1,2}x(?!26[456])\d{2,3}|Season[-_. ]?\d{1,2})(?![a-z0-9])", re.I
 )
 
 _PROFILE = RejectionKind.PROFILE
@@ -78,6 +102,17 @@ def evaluate(
     return Verdict(candidate, tuple(found))
 
 
+def faults(candidate: Candidate) -> list[Refusal]:
+    """What refuses the release for any title and profile: a raw disc, a copy that is not the
+    picture asked for, a sample."""
+    unfit = candidate.parsed.unfit
+    return [
+        *_raw_disc(candidate),
+        *([Refusal(_PROFILE, unfit, Reason.UNFIT)] if unfit else []),
+        *_sample(candidate),
+    ]
+
+
 def _slots(candidate: Candidate, ctx: TitleContext) -> tuple[int, ...]:
     return candidate.episode_ids if ctx.unit.kind == "tv" else (ctx.unit.title_id,)
 
@@ -89,11 +124,15 @@ def _identity(candidate: Candidate, ctx: TitleContext) -> Refusal | None:
     parsed = candidate.parsed
     if parsed.unparsed:
         return Refusal(_PROFILE, "its name could not be read", Reason.UNPARSED)
-    # An id the indexer tags the post with beats its name either way: it stands in for a
-    # name that does not match, and a different one refuses a name that does.
-    ids = ids_agree(candidate.item, ctx.unit.kind, ctx.tmdb_id, ctx.tvdb_id, ctx.imdb_id)
+    if parsed.movie is not None and _is_an_episode(candidate, ctx):
+        return Refusal(_PROFILE, "it is of a show, not the film", Reason.WRONG_TITLE)
+    # An id the indexer tags the post with stands in for a name we do not know, unless that is
+    # plainly another title's, and a different one refuses a name that matches.
+    ids = _tagged(candidate, ctx)
     if ids is None:
         ids = _title_matches(candidate, ctx)
+    elif ids:
+        ids = not _names_another(candidate, ctx)
     if not ids:
         return Refusal(_PROFILE, "it is another title", Reason.WRONG_TITLE)
     if (other := candidate.whose.other) and ctx.show:
@@ -107,6 +146,84 @@ def _identity(candidate: Candidate, ctx: TitleContext) -> Refusal | None:
     if season is not None and season not in seasons:
         return Refusal(_PROFILE, f"it is not of season {season}", Reason.WRONG_SEASON)
     return None
+
+
+def _tagged(candidate: Candidate, ctx: TitleContext) -> bool | None:
+    return ids_agree(candidate.item, ctx.unit.kind, ctx.tmdb_id, ctx.tvdb_id, ctx.imdb_id)
+
+
+def by_id_alone(candidate: Candidate, ctx: TitleContext) -> bool:
+    """Whether nothing but the id the indexer tags the release with says that it is the title's."""
+    return bool(_tagged(candidate, ctx)) and not (
+        _name_known(candidate, ctx) or _is_a_season(candidate, ctx)
+    )
+
+
+def unsure(candidate: Candidate, ctx: TitleContext) -> bool:
+    """Whether the release's name leaves open that it is another title's."""
+    return bool(candidate.whose.among) or by_id_alone(candidate, ctx)
+
+
+def _is_an_episode(candidate: Candidate, ctx: TitleContext) -> bool:
+    """Whether a name read as a film's numbers an episode or a season, which none of the film's
+    own does."""
+    movie, name = candidate.parsed.movie, candidate.parsed.name
+    after = name[name.rfind(str(movie.year)) :] if movie and movie.year else ""
+    if not (_EPISODE.search(name) or _SEASON.search(after)):
+        return False
+    return not any(rx.search(n) for n in (*ctx.names, *ctx.aliases) for rx in (_EPISODE, _SEASON))
+
+
+def _names_another(candidate: Candidate, ctx: TitleContext) -> bool:
+    """Whether the name of a release tagged with the title's id is another title's all the same,
+    by its year or its words: indexers tag many a post by a name that is only like it."""
+    series = candidate.parsed.series
+    titles, year = _titles_and_year(candidate)
+    known = (*ctx.names, *ctx.aliases)
+    if same_words((f"{t} {year}" for t in titles), known):
+        return False  # the title ends in a number that reads as a year
+    seasons = tuple(series.seasons) if series is not None else ()
+    ours = ctx.show or Show(ctx.names[0], ctx.year)
+    if year >= EARLIEST_YEAR and not (
+        ours.near(year, seasons)
+        and (year == ctx.year or not any(o.year == year for o in candidate.whose.among))
+    ):
+        return True
+    if _name_known(candidate, ctx):
+        return False
+    season = seasons[0] if len(seasons) == 1 else None
+    if names_meant(ctx.known_elsewhere(titles), ctx.unit.kind, year, season):
+        return True
+    if _is_a_season(candidate, ctx):
+        return False
+    foreign = any(code not in ("en", "unknown") for code in candidate.languages)
+    # A show is posted under the year of the season, which was seen to fit above.
+    dated = year >= EARLIEST_YEAR and (series is not None or year == ctx.year)
+    return all(names_another(t, known, dated=dated, foreign=foreign) for t in titles)
+
+
+def _name_known(candidate: Candidate, ctx: TitleContext) -> bool:
+    """Whether the release goes by a name of the title, whatever its year."""
+    return _title_matches(candidate, replace(ctx, year=None)) or same_words(
+        _titles_and_year(candidate)[0], (*ctx.names, *ctx.aliases)
+    )
+
+
+def _is_a_season(candidate: Candidate, ctx: TitleContext) -> bool:
+    """Whether an anime's release goes by a name of the title and a later season it has."""
+    titles = map(season_aside, _titles_and_year(candidate)[0])
+    return (
+        ctx.series_type == "anime"
+        and bool(candidate.episode_ids)
+        and same_words(titles, (*ctx.names, *ctx.aliases))
+    )
+
+
+def _titles_and_year(candidate: Candidate) -> tuple[tuple[str, ...], int]:
+    movie, series = candidate.parsed.movie, candidate.parsed.series
+    if movie is not None:
+        return (movie.title, *movie.alternative_titles), movie.year
+    return ((series.title,), series.year or 0) if series is not None else ((), 0)
 
 
 def year_fits(
@@ -129,8 +246,37 @@ def year_fits(
     )
 
 
+def names_meant(
+    found: Iterable[KnownName], kind: Kind, year: int, season: int | None
+) -> set[KnownName]:
+    """Of the names *found* under the name of a release, those it can mean by its *year* (0 for
+    none) and *season*. It is of a title for certain only where all of them are that title's."""
+    found = {n for n in found if n.season is None or n.season == season}
+    named = {n for n in found if year < EARLIEST_YEAR or n.year is None or n.year == year}
+    # No title of that year: a film may be posted a year off, which the decision rules on.
+    return named or {n for n in found if kind == "movie" and n.year and abs(n.year - year) == 1}
+
+
+def _is_anothers(
+    alias: str, candidate: Candidate, ctx: TitleContext, year: int, season: int | None
+) -> bool:
+    """Whether a release of that name may be another title's of the library."""
+    others = ctx.shared.get(alias)
+    if not others:
+        return False
+    ours = KnownName(ctx.unit.kind, ctx.unit.title_id, ctx.year)
+    meant = {n.title_id for n in names_meant({ours, *others}, ctx.unit.kind, year, season)}
+    if meant == {ours.title_id}:
+        return False
+    # Its episodes may prove it this one's, where they were weighed against each of the others'.
+    proved = candidate.whose.says is Says.OURS and not candidate.whose.among
+    weighed = {show.series_id for show in ctx.namesakes}
+    return not (proved and meant - {ours.title_id} <= weighed)
+
+
 def _title_matches(candidate: Candidate, ctx: TitleContext) -> bool:
     parsed = candidate.parsed
+    season = None
     if parsed.movie is not None:
         normalise = normalise_title
         titles = (parsed.movie.title, *parsed.movie.alternative_titles)
@@ -139,19 +285,23 @@ def _title_matches(candidate: Candidate, ctx: TitleContext) -> bool:
         normalise = normalize_title
         titles = (parsed.series.title,)
         year = parsed.series.year or 0
+        if len(parsed.series.seasons) == 1:
+            season = parsed.series.seasons[0]
     else:
         return False
+    by_id = parsed.movie is not None and _names_the_film(parsed.movie, ctx)
     if (
-        year >= _EARLIEST_YEAR
+        year >= EARLIEST_YEAR
         and ctx.year
         and not year_fits(year, ctx.year, ctx.release_years, ctx.namesake_years)
-        and not (parsed.movie is not None and _names_the_film(parsed.movie, ctx))
+        and not by_id
     ):
         return False
-    known = {normalise(n) for n in (*ctx.names, *ctx.aliases)} - {""}
+    aliases = (a for a in ctx.aliases if by_id or not _is_anothers(a, candidate, ctx, year, season))
+    known = {normalise(n) for n in (*ctx.names, *aliases)} - {""}
     offered = {normalise(t) for t in titles} - {""}
     # A title known with its year in it ("Example Show (2019)") is named that way too.
-    if year >= _EARLIEST_YEAR:
+    if year >= EARLIEST_YEAR:
         offered |= {t + str(year) for t in offered}
     return bool(known & offered)
 
@@ -273,7 +423,9 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
             return [Refusal(RejectionKind.EXISTING_FILE, text, Reason.NOT_AN_UPGRADE)]
         own = name_key(current.release_name or "") == name_key(candidate.name)
         stopped = slot in ctx.stopped
-        better = is_upgrade(ctx.merged, current, offered, series_type=ctx.series_type)
+        better = is_upgrade(ctx.merged, current, offered, series_type=ctx.series_type) or (
+            current.doubtful and _as_good(ctx.merged, current, offered)
+        )
         if better and not stopped and not own and not _cannot_tell(candidate, ctx):
             continue
         text = "it is no better than the file already there"
@@ -282,7 +434,7 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
         elif own:
             text = "it is the release the file already there came from"
         elif better:
-            text = "it may be of another show of that name, which nothing in it would tell"
+            text = "it may be another title, which nothing in it would tell"
         elif current.score >= PREFERRED_LANGUAGE_SCORE > offered.score:
             text = "it is not in the preferred language, as the file already there is"
         elif current.language_open and offered.score < 0:
@@ -298,13 +450,37 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
     return []
 
 
+def _as_good(profile: QualityProfile, current: Standing, offered: Standing) -> bool:
+    """Whether *offered* is no step down from *current*, whose quality is known."""
+    there, new = profile.rank(current.quality), profile.rank(offered.quality)
+    if current.quality == UNKNOWN or there is None or new is None:
+        return False
+    if gives_up_language(current, offered.score):
+        return False
+    return (new, offered.score) >= (there, current.score) and offered.score >= current.score
+
+
+def in_doubt(candidate: Candidate, ctx: TitleContext) -> bool:
+    """Whether the release would take the place of a file though nothing would show it to be this
+    title's, or though that file is a person's to judge."""
+    there = [s for slot in _slots(candidate, ctx) if (s := ctx.standings.get(slot))]
+    return any(s.left_alone for s in there) or (bool(there) and _cannot_tell(candidate, ctx))
+
+
 def _cannot_tell(candidate: Candidate, ctx: TitleContext) -> bool:
-    """Whether the release may be a namesake's as well as this show's, and the length of the video
-    would not show it to be the namesake's: no file is given up for one."""
+    """Whether the release may be a namesake's as well as this title's, and the length of the video
+    would not show it to be the namesake's, or is this title's by the indexer's id alone: no file
+    is given up for one. While enough wait for a person already, a length is not waited for."""
+    if by_id_alone(candidate, ctx):
+        return True
     if ctx.show is None or not candidate.whose.among:
         return False
+    if all(ctx.in_doubt.get(s, 0) >= MOST_IN_DOUBT for s in _slots(candidate, ctx)):
+        return True
     places = [(e.season, e.number) for e in ctx.episodes if e.id in candidate.episode_ids]
-    return not length_would_tell(ctx.show, places, candidate.whose.among)
+    series = candidate.parsed.series
+    aired = series.air_date if series else None
+    return not length_would_tell(ctx.show, places, candidate.whose.among, aired)
 
 
 def _same_group(a: Standing, b: Standing) -> bool:

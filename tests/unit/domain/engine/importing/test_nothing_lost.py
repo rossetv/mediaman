@@ -24,7 +24,7 @@ from mediaman.domain.engine.importing.cleanup import INCOMING
 from mediaman.domain.engine.importing.run import Importer, is_not_placed, kept_folders
 from mediaman.domain.engine.importing.sample import NotAVideo
 from mediaman.domain.engine.importing.watcher import Watcher
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.live import actions
 from mediaman.platform.storage import TrackedFilesResult, delete_tracked_files
 
@@ -127,6 +127,7 @@ class _World:
         self.titles: list[tuple[str, int, int, str]] = []
         films = store.add_root_folder(conn, "movie", str(self.root / "movies"), self.iso())
         shows = store.add_root_folder(conn, "tv", str(self.root / "tv"), self.iso())
+        presence.note_seen(conn, run.mark_root)  # as the engine does while it runs
         # Two films whose releases go by one name, and so land in one folder.
         self.twin = rng.random() < 0.4
         for n in range(2):
@@ -438,14 +439,16 @@ class _World:
                     length = self.length(holds)
                     return {self.write(folder / "x7f3.mkv", size, holds, 30000, length=length)}
 
-                base = "Film.2020" if title == "film" else f"Show.S0{title[1]}E0{title[3]}"
-                name = f"Example.{next(_ids)}.{base}.2160p.BluRay{group}"
+                base = f"Example.Show.S0{title[1]}E0{title[3]}"
+                if title == "film":
+                    base = holds.removeprefix("film ").replace(":", "").replace(" ", ".") + ".2020"
+                name = f"{base}.2160p.BluRay.n{next(_ids)}{group}"
                 if not self.post(name, category, {holds}, fill, **kw):
                     break
                 before = self.on_disk()
                 self.poll()
                 self.check(before)
-                if self.current(kw, holds) != had:
+                if self.current(kw, holds) != had or self.persons(*self.grabs()[-1][1:]):
                     break
                 if (self.film(kw), holds) in self.in_library(before)[True] or group == "-NEWER":
                     raise _Lost(f"{holds} of a wrong runtime never arrives, {self.grabs()}")
@@ -467,13 +470,21 @@ class _World:
             self.watcher.poll()
             self.now += 50
         for grab, state_now, error in self.grabs():
-            if state_now == "imported" or is_not_placed(state_now, error):
+            if self.persons(state_now, error):
+                self.expected.pop(grab, None)
+            elif state_now == "imported" or is_not_placed(state_now, error):
                 for holds, quality in self.expected.pop(grab, {}).items():
                     if not self.better(holds, quality):
                         raise _Lost(
                             f"the whole {holds} of {grab} ({self.told[grab]}) is not imported"
                             f" ({error}) after {self.log}"
                         )
+
+    def persons(self, state_now: str, error: str | None) -> bool:
+        """Whether a download is kept in sight for a person to say which it is of two films of one
+        name and year, as the film it was for has a file."""
+        same = self.titles[0][3] == self.titles[1][3]
+        return same and is_not_placed(state_now, error) and "nothing tells it" in str(error)
 
     def grabs(self) -> list[tuple[int, str, str]]:
         return [
