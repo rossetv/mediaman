@@ -2521,5 +2521,6 @@ def test_an_unreadable_incoming_folder_never_stops_the_round_for_one_held_for_ro
     conn, lib, client, imports, make, monkeypatch
 ):
     _held_for_room(conn, lib)
+    (lib[0] / "Another Film").mkdir()  # a library with something in it is mounted
     _unplugged(monkeypatch, lib[1].parent)
     make().poll()
