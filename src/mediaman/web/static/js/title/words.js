@@ -35,6 +35,8 @@
     needs_attention: 'i-circle-exclamation', searching: 'i-magnifying-glass', stuck: 'i-magnifying-glass', given_up: 'i-magnifying-glass' };
   var SEARCHED = { searching: true, stuck: true, given_up: true };
   var HELD = { downloading: true, almost_ready: true, queued: true, waiting_for_space: true };
+  // A film not out yet that stands like this only waits for its day, whatever a search says.
+  var AWAITED = { searching: true, stuck: true, given_up: true, coming: true, queued: true };
   // Which of several seasons on their way speaks for the show.
   var ORDER = ['almost_ready', 'downloading', 'waiting_for_space', 'paused', 'queued', 'searching', 'stuck', 'given_up', 'coming', 'needs_attention'];
   var NONE_FIT = {
@@ -43,6 +45,12 @@
     room: ['There’s no room for it.', 'There’s no room for any of them.']
   };
   var MAILED = 'You’ll get an email when it’s ready.';
+  // Why a title the library holds has no Play, by what Plex answered.
+  var PLEX_SAYS = {
+    unreachable: 'Can’t reach Plex right now, so this can’t be played. Check back in a moment.',
+    not_set_up: 'Plex isn’t set up yet, so this can’t be played.',
+    gone: 'This is not in the library any more.'
+  };
 
   function D() { return window.MM.downloads; }
   function known(n) { return typeof n === 'number' && isFinite(n); }
@@ -127,7 +135,8 @@
    * for, or null. */
   function toGet(d, now) {
     if (d.kind === 'movie') {
-      return d.in_library ? null : { text: now.evicted ? 'Get it back' : 'Get this film', seasons: null };
+      var film = now.evicted ? 'Get it back' : now.airs ? 'Get it when it’s out' : 'Get this film';
+      return d.in_library ? null : { text: film, seasons: null };
     }
     var can = [];
     var out = [];
@@ -150,7 +159,10 @@
 
   W.stand = function (d, now, admin) {
     if (d.play && d.in_library) return button('play', d.play.label || 'Play', 'i-play', { href: d.play.href });
-    if (now.item) return onItsWay(now.item, now, admin);
+    if (now.item) {
+      if (d.kind === 'movie' && now.airs && AWAITED[now.item.state]) return button('way', 'Out ' + day(now.airs, true), 'i-clock');
+      return onItsWay(now.item, now, admin);
+    }
     var lead = leading(now.seasons);
     if (lead) return onItsWay(lead.part, now, admin);
     var get = toGet(d, now);
@@ -219,8 +231,11 @@
     return usual + '. ' + free + '.';
   };
 
-  function copyLine(copy, now, admin) {
+  function copyLine(d, copy, now, admin) {
     var name = copy.copy === 'better' ? 'A better copy' : 'Another copy';
+    if (d.kind !== 'movie' && known(copy.season)) {
+      name += ' of ' + nameOf(d, copy.season) + (known(copy.episode) ? ', episode ' + copy.episode : '');
+    }
     if (isStuck(copy)) return say(name + ' is stuck. ' + (admin ? whyStuck(copy) : 'An admin has to sort this one out.'), { bad: admin });
     if (SEARCHED[copy.state]) return say('Looking for ' + name.charAt(0).toLowerCase() + name.slice(1) + '.');
     return say(name + ': ' + pill(copy, now, admin).text + '.');
@@ -231,13 +246,16 @@
   function filmLine(d, now, admin, playing, size) {
     var item = now.item;
     if (playing) {
-      if (now.copy) return copyLine(now.copy, now, admin);
+      if (now.copy) return copyLine(d, now.copy, now, admin);
       // Back from an eviction, before the library gives their place to the play button.
       return d.kept_place ? say(placeKept(d.kept_place)) : null;
     }
     if (!item) {
       var gone = now.evicted;
       if (gone) return say(gone.said + (gone.kept_place ? ' ' + placeKept(gone.kept_place) : ''));
+      // Held by the library, with no Play to show: there is nothing to ask for.
+      if (d.in_library) return null;
+      if (now.airs) return withMail('Out ' + day(now.airs) + '.', mailOf(now, false));
       if (admin && size) return W.room(size) ? say(W.room(size)) : null;
       return withMail('', mailOf(now, false));
     }
@@ -246,12 +264,12 @@
         : say('An admin has to sort this one out.');
     }
     var mail = mailOf(now, true, item.mine);
+    if (item.state === 'coming' || (now.airs && AWAITED[item.state])) return withMail('It’s looked for by itself once it’s out.', mail);
     if (item.state === 'waiting_for_space') return say('It carries on by itself as soon as there is room.');
     if (item.state === 'downloading') {
       var got = item.size || {};
       return withMail(known(got.done) && known(got.total) ? D().gb(got.done).replace(' GB', '') + ' of ' + D().gb(got.total) + '.' : '', mail);
     }
-    if (item.state === 'coming') return withMail('It’s looked for by itself once it’s out.', mail);
     if (SEARCHED[item.state] && !isLooking(item)) return say(W.told(item, admin, now.outage));
     return withMail('', mail);
   }
@@ -287,6 +305,7 @@
       var far = job.part.state === 'downloading' && !now.outage ? ': ' + pill(job.part, now, admin).text.replace(' · ', ', ') : '';
       return say(name + ' is on its way' + far + '.');
     }
+    if (now.copy) return copyLine(d, now.copy, now, admin);
     if (have && fresh) {
       return say(nameOf(d, fresh.number) + ' is out, but not here yet.', { link: { act: 'get', text: 'Get it', seasons: [fresh.number] } });
     }
@@ -296,7 +315,7 @@
       if (out > 5) return say('It’s a long one, so it starts at the beginning. Get more below.');
       if (out) return say(plural(out, 'season') + ' now' + later + '. Or pick below.');
     }
-    if (!soon) return null;
+    if (!soon) return now.follows ? say('New seasons come by themselves.') : null;
     var when = soon.airs ? ' comes out on ' + day(soon.airs) + '.' : ' isn’t out yet.';
     return say(nameOf(d, soon.number) + when + (soon.asked ? ' It’s looked for by itself once it’s out.' : ''));
   }
@@ -306,6 +325,7 @@
     var playing = W.stand(d, now, admin).mode === 'play';
     var outage = now.outage;
     if (!playing) {
+      if (d.in_library && PLEX_SAYS[d.plex_error]) return say(PLEX_SAYS[d.plex_error]);
       if (now.setup) return say(now.setup);
       if (outage === 'off') {
         return admin ? say('Not here, and downloading is switched off.', { link: { act: 'settings', text: 'Turn it on' } })

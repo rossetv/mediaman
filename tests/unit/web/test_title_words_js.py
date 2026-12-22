@@ -226,3 +226,36 @@ def test_the_words_keep_to_what_an_old_tv_browser_runs() -> None:
         for new in ("=>", "const ", "let ", "`", ".includes(", ".forEach(", ".find(", "Object.")
     )
     assert "document" not in js
+
+
+def test_a_film_that_is_not_out_waits_for_its_day_and_is_never_said_to_be_searched_for() -> None:
+    assert _stand("ttl_none", airs="2027-03-14")["text"] == "Get it when it’s out"
+    assert _line("ttl_none", airs="2027-03-14", mail=None) == "Out 14 March 2027."
+    # Asked for, the list still says it is being searched for where the day is over a year off.
+    assert _stand("ttl_lost", airs="2028-05-01")["text"] == "Out 1 May 2028"
+    assert _line("ttl_lost", airs="2028-05-01", mailed=False) == (
+        "It’s looked for by itself once it’s out."
+    )
+
+
+def test_a_followed_show_says_new_seasons_come_by_themselves() -> None:
+    said = "New seasons come by themselves."
+    assert _line("ttl_here_show", follows=True) == said
+    assert _line("ttl_here_show") == ""
+
+
+def test_a_show_s_line_says_which_episode_another_copy_is_of() -> None:
+    copy_of = {**TITLES["ttl_coming"]["now"]["item"], "copy": "another", "season": 2, "episode": 3}
+    assert _line("ttl_here_show", copy=copy_of) == (
+        "Another copy of Season 2, episode 3: 34% · 12 min left."
+    )
+
+
+def test_a_title_the_library_cannot_play_says_why_and_promises_nothing() -> None:
+    d, now = _title("ttl_here")
+    lines = _ask(
+        ["line", {**d, "play": None, "plex_error": "unreachable"}, now, False],
+        ["line", {**d, "play": None}, now, False],
+    )
+    assert lines[0]["text"].startswith("Can’t reach Plex")
+    assert lines[1] is None

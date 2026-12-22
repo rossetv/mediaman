@@ -1,0 +1,145 @@
+// How the title overlay (watch/detail.js) puts js/title/ on its page: what a press sends, when the
+// title is read again, and an admin's card. It borrows the page builder of watch_detail_harness.js.
+// Usage: node title_page_harness.js <scenario>
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const { click, settle } = require('./fake_dom');
+
+const source = fs.readFileSync(path.join(__dirname, 'watch_detail_harness.js'), 'utf8')
+  .replace(/scenarios\[process\.argv\[2\]\][\s\S]*$/, 'module.exports = { load, primary, base, nowOf, onItsWay };');
+const mod = { exports: {} };
+new Function('require', 'module', '__dirname', source)(require, mod, __dirname);
+const { load, primary, base, nowOf, onItsWay } = mod.exports;
+
+const copy = (x) => JSON.parse(JSON.stringify(x));
+const season = (number, more) => Object.assign({ number, status: 'not_asked', asked: false, askable: true, refusal: null,
+  have: 0, out: 8, all: 8, stopped: 0, airs: null, evicted: null, part: null, coming: [] }, more);
+const REQUEST = (type, id) => ({ url: '/api/search/download', body: { media_type: type, tmdb_id: id, title: 'Meridian' } });
+
+function film(more) {
+  return base(Object.assign({ ref: 'tmdb-movie-77', tmdb_ref: 'tmdb-movie-77',
+    download: { answered: true, request: REQUEST('movie', 77) } }, more));
+}
+
+/* A show of *count* seasons, those of *held* here; *tracked* once the downloader follows it. */
+function show(count, held, tracked) {
+  const seasons = [];
+  for (let n = 1; n <= count; n++) {
+    seasons.push(held.includes(n) ? season(n, { status: 'held', askable: false, have: 8 }) : season(n));
+  }
+  return base({ ref: 'tmdb-tv-90', tmdb_ref: 'tmdb-tv-90', kind: 'show', title: 'Meridian',
+    seasons: seasons.map((s) => ({ number: s.number, name: 'Season ' + s.number, episode_count: 8, in_library: held.includes(s.number), selected: false })),
+    download: { answered: true, request: REQUEST('tv', 90) }, seasons_request: REQUEST('tv', 90),
+    now: nowOf({ tracked, seasons }) });
+}
+
+/* The title *data* open, *now* being what its `now` answers from then on. */
+async function opened(data, opts = {}) {
+  const state = { data, now: data.now };
+  const ref = data.ref;
+  const p = load(Object.assign({ routes: Object.assign({
+    ['/api/watch/title/' + ref]: () => Promise.resolve(copy(state.data)),
+    ['/api/watch/title/' + ref + '/now']: () => Promise.resolve(copy(state.now)),
+  }, opts.routes) }, { admin: opts.admin, posted: opts.posted }));
+  p.run();
+  p.ctx.MMWatch.detail.open(ref, { push: true });
+  await settle();
+  p.state = state;
+  return p;
+}
+
+const press = async (p, node) => { click(p.doc, node); await settle(); };
+const main = (p) => p.q('[data-ttl-act="primary"]');
+const under = (p) => p.text('[data-ttl-part="under"]');
+const posts = (p) => p.posts.map((x) => ({ url: x.url, body: x.body }));
+
+const scenarios = {
+  async askFilm() {
+    const p = await opened(film());
+    p.state.now = nowOf({ item: Object.assign(onItsWay('searching'), { group: 'way' }) });
+    const button = main(p);
+    await press(p, button);
+    return { posts: posts(p), same: main(p) === button, button: primary(p).text,
+      told: p.events.filter((e) => e.ref === 'tmdb-movie-77').map((e) => e.download_state) };
+  },
+
+  // What each press asks for of a show: all of one not followed yet, the seasons of one that is.
+  async askShow() {
+    const out = {};
+    for (const [name, held, tracked] of [['whole', [], false], ['followed', [], true]]) {
+      const p = await opened(show(3, held, tracked));
+      await press(p, main(p));
+      out[name] = p.posts[0].body;
+    }
+    const p = await opened(show(3, [1], false));
+    await press(p, p.q('#sl-2 .tl-get'));
+    out.one = p.posts[0].body;
+    return out;
+  },
+
+  // More than five seasons at once are asked about first; an admin is told what they take.
+  async askMany() {
+    const gb = 1024 ** 3;
+    const run = async (yes, admin) => {
+      const asked = [];
+      const p = await opened(show(13, [1, 2, 3, 4, 5, 6], false), { admin,
+        routes: { '/api/watch/admin/title/tmdb-tv-90/size?seasons=7,8,9,10,11,12,13': { low: 7 * gb, high: 20 * gb, free: 410 * gb } } });
+      p.ctx.UIFeedback.confirm = (q) => { asked.push(q); return Promise.resolve(yes); };
+      await press(p, p.q('.tl-rest'));
+      return { asked, sent: p.posts.length, busy: p.q('.tl-rest').getAttribute('aria-disabled') };
+    };
+    return { no: await run(false, false), yes: await run(true, true) };
+  },
+
+  async refused() {
+    const refusal = (data) => Object.assign(new Error('x'), { status: 409, data });
+    const p = await opened(film(), { posted: { '/api/search/download': refusal({ message: 'Deleted by an admin.' }) } });
+    await press(p, main(p));
+    const out = { said: under(p), retry: !!p.q('.ttl__retry'), button: primary(p).text };
+    const q = await opened(film(), { posted: { '/api/search/download': refusal({ duplicate: true }) } });
+    await press(q, main(q));
+    out.twice = { said: under(q), toasts: q.toasts.length };
+    return out;
+  },
+
+  // What `now` says has landed has the whole title read again, and the same button becomes Play.
+  async arrival() {
+    const data = film({ now: nowOf({ item: onItsWay('downloading') }) });
+    const p = await opened(data);
+    const button = main(p);
+    const before = primary(p).text;
+    p.state.now = nowOf({ library_ref: 'movie-120' });
+    p.state.data = film({ in_library: true, library_ref: 'movie-120', download: null, now: p.state.now });
+    p.routes['/api/watch/title/movie-120'] = () => Promise.resolve(copy(Object.assign({}, p.state.data, {
+      ref: 'movie-120', play: { label: 'Play', href: '/watch/play/120', progress_pct: null, minutes_left: null } })));
+    p.tick();
+    await settle();
+    return { before, after: primary(p).text, href: main(p).getAttribute('href'), same: main(p) === button };
+  },
+
+  async adminCard() {
+    const p = await opened(film(), { admin: true, routes: { '/api/watch/admin/title/tmdb-movie-77': { ok: true } } });
+    const out = { drawn: p.mounted.drawn > 0, wide: p.ttl().classList.contains('ttl--admin'),
+      beside: p.q('.ttl__main').nextElementSibling.tagName };
+    const q = await opened(film(), { admin: true });
+    out.neither = q.ttl().classList.contains('ttl--admin');
+    return out;
+  },
+
+  // A film deleted from under its page stays as the title TMDB knows, with Get.
+  async deleted() {
+    const gone = base({ ref: 'movie-120', tmdb_ref: 'tmdb-movie-77', in_library: true, library_ref: 'movie-120',
+      play: { label: 'Play', href: '/watch/play/120', progress_pct: null, minutes_left: null } });
+    const p = await opened(gone, { admin: true, routes: { '/api/watch/title/tmdb-movie-77': film() } });
+    delete p.routes['/api/watch/title/movie-120'];
+    p.ctx.MM.title.page.refresh();
+    await settle();
+    return { open: !p.ttl().hidden, hash: p.loc.hash, button: primary(p).text };
+  },
+};
+
+scenarios[process.argv[2]]().then((out) => process.stdout.write(JSON.stringify(out))).catch((err) => {
+  process.stderr.write(String((err && err.stack) || err));
+  process.exit(1);
+});

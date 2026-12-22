@@ -8,6 +8,7 @@
 .ttl__actions > .btn.ttl-round > .ico { font-size: 16px; }
 @media (max-width: 699.98px) {
   .ttl__actions:has(> .ttl-go) > .btn.ttl-go { flex: 1 1 100%; }
+  .ttl__actions:has(> .ttl-go) > .btn.ttl__trailer { flex: 1 1 0; min-width: 0; }
 }
 
 .ttl__actions > .btn.ttl-go.is-off { opacity: 1; background: var(--s3); color: var(--t2); cursor: progress; }
@@ -21,6 +22,10 @@
 .ttl-go.is-fresh { animation: ttl-go-pop var(--dur-slow) var(--ease-out); }
 @keyframes ttl-go-face { from { opacity: 0; transform: translateY(5px); } }
 @keyframes ttl-go-pop { 40% { transform: scale(1.04); } }
+
+/* The seasons' places while a title loads. */
+.sl--wait { display: flex; flex-direction: column; gap: 8px; }
+.sl--wait > .skel { height: 56px; border-radius: 14px; }
 
 /* Its room is kept, so a change of words moves nothing below. */
 .ttl__under.ttl-under { min-height: 42px; gap: 6px; }

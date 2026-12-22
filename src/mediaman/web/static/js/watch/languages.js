@@ -27,30 +27,12 @@
   function ms(n) { return reduce && reduce.matches ? Math.min(n, 150) : n; }
   function phone() { return !!(global.matchMedia && global.matchMedia('(max-width: 699.98px)').matches); }
 
-  /* What a title has, as its tracks say, short enough to read at a glance: its audio by name, its
-     subtitles by name while they are few and by their count past that. `all` names every one. A
-     track with no language code goes by the name the player gives it, where that is a language:
+  /* A track with no language code goes by the name the player gives it, where that is a language:
      not mediaman's own "Track 2", nor Plex's "Unknown", and without Plex's "(AAC Stereo)". */
-  var FEW = 3;
   function trackLang(t) {
     if (t.language) return MM.tracks.langWords(t.language);
     var label = String(t.label || '').replace(/\s*\(.*\)$/, '');
     return t.language_name || (/^(track \d+|unknown)$/i.test(label) ? '' : label);
-  }
-  function summary(state) {
-    function names(list, skip) {
-      var out = [];
-      (list || []).forEach(function (t) { var n = !t[skip] && trackLang(t); if (n && out.indexOf(n) < 0) out.push(n); });
-      return out;
-    }
-    var audio = names(state.audio_tracks, 'commentary');
-    var subs = names(state.subtitle_tracks, 'forced');
-    var named = subs.length ? andList(subs) + ' subtitles' : 'no subtitles';
-    return {
-      audio: audio.length ? andList(audio) + ' audio' : null,
-      subtitles: subs.length > FEW ? 'subtitles in ' + subs.length + ' languages' : named,
-      all: subs.length > FEW ? subs : null,
-    };
   }
 
   function fold(s) { return String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase(); }
@@ -1655,5 +1637,5 @@
     };
   }
 
-  MM.languages = { create: create, summary: summary, line: line };
+  MM.languages = { create: create, line: line };
 })(window);

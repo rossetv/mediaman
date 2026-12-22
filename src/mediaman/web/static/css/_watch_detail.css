@@ -486,9 +486,6 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 @media (hover: hover) { :is(.ttl__actions, .rec-spot__actions) > .btn.mk-title[aria-pressed="true"]:hover { background: color-mix(in srgb, var(--accent) 34%, transparent); } }
 .mk-title[aria-pressed="true"] .mk-eye { opacity: 0; transform: scale(.6); }
 .mk-title[aria-pressed="true"] .mk-check { opacity: 1; transform: none; }
-.ttl__download[aria-disabled="true"] { opacity: .55; cursor: not-allowed; }
-.ttl__download[aria-busy="true"] { cursor: progress; }
-.ttl__download .btn-spinner { margin-right: 0; }
 /* Keep is a grey button as the others are, and green once the title is kept: its see-through green
    lies on a dark floor, so the word holds over the glass on a light page. */
 .watch-btn--keep { background: color-mix(in srgb, var(--t1) 14%, transparent); color: var(--t1); min-height: 44px; padding-inline: 20px; font-size: 16px; }
@@ -508,9 +505,7 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   .ttl__like.is-twinkle > .ico { --ai-twinkle-lg: ai-twinkle-big .9s ease-in-out 1; --ai-twinkle-sm: ai-twinkle-small .9s ease-in-out 1; }
 }
 .watch-btn--keep:focus-visible,
-.ttl__actions .btn:focus-visible,
-.dl-state:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
-.dl-state:focus { outline: none; }
+.ttl__actions .btn:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
 
 .ttl__progress { display: flex; align-items: center; gap: 12px; min-height: 1lh; font-size: 13px; color: var(--t2); }
 .ttl__progress .watch-bar--banner { width: min(240px, 50%); }
@@ -519,9 +514,8 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .ttl__status { display: flex; align-items: flex-start; gap: 8px; font-size: 14px; line-height: 1.45; color: var(--t2); }
 .ttl__status > .ico { flex: none; margin-top: .225em; }
 .ttl__status:focus { outline: none; }
-.ttl__status--warn { color: var(--warning); }
 /* No word left alone on a last line. */
-.ttl__status > span, .ttl__note > span, .ttl-facts dd, .season-pick__summary, .season-pick__why { text-wrap: pretty; }
+.ttl__status > span { text-wrap: pretty; }
 .ttl__ratings { display: flex; flex-wrap: wrap; gap: 6px; }
 /* A title that turns out late to have no rating keeps the room, so that nothing moves. */
 .ttl__main > .rate[hidden] { display: flex !important; visibility: hidden; }
@@ -552,7 +546,6 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   .ttl--admin .ttl__main:has(> .rate) > :is(.ttl__actions, .ttl__under, .ttl__ratings),
   .ttl--admin .ttl__main:has(> .ttl__rate-skel) > :is(.ttl__actions, .ttl__under, .ttl__ratings) { margin-right: 0; }
   .ttl--admin .ttl__under[hidden] + .rate + :not(.ttl__ratings) { margin-top: 0; }
-  .ttl--admin .ttl__main:has(> :is(.rate, .ttl__rate-skel)) + .ttl-facts { margin-top: 90px; }
 }
 .ttl__overview { max-width: 68ch; font-size: 15px; line-height: 1.55; color: var(--t2); overflow-wrap: anywhere; }
 .ttl__credit { display: flex; gap: 10px; min-height: 1lh; font-size: 14px; color: var(--t1); }
@@ -561,49 +554,22 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .ttl__reason-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 13px; font-weight: 600; color: var(--t1); }
 .ttl__because { font-size: 13px; }
 .ttl__because b { color: var(--t1); font-weight: 600; }
-.ttl__note { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--t3); }
-.ttl__note a { position: relative; color: var(--accent); font-weight: 500; }
-.ttl__note a::after { content: ""; position: absolute; inset: -14px -6px; }
-.ttl__note-ok { color: var(--success); }
 .ttl__error { display: flex; align-items: baseline; gap: 10px; font-size: 14px; color: var(--danger-text); }
-.ttl__error[inert],
-.ttl__note[inert] { opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
+.ttl__error[inert] { opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
 .ttl__error > .ico { flex: none; }
 .ttl__error > span { min-width: 0; overflow-wrap: anywhere; }
 .ttl__retry { flex: none; min-height: 44px; padding: 0 4px; color: var(--accent); font-weight: 500; }
 .ttl__retry:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; border-radius: var(--r-xs); }
 /* Languages that could not be read: quiet words, and a Try again that keeps the line's height and,
    wrapped, starts in line with the words. */
-.lp-langs.is-failed > .lp-langs-words { color: var(--t3); }
 /* The words come from Plex after the page is drawn, and may be a few or many, so the line is the
    same height whatever they say: Languages and its button, then the words in two lines, cut short
    past that (the chooser names every one). Nothing under it moves when they come. */
-.ttl__main > .ttl__credit.lp-langs:not([hidden]) {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline;
-  row-gap: 10px; max-width: 68ch;
-}
-.lp-langs > .ttl__credit-label { grid-area: 1 / 1; }
-.lp-langs > .lp-langs-add, .lp-langs > .lp-langs-again { grid-area: 1 / 2; }
 /* Wider, where the line stops short of the page's edge, its button follows the label as a
    director's name does, rather than standing alone at an edge nothing else shares. */
-@media (min-width: 700px) {
-  .ttl__main > .ttl__credit.lp-langs:not([hidden]) { grid-template-columns: auto minmax(0, 1fr); }
-  .lp-langs > .lp-langs-add, .lp-langs > .lp-langs-again { justify-self: start; margin-inline-start: -4px; }
-}
-.lp-langs > .lp-langs-words {
-  grid-area: 2 / 1 / 3 / 3; display: -webkit-box; height: 2lh; overflow: hidden;
-  -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
-}
 /* While Plex is asked: a bar about as long as the usual words, and Add a language's place kept. */
-.lp-langs-skel { width: 16em; max-width: 100%; margin-block: calc((1lh - 12px) / 2); }
-.lp-langs.is-reading > .lp-langs-add { visibility: hidden; }
-.lp-langs-again { margin: -12px -4px; }
 /* Their 44px boxes reach 12px into the lines around them, so the ring is drawn round the words
    alone and, wrapped, keeps clear of the line above. */
-.ttl__credit.lp-langs { row-gap: 10px; }
-.lp-langs-add, .lp-langs-again { position: relative; }
-.lp-langs-add:focus-visible, .lp-langs-again:focus-visible { outline: none; }
-.lp-langs-add:focus-visible::after, .lp-langs-again:focus-visible::after { content: ""; position: absolute; inset: 6px -2px; border: 2px solid var(--g-focus); border-radius: var(--r-xs); pointer-events: none; }
 .ttl__sec-title { font-size: 19px; font-weight: 600; margin-bottom: 14px; }
 .ttl__sec-title:focus { outline: none; }
 .ttl__sec-skel { width: 80px; height: 18px; margin-bottom: 16px; }
@@ -623,22 +589,14 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   .ttl__actions.has-play-on > :nth-last-child(1 of :not(.mk-title)):nth-child(even of :not(.mk-title)):not(:nth-child(2)) { grid-column: 1 / -1; }
   /* A download's state has a row of its own, so that it stays on one line; the rest pair under it.
      So has its place while it is asked whether the title is out, so the rest stay put when it comes. */
-  .ttl__actions > :is(.dl-state, .ttl__asking, .dl-progress):first-child { grid-column: 1 / -1; }
-  .ttl__actions:has(> :is(.dl-state, .ttl__asking, .dl-progress):first-child) > :nth-last-child(1 of :not(.mk-title)):nth-child(odd of :not(.mk-title)):not(:first-child) { grid-column: auto; }
-  .ttl__actions:has(> :is(.dl-state, .ttl__asking, .dl-progress):first-child) > :nth-last-child(1 of :not(.mk-title)):nth-child(even of :not(.mk-title)) { grid-column: 1 / -1; }
   /* It reaches over the mark's column too, so its ends are the ends of the row under it. */
-  .ttl__actions:has(> .mk-title) > :is(.dl-state, .ttl__asking, .dl-progress):first-child { margin-right: -54px; }
   /* The mark at the end of the first row of two, beside the button before it; with only Play and
      Play on a TV before it, in the second cell; under a download's state, on the row after it. */
   .ttl__actions:has(> .mk-title) { position: relative; max-width: 534px; padding-right: 54px; }
   .ttl__actions > .mk-title { position: absolute; top: 0; right: 0; }
   .ttl__actions > .mk-title:last-child:nth-child(2 of :not(.ttl__play-on)) { right: auto; left: calc(50% - 22px); }
-  .ttl__actions:has(> :is(.dl-state, .ttl__asking):first-child) > .mk-title { top: 54px; }
   /* Under a download's pill and its figures: 44 + 6 + 18, and the row's gap. */
-  .ttl__actions:has(> .dl-progress:first-child) > .mk-title { top: 78px; }
   /* With no row after it, the mark stands beside the state on its own row, not over what is under. */
-  .ttl__actions:has(> :is(.dl-state, .ttl__asking, .dl-progress):first-child + .mk-title:last-child) > :first-child { margin-right: 0; }
-  .ttl__actions:has(> :is(.dl-state, .ttl__asking, .dl-progress):first-child + .mk-title:last-child) > .mk-title { top: 0; right: 0; left: auto; }
 }
 
 /* The rest of the line is held for those still to come, so it keeps its height when they do or do not. */
@@ -654,109 +612,26 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .ttl-rating--meta { background-color: var(--rgba-success-bg); color: var(--success); }
 
 /* Download states take the primary button's place at its size. */
-.dl-state { display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 44px; padding: 0 22px; border-radius: var(--r-pill); font-size: 16px; font-weight: 600; cursor: default; }
-.dl-state .btn-spinner { margin-right: 0; }
-.dl-state--queued { background: var(--rgba-warning-bg); color: var(--warning); }
-.dl-state--downloading { background: var(--rgba-accent-bg); color: var(--accent); font-variant-numeric: tabular-nums; }
-.dl-state--done { background: var(--rgba-success-bg); color: var(--success); }
-.dl-state--none { border: 1px solid var(--hair-strong); color: var(--t2); }
-.dl-state:not(.dl-state--none) { background-image: var(--g-chip-floor); }
-.dl-progress { display: flex; flex-direction: column; gap: 8px; width: min(380px, 100%); }
 /* On a title the progress fills the pill itself, its figures under it, the block as wide as the row. */
-.ttl__actions > .dl-progress { gap: 6px; width: auto; min-width: 0; }
-.ttl__actions > .dl-progress > .dl-progress__line { height: 18px; min-height: 0; line-height: 18px; }
-.dl-state--downloading { position: relative; isolation: isolate; overflow: hidden; }
-.dl-state__fill { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; border: 0; border-radius: inherit; background: transparent; -webkit-appearance: none; appearance: none; }
-.dl-state__fill::-webkit-progress-bar { background: transparent; }
-.dl-state__fill::-webkit-progress-value { background: var(--rgba-accent-bg-hover); }
-.dl-state__fill::-moz-progress-bar { background: var(--rgba-accent-bg-hover); }
-.dl-progress .watch-bar--banner { width: 100%; }
-.dl-progress .watch-bar--banner::-webkit-progress-value { background: var(--accent); }
-.dl-progress .watch-bar--banner::-moz-progress-bar { background: var(--accent); }
-.dl-progress__line { display: flex; justify-content: space-between; gap: 12px; min-height: 1lh; font-size: 13px; color: var(--t3); font-variant-numeric: tabular-nums; }
 
 /* ── A show's seasons ── */
-
-.season-pick { display: flex; flex-direction: column; gap: 10px; }
 .season-pick__head { display: flex; align-items: baseline; gap: 14px; min-height: 32px; }
 .season-pick__head > .ttl__sec-title { margin: 0 auto 0 0; }
 .season-pick__all { position: relative; color: var(--accent); font-size: 13px; font-weight: 500; }
 .season-pick__all::after { content: ""; position: absolute; inset: -14px -8px; }
-.season-pick__clear { color: var(--t3); }
 /* Lit only while it has something to do. */
 .season-pick__all[aria-disabled="true"] { color: var(--t3); opacity: .6; cursor: default; }
 .season-pick__all:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 4px; border-radius: var(--r-xs); }
-.season-pick__list { display: grid; grid-template-columns: repeat(auto-fill, minmax(188px, 1fr)); gap: 8px; }
-.season-pick__foot { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 20px; font-size: 13px; }
-.season-pick__words { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-.season-pick__summary { min-height: 1lh; font-size: 13px; color: var(--t3); }
-.season-pick__why { max-width: 68ch; font-size: 13px; color: var(--t2); }
 /* One width in every state, Queued and Downloading's included, so its left edge never moves. */
-.season-pick__go { min-height: 44px; height: 44px; min-width: 228px; }
-.season-pick__go[aria-disabled="true"] { opacity: .5; cursor: default; }
 /* Seasons brought back: the button says their way back, in the colours of a download's state,
    and fills as they come in. It keeps room for its widest words, so it never twitches. */
-.season-pick__go:is(.is-queued, .is-downloading) { position: relative; isolation: isolate; overflow: hidden; min-width: 228px; border-color: transparent; font-variant-numeric: tabular-nums; opacity: 1; }
-.season-pick__go.is-queued { background-color: var(--rgba-warning-bg); color: var(--warning); }
-.season-pick__go.is-downloading { background-color: var(--rgba-accent-bg); color: var(--accent); }
-.season-pick__fill { position: absolute; inset: 0; z-index: -1; background: var(--rgba-accent-bg-hover); transform: scaleX(var(--got, 0)); transform-origin: 0 50%; }
-@media (prefers-reduced-motion: no-preference) {
-  .season-pick__go { transition: var(--btn-moves), background-color var(--dur) var(--ease-out), color var(--dur) var(--ease-out); }
-  .season-pick__fill { transition: transform var(--dur-slow) var(--ease-out); }
-}
-.season-pick.has-ask .season-pick__foot { min-height: 44px; }
-.season-pick__out:empty { display: none; }
 /* To its own opacity, which is less while nothing is picked. */
-.season-pick__go.fade-in { animation-name: season-go-in; }
 @keyframes season-go-in { from { opacity: 0; transform: translateY(4px); } }
 /* Once what is below has made room for them. */
-.season-pick__why.fade-in,
-.season-pick__out > .fade-in { animation-delay: var(--dur); animation-fill-mode: backwards; }
 /* In its place at once, the room it takes opening below as it comes: never a blank line meanwhile. */
 .ttl__under > .fade-in { animation-duration: var(--dur-fast); }
 /* A line that opens room waits for what is below to move out of its way (watch/detail.js). */
-.ttl__under > .fade-in.is-after-room { animation-delay: var(--dur-fast); animation-fill-mode: backwards; }
-.season-pick__out > p,
 .ttl__under > .ttl__error { scroll-margin: 80px 0 16px; }
-.season-pick__summary strong { color: var(--t1); font-weight: 500; }
-.season-chip {
-  display: grid;
-  grid-template-columns: 18px minmax(0, 1fr);
-  column-gap: 12px;
-  row-gap: 1px;
-  align-items: center;
-  align-content: center;
-  min-width: 0;
-  min-height: 56px;
-  padding: 8px 14px;
-  border: 1px solid transparent;
-  border-radius: var(--r-md);
-  text-align: left;
-  background: var(--s3);
-  color: var(--t1);
-  font-size: 14px;
-  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
-}
-.season-chip__skel { width: auto; height: 56px; border-radius: var(--r-md); }
-@media (hover: hover) { .season-chip:hover { background: var(--s4); } }
-.season-chip:active { transform: scale(.98); }
-.season-chip:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
-.season-chip__box { grid-row: span 2; display: grid; place-items: center; width: 18px; height: 18px; border: 1.5px solid var(--t3); border-radius: var(--r-xxs); font-size: 10px; color: transparent; transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
-.season-chip__name { min-width: 0; overflow-wrap: anywhere; text-align: left; }
-.season-chip__sub { min-height: 1lh; overflow-wrap: anywhere; font-size: 12px; color: var(--t3); }
-.season-chip[aria-checked="true"] { background: var(--rgba-accent-bg); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
-.season-chip[aria-checked="true"] .season-chip__box { background: var(--accent); border-color: var(--accent); color: var(--color-on-accent); }
-.season-chip[aria-disabled="true"] { background: transparent; border-color: var(--hair-strong); color: var(--t2); cursor: default; transform: none; }
-.season-chip[aria-disabled="true"] .season-chip__box { background: transparent; border-color: transparent; color: transparent; font-size: 14px; }
-.season-chip[aria-disabled="true"][data-state="none"][data-icon="i-check"] { grid-template-columns: minmax(0, 1fr); }
-.season-chip[aria-disabled="true"][data-state="none"][data-icon="i-check"] .season-chip__box { display: none; }
-.season-chip[data-state="held"] .season-chip__box { background: var(--success); border-color: var(--success); color: var(--bg); font-size: 10px; }
-.season-chip[data-state="coming"] .season-chip__box { color: var(--accent); }
-.season-chip[data-state="queued"] .season-chip__box { color: var(--warning); }
-.season-chip[data-icon="i-lock"] .season-chip__box { color: var(--t3); }
-.season-chip[data-state="queued"] .season-chip__sub { color: var(--warning); }
-.season-chip.is-filling { background: linear-gradient(90deg, var(--rgba-accent-bg) calc(var(--got, 0) * 100%), transparent 0); }
-.season-chip.is-filling .season-chip__sub { color: var(--accent); font-variant-numeric: tabular-nums; }
 
 /* Share link shown to copy by hand when the clipboard is refused. */
 .ttl-share { display: flex; flex-direction: column; gap: 6px; max-width: 520px; }
@@ -768,62 +643,14 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 }
 
 /* ── Admin facts (admins only) ── */
-
-.ttl-facts { align-self: start; display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; background: var(--s2); border: 1px solid var(--hair); border-radius: var(--r-lg); }
-.ttl-facts__eyebrow { display: flex; align-items: center; gap: 7px; font-size: 11px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--t3); }
 /* The labels' column is as wide as the longest of them, which are the same before and after the
    facts come; on the narrowest phones it is set, and they wrap. */
-.ttl-facts__list { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 9px 12px; font-size: 14px; }
-.ttl-facts__list dt { color: var(--t3); text-wrap: balance; }
-@media (min-width: 360px) {
-  .ttl-facts__list { grid-template-columns: max-content minmax(0, 1fr); }
-  .ttl-facts__list dt { white-space: nowrap; }
-}
-.ttl-facts__list dd { text-align: right; color: var(--t1); font-variant-numeric: tabular-nums; }
-.ttl-facts__sub { display: block; font-size: 12px; color: var(--t3); }
-.ttl-facts .is-danger { color: var(--danger-text); }
-.ttl-facts .is-success { color: var(--success); }
-.ttl-facts .is-warning { color: var(--warning); }
-.ttl-facts .is-pending { display: flex; flex-direction: column; align-items: flex-end; min-height: 1lh; }
-.ttl-facts .skel { background: var(--s4); }
-.ttl-facts__skel { width: 72px; height: .8em; margin-block: calc((1lh - .8em) / 2); }
-.ttl-facts__foot > .skel--pill { width: 100%; height: 44px; }
-.ttl-facts__error { flex-wrap: wrap; font-size: 13px; }
-.ttl-facts__foot { position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; padding-top: 12px; border-top: 1px solid var(--hair); }
-.ttl-facts__btn { min-height: 44px; font-size: 14px; padding-inline: 12px; }
-.ttl-facts__btn:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
-.ttl-facts__keep { display: grid; }
 /* Over the facts, as wide as they are, so that none of them shows half covered beside it: two to a
    row, so that it stays in the panel, and under the buttons where the facts are too short even so.
    Remove keep, apart, across its row. A step
    lighter than the panel and solid: on the sheet's glass no second layer, and none of the sheet's
    words through it. */
-.ttl-facts__menu {
-  position: absolute;
-  bottom: calc(100% + 8px);
-  left: -4px;
-  right: -4px;
-  z-index: 5;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 2px;
-  padding: 6px;
-  background: var(--g-tip);
-  border: 1px solid var(--g-edge);
-  border-top-color: var(--g-lit);
-  border-radius: var(--r-md);
-  box-shadow: var(--g-inset), var(--g-shadow);
-  opacity: 0;
-  transform: translateY(6px) scale(.98);
-  transform-origin: 25% 100%;
-  transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
-}
-.ttl-facts__menu > .watch-keep-menu__item:last-child:nth-child(odd) { grid-column: 1 / -1; }
-.ttl-facts__menu.is-below { top: calc(100% + 8px); bottom: auto; transform: translateY(-6px) scale(.98); transform-origin: 25% 0; }
-.ttl-facts__menu.is-open { opacity: 1; transform: none; }
 /* A light step over the menu, pressed too: a quiet or a red word on it still holds over a white page. */
-.ttl-facts__menu .watch-keep-menu__item:is(:focus-visible, :active) { background: var(--s2); }
-@media (hover: hover) { .ttl-facts__menu .watch-keep-menu__item:hover { background: var(--s2); } }
 
 /* ── Episodes ── */
 
@@ -1002,13 +829,9 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .mk-season__off { animation: fade-in 200ms var(--ease-out); }
 /* Its tip stands beside it on its own line: above, it would cover the end of the seasons' row. */
 .mk-season .mk-tip { right: calc(100% + 8px); bottom: auto; top: 50%; translate: 0 -50%; transform: translateX(4px); }
-.ttl__season-more { position: relative; font-size: 13px; font-weight: 500; color: var(--accent); white-space: nowrap; }
-.ttl__season-more::after { content: ""; position: absolute; inset: -12px; }
-.ttl__season-more:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; border-radius: var(--r-xs); }
 .ttl__season-facts { font-size: 13px; color: var(--t3); }
 .ttl__season-text { margin-top: 4px; font-size: 15px; color: var(--t2); overflow-wrap: anywhere; }
 .ttl__season.is-gone { position: absolute; inset-inline: -12px; bottom: 0; overflow: hidden; padding-inline: 12px; pointer-events: none; }
-.ttl__seasonsec { position: relative; }
 @keyframes ttl-ep-in { from { opacity: 0; transform: translateY(8px); } }
 /* A season that takes another's place comes once that one has gone (--ttl-after, watch/detail.js),
    so the two lists are never seen over each other. */
@@ -1023,35 +846,19 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .ttl__season.is-arriving .watch-eprow:nth-child(6) { animation-delay: calc(var(--ttl-after, 0s) + 125ms); }
 .ttl__season.is-arriving .watch-eprow:nth-child(7) { animation-delay: calc(var(--ttl-after, 0s) + 150ms); }
 /* Rows still to come, in place of the season's, but only when the wait is long enough to notice. */
-.ttl__season.is-waiting > :not(.ttl__season-wait) { opacity: 0; transition: opacity var(--dur) var(--ease-out) .3s; }
-.ttl__season-wait { position: absolute; overflow: hidden; animation: fade-in var(--dur) var(--ease-out) .3s backwards; pointer-events: none; }
 /* Each over what it stands in for. */
-.ttl__season > .ttl-aboutskel { grid-area: 1 / 1; inset: 0; padding-top: 4px; }
 .ttl__season > .ttl-epskels { grid-area: 3 / 1; inset: 0 -12px; padding-inline: 12px; }
 .ttl__season.is-gone > .ttl-epskels { inset-inline: 0; }
 .ttl-epskels { display: flex; flex-direction: column; gap: 4px; }
 .ttl-epskel { display: grid; flex: none; grid-template-columns: 184px minmax(0, 1fr); align-items: center; gap: 18px; padding: 10px 0 10px 42px; }
 .ttl-epskel > .ttl-epskel__thumb { width: auto; height: auto; aspect-ratio: 16 / 9; border-radius: var(--r-sm); }
 /* The seasons stand on one line that scrolls to the sheet's edges, as the rows do to the screen's. */
-.ttl-seasons { --pad: 32px; margin: 0 calc(-1 * var(--pad)) 8px; }
 .ttl .watch-seasons { flex-wrap: nowrap; margin: 0; padding-block: 6px; }
 /* Where there are more seasons the line fades out at its edge, so that a season cut there says
    so; with a mouse, the half under the arrow is clear, so that no season stands under it. */
-.ttl-seasons { --ttl-fade: 48px; --ttl-clear: 0; }
-@media (hover: hover) and (pointer: fine) { .ttl-seasons { --ttl-fade: 80px; --ttl-clear: .5; } }
-.ttl-seasons.has-prev > .watch-row__scroll { --watch-fade-l: var(--ttl-fade); }
-.ttl-seasons.has-next > .watch-row__scroll { --watch-fade-r: var(--ttl-fade); }
-.ttl-seasons > .watch-row__scroll {
-  --ttl-line-cut: linear-gradient(90deg, transparent calc(var(--watch-fade-l) * var(--ttl-clear)), #000 var(--watch-fade-l), #000 calc(100% - var(--watch-fade-r)), transparent calc(100% - var(--watch-fade-r) * var(--ttl-clear)));
-  -webkit-mask-image: var(--ttl-line-cut);
-  mask-image: var(--ttl-line-cut);
-}
 /* The words change as their ground is half way, so that they never stand on their own colour. */
 .ttl .watch-pill { flex: none; scroll-snap-align: start; white-space: nowrap; transition: background-color var(--dur-fast) linear, color 0s calc(var(--dur-fast) / 2), transform var(--dur-fast) var(--ease-out); }
 /* In the sheet's own edge, so that they never stand on a season. */
-.ttl-seasons > .watch-row__arrow { top: 12px; width: 32px; height: 32px; font-size: 13px; }
-.ttl-seasons > .watch-row__arrow--prev { left: 2px; }
-.ttl-seasons > .watch-row__arrow--next { right: 2px; }
 .ttl__sec-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 12px; }
 .ttl__sec-head > .ttl__sec-title { margin: 0 auto 0 0; }
 .ttl__error + .watch-episodes { margin-top: 10px; }
@@ -1124,10 +931,8 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   /* Play across the sheet, sharing its row with Play on alone; the rest two to a row, an odd one
      out, or one too wide for half the row, across it. */
   .ttl__actions > .btn,
-  .ttl__actions > .dl-state,
   .ttl__actions > .skel--pill { flex: 1 1 calc(50% - 5px); min-width: max-content; padding-inline: 10px; font-size: 15px; }
   .ttl__actions > :first-child { flex-basis: 100%; }
-  .ttl__actions > .dl-progress > .dl-state { padding-inline: 10px; font-size: 15px; }
   .ttl .watch-ep { --ep-thumb: 116px; --ep-num: 20px; --ep-gap: 12px; --ep-pad: 8px; }
   .ttl .watch-ep__text { gap: 3px 8px; }
   /* Over the title, which has little width beside the picture. */
@@ -1140,22 +945,9 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   .ttl .watch-ep.is-long > .watch-ep__about { margin-bottom: 24px; }
   .ttl .watch-ep__play { width: 34px; height: 34px; }
   .ttl-epskel { grid-template-columns: 116px minmax(0, 1fr); gap: 12px; padding-left: 32px; }
-  .ttl-seasons { --pad: 20px; }
   .ttl__season.is-gone,
   .ttl__season > .ttl-epskels { inset-inline: -8px; padding-inline: 8px; }
-  .season-pick__list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .season-chip { column-gap: 10px; padding: 8px 12px; }
-  .has-wait .season-chip__sub { min-height: 2lh; }
   /* The note under the button, which it never moves. */
-  .season-pick__words { display: contents; }
-  .season-pick__summary { flex: 1 0 100%; }
-  .season-pick__why { order: 1; flex: 1 0 100%; }
-  .season-pick__go { width: 100%; }
-  .season-pick.has-ask .season-pick__foot { min-height: calc(54px + 1lh); align-content: start; }
-}
-
-@media (max-width: 379.98px) {
-  .has-ask .season-pick__summary { min-height: 2lh; }
 }
 
 /* A phone held sideways: the sheet takes the whole height. */
@@ -1202,18 +994,6 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   .ttl__player { background: Canvas; }
   .ttl__wait { background: Canvas; }
   .ttl__wait .btn-spinner { forced-color-adjust: none; border-color: GrayText; border-top-color: CanvasText; }
-  .season-chip[aria-checked="true"] { border-color: Highlight; }
-  .season-chip[aria-checked="true"] .season-chip__box { forced-color-adjust: none; background: Highlight; border-color: Highlight; color: HighlightText; }
-  .season-chip[aria-disabled="true"] { border-style: dashed; }
-  .season-chip[aria-disabled="true"] .season-chip__box { forced-color-adjust: none; background: Canvas; border-color: transparent; color: CanvasText; }
-  .season-pick__go[aria-disabled="true"] { opacity: 1; border-style: dashed; }
-  .season-chip[data-state="none"]:not([data-icon="i-lock"]):not([aria-checked="true"]) .ico,
-  .season-chip[data-state="pick"]:not([aria-checked="true"]) .ico { visibility: hidden; }
-  .dl-progress .watch-bar--banner::-webkit-progress-value { background: Highlight; }
-  .dl-progress .watch-bar--banner::-moz-progress-bar { background: Highlight; }
-  .dl-state__fill::-webkit-progress-value { background: Highlight; }
-  .dl-state__fill::-moz-progress-bar { background: Highlight; }
-  .dl-state--downloading { border: 1px solid CanvasText; }
 }
 
 /* Reduced motion: the overlay still fades in and out, without moving. */
@@ -1224,8 +1004,6 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   .ttl.is-leaving + .ttl__dim { animation: ttl-fade-out var(--dur) linear both !important; }
   .ttl__sheet,
   .ttl__dim { transition: opacity var(--dur) linear !important; }
-  .season-pick__why.fade-in,
-  .season-pick__out > .fade-in { animation-delay: 0s; }
   .ttl__under > .fade-in { animation: none; }
   /* Nothing is drawn at its start for even a frame: what comes, comes. */
   .ttl .fade-in,
@@ -1235,8 +1013,7 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   .ttl .watch-ep__play { transform: none; }
   .ttl__season.is-arriving > *,
   .ttl__season.is-arriving .watch-eprow { animation: none !important; }
-  .ttl.is-aside .ttl__sheet,
-  .ttl-facts__menu { transform: none; }
+  .ttl.is-aside .ttl__sheet { transform: none; }
   /* A mark changes state, and nothing draws, pops or slides. */
   .mk,
   .mk * { transition: none !important; animation: none !important; }

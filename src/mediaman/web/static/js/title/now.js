@@ -4,10 +4,11 @@
  * is when the whole title is worth reading again. It answers:
  *
  *   get()      the latest
- *   set(now)   replaces it, from a title read again or a press drawn before it is answered
+ *   set(now)   takes the one a title read again came with, unless a press is out, and answers
+ *              the one that holds
  *   press()    a press is being sent: nothing asked before it counts. Call what this returns
- *              once the press is answered, and it reads again.
- *   again()    reads at once, and gives a downloader still starting its tries again
+ *              once the press is answered, and it reads again, giving a downloader still
+ *              starting its tries again.
  *   stop()     the title is closed
  */
 (function () {
@@ -106,9 +107,12 @@
     return {
       get: function () { return now; },
       set: function (next) {
-        turn++;
-        now = next;
-        wait(pace());
+        if (!presses) {
+          turn++;
+          now = next;
+          wait(pace());
+        }
+        return now;
       },
       press: function () {
         turn++;
@@ -117,12 +121,9 @@
         return function () {
           if (--presses) return;
           pressedAt = Date.now();
+          starts = 0;
           read();
         };
-      },
-      again: function () {
-        starts = 0;
-        read();
       },
       stop: function () {
         stopped = true;
