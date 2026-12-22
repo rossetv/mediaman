@@ -1,0 +1,1787 @@
+{
+ "state": {
+  "nobody": {
+   "ok": true,
+   "has_users": false,
+   "refused": null,
+   "cookie_kept": true,
+   "admin": false
+  },
+  "cookie_dropped": {
+   "ok": true,
+   "has_users": false,
+   "refused": null,
+   "cookie_kept": false,
+   "admin": false
+  },
+  "refused_closed": {
+   "ok": true,
+   "has_users": false,
+   "refused": "closed",
+   "cookie_kept": true,
+   "admin": false
+  },
+  "refused_away": {
+   "ok": true,
+   "has_users": false,
+   "refused": "away",
+   "cookie_kept": true,
+   "admin": false
+  },
+  "refused_spent": {
+   "ok": true,
+   "has_users": false,
+   "refused": "spent",
+   "cookie_kept": true,
+   "admin": false
+  },
+  "refused_host": {
+   "ok": false,
+   "error": "host",
+   "message": "Open mediaman by its IP address to set it up, or add the name you use to MEDIAMAN_ALLOWED_HOSTS and restart it."
+  },
+  "account_exists": {
+   "ok": true,
+   "has_users": true,
+   "refused": "taken",
+   "cookie_kept": true,
+   "admin": false
+  },
+  "nothing_connected": {
+   "ok": true,
+   "has_users": true,
+   "refused": "taken",
+   "cookie_kept": true,
+   "admin": true,
+   "user": "morgan",
+   "mode": "on",
+   "finished": false,
+   "progress": {
+    "finished": false,
+    "missing": [
+     "indexer",
+     "client",
+     "tmdb"
+    ]
+   },
+   "plex": {
+    "state": "none",
+    "url": null
+   },
+   "tmdb": false,
+   "library": {
+    "state": "ask",
+    "open": true,
+    "apps": [],
+    "came": 0,
+    "read": true
+   },
+   "kinds": [],
+   "first": null,
+   "old": null,
+   "email": null,
+   "address": null,
+   "delete": {
+    "state": "none",
+    "line": null
+   },
+   "hidden": []
+  },
+  "plex_no_libraries": {
+   "ok": true,
+   "has_users": true,
+   "refused": "taken",
+   "cookie_kept": true,
+   "admin": true,
+   "user": "morgan",
+   "mode": "on",
+   "finished": false,
+   "progress": {
+    "finished": false,
+    "missing": [
+     "indexer",
+     "client",
+     "tmdb"
+    ]
+   },
+   "plex": {
+    "state": "no_libraries",
+    "url": "http://192.168.1.20:32400"
+   },
+   "tmdb": false,
+   "library": {
+    "state": "ask",
+    "open": true,
+    "apps": [],
+    "came": 0,
+    "read": true
+   },
+   "kinds": [],
+   "first": null,
+   "old": null,
+   "email": null,
+   "address": null,
+   "delete": {
+    "state": "none",
+    "line": null
+   },
+   "hidden": []
+  },
+  "plex_no_folders": {
+   "ok": true,
+   "has_users": true,
+   "refused": "taken",
+   "cookie_kept": true,
+   "admin": true,
+   "user": "morgan",
+   "mode": "on",
+   "finished": false,
+   "progress": {
+    "finished": false,
+    "missing": [
+     "indexer",
+     "client",
+     "tmdb"
+    ]
+   },
+   "plex": {
+    "state": "no_folders",
+    "url": "http://192.168.1.20:32400"
+   },
+   "tmdb": false,
+   "library": {
+    "state": "ask",
+    "open": true,
+    "apps": [],
+    "came": 0,
+    "read": true
+   },
+   "kinds": [],
+   "first": null,
+   "old": null,
+   "email": null,
+   "address": null,
+   "delete": {
+    "state": "none",
+    "line": null
+   },
+   "hidden": []
+  },
+  "plex_connected": {
+   "ok": true,
+   "has_users": true,
+   "refused": "taken",
+   "cookie_kept": true,
+   "admin": true,
+   "user": "morgan",
+   "mode": "on",
+   "finished": false,
+   "progress": {
+    "finished": false,
+    "missing": [
+     "indexer",
+     "client",
+     "tmdb"
+    ]
+   },
+   "plex": {
+    "state": "ok",
+    "url": "http://192.168.1.20:32400"
+   },
+   "tmdb": false,
+   "library": {
+    "state": "ask",
+    "open": true,
+    "apps": [],
+    "came": 0,
+    "read": true
+   },
+   "kinds": [
+    "movie",
+    "tv"
+   ],
+   "first": null,
+   "old": null,
+   "email": null,
+   "address": null,
+   "delete": {
+    "state": "none",
+    "line": "MEDIAMAN_DELETE_ROOTS: /media/films:/media/telly"
+   },
+   "hidden": []
+  },
+  "tmdb_connected": {
+   "ok": true,
+   "has_users": true,
+   "refused": "taken",
+   "cookie_kept": true,
+   "admin": true,
+   "user": "morgan",
+   "mode": "on",
+   "finished": false,
+   "progress": {
+    "finished": false,
+    "missing": [
+     "indexer",
+     "client"
+    ]
+   },
+   "plex": {
+    "state": "ok",
+    "url": "http://192.168.1.20:32400"
+   },
+   "tmdb": true,
+   "library": {
+    "state": "ask",
+    "open": true,
+    "apps": [],
+    "came": 0,
+    "read": true
+   },
+   "kinds": [
+    "movie",
+    "tv"
+   ],
+   "first": null,
+   "old": null,
+   "email": null,
+   "address": null,
+   "delete": {
+    "state": "none",
+    "line": "MEDIAMAN_DELETE_ROOTS: /media/films:/media/telly"
+   },
+   "hidden": []
+  },
+  "library_old_apps_saved": {
+   "ok": true,
+   "has_users": true,
+   "refused": "taken",
+   "cookie_kept": true,
+   "admin": true,
+   "user": "morgan",
+   "mode": "on",
+   "finished": false,
+   "progress": {
+    "finished": false,
+    "missing": [
+     "indexer",
+     "client"
+    ]
+   },
+   "plex": {
+    "state": "ok",
+    "url": "http://192.168.1.20:32400"
+   },
+   "tmdb": true,
+   "library": {
+    "state": "ask",
+    "open": true,
+    "apps": [],
+    "came": 0,
+    "read": true
+   },
+   "kinds": [
+    "movie",
+    "tv"
+   ],
+   "first": null,
+   "old": {
+    "state": "in",
+    "apps": [
+     "sonarr",
+     "radarr"
+    ],
+    "title": null
+   },
+   "email": null,
+   "address": null,
+   "delete": {
+    "state": "none",
+    "line": "MEDIAMAN_DELETE_ROOTS: /media/films:/media/telly"
+   },
+   "hidden": []
+  },
+  "library_partly": {
+   "ok": true,
+   "has_users": true,
+   "refused": "taken",
+   "cookie_kept": true,
+   "admin": true,
+   "user": "morgan",
+   "mode": "on",
+   "finished": false,
+   "progress": {
+    "finished": false,
+    "missing": [
+     "indexer",
+     "client"
+    ]
+   },
+   "plex": {
+    "state": "ok",
+    "url": "http://192.168.1.20:32400"
+   },
+   "tmdb": true,
+   "library": {
+    "state": "partly",
+    "open": true,
+    "apps": [],
+    "came": 412,
+    "read": true
+   },
+   "kinds": [
+    "movie",
+    "tv"
+   ],
+   "first": null,
+   "old": null,
+   "email": null,
+   "address": null,
+   "delete": {
+    "state": "none",
+    "line": "MEDIAMAN_DELETE_ROOTS: /media/films:/media/telly"
+   },
+   "hidden": []
+  },
+  "library_moved": {
+   "ok": true,
+   "has_users": true,
+   "refused": "taken",
+   "cookie_kept": true,
+   "admin": true,
+   "user": "morgan",
+   "mode": "on",
+   "finished": false,
+   "progress": {
+    "finished": false,
+    "missing": [
+     "indexer",
+     "client"
+    ]
+   },
+   "plex": {
+    "state": "ok",
+    "url": "http://192.168.1.20:32400"
+   },
+   "tmdb": true,
+   "library": {
+    "state": "arr",
+    "open": true,
+    "apps": [
+     "sonarr",
+     "radarr"
+    ],
+    "came": 1326,
+    "read": true
+   },
+   "kinds": [
+    "movie",
+    "tv"
+   ],
+   "first": null,
+   "old": null,
+   "email": null,
+   "address": null,
+   "delete": {
+    "state": "none",
+    "line": "MEDIAMAN_DELETE_ROOTS: /media/films:/media/telly"
+   },
+   "hidden": []
+  },
+  "library_one_app": {
+   "ok": true,
+   "has_users": true,
+   "refused": "taken",
+   "cookie_kept": true,
+   "admin": true,
+   "user": "morgan",
+   "mode": "on",
+   "finished": false,
+   "progress": {
+    "finished": false,
+    "missing": [
+     "indexer",
+     "client"
+    ]
+   },
+   "plex": {
+    "state": "ok",
+    "url": "http://192.168.1.20:32400"
+   },
+   "tmdb": true,
+   "library": {
+    "state": "arr",
+    "open": true,
+    "apps": [
+     "radarr"
+    ],
+    "came": 1240,
+    "read": true
+   },
+   "kinds": [
+    "movie",
+    "tv"
+   ],
+   "first": null,
+   "old": null,
+   "email": null,
+   "address": null,
+   "delete": {
+    "state": "none",
+    "line": "MEDIAMAN_DELETE_ROOTS: /media/films:/media/telly"
+   },
+   "hidden": []
+  },
+  "library_reading": {
+   "ok": true,
+   "has_users": true,
+   "refused": "taken",
+   "cookie_kept": true,
+   "admin": true,
+   "user": "morgan",
+   "mode": "on",
+   "finished": false,
+   "progress": {
+    "finished": false,
+    "missing": [
+     "indexer",
+     "client"
+    ]
+   },
+   "plex": {
+    "state": "ok",
+    "url": "http://192.168.1.20:32400"
+   },
+   "tmdb": true,
+   "library": {
+    "state": "reading",
+    "open": true,
+    "apps": [],
+    "came": 0,
+    "read": false
+   },
+   "kinds": [
+    "movie",
+    "tv"
+   ],
+   "first": null,
+   "old": null,
+   "email": null,
+   "address": null,
+   "delete": {
+    "state": "none",
+    "line": "MEDIAMAN_DELETE_ROOTS: /media/films:/media/telly"
+   },
+   "hidden": []
+  },
+  "library_from_plex": {
+   "ok": true,
+   "has_users": true,
+   "refused": "taken",
+   "cookie_kept": true,
+   "admin": true,
+   "user": "morgan",
+   "mode": "on",
+   "finished": false,
+   "progress": {
+    "finished": false,
+    "missing": [
+     "indexer",
+     "client"
+    ]
+   },
+   "plex": {
+    "state": "ok",
+    "url": "http://192.168.1.20:32400"
+   },
+   "tmdb": true,
+   "library": {
+    "state": "plex",
+    "open": true,
+    "apps": [],
+    "came": 0,
+    "read": true
+   },
+   "kinds": [
+    "movie",
+    "tv"
+   ],
+   "first": null,
+   "old": null,
+   "email": null,
+   "address": null,
+   "delete": {
+    "state": "none",
+    "line": "MEDIAMAN_DELETE_ROOTS: /media/films:/media/telly"
+   },
+   "hidden": []
+  },
+  "library_empty": {
+   "ok": true,
+   "has_users": true,
+   "refused": "taken",
+   "cookie_kept": true,
+   "admin": true,
+   "user": "morgan",
+   "mode": "on",
+   "finished": false,
+   "progress": {
+    "finished": false,
+    "missing": [
+     "indexer",
+     "client"
+    ]
+   },
+   "plex": {
+    "state": "ok",
+    "url": "http://192.168.1.20:32400"
+   },
+   "tmdb": true,
+   "library": {
+    "state": "empty",
+    "open": true,
+    "apps": [],
+    "came": 0,
+    "read": true
+   },
+   "kinds": [
+    "movie",
+    "tv"
+   ],
+   "first": null,
+   "old": null,
+   "email": null,
+   "address": null,
+   "delete": {
+    "state": "none",
+    "line": "MEDIAMAN_DELETE_ROOTS: /media/films:/media/telly"
+   },
+   "hidden": []
+  },
+  "library_not_read": {
+   "ok": true,
+   "has_users": true,
+   "refused": "taken",
+   "cookie_kept": true,
+   "admin": true,
+   "user": "morgan",
+   "mode": "on",
+   "finished": false,
+   "progress": {
+    "finished": false,
+    "missing": [
+     "indexer",
+     "client"
+    ]
+   },
+   "plex": {
+    "state": "ok",
+    "url": "http://192.168.1.20:32400"
+   },
+   "tmdb": true,
+   "library": {
+    "state": "ask",
+    "open": true,
+    "apps": [],
+    "came": 0,
+    "read": false
+   },
+   "kinds": [
+    "movie",
+    "tv"
+   ],
+   "first": null,
+   "old": null,
+   "email": null,
+   "address": null,
+   "delete": {
+    "state": "none",
+    "line": "MEDIAMAN_DELETE_ROOTS: /media/films:/media/telly"
+   },
+   "hidden": []
+  },
+  "ready_for_a_title": {
+   "ok": true,
+   "has_users": true,
+   "refused": "taken",
+   "cookie_kept": true,
+   "admin": true,
+   "user": "morgan",
+   "mode": "on",
+   "finished": false,
+   "progress": {
+    "finished": false,
+    "missing": []
+   },
+   "plex": {
+    "state": "ok",
+    "url": "http://192.168.1.20:32400"
+   },
+   "tmdb": true,
+   "library": {
+    "state": "arr",
+    "open": true,
+    "apps": [
+     "sonarr",
+     "radarr"
+    ],
+    "came": 1326,
+    "read": true
+   },
+   "kinds": [
+    "movie",
+    "tv"
+   ],
+   "first": null,
+   "old": null,
+   "email": null,
+   "address": null,
+   "delete": {
+    "state": "none",
+    "line": "MEDIAMAN_DELETE_ROOTS: /media/films:/media/telly"
+   },
+   "hidden": []
+  },
+  "title_picked_early": {
+   "ok": true,
+   "has_users": true,
+   "refused": "taken",
+   "cookie_kept": true,
+   "admin": true,
+   "user": "morgan",
+   "mode": "on",
+   "finished": false,
+   "progress": {
+    "finished": false,
+    "missing": [
+     "indexer",
+     "client"
+    ]
+   },
+   "plex": {
+    "state": "ok",
+    "url": "http://192.168.1.20:32400"
+   },
+   "tmdb": true,
+   "library": {
+    "state": "arr",
+    "open": true,
+    "apps": [
+     "sonarr",
+     "radarr"
+    ],
+    "came": 1326,
+    "read": true
+   },
+   "kinds": [
+    "movie",
+    "tv"
+   ],
+   "first": {
+    "key": "movie-501",
+    "kind": "movie",
+    "title": "Harbour Lights",
+    "year": 2019,
+    "poster_url": "/api/poster/501"
+   },
+   "old": null,
+   "email": null,
+   "address": null,
+   "delete": {
+    "state": "none",
+    "line": "MEDIAMAN_DELETE_ROOTS: /media/films:/media/telly"
+   },
+   "hidden": []
+  },
+  "show_picked": {
+   "ok": true,
+   "has_users": true,
+   "refused": "taken",
+   "cookie_kept": true,
+   "admin": true,
+   "user": "morgan",
+   "mode": "on",
+   "finished": false,
+   "progress": {
+    "finished": false,
+    "missing": []
+   },
+   "plex": {
+    "state": "ok",
+    "url": "http://192.168.1.20:32400"
+   },
+   "tmdb": true,
+   "library": {
+    "state": "arr",
+    "open": true,
+    "apps": [
+     "sonarr",
+     "radarr"
+    ],
+    "came": 1326,
+    "read": true
+   },
+   "kinds": [
+    "movie",
+    "tv"
+   ],
+   "first": {
+    "key": "tv-601",
+    "kind": "tv",
+    "title": "Small Hours",
+    "year": 2021,
+    "poster_url": null
+   },
+   "old": null,
+   "email": null,
+   "address": null,
+   "delete": {
+    "state": "none",
+    "line": "MEDIAMAN_DELETE_ROOTS: /media/films:/media/telly"
+   },
+   "hidden": []
+  },
+  "downloads_off": {
+   "ok": true,
+   "has_users": true,
+   "refused": "taken",
+   "cookie_kept": true,
+   "admin": true,
+   "user": "morgan",
+   "mode": "off",
+   "finished": false,
+   "progress": {
+    "finished": false,
+    "missing": []
+   },
+   "plex": {
+    "state": "ok",
+    "url": "http://192.168.1.20:32400"
+   },
+   "tmdb": true,
+   "library": {
+    "state": "arr",
+    "open": true,
+    "apps": [
+     "sonarr",
+     "radarr"
+    ],
+    "came": 1326,
+    "read": true
+   },
+   "kinds": [
+    "movie",
+    "tv"
+   ],
+   "first": null,
+   "old": null,
+   "email": null,
+   "address": null,
+   "delete": {
+    "state": "none",
+    "line": "MEDIAMAN_DELETE_ROOTS: /media/films:/media/telly"
+   },
+   "hidden": []
+  },
+  "trial": {
+   "ok": true,
+   "has_users": true,
+   "refused": "taken",
+   "cookie_kept": true,
+   "admin": true,
+   "user": "morgan",
+   "mode": "shadow",
+   "finished": false,
+   "progress": {
+    "finished": false,
+    "missing": [
+     "indexer"
+    ]
+   },
+   "plex": {
+    "state": "ok",
+    "url": "http://192.168.1.20:32400"
+   },
+   "tmdb": true,
+   "library": {
+    "state": "arr",
+    "open": true,
+    "apps": [
+     "sonarr",
+     "radarr"
+    ],
+    "came": 1326,
+    "read": true
+   },
+   "kinds": [
+    "movie",
+    "tv"
+   ],
+   "first": null,
+   "old": null,
+   "email": null,
+   "address": null,
+   "delete": {
+    "state": "none",
+    "line": "MEDIAMAN_DELETE_ROOTS: /media/films:/media/telly"
+   },
+   "hidden": []
+  },
+  "overview_two_left": {
+   "ok": true,
+   "has_users": true,
+   "refused": "taken",
+   "cookie_kept": true,
+   "admin": true,
+   "user": "morgan",
+   "mode": "on",
+   "finished": true,
+   "progress": {
+    "finished": true,
+    "missing": [
+     "indexer",
+     "client"
+    ]
+   },
+   "plex": {
+    "state": "ok",
+    "url": "http://192.168.1.20:32400"
+   },
+   "tmdb": true,
+   "library": {
+    "state": "arr",
+    "open": false,
+    "apps": [
+     "sonarr",
+     "radarr"
+    ],
+    "came": 1326,
+    "read": true
+   },
+   "kinds": [
+    "movie",
+    "tv"
+   ],
+   "first": null,
+   "old": null,
+   "email": null,
+   "address": null,
+   "delete": {
+    "state": "none",
+    "line": "MEDIAMAN_DELETE_ROOTS: /media/films:/media/telly"
+   },
+   "hidden": []
+  },
+  "overview_all": {
+   "ok": true,
+   "has_users": true,
+   "refused": "taken",
+   "cookie_kept": true,
+   "admin": true,
+   "user": "morgan",
+   "mode": "on",
+   "finished": true,
+   "progress": {
+    "finished": true,
+    "missing": []
+   },
+   "plex": {
+    "state": "ok",
+    "url": "http://192.168.1.20:32400"
+   },
+   "tmdb": true,
+   "library": {
+    "state": "arr",
+    "open": false,
+    "apps": [
+     "sonarr",
+     "radarr"
+    ],
+    "came": 1326,
+    "read": true
+   },
+   "kinds": [
+    "movie",
+    "tv"
+   ],
+   "first": null,
+   "old": null,
+   "email": "mediaman@example.org",
+   "address": "http://192.168.1.20:8282",
+   "delete": {
+    "state": "ok",
+    "line": null
+   },
+   "hidden": [
+    "delete"
+   ]
+  },
+  "overview_old_settings_left": {
+   "ok": true,
+   "has_users": true,
+   "refused": "taken",
+   "cookie_kept": true,
+   "admin": true,
+   "user": "morgan",
+   "mode": "on",
+   "finished": true,
+   "progress": {
+    "finished": true,
+    "missing": []
+   },
+   "plex": {
+    "state": "ok",
+    "url": "http://192.168.1.20:32400"
+   },
+   "tmdb": true,
+   "library": {
+    "state": "arr",
+    "open": false,
+    "apps": [
+     "sonarr",
+     "radarr"
+    ],
+    "came": 1326,
+    "read": true
+   },
+   "kinds": [
+    "movie",
+    "tv"
+   ],
+   "first": null,
+   "old": {
+    "state": "left",
+    "apps": [
+     "sonarr",
+     "radarr"
+    ],
+    "title": null
+   },
+   "email": "mediaman@example.org",
+   "address": "http://192.168.1.20:8282",
+   "delete": {
+    "state": "ok",
+    "line": null
+   },
+   "hidden": [
+    "delete"
+   ]
+  },
+  "overview_old_not_brought_in": {
+   "ok": true,
+   "has_users": true,
+   "refused": "taken",
+   "cookie_kept": true,
+   "admin": true,
+   "user": "morgan",
+   "mode": "on",
+   "finished": true,
+   "progress": {
+    "finished": true,
+    "missing": []
+   },
+   "plex": {
+    "state": "ok",
+    "url": "http://192.168.1.20:32400"
+   },
+   "tmdb": true,
+   "library": {
+    "state": "arr",
+    "open": true,
+    "apps": [
+     "radarr"
+    ],
+    "came": 1240,
+    "read": true
+   },
+   "kinds": [
+    "movie",
+    "tv"
+   ],
+   "first": null,
+   "old": {
+    "state": "in",
+    "apps": [
+     "sonarr"
+    ],
+    "title": null
+   },
+   "email": "mediaman@example.org",
+   "address": "http://192.168.1.20:8282",
+   "delete": {
+    "state": "ok",
+    "line": null
+   },
+   "hidden": [
+    "delete"
+   ]
+  },
+  "overview_old_swap_waiting": {
+   "ok": true,
+   "has_users": true,
+   "refused": "taken",
+   "cookie_kept": true,
+   "admin": true,
+   "user": "morgan",
+   "mode": "on",
+   "finished": true,
+   "progress": {
+    "finished": true,
+    "missing": []
+   },
+   "plex": {
+    "state": "ok",
+    "url": "http://192.168.1.20:32400"
+   },
+   "tmdb": true,
+   "library": {
+    "state": "arr",
+    "open": false,
+    "apps": [
+     "sonarr",
+     "radarr"
+    ],
+    "came": 1326,
+    "read": true
+   },
+   "kinds": [
+    "movie",
+    "tv"
+   ],
+   "first": null,
+   "old": {
+    "state": "swap",
+    "apps": [
+     "sonarr"
+    ],
+    "title": "Small Hours"
+   },
+   "email": "mediaman@example.org",
+   "address": "http://192.168.1.20:8282",
+   "delete": {
+    "state": "ok",
+    "line": null
+   },
+   "hidden": [
+    "delete"
+   ]
+  },
+  "overview_read_still_owed": {
+   "ok": true,
+   "has_users": true,
+   "refused": "taken",
+   "cookie_kept": true,
+   "admin": true,
+   "user": "morgan",
+   "mode": "on",
+   "finished": true,
+   "progress": {
+    "finished": true,
+    "missing": []
+   },
+   "plex": {
+    "state": "ok",
+    "url": "http://192.168.1.20:32400"
+   },
+   "tmdb": true,
+   "library": {
+    "state": "reading",
+    "open": false,
+    "apps": [],
+    "came": 0,
+    "read": false
+   },
+   "kinds": [
+    "movie",
+    "tv"
+   ],
+   "first": null,
+   "old": null,
+   "email": "mediaman@example.org",
+   "address": "http://192.168.1.20:8282",
+   "delete": {
+    "state": "ok",
+    "line": null
+   },
+   "hidden": [
+    "delete"
+   ]
+  },
+  "delete_some": {
+   "ok": true,
+   "has_users": true,
+   "refused": "taken",
+   "cookie_kept": true,
+   "admin": true,
+   "user": "morgan",
+   "mode": "on",
+   "finished": true,
+   "progress": {
+    "finished": true,
+    "missing": []
+   },
+   "plex": {
+    "state": "ok",
+    "url": "http://192.168.1.20:32400"
+   },
+   "tmdb": true,
+   "library": {
+    "state": "arr",
+    "open": false,
+    "apps": [
+     "sonarr",
+     "radarr"
+    ],
+    "came": 1326,
+    "read": true
+   },
+   "kinds": [
+    "movie",
+    "tv"
+   ],
+   "first": null,
+   "old": null,
+   "email": "mediaman@example.org",
+   "address": "http://192.168.1.20:8282",
+   "delete": {
+    "state": "some",
+    "line": "MEDIAMAN_DELETE_ROOTS: /media/films:/media/telly"
+   },
+   "hidden": []
+  },
+  "delete_cannot": {
+   "ok": true,
+   "has_users": true,
+   "refused": "taken",
+   "cookie_kept": true,
+   "admin": true,
+   "user": "morgan",
+   "mode": "on",
+   "finished": true,
+   "progress": {
+    "finished": true,
+    "missing": []
+   },
+   "plex": {
+    "state": "ok",
+    "url": "http://192.168.1.20:32400"
+   },
+   "tmdb": true,
+   "library": {
+    "state": "arr",
+    "open": false,
+    "apps": [
+     "sonarr",
+     "radarr"
+    ],
+    "came": 1326,
+    "read": true
+   },
+   "kinds": [
+    "movie",
+    "tv"
+   ],
+   "first": null,
+   "old": null,
+   "email": "mediaman@example.org",
+   "address": "http://192.168.1.20:8282",
+   "delete": {
+    "state": "cannot",
+    "line": null
+   },
+   "hidden": []
+  }
+ },
+ "libraries": {
+  "found": {
+   "ok": true,
+   "server": "Attic Box",
+   "libraries": [
+    {
+     "id": "1",
+     "name": "Films",
+     "kind": "movie",
+     "count": 1240,
+     "folder": "/media/films",
+     "plex_folder": "/media/films",
+     "seen": true,
+     "on": true,
+     "takes": true
+    },
+    {
+     "id": "2",
+     "name": "Telly",
+     "kind": "tv",
+     "count": 55,
+     "folder": "/media/telly",
+     "plex_folder": "/media/telly",
+     "seen": true,
+     "on": true,
+     "takes": true
+    },
+    {
+     "id": "3",
+     "name": "Cartoons",
+     "kind": "tv",
+     "count": 31,
+     "folder": "/media/cartoons",
+     "plex_folder": "/media/cartoons",
+     "seen": true,
+     "on": true,
+     "takes": false
+    }
+   ]
+  },
+  "folder_not_seen": {
+   "ok": true,
+   "server": "Attic Box",
+   "libraries": [
+    {
+     "id": "1",
+     "name": "Films",
+     "kind": "movie",
+     "count": 1240,
+     "folder": "/media/films",
+     "plex_folder": "/media/films",
+     "seen": true,
+     "on": true,
+     "takes": true
+    },
+    {
+     "id": "2",
+     "name": "Telly",
+     "kind": "tv",
+     "count": 55,
+     "folder": "/data/telly",
+     "plex_folder": "/data/telly",
+     "seen": false,
+     "on": true,
+     "takes": true
+    },
+    {
+     "id": "3",
+     "name": "Cartoons",
+     "kind": "tv",
+     "count": 31,
+     "folder": "/media/cartoons",
+     "plex_folder": "/media/cartoons",
+     "seen": true,
+     "on": true,
+     "takes": false
+    }
+   ]
+  },
+  "one_off": {
+   "ok": true,
+   "server": "Attic Box",
+   "libraries": [
+    {
+     "id": "1",
+     "name": "Films",
+     "kind": "movie",
+     "count": 1240,
+     "folder": "/media/films",
+     "plex_folder": "/media/films",
+     "seen": true,
+     "on": true,
+     "takes": true
+    },
+    {
+     "id": "2",
+     "name": "Telly",
+     "kind": "tv",
+     "count": 55,
+     "folder": "/media/telly",
+     "plex_folder": "/media/telly",
+     "seen": true,
+     "on": true,
+     "takes": true
+    },
+    {
+     "id": "3",
+     "name": "Cartoons",
+     "kind": "tv",
+     "count": 31,
+     "folder": "/media/cartoons",
+     "plex_folder": "/media/cartoons",
+     "seen": true,
+     "on": false,
+     "takes": false
+    }
+   ]
+  },
+  "anime": {
+   "ok": true,
+   "server": "Attic Box",
+   "libraries": [
+    {
+     "id": "1",
+     "name": "Films",
+     "kind": "movie",
+     "count": 1240,
+     "folder": "/media/films",
+     "plex_folder": "/media/films",
+     "seen": true,
+     "on": true,
+     "takes": true
+    },
+    {
+     "id": "2",
+     "name": "Telly",
+     "kind": "tv",
+     "count": 55,
+     "folder": "/media/telly",
+     "plex_folder": "/media/telly",
+     "seen": true,
+     "on": true,
+     "takes": true
+    },
+    {
+     "id": "3",
+     "name": "Anime",
+     "kind": "anime",
+     "count": 40,
+     "folder": "/media/anime",
+     "plex_folder": "/media/anime",
+     "seen": true,
+     "on": true,
+     "takes": true
+    }
+   ]
+  },
+  "only_tv": {
+   "ok": true,
+   "server": "Attic Box",
+   "libraries": [
+    {
+     "id": "2",
+     "name": "Telly",
+     "kind": "tv",
+     "count": 55,
+     "folder": "/media/telly",
+     "plex_folder": "/media/telly",
+     "seen": true,
+     "on": true,
+     "takes": true
+    }
+   ]
+  },
+  "many": {
+   "ok": true,
+   "server": "Attic Box",
+   "libraries": [
+    {
+     "id": "10",
+     "name": "Films",
+     "kind": "movie",
+     "count": 4,
+     "folder": "/media/library-1",
+     "plex_folder": "/media/library-1",
+     "seen": true,
+     "on": true,
+     "takes": true
+    },
+    {
+     "id": "11",
+     "name": "Telly",
+     "kind": "tv",
+     "count": 141,
+     "folder": "/media/library-2",
+     "plex_folder": "/media/library-2",
+     "seen": true,
+     "on": true,
+     "takes": true
+    },
+    {
+     "id": "12",
+     "name": "Cartoons",
+     "kind": "tv",
+     "count": 278,
+     "folder": "/media/library-3",
+     "plex_folder": "/media/library-3",
+     "seen": true,
+     "on": true,
+     "takes": false
+    },
+    {
+     "id": "13",
+     "name": "Documentaries",
+     "kind": "movie",
+     "count": 415,
+     "folder": "/media/library-4",
+     "plex_folder": "/media/library-4",
+     "seen": true,
+     "on": true,
+     "takes": false
+    },
+    {
+     "id": "14",
+     "name": "Concerts",
+     "kind": "movie",
+     "count": 552,
+     "folder": "/media/library-5",
+     "plex_folder": "/media/library-5",
+     "seen": true,
+     "on": true,
+     "takes": false
+    },
+    {
+     "id": "15",
+     "name": "Classic films",
+     "kind": "movie",
+     "count": 689,
+     "folder": "/media/library-6",
+     "plex_folder": "/media/library-6",
+     "seen": true,
+     "on": true,
+     "takes": false
+    },
+    {
+     "id": "16",
+     "name": "Shorts",
+     "kind": "movie",
+     "count": 826,
+     "folder": "/media/library-7",
+     "plex_folder": "/media/library-7",
+     "seen": true,
+     "on": true,
+     "takes": false
+    },
+    {
+     "id": "17",
+     "name": "World cinema",
+     "kind": "movie",
+     "count": 63,
+     "folder": "/media/library-8",
+     "plex_folder": "/media/library-8",
+     "seen": true,
+     "on": true,
+     "takes": false
+    },
+    {
+     "id": "18",
+     "name": "Family films",
+     "kind": "movie",
+     "count": 200,
+     "folder": "/media/library-9",
+     "plex_folder": "/media/library-9",
+     "seen": true,
+     "on": true,
+     "takes": false
+    },
+    {
+     "id": "19",
+     "name": "Family shows",
+     "kind": "tv",
+     "count": 337,
+     "folder": "/media/library-10",
+     "plex_folder": "/media/library-10",
+     "seen": true,
+     "on": true,
+     "takes": false
+    },
+    {
+     "id": "20",
+     "name": "Anime",
+     "kind": "anime",
+     "count": 474,
+     "folder": "/media/library-11",
+     "plex_folder": "/media/library-11",
+     "seen": true,
+     "on": true,
+     "takes": true
+    },
+    {
+     "id": "21",
+     "name": "Anime films",
+     "kind": "movie",
+     "count": 611,
+     "folder": "/media/library-12",
+     "plex_folder": "/media/library-12",
+     "seen": true,
+     "on": true,
+     "takes": false
+    },
+    {
+     "id": "22",
+     "name": "Stand-up",
+     "kind": "movie",
+     "count": 748,
+     "folder": "/media/library-13",
+     "plex_folder": "/media/library-13",
+     "seen": true,
+     "on": false,
+     "takes": false
+    },
+    {
+     "id": "23",
+     "name": "Sport",
+     "kind": "tv",
+     "count": 885,
+     "folder": "/media/library-14",
+     "plex_folder": "/media/library-14",
+     "seen": true,
+     "on": false,
+     "takes": false
+    },
+    {
+     "id": "24",
+     "name": "Nature",
+     "kind": "tv",
+     "count": 122,
+     "folder": "/media/library-15",
+     "plex_folder": "/media/library-15",
+     "seen": true,
+     "on": false,
+     "takes": false
+    },
+    {
+     "id": "25",
+     "name": "Black and white",
+     "kind": "movie",
+     "count": 259,
+     "folder": "/media/library-16",
+     "plex_folder": "/media/library-16",
+     "seen": true,
+     "on": false,
+     "takes": false
+    },
+    {
+     "id": "26",
+     "name": "Westerns",
+     "kind": "movie",
+     "count": 396,
+     "folder": "/media/library-17",
+     "plex_folder": "/media/library-17",
+     "seen": true,
+     "on": false,
+     "takes": false
+    },
+    {
+     "id": "27",
+     "name": "Holidays",
+     "kind": "movie",
+     "count": 533,
+     "folder": "/media/library-18",
+     "plex_folder": "/media/library-18",
+     "seen": true,
+     "on": false,
+     "takes": false
+    }
+   ]
+  },
+  "long_names": {
+   "ok": true,
+   "server": "Attic Box",
+   "libraries": [
+    {
+     "id": "1",
+     "name": "Everything We Recorded Off The Aerial Before The Digital Switchover",
+     "kind": "tv",
+     "count": 3812,
+     "folder": "/media/archive/recordings/off-air/1988-2012/sorted-by-channel/then-by-year",
+     "plex_folder": "/media/archive/recordings/off-air/1988-2012/sorted-by-channel/then-by-year",
+     "seen": true,
+     "on": true,
+     "takes": true
+    },
+    {
+     "id": "2",
+     "name": "Filme-und-Fernsehaufzeichnungen",
+     "kind": "movie",
+     "count": 12408,
+     "folder": "/media/Filme-und-Fernsehaufzeichnungen-aus-dem-Keller",
+     "plex_folder": "/media/Filme-und-Fernsehaufzeichnungen-aus-dem-Keller",
+     "seen": true,
+     "on": true,
+     "takes": true
+    }
+   ]
+  },
+  "no_folder_listed": {
+   "ok": true,
+   "server": "Attic Box",
+   "libraries": [
+    {
+     "id": "1",
+     "name": "Films",
+     "kind": "movie",
+     "count": 1240,
+     "folder": "/media/films",
+     "plex_folder": "/media/films",
+     "seen": true,
+     "on": true,
+     "takes": true
+    },
+    {
+     "id": "2",
+     "name": "Telly",
+     "kind": "tv",
+     "count": 55,
+     "folder": "",
+     "plex_folder": "",
+     "seen": false,
+     "on": true,
+     "takes": true
+    }
+   ]
+  },
+  "count_unread": {
+   "ok": true,
+   "server": "Attic Box",
+   "libraries": [
+    {
+     "id": "1",
+     "name": "Films",
+     "kind": "movie",
+     "count": null,
+     "folder": "/media/films",
+     "plex_folder": "/media/films",
+     "seen": true,
+     "on": true,
+     "takes": true
+    },
+    {
+     "id": "2",
+     "name": "Telly",
+     "kind": "tv",
+     "count": 55,
+     "folder": "/media/telly",
+     "plex_folder": "/media/telly",
+     "seen": true,
+     "on": true,
+     "takes": true
+    }
+   ]
+  },
+  "none": {
+   "ok": true,
+   "server": "Attic Box",
+   "libraries": []
+  },
+  "saved_reading": {
+   "ok": true,
+   "server": "Attic Box",
+   "libraries": [
+    {
+     "id": "1",
+     "name": "Films",
+     "kind": "movie",
+     "count": 1240,
+     "folder": "/media/films",
+     "plex_folder": "/media/films",
+     "seen": true,
+     "on": true,
+     "takes": true
+    },
+    {
+     "id": "2",
+     "name": "Telly",
+     "kind": "tv",
+     "count": 55,
+     "folder": "/media/telly",
+     "plex_folder": "/media/telly",
+     "seen": true,
+     "on": true,
+     "takes": true
+    },
+    {
+     "id": "3",
+     "name": "Cartoons",
+     "kind": "tv",
+     "count": 31,
+     "folder": "/media/cartoons",
+     "plex_folder": "/media/cartoons",
+     "seen": true,
+     "on": true,
+     "takes": false
+    }
+   ],
+   "scan": "kX3b9sQm1ZtW7aYd"
+  },
+  "saved_finished": {
+   "ok": true,
+   "server": "Attic Box",
+   "libraries": [
+    {
+     "id": "1",
+     "name": "Films",
+     "kind": "movie",
+     "count": 1240,
+     "folder": "/media/films",
+     "plex_folder": "/media/films",
+     "seen": true,
+     "on": true,
+     "takes": true
+    },
+    {
+     "id": "2",
+     "name": "Telly",
+     "kind": "tv",
+     "count": 55,
+     "folder": "/media/telly",
+     "plex_folder": "/media/telly",
+     "seen": true,
+     "on": true,
+     "takes": true
+    },
+    {
+     "id": "3",
+     "name": "Cartoons",
+     "kind": "tv",
+     "count": 31,
+     "folder": "/media/cartoons",
+     "plex_folder": "/media/cartoons",
+     "seen": true,
+     "on": true,
+     "takes": false
+    }
+   ],
+   "scan": null
+  },
+  "no_plex": {
+   "ok": false,
+   "error": "no_plex",
+   "message": "Connect Plex first."
+  },
+  "plex_unread": {
+   "ok": false,
+   "error": "plex_unread",
+   "message": "Plex could not be read. Check that it is running, then try again."
+  },
+  "refused_none": {
+   "ok": false,
+   "error": "none",
+   "message": "Turn on at least one."
+  },
+  "refused_no_folder": {
+   "ok": false,
+   "error": "no_folder",
+   "message": "Enter the folder, starting with /, or turn this library off.",
+   "at": "2"
+  },
+  "refused_not_a_folder": {
+   "ok": false,
+   "error": "not_a_folder",
+   "message": "mediaman can’t see this folder.",
+   "at": "2"
+  },
+  "refused_other_kind": {
+   "ok": false,
+   "error": "other_kind",
+   "message": "This folder is already set up for another kind of library.",
+   "at": "2"
+  },
+  "refused_overlap": {
+   "ok": false,
+   "error": "overlap",
+   "message": "This folder is inside another library’s folder, or holds it.",
+   "at": "2"
+  },
+  "refused_busy": {
+   "ok": false,
+   "error": "busy",
+   "message": "mediaman is bringing titles in. Wait for it to finish."
+  }
+ }
+}
