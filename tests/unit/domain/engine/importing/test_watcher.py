@@ -19,7 +19,7 @@ from mediaman.domain.engine.clients.base import (
     JobStatus,
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
-from mediaman.domain.engine.importing import watcher
+from mediaman.domain.engine.importing import cleanup, watcher
 from mediaman.domain.engine.importing.run import (
     NO_VIDEO,
     NOT_A_VIDEO,
@@ -1788,27 +1788,55 @@ def test_a_download_held_for_room_on_an_unmounted_disk_is_not_taken_for_deleted(
     assert _state(conn, gid) == "held" and asked == [] and client.history_reads == 1
 
 
-def test_a_download_held_for_room_that_cannot_be_settled_does_not_keep_the_history_read(
+def test_a_download_held_for_room_is_imported_from_where_it_was_read_whatever_the_folders_name(
     conn, lib, client, imports, make, monkeypatch
 ):
-    gid, folder, room = _held_film_for_room(conn, lib[0], monkeypatch)
-    # Another job's files are in the folder too, so it is not this download's to import.
+    _, folder, _ = _held_film_for_room(conn, lib[0], monkeypatch)
+    renamed = folder.rename(folder.with_name("trk-full_1"))
+    conn.execute("UPDATE engine_import_steps SET source_path = ?", (str(renamed / "film.mkv"),))
+    conn.commit()
+    make().poll()
+    assert [p for _, p in imports.calls] == [str(renamed)]
+
+
+def test_a_download_held_for_room_with_one_of_its_files_deleted_is_imported_with_the_rest(
+    conn, lib, client, imports, make, monkeypatch
+):
+    root = lib[0]
+    gid, folder, _ = _held_film_for_room(conn, root, monkeypatch)
+    step = state.begin_import_step(
+        conn, gid, str(folder / "extra.mkv"), NOW, target_path=str(root / "Another Film" / "x.mkv")
+    )
+    state.advance_import_step(conn, step, state.IMPORT_FAILED, NOW, error="no_room: 1 free")
+    make().poll()
+    assert [p for _, p in imports.calls] == [str(folder)]
+
+
+def test_a_download_held_for_room_whose_folder_another_job_shares_says_so_and_waits_no_more(
+    conn, lib, client, imports, make, monkeypatch
+):
+    gid, _, _ = _held_film_for_room(conn, lib[0], monkeypatch)
     path = "/downloads/.mediaman-incoming/mm-movies/trk-full"
     client.finished = [_done(path, tracking=None, client_id="9")]
+    make().poll()
+    row = state.get_grab(conn, gid)
+    assert (row["state"], row["last_error"]) == ("held", cleanup.SHARED)
+    assert imports.calls == []
+
+
+def test_the_history_is_read_for_a_download_held_for_room_no_sooner_than_its_wait(
+    conn, lib, client, imports, make, monkeypatch
+):
+    _held_film_for_room(conn, lib[0], monkeypatch)
+    client.queued = [_job("trk-full", category="mm-movies")]
     w = make()
     w.poll()
     reads = client.history_reads
-    for _ in range(3):
-        w.clock[0] += watcher.HISTORY_SECONDS
-        w.poll()
-    assert client.history_reads == reads and _state(conn, gid) == "held"
-
-    room[0] += 1
     w.poll()
-    asked_again = client.history_reads
-    room[0] += 1
+    assert client.history_reads == reads
+    w.clock[0] += watcher.HISTORY_SECONDS
     w.poll()
-    assert client.history_reads == asked_again > reads, "no sooner than the history's wait"
+    assert client.history_reads == reads + 1 and imports.calls == []
 
 
 # --- clean-ups of the first round -----------------------------------------------------------

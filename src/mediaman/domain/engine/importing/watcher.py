@@ -541,17 +541,12 @@ class Watcher:
             if category.name not in wanted or not category.dest_dir.strip():
                 continue
             # NZBGet names a finished job's folder after the NZB.
-            path = f"{category.dest_dir.rstrip('/')}/{name}"
             try:
-                local = Path(self._mapper.map(path))
+                local = Path(self._mapper.map(_in_category(category, name)))
             except ValueError:
                 continue
             if local.is_dir() and not local.is_symlink():
-                return DownloadJob(
-                    client_id="", tracking_id=grab["tracking_id"], name=name,
-                    status=JobStatus.COMPLETED, category=category.name, total_bytes=0,
-                    remaining_bytes=0, in_history=True, output_path=path,
-                )  # fmt: skip
+                return _found_job(grab, category, name)
         return None
 
     def _import_from_disk(
@@ -675,8 +670,9 @@ class Watcher:
             if waiting is None:
                 continue
             sources = [step["source_path"] for step in waiting]
-            # Files that were deleted need no room: the grab is ready to be settled.
-            room = (0, 0) if all(map(_deleted, sources)) else _room_for(waiting)
+            # Deleted files need no room; with all of them gone the grab is ready to settle.
+            there = [step for step in waiting if not _deleted(step["source_path"])]
+            room = _room_for(there) if there else (0, 0)
             if room is None:
                 continue
             free, needed = room
@@ -720,9 +716,10 @@ class Watcher:
         grab: sqlite3.Row,
         sources: Sequence[str],
     ) -> None:
-        """A download held for want of room that the client lists no more: imported from its
-        own folder while that is there, failed once it is deleted, so that another is
-        grabbed."""
+        """A download held for want of room that the client lists no more: imported from the
+        folder its files were read from while they are there, failed once they are deleted, so
+        that another is grabbed. One that cannot be imported is held for that instead, as
+        nothing would try it again."""
         if all(map(_deleted, sources)):
             if self._move(conn, grab, "importing") == "importing":
                 failures.release_failed(
@@ -734,16 +731,42 @@ class Watcher:
                 )
             return
         try:
-            job = self._on_disk(grab, client.categories())
-            if job is None or job.output_path is None:
-                return
-            folder = self._mapper.map(job.output_path)
-            own = all(Path(source).is_relative_to(folder) for source in sources)
-            if own and self._sharer(client, job) is cleanup.Sharer.NOBODY:
+            job = self._job_around(grab, sources, client.categories())
+            if job is None:
+                why = REMOVED_BEFORE_IMPORT
+            elif self._sharer(client, job) is not cleanup.Sharer.NOBODY:
+                why = cleanup.SHARED
+            else:
                 self._hand_over_again(job)
+                return
         except DownloadClientError as exc:
             logger.warning("download client not read: %s", exc)
             del self._tried_at_free[grab["id"]]
+            return
+        # A held grab takes another reason only by way of an import.
+        if self._move(conn, grab, "importing") == "importing":
+            self._hold(conn, grab, why)
+
+    def _job_around(
+        self, grab: sqlite3.Row, sources: Sequence[str], categories: Sequence[ClientCategory]
+    ) -> DownloadJob | None:
+        """A job for *grab* built from the one folder in a category folder that holds all of
+        *sources*, the files its import read; None when there is no such folder."""
+        for category in categories:
+            if not category.dest_dir.strip():
+                continue
+            try:
+                local = Path(self._mapper.map(category.dest_dir))
+            except ValueError:
+                continue
+            paths = [Path(source) for source in sources]
+            if not all(path.is_relative_to(local) for path in paths):
+                continue
+            names = {path.relative_to(local).parts[0] for path in paths}
+            if len(names) == 1:
+                name = names.pop()
+                return _found_job(grab, category, name)
+        return None
 
     @staticmethod
     def _state_of(conn: sqlite3.Connection, grab: sqlite3.Row) -> str:
@@ -1098,6 +1121,20 @@ def _may_hold_a_wanted_video(folder: Path) -> bool:
     except (OSError, JobTooLarge, UnsafeJobPath):
         return True
     return False
+
+
+def _in_category(category: ClientCategory, name: str) -> str:
+    return f"{category.dest_dir.rstrip('/')}/{name}"
+
+
+def _found_job(grab: sqlite3.Row, category: ClientCategory, name: str) -> DownloadJob:
+    """The finished job of *grab* whose folder is *name* in *category*'s, which the client
+    does not list."""
+    return DownloadJob(
+        client_id="", tracking_id=grab["tracking_id"], name=name, status=JobStatus.COMPLETED,
+        category=category.name, total_bytes=0, remaining_bytes=0, in_history=True,
+        output_path=_in_category(category, name),
+    )  # fmt: skip
 
 
 def _stand_in(tracking_id: str) -> DownloadJob:

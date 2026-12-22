@@ -5,16 +5,16 @@ tied to a disk by that folder alone: the library folder at that path, else the o
 path ends as the engine's root folder does (``/movies`` and ``/media/movies``).
 
 Once room has been made for a download it is not asked for again while it stays in the
-queue: as it is copied in or unpacked, free space falls by what it writes, which the room
-made already covers. Until a covered download has landed its bytes still count against free
-space for the downloads that come after it, less what the disk's fall in free space shows it
-has written.
+queue, unless its import finds none (ask_again): as it is copied in or unpacked, free space
+falls by what it writes, which the room made already covers. Until a covered download has
+landed its bytes still count against free space for the downloads that come after it, less
+what the disk's fall in free space shows it has written.
 """
 
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -195,6 +195,13 @@ def room_made_for(disk_key: str, free: int, landings: Sequence[Landing]) -> None
     for landing in new:
         _room_made[landing.download_id] = (disk_key, landing.bytes)
     _reserve[disk_key] = _Reserve(free, still + sum(landing.bytes for landing in new))
+
+
+def ask_again(download_ids: Iterable[str]) -> None:
+    """Let room be asked for again for *download_ids*, whose import found none: what was made
+    was too small, or has been taken. A pass evicts only what free space is still short of."""
+    for download_id in download_ids:
+        _room_made.pop(download_id, None)
 
 
 def forget_room_made() -> None:

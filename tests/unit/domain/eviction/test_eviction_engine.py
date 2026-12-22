@@ -372,3 +372,28 @@ def test_a_title_whose_file_could_not_be_removed_is_not_counted_as_freed(
     assert evicted.fetchone()[0] == 0
     counted = conn.execute("SELECT COALESCE(SUM(evicted_bytes), 0) FROM eviction_days")
     assert counted.fetchone()[0] == 0
+
+
+def test_room_is_made_again_once_for_a_download_whose_import_found_none(
+    conn, root, full_disk, fake
+):
+    conn.execute("UPDATE settings SET value = '10' WHERE key = 'keep_free_gb'")
+    third = TitleKey("movie", 605)
+    fake.know_movie(third.tmdb_id, "Tin Orchard", year=2022)
+    for media_id, key, days in (("older", FILM, 300), ("newer", third, 200)):
+        (path,) = _fetch(fake, _release(key, guid=media_id))
+        full_disk[path] = 10 * GB
+        _movie(conn, media_id, path, tmdb_id=key.tmdb_id, days=days)
+    fake.add_title(OTHER)
+    release = _release(OTHER, guid="held")
+    fake.offer(release)
+    ref = fake.grab(release)
+    # Room was made for it, then something else took the space: its import finds none.
+    incoming.room_made_for(str(root), 25 * GB, [incoming.Landing("Paper Lanterns", 10 * GB, ref)])
+    fake.hold(ref, "no_room: 9 bytes needed, 1 free")
+
+    assert _pass(conn)
+    assert _pass(conn)
+
+    evicted = conn.execute("SELECT media_item_id FROM audit_log WHERE action = 'evicted'")
+    assert [r[0] for r in evicted] == ["older"]

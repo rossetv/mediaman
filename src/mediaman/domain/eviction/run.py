@@ -29,7 +29,7 @@ from functools import cached_property
 from typing import NamedTuple
 
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import EngineUnavailable, QueueItem
+from mediaman.domain.engine.api import NO_ROOM, EngineUnavailable, QueueItem
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.eviction.config import EvictionConfig, read_eviction_config
 from mediaman.domain.eviction.copies import check_ahead, check_now, stale_misses
@@ -46,6 +46,7 @@ from mediaman.domain.eviction.incoming import (
     DiskIncoming,
     IncomingReport,
     Landing,
+    ask_again,
     foresee_engine,
     room_made_for,
 )
@@ -945,8 +946,11 @@ def _one_pass(
     disks = library_disks(conn)
     try:
         engine = current.engine()
-        report = foresee_engine(engine.landing_by_disk(), disks)
         queue: Sequence[QueueItem] = engine.queue()
+        # Not while an eviction is unfinished: what it frees is not there to be read yet.
+        if not fetch_eviction_ids(conn):
+            ask_again(q.ref for q in queue if q.attention == NO_ROOM)
+        report = foresee_engine(engine.landing_by_disk(), disks)
     except EngineUnavailable as exc:
         logger.info("eviction: evicting nothing: %s", exc)
         return
