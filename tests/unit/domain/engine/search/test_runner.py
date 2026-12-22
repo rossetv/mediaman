@@ -1635,3 +1635,23 @@ def test_a_films_dead_releases_leave_the_next_to_that_press_and_the_indexer_to_o
         runner.run_job(search_state.enqueue(world.conn, unit, "press", ISO))
 
     assert [name for name, *_ in client.adds] == [alive, others]
+
+
+def test_the_release_list_finds_a_film_posted_a_year_off_as_a_search_does(world):
+    name = "Example.Film.2015.1080p.BluRay.x264-GRP"
+    runner = world.runner(world.slots(_Words({"Example Film": (name,)})), _Grabber(), **FAST)
+    _film(world, 902, "Example Film", released="2014,2015")
+
+    listed = runner.search_releases(TitleKey("movie", 902))
+
+    assert [r.name for r in listed] == [name]
+
+
+def test_a_film_whose_second_ask_fails_is_not_said_to_have_nothing(world):
+    indexer = _Words({}, down=("Example Film",))
+    runner = world.runner(world.slots(indexer), _Grabber(), **FAST)
+    film = _film(world, 902, "Example Film", released="2014,2015")
+
+    job = search_state.enqueue(world.conn, film, "backlog", ISO)
+
+    assert runner.run_job(job) == "unavailable"

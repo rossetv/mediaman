@@ -331,16 +331,12 @@ class SearchRunner:
                 return "nothing_wanted"
             requests = episode_queries(ctx, episodes)
         found = self._search(requests, pressed=asked)
+        if found.answered and (again := self._beside_its_year(conn, found.hits, ctx, aired)):
+            # Unanswered, it leaves the film not fully looked for, which is not "nothing found".
+            more = self._search([again], pressed=asked)
+            found = replace(more, hits=[*found.hits, *more.hits])
         if not found.answered:
             return "daily_limit" if asked and self._limits_used_up() else "unavailable"
-        if (
-            unit.kind == "movie"
-            and (again := yearless_movie_query(ctx))
-            and not any(v.accepted for v in self._judge(conn, found.hits, ctx, aired))
-        ):
-            # The year in the words leaves out a post named with the one beside it.
-            more = self._search([again], pressed=asked)
-            found = replace(found, hits=[*found.hits, *more.hits])
         self._keep(unit, found.hits, now)
         hits, stopped = found.hits, frozenset[int]()
         if replacing:
@@ -754,6 +750,8 @@ class SearchRunner:
         if not requests:
             return ()
         hits = self._answered(requests).hits
+        if again := self._beside_its_year(conn, hits, ctx, aired):
+            hits = [*hits, *self._answered([again]).hits]
         self._keep(ctx.unit, hits, now)
         verdicts = [
             v
@@ -770,6 +768,20 @@ class SearchRunner:
         return tuple(
             self._release(key, c, by_key[_key(c)].rejections, numbers, now) for c in listed
         )
+
+    def _beside_its_year(
+        self,
+        conn: sqlite3.Connection,
+        hits: list[SearchHit],
+        ctx: TitleContext,
+        aired: frozenset[int],
+    ) -> SearchRequest | None:
+        """The second ask for a film that may be posted a year off, when *hits* hold nothing to
+        take: the year in the words leaves such a post out. None when there is none to make."""
+        again = yearless_movie_query(ctx) if ctx.unit.kind == "movie" else None
+        if again is None or any(v.accepted for v in self._judge(conn, hits, ctx, aired)):
+            return None
+        return again
 
     def can_redownload(self, key: TitleKey, season: int | None = None) -> bool:
         """Whether a search finds a release the engine would take for it, evicted or not, and
