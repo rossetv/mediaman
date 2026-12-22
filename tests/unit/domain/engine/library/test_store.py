@@ -1349,3 +1349,36 @@ def test_a_number_is_no_longer_told_as_taken_once_the_newcomer_is_gone(conn, num
     row = store.get_episode(conn, ep)
     # Still a person's to settle, but it no longer says that another episode has the number.
     assert row["numbering_review"] == 1 and row["review_reason"] != taken
+
+
+@pytest.mark.parametrize("steps", [1, 2], ids=["named-at-once", "title-before-date"])
+@pytest.mark.parametrize(
+    ("policy", "date", "wanted_then"),
+    [
+        ("future", "2999-01-01", True),
+        ("future", "2000-01-01", False),
+        ("none", "2999-01-01", False),
+    ],
+)
+def test_a_nameless_newcomer_is_decided_again_once_dated_on_a_show_wanting_new_episodes(
+    conn, policy, date, wanted_then, steps
+):
+    series = store.add_series(conn, tmdb_id=2, title="Example Show", now=NOW, monitor_new=policy)
+    _filed_and_a_nameless_newcomer(conn, series)
+    named = _ep(900, 1, 1, title="Beta", air_date_utc=date)
+    if steps == 2:
+        store.refresh_episodes(conn, series, [_ep(900, 1, 1, title="Beta")], LATER)
+    store.refresh_episodes(conn, series, [named], LATER)
+    new = next(r for r in store.list_episodes(conn, series) if r["tmdb_episode_id"] == 900)
+    assert bool(new["monitored"]) is wanted_then
+
+
+@pytest.mark.parametrize("stopped", [False, True], ids=["left-alone", "stopped-by-a-person"])
+def test_a_newcomer_a_person_stopped_stays_stopped_as_the_filed_episode(conn, series, stopped):
+    ep = _filed_and_a_nameless_newcomer(conn, series)
+    if stopped:
+        conn.execute("UPDATE engine_episodes SET monitored = 0 WHERE tmdb_episode_id = 900")
+        conn.commit()
+    named = _ep(900, 1, 1, title="Alpha", air_date_utc="2020-01-01")
+    store.refresh_episodes(conn, series, [named], LATER)
+    assert bool(store.get_episode(conn, ep)["monitored"]) is not stopped

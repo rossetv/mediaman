@@ -925,10 +925,22 @@ def refresh_episodes(
             )
         }
         replaced = _pair_reissued(rows, pairs, new, ambiguous, held)
-        for row_id in replaced:
-            conn.execute("DELETE FROM engine_episodes WHERE id = ?", (row_id,))
-        rows = [row for row in rows if row["id"] not in replaced]
+        for blank, filed in replaced:
+            conn.execute("DELETE FROM engine_episodes WHERE id = ?", (blank["id"],))
+            season = blank["season_number"]
+            # On such a show only a person leaves one unwanted: that stop goes with it.
+            wants_all = series["monitor_new"] == "all" and season != 0 and season not in evicted
+            if wants_all and not blank["monitored"]:
+                conn.execute(
+                    "UPDATE engine_episodes SET monitored = 0 WHERE id = ?", (filed["id"],)
+                )
+        gone = {blank["id"] for blank, _ in replaced}
+        rows = [row for row in rows if row["id"] not in gone]
         seen = {row["id"] for row, _ in pairs} | ambiguous
+        # The numbers of filed episodes the source no longer lists under their ids.
+        unlisted_files = {
+            _place(row) for row in rows if row["id"] not in seen and row["file_id"] is not None
+        }
         for row, ep in pairs:
             season, number = ep["season_number"], ep["episode_number"]
             moved = _place(row) != (season, number)
@@ -973,6 +985,18 @@ def refresh_episodes(
                 else:
                     reason = row["review_reason"] or _DISPUTED
                 sets |= {"numbering_review": 1, "review_set_by_refresh": 1, "review_reason": reason}
+            # A show that wants only new episodes could not tell that one with no date, at a
+            # filed one's number, was new.
+            if (
+                series["monitor_new"] == "future"
+                and (season, number) in unlisted_files
+                and season != 0
+                and season not in evicted
+                and row["file_id"] is None
+                and not row["air_date_utc"]
+                and (ep.get("air_date_utc") or "") > now
+            ):
+                sets["monitored"] = 1
             sets["gone_from_source_at"] = None
             conn.execute(
                 f"UPDATE engine_episodes SET {', '.join(f'{k} = ?' for k in sets)} WHERE id = ?",
@@ -1058,20 +1082,20 @@ def _pair_reissued(
     new: list[Mapping[str, Any]],
     ambiguous: set[int],
     held: set[int],
-) -> set[int]:
+) -> list[tuple[sqlite3.Row, sqlite3.Row]]:
     """Pair a new item with the filed row it reissues under other ids: the same number, title
     and air date. Left apart, the file it already has would be fetched again.
 
     A row added for an item with neither title nor date does not say which episode it is, so
-    its item is asked about again until it gives one. Returns the ids of the rows so replaced,
-    for the caller to delete."""
+    its item is asked about again until it gives one. Returns each row so replaced, for the
+    caller to delete, with the filed row that took its place."""
     taken = {row["id"] for row, _ in pairs} | ambiguous
     nameless: list[tuple[sqlite3.Row | None, Mapping[str, Any]]] = [
         (row, ep)
         for row, ep in pairs
         if row["file_id"] is None and row["id"] not in held and _told(row) == ("", "")
     ]
-    replaced: set[int] = set()
+    replaced: list[tuple[sqlite3.Row, sqlite3.Row]] = []
     for blank, ep in [*nameless, *((None, ep) for ep in new)]:
         for row in rows:
             if (
@@ -1084,7 +1108,7 @@ def _pair_reissued(
                     new.remove(ep)
                 else:
                     pairs.remove((blank, ep))
-                    replaced.add(blank["id"])
+                    replaced.append((blank, row))
                 pairs.append((row, ep))
                 taken.add(row["id"])
                 break
