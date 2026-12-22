@@ -77,7 +77,7 @@ def _seasons(*lengths: int, absolute: bool = False) -> tuple[Episode, ...]:
     return tuple(episodes)
 
 
-def _candidate(name: str, ctx: TitleContext) -> Candidate:
+def _candidate(name: str, ctx: TitleContext, *, tagged: int | None = None) -> Candidate:
     item = NewznabItem(
         title=name,
         guid="g",
@@ -87,9 +87,9 @@ def _candidate(name: str, ctx: TitleContext) -> Candidate:
         indexer_id=1,
         categories=(),
         grabs=None,
-        tvdbid=None,
+        tvdbid=tagged if ctx.unit.kind == "tv" else None,
         imdbid=None,
-        tmdbid=None,
+        tmdbid=tagged if ctx.unit.kind == "movie" else None,
         tvmazeid=None,
     )
     return build_candidate(item, ctx)
@@ -191,7 +191,19 @@ _FILMS = [
     ("1080p.BluRay.Incl.Extras.x264", "", "ok"),
     ("1080p.BluRay.With.Bonus.Features.x264", "", "ok"),
     ("1080p.BluRay.Extras.Included.x264", "", "ok"),
-    # subtitle packs
+    ("1080p.BluRay.Includes.Extras.x264", "", "ok"),
+    ("1080p.BluRay.Includes.Bonus.Disc.x264", "", "ok"),
+    ("1080p.BluRay.REMUX + All Extras", "", "ok"),
+    ("1080p.BluRay + The Extras", "", "ok"),
+    ("1080p.BluRay.x264.DTS.Bonus.Features", "", "ok"),
+    ("Anniversary.Edition.Bonus.1080p.BluRay", "", "ok"),
+    ("1080p.BluRay.Bonus.Disc.x264", "", "unfit"),
+    ("1080p.WEB-DL.Trailer", "", "unfit"),
+    ("Gag.Reel.1080p.BluRay", "", "unfit"),
+    # subtitle packs, and releases that name the subtitles they carry
+    ("1080p.BluRay.English.Subs.Only", "", "ok"),
+    ("1080p.BluRay.Forced.Subs.Only", "", "ok"),
+    ("1080p.BluRay.x264.[Sub Only]", "", "ok"),
     ("SUBPACK.1080p.BluRay", "", "unfit"),
     ("NORDiC.SUBPACK.1080p.BluRay", "", "unfit"),
     ("1080p.BluRay.Subs.Only", "", "unfit"),
@@ -220,6 +232,18 @@ _FILMS = [
     ("1080p.WEB-DL.CZDUB.x264", "[cs]", "profile"),
     ("1080p.WEB.DUB.UA", "[uk]", "profile"),
     ("HUN.1080p.BluRay.x264", "[hu]", "profile"),
+    ("1080p.WEB-DL.DUBPL.x264", "[pl]", "profile"),
+    ("1080p.HDTV.x264.SK", "[sk]", "profile"),
+    ("1080p.WEB-DL.RoDubbed", "[ro]", "profile"),
+    ("Brazilian.1080p.BluRay.x264", "[pt]", "profile"),
+    ("Malayalam.1080p.WEB-DL", "[ml]", "profile"),
+    ("Kannada.1080p.WEB-DL", "[kn]", "profile"),
+    ("Bengali.1080p.WEB-DL", "[bn]", "profile"),
+    ("BGAUDIO.1080p.BluRay", "[bg]", "profile"),
+    ("LATVIAN.1080p.WEBRip", "[lv]", "profile"),
+    ("Vietnamese.1080p.WEB-DL", "[vi]", "profile"),
+    ("1080p.WEB-DL.SwissGerman.x264", "[de]", "profile"),
+    ("1080p.WEB-DL.by.Videomann", "[de]", "profile"),
     # languages with English among them, and Polish or Czech subtitles only
     ("MULTi.PL.1080p.BluRay.x264", "[multi,pl]", "ok"),
     ("PL.ENG.1080p.BluRay.x264", "[pl,en]", "ok"),
@@ -238,6 +262,14 @@ _FILMS = [
     ("2160p.WEB-DL.DoViHDR.HEVC", "dv hdr", "ok"),
     ("2160p.WEB-DL.HDR.DVP8.HEVC", "dv hdr", "ok"),
     ("2160p.WEB-DL.DV.HDR10+.HEVC", "dv hdr", "ok"),
+    ("2160p.WEB-DL.DV5.HEVC", "dv", "ok"),
+    ("2160p.WEB-DL.DV7.HEVC", "dv", "ok"),
+    ("2160p.WEB-DL.DoVi8.HEVC", "dv", "ok"),
+    ("2160p.WEB-DL.DVHE.HEVC", "dv", "ok"),
+    ("2160p.WEB-DL.dvhe.08.HEVC", "dv", "ok"),
+    ("2160p.WEB-DL.HDRDV.HEVC", "dv hdr", "ok"),
+    ("2160p.WEB-DL.HDR10DV.HEVC", "dv hdr", "ok"),
+    ("2160p.Hybrid.WEB.DV.HDR.HEVC", "dv hdr", "ok"),
     ("2160p.WEB-DL.HDR10+.HEVC", "hdr", "ok"),
     ("2160p.WEB-DL.HDR.HEVC", "hdr", "ok"),
 ]
@@ -315,6 +347,9 @@ _WORDY_EPISODES = [
     ("Harbour Lights", "Harbour.Lights.S02E05.Part.2.720p.HDTV.x264-GRP"),
     ("Harbour Lights", "Harbour.Lights.S02E05.HC.Andersen.1080p.WEB-DL-GRP"),
     ("Harbour Lights", "Harbour.Lights.S02E05.Lektor.Lessons.1080p.WEB-DL-GRP"),
+    ("Harbour Lights", "Harbour.Lights.S02E05.5.Days.Later.1080p.WEB-DL-GRP"),
+    ("Harbour Lights", "Harbour.Lights.S02 - E05.1080p.WEB-DL-GRP"),
+    ("Moon Tide", "[scnzbefnet][509103] Moon.Tide.S02E05.1080p.WEB-DL-GRP"),
 ]
 
 
@@ -335,6 +370,7 @@ _SINGLES = [
     ("Japanese.Garden.1080p.WEB-DL", "", "ok"),
     ("The.French.Connection.1080p.WEB-DL", "", "ok"),
     ("1080p.SBS.WEB-DL", "", "ok"),
+    ("Life.in.3D.1080p.WEB-DL", "", "ok"),
     ("GERMAN.DL.1080p.WEB-DL", "[de,unknown]", "ok"),
     ("1080p.WEB-DL.DV.HDR.H.265", "dv hdr", "ok"),
     ("2160p.WEB-DL.DVHDR.H.265", "dv hdr", "ok"),
@@ -384,6 +420,14 @@ _PACKS = [
     ("Vol.2.1080p.WEB-DL", "", "unfit"),
     ("Volume.1.1080p.WEB-DL", "", "unfit"),
     ("1080p.BluRay.HC", "", "unfit"),
+    ("with.all.Extras.1080p.BluRay", "", "ok"),
+    ("+.Specials.1080p.BluRay", "", "ok"),
+    ("1080p.BluRay.DTS.Bonus.Features", "", "ok"),
+    ("Gag.Reel.1080p.BluRay", "", "unfit"),
+    ("Bloopers.1080p.BluRay", "", "unfit"),
+    ("Interviews.1080p.BluRay", "", "unfit"),
+    ("Extra.1080p.BluRay", "", "unfit"),
+    ("P1.1080p.BluRay", "", "unfit"),
     ("GERMAN.1080p.BluRay", "[de]", "profile"),
 ]
 
@@ -410,6 +454,7 @@ def test_a_season_pack(tags, flags, outcome):
         ("S01.to.S03", "1+2+3"),
         ("Season.1.and.2", "1+2"),
         ("Seasons.1.&.2", "1+2"),
+        ("Season.01 - Season.03", "1+2+3"),
     ],
 )
 def test_a_pack_of_one_season_is_told_from_a_pack_of_several(marker, seasons):
@@ -451,6 +496,20 @@ _ANIME = [
         "S2",
     ),
     ("[GRP] Sora no Uta S02E05 [1080p][WEB-DL]", "S2 E5", "S2E5"),
+    (
+        "Sora no Uta S2 - 01-12 [1080p][WEB-DL][Batch]",
+        "S2 E1+2+3+4+5+6+7+8+9+10+11+12 A1+2+3+4+5+6+7+8+9+10+11+12",
+        "S2",
+    ),
+    (
+        "Sora no Uta Season 2 - 01-12 [1080p][WEB-DL]",
+        "S2 E1+2+3+4+5+6+7+8+9+10+11+12 A1+2+3+4+5+6+7+8+9+10+11+12",
+        "S2",
+    ),
+    ("[GRP] Sora no Uta (Season 2) [1080p][WEB-DL][Multi-Subs] (Batch)", "S2 full", "S2"),
+    ("[GRP] Sora no Uta S2 [05][1080p][WEB-DL]", "S2 E5 A5", "S2E5"),
+    ("[GRP] Sora no Uta 13-24 [1080p][WEB-DL]", "A13+14+15+16+17+18+19+20+21+22+23+24", "S2"),
+    ("Sora no Uta Episode 01-12 [1080p][WEB-DL]", "A1+2+3+4+5+6+7+8+9+10+11+12", "S1"),
     ("Sora.no.Uta.S01E05.1080p.WEB-DL.ENG.DUB-GRP", "S1 E5 [en]", "S1E5"),
 ]
 
@@ -478,6 +537,9 @@ def test_an_anime_release(name, read, taken):
         ("[GRP] Sora no Uta - NCOP1 [1080p][WEB-DL]", "no_episode"),
         ("[GRP] Sora no Uta - OVA 01 [1080p][WEB-DL]", "no_episode"),
         ("[GRP] Sora no Uta S3 - 05 [1080p][WEB-DL]", "no_episode"),
+        ("[GRP] Sora no Uta S02E05.5 [1080p][WEB-DL]", "no_episode"),
+        ("Sora.no.Uta.S01E12.5.1080p.WEB-DL-GRP", "no_episode"),
+        ("[GRP] Sora no Uta S2 - Episode 4 [1080p][WEB-DL]", "no_episode"),
         ("[GRP] Sora no Uta S2 [Vol.1][BD 1080p]", "unfit"),
         ("[GRP] Sora no Uta S2 (Part 2) [BD 1080p]", "unfit"),
         ("[GRP] Sora no Uta - 05 [1080p][WEB-DL][HardSub FRE]", "unfit"),
@@ -493,13 +555,10 @@ def test_an_anime_release_that_is_not_an_episode_is_refused(name, outcome):
         # one stored season where the site counts two: its "S2 - 05" is not absolute 5
         (_seasons(24, absolute=True), "S2 - 05"),
         (_seasons(24), "S2 - 05"),
-        # season 2's thirteenth episode, or the thirteenth of all, which is its first
-        (_seasons(12, 24, absolute=True), "S2 - 13"),
         # season 1 stated, and only the second season has the number
         (_seasons(12, 12, absolute=True), "S1 - 17"),
-        (_seasons(12, 24, absolute=True), "S2 - 12-13"),
     ],
-    ids=["one-season", "no-absolutes", "both-readings", "other-season", "range"],
+    ids=["one-season", "no-absolutes", "other-season"],
 )
 def test_a_season_and_number_that_could_be_two_episodes_is_refused(episodes, number):
     ctx = _show("Sora no Uta", episodes, anime=True)
@@ -517,19 +576,83 @@ def test_a_season_and_number_that_could_be_two_episodes_is_refused(episodes, num
                 for n in range(1, 25)
             ),
             "S2 - 05",
-            17,
+            (17,),
         ),
         # no absolute numbers known: the stored season is the only reading
-        (_seasons(12, 12), "S2 - 05", 205),
+        (_seasons(12, 12), "S2 - 05", (205,)),
         # season 1 is shorter than the number, so only one reading has it
-        (_seasons(12, 24, absolute=True), "S2 - 05", 205),
+        (_seasons(12, 24, absolute=True), "S2 - 05", (205,)),
+        # the season named has the number, whatever it also is counted through the show
+        (_seasons(12, 24, absolute=True), "S2 - 13", (213,)),
+        (_seasons(12, 24, absolute=True), "S2 - 24", (224,)),
+        (_seasons(12, 24, absolute=True), "S2 - 12-13", (212, 213)),
     ],
-    ids=["scene-season", "no-absolutes", "unequal-seasons"],
+    ids=["scene-season", "no-absolutes", "unequal-seasons", "13-of-24", "24-of-24", "range"],
 )
 def test_a_season_and_number_with_one_reading_is_taken(episodes, number, taken):
     ctx = _show("Sora no Uta", episodes, anime=True)
     verdict = _verdict(f"[GRP] Sora no Uta {number} [1080p][WEB-DL]", ctx)
-    assert (_outcome(verdict), verdict.candidate.episode_ids) == ("ok", (taken,))
+    assert (_outcome(verdict), verdict.candidate.episode_ids) == ("ok", taken)
+
+
+# --- The indexer's id stands for the name -------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("name", "outcome"),
+    [
+        ("Quiet.Orchard.Trailer.2021.1080p.WEB-DL-GRP", "unfit"),
+        ("Quiet Orchard - Official Trailer (2021) 1080p WEB-DL", "unfit"),
+        ("Quiet.Orchard.Extras.2021.1080p.BluRay-GRP", "unfit"),
+        ("Quiet.Orchard.3D.2021.1080p.BluRay-GRP", "unfit"),
+        ("The.Quiet.Orchard.Story.2021.1080p.BluRay-GRP", "ok"),
+        ("Silent.Grove.2021.1080p.BluRay-GRP", "ok"),
+    ],
+)
+def test_a_film_the_id_vouches_for_is_judged_by_what_follows_its_known_title(name, outcome):
+    ctx = replace(_movie(), tmdb_id=55)
+    verdict = evaluate(_candidate(name, ctx, tagged=55), ctx, blocklisted=False, free_bytes=None)
+    assert _outcome(verdict) == outcome
+
+
+@pytest.mark.parametrize("words", ["Extras", "Bonus", "Part.2"])
+def test_a_season_the_id_vouches_for_is_judged_by_what_follows_its_known_title(words):
+    ctx = replace(_show("Night Harbor", _seasons(8, 8), season=2), tvdb_id=55)
+    name = f"Night.Harbor.{words}.S02.1080p.WEB-DL-GRP"
+    verdict = evaluate(_candidate(name, ctx, tagged=55), ctx, blocklisted=False, free_bytes=None)
+    assert _outcome(verdict) == "unfit"
+
+
+# --- A tag at the end of a name with no release group -------------------------
+
+
+@pytest.mark.parametrize(
+    ("tags", "flags"),
+    [
+        ("H.265.HDR-DV", "dv hdr"),
+        ("H.265.HDR10-DV", "dv hdr"),
+        ("H.265.HDR10+-DV", "dv hdr"),
+        ("HDR-DV x265", "dv hdr"),
+        ("H.265.DV-HDR10", "dv hdr"),
+        ("H.265.DoVi-HDR", "dv hdr"),
+    ],
+)
+def test_a_picture_tag_is_not_read_as_the_release_group(tags, flags):
+    ctx = _movie(dolby_vision_allowed=False)
+    candidate = _candidate(f"Quiet.Orchard.2021.2160p.WEB-DL.{tags}", ctx)
+    assert _read(candidate) == f"Quiet Orchard 2021 {flags}"
+    assert candidate.parsed.release_group is None
+
+
+@pytest.mark.parametrize("tag", ["Half-SBS", "H-SBS", "Full-SBS", "Half-OU", "3D-HSBS"])
+def test_a_3d_tag_is_not_read_as_the_release_group(tag):
+    assert _outcome(_verdict(f"Quiet.Orchard.2021.1080p.BluRay.{tag}", _movie())) == "unfit"
+
+
+def test_a_season_that_says_it_includes_its_extras_is_taken():
+    ctx = _show("Harbour Lights", _HARBOUR, season=2)
+    name = "Harbour Lights Season 2 (Includes Extras) 1080p BluRay-GRP"
+    assert _outcome(_verdict(name, ctx)) == "ok"
 
 
 # --- The language of the file already there ----------------------------------

@@ -21,9 +21,9 @@ _I = re.IGNORECASE
 MAX_NAME_LENGTH = 512
 
 _SOURCE_COMMON_HEAD = (
-    r"(?P<bluray>BluRay|Blu-Ray|HD-?DVD|BDMux|BD(?!$))",
+    r"(?P<bluray>BluRay|Blu-Ray|MBluRay|UHD2?BD|HD-?DVD|BDMux|BD(?!$))",
     r"(?P<webdl>WEB[-_. ]DL(?:mux)?|WEBDL|AmazonHD|AmazonSD|iTunesHD|MaxdomeHD|NetflixU?HD|WebHD"
-    r"|HBOMaxHD|DisneyHD|[. ]WEB[. ](?:[xh][ .]?26[456]|AVC|HEVC|EAC3|DDP?[ .]?5[. ]1)"
+    r"|HBOMaxHD|DisneyHD|[. ]WEB[. ](?:[xh][ .]?26[456]|AVC|HEVC|EAC3|DDP?[ .]?5[. ]1|DV|DoVi|HDR)"
     r"|[. ](?-i:WEB)$|(?:720|1080|2160)p[-. ]WEB[-. ]|[-. ]WEB[-. ](?:720|1080|2160)p"
     r"|\b\s/\sWEB\s/\s\b|(?:AMZN|ATVP|DP|NF)[. -]WEB[. -](?!Rip))",
     r"(?P<webrip>WebRip|Web-Rip|WEBMux)",
@@ -102,11 +102,19 @@ _REMUX = re.compile(
     _I,
 )
 _EDGE = r"(?<![A-Za-z0-9])", r"(?![A-Za-z0-9])"
-# Posts also write the two as one word ("DVHDR", "DoViHDR10+"), or name a profile ("DVP8").
-_DV = r"(?:DV|DoVi|Dolby[-_. ]?Vision)"
+# Dolby Vision with its profile ("DV8", "DVP8", "dvhe.08"), and either written as one word with
+# HDR ("DVHDR", "HDR10DV").
+_DV = r"(?:DVHE(?:\.0[4578])?|DVP?[4578]|DV|DoVi[4578]?|Dolby[-_. ]?Vision)"
 _HDR_TAG = r"(?:HDR10(?:\+|P(?:lus)?)?|HDR)"
-_HDR = re.compile(_EDGE[0] + rf"(?:{_DV}?{_HDR_TAG}|HLG)" + _EDGE[1], _I)
-_DOLBY_VISION = re.compile(_EDGE[0] + rf"(?:{_DV}{_HDR_TAG}?|DVP[4578])" + _EDGE[1], _I)
+_HDR = re.compile(_EDGE[0] + rf"(?:{_DV}?{_HDR_TAG}{_DV}?|HLG)" + _EDGE[1], _I)
+_DOLBY_VISION = re.compile(_EDGE[0] + rf"{_HDR_TAG}?{_DV}{_HDR_TAG}?" + _EDGE[1], _I)
+# Tags written with a hyphen, whose second half is not a release group.
+_HYPHENATED = re.compile(
+    _EDGE[0]
+    + rf"(?:{_DV}-{_HDR_TAG}|{_HDR_TAG}-{_DV}|(?:Half|Full|H|F)-(?:SBS|OU)|3D-H?(?:SBS|OU))"
+    + _EDGE[1],
+    _I,
+)
 
 _RESOLUTION_VALUES = {
     "r360": 360,
@@ -142,6 +150,12 @@ def parse_quality(name: str, kind: Kind) -> ParsedQuality:
     if not name:
         return ParsedQuality(q.UNKNOWN, Revision(), **flags)
     return ParsedQuality(_quality(name, kind), _revision(name), **flags)
+
+
+def join_tags(name: str) -> str:
+    """*name*, its length kept, with no hyphen inside a picture or 3D tag ("HDR-DV", "Half-SBS"):
+    what a release group is read from."""
+    return _HYPHENATED.sub(lambda tag: tag[0].replace("-", "."), name)
 
 
 def picture_flags(text: str) -> tuple[bool, bool]:

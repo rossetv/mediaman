@@ -23,6 +23,7 @@ from mediaman.domain.engine.api import RejectionKind
 from mediaman.domain.engine.decide.types import Candidate, Reason, Refusal, TitleContext, Verdict
 from mediaman.domain.engine.release.parse_movie import normalise_title
 from mediaman.domain.engine.release.parse_tv import normalize_title
+from mediaman.domain.engine.release.parsed import unfit_after
 from mediaman.domain.engine.release.profile import PREFERRED_LANGUAGE_SCORE, QualityProfile
 from mediaman.domain.engine.release.upgrade import Standing, is_upgrade
 
@@ -57,7 +58,7 @@ def evaluate(
         return Verdict(candidate, (identity,))
     found = [
         *_raw_disc(candidate),
-        *_unfit(candidate),
+        *_unfit(candidate, ctx),
         *_profile(candidate, ctx),
         *_sample(candidate),
         *_packs(candidate, ctx),
@@ -189,8 +190,12 @@ def _raw_disc(candidate: Candidate) -> list[Refusal]:
     return []
 
 
-def _unfit(candidate: Candidate) -> list[Refusal]:
+def _unfit(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
     why = candidate.parsed.unfit
+    if why is None and not _title_matches(candidate, ctx):
+        # An id vouched for a name we do not know: judge what follows the title we do.
+        known = (*ctx.names, *ctx.aliases)
+        why = next(filter(None, (unfit_after(candidate.parsed, t) for t in known)), None)
     return [Refusal(_PROFILE, why, Reason.UNFIT)] if why else []
 
 

@@ -5,7 +5,7 @@ Copyright (c) Team Sonarr, GPL-3.0: each number in a release name is looked up b
 numbering first and by the title's own numbering only when no episode has that scene number,
 a season pack holds the episodes the scene places in its season, and an anime release that
 gives absolute numbers is read by them. A season beside such a number ("S2 - 05") may count
-within the season or through the whole show: it holds no episode when the two disagree.
+within the season or through the whole show: it is read within the season when that has it.
 """
 
 from __future__ import annotations
@@ -82,15 +82,13 @@ def _settle(
     series: ParsedSeries, episodes: tuple[Episode, ...], through: list[Episode]
 ) -> list[Episode]:
     """The episodes of a season and a number that counts within it or, as *through* reads it,
-    through the whole show; none when nothing says which."""
+    through the whole show: within the season when it has every number, else through the show
+    when that stays in the season, else none."""
     season = series.seasons[0]
     within = [_in_season(season, (n,), episodes) for n in series.episodes]
-    also = [e for e in through if _scene_season(e) == season]
-    if within and all(within):
-        found = [e for held in within for e in held]
-        return found if all(e in found for e in also) else []
-    # Only a number through the whole show is left, and it must be of the season named.
-    return also if len(also) == len(through) else []
+    if all(within):
+        return [e for held in within for e in held]
+    return through if all(_scene_season(e) == season for e in through) else []
 
 
 def _each(

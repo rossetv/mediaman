@@ -7,9 +7,18 @@ import re
 from dataclasses import dataclass
 
 from mediaman.domain.engine.release.entities import unescape_entities
-from mediaman.domain.engine.release.language import parse_languages, reads_as_title_word
+from mediaman.domain.engine.release.language import (
+    names_a_language,
+    parse_languages,
+    reads_as_title_word,
+)
 from mediaman.domain.engine.release.parse_movie import ParsedMovie, parse_movie
-from mediaman.domain.engine.release.parse_tv import MAX_NAME_LENGTH, ParsedSeries, parse_series
+from mediaman.domain.engine.release.parse_tv import (
+    BESIDE,
+    MAX_NAME_LENGTH,
+    ParsedSeries,
+    parse_series,
+)
 from mediaman.domain.engine.release.quality import Kind, Quality, Revision
 from mediaman.domain.engine.release.quality_parse import parse_quality, picture_flags
 
@@ -20,19 +29,29 @@ def _tags(pattern: str) -> re.Pattern[str]:
 
 _HARDCODED = _tags(r"hc|korsubs?|hard[-_. ]?(?:subs?|subbed|coded)")
 _THREE_D = _tags(
-    r"3d|bd3d|3dbd|hsbs|hou|(?:half|h)[-_. ]sbs|half[-_. ]?(?:sbs|ou)|(?:full|f)[-_. ]?sbs"
+    r"3d|bd3d|3dbd|hsbs|hou|(?:half|h)[-_. ]sbs|half[-_. ]?(?:sbs|ou)|(?:full|f)[-_. ]?(?:sbs|ou)"
 )
-_SUBTITLE_PACK = _tags(r"sub(?:s|title)?[-_. ]?pack|subspack|sub(?:s|titles?)?[-_. ]?only")
+_SUBTITLE_PACK = _tags(r"sub(?:s|title)?[-_. ]?pack|subspack")
+# A pack too, unless it says which subtitles a release carries ("Forced.Subs.Only", "[Sub Only]").
+_SUBS_ONLY = _tags(r"sub(?:s|titles?)?[-_. ]?only")
 _EXTRAS = _tags(
-    r"trailers?|teaser|extras|featurettes?|bonus|behind[-_. ]the[-_. ]scenes|deleted[-_. ]scenes"
-    r"|making[-_. ]of|special[-_. ]features"
+    r"trailers?|teaser|extras?|featurettes?|bonus(?:[-_. ]dis[ck])?|bloopers?|gag[-_. ]reels?"
+    r"|interviews?|behind[-_. ]the[-_. ]scenes|deleted[-_. ]scenes|making[-_. ]of"
+    r"|special[-_. ]features"
 )
-# "Plus Extras", "Incl. Bonus Features" and "Extras Included" are the thing with its extras.
-_BESIDE = re.compile(r"(?:\+|&|(?<![a-z])(?:incl(?:uding)?|with|plus|and|w))[-_. /]*$", re.I)
+# A release that says these is nothing else, wherever it says them.
+_ONLY_THAT = re.compile(r"trailers?|teaser|bonus[-_. ]dis[ck]", re.I)
+# Once these have described the film or season, extras named after them come with it.
+_DESCRIBED = _tags(
+    r"\d{3,4}[pi]|4k|uhd|blu-?ray|web(?:-?dl|-?rip)?|hdtv|bdrip|brrip|dvdrip|remux|[xh]\.?26[45]"
+    r"|hevc|avc|dts(?:-?hd)?|ddp?(?:\d\.\d)?|aac(?:\d\.\d)?|ac3|truehd|atmos|flac|edition"
+)
+_WORD_BEFORE = re.compile(r"([a-z0-9]+)[-_. ]+$", re.I)
 _INCLUDED = re.compile(r"[-_. ]*incl", re.I)
 # Not "PT.5.1", which is Portuguese audio.
 _PART_OF_SEASON = _tags(
     r"(?:part|vol(?:ume)?|cour|pt(?![-_. ]?\d\.\d(?!\d)))[-_. ]?(?:\d{1,2}|one|two|three|four|i{1,3}|iv)"
+    r"|s\d{1,2}[-_. ]p\d"
 )
 _NEXT_WORD = re.compile(r"[-_. ]+([a-z0-9]+)", re.I)
 
@@ -86,25 +105,62 @@ def _after_title(name: str, title_end: int, group: str | None) -> str:
     return tail
 
 
+def _is_subtitle_pack(tail: str) -> bool:
+    if _SUBTITLE_PACK.search(tail):
+        return True
+    for tag in _SUBS_ONLY.finditer(tail):
+        before = _WORD_BEFORE.search(tail, 0, tag.start())
+        word = before[1].lower() if before else ""
+        bracketed = tail[: tag.start()].endswith(("[", "("))
+        if not (bracketed or word == "forced" or names_a_language(word)):
+            return True
+    return False
+
+
+def _in_episode_title(tail: str, tag: re.Match[str], *, may_end_one: bool) -> bool:
+    """Whether a tag is a word of the episode's title: one goes on after it ("3D Printing"),
+    or, for a word titles end on, leads up to it ("Life in 3D")."""
+    following = _NEXT_WORD.match(tail, tag.end())
+    if following and reads_as_title_word(following[1].lower()):
+        return True
+    before = _WORD_BEFORE.search(tail, 0, tag.start())
+    return may_end_one and before is not None and reads_as_title_word(before[1].lower())
+
+
+def _is_extras(tail: str) -> bool:
+    # Only the first tag is asked: "Plus Bonus Features and Trailers" is one list.
+    extra = _EXTRAS.search(tail)
+    if not extra or BESIDE.search(tail, 0, extra.start()) or _INCLUDED.match(tail, extra.end()):
+        return False
+    return bool(_ONLY_THAT.fullmatch(extra[0])) or not _DESCRIBED.search(tail, 0, extra.start())
+
+
 def _unfit(tail: str, series: ParsedSeries | None) -> str | None:
     episode = series is not None and not series.is_full_season
-    if _SUBTITLE_PACK.search(tail):
+    if _is_subtitle_pack(tail):
         return "it is a subtitle pack"
-    for pattern, why in ((_HARDCODED, "it has hardcoded subtitles"), (_THREE_D, "it is a 3D copy")):
+    for pattern, why, may_end_one in (
+        (_HARDCODED, "it has hardcoded subtitles", False),
+        (_THREE_D, "it is a 3D copy", True),
+    ):
         for tag in pattern.finditer(tail):
-            # An episode may be called "3D Printing": a word follows, not a release tag.
-            following = _NEXT_WORD.match(tail, tag.end())
-            if not (episode and following and reads_as_title_word(following[1].lower())):
+            if not (episode and _in_episode_title(tail, tag, may_end_one=may_end_one)):
                 return why
     if episode:
         return None
-    # Only the first tag is asked: "Plus Bonus Features and Trailers" is one list.
-    extra = _EXTRAS.search(tail)
-    if extra and not (_BESIDE.search(tail, 0, extra.start()) or _INCLUDED.match(tail, extra.end())):
+    if _is_extras(tail):
         return "it holds extras, not the film or the season"
     if series is not None and _PART_OF_SEASON.search(tail):
         return "it is only part of a season"
     return None
+
+
+def unfit_after(release: ParsedRelease, title: str) -> str | None:
+    """Why *release* is not the picture asked for, judged by what follows *title* in its name."""
+    end = _title_end(release.name, title)
+    if not end:
+        return None
+    return _unfit(_after_title(release.name, end, release.release_group), release.series)
 
 
 def parse_release(name: str, kind: Kind, series_type: str = "standard") -> ParsedRelease:

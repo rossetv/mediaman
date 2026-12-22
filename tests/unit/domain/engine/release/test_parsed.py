@@ -80,6 +80,7 @@ def test_a_name_of_exactly_512_characters_is_decoded_and_one_longer_is_not():
         (".[a]", "movie"),
         ("[a]1x", "movie"),
         ("x[12345678].[a].", "movie"),
+        ("]", "movie"),
         ("2020.german ", "movie"),
     ],
 )
@@ -93,3 +94,8 @@ def test_a_hostile_name_is_read_fast(piece, kind):
 def test_a_film_name_with_a_group_and_hash_and_no_year_is_read():
     parsed = parse_release("[Grp] Quiet Orchard [1080p][ABCD1234].mkv", "movie")
     assert (parsed.title, parsed.movie.year) == ("Quiet Orchard", 0)  # type: ignore[union-attr]
+
+
+def test_a_reposts_suffix_is_not_part_of_an_episodes_group():
+    name = "Moon.Tide.S02E05.1080p.WEB-DL.H.264-GRP-Rakuv"
+    assert parse_release(name, "tv").release_group == "GRP"

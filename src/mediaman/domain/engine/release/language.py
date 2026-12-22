@@ -37,14 +37,14 @@ _ALIASES: dict[str, tuple[str, ...]] = {
         "vostfr",
         "subfrench",
     ),
-    "de": ("german", "ger", "deutsch"),
+    "de": ("german", "ger", "deutsch", "swissgerman", "videomann"),
     "es": ("spanish", "spa", "esp", "castellano", "latino"),
     "it": ("italian", "ita"),
-    "pt": ("portuguese", "por", "ptbr", "dublado"),
+    "pt": ("portuguese", "por", "ptbr", "dublado", "brazilian"),
     "nl": ("dutch", "flemish"),
     "ru": ("russian", "rus"),
     # "lektor" is the Polish word for a voice-over track.
-    "pl": ("polish", "pol", "pldub", "pldubbed", "lektor", "lektorpl"),
+    "pl": ("polish", "pol", "pldub", "pldubbed", "dubpl", "lektor", "lektorpl", "pllek", "lekpl"),
     "ja": ("japanese", "jap", "jpn"),
     "ko": ("korean", "kor"),
     "zh": ("chinese", "mandarin", "chi", "chs", "cht"),
@@ -62,17 +62,38 @@ _ALIASES: dict[str, tuple[str, ...]] = {
     "ar": ("arabic", "ara"),
     "th": ("thai",),
     "uk": ("ukrainian", "ukr"),
-    "ro": ("romanian", "rum"),
+    "ro": ("romanian", "rum", "rodubbed"),
     "ta": ("tamil",),
     "te": ("telugu",),
+    "af": ("afrikaans",),
+    "az": ("azerbaijani",),
+    "bg": ("bulgarian", "bgaudio"),
+    "bn": ("bengali",),
+    "ca": ("catalan", "catala"),
+    "fa": ("persian", "farsi"),
+    "ga": ("irish",),
+    "is": ("icelandic",),
+    "ka": ("georgian",),
+    "kn": ("kannada",),
+    "lt": ("lithuanian",),
+    "lv": ("latvian",),
+    "ml": ("malayalam",),
+    "mn": ("mongolian",),
+    "mr": ("marathi",),
+    "sk": ("slovak",),
+    "sq": ("albanian",),
+    "tl": ("tagalog",),
+    "ur": ("urdu",),
+    "uz": ("uzbek",),
+    "vi": ("vietnamese",),
 }
 _CODE_BY_TOKEN = {token: code for code, tokens in _ALIASES.items() for token in tokens}
 # A language and "dub" written as one word ("GERDUB", "HINDIDUB").
 _CODE_BY_TOKEN |= {t + "dub": code for t, code in _CODE_BY_TOKEN.items() if len(t) > 2}
-# Two letters are too often a word: Polish and Czech releases tag them in capitals, and any
+# Two letters are too often a word: Polish, Czech and Slovak releases tag them in capitals, and any
 # of these counts beside a word for dubbing.
-_SHORT_CODES = {"pl": "pl", "cz": "cs", "ua": "uk"}
-_CAPITAL_TAGS = frozenset({"PL", "CZ"})
+_SHORT_CODES = {"pl": "pl", "cz": "cs", "sk": "sk", "ua": "uk"}
+_CAPITAL_TAGS = frozenset({"PL", "CZ", "SK"})
 _DUB_WORDS = frozenset({"dub", "dubbed", "dubbing", "dabing", "lektor"})
 
 # Tags that make a language a subtitle, not audio, when they sit next to it.
@@ -140,10 +161,21 @@ def _is_plain_word(token: str) -> bool:
     )
 
 
+def names_a_language(token: str) -> bool:
+    """Whether a word, lower case, is a language or says there are several."""
+    return token in _CODE_BY_TOKEN or token in _MULTI_WORDS
+
+
 def reads_as_title_word(token: str) -> bool:
-    """Whether a word, lower case, is one an episode's title could go on with: an ordinary word
-    that is neither a release tag nor a language."""
-    return _is_plain_word(token) and token not in _CODE_BY_TOKEN and token not in _MULTI_WORDS
+    """Whether a word, lower case, is one an episode's title could hold: letters that are
+    neither a release tag nor a language."""
+    return (
+        token.isalpha()
+        and token not in _SUBTITLE_WORDS
+        and token not in _TECHNICAL_WORDS
+        and not token.endswith(_TECHNICAL_SUFFIXES)
+        and not names_a_language(token)
+    )
 
 
 def _tag(tokens: list[str], written: list[str], i: int) -> str | None:
