@@ -30,6 +30,7 @@ import logging
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -40,6 +41,7 @@ from mediaman.domain.auth._token_hashing import hash_token
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable, MediaFile
 from mediaman.domain.eviction.playing import playing_now, plex_sessions
+from mediaman.domain.eviction.removed import note_removal
 from mediaman.domain.library.scanner.deletions import (
     EngineItem,
     read_engine_removal,
@@ -264,7 +266,12 @@ def _run_delete(
         *({"path": f.path, "size": f.size_bytes} for f in extra.values()),
     ]
     try:
-        result = delete_tracked_files(entries, allowed_roots=roots, protected_paths=protected)
+        result = delete_tracked_files(
+            entries,
+            allowed_roots=roots,
+            protected_paths=protected,
+            note=partial(note_removal, conn),
+        )
     except (DeletionRefused, OSError) as exc:
         _fail_delete_intent(conn, intent_id, media_id, failed_detail, str(exc), actor=username)
         logger.warning("media.delete_engine_refused id=%s — %s", media_id, exc)
@@ -302,6 +309,7 @@ def _run_delete(
                 [{"path": f.path, "size": f.size_bytes} for f in late],
                 allowed_roots=roots,
                 protected_paths=protected,
+                note=partial(note_removal, conn),
             )
             _remove_bare_folders(more.removed, roots)
         except (DeletionRefused, OSError) as exc:

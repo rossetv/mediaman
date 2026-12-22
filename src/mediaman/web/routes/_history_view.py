@@ -316,6 +316,8 @@ def _eviction_summary(
     if action == "eviction_resumed":
         if detail == "trusted":
             return "The disk can be read again, so eviction goes on there"
+        if detail == "space_back":
+            return "The space of what was evicted is back, so eviction goes on there"
         return "Eviction goes on there from the next pass"
     if action == "eviction_stopped":
         return {
@@ -362,6 +364,8 @@ def _event_words(action: str, detail: str, action_label: str) -> str:
         return f"{lead} to make room" if detail.startswith("for:") else f"{lead} to keep space free"
     if action == "eviction_resumed" and detail == "trusted":
         return "Disk can be read again"
+    if action == "eviction_resumed" and detail == "space_back":
+        return "Eviction goes on"
     return _EVENT_WORDS.get(action) or action_label[:1].upper() + action_label[1:]
 
 

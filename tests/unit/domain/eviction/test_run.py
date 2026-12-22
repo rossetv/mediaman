@@ -12,10 +12,11 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from mediaman.domain.downloads.space import Space
+from mediaman.domain.engine import api as engine_api
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineError, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
-from mediaman.domain.eviction import run
+from mediaman.domain.eviction import removed, run
 from mediaman.domain.eviction.config import EvictionConfig
 from mediaman.domain.eviction.copies import CopyResult
 from mediaman.domain.eviction.disks import NO_ANSWER, LibraryDisk
@@ -25,6 +26,10 @@ from mediaman.domain.library.activity.sources import PlexSession
 from tests.helpers.factories import insert_media_item, insert_settings
 
 NOW = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+#: When the space of what went is no longer waited for.
+AFTER = NOW + timedelta(minutes=10)
+# The time files are deleted at: that of the pass that runs.
+_clock = [NOW]
 
 
 class FakeDisk:
@@ -71,6 +76,8 @@ def disk(conn, media, monkeypatch):
     monkeypatch.setattr(current, "_published", [fake.engine])
     monkeypatch.setattr(run, "library_disks", lambda conn: [fake.library()])
     monkeypatch.setattr(run, "_free_now", fake.free)
+    monkeypatch.setattr(removed, "now_utc", lambda: _clock[0])
+    _clock[0] = NOW
     _incoming(monkeypatch)
     insert_settings(
         conn,
@@ -98,7 +105,7 @@ def _incoming(monkeypatch, disk_key=None, *landings: Landing, cannot=()):
         for n, landing in enumerate(landings)
     )
     report = IncomingReport({disk_key: Incoming(named)} if named else {}, tuple(cannot))
-    monkeypatch.setattr(run, "foresee_engine", lambda by_root, disks, uses: report)
+    monkeypatch.setattr(run, "foresee_engine", lambda by_root, disks, uses, wishes: report)
 
 
 def _movie(
@@ -131,13 +138,13 @@ def _movie(
 
 
 def _pass(conn, sessions=lambda: [], libraries=lambda: {"1": "movie"}, wait_seconds=0.0, now=NOW):
+    _clock[0] = now
     return run.run_eviction(
         conn,
         "secret",
         now=now,
         read_sessions=sessions,
         read_libraries=libraries,
-        sleep=lambda s: None,
         wait_seconds=wait_seconds,
     )
 
@@ -370,7 +377,7 @@ def test_a_left_over_eviction_with_its_files_on_disk_waits_for_space_just_freed_
     disk.base = 15 * GB
     film = _movie(conn, disk, "film", days_untouched=900)
     _left_begun(conn)
-    run._note_removal(conn, str(disk.root), NOW.isoformat())
+    removed.note_removal(conn, str(disk.root / "gone.mkv"), 5 * GB)
 
     _pass(conn, now=NOW + timedelta(minutes=1))
 
@@ -459,13 +466,30 @@ def test_room_is_made_for_a_download_and_booked_as_for_it(conn, disk, monkeypatc
     assert {a[2] for a in _audits(conn, "evicted")} == {"for:Brightwater \u00b7 Season 2"}
 
 
+def test_what_is_there_of_a_title_makes_no_room_for_the_rest_of_it(conn, disk, monkeypatch):
+    disk.base = 20 * GB
+    seasons = [_season(conn, disk, "dock", n) for n in (1, 2)]
+    film = _movie(conn, disk, "film", days_untouched=100)
+    rest = engine_api.Landing("wish", TitleKey("tv", 9004), "dock", f"{disk.root}/dock", 8 * GB)
+    monkeypatch.setattr(disk.engine, "wishes", lambda: ((rest, ()),))
+    _incoming(monkeypatch, str(disk.root), Landing("dock", 8 * GB, "wish", wish=True))
+
+    _pass(conn)
+
+    assert all(os.path.exists(path) for path in seasons)
+    assert not os.path.exists(film)
+
+
 def test_a_disk_whose_free_space_does_not_rise_loses_nothing_more(conn, disk):
     disk.rises = False
     first = _movie(conn, disk, "first", days_untouched=300)
     second = _movie(conn, disk, "second", days_untouched=200)
 
     _pass(conn)
-    _pass(conn)
+    _pass(conn, now=AFTER - timedelta(seconds=1))
+    assert _notice(conn, str(disk.root))["kind"] == "making_room"
+    _pass(conn, now=AFTER)
+    _pass(conn, now=AFTER + timedelta(days=2))
 
     assert not os.path.exists(first)
     assert os.path.exists(second)
@@ -495,6 +519,7 @@ def test_the_stopped_notice_names_a_season_with_its_show(conn, disk, fields, nam
     _movie(conn, disk, "first", days_untouched=300, **fields)
 
     _pass(conn)
+    _pass(conn, now=AFTER)
 
     notice = _notice(conn, str(disk.root))
     assert (notice["kind"], notice["for_title"]) == ("stopped", named)
@@ -504,18 +529,17 @@ def test_the_stopped_notice_names_a_season_with_its_show(conn, disk, fields, nam
 def test_a_stopped_disk_stays_stopped_through_a_restart_and_a_mode_change(conn, disk, mode):
     from mediaman.bootstrap.scan_jobs import _prepare_eviction_at_boot
 
-    disk.base = 0
     disk.rises = False
     _movie(conn, disk, "first", days_untouched=300)
     second = _movie(conn, disk, "second", days_untouched=200)
     _pass(conn)
+    _pass(conn, now=AFTER)
 
     _prepare_eviction_at_boot(conn)
     _mode(conn, mode)
-    _pass(conn)
+    _pass(conn, now=AFTER)
     _mode(conn, "on")
-    disk.rises = True
-    _pass(conn)
+    _pass(conn, now=AFTER)
 
     assert os.path.exists(second)
     assert _notice(conn, str(disk.root))["kind"] == "stopped"
@@ -596,18 +620,17 @@ def test_a_folder_trusted_again_says_eviction_goes_on_under_its_own_name(conn, d
 
 
 def test_a_stopped_disk_stays_stopped_through_a_spell_it_cannot_be_trusted(conn, disk, monkeypatch):
-    disk.base = 0
     disk.rises = False
     _movie(conn, disk, "first", days_untouched=300)
     second = _movie(conn, disk, "second", days_untouched=200)
     _pass(conn)
+    _pass(conn, now=AFTER)
     unplugged = LibraryDisk(str(disk.root), ("1",), (str(disk.root),), 0, 0, False, "empty")
     monkeypatch.setattr(run, "library_disks", lambda conn: [unplugged])
-    _pass(conn)
+    _pass(conn, now=AFTER)
     monkeypatch.setattr(run, "library_disks", lambda conn: [disk.library()])
-    disk.rises = True
 
-    _pass(conn)
+    _pass(conn, now=AFTER)
 
     assert os.path.exists(second)
     assert _notice(conn, str(disk.root))["kind"] == "stopped"
@@ -734,7 +757,6 @@ def test_an_evicted_title_is_counted_on_the_day_of_the_scan_time_zone(conn, disk
         now=datetime(2026, 6, 2, 2, 0, tzinfo=UTC),
         read_sessions=lambda: [],
         read_libraries=lambda: {"1": "movie"},
-        sleep=lambda s: None,
     )
 
     assert [r[0] for r in conn.execute("SELECT day FROM eviction_days")] == ["2026-06-01"]
@@ -1125,15 +1147,14 @@ def test_a_download_that_waits_records_how_much_it_needs(conn, disk, monkeypatch
 
 
 def test_checking_a_stopped_disk_again_lets_the_next_pass_evict_there(conn, disk):
-    disk.base = 0
     disk.rises = False
     _movie(conn, disk, "first", days_untouched=300)
     second = _movie(conn, disk, "second", days_untouched=200)
     _pass(conn)
+    _pass(conn, now=AFTER)
 
     assert run.check_again(conn, str(disk.root), actor="admin") is not None
-    disk.rises = True
-    _pass(conn)
+    _pass(conn, now=AFTER)
 
     assert not os.path.exists(second)
     resumed = conn.execute(
@@ -1167,6 +1188,7 @@ def _stopped_with_download_waiting(conn, disk, monkeypatch):
         season_number=2,
     )
     _pass(conn)
+    _pass(conn, now=AFTER)
 
 
 def test_a_stopped_disk_records_the_downloads_waiting_on_it(conn, disk, monkeypatch):
@@ -1276,7 +1298,7 @@ def test_nothing_is_evicted_for_a_download_the_titles_that_can_come_back_cannot_
     assert notice["reclaimable_bytes"] == 20 * GB
 
 
-def test_a_download_the_rest_of_the_line_can_no_longer_cover_costs_no_more_titles(
+def test_a_download_the_line_can_no_longer_cover_as_one_of_its_titles_plays_costs_none(
     conn, disk, monkeypatch
 ):
     disk.base = 20 * GB
@@ -1292,9 +1314,8 @@ def test_a_download_the_rest_of_the_line_can_no_longer_cover_costs_no_more_title
 
     _pass(conn, sessions=b_starts_after_the_first_read)
 
-    # With b playing, c alone cannot make the 15 GB still short: c stays.
-    assert not os.path.exists(a)
-    assert os.path.exists(b) and os.path.exists(c)
+    # With b playing, a and c cannot make the 25 GB that are short.
+    assert os.path.exists(a) and os.path.exists(b) and os.path.exists(c)
     assert _notice(conn, str(disk.root))["for_title"] == "Big One"
 
 
@@ -1391,53 +1412,41 @@ def test_a_title_an_old_search_found_no_copy_of_is_checked_ahead_again(conn, dis
     assert lines == [["missed"]]
 
 
-class _Landing:
-    """Time for a pass whose removals take *slow* seconds, on a disk a download fills at *rate*."""
+def test_space_that_comes_back_late_lets_eviction_go_on_by_itself(conn, disk):
+    disk.base = 5 * GB
+    first = _movie(conn, disk, "first", days_untouched=300)
+    second = _movie(conn, disk, "second", days_untouched=200)
+    third = _movie(conn, disk, "third", days_untouched=100)
+    disk.rises = False
+    _pass(conn)
+    _pass(conn, now=AFTER)
+    assert _notice(conn, str(disk.root))["kind"] == "stopped"
 
-    def __init__(self, disk: FakeDisk, rate: int, slow: float) -> None:
-        self.t = 0.0
-        self.disk, self.rate, self.slow = disk, rate, slow
-        self.base = disk.base
+    disk.rises = True
+    disk.base = 0
+    _pass(conn, now=AFTER + timedelta(minutes=30))
 
-    def free(self, folder: str) -> int | None:
-        self.disk.base = self.base - int(self.rate * self.t)
-        return FakeDisk.free(self.disk, folder)
+    assert not os.path.exists(first) and not os.path.exists(second)
+    assert os.path.exists(third)
+    assert _notice(conn, str(disk.root)) is None
+    assert _audits(conn, "eviction_resumed") == [
+        (f"_disk:{disk.root}", "eviction_resumed", "space_back")
+    ]
 
-    def sleep(self, seconds: float) -> None:
-        self.t += seconds
 
+@pytest.mark.parametrize("moved", [timedelta(hours=-3), timedelta(hours=3)])
+def test_a_clock_moved_while_space_is_late_costs_no_title(conn, disk, moved):
+    disk.rises = False
+    _movie(conn, disk, "first", days_untouched=300)
+    second = _movie(conn, disk, "second", days_untouched=200)
+    _pass(conn)
 
-@pytest.mark.parametrize(("held_open", "stops"), [(False, False), (True, True)])
-def test_a_download_landing_during_an_eviction_does_not_read_as_no_rise(
-    conn, disk, monkeypatch, held_open, stops
-):
-    disk.base = 15 * GB
-    clock = _Landing(disk, rate=GB, slow=30.0)
-    monkeypatch.setattr(run, "_free_now", clock.free)
-    evict = run._Pass.evict
+    _pass(conn, now=NOW + moved)
+    disk.rises = True
+    _pass(conn, now=NOW + moved)
 
-    def slow_evict(self, *asked):
-        freed = evict(self, *asked)
-        clock.t += clock.slow  # the delete answers slowly
-        if held_open:
-            disk.files.clear()  # a program still holds the file: its space stays taken
-        return freed
-
-    monkeypatch.setattr(run._Pass, "evict", slow_evict)
-    _movie(conn, disk, "film", days_untouched=300)
-
-    run.run_eviction(
-        conn,
-        "secret",
-        now=NOW,
-        read_sessions=lambda: [],
-        read_libraries=lambda: {"1": "movie"},
-        sleep=clock.sleep,
-        clock=lambda: clock.t,
-    )
-
-    notice = _notice(conn, str(disk.root))
-    assert (notice is not None and notice["kind"] == "stopped") is stops
+    assert os.path.exists(second)
+    assert _notice(conn, str(disk.root)) is None
 
 
 def test_a_stopped_notice_survives_its_disk_missing_from_a_pass(conn, disk, monkeypatch):
@@ -1476,7 +1485,7 @@ def test_a_title_whose_links_cannot_be_read_when_its_turn_comes_is_not_evicted(
     conn, disk, monkeypatch
 ):
     disk.base = 5 * GB
-    monkeypatch.setattr(run, "linked_now", lambda key, paths: None)
+    monkeypatch.setattr(run, "removable_now", lambda key, paths: None)
     film = _movie(conn, disk, "film", days_untouched=300)
 
     _pass(conn)
@@ -1637,10 +1646,13 @@ def test_a_download_behind_a_title_bigger_than_the_daily_limit_is_not_told_as_wa
 
     assert os.path.exists(first)
     notice = _notice(conn, str(disk.root))
-    # What the download lacks, and beside it what is in the way of making that much.
+    # What the disk lacks, and beside it what is in the way of making that much.
     assert (notice["kind"], notice["need_bytes"], notice["next_bytes"]) == (
         "limit",
-        6 * GB,
+        5 * GB,
         20 * GB,
     )
+    assert [(held["title"], held["need"]) for held in json.loads(notice["held"])] == [
+        ("Big", 6 * GB)
+    ]
     assert not Space(conn, disk.engine).waits(TitleKey("movie", 9), "Big", "ref")

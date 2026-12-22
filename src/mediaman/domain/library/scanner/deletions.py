@@ -25,6 +25,7 @@ import re
 import sqlite3
 from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, TypedDict
 
@@ -37,6 +38,7 @@ from mediaman.domain.engine.api import (
     TitleKey,
 )
 from mediaman.domain.eviction.playing import PlayingNow, playing_now
+from mediaman.domain.eviction.removed import note_removal
 from mediaman.domain.library.activity.sources import PlexSession
 from mediaman.domain.library.scanner import repository
 from mediaman.domain.library.scanner.repository import DeletionRow
@@ -549,6 +551,7 @@ def _delete_files_on_disk(
             allowed_roots=allowed_roots,
             protected_paths=protected_paths,
             sweep_sidecars_of=removed_paths,
+            note=partial(note_removal, conn),
         )
     except DeletionRefused as exc:
         # Safety refusal: the path or its mount is wrong, but the
@@ -936,8 +939,11 @@ class DeletionExecutor:
         cleanup_snoozes: bool = True,
         inactivity_days: int = 30,
         read_sessions: Callable[[], Sequence[PlexSession]] | None = None,
+        roots: list[str] | None = None,
     ) -> None:
         self._conn = conn
+        # The folders files may go from, those of the settings unless given.
+        self._roots = roots
         self._read_sessions = read_sessions
         # What plays now, read once by the scheduled pass; None in a pass run for the evictor.
         self._playing: PlayingNow | None = None
@@ -1115,7 +1121,7 @@ class DeletionExecutor:
         self._waiting = {}
         book_removed_files(self._conn)
         self._conn.commit()
-        allowed_roots = repository.read_delete_allowed_roots_setting(self._conn)
+        allowed_roots = self._allowed_roots()
         # Booking what was removed deletes nothing, so it does not wait for roots.
         rows = self._book_over(rows, allowed_roots, now.isoformat())
         # Fail closed once, before the loop: deletion must refuse when
@@ -1154,6 +1160,11 @@ class DeletionExecutor:
             repository.cleanup_expired_snoozes(self._conn, now.isoformat())
         self._conn.commit()
         return {"deleted": deleted_count, "reclaimed_bytes": reclaimed_bytes}
+
+    def _allowed_roots(self) -> list[str]:
+        if self._roots is not None:
+            return self._roots
+        return repository.read_delete_allowed_roots_setting(self._conn)
 
     def _must_wait(self, row: DeletionRow) -> bool:
         """Return True while what Plex answered does not tell whether *row*'s item may go.
@@ -1629,6 +1640,7 @@ class DeletionExecutor:
                         [{"path": f.path, "size": f.size_bytes} for f in late],
                         allowed_roots=allowed_roots,
                         protected_paths=protected,
+                        note=partial(note_removal, self._conn),
                     ),
                 )
             except (DeletionRefused, OSError) as exc:
@@ -1669,7 +1681,7 @@ class DeletionExecutor:
             logger.warning("engine.delete.forget_booked_failed — %s", exc)
             return
         left = [f for f in given if _norm(f.path) not in found.kept]
-        roots = repository.read_delete_allowed_roots_setting(self._conn)
+        roots = self._allowed_roots()
         if not left or not roots:
             return
         beside = fetch_tracked_paths_in_folders(
@@ -1682,6 +1694,7 @@ class DeletionExecutor:
                 [{"path": f.path, "size": f.size_bytes} for f in left],
                 allowed_roots=roots,
                 protected_paths=beside | found.kept,
+                note=partial(note_removal, self._conn),
             )
         except (DeletionRefused, OSError) as exc:
             logger.warning("engine.delete.forgotten_files_left — %s", exc)

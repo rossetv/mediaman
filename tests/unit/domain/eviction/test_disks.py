@@ -16,8 +16,8 @@ from mediaman.domain.eviction.disks import (
     disk_name,
     disk_of_path,
     library_disks,
-    linked_now,
     linked_titles,
+    removable_now,
 )
 from mediaman.platform.storage import disk_reads
 from mediaman.shared.audit import log_audit
@@ -371,7 +371,7 @@ def test_links_on_a_mount_that_hangs_are_not_read_in_time_rather_than_none(monke
     monkeypatch.setattr(disks_module, "_has_links", lambda p: release.wait(5) and False)
     try:
         assert linked_titles("d", {"t": (["/hung/a.mkv"], 1)}) == {"t": None}
-        assert linked_now("d", ["/hung/a.mkv"]) is None
+        assert removable_now("d", ["/hung/a.mkv"]) is None
     finally:
         release.set()
 
@@ -393,13 +393,13 @@ def test_a_late_answer_for_one_titles_files_is_not_given_to_another(tmp_path, mo
 
     monkeypatch.setattr(disks_module, "_has_links", slow)
     try:
-        assert linked_now("d", [str(linked)]) is None
+        assert removable_now("d", [str(linked)]) is None
         release.set()
         for thread in threading.enumerate():
             if thread.name == "disk-read":
                 thread.join(5)
                 assert not thread.is_alive()
-        assert linked_now("d", [str(plain)]) is False
+        assert removable_now("d", [str(plain)]) is True
     finally:
         release.set()
 

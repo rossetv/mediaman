@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 import pytest
 
@@ -109,6 +109,7 @@ class TestExecute:
             allowed_roots=[str(tmp_path)],
             protected_paths=set(),
             sweep_sidecars_of=set(),
+            note=ANY,
         )
         assert result["deleted"] == 1
         assert result["reclaimed_bytes"] == 2_000_000

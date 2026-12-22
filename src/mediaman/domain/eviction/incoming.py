@@ -5,7 +5,8 @@ download is tied to a disk by that folder alone: the library folder at that path
 whose path ends as the engine's root folder does (``/movies`` and ``/media/movies``).
 
 Nothing is remembered of the room made for a download: while it is unwritten it is asked for,
-and as it is written what is left falls with the disk's free space, so no byte counts twice.
+and as it is written what is left falls with the disk's free space, so no byte counts twice. A
+release too large for the space free is asked for in the same way before it is fetched.
 """
 
 from __future__ import annotations
@@ -30,14 +31,28 @@ class Landing:
     download_id: str = ""
     #: ``notice_key`` of the title it is of, by which a notice names it.
     key: str = ""
-    #: Whether some of it is written already.
-    begun: bool = False
     #: Whether none of it stays on the disk: its library is on another.
     passing: bool = False
     #: What must be free at once for it to be written at all.
     at_once: int = 0
+    #: What of it is on the disk already, for good.
+    written: int = 0
+    #: Whether nothing of it is there until those before it are done.
+    waits: bool = False
+    #: Whether it is not fetched yet, and will be only once there is room for it.
+    wish: bool = False
     #: The files its import deletes from the disk.
     replaces: tuple[engine_api.OldFile, ...] = ()
+
+    @property
+    def id(self) -> tuple[str, bool]:
+        """Its own on one disk, which one download may both pass through and stay on."""
+        return self.download_id, self.passing
+
+    @property
+    def gives(self) -> int:
+        """What its import frees."""
+        return sum(old.bytes for old in self.replaces)
 
 
 @dataclass(frozen=True)
@@ -119,22 +134,29 @@ def foresee_engine(
     by_root: Mapping[str, Sequence[engine_api.Landing]],
     disks: Sequence[LibraryDisk],
     uses: Mapping[str, tuple[engine_api.DiskUse, ...] | None],
+    wishes: Sequence[tuple[engine_api.Landing, tuple[engine_api.DiskUse, ...]]] = (),
 ) -> IncomingReport:
-    """What the downloads still do to each disk, those that have begun first, and the downloads
-    of which that cannot be told. *by_root* is the download engine's ``landing_by_disk``, and
-    *uses* its ``still_to_write``."""
+    """What the downloads still do to each disk, those that have begun first and *wishes*, the
+    releases that wait for room, last, and the downloads of which that cannot be told. *by_root*
+    is the download engine's ``landing_by_disk``, and *uses* its ``still_to_write``."""
     landings: dict[str, list[Landing]] = {}
     leaving: dict[str, int] = {}
     replaces: dict[str, list[engine_api.OldFile]] = {}
     cannot: list[CannotTell] = []
-    for item in (item for items in by_root.values() for item in items):
-        found = uses.get(item.ref, ())
+    fetched = [(item, uses.get(item.ref, ())) for items in by_root.values() for item in items]
+    for item, found, wish in [
+        *((*one, False) for one in fetched),
+        *((*one, True) for one in wishes),
+    ]:
         if found is not None and not any(
             u.left or u.leaving or u.guessed or u.replaces for u in found
         ):
             continue
         home = _by_path(item.folder, disks)
-        if why := _untold(home, found):
+        why = _untold(home, found)
+        if why and wish:
+            continue  # nothing goes for it, and it is told as having no room
+        if why:
             cannot.append(CannotTell(item.title, why))
         for use in found or ():
             disk = _by_path(f"{use.folder}/-", disks) if use.passing else home
@@ -143,19 +165,26 @@ def foresee_engine(
             key = disk.disk_key
             leaving[key] = leaving.get(key, 0) + use.leaving
             if use.left:
-                begun = use.left < item.bytes
                 landings.setdefault(key, []).append(
                     Landing(
-                        item.title, use.left, item.ref, notice_key(item.key), begun,
-                        use.passing, use.at_once, use.replaces,
+                        item.title,
+                        use.left,
+                        item.ref,
+                        notice_key(item.key),
+                        passing=use.passing,
+                        at_once=use.at_once,
+                        written=max(item.bytes - use.left, 0),
+                        waits=use.waits,
+                        wish=wish,
+                        replaces=use.replaces,
                     )
-                )  # fmt: skip
+                )
             else:
                 replaces.setdefault(key, []).extend(use.replaces)
     return IncomingReport(
         {
             key: Incoming(
-                tuple(sorted(landings.get(key, ()), key=lambda landing: not landing.begun)),
+                tuple(sorted(landings.get(key, ()), key=lambda one: (one.wish, not one.written))),
                 leaving.get(key, 0),
                 tuple(replaces.get(key, ())),
             )

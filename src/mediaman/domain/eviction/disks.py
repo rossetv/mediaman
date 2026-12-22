@@ -12,6 +12,7 @@ from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import NamedTuple
 
+from mediaman.domain.library.scanner.repository.settings import read_delete_allowed_roots_setting
 from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.platform.storage.disk_usage import is_same_disk
 from mediaman.platform.storage.mounts import disk_key
@@ -45,6 +46,8 @@ _reads: DiskReads[_Reading | str] = DiskReads(16)
 # the answer holds until the title's files or its last scan change.
 _links: dict[str, tuple[object, bool]] = {}
 _link_reads: DiskReads[bool] = DiskReads(4)
+_now_reads: DiskReads[bool] = DiskReads(16, keeps=False)
+_root_reads: DiskReads[bool] = DiskReads(16, keeps=False)
 
 
 def _has_links(path: str) -> bool:
@@ -87,11 +90,27 @@ def linked_titles(
     }
 
 
-def linked_now(disk_key: str, paths: Sequence[str]) -> bool | None:
-    """Whether any of *paths* has other links, read afresh within a deadline; None when it is
-    not read in time."""
-    key = f"{disk_key}\0now\0" + "\0".join(sorted(paths))
-    return _link_reads.read(key, lambda _: _any_linked(paths))
+def removable_now(disk_key: str, paths: Sequence[str]) -> bool | None:
+    """Whether every one of *paths* can go and give its space back, read afresh within a deadline:
+    it has no other link, and mediaman may write in its folder. None when not read in time."""
+
+    def read(_: str) -> bool:
+        return not _any_linked(paths) and all(
+            os.access(os.path.dirname(path), os.W_OK | os.X_OK)
+            for path in paths
+            if os.path.lexists(path)
+        )
+
+    return _now_reads.read(disk_key, read)
+
+
+def answering_roots(conn: sqlite3.Connection) -> list[str]:
+    """The folders mediaman may delete from but those that hang: every one of them is looked at
+    before a file goes from any, so that one would hold up the evictor on all the disks."""
+    roots = read_delete_allowed_roots_setting(conn, quiet=True)
+    # One that is missing answers too; what lies below it is refused as ever.
+    answers = _root_reads.read_all(dict.fromkeys(roots), lambda root: os.path.isdir(root) or True)
+    return [root for root in roots if answers[root]]
 
 
 @dataclass(frozen=True)

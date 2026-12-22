@@ -21,7 +21,7 @@ import os
 import re
 import stat as _stat
 import time
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -261,6 +261,7 @@ def delete_tracked_files(
     allowed_roots: list[str],
     protected_paths: Collection[str] = frozenset(),
     sweep_sidecars_of: Collection[str] = frozenset(),
+    note: Callable[[str, int], object] | None = None,
 ) -> TrackedFilesResult:
     """Remove each tracked file of an item and its same-stem sidecars, nothing else.
 
@@ -287,7 +288,8 @@ def delete_tracked_files(
     failed to go, so they are looked for and removed by the same rules. A
     video whose folder cannot be listed when its sidecars are looked for, or
     is missing while ``unavailable_folder`` finds its mount down, is reported
-    in ``failed``.
+    in ``failed``. *note* is told each file, and the bytes its going frees, just before it is
+    removed, though that may still fail; one it raises ``OSError`` for stays.
     """
     roots = _validate_delete_roots(allowed_roots)
     targets = [_checked_tracked_path(entry, roots) for entry in tracked_files]
@@ -312,6 +314,7 @@ def delete_tracked_files(
             skipped.append(str(target))
             continue
         try:
+            _tell_of(target, note)
             size = _unlink_regular_file(target, roots)
         except (DeletionRefused, OSError) as exc:
             failed.append((str(target), str(exc)))
@@ -338,6 +341,7 @@ def delete_tracked_files(
             continue
         for sidecar in sidecars:
             try:
+                _tell_of(sidecar, note)
                 size = _unlink_regular_file(sidecar, roots)
             except (DeletionRefused, OSError) as exc:
                 failed.append((str(sidecar), str(exc)))
@@ -459,6 +463,15 @@ def _require_root_device(real: Path, lst: os.stat_result, pinned: Path) -> None:
         raise DeletionRefused(
             f"Refusing to delete '{real}' — different device from allowed root '{pinned}'."
         )
+
+
+def _tell_of(path: Path, note: Callable[[str, int], object] | None) -> None:
+    """Tell *note* of the file at *path*, about to be removed, unless another link keeps it."""
+    if note is None or not os.path.lexists(path):
+        return
+    lst = os.lstat(path)
+    if lst.st_nlink == 1:
+        note(str(path), lst.st_size)
 
 
 def _unlink_regular_file(path: Path, roots: list[Path]) -> int | None:

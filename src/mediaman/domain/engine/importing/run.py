@@ -97,6 +97,7 @@ from mediaman.domain.engine.importing.transfer import (
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.release.parsed import ParsedRelease, parse_release
 from mediaman.domain.engine.release.quality import UNKNOWN, Kind, Revision, rank
+from mediaman.domain.eviction.removed import note_removal
 from mediaman.domain.library.scanner._sync_library import mark_replaced
 from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
 from mediaman.platform.storage import (
@@ -1155,6 +1156,7 @@ class Importer:
                 [{"path": path, "size": row["size_bytes"]}],
                 allowed_roots=read_delete_allowed_roots_setting(conn),
                 protected_paths=protected,
+                note=functools.partial(note_removal, conn),
             )
         except DeletionRefused as exc:
             logger.warning("old file %s kept: %s", path, exc)
@@ -1282,6 +1284,7 @@ class Importer:
                 [{"path": path, "size": 0}],
                 allowed_roots=read_delete_allowed_roots_setting(conn),
                 protected_paths=_current_paths(conn, grab),
+                note=functools.partial(note_removal, conn),
             )
         except DeletionRefused as exc:
             logger.warning("old file %s of an evicted title kept for now: %s", path, exc)
@@ -1302,6 +1305,7 @@ class Importer:
                 [{"path": aside, "size": 0}],
                 allowed_roots=read_delete_allowed_roots_setting(conn),
                 protected_paths=_current_paths(conn, grab),
+                note=functools.partial(note_removal, conn),
             )
         except DeletionRefused as exc:
             logger.warning("old file %s of an evicted title kept: %s", aside, exc)
