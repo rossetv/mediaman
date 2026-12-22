@@ -1381,7 +1381,7 @@
       case 'stopped':
         return { look: 'warn', icon: 'i-triangle-exclamation', head: 'Eviction has stopped on ' + d + '.',
           rest: n.reason === 'no_rise' || !n.reason
-            ? ' Its free space did not rise after ' + (title || 'a title') + ' was evicted, so mediaman stopped there.'
+            ? ' Its free space did not rise after ' + (title || 'a title') + ' was evicted, so mediaman stopped there; something else may have used it.'
             : ' Something went wrong evicting ' + (title || 'a title') + ', so mediaman stopped there.',
           more: 'A recycle bin or a snapshot may be holding the files.', also: waitingWords(n.waiting || []),
           act: ['check', 'Check the disk again'] };

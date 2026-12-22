@@ -285,7 +285,7 @@ def test_a_title_over_the_daily_limit_in_the_way_is_given_as_the_reason_no_room_
 
     assert (card["state"], card["attention_hint"]) == (
         "needs_attention",
-        "Needs 5 GB on /mnt/films. The next title to go there is 900 GB, more than the daily"
+        "Needs 5 GB on /mnt/films. What would go there is 900 GB, more than the daily"
         " eviction limit. Allow more today, or try another copy.",
     )
 

@@ -50,6 +50,8 @@ DELETED_BY_HAND = "the download was deleted in the download client"
 NO_VIDEO = "the download holds no video to import"
 #: Why a grab whose files are no video failed.
 NOT_A_VIDEO = "the download holds no readable video"
+#: Why a grab failed whose file was cut short, as NZBGet does when it moves one to a full disk.
+CUT_SHORT = "the download's file was cut short as the disk was full"
 #: Why a grab failed that NZBGet turned away as one it has or had already, with no files of it left.
 SKIPPED = "NZBGet skipped it as one it had before"
 #: Why a grab failed whose download's videos are not what it is for, or only a part of it.
@@ -97,12 +99,15 @@ def release_failed(
     grab = state.get_grab(conn, grab_id)
     if grab is None:
         return None
+    # Cut short once is the disk's doing; again, it was posted so.
+    blamed = reason != CUT_SHORT or _cut_short_before(conn, grab)
     gave_up = state.fail_release(
-        conn, grab_id, now, error=reason, blocklist=_blocklist_entries(conn, grab)
+        conn, grab_id, now, error=reason, blocklist=_blocklist_entries(conn, grab) if blamed else ()
     )
     if gave_up is None:
         return None
-    logger.info("the download of %s failed and was blocklisted: %s", grab["release_title"], reason)
+    done = "failed and was blocklisted" if blamed else "failed"
+    logger.info("the download of %s %s: %s", grab["release_title"], done, reason)
     if gave_up:
         _mail_given_up(conn, grab["kind"], grab["title_id"], gave_up)
     grab_next(conn, grab_id, now=now, next_release=next_release)
@@ -114,6 +119,17 @@ def release_failed(
             "flagging the failed download of %s as retrying failed", grab["release_title"]
         )
     return gave_up
+
+
+def _cut_short_before(conn: sqlite3.Connection, grab: sqlite3.Row) -> bool:
+    return (
+        conn.execute(
+            "SELECT 1 FROM engine_grabs WHERE kind = ? AND title_id = ? AND release_title = ?"
+            " AND id != ? AND last_error = ? LIMIT 1",
+            (grab["kind"], grab["title_id"], grab["release_title"], grab["id"], CUT_SHORT),
+        ).fetchone()
+        is not None
+    )
 
 
 def one_name(count: int) -> str:

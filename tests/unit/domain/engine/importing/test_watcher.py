@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from mediaman.domain.engine import failures, state
+from mediaman.domain.engine.api import NO_ROOM
 from mediaman.domain.engine.clients.base import (
     ClientCategory,
     DownloadClientError,
@@ -31,11 +32,14 @@ from mediaman.domain.engine.importing.run import (
     folder_owners,
     is_not_placed,
     kept_folders,
+    not_placed_reason,
 )
 from mediaman.domain.engine.importing.sample import NotAVideo
 from mediaman.domain.engine.importing.select import Left, Reason, VideoFile
 from mediaman.domain.engine.importing.watcher import Watcher
 from mediaman.domain.engine.library import store, wanted
+from mediaman.domain.engine.reasons import plain_reason
+from mediaman.platform.storage import disk_reads
 
 START = datetime(2026, 1, 1, 12, 0, tzinfo=UTC).timestamp()
 NOW = datetime.fromtimestamp(START, UTC).isoformat()
@@ -64,12 +68,14 @@ class _Client:
         self.queued: list[DownloadJob] = []
         self.finished: list[DownloadJob] = []
         self.removed: list[DownloadJob] = []
+        self.finished_again: list[DownloadJob] = []
         self.reads = 0
         self.history_reads = 0
         self.down = False
         self.history_down = False
         self.dest = "/downloads/.mediaman-incoming/mm-tv"
         self.inter = "/downloads/intermediate"
+        self.disk = None
 
     def queue(self):
         self.reads += 1
@@ -95,8 +101,14 @@ class _Client:
     def inter_dir(self):
         return self.inter
 
+    def inter_disk(self):
+        return self.disk
+
     def remove(self, job):
         self.removed.append(job)
+
+    def finish_again(self, job):
+        self.finished_again.append(job)
 
 
 class _Imports:
@@ -333,6 +345,7 @@ def test_the_first_round_removes_the_failed_downloads_an_earlier_process_left_an
     _ended_grab(conn, "trk-retried", 12, "queued", "failed")
     _ended_grab(conn, "trk-held", 13, "downloading", "held", error="disk full", our_fault=True)
     _ended_grab(conn, "trk-imported", 14, "completed", "importing", "imported")
+    client.disk = (10**12, 0)  # still full
     failed = _left_in_intermediate("trk-failed", "1")
     client.finished = [
         failed,
@@ -637,6 +650,7 @@ def test_a_warning_from_our_own_disk_holds_the_grab_without_blaming_the_release(
     client.finished = [
         _job(status=JobStatus.WARNING, in_history=True, message="disk full", our_fault=True)
     ]
+    client.disk = (10**12, 0)
     make().poll()
     row = state.get_grab(conn, gid)
     assert row["state"] == "held" and row["our_fault"] == 1 and imports.calls == []
@@ -1811,6 +1825,17 @@ def test_a_cancelled_grabs_job_is_removed_once_the_client_answers_again(conn, cl
     assert [j.tracking_id for j in client.removed] == ["trk-1"]
 
 
+def test_what_the_client_has_is_known_once_it_answered_or_none_is_set_up(conn, client, make):
+    client.down = True
+    w = make()
+    w.poll()
+    assert not w.past_is_known(conn)
+    client.down = False
+    w.poll()
+    assert w.past_is_known(conn)
+    assert make(client_for=lambda: None).past_is_known(conn)
+
+
 def test_a_cancelled_grab_whose_job_is_gone_stops_the_client_being_read(conn, client, make):
     _cancelled(conn)
     w = make()
@@ -1866,6 +1891,56 @@ def test_a_cancelled_grabs_job_removed_from_the_queue_is_removed_again_once_in_t
     assert [j.in_history for j in client.removed] == [False, True]
 
 
+def test_a_stopped_downloads_files_are_gone_only_once_the_client_no_longer_lists_it(
+    conn, client, make
+):
+    _cancelled(conn)
+    client.queued = [_job(status=JobStatus.DOWNLOADING)]
+    client.down = True
+    w = make()
+    for _ in range(3):
+        w.poll()
+        w.clock[0] += watcher.REFUSES_SECONDS
+        assert w.taken_out(conn, "trk-1") == "not yet" and not w.past_is_known(conn)
+    client.down = False
+    w.poll()
+    assert client.removed and w.taken_out(conn, "trk-1") == "not yet"
+    assert not w.past_is_known(conn)
+    client.queued = []
+    w.clock[0] += watcher.IDLE_SECONDS
+    w.poll()
+    assert w.taken_out(conn, "trk-1") == "gone" and not w.refused()
+    assert w.taken_out(conn, "never sent") == "gone" and w.past_is_known(conn)
+
+
+def test_a_client_that_answers_and_keeps_a_stopped_download_refuses_until_it_is_gone(
+    conn, client, make
+):
+    _cancelled(conn)
+    client.queued = [_job(status=JobStatus.DOWNLOADING)]
+    w = make()
+    w.poll()
+    # While it did not answer it refused nothing.
+    client.down = True
+    w.clock[0] += watcher.REFUSES_SECONDS
+    w.poll()
+    client.down = False
+    w.poll()
+    assert w.taken_out(conn, "trk-1") == "not yet" and not w.refused()
+
+    w.clock[0] += watcher.REFUSES_SECONDS
+    w.poll()
+    assert w.taken_out(conn, "trk-1") == "refused" and w.refused() == ["trk-1"]
+    told = len(client.removed)
+    w.clock[0] += watcher.IDLE_SECONDS
+    w.poll()
+    assert len(client.removed) == told
+    client.queued = []
+    w.clock[0] += watcher.ASK_AGAIN_SECONDS
+    w.poll()
+    assert w.taken_out(conn, "trk-1") == "gone" and not w.refused()
+
+
 def _held_for_room(conn, lib, tmdb_id=21, error="no_room: 9 bytes needed, 1 free"):
     root, folder = lib
     gid = _ended_grab(
@@ -1908,6 +1983,125 @@ def test_a_download_held_for_room_is_imported_once_its_folder_has_it_and_not_bef
     w.clock[0] += watcher.HISTORY_SECONDS
     w.poll()
     assert len(imports.calls) == 2
+
+
+def test_a_disk_that_hangs_holds_up_no_round(conn, lib, client, imports, make, monkeypatch):
+    answers = threading.Event()
+    monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.1)
+    monkeypatch.setattr(watcher.os, "statvfs", lambda _p: answers.wait(5))
+    _held_for_room(conn, lib)
+    client.finished = [_done(tracking="trk-full")]
+    w = make()
+    before = threading.active_count()
+    try:
+        for _ in range(3):
+            w.poll()
+        assert not answers.is_set() and imports.calls == []
+        assert threading.active_count() <= before + 1
+    finally:
+        answers.set()
+
+
+class _Finishing:
+    """A film the client could not finish, saying *said*, by the size of 100 it was listed at;
+    the free space of its category's folder, of the library and of the client's own disk."""
+
+    def __init__(self, conn, lib, client, make, monkeypatch, status, said) -> None:
+        self.conn, self.client = conn, client
+        library, other = lib[0], lib[0].parent / "other" / "mm-tv"
+        other.mkdir(parents=True)
+        client.dest = str(other)
+        self.free = {"folder": 10**12, "library": 10**12}
+
+        def statvfs(path):
+            free = self.free["folder" if str(path).startswith(str(other)) else "library"]
+            return SimpleNamespace(f_bavail=free, f_frsize=1)
+
+        monkeypatch.setattr(watcher.os, "statvfs", statvfs)
+        self.gid = _grab(conn)
+        _at(conn, self.gid, "downloading")
+        root = store.add_root_folder(conn, "movie", str(library), NOW)
+        conn.execute("UPDATE engine_movies SET root_folder_id = ?, path = 'film'", (root,))
+        conn.execute("UPDATE engine_grabs SET size_bytes = 90")
+        conn.commit()
+        client.finished = [replace(_done(), status=status, message=said)]
+        self.watcher = make()
+
+    def rounds(self, count: int) -> int:
+        """How often the client has been told to finish it again, *count* rounds on."""
+        for _ in range(count):
+            self.watcher.poll()
+            self.watcher.clock[0] += watcher.HISTORY_SECONDS
+        return len(self.client.finished_again)
+
+    @property
+    def held_for(self) -> str:
+        grab = state.get_grab(self.conn, self.gid)
+        return plain_reason(grab["last_error"] or "") if grab["state"] == "held" else ""
+
+
+ENOUGH = watcher.ROOM_MARGIN + 100
+
+
+@pytest.fixture
+def finishing(conn, lib, client, make, monkeypatch):
+    return lambda status, said: _Finishing(conn, lib, client, make, monkeypatch, status, said)
+
+
+@pytest.mark.parametrize("full", ["folder", "its own"])
+@pytest.mark.parametrize(
+    ("status", "said"),
+    [
+        (JobStatus.WARNING, "disk full"),
+        (JobStatus.WARNING, "move FAILURE"),
+        # What NZBGet says of a 7z it had no room to unpack.
+        (JobStatus.FAILED, "unpack FAILURE"),
+    ],
+)
+def test_a_download_the_client_had_no_room_to_finish_is_finished_there_once_there_is(
+    conn, client, finishing, status, said, full
+):
+    film = finishing(status, said)
+
+    def leave(free: int) -> None:
+        film.free["folder"] = free if full == "folder" else 10**12
+        client.disk = (10**13, free if full == "its own" else 10**12)
+
+    # The client cuts what it moves to a full disk short, so nearly enough is not enough.
+    leave(ENOUGH - 1)
+    assert film.rounds(100) == 0
+    assert film.held_for == NO_ROOM
+    assert conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0] == 0
+
+    leave(ENOUGH)
+    assert film.rounds(1) == 1
+    assert _state(conn, film.gid) == "downloading"
+    in_an_hour = int(3600 / watcher.HISTORY_SECONDS)
+    film.rounds(in_an_hour // 2)
+    assert len(client.finished_again) == 1, "it fails again for a reason of its own"
+
+
+def test_a_download_is_not_finished_again_where_its_folder_cannot_be_seen(client, finishing):
+    film = finishing(JobStatus.WARNING, "disk full")
+    client.dest = "/not/seen/mm-tv"
+
+    assert film.rounds(5) == 0
+    assert film.held_for == NO_ROOM
+
+
+@pytest.mark.parametrize(
+    ("status", "said", "after"),
+    [(JobStatus.WARNING, "move FAILURE", "held"), (JobStatus.FAILED, "unpack FAILURE", "failed")],
+)
+def test_a_download_that_failed_though_there_was_room_is_judged_as_the_client_says(
+    conn, client, finishing, status, said, after
+):
+    film = finishing(status, said)
+    client.disk = (10**13, 10**12)
+
+    assert film.rounds(3) == 0
+    grab = state.get_grab(conn, film.gid)
+    assert (grab["state"], grab["last_error"]) == (after, said)
 
 
 def test_a_download_held_for_anything_else_as_well_stays_with_the_person(
@@ -2408,3 +2602,152 @@ def test_the_record_of_kept_folders_keeps_what_an_earlier_process_wrote(
     client.down = False
     w.poll()
     assert set(kept_folders(conn)) == {str(earlier), str(away), str(lib[1])}
+
+
+def _kept_copy(conn, lib, client, name, *, origin="press", kind="movie", **grab):
+    """A download that failed with a video nobody could place and is held for it, with its
+    folder and history entry."""
+    folder = _movie_job_folder(lib, name)
+    gid = state.begin_grab(
+        conn, tracking_id=name, kind=kind, release_title=name, origin=origin, now=EARLIER, **grab
+    )
+    for step in ("completed", "importing", "failed"):
+        state.set_grab_state(conn, gid, step, EARLIER)
+    assert state.hold_failed_grab(conn, gid, EARLIER, error=not_placed_reason(5))
+    path = f"/downloads/.mediaman-incoming/mm-movies/{name}"
+    client.finished.append(_done(path, tracking=name, category="mm-movies", client_id=name))
+    return gid, folder
+
+
+def _kept_downloads(conn, lib, client, count, *, origin="press", **columns):
+    """*count* such downloads of one film, oldest first."""
+    movie = store.add_movie(conn, tmdb_id=21, title="Example Movie", now=NOW)
+    if origin == "upgrade":
+        store.add_movie_file(conn, movie, "film.mkv", NOW, quality_name="HDTV-720p")
+    return [
+        _kept_copy(
+            conn, lib, client, f"trk-part-{n}", origin=origin, title_id=movie, movie_id=movie,
+            **columns,
+        )
+        for n in range(count)
+    ]  # fmt: skip
+
+
+def _unasked(conn, lib, client):
+    """The one kept copy of an upgrade mediaman sent by itself."""
+    [copy] = _kept_downloads(conn, lib, client, 1, origin="upgrade", priority=-50)
+    return copy
+
+
+def test_the_copy_kept_from_an_upgrade_nobody_asked_for_is_removed(conn, lib, client, make):
+    gid, folder = _unasked(conn, lib, client)
+
+    make().poll()
+
+    assert not folder.exists() and [j.tracking_id for j in client.removed] == ["trk-part-0"]
+    # A failed copy still, so that it goes on counting as one that could not be used.
+    grab = state.get_grab(conn, gid)
+    assert (grab["state"], grab["our_fault"], grab["state_since"]) == ("failed", 0, EARLIER)
+
+
+def test_a_copy_a_person_may_have_asked_for_stays(conn, lib, client, make):
+    # As an admin's "Try again" was stored before grabs said who asked.
+    [(gid, folder)] = _kept_downloads(conn, lib, client, 1, origin="upgrade", priority=0)
+
+    make().poll()
+
+    assert folder.exists() and _state(conn, gid) == "held"
+
+
+def test_of_the_copies_kept_for_a_film_only_the_newest_three_stay(conn, lib, client, make):
+    copies = _kept_downloads(conn, lib, client, 4)
+
+    make().poll()
+
+    assert [folder.exists() for _, folder in copies] == [False, True, True, True]
+    assert [_state(conn, gid) for gid, _ in copies] == ["failed", "held", "held", "held"]
+
+
+def test_the_copies_of_different_episodes_do_not_crowd_each_other_out(conn, lib, client, make):
+    series = store.add_series(conn, tmdb_id=22, title="Example Show", now=NOW)
+    copies = [
+        _kept_copy(
+            conn, lib, client, f"trk-ep-{n}", kind="tv", title_id=series,
+            episode_ids=[store.add_episode(conn, series, 1, n)],
+        )
+        for n in range(1, 6)
+    ]  # fmt: skip
+
+    make().poll()
+
+    assert all(folder.exists() for _, folder in copies)
+
+
+def test_a_card_whose_files_are_gone_is_not_one_of_the_three(conn, lib, client, make):
+    copies = _kept_downloads(conn, lib, client, 4)
+    shutil.rmtree(copies[-1][1])
+
+    make().poll()
+
+    assert [folder.exists() for _, folder in copies[:-1]] == [True, True, True]
+
+
+def test_a_kept_copy_whose_folder_another_download_shares_stays(conn, lib, client, make):
+    gid, folder = _unasked(conn, lib, client)
+    [own] = client.finished
+    client.finished.append(replace(own, tracking_id="other", client_id="99"))
+
+    make().poll()
+
+    assert folder.exists()
+    assert _state(conn, gid) == "held"
+
+
+def test_a_kept_copy_whose_job_the_client_is_at_again_is_left_alone(conn, lib, client, make):
+    gid, folder = _unasked(conn, lib, client)
+    [own] = client.finished
+    client.queued = [replace(own, status=JobStatus.DOWNLOADING, in_history=False)]
+    client.finished = []
+
+    make().poll()
+
+    assert folder.exists() and client.removed == []
+    assert _state(conn, gid) == "held"
+
+
+@pytest.mark.parametrize("when", ["before", "after"])
+def test_a_stop_around_the_removal_of_a_kept_copy_leaves_no_card_without_its_files(
+    conn, lib, client, make, monkeypatch, when
+):
+    gid, folder = _unasked(conn, lib, client)
+    stopping = make()
+    remove = stopping._remove
+
+    def stop(*args):
+        if when == "after":
+            remove(*args)
+            client.finished = []
+        raise RuntimeError("stopped")
+
+    monkeypatch.setattr(stopping, "_remove", stop)
+    with pytest.raises(RuntimeError):
+        stopping.poll()
+
+    make().poll()
+
+    assert not folder.exists() and _state(conn, gid) == "failed"
+
+
+def test_a_kept_copy_on_a_disk_that_is_away_is_removed_once_it_is_back(conn, lib, client, make):
+    gid, folder = _unasked(conn, lib, client)
+    incoming, away = lib[0] / ".mediaman-incoming", lib[0] / "away"
+    incoming.rename(away)
+    w = make()
+    w.poll()
+    assert client.removed == [] and _state(conn, gid) == "held"
+
+    away.rename(incoming)
+    w.clock[0] += watcher.TIDY_SECONDS
+    w.poll()
+
+    assert not folder.exists() and _state(conn, gid) == "failed"
