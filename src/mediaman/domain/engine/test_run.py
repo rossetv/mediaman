@@ -36,6 +36,8 @@ from mediaman.domain.engine.clients.base import (
     JobStatus,
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.decide.specs import faults
+from mediaman.domain.engine.decide.types import Candidate
 from mediaman.domain.engine.grab.nzb_fetch import NzbSource
 from mediaman.domain.engine.importing.cleanup import INCOMING
 from mediaman.domain.engine.importing.select import (
@@ -201,9 +203,10 @@ def _overlaps(path: str, roots: Sequence[str]) -> bool:
     return False
 
 
-def _titles_match(hit: SearchHit, title: str, kind: Kind) -> bool:
+def _fits(hit: SearchHit, title: str, kind: Kind) -> bool:
+    """Whether the release is of *title* and a video the engine would take of some title."""
     parsed = parse_release(hit.item.title, kind)
-    if parsed.unparsed:
+    if parsed.unparsed or faults(Candidate(hit.item, hit.priority, parsed)):
         return False
     if parsed.movie is not None:
         names: tuple[str, ...] = (parsed.movie.title, *parsed.movie.alternative_titles)
@@ -221,12 +224,9 @@ def _titles_match(hit: SearchHit, title: str, kind: Kind) -> bool:
 
 def pick_releases(hits: Sequence[SearchHit], title: str, kind: Kind) -> list[SearchHit]:
     """Up to TRIES releases of *title* whose size is known and under SIZE_CAP, smallest first
-    and on a tie the preferred indexer's. A name comes once: it is likely the same upload."""
-    fit = [
-        h
-        for h in hits
-        if h.item.size and 0 < h.item.size <= SIZE_CAP and _titles_match(h, title, kind)
-    ]
+    and on a tie the preferred indexer's; no trailer, subtitle pack or the like. A name comes
+    once: it is likely the same upload."""
+    fit = [h for h in hits if h.item.size and 0 < h.item.size <= SIZE_CAP and _fits(h, title, kind)]
     by_name: dict[str, SearchHit] = {}
     for hit in sorted(fit, key=lambda h: (h.item.size or 0, h.priority)):
         by_name.setdefault(hit.item.title.casefold(), hit)

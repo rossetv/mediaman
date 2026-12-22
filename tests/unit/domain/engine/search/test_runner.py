@@ -1101,6 +1101,22 @@ def test_another_copy_of_the_same_quality_is_never_a_step_down(world, kept, offe
     assert _another_copy(world, runner, kept, grabber) == []
 
 
+@pytest.mark.parametrize("kept", [True, False], ids=["kept results", "queued search"])
+def test_another_copy_with_a_better_picture_never_gives_up_the_wanted_language(world, kept):
+    world.conn.execute("UPDATE engine_quality_profiles SET preferred_language = 'en'")
+    world.conn.commit()
+    store.add_episode_file(
+        world.conn, world.episodes[1], "e.mkv", ISO, quality_name="WEBDL-720p",
+        languages='["en"]',
+    )  # fmt: skip
+    grabber = _Grabber()
+    french = "Example.Show.S01E02.FRENCH.1080p.WEB-DL.x264-GRP"
+    english = "Example.Show.S01E02.ENGLISH.720p.WEB-DL.x264-GRP"
+    runner, _, _ = _clocked(world, grabber, french, english)
+
+    assert _another_copy(world, runner, kept, grabber) == [(english, True)]
+
+
 class _BySeason(_Indexer):
     """Answers a season's query with that season's first episode, after ``delay`` or once
     every call by an id has reached ``gate``."""

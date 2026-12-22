@@ -99,6 +99,7 @@ from mediaman.domain.engine.indexers.search import (
 )
 from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.release.quality import UNKNOWN
+from mediaman.domain.engine.release.upgrade import gives_up_language
 from mediaman.domain.engine.search import turned_down
 from mediaman.domain.engine.search.context import (
     NoProfile,
@@ -749,8 +750,8 @@ class SearchRunner:
     ) -> bool:
         """Whether the engine grabs the verdict's release: by the normal rules, where the
         files of *replacing* count as absent unless the release is a step down from them:
-        a lower quality, or the same with a lower revision or language score. A file whose
-        quality cannot be ranked stays."""
+        a lower quality, the same with a lower revision or language score, or one that gives up
+        the preferred language. A file whose quality cannot be ranked stays."""
         if verdict.accepted:
             return True
         candidate = verdict.candidate
@@ -770,6 +771,7 @@ class SearchRunner:
                 or offered is None
                 or there is None
                 or offered < there
+                or gives_up_language(file, score)
                 or (offered == there and (candidate.revision < file.revision or score < file.score))
             ):
                 kept[slot] = file

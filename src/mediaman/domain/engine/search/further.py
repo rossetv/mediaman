@@ -2,7 +2,8 @@
 
 First the next page of each query whose page was full, up to ``MAX_PAGES``; then, where a season
 has more posts than those pages hold, some of its missing episodes each by itself; last the
-title by its name alone, since an indexer asked by an id leaves out the posts that carry none.
+title by its name alone, since an indexer asked by an id leaves out the posts that carry none, and
+then by its best known other name.
 An indexer gets at most ``MAX_MORE`` of these a search, and no more once one of them fails, is
 refused or, for pages, brings nothing new.
 """
@@ -22,6 +23,7 @@ from mediaman.domain.engine.indexers.search import (
 from mediaman.domain.engine.search.queries import (
     is_for,
     name_queries,
+    other_name_queries,
     single_queries,
 )
 
@@ -51,12 +53,10 @@ class Further:
         self._ctx = ctx
         #: How many searches there were, so that each singles out other episodes.
         self._turn = turn
-        self._names = names
         self._slots: dict[int, IndexerSlot] = {}
         self._lines: dict[int, list[_Line]] = {}
         self._asked = [(slot.id, request) for request, slot in calls]
         self._first = len(self._asked)
-        self._named: set[int] = set()
         self._seen = {(h.indexer_id, h.item.guid) for h in first.hits}
         for (request, slot), outcome in zip(calls, first.outcomes, strict=True):
             if outcome.status == "ok":
@@ -64,6 +64,14 @@ class Further:
                 self._lines.setdefault(slot.id, []).append(
                     _Line(request, outcome.next_offset, outcome.by_id)
                 )
+        #: The ways each indexer is still to be asked by a name alone, in turn.
+        self._by_name = {
+            slot_id: [
+                *([name_queries] if any(n.by_id for n in lines) else []),
+                other_name_queries,
+            ]
+            for slot_id, lines in (self._lines.items() if names else ())
+        }
 
     def calls(self, needed: Sequence[Episode]) -> list[SearchCall]:
         """What to ask now for *needed*, the episodes still without a release (none for a film);
@@ -89,19 +97,18 @@ class Further:
         singles = single_queries(self._ctx, unread, self._turn)
         if singles := [r for r in singles if (slot_id, r) not in self._asked]:
             return singles
-        if self._names and slot_id not in self._named and any(n.by_id for n in lines):
-            return name_queries(self._ctx, needed)
-        return []
+        by_name = self._by_name.get(slot_id)
+        return by_name[0](self._ctx, needed) if by_name else []
 
     def heard(self, calls: Sequence[SearchCall], result: SearchResult) -> None:
         """Take in how the indexers answered *calls*, the latest ``calls`` gave."""
         fresh = {(h.indexer_id, h.item.guid) for h in result.hits} - self._seen
         self._seen |= fresh
         brought = {indexer_id for indexer_id, _ in fresh}
+        for slot_id in {s.id for r, s in calls if r.ids is None and not r.offset}:
+            self._by_name[slot_id] = self._by_name.get(slot_id, [])[1:]
         for (request, slot), outcome in zip(calls, result.outcomes, strict=True):
             self._asked.append((slot.id, request))
-            if not (request.ids or request.offset):
-                self._named.add(slot.id)
             lines = self._lines.get(slot.id)
             if lines is None:
                 continue

@@ -242,7 +242,8 @@ class Grabber:
         *asked* says a person asked for it, which ``press`` says by itself; unasked, one that
         replaces files is refused (``HeldBack``) while the allowance holds it back.
         *only_way* says nothing else brought what is missing of it.
-        A *picked* release is asked for however many of the title's are gone.
+        A *picked* release is asked for however many of the title's are gone, and though its
+        indexer is backing off.
         A grab the client could not take yet is returned too: it waits for the client.
         A pack whose NZB lists videos nobody could tell apart is not sent (``NamesNoEpisode``).
         Raises ``Evicted``, ``GrabRefused``, ``ReleaseGone`` and ``EngineUnavailable``, the
@@ -270,7 +271,7 @@ class Grabber:
         ):
             raise GrabRefused(f"{candidate.name}: deleted by hand in the download client")
 
-        if blocked_everywhere(candidate, self._indexers, self._status):
+        if not picked and blocked_everywhere(candidate, self._indexers, self._status):
             raise EngineUnavailable(
                 f"{candidate.name}: every indexer that offers it is backing off or over its"
                 " daily grab limit"
@@ -330,8 +331,9 @@ class Grabber:
         gone: list[Candidate] = []
         try:
             fetched = fetch_first(
-                candidate, self._indexers, self._status, self._pacer, on_gone=gone.append
-            )
+                candidate, self._indexers, self._status, self._pacer, on_gone=gone.append,
+                picked=picked,
+            )  # fmt: skip
         except Exception as exc:
             # A link may sit in an error this module did not raise, so only ours are kept.
             error = str(exc) if isinstance(exc, EngineError) else type(exc).__name__

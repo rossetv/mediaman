@@ -88,6 +88,11 @@ class DailyLimitUsed(EngineUnavailable):
         super().__init__("Every indexer has used up its daily limit. Try again after midnight UTC.")
 
 
+class PickNotServed(EngineUnavailable):
+    """The indexer did not hand over the release a person picked. The message says why in words
+    for them."""
+
+
 class TooManyGone(EngineUnavailable):
     """A release was not asked for: so many of the title's were just gone from its indexers."""
 
@@ -619,7 +624,9 @@ class Engine(Protocol):
         ``EngineUnavailable``.
 
         *picked* says a person chose this very release by hand: it is asked for even when so
-        many of the title's releases were just gone that no other would be.
+        many of the title's releases were just gone that no other would be, and though its
+        indexer is resting after a failure. Raises ``PickNotServed`` when the indexer does not
+        hand it over.
         """
         ...
 

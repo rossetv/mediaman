@@ -193,6 +193,22 @@ def test_the_picks_are_the_smallest_releases_of_the_title_that_are_under_the_cap
     assert pick_releases(hits[3:-1], "Example Show", "tv") == []
 
 
+@pytest.mark.parametrize(
+    ("kind", "refused", "film_or_episode"),
+    [
+        ("movie", "Example.Show.2019.Trailer.1080p.WEB.h264-GRP", "Example.Show.2019.720p.WEB-GRP"),
+        ("tv", "Example.Show.S01E02.SUBPACK.720p.WEB-GRP", SMALL),
+        ("tv", "Example.Show.S01E02.720p.WEB.h264-GRP.sample", SMALL),
+        ("tv", "Example.Show.S01.D01.COMPLETE.BLURAY-GRP", SMALL),
+    ],
+    ids=["trailer", "subtitles", "sample", "raw disc"],
+)
+def test_what_no_search_would_take_is_not_picked(kind, refused, film_or_episode):
+    hits = [_hit(refused, 5 * MB), _hit(film_or_episode, 50 * MB)]
+    picked = [h.item.title for h in pick_releases(hits, "Example Show", kind)]
+    assert picked == [film_or_episode]
+
+
 def test_a_run_imports_into_its_own_folder_then_removes_the_job_and_every_folder(
     download, work, monkeypatch
 ):

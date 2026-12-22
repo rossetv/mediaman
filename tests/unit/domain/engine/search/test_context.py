@@ -274,3 +274,22 @@ def test_a_film_with_a_file_is_not_judged_a_year_off(conn):
     conn.execute("UPDATE engine_movies SET release_years = '2014,2015'")
     store.add_movie_file(conn, film, "film.mkv", ISO, quality_name="HDTV-720p")
     assert load_context(conn, Unit("movie", film), NOW).release_years == frozenset()
+
+
+@pytest.mark.parametrize("kind", ["series", "movie"])
+def test_the_names_releases_most_likely_carry_come_first(conn, kind):
+    now, tv = ISO, kind == "series"
+    root = store.add_root_folder(conn, "tv" if tv else "movie", "/library", now)
+    added = store.add_series if tv else store.add_movie
+    title = added(
+        conn, tmdb_id=801, title="Example Title", now=now, year=2019, root_folder_id=root,
+        path="Former Title" if tv else "Former Title (2019)",
+        profile_id=_profile(conn, "tv" if tv else "movie"),
+    )  # fmt: skip
+    for alias, source in (("Foreign", "tmdb"), ("Former: Title", "tmdb"), ("Scene", "xem")):
+        store.add_alias(conn, kind, title, alias, source)
+
+    ctx = load_context(conn, Unit("tv" if tv else "movie", title), NOW)
+
+    # The scene's own, then the one its folder was made with, then the rest.
+    assert ctx.aliases == ("Scene", "Former: Title", "Foreign")

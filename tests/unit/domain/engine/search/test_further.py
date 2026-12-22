@@ -7,6 +7,7 @@ import re
 import time
 from collections import Counter
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -14,8 +15,10 @@ from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.api import EngineUnavailable, GrabRefused, TitleKey
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.indexers.newznab import (
     NewznabItem,
+    NewznabPage,
     NewznabRateLimitedError,
     NewznabUnsupportedSearchError,
 )
@@ -23,8 +26,11 @@ from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live import ticker
+from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.search.runner import SearchRunner
 from mediaman.platform.db import get_db
+
+from .test_runner import _Client
 
 START = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 FILM = "Example.Film.{n}.2019.1080p.WEB-DL.x264-GRP{g}"
@@ -270,6 +276,74 @@ def test_a_post_that_carries_no_id_is_in_the_list_a_person_picks_from(world):
     assert [r.name for r in world.runner.search_releases(TitleKey("movie", 700))] == [good]
 
 
+def _known_as(world, unit: Unit, *aliases: str) -> None:
+    kind = "movie" if unit.kind == "movie" else "series"
+    for alias in aliases:
+        store.add_alias(world.conn, kind, unit.title_id, alias, "tmdb")
+
+
+OLD_FILM = "Former.Film.2019.1080p.WEB-DL.x264-GRP"
+
+
+def test_a_film_posted_under_its_other_name_is_found_once_its_own_name_found_nothing(world):
+    [film] = world.films(1)
+    _known_as(world, film, "Former Film")
+    indexer = _Indexer(untagged=(OLD_FILM,))
+    world.start(indexer)
+
+    world.press(film)
+
+    assert world.grabber.names == [OLD_FILM]
+    asked = [how for how, _, _ in indexer.asked]
+    assert asked == ["id", "Example Film 0 2019", "Former Film 2019"]
+
+
+def test_an_indexer_that_searches_by_words_alone_is_asked_by_the_other_name_too(world):
+    class _WordsOnly(_Indexer):
+        def search(self, kind, *, ids=None, **kw):
+            return NewznabPage(super().search(kind, **kw))
+
+    [film] = world.films(1)
+    _known_as(world, film, "Former Film")
+    indexer = _WordsOnly(OLD_FILM)
+    world.start(indexer)
+
+    world.press(film)
+
+    assert world.grabber.names == [OLD_FILM]
+    assert [how for how, _, _ in indexer.asked] == ["Example Film 0 2019", "Former Film 2019"]
+
+
+def test_a_renamed_anime_is_found_under_the_name_it_had_without_a_press(world):
+    unit = world.season(2)
+    world.conn.execute("UPDATE engine_series SET series_type = 'anime'")
+    _known_as(world, unit, "Former Show")
+    old = [f"Former.Show.S01E{n:02d}.1080p.WEB-DL.x264-GRP" for n in (1, 2)]
+
+    class _Named(_Indexer):
+        def search(self, kind, *, season=None, query=None, ids=None, **kw):
+            found = super().search(kind, ids=ids, query=query, **kw)
+            # A query of a season is by the show's name too, where it carries no id.
+            return found if ids or season is None else []
+
+    world.start(_Named(untagged=tuple(old)))
+
+    world.run(days=2)
+
+    assert sorted(world.grabber.names) == old
+
+
+def test_a_film_its_own_name_finds_is_not_asked_for_by_another(world):
+    [film] = world.films(1)
+    _known_as(world, film, "Former Film")
+    indexer = _Indexer(untagged=(FILM.format(n=0, g=1), OLD_FILM))
+    world.start(indexer)
+
+    world.press(film)
+
+    assert [how for how, _, _ in indexer.asked] == ["id", "Example Film 0 2019"]
+
+
 def test_what_the_first_page_held_is_grabbed_before_an_indexer_out_of_requests_rests(world):
     world.season(4)
 
@@ -286,6 +360,33 @@ def test_what_the_first_page_held_is_grabbed_before_an_indexer_out_of_requests_r
 
     assert world.missing() == 2
     assert world.status.get(indexer.id).disabled_until == START + timedelta(hours=1)
+
+
+def test_a_release_picked_from_the_list_is_grabbed_though_reading_the_list_met_the_indexers_limit(
+    world,
+):
+    world.season(2)  # the second episode is nowhere, so the list is read on
+
+    class _OnePage(_Indexer):
+        def search(self, kind, *, offset=0, **kw):
+            if offset:
+                raise NewznabRateLimitedError("request limit reached")
+            return super().search(kind, offset=offset, **kw)
+
+        def fetch_nzb(self, url):
+            return b"<nzb>example</nzb>"
+
+    indexer, client = _OnePage(*_posts(1, 150)), _Client()
+    world.start(indexer)
+    [pick, *_] = world.runner.search_releases(TitleKey("tv", 901), 1)
+    assert world.status.is_blocked(indexer.id)
+    slots = {s.id: s for s in world._slots}
+    grabber = Grabber(client, slots, world.status, clock=world.clock)
+    engine = LiveEngine(SimpleNamespace(mode="on", grabber=grabber, runner=world.runner))
+
+    engine.grab(pick, picked=True)
+
+    assert [name for name, *_ in client.adds] == [pick.name]
 
 
 def test_a_release_deleted_by_hand_does_not_keep_a_search_from_looking_further(world):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import posixpath
 import sqlite3
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -12,7 +13,7 @@ from mediaman.domain.engine.decide.planner import aired_at, may_air_at
 from mediaman.domain.engine.decide.profiles import base_and_merged, file_standing
 from mediaman.domain.engine.decide.types import Candidate, Episode, TitleContext, Unit
 from mediaman.domain.engine.library import namesakes
-from mediaman.domain.engine.library.store import NOT_PLACED
+from mediaman.domain.engine.library.store import NOT_PLACED, normalise_alias
 from mediaman.domain.engine.metadata.refresh import awaits_xem
 from mediaman.domain.engine.release.parse_movie import normalise_title
 from mediaman.domain.engine.release.series_type import SeriesType
@@ -107,16 +108,26 @@ def _base(conn: sqlite3.Connection, unit: Unit, title: sqlite3.Row) -> TitleCont
         raise NoProfile(f"{title['title']} has no quality rules")
     alias_kind = "movie" if unit.kind == "movie" else "series"
     aliases = conn.execute(
-        "SELECT alias FROM engine_title_aliases WHERE kind = ? AND title_id = ?"
+        "SELECT alias, source FROM engine_title_aliases WHERE kind = ? AND title_id = ?"
         " AND season_number IS NULL ORDER BY id",
         (alias_kind, unit.title_id),
     ).fetchall()
+    # Best known to releases first: the scene's own names, then the one the title had when its
+    # folder was made.
+    folder = normalise_alias(posixpath.basename(title["path"] or ""))
+
+    def place(row: sqlite3.Row) -> int:
+        name = normalise_alias(row["alias"])
+        if row["source"] == "xem":
+            return 0
+        return 1 if folder in (name, f"{name}{title['year']}") else 2
+
     return TitleContext(
         unit=unit,
         names=(title["title"],),
         profile=profiles[0],
         merged=profiles[1],
-        aliases=tuple(dict.fromkeys(a["alias"] for a in aliases)),
+        aliases=tuple(dict.fromkeys(a["alias"] for a in sorted(aliases, key=place))),
         year=title["year"],
         tmdb_id=title["tmdb_id"],
         imdb_id=title["imdb_id"],

@@ -78,6 +78,17 @@ def evaluate(
     return Verdict(candidate, tuple(found))
 
 
+def faults(candidate: Candidate) -> list[Refusal]:
+    """What refuses the release for any title and profile: a raw disc, a copy that is not the
+    picture asked for, a sample."""
+    unfit = candidate.parsed.unfit
+    return [
+        *_raw_disc(candidate),
+        *([Refusal(_PROFILE, unfit, Reason.UNFIT)] if unfit else []),
+        *_sample(candidate),
+    ]
+
+
 def _slots(candidate: Candidate, ctx: TitleContext) -> tuple[int, ...]:
     return candidate.episode_ids if ctx.unit.kind == "tv" else (ctx.unit.title_id,)
 
