@@ -216,6 +216,14 @@ async function typedAndLeft() {
   return { client, indexer, asked, next, cancelled: i.field('address').value };
 }
 
+async function typedFolder() {
+  const t = await open('nzbget', downloading([UNSEEN]));
+  t.field('path').value = '/media/films';
+  t.fire(t.doc, t.field('path'), 'input');
+  await reopen(t);
+  return t.field('path').value;
+}
+
 // What the part's row says while its check is out, and once it has ended badly.
 async function checking() {
   let end;
@@ -250,7 +258,7 @@ async function checking() {
 
 (async () => {
   const out = {};
-  for (const run of [fourChecks, setItUp, refusedLogin, saveThatFails, otherNames, pasted, refusedKey, removal, typedAndLeft, checking]) {
+  for (const run of [fourChecks, setItUp, refusedLogin, saveThatFails, otherNames, pasted, refusedKey, removal, typedAndLeft, typedFolder, checking]) {
     out[run.name] = await run();
   }
   process.stdout.write(JSON.stringify(out));

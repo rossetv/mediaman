@@ -119,3 +119,7 @@ def test_what_was_typed_for_nzbget_or_an_indexer_is_still_there_after_another_ro
     assert [(a["key"], a["path"]) for a in out["asked"]] == [("abc123", "/newznab")]
     assert out["next"] == ["", ""]
     assert out["cancelled"] == ""
+
+
+def test_the_folder_typed_for_nzbgets_name_is_still_there_after_another_row():
+    assert _out()["typedFolder"] == "/media/films"

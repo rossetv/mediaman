@@ -175,3 +175,10 @@ def test_the_setup_page_sizes_its_words_by_the_browsers_text_size():
         assert fixed == [], name
     # Without this the product's own 17px stands at the root, and every rem with it.
     assert re.search(r"(?m)^html \{ font-size: [\d.]+%; \}", (css / "_setup_list.css").read_text())
+
+
+def test_a_reading_that_brought_in_nothing_is_not_ticked():
+    missed, empty = _out("state")["readNothing"]
+    assert missed == ["bad", "No films or shows found", "One thing to fix"]
+    # A Plex with nothing in it yet is no fault for the page's heading.
+    assert empty == ["bad", "No films or shows found", "Everything is connected"]

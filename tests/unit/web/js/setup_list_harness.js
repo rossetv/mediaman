@@ -53,6 +53,12 @@ function state() {
   const lost = { ...ready, library: { ...ready.library, state: 'reading', apps: [], came: 0, unfound: 12 } };
   const lostParts = of(lost, null);
   out.lostFiles = { row: [lostParts.library.state, lostParts.library.line], heading: MM.setup.heading(lostParts, lost), next: MM.setup.next(lostParts, lost) };
+  // A reading that owes nothing and brought in nothing: the files it looked for, or none to look for.
+  out.readNothing = [3, 0].map((unfound) => {
+    const s = { ...ready, library: { ...ready.library, state: 'plex', apps: [], came: 0, unfound, held: false } };
+    const p = of(s, null);
+    return [p.library.state, p.library.line, MM.setup.heading(p, s)[0]];
+  });
   const stopped = of(ready, null, { job: { kind: 'plex', state: 'failed', error: { code: 'plex_unread' } }, elsewhere: null });
   out.stoppedHeading = MM.setup.heading(stopped, ready)[0];
   // What finishing says of Sonarr and Radarr, by how the library question stands.

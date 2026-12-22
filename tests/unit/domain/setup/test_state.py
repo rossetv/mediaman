@@ -245,3 +245,14 @@ def test_email_and_address_are_told_once_they_would_work(conn):
         "mediaman@example.org",
         "http://media.example:8282",
     )
+
+
+def test_the_library_says_whether_mediaman_holds_a_file_of_anything(conn):
+    _one_folder(conn)
+    assert _read(conn, "plex")["library"]["held"] is False
+
+    movie = store.add_movie(conn, tmdb_id=1, title="Harbour Lights", now=NOW)
+    assert _read(conn, "plex")["library"]["held"] is False
+    store.add_movie_file(conn, movie, "Harbour Lights (2019)/film.mkv", NOW)
+
+    assert _read(conn, "plex")["library"]["held"] is True

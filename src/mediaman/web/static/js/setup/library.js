@@ -449,6 +449,14 @@
         (body.ctx.place === 'setup' ? ' You connect downloads here next.' : '') + '</p>' + LINE,
       acts: main('Both done, bring it over', lost) + other('Not now', 'data-drop'),
       wire: function (el) {
+        /* Kept as it is typed, so that opening another row does not lose it. */
+        el.addEventListener('input', function (e) {
+          var at = /^map(\d+)$/.exec(e.target.getAttribute('name') || '');
+          if (!at) return;
+          var root = roots[at[1]], words = e.target.value.trim();
+          if (words) typedFolders[root.was || root.path] = words;
+          else delete typedFolders[root.was || root.path];
+        });
         var drop = el.querySelector('[data-drop]');
         drop.addEventListener('click', function () {
           cancel(body, el, drop, function () { move(body, resting(body.ctx.state.library), {}, -1); });
@@ -591,13 +599,16 @@
     var knows = [[sum.movies, 'film', 'films'], [sum.series, 'show', 'shows']].filter(function (c) { return c[0]; })
       .map(function (c) { return plural(c[0], c[1], c[2]); }).join(' and ');
     var kept = 'Nothing you have is fetched again.';
+    var nothing = library.state === 'plex' && library.held === false;
     return {
       /* With nothing read and some still to read, no reading and no new episodes can be claimed. */
-      lead: !knows && sum.owed_total ? kept
+      lead: nothing ? 'mediaman read your Plex library and found no films or shows.'
+        : !knows && sum.owed_total ? kept
         : (knows ? 'mediaman knows your ' + knows + '.' : 'mediaman has read your Plex library.') + ' ' + kept + ' New episodes come by themselves.',
       html: titles(sum.skipped_total, 'title couldn’t be matched', 'titles couldn’t be matched', sum.skipped) +
-        partly(sum) + specials(sum.specials) + stillToRead(sum) + (owed ? notFound(library) + readWarning(body.ctx) : '') + LINE,
-      acts: (owed || unfound(library) ? main('Read it again') : '') +
+        partly(sum) + specials(sum.specials) + stillToRead(sum) + (owed ? notFound(library) + readWarning(body.ctx) : '') +
+        (nothing ? ui.msg('What to check', 'That your Plex libraries hold films or shows, that the disk they’re on is there, and that Plex and mediaman see the same folders.', 'warn') : '') + LINE,
+      acts: (owed || unfound(library) || nothing ? main('Read it again') : '') +
         (library.open ? other(more(library) ? 'Bring in the rest' : 'Bring over from Sonarr or Radarr', 'data-bring', 'secondary') : ''),
       wire: function (el) { wireBring(body, el); },
       submit: function (el, btn) { read(body, el, btn); },

@@ -278,6 +278,9 @@
 
   /* ── Libraries ── */
 
+  /* What is typed for a library's folder, by server and library, in the page's memory alone. */
+  var folders = {};
+
   /* Where new titles go: the first library that is on of each kind, in the order of their ids. */
   function takes(libs) {
     var first = {};
@@ -312,7 +315,7 @@
     return '<div class="fs-lib' + (l.on ? '' : ' is-off') + '" data-lib="' + esc(l.id) + '"><div class="fs-lib__t"><span class="fs-lib__n" id="' + id + '">' + esc(l.name) +
       '</span><span class="fs-lib__s"><span class="fs-lib__k">' + holds(l) + '</span><span class="fs-lib__f" title="' + esc(l.folder) + '">' + esc(l.folder) + '</span></span></div>' +
       '<span class="tog' + (l.on ? ' on' : '') + '" role="switch" tabindex="0" aria-checked="' + l.on + '" aria-labelledby="' + id + '"></span>' +
-      (l.seen ? '' : '<div class="fs-lib__lost"' + (l.on ? '' : ' hidden') + '>' + folderField(l, true, l.typed || '') + '</div>') + '</div>';
+      (l.seen && !l.typed ? '' : '<div class="fs-lib__lost"' + (l.on ? '' : ' hidden') + '>' + folderField(l, !l.seen, l.typed || '') + '</div>') + '</div>';
   }
 
   function libs(body, d) {
@@ -337,7 +340,8 @@
     /* What was switched and typed before the list was read again still stands. */
     var list = d.got.libraries.map(function (l) {
       var was = (d.was || []).filter(function (x) { return x.id === l.id; })[0];
-      return Object.assign({}, l, was ? { on: was.on, kind: was.kind, typed: was.typed } : {});
+      var typed = folders[d.got.server + '/' + l.id];
+      return Object.assign({ typed: typed }, l, was ? { on: was.on, kind: was.kind, typed: was.typed || typed } : {});
     });
     if (!list.length) {
       return {
@@ -384,6 +388,7 @@
       line.textContent = '';
       var chosen = { libraries: on.map(function (l) { return { id: l.id, kind: l.kind, folder: l.typed || l.folder }; }) };
       reauth(function () { return MM.api.post('/api/setup/libraries', chosen); }, KEEP).then(function (got) {
+        folders = {};
         /* The page reads its state again as the part is done. */
         if (live()) body.done((got.server || 'Plex') + ' is connected');
         else reread(body.ctx);
@@ -412,6 +417,10 @@
       acts: button(body.ctx.state.plex.state === 'ok' ? 'Save' : 'Use these', 'primary') + other,
       wire: function (form) {
         var bad = form.querySelector('[data-bad]'), lead = form.querySelector('[data-takes]');
+        form.addEventListener('input', function (e) {
+          var name = e.target.getAttribute('name') || '';
+          if (name.indexOf('at') === 0) folders[d.got.server + '/' + name.slice(2)] = e.target.value.trim();
+        });
         form.querySelectorAll('.fs-lib').forEach(function (row) {
           var l = list.filter(function (x) { return x.id === row.getAttribute('data-lib'); })[0];
           var tog = row.querySelector('.tog'), kind = row.querySelector('select');

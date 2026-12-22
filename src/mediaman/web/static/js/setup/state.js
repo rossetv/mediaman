@@ -98,7 +98,13 @@
       return faulty('Your library', files + (lib.unfound === 1 ? ' wasn’t found' : ' weren’t found'), false,
         'mediaman can’t find ' + files + ' Plex lists. Open Your library to put it right.');
     }
-    if (lib.state === 'plex') return part('Your library', 'Read from Plex', 'ok', true);
+    if (lib.state === 'plex') {
+      if (lib.held !== false) return part('Your library', 'Read from Plex', 'ok', true);
+      var none = 'No films or shows found';
+      /* Files Plex lists and mediaman cannot find are a fault; a Plex with nothing in it is not. */
+      return lib.unfound ? faulty('Your library', none, true, 'mediaman found none of the films or shows Plex lists. Open Your library to see what to check.')
+        : part('Your library', none, 'bad', true);
+    }
     if (lib.state === 'empty') return part('Your library', 'Nothing brought in', 'ok', true);
     var from = (lib.apps || []).map(function (a) { return APPS[a] || a; }).join(' and ');
     return part('Your library', 'Brought over' + (from ? ' from ' + from : ''), 'ok', true);

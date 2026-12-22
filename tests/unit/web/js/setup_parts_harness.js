@@ -514,6 +514,34 @@ const scenarios = {
     return { later: later.words(), now: now.words() };
   },
 
+  async readNothing() {
+    const over = { library: { state: 'plex', open: true, apps: [], came: 0, unfound: 0, held: false, read: true, more: [] } };
+    const t = await open('library', { state: 'library_from_plex', over });
+    return { words: t.words(), button: t.q('[type="submit"]').textContent };
+  },
+
+  async typedFolders() {
+    const reopen = async (t) => { t.row.shut(); t.row.open(t.ctx, {}); await t.page.settle(); };
+    const p = await open('plex', {
+      state: 'plex_no_folders',
+      answers: {
+        'GET /api/setup/libraries?counts=1': libraries('folder_not_seen'),
+        'POST /api/setup/libraries': refusal('overlap', 'This folder is inside another library’s folder.', { at: '1' }),
+      },
+    });
+    await p.type('at2', '/media/telly');
+    /* A field the page adds only once the server refuses its folder. */
+    await p.submit();
+    await p.type('at1', '/media/movies');
+    await reopen(p);
+
+    const job = { job: { id: 'j1', kind: 'arr', state: 'ready', phase: '', done: 0, total: 0, error: null, summary: { series: 2, movies: 0, wanted: 0, profiles: [], skipped: [], skipped_total: 0, notes: [], notes_total: 0, roots: [{ path: '/tv', present: false, was: null, titles: 2 }] } }, elsewhere: null };
+    const a = await open('library', { state: 'tmdb_connected', job });
+    await a.type('map0', '/media/telly');
+    await reopen(a);
+    return { plex: [p.value('at1'), p.value('at2')], arr: a.value('map0') };
+  },
+
   async plexNotReady() {
     const t = await open('library', { state: 'plex_no_folders' });
     return { disabled: t.q('[data-read]').disabled, words: t.q('[data-read]').textContent };

@@ -257,7 +257,9 @@
       acts = '<button type="button" class="btn btn--primary btn--lg" data-go="checking" data-first>Check again</button>' + login;
     }
 
+    var forget;
     return {
+      wire: function (form) { if (unseen) forget = ui.draft(form, 'folder ' + unseen.path); },
       html: (d.note ? ui.msg(esc(d.note), '', 'warn') : '') + list(lines) +
         (can ? '<details class="fold-more"><summary>I’d rather do it myself' + ui.icon('i-chevron-down') + '</summary><div class="fs-tell">' + byHand(data) + '</div></details>' : '') +
         '<p class="fs-bad" role="alert"></p>' +
@@ -279,6 +281,7 @@
         var held = form.contains(document.activeElement), live = body.live(), undo = ui.busy(btn, label);
         say(form, '');
         MM.reauth.run(request, confirm).then(function () {
+          if (!press) forget();
           if (!live()) return ctx.reload();
           body.go('checking', { again: !press });
           if (held) body.focus();

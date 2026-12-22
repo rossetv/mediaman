@@ -294,3 +294,17 @@ def test_files_a_reading_did_not_find_are_said_with_where_to_put_it_right():
 
 def test_the_example_under_a_lost_folder_is_named_like_that_folder():
     assert _out()["lostRoot"]["lost"]["example"] == "/media/tv"
+
+
+def test_a_library_read_to_nothing_says_so_and_what_to_check():
+    seen = _out()["readNothing"]
+    assert "found no films or shows" in seen["words"]
+    assert "disk" in seen["words"] and "folders" in seen["words"]
+    assert seen["button"] == "Read it again"
+
+
+def test_a_folder_typed_for_a_library_is_still_there_after_another_row():
+    assert _out()["typedFolders"] == {
+        "plex": ["/media/movies", "/media/telly"],
+        "arr": "/media/telly",
+    }

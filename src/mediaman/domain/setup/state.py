@@ -77,6 +77,10 @@ def _library(conn: sqlite3.Connection, source: str | None, finished: bool) -> di
     (came,) = conn.execute(
         "SELECT COUNT(*) FROM arr_id_map WHERE arr_kind IN ('series', 'movie')"
     ).fetchone()
+    (held,) = conn.execute(
+        "SELECT EXISTS(SELECT 1 FROM engine_movie_files)"
+        " OR EXISTS(SELECT 1 FROM engine_episode_files)"
+    ).fetchone()
     if source == "plex_pending":
         state = "reading"
     elif came and not apps:
@@ -93,6 +97,8 @@ def _library(conn: sqlite3.Connection, source: str | None, finished: bool) -> di
         "unfound": adopt_plex.files_not_found(conn),
         "apps": apps,
         "came": came,
+        # Whether mediaman has a file of any film or show.
+        "held": bool(held),
         "read": not adopt_run.needs_scan(conn),
     }
 
