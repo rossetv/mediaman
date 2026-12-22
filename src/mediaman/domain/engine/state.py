@@ -17,10 +17,11 @@ from __future__ import annotations
 import contextlib
 import json
 import sqlite3
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from datetime import timedelta
 from typing import Any
 
+from mediaman.domain.eviction.removed import await_stopped
 from mediaman.platform.db import write_transaction
 from mediaman.shared.time import parse_iso_utc
 
@@ -296,6 +297,28 @@ def asked_items(
     return asked_of(conn, row[0]) if row is not None and row[1] else frozenset()
 
 
+def parts_since(
+    conn: sqlite3.Connection, kind: str, title_id: int, items: Collection[int], since: str
+) -> int:
+    """How many copies a person asked for in place of the files of *items* (the movie or episodes
+    of the title), sent since *since*, were only parts of it, or could not be placed."""
+    # Imported here: these write through this module.
+    from mediaman.domain.engine.failures import NOTHING_TO_IMPORT
+    from mediaman.domain.engine.importing.run import KEPT_SQL
+
+    marks = ", ".join("?" * len(items))
+    row = conn.execute(
+        "SELECT COUNT(DISTINCT g.id) FROM engine_grabs g"
+        " JOIN engine_grab_items i ON i.grab_id = g.id"
+        " WHERE g.kind = ? AND g.title_id = ? AND g.origin = 'upgrade' AND g.asked = 1"
+        " AND julianday(g.created_at) >= julianday(?)"
+        f" AND ({KEPT_SQL} OR g.state = 'failed' AND g.last_error = ?)"
+        f" AND COALESCE(i.episode_id, i.movie_id) IN ({marks})",
+        (kind, title_id, since, NOTHING_TO_IMPORT, *items),
+    ).fetchone()
+    return int(row[0])
+
+
 def another_copy_of(
     conn: sqlite3.Connection, kind: str, title_id: int, chosen: Iterable[int]
 ) -> frozenset[int]:
@@ -368,6 +391,8 @@ def set_grab_state(
         )
         if new_state in _FINISHED:
             conn.execute("UPDATE engine_grab_items SET active = 0 WHERE grab_id = ?", (grab_id,))
+        if new_state == "cancelled":
+            _await_its_files(conn, grab_id)
         if new_state == "imported":
             for kind, title_id, season in grab_units(conn, grab_id):
                 conn.execute(RESET_ATTEMPTS_SQL, (kind, title_id, season, now))
@@ -427,6 +452,21 @@ def hold_failed_grab(conn: sqlite3.Connection, grab_id: int, now: str, *, error:
                 (now, now, error, grab_id),
             ).rowcount
             > 0
+        )
+
+
+def release_kept(conn: sqlite3.Connection, grab_id: int, now: str) -> None:
+    """A grab held for its video, once that is removed: failed for its release again, from when
+    it was held, so that it still counts as a copy that could not be used."""
+    # Imported here: these write through this module.
+    from mediaman.domain.engine.failures import NOTHING_TO_IMPORT
+    from mediaman.domain.engine.importing.run import KEPT_SQL
+
+    with own_transaction(conn):
+        conn.execute(
+            "UPDATE engine_grabs AS g SET state = 'failed', our_fault = 0, last_error = ?,"
+            f" updated_at = ? WHERE g.id = ? AND {KEPT_SQL}",
+            (NOTHING_TO_IMPORT, now, grab_id),
         )
 
 
@@ -533,6 +573,14 @@ def fail_release(
         ]
 
 
+def _await_its_files(conn: sqlite3.Connection, grab_id: int) -> None:
+    """What a cancelled grab has on the disks is waited for from that moment, so that no restart
+    comes between."""
+    ref = _one(conn, "SELECT tracking_id FROM engine_grabs WHERE id = ?", grab_id)
+    if ref is not None:
+        await_stopped(conn, ref[0])
+
+
 def cancel_grab(conn: sqlite3.Connection, grab_id: int, now: str, *, error: str) -> bool:
     """Cancel a grab not yet downloaded (``sending``, ``queued`` or ``downloading``) and free its
     items, with no blocklist entry and no failure counted; False, with nothing written, from
@@ -546,6 +594,7 @@ def cancel_grab(conn: sqlite3.Connection, grab_id: int, now: str, *, error: str)
         if moved:
             conn.execute("UPDATE engine_grab_items SET active = 0 WHERE grab_id = ?", (grab_id,))
             _grab_event(conn, "cancelled", grab_id, now)
+            _await_its_files(conn, grab_id)
     return bool(moved)
 
 

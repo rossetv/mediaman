@@ -17,7 +17,7 @@ import dataclasses
 import functools
 import logging
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Hashable
 from concurrent.futures import Future, InvalidStateError
 
 from mediaman.domain.engine.clients.base import DownloadJob
@@ -25,7 +25,8 @@ from mediaman.domain.engine.daemon_pool import DaemonPool
 from mediaman.domain.engine.importing import disks
 from mediaman.domain.engine.importing.run import Importer, ImportResult, Result
 from mediaman.domain.engine.importing.select import Left
-from mediaman.domain.engine.importing.transfer import Outcome
+from mediaman.domain.engine.importing.transfer import Outcome, transfer
+from mediaman.platform.storage.disk_reads import DiskReads
 
 logger = logging.getLogger(__name__)
 
@@ -34,17 +35,33 @@ logger = logging.getLogger(__name__)
 _NO_DISK = "none"
 # The worker for looks through finished downloads' folders.
 _LOOK_OVER = "look-over"
+# The worker that tidies what crashed imports left.
+_TIDY = "tidy"
+
+
+# So that a disk that hangs never holds up who hands an import over.
+_disk_reads: DiskReads[Hashable] = DiskReads(16)
+
+
+def _key_of(root: str) -> Hashable:
+    try:
+        return disks.disk_key(root)
+    except OSError:
+        return _NO_DISK
 
 
 class ImportWorkers:
     def __init__(self, importer: Importer, transfers: disks.DiskQueues | None = None) -> None:
         self._importer = importer
-        self._transfers = transfers or disks.DiskQueues()
+        self._transfers = transfers or disks.DiskQueues(
+            functools.partial(transfer, note=lambda *part: importer.note_removal(*part))
+        )
         self._lock = threading.Lock()
         self._pools: dict[object, DaemonPool] = {}
         self._waiting: list[tuple[object, Callable[[], ImportResult], Future[ImportResult]]] = []
         # The import of each grab, by tracking id, while it waits or runs.
         self._busy: dict[str, Future[ImportResult]] = {}
+        self._tidying: Future[None] | None = None
         self._started = False
 
     def hand_over(self, job: DownloadJob, local_path: str) -> Future[ImportResult]:
@@ -65,6 +82,19 @@ class ImportWorkers:
             )
             for grab_id, tracking_id in self._importer.unfinished()
         }
+
+    def tidy(self) -> None:
+        """Have the leftovers of crashed imports tidied, on a worker of its own: it looks at every
+        library, and one that hangs holds up nothing else and is not looked at again meanwhile."""
+        with self._lock:
+            if self._started and (self._tidying is None or self._tidying.done()):
+                self._tidying = self._pool(_TIDY).submit(self._tidy)
+
+    def _tidy(self) -> None:
+        try:
+            self._importer.sweep_leftovers()
+        except Exception:
+            logger.exception("tidying after imports failed")
 
     def start(self) -> None:
         with self._lock:
@@ -119,10 +149,8 @@ class ImportWorkers:
         root = self._importer.root_for(tracking_id)
         if root is None:
             return _NO_DISK
-        try:
-            return disks.disk_key(root)
-        except OSError:
-            return _NO_DISK
+        # One that does not answer in time keeps its imports to itself, on a worker of its own.
+        return _disk_reads.read(root, _key_of) or root
 
     def _pool(self, key: object) -> DaemonPool:
         pool = self._pools.get(key)

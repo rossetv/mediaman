@@ -293,7 +293,6 @@ def _pass(conn):
         now=NOW,
         read_sessions=lambda: [],
         read_libraries=lambda: {"1": "movie"},
-        sleep=lambda s: None,
     )
 
 
@@ -410,7 +409,7 @@ def test_an_unfinished_eviction_holds_back_asking_again_on_its_own_disk_alone(
     # It has removed a file of the title, whose space may not be back yet.
     conn.execute(
         "UPDATE scheduled_actions SET removed_files = ?",
-        (json.dumps({"paths": [f"{stuck}/other.mkv"], "bytes": 5}),),
+        (json.dumps({"paths": [f"{stuck}/other.mkv"], "bytes": 5 * GB}),),
     )
     conn.commit()
     fake.add_title(OTHER)

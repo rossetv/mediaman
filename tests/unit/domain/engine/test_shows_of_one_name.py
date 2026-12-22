@@ -11,12 +11,13 @@ from pathlib import Path
 
 import pytest
 
-from mediaman.domain.engine import failures, state
+from mediaman.domain.engine import current, failures, state
 from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
 from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.decide.whose import Show, Told
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.importing.run import Folder, Importer, Result, is_not_placed
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.indexers.search import IndexerSlot
@@ -81,6 +82,8 @@ class World:
         self.conn, self.runners = conn, []
         monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
         monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path))
+        # An upgrade is taken only while an engine says which disks its download goes through.
+        monkeypatch.setattr(current, "engine", lambda: FakeEngine(now=NOW))
         self.root = tmp_path / "tv"
         self.job = self.root / ".mediaman-incoming" / "mm-tv" / "job"
         self.job.mkdir(parents=True)

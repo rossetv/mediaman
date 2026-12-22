@@ -38,6 +38,7 @@ from mediaman.domain.engine.api import (
 from mediaman.domain.engine.clients.base import DownloadClientError, DownloadJob, JobStatus
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.importing.run import KEPT_SQL
 from mediaman.domain.engine.importing.watcher import MISSING, REMOVED_BEFORE_IMPORT
 from mediaman.domain.engine.library import store
@@ -51,6 +52,7 @@ from mediaman.domain.engine.library.wanted import (
 from mediaman.domain.engine.live import actions, events, reads, unwritten
 from mediaman.domain.engine.metadata.refresh import RefreshSources, refresh_title
 from mediaman.domain.engine.reasons import plain_reason
+from mediaman.domain.engine.search import wishes
 from mediaman.domain.engine.search.context import unit_for
 from mediaman.domain.engine.state import GRAB_STATES, TRIED_ANOTHER, own_transaction
 from mediaman.shared.time import now_utc, parse_iso_utc
@@ -275,11 +277,38 @@ class LiveEngine:
 
     def still_to_write(self) -> Mapping[str, tuple[api.DiskUse, ...] | None]:
         return unwritten.still_to_write(
-            self._conn(), self._jobs(), self._folders, self._parts.mapper
+            self._conn(), self._jobs(), self._folders, self._parts.mapper, self._clock()
         )
 
-    def temp_disk(self) -> tuple[str, int] | None:
-        return unwritten.temp_disk(self._folders(), self._jobs())
+    def way_in(self, root: str, kind: str) -> tuple[api.Way, ...] | None:
+        category = self._parts.categories[kind]
+        return unwritten.way_in(self._conn(), self._folders(), self._parts.mapper, root, category)
+
+    def temp_room(self) -> int | None:
+        return unwritten.temp_room(self._folders(), self._jobs())
+
+    def take_back(self, ref: str) -> bool:
+        taken = allowance.take_back(self._conn(), ref, self._clock())
+        if taken and self._parts.watcher is not None:
+            self._parts.watcher.wake()  # it takes the job out of the client
+        return taken
+
+    def taken_out(self, ref: str) -> api.TakenOut:
+        watcher = self._parts.watcher
+        return "not yet" if watcher is None else watcher.taken_out(self._conn(), ref)
+
+    def client_known(self) -> bool:
+        if self._parts.client_for() is None:
+            return True
+        watcher = self._parts.watcher
+        return (
+            watcher is not None
+            and watcher.past_is_known(self._conn())
+            and self._folders() is not None
+        )
+
+    def wishes(self) -> tuple[tuple[api.Landing, tuple[api.DiskUse, ...]], ...]:
+        return wishes.claims(self._conn(), self._clock())
 
     def health(self) -> api.Health:
         from mediaman.domain.engine import health_check
@@ -301,16 +330,21 @@ class LiveEngine:
             read_at=self.client_read_at(),
         )
         # A second client saved is nothing wrong, only something Settings can tidy.
-        said = [p.text for p in found.problems if p.code != "nzbget_second"]
-        searching = self._parts.mode == "on" and _found_unnamed_packs(conn)
-        packs = [
+        lines = [p.text for p in found.problems if p.code != "nzbget_second"]
+        on = self._parts.mode == "on"
+        if on and (full := allowance.upgrades_waiting(conn)):
+            lines.append(api.UPGRADES_WAIT.format(folders=" and ".join(full)))
+        if self._parts.watcher is not None:
+            for title in allowance.made_way(conn, self._parts.watcher.refused()):
+                lines.append(api.NOT_REMOVED.format(title=title))
+        lines += [*held_problems(conn), *namesakes.problems(conn)]
+        lines += [
             f"{i.title}, season {i.episodes[0].season}: {i.attention[0].lower()}"
             f"{i.attention[1:]}. mediaman goes on looking for others."
-            for i in (self._searching(conn) if searching else ())
+            for i in (self._searching(conn) if on and _found_unnamed_packs(conn) else ())
             if i.attention == UNNAMED_PACKS and i.episodes
         ]
-        lines = (*said, *held_problems(conn), *namesakes.problems(conn), *packs)
-        return api.Health(lines, tuple(found.problems))
+        return api.Health(tuple(lines), tuple(found.problems))
 
     def _paused(self, client: DownloadClient) -> bool:
         """Whether the whole download client is paused; raises as the client does when it

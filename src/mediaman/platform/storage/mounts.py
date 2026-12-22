@@ -153,6 +153,16 @@ def same_folder_roots(roots: Iterable[str]) -> list[list[str]]:
     return [group for group in groups.values() if len(group) > 1]
 
 
+def same_source(path: str, other: str) -> bool:
+    """Whether *path* and *other* may be on one disk by the mount table: one device number or one
+    source. Not proof of it, since every folder a container shares can show one of both; the
+    device ids decide where there is no table. Raises OSError when either cannot be read."""
+    here, there = _place(path), _place(other)
+    if here is None or there is None:
+        return os.stat(path).st_dev == os.stat(other).st_dev
+    return here[0].device == there[0].device or here[0].source == there[0].source
+
+
 def same_mount(path: str, other: str) -> bool:
     """Whether *path* is on the same mount as *other*, so a walk from one to the other crosses
     no mount boundary. A path and *other* on different device ids are never one mount, nor are

@@ -351,6 +351,13 @@ const scenarios = {
     await p.tick();
     return p.shown().steps.map((s) => s[0]);
   },
+  // mediaman gave up on the copies that came: the offer says so, where a failed play has its own why.
+  async gaveUp() {
+    const p = page({ gets: [{ step: null, reason: 'No copy that came could be used.', tried: true, gave_up: true }] });
+    p.open({ reason: 'Plex can’t play this file.', failed: true });
+    await settle();
+    return p.shown();
+  },
   // A server that cannot be asked still lets the card offer the swap.
   async stateDown() {
     const p = page({ gets: ['down'] });

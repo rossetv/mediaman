@@ -69,7 +69,7 @@ class _Notice(NamedTuple):
     detail: str | None = None
     since: str | None = None
     reclaimable: int | None = None
-    #: The size of the next title to go, when it is over a whole day's limit.
+    #: The size of what would go, whole titles, when it is over a whole day's limit.
     next_bytes: int | None = None
 
 
@@ -359,7 +359,7 @@ class Space:
         if notice.kind == "limit" and notice.next_bytes and not self._coming(notice):
             after = format_bytes(notice.next_bytes).replace(".0 ", " ")
             return (
-                f"{needs} on {disk}. The next title to go there is {after},"
+                f"{needs} on {disk}. What would go there is {after},"
                 " more than the daily eviction limit."
             )
         if notice.kind == "limit":

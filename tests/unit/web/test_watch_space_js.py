@@ -114,6 +114,7 @@ def test_a_stopped_disk_does_not_count_and_is_named():
     assert out["tv"] == "716 GBeviction stopped"
     assert out["disk"] == "20 GB free · eviction stopped"
     assert "did not rise after Dockside · Season 2 was evicted" in out["before"][0]
+    assert "something else may have used it" in out["before"][0]
     assert out["before"][0].endswith("Brightwater · Season 2 is waiting.Check the disk again")
 
 
