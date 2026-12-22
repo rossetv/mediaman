@@ -159,11 +159,15 @@ _TWO_SEASONS = tuple(
         ("[Grp] Example Show 3rd Season - 05 [1080p]", ()),
         ("[Grp] Example Show 2nd Season Part 2 - 05 [1080p]", ()),
         ("[Grp] Example Show Final Season - 05 [1080p]", ()),
-        ("[Grp] Example Show II - 05 [1080p]", ()),
+        ("[Grp] Example Show II - 05 [1080p]", (205,)),
+        ("[Grp] Example Show II - Subtitle Arc - 05 [1080p]", (205,)),
+        ("[Grp] Example Show III Subtitle Arc - 05 [1080p]", ()),
+        ("[Grp] Example Show IV - Subtitle Arc - 14 [1080p]", ()),
+        ("[Grp] Example Show Part II - 05 [1080p]", ()),
         # A number counted through the show is read only where it lands in the season said.
         ("[Grp] Example Show II - 14 [1080p]", (202,)),
         ("[Grp] Example Show 2nd Season Part 2 - 17 [1080p]", (205,)),
-        ("[Grp] Example Show II - 12 [1080p]", ()),
+        ("[Grp] Example Show II - 12 [1080p]", (212,)),
         ("[Grp] Example Show III - 13 [1080p]", ()),
         ("[Grp] Example Show IV - 14 [1080p]", ()),
         # A final season's number that could yet count within it is unclear.
@@ -178,6 +182,33 @@ def test_an_anime_name_that_says_a_season_is_never_read_as_another(name, ids) ->
 def _numbered_through(*sizes: int) -> tuple[Episode, ...]:
     places = [(season, n) for season, size in enumerate(sizes, 1) for n in range(1, size + 1)]
     return tuple(Episode(100 * s + n, s, n, absolute=i) for i, (s, n) in enumerate(places, 1))
+
+
+@pytest.mark.parametrize(
+    ("name", "ids"),
+    [
+        ("[Grp] Example Show II - 14 [1080p]", (214,)),
+        ("[Grp] Example Show II (13-24) [1080p]", tuple(range(213, 225))),
+        ("[Grp] Example Show II - 30 [1080p]", (218,)),
+        # A part may count its own episodes, so a number the season also has is unclear.
+        ("[Grp] Example Show 2nd Season Part 2 - 14 [1080p]", ()),
+    ],
+)
+def test_a_number_the_said_season_has_counts_within_it(name, ids) -> None:
+    ctx = _ctx(_numbered_through(12, 24), "anime")
+    assert build_candidate(_item(name), ctx).episode_ids == ids
+
+
+@pytest.mark.parametrize(
+    ("title", "name"),
+    [
+        ("Example Show II", "[Grp] Example Show II - Subtitle Arc - 05 [1080p]"),
+        ("Example Show V", "[Grp] Example Show V - 05 [1080p]"),
+    ],
+)
+def test_a_numeral_of_the_shows_own_name_is_no_season_before_a_subtitle(title, name) -> None:
+    ctx = replace(_ctx(_TWO_SEASONS, "anime"), names=(title,))
+    assert build_candidate(_item(name), ctx).episode_ids == (105,)
 
 
 @pytest.mark.parametrize(

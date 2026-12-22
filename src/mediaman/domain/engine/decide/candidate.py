@@ -23,11 +23,13 @@ from mediaman.domain.engine.release.parse_tv import ParsedSeries, normalize_titl
 from mediaman.domain.engine.release.parsed import parse_release
 
 # A later season the parser gives no number to: one said mid-title, a final one, a sequel's numeral.
-_UNSURE_SEASON = re.compile(
+_LATER_SEASON = re.compile(
     r"(?i:\bseason[ ]?(?P<number>\d{1,2})"
     r"|\b(?:(?P<nth>\d+)(?:st|nd|rd|th)|(?P<word>second|third|fourth|fifth)|final)[ ]+season\b)"
-    r"| (?P<numeral>II|III|IV)$"
+    r"| (?P<numeral>II|III|IV)(?![\w'])"
 )
+# A title that says a part, whose numbers may start again.
+_PARTED = re.compile(r"(?i)\b(?:part|cour)\b")
 _SEASON_WORDS = {"second": 2, "third": 3, "fourth": 4, "fifth": 5, "ii": 2, "iii": 3, "iv": 4}
 # What a season still being listed may yet gain: a cour.
 _COUR = 13
@@ -44,6 +46,13 @@ def build_candidate(
         parsed = replace(parsed, series=series)
     episode_ids: tuple[int, ...] = ()
     anime = ctx.series_type == "anime"
+    if series and anime and not (series.seasons or series.part or _PARTED.search(series.title)):
+        said = _later_season(series, ctx)
+        season = _season_number(said) if said else None
+        if season and series.absolute_episodes:
+            # A number beside a numbered season is read as one beside "S2".
+            series = replace(series, seasons=(season,), episodes=series.absolute_episodes)
+            parsed = replace(parsed, series=series)
     if series is not None and not series.unparsed and not _unsure(series, ctx, anime=anime):
         episode_ids = _episode_ids(series, ctx.episodes, anime=anime)
         if series.seasons or series.part:
@@ -118,31 +127,45 @@ def _own_names(ctx: TitleContext) -> set[str]:
     return {normalize_title(plain_name(n)) for n in ctx.names}
 
 
+def _later_season(series: ParsedSeries, ctx: TitleContext) -> re.Match[str] | None:
+    """The words of the title that say a later season, and are not the show's own name."""
+    own = _own_names(ctx)
+    said = _LATER_SEASON.search(series.title)
+    if series.normalized_title in own or said is None:
+        return None
+    return None if normalize_title(series.title[: said.end()]) in own else said
+
+
+def _season_number(said: re.Match[str]) -> int | None:
+    """The number of the season *said*; None for a final one."""
+    digits = said["number"] or said["nth"]
+    word = (said["word"] or said["numeral"] or "").lower()
+    return int(digits) if digits else _SEASON_WORDS.get(word)
+
+
 def _unsure(series: ParsedSeries, ctx: TitleContext, *, anime: bool) -> bool:
     """Whether the name leaves open which episodes its numbers are.
 
     A part counts the show's episodes only right after the show's name: an id does not tell it
-    from a part of a story. An anime's title may say a later season that its numbers do not count
-    within: they are read through the show only where that lands in the season said. A final
-    season is the last one listed, and only for numbers too high to count within it. A show
-    whose own name says so is not doubted.
+    from a part of a story. An anime's title may say a later season that its numbers cannot be
+    counted within: a final one, or one with a part of its own. They are read through the show
+    only where that lands in the season said and the season does not have them too. A final
+    season is the last one listed, and only for numbers too high to count within it.
     """
-    own = _own_names(ctx)
     if series.part:
-        return series.normalized_title not in own | {normalize_title(a) for a in ctx.aliases}
-    if not anime or series.seasons or series.normalized_title in own:
-        return False
-    said = _UNSURE_SEASON.search(series.title)
+        own = _own_names(ctx) | {normalize_title(a) for a in ctx.aliases}
+        return series.normalized_title not in own
+    said = _later_season(series, ctx) if anime and not series.seasons else None
     if said is None:
         return False
-    digits = said["number"] or said["nth"]
-    word = (said["word"] or said["numeral"] or "").lower()
-    season = int(digits) if digits else _SEASON_WORDS.get(word)
+    season = _season_number(said)
     if season is None:
         season = max(map(_scene_season, ctx.episodes), default=0)
         listed = sum(_scene_season(e) == season for e in ctx.episodes)
         if min(series.absolute_episodes, default=0) <= listed + _COUR:
             return True
+    elif all(_in_season(season, (n,), ctx.episodes) for n in series.absolute_episodes):
+        return True
     return any(_scene_season(e) != season for e in _through(series, ctx.episodes))
 
 
