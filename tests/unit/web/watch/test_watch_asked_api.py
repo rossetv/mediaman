@@ -11,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.downloads import requested
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import TitleKey
 from mediaman.domain.library import catalog as catalog
@@ -25,6 +26,7 @@ from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import asked, ratings
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.watch_progress import MarkTarget, mark_watched
+from mediaman.web.routes import downloads, downloads_act, downloads_strip
 from mediaman.web.routes.watch import asked_api
 from tests.helpers.factories import (
     insert_admin_user,
@@ -59,6 +61,7 @@ def _fresh(monkeypatch):
     monkeypatch.setattr(_library, "_tvdb", {})
     monkeypatch.setattr(_library, "_held", {})
     monkeypatch.setattr(asked, "_shown", {})
+    monkeypatch.setattr(asked, "_rows", {})
     monkeypatch.setattr(asked_api, "_LIMITER", RateLimiter(60, 60, key="actor"))
     monkeypatch.setattr(TmdbClient, "from_db", classmethod(lambda *_a, **_k: _NoTmdb()))
 
@@ -74,7 +77,13 @@ def engine(monkeypatch):
 @pytest.fixture
 def client_of(app_factory, conn, engine):
     insert_settings(conn, plex_libraries='["1"]')
-    app = app_factory(asked_api.router, conn=conn)
+    app = app_factory(
+        asked_api.router,
+        downloads_strip.router,
+        downloads.router,
+        downloads_act.router,
+        conn=conn,
+    )
 
     def make(username: str, role: str = "viewer", email: str | None = None) -> TestClient:
         insert_admin_user(conn, username=username, role=role)
@@ -697,7 +706,8 @@ class TestOnce:
         assert item["state"] == "queued"
 
     def test_nothing_asked_for_is_an_empty_row(self, aoife):
-        assert _body(aoife) == {"ok": True, "items": [], "complete": True}
+        body = _body(aoife)
+        assert (body["items"], body["complete"]) == ([], True)
 
     def test_asking_too_often_is_refused(self, aoife, monkeypatch):
         monkeypatch.setattr(asked_api, "_LIMITER", RateLimiter(1, 60, key="actor"))
@@ -830,6 +840,235 @@ class TestHasAny:
         conn.commit()
         assert _titles(aoife) == []
         assert asked._shown["aoife"] == {}
+
+
+def _own(client) -> list[dict]:
+    """The person's own titles as the header's strip says they stand."""
+    return client.get("/api/downloads/strip").json()["own"]
+
+
+class TestTheStripSaysHowTheRowsTitlesStand:
+    @pytest.fixture(autouse=True)
+    def _no_tmdb(self, monkeypatch):
+        monkeypatch.setattr(TmdbClient, "from_db", classmethod(lambda *_a, **_k: None))
+
+    @pytest.mark.parametrize("role", ["viewer", "admin"])
+    def test_one_asked_for_by_email_alone_is_told_once_the_row_has_shown_it(
+        self, client_of, conn, engine, role
+    ):
+        aoife = client_of("aoife", role, email=ADDRESS)
+        bram = client_of("bram")
+        engine.movie(12, "downloading", pct=40)
+        _ask(conn, "Glass Onion", 12, notified=0)
+
+        assert _titles(aoife) == ["Glass Onion"]
+        assert [(o["key"], o["percent"]) for o in _own(aoife)] == [("movie-12", 40)]
+        assert _titles(bram) == []
+        assert _own(bram) == []
+
+    def test_the_rows_first_twenty_are_the_ones_told_however_long_the_list(
+        self, aoife, conn, engine
+    ):
+        for tmdb_id in range(101, 126):
+            engine.movie(tmdb_id)
+            _ask(conn, f"Film {tmdb_id}", tmdb_id, notified=0)
+            requested.record(conn, "aoife", "movie", tmdb_id, NOW)
+        # One looked for in vain goes to the foot of the list of downloads, not of the row.
+        for tmdb_id in range(101, 106):
+            engine.searched(TitleKey("movie", tmdb_id))
+
+        shown = [i["key"] for i in _body(aoife)["items"]]
+        own = [o["key"] for o in _own(aoife)]
+
+        assert len(own) == 20
+        assert set(own) == set(shown[:20])
+
+
+def _listed(client) -> list[tuple[str, bool]]:
+    """The keys of the panel's rows, each with whether it is the person's own."""
+    return [(i["key"], i["mine"]) for i in client.get("/api/downloads").json()["items"]]
+
+
+class TestAnAskHeldOnlyAsAMailNotice:
+    @pytest.fixture(autouse=True)
+    def _no_tmdb(self, monkeypatch):
+        monkeypatch.setattr(TmdbClient, "from_db", classmethod(lambda *_a, **_k: None))
+
+    def test_the_panel_and_the_chip_show_it_to_its_own_account_alone(self, client_of, conn, engine):
+        aoife = client_of("aoife", email=ADDRESS)
+        bram = client_of("bram")
+        engine.movie(12, "downloading", pct=40)
+        _ask(conn, "Glass Onion", 12, notified=0)
+
+        assert _listed(aoife) == [("movie-12", True)]
+        assert aoife.get("/api/downloads/strip").json()["chip"]["next"]["percent"] == 40
+        assert _listed(bram) == []
+        assert bram.get("/api/downloads/strip").json()["chip"]["next"] is None
+
+    def test_cancelling_it_from_the_panel_takes_it_off_everywhere(self, aoife, conn, engine):
+        engine.movie(12, "downloading", pct=40)
+        _ask(conn, "Glass Onion", 12, notified=0)
+
+        answer = aoife.post("/api/downloads/movie-12/forget", json={})
+
+        assert answer.status_code == 200
+        assert answer.json()["items"] == []
+        assert (_own(aoife), _titles(aoife)) == ([], [])
+
+    def test_one_deleted_since_is_not_the_persons_when_it_is_fetched_again(
+        self, aoife, conn, engine
+    ):
+        _ask(conn, "Glass Onion", 12)
+        _delete(conn, "Glass Onion", 12, _ago(days=2))
+        engine.movie(12, "downloading", pct=40)
+
+        assert (_titles(aoife), _listed(aoife)) == ([], [])
+
+    def test_a_show_with_a_season_deleted_since_is_still_theirs(self, aoife, conn, engine):
+        _season(conn, "s1", "show", 1, "Far Shore", 7700)
+        _ask(conn, "Far Shore", tvdb_id=7700)
+        _delete(conn, "Far Shore", 77, _ago(days=2), media_type="tv", tvdb_id=7700)
+        engine.show(seasons={1: "held", 2: "downloading"})
+
+        assert _listed(aoife) == [("tv-77", True)]
+
+
+def _played(conn, key, *, watched=0, position=0, show="show"):
+    conn.execute(
+        "INSERT INTO watch_progress (username, rating_key, show_rating_key, position_s,"
+        " duration_s, watched, updated_at) VALUES ('aoife', ?, ?, ?, 1800, ?, ?)",
+        (key, show, position, watched, _ago(days=1).isoformat()),
+    )
+    conn.commit()
+
+
+class TestWhichTitlesOfTheListAreOnesOwn:
+    def test_each_is_found_however_the_ask_was_written_down(self, aoife, client_of, conn, engine):
+        engine._know_show(78, 7800)
+        for tmdb_id in (77, 78):
+            engine.add_title(TitleKey("tv", tmdb_id))
+        client_of("bea")
+        _ask(conn, "Glass House", 11)
+        _audit(conn, "Glass House")
+        _audit(conn, "tmdb:12", to="")
+        _audit(conn, "tvdb:7700:s1", to="")
+        _ask(conn, "Far Shore", tvdb_id=7800)
+        # Sent to their address, but the audit log says another account made it.
+        _ask(conn, "North Line", 14, by=None)
+        _audit(conn, "North Line", by="bea")
+        _ask(conn, "Old Mill", 15)
+        _delete(conn, "Old Mill", 15, _ago(days=1))
+        _ask(conn, "Long Road", 16)
+        _delete(conn, "Long Road", None, _ago(days=1))
+        _ask(conn, "Far Field", 17)
+        _delete(conn, "Far Field", 99, _ago(days=1))
+        keys = {f"movie-{n}" for n in (11, 12, 14, 15, 16, 17)} | {"tv-77", "tv-78", "movie-9:x"}
+
+        found = asked.list_keys(conn, "aoife", keys)
+
+        theirs = ("movie-11", "movie-12", "movie-17", "tv-77", "tv-78")
+        assert found == dict.fromkeys(theirs, True)
+
+    def test_naming_a_few_costs_no_more_for_a_long_history(self, aoife, conn):
+        def cost() -> int:
+            """The lines of the module run, and the steps of the database."""
+            ran = 0
+
+            def step() -> None:
+                nonlocal ran
+                ran += 1
+
+            def trace(frame, event, _arg):
+                if frame.f_code.co_filename != asked.__file__:
+                    return None
+                if event == "line":
+                    step()
+                return trace
+
+            before = sys.gettrace()
+            conn.set_progress_handler(step, 20)
+            sys.settrace(trace)
+            try:
+                found = asked.list_keys(conn, "aoife", {"movie-1", "movie-2"})
+            finally:
+                sys.settrace(before)
+                conn.set_progress_handler(None, 0)
+            assert found == {"movie-2": True}
+            return ran
+
+        made = 0
+        costs = []
+        for upto in (20, 160):
+            while made < upto:
+                made += 1
+                at = _ago(days=50) + timedelta(hours=made)
+                _ask(conn, f"Film {made}", made, at=at, by=None if made % 4 == 0 else "aoife")
+                _audit(conn, f"Film {made}", at=at)
+                if made != 2:
+                    _delete(conn, f"Film {made}", made, at + timedelta(minutes=1))
+            costs.append(cost())
+
+        assert costs[1] < 1.5 * costs[0]
+
+
+class TestPlayOnTheRow:
+    @pytest.mark.parametrize(
+        ("played", "play"),
+        [
+            ([], "/watch/play/s1e1"),
+            ([("s1e1", {"watched": 1})], "/watch/play/s1e2"),
+            ([("s1e1", {"watched": 1}), ("s1e2", {"watched": 1})], "/watch/play/s2e1"),
+            ([("s1e2", {"position": 600})], "/watch/play/s1e2?resume=1"),
+        ],
+        ids=["the first", "the next unseen", "into the next season", "the one left part way"],
+    )
+    def test_a_ready_show_plays_the_episode_its_title_page_would(self, aoife, conn, played, play):
+        _season(conn, "s1", "show", 1, "Far Shore", 7700)
+        _season(conn, "s2", "show", 2, "Far Shore", 7700)
+        _ask(conn, "Far Shore", tvdb_id=7700)
+        for key, how in played:
+            _played(conn, key, **how)
+
+        assert [i["play"] for i in _body(aoife)["items"]] == [play]
+
+    def test_what_the_ready_shows_play_is_read_for_all_of_them_together(
+        self, aoife, conn, monkeypatch
+    ):
+        seen: list[str] = []
+        opened = asked_api.get_db
+
+        def traced():
+            # The route runs on a thread of its own, with its own connection.
+            found = opened()
+            found.set_trace_callback(seen.append)
+            return found
+
+        monkeypatch.setattr(asked_api, "get_db", traced)
+
+        def reads(numbers: range) -> int:
+            for n in numbers:
+                _season(conn, f"s{n}", f"show{n}", 1, f"Shore {n}", 7700 + n)
+                _ask(conn, f"Shore {n}", tvdb_id=7700 + n)
+            catalog.clear_library_index()
+            seen.clear()
+            items = _body(aoife)["items"]
+            assert [i["play"] is not None for i in items] == [True] * numbers.stop
+            tables = ("episode_keys", "watch_progress", "pruned_progress", "MAX(tmdb_id)")
+            return sum(any(t in sql for t in tables) for sql in seen)
+
+        assert 0 < reads(range(1)) == reads(range(1, 6))
+
+    def test_a_ready_film_plays_itself_and_a_show_with_no_episode_listed_nothing(self, aoife, conn):
+        _film(conn, "101", "Glass House", 11)
+        _season(conn, "s1", "show", 1, "Far Shore", 7700, episodes=())
+        conn.execute("UPDATE media_items SET episode_keys = NULL WHERE id = 's1'")
+        _ask(conn, "Glass House", 11)
+        _ask(conn, "Far Shore", tvdb_id=7700)
+
+        assert {i["title"]: i["play"] for i in _body(aoife)["items"]} == {
+            "Glass House": "/watch/play/101?resume=1",
+            "Far Shore": None,
+        }
 
 
 @pytest.mark.parametrize(

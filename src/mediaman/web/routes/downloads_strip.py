@@ -13,8 +13,7 @@ from fastapi.responses import JSONResponse
 
 from mediaman.domain.auth.middleware import get_current_user
 from mediaman.domain.auth.password_hash import get_user_role
-from mediaman.domain.downloads import requested, strip
-from mediaman.domain.downloads.queue import build_downloads_response
+from mediaman.domain.downloads import requested, strip, titles
 from mediaman.domain.downloads.strip import Answer, Strip, StripItem
 from mediaman.domain.engine import current as engine_current
 from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable, TitleKey
@@ -23,6 +22,7 @@ from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.platform.db import get_db
 from mediaman.shared.time import now_utc, parse_iso_utc
 from mediaman.shared.title_path import title_path
+from mediaman.web.repository import asked as asked_repo
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.seen_titles import person_marks
 from mediaman.web.responses import respond_err, respond_ok
@@ -51,7 +51,19 @@ def api_downloads_strip(
         answer = current(conn, secret_key)
     except strip.Unavailable:
         return respond_err("busy", status=503)
-    return respond_ok(payload_for(conn, secret_key, username, answer))
+    admin = get_user_role(conn, username) == "admin"
+    return respond_ok(
+        {
+            **payload_for(conn, secret_key, username, answer),
+            **titles.glance(
+                conn,
+                secret_key,
+                username,
+                admin=admin,
+                row=asked_repo.row_keys(username),
+            ),
+        }
+    )
 
 
 def current(conn: sqlite3.Connection, secret_key: str) -> Answer:
@@ -103,7 +115,7 @@ def payload_for(
 
 
 def _make(conn: sqlite3.Connection, secret_key: str, before: Strip) -> Strip:
-    data = build_downloads_response(conn)
+    data = titles.built(conn, secret_key).response
     now = now_utc()
     items = strip.collect(data, before.items, now)
     titled = tuple(_with_titles(conn, secret_key, items))
@@ -286,7 +298,7 @@ def _with_title(
     art = ""
     year = _engine_year(kind, item.tmdb_id)
     if shown:
-        known = _held(kind, item.tmdb_id)
+        known = held_told(kind, item.tmdb_id)
         poster = poster or known.get("poster_url") or ""
         art = art or known.get("backdrop_url") or ""
         told = known.get("year")
@@ -365,7 +377,7 @@ def library_title(
 
 def _year_told(kind: str, tmdb_id: int, view: catalog.DownloadView | None) -> int | None:
     """The year TMDB told of a title before; of a film it told none of, the engine's."""
-    told = _held("movie" if kind == "movie" else "tv", tmdb_id).get("year")
+    told = held_told("movie" if kind == "movie" else "tv", tmdb_id).get("year")
     if isinstance(told, int):
         return told
     return _film_year(kind, tmdb_id, view)
@@ -402,7 +414,7 @@ def known_year(kind: str, tmdb_id: int) -> int | None:
     before; None when neither is known. Nobody is asked."""
     if year := _engine_year(kind, tmdb_id):
         return year
-    told = _held(kind, tmdb_id).get("year")
+    told = held_told(kind, tmdb_id).get("year")
     return told if isinstance(told, int) and told > 0 else None
 
 
@@ -413,10 +425,10 @@ def _library_poster(index: catalog.LibraryIndex, kind: str, tmdb_id: int | None,
 
 def held_poster(kind: str, tmdb_id: int) -> str:
     """The poster TMDB told of a title before, at mediaman's own address; "" when none."""
-    return str(_held(kind, tmdb_id).get("poster_url") or "")
+    return str(held_told(kind, tmdb_id).get("poster_url") or "")
 
 
-def _held(kind: str, tmdb_id: int) -> dict[str, Any]:
+def held_told(kind: str, tmdb_id: int) -> dict[str, Any]:
     """What TMDB told of a title before: nobody waits on it here."""
     try:
         return catalog.held_details(kind, tmdb_id) or {}

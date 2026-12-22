@@ -9,6 +9,7 @@ alike. Plex failures become the page's ``watch_error`` ("not_set_up" or
 
 from __future__ import annotations
 
+import json
 import math
 import re
 import sqlite3
@@ -97,7 +98,7 @@ _LIBRARY_GRIDS = ("library", "movies", "tv", "anime")
 
 # The rows that load after the page, so do their grids.
 _RECOMMENDED_ROW = ("recommended", "Recommended for you")
-_ASKED_ROW = ("asked", "You asked for these")
+_ASKED_ROW = ("asked", "You asked for")
 # The Continue watching row stops filling at this many cards, and a page load spends at most
 # this many Plex HTTP calls on it however long the person's history is.
 _CONTINUE_LIMIT = 20
@@ -1767,13 +1768,24 @@ def _following(
 
 def held_show_tmdb_id(conn: sqlite3.Connection, listed: lib.LibraryShow) -> int | None:
     """As ``_show_tmdb_id``, from what is held: TMDB is not asked."""
-    row = conn.execute(
-        "SELECT MAX(tmdb_id) AS tmdb_id FROM media_items WHERE show_rating_key = ?", (listed.key,)
-    ).fetchone()
-    own = row["tmdb_id"] if row else None
-    if own or not listed.tvdb_id:
-        return own
-    return catalog.held_tmdb_id_for_tvdb(listed.tvdb_id)
+    return held_show_tmdb_ids(conn, [listed])[listed.key]
+
+
+def held_show_tmdb_ids(
+    conn: sqlite3.Connection, shows: Sequence[lib.LibraryShow]
+) -> dict[str, int | None]:
+    """``held_show_tmdb_id`` of each show, by its key, read at once."""
+    rows = conn.execute(
+        "SELECT show_rating_key, MAX(tmdb_id) AS tmdb_id FROM media_items"
+        " WHERE show_rating_key IN (SELECT value FROM json_each(?)) GROUP BY show_rating_key",
+        (json.dumps([show.key for show in shows]),),
+    )
+    own = {row["show_rating_key"]: row["tmdb_id"] for row in rows}
+    return {
+        show.key: own.get(show.key)
+        or (catalog.held_tmdb_id_for_tvdb(show.tvdb_id) if show.tvdb_id else None)
+        for show in shows
+    }
 
 
 def _kept_place(

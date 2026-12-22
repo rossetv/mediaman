@@ -574,3 +574,28 @@ def test_an_error_reply_to_a_read_of_the_settings_is_not_quoted(
     with pytest.raises(DownloadClientError) as failed:
         getattr(client, method)()
     assert ("secret-value" in str(failed.value)) is (method == "version")
+
+
+@pytest.mark.parametrize(
+    ("status", "finishing"),
+    [
+        ("DOWNLOADING", False),
+        ("QUEUED", False),
+        ("PAUSED", False),
+        ("PP_QUEUED", True),
+        ("LOADING_PARS", True),
+        ("VERIFYING_SOURCES", True),
+        ("REPAIRING", True),
+        ("VERIFYING_REPAIRED", True),
+        ("RENAMING", True),
+        ("UNPACKING", True),
+        ("MOVING", True),
+        ("EXECUTING_SCRIPT", True),
+        ("PP_FINISHED", True),
+    ],
+)
+def test_a_group_nzbget_still_works_on_after_downloading_says_so(client, rpc, status, finishing):
+    rpc.results["status"] = {"DownloadPaused": False}
+    rpc.results["listgroups"] = [TestQueue().group(Status=status, RemainingSizeHi=0)]
+
+    assert client.queue()[0].finishing is finishing

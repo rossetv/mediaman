@@ -865,6 +865,47 @@ def test_what_a_test_left_in_nzbget_is_tried_again_only_while_it_is_still_there(
     assert cleared == ([world.client] if owed else [])
 
 
+@pytest.mark.parametrize(
+    ("asked_by", "age_s", "forward"),
+    [
+        ("grab", 90, 1),
+        ("request", 90, 1),
+        (None, 90, 0),
+        ("request", 20, 0),
+        ("request", 600, 0),
+    ],
+    ids=["a-press", "a-request", "nobody", "plex-has-not-had-its-minute", "long-ago"],
+)
+def test_the_library_sync_is_brought_forward_for_an_import_somebody_asked_for(
+    conn, monkeypatch, asked_by, age_s, forward
+):
+    brought: list[int] = []
+    monkeypatch.setattr(runtime, "bring_library_sync_forward", lambda: brought.append(1))
+    movie = store.add_movie(conn, tmdb_id=501, title="Example Film", now=ISO)
+    grab = state.begin_grab(
+        conn, tracking_id="ref-1", kind="movie", title_id=movie, release_title=FILM,
+        origin="backlog", now=ISO, movie_id=movie, asked=int(asked_by == "grab"),
+    )  # fmt: skip
+    for step in ("downloading", "completed", "importing", "imported"):
+        state.set_grab_state(conn, grab, step, (NOW - timedelta(seconds=age_s)).isoformat())
+    if asked_by == "request":
+        conn.execute(
+            "INSERT INTO admin_users (username, password_hash, role, created_at)"
+            " VALUES ('mia', 'x', 'viewer', ?)",
+            (ISO,),
+        )
+        conn.execute(
+            "INSERT INTO user_download_requests (user_id, media_type, tmdb_id, requested_at)"
+            " SELECT id, 'movie', 501, ? FROM admin_users",
+            (ISO,),
+        )
+        conn.commit()
+
+    runtime.show_what_was_asked_for(conn, NOW)
+
+    assert len(brought) == forward
+
+
 def test_the_files_the_library_holds_are_looked_over_as_the_engine_starts(
     conn, monkeypatch, tmp_path, stopped
 ):

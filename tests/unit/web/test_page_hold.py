@@ -76,21 +76,17 @@ def test_the_password_dialog_marks_the_page_held_while_it_is_open() -> None:
 JS_DIR = CSS_DIR.parent / "js"
 
 
-def test_the_keep_dialog_the_pane_over_watch_and_the_abandon_dialog_hold_the_page_as_they_open() -> (
-    None
-):
-    # no harness runs these three, so the code path of each is read: the hold is taken
+def test_the_keep_dialog_and_the_pane_over_watch_hold_the_page_as_they_open() -> None:
+    # no harness runs these two, so the code path of each is read: the hold is taken
     # just before the dialog opens, and given back as it closes
     paths = {
         "watch/admin.js": r"modal\.held = MM\.dom\.holdPage\(\);\s*modal\.open\(\)",
         "watch/you.js": r"root\.classList\.add\('is-open'\);\s*letPageGo = window\.MM\.dom\.holdPage\(\);",
-        "dl-abandon.js": r"letGo = MM\.dom\.holdPage\(\);\s*_abandonModal\.open\(\)",
     }
     for name, opens in paths.items():
         source = (JS_DIR / name).read_text()
         assert re.search(opens, source), name
     assert "modal.held();" in (JS_DIR / "watch/admin.js").read_text()
-    assert "letGo();" in (JS_DIR / "dl-abandon.js").read_text()
     assert re.search(
         r"if \(letPageGo\) letPageGo\(\);\s*letPageGo = null;",
         (JS_DIR / "watch/you.js").read_text(),

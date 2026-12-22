@@ -37,7 +37,6 @@ LOGIN = "_login.css"
 SHARE = "_share.css"
 DL_PAGE = "_download_page.css"
 GRID = "_watch_grid.css"
-EPISODES = ".share-eps .dl-hero-episodes"
 NO_BLUR = "@supports not"
 WHITE = (255.0, 255.0, 255.0)
 BLACK = (0.0, 0.0, 0.0)
@@ -52,7 +51,6 @@ SURFACES = [
     (".hx-menu", HISTORY, "background"),
     (".login-card", LOGIN, "background"),
     (".share-bar .btn", SHARE, "background"),
-    (EPISODES, DL_PAGE, "background"),
 ]
 # What sits on the glass of each surface: what its words, fills and blue and red words resolve to.
 ON_GLASS = [
@@ -65,7 +63,6 @@ ON_GLASS = [
     (".space__panel", SPACE),
     (".watch-keep-menu", KEEP),
     (".login-card", LOGIN),
-    (EPISODES, DL_PAGE),
 ]
 WORDS = ("--t2", "--t3", "--t4", "--accent-text", "--danger-text")
 
@@ -1139,7 +1136,6 @@ def test_the_sign_in_card_s_red_and_amber_words_hold_on_their_tints_over_a_white
     "surface",
     [
         (".login-card", LOGIN),
-        (EPISODES, DL_PAGE),
         (".watch-all__head", GRID),
     ],
 )
@@ -1197,26 +1193,6 @@ def test_a_field_the_browser_fills_in_on_the_card_is_masked_opaque_as_the_card_d
 
 def test_the_sign_in_card_s_link_is_a_word_lifted_for_glass() -> None:
     assert style(".security-note a", LOGIN)["color"] == "var(--accent-text)"
-
-
-def test_a_state_chip_on_the_episodes_glass_has_a_dark_floor_under_its_tint() -> None:
-    assert (
-        style(".share-eps .dl-ep-status-pill", DL_PAGE)["background-image"] == "var(--g-chip-floor)"
-    )
-
-
-def test_the_ready_chip_on_the_episodes_glass_is_a_solid_green_with_words_that_hold() -> None:
-    chip = style(".share-eps .dl-ep-status-pill.ready", DL_PAGE)
-    fill = _colour(chip["background"], {})
-    assert fill[3] == 1, "a see-through green turns dull under the chip's floor"
-    assert "background-image" not in chip, "the floor every chip takes would dull the green"
-    assert contrast(_colour(chip["color"], {}), fill) >= 4.5
-
-
-def test_the_episodes_glass_takes_its_border_out_of_its_padding_so_no_row_moves() -> None:
-    panel = style(EPISODES, DL_PAGE)
-    border = px(panel["border"].split()[0])
-    assert px(panel["padding"]) + border == px(style(".dl-hero-episodes", "_dl.css")["padding"])
 
 
 def test_a_pointer_over_the_download_page_s_button_eases_light_over_the_tint() -> None:

@@ -505,9 +505,7 @@ def test_a_viewer_s_lone_history_is_a_row_and_an_admin_s_sits_beside_settings_as
 
 
 @pytest.mark.parametrize("role", ["admin", "viewer"])
-def test_a_viewer_reaches_downloads_from_their_profile_and_an_admin_from_the_storage_panel(
-    app_factory, authed_client, conn, role
-):
+def test_everyone_reaches_downloads_from_their_profile(app_factory, authed_client, conn, role):
     app = app_factory(account_router, conn=conn, state_extras={"templates": _TEMPLATES})
 
     @app.middleware("http")
@@ -517,7 +515,7 @@ def test_a_viewer_reaches_downloads_from_their_profile_and_an_admin_from_the_sto
 
     html = authed_client(app, conn).get("/account?pane=1").text
     link = re.search(r'<a[^>]*href="/\?dl=1"[^>]*data-dl-open[^>]*>', html)
-    assert (link is not None) == (role == "viewer")
+    assert link
 
 
 def _notify_switches(html: str) -> dict[str, tuple[str, bool]]:

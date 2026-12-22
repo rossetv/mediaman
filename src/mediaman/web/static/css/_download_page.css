@@ -1,71 +1,51 @@
-/* DOWNLOAD PAGE — what the page of a download link has to itself: the press and how it goes,
-   what is under the hero, and the trailer over it. The rest is _share.css. */
+/* DOWNLOAD PAGE — what the page of a download link has to itself: the one button from Get it to
+   Play and what stands under it, what is under the hero, and the trailer over it. The rest is
+   _share.css. */
 
 /* The picture comes into colour as the download does (download.js). */
 .share-page.is-searching { --sat: .25; --lum: .835; }
 
-.share-act .btn .btn-spinner { margin: 0; }
-.share-act .btn[aria-disabled="true"] { opacity: .8; cursor: progress; }
+.share-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; width: 100%; }
+.share-row > .btn { min-height: 52px; }
+.share-flow { flex: 0 1 340px; min-width: min(240px, 100%); }
+.share-flow:empty { display: none; }
 
-.share-steps { list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; width: min(480px, 100%); padding: 0; }
-.share-steps:focus { outline: none; }
-.share-steps li { position: relative; display: flex; flex-direction: column; gap: 8px; font-size: 13px; color: var(--t2); transition: color var(--dur) var(--ease-out); }
-.share-steps li::before, .share-steps li:not(:last-child)::after { content: ""; position: absolute; top: 10px; left: 22px; right: 0; height: 2px; border-radius: 2px; background: color-mix(in srgb, var(--t1) 18%, transparent); }
-.share-steps li:last-child::before { content: none; }
-.share-steps li:not(:last-child) { padding-right: 8px; }
-.share-steps li:not(:last-child)::after { background: var(--accent); transform: scaleX(0); transform-origin: 0 50%; transition: transform calc(var(--dur-slow) * 2) var(--ease-out); }
-.share-steps li.is-done:not(:last-child)::after { transform: none; }
-.share-steps i { position: relative; z-index: 1; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--t1) 26%, transparent); background: color-mix(in srgb, var(--scrim) 60%, transparent); color: transparent; font-size: 11px; transition: background-color var(--dur) var(--ease-out), border-color var(--dur) var(--ease-out), color var(--dur) var(--ease-out); }
-.share-steps .is-done i { background: var(--accent); border-color: var(--accent); color: var(--color-on-accent); }
-.share-steps .is-now { color: var(--t1); font-weight: 600; }
-.share-steps .is-now i { border-color: var(--accent); }
-.share-steps .is-now i::after { content: ""; position: absolute; inset: 4px; border-radius: 50%; background: var(--accent); animation: share-pulse 1.8s ease-in-out infinite; }
-@keyframes share-pulse { 50% { transform: scale(.55); opacity: .6; } }
-/* One that needs attention is not moving: its step is the warning colour, still. */
-.share-steps.is-held .is-now i { border-color: var(--warning); }
-.share-steps.is-held .is-now i::after { background: var(--warning); animation: none; }
-.share-steps.is-all li i { background: var(--success); border-color: var(--success); color: var(--color-on-success); }
-.share-steps.is-all li:not(:last-child)::after { background: var(--success); }
-
-.share-act .dl-progress { width: min(480px, 100%); }
-.share-act .dl-progress .watch-bar { height: 6px; }
-.share-act .dl-progress .watch-bar::-webkit-progress-value { transition: width calc(var(--dur-slow) * 2) var(--ease-out); }
-.share-act .dl-progress__line { color: var(--t1); font-size: 14px; }
-.share-fold { width: 100%; display: grid; grid-template-rows: 1fr; transition: grid-template-rows var(--dur-slow) var(--ease-out), opacity var(--dur) var(--ease-out), margin var(--dur-slow) var(--ease-out); }
-.share-fold > * { min-height: 0; overflow: hidden; }
-.share-fold.is-shut { grid-template-rows: 0fr; opacity: 0; margin-top: -14px; visibility: hidden; transition: grid-template-rows var(--dur-slow) var(--ease-out), opacity var(--dur) var(--ease-out), margin var(--dur-slow) var(--ease-out), visibility 0s var(--dur-slow); }
-.share-act .share-say--bad, .share-act .share-say--bad b { color: var(--danger-text); }
-.share-eps { width: min(480px, 100%); }
-.share-eps summary { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-size: 14px; color: var(--t1); cursor: pointer; list-style: none; }
-.share-eps summary::-webkit-details-marker { display: none; }
-.share-eps summary .ico { font-size: 11px; transition: transform var(--dur) var(--ease-out); }
-.share-eps[open]:not(.is-shutting) summary .ico { transform: rotate(90deg); }
-/* The episodes are a panel of glass over the picture: its rows' quiet words and fills lifted. */
-.share-eps .dl-hero-episodes {
-  margin-top: 2px;
-  background: var(--g-regular);
-  -webkit-backdrop-filter: var(--g-filter);
-  backdrop-filter: var(--g-filter);
-  border: 1px solid var(--g-edge);
-  border-top-color: var(--g-lit);
-  box-shadow: var(--g-inset), var(--g-shadow);
-  /* The border's room comes out of the padding, so no row moves. */
-  padding: 7px;
-  --s1: var(--g-s1);
-  --s2: var(--g-s2);
-  --s3: var(--g-s3);
-  --s4: var(--g-s4);
-  --s5: var(--g-s5);
-  --t2: var(--g-t2);
-  --t3: var(--g-t3);
-  --t4: var(--g-t3);
-  --accent: var(--g-accent);
-  --accent-text: var(--g-accent-text);
-  --danger-text: var(--g-danger-text);
+/* One pill: a button to ask, the progress while it comes, a link to play. */
+.share-pill { position: relative; isolation: isolate; display: grid; place-items: center; width: 100%; min-height: 52px; padding: 6px 24px; overflow: hidden; border: 0; border-radius: var(--r-pill); font: inherit; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; text-align: center; text-decoration: none; color: var(--t1); background: color-mix(in srgb, var(--t1) 16%, transparent); }
+.share-pill__in { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.share-pill__in > .ico { flex: none; font-size: 14px; }
+.share-pill__in > .btn-spinner { flex: none; width: 15px; height: 15px; margin: 0; }
+.share-pill__fill { position: absolute; z-index: -1; inset: 0; background: color-mix(in srgb, var(--accent-cta) 88%, var(--scrim)); transform: scaleX(0); transform-origin: 0 50%; transition: transform calc(var(--dur-slow) * 2) var(--ease-out); }
+a.share-pill, button.share-pill { cursor: pointer; transition: background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
+:is(a, button).share-pill:active { transform: scale(.98); }
+.share-pill:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 3px; }
+.share-pill.is-get { background: var(--accent-cta); }
+.share-pill.is-get[aria-disabled="true"] { opacity: .85; cursor: progress; }
+.share-pill.is-ready { color: var(--bg); background: var(--t1); }
+@media (hover: hover) {
+  .share-pill.is-get:hover { background: var(--accent-cta-hover); }
+  .share-pill.is-ready:hover { background: color-mix(in srgb, var(--t1) 85%, transparent); }
+  .share-pill.is-again:hover { background: color-mix(in srgb, var(--t1) 24%, transparent); }
 }
-.share-eps .dl-ep-status-pill { background-image: var(--g-chip-floor); }
-/* Ready is the end of the wait: solid green, as the steps above are when all are done. */
-.share-eps .dl-ep-status-pill.ready { background: var(--success); color: var(--color-on-success); }
+/* Something is at work with no end known: light goes over it. */
+.share-pill.is-live::after { content: ""; position: absolute; z-index: -1; inset: 0; background: linear-gradient(100deg, transparent 25%, color-mix(in srgb, var(--t1) 12%, transparent) 50%, transparent 75%); transform: translateX(-100%); animation: skel-sweep 1.8s ease-in-out infinite; }
+.share-pill.is-new .share-pill__in { animation: share-word var(--dur-slow) var(--ease-out) backwards; }
+.share-pill.is-new.is-ready { animation: share-ready var(--dur-slow) var(--ease-out); }
+@keyframes share-word { from { opacity: 0; } }
+@keyframes share-ready { from { background-color: var(--accent-cta); } }
+
+.share-act .share-say:empty { display: none; }
+.share-act .share-say--bad, .share-act .share-say--bad b { color: var(--danger-text); }
+
+/* Episodes: a number each. */
+.share-eps { display: flex; flex-direction: column; gap: 10px; width: min(480px, 100%); }
+.share-eps:empty { display: none; }
+.share-eps__list { display: grid; grid-template-columns: repeat(auto-fill, 38px); gap: 6px; animation: share-word var(--dur-slow) var(--ease-out) backwards; }
+.share-ep { display: grid; place-items: center; width: 38px; height: 38px; border-radius: var(--r-sm); font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+/* A mark of what is here: no square, as nothing is pressed. */
+.share-ep.is-ready { border-radius: 0; box-shadow: inset 0 -3px 0 var(--success); color: var(--t1); }
+.share-ep.is-waits { background: color-mix(in srgb, var(--scrim) 45%, transparent); box-shadow: inset 0 0 0 1px var(--hair-strong); color: var(--t2); }
+.share-ep.is-moving { background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 62%, var(--scrim)) var(--done, 0%), color-mix(in srgb, var(--accent) 24%, var(--scrim)) 0); color: var(--t1); }
 
 /* ── Under the hero ── */
 
@@ -91,15 +71,13 @@
 .share-player .ttl__close { position: absolute; top: 12px; right: 12px; margin: 0; translate: none; z-index: 2; visibility: hidden; }
 .is-trailer > .share-player .ttl__close { visibility: visible; }
 .share-hero > .watch-banner__body { transition: opacity var(--dur) var(--ease-out); }
-/* The episodes' glass sees no picture while this fades: they are open only once the title is on
-   its way, which shows no trailer, so it takes a trailer started before, then a rotated phone. */
 .is-trailer > .watch-banner__body[inert] { opacity: 0; }
 .share-trailer-off, .share-trailer-on { display: inline-flex; align-items: center; gap: 8px; }
 .share-hero:not(.is-trailer) .share-trailer-on, .is-trailer .share-trailer-off { display: none; }
 
 @media (max-width: 699.98px) {
-  .share-steps li { font-size: 12px; }
-  .share-steps span { min-height: 2lh; }
+  .share-flow { flex-basis: 100%; }
+  .share-row > .btn { flex: 1 1 100%; min-height: 46px; }
   .share-body { padding-top: 8px; gap: 28px; }
   .share-body .ttl__overview { font-size: 16px; }
   .share-player { inset: 0 0 auto; height: max(56.25vw + 64px, var(--clear, 0px)); max-height: 100%; }
@@ -108,14 +86,16 @@
   .is-trailer .share-info > :not(.share-act, .sr-only) { opacity: 0; visibility: hidden; transition-delay: 0s, var(--dur); }
 }
 @media (forced-colors: active) {
-  .share-steps i { border-color: CanvasText; }
-  .share-steps li:not(.is-done) .ico { visibility: hidden; }
-  .share-steps li:not(:last-child)::before { background: CanvasText; forced-color-adjust: none; }
-  .share-steps li:not(:last-child)::after { background: Highlight !important; forced-color-adjust: none; }
-  .share-steps .is-now i::after { forced-color-adjust: none; background: Highlight; }
-  .share-steps .is-done i, .share-steps.is-all li i { forced-color-adjust: none; background: Highlight; border-color: Highlight; color: HighlightText; }
+  .share-pill { border: 1px solid ButtonText; }
+  .share-pill__fill { background: Highlight; forced-color-adjust: none; opacity: .4; }
+  .share-ep { border: 1px solid CanvasText; }
+  .share-ep.is-ready { border-width: 0 0 3px; }
+  .share-ep.is-moving { border: 3px dashed Highlight; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .share-steps .is-now i::after { animation: none !important; }
+  .share-pill.is-live::after { display: none; }
+  .share-pill__fill { transition: none; }
+  .share-pill.is-new .share-pill__in, .share-pill.is-new.is-ready, .share-eps__list { animation: none; }
+  :is(a, button).share-pill:active { transform: none; }
   .share-player__frame { transform: none; }
 }
