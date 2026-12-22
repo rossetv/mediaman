@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from mediaman.domain.engine import current
+from mediaman.domain.engine.api import EpisodeRef
 from mediaman.domain.engine.migrate import rekey
 from mediaman.domain.media_actions import swap
 from mediaman.shared.audit import log_audit
@@ -254,3 +255,107 @@ def test_an_old_file_no_one_has_tried_to_put_back_is_told_as_waiting(conn, film)
     _holding(conn, film)
 
     assert swap.held_apart(conn) == [("Film", str(film[1]), "waiting")]
+
+
+ONE, TWO = EpisodeRef(1, 1), EpisodeRef(1, 2)
+
+
+def _double_episode(conn, film, monkeypatch, now: dict, *, step="retry", linked=True, known="1,2"):
+    """A swap of an episode whose file held two, its library name empty, against an engine that
+    has put in the files *now*, by name, each of some episodes; the old file's place."""
+    original, link = film
+    original = original.with_name("Show - S01E01-E02.mkv")
+    files = []
+    for name, episodes in now.items():
+        path = original.with_name(name)
+        path.write_bytes(b"new copy")
+        files.append(
+            SimpleNamespace(path=str(path), episodes=episodes, release_name=name, size_bytes=8)
+        )
+    ids = SimpleNamespace(
+        title=5, files={f.path: 7 + n for n, f in enumerate(files)}, episodes={ONE: 1, TWO: 2}
+    )
+    engine = SimpleNamespace(
+        files_of=lambda *a: files,
+        ids_of=lambda key: ids,
+        cancel=lambda ref: None,
+        imported_at=lambda: {f.path: NOW for f in files},
+    )
+    monkeypatch.setattr(current, "_published", [engine])
+    monkeypatch.setattr(swap, "_engine_title", lambda c, e, s: (SimpleNamespace(kind="tv"), ids))
+    monkeypatch.setattr(swap, "_wait_for_plex", lambda *a: None)
+    monkeypatch.setattr(swap, "_plex_file", lambda *a: swap._File(0, files[0].path, None, size=8))
+    _holding(conn, (original, link), step=step, linked=linked)
+    conn.execute(
+        "UPDATE title_swaps SET service = 'sonarr', episode_id = 1, episode_ids = ?", (known,)
+    )
+    conn.execute("INSERT INTO engine_meta (key, value) VALUES (?, 'x')", (rekey.REKEYED_KEY,))
+    conn.commit()
+    return original
+
+
+def _looks(conn):
+    swap.run(conn, "secret", "101")
+
+
+def _finishes(conn):
+    key = SimpleNamespace(kind="tv")
+    swap._finish_engine(conn, current.engine(), swap.load(conn, "101"), key, "secret")
+
+
+@pytest.mark.parametrize("ends", [_looks, _finishes])
+# A second press knows only the episode pressed.
+@pytest.mark.parametrize("known", ["1,2", "1"])
+def test_an_old_file_of_two_episodes_comes_back_where_only_one_of_them_has_a_new_copy(
+    conn, film, scanned, monkeypatch, ends, known
+):
+    now = {"Show - S01E01 2160p.mkv": (ONE,)}
+    original = _double_episode(conn, film, monkeypatch, now, known=known)
+
+    ends(conn)
+
+    assert original.read_bytes() == b"only copy" and not film[1].exists()
+    assert original.with_name("Show - S01E01 2160p.mkv").read_bytes() == b"new copy"
+    assert _row(conn) == ("done", None)
+
+
+@pytest.mark.parametrize("ends", [_looks, _finishes])
+def test_an_old_file_of_two_episodes_is_let_go_once_each_has_a_new_copy(
+    conn, film, scanned, monkeypatch, ends
+):
+    now = {"Show - S01E01 2160p.mkv": (ONE,), "Show - S01E02 2160p.mkv": (TWO,)}
+    original = _double_episode(conn, film, monkeypatch, now)
+
+    ends(conn)
+
+    assert not film[1].exists() and not original.exists()
+    assert _row(conn) == ("done", None)
+
+
+@pytest.mark.parametrize("ends", [_looks, _finishes])
+def test_an_old_file_whose_name_a_copy_of_one_of_its_episodes_took_is_kept(
+    conn, film, scanned, monkeypatch, ends
+):
+    original = _double_episode(conn, film, monkeypatch, {"Show - S01E01-E02.mkv": (ONE,)})
+
+    ends(conn)
+
+    assert film[1].read_bytes() == b"only copy" and original.read_bytes() == b"new copy"
+    assert _row(conn) == ("done", str(film[1]))
+
+
+def test_the_daily_look_puts_back_a_spare_link_of_two_episodes_of_which_one_was_replaced(
+    conn, film, scanned, monkeypatch
+):
+    now = {"Show - S01E01 2160p.mkv": (ONE,)}
+    original = _double_episode(conn, film, monkeypatch, now, step="done", linked=False)
+    conn.execute(
+        "INSERT INTO title_swap_links (link, original, made_at, rating_key)"
+        " VALUES (?, ?, ?, '101')",
+        (str(film[1]), str(original), PRESSED),
+    )
+    conn.commit()
+
+    swap.look_again(conn, "secret")
+
+    assert original.read_bytes() == b"only copy" and not film[1].exists()

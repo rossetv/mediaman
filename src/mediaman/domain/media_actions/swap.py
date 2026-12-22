@@ -547,10 +547,15 @@ def _note_grab(conn: sqlite3.Connection, swap: Swap, guid: str) -> None:
 
 
 def _close(
-    conn: sqlite3.Connection, swap: Swap, step: Step, reason: str, *, replaced: bool = False
+    conn: sqlite3.Connection,
+    swap: Swap,
+    step: Step,
+    reason: str,
+    *,
+    replaced: bool | None = None,
 ) -> Swap:
     """The swap over with nothing swapped, and not counted; the link is settled as ``_release``
-    does, with *replaced* where another copy is in place."""
+    does, with *replaced* where another copy was looked for in its place."""
     return _save(
         conn,
         swap,
@@ -563,14 +568,24 @@ def _close(
     )
 
 
-def _release(conn: sqlite3.Connection, swap: Swap, *, replaced: bool) -> dict[str, Any]:
-    """What a swap that is over saves of its link: let go where *replaced* says another copy is
-    in place; else as ``_hand_back``, so the link is never let go while the old file's name is
-    empty and mediaman did not delete the title."""
+def _release(conn: sqlite3.Connection, swap: Swap, *, replaced: bool | None) -> dict[str, Any]:
+    """What a swap that is over saves of its link: let go where *replaced* says all the old file
+    holds is in place; else as ``_hand_back``, so the link is never let go while the old file's
+    name is empty and mediaman did not delete the title. Where *replaced* is False, what is in
+    place lacks some of it: the link stays held if another file has the old file's name."""
     if replaced or not swap.safety_link:
         _let_go(swap.safety_link)
         return {"safety_link": None, "sent": None}
+    if replaced is False and _another_file_at(swap.old_path, swap.safety_link):
+        return {}
     return _hand_back(conn, swap)
+
+
+def _another_file_at(path: str | None, link: str) -> bool:
+    try:
+        return bool(path) and not os.path.samefile(path or "", link)
+    except OSError:
+        return False
 
 
 def _there(path: str | None) -> bool:
@@ -853,6 +868,16 @@ def _engine_file(
     return _File(ids.files[file.path], file.path, _release_of(file), held, file.size_bytes)
 
 
+def _replaced(engine: Engine, key: TitleKey, ids: TitleIds, swap: Swap) -> bool:
+    """Whether the engine's files on disk hold every episode the show's old file does: those the
+    swap knows it by, and those its name says, as a press anew knows only the one pressed."""
+    held = {e for f in engine.files_of(key) if _there(f.path) for e in f.episodes}
+    lost = {*swap.episode_ids, *([swap.episode_id] if swap.episode_id else [])}
+    lost -= {ids.episodes.get(e) for e in held}
+    named = _named(posixpath.basename(swap.old_path or ""), "tv") or set()
+    return not lost and named <= {(e.season, e.number) for e in held}
+
+
 def _cancel(conn: sqlite3.Connection, engine: Engine, swap: Swap) -> None:
     """Stop the swap's download, if it grabbed one, so that it does not put the copy in."""
     if not swap.download_id:
@@ -902,7 +927,12 @@ def _look_engine(
         return _retry(conn, swap, _PLEX_UNREACHABLE)
     elif swap.old_file_id is not None and not _is_old(file, swap):
         _cancel(conn, engine, swap)
-        return _close(conn, swap, "done", _CHANGED, replaced=_there(file.path))
+        try:
+            replaced = _there(file.path) if episode is None else _replaced(engine, key, ids, swap)
+        except EngineError:
+            logger.warning("swap: the download engine could not be read", exc_info=True)
+            return _retry(conn, swap, _NO_SEARCH)
+        return _close(conn, swap, "done", _CHANGED, replaced=replaced)
     elif not _same_file(file, plays):
         logger.warning(
             "swap: the engine's file %s is not the one Plex plays for %s, %s",
@@ -1113,7 +1143,7 @@ def _finish_engine(
     left pending for the daily look where the engine did not take it, and Plex scans its
     folder; the replacement is counted once Plex has the new file."""
     pending = not _mark_engine(conn, engine, key) if swap.dolby_vision else swap.mark_pending
-    file = None
+    file, replaced = None, False
     try:
         ids = engine.ids_of(key)
         file = _engine_file(engine, key, ids, _episode(swap, ids), None)
@@ -1123,7 +1153,13 @@ def _finish_engine(
     if file and folder:
         _scan(conn, secret_key, swap.section_id, folder)
         _wait_for_plex(conn, secret_key, swap, file)
-    link = _release(conn, swap, replaced=file is not None and _there(file.path))
+    if file:
+        try:
+            tv = swap.service == "sonarr"
+            replaced = _replaced(engine, key, ids, swap) if tv else _there(file.path)
+        except EngineError:
+            logger.warning("swap: the new file could not be read", exc_info=True)
+    link = _release(conn, swap, replaced=replaced)
     return _save(
         conn,
         swap,
@@ -1396,13 +1432,28 @@ def _settle_spare_of_gone(
             original,
         )
         return None
-    if owner.step == "done" or _deleted(conn, owner):
+    if _deleted(conn, owner) or (
+        owner.step == "done" and _replaced_now(conn, replace(owner, old_path=original))
+    ):
         if path_within_delete_roots(link, roots):
             _let_go(link)
     elif _put_back(conn, link, original, _kind(owner), owner.pressed_at):
         logger.warning("swap: %s was put back from %s, which no swap held", original, link)
         return owner.section_id, os.path.dirname(original)
     return None
+
+
+def _replaced_now(conn: sqlite3.Connection, swap: Swap) -> bool:
+    """Whether all the old file of a swap that is done holds is in place now."""
+    if _kind(swap) == "movie":
+        return True
+    try:
+        engine = current.engine()
+        found = _engine_title(conn, engine, swap)
+        return found is not None and _replaced(engine, *found, swap)
+    except EngineError:
+        logger.warning("swap: the download engine could not be read", exc_info=True)
+        return False
 
 
 def look_again(conn: sqlite3.Connection, secret_key: str) -> None:
