@@ -391,37 +391,43 @@ def _libraries(
     every = [r["path"] for r in roots]
     looks = _folder_reads.read_all([*every, *ours.values()], partial(_look, delete_roots))
 
+    # A disk that does not answer in time leaves a folder unknown: neither there nor missing.
+    def gone(path: str) -> bool:
+        look = looks[path]
+        return look is not None and not look[0]
+
     def there(path: str) -> bool:
-        # A disk that does not answer counts as a folder that is not there.
-        look = looks.get(path)
+        look = looks[path]
         return look is not None and look[0]
 
-    def writable(path: str) -> bool:
-        look = looks.get(path)
-        return look is not None and look[1]
+    def shut_to_us(path: str) -> bool:
+        look = looks[path]
+        return look is not None and not look[1]
 
     libraries = []
     for kind in KINDS:
         own = folders[kind]
         trouble: problems.LibraryTrouble | None = None
         path: str | None = None
+        dest = ours.get(kind)
+        unsure = bool(own) and any(looks[p] is None for p in (*own, *([dest] if dest else [])))
         if own:
-            dest = ours.get(kind)
-            if missing := [p for p in own if not there(p)]:
+            if missing := [p for p in own if gone(p)]:
                 trouble, path = "folder_missing", missing[0]
             elif answered and names[kind] not in theirs:
                 trouble = "category_missing"
             # NZBGet makes a category's folder only when a download lands, so one that is not
             # there yet is fine inside a library folder.
             elif answered and (
-                dest is None or not (there(dest) or _within(dest, filter(there, every)))
+                dest is None
+                or (gone(dest) and not _within(dest, [p for p in every if not gone(p)]))
             ):
                 trouble, path = "folder_unseen", theirs[names[kind]]
-            elif shut := [p for p in own if not writable(p)]:
+            elif shut := [p for p in own if shut_to_us(p)]:
                 trouble, path = "not_writable", shut[0]
-            elif dest is not None and there(dest) and not writable(dest):
+            elif dest is not None and there(dest) and shut_to_us(dest):
                 trouble, path = "not_writable", dest
-        fact = problems.LibraryFacts(kind, own[0] if own else None, trouble, path)
+        fact = problems.LibraryFacts(kind, own[0] if own else None, trouble, path, unsure)
         typed = bool(client and client[f"category_{kind}"])
         libraries.append(Library(own, names[kind], typed, fact))
     may_not_delete = [

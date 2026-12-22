@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import threading
 import time
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
 
-from mediaman.domain.engine import config_store, health_check, read_cache
+from mediaman.domain.engine import config_store, health_check, problems, read_cache
 from mediaman.domain.engine.clients.base import (
+    ClientCategory,
     DownloadAddressError,
     DownloadClientError,
     DownloadLoginError,
@@ -210,3 +212,29 @@ def test_a_settings_read_that_hangs_is_a_problem_within_the_bound(conn, secret_k
     finally:
         release.set()
         _wait_for_probes()
+
+
+@pytest.mark.parametrize("silent", ["movies", "downloads"])
+def test_a_disk_that_does_not_answer_in_time_is_not_known_and_never_missing(
+    conn, secret_key, media, nzbget, silent
+):
+    (media / "downloads").mkdir()
+    root = store.add_root_folder(conn, "movie", str(media / "movies"), NOW)
+    config_store.set_library_settings(conn, "1", kind="movie", root_folder_id=root)
+    _nzbget(conn, secret_key)
+    categories = (ClientCategory("mm-movies", str(media / "downloads")),)
+    nzbget.setattr(NzbgetClient, "settings", lambda self: KEPT._replace(categories=categories))
+    read_all = health_check._folder_reads.read_all
+
+    def slow(paths, reader):
+        looks = read_all(paths, reader)
+        return {p: None if p.endswith(silent) else look for p, look in looks.items()}
+
+    nzbget.setattr(health_check._folder_reads, "read_all", slow)
+
+    found = _find(conn, secret_key, [str(media)])
+
+    assert {p.code for p in found.problems} <= {"no_indexer", "no_tmdb"}
+    assert found.libraries[0].fact.unsure
+    with_nothing_else_wrong = replace(found.facts, gaps=())
+    assert problems.state(with_nothing_else_wrong, []) == "care"

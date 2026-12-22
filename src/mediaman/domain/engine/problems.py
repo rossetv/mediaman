@@ -162,6 +162,8 @@ class LibraryFacts:
     trouble: LibraryTrouble | None = None
     #: The folder in trouble; for ``folder_unseen`` as NZBGet names it.
     path: str | None = None
+    #: A folder of it could not be looked at in time: nothing is said of that one.
+    unsure: bool = False
 
 
 @dataclass(frozen=True)
@@ -242,7 +244,8 @@ def judge(facts: Facts) -> list[Problem]:
 
 
 def state(facts: Facts, problems: Iterable[Problem]) -> State:
-    """The verdict: from the first problem that does not pass by itself."""
+    """The verdict: from the first problem that does not pass by itself; with none, not
+    "ready" while a library folder could not be looked at."""
     if facts.mode == "shadow":
         return "trial"
     for problem in problems:
@@ -250,7 +253,7 @@ def state(facts: Facts, problems: Iterable[Problem]) -> State:
             return "care"
         if problem.level != "wait":
             return problem.level
-    return "ready"
+    return "care" if any(library.unsure for library in facts.libraries) else "ready"
 
 
 def _ordered(problems: list[Problem]) -> list[Problem]:

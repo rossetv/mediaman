@@ -489,7 +489,7 @@ def _library_json(library: Library, found: Found) -> dict[str, Any]:
         state = "with_tv" if fact.kind == "anime" else "no_folder"
     elif fact.trouble:
         state = fact.trouble
-    elif found.asked is None or found.asked.answer != "ok":
+    elif fact.unsure or found.asked is None or found.asked.answer != "ok":
         state = "unknown"
     else:
         state = "slow" if found.seen.get("kinds", {}).get(fact.kind) == "slow" else "ok"
