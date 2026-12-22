@@ -148,15 +148,18 @@ def check(request: Request, body: _Check, admin: str = Depends(get_current_admin
     if asked is not None and client is not None:
         checked.insert(0, "nzbget")
         if asked.answer == "ok":
-            # Slow is only known by trying a rename, so it is kept from the last check.
-            copied = {r.category for r in results if r.level is Level.SLOWER}
-            slow = {
-                kind: "slow"
-                for kind in _KINDS
-                if (client[f"category_{kind}"] or DEFAULT_CATEGORIES[kind]) in copied
-            }
-            seen = {"ok_at": _iso(now_utc()), "kinds": slow}
-            health_check.keep(conn, f"client_seen:{client['id']}", json.dumps(seen))
+            key = f"client_seen:{client['id']}"
+            # Slow is only known by trying a rename, so it is kept from the last check, and
+            # from the one before where this one did not get as far.
+            slow = health_check.kept_json(conn, key).get("kinds", {})
+            if results:
+                copied = {r.category for r in results if r.level is Level.SLOWER}
+                slow = {
+                    kind: "slow"
+                    for kind in _KINDS
+                    if (client[f"category_{kind}"] or DEFAULT_CATEGORIES[kind]) in copied
+                }
+            health_check.keep(conn, key, json.dumps({"ok_at": _iso(now_utc()), "kinds": slow}))
     return respond_ok({**_body(request), "checked": checked})
 
 

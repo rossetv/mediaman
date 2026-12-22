@@ -390,6 +390,12 @@ def test_a_library_whose_files_would_be_copied_is_told_from_the_last_check(
     assert (_libraries(body)["tv"]["state"], _libraries(body)["movie"]["state"]) == ("slow", "ok")
     assert _libraries(_read(api))["tv"]["state"] == "slow"
 
+    def gives_up(*_args):
+        raise OSError("the disk went away")
+
+    monkeypatch.setattr(checks, "check_nzbget", gives_up)
+    assert _libraries(_check(api, what="nzbget"))["tv"]["state"] == "slow"
+
 
 @pytest.mark.parametrize(
     ("version", "password", "offered"),

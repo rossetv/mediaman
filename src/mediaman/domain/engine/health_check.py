@@ -228,7 +228,7 @@ def find(
     client, second = client_rows(conn, secret_key)
     in_use = client if client is not None and client["enabled"] else None
     asked = ask(client, paused) if paused is not None or in_use is not None else None
-    seen = _kept_json(conn, f"client_seen:{client['id']}") if client else {}
+    seen = kept_json(conn, f"client_seen:{client['id']}") if client else {}
     checked_at = parse_iso_utc(seen.get("ok_at") or "")
     answered_at = max((t for t in (checked_at, read_at) if t is not None), default=None)
     worked = answered_at is not None or (client is not None and _has_taken(conn, client["id"]))
@@ -512,7 +512,7 @@ def _kept(conn: sqlite3.Connection, key: str) -> str | None:
     return None if row is None else row[0]
 
 
-def _kept_json(conn: sqlite3.Connection, key: str) -> dict[str, Any]:
+def kept_json(conn: sqlite3.Connection, key: str) -> dict[str, Any]:
     try:
         value = json.loads(_kept(conn, key) or "{}")
     except ValueError:
