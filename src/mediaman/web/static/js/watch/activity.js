@@ -1251,12 +1251,17 @@
     var ic = el('span', 'act-work__ic');
     ic.append(icon(o.icon));
     var text = el('span', 'act-work__text');
-    var name = el('b', '', o.name);
+    var name = el('b', '', o.href ? '' : o.name);
+    if (o.href) {
+      var to = el('a', 'act-work__open', o.name);
+      to.setAttribute('href', o.href);
+      name.append(to);
+    }
     if (o.opens) name.append(titleLink('act-work__open', o.opens));
     text.append(name);
     if (o.sub) text.append(el('small', '', o.sub));
     var state = el('span', 'act-work__state' + (o.stateCls ? ' ' + o.stateCls : ''), o.state || '');
-    if (o.opens) state.append(icon('i-chevron-right'));
+    if (o.opens || o.href) state.append(icon('i-chevron-right'));
     add(li, ic, text, state);
     if (o.titles) {
       var titles = el('ul', 'act-work__titles');
@@ -1296,7 +1301,8 @@
     (wk.care || []).forEach(function (c) {
       var key = 'care:' + c.line + (c.why || '');
       list.push(c.needs_you
-        ? { key: key, icon: 'i-triangle-exclamation', cls: 'act-work--warn', name: c.line, sub: 'Needs you' + (c.why ? '\u00a0·\u00a0' + c.why : ''), needs: true }
+        // One with a page that puts it right opens it.
+        ? { key: key, icon: 'i-triangle-exclamation', cls: 'act-work--warn' + (c.to ? ' act-work--open' : ''), name: c.line, sub: 'Needs you' + (c.why ? '\u00a0·\u00a0' + c.why : ''), needs: true, href: c.to }
         : { key: key, icon: 'i-rotate-right', name: c.line, sub: c.why });
     });
     var found = Object.keys(wk.searching || {}).reduce(function (s, k) { return s + wk.searching[k]; }, 0);

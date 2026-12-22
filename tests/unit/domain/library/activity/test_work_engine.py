@@ -13,14 +13,18 @@ from mediaman.domain.downloads.space import NO_ROOM_WORDS
 from mediaman.domain.engine import current, failures
 from mediaman.domain.engine.api import (
     DAILY_LIMIT,
+    DiskUse,
     EngineError,
     EpisodeRef,
     Health,
+    Landing,
     Release,
     TitleKey,
 )
 from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.eviction import run as eviction_run
 from mediaman.domain.eviction.disks import LibraryDisk
+from mediaman.domain.eviction.incoming import foresee_engine
 from mediaman.domain.library import activity
 from mediaman.domain.library.activity import _work
 
@@ -243,15 +247,29 @@ def test_a_stopped_disk_is_named_as_the_storage_tab_names_it(conn, fake, monkeyp
     assert [c["line"] for c in _work(conn)["care"]] == ["Eviction has stopped on Films"]
 
 
-def test_a_download_whose_room_cannot_be_told_is_listed_with_the_reason(conn, fake):
-    _eviction(conn, "cannot_tell", need=None, key=None)
-    conn.execute("UPDATE eviction_notices SET detail = 'Salt Road: it goes to a pooled disk'")
-    conn.commit()
+def test_only_a_download_whose_room_an_admin_can_put_right_needs_them(conn, fake):
+    pooled = LibraryDisk("/media/tv", ("1",), ("/media/tv",), 100, 50, True, pooled=True)
+    unread = LibraryDisk("/media/old", ("2",), ("/media/old",), 0, 0, False, "no answer")
+    folders = {
+        "Paper Lanterns": "/elsewhere",
+        "Heron Lake": "/media/old",
+        "Salt Road": "/media/tv",
+        "Kestrel Point": "/media/tv",
+    }
+    landings = tuple(Landing(t, FILM, t, f"{f}/{t}", 10) for t, f in folders.items())
+    uses = {t: (DiskUse(f, 10),) for t, f in folders.items()}
+    report = foresee_engine({"/": landings}, [pooled, unread], uses)
+    conn.execute(
+        "INSERT INTO settings (key, value, encrypted, updated_at)"
+        " VALUES ('eviction_mode', 'on', 0, '2026-03-10')"
+    )
+    eviction_run._note_cannot_tell(conn, report.cannot_tell)
 
-    assert _work(conn)["care"] == [
-        {
-            "line": "mediaman can’t tell if Salt Road fits",
-            "why": "it goes to a pooled disk",
-            "needs_you": False,
-        }
+    said = [(c["line"], c["needs_you"], c.get("to")) for c in _work(conn)["care"]]
+
+    libraries = "/settings#setg-libraries"
+    assert said == [
+        ("mediaman can’t tell if Paper Lanterns fits", True, libraries),
+        ("mediaman can’t tell if Heron Lake fits", True, libraries),
+        ("mediaman can’t tell if Salt Road and 1 more fit", False, None),
     ]

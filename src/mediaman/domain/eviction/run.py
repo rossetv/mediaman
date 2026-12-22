@@ -24,7 +24,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
 from functools import cached_property
 from typing import TYPE_CHECKING, NamedTuple
@@ -1030,7 +1030,9 @@ def _note_cannot_tell(conn: sqlite3.Connection, cannot: Sequence[CannotTell]) ->
         _clear_notice(conn, CANNOT_TELL_KEY)
         return
     detail = "; ".join(f"{c.title}: {c.reason}" for c in cannot)
-    _set_notice(conn, CANNOT_TELL_KEY, "cannot_tell", detail, for_title=cannot[0].title)
+    # Each by itself too, for Activity to ask an admin about those they can put right.
+    each = json.dumps([asdict(c) for c in cannot])
+    _set_notice(conn, CANNOT_TELL_KEY, "cannot_tell", detail, for_title=cannot[0].title, held=each)
 
 
 def _prune(conn: sqlite3.Connection, now: datetime) -> None:

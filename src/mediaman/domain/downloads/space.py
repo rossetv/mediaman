@@ -37,6 +37,8 @@ _ON_ITS_WAY = frozenset({"downloading", "queued", "almost_ready"})
 #: What is said of a download held for want of room that nothing makes room for.
 NO_ROOM_WORDS = "There’s no room on the disk for it"
 IMPORTS_ITSELF = "It’s added by itself once there is room"
+#: Where an admin puts right a library's folder.
+_LIBRARIES = "/settings#setg-libraries"
 
 
 class _Notice(NamedTuple):
@@ -200,23 +202,23 @@ class Space:
         item["attention_hint"] = self._hint(notice) if notice and self._hints else ""
         item["stopped"] = ""
 
-    def disk_lines(self) -> list[tuple[str | None, str, str, bool]]:
+    def disk_lines(self) -> list[tuple[str | None, str, str, bool, str]]:
         """What eviction is at on each disk, for Activity: the key of the download it is about,
-        the line, why, and whether an admin must act."""
+        the line, why, whether an admin must act, and where, or "" if no page puts it right."""
         if not self._room_is_made:
             return []
         rows = self._conn.execute(
-            "SELECT disk_key, kind, need_bytes, for_title, for_key, next_bytes, detail"
+            "SELECT disk_key, kind, need_bytes, for_title, for_key, next_bytes, held"
             " FROM eviction_notices ORDER BY disk_key"
         ).fetchall()
-        said: list[tuple[str | None, str, str, bool]] = []
-        for disk, kind, need, title, key, next_bytes, detail in rows:
+        said: list[tuple[str | None, str, str, bool, str]] = []
+        for disk, kind, need, title, key, next_bytes, held in rows:
             if kind == MAKING_ROOM:
                 line = f"Making room for {title}" if title else "Making room on a disk"
-                said.append((key, line, "Evicting titles to free space", False))
+                said.append((key, line, "Evicting titles to free space", False, ""))
             elif kind == WAITING:
                 line = f"{title} is waiting for space" if title else "A disk is short of space"
-                said.append((key, line, "Undo a keep or delete something by hand", True))
+                said.append((key, line, "Undo a keep or delete something by hand", True, ""))
             elif kind == "limit":
                 needs = not self._coming(
                     _Notice(disk, kind, need, title or "", key, next_bytes=next_bytes)
@@ -227,7 +229,7 @@ class Space:
                     else "Today’s eviction limit is reached"
                 )
                 why = "Allow more on the Storage tab" if needs else "It goes on by itself tomorrow"
-                said.append((key, line, why, needs))
+                said.append((key, line, why, needs, ""))
             elif kind in ("stopped", "untrusted"):
                 why = (
                     "Check the disk again on the Storage tab"
@@ -235,11 +237,18 @@ class Space:
                     else "mediaman can’t trust a disk: see the Storage tab"
                 )
                 line = f"Eviction has stopped on {disk_name(disk, self._disks)}"
-                said.append((None, line, why, True))
+                said.append((None, line, why, True, ""))
             elif kind == "cannot_tell":
-                # The download goes ahead all the same; one that runs out of room says so itself.
-                why = (detail or "").removeprefix(f"{title}: ")
-                said.append((None, f"mediaman can’t tell if {title} fits", why, False))
+                # Downloads that cannot be told for one reason share a line. Each goes ahead all
+                # the same, and one that runs out of room says so itself.
+                alike: dict[tuple[str, bool], list[str]] = {}
+                for one in json.loads(held or "[]"):
+                    alike.setdefault((one["reason"], one["admin_fixes"]), []).append(one["title"])
+                for (why, fixes), titles in alike.items():
+                    more = len(titles) - 1
+                    what = f"{titles[0]} and {more} more fit" if more else f"{titles[0]} fits"
+                    line = f"mediaman can’t tell if {what}"
+                    said.append((None, line, why, fixes, _LIBRARIES if fixes else ""))
         return said
 
     def _to_do(self, notice: _Notice | None) -> str:

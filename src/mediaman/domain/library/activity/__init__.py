@@ -59,10 +59,10 @@ def _read_engine(conn: sqlite3.Connection, engine: Engine) -> _Work:
     disks = space.disk_lines()
     # Two disks can say the same; each line once.
     care.extend(
-        {"line": line, "why": why, "needs_you": needs}
-        for line, why, needs in dict.fromkeys(said[1:] for said in disks)
+        {"line": line, "why": why, "needs_you": needs, **({"to": to} if to else {})}
+        for line, why, needs, to in dict.fromkeys(said[1:] for said in disks)
     )
-    asked = {key for key, _line, _why, needs in disks if key and needs}
+    asked = {key for key, _line, _why, needs, _to in disks if key and needs}
     searching: dict[str, set[int]] = {}
     named: dict[str, str] = {}  # the title of each search, by its ref
     for item in engine.queue():
