@@ -74,6 +74,13 @@ class EngineUnavailable(EngineError):
     "no": a caller deciding whether something can be fetched again must treat it as unknown."""
 
 
+class DailyLimitUsed(EngineUnavailable):
+    """A search a person asked for was not made: every indexer is at a daily limit."""
+
+    def __init__(self) -> None:
+        super().__init__("Every indexer has used up its daily limit. Try again after midnight UTC.")
+
+
 class ReleaseGone(EngineError):
     """The release is not, or no longer, offered by any indexer: search again."""
 

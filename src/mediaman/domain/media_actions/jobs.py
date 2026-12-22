@@ -73,6 +73,7 @@ _NO_COPY = {
     "none_taken": "No other copy found yet",
     "grab_failed": "Another copy couldn’t be fetched yet",
     "unavailable": "No indexer could be searched: not answering, or at its daily limit",
+    "daily_limit": "Every indexer has used up its daily limit: ask again after midnight UTC",
     "not_fetched": "A copy was found, but the indexer didn’t hand it over",
     "client_busy": "A copy was found, but too many downloads are waiting for NZBGet",
     "error": "The search for another copy failed",

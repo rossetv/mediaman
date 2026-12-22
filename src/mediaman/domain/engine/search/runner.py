@@ -15,8 +15,9 @@ logged and not counted.
 
 An indexer's health is settled once per search from all its answers, so one slow indexer is
 counted as failing once, not once per query. Searches nobody pressed for leave
-``1 - AUTOMATIC_SHARE`` of each indexer's daily queries for the ones a person asks for. A
-search that finds nothing is no failure. In shadow mode nothing is grabbed.
+``1 - AUTOMATIC_SHARE`` of each indexer's daily queries for the ones a person asks for, as
+does a copy check, unless a download a person asked for is under way. A search a person asked
+for that the daily limits stopped says so. A search that finds nothing is no failure. In shadow mode nothing is grabbed.
 
 What each search found, the looks that grab nothing among them, is also kept in memory, up to
 ``KEPT_HITS`` releases for ``CANDIDATES_KEPT``, download links and all (the stored candidates
@@ -42,6 +43,7 @@ from datetime import datetime, timedelta
 from mediaman.domain.engine import failures, shadow, state
 from mediaman.domain.engine.api import (
     INDEXER_DOWN,
+    DailyLimitUsed,
     EngineUnavailable,
     EpisodeRef,
     Evicted,
@@ -311,7 +313,7 @@ class SearchRunner:
             requests = episode_queries(ctx, episodes)
         found = self._search(requests, pressed=asked)
         if not found.answered:
-            return "unavailable"
+            return "daily_limit" if asked and self._limits_used_up() else "unavailable"
         self._keep(unit, found.hits, now)
         hits, stopped = found.hits, frozenset[int]()
         if replacing:
@@ -705,10 +707,26 @@ class SearchRunner:
             requests = season_queries(ctx, searched)
         if not requests:
             return False
-        # Only an eviction asks this, never a person waiting for the answer.
-        hits = self._answered(requests, pressed=False).hits
+        # Only an eviction asks this; where a person waits for a download, the room may be for it.
+        hits = self._answered(requests, pressed=self._someone_waits(conn)).hits
         self._keep(ctx.unit, hits, now)
         return any(_takeable(v, replace_existing=True) for v in self._judge(conn, hits, ctx, aired))
+
+    def _someone_waits(self, conn: sqlite3.Connection) -> bool:
+        """Whether a download a person asked for is under way."""
+        rows = conn.execute(
+            "SELECT g.kind, g.title_id, g.origin, e.season_number FROM engine_grabs g"
+            " JOIN engine_grab_items i ON i.grab_id = g.id AND i.active = 1"
+            " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
+        ).fetchall()
+        with self._asked_lock:
+            # A replacement is stored as an upgrade whoever asked, so those are remembered.
+            return any(
+                r["origin"] == "press"
+                or Unit(r["kind"], r["title_id"], r["season_number"]) in self._asked
+                or Unit(r["kind"], r["title_id"], None) in self._asked
+                for r in rows
+            )
 
     def _looking(
         self, key: TitleKey, season: int | None
@@ -733,6 +751,8 @@ class SearchRunner:
     def _answered(self, requests: list[SearchRequest], *, pressed: bool = True) -> _Found:
         found = self._search(requests, pressed=pressed)
         if not found.answered:
+            if pressed and self._limits_used_up():
+                raise DailyLimitUsed
             raise EngineUnavailable("no indexer answered")
         return found
 
@@ -796,15 +816,30 @@ class SearchRunner:
         )
 
     def problems(self) -> list[str]:
-        """Each indexer left alone for now after failing, in plain words for an admin."""
+        """Each indexer not asked for now, after failing or at a daily limit, in plain words
+        for an admin."""
         now = self._clock()
         found = []
         for slot in self._indexers:
+            if used := self._used_up(slot):
+                why = f"its daily limit of {used} is used up until midnight UTC"
+                found.append(INDEXER_DOWN.format(name=slot.name, why=why))
+                continue
             status = self._status.get(slot.id)
             if status.disabled_until is not None and status.disabled_until > now:
                 why = plain_failure(status.last_failure_reason or "it failed")
                 found.append(INDEXER_DOWN.format(name=slot.name, why=why))
         return found
+
+    def _used_up(self, slot: IndexerSlot) -> str | None:
+        return self._status.used_up(
+            slot.id, query_limit=slot.daily_query_limit, grab_limit=slot.daily_grab_limit
+        )
+
+    def _limits_used_up(self) -> bool:
+        """Whether every indexer that searches is at a daily limit."""
+        searching = [s for s in self._indexers if s.enabled and s.search_enabled]
+        return bool(searching) and all(self._used_up(s) for s in searching)
 
     def _may_ask(self, slot: IndexerSlot, *, pressed: bool) -> bool:
         """Whether the indexer may be asked one more query, counting it if so."""

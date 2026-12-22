@@ -102,11 +102,11 @@ def test_a_cutoff_override_moves_a_movie_on_or_off_the_cutoff_unmet_list(conn):
 def test_a_new_episode_is_searched_at_its_steps_after_airing_then_with_backoff():
     aired = NOW
     seen, last, searches = [], None, 0
-    for _ in range(7):
+    for _ in range(12):
         due = next_search_at(aired, last_aired=aired, last_searched_at=last, searches=searches)
-        seen.append(round((due - aired) / MINUTE))
+        seen.append((due - aired) / timedelta(hours=1))
         last, searches = due, searches + 1
-    assert seen == [15, 30, 60, 120, 240, 240 + 240, 240 + 240 + 480]
+    assert seen == [0.25, 0.5, 1, 2, 4, 6, 9, 12, 18, 24, 48, 72]
 
 
 @pytest.mark.parametrize(("searches", "wait"), [(1, 15), (2, 30), (3, 60), (20, 24 * 60)])

@@ -656,11 +656,18 @@ def test_a_proper_from_the_same_group_is_grabbed_for_a_file_already_at_the_cutof
     assert world.grabs()[0]["origin"] == "upgrade"
 
 
-def test_a_single_episode_posted_on_its_air_day_waits_for_that_day_to_end_in_utc(world):
-    # A bare air date counts from the end of its day: only a search after that takes it.
-    store.add_episode(world.conn, world.series, 1, 3, air_date_utc=NOW.date().isoformat())
+@pytest.mark.parametrize(
+    ("days_ahead", "grabbed"),
+    [(0, 1), (1, 1), (2, 0)],
+    ids=["today", "tomorrow-begun-somewhere", "well-before"],
+)
+def test_a_single_episode_is_taken_from_when_its_air_date_begins_anywhere(
+    world, days_ahead, grabbed
+):
+    day = (NOW + timedelta(days=days_ahead)).date().isoformat()
+    store.add_episode(world.conn, world.series, 1, 3, air_date_utc=day)
     feed = _Indexer(_item("Example.Show.S01E03.1080p.WEB-DL.x264-GRP", 0))
-    assert world.loop(world.indexers(feed)).poll() == 0
+    assert world.loop(world.indexers(feed)).poll() == grabbed
 
 
 def test_a_season_pack_is_taken_when_its_last_episode_airs_within_the_day(world):
@@ -680,3 +687,26 @@ def test_a_feed_with_a_daily_limit_is_polled_only_as_often_as_half_the_limit_las
         clock[0] = NOW + n * timedelta(minutes=15)
         loop.poll()
     assert 40 <= len(feed.asked) <= 50
+
+
+def test_a_busy_feed_read_in_several_pages_still_takes_no_more_than_half_the_limit(
+    world, monkeypatch
+):
+    monkeypatch.setattr(rss, "PAGE_SIZE", 5)
+    clock = [NOW]
+    world.status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: clock[0])
+
+    class _Busy(_Indexer):
+        """Three pages of posts have come since it was last read."""
+
+        def rss(self, categories=None, *, limit=100, offset=0):
+            if offset == 0:
+                self.items = [*_filler(self.id, 2 * limit + 1, at=clock[0]), *self.items]
+            return super().rss(categories, limit=limit, offset=offset)
+
+    feed = _Busy(_old_post())
+    loop = world.loop(world.indexers(feed, daily_query_limit=200), clock=lambda: clock[0])
+    for n in range(96):
+        clock[0] = NOW + n * timedelta(minutes=15)
+        loop.poll()
+    assert 60 <= len(feed.asked) <= 103

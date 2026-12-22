@@ -8,7 +8,7 @@ aired within the last day ranks as a new episode's, any other as the backlog's.
 
 When a missing unit is searched:
 
-- a new episode at 15 minutes, 30 minutes, 1, 2 and 4 hours after it airs;
+- a new episode at 15 and 30 minutes and 1, 2, 4, 6, 9, 12, 18 and 24 hours after it airs;
 - otherwise after each search that found nothing, waiting twice as long each time, from 15
   minutes up to a day (a movie with no release date is searched this way from when it is
   wanted);
@@ -34,7 +34,7 @@ from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.library import wanted
 from mediaman.shared.time import parse_iso_utc
 
-NEW_EPISODE_STEPS = tuple(timedelta(minutes=m) for m in (15, 30, 60, 120, 240))
+NEW_EPISODE_STEPS = tuple(timedelta(hours=h) for h in (0.25, 0.5, 1, 2, 4, 6, 9, 12, 18, 24))
 #: How long after airing a search for an episode ranks as a new episode's, not the backlog's.
 NEW_EPISODE_FOR = timedelta(days=1)
 BACKOFF_FIRST = timedelta(minutes=15)
@@ -92,6 +92,15 @@ def aired_at(value: str | None) -> datetime | None:
             return None
         return datetime(day.year, day.month, day.day, tzinfo=UTC) + timedelta(days=1)
     return parse_iso_utc(value)
+
+
+def may_air_at(value: str | None) -> datetime | None:
+    """The earliest an episode can have aired, from when a release of it is taken. A bare date
+    is the date in some place, and it begins first 14 hours ahead of UTC."""
+    at = aired_at(value)
+    if at is not None and value and len(value.strip()) == len("YYYY-MM-DD"):
+        at -= timedelta(days=1, hours=14)
+    return at
 
 
 def wanted_lists(conn: sqlite3.Connection, now: datetime) -> WantedLists:

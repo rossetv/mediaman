@@ -158,8 +158,16 @@ def test_on_an_admin_has_the_engine_try_another_copy_of_a_stuck_download(fake, a
 
 @pytest.mark.parametrize(
     ("finished", "outcome", "said"),
-    [(None, None, "looking"), (NOW.isoformat(), "none_taken", "No other copy found yet")],
-    ids=["still-searching", "none-found"],
+    [
+        (None, None, "looking"),
+        (NOW.isoformat(), "none_taken", "No other copy found yet"),
+        (
+            NOW.isoformat(),
+            "daily_limit",
+            "Every indexer has used up its daily limit: ask again after midnight UTC",
+        ),
+    ],
+    ids=["still-searching", "none-found", "daily-limit"],
 )
 def test_on_a_title_searched_for_says_how_its_try_for_another_copy_stands(
     fake, admin, conn, finished, outcome, said
