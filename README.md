@@ -14,7 +14,7 @@ Say how long you have tonight for what fits, or ask in your own words: what you 
 
 ## Ask and it downloads
 
-Press Download and mediaman searches your own Newznab indexers, picks a release by your quality profile, hands it to NZBGet, files it in your library and tells Plex. It fetches new episodes, upgrades and retries failures. Sonarr, Radarr and Prowlarr are not needed; setup [brings their library across](docs/install.md#moving-from-sonarr-or-radarr).
+Press Download and mediaman searches your own Newznab indexers, picks a release by your quality rules, hands it to NZBGet, files it in your library and tells Plex. It fetches new episodes, upgrades and retries failures. Sonarr, Radarr and Prowlarr are not needed; setup [brings their library across](docs/install.md#moving-from-sonarr-or-radarr).
 
 ## On the TV
 

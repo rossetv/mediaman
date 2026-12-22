@@ -30,6 +30,11 @@ def test_files_has_every_list_of_the_page_to_show(watch_app: WatchApp) -> None:
     assert sorted(item["rule"] for item in turned) == ["big", "dv", "hi", "lo", "terms"]
     assert [m["exists"] for m in body["mappings"]] == [True]
     assert body["trial"] is False
+    # Files for every library, some below what its rules ask.
+    wanted = {row["library"]: 0 for row in body["stock"]}
+    for row in body["stock"]:
+        wanted[row["library"]] += row["wanted"]
+    assert set(wanted) == {"1", "2", "3"} and min(wanted.values()) > 20
 
 
 def test_files_first_has_nothing_set_up_and_a_folder_guessed_for_each_library(

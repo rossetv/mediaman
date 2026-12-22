@@ -16,7 +16,7 @@
   function judge(item) {
     if (item.profile_id !== null) {
       var profile = F.profile(item.profile_id);
-      return profile ? { who: profile.name, path: 'rules-' + profile.id } : { who: 'this title', path: null };
+      return profile ? { who: F.rules.label(profile), path: 'rules-' + profile.id } : { who: 'this title', path: null };
     }
     return item.library === null ? { who: 'this title', path: null }
       : { who: F.libraryName(item.library), path: 'library-' + item.library };

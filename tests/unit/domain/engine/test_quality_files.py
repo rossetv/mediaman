@@ -259,3 +259,18 @@ def test_links_to_a_dead_disk_take_none_of_the_slots_of_the_disk_they_are_on(
 
     release.set()
     assert seen is True
+
+
+def test_the_episodes_counted_to_check_are_those_the_review_lists(conn):
+    show = store.add_series(conn, tmdb_id=1, title="Harbour Lights", now=NOW)
+    ids = [store.add_episode(conn, show, 1, number) for number in (1, 2, 3)]
+    conn.execute("UPDATE engine_episodes SET numbering_review = 1")
+    # not wanted and no file: its number changes nothing, so it is not asked about
+    conn.execute("UPDATE engine_episodes SET monitored = 0 WHERE id = ?", (ids[2],))
+
+    assert quality_files.episodes_to_check(conn) == len(store.episodes_for_review(conn)) == 2
+    assert quality_files.read(conn)["doubts"] == {
+        "episodes": 2,
+        "shows": ["Harbour Lights"],
+        "show_count": 1,
+    }

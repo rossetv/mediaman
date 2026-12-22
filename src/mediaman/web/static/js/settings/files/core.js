@@ -24,7 +24,7 @@
  * {profiles, libraries} as the server has them) afresh each time: a read or a save replaces the
  * objects. To change something, change F.draft and call F.changed(); the bar and the save are
  * core's. F.save() is the bar's Save for a button in a view: it resolves true once stored, false
- * where it was not (the bar says why). F.reload() reads again and resolves once that has ended,
+ * where it was not (the bar says why). F.pending() names what that save would carry. F.reload() reads again and resolves once that has ended,
  * well or not. New rules: F.addProfile(fields) returns their id. A library set up by the draft is a new
  * entry in F.draft.libraries. A key starting with _ is never sent. `ids` in redraw('saved') maps
  * the ids of new rules to those the server gave them. F.checks takes functions that return
@@ -40,7 +40,6 @@
   var NO_ANSWER = 'mediaman didn’t answer. Your changes are still here.';
   // Rules' fields that are the server's to say.
   var SERVERS = ['id', 'own_of', 'libraries', 'titles', 'for_titles'];
-  var LIBRARY = ['kind', 'profile_id', 'root_folder_id', 'new_folder', 'series_type_default', 'monitor_new'];
 
   var frame = MM.settings.views({ base: 'settings/files', name: 'files', attr: 'data-files', ids: ['library', 'rules'], load: load });
   var F = MM.settings.files = frame.page;
@@ -80,17 +79,24 @@
     return out;
   }
 
-  function libraryOut(entry) {
-    var out = {
-      plex_library_id: entry.plex_library_id,
-      kind: entry.kind,
-      profile: entry.profile_id === null || entry.profile_id === undefined ? null : String(entry.profile_id),
-      root_folder_id: entry.root_folder_id === undefined ? null : entry.root_folder_id,
-      new_folder: entry.new_folder || null
-    };
+  /* What of a library differs from *was*, as a save takes it; all of one that is not saved. A save
+     holds nothing else, so it puts back nothing that someone else has changed meanwhile. */
+  function libraryOut(entry, was) {
+    function differs(key) { return !was || !same(entry[key], was[key]); }
+    var out = { plex_library_id: entry.plex_library_id };
+    if (differs('kind')) out.kind = entry.kind;
+    if (differs('profile_id')) {
+      out.profile = entry.profile_id === null || entry.profile_id === undefined ? null : String(entry.profile_id);
+    }
+    // The folder is one choice, of one there is or a new one.
+    if (differs('root_folder_id') || differs('new_folder')) {
+      out.root_folder_id = entry.root_folder_id === undefined ? null : entry.root_folder_id;
+      out.new_folder = entry.new_folder || null;
+    }
     // What nobody chose is the server's to say: it goes by the library's kind.
-    if (entry.series_type_default) out.series_type_default = entry.series_type_default;
-    if (entry.monitor_new) out.monitor_new = entry.monitor_new;
+    ['series_type_default', 'monitor_new'].forEach(function (key) {
+      if (entry[key] && differs(key)) out[key] = entry[key];
+    });
     return out;
   }
 
@@ -109,10 +115,9 @@
       if (!used && !String(p.name || '').trim() && (p.for_library || fresh[p.id] === JSON.stringify(p))) return;
       profiles.push(Object.assign({ key: String(p.id) }, fieldsOf(p)));
     });
-    var libraries = mine.libraries.filter(function (l) {
-      var was = libraryIn(base.libraries, l.plex_library_id);
-      return !was || LIBRARY.some(function (key) { return !same(l[key], was[key]); });
-    }).map(libraryOut);
+    var libraries = mine.libraries.map(function (l) {
+      return libraryOut(l, libraryIn(base.libraries, l.plex_library_id));
+    }).filter(function (out) { return Object.keys(out).length > 1; });
     return { profiles: profiles, libraries: libraries };
   }
 
@@ -135,8 +140,11 @@
       var entry = clone(libraryIn(mine.libraries, change.plex_library_id));
       entry.profile_id = now(entry.profile_id);
       var had = libraryIn(next.libraries, change.plex_library_id);
-      if (had) Object.assign(had, entry);
-      else next.libraries.push(entry);
+      if (!had) { next.libraries.push(entry); return; }
+      Object.keys(change).forEach(function (key) {
+        var field = key === 'profile' ? 'profile_id' : key;
+        if (field !== 'plex_library_id') had[field] = entry[field];
+      });
     });
     return next;
   }
@@ -281,6 +289,15 @@
         });
       }
       saving = false;
+      // Gone since the page was read: until it is read again, every try and Discard meet the same answer.
+      if (err && err.status === 404 && err.data && err.data.at) {
+        return load().then(function () {
+          var words = MM.api.messageOf(err, NO_ANSWER) + ' Someone changed the settings meanwhile.';
+          if (isDirty()) fail(words, bar.label());
+          else window.UIFeedback.error(words);
+          return false;
+        });
+      }
       if (err && err.error === 'reauth_cancelled') fail('Confirm it’s you to save.', setup ? 'Set Up' : 'Save Settings');
       else if (wait) fail('Too many changes. Try again in ' + howLong(wait) + '.');
       else if (!err || !err.status || err.status >= 500) fail(NO_ANSWER);
@@ -298,6 +315,19 @@
 
   /* ── Reading ── */
 
+  /* A choice of rules or of a folder that a new read no longer holds goes back to how the library
+     is saved: no save that names it would be taken. */
+  function stillThere(draft, saved, roots) {
+    draft.libraries.forEach(function (l) {
+      var was = libraryIn(saved.libraries, l.plex_library_id) || {};
+      if (l.profile_id && !profileIn(draft.profiles, l.profile_id)) l.profile_id = was.profile_id || null;
+      if (l.root_folder_id && !roots.some(function (r) { return r.id === l.root_folder_id; })) {
+        l.root_folder_id = was.root_folder_id || null;
+      }
+    });
+    return draft;
+  }
+
   /* Settles once the views have redrawn, or the read has failed; the one under way serves them all. */
   function load() {
     if (loading) return loading;
@@ -311,7 +341,7 @@
     ]).then(function (got) {
       loading = null;
       var next = picked(got[0]);
-      F.draft = F.saved ? rebase(F.saved, F.draft, next) : clone(next);
+      F.draft = F.saved ? stillThere(rebase(F.saved, F.draft, next), next, got[0].roots) : clone(next);
       F.saved = next;
       F.data = got[0];
       F.plex = got[1];
@@ -348,6 +378,7 @@
     discard: discard,
     reload: load,
     save: save,
+    pending: function () { return changedNames(changes(F.saved, F.draft)); },
     addProfile: addProfile,
     profile: function (id) { return profileIn(F.draft.profiles, id); },
     library: function (id) { return libraryIn(F.draft.libraries, id); },

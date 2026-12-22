@@ -567,7 +567,7 @@ def test_a_title_with_no_profile_and_no_library_waits_for_a_later_run(conn, root
 
     assert conn.execute("SELECT COUNT(*) FROM engine_movies").fetchone()[0] == 0
     assert len(report.lines) == 1
-    assert report.lines[0].startswith("movie: Quiet Orchard (2018): no quality profile")
+    assert report.lines[0].startswith("movie: Quiet Orchard (2018): no quality rules")
 
     own = _quality_profile(conn, "Example Movie HD")
     _adopt(conn, data, FakeReport(), NOW, profiles={"radarr": {8: own}})

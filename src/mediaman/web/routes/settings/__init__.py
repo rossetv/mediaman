@@ -82,9 +82,9 @@ def _episodes_to_check(conn: sqlite3.Connection) -> int:
     """How many episodes wait for a person to settle their number."""
     if not engine_settings_shown():
         return 0
-    from mediaman.domain.engine.library import store
+    from mediaman.domain.engine import quality_files
 
-    return len(store.episodes_for_review(conn))
+    return quality_files.episodes_to_check(conn)
 
 
 def _swaps_held_by_arr(conn: sqlite3.Connection) -> bool:

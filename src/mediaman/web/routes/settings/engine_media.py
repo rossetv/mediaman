@@ -64,7 +64,7 @@ def delete_profile(
         else:
             config_store.delete_profile(conn, profile_id)
     except KeyError:
-        return respond_err("not_found", status=404, message="No such profile.")
+        return respond_err("not_found", status=404, message="These rules are gone.")
     except config_store.ProfileInUse as exc:
         return respond_err("in_use", status=409, message=str(exc))
     except quality_files.Refused as exc:

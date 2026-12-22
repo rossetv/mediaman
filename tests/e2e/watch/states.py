@@ -1876,6 +1876,53 @@ def _doubts_usual(
     )
 
 
+def _on_disk(conn: sqlite3.Connection) -> None:
+    """Films and episodes with files of several qualities, so that the pages can say how many
+    are good enough and what a change of rules takes."""
+    from mediaman.domain.engine.library import store
+
+    films = (
+        ("SDTV", 1.4, 3),
+        ("WEBDL-720p", 3.5, 6),
+        ("Bluray-720p", 6.0, 9),
+        ("WEBDL-1080p", 7.5, 14),
+        ("Bluray-1080p", 12.0, 21),
+    )
+    n = 0
+    for quality, gb, count in films:
+        for _ in range(count):
+            n += 1
+            film = _title(conn, "movie", f"Archive Film {n}", 6200 + n)
+            store.add_movie_file(
+                conn, film, f"{n}.mkv", lib.NOW,
+                size_bytes=int(gb * GB), quality_name=quality, quality_known=1,
+            )  # fmt: skip
+    shows = (
+        ("Saltmarsh", "2", (("SDTV", 0.4, 24), ("WEBDL-720p", 1.1, 60), ("WEBDL-1080p", 2.2, 90))),
+        ("Cinder Vale", "3", (("WEBDL-720p", 0.9, 12), ("Bluray-1080p", 3.0, 36))),
+    )
+    for i, (name, library, held) in enumerate(shows):
+        root = conn.execute(
+            "SELECT id FROM engine_root_folders WHERE path = ?",
+            (lib.TV_DISK if library == "2" else _ANIME_DISK,),
+        ).fetchone()
+        series = store.add_series(
+            conn, tmdb_id=7300 + i, title=name, now=lib.NOW, plex_library_id=library,
+            root_folder_id=root[0],
+        )  # fmt: skip
+        number = 0
+        for quality, gb, count in held:
+            for _ in range(count):
+                number += 1
+                season, episode = 1 + (number - 1) // 24, 1 + (number - 1) % 24
+                store.add_season(conn, series, season)
+                added = store.add_episode(conn, series, season, episode, monitored=1)
+                store.add_episode_file(
+                    conn, added, f"{season}/{episode}.mkv", lib.NOW,
+                    size_bytes=int(gb * GB), quality_name=quality, quality_known=1,
+                )  # fmt: skip
+
+
 def _files(
     conn: sqlite3.Connection,
     world: World,
@@ -1939,6 +1986,7 @@ def _files(
         release="Lantern.Street.S03E12.1080p.hardsub",
     )
     _turned_down(conn, "movie", moons, "Bluray-1080p", 46, 27)
+    _on_disk(conn)
 
 
 def _files_first(conn: sqlite3.Connection, world: World) -> None:

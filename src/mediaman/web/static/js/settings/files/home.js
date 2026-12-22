@@ -88,7 +88,14 @@
     return root.deletable && root.deletable !== 'yes' ? { warn: 'Old copies can’t be deleted' } : null;
   }
 
+  /* What is unsaved besides setting up the libraries *set*, by name: a save carries it too. */
+  function besides(set) {
+    var these = set.map(F.libraryName);
+    return F.pending().filter(function (name) { return these.indexOf(name) === -1; });
+  }
+
   F.libs = {
+    besides: besides,
     has: function (id) { return !!(listed(id) || F.library(id)); },
     listed: listed,
     ids: ids,
@@ -169,7 +176,9 @@
     if (guesses.length) {
       var what = guesses.length === 1 ? F.esc(F.libraryName(guesses[0]))
         : (guesses.length === all.length ? 'all ' : 'these ') + (COUNTS[guesses.length] || guesses.length);
-      accept = '<div class="stxf-accept"><p>Worked out from Plex. Open one to change it.</p>' +
+      var also = besides(guesses);
+      accept = '<div class="stxf-accept"><p>Worked out from Plex. Open one to change it.' +
+        (also.length ? ' This also saves your unsaved changes to ' + F.esc(F.join(also)) + '.' : '') + '</p>' +
         '<button type="button" class="btn btn--primary" data-accept>Use ' + what + '</button></div>';
     }
     var away = !F.plex.plex_available && all.length
@@ -198,7 +207,8 @@
     var found = lost ? '<span class="stxf-bad">' + F.esc(lost.local_prefix) + ' can’t be found</span>'
       : F.esc(data.mappings.length ? 'Found in ' + data.mappings[0].local_prefix : 'Found where the download client puts them');
     var rows = (data.turned_down ? row(to('turned'), tile('grey', 'i-link-slash'), 'Turned down lately', 'Copies mediaman didn’t take, and why', chev()) : '') +
-      row(to('paths'), tile('grey', 'i-download'), 'Finished downloads', found, chev(), true) +
+      // Only a path is cut short: the other two are sentences, read whole.
+      row(to('paths'), tile('grey', 'i-download'), 'Finished downloads', found, chev(), !lost && data.mappings.length > 0) +
       '<button type="button" class="yo-row stxf-row" aria-expanded="' + view.names + '" data-names>' + tile('grey', 'i-pencil') +
       '<span class="yo-row__label">How files are named</span>' + chev('i-chevron-down') + '</button>' +
       F.foldHtml('<div class="stxf-names">' + tree('i-tv', 'Harbour Lights', 'Season 2', 'Harbour Lights - S02E05 - The Ferry WEBDL-1080p.mkv') +

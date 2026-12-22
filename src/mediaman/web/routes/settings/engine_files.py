@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StringConstraints
 
@@ -81,6 +81,15 @@ def _page() -> JSONResponse:
 @router.get("/quality-files")
 def read_quality_files() -> JSONResponse:
     return _page()
+
+
+@router.get("/folder")
+def look_for_folder(path: Annotated[str, Query(min_length=1, max_length=4096)]) -> JSONResponse:
+    """Whether a typed folder is there, before the page takes it: ``found`` is null when its
+    disk does not answer."""
+    from mediaman.domain.engine import quality_files
+
+    return respond_ok({"found": quality_files.typed_folder(get_db(), path)})
 
 
 @router.post("/quality-files")
