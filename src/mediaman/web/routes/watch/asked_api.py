@@ -209,9 +209,7 @@ class _Row:
             self.asked_of.add("tv")
             state, release_date, brought = self._on_its_way(request, tmdb_id)
             if state in ("downloading", "queued", "coming"):
-                card = self._on_its_way_card(
-                    request, "tv", tmdb_id, state, release_date, brought
-                )
+                card = self._on_its_way_card(request, "tv", tmdb_id, state, release_date, brought)
                 return {**card, "held_ref": ref}
         card = self._ready(ref, request)
         return {**card, "ready_note": note} if note else card
@@ -245,7 +243,11 @@ class _Row:
         if brought in _FETCHED:
             return "downloading", None, brought
         if brought is None and not _still_wanted(found, request.season):
-            return ("arriving" if self._just_came(view, request, kind, tmdb_id) else None), None, None
+            return (
+                ("arriving" if self._just_came(view, request, kind, tmdb_id) else None),
+                None,
+                None,
+            )
         if kind == "movie":
             out = self._release_of(view, engine_api.TitleKey("movie", tmdb_id))
             return ("coming", out, None) if out is not None else ("queued", None, None)

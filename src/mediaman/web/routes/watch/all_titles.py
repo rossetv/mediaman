@@ -237,9 +237,7 @@ def _tracked(view: DownloadView, kind: str, tmdb_id: int | None) -> bool:
     """Whether the engine holds the title: it then knows whether the title is still wanted, which
     having been asked for since does not say."""
     return bool(
-        tmdb_id
-        and isinstance(view, EngineView)
-        and view.title_state(kind, tmdb_id) is not None
+        tmdb_id and isinstance(view, EngineView) and view.title_state(kind, tmdb_id) is not None
     )
 
 
