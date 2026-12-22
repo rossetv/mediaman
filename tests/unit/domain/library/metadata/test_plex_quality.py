@@ -158,6 +158,7 @@ def test_a_subtitle_plex_has_selected_does_not_withhold_original():
         (_media(), "1080p-20000", "1080p-10000"),
         (_media(1280, 720, 3500), "1080p-8000", "720p-3000"),
         (_media(1920, 1080, 3500), "720p-4000", "720p-3000"),
+        (_media(1280, 720, 3500), "1080p-5000", "720p-3000"),
         (_media(640, 360, 700), "720p-2000", "480p-1500"),
         # Original is everyone's default: where it is not to be had, Automatic plays.
         (_media(), "original", "1080p-8000"),
@@ -325,3 +326,34 @@ def test_conversions_and_levelling_are_judged_on_the_files_own_bitrate():
     huge = _sized(664, "80000000000")
     assert tv_copy(huge, EVERYTHING, level=False) is not None
     assert tv_copy(huge, EVERYTHING, level=True) is None
+
+
+def test_the_tv_ladder_runs_best_first_and_matches_the_presets():
+    from mediaman.domain.library.metadata.plex_quality import TV_LADDER
+
+    assert [s["id"] for s in TV_LADDER] == ["best", "1080p-5000", "medium", "720p-2000", "low"]
+    assert [(s["height"], s["kbps"]) for s in TV_LADDER] == [
+        (1080, 8000),
+        (1080, 5000),
+        (720, 4000),
+        (720, 2000),
+        (480, 1500),
+    ]
+    for step in TV_LADDER:
+        assert QUALITY_PRESETS[step["id"]][1] == step["kbps"]
+
+
+def test_the_tv_only_step_never_reaches_the_browser_rows():
+    rows = quality_rows(_item(_media(kbps=20000)))
+    assert "1080p-5000" not in [r["id"] for r in rows]
+    assert [r["id"] for r in rows] == [
+        "original",
+        "auto",
+        "1080p-12000",
+        "1080p-10000",
+        "1080p-8000",
+        "720p-4000",
+        "720p-3000",
+        "720p-2000",
+        "480p-1500",
+    ]

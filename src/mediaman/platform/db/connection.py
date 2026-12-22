@@ -183,6 +183,8 @@ _ADDED_COLUMNS = (
     ("tvs", "viewer_id", "INTEGER REFERENCES admin_users(id) ON DELETE SET NULL"),
     ("tvs", "viewer_gone", "INTEGER NOT NULL DEFAULT 0"),
     ("tvs", "hdr_surround", "INTEGER NOT NULL DEFAULT 1"),
+    ("tvs", "adapt_quality", "TEXT"),
+    ("tvs", "hevc_off_ua", "TEXT"),
     ("tv_people", "quality", "TEXT"),
     ("eviction_notices", "free_bytes", "INTEGER"),
     ("eviction_facts", "evicted_title", "TEXT"),

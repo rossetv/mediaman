@@ -97,6 +97,7 @@ def test_the_tvs_page_loads_nothing_but_its_own_files(app):
         "search",
         "keyboard",
         "tracks",
+        "adapt",
         "people",
         "settings",
     ]

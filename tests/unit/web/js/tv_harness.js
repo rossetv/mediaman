@@ -240,6 +240,7 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
     run({ late = false } = {}) {
       const context = vm.createContext(ctx);
       vm.runInContext(SOURCE, context);
+      if (!app) vm.runInContext(fs.readFileSync(path.join(WEB, 'js/tv/adapt.js'), 'utf8'), context, { filename: 'js/tv/adapt.js' });
       if (app) {
         APP_FILES.filter((f) => f !== app.omit).forEach((f) => vm.runInContext(fs.readFileSync(path.join(WEB, f), 'utf8'), context, { filename: f }));
         if (app.script) vm.runInContext(app.script, context);
@@ -1306,6 +1307,19 @@ const PLAYER = {
   },
   // Right past the subtitles to the quality, down to Automatic, OK. `how`: 'converted', an
   // original the TV could not take as it is; 'bare', a film with no tracks to choose.
+  // The quality rows of a play that adapts: what each says, and the class of its second line.
+  async adaptRows(how) {
+    const adapt = (from, step) => ({ from, step, run: 'r1', ladder: [], file_kbps: null, original_ok: true, hevc: false });
+    const more = how === 'auto' ? { quality: 'auto', adapt: adapt('auto', '1080p-5000') }
+      : how === 'original' ? { quality: 'original', copied: null, adapt: adapt('original', 'medium') }
+      : how === 'originalFailed' ? { quality: 'original', copied: null, original_why: 'cannot_level', adapt: adapt('original', 'original') }
+      : how === 'originalFailedSlow' ? { quality: 'original', copied: null, original_why: 'cannot_level', adapt: adapt('original', 'medium') }
+      : how === 'picked' ? { quality: 'best', adapt: null }
+      : { quality: 'auto' };
+    const t = await inApp(more);
+    t.press(RIGHT); t.press(RIGHT); t.press(OK);
+    return { rows: t.options().slice(-7), now: t.panel().querySelectorAll('.tk-now').map((n) => n.textContent) };
+  },
   async pickQuality(how) {
     const more = how === 'converted' ? { quality: 'original', copied: null } : how === 'unlevelled' ? { quality: 'original', copied: null, original_why: 'cannot_level' } : how === 'bare' ? { audio_tracks: [], subtitle_tracks: [], quality: 'low' } : { quality: 'original', copied: 'h264' };
     const t = await inApp(more);
@@ -1313,10 +1327,10 @@ const PLAYER = {
     t.press(RIGHT); t.press(RIGHT); t.press(OK);
     t.answers.tracks = { ok: true, id: 7 };
     const wide = t.panel().className;
-    const opened = t.options().slice(-5);
+    const opened = t.options().slice(-7);
     for (let i = 0; i < 3; i += 1) t.press(RIGHT);
     t.press(how === 'bare' ? UP : DOWN);
-    const moved = t.options().slice(-5);
+    const moved = t.options().slice(-7);
     t.press(OK);
     await t.step(600);
     return { offered, wide, opened, moved, sent: t.paths('tracks').map((c) => c.body), gone: t.panel() === null };
@@ -7068,6 +7082,197 @@ const PLAYBACK = {
   },
 };
 scenarios.playback = (name, arg, more) => PLAYBACK[name](arg, more);
+
+/* ── an automatic stream's quality following the connection (static/js/tv/adapt.js) ── */
+const LADDER = [['best', 8000], ['1080p-5000', 5000], ['medium', 4000], ['720p-2000', 2000], ['low', 1500]].map(([id, kbps]) => ({ id, label: id, height: 1080, kbps }));
+const ADAPT = { from: 'auto', step: 'best', run: 'r1', ladder: LADDER, file_kbps: 20000, original_ok: false, hevc: false };
+const steps = (t) => t.paths('step').map((c) => c.body);
+const ADAPTING = {
+  // A stream that stops with nothing held is the connection's: `adapt` null is a hand-picked quality.
+  async stall(adapt) {
+    const t = await playing({ adapt: adapt === 'null' ? null : ADAPT }, 3000);
+    t.answers.step = { ok: true };
+    t.video.stuck = true;
+    await t.step(9000);
+    return { steps: steps(t), asks: asks(t) };
+  },
+  // `how`: 'seek' (the place jumped), 'held' (the TV holds seconds ahead, so it is a decode stall), 'speed'.
+  async copyStalls(how) {
+    const t = await copied({ adapt: { ...ADAPT, step: 'original', from: 'original' } });
+    t.answers.step = { ok: true };
+    t.video.videoWidth = 1920;
+    t.video.fire('playing');
+    await t.step(3000);
+    if (how === 'held') t.video.buffered = { length: 1, start: () => 0, end: () => t.video.time + 60 };
+    for (let i = 0; i < 3; i += 1) {
+      if (how === 'seek') t.video.time += 30;
+      t.video.stuck = true;
+      await t.step(2500);
+      t.video.stuck = false;
+      await t.step(1500);
+    }
+    return { steps: steps(t), asks: asks(t).map((a) => a.what) };
+  },
+  // The picture freezes for a second in every three, never long enough to be called a stall.
+  async stutter(adapt) {
+    const t = await playing({ adapt: adapt === 'null' ? null : ADAPT }, 3000);
+    t.answers.step = { ok: true };
+    for (let i = 0; i < 20; i += 1) {
+      t.video.stuck = true;
+      await t.step(1000);
+      t.video.stuck = false;
+      await t.step(2000);
+    }
+    return { steps: steps(t) };
+  },
+  // The stream that stalls for want of speed is also errored: it is the mending's, not the connection's.
+  async stallErrored() {
+    const t = await playing({ adapt: ADAPT }, 3000);
+    t.answers.step = { ok: true };
+    t.video.error = { code: 3 };
+    t.video.stuck = true;
+    await t.step(9000);
+    return { steps: steps(t) };
+  },
+  async hevc(how) {
+    const t = await playing({ adapt: { ...ADAPT, hevc: true } }, 1000);
+    t.answers.step = { ok: true };
+    if (how === 'blank') t.video.videoWidth = 0;
+    if (how === 'error') { t.video.error = { code: 4 }; t.video.fire('error'); }
+    await t.step(12000);
+    return { steps: steps(t) };
+  },
+  // An HEVC stream the TV cannot show, and mediaman's answer to being told: where the ordinary mending
+  // of a broken stream then goes.
+  async hevcAnswered(how) {
+    const t = await playing({ adapt: { ...ADAPT, hevc: true } }, 1000);
+    if (how !== 'none') t.answers.step = how === 'ok' ? { ok: true } : [Number(how), { ok: false }];
+    t.answers.ask = { ok: true };
+    t.video.error = { code: 3 };
+    t.video.fire('error');
+    await t.step(how === 'none' ? 96000 : 12000);
+    return { steps: steps(t), asks: asks(t).map((a) => a.what), mended: t.video.calls.includes('pause') };
+  },
+  // `how`: 'media' (hls.js fatal media error), 'picked' (hand-picked, no picture), 'tick' (the tick sees
+  // the error before its event), 'event' (the error event comes first). nohevc is refused.
+  async hevcRefused(how) {
+    if (how === 'media') {
+      const t = tv({ kept: 'old', can: (type) => (/mpegurl/i.test(type) ? '' : 'probably') });
+      let h = null;
+      class Hls {
+        constructor(config) { this.config = config; this.on_ = {}; h = this; }
+        on(e, fn) { this.on_[e] = fn; }
+        loadSource() {}
+        attachMedia(v) { v.attrs.src = 'blob:hls'; t.win.setTimeout(() => this.on_.parsed && this.on_.parsed('parsed', {}), 10); }
+        destroy() {}
+        recoverMediaError() { t.video.calls.push('recover'); }
+        swapAudioCodec() {}
+      }
+      Hls.Events = { ERROR: 'error', MANIFEST_PARSED: 'parsed' };
+      Hls.ErrorTypes = { MEDIA_ERROR: 'media', NETWORK_ERROR: 'network' };
+      t.win.Hls = Hls;
+      t.win.MediaSource = { isTypeSupported: () => true };
+      t.answers.poll = () => ready({ play: t.now });
+      t.answers.step = [409, { ok: false }];
+      t.answers.ask = { ok: true };
+      t.now = film({ adapt: { ...ADAPT, hevc: true } });
+      t.run();
+      await t.step(50);
+      t.video.fire('loadedmetadata');
+      t.video.fire('playing');
+      await t.step(1000);
+      h.on_.error('error', { fatal: true, type: 'media' });
+      await t.step(3000);
+      return { steps: steps(t), mended: t.video.calls.includes('recover') };
+    }
+    if (how === 'picked') {
+      const t = await playing({ quality: 'best', adapt: null, hevc: true }, 1000);
+      t.answers.step = [409, { ok: false }];
+      t.answers.ask = { ok: true };
+      t.video.videoWidth = 0;
+      await t.step(12000);
+      return { steps: steps(t), mended: t.video.calls.filter((c) => c === 'pause').length };
+    }
+    const t = await playing({ adapt: { ...ADAPT, hevc: true } }, 1000);
+    t.answers.step = [409, { ok: false }];
+    t.answers.ask = { ok: true };
+    t.video.error = { code: 3 };
+    if (how === 'event') t.video.fire('error');
+    await t.step(3000);
+    return { steps: steps(t), mended: t.video.calls.filter((c) => c === 'pause').length };
+  },
+  // A hand-picked quality's HEVC stream is sent back too.
+  async hevcPicked() {
+    const t = await playing({ quality: 'best', adapt: null, hevc: true }, 1000);
+    t.answers.step = { ok: true };
+    t.video.error = { code: 4 };
+    t.video.fire('error');
+    await t.step(12000);
+    return { steps: steps(t) };
+  },
+};
+Object.assign(ADAPTING, {
+  // A stall the server answers `how` ('503', '429', 'silent': not as mediaman, 'not_adapting'): the steps asked
+  // for over four minutes of it.
+  async stepRefused(how) {
+    const t = await playing({ adapt: ADAPT }, 3000);
+    t.answers.step = {
+      503: [503, { ok: false }], 429: [429, { ok: false }], silent: [200, null], not_adapting: [409, { ok: false, error: 'not_adapting' }],
+    }[how];
+    t.video.stuck = true;
+    await t.step(240000);
+    return { steps: steps(t).map((s) => s.what) };
+  },
+  // A climb on trial that plays clean, so that the TV tells mediaman it is proven; mediaman answers `how`.
+  async proven(how) {
+    const t = await playing({ adapt: { ...ADAPT, step: 'medium' } }, 3000);
+    t.answers.step = { ok: true };
+    await t.step(310000);
+    const up = steps(t).length;
+    t.answers.step = { 503: [503, { ok: false }], 409: [409, { ok: false, error: 'bad_step' }], ok: { ok: true } }[how];
+    t.now = film({ play_id: 'p2', adapt: { ...ADAPT, step: '1080p-5000' } });
+    await t.step(1500);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(200000);
+    return { up, steps: steps(t).slice(up).map((s) => s.what) };
+  },
+  // What is on the screen, and the controls' state, every 100 ms from the step being asked for until
+  // five seconds after the new play plays. `how`: 'up' (an automatic climb), 'bare' (one whose new play comes with no `adapt`), 'other' (the play that comes is of another run: one picked
+  // on a phone as the step went), 'nohevc' (an HEVC stream with no
+  // picture), 'slow' (a stream that takes over fifteen seconds), 'picked' (the same restart not asked for by
+  // the TV, as a quality picked on a phone brings).
+  async restartShows(how) {
+    const t = await playing({ adapt: { ...ADAPT, step: 'medium', hevc: how === 'nohevc' } }, 7000);
+    t.answers.step = [200, { ok: true }, undefined, 1500];
+    const seen = [];
+    const sample = async (ms) => {
+      for (let i = 0; i < ms / 100; i += 1) { await t.step(100); seen.push({ says: t.says(), ov: t.ov() }); }
+    };
+    if (how === 'nohevc') {
+      t.video.error = { code: 4 };
+      t.video.fire('error');
+    } else if (how !== 'picked') {
+      await t.step(290000);
+      const before = steps(t).length;
+      for (let i = 0; i < 400 && steps(t).length === before; i += 1) await t.step(100);
+    }
+    await sample(1200);
+    t.video.error = null;
+    // As mediaman's first poll may give it: its `adapt` not there yet.
+    const adapt = how === 'bare' ? undefined : { ...ADAPT, run: how === 'other' ? 'r2' : 'r1', step: how === 'picked' || how === 'nohevc' ? 'medium' : '1080p-5000' };
+    t.now = film({ play_id: 'p2', adapt });
+    if (how === 'picked') t.answers.step = undefined;
+    await sample(how === 'slow' ? 17000 : 2500);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await sample(5000);
+    // The controls' own words are in the page while they are put away; they are not seen.
+    const texts = [...new Set(seen.map((s) => (/ hide/.test(s.ov || '') ? '' : s.says)))];
+    return { texts, steps: steps(t).map((s) => s.what), picture: t.node('fr').classes };
+  },
+});
+scenarios.adapting = (name, arg) => ADAPTING[name](arg);
 
 Object.assign(PLAYER, {
   // Back held down in the player: one Back, its repeats ignored, whether the browser marks them
