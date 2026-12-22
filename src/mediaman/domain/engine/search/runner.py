@@ -68,8 +68,7 @@ from mediaman.domain.engine.decide.types import (
     Verdict,
 )
 from mediaman.domain.engine.gate import engine_mode
-from mediaman.domain.engine.grab.allowance import only_way_to_missing
-from mediaman.domain.engine.grab.grabber import Grabber, WaitingFull
+from mediaman.domain.engine.grab.grabber import Grabber, HeldBack, WaitingFull
 from mediaman.domain.engine.indexers.newznab import plain_failure
 from mediaman.domain.engine.indexers.search import (
     UNSENT,
@@ -164,6 +163,8 @@ class SearchRunner:
         #: asking the indexers, and what each may replace the files of; the job rows have no
         #: place for any of it.
         self._asked_jobs: set[int] = set()
+        #: Those that are the rest of a press, which follow no failed download.
+        self._rest_jobs: set[int] = set()
         self._kept_first: set[int] = set()
         self._first: dict[int, Callable[[sqlite3.Connection], None]] = {}
         self._replacing_jobs: dict[int, frozenset[int]] = {}
@@ -275,10 +276,12 @@ class SearchRunner:
             replacing = self._replacing_jobs.pop(job["id"], frozenset())
             kept_first = job["id"] in self._kept_first
             self._asked_jobs.discard(job["id"])
+            rest = job["id"] in self._rest_jobs
+            self._rest_jobs.discard(job["id"])
             self._kept_first.discard(job["id"])
             first = self._first.pop(job["id"], None)
         chosen = replacing
-        if job["reason"] == "retry":
+        if job["reason"] == "retry" and not rest:
             # A restart forgets what went with a queued job; the download it follows does not.
             theirs = state.asked_items(conn, unit.kind, unit.title_id, unit.season)
             asked, chosen = asked or bool(theirs), chosen | theirs
@@ -373,15 +376,22 @@ class SearchRunner:
         free = free_bytes_for(self._connect(), ctx.unit)
         covered: set[int] = set()
         left = list(ranked)
+        #: Held back for the files they replace, though they also bring something missing.
+        held: list[Candidate] = []
+        only_way = False
         while True:
             picks = best_set([c for c in left if not covered & set(_slots(c, ctx))], ctx)
             if not picks:
-                break
+                if not held:
+                    break
+                # Nothing else brought what these have missing: they are tried again as that.
+                left, held, only_way = held, [], True
+                continue
             left = [c for c in left if not any(c is p for p in picks)]
             for pick in picks:
                 if ends is not None and self._clock() >= ends:
                     logger.info("the press ran out of time before %s; queued a retry", pick.name)
-                    self._queue_retry(ctx.unit, self._clock(), frozenset(), asked=asked)
+                    self._queue_retry(ctx.unit, self._clock(), frozenset(), asked=asked, rest=True)
                     return "grabbed" if grabbed else "out_of_time"
                 if not has_room(free, pick.size_bytes):
                     logger.info("%s was not taken: the picks before it leave no room", pick.name)
@@ -397,10 +407,13 @@ class SearchRunner:
                         replace_existing=any(s in ctx.standings for s in slots),
                         requested_by=requested_by,
                         asked=theirs,
-                        only_way=only_way_to_missing(
-                            slots, (_slots(c, ctx) for c in ranked), ctx.standings
-                        ),
+                        only_way=only_way,
                     )
+                except HeldBack as exc:
+                    logger.info("%s was not taken: %s", pick.name, exc)
+                    if missing and not only_way:
+                        held.append(pick)
+                    continue
                 except (GrabRefused, ReleaseGone) as exc:
                     logger.info("%s was not taken: %s", pick.name, exc)
                     continue
@@ -474,6 +487,7 @@ class SearchRunner:
         *,
         asked: bool,
         kept_first: bool = False,
+        rest: bool = False,
         first: Callable[[sqlite3.Connection], None] | None = None,
     ) -> int:
         conn = self._connect()
@@ -484,6 +498,8 @@ class SearchRunner:
                 self._asked_jobs.add(job_id)
             if kept_first:
                 self._kept_first.add(job_id)
+            if rest:
+                self._rest_jobs.add(job_id)
             if first is not None:
                 self._first[job_id] = first
             if replacing:

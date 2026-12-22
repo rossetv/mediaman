@@ -80,6 +80,10 @@ class WaitingFull(EngineUnavailable):
     caller walking a list of picks stops instead of trying the next."""
 
 
+class HeldBack(GrabRefused):
+    """The allowance does not let this upgrade be sent now."""
+
+
 class SendTo(Protocol):
     """Where grabs go: the download client, its row and its category for each kind of library."""
 
@@ -202,8 +206,8 @@ class Grabber:
         ``upgrade`` (which needs *replace_existing*). With *replace_existing* it is stored
         as ``upgrade``, and a release whose rejections are all ``EXISTING_FILE`` is taken.
         *asked* says a person asked for it, which ``press`` says by itself; unasked, one that
-        replaces files is refused (``GrabRefused``) while the allowance holds it back.
-        *only_way* says nothing else its search found brings what is missing of it.
+        replaces files is refused (``HeldBack``) while the allowance holds it back.
+        *only_way* says nothing else brought what is missing of it.
         A grab the client could not take yet is returned too: it waits for the client.
         Raises ``Evicted``, ``GrabRefused``, ``ReleaseGone`` and ``EngineUnavailable``, the
         last as ``WaitingFull`` when too many grabs already wait for the client.
@@ -246,7 +250,7 @@ class Grabber:
                         conn, unit, slots, candidate.size_bytes, self._clock(), only_way=only_way
                     )
                     if why:
-                        raise GrabRefused(f"{candidate.name}: {why}")
+                        raise HeldBack(f"{candidate.name}: {why}")
                 grab_id = state.begin_grab(
                     conn,
                     tracking_id=tracking_id,

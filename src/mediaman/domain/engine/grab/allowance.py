@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
-from collections.abc import Callable, Container, Iterable
+from collections.abc import Callable
 from datetime import datetime, timedelta
 
 from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES
@@ -60,15 +60,6 @@ def held_back(
     if size > spare:
         return "it would leave its disk too little free space"
     return None
-
-
-def only_way_to_missing(
-    slots: tuple[int, ...], offers: Iterable[tuple[int, ...]], on_file: Container[int]
-) -> bool:
-    """Whether a release for *slots* brings a missing episode or movie that none of the *offers*
-    of its search brings without also replacing a file."""
-    alone = {s for offer in offers if all(x not in on_file for x in offer) for s in offer}
-    return any(s not in on_file and s not in alone for s in slots)
 
 
 def sweep_passes_over(conn: sqlite3.Connection, now: datetime) -> Callable[[Unit], bool]:

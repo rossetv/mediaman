@@ -239,12 +239,33 @@ def get_grab(conn: sqlite3.Connection, grab_id: int) -> sqlite3.Row | None:
     return _one(conn, "SELECT * FROM engine_grabs WHERE id = ?", grab_id)
 
 
+def asked_of(conn: sqlite3.Connection, grab_id: int) -> frozenset[int]:
+    """What a person asking about the download is after, as episode ids or the movie's: what of
+    it had no file when it was sent and has none yet. Only when every one had a file, which
+    makes it a swap, all of it."""
+    rows = conn.execute(
+        "SELECT COALESCE(i.episode_id, i.movie_id) AS item,"
+        " COALESCE(ef.id, mf.id) IS NULL AS missing,"
+        # A file that came after the download was sent does not make it a swap.
+        " julianday(COALESCE(ef.added_at, mf.added_at)) > julianday(g.created_at) AS since"
+        " FROM engine_grab_items i JOIN engine_grabs g ON g.id = i.grab_id"
+        " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
+        " LEFT JOIN engine_episode_files ef ON ef.id = e.file_id"
+        " LEFT JOIN engine_movies m ON m.id = i.movie_id"
+        " LEFT JOIN engine_movie_files mf ON mf.id = m.file_id"
+        " WHERE g.id = ?",
+        (grab_id,),
+    ).fetchall()
+    swap = not any(r["missing"] or r["since"] for r in rows)
+    return frozenset(r["item"] for r in rows if swap or r["missing"])
+
+
 def asked_items(
     conn: sqlite3.Connection, kind: str, title_id: int, season: int | None
 ) -> frozenset[int]:
-    """The episodes (or the movie) of the movie's, season's or (with no season) show's download
-    that last failed or was turned down, when a person asked for it: having another copy
-    fetched is asking. Empty otherwise."""
+    """``asked_of`` the movie's, season's or (with no season) show's download that last failed
+    or was turned down, when a person asked for it: having another copy fetched is asking.
+    Empty otherwise."""
     row = conn.execute(
         "SELECT g.id, g.asked OR g.state = 'cancelled' FROM engine_grabs g"
         " JOIN engine_grab_items i ON i.grab_id = g.id"
@@ -255,12 +276,7 @@ def asked_items(
         " ORDER BY g.state_since DESC, g.id DESC LIMIT 1",
         (kind, title_id, TRIED_ANOTHER, season, season),
     ).fetchone()
-    if row is None or not row[1]:
-        return frozenset()
-    items = conn.execute(
-        "SELECT COALESCE(episode_id, movie_id) FROM engine_grab_items WHERE grab_id = ?", (row[0],)
-    )
-    return frozenset(item[0] for item in items)
+    return asked_of(conn, row[0]) if row is not None and row[1] else frozenset()
 
 
 def set_grab_state(

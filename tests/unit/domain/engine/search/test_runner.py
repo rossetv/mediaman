@@ -1222,7 +1222,24 @@ def test_judging_reads_the_blocked_names_once_however_many_releases_it_judges(wo
 BETTER_E01 = "Example.Show.S01E01.1080p.WEB-DL.x264-GRP"
 
 
-def _with_e01_on_disk(world, monkeypatch, *offers: str, free_gb: int = 1):
+class _DeadLink(_Indexer):
+    """Lists *dead* like the rest, and has no NZB for it."""
+
+    def __init__(self, *names: str, dead: str | None) -> None:
+        super().__init__(*names)
+        self.dead = dead
+
+    def search(self, kind, **kwargs):
+        found = super().search(kind, **kwargs)
+        return [replace(i, link=f"{i.link}&name={i.title}") for i in found]
+
+    def fetch_nzb(self, url: str) -> bytes:
+        if url.endswith(f"&name={self.dead}"):
+            raise NewznabIndexerError("gone", 410)
+        return NZB
+
+
+def _with_e01_on_disk(world, monkeypatch, *offers: str, free_gb: int = 1, dead: str | None = None):
     """A runner that sends real grabs: E01 on file, E02 missing, *free_gb* free on a disk of
     which eviction keeps 20 GB."""
     store.add_episode_file(world.conn, world.episodes[0], "e01.mkv", ISO, quality_name="HDTV-720p")
@@ -1234,7 +1251,7 @@ def _with_e01_on_disk(world, monkeypatch, *offers: str, free_gb: int = 1):
     world.conn.commit()
     disk = LibraryDisk("/media/tv", ("1",), ("/media/tv",), 1000 * 1024**3, free_gb * 1024**3, True)
     monkeypatch.setattr(allowance, "library_disks", lambda conn: [disk])
-    slots = world.slots(_Indexer(*offers))
+    slots = world.slots(_DeadLink(*offers, dead=dead))
     client = _Client()
     pacer = HostPacer(clock=lambda: 0.0, sleep=lambda _s: None)
     grabber = Grabber(
@@ -1313,3 +1330,57 @@ def test_a_pack_that_also_replaces_is_held_like_any_upgrade_while_the_episode_co
     runner.run_next()
 
     assert list(_sent(client)) == sent
+
+
+def test_a_pack_that_replaces_is_taken_when_the_missing_episode_alone_has_no_nzb(
+    world, monkeypatch
+):
+    runner, client = _with_e01_on_disk(world, monkeypatch, PACK, E02, dead=E02)
+    world.queue()
+
+    assert runner.run_next() == "grabbed"
+
+    assert list(_sent(client)) == [PACK]
+
+
+def test_fetching_again_a_failed_pack_a_person_asked_for_upgrades_nothing_on_file(
+    world, monkeypatch
+):
+    runner, client = _with_e01_on_disk(world, monkeypatch, BETTER_E01, E02)
+    failed = state.begin_grab(
+        world.conn, tracking_id="pressed", kind="tv", title_id=world.series, release_title=PACK,
+        origin="upgrade", now=ISO, episode_ids=world.episodes, asked=1,
+    )  # fmt: skip
+    state.set_grab_state(world.conn, failed, "failed", ISO)
+    world.queue("retry")
+
+    runner.run_next()
+
+    assert list(_sent(client)) == [E02]
+
+
+def test_the_rest_of_a_press_cut_short_takes_no_old_failed_swap_for_asked(world):
+    store.add_episode_file(world.conn, world.episodes[0], "e01.mkv", ISO, quality_name="HDTV-720p")
+    swap = state.begin_grab(
+        world.conn, tracking_id="swap", kind="tv", title_id=world.series, release_title=E01,
+        origin="upgrade", now=ISO, episode_ids=[world.episodes[0]], asked=1,
+    )  # fmt: skip
+    state.set_grab_state(world.conn, swap, "failed", ISO)
+    now = [NOW]
+
+    def spend() -> None:
+        now[0] += timedelta(seconds=runner_module.GRAB_BUDGET_S)
+
+    grabber = _Grabber(each=spend)
+    slots = world.slots(_Indexer(BETTER_E01, E02))
+    runner = SearchRunner(slots, world.status, grabber, clock=lambda: now[0], **FAST)
+    runner.start()
+    world.runners.append(runner)
+    world.queue("press")
+    runner.run_next()
+    pressed = len(grabber.calls)
+
+    runner.run_next()
+
+    later = zip(grabber.calls[pressed:], grabber.asked[pressed:], strict=True)
+    assert [asked for (c, _, _), asked in later if c.name == BETTER_E01] == [False]
