@@ -1,20 +1,17 @@
 """What the download engine is about to put on each library disk.
 
-The engine names each download's title folder and asks for its whole size. A download is
-tied to a disk by that folder alone: the library folder at that path, else the one whose
-path ends as the engine's root folder does (``/movies`` and ``/media/movies``).
+The engine names each download's title folder, and how much of it is still to be written. A
+download is tied to a disk by that folder alone: the library folder at that path, else the one
+whose path ends as the engine's root folder does (``/movies`` and ``/media/movies``).
 
-Once room has been made for a download it is not asked for again while it stays in the
-queue, unless its import finds none (ask_again): as it is copied in or unpacked, free space
-falls by what it writes, which the room made already covers. Until a covered download has
-landed its bytes still count against free space for the downloads that come after it, less
-what the disk's fall in free space shows it has written.
+Nothing is remembered of the room made for a download: while it is unwritten it is asked for,
+and as it is written what is left falls with the disk's free space, so no byte counts twice.
 """
 
 from __future__ import annotations
 
 import os
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -23,40 +20,31 @@ from mediaman.domain.eviction.disks import LibraryDisk
 if TYPE_CHECKING:
     from mediaman.domain.engine import api as engine_api
 
-# The downloads room has been made for, by ``downloadId``, with their disk and bytes, until they
-# leave the queue.
-_room_made: dict[str, tuple[str, int]] = {}
-
-
-@dataclass
-class _Reserve:
-    """What the downloads room was made for on one disk have still to write: ``left`` bytes,
-    as the disk read ``free`` when last looked."""
-
-    free: int
-    left: int
-
-
-_reserve: dict[str, _Reserve] = {}
-
 
 @dataclass(frozen=True)
 class Landing:
-    """A download about to land, and the bytes it needs on the disk."""
+    """A download about to land, and the bytes it has still to write on the disk."""
 
     title: str
     bytes: int
     download_id: str = ""
     #: ``notice_key`` of the title it is of, by which a notice names it.
     key: str = ""
+    #: Whether some of it is written already.
+    begun: bool = False
+    #: Whether none of it stays on the disk: its library is on another.
+    passing: bool = False
+    #: What must be free at once for it to be written at all.
+    at_once: int = 0
 
 
 @dataclass(frozen=True)
-class DiskIncoming:
-    disk_key: str
-    bytes: int
-    landings: tuple[Landing, ...]
-    reserved: int = 0
+class Incoming:
+    """What downloads still do to one disk: those with something to write there, and the bytes
+    of any there now that go by themselves."""
+
+    landings: tuple[Landing, ...] = ()
+    leaving: int = 0
 
 
 @dataclass(frozen=True)
@@ -69,7 +57,7 @@ class CannotTell:
 
 @dataclass(frozen=True)
 class IncomingReport:
-    by_disk: Mapping[str, DiskIncoming]
+    by_disk: Mapping[str, Incoming]
     cannot_tell: tuple[CannotTell, ...]
 
 
@@ -115,103 +103,63 @@ def room_is_made_on(folder: str, disks: Sequence[LibraryDisk]) -> bool:
 
 
 def foresee_engine(
-    by_root: Mapping[str, Sequence[engine_api.Landing]], disks: Sequence[LibraryDisk]
-) -> IncomingReport:
-    """The bytes about to land on each disk, from the download engine's
-    ``landing_by_disk``, and the downloads whose disk cannot be told."""
-    landings: dict[str, list[Landing]] = {}
-    cannot: list[CannotTell] = []
-    queued: set[str] = set()
-    for items in by_root.values():
-        for item in items:
-            queued.add(item.ref)
-            if item.ref in _room_made or item.bytes <= 0:
-                continue
-            disk = _by_path(item.folder, disks)
-            if disk is None:
-                cannot.append(CannotTell(item.title, "it goes to a folder on no library disk"))
-            elif not disk.trusted:
-                cannot.append(CannotTell(item.title, "it goes to a disk mediaman cannot read"))
-            elif disk.pooled:
-                cannot.append(
-                    CannotTell(
-                        item.title,
-                        "it goes to a pooled disk, where mediaman cannot tell which drive it "
-                        "lands on",
-                    )
-                )
-            else:
-                landings.setdefault(disk.disk_key, []).append(
-                    Landing(item.title, item.bytes, item.ref, notice_key(item.key))
-                )
-    for gone in [d for d in _room_made if d not in queued]:
-        del _room_made[gone]
-    return _report(landings, cannot, disks)
-
-
-def _report(
-    landings: Mapping[str, list[Landing]],
-    cannot: list[CannotTell],
+    by_root: Mapping[str, Sequence[engine_api.Landing]],
     disks: Sequence[LibraryDisk],
+    uses: Mapping[str, tuple[engine_api.DiskUse, ...] | None],
 ) -> IncomingReport:
-    reserved = _reserved(disks)
-    by_disk = {
-        key: DiskIncoming(
-            key, sum(landing.bytes for landing in items), tuple(items), reserved.get(key, 0)
+    """What the downloads still do to each disk, those that have begun first, and the downloads
+    of which that cannot be told. *by_root* is the download engine's ``landing_by_disk``, and
+    *uses* its ``still_to_write``."""
+    landings: dict[str, list[Landing]] = {}
+    leaving: dict[str, int] = {}
+    cannot: list[CannotTell] = []
+    for item in (item for items in by_root.values() for item in items):
+        found = uses.get(item.ref, ())
+        if found is not None and not any(u.left or u.leaving or u.guessed for u in found):
+            continue
+        home = _by_path(item.folder, disks)
+        if why := _untold(home, found):
+            cannot.append(CannotTell(item.title, why))
+        for use in found or ():
+            disk = _by_path(f"{use.folder}/-", disks) if use.passing else home
+            if disk is None or not disk.trusted or disk.pooled:
+                continue
+            key = disk.disk_key
+            leaving[key] = leaving.get(key, 0) + use.leaving
+            if use.left:
+                begun = use.left < item.bytes
+                landings.setdefault(key, []).append(
+                    Landing(
+                        item.title, use.left, item.ref, notice_key(item.key), begun,
+                        use.passing, use.at_once,
+                    )
+                )  # fmt: skip
+    return IncomingReport(
+        {
+            key: Incoming(
+                tuple(sorted(landings.get(key, ()), key=lambda landing: not landing.begun)),
+                leaving.get(key, 0),
+            )
+            for key in leaving
+        },
+        tuple(cannot),
+    )
+
+
+def _untold(home: LibraryDisk | None, uses: tuple[engine_api.DiskUse, ...] | None) -> str | None:
+    """Why mediaman cannot tell the room a download needs on the disk of its library, *home*;
+    None where it can."""
+    if home is None:
+        return "it goes to a folder on no library disk"
+    if not home.trusted:
+        return "it goes to a disk mediaman cannot read"
+    if home.pooled:
+        return "it goes to a pooled disk, where mediaman cannot tell which drive it lands on"
+    if uses is None:
+        return "mediaman cannot read how much of it is still to come, so it evicts nothing for it"
+    if any(use.guessed for use in uses):
+        return (
+            "mediaman cannot see where NZBGet has put what it has so far, so it evicts nothing"
+            " more for that part"
         )
-        for key, items in landings.items()
-    }
-    return IncomingReport(by_disk, tuple(cannot))
-
-
-def _reserved(disks: Sequence[LibraryDisk]) -> dict[str, int]:
-    """The bytes each disk's covered downloads have yet to write, less what its free space has
-    fallen by since it was last read, so a download being copied in is not counted twice."""
-    held: dict[str, int] = {}
-    for key, size in _room_made.values():
-        held[key] = held.get(key, 0) + size
-    for key in [k for k in _reserve if k not in held]:
-        del _reserve[key]
-    out: dict[str, int] = {}
-    for disk in disks:
-        reserve = _reserve.get(disk.disk_key)
-        if reserve is None or not disk.trusted:
-            continue
-        written = max(reserve.free - disk.free_bytes, 0)
-        reserve.left = min(max(reserve.left - written, 0), held[disk.disk_key])
-        reserve.free = disk.free_bytes
-        out[disk.disk_key] = reserve.left
-    return out
-
-
-def room_made_for(disk_key: str, free: int, landings: Sequence[Landing]) -> None:
-    """Note that room is made for *landings* on a disk reading *free*, so they are not asked
-    for again while queued, and their bytes stay reserved until they are written."""
-    new = [landing for landing in landings if landing.download_id]
-    if not new:
-        return
-    # What is already reserved here is still unwritten, so it joins the new bytes.
-    still = _reserve[disk_key].left if disk_key in _reserve else 0
-    for landing in new:
-        _room_made[landing.download_id] = (disk_key, landing.bytes)
-    _reserve[disk_key] = _Reserve(free, still + sum(landing.bytes for landing in new))
-
-
-def ask_again(download_ids: Iterable[str], *, but_on: Collection[str] = ()) -> None:
-    """Let room be asked for again for *download_ids*, whose import found none: what was made
-    was too small, or has been taken. A pass evicts only what free space is still short of.
-    Those whose room was made on a disk in *but_on* are left as they are."""
-    for download_id in download_ids:
-        made = _room_made.get(download_id)
-        if made is None or made[0] in but_on:
-            continue
-        del _room_made[download_id]
-        # It is asked for again whole, so it must not stay reserved as well. One that has
-        # left the queue has written its bytes, which the fall in free space takes off.
-        if reserve := _reserve.get(made[0]):
-            reserve.left = max(reserve.left - made[1], 0)
-
-
-def forget_room_made() -> None:
-    _room_made.clear()
-    _reserve.clear()
+    return None

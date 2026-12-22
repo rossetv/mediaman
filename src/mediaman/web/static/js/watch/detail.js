@@ -2488,7 +2488,7 @@
     var k = cur && cur.data ? stateOf(cur.ref) : null;
     var looked = k && k.state === 'queued' ? lookedFor(cur, ['searching', 'stuck']) : null;
     var trouble = k && inFlight(k) ? troubleOf(cur) : null;
-    return (looked ? cur.ref + looked.state + looked.line : '') + (trouble ? trouble.state + fixOf(trouble) : '');
+    return (looked ? cur.ref + looked.state + looked.line : '') + (trouble ? trouble.state + fixOf(trouble) + !!movingOf(cur) : '');
   }
 
   if (window.MM.downloading) {
@@ -2689,7 +2689,16 @@
       var pct = going.reduce(function (all, e) { return all + (e.step === 'arriving' ? 100 : e.pct || 1); }, 0) / going.length;
       return Object.assign({}, dl, { state: 'downloading', pct: Math.max(1, pct) });
     }
-    return steps.some(function (e) { return e.step === 'queued'; }) ? Object.assign({}, dl, { state: 'queued', pct: null }) : dl;
+    function at(step) { return steps.some(function (e) { return e.step === step; }); }
+    var held = ['needs_attention', 'waiting_for_space'].filter(at)[0];
+    var state = held || (at('queued') || at('searching') ? 'queued' : null);
+    return state ? Object.assign({}, dl, { state: state, pct: null }) : dl;
+  }
+
+  /* Whether all that is on its way back of the title *d* is only looked for. */
+  function soughtBack(d) {
+    var steps = (d.kind === 'movie' ? [d.evicted] : seasonsEvicted(d)).filter(function (e) { return e && e.step !== 'evicted'; });
+    return steps.length > 0 && steps.every(function (e) { return e.step === 'searching'; });
   }
 
   /* Whether the reply *data* says that the evicted title *c* was on its way back is back. */
@@ -2897,12 +2906,16 @@
     var state = window.MM.downloading && window.MM.downloading.last();
     var refs = [c.ref, c.openedAs, c.data && c.data.library_ref];
     return (state && state.items.filter(function (item) {
-      return states.indexOf(item.state) >= 0 && item.ref && refs.indexOf(item.ref) >= 0;
+      // One waiting for room says it is almost ready, and nothing of it comes in.
+      return states.indexOf(item.state) >= 0 && !item.space && item.ref && refs.indexOf(item.ref) >= 0;
     })[0]) || null;
   }
 
   /* The card in the row of a download that will not import. */
   function troubleOf(c) { return lookedFor(c, ['needs_attention']); }
+
+  /* The card in the row of a download of it that still comes in. */
+  function movingOf(c) { return lookedFor(c, ['downloading', 'almost_ready']); }
 
   /* What an admin is told of it, as the card tells it; a viewer's card holds none. */
   function fixOf(item) {
@@ -2913,7 +2926,7 @@
   function followNote(under, text) {
     var p = under.appendChild(el('p', 'ttl__note'));
     var words = p.appendChild(el('span', '', text + 'Follow it in '));
-    var link = words.appendChild(el('a', '', 'Downloading'));
+    var link = words.appendChild(el('a', '', 'Downloads'));
     link.setAttribute('href', '/?dl=1');
     link.setAttribute('data-dl-open', '');
     words.appendChild(document.createTextNode('.'));
@@ -2956,7 +2969,10 @@
     }
     var held = k.state === 'needs_attention';
     // The row may not list it yet, or ever, being somebody else's: the last poll said what it knew.
-    var trouble = inFlight(k) ? troubleOf(cur) || (held ? k.trouble || { unknown: true } : null) : null;
+    var stuck = inFlight(k) ? troubleOf(cur) : null;
+    // While something of it still comes in, what is stuck is only a part of it.
+    var part = k.state === 'downloading' && stuck && movingOf(cur) ? stuck : null;
+    var trouble = part ? null : stuck || (held ? k.trouble || { unknown: true } : null);
     if (trouble) {
       // Nothing to press: a line of how it stands, where the in-progress states have a pill.
       var status = statusLine(window.MM.downloading.label.needs_attention, 'i-triangle-exclamation', 'ttl__status--warn');
@@ -2977,7 +2993,8 @@
       return;
     }
     if (k.state === 'queued' && back) {
-      actions.appendChild(statePill('dl-state--queued', 'Queued', 'i-clock'));
+      actions.appendChild(soughtBack(d) ? statePill('dl-state--queued', withSeasons(window.MM.downloading.label.searching, d), 'i-magnifying-glass')
+        : statePill('dl-state--queued', 'Queued', 'i-clock'));
       againNote(under, d);
       return;
     }
@@ -3035,7 +3052,8 @@
       var line = box.appendChild(el('div', 'dl-progress__line'));
       line.appendChild(el('span', '', k.sizeDone && k.sizeTotal ? k.sizeDone + ' of ' + k.sizeTotal : ''));
       line.appendChild(el('span', '', importing ? '' : k.eta || ''));
-      followNote(under, '');
+      // Only an admin's card says what is wrong.
+      followNote(under, part && fixOf(part) ? 'Part of it is stuck. ' : '');
       if (rec && d.download && d.download.mail) under.appendChild(emailHint(d));
       return;
     }
@@ -3174,6 +3192,7 @@
         return { name: 'coming', icon: 'i-arrow-down', text: pct ? 'Downloading ' + pct + '%' : 'Downloading', pct: pct };
       }
       if (e.step === 'arriving') return { name: 'coming', icon: 'i-clock', text: 'Almost ready', pct: 100 };
+      if (e.step === 'searching') return { name: 'queued', icon: 'i-magnifying-glass', text: window.MM.downloading.label.searching };
       if (e.step === 'queued' || comes(s)) return { name: 'queued', icon: 'i-clock', text: 'Queued' };
     }
     if (s.status === 'downloading') return { name: 'coming', icon: 'i-arrow-down', text: 'Downloading' };
@@ -3522,13 +3541,14 @@
   }
 
   /* Of a show in the library, its evicted seasons on their way back, together: Downloading with
-     the percent they have come to, else Waiting for space where any is held for room, which says
-     why it is not coming in, else Queued; null when none is. */
+     the percent they have come to, else what holds any of them up (it needs attention, or waits
+     for space), else Queued, else Looking for a copy; null when none is. */
   function wayBack(d) {
     if (!d.in_library) return null; // a show with nothing on disk says it at the top
-    var waits = window.MM.downloading.label.waiting_for_space;
+    var label = window.MM.downloading.label;
+    var order = [label.needs_attention, label.waiting_for_space, 'Queued', label.searching];
     var going = allSeasons(d).filter(function (s) { return evictedSeason(d, s); }).map(function (s) { return seasonState(d, s); })
-      .filter(function (st) { return st.text === 'Queued' || st.text === waits || st.name === 'coming'; });
+      .filter(function (st) { return order.indexOf(st.text) >= 0 || st.name === 'coming'; });
     if (!going.length) return null;
     var pcts = going.filter(function (st) { return st.pct; }).map(function (st) { return st.pct; });
     if (pcts.length) {
@@ -3536,7 +3556,7 @@
       return { state: 'downloading', pct: pct, text: pct >= 100 ? 'Almost ready' : 'Downloading ' + pct + '%' };
     }
     if (going.some(function (st) { return st.name === 'coming'; })) return { state: 'downloading', text: 'Downloading' };
-    return { state: 'queued', text: going.some(function (st) { return st.text === waits; }) ? waits : 'Queued' };
+    return { state: 'queued', text: order.filter(function (said) { return going.some(function (st) { return st.text === said; }); })[0] };
   }
 
   /* *within*: what stands below is slid by the caller. */
@@ -4191,7 +4211,7 @@
         k.sizeDone = r.size_done || '';
         k.sizeTotal = r.size_total || '';
         k.eta = r.eta || '';
-      } else if (r.state === 'queued' || r.state === 'searching') {
+      } else if (r.state === 'queued' || r.state === 'paused' || r.state === 'searching') {
         k.state = 'queued';
         k.pct = null;
       } else if (r.state === 'needs_attention') {

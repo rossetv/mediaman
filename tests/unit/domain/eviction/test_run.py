@@ -6,6 +6,7 @@ import json
 import os
 import threading
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -18,7 +19,7 @@ from mediaman.domain.eviction import run
 from mediaman.domain.eviction.config import EvictionConfig
 from mediaman.domain.eviction.copies import CopyResult
 from mediaman.domain.eviction.disks import NO_ANSWER, LibraryDisk
-from mediaman.domain.eviction.incoming import DiskIncoming, IncomingReport, Landing
+from mediaman.domain.eviction.incoming import Incoming, IncomingReport, Landing
 from mediaman.domain.eviction.line import GB
 from mediaman.domain.library.activity.sources import PlexSession
 from tests.helpers.factories import insert_media_item, insert_settings
@@ -92,11 +93,12 @@ def _mode(conn, mode: str) -> None:
 
 
 def _incoming(monkeypatch, disk_key=None, *landings: Landing, cannot=()):
-    by_disk = {
-        disk_key: DiskIncoming(disk_key, sum(landing.bytes for landing in landings), landings)
-    }
-    report = IncomingReport(by_disk if landings else {}, tuple(cannot))
-    monkeypatch.setattr(run, "foresee_engine", lambda by_root, disks: report)
+    named = tuple(
+        replace(landing, download_id=landing.download_id or f"dl{n}", at_once=landing.bytes)
+        for n, landing in enumerate(landings)
+    )
+    report = IncomingReport({disk_key: Incoming(named)} if named else {}, tuple(cannot))
+    monkeypatch.setattr(run, "foresee_engine", lambda by_root, disks, uses: report)
 
 
 def _movie(
@@ -362,6 +364,17 @@ def test_a_left_over_eviction_with_its_files_on_disk_is_finished_while_room_is_n
 
     assert not os.path.exists(film)
     assert [a[1] for a in _audits(conn, "evicted")] == ["evicted"]
+
+
+def test_a_left_over_eviction_with_its_files_on_disk_waits_for_space_just_freed_there(conn, disk):
+    disk.base = 15 * GB
+    film = _movie(conn, disk, "film", days_untouched=900)
+    _left_begun(conn)
+    run._note_removal(conn, str(disk.root), NOW.isoformat())
+
+    _pass(conn, now=NOW + timedelta(minutes=1))
+
+    assert os.path.exists(film)
 
 
 def _searches(monkeypatch) -> list[str]:
@@ -1378,34 +1391,6 @@ def test_a_title_an_old_search_found_no_copy_of_is_checked_ahead_again(conn, dis
     assert lines == [["missed"]]
 
 
-def test_room_made_for_a_download_is_noted_so_it_is_not_asked_for_again(conn, disk, monkeypatch):
-    noted: list[list[Landing]] = []
-    monkeypatch.setattr(
-        run, "room_made_for", lambda key, free, landings: noted.append(list(landings))
-    )
-    disk.base = 20 * GB
-    landing = Landing("Brightwater", 5 * GB, "dl-1")
-    _incoming(monkeypatch, str(disk.root), landing)
-    _movie(conn, disk, "film", days_untouched=300)
-
-    _pass(conn)
-
-    assert noted == [[landing]]
-
-
-def test_a_download_that_waits_is_not_noted_as_having_room(conn, disk, monkeypatch):
-    noted: list[list[Landing]] = []
-    monkeypatch.setattr(
-        run, "room_made_for", lambda key, free, landings: noted.append(list(landings))
-    )
-    _incoming(monkeypatch, str(disk.root), Landing("Too Big", 100 * GB, "dl-2"))
-    _movie(conn, disk, "film", days_untouched=300)
-
-    _pass(conn)
-
-    assert all(not landings for landings in noted)
-
-
 class _Landing:
     """Time for a pass whose removals take *slow* seconds, on a disk a download fills at *rate*."""
 
@@ -1431,8 +1416,8 @@ def test_a_download_landing_during_an_eviction_does_not_read_as_no_rise(
     monkeypatch.setattr(run, "_free_now", clock.free)
     evict = run._Pass.evict
 
-    def slow_evict(self, candidate, detail):
-        freed = evict(self, candidate, detail)
+    def slow_evict(self, *asked):
+        freed = evict(self, *asked)
         clock.t += clock.slow  # the delete answers slowly
         if held_open:
             disk.files.clear()  # a program still holds the file: its space stays taken
@@ -1453,18 +1438,6 @@ def test_a_download_landing_during_an_eviction_does_not_read_as_no_rise(
 
     notice = _notice(conn, str(disk.root))
     assert (notice is not None and notice["kind"] == "stopped") is stops
-
-
-def test_a_second_download_is_planned_with_the_first_ones_unwritten_bytes_reserved():
-    cfg = EvictionConfig("on", 20, 250, True, True)
-    lib = LibraryDisk("/m", ("1",), ("/m",), 1000 * GB, 61 * GB, True)
-    landing = Landing("Beta", 41 * GB, "b")
-    incoming = DiskIncoming("/m", 41 * GB, (landing,), reserved=41 * GB)
-
-    plan = run._plan(lib, 61 * GB, cfg, incoming, 500 * GB, None)
-
-    assert plan.landings == [landing]
-    assert plan.need - 61 * GB == 41 * GB
 
 
 def test_a_stopped_notice_survives_its_disk_missing_from_a_pass(conn, disk, monkeypatch):
@@ -1521,7 +1494,6 @@ def test_an_unplugged_library_on_a_disk_with_another_library_loses_nothing_and_i
     tv.mkdir()
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     monkeypatch.setattr(current, "_published", [FakeEngine(now=NOW)])
-    _incoming(monkeypatch)
     insert_settings(conn, plex_libraries='["1", "2"]', keep_free_gb="0", eviction_mode="on")
     conn.execute(
         "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('disk_thresholds', ?, 'x')",
@@ -1608,17 +1580,29 @@ def test_a_disk_under_its_keep_free_space_is_read_in_full(conn, disk, monkeypatc
     assert read == ["sessions"] and lines == ["line"]
 
 
-def test_a_download_about_to_land_keeps_the_pass_in_full_though_the_disk_has_room(
-    conn, disk, monkeypatch
+@pytest.mark.parametrize(("size_gb", "in_full"), [(40, True), (30, False)])
+def test_a_download_keeps_the_pass_in_full_only_while_the_disk_lacks_room_for_it(
+    conn, disk, monkeypatch, size_gb, in_full
 ):
     _just_passed(monkeypatch)
     disk.base = 50 * GB
-    _incoming(monkeypatch, str(disk.root), Landing("Dune", 40 * GB, "d"))
+    _incoming(monkeypatch, str(disk.root), Landing("Dune", size_gb * GB, "d"))
     read, sessions = _sessions_read()
 
     _pass(conn, sessions=sessions, now=LATER)
 
-    assert read == ["sessions"]
+    assert (read == ["sessions"]) is in_full
+
+
+@pytest.mark.parametrize(("short_mb", "goes"), [(100, False), (400, True)])
+def test_a_download_a_little_short_of_room_costs_no_title(conn, disk, monkeypatch, short_mb, goes):
+    disk.base = 25 * GB - short_mb * 10**6
+    _incoming(monkeypatch, str(disk.root), Landing("Dune", 5 * GB, "d"))
+    film = _movie(conn, disk, "film", days_untouched=300)
+
+    _pass(conn)
+
+    assert os.path.exists(film) is not goes
 
 
 def test_a_notice_is_cleared_by_the_first_pass_that_finds_room_on_the_disk(conn, disk, monkeypatch):

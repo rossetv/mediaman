@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 import mediaman
-from mediaman.domain.engine import config_store, given_up_mail
+from mediaman.domain.engine import config_store, given_up_mail, state
 from mediaman.domain.engine.api import EngineUnavailable, GrabRefused, TitleKey, UnknownTitle
 from mediaman.domain.engine.clients.base import DownloadClientError, DownloadJob, JobStatus
 from mediaman.domain.engine.decide import search_state
@@ -40,7 +40,13 @@ FILM = "Example.Film.2014.1080p.BluRay.x264-GRP"
 URL = "http://nzbget.example.invalid"
 MOVED = "http://moved.example.invalid"
 #: Threads a shadow engine may run: its ticker, its RSS poll and its searches.
-_SHADOW_THREADS = ("engine-ticker", "engine-rss", "engine-search", "indexer-search")
+_SHADOW_THREADS = (
+    "engine-ticker",
+    "engine-rss",
+    "engine-search",
+    "engine-test-leftovers",
+    "indexer-search",
+)
 
 
 def _item(name: str, indexer_id: int, **ids) -> NewznabItem:
@@ -282,6 +288,36 @@ def test_a_client_saved_after_the_start_gets_the_next_grab_without_a_restart(
     assert "add_nzb" not in world.client.calls
 
 
+def test_what_a_killed_copy_left_is_gone_before_anything_is_copied(
+    conn, monkeypatch, tmp_path, stopped
+):
+    world = World(conn, monkeypatch, tmp_path, "on")
+    stopped(world)
+    part = world.root / "Existing Film (2010)" / ".mediaman-part-abcd1234"
+    part.write_bytes(b"x")
+    film = conn.execute("SELECT id FROM engine_movies WHERE tmdb_id = 902").fetchone()[0]
+    grab = state.begin_grab(
+        conn, tracking_id="t", kind="movie", title_id=film, movie_id=film, release_title="r",
+        origin="press", now=ISO,
+    )  # fmt: skip
+    conn.execute("UPDATE engine_grabs SET state = 'cancelled' WHERE id = ?", (grab,))
+    conn.execute(
+        "INSERT INTO engine_import_steps (grab_id, source_path, target_path, step, updated_at)"
+        " VALUES (?, '/gone/film.mkv', ?, 'failed', ?)",
+        (grab, str(part.with_name("film.mkv")), "2999-01-01T00:00:00+00:00"),
+    )
+    conn.commit()
+    there = []
+    start = runtime.ImportWorkers.start
+    monkeypatch.setattr(
+        runtime.ImportWorkers, "start", lambda self: (there.append(part.exists()), start(self))
+    )
+
+    assert world.runtime.start() is not None
+
+    assert there == [False]
+
+
 def test_a_download_on_its_way_is_followed_to_the_clients_new_address(
     conn, monkeypatch, tmp_path, stopped
 ):
@@ -443,6 +479,37 @@ def test_a_tmdb_token_saved_after_the_start_is_used_for_the_next_title_added(
     with pytest.raises(EngineUnavailable, match="no TMDB key"):
         engine.add_title(TitleKey("movie", 5555))
     assert len(asked) == 2, "a cleared token is not used again"
+
+
+@pytest.mark.parametrize("mode", ["shadow", "on"])
+def test_the_start_clears_what_an_engine_test_left_and_only_on_asks_the_client(
+    conn, monkeypatch, tmp_path, stopped, mode
+):
+    world = World(conn, monkeypatch, tmp_path, mode)
+    stopped(world)
+    left = DownloadJob(
+        client_id="5",
+        tracking_id="mm-test-old",
+        name="old",
+        status=JobStatus.FAILED,
+        category="mm-test",
+        total_bytes=1,
+        remaining_bytes=0,
+        in_history=True,
+    )
+    removed: list[DownloadJob] = []
+    world.client.history = lambda: [] if removed else [left]
+    world.client.remove = removed.append
+    folder = tmp_path / "engine-test-old"
+    folder.mkdir()
+
+    world.runtime.start()
+
+    world.wait_for(lambda: not folder.exists())
+    if mode == "on":
+        world.wait_for(lambda: removed == [left])
+    else:
+        assert removed == []
 
 
 def test_a_stop_during_the_start_returns_at_once_and_the_start_then_starts_nothing(
@@ -612,6 +679,7 @@ class Stuck:
 
 class Imports:
     import_job = block
+    def is_look_over(self, _tracking): return False
     def root_for(self, _tracking): return None
     def unfinished(self): return []
 

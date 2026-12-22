@@ -1,6 +1,6 @@
 /* Watch page: the row of what the person asked to download and has not watched,
  * under the lead: what came this week, then what came before it, with what is still on its way
- * told in one line at its head, which opens Downloading. It loads
+ * told in one line at its head, which opens Downloads. It loads
  * after the page, follows what is watched, asked for or arrives while the page
  * is open, and is not there when it has nothing to show. What stands in
  * Continue watching is not repeated in it.
@@ -63,6 +63,8 @@
 
   /* [what it says, its icon or null for a dot] */
   function says(item) {
+    // Only some episodes are coming: how many are here says more than when they came.
+    if (item.ready_note) return [item.ready_note, 'i-play'];
     var days = daysHere(item);
     if (days !== null) return ['Arrived ' + (days === 0 ? 'today' : days === 1 ? 'yesterday' : days + ' days ago'), null];
     return [item.started ? 'Started' : 'Ready to watch', 'i-play'];
@@ -174,7 +176,7 @@
       var warn = stuck ? stuck + (stuck === 1 ? ' needs' : ' need') + ' attention' : '';
       if (warn) way.appendChild(el('span', 'asked-way__warn', warn));
       way.classList.toggle('is-stuck', !!stuck);
-      way.setAttribute('aria-label', said + (warn ? ', ' + warn : '') + ', see Downloading');
+      way.setAttribute('aria-label', said + (warn ? ', ' + warn : '') + ', see Downloads');
     }
     section.classList.toggle('is-only-coming', !ready.length);
   }

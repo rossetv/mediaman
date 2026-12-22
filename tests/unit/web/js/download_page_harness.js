@@ -188,6 +188,14 @@ const SCENARIOS = {
     const second = await press(p);
     return { first, failed, second, done: seen(p), to: p.postedTo, polls: p.asked };
   },
+  async paused() {
+    const p = page();
+    p.start();
+    p.payload = { state: 'searching' };
+    await press(p);
+    await p.poll({ state: 'paused', progress: 34 });
+    return seen(p);
+  },
   // A download somebody stops while the page follows it.
   async stopped() {
     const p = page();

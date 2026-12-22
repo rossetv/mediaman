@@ -40,7 +40,7 @@ def test_what_she_asked_for_is_there_and_what_is_on_its_way_is_named(
 
         assert "Quiet Engines" in row["titles"]
         assert row["way"] == "2 on their way: Marrow, Tallow Hill"
-        assert row["label"] == "2 on their way, see Downloading"
+        assert row["label"] == "2 on their way, see Downloads"
         assert row["opens"] is True
     finally:
         capture.close(page)

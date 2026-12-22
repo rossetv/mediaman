@@ -576,7 +576,7 @@ def test_a_release_too_big_for_the_free_space_on_its_disk_is_not_taken(world, mo
     runner = world.runner(world.slots(_Indexer(PACK)), grabber, **FAST)
     world.queue()
 
-    assert runner.run_next() == "none_taken"
+    assert runner.run_next() == "no_space"
     assert grabber.calls == []
 
 
@@ -779,6 +779,13 @@ def test_looking_raises_unavailable_while_the_engine_is_off(world, monkeypatch):
 
 def test_an_evicted_season_can_be_downloaded_again_when_a_release_is_offered(world):
     wanted.mark_evicted(world.conn, "series", world.series, 1, ISO)
+    runner = world.runner(world.slots(_Indexer(PACK)), _Grabber(), **FAST)
+
+    assert runner.can_redownload(TitleKey("tv", 901), 1) is True
+
+
+def test_a_season_can_be_downloaded_again_however_full_its_disk_is(world, monkeypatch):
+    monkeypatch.setattr(runner_module, "free_bytes_for", lambda conn, unit: 0)
     runner = world.runner(world.slots(_Indexer(PACK)), _Grabber(), **FAST)
 
     assert runner.can_redownload(TitleKey("tv", 901), 1) is True
@@ -1437,3 +1444,56 @@ def test_an_upgrade_waits_for_a_held_pack_that_may_be_the_only_way(
     runner.run_next()
 
     assert sorted(_sent(client)) == sorted(sent)
+
+
+def test_a_copy_check_leaves_the_last_fifth_of_the_daily_queries_for_presses(world):
+    indexer = _Indexer(PACK)
+    slots = world.slots(indexer, daily_query_limit=10)
+    for _ in range(8):
+        world.status.record_query(indexer.id)
+    runner = world.runner(slots, _Grabber(), **FAST)
+
+    with pytest.raises(EngineUnavailable):
+        runner.can_redownload(TitleKey("tv", 901), 1)
+    assert indexer.asked == []
+    assert runner.search_releases(TitleKey("tv", 901), 1)
+
+
+@pytest.mark.parametrize(("origin", "asked"), [("press", True), ("backlog", False)])
+def test_a_copy_check_may_use_the_whole_limit_while_a_person_waits_for_a_download(
+    world, origin, asked
+):
+    indexer = _Indexer(PACK)
+    slots = world.slots(indexer, daily_query_limit=10)
+    for _ in range(8):
+        world.status.record_query(indexer.id)
+    state.begin_grab(
+        world.conn, tracking_id="track-1", kind="tv", title_id=world.series,
+        release_title=E01, origin=origin, now=ISO, episode_ids=world.episodes[:1],
+    )  # fmt: skip
+    runner = world.runner(slots, _Grabber(), **FAST)
+
+    if asked:
+        assert runner.can_redownload(TitleKey("tv", 901), 1) is True
+    else:
+        with pytest.raises(EngineUnavailable):
+            runner.can_redownload(TitleKey("tv", 901), 1)
+        assert indexer.asked == []
+
+
+def test_a_used_up_daily_limit_is_said_to_the_admin_and_to_whoever_pressed(world):
+    indexer = _Indexer(PACK)
+    slots = world.slots(indexer, daily_query_limit=10)
+    runner = world.runner(slots, _Grabber(), **FAST)
+    assert runner.problems() == []
+    for _ in range(10):
+        world.status.record_query(indexer.id)
+
+    (problem,) = runner.problems()
+    assert "Indexer 0" in problem and "daily limit" in problem and "midnight UTC" in problem
+    job = world.queue("press")
+    assert runner.run_next() == "daily_limit"
+    assert world.job(job)["outcome"] == "daily_limit"
+    with pytest.raises(EngineUnavailable, match="daily limit"):
+        runner.search_releases(TitleKey("tv", 901), 1)
+    assert indexer.asked == []

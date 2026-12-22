@@ -27,19 +27,21 @@ media safe:
 A new file that replaces several old ones carries the first on its step and lists the
 others on steps of their own that only delete, written with it, which never get ahead
 of the new file's step. A fault of ours holds the grab and tells the admin; a release with
-nothing to import fails it, which blocklists it and grabs the next one (engine.failures).
+nothing to import fails it, which blocklists it and grabs the next one (engine.failures). One
+that fails and leaves a video nobody could place is then held, so that a person sees it.
 """
 
 from __future__ import annotations
 
 import contextlib
 import dataclasses
+import functools
 import json
 import logging
 import os
 import posixpath
 import sqlite3
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -50,19 +52,34 @@ from typing import Any
 from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.clients.base import DownloadClient, DownloadJob, JobStatus
 from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.decide.profiles import file_quality
 from mediaman.domain.engine.failures import NO_VIDEO, NOT_A_VIDEO, UNREAD_RUNTIME
 from mediaman.domain.engine.importing import cleanup, disks, naming
-from mediaman.domain.engine.importing.sample import RuntimeReader, read_runtime
+from mediaman.domain.engine.importing.sample import (
+    NotAVideo,
+    RuntimeReader,
+    SampleResult,
+    read_runtime,
+)
 from mediaman.domain.engine.importing.select import (
+    AGREES,
+    SMALL_BYTES,
+    Elsewhere,
     GrabMatch,
     JobTooLarge,
     Left,
     Reason,
     UnsafeJobPath,
     VideoFile,
+    Videos,
     archive_bytes,
     find_grab,
+    has_program,
+    part_numbers,
+    same_name,
+    same_size,
     select_files,
+    unplaceable_files,
     video_files,
 )
 from mediaman.domain.engine.importing.transfer import (
@@ -74,7 +91,7 @@ from mediaman.domain.engine.importing.transfer import (
 )
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.release.parsed import ParsedRelease, parse_release
-from mediaman.domain.engine.release.quality import UNKNOWN
+from mediaman.domain.engine.release.quality import UNKNOWN, Kind, Revision, rank
 from mediaman.domain.library.scanner._sync_library import mark_replaced
 from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
 from mediaman.platform.storage import (
@@ -84,6 +101,7 @@ from mediaman.platform.storage import (
     unavailable_folder,
 )
 from mediaman.platform.storage.deletion import _SIDECAR_EXTENSIONS, _extension, _is_sidecar
+from mediaman.shared.format import format_bytes
 from mediaman.shared.time import now_iso
 
 logger = logging.getLogger(__name__)
@@ -100,6 +118,31 @@ SWEEP_DAYS = 14
 NOT_UNPACKED = "NZBGet did not unpack this download"
 #: How the reason starts of a grab held because its download's folder could not be read.
 CANNOT_READ = "the download cannot be read"
+#: How the reason starts of a failed download held so a person sees the video in its folder.
+NOT_PLACED = "mediaman couldn’t place the video in this download"
+
+
+def is_not_placed(grab_state: str, last_error: str | None) -> bool:
+    """Whether a grab is a failed download held only so a person sees the video it keeps:
+    nothing of it is still to be downloaded or copied."""
+    return grab_state == "held" and str(last_error).startswith(NOT_PLACED)
+
+
+#: ``is_not_placed`` of a row of ``engine_grabs`` named g.
+KEPT_SQL = f"(g.state = 'held' AND COALESCE(g.last_error, '') LIKE '{NOT_PLACED}%')"
+
+
+def not_placed_reason(video_bytes: int, detail: str = "") -> str:
+    """*detail* says why, as "it runs 50 of 100 minutes"."""
+    return f"{NOT_PLACED} ({format_bytes(video_bytes)})" + (f": {detail}" if detail else "")
+
+
+def why_kept(flagged: Sequence[Left]) -> tuple[int, str]:
+    """The bytes of the files of *flagged* that keep a download's folder, and what is said of
+    the largest of them there is something to say of."""
+    kept = sorted((f for f in flagged if f.reason not in GOES), key=lambda f: -f.file.size)
+    return sum(f.file.size for f in kept), next((f.detail for f in kept if f.detail), "")
+
 
 _GRAB_QUALITY = (
     "quality_source",
@@ -112,9 +155,20 @@ _GRAB_QUALITY = (
 # Files nobody misses once their release has failed.
 _WORTHLESS = frozenset({Reason.NOT_A_VIDEO, Reason.SAMPLE, Reason.EXTRA})
 # The most a readable file beside a bad main file ten times its size may be, to be an extra.
-_SMALL_BYTES = 500 * 1024 * 1024
+_EXTRA_BYTES = 500 * 1024 * 1024
+#: What may go with a download's folder: files that are no video, samples, extras, and copies of
+#: what the library has.
+GOES = _WORTHLESS | {Reason.DUPLICATE}
+#: The key in engine_meta of the download folders kept for a video.
+KEPT_FOLDERS = "kept_download_folders"
 # Files that say nothing against the release while another's runtime is not known.
-_UNREAD = _WORTHLESS | {Reason.UNKNOWN_RUNTIME, Reason.NOT_MAIN}
+_UNREAD = _WORTHLESS | {
+    Reason.UNKNOWN_RUNTIME,
+    Reason.NOT_MAIN,
+    Reason.DUPLICATE,
+    Reason.PART,
+    Reason.DISC,
+}
 _OPEN = ("planned", "transferring", "verified", "recorded", "old_removed")
 _RECORDED = frozenset({"recorded", "old_removed", "done"})
 
@@ -138,6 +192,19 @@ class Result(StrEnum):
     COPYING = "copying"
 
 
+class Folder(StrEnum):
+    """What looking through a download's folder said of it."""
+
+    #: Nobody has looked yet.
+    UNSEEN = "unseen"
+    #: It cannot be told now: the library is not mounted, or the folder cannot be read.
+    UNJUDGED = "unjudged"
+    #: It holds something no proof covers.
+    KEPT = "kept"
+    #: Every video in it is proved to be in the library, or worthless.
+    MAY_GO = "may_go"
+
+
 @dataclass(frozen=True)
 class ImportResult:
     result: Result
@@ -151,24 +218,26 @@ class ImportResult:
     #: where the old file at the target goes just before the copy takes its name, or None.
     copies: tuple[tuple[int, str, str, str | None], ...] = ()
 
+    folder: Folder = Folder.UNSEEN
+
     @property
     def folder_removable(self) -> bool:
-        """Whether the job's folder and history entry may go: every file is recorded, or the
-        release failed, and no file was left for a person to look at."""
-        if self.result is Result.FAILED:
-            return _worthless(self.flagged)
-        return self.result is Result.IMPORTED and all(
-            left.reason is Reason.NOT_A_VIDEO for left in self.flagged
-        )
+        """Whether the job's folder and history entry may go."""
+        return self.folder is Folder.MAY_GO
+
+
+def _small_beside(bad: Sequence[int]) -> float:
+    """The size under which a video beside main files that are no video, of the sizes *bad*, is
+    only an extra of theirs."""
+    return min(max(bad, default=0) / 10, _EXTRA_BYTES)
 
 
 def _worthless(flagged: Sequence[Left]) -> bool:
-    """Whether nobody misses these files once their release has failed: files that are no
-    video, samples, extras, and what is small beside a bad main file."""
-    bad = max((f.file.size for f in flagged if f.reason is Reason.NOT_A_VIDEO), default=0)
-    small = min(bad / 10, _SMALL_BYTES)
+    """Whether what a selection left says the release holds no video of its title."""
+    small = _small_beside([f.file.size for f in flagged if f.reason is Reason.NOT_A_VIDEO])
     return all(
-        f.reason in _WORTHLESS or (f.reason is Reason.NOT_MAIN and f.file.size < small)
+        f.reason in _WORTHLESS
+        or (f.reason in (Reason.NOT_MAIN, Reason.PART) and f.file.size < small)
         for f in flagged
     )
 
@@ -267,9 +336,32 @@ def aside_path(target: str) -> str:
     return posixpath.join(posixpath.dirname(target), f"{ASIDE_PREFIX}{digest}")
 
 
+def kept_folders(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
+    """The download folders kept for a video, as KEPT_FOLDERS has them, by where they are."""
+    row = conn.execute("SELECT value FROM engine_meta WHERE key = ?", (KEPT_FOLDERS,)).fetchone()
+    try:
+        found = json.loads(row[0]) if row is not None else {}
+    except ValueError:
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def folder_owners(conn: sqlite3.Connection, *, but: str | None = None) -> list[cleanup.Grabbed]:
+    """Who may have files in a folder of the client's, besides its jobs (cleanup.sharer_of):
+    unfinished_titles, and the finished downloads whose folder is kept for a video. A new
+    download of the same name lands in that folder, and must not take it along."""
+    return unfinished_titles(conn, but=but) + [
+        cleanup.Grabbed(posixpath.basename(folder), tracking, "held")
+        for folder, kept in kept_folders(conn).items()
+        if os.path.isdir(folder)
+        for tracking in kept.get("by", [""])
+        if tracking != but
+    ]
+
+
 def unfinished_titles(conn: sqlite3.Connection, *, but: str | None = None) -> list[cleanup.Grabbed]:
     """The grabs not finished yet, *but* the one with that tracking id: the folder named as
-    one's release may hold its files (cleanup.sharer_of)."""
+    one's release may hold its files."""
     rows = conn.execute(
         "SELECT release_title, tracking_id, state FROM engine_grabs"
         " WHERE state NOT IN ('imported', 'failed', 'cancelled') AND tracking_id IS NOT ?",
@@ -314,9 +406,7 @@ def stop_for_eviction(
         else:
             cancelled.append(row["tracking_id"])
     if client is not None:
-        removed = cleanup.remove_jobs(
-            client, cancelled, mapper=mapper, titles=unfinished_titles(conn)
-        )
+        removed = cleanup.remove_jobs(client, cancelled, mapper=mapper, titles=folder_owners(conn))
         for tracking, done in removed.items():
             if done.outcome not in (cleanup.Outcome.REMOVED, cleanup.Outcome.ALREADY_GONE):
                 logger.warning(
@@ -335,23 +425,17 @@ class Importer:
         *,
         request_scan: Callable[[str], Any] | None = None,
         clock: Callable[[], str] = now_iso,
-        runtime_min: int | None = None,
-        runtime_for: Callable[[sqlite3.Connection, GrabMatch], int | None] | None = None,
         next_release: failures.NextRelease | None = None,
         read: RuntimeReader = read_runtime,
         move: Move = transfer,
         delete: Delete = delete_tracked_files,
     ) -> None:
-        """*runtime_for* gives the minutes of the grab's title (an episode's, for a show), for
-        the sample check, or None when not known; without it every import uses *runtime_min*.
-        *next_release* grabs the next release for a season or movie whose release turned out
+        """*next_release* grabs the next release for a season or movie whose release turned out
         bad; without it a retry search is queued."""
         self._connect = connect
-        self._runtime_for = runtime_for
         self._next_release = next_release
         self._request_scan = request_scan
         self._clock = clock
-        self._runtime_min = runtime_min
         self._read = read
         self._move = move
         self._delete = delete
@@ -361,27 +445,41 @@ class Importer:
 
     # --- entry points -------------------------------------------------------
 
+    def is_look_over(self, tracking_id: str) -> bool:
+        """Whether handing this grab over only looks through a finished download's folder."""
+        conn = self._connect()
+        row = conn.execute(
+            "SELECT id, state FROM engine_grabs WHERE tracking_id = ?", (tracking_id,)
+        ).fetchone()
+        return (
+            row is not None
+            and row["state"] in ("imported", "failed")
+            and not any(s["step"] in _OPEN for s in _steps(conn, row["id"]))
+        )
+
     def import_job(self, job: DownloadJob, local_path: str) -> ImportResult:
         """Import the finished *job*, whose files are at *local_path* (mapped already).
 
         Handing the same job over again resumes its import rather than starting another,
         and so does handing over a grab imported or cancelled with a step still open (an
         old file whose delete waited): its files are not read again. A grab imported already
-        only has its folder looked at, for what was left for a person.
+        only has its folder looked at, for what was left for a person, and so does a failed one.
         """
         conn = self._connect()
         grab = find_grab(conn, job)
         if grab is None:
             return ImportResult(Result.NOT_OURS)
         open_steps = any(s["step"] in _OPEN for s in _steps(conn, grab.grab_id))
+        done = ImportResult(Result.IMPORTED, grab.grab_id)
         if grab.state in ("imported", "cancelled") and open_steps:
-            finished = self._finish(conn, grab, ())
-            if finished.result is not Result.IMPORTED or not local_path:
-                return finished
-            left = self._left_over(conn, grab, local_path)
-            return dataclasses.replace(finished, flagged=left.flagged) if left.flagged else finished
-        if grab.state == "imported":
-            return self._left_over(conn, grab, local_path)
+            done = self._finish(conn, grab, ())
+            return self._look_through(conn, grab, done, local_path, unpacked=job.unpacked)
+        if grab.state in ("imported", "failed") and not open_steps:
+            if grab.state == "failed":
+                done = ImportResult(Result.FAILED, grab.grab_id)
+            done = self._look_through(conn, grab, done, local_path, unpacked=job.unpacked)
+            self._hold_kept(conn, done)
+            return done
         if grab.state not in ("completed", "held", "importing"):
             return ImportResult(Result.NOT_READY, grab.grab_id, f"the grab is {grab.state}")
         if grab.state != "importing":
@@ -393,6 +491,9 @@ class Importer:
         except _Stop as stop:
             return self._stopped(conn, grab.grab_id, str(stop))
         except _NothingToImport as nothing:
+            failed = ImportResult(Result.FAILED, grab.grab_id, str(nothing), nothing.flagged)
+            # Before the next release is grabbed, which may land in a folder of the same name.
+            failed = self._look_through(conn, grab, failed, local_path, unpacked=job.unpacked)
             failures.release_failed(
                 conn,
                 grab.grab_id,
@@ -400,31 +501,119 @@ class Importer:
                 now=self._clock(),
                 next_release=self._next_release,
             )
-            return ImportResult(Result.FAILED, grab.grab_id, str(nothing), nothing.flagged)
-        return self._finish(conn, grab, flagged)
+            # The next release is on its way; the video this one left is a person's to judge.
+            self._hold_kept(conn, failed)
+            return failed
+        done = self._finish(conn, grab, flagged)
+        return self._look_through(conn, grab, done, local_path, unpacked=job.unpacked)
 
-    def _left_over(
-        self, conn: sqlite3.Connection, grab: GrabMatch, local_path: str
+    def _hold_kept(self, conn: sqlite3.Connection, done: ImportResult) -> None:
+        """Hold a failed grab whose folder stays for a video, so that a person sees it."""
+        if done.result is Result.FAILED and done.folder is Folder.KEPT and done.grab_id is not None:
+            reason = not_placed_reason(*why_kept(done.flagged))
+            state.hold_failed_grab(conn, done.grab_id, self._clock(), error=reason)
+
+    def _look_through(
+        self,
+        conn: sqlite3.Connection,
+        grab: GrabMatch,
+        done: ImportResult,
+        local_path: str,
+        *,
+        unpacked: bool,
     ) -> ImportResult:
-        """An imported grab: the files of its download no step took that a person should
-        look at, so its folder is kept for them. Nothing is planned or moved."""
-        if not local_path:
+        """*done*, an import that is over, with whether the download's folder may go. Every
+        removal of a finished download that nobody dropped rests on this one look, at what is
+        in the folder now."""
+        if done.result not in (Result.IMPORTED, Result.FAILED) or not local_path:
             # Handed over without its job (Path("") would read the working folder).
-            return ImportResult(Result.IMPORTED, grab.grab_id)
-        taken = {r["source_path"] for r in _steps(conn, grab.grab_id)}
+            return done
         try:
-            files = [f for f in video_files(Path(local_path)) if str(f.path) not in taken]
-        except FileNotFoundError:
-            files = []
+            left = self._left_in(conn, grab, Path(local_path), done.flagged, unpacked=unpacked)
+        except _Unjudged as exc:
+            logger.info("the folder of %s stays for now: %s", grab.release_title, exc)
+            return dataclasses.replace(done, folder=Folder.UNJUDGED)
+        folder = Folder.MAY_GO if all(f.reason in GOES for f in left) else Folder.KEPT
+        return dataclasses.replace(done, folder=folder, flagged=tuple(left))
+
+    def _left_in(
+        self,
+        conn: sqlite3.Connection,
+        grab: GrabMatch,
+        folder: Path,
+        flagged: Sequence[Left],
+        *,
+        unpacked: bool,
+    ) -> list[Left]:
+        """Each file in *folder* that may hold a video, with what lets it go (GOES), or else
+        with why the import left it, by *flagged*. A file goes only by proof: it is no video,
+        too short to be what the grab is for, far smaller than the main video and named as a
+        sample or an extra (Videos.aside) or beside a main file that is bad, or in the library.
+        Raises _Unjudged when that cannot be told now."""
+        title = _title(conn, grab)
+        if title is not None and not _mounted(title.root):
+            raise _Unjudged("the library is not mounted")
+        steps = [s for s in _steps(conn, grab.grab_id) if s["target_path"] is not None]
+        taken = {s["source_path"]: s["target_path"] for s in steps if s["step"] in _RECORDED}
+        try:
+            # A file copied from here is done with while its copy is there.
+            videos = [f for f in video_files(folder) if not _copied(taken.get(str(f.path)), f.size)]
+            stays = [Left(f, Reason.DISC) for f in unplaceable_files(folder)]
+            packed = archive_bytes(folder)
         except (JobTooLarge, UnsafeJobPath, OSError) as exc:
-            return ImportResult(Result.NOT_READY, grab.grab_id, f"{CANNOT_READ}: {exc}")
-        selection = select_files(
-            files, grab, runtime_min=self._runtime(conn, grab), read=self._read
+            if isinstance(exc, FileNotFoundError) and not os.path.lexists(folder):
+                return []
+            raise _Unjudged(f"{CANNOT_READ}: {exc}") from None
+        # What the import took is still what a sample or an extra is small beside.
+        imported = [
+            VideoFile(Path(src), os.path.relpath(src, folder), size)
+            for src, target in taken.items()
+            if (size := _size(target)) is not None
+        ]
+        # Archives left in an unpacked download may only be what its videos came out of.
+        beside = [*videos, *imported]
+        if packed >= SMALL_BYTES and not (unpacked and packed <= 2 * sum(f.size for f in beside)):
+            detail = "it holds archives that were not unpacked"
+            stays.append(Left(VideoFile(folder, "", packed), Reason.PACKED, detail))
+        # An imported file is read where it is now.
+        moved = {f.path: Path(taken[str(f.path)]) for f in imported}
+        for file in videos:
+            moved.pop(file.path, None)
+        look = Videos(
+            beside,
+            grab,
+            lambda path: self._read(moved.get(path, path)),
+            self._elsewhere(conn, grab),
         )
-        skipped = (Reason.SAMPLE, Reason.EXTRA)
-        flagged = [f for f in selection.flagged if f.reason not in skipped]
-        flagged += [Left(c.file, Reason.NOT_MAIN) for c in selection.chosen]
-        return ImportResult(Result.IMPORTED, grab.grab_id, flagged=tuple(flagged))
+        bad = [f.size for f in videos if look.unread(f) is Reason.NOT_A_VIDEO]
+        small = 0.0 if taken else _small_beside(bad)
+        covered = _coverage(conn, grab, imported, look)
+        why = {f.file.path: f for f in flagged if f.reason not in GOES}
+
+        def goes(file: VideoFile) -> Reason | None:
+            if aside := look.aside(file):
+                return aside
+            seen, claim = look.check(file), look.claim(file)
+            if seen is SampleResult.NOT_A_VIDEO:
+                return Reason.NOT_A_VIDEO
+            # One that names an episode the grab is not for may be a short episode.
+            if seen is SampleResult.SAMPLE and claim is not Reason.NOT_IN_GRAB:
+                return Reason.SAMPLE
+            if seen is not SampleResult.INDETERMINATE:
+                if file.size < small and claim is None and not look.whole(file):
+                    return Reason.EXTRA
+                if covered(file):
+                    return Reason.DUPLICATE
+            return None
+
+        def judge(file: VideoFile) -> Left:
+            if reason := goes(file):
+                return Left(file, reason)
+            if short := look.short(file):
+                return Left(file, Reason.PART, short)
+            return why.get(file.path, Left(file, Reason.NOT_MAIN))
+
+        return [judge(f) for f in videos] + stays
 
     def resume(self, grab_id: int, copied: Mapping[int, Outcome] | None = None) -> ImportResult:
         """Carry on the unfinished steps of a grab's import, as after a crash. *copied*
@@ -462,6 +651,34 @@ class Importer:
         )
         return [(int(r[0]), str(r[1])) for r in rows]
 
+    def _recent(self) -> tuple[str, tuple[str, ...]]:
+        """The SQL condition, and what is bound to it, of the steps open or lately moved."""
+        since = datetime.fromisoformat(self._clock()) - timedelta(days=SWEEP_DAYS)
+        marks = ", ".join("?" for _ in _OPEN)
+        return f"(step IN ({marks}) OR updated_at >= ?)", (*_OPEN, since.isoformat())
+
+    def sweep_copies(self, older_than: float | None = None) -> None:
+        """Remove the copy temp files a crash left, those *older_than* so many seconds or, before
+        any copy can run, all of them: until then they take the room their copy needs again."""
+        now = datetime.fromisoformat(self._clock()).timestamp()
+        recent, bound = self._recent()
+        targets = (
+            self._connect()
+            .execute(
+                "SELECT DISTINCT target_path FROM engine_import_steps"
+                f" WHERE target_path IS NOT NULL AND {recent}",
+                bound,
+            )
+            .fetchall()
+        )
+        for folder in sorted({posixpath.dirname(r[0]) for r in targets}):
+            try:
+                cleanup.sweep_temp(folder, now, older_than)
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                logger.warning("temp files in %s not swept: %s", folder, exc)
+
     def sweep_leftovers(self) -> None:
         """Tidy what a crash left in the folders of imports still open or whose last step is
         under SWEEP_DAYS old: copy temp files older than cleanup.MIN_TEMP_AGE, and old files
@@ -470,22 +687,8 @@ class Importer:
         deleted otherwise. So is an old file a stopped import of a title evicted meanwhile
         left at its own name, when the stop could not delete it."""
         conn = self._connect()
-        clock = datetime.fromisoformat(self._clock())
-        now = clock.timestamp()
-        recent = "(step IN ({}) OR updated_at >= ?)".format(", ".join("?" for _ in _OPEN))
-        bound = (*_OPEN, (clock - timedelta(days=SWEEP_DAYS)).isoformat())
-        targets = conn.execute(
-            "SELECT DISTINCT target_path FROM engine_import_steps"
-            f" WHERE target_path IS NOT NULL AND {recent}",
-            bound,
-        ).fetchall()
-        for folder in sorted({posixpath.dirname(r[0]) for r in targets}):
-            try:
-                cleanup.sweep_temp(folder, now, cleanup.MIN_TEMP_AGE)
-            except FileNotFoundError:
-                continue
-            except OSError as exc:
-                logger.warning("temp files in %s not swept: %s", folder, exc)
+        self.sweep_copies(cleanup.MIN_TEMP_AGE)
+        recent, bound = self._recent()
         asides = conn.execute(
             f"SELECT DISTINCT temp_path FROM engine_import_steps WHERE temp_path IS NOT NULL AND {recent}",
             bound,
@@ -530,6 +733,83 @@ class Importer:
         except OSError as exc:
             logger.warning("could not put the old file %s back at %s: %s", aside, target, exc)
 
+    # --- how long the same thing runs elsewhere --------------------------------
+
+    def _elsewhere(self, conn: sqlite3.Connection, grab: GrabMatch) -> Elsewhere:
+        """How long what *grab* is for runs in the library, and in the downloads of other groups
+        kept because of their length. Those may be parts too, so they never speak against a longer
+        file in the library, nor where that one cannot be read."""
+        library = functools.cache(functools.partial(self._library_length, conn, grab))
+        kept = functools.cache(lambda: list(self._kept_short(conn, grab)))
+
+        def lengths(file: VideoFile, ids: tuple[int, ...]) -> Iterator[float]:
+            had = library(ids)
+            if had:
+                yield had
+            elif _old_files(conn, grab, ids):
+                return
+            groups = _groups(grab, file)
+            for other, held, length, by in kept():
+                # The same bytes are the same upload, whoever posted them.
+                apart = groups and by and groups.isdisjoint(by) and other.size != file.size
+                if held == ids and apart and length >= AGREES * (had or 0):
+                    yield length
+
+        return Elsewhere(library, lengths)
+
+    def _library_length(
+        self, conn: sqlite3.Connection, grab: GrabMatch, ids: tuple[int, ...]
+    ) -> float | None:
+        """How long the library's files of the episodes *ids*, or of the film, run together; None
+        when it has none, they cannot be read, or they hold other episodes too."""
+        files = _old_files(conn, grab, ids)
+        title = _title(conn, grab)
+        if files and title is not None and not _mounted(title.root):
+            raise _Hold(f"the root folder {title.root} is not mounted")
+        if grab.kind == "tv":
+            marks = ", ".join("?" for _ in files)
+            held = conn.execute(f"SELECT id FROM engine_episodes WHERE file_id IN ({marks})", files)
+            if {r[0] for r in held} != set(ids):
+                return None
+        total = 0.0
+        for file_id in files:
+            path = _file_path(conn, grab.kind, file_id)
+            try:
+                length = self._read(Path(path)) if path and _plain_file(path) else None
+            except NotAVideo:
+                length = None
+            if not length:
+                return None
+            total += length
+        return total or None
+
+    def _kept_short(
+        self, conn: sqlite3.Connection, grab: GrabMatch
+    ) -> Iterator[tuple[VideoFile, tuple[int, ...], float, frozenset[str]]]:
+        """Each video of *grab*'s title that another download's folder is kept for because of its
+        length, with the episodes it holds, how long it runs and who posted it."""
+        for folder, kept in kept_folders(conn).items():
+            for tracking in kept.get("by", ()):
+                other = find_grab(conn, _tracking(tracking))
+                if (
+                    other is None
+                    or other.grab_id == grab.grab_id
+                    or (other.kind, other.title_id) != (grab.kind, grab.title_id)
+                ):
+                    continue
+                taken = [s["source_path"] for s in _steps(conn, other.grab_id)
+                         if s["target_path"] and s["step"] in _RECORDED]  # fmt: skip
+                # What is left of a film or episode the download gave is not it.
+                had = list(_items(other, taken).values())
+                try:
+                    look = Videos(video_files(Path(folder)), other, self._read)
+                except (JobTooLarge, UnsafeJobPath, OSError):
+                    continue
+                for file in look.files:
+                    ids, length = look.episodes(file), look.length(file)
+                    if length and ids not in had and look.lone_short(file):
+                        yield file, ids, length, _groups(other, file)
+
     # --- planning -------------------------------------------------------------
 
     def _plan(
@@ -541,6 +821,7 @@ class Importer:
         planned = {r["source_path"] for r in live}
         try:
             files = video_files(Path(local_path))
+            discs = unplaceable_files(Path(local_path))
         except FileNotFoundError:
             if planned:
                 return ()
@@ -550,7 +831,7 @@ class Importer:
         except (JobTooLarge, OSError) as exc:
             raise _Hold(f"{CANNOT_READ}: {exc}") from None
         selection = select_files(
-            files, grab, runtime_min=self._runtime(conn, grab), read=self._read
+            files, grab, read=self._read, elsewhere=self._elsewhere(conn, grab)
         )
         # What a live step covers is not planned again: after a crash the folder holds only
         # what is left, and the smaller file left of a movie would pass for its main file.
@@ -573,12 +854,16 @@ class Importer:
         flagged = (
             *selection.flagged,
             *(Left(c.file, Reason.UNKNOWN_RUNTIME) for c in doubtful),
+            *(Left(f, Reason.DISC) for f in discs),
         )
         # Videos smaller than the archives beside them are samples or extras of what is in them.
-        if not (unpacked or planned) and archive_bytes(Path(local_path)) > sum(
-            f.size for f in files
-        ):
-            raise _Hold(NOT_UNPACKED)
+        # With no video at all, a program beside a pack too small to hold one is bait.
+        if not (unpacked or planned):
+            packed = archive_bytes(Path(local_path))
+            if packed > sum(f.size for f in (*files, *discs)) and (
+                files or discs or packed >= SMALL_BYTES or not has_program(Path(local_path))
+            ):
+                raise _Hold(NOT_UNPACKED)
         if not chosen:
             if planned:
                 left = (Reason.SAMPLE, Reason.EXTRA)
@@ -1059,11 +1344,6 @@ class Importer:
             Result.IMPORTED, grab_id, flagged=tuple(flagged), old_files_waiting=waiting
         )
 
-    def _runtime(self, conn: sqlite3.Connection, grab: GrabMatch) -> int | None:
-        if self._runtime_for is None:
-            return self._runtime_min
-        return self._runtime_for(conn, grab)
-
     def _held(self, conn: sqlite3.Connection, grab_id: int, detail: str) -> ImportResult:
         failures.hold(conn, grab_id, detail, now=self._clock())
         return ImportResult(Result.HELD, grab_id, detail)
@@ -1073,6 +1353,10 @@ class Importer:
         _move_grab(conn, grab_id, "held", now, detail)
         _move_grab(conn, grab_id, "cancelled", now, detail)
         return ImportResult(Result.STOPPED, grab_id, detail)
+
+
+class _Unjudged(Exception):
+    """What a download's folder holds cannot be told now."""
 
 
 class _NothingToImport(Exception):
@@ -1251,6 +1535,18 @@ def _plain_file(path: str) -> bool:
     return os.path.isfile(path) and not os.path.islink(path)
 
 
+def _size(path: str) -> int | None:
+    """The size of the plain file at *path*; None when there is none."""
+    try:
+        return os.path.getsize(path) if _plain_file(path) else None
+    except OSError:
+        return None
+
+
+def _copied(target: str | None, size: int) -> bool:
+    return target is not None and _size(target) == size
+
+
 def _same_file(src: str, target: str) -> bool:
     try:
         return _plain_file(target) and same_content(src, target)
@@ -1283,11 +1579,15 @@ def _title(conn: sqlite3.Connection, grab: GrabMatch) -> _Title | None:
 def _items(grab: GrabMatch, sources: Sequence[str]) -> dict[str, tuple[int, ...]]:
     """The episodes each planned file holds, told again from the file names alone, since a
     file already moved can no longer be read."""
-    if grab.kind != "tv" or not sources:
-        return {}
     files = [VideoFile(Path(s), posixpath.basename(s), 0) for s in sources]
-    chosen = select_files(files, grab, read=lambda _path: float("inf")).chosen
-    return {str(c.file.path): c.episode_ids for c in chosen}
+    videos = Videos(files, grab, lambda _path: None)
+    return {str(f.path): videos.episodes(f) for f in files}
+
+
+def _groups(grab: GrabMatch, file: VideoFile) -> frozenset[str]:
+    """The groups the release of *grab* and its *file* name."""
+    named = (_parsed(grab).release_group, _parsed_name(grab, file.path.name).release_group)
+    return frozenset(group.casefold() for group in named if group)
 
 
 def _old_files(
@@ -1373,8 +1673,61 @@ def _season_folder(conn: sqlite3.Connection, series_id: int, season: int) -> str
     return parts[0] if len(parts) == 2 else None
 
 
+def _coverage(
+    conn: sqlite3.Connection, grab: GrabMatch, imported: Sequence[VideoFile], look: Videos
+) -> Callable[[VideoFile], bool]:
+    """Whether the library has what a file of the grab's download holds: the name of one of the
+    *imported* files again at about its size, with what that was filed as still on disk in the
+    same quality or better."""
+    kind: Kind = "movie" if grab.kind == "movie" else "tv"
+    # The latest posting imported of each name.
+    names: dict[tuple[str, tuple[str, ...]], Revision] = {}
+    for one in imported:
+        key = (same_name(one), part_numbers(one))
+        revision = parse_release(one.path.name, kind).revision
+        names[key] = max(names.get(key, revision), revision)
+    quality = rank(kind, file_quality(_file_fields(conn, grab, 0))) or 0
+
+    def covered(file: VideoFile) -> bool:
+        taken = names.get((same_name(file), part_numbers(file)))
+        if taken is None:
+            return False
+        if kind == "movie":
+            held = _old_files(conn, grab, ())
+        else:
+            ids = look.episodes(file)
+            found = [store.get_episode(conn, i) for i in ids]
+            held = [e["file_id"] for e in found if e is not None and e["file_id"] is not None]
+            if len(held) != len(ids):
+                return False
+        # The file's own name may say it is better than the release it came in.
+        own = parse_release(file.path.name, kind)
+        needed = max(quality, rank(kind, own.quality) or 0)
+        for file_id in held:
+            current = _file_row(conn, grab.kind, file_id)
+            path = _file_path(conn, grab.kind, file_id)
+            size = None if path is None else _size(path)
+            if current is None or size is None or not same_size(file.size, size):
+                return False
+            from_this = current["imported_from_grab_id"] == grab.grab_id and needed == quality
+            revision = Revision(current["revision_real"], current["revision_version"])
+            if own.revision > (max(revision, taken) if from_this else revision):
+                return False
+            if not from_this and not (
+                needed and (rank(kind, file_quality(current)) or 0) >= needed
+            ):
+                return False
+        return bool(held)
+
+    return covered
+
+
 def _parsed(grab: GrabMatch) -> ParsedRelease:
-    return parse_release(grab.release_title, "movie" if grab.kind == "movie" else "tv")
+    return _parsed_name(grab, grab.release_title)
+
+
+def _parsed_name(grab: GrabMatch, name: str) -> ParsedRelease:
+    return parse_release(name, "movie" if grab.kind == "movie" else "tv")
 
 
 def _file_fields(conn: sqlite3.Connection, grab: GrabMatch, size: int) -> dict[str, Any]:
