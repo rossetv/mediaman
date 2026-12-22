@@ -4,31 +4,16 @@ import json
 import logging
 import re
 import sqlite3
-import threading
-import time
 from collections.abc import Mapping
-from typing import Any, cast
+from typing import cast
 
-import requests
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
-from mediaman.domain import arr_or_engine
-from mediaman.domain.acquisition import ArrError
-from mediaman.domain.acquisition._types import RadarrMovie, SonarrSeries
-from mediaman.domain.acquisition.build import build_radarr_from_db, build_sonarr_from_db
-from mediaman.domain.acquisition.state import (
-    ArrCaches,
-    RadarrCaches,
-    SonarrCaches,
-    build_radarr_cache,
-    build_sonarr_cache,
-    compute_download_state,
-    season_on_disk,
-)
 from mediaman.domain.downloads.notifications import has_unsent_notification, requested_tvdb_id
-from mediaman.domain.engine.api import Engine, EngineUnavailable, Kind, TitleStatus
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import EngineError, Kind, Title, TitleStatus
 from mediaman.domain.library import catalog as watch_catalog
 from mediaman.domain.library.metadata.item_enrichment import (
     enrich_redownload_item,
@@ -43,27 +28,16 @@ from mediaman.platform.crypto import (
     validate_download_token,
 )
 from mediaman.platform.db import get_db
-from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.rate_limit import RateLimiter, get_client_ip
 from mediaman.shared.settings_reader import get_string_setting
 from mediaman.shared.title_path import title_path
-from mediaman.shared.title_states import (
-    ACTION_DOWNLOADING,
-    ACTION_IN_LIBRARY,
-    ACTION_PARTIAL,
-    ACTION_QUEUED,
-)
+from mediaman.shared.title_states import ACTION_IN_LIBRARY, ACTION_QUEUED
 from mediaman.web.repository.download import (
     SuggestionEnrichment,
     fetch_suggestion_enrichment,
 )
-from mediaman.web.routes.download._cache_keys import _key_fingerprint
 from mediaman.web.routes.download._season import deleted_season, sonarr_media_id
-from mediaman.web.routes.download._tokens import (
-    add_went_unanswered,
-    is_token_used,
-    token_account,
-)
+from mediaman.web.routes.download._tokens import is_token_used, token_account
 from mediaman.web.routes.downloads_strip import library_of, library_title
 
 # YouTube video IDs are exactly 11 URL-safe base64 characters.
@@ -77,97 +51,9 @@ router = APIRouter()
 # Rate limiter for the public download GET endpoint.
 _DOWNLOAD_LIMITER_GET = RateLimiter(max_attempts=30, window_seconds=60)
 
-# Per-service Arr-state cache.
-#
-# Each GET /download/{token} would otherwise issue four outbound HTTP calls
-# (Radarr movies + queue, Sonarr series + queue) on every render. With
-# one valid public token, an attacker driving the rate limit (30 req/min)
-# would multiply that into 120 outbound requests/min/IP — effectively a
-# request amplifier against the operator's home Arr boxes. Cache the
-# per-service snapshot for a short window so a burst of confirm-page
-# loads collapses to one set of upstream calls.
-#
-# TTL is 30s: long enough to absorb a confirm-page burst, short enough
-# that a state change (admin adds a movie elsewhere) is reflected on the
-# next click without manual refresh. The cache is process-local so
-# multi-worker deploys re-fetch per worker — that is acceptable since
-# the limit is per-IP per-worker as well.
-
-_ARR_CACHE_TTL_SECONDS = 30.0
-# rationale: bounded to 20 entries (2 services × up to 10 deployment variants)
-# to prevent unbounded growth — while the keyspace is practically two entries
-# (radarr + sonarr for one deployment's secret key), multi-tenant and test
-# scenarios can accumulate keys; a hard cap is the safety net.
-_ARR_CACHE_MAX_ENTRIES = 20
-_ARR_CACHE_LOCK = threading.Lock()
-# Per-process Arr-state TTL cache; must be in-process state to survive
-# across requests in the same worker without an extra DB or network round-trip.
-# Two independently-typed dicts so each getter returns a precise subtype
-# without a cast or type suppression.
-_RADARR_CACHE: dict[str, tuple[float, RadarrCaches]] = {}
-_SONARR_CACHE: dict[str, tuple[float, SonarrCaches]] = {}
-# Counts drops, so a list fetched before a drop is not stored after it.
-_arr_cache_drops = 0
-
 
 def drop_arr_cache() -> None:
-    """Forget the Radarr and Sonarr lists: whatever asks an Arr for a title calls this, so the
-    emailed page does not offer again what is already on its way.
-    """
-    global _arr_cache_drops
-    with _ARR_CACHE_LOCK:
-        _arr_cache_drops += 1
-        _RADARR_CACHE.clear()
-        _SONARR_CACHE.clear()
-
-
-def _get_radarr_cache_cached(conn: sqlite3.Connection, secret_key: str) -> RadarrCaches:
-    """Return the Radarr cache dict from a process-wide TTL cache, re-checking under the write
-    lock so concurrent misses do not each fetch.
-    """
-    fp = _key_fingerprint(secret_key)
-    now = time.monotonic()
-    with _ARR_CACHE_LOCK:
-        hit = _RADARR_CACHE.get(fp)
-        if hit and now - hit[0] < _ARR_CACHE_TTL_SECONDS:
-            return hit[1]
-        drops = _arr_cache_drops
-    radarr_client = build_radarr_from_db(conn, secret_key)
-    cache = build_radarr_cache(radarr_client)
-    with _ARR_CACHE_LOCK:
-        # Double-check: another thread may have populated the cache while
-        # we were fetching.  Only write if the slot is still stale.
-        hit = _RADARR_CACHE.get(fp)
-        if drops == _arr_cache_drops and (not hit or now - hit[0] >= _ARR_CACHE_TTL_SECONDS):
-            if len(_RADARR_CACHE) >= _ARR_CACHE_MAX_ENTRIES:
-                _RADARR_CACHE.clear()
-            _RADARR_CACHE[fp] = (now, cache)
-    return cache
-
-
-def _get_sonarr_cache_cached(conn: sqlite3.Connection, secret_key: str) -> SonarrCaches:
-    fp = _key_fingerprint(secret_key)
-    now = time.monotonic()
-    with _ARR_CACHE_LOCK:
-        hit = _SONARR_CACHE.get(fp)
-        if hit and now - hit[0] < _ARR_CACHE_TTL_SECONDS:
-            return hit[1]
-        drops = _arr_cache_drops
-    sonarr_client = build_sonarr_from_db(conn, secret_key)
-    cache = build_sonarr_cache(sonarr_client)
-    with _ARR_CACHE_LOCK:
-        # Double-check: another thread may have populated the cache while
-        # we were fetching.  Only write if the slot is still stale.
-        hit = _SONARR_CACHE.get(fp)
-        if drops == _arr_cache_drops and (not hit or now - hit[0] >= _ARR_CACHE_TTL_SECONDS):
-            if len(_SONARR_CACHE) >= _ARR_CACHE_MAX_ENTRIES:
-                _SONARR_CACHE.clear()
-            _SONARR_CACHE[fp] = (now, cache)
-    return cache
-
-
-def _reset_arr_cache_for_tests() -> None:
-    drop_arr_cache()
+    """Does nothing: the page asks the engine for a title's state each time."""
 
 
 def validate_youtube_id(s: str | None) -> str | None:
@@ -345,135 +231,35 @@ def _own_pictures(
     ) or site_tmdb_image_url(poster, "w500", secret_key, base_url, expires_at=expires_at)
 
 
-def _season_state(series: SonarrSeries, season_number: int) -> str | None:
-    """Like compute_download_state for one season: None when Sonarr holds the series but is
-    not set to fetch the season.
-    """
-    for season in series.get("seasons") or []:
-        if season.get("seasonNumber") != season_number:
-            continue
-        if season_on_disk(season):
-            return ACTION_IN_LIBRARY
-        if series.get("monitored", True) and season.get("monitored"):
-            return ACTION_QUEUED
-    return None
-
-
-def _aired_missing(series: SonarrSeries) -> bool:
-    """Whether Sonarr reports an aired episode it wants and lacks; a show just added, whose
-    episodes it has yet to list, counts as lacking them.
-    """
-    reported = False
-    for season in series.get("seasons") or []:
-        stats: dict[str, Any] = {**(season.get("statistics") or {})}
-        if stats.get("episodeCount", 0) > stats.get("episodeFileCount", 0):
-            return True
-        reported = reported or any(
-            stats.get(k)
-            for k in ("episodeCount", "totalEpisodeCount", "previousAiring", "nextAiring")
-        )
-    return not reported
-
-
 def read_download_state(
-    conn: sqlite3.Connection,
-    secret_key: str,
-    mt: str,
-    *,
-    tmdb_id: int,
-    season_number: int | None,
-    tvdb_id: int | None,
-) -> tuple[str | None, RadarrMovie | SonarrSeries | None]:
-    """Name what the page shows for a title, or the one season asked for, with the entry the
-    Arr holds for it. Raises when the Arr cannot be read; while the engine is on, it answers,
-    and ``EngineUnavailable`` is raised when it cannot.
-    """
-    if (engine := arr_or_engine.engine_or_none()) is not None:
-        return _engine_state(engine, mt, tmdb_id, season_number, tvdb_id)
-    # Only build the cache for the matching service — the other
-    # half is dead work and doubles the outbound load otherwise.
-    # Use ``.get`` with empty defaults so a malformed upstream
-    # cache (e.g. a unit test that patches ``build_radarr_cache``
-    # to return ``{}``) doesn't crash the page render.
-    caches: ArrCaches = {
-        "radarr_movies": {},
-        "radarr_queue_tmdb_ids": set(),
-        "sonarr_series": {},
-        "sonarr_queue_tmdb_ids": set(),
-    }
-    if mt == "movie":
-        radarr_cache = _get_radarr_cache_cached(conn, secret_key)
-        caches["radarr_movies"] = radarr_cache.get("radarr_movies", {}) or {}
-        caches["radarr_queue_tmdb_ids"] = radarr_cache.get("radarr_queue_tmdb_ids") or set()
-        return _shown_state(mt, tmdb_id, caches), caches["radarr_movies"].get(tmdb_id)
-    sonarr_cache = _get_sonarr_cache_cached(conn, secret_key)
-    caches["sonarr_series"] = sonarr_cache.get("sonarr_series", {}) or {}
-    caches["sonarr_queue_tmdb_ids"] = sonarr_cache.get("sonarr_queue_tmdb_ids") or set()
-    series = caches["sonarr_series"].get(tmdb_id)
-    if series is None and tvdb_id:
-        # Sonarr knows a show by its TVDB id, and may have no TMDB id for it.
-        client = build_sonarr_from_db(conn, secret_key)
-        series = client.get_series_by_tvdb(tvdb_id) if client else None
-        if series is not None:
-            caches["sonarr_series"] = {**caches["sonarr_series"], tmdb_id: series}
-    if season_number is not None:
-        return (_season_state(series, season_number) if series else None), series
-    return _shown_state(mt, tmdb_id, caches), series
-
-
-def _engine_state(
-    engine: Engine, mt: str, tmdb_id: int, season_number: int | None, tvdb_id: int | None
-) -> tuple[str | None, RadarrMovie | SonarrSeries | None]:
-    """``read_download_state`` by the engine. The entry given back has only the title's name and
-    year, which is all the page and the "on its way" mail read of it here."""
+    mt: str, *, tmdb_id: int, season_number: int | None, tvdb_id: int | None
+) -> tuple[str | None, Title | None]:
+    """What the page shows for a title, or the one season asked for, and the title the engine
+    tracks for it. Raises ``EngineUnavailable`` while downloads are off or starting."""
+    engine = current.engine()
     kind: Kind = "movie" if mt == "movie" else "tv"
     title = engine.title_for(kind, tmdb_id=tmdb_id)
     if title is None and kind == "tv" and tvdb_id:
         title = engine.title_for("tv", tvdb_id=tvdb_id)
     if title is None:
         return None, None
-    held: RadarrMovie | SonarrSeries = (
-        RadarrMovie(title=title.name) if kind == "movie" else SonarrSeries(title=title.name)
-    )
-    if title.year is not None:
-        held["year"] = title.year
     found = engine.states([title.key]).get(title.key)
     if found is None:
-        return None, held
+        return None, title
     if season_number is not None:
         season = next((s for s in found.seasons if s.number == season_number), None)
         if season is None:
-            return None, held
+            return None, title
         if watch_catalog.season_held(season):
-            return ACTION_IN_LIBRARY, held
-        return (ACTION_QUEUED if season.wanted else None), held
+            return ACTION_IN_LIBRARY, title
+        return (ACTION_QUEUED if season.wanted else None), title
     if found.status is TitleStatus.IN_LIBRARY:
-        return ACTION_IN_LIBRARY, held
+        return ACTION_IN_LIBRARY, title
     if found.status is TitleStatus.NOT_WANTED:
         # A show it tracks with nothing to fetch is tracked, not queued.
-        return (None if kind == "movie" else "tracked"), held
+        return (None if kind == "movie" else "tracked"), title
     # The page shows one "on its way" view, whose progress polling fills in.
-    return ACTION_QUEUED, held
-
-
-def _shown_state(mt: str, tmdb_id: int, caches: ArrCaches) -> str | None:
-    state = compute_download_state(mt, tmdb_id, caches)
-    series = caches["sonarr_series"].get(tmdb_id) if mt != "movie" else None
-    if (
-        series is not None
-        and state in (ACTION_PARTIAL, ACTION_QUEUED)
-        and tmdb_id not in caches["sonarr_queue_tmdb_ids"]
-    ):
-        # What is not downloading is on its way only if Sonarr has something to look for.
-        on_its_way = series.get("monitored", True) and _aired_missing(series)
-        state = ACTION_QUEUED if on_its_way else None
-    # The page shows one "on its way" view, whose progress polling fills in.
-    if state in (ACTION_DOWNLOADING, ACTION_PARTIAL):
-        state = ACTION_QUEUED
-    # A show Sonarr holds but has nothing to fetch for has no state: say it is tracked, not queued.
-    if state is None and series is not None:
-        state = "tracked"
-    return state
+    return ACTION_QUEUED, title
 
 
 def _resolve_download_state(
@@ -484,27 +270,25 @@ def _resolve_download_state(
     mt: str,
     tvdb_id: int | None,
 ) -> bool:
-    """Set what the page shows for the title; False where the Arr could not be read."""
+    """Set what the page shows for the title; False where the engine could not be asked."""
     item["download_state"] = None
     if not tmdb_id:
         return True
     try:
         item["download_state"], held = read_download_state(
-            conn,
-            secret_key,
             mt,
             tmdb_id=tmdb_id,
             season_number=cast("int | None", item["season_number"]),
             tvdb_id=tvdb_id,
         )
-    except (requests.RequestException, SafeHTTPError, ArrError, EngineUnavailable):
-        logger.warning("Failed to check Arr library status for tmdb_id=%s", tmdb_id, exc_info=True)
+    except EngineError:
+        logger.warning("Failed to read the state of tmdb_id=%s", tmdb_id, exc_info=True)
         return False
     if item["download_state"] == ACTION_IN_LIBRARY:
         # In the library only once it holds the title, as the poll says: until then, on its way.
         movie = mt == "movie"
-        held_title = str(held.get("title") or item["title"]) if held else str(item["title"])
-        year = held.get("year") if held and movie else None
+        held_title = (held.name if held else "") or str(item["title"])
+        year = held.year if held and movie else None
         if (
             library_title(
                 library_of(conn, secret_key),
@@ -603,8 +387,7 @@ def download_page(request: Request, token: str) -> HTMLResponse:
     read = _resolve_download_state(item, conn, tmdb_id, config.secret_key, mt, tvdb_id)
     if item["download_state"] is None and is_token_used(conn, token):
         item["download_state"] = "used"
-        # An add that got no answer may still land, so the Arr's answer may not be the last word.
-        item["arr_unread"] = not read or add_went_unanswered(conn, token)
+        item["state_unread"] = not read
 
     item["notify_by_email"] = bool(item["email"])
     if item["download_state"] == ACTION_QUEUED and item["email"] and tmdb_id:

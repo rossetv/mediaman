@@ -46,6 +46,6 @@ def season_name(season_number: int) -> str:
 
 
 def already_there(season_number: int, title: str) -> str:
-    """The start of the answer for a season Sonarr has complete."""
+    """The start of the answer for a season that is complete."""
     verb = "exist" if season_number == 0 else "exists"
     return f"{season_name(season_number)} of '{title}' already {verb}"

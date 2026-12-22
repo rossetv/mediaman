@@ -1,7 +1,7 @@
 """Search routes package: TMDB-backed search, discover and download.
 
 A thin aggregator over .page, .detail, .download and ._enrichment (shared TMDB
-normalisation, Arr-state annotation and the parallel OMDb ratings fan-out). The names
+normalisation, download-state annotation and the parallel OMDb ratings fan-out). The names
 re-exported here are the import surface callers and tests use.
 """
 
@@ -14,7 +14,6 @@ from ._enrichment import (
     _QUERY_LIMITER,
     _stamp_omdb_ratings,
 )
-from .detail import _fetch_sonarr_series_detail
 from .detail import router as _detail_router
 from .download import (
     _DOWNLOAD_ADMIN_LIMITER,
@@ -35,7 +34,6 @@ __all__ = [
     "_DOWNLOAD_IP_LIMITER",
     "_QUERY_LIMITER",
     "_download_dedup",
-    "_fetch_sonarr_series_detail",
     "_stamp_omdb_ratings",
     "router",
 ]

@@ -84,7 +84,7 @@ _TONIGHT_LIMITER = RateLimiter(max_attempts=30, window_seconds=60, key="actor")
 _ELSEWHERE_LIMITER = RateLimiter(max_attempts=30, window_seconds=60, key="actor")
 # The answers left today that are kept for questions the person presses.
 _AUTO_KEEPS = 3
-# The download states of a title Radarr or Sonarr has, as Watch's cards tell them.
+# The download states of a title that is here, as Watch's cards tell them.
 _HELD = frozenset({"in_library", "partial"})
 # Part of every answer's key, and changed with what an answer holds: an answer kept in
 # another shape is never found again.

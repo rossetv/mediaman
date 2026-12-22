@@ -14,7 +14,6 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Literal
 
-from mediaman.domain.arr_or_engine import engine_on
 from mediaman.domain.library import catalog
 from mediaman.shared.time import now_utc, parse_iso_utc
 from mediaman.web.repository import watch_library as lib
@@ -420,7 +419,7 @@ def _end_keys(
 
 
 # The state each request had in the row when it was last loaded, by the person, None when it
-# was not in it: what is not in the library is known to Radarr and Sonarr alone. Lost with a
+# was not in it: what is not in the library is known to the download engine alone. Lost with a
 # restart.
 _shown: dict[str, dict[Request, str | None]] = {}
 
@@ -448,7 +447,7 @@ def has_any(
     continuing: Collection[str] = (),
 ) -> bool:
     """Whether something they asked for, but the titles *continuing*, is there unwatched, or is
-    still waited for, as far as is known here: Radarr and Sonarr are not asked."""
+    still waited for, as far as is known here: the engine is not asked."""
     asked = requests_of(conn, username)
     if not asked:
         return False
@@ -463,7 +462,7 @@ def has_any(
         if ref is None or not held.is_there(ref, request.season):
             # The engine cannot look up a title known by its name alone; the downloads list has
             # none of it, so it is no place held here.
-            if not request.has_id and engine_on():
+            if not request.has_id:
                 continue
             state = shown.get(request)
             # Of a show, what is not out yet is none of what was deleted.
