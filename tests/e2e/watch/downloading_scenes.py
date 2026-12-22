@@ -188,6 +188,18 @@ def _long(body: dict[str, Any]) -> None:
     )
 
 
+def _twelve(body: dict[str, Any]) -> None:
+    body["indexers"] = [
+        _indexer(n, f"Indexer {n}", f"https://indexer-{n}.example") for n in range(1, 13)
+    ]
+    body["indexers"][10]["state"] = "indexer_key"
+    body["indexers"][11]["state"] = "indexer_down"
+    body["problems"] = [
+        _problem("indexer_key", "indexer", "warn", id=11, name="Indexer 11"),
+        _problem("indexer_down", "indexer", "wait", id=12, name="Indexer 12"),
+    ]
+
+
 SCENES: dict[str, Callable[[dict[str, Any]], None]] = {
     "usual": lambda body: None,
     "expiring": _expiring,
@@ -197,6 +209,7 @@ SCENES: dict[str, Callable[[dict[str, Any]], None]] = {
     "nocat": _nocat,
     "unseen": _unseen,
     "long": _long,
+    "twelve": _twelve,
 }
 
 
