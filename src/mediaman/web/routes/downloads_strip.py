@@ -60,7 +60,7 @@ def api_downloads_strip(
                 secret_key,
                 username,
                 admin=admin,
-                row=asked_repo.row_keys(conn, username),
+                row=asked_repo.row_keys(username),
             ),
         }
     )

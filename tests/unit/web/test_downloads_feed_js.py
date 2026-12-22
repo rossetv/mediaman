@@ -84,6 +84,10 @@ def test_it_asks_often_only_while_something_moves(out) -> None:
     assert (pace["busy"], pace["idle"], pace["stuck"]) == (6, 2, 2)
 
 
+def test_it_asks_often_while_one_of_the_persons_own_downloads(out) -> None:
+    assert out["pace"]["own"] == 6
+
+
 def test_it_slows_down_once_everything_is_ready(out) -> None:
     assert out["pace"]["ready"] == out["pace"]["idle"]
 

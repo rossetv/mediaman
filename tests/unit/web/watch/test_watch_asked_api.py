@@ -26,7 +26,7 @@ from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import asked, ratings
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.watch_progress import MarkTarget, mark_watched
-from mediaman.web.routes import downloads_strip
+from mediaman.web.routes import downloads, downloads_act, downloads_strip
 from mediaman.web.routes.watch import asked_api
 from tests.helpers.factories import (
     insert_admin_user,
@@ -77,7 +77,13 @@ def engine(monkeypatch):
 @pytest.fixture
 def client_of(app_factory, conn, engine):
     insert_settings(conn, plex_libraries='["1"]')
-    app = app_factory(asked_api.router, downloads_strip.router, conn=conn)
+    app = app_factory(
+        asked_api.router,
+        downloads_strip.router,
+        downloads.router,
+        downloads_act.router,
+        conn=conn,
+    )
 
     def make(username: str, role: str = "viewer", email: str | None = None) -> TestClient:
         insert_admin_user(conn, username=username, role=role)
@@ -877,17 +883,54 @@ class TestTheStripSaysHowTheRowsTitlesStand:
         assert len(own) == 20
         assert set(own) == set(shown[:20])
 
-    def test_a_new_account_of_an_old_name_is_told_nothing_of_the_old_ones_row(
-        self, client_of, conn, engine
-    ):
-        first = client_of("aoife", email=ADDRESS)
+
+def _listed(client) -> list[tuple[str, bool]]:
+    """The keys of the panel's rows, each with whether it is the person's own."""
+    return [(i["key"], i["mine"]) for i in client.get("/api/downloads").json()["items"]]
+
+
+class TestAnAskHeldOnlyAsAMailNotice:
+    @pytest.fixture(autouse=True)
+    def _no_tmdb(self, monkeypatch):
+        monkeypatch.setattr(TmdbClient, "from_db", classmethod(lambda *_a, **_k: None))
+
+    def test_the_panel_and_the_chip_show_it_to_its_own_account_alone(self, client_of, conn, engine):
+        aoife = client_of("aoife", email=ADDRESS)
+        bram = client_of("bram")
         engine.movie(12, "downloading", pct=40)
         _ask(conn, "Glass Onion", 12, notified=0)
-        _body(first)
-        conn.execute("DELETE FROM admin_users WHERE username = 'aoife'")
-        conn.commit()
 
-        assert _own(client_of("aoife")) == []
+        assert _listed(aoife) == [("movie-12", True)]
+        assert aoife.get("/api/downloads/strip").json()["chip"]["next"]["percent"] == 40
+        assert _listed(bram) == []
+        assert bram.get("/api/downloads/strip").json()["chip"]["next"] is None
+
+    def test_cancelling_it_from_the_panel_takes_it_off_everywhere(self, aoife, conn, engine):
+        engine.movie(12, "downloading", pct=40)
+        _ask(conn, "Glass Onion", 12, notified=0)
+
+        answer = aoife.post("/api/downloads/movie-12/forget", json={})
+
+        assert answer.status_code == 200
+        assert answer.json()["items"] == []
+        assert (_own(aoife), _titles(aoife)) == ([], [])
+
+    def test_one_deleted_since_is_not_the_persons_when_it_is_fetched_again(
+        self, aoife, conn, engine
+    ):
+        _ask(conn, "Glass Onion", 12)
+        _delete(conn, "Glass Onion", 12, _ago(days=2))
+        engine.movie(12, "downloading", pct=40)
+
+        assert (_titles(aoife), _listed(aoife)) == ([], [])
+
+    def test_a_show_with_a_season_deleted_since_is_still_theirs(self, aoife, conn, engine):
+        _season(conn, "s1", "show", 1, "Far Shore", 7700)
+        _ask(conn, "Far Shore", tvdb_id=7700)
+        _delete(conn, "Far Shore", 77, _ago(days=2), media_type="tv", tvdb_id=7700)
+        engine.show(seasons={1: "held", 2: "downloading"})
+
+        assert _listed(aoife) == [("tv-77", True)]
 
 
 def _played(conn, key, *, watched=0, position=0, show="show"):

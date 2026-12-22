@@ -840,11 +840,17 @@ def cancel_request(conn: sqlite3.Connection, row: Row, user: str) -> None:
     """Take back *user*'s own request of *row*'s title, stopping the title only where that
     request is what started it and nobody else waits for it. A title they did not ask for is
     answered as one that is not there."""
+    # Imported here: what that module reads imports this one.
+    from mediaman.web.repository.asked import list_keys
+
     key = row.media
     if (
         key is None
         or row.item["group"] == "back"
-        or user not in requested.askers(conn).get((key.kind, key.tmdb_id), [])
+        or (
+            user not in requested.askers(conn).get((key.kind, key.tmdb_id), [])
+            and row.item["key"] not in list_keys(conn, user, {row.item["key"]})
+        )
     ):
         raise JobError("gone", _NOT_LISTED)
     if row.item["state"] in ("almost_ready", "ready"):

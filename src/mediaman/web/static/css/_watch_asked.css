@@ -157,4 +157,5 @@
   .watch-card--asked[data-asked-state="new"] .watch-card__poster::before { outline: 2px solid Highlight; outline-offset: -2px; }
   .asked-play { border: 1px solid ButtonText; }
   .asked-edge::after { background: Highlight; }
+  .asked-state__dot { background: CanvasText; }
 }

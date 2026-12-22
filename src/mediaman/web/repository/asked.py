@@ -498,9 +498,9 @@ def _end_keys(
 # was not in it: what is not in the library is known to the download engine alone. Lost with a
 # restart.
 _shown: dict[str, dict[Request, str | None]] = {}
-# The keys of the cards of each person's row as last loaded, with the account they were: the
-# header's strip says how those stand. Lost with a restart, until the row is loaded again.
-_rows: dict[str, tuple[int, tuple[str, ...]]] = {}
+# The keys of the cards of each person's row as last loaded: the header's strip says how those
+# stand first. Lost with a restart, until the row is loaded again.
+_rows: dict[str, tuple[str, ...]] = {}
 
 
 def remember_shown(
@@ -515,23 +515,60 @@ def remember_shown(
     deleted since, is dropped."""
     earlier = _shown.get(username, {})
     _shown[username] = {r: earlier[r] for r in requests if r in earlier} | dict(shown)
-    accounts = {
-        r["username"]: r["id"] for r in conn.execute("SELECT id, username FROM admin_users")
-    }
-    if username in accounts:
-        _rows[username] = (accounts[username], tuple(cards))
-    for gone in set(_shown) - set(accounts):
+    _rows[username] = tuple(cards)
+    accounts = {r["username"] for r in conn.execute("SELECT username FROM admin_users")}
+    for gone in set(_shown) - accounts:
         _shown.pop(gone, None)
         _rows.pop(gone, None)
 
 
-def row_keys(conn: sqlite3.Connection, username: str) -> tuple[str, ...]:
+def row_keys(username: str) -> tuple[str, ...]:
     """The keys of the cards of *username*'s row as last loaded, in its order."""
-    if (held := _rows.get(username)) is None:
-        return ()
-    # The name may by now be another account's.
-    user = conn.execute("SELECT id FROM admin_users WHERE username = ?", (username,)).fetchone()
-    return held[1] if user is not None and user["id"] == held[0] else ()
+    return _rows.get(username, ())
+
+
+def list_keys(conn: sqlite3.Connection, username: str, keys: Collection[str]) -> dict[str, bool]:
+    """Which of *keys*, as the list of downloads names titles, are *username*'s by what they
+    asked for, as their row has it: an ask held only as a mail notice too. False for a show
+    whose asks are all for what was deleted since, which is theirs only in what is still to
+    come."""
+    if not keys:
+        return {}
+    view = catalog.download_view()
+    shown = set(row_keys(username))
+    found: dict[str, bool] = {}
+    # What the row has not shown of them is put to the row's rule here.
+    unshown: list[tuple[str, Request]] = []
+    for request in requests_of(conn, username):
+        tmdb_id = request.tmdb_id
+        if not tmdb_id and request.tvdb_id:
+            tmdb_id = view.tmdb_id_for_tvdb(request.tvdb_id)
+        kind = "movie" if request.kind == "movie" else "tv"
+        if not tmdb_id or (key := f"{kind}-{tmdb_id}") not in keys:
+            continue
+        if key in shown:
+            found[key] = True
+        else:
+            unshown.append((key, replace(request, tmdb_id=tmdb_id)))
+    # Of what the library still holds, a season that went takes nothing from the rest. The
+    # deletions are many: they are read only where something is left to ask them of.
+    missing = [r for _, r in unshown if not _in_library(conn, r)]
+    over = is_over(conn, username, missing) if missing else set()
+    for key, request in unshown:
+        if request not in over:
+            found[key] = True
+        elif request.kind == "tv":
+            found.setdefault(key, False)
+    return found
+
+
+def _in_library(conn: sqlite3.Connection, request: Request) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM media_items WHERE (media_type = 'movie') = (? = 'movie')"
+        " AND (tmdb_id = ? OR tvdb_id = ?) LIMIT 1",
+        (request.kind, request.tmdb_id, request.tvdb_id),
+    ).fetchone()
+    return row is not None
 
 
 def listed_episodes(conn: sqlite3.Connection, show_key: str) -> list[tuple[int, int, str]]:
