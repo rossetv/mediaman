@@ -42,6 +42,7 @@ from datetime import datetime, timedelta
 
 from mediaman.domain.engine import failures, shadow, state
 from mediaman.domain.engine.api import (
+    DAILY_LIMIT,
     INDEXER_DOWN,
     DailyLimitUsed,
     EngineUnavailable,
@@ -822,8 +823,7 @@ class SearchRunner:
         found = []
         for slot in self._indexers:
             if used := self._used_up(slot):
-                why = f"its daily limit of {used} is used up until midnight UTC"
-                found.append(INDEXER_DOWN.format(name=slot.name, why=why))
+                found.append(DAILY_LIMIT.format(name=slot.name, what=used))
                 continue
             status = self._status.get(slot.id)
             if status.disabled_until is not None and status.disabled_until > now:
