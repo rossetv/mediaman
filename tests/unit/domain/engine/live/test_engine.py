@@ -117,6 +117,9 @@ class _Watcher:
     def last_failed_read(self):
         return self.failed
 
+    def refused(self):
+        return ["ref-better", "ref-dropped"]
+
     def speeds(self):
         return {}
 
@@ -473,6 +476,24 @@ def test_health_says_whose_upgrades_wait_for_room_and_that_it_needs_nobody(conn)
 
     [line] = [p for p in engine.health().problems if p.endswith(ROOM_GOES_ON)]
     assert "/media/films" in line
+
+
+def test_health_names_a_better_copy_that_made_way_and_that_the_client_will_not_remove(conn):
+    from mediaman.domain.engine.api import NOT_REMOVED
+    from mediaman.domain.engine.grab.allowance import MADE_WAY
+
+    film = store.add_movie(conn, tmdb_id=900, title="Example Film", now=_at(1))
+    for name, why in (("better", MADE_WAY), ("dropped", "cancelled by the admin")):
+        grab = state.begin_grab(
+            conn, tracking_id=f"ref-{name}", kind="movie", title_id=film, movie_id=film,
+            release_title=f"Example.Film.{name}", origin="upgrade", now=_at(1),
+        )  # fmt: skip
+        state.cancel_grab(conn, grab, _at(1), error=why)
+
+    problems = _on(conn, _Client(), _Watcher(None)).health().problems
+
+    assert NOT_REMOVED.format(title="Example.Film.better") in problems
+    assert not [p for p in problems if "Example.Film.dropped" in p]
 
 
 def test_health_names_why_the_rows_kept_by_arr_ids_are_not_yet_moved(conn):

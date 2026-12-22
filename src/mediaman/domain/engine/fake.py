@@ -47,6 +47,7 @@ from mediaman.domain.engine.api import (
     Release,
     ReleaseGone,
     SeasonState,
+    TakenOut,
     Title,
     TitleIds,
     TitleKey,
@@ -483,6 +484,9 @@ class FakeEngine:
 
     def take_back(self, ref: str) -> bool:
         return False
+
+    def taken_out(self, ref: str) -> TakenOut:
+        return "gone"
 
     def wishes(self) -> tuple[tuple[Landing, tuple[DiskUse, ...]], ...]:
         return ()

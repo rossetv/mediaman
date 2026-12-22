@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
@@ -157,6 +157,18 @@ def take_back(conn: sqlite3.Connection, ref: str, now: datetime) -> bool:
     watcher takes its job out of the client, and the sweep looks for it again once there is room."""
     grab = conn.execute("SELECT id FROM engine_grabs WHERE tracking_id = ?", (ref,)).fetchone()
     return grab is not None and cancel_grab(conn, grab[0], now.isoformat(), error=MADE_WAY)
+
+
+def made_way(conn: sqlite3.Connection, refs: Collection[str]) -> list[str]:
+    """The releases of those of the stopped downloads *refs* that gave up their room."""
+    marks = ", ".join("?" for _ in refs)
+    rows = conn.execute(
+        # rationale: only "?" placeholders are interpolated; every value is bound
+        "SELECT release_title FROM engine_grabs WHERE last_error = ?"  # nosec B608
+        f" AND tracking_id IN ({marks}) ORDER BY id",
+        (MADE_WAY, *refs),
+    )
+    return [row[0] for row in rows]
 
 
 def make_way(conn: sqlite3.Connection, now: datetime) -> None:

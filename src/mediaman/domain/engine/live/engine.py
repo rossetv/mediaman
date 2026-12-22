@@ -256,6 +256,10 @@ class LiveEngine:
             self._parts.watcher.wake()  # it takes the job out of the client
         return taken
 
+    def taken_out(self, ref: str) -> api.TakenOut:
+        watcher = self._parts.watcher
+        return "not yet" if watcher is None else watcher.taken_out(self._conn(), ref)
+
     def wishes(self) -> tuple[tuple[api.Landing, tuple[api.DiskUse, ...]], ...]:
         return wishes.claims(self._conn(), self._clock())
 
@@ -283,6 +287,9 @@ class LiveEngine:
             problems.extend(_not_rekeyed(conn))
             if full := allowance.upgrades_waiting(conn):
                 problems.append(api.UPGRADES_WAIT.format(folders=" and ".join(full)))
+        if self._parts.watcher is not None:
+            for title in allowance.made_way(conn, self._parts.watcher.refused()):
+                problems.append(api.NOT_REMOVED.format(title=title))
         return api.Health((*problems, *self._parts.runner.problems()))
 
     def _paused(self, client: DownloadClient) -> bool | None:

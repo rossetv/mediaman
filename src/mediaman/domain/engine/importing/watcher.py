@@ -72,7 +72,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from mediaman.domain.engine import failures, restart, state
-from mediaman.domain.engine.api import NO_ROOM
+from mediaman.domain.engine.api import NO_ROOM, TakenOut
 from mediaman.domain.engine.clients.base import (
     ClientCategory,
     DownloadClient,
@@ -140,6 +140,10 @@ MAX_RETRY_SECONDS = 600.0
 #: Seconds before a download the client could not finish, though every disk has room, is tried
 #: again there.
 FINISH_AGAIN_SECONDS = 3600.0
+#: How long the client may keep listing a stopped download it was told to remove, answering all the
+#: while, before it is said to refuse; it is then told again this often.
+REFUSES_SECONDS = 600.0
+ASK_AGAIN_SECONDS = 3600.0
 #: Seconds between two runs of the tidy callable.
 TIDY_SECONDS = 3600.0
 #: The most downloads held for a video nobody could place, of one film or set of episodes.
@@ -221,6 +225,10 @@ class Watcher:
         self._missing: dict[str, float] = {}
         # Cancelled grabs whose job this process saw removed or gone, by tracking id.
         self._settled: set[str] = set()
+        # Those it was told to remove and still lists, by when it was first told since it last
+        # failed to answer; and those it will not remove, by when it was last told.
+        self._told: dict[str, float] = {}
+        self._refused: dict[str, float] = {}
         # Held downloads left as they are until the next tidy, by tracking id.
         self._stuck: set[str] = set()
         # The imports handed over and not yet cleaned up after, by tracking id.
@@ -256,6 +264,7 @@ class Watcher:
         if grabs or not self._recovered or stray:
             found = self._read_client(grabs)
             if found is None:
+                self._told.clear()
                 # The client's word is missing, not the grabs gone: keep asking quickly.
                 busy = sum(grab["state"] in _BUSY for grab in grabs)
             else:
@@ -372,12 +381,31 @@ class Watcher:
 
     # --- the jobs of cancelled grabs ---------------------------------------------
 
-    def _stray(self, conn: sqlite3.Connection) -> list[tuple[str, str]]:
+    def taken_out(self, conn: sqlite3.Connection, tracking: str) -> TakenOut:
+        """What became of the job of the cancelled grab *tracking*, and so of its files."""
+        if tracking in self._refused:
+            return "refused"
+        there = tracking not in self._settled and any(
+            tracking == each for each, _ in self._cancelled(conn)
+        )
+        return "not yet" if there else "gone"
+
+    def refused(self) -> list[str]:
+        """The cancelled grabs whose job the client will not remove."""
+        return list(self._refused)
+
+    def _cancelled(self, conn: sqlite3.Connection) -> list[tuple[str, str]]:
         since = _iso(self._clock() - restart.STRAY_DAYS * 86400)
+        return restart.stray(conn, since=since)
+
+    def _stray(self, conn: sqlite3.Connection) -> list[tuple[str, str]]:
+        asked_since = self._clock() - ASK_AGAIN_SECONDS
         return [
             (tracking, at)
-            for tracking, at in restart.stray(conn, since=since)
-            if tracking not in self._settled and tracking not in self._pending
+            for tracking, at in self._cancelled(conn)
+            if tracking not in self._settled
+            and tracking not in self._pending
+            and self._refused.get(tracking, asked_since) <= asked_since
         ]
 
     def _sweep(
@@ -391,19 +419,27 @@ class Watcher:
         settled only on a round that read the history too and found its job in neither the
         queue nor the history (a job removed from the queue as it finished turns up in the
         history), and only once its cancel is older than ``SENDING_GRACE``, since an add on
-        its way may still land. A job the client keeps, refused, is not asked about again."""
+        its way may still land. A job the client keeps is asked about again now and then."""
         now = self._clock()
         for tracking, at in stray:
             job = (history or {}).get(tracking) or queue.get(tracking)
             if job is not None:
                 outcome = self._remove(job, "a cancelled grab's download")
-                if outcome in (cleanup.Outcome.REFUSED, cleanup.Outcome.KEPT):
-                    self._settled.add(tracking)
+                if outcome is None:
+                    self._told.pop(tracking, None)
+                elif (
+                    outcome in (cleanup.Outcome.REFUSED, cleanup.Outcome.KEPT)
+                    or now - self._told.setdefault(tracking, now) >= REFUSES_SECONDS
+                ):
+                    self._told.pop(tracking, None)
+                    self._refused[tracking] = now
                 continue
             since = parse_iso_utc(at)
             over = since is None or now - since.timestamp() >= SENDING_GRACE
             if history is not None and over and self._remove_dropped(conn, tracking, since):
                 self._settled.add(tracking)
+                self._told.pop(tracking, None)
+                self._refused.pop(tracking, None)
 
     def _remove_dropped(self, conn: sqlite3.Connection, tracking: str, at: datetime | None) -> bool:
         """Remove the folder of a held download a person dropped that the client lists no more:

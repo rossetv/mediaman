@@ -57,6 +57,10 @@ UPGRADES_WAIT = (
     "Better copies for {folders} wait: a disk they go through has no more free than mediaman"
     " keeps free. " + ROOM_GOES_ON
 )
+NOT_REMOVED = (
+    "{title} was stopped to make room for something wanted, but the download client still has it,"
+    " and its files still take up space. Remove it in the download client to get that space back."
+)
 #: What a download's ``attention`` says while it is held for want of room on its library disk;
 #: the engine imports it once there is room.
 NO_ROOM = "The library disk is full"
@@ -352,6 +356,11 @@ class OldFile:
     doubt: str = ""
 
 
+#: What became of a stopped download's files: the client has yet to remove them, has, or answers
+#: and does not.
+TakenOut = Literal["not yet", "gone", "refused"]
+
+
 @dataclass(frozen=True)
 class DiskUse:
     """What a download still does to one disk, measured from its files."""
@@ -610,6 +619,10 @@ class Engine(Protocol):
     def take_back(self, ref: str) -> bool:
         """Stop a better copy nobody asked for that is not downloaded yet, so that its room is
         there for something wanted; False when it is past that."""
+        ...
+
+    def taken_out(self, ref: str) -> TakenOut:
+        """Whether the download client has removed the files of the stopped download *ref*."""
         ...
 
     def wishes(self) -> tuple[tuple[Landing, tuple[DiskUse, ...]], ...]:

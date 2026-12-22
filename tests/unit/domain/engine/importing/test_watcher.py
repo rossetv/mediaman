@@ -1708,6 +1708,55 @@ def test_a_cancelled_grabs_job_removed_from_the_queue_is_removed_again_once_in_t
     assert [j.in_history for j in client.removed] == [False, True]
 
 
+def test_a_stopped_downloads_files_are_gone_only_once_the_client_no_longer_lists_it(
+    conn, client, make
+):
+    _cancelled(conn)
+    client.queued = [_job(status=JobStatus.DOWNLOADING)]
+    client.down = True
+    w = make()
+    for _ in range(3):
+        w.poll()
+        w.clock[0] += watcher.REFUSES_SECONDS
+        assert w.taken_out(conn, "trk-1") == "not yet"
+    client.down = False
+    w.poll()
+    assert client.removed and w.taken_out(conn, "trk-1") == "not yet"
+    client.queued = []
+    w.clock[0] += watcher.IDLE_SECONDS
+    w.poll()
+    assert w.taken_out(conn, "trk-1") == "gone" and not w.refused()
+    assert w.taken_out(conn, "never sent") == "gone"
+
+
+def test_a_client_that_answers_and_keeps_a_stopped_download_refuses_until_it_is_gone(
+    conn, client, make
+):
+    _cancelled(conn)
+    client.queued = [_job(status=JobStatus.DOWNLOADING)]
+    w = make()
+    w.poll()
+    # While it did not answer it refused nothing.
+    client.down = True
+    w.clock[0] += watcher.REFUSES_SECONDS
+    w.poll()
+    client.down = False
+    w.poll()
+    assert w.taken_out(conn, "trk-1") == "not yet" and not w.refused()
+
+    w.clock[0] += watcher.REFUSES_SECONDS
+    w.poll()
+    assert w.taken_out(conn, "trk-1") == "refused" and w.refused() == ["trk-1"]
+    told = len(client.removed)
+    w.clock[0] += watcher.IDLE_SECONDS
+    w.poll()
+    assert len(client.removed) == told
+    client.queued = []
+    w.clock[0] += watcher.ASK_AGAIN_SECONDS
+    w.poll()
+    assert w.taken_out(conn, "trk-1") == "gone" and not w.refused()
+
+
 def _held_for_room(conn, lib, tmdb_id=21, error="no_room: 9 bytes needed, 1 free"):
     root, folder = lib
     gid = _ended_grab(
