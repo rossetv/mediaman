@@ -672,10 +672,10 @@ def _run_engine_delete_branch(
             continue
         try:
             given = engine.forget_files(each.key, each.season)
-        # rationale: whatever went wrong, the delete is not confirmed; the intent is closed so
-        # the reconcile cannot book the item deleted while the engine still holds it.
+        # rationale: the files are gone, so the intent stays open without an error: the reconcile
+        # has the engine forget the title before it books the delete, and books nothing while
+        # the engine still holds it. Closing it would leave a title wanted with dead files.
         except Exception as exc:
-            _fail_delete_intent(conn, intent_id, media_id, failed_detail, str(exc), actor=username)
             if isinstance(exc, EngineError):
                 return intent_id, DeleteRefused(
                     f"The files were removed, but the download engine did not forget this {what}. "

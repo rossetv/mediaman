@@ -408,6 +408,36 @@ def test_a_forget_that_fails_after_the_files_went_is_finished_by_a_second_press(
     assert not _exists(conn, "m1")
 
 
+def test_a_forget_that_fails_after_the_files_went_leaves_the_intent_open_for_the_reconcile(
+    conn, root, monkeypatch, no_arr
+):
+    from mediaman.web.repository.delete_intents import (
+        build_verify_gone,
+        reconcile_pending_delete_intents,
+    )
+
+    engine = _engine(root, _ForgetFailsOnce)
+    paths = _film(engine)
+    (root / "movies" / "Another Film.mkv").write_bytes(b"x")
+    _switch_on(monkeypatch, engine)
+    _item(conn, "m1", paths)
+
+    with pytest.raises(DeleteRefused):
+        _delete(conn, "m1")
+
+    row = conn.execute("SELECT completed_at, last_error FROM delete_intents").fetchone()
+    assert tuple(row) == (None, None)
+    assert not engine.states([FILM])[FILM].evicted
+
+    resolved = reconcile_pending_delete_intents(
+        conn, verify_gone=build_verify_gone(conn, "test-secret"), delete_roots=[str(root)]
+    )
+
+    assert resolved == 1
+    assert engine.states([FILM])[FILM].evicted
+    assert not _exists(conn, "m1")
+
+
 def test_a_season_whose_every_file_holds_another_seasons_episodes_is_refused(
     conn, root, monkeypatch, no_arr
 ):
