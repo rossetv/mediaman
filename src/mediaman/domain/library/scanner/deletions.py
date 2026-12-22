@@ -89,7 +89,7 @@ from mediaman.shared.time import now_utc
 if TYPE_CHECKING:
     from datetime import datetime
 
-    from mediaman.domain.library.scanner.arr_dates import ArrDateCache
+    from mediaman.domain.library.scanner.import_dates import ImportDates
 
 logger = logging.getLogger(__name__)
 
@@ -921,7 +921,6 @@ class DeletionExecutor:
             False when the caller is performing a true dry-run preview
             and must not mutate ``scheduled_actions``.
         inactivity_days: Days without a watch before the scan schedules a title.
-        sonarr_client, radarr_client, unusable_arrs: Not read.
         read_sessions: Reads what plays on Plex now; raises when Plex cannot say.
             Without it, a Plex that is set up cannot be read, so the scheduled
             pass deletes nothing.
@@ -934,9 +933,6 @@ class DeletionExecutor:
         dry_run: bool = False,
         cleanup_snoozes: bool = True,
         inactivity_days: int = 30,
-        sonarr_client: object = None,
-        radarr_client: object = None,
-        unusable_arrs: Collection[str] = (),
         read_sessions: Callable[[], Sequence[PlexSession]] | None = None,
     ) -> None:
         self._conn = conn
@@ -955,7 +951,7 @@ class DeletionExecutor:
         # The titles of the libraries Plex does not list now.
         self._gone_titles: list[_Title] = []
         # The scan's added dates, which say whose date it could not read.
-        self._arr_dates: ArrDateCache | None = None
+        self._import_dates: ImportDates | None = None
         # The files held for titles removed from the library: True by a keep, False by a watch.
         self._held_files: dict[str, bool] = {}
         # The download engine, resolved at the start of each live pass.
@@ -966,7 +962,7 @@ class DeletionExecutor:
         *,
         unread_libraries: Collection[str] = (),
         gone_libraries: Collection[int] = (),
-        arr_dates: ArrDateCache | None = None,
+        import_dates: ImportDates | None = None,
         only: Collection[int] | None = None,
     ) -> DeletionResult:
         """Run the deletion pass; the items of *unread_libraries* (Plex ids) wait.
@@ -979,7 +975,7 @@ class DeletionExecutor:
         has not come to it. And one with a file that a keep or a late watch of a
         title removed from the library still holds: a title listed with that file
         may be one the keep or the watch is never given to. And one whose
-        added date *arr_dates* could not read: it may have a new episode
+        added date *import_dates* could not read: it may have a new episode
         since it was scheduled.
 
         Returns a dict with ``deleted`` count and ``reclaimed_bytes``
@@ -1011,7 +1007,7 @@ class DeletionExecutor:
         self._unread_libraries = unread_libraries
         self._gone_libraries = {str(library) for library in gone_libraries}
         self._gone_titles = self._titles_of(gone_libraries)
-        self._arr_dates = arr_dates
+        self._import_dates = import_dates
         self._held_files = files_held_for_gone_titles(self._conn, self._inactivity_days)
         self._playing = None
         self._evicting = frozenset()
@@ -1159,7 +1155,7 @@ class DeletionExecutor:
             row.id in self._evicting
             or self._plays(row)
             or row.library_id in self._unread_libraries
-            or self._date_unknown(row)
+            or self._date_unknown()
             or bool(self._gone_twins(row))
             or self._is_file_held(row)
         )
@@ -1178,10 +1174,8 @@ class DeletionExecutor:
         under = fetch_due_deletions_under(self._conn, row.media_item_id, path, now_iso)
         return [other for other in under if self._must_wait(other)]
 
-    def _date_unknown(self, row: DeletionRow) -> bool:
-        return self._arr_dates is not None and self._arr_dates.date_unknown(
-            row.file_path or "", movie=row.media_type == "movie"
-        )
+    def _date_unknown(self) -> bool:
+        return self._import_dates is not None and self._import_dates.date_unknown()
 
     def _is_file_held(self, row: DeletionRow) -> bool:
         return self._held_by(row) is not None
@@ -1215,7 +1209,7 @@ class DeletionExecutor:
         """Say which title or library Plex does not list holds *row* back, and for how long."""
         if self._plays(row):
             return "it is playing now; the deletion waits until it is not"
-        if self._date_unknown(row):
+        if self._date_unknown():
             return (
                 "its added date could not be read in this scan; the deletion waits for "
                 "a scan that reads it"
@@ -1628,12 +1622,12 @@ class DeletionExecutor:
                 )
             except (DeletionRefused, OSError) as exc:
                 logger.warning("engine.delete.late_files_left id=%s — %s", row.id, exc)
-        if found.shared:
+        if shared_here := found.shared & plex:
             logger.info(
                 "engine.delete.shared_kept id=%s files=%d — they hold episodes of a season "
                 "that stays",
                 row.id,
-                len(found.shared & plex),
+                len(shared_here),
             )
         stays = found.shared | kept_back
         kept_out = [path for path in result.skipped_protected if _norm(path) not in stays]
@@ -1830,7 +1824,7 @@ class DeletionExecutor:
         )
         if (
             row.library_id not in self._unread_libraries
-            or self._date_unknown(row)
+            or self._date_unknown()
             or self._waits_for_library(row)
         ):
             _audit_once(

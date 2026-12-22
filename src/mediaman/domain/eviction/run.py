@@ -60,8 +60,8 @@ from mediaman.domain.eviction.line import (
 from mediaman.domain.eviction.playing import PlayingNow, playing_now
 from mediaman.domain.library.activity.sources import PlexActivity, PlexSession
 from mediaman.domain.library.metadata.build import build_plex_from_db
-from mediaman.domain.library.scanner.arr_dates import ArrDateCache
 from mediaman.domain.library.scanner.deletions import DeletionExecutor, DeletionResult
+from mediaman.domain.library.scanner.import_dates import ImportDates
 from mediaman.domain.library.scanner.repository.scheduled_actions import (
     DeletionRow,
     cleanup_expired_snoozes,
@@ -383,7 +383,7 @@ class _Guards(NamedTuple):
 
     unread_libraries: Collection[str]
     gone_libraries: Collection[int]
-    arr_dates: ArrDateCache
+    import_dates: ImportDates
 
 
 @dataclass
@@ -407,7 +407,7 @@ class _Pass:
             listed = dict(self.read_libraries())
             if not listed:
                 raise LookupError("Plex lists no library")
-            dates = ArrDateCache()
+            dates = ImportDates()
             dates.ensure_loaded()
         except (
             Exception

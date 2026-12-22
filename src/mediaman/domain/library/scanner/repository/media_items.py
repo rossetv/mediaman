@@ -38,16 +38,12 @@ def upsert_media_item(
     item: Mapping[str, object],
     library_id: str,
     media_type: str,
-    arr_date: str | None,
-    radarr_id: int | None = None,
-    sonarr_id: int | None = None,
-    set_radarr_id: bool = False,
-    set_sonarr_id: bool = False,
+    import_date: str | None,
     keep_added_at: bool = False,
 ) -> None:
     """Insert or update a media item record.
 
-    Uses *arr_date* (the engine's import date) when available, else falls back
+    Uses *import_date* (the engine's) when available, else falls back
     to Plex's ``addedAt``. The ``added_at`` column is updated to reflect the
     best known date, except with *keep_added_at*, when a stored one stays.
 
@@ -62,8 +58,6 @@ def upsert_media_item(
     universe (``count_items_in_libraries`` / ``fetch_ids_in_libraries``),
     under-counting the new library and leaving a ghost in the old one.
 
-    The exceptions are ``radarr_id`` / ``sonarr_id``: on conflict each is
-    rewritten only when *set_radarr_id* / *set_sonarr_id* is true.
     ``tracked_files`` is stored as a JSON array of ``{"path", "size"}``,
     or NULL when Plex reported no files. ``episode_count`` is NULL for a
     movie and where Plex names no episode. ``last_tmdb_id`` and
@@ -76,9 +70,9 @@ def upsert_media_item(
     tracked_json = json.dumps(tracked) if isinstance(tracked, list) and tracked else None
 
     added_at: str
-    if arr_date:
-        parsed = _parse_iso_utc(arr_date)
-        added_at = parsed.astimezone(UTC).isoformat() if parsed else arr_date
+    if import_date:
+        parsed = _parse_iso_utc(import_date)
+        added_at = parsed.astimezone(UTC).isoformat() if parsed else import_date
     else:
         raw = item.get("added_at")
         if isinstance(raw, datetime):
@@ -97,10 +91,10 @@ def upsert_media_item(
             id, title, media_type, show_title, season_number,
             plex_library_id, plex_rating_key, show_rating_key,
             added_at, file_path, file_size_bytes, poster_path, last_scanned_at,
-            tmdb_id, tvdb_id, tracked_files, radarr_id, sonarr_id,
+            tmdb_id, tvdb_id, tracked_files,
             episode_count, episode_keys, year, last_tmdb_id, last_tvdb_id,
             first_listed_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
             title = excluded.title,
             media_type = excluded.media_type,
@@ -125,9 +119,7 @@ def upsert_media_item(
             ),
             last_tvdb_id = COALESCE(
                 excluded.tvdb_id, media_items.tvdb_id, media_items.last_tvdb_id
-            ),
-            radarr_id = CASE WHEN ? THEN excluded.radarr_id ELSE media_items.radarr_id END,
-            sonarr_id = CASE WHEN ? THEN excluded.sonarr_id ELSE media_items.sonarr_id END
+            )
         """,
         (
             item["plex_rating_key"],
@@ -146,8 +138,6 @@ def upsert_media_item(
             item.get("tmdb_id"),
             item.get("tvdb_id"),
             tracked_json,
-            radarr_id,
-            sonarr_id,
             item.get("episode_count") or None,
             episode_keys_json(item),
             item.get("year"),
@@ -155,8 +145,6 @@ def upsert_media_item(
             item.get("tvdb_id"),
             now,
             keep_added_at,
-            set_radarr_id,
-            set_sonarr_id,
         ),
     )
 

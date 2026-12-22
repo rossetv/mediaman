@@ -10,8 +10,8 @@ import pytest
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineError, EpisodeRef, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
-from mediaman.domain.library.scanner.arr_dates import ArrDateCache
 from mediaman.domain.library.scanner.fetch import PlexItemFetch
+from mediaman.domain.library.scanner.import_dates import ImportDates
 from mediaman.domain.library.scanner.phases.upsert import upsert_item
 from tests.helpers.factories import insert_media_item
 
@@ -39,9 +39,9 @@ def _on(monkeypatch, engine) -> None:
     monkeypatch.setattr(current, "_published", [engine])
 
 
-def _holding(monkeypatch, dates: dict[str, datetime]) -> ArrDateCache:
+def _holding(monkeypatch, dates: dict[str, datetime]) -> ImportDates:
     _on(monkeypatch, _Stamped(dates))
-    return ArrDateCache()
+    return ImportDates()
 
 
 @pytest.mark.parametrize(
@@ -77,7 +77,7 @@ def test_a_date_is_not_taken_for_another_title(monkeypatch, engine_path, plex_pa
     cache = _holding(monkeypatch, {engine_path: NEWER})
 
     assert cache.get(plex_path) is None
-    assert not cache.date_unknown(plex_path, movie=False)
+    assert not cache.date_unknown()
 
 
 def test_of_two_dates_for_one_path_the_newer_is_given(monkeypatch):
@@ -92,7 +92,7 @@ def test_of_two_dates_for_one_path_the_newer_is_given(monkeypatch):
 def test_the_engine_is_read_once_and_only_when_a_date_is_asked_for(monkeypatch):
     engine = _Stamped({})
     _on(monkeypatch, engine)
-    cache = ArrDateCache()
+    cache = ImportDates()
     assert engine.reads == 0
 
     cache.get("/movies/A/a.mkv")
@@ -126,7 +126,7 @@ def test_a_file_is_dated_by_the_engine_and_a_season_by_its_newest_episode(monkey
         engine.offer(episode)
         engine.finish(engine.grab(episode))
     _on(monkeypatch, engine)
-    cache = ArrDateCache()
+    cache = ImportDates()
 
     film_path = "/Volumes/disk/library/movies/Paper Lanterns (2024)/Paper.Lanterns.2024.mkv"
     season = "/Volumes/disk/library/tv/Salt Road/Season 01"
@@ -178,11 +178,11 @@ class _Failing:
 def test_while_the_engine_cannot_be_read_no_date_is_known(monkeypatch, mode, engine):
     monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
     monkeypatch.setattr(current, "_published", [engine])
-    cache = ArrDateCache()
+    cache = ImportDates()
 
     assert cache.get("/movies/F/f.mkv") is None
-    assert cache.date_unknown("/movies/F/f.mkv", movie=True)
-    assert cache.date_unknown("/tv/Show/Season 01", movie=False)
+    assert cache.date_unknown()
+    assert cache.date_unknown()
 
 
 def test_a_sync_while_the_engine_cannot_be_read_keeps_the_stored_date(conn):
@@ -196,6 +196,6 @@ def test_a_sync_while_the_engine_cannot_be_read_keeps_the_stored_date(conn):
         "added_at": OLDER,
     }
 
-    upsert_item(conn, PlexItemFetch(item, "1", "movie", []), ArrDateCache(), "movie")
+    upsert_item(conn, PlexItemFetch(item, "1", "movie", []), ImportDates(), "movie")
 
     assert conn.execute("SELECT added_at FROM media_items").fetchone()[0] == stored

@@ -77,7 +77,6 @@ __all__ = [
     "fetch_kept_show_keys",
     "fetch_media_held_outside_pass",
     "fetch_pending_deletions",
-    "fetch_pending_unmonitors",
     "fetch_protected_media_ids",
     "fetch_stuck_deletions",
     "fetch_tracked_paths_in_folders",
@@ -826,25 +825,6 @@ def book_deletion(
     """
     _audit_removal(conn, row, label, space_bytes)
     delete_scheduled_action(conn, row.id)
-
-
-_MARK_COLUMNS = (
-    "p.audit_id AS id, a.media_item_id, a.action, NULL AS file_path, "
-    "NULL AS file_size_bytes, d.title, NULL AS plex_rating_key, "
-    "d.season_number, d.media_type, d.tmdb_id, d.tvdb_id, p.tracked_files, p.removed_files, "
-    "1 AS library_selected, NULL AS library_id, NULL AS show_rating_key"
-)
-_MARKS = (
-    "FROM pending_unmonitors p JOIN audit_log a ON a.id = p.audit_id "
-    "JOIN deleted_media d ON d.audit_id = p.audit_id"
-)
-
-
-def fetch_pending_unmonitors(conn: sqlite3.Connection) -> list[DeletionRow]:
-    """Return each booked deletion still marked in pending_unmonitors; its ``id`` is its audit's."""
-    # rationale: the interpolated expressions are fixed strings
-    rows = conn.execute(f"SELECT {_MARK_COLUMNS} {_MARKS} ORDER BY p.audit_id").fetchall()  # nosec B608
-    return [_row_to_deletion_row(row) for row in rows]
 
 
 def book_removed_files(

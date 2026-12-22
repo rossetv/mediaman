@@ -4,6 +4,7 @@ mediaman removes them; while the engine cannot be asked, nothing is deleted."""
 from __future__ import annotations
 
 import json
+import logging
 import os
 from datetime import UTC, date, datetime
 
@@ -280,6 +281,45 @@ def test_a_file_holding_an_episode_of_another_season_stays_and_the_season_is_sti
     assert not os.path.exists(second)
     assert os.path.exists(shared)
     assert _evicted(conn) == ["s1"]
+
+
+def test_a_season_beside_one_that_stays_logs_no_shared_file_when_none_holds_both(
+    conn, root, monkeypatch, caplog
+):
+    engine = _engine(root)
+    aired = date(2025, 1, 1)
+    engine.know_show(SHOW.tmdb_id, "Salt Road", tvdb_id=9701, seasons={1: [aired], 2: [aired]})
+    engine.add_title(SHOW)
+    for n in (1, 2):
+        engine.offer(
+            Release(
+                SHOW,
+                f"g{n}",
+                1,
+                "Indexer One",
+                f"Salt.Road.S0{n}",
+                "1080p",
+                100,
+                3,
+                episodes=(EpisodeRef(n, 1),),
+            )
+        )
+    engine.run_searches()
+    for ref in [q.ref for q in engine.queue() if q.status is not QueueStatus.SEARCHING]:
+        engine.finish(ref)
+    first, second = (engine.files_of(SHOW, n)[0].path for n in (1, 2))
+    for path in (first, second):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as fh:
+            fh.write(b"x" * 100)
+    _switch_on(monkeypatch, engine)
+    action_id = _row(conn, "s1", [first], season=1, tmdb_id=SHOW.tmdb_id, tvdb_id=9701)
+
+    with caplog.at_level(logging.INFO):
+        assert _run(conn, action_id) == {"deleted": 1, "reclaimed_bytes": 100}
+
+    assert os.path.exists(second)
+    assert "shared_kept" not in caplog.text
 
 
 def test_a_failed_unlink_leaves_the_title_to_the_engine_and_a_later_pass_finishes_it(

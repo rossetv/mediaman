@@ -14,8 +14,8 @@ from unittest.mock import patch
 import pytest
 
 from mediaman.domain.library.scanner._scan_library import settle_watches, store_items
-from mediaman.domain.library.scanner.arr_dates import ArrDateCache
 from mediaman.domain.library.scanner.fetch import PlexItemFetch
+from mediaman.domain.library.scanner.import_dates import ImportDates
 from mediaman.domain.library.scanner.phases.upsert import upsert_item
 from mediaman.platform.db import init_db
 
@@ -50,7 +50,7 @@ class _StubEngine:
 
     def __init__(self, conn):
         self._conn = conn
-        self._arr_cache = ArrDateCache()
+        self._import_dates = ImportDates()
         self._listed_keys = set()
 
 

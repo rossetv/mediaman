@@ -12,8 +12,8 @@ import sqlite3
 from collections.abc import Collection
 
 from mediaman.domain.library.scanner import repository
-from mediaman.domain.library.scanner.arr_dates import ArrDateCache
 from mediaman.domain.library.scanner.fetch import PlexItemFetch
+from mediaman.domain.library.scanner.import_dates import ImportDates
 from mediaman.domain.library.scanner.repository._protection import fetch_replaced_keep
 from mediaman.domain.library.scanner.repository.rekeyed import mark_listed_copies
 
@@ -21,7 +21,7 @@ from mediaman.domain.library.scanner.repository.rekeyed import mark_listed_copie
 def upsert_item(
     conn: sqlite3.Connection,
     fetch: PlexItemFetch,
-    arr_cache: ArrDateCache,
+    import_dates: ImportDates,
     media_type: str,
     listed: Collection[str] = (),
 ) -> None:
@@ -31,14 +31,14 @@ def upsert_item(
     the key it replaces. The last watch of that key is carried over too.
 
     Delegates to repository.upsert_media_item and
-    repository.update_last_watched.  *arr_cache* is loaded by the caller before
+    repository.update_last_watched.  *import_dates* is loaded by the caller before
     opening a write transaction; when its dates could not be read a stored date
     is kept, so Plex's alone never takes its place.
 
     Args:
         conn: Open SQLite connection.
         fetch: The network-layer record to persist.
-        arr_cache: The engine's file dates, already loaded.
+        import_dates: The engine's file dates, already loaded.
         media_type: Canonical media-type string (``"movie"`` or ``"season"``).
         listed: The keys Plex lists in this run, as far as it has been read.
     """
@@ -57,8 +57,8 @@ def upsert_item(
         item=item,
         library_id=fetch.library_id,
         media_type=media_type,
-        arr_date=arr_cache.get(file_path),
-        keep_added_at=arr_cache.date_unknown(file_path, movie=media_type == "movie"),
+        import_date=import_dates.get(file_path),
+        keep_added_at=import_dates.date_unknown(),
     )
     repository.restore_keeps(conn, media_id, keeps)
     repository.forget_pruned_show_season(conn, media_id, file_path, season)

@@ -79,7 +79,7 @@ def _without_shared_stamps(imported: Mapping[str, datetime]) -> dict[str, dateti
     return {path: at for path, at in imported.items() if len(folders[at]) < 2}
 
 
-class ArrDateCache:
+class ImportDates:
     """Lazily-built lookup of file and folder paths to the engine's import dates.
 
     The cache is built at most once per instance: constructing it reads nothing,
@@ -107,8 +107,8 @@ class ArrDateCache:
         # The newest, so that no key's date brings a deletion forward. Only parsed dates are kept.
         return max(dates, key=lambda date: cast(datetime, parse_iso_utc(date)), default=None)
 
-    def date_unknown(self, file_path: str, *, movie: bool) -> bool:
-        """Return True when the engine's dates could not be read, so *file_path* may have one."""
+    def date_unknown(self) -> bool:
+        """Return True when the engine's dates could not be read, so any file may have one."""
         self.ensure_loaded()
         return self._engine_down
 

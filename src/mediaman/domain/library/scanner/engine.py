@@ -70,8 +70,8 @@ from mediaman.domain.library.scanner._sync_library import (
     store_library,
     write_marks,
 )
-from mediaman.domain.library.scanner.arr_dates import ArrDateCache
 from mediaman.domain.library.scanner.fetch import PlexFetcher, PlexItemFetch
+from mediaman.domain.library.scanner.import_dates import ImportDates
 from mediaman.domain.library.scanner.phases.delete import remove_orphans
 from mediaman.domain.library.scanner.phases.upsert import upsert_item as _phase_upsert_item
 from mediaman.domain.library.scanner.repository.scheduled_actions import fetch_gone_library_ids
@@ -178,7 +178,7 @@ class ScanEngine:
             library_types=library_types,
             library_titles=self._library_titles,
         )
-        self._arr_cache = ArrDateCache()
+        self._import_dates = ImportDates()
 
     def sync_library(self, *, full: bool = False) -> dict[str, int]:
         """Sync media items from Plex without the weekly scan's follow-ups.
@@ -260,7 +260,7 @@ class ScanEngine:
                 self._unread_library(lib_id)
         for read in reads.values():
             self._listed_keys.update(read.listed)
-        self._arr_cache.ensure_loaded()
+        self._import_dates.ensure_loaded()
         begin_write(self._conn)
         repository.carry_stranded_keeps(self._conn)
         self._conn.commit()
@@ -313,7 +313,9 @@ class ScanEngine:
         """
         try:
             with item_savepoint(self._conn):
-                _phase_upsert_item(self._conn, f, self._arr_cache, f.media_type, self._listed_keys)
+                _phase_upsert_item(
+                    self._conn, f, self._import_dates, f.media_type, self._listed_keys
+                )
         except (KeyError, TypeError, ValueError, RuntimeError, sqlite3.Error):
             # rationale: per-item isolation, same narrow set as the scan loop
             logger.exception(
@@ -352,7 +354,7 @@ class ScanEngine:
             with PASS_LOCK:
                 try:
                     # The engine's dates are read here, never inside a write transaction.
-                    self._arr_cache.ensure_loaded()
+                    self._import_dates.ensure_loaded()
                     seen_by_lib = self._scan_all_libraries(summary)
                     self._cleanup_orphans_per_library(seen_by_lib, summary)
                 except BaseException:

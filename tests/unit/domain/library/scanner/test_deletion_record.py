@@ -590,8 +590,6 @@ class TestRemovalWithNoRecordedOutcome:
                 media_type="movie",
                 file_path=str(film),
                 file_size_bytes=4,
-                radarr_id=None,
-                sonarr_id=None,
                 season_number=None,
                 plex_rating_key="m1",
                 show_rating_key=None,

@@ -115,7 +115,7 @@ def store_items(
             _phase_upsert_item(
                 engine._conn,
                 with_mediaman_play(f, credited),
-                engine._arr_cache,
+                engine._import_dates,
                 media_type_fn(f),
                 engine._listed_keys,
             )

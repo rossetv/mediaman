@@ -47,7 +47,7 @@ def test_a_scan_waits_for_an_eviction_pass():
         reached.set()
         raise _Stop
 
-    engine._arr_cache.ensure_loaded = loads
+    engine._import_dates.ensure_loaded = loads
 
     def scan():
         with contextlib.suppress(_Stop):

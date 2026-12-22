@@ -910,7 +910,7 @@ def test_a_pass_waits_while_a_scan_stores_and_prunes_titles(conn, disk, monkeypa
     monkeypatch.setattr(engine.ScanEngine, "_cleanup_orphans_per_library", lambda *a: None)
     monkeypatch.setattr(engine.ScanEngine, "_run_post_scan_followups", lambda self: None)
     scan = engine.ScanEngine.__new__(engine.ScanEngine)
-    scan._arr_cache = type("Dates", (), {"ensure_loaded": lambda self: None})()
+    scan._import_dates = type("Dates", (), {"ensure_loaded": lambda self: None})()
     scan.run_scan()
 
     assert during == [False]
