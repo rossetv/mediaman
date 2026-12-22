@@ -171,8 +171,10 @@ def mark_evicted(
     now: str,
     *,
     audit_id: int | None = None,
+    files: Collection[int] | None = None,
 ) -> list[int]:
     """Record an eviction: set evicted_at, unmonitor and clear the file link, in one transaction.
+    Given *files*, only the links to those: a file that is still there stays on record.
 
     *kind* is ``"series"`` (with the *season* evicted) or ``"movie"``. Safe to call before
     the files are deleted from disk, so a crash between the two cannot trigger a re-download.
@@ -183,10 +185,11 @@ def mark_evicted(
         raise ValueError("evicting a series needs a season")
     with own_transaction(conn):
         if kind == "movie":
+            link, ids = _cleared_link(files)
             cur = conn.execute(
                 "UPDATE engine_movies SET evicted_at = ?, evicted_by_audit_id = ?, monitored = 0,"
-                " file_id = NULL WHERE id = ?",
-                (now, audit_id, title_id),
+                f" file_id = {link} WHERE id = ?",
+                (now, audit_id, *ids, title_id),
             )
             if cur.rowcount == 0:
                 raise LookupError(f"no movie {title_id}")
@@ -194,12 +197,25 @@ def mark_evicted(
         if conn.execute("SELECT 1 FROM engine_series WHERE id = ?", (title_id,)).fetchone() is None:
             raise LookupError(f"no series {title_id}")
         assert season is not None  # checked above
-        _evict_season(conn, title_id, season, now, audit_id)
+        _evict_season(conn, title_id, season, now, audit_id, files)
         return _season_grabs(conn, title_id, [season])
 
 
+def _cleared_link(files: Collection[int] | None) -> tuple[str, tuple[int, ...]]:
+    """The SQL for a ``file_id`` once its link is cleared, if to one of *files* (None: to any)."""
+    if files is None:
+        return "NULL", ()
+    marks = ", ".join("?" for _ in files)
+    return f"CASE WHEN file_id IN ({marks}) THEN NULL ELSE file_id END", tuple(files)
+
+
 def _evict_season(
-    conn: sqlite3.Connection, series_id: int, season: int, now: str, audit_id: int | None
+    conn: sqlite3.Connection,
+    series_id: int,
+    season: int,
+    now: str,
+    audit_id: int | None,
+    files: Collection[int] | None,
 ) -> None:
     conn.execute(
         "INSERT OR IGNORE INTO engine_seasons (series_id, season_number) VALUES (?, ?)",
@@ -212,11 +228,12 @@ def _evict_season(
     )
     # An unlisted episode keeps whether it was had or wanted, which asking again cannot learn
     # from the source. The season's eviction is what stops any search meanwhile.
+    link, ids = _cleared_link(files)
     conn.execute(
         "UPDATE engine_episodes SET monitored = CASE WHEN gone_from_source_at IS NOT NULL"
         " THEN monitored OR file_id IS NOT NULL ELSE 0 END,"
-        " file_id = NULL WHERE series_id = ? AND season_number = ?",
-        (series_id, season),
+        f" file_id = {link} WHERE series_id = ? AND season_number = ?",
+        (*ids, series_id, season),
     )
 
 
@@ -264,7 +281,12 @@ def _movie_grabs(conn: sqlite3.Connection, movie_id: int) -> list[int]:
 
 
 def evict_series(
-    conn: sqlite3.Connection, series_id: int, now: str, *, audit_id: int | None = None
+    conn: sqlite3.Connection,
+    series_id: int,
+    now: str,
+    *,
+    audit_id: int | None = None,
+    files: Collection[int] | None = None,
 ) -> list[int]:
     """Evict every season of a series, and every season the source adds later, in one
     transaction (see ``mark_evicted``). Returns the ids of the active grabs, for the caller to
@@ -277,7 +299,7 @@ def evict_series(
             raise LookupError(f"no series {series_id}")
         seasons = _seasons_of(conn, series_id)
         for season in seasons:
-            _evict_season(conn, series_id, season, now, audit_id)
+            _evict_season(conn, series_id, season, now, audit_id, files)
         conn.execute(
             "UPDATE engine_series SET monitor_new = 'none', evicted_whole = 1 WHERE id = ?",
             (series_id,),

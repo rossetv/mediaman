@@ -251,7 +251,7 @@ class TestMediaDeleteRefusals:
             db.execute("UPDATE scheduled_actions SET delete_status = 'deleting'")
             db.commit()
 
-        with _meanwhile("read_engine_removal", deletion_starts):
+        with _meanwhile("plan_removal", deletion_starts):
             resp = client.post("/api/media/m1/delete")
 
         self._assert_refused(resp, conn, "m1", _paths(conn, "m1"), fact="in progress")
@@ -323,7 +323,7 @@ class TestMediaDeleteRefusesKeptItems:
                 get_db(), media_item_id="m1", action="protected_forever", token="tok1"
             )
 
-        with _meanwhile("read_engine_removal", keep_lands):
+        with _meanwhile("plan_removal", keep_lands):
             resp = client.post("/api/media/m1/delete")
 
         assert resp.json()["error"] == "kept"
@@ -342,7 +342,7 @@ class TestMediaDeleteRefusesKeptItems:
             get_db().execute("DELETE FROM media_items WHERE id='m1'")
             get_db().commit()
 
-        with _meanwhile("read_engine_removal", scan_prunes_row):
+        with _meanwhile("plan_removal", scan_prunes_row):
             resp = client.post("/api/media/m1/delete")
 
         assert resp.status_code == 409
