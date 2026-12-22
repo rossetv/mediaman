@@ -54,9 +54,10 @@ def read_events(
         # Written as the engine writes ``at``, so the text compares as the time does.
         cutoff = since.astimezone(UTC).isoformat()
         # The first row from then on, found on the time index, so the rows are read on by id
-        # from there rather than from the start of the table.
+        # from there rather than from the start of the table. ``+id``: a bare MIN(id) has
+        # SQLite walk the table by id from its first row instead.
         first = conn.execute(
-            "SELECT MIN(id) FROM engine_events WHERE at >= ?", (cutoff,)
+            "SELECT MIN(+id) FROM engine_events WHERE at >= ?", (cutoff,)
         ).fetchone()[0]
         if first is None:
             return ()
