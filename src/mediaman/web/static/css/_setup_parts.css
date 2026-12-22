@@ -215,6 +215,19 @@
 .fs-body { padding: 2px 16px 20px 62px; }
 .is-quick > .fs-fold, .is-quick .fs-fold { transition: none; }
 
+/* ---- Overview: the line that answers, and the cards its rows stand in ---- */
+.ov-answer { display: flex; align-items: center; gap: 9px; margin: 0 2px 14px; font-size: calc(15rem / 17); line-height: 1.4; color: var(--t2); }
+.ov-answer .conn-dot { flex: none; }
+.setg-pg .ov-answer .conn-dot.off { background: var(--warning); box-shadow: var(--glow-warning); }
+.setg-pg .ov-rows { margin: 0 0 14px; padding: 0 0 4px; background: var(--s1); border: 1px solid var(--hair); border-radius: var(--r-lg); }
+.setg-pg .ov-rows[hidden] { display: none; }
+.setg-pg .ov-rows__t { margin: 0; padding: 14px 16px 6px; font: 600 calc(13rem / 17)/1.35 var(--font-text); color: var(--t3); }
+.ov-rows .fs-item__hd { min-height: 60px; }
+.ov-rows div.fs-item__hd { cursor: default; }
+.ov-rows .fs-item__n { font-size: calc(15rem / 17); font-weight: 400; }
+/* The row says what its button does once it is open. */
+.ov-rows .is-open .btn-test { visibility: hidden; }
+
 /* ---- The first title ---- */
 .fs-find { position: relative; }
 .fs-find > .ico { position: absolute; left: 14px; top: 50%; margin-top: -7px; font-size: calc(14rem / 17); color: var(--t3); pointer-events: none; }

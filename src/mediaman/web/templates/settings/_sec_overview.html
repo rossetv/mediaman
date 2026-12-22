@@ -51,46 +51,12 @@
   </section>
   {% endif %}
 
-  {# What stands in the way of downloading, leading to its section
-     (settings/downloading/summary.js). #}
-  {% if engine_settings %}
-  <a class="yo-row ov-alert" href="#setg-downloading" data-ov-downloading hidden>
-    <span class="yo-row__ico ov-alert__i" aria-hidden="true"><b>!</b>{{ c.icon("i-download") }}</span>
-    <span class="yo-row__label"><span data-title></span><span class="yo-row__sub" data-sub></span></span>
-    {{ c.icon("i-chevron-right", "yo-row__chev") }}
-  </a>
-  {% endif %}
+  {# What is left to connect, what is connected and what can wait (js/setup/overview.js). #}
+  <div class="ov-setup" data-ov-setup></div>
 
-  {# Finish setting up: painted by setup-checklist.js from /api/setup/state; hidden until it has progress to show.
-     Each step's row takes its tile from data-setup-tiles, and a done step says what is connected from
-     the data-on-* values; Plex's name and the libraries' names come from Plex. #}
   {% set s = settings or {} %}
   {# As the eviction run reads it: eviction deletes files, so a mode that is unset or unknown is off. #}
   {% set eviction_mode = (s.get('eviction_mode') or '')|string|trim|trim('"')|lower %}
-  <section class="setup-card" data-setup-checklist hidden aria-labelledby="setup-card-title"
-           {% if engine_settings %}data-clients{% endif %}
-           data-on-user="{{ username or '' }}"
-           data-on-plex-url="{{ s.get('plex_url') or '' }}"
-           data-on-libraries='{{ (plex_libraries_selected or [])|tojson }}'
-           data-on-email="{{ {'ses': 'Amazon SES', 'smtp': 'SMTP'}.get(s.get('mail_provider') or 'mailgun', 'Mailgun') }}"
-           data-on-address="{{ s.get('base_url') or '' }}">
-    <div class="setup-card-hd">
-      <div>
-        <h3 id="setup-card-title" data-setup-title>Finish setting up</h3>
-        <p class="setup-card-count" data-setup-count></p>
-      </div>
-      <progress class="setup-card-bar" data-setup-bar max="6" value="0"></progress>
-    </div>
-    <ul class="setup-card-steps" data-setup-steps></ul>
-    <div data-setup-tiles hidden>
-      <span data-tile="account"><span class="glyph setup-card-plain" aria-hidden="true">{{ c.icon("i-user") }}</span></span>
-      <span data-tile="plex">{{ c.logo_tile("plex") }}</span>
-      <span data-tile="libraries"><span class="glyph setup-card-plain" aria-hidden="true">{{ c.icon("i-film") }}</span></span>
-      <span data-tile="apps">{{ c.logo_tile("nzbget") }}</span>
-      <span data-tile="email">{{ c.logo_tile("email", "mailgun" if ((settings.get("mail_provider") if settings else "") or "mailgun") == "mailgun" else "email") }}</span>
-      <span data-tile="address"><span class="glyph setup-card-plain" aria-hidden="true">{{ c.icon("i-globe") }}</span></span>
-    </div>
-  </section>
 
   {# Storage, then the next weekly email, each a full-width row. Values are populated by JS on load. #}
   <div class="ov-hero">
@@ -129,46 +95,26 @@
     </div>
   </div>
 
-  {# The services: one tile each, a line above that says how they stand. The tiles are painted
-     by JS as each service answers its check; which services mediaman can do without is
-     settings/integrations.js's to say. #}
-  {% set mail_mark = 'mailgun' if (s.get('mail_provider') or 'mailgun') == 'mailgun' else 'email' %}
+  {# What mediaman does more with: a tile for each such service, painted by JS as it answers its
+     check, then a quiet row for each thing until it is set up. #}
   <div class="ov-services" id="ov-status">
     <div class="ov-services-hd">
-      <h3>Services</h3>
-      <p class="ov-services-sum" id="ov-services-sum">Checking services…</p>
+      <h3 id="ov-extras-h">Extras</h3>
     </div>
     <ul class="ov-services-grid">
-      {% for id, name in [
-        ('plex', 'Plex'), ('email', 'Email'), ('tmdb', 'TMDB'), ('omdb', 'OMDb'), ('ai', 'AI'), ('docker', 'Docker'),
-      ] %}
+      {% for id, name in [('omdb', 'OMDb'), ('ai', 'AI'), ('docker', 'Docker')] %}
       <li data-ov-service="{{ id }}">
         <a class="ov-svc" href="#intg-{{ id }}">
-          {{ c.logo_tile(id, mail_mark if id == 'email' else none) }}
+          {{ c.logo_tile(id) }}
           <span class="nm">{{ name }}</span>
           <span class="ov-svc-word" data-ov-word hidden></span>
           <span class="conn-dot"></span>
         </a>
       </li>
-      {% if id == 'plex' and engine_settings %}
-      {# Painted by settings/downloading/summary.js, from Downloading's own read. #}
-      {% for down, title in [('nzbget', 'NZBGet'), ('indexers', 'Indexers')] %}
-      <li data-ov-service="{{ down }}">
-        <a class="ov-svc" href="#setg-downloading">
-          {% if down == 'nzbget' %}{{ c.logo_tile(down) }}{% else %}<span class="glyph setup-card-plain" aria-hidden="true">{{ c.icon("i-magnifying-glass") }}</span>{% endif %}
-          <span class="nm">{{ title }}</span>
-          <span class="ov-svc-word" data-ov-word hidden></span>
-          <span class="conn-dot"></span>
-        </a>
-      </li>
-      {% endfor %}
-      {% endif %}
       {% endfor %}
     </ul>
   </div>
 
-  {# Extras: what mediaman does more with that is not a service, each a quiet row until it is set
-     up. Never part of the "Finish setting up" count. #}
   {% set paths = s.get('disk_thresholds') %}
   {% set has_paths = paths is mapping and (paths.values() | select('mapping') | map(attribute='path') | map('string') | map('trim') | select | list | length) > 0 %}
   {% set extras = [
@@ -176,8 +122,7 @@
     ('i-trash-can', 'Cleanup', 'Makes room on a full disk by evicting what nobody watches.', '#setg-cleanup', 'Turn on', eviction_mode == 'on'),
   ] | rejectattr(5) | list %}
   {% if extras %}
-  <section class="ov-extras" aria-labelledby="ov-extras-h">
-    <h3 id="ov-extras-h">Extras</h3>
+  <section class="ov-extras" aria-label="Library folders and cleanup">
     <ul class="ov-extras-list" role="list">
       {% for ico, name, why, href, act, _set in extras %}
       <li>

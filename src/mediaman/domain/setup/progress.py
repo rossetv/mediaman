@@ -1,4 +1,4 @@
-"""How far setup got: each step done, skipped or still to do, worked out from what is saved.
+"""Whether setup was finished and what downloading still lacks, worked out from what is saved.
 
 Saved values are read raw, without decrypting, so a secret that cannot be read still counts as set.
 """
@@ -10,7 +10,6 @@ import sqlite3
 from typing import Literal, TypedDict
 
 from mediaman.domain.engine.gate import engine_mode
-from mediaman.domain.mail.provider import REQUIRED_SETTINGS, chosen_provider
 from mediaman.domain.setup import guard
 
 #: The setting that says how setup's library step was answered: ``arr``, ``plex`` or ``empty``;
@@ -18,12 +17,7 @@ from mediaman.domain.setup import guard
 SOURCE_KEY = "setup_source"
 PENDING = "plex_pending"
 
-#: The steps after the welcome, in order, that the "Finish setting up" list counts.
-STEPS = ("account", "plex", "libraries", "apps", "email", "address")
-#: The steps that may be skipped.
-SKIPPABLE = ("apps", "email", "address")
 
-StepState = Literal["done", "skipped", "todo"]
 #: What downloading cannot do without.
 Gap = Literal["indexer", "indexer_off", "client", "client_off", "tmdb"]
 
@@ -37,14 +31,7 @@ _LACKS: dict[Gap, tuple[str, str]] = {
 }
 
 
-class StepProgress(TypedDict):
-    name: str
-    state: StepState
-
-
 class Progress(TypedDict):
-    steps: list[StepProgress]
-    next: str | None
     finished: bool
     missing: list[Gap]
 
@@ -112,44 +99,9 @@ def setup_note(conn: sqlite3.Connection, role: str | None, *, refused: bool = Fa
     return f"It can’t be searched for yet: {why}."
 
 
-def _done(conn: sqlite3.Connection, step: str, saved: dict[str, str], has_users: bool) -> bool:
-    def has(*keys: str) -> bool:
-        return all(key in saved for key in keys)
-
-    if step == "account":
-        return has_users
-    if step == "plex":
-        return has("plex_url", "plex_token")
-    if step == "libraries":
-        libraries = _json(saved.get("plex_libraries"))
-        return isinstance(libraries, list) and bool(libraries)
-    if step == "apps":
-        return _download_client(conn)
-    if step == "email":
-        return has(*REQUIRED_SETTINGS[chosen_provider(saved.get("mail_provider"))])
-    return has("base_url")
-
-
 def read_progress(conn: sqlite3.Connection) -> Progress:
-    """Each step's state, the first step neither done nor skipped, and whether setup was finished."""
-    saved = _saved(conn)
-    has_users = guard.has_users(conn)
-    skipped_value = _json(saved.get("setup_skipped"))
-    skipped = (
-        [s for s in skipped_value if s in SKIPPABLE] if isinstance(skipped_value, list) else []
-    )
-    steps: list[StepProgress] = []
-    for step in STEPS:
-        if _done(conn, step, saved, has_users):
-            state: StepState = "done"
-        elif step in skipped:
-            state = "skipped"
-        else:
-            state = "todo"
-        steps.append({"name": step, "state": state})
+    """Whether setup was finished, and what downloading still lacks."""
     return {
-        "steps": steps,
-        "next": next((s["name"] for s in steps if s["state"] == "todo"), None),
-        "finished": _json(saved.get("setup_finished")) is True,
+        "finished": _json(_saved(conn).get("setup_finished")) is True,
         "missing": download_gaps(conn),
     }

@@ -40,6 +40,8 @@
     'history', 'settings', 'settings/overview', 'settings/general', 'settings/libraries', 'settings/cleanup',
     'settings/integrations', 'settings/tvs', 'settings/users',
     'settings/downloading', 'settings/files',
+    'settings/overview/plex', 'settings/overview/tmdb', 'settings/overview/library', 'settings/overview/nzbget',
+    'settings/overview/indexer', 'settings/overview/email', 'settings/overview/address', 'settings/overview/delete',
     'settings/integrations/plex', 'settings/integrations/email', 'settings/integrations/ai',
     'settings/integrations/tmdb', 'settings/integrations/omdb', 'settings/integrations/docker'];
   // Quality & Files' views below its own: the ids in them are the server's, or a draft's.
@@ -109,10 +111,6 @@
     'settings/clients': 'settings/downloading',
     'settings/engine': 'settings/downloading'
   };
-  // Overview's rows have addresses of their own, which open Overview.
-  ['plex', 'tmdb', 'library', 'nzbget', 'indexer', 'email', 'address', 'delete'].forEach(function (row) {
-    MOVED['settings/overview/' + row] = 'settings/overview';
-  });
   function clean(p) {
     p = String(p || '').replace(/^\/+|\/+$/g, '');
     p = MOVED[p] || p;

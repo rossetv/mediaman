@@ -169,7 +169,7 @@ def test_state_gives_progress_to_an_admin_and_not_to_a_viewer(app, conn):
     admin.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "amy"))
     data = admin.get("/api/setup/state").json()
     assert data["refused"] == "taken"
-    assert data["progress"]["next"] == "plex"
+    assert data["progress"]["finished"] is False
 
 
 def test_state_says_when_the_session_cookie_would_be_dropped(client, setup_code, monkeypatch):
