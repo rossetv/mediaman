@@ -561,7 +561,7 @@ class _Pass:
         conn.commit()
         for action_id in fetch_eviction_ids(conn):
             row = conn.execute(
-                "SELECT mi.file_path, sa.media_item_id, mi.show_rating_key "
+                "SELECT mi.file_path, sa.media_item_id, mi.show_rating_key, sa.scheduled_at "
                 "FROM scheduled_actions sa "
                 "LEFT JOIN media_items mi ON mi.id = sa.media_item_id "
                 "WHERE sa.id = ? AND sa.removed_files IS NOT NULL",
@@ -579,7 +579,11 @@ class _Pass:
                     continue
             elif plays:
                 continue
-            result = self.remove(disk.disk_key if disk else _ANY_DISK, action_id)
+            key = disk.disk_key if disk else _ANY_DISK
+            if deletion is not None and not _untouched(deletion) and not _last_removal(conn, key):
+                # Files went, though nothing is left to remove: their space may not be back yet.
+                _note_removal(conn, key, row[3])
+            result = self.remove(key, action_id)
             if result is None:
                 return
             freed = result["reclaimed_bytes"]
