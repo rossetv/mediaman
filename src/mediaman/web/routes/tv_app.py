@@ -64,6 +64,7 @@ from mediaman.web.routes.watch.library_row_api import api_watch_library_row
 from mediaman.web.routes.watch.next_api import api_watch_next
 from mediaman.web.routes.watch.recommended_api import api_watch_recommended
 from mediaman.web.routes.watch.stream_api import _StreamRoute
+from mediaman.web.routes.watch.title_now import api_watch_title_now
 
 logger = logging.getLogger(__name__)
 
@@ -676,6 +677,15 @@ def app_title(request: Request, ref: str, viewer: _ReadsViewer) -> Response:
         _seasons_said(body, ref, _strip_seasons(request))
         extra["seasons"], extra["more_seasons"] = body.get("seasons"), body.get("more_seasons")
     return _relay(request, viewer, answer, **extra)
+
+
+@router.get("/api/tv/device/app/title/{ref}/now")
+def app_title_now(request: Request, ref: str, viewer: _ReadsViewer) -> Response:
+    """How the title stands, for the screen to read again while it may change."""
+    if isinstance(viewer, Response):
+        return viewer
+    answer = api_watch_title_now(ref, request, username=viewer.username)
+    return _relay(request, viewer, answer)
 
 
 @router.get("/api/tv/device/app/title/{ref}/season/{number}")

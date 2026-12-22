@@ -648,8 +648,9 @@ def test_the_wait_for_tmdb_and_plex_is_short_and_not_repeated(
 
     _preview(viewer, "movie-100")
 
-    [(_, _, sent)] = fake_http.calls
-    assert sum(sent["timeout"]) <= 6
+    # The list of downloads, which `now` reads, asks once for a poster it lacks.
+    assert [url.rpartition("/")[2] for _, url, _ in fake_http.calls].count("11") == 1
+    assert all(sum(sent["timeout"]) <= 6 for _, _, sent in fake_http.calls)
     assert sum(opened[0]["default_timeout"]) <= 3
 
 
@@ -673,7 +674,8 @@ class TestLimit:
     def test_past_it_only_a_title_not_cached_is_refused(self, viewer, tmdb, plex, monkeypatch):
         monkeypatch.setattr(title_preview_api, "_LIMITER", RateLimiter(1, 60, key="actor"))
 
-        codes = [_preview(viewer, f"tmdb-movie-{n}").status_code for n in (12, 12, 13)]
+        # Not 13: it is on its way, so the list of downloads has it cached already.
+        codes = [_preview(viewer, f"tmdb-movie-{n}").status_code for n in (12, 12, 11)]
 
         assert codes == [200, 200, 429]
 

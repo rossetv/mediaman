@@ -174,6 +174,15 @@ def _evicted_when(at: str, now: datetime, zone: tzinfo) -> str:
     return f" on {day.day} {day:%B}" + (f" {day.year}" if day.year != today.year else "")
 
 
+def evicted_said(
+    e: lib.Evicted, keep_free_gb: int, *, admin: bool, now: datetime, zone: tzinfo
+) -> str:
+    """One film's or season's eviction as `now` says it, when and what for: "Evicted yesterday
+    to make room for X."; a disk is named to an *admin* alone."""
+    one = replace(e, season_number=None)
+    return str(evicted_note([one], keep_free_gb, admin=admin, kept=False, now=now, zone=zone))
+
+
 def evicted_note(
     evicted: Sequence[lib.Evicted],
     keep_free_gb: int,
@@ -875,6 +884,7 @@ __all__ = [
     "evicted_fields",
     "evicted_groups",
     "evicted_note",
+    "evicted_said",
     "in_one_read",
     "known_sort",
     "known_type",

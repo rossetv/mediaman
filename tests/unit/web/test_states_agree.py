@@ -1,6 +1,6 @@
-"""What each page says of one title as it goes through its states: its card, its title page, the
-asked row, Downloads, the header's chip, the TV and the emailed link's status never tell two
-different things."""
+"""What each page says of one title as it goes through its states: its card, its title page and
+the `now` that page reads again, the asked row, Downloads, the header's chip, the TV and the
+emailed link's status never tell two different things."""
 
 # ruff: noqa: F811 - the fixtures shared from the TV's and Watch's tests are taken as arguments
 
@@ -24,7 +24,7 @@ from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.download.status._engine import engine_status
 from mediaman.web.routes.downloads import router as downloads_router
-from mediaman.web.routes.watch import asked_api, catalog_api
+from mediaman.web.routes.watch import asked_api, catalog_api, title_now
 from tests.helpers.factories import insert_admin_user, insert_download_notification
 from tests.unit.web.test_tv_app_routes import (  # noqa: F401 - fixtures
     amy,
@@ -236,7 +236,7 @@ def pages(app_factory, conn, home, amy):
     """A client of the web's pages as the admin, and as amy, whose request it is."""
     insert_admin_user(conn, username="alex", role="admin")
     web = app_factory(
-        catalog_api.router, asked_api.router, downloads_router, conn=conn
+        catalog_api.router, title_now.router, asked_api.router, downloads_router, conn=conn
     )  # fmt: skip
 
     def client(name: str) -> TestClient:
@@ -260,12 +260,34 @@ def _of_title(body: dict, kind: str) -> str | None:
     return season["status"]
 
 
+def _of_now(now: dict, kind: str) -> str | None:
+    """What `now` says of the film, or of the show's one season."""
+    if kind == "movie":
+        item = now["item"]
+        if item:
+            return "arriving" if item.get("arriving") else item["state"]
+        return "evicted" if now["evicted"] else None
+    (season,) = [s for s in now["seasons"] if s["number"] == 1]
+    if season["evicted"]:
+        return "evicted"
+    if season["part"]:
+        return season["part"]["state"]
+    if season["status"] == "partly_held":
+        return "asked" if season["asked"] else "held"
+    return season["status"]
+
+
 def _said(conn, fake, pages, tv, key: TitleKey, season: int | None) -> dict[str, str | None]:
     """The word of each place for the title; None where a place says nothing of it."""
     strip.shared.clear()
     ref = f"tmdb-{key.kind}-{key.tmdb_id}"
     page = pages("amy").get(f"/api/watch/title/{ref}").json()
     tv_title = tv.get(f"app/title/{ref}").json()
+    nows = {
+        "now": pages("alex").get(f"/api/watch/title/{ref}/now").json(),
+        "a viewer's now": pages("amy").get(f"/api/watch/title/{ref}/now").json(),
+        "the TV's now": tv.get(f"app/title/{ref}/now").json(),
+    }
     rows = pages("alex").get("/api/downloads").json()["items"]
     asked = pages("amy").get("/api/watch/asked").json()["items"]
     view = catalog.download_view()
@@ -274,6 +296,7 @@ def _said(conn, fake, pages, tv, key: TitleKey, season: int | None) -> dict[str,
         "TV": _of_title(tv_title, key.kind),
         "status page": engine_status(conn, fake, key, season)["state"],
         "asked row": (asked[0]["download_state"] or asked[0]["state"]) if asked else None,
+        **{place: _of_now(now, key.kind) for place, now in nows.items()},
     }
     if not (page.get("evicted") or page.get("evicted_seasons")):
         # An evicted title's card goes by its step, which is the title page's.
@@ -283,6 +306,10 @@ def _said(conn, fake, pages, tv, key: TitleKey, season: int | None) -> dict[str,
     for row in rows:
         if row["key"] == f"{key.kind}-{key.tmdb_id}":
             said["Downloads"] = "arriving" if row.get("arriving") else row["state"]
+            # How far it is and how long it takes are one number everywhere too.
+            for now in nows.values():
+                if item := now["item"]:
+                    assert (item["percent"], item["minutes"]) == (row["percent"], row["minutes"])
     return {place: MEANS[word] for place, word in said.items()}
 
 

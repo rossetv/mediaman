@@ -20,7 +20,7 @@ import sqlite3
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from concurrent.futures import Future
 from dataclasses import replace
 from datetime import timedelta
@@ -1129,6 +1129,45 @@ def _tmdb_title(
     )
 
 
+def mail_of(
+    conn: sqlite3.Connection, secret_key: str, username: str, email: str | None
+) -> str | None:
+    """Whether a ready email will reach this person: "on" or "off" by their choice, "none"
+    with no address; None where the server sends no mail."""
+    if load_mailer(conn, secret_key) is None:
+        return None
+    if email is None:
+        return "none"
+    choices = user_choices(conn, username)
+    return "on" if choices and choices["ready"] else "off"
+
+
+def has_notice(
+    conn: sqlite3.Connection,
+    username: str,
+    email: str | None,
+    kind: str,
+    tmdb_id: int,
+    tvdb_id: int | None,
+    *,
+    seasons: Iterable[int | None] = (None,),
+) -> bool:
+    """Whether a ready email still waits to be sent to this person for the title: for the
+    whole of it, or for any of *seasons*."""
+    return email is not None and any(
+        has_unsent_notification(
+            conn,
+            email=email,
+            username=username,
+            service="radarr" if kind == "movie" else "sonarr",
+            tmdb_id=tmdb_id,
+            tvdb_id=tvdb_id,
+            season_number=season,
+        )
+        for season in seasons
+    )
+
+
 def _title_of_fields(
     request: Request,
     conn: sqlite3.Connection,
@@ -1217,26 +1256,19 @@ def _title_of_fields(
         )
         service = "radarr" if kind == "movie" else "sonarr"
         email = get_user_email(conn, username)
-        choices = user_choices(conn, username)
-        # Whether a ready email will reach this person: with an address and the choice on. None
-        # where the server sends no mail, so the page says nothing of email.
-        mail: str | None = None
-        if load_mailer(conn, secret) is not None:
-            mail = "none" if email is None else "on" if choices and choices["ready"] else "off"
         out["download"] = {
             "state": state,
             "pct": pct,
             "answered": view.answers_for(kind),
-            "notify": email is not None
-            and has_unsent_notification(
+            "notify": has_notice(
                 conn,
-                email=email,
-                username=username,
-                service=service,
-                tmdb_id=tmdb_id,
-                tvdb_id=(fields["tvdb_id"] or view.tvdb_id(tmdb_id)) if kind == "tv" else None,
+                username,
+                email,
+                kind,
+                tmdb_id,
+                (fields["tvdb_id"] or view.tvdb_id(tmdb_id)) if kind == "tv" else None,
             ),
-            "mail": mail,
+            "mail": mail_of(conn, secret, username, email),
             "service": service,
             "tmdb_id": tmdb_id,
             # An evicted film comes back by Download again, which anyone may press.
@@ -1327,6 +1359,17 @@ def api_watch_title(
     def held(library_ref: str) -> dict[str, Any] | None:
         return admins(_held_title(request, conn, username, is_admin, libraries, library_ref))
 
+    def told(title: dict[str, Any] | None) -> JSONResponse:
+        """The answer for *title*, with how it stands now."""
+        # Imported here: that module imports this one.
+        from mediaman.web.routes.watch import title_now
+
+        assert title is not None
+        # At the ref the page reads it again by.
+        at = title.get("library_ref") or title.get("tmdb_ref") or ref
+        title["now"] = title_now.build(conn, request.app.state.config.secret_key, username, at)
+        return respond_ok(title)
+
     def without_tmdb(otherwise: JSONResponse) -> JSONResponse:
         """The library's own copy of the TMDB title asked for; *otherwise* when it has none."""
         if kind != "tmdb":
@@ -1334,18 +1377,18 @@ def api_watch_title(
         media_type, _, tmdb_id = rest.partition("-")
         for copy in seen_titles.library_refs(conn, libraries, (media_type, int(tmdb_id))):
             if (title := held(copy)) is not None:
-                return respond_ok(title)
+                return told(title)
         stood_in = admins(
             _evicted_stand_in(request, conn, username, libraries, media_type, int(tmdb_id))
         )
-        return otherwise if stood_in is None else respond_ok(stood_in)
+        return otherwise if stood_in is None else told(stood_in)
 
     if kind in ("movie", "show"):
         title = held(ref)
         if title is None and kind == "movie" and (evicted := lib.evicted_film(conn, rest)):
             # The page follows library_ref, as it does a TMDB title the library holds.
             return respond_ok({"library_ref": evicted[0]})
-        return not_found() if title is None else respond_ok(title)
+        return not_found() if title is None else told(title)
 
     client = _tmdb_client(request, conn)
     day_used_up = False
@@ -1361,13 +1404,13 @@ def api_watch_title(
             rec = _recommended(conn, username, kind, rest)
             if rec is None:
                 return not_found()
-            return respond_ok(_recommended_title(request, conn, username, client, ref, kind, rec))
+            return told(_recommended_title(request, conn, username, client, ref, kind, rec))
         if client is None:
             return without_tmdb(respond_err("tmdb_not_configured", status=503))
         media_type, _, tmdb_id = rest.partition("-")
         # Any id can be asked for, so only a title TMDB must answer counts against the limits;
         # a cached one is free.
-        return respond_ok(
+        return told(
             admins(
                 _tmdb_title(
                     request,
@@ -1698,10 +1741,22 @@ def api_watch_title_season(
 ) -> JSONResponse:
     """The episodes of one season of a library show, with this person's progress. TMDB is waited
     for only when asked for its *words* too; else ``words_pending`` says that it may have some."""
-    if not REF_RE.fullmatch(ref) or not ref.startswith("show-") or not 0 <= number <= 9999:
+    shows = ("show-", "tmdb-tv-")
+    if not REF_RE.fullmatch(ref) or not ref.startswith(shows) or not 0 <= number <= 9999:
         return not_found()
-    key = ref.removeprefix("show-")
+    # Imported here: that module imports this one.
+    from mediaman.web.routes.watch import title_now
+
     conn = get_db()
+    secret = request.app.state.config.secret_key
+
+    def missing(there: Collection[int]) -> list[dict[str, Any]]:
+        return title_now.missing(conn, secret, username, ref, number, there)
+
+    # A show the library does not hold has no episodes of Plex's to give.
+    if ref.startswith("tmdb-tv-"):
+        return respond_ok({"episodes": [], "missing": missing(())})
+    key = ref.removeprefix("show-")
     libraries = lib.scanned_library_ids(conn)
     listed = lib.find_show(conn, libraries, key)
     if listed is None:
@@ -1713,7 +1768,9 @@ def api_watch_title_season(
             return not_found()
         season = next((s for s in show.seasons if s.index == number), None)
         if season is None:
-            return not_found()
+            # One on its way that Plex lists nothing of yet.
+            coming = missing(())
+            return respond_ok({"episodes": [], "missing": coming}) if coming else not_found()
         episodes = (
             show.last_episodes
             if season is show.seasons[-1] and show.last_episodes is not None
@@ -1749,6 +1806,7 @@ def api_watch_title_season(
             **_season_about(season, episodes, found),
             "episode_count": len(episodes),
             "episodes": _described_rows(episodes, progress, origin, found),
+            "missing": missing({e.index for e in episodes}),
             "words_pending": pending,
         }
     )

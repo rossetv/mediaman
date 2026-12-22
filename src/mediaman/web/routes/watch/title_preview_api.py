@@ -41,6 +41,7 @@ from mediaman.web.repository import seen_titles
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.watch_progress import get_progress, show_progress
 from mediaman.web.responses import not_found, respond_err, respond_ok
+from mediaman.web.routes.watch import title_now
 from mediaman.web.routes.watch.catalog_api import (
     REF_RE,
     _fill_fields,
@@ -378,7 +379,12 @@ def api_watch_preview(
         return respond_err("tmdb_request_failed", status=502)
     except _OutsideLibraries:
         return not_found()
-    return respond_ok(_trimmed(out)) if out is not None else not_found()
+    if out is None:
+        return not_found()
+    # At the ref the page reads it again by.
+    at = out["library_ref"] or out["tmdb_ref"] or ref
+    now = title_now.build(conn, request.app.state.config.secret_key, username, at)
+    return respond_ok({**_trimmed(out), "now": now})
 
 
 def _other_title(
