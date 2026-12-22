@@ -136,6 +136,10 @@ class World:
             "INSERT INTO engine_quality_profiles (name, kind, min_quality, cutoff_quality,"
             " max_quality) VALUES ('Example HD', 'tv', 'HDTV-720p', 'WEBDL-1080p', 'Bluray-1080p')"
         ).lastrowid
+        conn.execute(
+            "INSERT INTO engine_download_clients (kind, name, url)"
+            " VALUES ('nzbget', 'client', 'http://nzbget.example.invalid')"
+        )
         conn.commit()
         self.series = store.add_series(
             conn, tmdb_id=901, title="Example Show", now=ISO, tvdb_id=4242, profile_id=profile
@@ -1437,3 +1441,43 @@ def test_an_upgrade_waits_for_a_held_pack_that_may_be_the_only_way(
     runner.run_next()
 
     assert sorted(_sent(client)) == sorted(sent)
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [
+        ("engine_indexers",),
+        ("engine_download_clients",),
+        ("engine_indexers", "engine_download_clients"),
+    ],
+)
+def test_a_search_waits_unused_until_there_is_an_indexer_and_a_download_client(world, missing):
+    indexer = _Indexer(PACK)
+    slots = world.slots(indexer)
+    for table in missing:
+        world.conn.execute(f"UPDATE {table} SET enabled = 0")
+    world.conn.commit()
+    before = set(threading.enumerate())
+
+    job = world.runner(slots, _Grabber(), **FAST).press(Unit("tv", world.series, 1))
+
+    assert set(threading.enumerate()) <= before  # nothing was started at once
+    restarted = world.runner(slots, _Grabber(), **FAST)
+    assert restarted.run_next() is None
+    assert world.job(job)["started_at"] is None
+    assert indexer.asked == []
+
+    for table in missing:
+        world.conn.execute(f"UPDATE {table} SET enabled = 1")
+    world.conn.commit()
+    assert restarted.run_next() == "grabbed"
+
+
+def test_a_trial_run_searches_with_no_download_client(world, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+    world.conn.execute("DELETE FROM engine_download_clients")
+    world.conn.commit()
+    runner = world.runner(world.slots(_Indexer(PACK)), _Grabber(), **FAST)
+    world.queue()
+
+    assert runner.run_next() == "shadow"

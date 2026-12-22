@@ -293,6 +293,11 @@ class LiveWorld:
             " VALUES (1, 'Indexer A', 'https://indexer.example.invalid', 'x', ?)",
             (stamp,),
         )
+        # Only says that a client is set up: of no kind that anything connects to.
+        self.conn.execute(
+            "INSERT INTO engine_download_clients (kind, name, url)"
+            " VALUES ('stand-in', 'client', 'http://client.example.invalid')"
+        )
         self.conn.commit()
         for kind, profile_id in (("movie", 1), ("tv", 2)):
             root = self.library / kind
