@@ -76,6 +76,15 @@ _ZONE_REGIONS = (
 )
 
 
+def _episodes_to_check(conn: sqlite3.Connection) -> int:
+    """How many episodes wait for a person to settle their number."""
+    if not engine_settings_shown():
+        return 0
+    from mediaman.domain.engine.library import store
+
+    return len(store.episodes_for_review(conn))
+
+
 def _swaps_held_by_arr(conn: sqlite3.Connection) -> bool:
     """Whether a swap for another copy still waits on Sonarr or Radarr, so that none can be
     asked for."""
@@ -182,6 +191,7 @@ def settings_page(request: Request) -> Response:
             "ai_picks_people": len(picks_people(conn, now_utc())),
             "engine_settings": engine_settings_shown(),
             "engine_on": engine_mode() == "on",
+            "episodes_to_check": _episodes_to_check(conn),
             "move_in_path": MOVE_IN_PATH if library_still_in_arr(conn) else None,
             "arr_saved": arr_is_configured(conn),
             "arr_held": _swaps_held_by_arr(conn),

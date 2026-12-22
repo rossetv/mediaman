@@ -69,6 +69,7 @@
 .stx-link__sub { font-size: 12.5px; color: var(--t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* What is wrong is read whole: it takes a second line where it needs one. */
 .stx-link__sub.is-bad { color: var(--danger-text); white-space: normal; }
+.stx-link__sub.is-warn { color: var(--g-warning-text); }
 .stx-link__chev { flex: none; font-size: 11px; color: var(--t4); }
 .stx-link > .ai-dot { margin-left: 0; }
 .stx-badge {
@@ -106,6 +107,41 @@
   }
   .stx-sec.is-arriving { animation: none; }
 }
+
+/* A section with views of its own (Quality & Files): each comes in over the one that opened it, as the
+   section does over the list, and goes back the same way. After the rules above, to win over them. */
+.stx > .stx__body.is-under, .stx > .stx__body.is-ahead {
+  opacity: 0; visibility: hidden; transform: translateX(-36px);
+  transition: opacity calc(var(--dur-slow) / 3) var(--ease-out), transform var(--dur-slow) var(--ease-out), visibility 0s linear var(--dur-slow);
+}
+.stx > .stx__body.is-ahead { transform: translateX(36px); }
+/* These views are clear glass: one is gone before the next can be read through it. */
+.stx > .stx__body--view:not(.is-under, .is-ahead) {
+  overflow-x: hidden;
+  transition: opacity calc(var(--dur-slow) * 2 / 3) var(--ease-out) calc(var(--dur-slow) / 4), transform var(--dur-slow) var(--ease-push), visibility 0s;
+}
+@media (min-width: 1000px) {
+  /* Beside the list, what a view covered is shown again as that view goes. */
+  .stx > .stx__body:not(.stx__body--view, .is-under) { transition: opacity var(--dur) var(--ease-out), transform var(--dur-slow) var(--ease-out), visibility 0s; }
+}
+/* Back to the view above, where the pane's own Back leads out of Settings. */
+.stx-up { display: none; }
+.setg-pg .setg-block-hd h2 { overflow-wrap: anywhere; }
+.setg-pg .setg-block-hd h2:focus-visible { outline: 0; }
+.setg-pg [data-files] .setg-block-hd:not(:has(.sub)) { margin-bottom: 0; }
+@media (min-width: 1000px) {
+  .stx-up { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; min-height: 32px; margin: -4px 0 2px -8px; padding: 0 12px 0 6px; border-radius: var(--r-pill); font-size: 14px; color: var(--accent-text); transition: background-color var(--dur-fast) var(--ease-out); }
+  .stx-up > .ico { font-size: 12px; }
+  .setg-pg [data-files] .setg-block-hd:not(:has(.sub)) { margin-bottom: 14px; }
+}
+@media (hover: hover) { .stx-up:hover { background: var(--s2); } }
+.stx-skel .skel--line + .skel--line { height: 10px; margin-top: 9px; }
+/* A choice of however many there are (--c), none lit for a value that is none of them. */
+.setg-pg .aio-seg.stx-seg .aio-seg-thumb { width: calc((100% - 2px) / var(--c)); transition: transform var(--dur-slow) var(--ease-out), opacity var(--dur) var(--ease-out); }
+.setg-pg .aio-seg.stx-seg[data-none] .aio-seg-thumb { opacity: 0; }
+.setg-pg .aio-seg.stx-seg .aio-seg-b { padding: 0 8px; }
+/* A row or card folding away, its height set by the script that takes it out. */
+.stx-leaving { overflow: hidden; pointer-events: none; opacity: 0; min-height: 0 !important; padding-block: 0 !important; margin-block: 0 !important; border-width: 0 !important; transition: height var(--dur-slow) var(--ease-out), padding var(--dur-slow) var(--ease-out), margin var(--dur-slow) var(--ease-out), opacity var(--dur-fast) var(--ease-out); }
 
 /* A card is a group of compact rows: its words on the left, its control on the right. */
 .setg-pg .setg-card {
@@ -318,32 +354,33 @@
 .stx-save:not(.on, .is-leaving) { display: none; }
 /* A refusal fades in rather than growing the bar in one frame. */
 @keyframes stx-save-note { from { opacity: 0; } }
-.stx-save.is-error #save-status { animation: stx-save-note var(--dur) var(--ease-out); }
+.stx-save.is-error .stx-save__note { animation: stx-save-note var(--dur) var(--ease-out); }
 .stx-save__dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--warning); box-shadow: var(--glow-warning); }
 .stx-save__text { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 13px; }
 .stx-save__text > b { font-weight: 600; color: var(--t1); }
 /* Only its colour is eased: a refusal's line-height would slide from its first value, and the bar's height with it. */
-.stx-save #save-status {
+.stx-save .stx-save__note {
   color: var(--t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   transition: color var(--dur-fast) var(--ease-out);
 }
-.stx-save #save-status:empty { display: none; }
+.stx-save .stx-save__note:empty { display: none; }
 .stx-save .btn { flex: none; min-height: 40px; }
 /* Wide enough for "Save Settings", so "Saving…", "Saved ✓" and "Try again" do not shift the bar. */
-.stx-save #btn-save { min-width: 8.5em; }
+.stx-save .stx-save__go { min-width: 9em; }
+.stx-save[hidden] { display: none; }
 .stx-save.is-saved .stx-save__dot { background: var(--success); box-shadow: var(--glow-success); }
 .stx-save.is-error .stx-save__dot { background: var(--danger); box-shadow: var(--glow-danger); }
 .stx-save.is-error .sb-msg { color: var(--danger-text); }
 /* What a save refused or did not cover is how the person finds out what to fix: it wraps, never cut short. */
-.stx-save.is-error #save-status,
-.stx-save.is-partial #save-status { white-space: normal; line-height: 1.35; }
-.stx-save.is-error #save-status { color: var(--danger-text); }
+.stx-save.is-error .stx-save__note,
+.stx-save.is-partial .stx-save__note { white-space: normal; line-height: 1.35; }
+.stx-save.is-error .stx-save__note { color: var(--danger-text); }
 @media (prefers-reduced-motion: reduce) {
   .stx-save { animation: none; }
-  .stx-save.is-error #save-status { animation: none; }
+  .stx-save.is-error .stx-save__note { animation: none; }
   .stx-save.is-leaving { display: none; }
   /* Room for a refusal's two lines kept, so it wraps without the bar growing. */
-  .stx-save #save-status { min-height: calc(2 * 1.35 * 1em); }
+  .stx-save .stx-save__note { min-height: calc(2 * 1.35 * 1em); }
 }
 /* Its dot in line with the list and its button with the sections' cards above it. */
 @media (min-width: 700px) {

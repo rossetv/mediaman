@@ -30,6 +30,8 @@
  *   MM.settings.savebar.isDirty()      — the bar is up: Settings holds edits not saved
  *   MM.settings.savebar.discardNow()   — puts back what was last saved, without asking
  *   MM.settings.savebar.save(fromKeyboard) — the bar's Save, for a button elsewhere that saves the same edits
+ *   MM.settings.savebar.standAside(on) — Quality & Files has a bar of its own: this one hides, its edits kept
+ *   MM.settings.savebar.tellPage()     — tells the page which bar is on show, after the other one changed
  *
  * `getPayload` is the function general.js exposes as collectSettings();
  * keeping the contract narrow lets the file render unit-friendly without
@@ -78,14 +80,22 @@
     tellPage();
   }
 
-  // The page is told while the bar is on show, with its height, so the toasts stand clear of it. An
+  // Quality & Files' own bar, shown in this one's place on that section (settings/files/core.js).
+  function filesBar() { return document.getElementById('setg-files-bar'); }
+
+  // The page is told while a bar is on show, with its height, so the toasts stand clear of it. An
   // attribute on html, as a :has() on the page restyles all of Watch at every change.
   function tellPage() {
     var root = document.documentElement;
-    if (savebar && savebar.classList.contains('on') && shown()) {
+    var other = filesBar();
+    var bar = other && !other.hidden ? other : savebar;
+    if (bar && bar.classList.contains('on') && shown()) {
       root.setAttribute('data-save-bar', '');
-      root.style.setProperty('--save-bar', savebar.offsetHeight + 'px');
+      root.style.setProperty('--save-bar', bar.offsetHeight + 'px');
     } else root.removeAttribute('data-save-bar');
+  }
+  function standAside(on) {
+    if (savebar) savebar.hidden = on;
   }
   function markClean() { if (savebar) showBar(false); }
 
@@ -144,13 +154,13 @@
     giveFocusBack(fromKeyboard);
   }
 
-  // The send-newsletter panel holds ephemeral recipient checkboxes, and the
+  // The send-newsletter panel holds ephemeral recipient checkboxes, the
   // account forms (add user, password, email) and the TVs have their own
-  // buttons. None of them are saved settings, so changes inside
-  // them must not mark dirty.
+  // buttons, and Quality & Files has its own bar. None of them are this bar's
+  // settings, so changes inside them must not mark dirty.
   function isSettingsInput(el) {
     return el.closest('.setg-pg') &&
-      !el.closest('#newsletter-send-panel, .inline-form, .tv-list');
+      !el.closest('#newsletter-send-panel, .inline-form, .tv-list, [data-files]');
   }
 
   // The values Discard goes back to: those on the page at load, then those of the last save.
@@ -657,14 +667,19 @@
     if (savebar && window.MutationObserver) {
       new window.MutationObserver(easeHeight).observe(savebar, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['class'] });
     }
-    if (savebar && window.ResizeObserver) new window.ResizeObserver(tellPage).observe(savebar);
+    if (savebar && window.ResizeObserver) {
+      var resized = new window.ResizeObserver(tellPage);
+      resized.observe(savebar);
+      if (filesBar()) resized.observe(filesBar());
+    }
     // An expired session must not redirect away from edits that are not saved, here or
     // elsewhere on the page; a second start takes the place of the first, not wraps it.
     var before = MM.api.hasUnsavedChanges || function () { return false; };
     if (before.settingsBefore) before = before.settingsBefore;
     var unsaved = function () {
       var other = before();
-      return isDirty() || other;
+      var files = MM.settings.files;
+      return isDirty() || !!(files && files.isDirty()) || other;
     };
     unsaved.settingsBefore = before;
     MM.api.hasUnsavedChanges = unsaved;
@@ -1048,6 +1063,8 @@
     markDirty: markDirty,
     isEdited: isEdited,
     isDirty: isDirty,
+    standAside: standAside,
+    tellPage: tellPage,
     savedValue: function (key) { return saved ? saved.values[key] : undefined; },
     discardNow: function () { discardNow(); },
     save: function (fromKeyboard) { saveNow(fromKeyboard); },
