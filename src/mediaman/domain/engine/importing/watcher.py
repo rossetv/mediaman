@@ -131,6 +131,8 @@ class Watcher:
         # The last queue the client gave and when it was read: the list as read, not a copy.
         # A failed read leaves the last good one in place, so a reader judges it by its age.
         self._last_queue: tuple[list[DownloadJob], float] | None = None
+        # When a read of the queue last failed.
+        self._queue_failed_at: float | None = None
         # Each job's bytes a second between the last two good reads, by tracking id.
         self._speeds: dict[str, int] = {}
         # When the client's history was last read.
@@ -213,6 +215,11 @@ class Watcher:
         seconds); None before the first one. Rounds only read the queue while a grab is
         watched, so the age says how stale it is. The list is shared: do not change it."""
         return self._last_queue
+
+    def last_failed_read(self) -> float | None:
+        """When a round last failed to read the client's queue (the clock's seconds); None
+        when none has."""
+        return self._queue_failed_at
 
     def speeds(self) -> Mapping[str, int]:
         """Each job's download speed in bytes a second, by tracking id, from how far it got
@@ -315,6 +322,7 @@ class Watcher:
             jobs = client.queue()
         except DownloadClientError as exc:
             logger.warning("download client not read: %s", exc)
+            self._queue_failed_at = self._clock()
             return None
         at = self._clock()
         self._speeds = _speeds(self._last_queue, jobs, at)

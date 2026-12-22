@@ -128,6 +128,15 @@ def test_nzbget_is_asked_once_for_checks_close_together_and_again_after_a_minute
     assert len(asked) == 2
 
 
+def _wait_for_probes(health_check) -> None:
+    """Let a stuck call released by the test end, so it holds nothing for the next test."""
+    import time
+
+    deadline = time.monotonic() + 5
+    while health_check._flights and time.monotonic() < deadline:
+        time.sleep(0.01)
+
+
 def test_a_client_that_hangs_is_called_not_answering_within_the_bound(monkeypatch):
     import threading
     import time
@@ -138,16 +147,48 @@ def test_a_client_that_hangs_is_called_not_answering_within_the_bound(monkeypatc
     release = threading.Event()
 
     class Hangs:
-        def version(self):
+        def downloads_paused(self):
             release.wait(10)
-            return "24.1"
+            return False
 
     started = time.monotonic()
     try:
-        assert health_check.client_answers(Hangs()) is False  # type: ignore[arg-type]
+        assert health_check.client_paused(Hangs()) is None  # type: ignore[arg-type]
         assert time.monotonic() - started < 2
     finally:
         release.set()
+        _wait_for_probes(health_check)
+
+
+def test_callers_close_together_share_one_call_and_its_answer(monkeypatch):
+    import threading
+
+    from mediaman.domain.engine import health_check
+
+    monkeypatch.setattr(health_check, "PROBE_SECONDS", 2.0)
+    asked = []
+    release = threading.Event()
+
+    class Slow:
+        def downloads_paused(self):
+            asked.append(1)
+            release.wait(1)
+            return True
+
+    client = Slow()
+    answers: list[bool | None] = []
+    callers = [
+        threading.Thread(target=lambda: answers.append(health_check.client_paused(client)))  # type: ignore[arg-type]
+        for _ in range(3)
+    ]
+    for caller in callers:
+        caller.start()
+    while not asked:
+        threading.Event().wait(0.005)
+    release.set()
+    for caller in callers:
+        caller.join(5)
+    assert answers == [True, True, True] and len(asked) == 1
 
 
 def test_a_history_setting_that_hangs_is_a_problem_within_the_bound(conn, secret_key, monkeypatch):
@@ -167,3 +208,4 @@ def test_a_history_setting_that_hangs_is_a_problem_within_the_bound(conn, secret
         assert "Box" in problem and time.monotonic() - started < 2
     finally:
         release.set()
+        _wait_for_probes(health_check)

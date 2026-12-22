@@ -411,6 +411,16 @@ class TestConfigAndTest:
         assert client.keep_history_days() == 30
         assert client.version() == "21.1"
 
+    @pytest.mark.parametrize("paused", [True, False])
+    def test_a_whole_client_pause_is_read_from_its_status(self, client, rpc, paused):
+        rpc.results["status"] = {"DownloadPaused": paused}
+        assert client.downloads_paused() is paused
+
+    def test_a_status_that_is_not_an_object_is_a_client_error(self, client, rpc):
+        rpc.results["status"] = None
+        with pytest.raises(DownloadClientError):
+            client.downloads_paused()
+
     def test_inter_dir_is_read_from_the_config_and_blank_when_unset(self, client, rpc):
         rpc.results["config"] = [
             {"Name": "InterDir", "Value": "${MainDir}/inter"},

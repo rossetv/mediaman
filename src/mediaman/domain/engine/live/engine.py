@@ -54,6 +54,11 @@ logger = logging.getLogger(__name__)
 
 #: A read of the download client older than this is not shown: the client stopped answering.
 FRESH_S = 120.0
+#: A watcher's good read of the download client this recent, with no failed one since, tells
+#: the health check the client answers, and whether it is paused, without asking it.
+ANSWERED_S = 10.0
+#: How long the health check keeps the client's own answer on whether it is paused.
+PAUSE_KEPT_S = 10.0
 _ACTIVE = tuple(sorted(GRAB_STATES - {"imported", "failed", "cancelled"}))
 _TITLES = {"movie": "engine_movies", "tv": "engine_series"}
 #: A grab's state as the queue shows it, before the client's word on it.
@@ -88,6 +93,8 @@ class LiveEngine:
         self._resumed: dict[str, float] = {}
         # Web threads read and resume at once.
         self._resumed_lock = threading.Lock()
+        # The client's last answer on whether it is paused, and when (the clock's seconds).
+        self._paused_kept: tuple[float, bool] | None = None
 
     # --- Titles ---------------------------------------------------------------
 
@@ -176,14 +183,15 @@ class LiveEngine:
         return reads.landing_by_disk(self._conn())
 
     def health(self) -> api.Health:
-        from mediaman.domain.engine.health_check import client_answers, engine_problems
+        from mediaman.domain.engine.health_check import engine_problems
         from mediaman.domain.library.scanner.repository.settings import (
             read_delete_allowed_roots_setting,
         )
 
         conn = self._conn()
         client = self._client()
-        down = client is not None and not client_answers(client)
+        paused = None if client is None else self._paused(client)
+        down = client is not None and paused is None
         problems = engine_problems(
             conn,
             self._secret_key,
@@ -192,10 +200,33 @@ class LiveEngine:
         )
         if down:
             problems.append(api.CLIENT_NOT_ANSWERING)
-        read = self._read()
-        if read is not None and any(j.client_paused for j in read[0]):
+        if paused:
             problems.append(api.CLIENT_PAUSED)
         return api.Health((*problems, *self._parts.runner.problems()))
+
+    def _paused(self, client: DownloadClient) -> bool | None:
+        """Whether the whole download client is paused; None when it does not answer. A
+        watcher's recent read of jobs says so without a call; otherwise the client is asked,
+        its answer kept for ``PAUSE_KEPT_S``."""
+        from mediaman.domain.engine.health_check import client_paused
+
+        now = self._clock().timestamp()
+        watcher = self._parts.watcher
+        if watcher is not None:
+            read, failed = watcher.last_read(), watcher.last_failed_read()
+            if (
+                read is not None
+                and read[0]
+                and now - read[1] <= ANSWERED_S
+                and (failed is None or failed < read[1])
+            ):
+                return any(j.client_paused for j in read[0])
+        kept = self._paused_kept
+        if kept is not None and now - kept[0] < PAUSE_KEPT_S:
+            return kept[1]
+        paused = client_paused(client)
+        self._paused_kept = None if paused is None else (now, paused)
+        return paused
 
     # --- Searching and grabbing -------------------------------------------------
 

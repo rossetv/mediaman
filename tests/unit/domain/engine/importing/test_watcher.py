@@ -1119,6 +1119,18 @@ def test_last_read_is_the_latest_queue_with_its_time_and_survives_a_failed_read(
     assert w.last_read() == (client.queued, START + 10)
 
 
+def test_a_failed_read_of_the_queue_is_told_with_its_time(conn, client, make):
+    _at(conn, _grab(conn), "downloading")
+    w = make()
+    w.poll()
+    assert w.last_failed_read() is None
+
+    w.clock[0] += 10
+    client.down = True
+    w.poll()
+    assert w.last_failed_read() == START + 10
+
+
 # --- the jobs of cancelled grabs ----------------------------------------------------------
 
 

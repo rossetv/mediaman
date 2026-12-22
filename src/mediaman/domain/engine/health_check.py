@@ -8,8 +8,10 @@ import logging
 import os
 import sqlite3
 import threading
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Hashable
 from functools import partial
+from typing import cast
 
 import requests
 from cryptography.exceptions import InvalidTag
@@ -29,28 +31,53 @@ logger = logging.getLogger(__name__)
 PROBE_SECONDS = 2.0
 
 
-def _bounded[T](call: Callable[[], T]) -> T:
+class _Flight:
+    """One call to the download client, and how it ended."""
+
+    def __init__(self) -> None:
+        self.started = time.monotonic()
+        self.done = threading.Event()
+        self.value: object = None
+        self.error: BaseException | None = None
+
+
+_flights_lock = threading.Lock()
+# The calls still under way, by what they ask.
+_flights: dict[Hashable, _Flight] = {}
+
+
+def _bounded[T](key: Hashable, call: Callable[[], T]) -> T:
     """Run *call*, giving up after ``PROBE_SECONDS`` as a client that hangs rather than
     refuses would otherwise hold the page for the HTTP client's whole timeout. The stuck
-    call is left to end on its own, in a daemon thread."""
-    done = threading.Event()
-    out: list[T] = []
-    errors: list[BaseException] = []
-
-    def run() -> None:
-        try:
-            out.append(call())
-        except BaseException as exc:  # handed to the caller below
-            errors.append(exc)
-        finally:
-            done.set()
-
-    threading.Thread(target=run, name="engine-health-probe", daemon=True).start()
-    if not done.wait(PROBE_SECONDS):
+    call is left to end on its own, in a daemon thread. At most one call of each *key* is
+    under way: a caller that finds one waits for its answer within the same bound, and one
+    under way longer than that is taken as not answering at once, so a client that hangs
+    never piles up threads."""
+    with _flights_lock:
+        flight = _flights.get(key)
+        if flight is None:
+            flight = _flights[key] = _Flight()
+            threading.Thread(
+                target=_fly, args=(key, flight, call), name="engine-health-probe", daemon=True
+            ).start()
+    left = flight.started + PROBE_SECONDS - time.monotonic()
+    if left <= 0 or not flight.done.wait(left):
         raise DownloadClientError(f"the download client did not answer in {PROBE_SECONDS:g}s")
-    if errors:
-        raise errors[0]
-    return out[0]
+    if flight.error is not None:
+        raise flight.error
+    return cast(T, flight.value)
+
+
+def _fly(key: Hashable, flight: _Flight, call: Callable[[], object]) -> None:
+    try:
+        flight.value = call()
+    except BaseException as exc:  # handed to the callers by _bounded
+        flight.error = exc
+    finally:
+        with _flights_lock:
+            if _flights.get(key) is flight:
+                del _flights[key]
+        flight.done.set()
 
 
 def engine_problems(
@@ -70,15 +97,14 @@ def engine_problems(
     ]
 
 
-def client_answers(client: DownloadClient) -> bool:
-    """Whether the download client answers now, asked for its version: cheap, and never
-    kept, so an outage shows at once."""
+def client_paused(client: DownloadClient) -> bool | None:
+    """Whether the whole download client is paused, asked now; None when it does not answer."""
     try:
-        _bounded(client.version)
+        # The call under way holds the client, so no other client has its id meanwhile.
+        return _bounded(("paused", id(client)), client.downloads_paused)
     except (DownloadClientError, SSRFRefused, requests.RequestException) as exc:
         logger.info("the download client did not answer: %s", exc)
-        return False
-    return True
+        return None
 
 
 def _roots_outside(conn: sqlite3.Connection, delete_roots: list[str]) -> list[str]:
@@ -125,10 +151,8 @@ def _history_dropped(conn: sqlite3.Connection, secret_key: str) -> list[str]:
             NzbgetConfig(row["url"], row["username"] or "", row["password"] or "")
         )
         try:
-            days = read_cache.remembered(
-                ("keep_history_days", row["id"], row["url"], row["username"]),
-                partial(_bounded, client.keep_history_days),
-            )
+            asked = ("keep_history_days", row["id"], row["url"], row["username"])
+            days = read_cache.remembered(asked, partial(_bounded, asked, client.keep_history_days))
         except (DownloadClientError, SSRFRefused, requests.RequestException) as exc:
             logger.info("could not read the history setting of NZBGet %s: %s", name, exc)
             problems.append(

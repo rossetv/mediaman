@@ -210,6 +210,9 @@ class _Client:
     def version(self) -> str:
         return "24.1"
 
+    def downloads_paused(self) -> bool:
+        return self.paused
+
 
 class _QueuedPresses(SearchRunner):
     """A press only queues its search, so searches run when the driver says, as in the fake."""
@@ -1180,6 +1183,16 @@ def test_a_paused_download_client_is_named_by_health_and_resume_does_not_claim_s
     assert CLIENT_PAUSED in engine.health().problems
     with pytest.raises(EngineUnavailable):
         engine.resume(ref)
+
+
+def test_a_paused_download_client_is_named_by_health_with_nothing_downloading(world):
+    engine, driver = world
+    assert CLIENT_PAUSED not in engine.health().problems
+    driver.advance(timedelta(minutes=1))
+
+    driver.pause_client()
+
+    assert CLIENT_PAUSED in engine.health().problems
 
 
 def test_a_queued_download_carries_what_the_downloads_page_shows(world):

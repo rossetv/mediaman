@@ -101,11 +101,15 @@ def test_a_shadow_engine_refuses_a_grab_before_it_looks_the_release_up(shadow):
 
 
 class _Watcher:
-    def __init__(self, read) -> None:
+    def __init__(self, read, failed=None) -> None:
         self.read = read
+        self.failed = failed
 
     def last_read(self):
         return self.read
+
+    def last_failed_read(self):
+        return self.failed
 
     def speeds(self):
         return {}
@@ -352,15 +356,20 @@ def test_the_queue_searches_what_the_planner_counts_missing(conn):
 
 
 class _Client:
-    def __init__(self, down: bool) -> None:
-        self.down = down
+    """The download client as a health check asks it: whether its downloads are paused."""
 
-    def version(self) -> str:
+    def __init__(self, down: bool = False, paused: bool = False) -> None:
+        self.down = down
+        self.paused = paused
+        self.asked = 0
+
+    def downloads_paused(self) -> bool:
         from mediaman.domain.engine.clients.base import DownloadClientError
 
+        self.asked += 1
         if self.down:
             raise DownloadClientError("connection refused")
-        return "24.1"
+        return self.paused
 
 
 class _QuietRunner(_Runner):
@@ -368,14 +377,76 @@ class _QuietRunner(_Runner):
         return ()
 
 
+def _on(conn, client, watcher=None, clock=lambda: NOW) -> LiveEngine:
+    parts = RuntimeParts(
+        mode="on", connect=lambda: conn, runner=_QuietRunner(), grabber=None,  # type: ignore[arg-type]
+        watcher=watcher, workers=None, client_for=lambda: client, mapper=PathMapper([]), slots={},  # type: ignore[arg-type,return-value]
+    )  # fmt: skip
+    return LiveEngine(parts, clock=clock)
+
+
 @pytest.mark.parametrize("down", [True, False])
 def test_health_names_a_download_client_that_is_not_answering_at_once(conn, down):
     from mediaman.domain.engine.api import CLIENT_NOT_ANSWERING
 
-    client = _Client(down)
-    parts = RuntimeParts(
-        mode="on", connect=lambda: conn, runner=_QuietRunner(), grabber=None,  # type: ignore[arg-type]
-        watcher=None, workers=None, client_for=lambda: client, mapper=PathMapper([]), slots={},  # type: ignore[arg-type,return-value]
-    )  # fmt: skip
-    problems = LiveEngine(parts, clock=lambda: NOW).health().problems
+    problems = _on(conn, _Client(down)).health().problems
     assert (CLIENT_NOT_ANSWERING in problems) is down
+
+
+def test_health_asks_the_client_nothing_when_the_watcher_read_it_just_now(conn):
+    from mediaman.domain.engine.api import CLIENT_NOT_ANSWERING
+
+    client = _Client()
+    job = DownloadJob("1", "ref-1", "x", JobStatus.DOWNLOADING, "mm-movies", 4_000, 1_000, False)
+    engine = _on(conn, client, _Watcher(([job], NOW.timestamp() - 3)))
+
+    assert CLIENT_NOT_ANSWERING not in engine.health().problems
+    assert client.asked == 0
+
+
+def test_health_asks_the_client_when_the_watcher_failed_to_read_it_since(conn):
+    from mediaman.domain.engine.api import CLIENT_NOT_ANSWERING
+
+    client = _Client(down=True)
+    job = DownloadJob("1", "ref-1", "x", JobStatus.DOWNLOADING, "mm-movies", 4_000, 1_000, False)
+    engine = _on(conn, client, _Watcher(([job], NOW.timestamp() - 3), NOW.timestamp() - 1))
+
+    assert CLIENT_NOT_ANSWERING in engine.health().problems
+
+
+def test_health_names_a_paused_client_with_nothing_downloading(conn):
+    from mediaman.domain.engine.api import CLIENT_PAUSED
+
+    engine = _on(conn, _Client(paused=True), _Watcher(None))
+
+    assert CLIENT_PAUSED in engine.health().problems
+
+
+def test_a_client_that_hangs_holds_one_probe_however_often_health_is_asked(conn, monkeypatch):
+    import threading
+    import time
+
+    from mediaman.domain.engine import health_check
+    from mediaman.domain.engine.api import CLIENT_NOT_ANSWERING
+
+    monkeypatch.setattr(health_check, "PROBE_SECONDS", 0.05)
+    release = threading.Event()
+
+    class Hangs(_Client):
+        def downloads_paused(self) -> bool:
+            self.asked += 1
+            release.wait(10)
+            return False
+
+    client = Hangs()
+    engine = _on(conn, client)
+    try:
+        engine.health()
+        started = time.monotonic()
+        answers = [engine.health().problems for _ in range(5)]
+        probes = [t for t in threading.enumerate() if t.name == "engine-health-probe"]
+        assert len(probes) <= 1 and client.asked == 1
+        assert time.monotonic() - started < 0.05
+        assert all(CLIENT_NOT_ANSWERING in a for a in answers)
+    finally:
+        release.set()
