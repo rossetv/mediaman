@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 import pytest
 
-from mediaman.domain.downloads import titles
+from mediaman.domain.downloads import requested, titles
 from mediaman.domain.engine import current, state
 from mediaman.domain.engine.api import EngineError, TitleKey
 from mediaman.domain.engine.clients.path_mapping import PathMapper
@@ -34,6 +34,7 @@ from mediaman.domain.media_actions.deletion import (
     Shown,
     delete_confirm,
 )
+from mediaman.platform.db import get_db
 from mediaman.platform.storage import deletion as storage
 from mediaman.shared.time import now_iso
 from mediaman.web.repository.dashboard import sum_reclaimed_bytes
@@ -41,7 +42,12 @@ from mediaman.web.repository.delete_intents import (
     build_verify_gone,
     reconcile_pending_delete_intents,
 )
-from tests.helpers.factories import insert_media_item, insert_scheduled_action
+from mediaman.web.routes import library_api
+from tests.helpers.factories import (
+    insert_admin_user,
+    insert_media_item,
+    insert_scheduled_action,
+)
 
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
 STAMP = NOW.isoformat()
@@ -858,6 +864,62 @@ def test_a_season_is_deleted_only_as_it_was_shown_and_asked_for_again_its_new_fi
         world.conn, build_verify_gone(world.conn), delete_roots=world.roots
     )
     assert os.path.getsize(path) == 300 and world.held() == [path]
+
+
+def _delete_all_here(world, app_factory, authed_client) -> str:
+    """An admin deletes season 1, all that is here of the show, from its page."""
+    client = authed_client(app_factory(library_api.router, conn=world.conn), world.conn)
+    parts = world.engine._parts
+    # The route runs on a thread of its own, and the engine on that thread's connection.
+    world.engine._parts = replace(parts, connect=get_db)
+    answer = client.post("/api/media/s1/delete", json={"whole_show": True})
+    world.engine._parts = parts
+    assert answer.status_code == 200, answer.text
+    return answer.json()["message"]
+
+
+def test_deleting_all_that_is_here_of_a_show_leaves_what_is_on_its_way(
+    world, app_factory, authed_client
+):
+    show = world.show(11, "Salt Road")
+    world.item("s1", [world.episode(show, 1, 1)], tmdb=11, season=1)
+    coming = store.add_episode(world.conn, show, 2, 1, monitored=1)
+    store.add_episode(world.conn, show, 3, 1, monitored=1, air_date_utc="2025-01-01T00:00:00Z")
+    grab = state.begin_grab(
+        world.conn, tracking_id="t1", kind="tv", title_id=show, release_title="Salt.Road.S02",
+        origin="press", now=STAMP, episode_ids=[coming],
+    )  # fmt: skip
+    state.set_grab_state(world.conn, grab, "downloading", STAMP)
+    world.conn.commit()
+
+    said = _delete_all_here(world, app_factory, authed_client)
+
+    assert said.endswith("Seasons 2 and 3 are still on their way and stay")
+    assert state.get_grab(world.conn, grab)["state"] == "downloading"
+    seasons = {s.number: s for s in world.engine.states([SHOW])[SHOW].seasons}
+    assert (seasons[1].wanted, seasons[2].wanted, seasons[3].missing) == (False, True, 1)
+
+
+@pytest.mark.parametrize(
+    ("asker", "asked", "stays"),
+    [("bea", None, True), ("bea", {3}, True), ("bea", {1}, False), (None, None, False)],
+    ids=["all-of-it", "that-season", "the-one-deleted", "nobody"],
+)
+def test_an_announced_season_stays_wanted_only_where_somebody_else_asked_for_it(
+    world, app_factory, authed_client, asker, asked, stays
+):
+    show = world.show(11, "Salt Road")
+    world.item("s1", [world.episode(show, 1, 1)], tmdb=11, season=1)
+    store.add_episode(world.conn, show, 3, 1, monitored=1, air_date_utc="2027-01-01T00:00:00Z")
+    world.conn.commit()
+    if asker:
+        insert_admin_user(world.conn, username=asker, role="viewer")
+        requested.record_ask(world.conn, asker, "tv", 11, NOW, asked_for=asked and frozenset(asked))
+
+    said = _delete_all_here(world, app_factory, authed_client)
+
+    assert _third(world).wanted is stays
+    assert ("Season 3 is still on its way and stays" in said) is stays
 
 
 def test_a_show_of_one_season_deleted_as_a_whole_is_followed_no_more(world):

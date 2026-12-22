@@ -1161,17 +1161,21 @@
     return (whole ? Math.round(n) : n.toFixed(1).replace('.0', '')) + ' ' + units[0];
   }
 
-  /* What a delete is asked about with: *bytes* is what the library last saw, so it is said as about so much. */
-  function goesBody(bytes, many) {
-    return (many ? 'They go' : 'It goes') + ' for everyone' + (bytes ? ', and about ' + sizeOf(bytes, true) + ' comes free' : '') + '. This can’t be undone.';
+  /* What a delete is asked about with: *bytes* is what the library last saw, so it is said as about so
+     much; *stays*: the numbers of the seasons still to come, which it leaves. */
+  function goesBody(bytes, many, stays) {
+    return (many ? 'They go' : 'It goes') + ' for everyone' + (bytes ? ', and about ' + sizeOf(bytes, true) + ' comes free' : '') + '. ' +
+      (stays && stays.length ? seasonNames(stays) + (stays.length > 1 ? ' are still on their way and stay. ' : ' is still on its way and stays. ') : '') + 'This can’t be undone.';
   }
 
   /* Deletes *seasons* ({id, number}) of the show *showRk*, after one question that names them all, by one
      request: the password and "it is playing" are asked for the whole. What is sent are the ids the
      question was asked for, and nothing where the page has read since that one of them is kept or is
-     no longer the season named. *whole* says the show is meant, not its seasons, so none that comes
-     later is fetched. */
-  function deleteSeasons(showRk, title, seasons, opener, whole) {
+     no longer the season named. *all* is given where they are all there is of the show here: the
+     numbers of its seasons still on their way, which stay. With none, the show is meant, not its seasons,
+     and none that comes later is fetched. */
+  function deleteSeasons(showRk, title, seasons, opener, all) {
+    var whole = !!all && !all.length;
     var ids = seasons.map(function (s) { return String(s.id); });
     var names = seasonNames(seasons.map(function (s) { return s.number; }));
     if (!ids.length) return Promise.resolve(CANCELLED);
@@ -1201,7 +1205,7 @@
     function ask(items, again) {
       return window.UIFeedback.confirm({
         title: 'Delete ' + names + ' of ' + title + '?',
-        body: (again ? CHANGED_SINCE + ' ' : '') + goesBody(items.reduce(function (sum, i) { return sum + i.bytes; }, 0), items.length > 1),
+        body: (again ? CHANGED_SINCE + ' ' : '') + goesBody(items.reduce(function (sum, i) { return sum + i.bytes; }, 0), items.length > 1, all),
         confirmLabel: 'Delete',
         confirmVariant: 'danger'
       }).then(function (ok) {

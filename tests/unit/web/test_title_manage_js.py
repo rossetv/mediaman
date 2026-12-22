@@ -126,6 +126,14 @@ def test_what_was_deleted_already_is_said_to_be_and_goes_from_the_page() -> None
     assert out["goneFilm"] == {"toasts": ["Quarry was already deleted."], "refreshed": 1}
 
 
+def test_what_is_still_on_its_way_is_said_to_stay_and_the_show_is_not_meant_whole() -> None:
+    out = _run("stillComing")
+    assert out["all"].startswith("All that is here")
+    assert out["go"].startswith("Delete all that is here")
+    assert "Season 3 and Season 4 are still on their way and stay." in out["question"]
+    assert out["sent"] == [None]
+
+
 def test_only_all_of_a_show_is_deleted_as_the_whole_show() -> None:
     assert _run("wholeShow") == [[[["4402"], True]], [[["4402"], None]]]
 

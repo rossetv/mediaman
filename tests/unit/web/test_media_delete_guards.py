@@ -138,7 +138,7 @@ class TestWholeShow:
         _show(conn, 1)
         client = authed_client(_app(app_factory, conn), conn)
 
-        with patch.object(delete_route, "_stop_following") as stops:
+        with patch.object(delete_route, "_stop_following", return_value=[]) as stops:
             resp = client.post("/api/media/s1/delete", json={"whole_show": True} if whole else None)
 
         assert resp.status_code == 200

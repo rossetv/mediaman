@@ -268,6 +268,20 @@ const scenarios = {
     }
     return out;
   },
+  /* All that is here ticked, with a season downloading, one looked for and one only announced. */
+  async stillComing() {
+    const p = show([season(1), season(2)]);
+    const now = (number, more) => ({ number, status: 'asked', asked: true, have: 0, out: 8, all: 8, part: null, coming: [], ...more });
+    p.page.n.seasons = [now(1, { have: 8 }), now(2, { have: 8 }), now(3, { part: { state: 'downloading' } }), now(4), now(5, { out: 0, part: { state: 'coming' } })];
+    await p.press(p.row('delete'));
+    const all = p.sheet().querySelector('.tk--all').textContent;
+    await p.tick('all');
+    const go = p.row('go', p.sheet()).textContent;
+    await p.press(p.row('go', p.sheet()));
+    const question = p.question()[1];
+    await p.answer(true);
+    return { all, go, question, sent: p.writes().map(([, body]) => body.whole_show) };
+  },
   async noAnswer() {
     const p = show();
     p.replies[DEL('4401')] = [[0]];

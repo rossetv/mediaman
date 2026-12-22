@@ -606,6 +606,14 @@
     admin.confirmDelete(d.id, d.title, { kind: 'movie', body: admin.goesBody(facts().size_bytes), bytes: facts().size_bytes, started: sheet.close });
   }
 
+  /* The seasons that are not here, and on their way or looked for: a delete of all that is here leaves them. */
+  function stillComing() {
+    var held = heldSeasons().map(function (s) { return s.number; });
+    return ((T.page.now() || {}).seasons || []).filter(function (s) {
+      return held.indexOf(s.number) === -1 && ((s.part && s.part.state !== 'coming') || (s.asked && s.have < s.out));
+    }).map(function (s) { return s.number; });
+  }
+
   /* The seasons held, to tick: a kept one cannot be. */
   function deleteView() {
     var busy = false;
@@ -614,6 +622,8 @@
       draw: function (node) {
         var picks = mine().picks;
         var held = heldSeasons();
+        var coming = stillComing();
+        var allOfIt = coming.length ? 'all that is here' : 'all of it';
         var can = isKept() ? [] : held.filter(function (s) { return !s.keep; });
         var on = can.filter(function (s) { return picks[s.id]; });
         var all = on.length > 0 && on.length === can.length;
@@ -630,7 +640,7 @@
             function (checked) { picks[s.id] = checked; });
         });
         if (can.length > 1) {
-          var every = tick('all', can.length === held.length ? 'All of it' : 'All that isn’t kept', '', bytes(can), all, false, function (checked) {
+          var every = tick('all', can.length === held.length ? upper(allOfIt) : 'All that isn’t kept', '', bytes(can), all, false, function (checked) {
             can.forEach(function (s) { picks[s.id] = checked; });
           });
           every.classList.add('tk--all');
@@ -638,10 +648,10 @@
         }
         node.appendChild(group(list));
         var go = button('btn tl-solid-danger tl-wide', busy ? 'Deleting…' : !on.length ? 'Choose what to delete'
-          : 'Delete ' + (on.length === held.length ? 'all of it' : many(on.length, 'season')) + (bytes(on) ? ' · ' + admin.sizeOf(bytes(on)) : ''),
+          : 'Delete ' + (on.length === held.length ? allOfIt : many(on.length, 'season')) + (bytes(on) ? ' · ' + admin.sizeOf(bytes(on)) : ''),
         'go', function (b) {
           busy = true;
-          admin.deleteSeasons(wrapper().show_rk, T.page.data().title, on.map(function (s) { return { id: s.id, number: s.number }; }), b, on.length === held.length).then(function (out) {
+          admin.deleteSeasons(wrapper().show_rk, T.page.data().title, on.map(function (s) { return { id: s.id, number: s.number }; }), b, on.length === held.length ? coming : null).then(function (out) {
             busy = false;
             if (out.ok) {
               mine().picks = {};

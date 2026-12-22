@@ -42,6 +42,7 @@ if TYPE_CHECKING:
 
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth._token_hashing import hash_token
+from mediaman.domain.downloads import requested
 from mediaman.domain.downloads.titles import forget_built
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable, TitleKey
@@ -654,7 +655,8 @@ class DeletePlan:
     digest: str | None
     #: By id, what the web page showed of each item; None when it did not say.
     shown: Mapping[str, Shown] | None = None
-    #: The seasons are the whole show, so that nothing more of it is wanted once they are gone.
+    #: The seasons are the whole show, so that nothing more of it is wanted once they are gone,
+    #: unless another season is on its way or asked for: that one stays.
     whole_show: bool = False
 
     def is_still(self, found: list[tuple[str, MediaDeleteSnapshot]]) -> bool:
@@ -1018,16 +1020,46 @@ def _more_to_come(engine: Engine, key: TitleKey) -> bool:
     )
 
 
+def _still_to_come(
+    conn: sqlite3.Connection, engine: Engine, key: TitleKey, gone: set[int | None], username: str
+) -> list[int]:
+    """The seasons of the show, besides those *gone*, that are on their way, looked for, there
+    already for the engine alone, or asked for by somebody."""
+    state = engine.states([key]).get(key)
+    seasons = state.seasons if state is not None else ()
+    coming = {e.season for q in engine.queue() if q.key == key for e in q.episodes}
+    coming |= {s.number for s in seasons if s.with_file or s.missing}
+    announced = frozenset(s.number for s in seasons if s.wanted)
+    coming |= requested.seasons_asked_for(conn, key.tmdb_id, announced, besides=username)
+    return sorted(n for n in coming if n not in gone)
+
+
+def _that_stay(seasons: list[int]) -> str:
+    if not seasons:
+        return ""
+    if len(seasons) == 1:
+        name = f"Season {seasons[0]}" if seasons[0] else "Specials"
+        return f". {name} is still on its way and stays"
+    names = [str(n) for n in seasons if n]
+    said = f"Seasons {', '.join(names[:-1])} and {names[-1]}" if names[1:] else f"Season {names[0]}"
+    if 0 in seasons:
+        said += " and the specials"
+    return f". {said} are still on their way and stay"
+
+
 def _stop_following(
     conn: sqlite3.Connection,
     engine: Engine,
     plan: RemovalPlan,
     found: list[tuple[str, MediaDeleteSnapshot]],
+    username: str,
     whole_show: bool,
-) -> None:
+) -> list[int]:
     """Have the engine want nothing more of a show the library has no season left of: a season
     that comes later is not fetched then. Without *whole_show* only where several seasons went
-    and the engine wants, fetches or holds no other."""
+    and the engine wants, fetches or holds no other. A show with a season still to come that the
+    delete did not name is followed on, *whole_show* or not; returns those of a *whole_show*."""
+    staying: list[int] = []
     ids: dict[str, list[str]] = {}
     for each, snap in found:
         if snap.media_type != "movie" and snap.show_rating_key:
@@ -1038,11 +1070,18 @@ def _stop_following(
             continue
         for key in {target.key for target in plan.targets if target.media_id in seasons}:
             try:
-                if whole_show or not _more_to_come(engine, key):
+                if whole_show:
+                    gone = {snap.season_number for each, snap in found if each in seasons}
+                    staying += (coming := _still_to_come(conn, engine, key, gone, username))
+                    drop = not coming
+                else:
+                    drop = not _more_to_come(engine, key)
+                if drop:
                     engine.forget_files(key, None, ())
             except EngineError as exc:
                 # The seasons are deleted and booked; only what comes later is still wanted.
                 logger.warning("media.delete_still_followed show=%s — %s", show, exc)
+    return staying
 
 
 def _batch_summary(done: list[MediaDeleteSnapshot]) -> str:
@@ -1159,7 +1198,7 @@ def _delete_all(
                 raise
             deleted.append(each)
             outcome, came = done.message, came + done.came
-        _stop_following(conn, engine, removal, found, plan.whole_show)
+        staying = _stop_following(conn, engine, removal, found, username, plan.whole_show)
     if len(deleted) > 1:
         outcome = (
             _batch_summary([snap for _, snap in found])
@@ -1168,4 +1207,6 @@ def _delete_all(
         )
     if came:
         outcome = outcome.rstrip(".") + _that_came(came)
+    if staying:
+        outcome = outcome.rstrip(".") + _that_stay(staying)
     return DeleteResult(id=plan.ids[0], ids=deleted, message=outcome)
