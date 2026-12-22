@@ -27,8 +27,8 @@ def _waits_for_the_pass(start, reached: threading.Event) -> None:
 
 def test_a_library_sync_waits_for_an_eviction_pass(monkeypatch):
     reached = threading.Event()
-    monkeypatch.setattr(runner, "_unmonitor_deleted", lambda conn, key: reached.set())
-    monkeypatch.setattr(runner, "_build_plex_client", lambda conn, key: None)
+    # Returns None, so the sync ends here.
+    monkeypatch.setattr(runner, "_build_plex_client", lambda conn, key: reached.set())
 
     _waits_for_the_pass(lambda: runner.run_library_sync(MagicMock(), "key"), reached)
 
@@ -52,27 +52,5 @@ def test_a_scan_waits_for_an_eviction_pass():
     def scan():
         with contextlib.suppress(_Stop):
             engine.run_scan()
-
-    _waits_for_the_pass(scan, reached)
-
-
-def test_a_scans_unmonitoring_waits_for_an_eviction_pass(monkeypatch):
-    reached = threading.Event()
-
-    def unmonitor(conn, key):
-        reached.set()
-        raise _Stop
-
-    monkeypatch.setattr(runner, "_unmonitor_deleted", unmonitor)
-    monkeypatch.setattr(
-        runner,
-        "_build_plex_client",
-        lambda conn, key: runner.PlexClientBundle(MagicMock(), [], {}, {}, {}),
-    )
-    monkeypatch.setattr(runner.repository, "read_setting", lambda conn, name: "x")
-
-    def scan():
-        with contextlib.suppress(_Stop):
-            runner.run_scan_from_db(MagicMock(), "key")
 
     _waits_for_the_pass(scan, reached)

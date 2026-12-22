@@ -8,20 +8,10 @@ a row, makes the one write refuse, and checks the connection is free after.
 from __future__ import annotations
 
 import sqlite3
-from unittest.mock import MagicMock
+from datetime import UTC, datetime
 
 import pytest
 
-from mediaman.domain.acquisition._throttle_persistence import (
-    _save_trigger_to_db,
-    clear_throttle,
-    reconcile_stranded_throttle,
-)
-from mediaman.domain.acquisition.completion._sync import (
-    _sync_recent_row,
-    cleanup_recent_downloads,
-)
-from mediaman.domain.acquisition.completion._verification import _batch_insert_completions
 from mediaman.domain.auth.login_lockout import record_failure, record_success
 from mediaman.domain.auth.password_hash import set_user_email
 from mediaman.domain.auth.password_hash._user_crud import set_must_change_password
@@ -33,6 +23,8 @@ from mediaman.domain.downloads._notification_claims import (
     reconcile_stranded_notifications,
 )
 from mediaman.domain.downloads.notifications import check_download_notifications
+from mediaman.domain.engine import current
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.web.repository.download import (
     claim_download_token,
     purge_expired_download_tokens,
@@ -78,33 +70,6 @@ def _claimed_notice():
         service="radarr",
         claimed_at=_OLD,
     )
-
-
-def _seed_throttle(conn):
-    _seed(conn, "INSERT INTO arr_search_throttle VALUES ('radarr:1', ?, 1)", (_OLD,))
-
-
-def _seed_recent(conn):
-    _seed(
-        conn,
-        "INSERT INTO recent_downloads (dl_id, title, completed_at) VALUES ('radarr:1', 'T', ?)",
-        ("2000-01-01 00:00:00",),
-    )
-
-
-def _poster_row(conn):
-    _seed_recent(conn)
-    return conn.execute("SELECT * FROM recent_downloads").fetchone()
-
-
-def _sync_row_gone(conn):
-    return _sync_recent_row(conn, _poster_row(conn), {"radarr:1"}, set(), MagicMock())
-
-
-def _sync_row_poster(conn):
-    lookup = MagicMock()
-    lookup.poster_for.return_value = "http://x/p.jpg"
-    return _sync_recent_row(conn, _poster_row(conn), set(), set(), lookup)
 
 
 def _no_email_notice(conn):
@@ -170,55 +135,6 @@ _CASES = [
         True,
     ),
     (
-        "cleanup_recent_downloads",
-        _seed_recent,
-        _refuse("BEFORE DELETE", "recent_downloads"),
-        cleanup_recent_downloads,
-        True,
-    ),
-    (
-        "recent_download_that_reappeared",
-        None,
-        _refuse("BEFORE DELETE", "recent_downloads"),
-        _sync_row_gone,
-        True,
-    ),
-    (
-        "poster_backfill",
-        None,
-        _refuse("BEFORE UPDATE", "recent_downloads"),
-        _sync_row_poster,
-        False,
-    ),
-    (
-        "recent_download_insert",
-        None,
-        _refuse("BEFORE INSERT", "recent_downloads"),
-        lambda c: _batch_insert_completions(c, [("radarr:1", "T", "movie", "")]),
-        False,
-    ),
-    (
-        "save_throttle",
-        None,
-        _refuse("BEFORE INSERT", "arr_search_throttle"),
-        lambda c: _save_trigger_to_db(c, "radarr:1", 1_700_000_000.0, 1),
-        False,
-    ),
-    (
-        "reconcile_throttle",
-        _seed_throttle,
-        _refuse("BEFORE DELETE", "arr_search_throttle"),
-        reconcile_stranded_throttle,
-        False,
-    ),
-    (
-        "clear_throttle",
-        _seed_throttle,
-        _refuse("BEFORE DELETE", "arr_search_throttle"),
-        lambda c: clear_throttle(c, "radarr:1"),
-        False,
-    ),
-    (
         "claim_notifications",
         lambda c: _seed_notification(c, notified=0),
         _refuse("BEFORE UPDATE", "download_notifications"),
@@ -260,7 +176,12 @@ _CASES = [
     ("prepare", "trigger", "call", "raises"),
     [pytest.param(*case[1:], id=case[0]) for case in _CASES],
 )
-def test_a_refused_write_leaves_the_connection_free(conn, prepare, trigger, call, raises):
+def test_a_refused_write_leaves_the_connection_free(
+    conn, monkeypatch, prepare, trigger, call, raises
+):
+    # The mails are checked only while the download engine runs.
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [FakeEngine(now=datetime(2026, 3, 10, tzinfo=UTC))])
     if prepare is not None:
         prepare(conn)
     conn.commit()
