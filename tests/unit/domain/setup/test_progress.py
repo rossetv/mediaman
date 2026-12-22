@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 from mediaman.domain.auth.password_hash import create_user
+from mediaman.domain.engine.config_store import add_client, update_client
 from mediaman.domain.setup.progress import read_progress
 
 
@@ -71,3 +72,21 @@ def test_an_empty_library_list_is_not_done_and_a_required_step_cannot_be_skipped
 def test_finished_is_read_back(conn):
     _save(conn, setup_finished=True)
     assert read_progress(conn)["finished"] is True
+
+
+def test_with_the_engine_on_the_download_step_is_its_own_client_switched_on(conn, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    _save(
+        conn, radarr_url="http://radarr.test", radarr_api_key="cipher", nzbget_url="http://n.test"
+    )
+    assert _states(conn)["apps"] == "todo"
+    client = add_client(conn, "", kind="nzbget", name="Main", url="http://n.test", enabled=False)
+    assert _states(conn)["apps"] == "todo"
+    update_client(conn, "", client, enabled=True)
+    assert _states(conn)["apps"] == "done"
+
+
+def test_in_shadow_the_download_step_is_still_the_apps(conn, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+    add_client(conn, "", kind="nzbget", name="Main", url="http://n.test")
+    assert _states(conn)["apps"] == "todo"

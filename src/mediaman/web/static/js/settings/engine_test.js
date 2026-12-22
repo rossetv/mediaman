@@ -193,7 +193,7 @@
   var VERDICT_WORD = {};
   VERDICTS.forEach(function (v) { VERDICT_WORD[v[0]] = v[1]; });
   var ARR_NAME = { sonarr: 'Sonarr', radarr: 'Radarr' };
-  var ARR_STATE = { ok: 'connected', not_set_up: 'not set up', unreachable: 'unreachable' };
+  var ARR_STATE = { ok: 'connected', not_set_up: 'not set up', unreachable: 'unreachable', not_used: 'not used' };
 
   function drawArrs(arrs) {
     var box = byId('engine-arrs');
@@ -269,6 +269,9 @@
   function emptyState(got) {
     var states = ['sonarr', 'radarr'].map(function (n) { return got.arrs[n]; });
     if (states.indexOf('ok') < 0) {
+      if (states.every(function (st) { return st === 'not_used'; })) {
+        return empty('Nothing to compare', 'Sonarr and Radarr are not used while the engine is on, so there are no grabs of theirs to set beside the engine’s picks.');
+      }
       if (states.indexOf('unreachable') >= 0) {
         var why = ['sonarr', 'radarr'].map(function (n) {
           return ARR_NAME[n] + (got.arrs[n] === 'unreachable' ? ' could not be reached' : ' is not set up');

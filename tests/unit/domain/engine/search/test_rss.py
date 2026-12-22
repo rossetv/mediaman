@@ -43,7 +43,6 @@ def _item(name, indexer_id, *, guid=None, ago=timedelta(minutes=30), categories=
         categories=categories,
         grabs=None,
         tvmazeid=None,
-        attrs={},
         **fields,
     )
 

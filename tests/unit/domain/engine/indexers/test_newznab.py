@@ -147,7 +147,6 @@ def test_items_are_parsed() -> None:
     assert tv.categories == (5000, 5040)
     assert tv.grabs == 7
     assert tv.tvdbid == 81189 and tv.imdbid == "0903747"
-    assert tv.attrs["grabs"] == ["7"]
     assert movie.size == 9000 and movie.tmdbid == 550 and movie.grabs is None
 
 

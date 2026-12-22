@@ -139,7 +139,6 @@ class NewznabItem:
     imdbid: str | None
     tmdbid: int | None
     tvmazeid: int | None
-    attrs: dict[str, list[str]]
 
 
 def _int(value: str | None) -> int | None:
@@ -438,7 +437,6 @@ class NewznabClient:
             imdbid=first("imdbid"),
             tmdbid=_int(first("tmdbid")),
             tvmazeid=_int(first("tvmazeid")),
-            attrs=attrs,
         )
 
 

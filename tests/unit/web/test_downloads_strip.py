@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import timedelta
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 import requests
@@ -12,14 +13,18 @@ from mediaman.domain.acquisition import fetcher
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.downloads import requested, strip
 from mediaman.domain.downloads.queue import _reset_previous_queue
-from mediaman.domain.library.catalog import clear_library_index, invalidate
+from mediaman.domain.downloads.strip import StripItem
+from mediaman.domain.eviction.playing import PlayingNow
+from mediaman.domain.library.catalog import LibraryIndex, clear_library_index, invalidate
+from mediaman.domain.media_actions import deletion as delete_route
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.middleware.viewer_guard import ViewerGuardMiddleware
 from mediaman.web.routes.downloads import router as downloads_router
-from mediaman.web.routes.downloads_strip import router
+from mediaman.web.routes.downloads_strip import mark_playable, router
 from mediaman.web.routes.watch import ratings_warm
 from tests.helpers.factories import insert_media_item
+from tests.unit.web.test_library_mutations import SONARR, _app, _insert_tv_season, _sonarr
 
 _TMDB = "https://image.tmdb.org/t/p/original"
 
@@ -629,6 +634,141 @@ def test_what_finished_says_when_it_did_and_how_big_its_file_is(services, viewer
         None,
     )
     assert (coming["finished_at"], coming["size_bytes"]) == (None, None)
+
+
+def _delete_title(conn, media_type, tmdb_id, title, *, at, season=None):
+    audit_id = conn.execute(
+        "INSERT INTO audit_log (media_item_id, action, created_at) VALUES ('x', 'deleted', ?)",
+        (at.isoformat(),),
+    ).lastrowid
+    conn.execute(
+        "INSERT INTO deleted_media (audit_id, media_type, tmdb_id, season_number, title)"
+        " VALUES (?, ?, ?, ?, ?)",
+        (audit_id, media_type, tmdb_id, season, title),
+    )
+    conn.commit()
+
+
+def _finished_film(services, conn, completed):
+    _as_admin(conn)
+    _queue(services, [_movie(12, "Dry Harbour")])
+    services[0].get_movies.return_value = [
+        _movie(11, "Ember Coast", hasFile=True, movieFile={"size": 1}),
+        _movie(12, "Dry Harbour"),
+    ]
+    conn.execute(
+        "INSERT INTO recent_downloads (dl_id, title, media_type, completed_at)"
+        " VALUES ('radarr:Ember Coast#11', 'Ember Coast', 'movie', ?)",
+        (f"{completed:%Y-%m-%d %H:%M:%S}",),
+    )
+    conn.commit()
+
+
+def test_a_title_deleted_after_its_download_landed_leaves_the_row(services, viewer, conn):
+    completed = now_utc().replace(microsecond=0) - timedelta(minutes=10)
+    _finished_film(services, conn, completed)
+    kept = {i["title"]: i for i in _get(viewer).json()["items"]}["Ember Coast"]
+    assert kept["state"] == "ready" and kept["playable"] is False
+
+    _delete_title(conn, "movie", 11, "Ember Coast", at=completed + timedelta(minutes=5))
+    strip.shared.clear()
+
+    assert "Ember Coast" not in {i["title"] for i in _get(viewer).json()["items"]}
+
+
+def test_a_deletion_before_the_download_landed_does_not_hide_it(services, viewer, conn):
+    completed = now_utc().replace(microsecond=0) - timedelta(minutes=10)
+    _finished_film(services, conn, completed)
+    _delete_title(conn, "movie", 11, "Ember Coast", at=completed - timedelta(days=3))
+
+    assert "Ember Coast" in {i["title"] for i in _get(viewer).json()["items"]}
+
+
+def _landed_show(conn, *, media_type="tv_season", scanned_since=True, seasons=(1,)):
+    """A show's download done ten minutes ago, of which the library holds *seasons* as read
+    before that, and a film read since, unless *scanned_since* is false."""
+    done = now_utc().replace(microsecond=0) - timedelta(minutes=10)
+    for season in seasons:
+        _insert_tv_season(conn, media_id=f"s{season}", season=season)
+    # Season 2 has a folder and no files of season 1's, which a delete of it would refuse.
+    conn.execute(
+        "UPDATE media_items SET file_path = '/media/tv/The Show/Season 02', tracked_files = NULL"
+        " WHERE season_number = 2"
+    )
+    conn.execute(
+        "UPDATE media_items SET media_type = ?, last_scanned_at = ?",
+        (media_type, (done - timedelta(days=1)).isoformat()),
+    )
+    conn.execute(
+        "INSERT INTO settings (key, value, updated_at) VALUES ('plex_libraries', '[1]', '2026-01-01')"
+    )
+    read = now_utc() if scanned_since else done - timedelta(days=1)
+    insert_media_item(conn, id="other", last_scanned_at=read.isoformat())
+    conn.execute(
+        "INSERT INTO recent_downloads (dl_id, title, media_type, completed_at)"
+        " VALUES ('sonarr:The Show', 'The Show', 'series', ?)",
+        (f"{done:%Y-%m-%d %H:%M:%S}",),
+    )
+    conn.commit()
+
+
+def _delete_in_app(app_factory, authed_client, conn, media_id="s1"):
+    admin = authed_client(_app(app_factory, conn), conn)
+    nothing_plays = PlayingNow(frozenset(), frozenset(), True)
+    with (
+        patch.object(delete_route, "playing_now", return_value=nothing_plays),
+        patch(SONARR, return_value=_sonarr()),
+    ):
+        assert admin.post(f"/api/media/{media_id}/delete").status_code == 200
+    strip.shared.clear()
+
+
+def _strip_titles(conn, viewer):
+    _as_admin(conn)
+    return {i["title"] for i in _get(viewer).json()["items"]}
+
+
+@pytest.mark.parametrize("media_type", ["tv_season", "anime_season"])
+def test_a_show_deleted_after_its_download_landed_leaves_the_row(
+    services, viewer, app_factory, authed_client, conn, media_type
+):
+    _landed_show(conn, media_type=media_type)
+    assert "The Show" in _strip_titles(conn, viewer)
+
+    _delete_in_app(app_factory, authed_client, conn)
+
+    assert "The Show" not in _strip_titles(conn, viewer)
+
+
+def test_deleting_an_old_season_keeps_a_show_that_landed_and_is_not_scanned_yet(
+    services, viewer, app_factory, authed_client, conn
+):
+    _landed_show(conn, scanned_since=False)
+
+    _delete_in_app(app_factory, authed_client, conn)
+
+    assert "The Show" in _strip_titles(conn, viewer)
+
+
+def test_a_show_with_a_season_left_in_the_library_stays(
+    services, viewer, app_factory, authed_client, conn
+):
+    _landed_show(conn, seasons=(1, 2))
+
+    _delete_in_app(app_factory, authed_client, conn)
+
+    assert "The Show" in _strip_titles(conn, viewer)
+
+
+def test_a_show_with_a_season_still_downloading_stays(services, app_factory, authed_client, conn):
+    _landed_show(conn)
+    _delete_in_app(app_factory, authed_client, conn)
+    ready = StripItem(key="a", title="The Show", kind="show", state="ready", ready_seconds=60)
+    coming = replace(ready, key="b", state="downloading", ready_seconds=None)
+
+    shown = mark_playable(conn, [ready, coming], LibraryIndex())
+
+    assert [i.key for i in shown] == ["a", "b"]
 
 
 def test_each_download_says_whether_the_person_asking_asked_for_it(services, viewer, conn):
