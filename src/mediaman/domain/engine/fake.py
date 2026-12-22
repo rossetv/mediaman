@@ -747,6 +747,7 @@ class FakeEngine:
         wanted: bool,
         *,
         search: bool = True,
+        copies: bool = True,
     ) -> None:
         if key.kind == "movie":
             raise ValueError("a movie has no episodes")

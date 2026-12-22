@@ -217,6 +217,7 @@ class LiveEngine:
         wanted: bool,
         *,
         search: bool = True,
+        copies: bool = True,
     ) -> None:
         actions.set_episodes_wanted(
             self._conn(),
@@ -229,6 +230,7 @@ class LiveEngine:
             client=self._client(),
             mapper=self._parts.mapper,
             search=search,
+            copies=copies,
         )
 
     def ids_of(self, key: TitleKey) -> api.TitleIds:

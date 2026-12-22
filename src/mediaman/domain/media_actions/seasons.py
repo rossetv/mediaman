@@ -191,7 +191,7 @@ def add_to_engine_show(
         result = _judge_engine_season(conn, show, season, number, is_admin, bool(stopped))
         was_removed = season_refusals(conn, show, {number}).get(number) == "removed"
         if result is None and answering:
-            result, answering = _want_season(engine, key, seasons[number], stopped)
+            result, answering = _want_season(engine, key, seasons[number], stopped, is_admin)
             # A wanted season's stopped episodes are not the season: the rest was wanted before.
             if result == "asked" and (seasons[number].evicted or not seasons[number].wanted):
                 started.add(number)
@@ -268,7 +268,11 @@ def _judge_engine_season(
 
 
 def _want_season(
-    engine: Engine, key: TitleKey, season: SeasonState, stopped: frozenset[EpisodeRef]
+    engine: Engine,
+    key: TitleKey,
+    season: SeasonState,
+    stopped: frozenset[EpisodeRef],
+    is_admin: bool,
 ) -> tuple[Result, bool]:
     """Want the season, and say whether the engine is worth asking for more."""
     seasons = frozenset({season.number})
@@ -276,7 +280,7 @@ def _want_season(
         if season.evicted:
             engine.set_wanted(key, True, seasons)
         elif stopped:
-            engine.set_episodes_wanted(key, stopped, True)
+            engine.set_episodes_wanted(key, stopped, True, copies=is_admin)
         else:
             engine.add_title(key, seasons)
     except EngineUnavailable:

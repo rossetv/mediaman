@@ -13,9 +13,10 @@ import sqlite3
 from collections.abc import Callable, Collection, Mapping
 from typing import Any
 
+from mediaman.domain.engine.api import STOPPED
 from mediaman.domain.engine.library.namesakes import NOT_THERE_SQL
 from mediaman.domain.engine.library.store import _table, show_evicted, unknown_quality_at_cutoff
-from mediaman.domain.engine.state import RESET_ATTEMPTS_SQL, own_transaction
+from mediaman.domain.engine.state import RESET_ATTEMPTS_SQL, TRIED_ANOTHER, own_transaction
 
 # The file row and the title's profile: its own, else its library's, with the title's
 # overrides on top. None when neither the title nor its library names a profile.
@@ -554,6 +555,19 @@ def want(
             conn.execute(f"UPDATE engine_series SET {_FOLLOW_NEW} WHERE id = ?", (title_id,))
 
 
+# The wanted episodes a stopped download was to bring beside the chosen ones, but for those of
+# which a person stopped another copy too.
+_BESIDE = """monitored = 1 AND id IN (
+    SELECT i.episode_id FROM engine_grab_items i JOIN engine_grabs g ON g.id = i.grab_id
+    WHERE g.state = 'cancelled' AND g.last_error = ? AND EXISTS (
+        SELECT 1 FROM engine_grab_items c WHERE c.grab_id = g.id AND c.episode_id IN ({chosen})))
+    AND id NOT IN (
+    SELECT i.episode_id FROM engine_grab_items i JOIN engine_grabs g ON g.id = i.grab_id
+    WHERE i.episode_id IS NOT NULL AND g.state = 'cancelled' AND g.last_error IN (?, ?)
+    AND NOT EXISTS (
+        SELECT 1 FROM engine_grab_items c WHERE c.grab_id = g.id AND c.episode_id IN ({chosen}))))"""
+
+
 class SeasonEvicted(Exception):
     """An episode asked for is in an evicted season; nothing was changed."""
 
@@ -563,13 +577,16 @@ def set_episodes_wanted(
     series_id: int,
     episodes: Collection[tuple[int, int]],
     wanted_now: bool,
+    *,
+    copies: bool = True,
 ) -> list[int]:
     """Want, or stop wanting, these (season, number) episodes of a series, in one transaction.
 
     An episode is searched for only with the show, its season and itself all wanted. Wanting
     one of a season not wanted wants that season with only the episodes given; wanting one of
     a show not wanted first sets the show's other seasons unwanted, so that only what was
-    asked for becomes wanted. Raises SeasonEvicted, changing nothing, for an episode of an
+    asked for becomes wanted. With *copies*, a download a person stopped that was to bring one
+    of them may again replace the files it was to replace beside. Raises SeasonEvicted, changing nothing, for an episode of an
     evicted season, ValueError for one the show does not have, LookupError for no series.
     Returns, when stopping, the ids of the active grabs every episode of which is now
     unwanted, for the caller to cancel; else nothing."""
@@ -639,5 +656,10 @@ def set_episodes_wanted(
             )
         conn.execute(f"UPDATE engine_episodes SET monitored = 1 WHERE id IN ({marks})", chosen)
         conn.executemany(_EPISODE_FILES + "id = ?)", [(0, episode) for episode in chosen])
+        if copies:
+            conn.execute(
+                _EPISODE_FILES + _BESIDE.format(chosen=marks),
+                (0, STOPPED, *chosen, STOPPED, TRIED_ANOTHER, *chosen),
+            )
         conn.execute("UPDATE engine_series SET monitored = 1 WHERE id = ?", (series_id,))
         return []

@@ -989,6 +989,42 @@ def test_a_stop_holds_for_episodes_whose_files_are_another_shows(conn, show, pre
     assert searched() == [1]
 
 
+@pytest.mark.parametrize("copies", [True, False], ids=["an admin", "a viewer"])
+def test_wanting_what_a_stopped_pack_was_to_bring_lets_that_pack_be_taken_again(
+    conn, show, press, copies
+):
+    first, second = (e["id"] for e in store.list_episodes(conn, show) if e["season_number"] == 1)
+    store.add_episode_file(conn, first, "e1.mkv", STAMP)
+    _grab(conn, "tv", show, "t1", origin="upgrade")  # both episodes of season 1
+    actions.retry(conn, "on", "t1", now=NOW, client=None, mapper=MAPPER, next_release=None)
+    assert wanted.copies_stopped(conn, "tv", show, [first])
+
+    actions.set_episodes_wanted(
+        conn, "on", SHOW, frozenset({EpisodeRef(1, 2)}), True, now=NOW, press=press,
+        client=None, mapper=MAPPER, copies=copies,
+    )  # fmt: skip
+
+    assert wanted.copies_stopped(conn, "tv", show, [first]) is not copies
+
+
+def test_wanting_a_missing_episode_leaves_a_copy_stopped_by_itself_stopped(conn, show, press):
+    first, second = (e["id"] for e in store.list_episodes(conn, show) if e["season_number"] == 1)
+    store.add_episode_file(conn, first, "e1.mkv", STAMP)
+    for tracking, episodes in (("t1", [first, second]), ("t2", [first])):
+        state.begin_grab(
+            conn, tracking_id=tracking, kind="tv", title_id=show, release_title="Rel.1",
+            origin="upgrade", now=STAMP, guid=f"g-{tracking}", episode_ids=episodes,
+        )  # fmt: skip
+        actions.retry(conn, "on", tracking, now=NOW, client=None, mapper=MAPPER, next_release=None)
+
+    actions.set_episodes_wanted(
+        conn, "on", SHOW, frozenset({EpisodeRef(1, 2)}), True, now=NOW, press=press,
+        client=None, mapper=MAPPER,
+    )  # fmt: skip
+
+    assert wanted.copies_stopped(conn, "tv", show, [first])
+
+
 def test_stopping_the_search_for_another_copy_keeps_the_upgrade_search_off_the_file(conn, film):
     _upgradable(conn, film)
     _grab(conn, "movie", film, "t1", origin="upgrade")
