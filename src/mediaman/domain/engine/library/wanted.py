@@ -586,10 +586,10 @@ def set_episodes_wanted(
     one of a season not wanted wants that season with only the episodes given; wanting one of
     a show not wanted first sets the show's other seasons unwanted, so that only what was
     asked for becomes wanted. With *copies*, a download a person stopped that was to bring one
-    of them may again replace the files it was to replace beside. Raises SeasonEvicted, changing nothing, for an episode of an
-    evicted season, ValueError for one the show does not have, LookupError for no series.
-    Returns, when stopping, the ids of the active grabs every episode of which is now
-    unwanted, for the caller to cancel; else nothing."""
+    of them may again replace the files it was to replace beside. Raises SeasonEvicted, changing
+    nothing, for an episode of an evicted season, ValueError for one the show does not have,
+    LookupError for no series. Returns, when stopping, the ids of the active grabs every episode
+    of which is now unwanted, for the caller to cancel; else nothing."""
     picked = set(episodes)
     with own_transaction(conn):
         show = conn.execute(
