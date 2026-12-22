@@ -10,13 +10,12 @@ movie, ``sonarr`` a series. ``pending_unmonitors`` itself is left as it is, for 
 should the switch be rolled back.
 
 It runs once, when the engine is switched on, after the migration has filled
-``arr_id_map``: the arr code still in charge before that reads these rows by arr ids. It
-refuses only while a swap holds something in the arr: a download sent, or the old file held
-by a safety link; those finish with the engine in shadow or off. A swap waiting or to be
-tried again and a title still to be marked to refuse Dolby Vision are carried over like the
-rest. So is a language copy asked for: no row records its download in the arr, which the
-arr finishes on its own, and the copy settles from what Plex then holds. A run after one
-that finished changes nothing.
+``arr_id_map``. It refuses while a swap holds something in the arr: a download sent, or the
+old file held by a safety link. Only a version of mediaman that still works through the arrs
+can finish those. A swap waiting or to be tried again and a title still to be marked to
+refuse Dolby Vision are carried over like the rest. So is a language copy asked for: no row
+records its download in the arr, which the arr finishes on its own, and the copy settles
+from what Plex then holds. A run after one that finished changes nothing.
 A row whose id the map lacks is kept, its id negated so that it never names an engine row,
 and listed in what comes back.
 
@@ -98,8 +97,8 @@ def problems(conn: sqlite3.Connection) -> list[str]:
         )
         found.append(
             f"{len(names)} swaps for another copy hold a download through Radarr or Sonarr, or"
-            f" the old file ({shown}); set MEDIAMAN_ENGINE to shadow until they finish, then"
-            " switch it on again"
+            f" the old file ({shown}); go back to the previous version of mediaman, finish or"
+            " cancel them there, then upgrade"
         )
     if conn.execute("SELECT 1 FROM arr_id_map LIMIT 1").fetchone() is None and _has_rows(conn):
         found.append("the move from Sonarr and Radarr has not run, so there is nothing to key by")
