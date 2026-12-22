@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from datetime import UTC, datetime
 
 import pytest
 
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import TitleKey
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.web.routes.library_api import router as library_api_router
@@ -15,6 +18,15 @@ from mediaman.web.routes.library_api.redownload import _REDOWNLOAD_LIMITER
 @pytest.fixture(autouse=True)
 def _reset():
     _REDOWNLOAD_LIMITER.reset()
+
+
+@pytest.fixture(autouse=True)
+def engine(monkeypatch) -> FakeEngine:
+    fake = FakeEngine(now=datetime(2026, 3, 10, 12, 0, tzinfo=UTC))
+    fake.know_movie(42, "Dune", year=2021)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [fake])
+    return fake
 
 
 def _removed(conn, action: str, *, tmdb_id: int | None = 42, season: int | None = None) -> None:
@@ -31,45 +43,43 @@ def _removed(conn, action: str, *, tmdb_id: int | None = 42, season: int | None 
     conn.commit()
 
 
-def _post(app_factory, viewer_client, conn, body: dict) -> tuple[int, dict, MagicMock]:
-    radarr, sonarr = MagicMock(), MagicMock()
-    radarr.get_movie_by_tmdb.return_value = {"id": 5, "monitored": False}
+def _post(app_factory, viewer_client, conn, body: dict) -> tuple[int, dict]:
     client = viewer_client(app_factory(library_api_router, conn=conn), conn)
-    with (
-        patch("mediaman.domain.media_actions.requests.build_radarr_from_db", return_value=radarr),
-        patch("mediaman.domain.media_actions.requests.build_sonarr_from_db", return_value=sonarr),
-    ):
-        reply = client.post("/api/media/redownload", json=body)
-    return reply.status_code, reply.json(), radarr
+    reply = client.post("/api/media/redownload", json=body)
+    return reply.status_code, reply.json()
 
 
-def test_a_viewer_brings_back_an_evicted_film_with_one_press(app_factory, viewer_client, conn):
+def test_a_viewer_brings_back_an_evicted_film_with_one_press(
+    app_factory, viewer_client, conn, engine
+):
     _removed(conn, "evicted")
 
-    status, body, radarr = _post(
+    status, body = _post(
         app_factory, viewer_client, conn, {"title": "The Lantern Keepers", "tmdb_id": 42}
     )
 
     assert (status, body["ok"]) == (200, True)
-    radarr.remonitor_movie.assert_called_once_with(5)
+    assert engine.title_for("movie", tmdb_id=42) is not None
 
 
-def test_a_viewer_may_not_bring_back_a_film_an_admin_deleted(app_factory, viewer_client, conn):
+def test_a_viewer_may_not_bring_back_a_film_an_admin_deleted(
+    app_factory, viewer_client, conn, engine
+):
     _removed(conn, "deleted")
 
-    status, body, radarr = _post(
+    status, body = _post(
         app_factory, viewer_client, conn, {"title": "The Lantern Keepers", "tmdb_id": 42}
     )
 
     assert status == 403
     assert "admin" in body["message"]
-    radarr.remonitor_movie.assert_not_called()
+    assert not engine.states([TitleKey("movie", 42)])
 
 
 def test_a_viewer_may_not_bring_back_a_season_this_way(app_factory, viewer_client, conn):
     _removed(conn, "evicted", tmdb_id=None, season=2)
 
-    status, _body, _radarr = _post(
+    status, _body = _post(
         app_factory,
         viewer_client,
         conn,
