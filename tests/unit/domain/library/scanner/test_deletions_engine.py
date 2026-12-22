@@ -11,7 +11,14 @@ from unittest.mock import MagicMock
 import pytest
 
 from mediaman.domain import arr_or_engine
-from mediaman.domain.engine.api import EpisodeRef, MediaFile, QueueStatus, Release, TitleKey
+from mediaman.domain.engine.api import (
+    EngineError,
+    EpisodeRef,
+    MediaFile,
+    QueueStatus,
+    Release,
+    TitleKey,
+)
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library.scanner.deletions import ArrTurn, DeletionExecutor, rescan_deleted
 from mediaman.domain.library.scanner.repository.scheduled_actions import (
@@ -19,6 +26,7 @@ from mediaman.domain.library.scanner.repository.scheduled_actions import (
     has_pending_unmonitors,
     schedule_eviction,
 )
+from mediaman.platform.storage import deletion as storage_deletion
 from mediaman.shared.time import now_iso
 from tests.helpers.factories import insert_media_item
 
@@ -87,6 +95,18 @@ def _engine(root, cls=FakeEngine, movies=None):
             "anime": str(root / "anime"),
         },
     )
+
+
+def _unlink_refused(monkeypatch, paths) -> None:
+    """The unlink of each of *paths* is refused, as in a folder mediaman may not write."""
+    real = storage_deletion._unlink_regular_file
+
+    def unlink(path, roots):
+        if str(path) in paths:
+            raise PermissionError(13, "Permission denied", str(path))
+        return real(path, roots)
+
+    monkeypatch.setattr(storage_deletion, "_unlink_regular_file", unlink)
 
 
 def _switch_on(monkeypatch, engine):
@@ -293,17 +313,12 @@ def test_a_failed_unlink_leaves_the_title_to_the_engine_and_a_later_pass_finishe
     first, second = _season(engine)
     _switch_on(monkeypatch, engine)
     action_id = _row(conn, "s1", [first], season=1, tmdb_id=SHOW.tmdb_id, tvdb_id=9701)
-    folder = os.path.dirname(first)
-    # The check before the removal passes; the unlink itself is then refused.
-    monkeypatch.setattr(os, "access", lambda *a, **k: True)
-    os.chmod(folder, 0o555)
-    try:
+    with monkeypatch.context() as refusing:
+        _unlink_refused(refusing, {first, second})
         assert _run(conn, action_id) == {"deleted": 0, "reclaimed_bytes": 0}
         assert os.path.exists(first)
         assert not engine.states([SHOW])[SHOW].evicted
         assert {f.path for f in engine.files_of(SHOW)} == {first, second}
-    finally:
-        os.chmod(folder, 0o755)
 
     assert _run(conn, action_id)["deleted"] == 1
 
@@ -346,6 +361,54 @@ def test_a_removal_cut_short_before_the_engine_forgot_has_it_forgotten_when_reco
     assert conn.execute("SELECT COUNT(*) FROM scheduled_actions").fetchone()[0] == 0
 
 
+class _ForgetFailsOnce(FakeEngine):
+    failed = False
+
+    def forget_files(self, key: TitleKey, season: int | None = None) -> tuple[MediaFile, ...]:
+        if not self.failed:
+            self.failed = True
+            raise EngineError("the engine could not write")
+        return super().forget_files(key, season)
+
+
+def test_a_forget_that_fails_after_the_files_went_is_finished_by_the_next_pass(
+    conn, root, monkeypatch
+):
+    engine = _engine(root, _ForgetFailsOnce)
+    paths = _film(engine)
+    (root / "movies" / "Another Film.mkv").write_bytes(b"x")
+    _switch_on(monkeypatch, engine)
+    action_id = _row(conn, "film", paths)
+
+    assert _run(conn, action_id)["deleted"] == 0
+    assert not any(os.path.exists(p) for p in paths)
+    assert not engine.states([FILM])[FILM].evicted
+
+    assert _run(conn, action_id)["deleted"] == 1
+
+    assert engine.states([FILM])[FILM].evicted
+    assert _evicted(conn) == ["film"]
+
+
+def test_a_season_whose_every_file_holds_another_seasons_episodes_is_refused(
+    conn, root, monkeypatch
+):
+    engine = _engine(root, _Shared)
+    first, _ = _season(engine)
+    shared = os.path.join(os.path.dirname(first), "Salt.Road.S01E03-S02E01.mkv")
+    with open(shared, "wb") as fh:
+        fh.write(b"x" * 100)
+    engine.shared = shared
+    _switch_on(monkeypatch, engine)
+    action_id = _row(conn, "s1", [shared], season=1, tmdb_id=SHOW.tmdb_id, tvdb_id=9701)
+
+    assert _run(conn, action_id) == {"deleted": 0, "reclaimed_bytes": 0}
+
+    assert os.path.exists(shared)
+    assert not engine.states([SHOW])[SHOW].evicted
+    assert any("another season" in d for d in _audits(conn, "delete_refused"))
+
+
 def test_a_file_in_a_folder_mediaman_cannot_write_is_refused_before_anything_is_forgotten(
     conn, root, monkeypatch
 ):
@@ -354,11 +417,9 @@ def test_a_file_in_a_folder_mediaman_cannot_write_is_refused_before_anything_is_
     _switch_on(monkeypatch, engine)
     action_id = _row(conn, "film", paths)
     folder = os.path.dirname(paths[0])
-    os.chmod(folder, 0o555)
-    try:
-        assert _run(conn, action_id)["deleted"] == 0
-    finally:
-        os.chmod(folder, 0o755)
+    monkeypatch.setattr(os, "access", lambda path, mode: os.path.normpath(path) != folder)
+
+    assert _run(conn, action_id)["deleted"] == 0
 
     assert all(os.path.exists(p) for p in paths)
     assert not engine.states([FILM])[FILM].evicted

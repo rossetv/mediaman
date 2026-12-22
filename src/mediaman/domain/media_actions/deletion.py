@@ -617,6 +617,11 @@ def _run_engine_delete_branch(
         ) from exc
     norm = os.path.normpath
     plex = {norm(path) for path in tracked}
+    if plex <= found.shared:
+        raise DeleteRefused(
+            "Every file of this season also holds episodes of another season, which stays; "
+            "nothing was deleted"
+        )
     extra = {
         norm(f.path): f
         for target in found.targets
@@ -657,10 +662,12 @@ def _run_engine_delete_branch(
     _remove_bare_folders(result.removed, roots)
     failed = {norm(path) for path, _ in result.failed}
     tried = {norm(str(entry["path"])) for entry in entries}
+    # A file another item tracks stays, and the delete is not booked: so the title stays too.
+    kept_back = plex & {norm(path) for path in result.skipped_protected} - found.shared
     late: list[MediaFile] = []
     # The engine writes on this thread's connection, so nothing may be left open here.
     conn.commit()
-    for each in found.targets:
+    for each in found.targets if not kept_back else ():
         if {norm(f.path) for f in each.files} & failed:
             continue
         try:
@@ -689,8 +696,7 @@ def _run_engine_delete_branch(
             _remove_bare_folders(more.removed, roots)
         except (DeletionRefused, OSError) as exc:
             logger.warning("media.delete_engine_late_files_left id=%s — %s", media_id, exc)
-    kept_back = {norm(path) for path in result.skipped_protected} - found.shared
-    left = failed or plex & kept_back or _still_on_disk(on_disk_before)
+    left = failed or kept_back or _still_on_disk(on_disk_before)
     if left:
         _fail_delete_intent(
             conn,

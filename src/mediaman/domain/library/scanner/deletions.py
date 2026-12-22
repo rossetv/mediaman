@@ -523,6 +523,9 @@ def _within(path: str, folder: str) -> bool:
     return bool(folder) and (path == folder or path.startswith(folder.rstrip(os.sep) + os.sep))
 
 
+_ALL_SHARED = "every file of it also holds episodes of another season, which stays"
+
+
 class EngineItem(NamedTuple):
     """A library item about to be removed, as the download engine is asked about it."""
 
@@ -2324,6 +2327,11 @@ class DeletionExecutor:
             self._wait_for_engine(row, closing, f"the download engine could not be asked ({exc})")
             return None
         plex = {_norm(path) for done in here for path in tracked_paths(done) or []}
+        for done in here:
+            own = {_norm(path) for path in tracked_paths(done) or []}
+            if own and own <= found.shared:
+                self._refuse(row, closing, _ALL_SHARED)
+                return None
         extra = {
             _norm(f.path): f
             for target in found.targets
@@ -2358,11 +2366,13 @@ class DeletionExecutor:
             return None
         failed = {_norm(path) for path, _ in result.failed}
         tried = {_norm(entry["path"]) for entry in entries}
+        # A file of the row another item tracks stays, and with it the row: so does the title.
+        kept_back = plex & {_norm(path) for path in result.skipped_protected} - found.shared
         late: list[MediaFile] = []
         held: list[str] = []
         # The engine writes on this thread's connection, so nothing may be left open here.
         self._conn.commit()
-        for target in found.targets:
+        for target in found.targets if not kept_back else ():
             if {_norm(f.path) for f in target.files} & failed:
                 held.append("a file of it could not be removed")
                 continue

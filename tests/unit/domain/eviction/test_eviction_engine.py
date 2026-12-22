@@ -20,6 +20,7 @@ from mediaman.domain.eviction.copies import CopyResult, check_ahead, check_now
 from mediaman.domain.eviction.disks import LibraryDisk
 from mediaman.domain.eviction.line import GB, line_for
 from mediaman.domain.eviction.playing import PlayingNow
+from mediaman.platform.storage import deletion as storage_deletion
 from tests.helpers.factories import insert_media_item, insert_settings
 
 NOW = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
@@ -405,3 +406,28 @@ def test_a_pass_evicts_through_the_engine_until_the_disk_has_room(
     assert fake.states([FILM])[FILM].evicted
     evicted = conn.execute("SELECT media_item_id FROM audit_log WHERE action = 'evicted'")
     assert [r[0] for r in evicted] == ["film"]
+
+
+def test_a_title_whose_file_could_not_be_removed_is_not_counted_as_freed(
+    conn, root, full_disk, fake, no_arr, monkeypatch
+):
+    (path,) = _fetch(fake, _release(FILM))
+    full_disk[path] = 10 * GB
+    _movie(conn, "film", path, tmdb_id=FILM.tmdb_id)
+    real = storage_deletion._unlink_regular_file
+
+    def refused(target, roots):
+        if str(target) == path:
+            raise PermissionError(13, "Permission denied", str(target))
+        return real(target, roots)
+
+    monkeypatch.setattr(storage_deletion, "_unlink_regular_file", refused)
+
+    _pass(conn)
+
+    assert os.path.exists(path)
+    assert not fake.states([FILM])[FILM].evicted
+    evicted = conn.execute("SELECT COUNT(*) FROM audit_log WHERE action = 'evicted'")
+    assert evicted.fetchone()[0] == 0
+    counted = conn.execute("SELECT COALESCE(SUM(evicted_bytes), 0) FROM eviction_days")
+    assert counted.fetchone()[0] == 0
