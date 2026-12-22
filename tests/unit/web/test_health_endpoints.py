@@ -155,8 +155,9 @@ class TestReadyzInRealApp:
                 burst = set(threading.enumerate()) - before
                 assert len(burst) == together.parties
                 await client.get("/healthz")
-                for thread in burst:
-                    thread.join(0.5)
+                with anyio.move_on_after(5):
+                    while sum(thread.is_alive() for thread in burst) > 1:
+                        await anyio.sleep(0.001)
                 return sum(thread.is_alive() for thread in burst)
 
         assert anyio.run(burst_then_ask) == 1

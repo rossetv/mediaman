@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import gc
 import sqlite3
 import threading
 import time
@@ -13,6 +14,7 @@ import pytest
 
 from mediaman.domain.library.scanner import scheduler as _sched_module
 from mediaman.domain.library.scanner.scheduler import start_scheduler, stop_scheduler
+from mediaman.platform.db import init_db
 
 
 @pytest.fixture(autouse=True)
@@ -205,63 +207,6 @@ def test_every_job_has_misfire_grace_time(mock_cls):
         assert grace > 0, f"job {job_id!r} has non-positive misfire_grace_time={grace}"
 
 
-@patch("apscheduler.schedulers.background.BackgroundScheduler")
-def test_stop_scheduler_closes_tracked_db_connections(mock_cls):
-    """``stop_scheduler`` must close every connection opened by job lambdas.
-
-    Regression: ``cleanup_recent_downloads`` and
-    ``trigger_pending_searches`` lambdas open a thread-local DB
-    connection on first fire, and previously nothing closed them at
-    shutdown — every reload leaked file descriptors and write
-    transactions.
-    """
-    from unittest.mock import MagicMock as _MM
-
-    mock_instance = MagicMock()
-    mock_cls.return_value = mock_instance
-
-    start_scheduler(scan_fn=lambda: None, secret_key="test")
-
-    # Simulate two background jobs each having opened a DB connection.
-    fake_conn_a = _MM()
-    fake_conn_b = _MM()
-    with _sched_module._scheduler_connections_lock:
-        _sched_module._scheduler_connections.append(fake_conn_a)
-        _sched_module._scheduler_connections.append(fake_conn_b)
-
-    stop_scheduler()
-
-    # Both must have been closed.
-    fake_conn_a.close.assert_called_once_with()
-    fake_conn_b.close.assert_called_once_with()
-    # And the registry should be empty so a subsequent shutdown is a no-op.
-    with _sched_module._scheduler_connections_lock:
-        assert _sched_module._scheduler_connections == []
-
-
-@patch("apscheduler.schedulers.background.BackgroundScheduler")
-def test_stop_scheduler_continues_if_one_close_raises(mock_cls):
-    """A failure closing one connection must not block the rest from closing."""
-    from unittest.mock import MagicMock as _MM
-
-    mock_instance = MagicMock()
-    mock_cls.return_value = mock_instance
-
-    start_scheduler(scan_fn=lambda: None, secret_key="test")
-
-    bad_conn = _MM()
-    bad_conn.close.side_effect = RuntimeError("nope")
-    good_conn = _MM()
-    with _sched_module._scheduler_connections_lock:
-        _sched_module._scheduler_connections.append(bad_conn)
-        _sched_module._scheduler_connections.append(good_conn)
-
-    stop_scheduler()
-
-    bad_conn.close.assert_called_once_with()
-    good_conn.close.assert_called_once_with()
-
-
 class TestResolveBindHost:
     """MEDIAMAN_BIND_HOST controls the uvicorn bind address."""
 
@@ -449,34 +394,28 @@ def test_the_title_fill_works_while_the_scheduler_runs_and_not_after(conn, monke
     filled = conn.execute("SELECT COUNT(*) FROM title_meta").fetchone()[0]
     conn.execute("DELETE FROM title_meta")
     conn.commit()
-    monkeypatch.setattr(_sched_module, "_close_tracked_connections", lambda: None)
     stop_scheduler()
     job()
 
     assert (filled, conn.execute("SELECT COUNT(*) FROM title_meta").fetchone()[0]) == (1, 0)
-    _sched_module._scheduler_connections.clear()
 
 
-def test_a_connection_used_by_many_jobs_is_tracked_once(monkeypatch):
-    monkeypatch.setattr(_sched_module, "_scheduler_connections", [])
-    conn = MagicMock()
+def test_nothing_holds_a_job_threads_connection_once_the_thread_has_ended(db_path):
+    init_db(str(db_path)).close()
 
-    _sched_module._track_connection(conn)
-    _sched_module._track_connection(conn)
+    def connections() -> int:
+        gc.collect()
+        return sum(type(o) is sqlite3.Connection for o in gc.get_objects())
 
-    assert _sched_module._scheduler_connections == [conn]
+    before = connections()
+    for _ in range(3):
+        thread = threading.Thread(
+            target=lambda: _sched_module._open_db_for_job().execute("SELECT 1")
+        )
+        thread.start()
+        thread.join()
 
-
-def test_stopping_leaves_a_connection_to_its_thread_without_an_error(monkeypatch, caplog):
-    made = []
-    thread = threading.Thread(target=lambda: made.append(sqlite3.connect(":memory:")))
-    thread.start()
-    thread.join()
-    monkeypatch.setattr(_sched_module, "_scheduler_connections", made)
-
-    _sched_module._close_tracked_connections()
-
-    assert [r for r in caplog.records if r.levelname == "ERROR"] == []
+    assert connections() == before
 
 
 def test_the_ratings_warm_runs_with_a_job_connection_while_the_scheduler_runs(monkeypatch):
@@ -490,7 +429,6 @@ def test_the_ratings_warm_runs_with_a_job_connection_while_the_scheduler_runs(mo
     ).get_job("warm_ratings")
 
     job.func()
-    monkeypatch.setattr(_sched_module, "_close_tracked_connections", lambda: None)
     stop_scheduler()
     job.func()
 

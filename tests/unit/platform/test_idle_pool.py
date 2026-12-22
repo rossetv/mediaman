@@ -91,8 +91,14 @@ def test_a_thread_that_ends_closes_its_database_connection(tmp_path) -> None:
 def test_shutdown_finishes_what_runs_and_refuses_new_work() -> None:
     name = _name()
     pool = IdlePool(1, name)
-    release = threading.Event()
-    asked: list[Future[object]] = [pool.submit(release.wait, 5), pool.submit(int)]
+    started, release = threading.Event(), threading.Event()
+
+    def hold() -> bool:
+        started.set()
+        return release.wait(5)
+
+    asked: list[Future[object]] = [pool.submit(hold), pool.submit(int)]
+    assert started.wait(5)
     pool.shutdown(wait=False, cancel_futures=True)
     release.set()
     assert asked[0].result(5) is True
