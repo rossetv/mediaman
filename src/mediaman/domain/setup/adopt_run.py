@@ -23,7 +23,7 @@ import sqlite3
 from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any
 
-from mediaman.domain.engine import config_store
+from mediaman.domain.engine import config_store, quality_files
 from mediaman.domain.engine.adopt_plex import AdoptSummary, adopt_from_plex
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.library import store
@@ -161,15 +161,30 @@ class Refused(ValueError):
         self.code, self.library = code, library
 
 
-def _is_folder(path: str) -> bool:
-    return os.path.isdir(path)
+def _folders_here(conn: sqlite3.Connection, paths: Iterable[str]) -> set[str]:
+    """Which of *paths* are folders here; one whose disk does not answer is not. All are looked
+    at together, so that hung disks hold the caller no longer than one of them would.
+    """
+    facts = quality_files._look(conn, paths)
+    return {path for path, found in facts.items() if found and found["exists"]}
 
 
 def _clean_folder(folder: str) -> str:
     return "/" + "/".join(p for p in folder.split("/") if p not in ("", "."))
 
 
-def _check_choice(choice: dict[str, Any], seen: set[str]) -> tuple[str, str, str]:
+def _storable(folder: object) -> bool:
+    """Whether the engine could store *folder* as a root folder."""
+    return (
+        isinstance(folder, str)
+        and folder.startswith("/")
+        and ".." not in folder.split("/")
+        and "\\" not in folder
+        and folder.isprintable()
+    )
+
+
+def _check_choice(choice: dict[str, Any], seen: set[str], here: set[str]) -> tuple[str, str, str]:
     if not isinstance(choice, dict):
         raise Refused("bad_choice", "Each choice needs a Plex library.")
     library = str(choice.get("plex_library") or "")
@@ -185,9 +200,8 @@ def _check_choice(choice: dict[str, Any], seen: set[str]) -> tuple[str, str, str
         )
     if not isinstance(folder, str) or not folder.startswith("/"):
         raise Refused("no_folder", "Give the full folder, starting with /.", library)
-    # A name the engine never stores as a folder is refused here, as one that is not there.
-    unstorable = ".." in folder.split("/") or "\\" in folder or not folder.isprintable()
-    if unstorable or not _is_folder(folder):
+    # A name the engine never stores as a folder is refused as one that is not there.
+    if folder not in here:
         raise Refused(
             "not_a_folder", f"The folder {folder} does not exist where mediaman runs.", library
         )
@@ -195,9 +209,14 @@ def _check_choice(choice: dict[str, Any], seen: set[str]) -> tuple[str, str, str
     return library, kind, folder
 
 
-def _checked(choices: Iterable[dict[str, Any]]) -> list[tuple[str, str, str]]:
+def _checked(
+    conn: sqlite3.Connection, choices: Iterable[dict[str, Any]]
+) -> list[tuple[str, str, str]]:
+    given = list(choices)
+    folders = [c.get("folder") for c in given if isinstance(c, dict)]
+    here = _folders_here(conn, [f for f in folders if _storable(f)])
     seen: set[str] = set()
-    checked = [_check_choice(c, seen) for c in choices]
+    checked = [_check_choice(c, seen, here) for c in given]
     if not checked:
         raise Refused("none", "Choose at least one library.")
     return checked
@@ -246,7 +265,7 @@ def prepare(conn: sqlite3.Connection, choices: Iterable[dict[str, Any]]) -> None
     only the new episodes of shows. Raises
     Refused, a ValueError in plain words, for a choice the engine's settings would refuse.
     """
-    checked = _checked(choices)
+    checked = _checked(conn, choices)
     with write_transaction(conn):
         _set_up(conn, checked)
 
@@ -312,7 +331,7 @@ def save_libraries(
     are the ones that are on, and are ticked to be scanned. Every other library is left with no
     folder, so nothing new goes there; its titles stay.
     """
-    checked = _checked(choices)  # the disks are looked at before the write lock is taken
+    checked = _checked(conn, choices)  # the disks are looked at before the write lock is taken
     ticked = [library for library, _, _ in checked]
     with write_transaction(conn):
         _take_folders_away(conn, {_clean_folder(folder) for _, _, folder in checked})
@@ -336,7 +355,7 @@ def library_choices(
     conn: sqlite3.Connection, sections: Iterable[PlexLibrarySection]
 ) -> list[dict[str, Any]]:
     """Each film and show library of *sections*, as Plex lists them: what is saved of it, else
-    what Plex says of it.
+    the kind and folder that can be told from Plex and the disks, else Plex's own folder.
 
     ``seen`` says mediaman sees ``folder``; ``on`` that the library is ticked, all of them while
     none is; ``takes`` that new titles of its kind go into it.
@@ -344,27 +363,31 @@ def library_choices(
     ticked = set(chosen_libraries(conn))
     saved = {s["plex_library_id"]: s for s in config_store.list_library_settings(conn)}
     roots = {r["id"]: r["path"] for r in store.list_root_folders(conn)}
+    offered = [s for s in sections if s["type"] in _KIND_OF_PLEX_TYPE]
+    guesses = quality_files.guesses(
+        conn,
+        [(str(s["id"]), s["type"], s["title"], s.get("folders") or []) for s in offered],
+    )
     choices: list[dict[str, Any]] = []
-    for section in sections:
-        if section["type"] not in _KIND_OF_PLEX_TYPE:
-            continue
+    for section in offered:
         library = str(section["id"])
         mine = saved.get(library, {})
         listed = section.get("folders") or []
         posix = _posix(listed)
-        folder = roots.get(mine.get("root_folder_id")) or next(iter(posix), "")
+        kind, found = guesses[library]
+        folder = roots.get(mine.get("root_folder_id")) or found or next(iter(posix), "")
         choices.append(
             {
                 "id": library,
                 "name": section["title"],
-                "kind": mine.get("kind") or _KIND_OF_PLEX_TYPE[section["type"]],
+                "kind": mine.get("kind") or kind,
                 "count": section.get("count"),
                 "folder": folder,
                 "plex_folder": (folder and _plex_folder(posix, folder)) or next(iter(listed), ""),
-                "seen": bool(folder) and _is_folder(folder),
                 "on": not ticked or library in ticked,
             }
         )
+    here = _folders_here(conn, [c["folder"] for c in choices if c["folder"]])
     # A request goes into the first library of its kind with a folder, in the order of the ids.
     filed = {lib: s["kind"] for lib, s in saved.items() if s["root_folder_id"] is not None}
     for choice in choices:
@@ -374,6 +397,7 @@ def library_choices(
     for library in sorted(filed):
         first.setdefault(filed[library], library)
     for choice in choices:
+        choice["seen"] = choice["folder"] in here
         choice["takes"] = first.get(choice["kind"]) == choice["id"]
     return choices
 

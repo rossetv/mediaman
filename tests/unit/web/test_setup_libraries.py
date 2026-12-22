@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import threading
 from pathlib import Path
 
 import pytest
@@ -12,8 +14,9 @@ from fastapi.testclient import TestClient
 from mediaman.domain.auth.password_hash import create_user
 from mediaman.domain.auth.reauth import grant_recent_reauth
 from mediaman.domain.auth.session_store import create_session
-from mediaman.domain.engine import config_store
+from mediaman.domain.engine import config_store, quality_files
 from mediaman.domain.engine.library import store
+from mediaman.platform.storage import disk_reads
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes import setup as setup_routes
 from mediaman.web.routes import setup_import, setup_libraries
@@ -209,6 +212,52 @@ def test_a_plex_that_cannot_be_read_is_said_without_its_token(client, monkeypatc
 
     assert (answer.status_code, answer.json()["error"]) == (502, "plex_unread")
     assert "token-9f3a" not in answer.text + caplog.text
+
+
+def test_a_show_library_named_for_anime_is_offered_as_anime(client, scans, monkeypatch, folders):
+    class Anime(_Plex):
+        def get_libraries(self, *, counts=False):
+            return [{"id": "4", "type": "show", "title": "Anime", "folders": [folders["telly"]]}]
+
+    monkeypatch.setattr(setup_libraries, "build_plex_from_db", lambda *_: Anime(folders))
+
+    (offered,) = client.get("/api/setup/libraries").json()["libraries"]
+
+    assert (offered["kind"], offered["folder"], offered["seen"]) == (
+        "anime",
+        folders["telly"],
+        True,
+    )
+
+
+@pytest.fixture
+def hung(monkeypatch, folders):
+    """A disk that does not answer: every look at a folder waits until the test has ended."""
+    release = threading.Event()
+    real = os.path.isdir
+
+    def isdir(path):
+        if str(path) in folders.values():
+            release.wait(5)
+        return real(path)
+
+    monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.05)
+    monkeypatch.setattr(os.path, "isdir", isdir)
+    quality_files._disk_reads.reset()
+    yield
+    release.set()
+    quality_files._disk_reads.reset()
+
+
+def test_a_disk_that_does_not_answer_holds_up_neither_the_list_nor_the_save(
+    client, conn, scans, folders, hung
+):
+    offered = client.get("/api/setup/libraries").json()["libraries"]
+    refused = _save(client, ("1", "movie", folders["films"])).json()
+
+    assert offered[0]["seen"] is False
+    assert (refused["error"], refused["at"]) == ("not_a_folder", "1")
+    assert _stored(conn) == (None, {})
 
 
 def test_libraries_are_refused_before_plex_is_connected(client):
