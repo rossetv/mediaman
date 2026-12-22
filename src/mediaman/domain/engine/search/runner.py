@@ -16,8 +16,17 @@ logged and not counted.
 An indexer's health is settled once per search from all its answers, so one slow indexer is
 counted as failing once, not once per query. Searches nobody pressed for leave
 ``1 - AUTOMATIC_SHARE`` of each indexer's daily queries for the ones a person asks for, as
-does a copy check, unless a download a person asked for is under way. A search a person asked
-for that the daily limits stopped says so. A search that finds nothing is no failure. In shadow mode nothing is grabbed.
+does a copy check, unless a download a person asked for is under way. The backlog and the sweep
+ask an indexer only while the day's queries are behind an even spread over the day of
+``BACKLOG_PACE`` of that share, so the feed and the new episodes find some at any hour. A search
+of the backlog made without an indexer that had none left is owed to it, and is brought forward
+once it has. A search a person asked for that the daily limits stopped says so; one nobody waits
+for keeps its place until an indexer may be asked. A search that finds nothing is no failure. In
+shadow mode nothing is grabbed.
+
+What the first answers leave with no release is asked for further (see ``further``) by a search
+a person waits for, and by one in a few of the others, as old posts seldom change. A press that
+found a part grabs it first and leaves the rest to a search of its own.
 
 What each search found, the looks that grab nothing among them, is also kept in memory, up to
 ``KEPT_HITS`` releases for ``CANDIDATES_KEPT``, download links and all (the stored candidates
@@ -34,12 +43,14 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import sqlite3
 import threading
+import time
 from collections import OrderedDict, deque
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
 
 from mediaman.domain.engine import failures, shadow, state
 from mediaman.domain.engine.api import (
@@ -56,7 +67,7 @@ from mediaman.domain.engine.api import (
     UnknownTitle,
 )
 from mediaman.domain.engine.daemon_pool import DaemonPool
-from mediaman.domain.engine.decide import search_state
+from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.decide.rank import best_set, rank
 from mediaman.domain.engine.decide.specs import evaluate
@@ -73,12 +84,15 @@ from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.grabber import Grabber, HeldBack, WaitingFull
 from mediaman.domain.engine.indexers.search import (
+    REFUSED,
     UNSENT,
     IndexerOutcome,
     IndexerSlot,
+    SearchCall,
     SearchHit,
     SearchRequest,
-    search_many,
+    SearchResult,
+    search_calls,
 )
 from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.release.quality import UNKNOWN
@@ -90,6 +104,7 @@ from mediaman.domain.engine.search.context import (
     load_context,
     unit_for,
 )
+from mediaman.domain.engine.search.further import Further
 from mediaman.domain.engine.search.queries import (
     episode_queries,
     movie_query,
@@ -108,6 +123,14 @@ DEADLINE_S = 10.0
 CANDIDATES_KEPT = timedelta(hours=6)
 #: The share of an indexer's daily query limit searches nobody pressed for may use.
 AUTOMATIC_SHARE = 0.8
+#: The part of that share the backlog and the sweep are spread over the day. The rest is there
+#: for an evening's new episodes, which would else wait for the next day.
+BACKLOG_PACE = 0.85
+#: The least time a search a person waits for spends on what the first answers left out.
+FURTHER_S = 3.0
+#: Of this many searches of a title nobody waits for, the first two look further, and only the
+#: second by the name: most titles are found without, or by nobody.
+FURTHER_EVERY = 4
 #: A press starts no new grab once it has been grabbing this long; see ``FETCH_BUDGET_S``.
 GRAB_BUDGET_S = 4.0
 #: Pressed searches run side by side, up to this many; the queries come most useful first, and
@@ -125,6 +148,8 @@ _NOT_THIS_TITLE = frozenset(
 _NOT_AIRED = Refusal(
     RejectionKind.PROFILE, "an episode it holds has not aired yet", Reason.NOT_AIRED
 )
+#: The searches that keep to an even spread over the day.
+_SPREAD = frozenset({"backlog", "cutoff"})
 #: The grab origin of a search's reason; one replacing a file is stored as an upgrade.
 _ORIGINS = {"press": "press", "retry": "retry"}
 
@@ -134,6 +159,16 @@ class _Found:
     hits: list[SearchHit]
     #: Whether any indexer answered any query.
     answered: bool
+    #: What was asked first, and how each call ended.
+    calls: list[SearchCall] = field(default_factory=list)
+    outcomes: list[IndexerOutcome] = field(default_factory=list)
+    #: When its time was up, on the monotonic clock.
+    ends: float = 0.0
+    #: The indexers a daily limit kept from being asked something.
+    limited: frozenset[int] = frozenset()
+    #: Later answers of indexers that now ask for a rest: it begins once what they offered is
+    #: fetched, as a resting indexer is not asked for that either.
+    rests: tuple[IndexerOutcome, ...] = ()
 
 
 class SearchRunner:
@@ -172,6 +207,8 @@ class SearchRunner:
         self._kept_first: set[int] = set()
         self._first: dict[int, Callable[[sqlite3.Connection], object]] = {}
         self._replacing_jobs: dict[int, frozenset[int]] = {}
+        #: Of each search running, the indexers that answered and those a daily limit kept out.
+        self._turns: dict[int, tuple[frozenset[int], frozenset[int]]] = {}
         #: The units pressed for that a search has yet to finish: what one already running takes
         #: for them is the person's too.
         self._pressed: set[Unit] = set()
@@ -251,12 +288,25 @@ class SearchRunner:
 
     def run_next(self) -> str | None:
         """Run the waiting search that ranks first and return how it ended; None when none
-        waits. A search for what is no longer wanted is closed unrun."""
+        waits. A search for what is no longer wanted is closed unrun. While no indexer may be
+        asked, only one a person waits for is run, to tell them so; while none has a query to
+        spare for the backlog yet, that waits."""
         # The tick calls this even with nothing to search, so old results go then too.
         self._drop_expired()
         conn = self._connect()
         now = self._clock()
-        job = search_state.claim_next(conn, now.isoformat())
+        if self._nobody_to_ask():
+            job = self._claim_asked(conn, now)
+        else:
+            spare, first = self._to_ask(self._pace), None
+            if spare & search_state.owes_turns(conn):
+                missing = {w.unit for w in planner.wanted_lists(conn, now).missing}
+                first = search_state.queue_owed(conn, spare, missing)
+            open_ = bool(spare) or not self._searching()
+            job = search_state.claim_next(conn, now.isoformat(), backlog=open_, first=first)
+            if first and job and first == Unit(job["kind"], job["title_id"], job["season_number"]):
+                # Before it runs: however it ends, it is not to come first again.
+                search_state.note_turns(conn, first, now.isoformat(), asked=spare, missed=())
         return None if job is None else self._execute(conn, job, now)
 
     def run_job(self, job_id: int) -> str | None:
@@ -267,15 +317,50 @@ class SearchRunner:
         job = _claim(conn, job_id, now.isoformat())
         return None if job is None else self._execute(conn, job, now)
 
+    def _claim_asked(self, conn: sqlite3.Connection, now: datetime) -> sqlite3.Row | None:
+        """Start the first waiting search that a person waits for, if there is one."""
+        for job in conn.execute(
+            "SELECT * FROM engine_search_jobs WHERE started_at IS NULL AND finished_at IS NULL"
+            " AND reason IN ('press', 'retry') ORDER BY priority DESC, created_at, id"
+        ).fetchall():
+            with self._asked_lock:
+                asked = job["reason"] == "press" or job["id"] in self._asked_jobs
+                rest = job["id"] in self._rest_jobs
+            if asked or (
+                not rest
+                and state.asked_items(conn, job["kind"], job["title_id"], job["season_number"])
+            ):
+                return _claim(conn, job["id"], now.isoformat())
+        return None
+
     def _execute(self, conn: sqlite3.Connection, job: sqlite3.Row, now: datetime) -> str:
         outcome = "error"
         try:
-            outcome = self._run(conn, job, now)
+            outcome = self._put_off(conn, job, self._run(conn, job, now))
         except Exception:
             logger.exception("search %s failed", job["id"])
         finally:
+            self._turns.pop(job["id"], None)
             state.finish_search_job(conn, job["id"], outcome, self._clock().isoformat())
             self._pressed.discard(Unit(job["kind"], job["title_id"], job["season_number"]))
+        return outcome
+
+    def _put_off(self, conn: sqlite3.Connection, job: sqlite3.Row, outcome: str) -> str:
+        """Settle whose turn a search used, and return how it ended. One nobody waits for that a
+        daily limit cut short before it found anything keeps its place, and was not made, with
+        no indexer left to ask. Else it was, and the indexers the limit kept out owe it a
+        turn."""
+        asked, missed = self._turns.get(job["id"], (frozenset[int](), frozenset[int]()))
+        nothing = ("none_found", "none_taken", search_state.UNNAMED_PACKS, "unavailable")
+        if outcome not in nothing:
+            missed = frozenset()
+        unit = Unit(job["kind"], job["title_id"], job["season_number"])
+        if missed and self._nobody_to_ask():
+            search_state.enqueue(conn, unit, job["reason"], job["created_at"])
+            return search_state.DAILY_LIMIT
+        if job["reason"] not in ("backlog", "retry"):
+            missed = frozenset()
+        search_state.note_turns(conn, unit, self._clock().isoformat(), asked=asked, missed=missed)
         return outcome
 
     def _run(self, conn: sqlite3.Connection, job: sqlite3.Row, now: datetime) -> str:
@@ -322,7 +407,7 @@ class SearchRunner:
             if unit.title_id not in ctx.wanted:
                 # A job run by its id skips claim_next's check that it is still wanted.
                 return search_state.EVICTED if ctx.evicted else search_state.NOT_WANTED
-            requests = [movie_query(ctx)]
+            requests, episodes = [movie_query(ctx)], []
         else:
             # What is being replaced is searched for whatever file is there.
             looked = replace(
@@ -332,21 +417,66 @@ class SearchRunner:
             if not episodes:
                 return "nothing_wanted"
             requests = episode_queries(ctx, episodes)
-        found = self._search(requests, pressed=asked)
-        if found.answered and (again := self._beside_its_year(conn, found.hits, ctx, aired)):
-            # Unanswered, it leaves the film not fully looked for, which is not "nothing found".
-            more = self._search([again], pressed=asked)
-            found = replace(more, hits=[*found.hits, *more.hits])
+        kept_out = self._out_of_turn() if job["reason"] in _SPREAD else frozenset[int]()
+        found, left_out = self._search(requests, pressed=asked, kept_out=kept_out), False
+        if found.answered:
+            searches = search_state.search_progress(conn, unit).searches
+            found, left_out = self._look_further(
+                conn, found, ctx, aired, episodes, replacing=replacing, asked=asked,
+                searches=searches, parts=job["reason"] == "press" and engine_mode() == "on",
+            )  # fmt: skip
+            if again := self._beside_its_year(conn, found.hits, ctx, aired):
+                # Unanswered, it leaves the film not fully looked for, which is not "nothing found".
+                resting = frozenset(o.indexer_id for o in found.rests)
+                more = self._search([again], pressed=asked, kept_out=kept_out | resting)
+                found = replace(
+                    more,
+                    hits=[*found.hits, *more.hits],
+                    outcomes=[*found.outcomes, *more.outcomes],
+                    limited=found.limited | (more.limited - resting),
+                    rests=found.rests,
+                )
+        answered = frozenset(o.indexer_id for o in found.outcomes if o.status == "ok")
+        self._turns[job["id"]] = answered, frozenset() if asked else found.limited
         if not found.answered:
-            return "daily_limit" if asked and self._limits_used_up() else "unavailable"
+            self._settle(found.rests)
+            return search_state.DAILY_LIMIT if asked and self._limits_used_up() else "unavailable"
         self._keep(unit, found.hits, now)
+        try:
+            outcome = self._take(
+                conn, job, found, ctx, aired, now,
+                replacing=replacing, asked=asked, chosen=chosen, follows=not rest,
+            )  # fmt: skip
+        finally:
+            self._settle(found.rests)
+        if left_out and outcome == "grabbed":
+            self._start_now(self._queue_retry(unit, now, frozenset(), asked=asked, rest=True))
+        return outcome
+
+    def _take(
+        self,
+        conn: sqlite3.Connection,
+        job: sqlite3.Row,
+        found: _Found,
+        ctx: TitleContext,
+        aired: frozenset[int],
+        now: datetime,
+        *,
+        replacing: frozenset[int],
+        asked: bool,
+        chosen: frozenset[int],
+        follows: bool,
+    ) -> str:
+        """Judge what a search found, keep it and grab the best of it; how the search ended.
+        *follows* says a retry is for a download that failed."""
+        unit = ctx.unit
         hits, stopped = found.hits, frozenset[int]()
         if replacing:
             # A replacement is never the release the files there came from.
             there = _file_sources(conn, unit)
             hits = [h for h in hits if _hit_key(h) not in there]
             stopped = _given_up_slots(conn, ctx)
-        follows = asked and job["reason"] == "retry" and not rest
+        follows = follows and asked and job["reason"] == "retry"
         enough = allowance.kept_enough(conn, unit) if follows else frozenset()
         verdicts = self._judge(conn, hits, ctx, aired)
         ranked = rank(
@@ -760,7 +890,12 @@ class SearchRunner:
             requests = season_queries(ctx, episodes)
         if not requests:
             return ()
-        hits = self._answered(requests).hits
+        found = self._answered(requests)
+        found, _ = self._look_further(
+            conn, found, ctx, aired, [e for e in episodes if e.id in aired], asked=True
+        )
+        self._settle(found.rests)
+        hits = found.hits
         if again := self._beside_its_year(conn, hits, ctx, aired):
             hits = [*hits, *self._answered([again]).hits]
         self._keep(ctx.unit, hits, now)
@@ -888,21 +1023,22 @@ class SearchRunner:
 
     # --- Asking the indexers ------------------------------------------------
 
-    def _search(self, requests: list[SearchRequest], *, pressed: bool) -> _Found:
-        """Every query on every indexer that may be asked, all at once; what answered by the
-        deadline."""
-        if self._pool is None:
-            raise EngineUnavailable("the search runner is not started")
+    def _search(
+        self,
+        requests: list[SearchRequest],
+        *,
+        pressed: bool,
+        kept_out: frozenset[int] = frozenset(),
+    ) -> _Found:
+        """Every query on every indexer that may be asked, bar those of *kept_out*, all at once;
+        what answered by the deadline."""
         if len(requests) > MAX_QUERIES:
             logger.warning("%d queries left out of a search", len(requests) - MAX_QUERIES)
             requests = requests[:MAX_QUERIES]
-        result = search_many(
-            self._indexers,
-            requests,
-            may_send=lambda slot: self._may_ask(slot, pressed=pressed),
-            deadline_s=self._deadline_s,
-            per_indexer_s=self._per_indexer_s,
-        )
+        slots = [s for s in self._indexers if s.id not in kept_out]
+        calls = [(request, slot) for request in requests for slot in slots]
+        ends = time.monotonic() + self._deadline_s
+        result = self._send(calls, pressed=pressed, deadline_s=self._deadline_s)
         unsent = sum(o.error == UNSENT for o in result.outcomes)
         if unsent:
             logger.warning(
@@ -914,33 +1050,175 @@ class SearchRunner:
         return _Found(
             hits=result.hits,
             answered=any(o.status == "ok" for o in result.outcomes),
+            calls=calls,
+            outcomes=result.outcomes,
+            ends=ends,
+            limited=kept_out | self._limited(calls, result.outcomes, pressed=pressed),
         )
 
-    def _used_up(self, slot: IndexerSlot) -> str | None:
-        return self._status.used_up(
-            slot.id, query_limit=slot.daily_query_limit, grab_limit=slot.daily_grab_limit
+    def _send(self, calls: list[SearchCall], *, pressed: bool, deadline_s: float) -> SearchResult:
+        if self._pool is None:
+            raise EngineUnavailable("the search runner is not started")
+        return search_calls(
+            calls,
+            may_send=lambda slot: self._may_ask(slot, pressed=pressed),
+            deadline_s=deadline_s,
+            per_indexer_s=min(self._per_indexer_s, deadline_s),
         )
+
+    def _look_further(
+        self,
+        conn: sqlite3.Connection,
+        found: _Found,
+        ctx: TitleContext,
+        aired: frozenset[int],
+        episodes: Sequence[Episode],
+        *,
+        asked: bool,
+        replacing: frozenset[int] = frozenset(),
+        searches: int = 0,
+        parts: bool = False,
+    ) -> tuple[_Found, bool]:
+        """*found* with what further queries bring for what has no file and no release to take
+        yet: of *episodes*, or the film. Better copies of files there are not looked for further.
+
+        A search a person waits for keeps to about its own time. With *parts* it stops as soon
+        as there is anything to take, and the second value says whether there was more to ask."""
+        turn = searches % FURTHER_EVERY
+        slots = {e.id for e in episodes} if ctx.unit.kind == "tv" else {ctx.unit.title_id}
+        needed = {
+            s
+            for s in slots
+            if s not in ctx.awaiting_xem and (s not in ctx.standings or s in replacing)
+        }
+        if not needed or not (asked or searches <= 1 or turn in (1, 2)):
+            return found, False
+        there = _file_sources(conn, ctx.unit) if replacing else set()
+        ends = max(found.ends, time.monotonic() + FURTHER_S)
+        first = SearchResult(found.hits, found.outcomes)
+        plan = Further(ctx, found.calls, first, turn=searches, names=asked or turn == 2)
+        fresh = found.hits
+        while plan.calls([e for e in episodes if e.id in needed]):
+            takes = {
+                slot
+                # A full disk is no reason to look for yet another copy.
+                for v in self._judge(conn, fresh, ctx, aired, any_size=True)
+                if _key(v.candidate) not in there
+                and self._may_take(conn, v, ctx, aired, replacing)
+                and (parts or not self._deleted(conn, v.candidate, ctx))
+                for slot in _slots(v.candidate, ctx)
+            }
+            needed -= takes
+            calls = plan.calls([e for e in episodes if e.id in needed]) if needed else []
+            if not calls or (parts and takes):
+                return found, bool(calls)
+            time_left = ends - time.monotonic() if asked else self._deadline_s
+            if time_left < 1:  # too short for an answer, and the query would still count
+                return found, False
+            result = self._send(calls, pressed=asked, deadline_s=time_left)
+            plan.heard(calls, result)
+            fresh = result.hits
+            # The first answers settled how the indexers are, bar one that now asks for a rest.
+            rests = [o for o in result.outcomes if o.status == "rate_limited"]
+            found = replace(
+                found,
+                hits=[*found.hits, *fresh],
+                limited=found.limited | self._limited(calls, result.outcomes, pressed=asked),
+                rests=(*found.rests, *rests),
+            )
+        return found, False
+
+    @staticmethod
+    def _deleted(conn: sqlite3.Connection, candidate: Candidate, ctx: TitleContext) -> bool:
+        """Whether a person deleted the release in the download client: only a press takes it."""
+        unit = ctx.unit
+        return failures.deleted_by_hand(conn, unit.kind, unit.title_id, candidate.name)
+
+    def _used_up(self, slot: IndexerSlot, *, pressed: bool = True) -> str | None:
+        return self._status.used_up(
+            slot.id, query_limit=_queries(slot, pressed=pressed), grab_limit=slot.daily_grab_limit
+        )
+
+    def _limited(
+        self, calls: list[SearchCall], outcomes: list[IndexerOutcome], *, pressed: bool
+    ) -> frozenset[int]:
+        """The indexers any of *calls* was not sent to for a daily limit that a new day lifts."""
+        refused = {
+            slot.id: slot
+            for (_, slot), outcome in zip(calls, outcomes, strict=True)
+            if outcome.error == REFUSED and _queries(slot, pressed=pressed) != 0
+        }
+        return frozenset(i for i, s in refused.items() if self._used_up(s, pressed=pressed))
+
+    def _nobody_to_ask(self) -> bool:
+        """Whether every indexer that searches is at the daily limit of the searches nobody
+        waits for, or resting after a failure."""
+        return bool(self._searching()) and not self._to_ask(lambda s: _queries(s, pressed=False))
+
+    def _searching(self) -> list[IndexerSlot]:
+        return [s for s in self._indexers if s.enabled and s.search_enabled]
+
+    def _to_ask(self, limit: Callable[[IndexerSlot], int | None]) -> set[int]:
+        """The indexers that search and are not resting nor at their *limit* of queries a day."""
+        searching = self._searching()
+        try:
+            return {
+                s.id
+                for s in searching
+                if not self._status.is_blocked(
+                    s.id, query_limit=limit(s), grab_limit=s.daily_grab_limit
+                )
+            }
+        except Exception:
+            logger.warning("indexer status store failed", exc_info=True)
+            return {s.id for s in searching}
+
+    def _pace(self, slot: IndexerSlot) -> int | None:
+        """The queries an even spread of the backlog's part has come to by this time of the
+        (UTC) day."""
+        limit = _queries(slot, pressed=False)
+        now = self._clock().astimezone(UTC)
+        day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        if limit is None:
+            return None
+        return math.ceil(limit * BACKLOG_PACE * ((now - day) / timedelta(days=1)))
+
+    def _out_of_turn(self) -> frozenset[int]:
+        """The indexers a search of the backlog leaves be now, as they are ahead of the day's
+        spread; none where all are, as it then runs in a turn of its own."""
+        try:
+            if not self._to_ask(self._pace):
+                return frozenset()
+            return frozenset(
+                s.id
+                for s in self._searching()
+                if self._status.used_up(
+                    s.id, query_limit=self._pace(s), grab_limit=s.daily_grab_limit
+                )
+            )
+        except Exception:
+            logger.warning("indexer status store failed", exc_info=True)
+            return frozenset()
 
     def _limits_used_up(self) -> bool:
         """Whether every indexer that searches is at a daily limit."""
-        searching = [s for s in self._indexers if s.enabled and s.search_enabled]
+        searching = self._searching()
         return bool(searching) and all(self._used_up(s) for s in searching)
 
     def _may_ask(self, slot: IndexerSlot, *, pressed: bool) -> bool:
         """Whether the indexer may be asked one more query, counting it if so."""
-        limit = slot.daily_query_limit
-        if limit is not None and not pressed:
-            limit = int(limit * AUTOMATIC_SHARE)
         try:
             return self._status.begin_query(
-                slot.id, query_limit=limit, grab_limit=slot.daily_grab_limit
+                slot.id,
+                query_limit=_queries(slot, pressed=pressed),
+                grab_limit=slot.daily_grab_limit,
             )
         except Exception:
             # With the store unreadable, ask rather than skip every indexer.
             logger.warning("indexer status store failed", exc_info=True)
             return True
 
-    def _settle(self, outcomes: list[IndexerOutcome]) -> None:
+    def _settle(self, outcomes: Iterable[IndexerOutcome]) -> None:
         """One success or one failure per indexer for the whole search."""
         by_indexer: dict[int, list[IndexerOutcome]] = {}
         for o in outcomes:
@@ -1064,6 +1342,12 @@ def _claim(conn: sqlite3.Connection, job_id: int, now: str) -> sqlite3.Row | Non
             "SELECT * FROM engine_search_jobs WHERE id = ?", (job_id,)
         ).fetchone()
     return row
+
+
+def _queries(slot: IndexerSlot, *, pressed: bool) -> int | None:
+    """The indexer's daily query limit, or the part of it searches nobody pressed for may use."""
+    limit = slot.daily_query_limit
+    return limit if limit is None or pressed else int(limit * AUTOMATIC_SHARE)
 
 
 def _key(c: Candidate) -> tuple[int, str]:

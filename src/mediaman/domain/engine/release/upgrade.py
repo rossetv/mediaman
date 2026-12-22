@@ -8,7 +8,7 @@ A wrong answer here loses or churns a good file, so the rules are narrow: a repl
 ever a strictly better quality below the cutoff, a higher revision (of the same quality once the
 cutoff is met), or at equal quality and revision a better language score while the file is below
 the cutoff or scores below zero. And a file in the preferred language is never traded for one
-that is not, however good its picture.
+that is not, however good its picture; one that may be in it, never for one known not to be.
 """
 
 from __future__ import annotations
@@ -32,6 +32,8 @@ class Standing:
     release_name: str | None = None
     #: It may be another show's, or a person keeps it: only a person has it replaced.
     left_alone: bool = False
+    #: Its languages do not say whether it holds the preferred one.
+    language_open: bool = False
 
 
 def is_upgrade(
@@ -52,6 +54,9 @@ def is_upgrade(
     # Only a release known to hold the preferred language scores this high.
     if current.score >= PREFERRED_LANGUAGE_SCORE > candidate.score:
         return False
+    # A file that may hold it is not traded for a release that scores as known not to.
+    if current.language_open and candidate.score < 0:
+        return False
     # With upgrades off the profile's minimum is the cutoff: a file below it still climbs to it.
     cutoff_rank = profile.cutoff_rank if profile.upgrades_allowed else profile.min_rank
     below_cutoff = current_rank < cutoff_rank
@@ -61,7 +66,8 @@ def is_upgrade(
         return candidate.revision > current.revision and _revision_allowed(
             profile, current, candidate, series_type, below_cutoff
         )
-    if candidate.score <= current.score:
+    # Language alone never gives up a file that may hold the preferred one.
+    if current.language_open or candidate.score <= current.score:
         return False
     # At the cutoff only a file that scores below zero (the wrong language) is worth replacing.
     return below_cutoff or (profile.upgrades_allowed and current.score < 0)

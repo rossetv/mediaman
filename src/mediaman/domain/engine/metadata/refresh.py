@@ -96,6 +96,7 @@ _XEM_NUMBERS = ("absolute_number", "scene_season", "scene_episode", "scene_absol
 _HOME_DATE_KNOWN = "home_release:"  # movie id
 _TMDB_NAME = "tmdb_name:"  # frozen series id
 _TVDB_IDS = "tvdb_ids:"  # series' TMDB id
+_BY_DATE = "posted_by_date:"  # series id: news or a talk show
 _XEM_UNMAPPED = "xem_unmapped:"  # series id: XEM last had no mapping for it
 _XEM_AWAITED = "xem_awaited:"  # series id: its numbers wait for XEM to answer
 _UNPLACED = "unplaced:"  # frozen series id: the new episodes already put up for review
@@ -280,6 +281,11 @@ def awaits_xem(conn: sqlite3.Connection, series_id: int) -> bool:
     return _recall(conn, f"{_XEM_AWAITED}{series_id}") is not None
 
 
+def airs_by_date(conn: sqlite3.Connection, series_id: int) -> bool:
+    """Whether the series is news or a talk show, whose posts are named by the day they aired."""
+    return _recall(conn, f"{_BY_DATE}{series_id}") is not None
+
+
 def _keys(conn: sqlite3.Connection, prefix: str) -> set[str]:
     rows = conn.execute("SELECT key FROM engine_meta WHERE key LIKE ?", (f"{prefix}%",))
     return {key for (key,) in rows}
@@ -387,9 +393,18 @@ def _read_series(
         xem=xem,
         absolute_group=absolute_group,
         stored=stored,
+        downloading=store.held_episodes(conn, row["id"]) if stored else (),
         tvdb_ids=tvdb_ids,
         anime_entries=_anime_entries(sources, row["tmdb_id"]) if anime else (),
     )
+    # Those it can only not place are put up for review one by one.
+    left_out = [e for e in plan.unmatched if e not in plan.new_unplaced]
+    if source == "frozen" and left_out:
+        first = left_out[0]
+        logger.info(
+            "%s: %d episodes TMDB lists match nothing stored and are left out, such as S%02dE%02d",
+            info.title, len(left_out), first.season_number, first.episode_number,
+        )  # fmt: skip
     if awaits_xem:
         plan = _without_numbers(plan, frozen=source == "frozen")
     others = _read_namesakes(conn, row["id"], info, tmdb, at)
@@ -476,7 +491,8 @@ def _scene_names(
 def _read_tvmaze(
     row: sqlite3.Row, tvdb_id: int | None, imdb_id: str | None, sources: RefreshSources
 ) -> tuple[int | None, tuple[SeasonInfo, ...] | None]:
-    """TVmaze's id for the series and its seasons; None for what it does not have or cannot say."""
+    """TVmaze's id for the series, None for one it does not have, and its seasons, None where it was
+    not asked or did not answer."""
     tvmaze_id = row["tvmaze_id"]
     if sources.tvmaze is None:
         return tvmaze_id, None
@@ -485,9 +501,9 @@ def _read_tvmaze(
             tvmaze_id = sources.tvmaze.lookup(tvdb_id=tvdb_id).tvmaze_id
         elif tvmaze_id is None and imdb_id is not None:
             tvmaze_id = sources.tvmaze.lookup(imdb_id=imdb_id).tvmaze_id
-        return tvmaze_id, None if tvmaze_id is None else sources.tvmaze.episodes(tvmaze_id)
+        return tvmaze_id, () if tvmaze_id is None else sources.tvmaze.episodes(tvmaze_id)
     except TvmazeNotFoundError:
-        return tvmaze_id, None
+        return tvmaze_id, ()
     except TvmazeError as exc:
         logger.warning("TVmaze could not be read for series %d: %s", row["id"], exc)
         return tvmaze_id, None
@@ -582,6 +598,7 @@ def _write_series(conn: sqlite3.Connection, series_id: int, read: _Series, stamp
         namesakes.learn(conn, series_id, read.namesakes, stamp)
     if read.tvdb_reads is not None:
         _remember(conn, f"{_TVDB_IDS}{info.tmdb_id}", json.dumps(read.tvdb_reads))
+    _remember(conn, f"{_BY_DATE}{series_id}", "1" if info.by_date else None)
     if read.xem_mapped is not None:
         _remember(conn, f"{_XEM_UNMAPPED}{series_id}", None if read.xem_mapped else "1")
     _remember(conn, f"{_XEM_AWAITED}{series_id}", "1" if read.awaits_xem else None)
