@@ -88,7 +88,14 @@
     return root.deletable && root.deletable !== 'yes' ? { warn: 'Old copies can’t be deleted' } : null;
   }
 
+  /* What is unsaved besides setting up the libraries *set*, by name: a save carries it too. */
+  function besides(set) {
+    var these = set.map(F.libraryName);
+    return F.pending().filter(function (name) { return these.indexOf(name) === -1; });
+  }
+
   F.libs = {
+    besides: besides,
     has: function (id) { return !!(listed(id) || F.library(id)); },
     listed: listed,
     ids: ids,
@@ -169,7 +176,9 @@
     if (guesses.length) {
       var what = guesses.length === 1 ? F.esc(F.libraryName(guesses[0]))
         : (guesses.length === all.length ? 'all ' : 'these ') + (COUNTS[guesses.length] || guesses.length);
-      accept = '<div class="stxf-accept"><p>Worked out from Plex. Open one to change it.</p>' +
+      var also = besides(guesses);
+      accept = '<div class="stxf-accept"><p>Worked out from Plex. Open one to change it.' +
+        (also.length ? ' This also saves your unsaved changes to ' + F.esc(F.join(also)) + '.' : '') + '</p>' +
         '<button type="button" class="btn btn--primary" data-accept>Use ' + what + '</button></div>';
     }
     var away = !F.plex.plex_available && all.length

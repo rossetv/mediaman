@@ -145,6 +145,10 @@ def test_deleting_what_is_already_gone_is_no_error_and_reads_again() -> None:
     assert got["folderHeld"] == [1, 0]
 
 
+def test_setting_the_guessed_libraries_up_names_what_else_the_save_carries() -> None:
+    assert _run("alsoSaved") == {"quiet": [], "changed": ["Shows"]}
+
+
 def test_a_typed_folder_may_not_nest_in_another_or_hold_both_films_and_shows() -> None:
     got = _run("typedFolder")
 

@@ -24,7 +24,7 @@
  * {profiles, libraries} as the server has them) afresh each time: a read or a save replaces the
  * objects. To change something, change F.draft and call F.changed(); the bar and the save are
  * core's. F.save() is the bar's Save for a button in a view: it resolves true once stored, false
- * where it was not (the bar says why). F.reload() reads again and resolves once that has ended,
+ * where it was not (the bar says why). F.pending() names what that save would carry. F.reload() reads again and resolves once that has ended,
  * well or not. New rules: F.addProfile(fields) returns their id. A library set up by the draft is a new
  * entry in F.draft.libraries. A key starting with _ is never sent. `ids` in redraw('saved') maps
  * the ids of new rules to those the server gave them. F.checks takes functions that return
@@ -356,6 +356,7 @@
     discard: discard,
     reload: load,
     save: save,
+    pending: function () { return changedNames(changes(F.saved, F.draft)); },
     addProfile: addProfile,
     profile: function (id) { return profileIn(F.draft.profiles, id); },
     library: function (id) { return libraryIn(F.draft.libraries, id); },

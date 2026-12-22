@@ -248,6 +248,16 @@ const scenarios = {
       ownPage: run(null, () => F.rules.useOwn('2')),
     };
   },
+  // One library is set up and changed; the button sets up the other.
+  alsoSaved: () => {
+    unset();
+    F.saved.libraries = [entry('1', 7)];
+    F.draft = JSON.parse(JSON.stringify(F.saved));
+    const quiet = F.libs.besides(['2']);
+    F.library('1').monitor_new = 'none';
+    F.libs.setUp('2');
+    return { quiet, changed: F.libs.besides(['2']) };
+  },
   blockedSaves: () => {
     unset();
     const got = {};
