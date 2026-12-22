@@ -24,6 +24,7 @@ import requests
 
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable, Kind, TitleStatus
+from mediaman.domain.library.catalog import season_held
 from mediaman.domain.mail.sending import MailTransportError, describe_refusal
 from mediaman.platform.http import SafeHTTPError
 from mediaman.shared.format import mask_email
@@ -337,7 +338,7 @@ def _engine_ready(
     row: ClaimedNotificationRow, engine: Engine, now_dt: datetime, conn: sqlite3.Connection
 ) -> bool | None:
     """Whether the engine has the title of *row* there: a film in the library; a show's season
-    with files and none missing; a whole show in the library. One the engine does not track is
+    held; a whole show in the library. One the engine does not track is
     not there yet. None when the engine cannot tell: the claim is then released and the row
     backs off."""
     kind: Kind = "movie" if row.service == "radarr" else "tv"
@@ -353,7 +354,7 @@ def _engine_ready(
         return False
     if kind == "tv" and row.season_number is not None:
         seasons = [s for s in state.seasons if s.number == row.season_number]
-        return bool(seasons) and seasons[0].with_file > 0 and seasons[0].missing == 0
+        return bool(seasons) and season_held(seasons[0])
     return state.status is TitleStatus.IN_LIBRARY
 
 

@@ -139,8 +139,8 @@ def add_to_engine_show(
 
 
 def _stopped_episodes(engine: Engine, key: TitleKey, season: SeasonState) -> frozenset[EpisodeRef]:
-    """The aired episodes of a wanted season with no file that are not wanted."""
-    if not season.wanted:
+    """The aired episodes of a wanted season with no file that were stopped."""
+    if not season.stopped:
         return frozenset()
     today = now_utc().date()
     return frozenset(
@@ -162,7 +162,7 @@ def _judge_engine_season(
     that some of it was stopped."""
     if season is None:
         return "not_listed"
-    if watch_catalog.season_held(season) and not stopped:
+    if watch_catalog.season_held(season):
         return "held"
     refused, evicted = season_standing(conn, show, {number})
     refusal = refused.get(number)

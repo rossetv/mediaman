@@ -1563,16 +1563,16 @@ def test_the_blocklist_lists_the_newest_refusal_first(world):
 
 
 @pytest.mark.parametrize(
-    ("season", "filed", "stopped", "wanted", "status"),
+    ("season", "filed", "stopped", "active", "status"),
     [
         (1, False, (1, 2), False, TitleStatus.NOT_WANTED),
         (1, True, (2,), False, TitleStatus.IN_LIBRARY),
-        # Its second episode is still to air, so it stays wanted.
+        # Its second episode is still to air, so it stays active.
         (2, False, (1,), True, TitleStatus.QUEUED),
     ],
 )
-def test_a_season_stopped_with_nothing_more_to_come_is_no_longer_wanted(
-    world, season, filed, stopped, wanted, status
+def test_a_season_stopped_with_nothing_more_to_come_stays_wanted_and_is_not_active(
+    world, season, filed, stopped, active, status
 ):
     engine, driver = world
     engine.add_title(SHOW, frozenset({season}))
@@ -1583,4 +1583,4 @@ def test_a_season_stopped_with_nothing_more_to_come_is_no_longer_wanted(
 
     state = engine.states([SHOW])[SHOW]
     found = next(s for s in state.seasons if s.number == season)
-    assert (found.wanted, found.missing, state.status) == (wanted, 0, status)
+    assert (found.wanted, found.active, found.missing, state.status) == (True, active, 0, status)

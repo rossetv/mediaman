@@ -377,15 +377,14 @@ def _engine_season_state(
     season = next((s for s in found.seasons if s.number == number), None) if found else None
     if season is None:
         return None
-    stopped = catalog.season_stopped(season)
-    if catalog.season_held(season) and not stopped:
+    if catalog.season_held(season):
         return ACTION_IN_LIBRARY
     if state in _FETCHED:
         return state
-    # What is left of a partly stopped one is on its way only until some of it is here.
-    if stopped and season.with_file:
+    # Partly stopped, with some of it here and nothing missing: nothing of it is on its way.
+    if season.stopped and season.with_file and not season.missing:
         return None
-    return ACTION_QUEUED if season.wanted else None
+    return ACTION_QUEUED if season.active else None
 
 
 def _key(kind: str, tmdb_id: int | None, ref: str) -> str:

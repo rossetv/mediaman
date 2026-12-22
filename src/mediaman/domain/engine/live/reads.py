@@ -12,6 +12,7 @@ import posixpath
 import sqlite3
 from collections import defaultdict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 from mediaman.domain.engine import state
@@ -253,7 +254,6 @@ def _seasons_of(
 ) -> dict[int, list[tuple[SeasonState, int]]]:
     """Per series, its seasons with the count of wanted aired episodes (``wanted_aired``);
     *now* as ``_sql_time`` writes it."""
-    # Derived, so that the episodes a later refresh adds to the season want it again.
     out: dict[int, list[tuple[SeasonState, int]]] = defaultdict(list)
     for chunk in chunks(series_ids):
         marks = ", ".join("?" for _ in chunk)
@@ -276,7 +276,8 @@ def _seasons_of(
             (now, now, now, now, now, now, *chunk),
         ).fetchall()
         for r in rows:
-            wanted = bool(r["monitored"]) and not (r["stopped"] and not r["to_come"])
+            wanted = bool(r["monitored"])
+            stopped = r["stopped"] if wanted else 0
             state = SeasonState(
                 number=r["season_number"],
                 wanted=wanted,
@@ -286,6 +287,9 @@ def _seasons_of(
                 with_file=r["with_file"],
                 missing=r["missing"] if wanted else 0,
                 next_airing=_day(r["next_airing"]),
+                stopped=stopped,
+                # Worked out, so that an episode a later refresh adds makes it active again.
+                active=wanted and not (stopped and not r["to_come"]),
             )
             out[r["series_id"]].append((state, r["wanted_aired"] if wanted else 0))
     return defaultdict(list, out)
@@ -319,7 +323,7 @@ def _show_state(
     grabs: list[tuple[str, int, int]],
 ) -> TitleState:
     shown = tuple(
-        s if monitored else SeasonState(**{**s.__dict__, "wanted": False, "missing": 0})
+        s if monitored else replace(s, wanted=False, active=False, missing=0, stopped=0)
         for s, _ in seasons
     )
     wanted_aired = sum(n for _, n in seasons) if monitored else 0
@@ -327,7 +331,7 @@ def _show_state(
     status = _status(
         wanted_aired,
         missing,
-        any(s.wanted for s in shown),
+        any(s.active for s in shown),
         any(s.with_file for s in shown),
         grabs,
         show=True,

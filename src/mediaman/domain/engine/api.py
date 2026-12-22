@@ -173,8 +173,7 @@ class Added:
 @dataclass(frozen=True)
 class SeasonState:
     number: int
-    #: False too for a season with nothing more to be had, now or later, of which aired
-    #: episodes with no file were stopped.
+    #: As it is set: the season, and its show, are switched on.
     wanted: bool
     evicted: bool
     episodes: int
@@ -183,6 +182,11 @@ class SeasonState:
     #: Aired, wanted and without a file.
     missing: int
     next_airing: date | None
+    #: Of a wanted season: aired episodes without a file that were stopped.
+    stopped: int
+    #: Wanted, and not given up: False where episodes were stopped and no other is to be had,
+    #: now or later. What is told of a season being on its way goes by this.
+    active: bool
 
 
 @dataclass(frozen=True)

@@ -632,11 +632,7 @@ def _engine_redownload_season(
         season = (
             next((s for s in state.seasons if s.number == season_number), None) if state else None
         )
-        if (
-            season is not None
-            and watch_catalog.season_held(season)
-            and not watch_catalog.season_stopped(season)
-        ):
+        if season is not None and watch_catalog.season_held(season):
             text = already_there(season_number, title)
             return Result(False, text, 409, text)
         engine.set_wanted(key, True, seasons)

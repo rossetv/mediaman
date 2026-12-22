@@ -76,7 +76,7 @@ def _is_there(found: TitleState | None, season_number: int | None) -> bool:
     if season_number is None:
         return found.status is TitleStatus.IN_LIBRARY
     season = next((s for s in found.seasons if s.number == season_number), None)
-    return season is not None and catalog.season_held(season) and not catalog.season_stopped(season)
+    return season is not None and catalog.season_held(season)
 
 
 def _is_stopped(found: TitleState | None, season_number: int | None) -> bool:
@@ -85,7 +85,8 @@ def _is_stopped(found: TitleState | None, season_number: int | None) -> bool:
     if season_number is None:
         return found.status is TitleStatus.NOT_WANTED
     season = next((s for s in found.seasons if s.number == season_number), None)
-    return season is not None and (not season.wanted or catalog.season_stopped(season))
+    # Nothing more is coming: not active, or only what was stopped is left.
+    return season is not None and (not season.active or bool(season.stopped and not season.missing))
 
 
 def _downloading(dl_id: str, name: str, media_type: str, items: list[QueueItem]) -> DownloadItem:

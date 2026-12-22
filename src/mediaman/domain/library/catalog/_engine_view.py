@@ -45,17 +45,10 @@ _COMING_IN = (
 
 def season_held(season: SeasonState) -> bool:
     """Whether every episode there should be of the season by now is there: of a wanted
-    season each aired one, of one not wanted every episode."""
-    if season.with_file <= 0:
+    season each aired one, of one not wanted every episode. Not where some were stopped."""
+    if season.with_file <= 0 or season.stopped:
         return False
     return season.missing == 0 if season.wanted else season.with_file >= season.episodes
-
-
-def season_stopped(season: SeasonState) -> bool:
-    """Whether aired episodes of a season with more still to be had have no file and are not
-    wanted: somebody stopped them, and asking for the season fetches them again. With nothing
-    more to be had the season itself reads as not wanted."""
-    return season.wanted and season.aired > season.with_file + season.missing
 
 
 def _key(kind: str, tmdb_id: int) -> TitleKey:
@@ -193,7 +186,7 @@ class EngineView(DownloadView):
         states = {
             s.number: PageSeasonState(
                 _season_status(s, in_queue.get(s.number), air_dates.get(s.number)),
-                s.wanted and not season_stopped(s),
+                s.wanted and not s.stopped,
             )
             for s in found.seasons
         }
@@ -219,8 +212,7 @@ class EngineView(DownloadView):
 
 
 def _season_status(season: SeasonState, in_queue: Status | None, air_date: str | None) -> Status:
-    stopped = season_stopped(season)
-    if season_held(season) and not stopped:
+    if season_held(season):
         return "held"
     if in_queue is not None:
         return in_queue
@@ -228,13 +220,13 @@ def _season_status(season: SeasonState, in_queue: Status | None, air_date: str |
         return "partly_held"
     if season.aired == 0 and (season.next_airing is not None or is_still_to_air(air_date)):
         return "not_out"
-    return "asked" if season.wanted and not stopped else "not_asked"
+    return "asked" if season.wanted and not season.stopped else "not_asked"
 
 
 def still_to_air(seasons: Iterable[SeasonState], number: int | None) -> tuple[bool, date | None]:
     """Whether nothing wanted of a show, or of its season *number*, has aired yet, and when the
     first of it does (None when nothing says)."""
-    judged = [s for s in seasons if s.number > 0 and s.wanted and number in (None, s.number)]
+    judged = [s for s in seasons if s.number > 0 and s.active and number in (None, s.number)]
     if not judged or any(s.missing or s.with_file for s in judged):
         return False, None
     dates = [s.next_airing for s in judged if s.next_airing is not None]

@@ -302,11 +302,7 @@ def _submit_to_engine(
                 if found
                 else None
             )
-            if (
-                held is not None
-                and watch_catalog.season_held(held)
-                and not watch_catalog.season_stopped(held)
-            ):
+            if held is not None and watch_catalog.season_held(held):
                 raise already_there(True)
             engine.set_wanted(key, True, frozenset({season_number}))
         elif engine.add_title(key).outcome is AddOutcome.EVICTED:
