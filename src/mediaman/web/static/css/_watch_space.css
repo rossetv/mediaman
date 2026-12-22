@@ -40,7 +40,7 @@
 .space-meter__skel { height: 6px; border-radius: var(--r-pill); background: var(--s3); }
 /* The room of the widest figure the meter shows, held before the figures come and whatever they
    are, so nothing in the header moves when they do. */
-.space-meter__room { display: inline-block; }
+.space-meter__room { display: inline-block; font-variant-numeric: tabular-nums; }
 .space-meter__room::after { content: "0.00 GB available"; display: block; height: 0; visibility: hidden; }
 .wbar.is-snug .space-meter__room { text-align: center; }
 .space-meter__bar {

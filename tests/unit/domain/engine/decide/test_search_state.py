@@ -256,3 +256,59 @@ def test_a_search_left_running_lifts_the_one_already_waiting_instead_of_adding_o
         "SELECT id, reason FROM engine_search_jobs WHERE finished_at IS NULL"
     ).fetchall()
     assert [tuple(r) for r in rows] == [(waiting, "press")]
+
+
+@pytest.fixture
+def library(conn, movies, tmp_path):
+    """The folder of the first film's library, not there: its disk is away."""
+    folder = tmp_path / "films"
+    root = store.add_root_folder(conn, "movie", str(folder), T0)
+    store.set_title_path(conn, "movie", movies[0], root, "Example Film 0")
+    return folder
+
+
+def test_a_search_held_for_its_librarys_disk_lets_the_next_go_and_is_claimed_once_it_is_back(
+    conn, movies, library
+):
+    for film in movies[:2]:
+        search_state.enqueue(conn, Unit("movie", film), "backlog", T0)
+
+    assert [_claimed_title(conn, T1) for _ in range(2)] == [movies[1], None]
+    (library / "Example Film").mkdir(parents=True)
+    assert _claimed_title(conn, T2) == movies[0]
+
+
+def test_a_turn_owed_to_a_film_whose_disk_is_away_goes_to_the_next_and_stays_owed(
+    conn, movies, library
+):
+    away, other = (Unit("movie", film) for film in movies[:2])
+    for unit, at in ((away, T0), (other, T1)):
+        search_state.note_turns(conn, unit, at, asked=(), missed=(7,))
+
+    assert search_state.queue_owed(conn, {7}, {away, other}) == other
+    (library / "Example Film").mkdir(parents=True)
+    assert search_state.queue_owed(conn, {7}, {away, other}) == away
+
+
+@pytest.mark.parametrize("waits_as", ["a search", "a turn owed"])
+def test_the_backlog_does_not_wait_for_an_indexer_while_all_of_it_waits_for_a_disk(
+    conn, movies, library, waits_as
+):
+    unit = Unit("movie", movies[0])
+    if waits_as == "a search":
+        search_state.enqueue(conn, unit, "backlog", T0)
+    else:
+        search_state.note_turns(conn, unit, T0, asked=(), missed=(7,))
+
+    assert not search_state.backlog_waits(conn, 7)
+    (library / "Example Film").mkdir(parents=True)
+    assert search_state.backlog_waits(conn, 7)
+
+
+def test_a_sweep_for_a_library_whose_disk_is_away_keeps_no_other_from_its_turn(
+    conn, movies, library
+):
+    search_state.enqueue(conn, Unit("movie", movies[0]), "cutoff", T0)
+
+    assert _claimed_title(conn, T1) is None
+    assert not search_state.sweep_waits(conn, T1)

@@ -707,7 +707,9 @@ _METER = """() => [...document.querySelectorAll('.space-meter')].filter(m => m.o
   const r = m.getBoundingClientRect(); return [r.left, r.width, r.height]; })[0]"""
 
 
-@pytest.mark.parametrize("available", [5 * GB, 1200 * GB, None], ids=["5GB", "1.17TB", "failed"])
+@pytest.mark.parametrize(
+    "available", [5 * GB, 41 * GB // 2, 1200 * GB, None], ids=["5GB", "20.5GB", "1.17TB", "failed"]
+)
 @pytest.mark.parametrize("viewport", ["390", "1280"])
 def test_storage_the_header_does_not_move_when_the_meter_s_figures_come_or_fail(
     browser: Any, watch_state: WatchApp, viewport: str, available: int | None

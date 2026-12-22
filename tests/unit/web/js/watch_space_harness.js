@@ -118,7 +118,9 @@ class Server {
     if (url.startsWith('/api/watch/again?')) return { titles: this.coming };
     if (url.startsWith('/api/dashboard/heaviest')) {
       const k = /kind=(\w+)/.exec(url)[1];
-      return { kind: k, titles: this.heavyTitles || (url.includes('kind=tv') ? 15 : 35), items: this.heavy[k] || [] };
+      // One that shrank out of the heaviest is listed only when it is asked after.
+      const items = (this.heavy[k] || []).filter((i) => String(i.media_item_id) !== this.outgrown || url.includes('&also=' + this.outgrown));
+      return { kind: k, titles: this.heavyTitles || (url.includes('kind=tv') ? 15 : 35), items };
     }
     throw new Error('no route ' + url);
   }
@@ -143,6 +145,7 @@ class Server {
       const refusal = this.deletes.shift();
       // The server lists a title no longer once it is gone.
       if (refusal && refusal.unlisted) Object.keys(this.heavy).forEach((k) => { this.heavy[k] = this.heavy[k].slice(1); });
+      if (refusal && refusal.outgrown) this.outgrown = url.split('/')[3];
       if (refusal && !refusal.ok) return Promise.reject(Object.assign(new Error('refused'), { name: 'APIError', data: {}, ...refusal }));
       if (this.heavyTitles) this.heavyTitles -= 1;
       return Promise.resolve(refusal || { ok: true });
@@ -800,11 +803,17 @@ scenarios.deleteBackedOutOfThePassword = () => deleting({ replies: [REAUTH], rea
 scenarios.deleteRefused = () => deleting({ replies: [{ status: 409, error: 'kept' }] });
 const refused = (error, message) => ({ status: 409, error, message });
 scenarios.deleteAlreadyDeleted = () => deleting({ replies: [{ ...refused('already_deleted', 'It is already deleted.'), unlisted: true }] });
+const GONE = refused('not_in_library', 'This item is no longer in the library. Refresh the page.');
+scenarios.deleteNoLongerThere = () => deleting({ replies: [{ ...GONE, unlisted: true }] });
+scenarios.deleteShowNoLongerThere = () => deleting({ kind: 'tv', replies: [GONE],
+  items: [heavyItem(11, 'Dockside', { kind: 'tv', ref: 'show-40', media_ids: ['11', '12'], seasons: 2 })] });
 scenarios.deleteBeingDeleted = () => deleting({ replies: [refused('already_deleting', 'It is already being deleted.')] });
 scenarios.deleteLeftAFileThatCame = () => deleting({
   replies: [{ ok: true, message: "Deleted 'Sundial'; its files were removed. 1 file that came meanwhile stays: late.mkv" }] });
 scenarios.deleteCutShort = () => deleting({
   replies: [refused('delete_unconfirmed', '1 of 2 files were deleted; 1 file is still on disk: sundial.mkv. Press Delete again.')] });
+scenarios.deleteCutShortAndOutgrown = () => deleting({
+  replies: [{ ...refused('delete_unconfirmed', '1 of 2 files were deleted. Press Delete again.'), outgrown: true }] });
 scenarios.deleteOfASharedFolder = () => deleting({
   replies: [refused('delete_refused', 'Its folder is shared with another title; nothing was deleted')] });
 scenarios.deleteShowSomeAlreadyDeleted = () => deleting({ kind: 'tv',

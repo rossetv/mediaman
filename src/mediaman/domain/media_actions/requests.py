@@ -497,7 +497,12 @@ def _from_seasons(
     results = [s["result"] for s in seasons] if isinstance(seasons, list) else []
     if not answer.ok:
         return AddResult(
-            "refused", answer.message, status=answer.status, reason="seasons", extra=answer.extra
+            "refused",
+            answer.message,
+            status=answer.status,
+            # One about to be deleted, which is not noted as asked for.
+            reason="leaving" if answer.status == 409 else "seasons",
+            extra=answer.extra,
         )
     # Where a season could not be recorded, noting it would wait as long for the same lock.
     if mark is not None and "unrecorded" not in results:
@@ -742,7 +747,8 @@ def _engine_whole_show(
         )
         return claimed(joined)
     if asked.kept_out:
-        return _no("refused", "seasons", asked.kept_out, asked.status)
+        reason = "leaving" if asked.status == 409 else "seasons"
+        return _no("refused", reason, asked.kept_out, asked.status)
     return _already_there(conn, title, mark, held_note(engine, key))
 
 

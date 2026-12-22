@@ -643,3 +643,23 @@ def test_a_press_the_limit_stopped_is_searched_for_when_the_day_is_over(world):
     assert indexer.asked == []
     world.run(days=0.1)
     assert world.missing() == 0
+
+
+def test_a_press_held_for_its_librarys_disk_is_not_run_while_no_indexer_may_be_asked(
+    world, tmp_path
+):
+    films = world.films(2)
+    indexer = _Indexer(FILM.format(n=1, g=0))
+    world.start(indexer, limits=(10,))
+    for _ in range(10):
+        world.status.record_query(indexer.id)
+    root = store.add_root_folder(
+        world.conn, "movie", str(tmp_path / "films"), world.now.isoformat()
+    )
+    store.set_title_path(world.conn, "movie", films[0].title_id, root, "Example Film")
+    for film in films:
+        search_state.enqueue(world.conn, film, "press", world.now.isoformat())
+
+    assert world.runner.run_next() is not None  # the other's, to tell its person of the limit
+    assert world.runner.run_next() is None
+    assert films[0] in search_state.waiting_units(world.conn)

@@ -1002,7 +1002,7 @@ def test_an_ask_for_a_show_that_is_all_here_begins_no_following(fake, client, co
 
 
 @pytest.mark.parametrize("by", ["whole show", "season", "whole show link"])
-def test_a_viewer_who_asks_for_what_an_admin_switched_off_gets_only_what_is_missing(
+def test_a_viewer_who_asks_for_what_an_admin_switched_off_has_nothing_replaced(
     others_file, client, conn, app_factory, secret_key, by
 ):
     client("sam")
@@ -1018,7 +1018,7 @@ def test_a_viewer_who_asks_for_what_an_admin_switched_off_gets_only_what_is_miss
     else:
         _add(conn, "sam", show=True, seasons=[1] if by == "season" else None)
 
-    assert _wants(conn) == [3]
+    assert _wants(conn) == [1, 2, 3]
     stops = conn.execute("SELECT upgrades_stopped FROM engine_episode_files").fetchall()
     assert [s[0] for s in stops] == [1, 1]
 
