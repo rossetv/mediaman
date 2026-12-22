@@ -14,7 +14,7 @@ import re
 import sqlite3
 import threading
 from collections.abc import Callable
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import cast
 
 from mediaman.domain.downloads import coming_up as upcoming
@@ -33,6 +33,7 @@ from mediaman.domain.engine.api import (
     EngineError,
     EngineUnavailable,
     EpisodeRef,
+    EventKind,
     TitleKey,
     UnknownDownload,
     UnknownTitle,
@@ -533,6 +534,19 @@ def cancel_item(
             logger.exception("downloads.cancel_audit_failed dl_id=%s via=%s", item["id"], via)
     done = [0] if key.kind == "movie" else [] if whole else sorted(chosen)
     return {"kind": "movie" if movie else "series", "succeeded": done, "failed": []}
+
+
+def stopped_by_a_person(
+    conn: sqlite3.Connection, engine: Engine, key: TitleKey, since: datetime
+) -> None:
+    """Close the replacements of the title whose downloads were stopped from *since* on, as a
+    person stopped wanting it: no other copy is then looked for in their place."""
+    from mediaman.domain.media_actions import swap as swaps
+
+    # As the engine says it, never by what has left its queue: that may have been imported.
+    for event in engine.events(kinds={EventKind.CANCELLED}, since=since):
+        if event.key == key:
+            swaps.stopped_by_a_person(conn, event.ref)
 
 
 def _episodes_of(engine: Engine, ref: str) -> frozenset[EpisodeRef]:

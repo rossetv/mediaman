@@ -34,7 +34,7 @@ from mediaman.web.repository.watch_progress import MarkTarget, mark_watched
 from mediaman.web.routes import search as search_routes
 from mediaman.web.routes.recommended import api as recommended_api
 from mediaman.web.routes.search import _enrichment
-from mediaman.web.routes.watch import catalog_api, pages
+from mediaman.web.routes.watch import catalog_api, pages, title_admin
 from tests.helpers.factories import (
     insert_admin_user,
     insert_download_notification,
@@ -912,7 +912,7 @@ class TestLibraryTitle:
         def broken(*args, **kwargs):
             raise sqlite3.OperationalError("database is locked")
 
-        monkeypatch.setattr(catalog_api, "_admin_facts", broken)
+        monkeypatch.setattr(title_admin, "facts_of", broken)
 
         resp = admin.get("/api/watch/title/movie-100")
 

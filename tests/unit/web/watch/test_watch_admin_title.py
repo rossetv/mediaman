@@ -1,18 +1,24 @@
-"""A library title's size, dates, deletion and keeps, for admins only."""
+"""What an admin is told of a title on its page: its size, dates and keeps, what the engine holds of
+it, and what a download of it would take."""
 
 from __future__ import annotations
 
 import sqlite3
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
+from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.engine.library import store
+from mediaman.domain.library import catalog
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.web.cookies import HOST_SESSION_COOKIE
-from mediaman.web.routes.watch import catalog_api
+from mediaman.web.routes.watch import title_admin
 from tests.helpers.factories import (
     insert_admin_user,
     insert_kept_show,
@@ -49,7 +55,7 @@ def library(conn, monkeypatch):
 
 def _client(app_factory, conn, role):
     insert_admin_user(conn, username=role, role=role)
-    client = TestClient(app_factory(catalog_api.router, conn=conn))
+    client = TestClient(app_factory(title_admin.router, conn=conn))
     client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, role))
     return client
 
@@ -118,7 +124,7 @@ def test_the_keep_control_is_given_the_keep_as_read_to_send_it_back(admin, libra
 def test_a_keep_made_as_the_title_is_read_is_not_taken_for_the_one_shown(
     admin, db_path, monkeypatch
 ):
-    title_facts = catalog_api.lib.title_facts
+    title_facts = title_admin.lib.title_facts
 
     def then_kept(*args, **kwargs):
         found = title_facts(*args, **kwargs)
@@ -129,7 +135,7 @@ def test_a_keep_made_as_the_title_is_read_is_not_taken_for_the_one_shown(
             )
         return found
 
-    monkeypatch.setattr(catalog_api.lib, "title_facts", then_kept)
+    monkeypatch.setattr(title_admin.lib, "title_facts", then_kept)
 
     body = _facts(admin, "movie-100")
 
@@ -442,3 +448,175 @@ def test_a_place_set_aside_for_another_film_is_not_a_returned_film_s_last_watch(
     _set_aside(library, "admin", 2460, "2026-11-21T20:00:00+00:00", tmdb_id=78)
 
     assert _facts(admin, "movie-100")["last_watched"] is None
+
+
+NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
+PAST = date(2026, 2, 1)
+SHOW = TitleKey("tv", 601)
+
+
+@pytest.fixture
+def engine(library, monkeypatch):
+    """Season 1 of Glass Coast here, season 2 in the library alone, and season 3, not here, two
+    of whose three episodes are out."""
+    fake = FakeEngine(now=NOW)
+    fake.know_show(
+        601, "Glass Coast", tvdb_id=9601, seasons={1: [PAST], 3: [PAST, PAST, date(2999, 1, 1)]}
+    )
+    fake.add_title(SHOW)
+    fake.offer(
+        Release(SHOW, "a", 1, "Example Index", "Glass.Coast.S01", "WEBDL-1080p", 9, 1,
+                (EpisodeRef(1, 1),))
+    )  # fmt: skip
+    fake.run_searches()
+    fake.finish(next(i.ref for i in fake.queue() if i.release_name))
+    monkeypatch.setattr(current, "_published", [fake])
+    library.execute("UPDATE media_items SET tmdb_id = 601 WHERE show_rating_key = '500'")
+    library.execute(
+        "INSERT INTO engine_quality_profiles (id, name, kind, min_quality, cutoff_quality,"
+        " max_quality, upgrades_allowed) VALUES"
+        " (41, 'Shows HD', 'tv', 'HDTV-720p', 'WEBDL-1080p', 'Bluray-1080p', 1),"
+        " (42, 'Shows small', 'tv', 'HDTV-720p', 'WEBDL-720p', 'WEBDL-1080p', 0),"
+        " (43, 'Films HD', 'movie', 'HDTV-720p', 'Bluray-1080p', 'Bluray-1080p', 1)"
+    )
+    for library_id, kind, profile_id in (("1", "tv", 41), ("7", "movie", 43)):
+        root = store.add_root_folder(library, kind, f"/library/{kind}", NOW.isoformat())
+        library.execute(
+            "INSERT INTO engine_library_settings (plex_library_id, kind, profile_id,"
+            " root_folder_id) VALUES (?, ?, ?, ?)",
+            (library_id, kind, profile_id, root),
+        )
+    library.execute("DELETE FROM engine_quality_profiles WHERE id < 41")
+    library.commit()
+    return fake
+
+
+def test_the_card_lists_every_season_the_library_or_the_engine_has(admin, library, engine):
+    insert_scheduled_action(library, media_item_id="501", action="protected_forever", token="t-501")
+
+    told = _facts(admin, "show-500")["engine"]
+
+    assert [(s["number"], s["wanted"], s["id"], s["bytes"]) for s in told["seasons"]] == [
+        (1, True, "501", GIB),
+        (2, False, "502", GIB),
+        (3, True, None, None),
+    ]
+    keeps = [s["keep"] for s in told["seasons"]]
+    assert keeps[1:] == [None, None]
+    assert {"action", "execute_at", "kept_at"} <= keeps[0].keys()
+    assert (keeps[0]["action"], keeps[0]["label"]) == ("protected_forever", "Kept forever")
+    assert (told["files"], told["refused"]) == (1, 0)
+
+
+def test_the_card_names_the_rules_a_title_may_take(admin, engine):
+    told = _facts(admin, "show-500")["engine"]
+
+    assert (told["profile_id"], told["library_profile"]) == (None, "Shows HD")
+    assert told["profiles"] == [
+        {"id": 41, "name": "Shows HD", "upgrades": True},
+        {"id": 42, "name": "Shows small", "upgrades": False},
+    ]
+
+
+def test_seasons_of_a_show_whose_title_is_this_shows_key_are_not_offered(admin, library, engine):
+    insert_media_item(
+        library, id="777", plex_rating_key="777", title="Season 1", show_title="500",
+        media_type="tv_season", season_number=9, show_rating_key=None,
+    )  # fmt: skip
+
+    assert "777" not in [s["id"] for s in _facts(admin, "show-500")["engine"]["seasons"]]
+
+
+def test_a_title_on_its_way_has_a_card_with_nothing_of_the_library(admin, engine):
+    body = _facts(admin, "tmdb-tv-601")
+
+    assert (body["size"], body["keep"], body["actions"]) == (None, None, {})
+    assert [(s["number"], s["id"]) for s in body["engine"]["seasons"]] == [(1, None), (3, None)]
+    assert admin.get("/api/watch/admin/title/tmdb-tv-999").status_code == 404
+
+
+@pytest.mark.parametrize("why", ["off", "starting"])
+def test_without_the_engine_a_library_title_still_has_its_facts(
+    admin, library, engine, monkeypatch, why
+):
+    if why == "off":
+        monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
+    else:
+        monkeypatch.setattr(current, "_published", [None])
+
+    body = _facts(admin, "show-500")
+
+    assert (body["engine"], body["size_bytes"]) == (None, 2 * GIB)
+    # What the engine alone knows is not called unknown while it starts.
+    store.add_series(library, tmdb_id=601, title="Glass Coast", now=NOW.isoformat())
+    asked = [admin.get(f"/api/watch/admin/title/tmdb-tv-{n}").status_code for n in (601, 999)]
+    assert asked == [404 if why == "off" else 200, 404]
+
+
+def test_a_library_title_the_engine_does_not_track_can_still_be_deleted(admin, engine):
+    body = _facts(admin, "movie-100")
+
+    assert body["actions"]["delete"]["id"] == "100"
+    assert (body["engine"]["files"], body["engine"]["seasons"]) == (0, [])
+
+
+@pytest.fixture
+def held(monkeypatch):
+    """What TMDB answered before of each title; it is asked nothing."""
+    answers: dict[tuple[str, int], dict] = {}
+    monkeypatch.setattr(catalog, "held_details", lambda kind, tmdb_id: answers.get((kind, tmdb_id)))
+    monkeypatch.setattr(title_admin, "room_in", {"/library/tv": 400, "/library/movie": 90}.get)
+    return answers
+
+
+def _size(client, ref, seasons=""):
+    resp = client.get(f"/api/watch/admin/title/{ref}/size", params={"seasons": seasons})
+    assert resp.status_code == 200
+    return tuple(resp.json()[k] for k in ("low", "high", "free"))
+
+
+MB = 1024 * 1024
+
+
+def test_a_film_usually_takes_its_rules_quality_for_its_running_time(admin, library, engine, held):
+    held[("movie", 88)] = {"runtime_min": 100}
+
+    assert _size(admin, "tmdb-movie-88") == (100 * 40 * MB, 100 * 125 * MB, 90)
+    library.execute("UPDATE engine_quality_profiles SET max_mb_per_min = 60 WHERE id = 43")
+    library.commit()
+    assert _size(admin, "tmdb-movie-88") == (100 * 40 * MB, 100 * 60 * MB, 90)
+
+
+def test_seasons_take_what_is_out_and_not_here(admin, engine, held):
+    held[("tv", 601)] = {"runtime_min": 50, "tmdb_seasons": []}
+
+    # Of season 1 nothing is missing, and of season 3 one episode is yet to air.
+    assert _size(admin, "show-500", "1,3") == (2 * 50 * 25 * MB, 2 * 50 * 75 * MB, 400)
+    assert _size(admin, "show-500", "1") == (None, None, 400)
+
+
+def test_a_show_not_tracked_goes_by_the_seasons_tmdb_lists(admin, engine, held):
+    held[("tv", 70)] = {
+        "runtime_min": 30,
+        "genres": [],
+        "tmdb_seasons": [
+            {"number": 1, "episode_count": 4, "air_date": "2020-01-01"},
+            {"number": 2, "episode_count": 8, "air_date": "2999-01-01"},
+        ],
+    }
+
+    assert _size(admin, "tmdb-tv-70") == (4 * 30 * 25 * MB, 4 * 30 * 75 * MB, 400)
+
+
+def test_no_size_is_made_up_without_a_running_time(admin, engine, held):
+    held[("movie", 88)] = {"runtime_min": None}
+
+    assert _size(admin, "tmdb-movie-88") == (None, None, 90)
+    assert _size(admin, "tmdb-movie-89") == (None, None, 90)
+
+
+def test_the_size_answers_an_admin_alone_and_only_for_seasons(app_factory, library, admin, engine):
+    url = "/api/watch/admin/title/show-500/size"
+
+    assert admin.get(url, params={"seasons": "1;2"}).status_code == 400
+    assert _client(app_factory, library, "viewer").get(url).status_code == 403
