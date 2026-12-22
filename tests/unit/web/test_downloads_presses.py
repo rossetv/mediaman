@@ -3,7 +3,9 @@ whoever may."""
 
 from __future__ import annotations
 
+import json
 from datetime import date, timedelta
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -39,6 +41,9 @@ from mediaman.web.routes import downloads_act
 from mediaman.web.routes.download import reset_used_tokens, submit
 from mediaman.web.routes.watch import manage_api
 from tests.helpers.factories import insert_download_notification
+from tests.helpers.node_batch import run_node
+
+LIST_PAGE = Path(__file__).parent / "js" / "downloads_list_harness.js"
 
 FILM, SHOW = TitleKey("movie", 501), TitleKey("tv", 601)
 
@@ -196,6 +201,50 @@ def test_stop_reaches_what_the_download_program_still_unpacks(fake, admin):
     assert "movie-501" not in _keys(_press(admin, "movie-501", "stop"))
 
     assert fake.queue() == ()
+
+
+def _page_stop(conn, key: str, *keep: int) -> dict:
+    """The body the panel's Stop sends for the row *key* as the list tells it, made by the page's
+    own script; with *keep*, those seasons alone are left ticked in its dialog."""
+    listed = titles.answer(conn, "0" * 64, "alex", admin=True)["items"]
+    item = next(i for i in listed if i["key"] == key)
+    result = run_node(LIST_PAGE, "stopBody", json.dumps(item), json.dumps(keep))
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+@pytest.mark.parametrize(
+    ("followed", "keep", "left"),
+    [
+        (frozenset({1}), (), set()),
+        (frozenset({1, 2}), (), set()),
+        (frozenset({1, 2}), (2,), {1}),
+    ],
+    ids=["one season", "both of two", "one of two"],
+)
+def test_the_page_s_stop_of_a_show_is_taken_by_the_route(fake, admin, conn, followed, keep, left):
+    fake.add_title(SHOW, followed)
+
+    _keys(_press(admin, "tv-601", "stop", **_page_stop(conn, "tv-601", *keep)))
+
+    assert _seasons_still_to_come(fake) == left
+
+
+def test_the_page_s_stop_of_specials_alone_is_taken_by_the_route(fake, admin, conn):
+    fake.know_show(602, "Quiet Mill", tvdb_id=902, seasons={0: [date(2025, 1, 1)]})
+    fake.add_title(TitleKey("tv", 602), frozenset({0}))
+
+    _keys(_press(admin, "tv-602", "stop", **_page_stop(conn, "tv-602")))
+
+    assert fake.queue() == ()
+
+
+def test_the_page_s_stop_of_a_film_is_taken_by_the_route(fake, admin, conn):
+    fake.add_title(FILM)
+
+    _keys(_press(admin, "movie-501", "stop", **_page_stop(conn, "movie-501")))
+
+    assert fake.states([FILM])[FILM].status is TitleStatus.NOT_WANTED
 
 
 def _here(fake: FakeEngine, *numbers: int) -> None:

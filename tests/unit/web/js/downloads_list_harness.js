@@ -463,6 +463,47 @@ const scenarios = {
     return { top: p.q('.dlp__body').scrollTop };
   },
 
+  // Rows an admin has to act on, wherever the answer puts them, and one still being unpacked.
+  async held() {
+    const find = (key) => answers.admin.items.find((i) => i.key === key);
+    const copy = { ...find('movie-508:better'), state: 'needs_attention', stuck: 'other', why: 'The copy is locked.',
+      percent: null, minutes: null, play: null, can: ['another', 'stop'] };
+    const room = { ...find('movie-503'), group: 'needs', state: 'needs_attention', stuck: 'room', told: 'no_space', why: '', can: ['look', 'stop'] };
+    const unpacking = { ...find('movie-511'), can: ['stop'] };
+    const p = page({ answer: { ...answers.admin, items: [room, unpacking, copy] } });
+    await p.open();
+    const out = { keys: p.keys(), heads: p.heads(), copy: p.told(copy.key), room: p.told(room.key) };
+    await p.act(unpacking.key, 'fold');
+    out.unpacking = p.told(unpacking.key).inside;
+    // While it searches, the route says so only by no longer offering the look.
+    const searching = { ...answers.admin, items: [{ ...room, can: ['stop'] }, unpacking, copy] };
+    p.server.post = () => Promise.resolve(JSON.parse(JSON.stringify(searching)));
+    p.server.answer = searching;
+    await p.act(room.key, 'look');
+    await p.advance(2000);
+    out.next = p.due();
+    out.posted = p.sent.posted;
+    return out;
+  },
+
+  // The body Stop sends for one row, given as an argument; with a second, only those seasons stay ticked.
+  async stopBody() {
+    const item = JSON.parse(process.argv[3]);
+    const keep = JSON.parse(process.argv[4]);
+    const p = page({ answer: { ok: true, admin: true, outage: null, setup: '', rate: 0, items: [item] } });
+    await p.open();
+    if (!p.row(item.key)) await p.press(p.q('[data-g="back"]'));
+    await p.act(item.key, 'fold');
+    await p.act(item.key, 'stop');
+    const dialog = p.sent.confirms[0];
+    if (dialog) {
+      if (keep.length) dialog.card.querySelectorAll('input').forEach((b) => { b.checked = keep.includes(Number(b.getAttribute('value'))); });
+      dialog.answer(true);
+      await settle();
+    }
+    return p.sent.later[0].what.body;
+  },
+
   async first() {
     const p = page();
     p.server.wait = true;

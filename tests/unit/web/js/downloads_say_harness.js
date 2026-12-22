@@ -54,6 +54,20 @@ const scenarios = {
       viewerNoneTaken: D.facts({ ...find('viewer', 'movie-503'), told: 'none_taken' }),
       plexSilent: D.why({ ...find('admin', 'movie-502'), room: { disk: 'Films', need: 1073741824, said: 'plex' } }),
       nothing: D.pill(null),
+      held: (() => {
+        const item = { ...find('admin', 'movie-501'), percent: 38, size: { done: 1610612736, total: 4294967296 } };
+        const viewers = { ...find('viewer', 'movie-501'), percent: 38 };
+        return {
+          say: D.say(item), facts: D.facts(item), pills: [D.pill(item).pct, D.pill({ ...item, state: 'paused', stuck: undefined }).pct], viewer: D.say(viewers), viewerFacts: D.facts(viewers),
+          waiting: D.say({ ...find('admin', 'movie-513'), percent: 38 }),
+          paused: D.say({ ...find('admin', 'movie-514'), state: 'paused', percent: 38 }, 'paused'),
+        };
+      })(),
+      better: (() => {
+        const item = { ...find('admin', 'movie-508:better'), state: 'needs_attention', stuck: 'other', why: 'The copy is locked.',
+          percent: null, minutes: null, play: null, can: ['another', 'stop'] };
+        return { say: D.say(item), why: D.why(item), facts: D.facts(item), pill: D.pill(item) };
+      })(),
       percent: ['movie-512', 'movie-501', 'movie-503', 'tv-601', 'movie-508:better'].map((k) => D.pill(find('admin', k), null, { percent: true }).text),
       percentOnHold: D.pill(find('admin', 'movie-512'), 'client', { percent: true }).text,
       noPercent: D.pill({ ...find('admin', 'movie-512'), percent: null }, null, { percent: true }).text,

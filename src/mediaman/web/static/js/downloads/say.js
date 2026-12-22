@@ -4,6 +4,7 @@
  *   say(item, outage, setup)  {when, sub, pct, live, soft}: when it can be watched, the line under
  *                             its name, how far it is (or null), whether something is at work
  *                             with no end known, and whether *when* is only a remark
+ *   holds(item)               whether an admin has to act on it, wherever the list has it
  *   why(item)                 what holds it up, where an admin has to act, else ""
  *   facts(item, outage, setup)  the sentences of its opened row, "" where there is nothing to add
  *   episodes(item)            {list: [{n, state, name, play}], note}, or null for fewer than two
@@ -128,6 +129,16 @@
     return item.state === 'needs_attention' || (item.state === 'paused' && !!item.stuck);
   }
 
+  // A copy nobody asked for keeps its place in the background, stuck or not.
+  D.holds = function (item) { return item.group === 'needs' || (item.group === 'back' && !!item.stuck); };
+
+  function share(item) { return known(item.percent) ? item.percent : null; }
+
+  function sizeOf(item) {
+    var size = item.size || {};
+    return known(size.done) && known(size.total) ? gbs(size.done) + ' of ' + D.gb(size.total) + '.' : '';
+  }
+
   function said(when, sub, more) {
     var out = { when: when, sub: sub, pct: null, live: false, soft: true };
     for (var key in more) out[key] = more[key];
@@ -144,9 +155,11 @@
     var percent = known(item.percent) ? Math.floor(item.percent) + '%' : '';
     var looking;
 
+    // How far one that stands still had got.
+    var got = some(item) || percent;
     if (isStuck(item)) {
-      if (item.group === 'needs') return said('', line(kind, who));
-      return said('Delayed', item.stuck === 'room' ? NO_ROOM : 'An admin has to sort this one out.');
+      if (D.holds(item)) return said('', line(copy || kind, got, who), { pct: share(item) });
+      return said('Delayed', item.stuck === 'room' ? NO_ROOM : 'An admin has to sort this one out.', { pct: share(item) });
     }
     switch (state) {
       case 'downloading': {
@@ -166,13 +179,13 @@
       case 'waiting_for_space': {
         var room = item.room || {};
         return said(held ? onHold : 'Making room',
-          line(kind, known(room.togo) ? D.gb(room.togo) + ' to go' : 'It carries on by itself', who),
-          { pct: known(room.share) ? room.share : null });
+          line(kind, got, known(room.togo) ? D.gb(room.togo) + ' to go' : 'It carries on by itself', who),
+          { pct: known(room.share) ? room.share : share(item) });
       }
       case 'queued':
         return said(held ? onHold : 'Up next', line(copy || kind, some(item), who));
       case 'paused':
-        return said('Paused', line(kind, who));
+        return said('Paused', line(kind, got, who), { pct: share(item) });
       case 'searching':
       case 'stuck':
       case 'given_up':
@@ -214,7 +227,7 @@
   }
 
   D.why = function (item) {
-    if (item.group !== 'needs') return '';
+    if (!D.holds(item)) return '';
     var room = item.room || {};
     var disk = room.disk || 'the disk';
     var text;
@@ -235,12 +248,10 @@
   function factsOf(item, outage) {
     var admin = isAdmins(item);
     if (isStuck(item)) {
-      if (item.group !== 'needs') return ['You don’t need to do anything.'];
-      if (item.stuck === 'paused') return ['It stays where it stopped until someone resumes it.'];
-      if (item.stuck === 'other' && item.can.indexOf('another') >= 0) {
-        return ['This copy won’t be tried again. You can allow it on the title’s page.'];
-      }
-      return [];
+      if (!D.holds(item)) return ['You don’t need to do anything.'];
+      var next = item.stuck === 'paused' ? 'It stays where it stopped until someone resumes it.'
+        : item.stuck === 'other' && item.can.indexOf('another') >= 0 ? 'This copy won’t be tried again. You can allow it on the title’s page.' : '';
+      return [next, sizeOf(item)];
     }
     switch (item.state) {
       case 'downloading': {
@@ -250,8 +261,7 @@
         if (!outage && known(item.minutes) && oneTime) {
           out.push('Downloaded at about ' + clock(Date.now() + item.minutes * 60000) + '.');
         }
-        var size = item.size || {};
-        if (known(size.done) && known(size.total)) out.push(gbs(size.done) + ' of ' + D.gb(size.total) + '.');
+        out.push(sizeOf(item));
         return out;
       }
       case 'almost_ready':
@@ -259,7 +269,9 @@
       case 'queued':
         return outage ? [] : ['It starts when there’s a free place.'];
       case 'waiting_for_space':
-        return ['Older titles are being cleared. It carries on by itself.'];
+        return ['Older titles are being cleared. It carries on by itself.', sizeOf(item)];
+      case 'paused':
+        return [sizeOf(item)];
       case 'searching':
       case 'stuck':
         if (item.looking || (!item.told && item.group === 'way')) {
@@ -324,14 +336,16 @@
       : !!item.play || (item.episodes || []).some(function (e) { return e.state === 'ready'; });
     if (there && outage !== 'unreached') return { state: 'ready', text: 'Play', pct: null, live: false, play: item.play || null };
     var text = s.when || 'Downloading';
-    if (isStuck(item)) text = item.group === 'needs' ? 'Needs you' : 'Delayed';
+    if (isStuck(item)) text = D.holds(item) ? 'Needs you' : 'Delayed';
     else if (item.state === 'downloading' && !outage && known(item.minutes)) text = s.when + ' left';
     else if (item.state === 'coming' && dayOf(item.day)) text = 'Out ' + s.when;
     else if (s.when === 'Looking') text = 'Looking for a copy';
     if (how && how.percent && item.state === 'downloading' && known(item.percent)) text = Math.floor(item.percent) + '% · ' + text;
     // "ready" is the state that draws a Play button, so nothing that cannot be played answers it.
     var state = item.state !== 'ready' ? item.state : item.arriving ? 'almost_ready' : 'unreached';
-    return { state: state, text: text, pct: s.pct, live: s.live, play: null };
+    // The button fills only while something is at work: standing still, a full one would read as done.
+    var stands = isStuck(item) || item.state === 'paused';
+    return { state: state, text: text, pct: stands ? null : s.pct, live: s.live, play: null };
   };
 
   D.outage = function (code, admin, asOf) {

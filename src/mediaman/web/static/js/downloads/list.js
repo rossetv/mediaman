@@ -74,8 +74,9 @@
 
   // The one button that gets a stuck title moving, the first of these its `can` offers.
   function fixOf(item) {
-    if (item.group !== 'needs') return '';
-    return ['room', 'resume', 'another'].filter(function (a) { return item.can.indexOf(a) >= 0; })[0] || '';
+    if (!D.holds(item)) return '';
+    // One held for room that nothing can be cleared for can still be looked for again.
+    return ['room', 'resume', 'another', 'look'].filter(function (a) { return item.can.indexOf(a) >= 0; })[0] || '';
   }
 
   function actions(item, view) {
@@ -191,7 +192,7 @@
 
   function fillRow(row, item, view) {
     var s = D.say(item, view.outage, view.setup);
-    var needs = item.group === 'needs';
+    var needs = D.holds(item);
     var open = view.open === item.key && !view.plans[item.key];
     var play = view.outage === 'unreached' || item.arriving ? '' : local(item.play);
     var part = function (name) { return row.querySelector('.dlp-row__' + name); };
@@ -243,7 +244,8 @@
     if (view.loading) return wants.concat([0, 1, 2].map(function (i) { return { k: 'skel' + i, t: 'skel' }; }));
     var items = view.items;
     if (!items.length) return view.outage ? wants : [{ k: 'none', t: 'none' }];
-    var of = function (group) { return items.filter(function (i) { return i.group === group; }); };
+    // What an admin has to act on stands under Needs you, a stuck copy from the background too.
+    var of = function (group) { return items.filter(function (i) { return (D.holds(i) ? 'needs' : i.group) === group; }); };
     var row = function (item) { wants.push({ k: item.key, t: 'row', item: item }); };
     GROUPS.forEach(function (g) {
       var these = of(g[0]);

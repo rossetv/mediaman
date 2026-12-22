@@ -80,8 +80,9 @@
   function looked(items) {
     Object.keys(hurried).forEach(function (key) {
       var item = items.filter(function (i) { return i.key === key; })[0];
-      var over = !item || (!item.looking && item.state !== 'queued');
-      if (!over) return;
+      // A held one says it is searching only by offering no look.
+      var busy = !!item && (!!item.looking || item.state === 'queued' || (item.state === 'needs_attention' && item.can.indexOf('look') < 0));
+      if (busy) return;
       if (hurried[key].look && item && (item.state === 'searching' || item.state === 'stuck' || item.state === 'given_up')) {
         window.UIFeedback.toast('Nothing new for ' + item.title + ' yet. It looks again by itself.');
       }

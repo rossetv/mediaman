@@ -46,7 +46,7 @@
     window.MM.reauth.run(function () { return window.MM.api.post(address(key, path), body); }, words).then(function (answer) {
       delete state.busy[key];
       delete state.plans[key];
-      if (state.open === key && item.group === 'needs') state.open = null;
+      if (state.open === key && D.holds(item)) state.open = null;
       host.take(answer);
       if (act === 'look' || act === 'another' || act === 'smaller') host.hurry(key, act);
     }, function (err) {
@@ -92,14 +92,25 @@
     return said ? said + ' and the specials' : 'the specials';
   }
 
-  function stop(item, seasons, host) {
+  /* The seasons Stop names, as the route asks of a show: those ticked, else the one the row is all
+     in, else all it lists. A film names none, nor a show only searched for another copy. */
+  function named(item, picked) {
+    if (picked) return picked;
+    if (typeof item.season === 'number') return [item.season];
+    return (item.seasons || []).map(function (s) { return s.n; });
+  }
+
+  /* *picked*: the seasons left ticked in the dialog, or null where none was asked. */
+  function stop(item, picked, host) {
+    var seasons = picked && picked.length < item.seasons.length ? picked : null;
+    var all = named(item, picked);
     var searched = item.group === 'looking' || item.group === 'coming' || item.state === 'searching';
     var message;
     if (seasons) message = 'Not looking for ' + seasonsSaid(seasons) + ' of ' + item.title + ' any more';
     else if (searched) message = 'Not looking for ' + item.title + ' any more';
     // A show with episodes in the library stays followed.
     else message = item.title + ' stopped' + (item.kind === 'show' && item.ready > 0 ? '. Any new episodes still come.' : '');
-    late(item, message, '/stop', seasons ? { seasons: seasons } : {}, seasons, host);
+    late(item, message, '/stop', all.length ? { seasons: all } : {}, seasons, host);
   }
 
   /* The product's confirm, with a box for each season: resolves with those ticked, or null. */
@@ -189,7 +200,7 @@
         if (item.seasons && item.seasons.length > 1) {
           pickSeasons(item).then(function (picked) {
             if (!picked || !picked.length || pending[key]) return;
-            stop(item, picked.length < item.seasons.length ? picked : null, host);
+            stop(item, picked, host);
           });
           return;
         }
