@@ -385,6 +385,33 @@ def test_html_entities_in_the_title_are_decoded(name):
 
 
 @pytest.mark.parametrize(
+    ("name", "title"),
+    [
+        ("[Grp] Example Show S2 05 [1080p]", "Example Show"),
+        ("[Grp] Example Show 2nd Season 05 [1080p]", "Example Show 2nd Season"),
+    ],
+)
+def test_an_episode_after_a_season_with_no_dash_is_not_a_season_pack(name, title) -> None:
+    parsed = parse_series(name, "anime")
+    assert (parsed.title, parsed.seasons, parsed.episodes) == (title, (2,), (5,))
+    assert not parsed.is_full_season
+
+
+@pytest.mark.parametrize(
+    ("name", "series_type", "full"),
+    [
+        ("[Grp] Example Show S2 - NCOP1 [1080p]", "anime", False),
+        ("[Grp] Example Show S2 - NCED [1080p]", "anime", False),
+        ("Example.Show.S2.NCOP1.1080p-GRP", "standard", False),
+        ("[Grp] Example Show S2 [NCOP+NCED included] [1080p]", "anime", True),
+        ("[Grp] Example Show S2 + NCOP [1080p]", "anime", True),
+    ],
+)
+def test_a_seasons_creditless_opening_is_not_the_season(name, series_type, full) -> None:
+    assert parse_series(name, series_type).is_full_season is full
+
+
+@pytest.mark.parametrize(
     "tags",
     [
         "Completed",

@@ -13,6 +13,7 @@ title's name rides along with every id query, for an indexer that can search by 
 from __future__ import annotations
 
 from collections.abc import Collection, Iterable
+from dataclasses import replace
 
 from mediaman.domain.engine.decide.profiles import is_below_cutoff
 from mediaman.domain.engine.decide.specs import year_fits
@@ -95,6 +96,36 @@ def season_queries(ctx: TitleContext, episodes: Iterable[Episode]) -> list[Searc
         if ctx.series_type == "anime":
             found += _anime(ctx, [])
     return _unique(found)
+
+
+def is_for(request: SearchRequest, episodes: Iterable[Episode]) -> bool:
+    """Whether *request* asks for any of *episodes*; one that names no season always may."""
+    return request.season is None or any(
+        request.season == season and request.episode in (None, number)
+        for season, number in map(_scene, episodes)
+    )
+
+
+def single_queries(
+    ctx: TitleContext, episodes: Iterable[Episode], turn: int
+) -> list[SearchRequest]:
+    """One query each for ``EPISODE_QUERY_CAP`` of *episodes*, others each *turn*."""
+    ordered = sorted(episodes, key=_scene)
+    start = turn * EPISODE_QUERY_CAP % len(ordered) if ordered else 0
+    return [_episode(ctx, e) for e in (ordered[start:] + ordered[:start])[:EPISODE_QUERY_CAP]]
+
+
+def name_queries(ctx: TitleContext, episodes: Iterable[Episode]) -> list[SearchRequest]:
+    """The movie, or each season *episodes* fall in, asked for by its name and no id: an indexer
+    asked by an id leaves out the posts that carry none."""
+    if not _name(ctx):
+        return []
+    if ctx.unit.kind == "movie":
+        return [replace(movie_query(ctx), ids=None)]
+    return [
+        replace(_episode(ctx, held[0]) if len(held) == 1 else _tv(ctx, season), ids=None)
+        for season, held in _by_scene_season(episodes).items()
+    ]
 
 
 def _name(ctx: TitleContext) -> str:
