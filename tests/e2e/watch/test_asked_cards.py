@@ -1,6 +1,5 @@
-"""The row of what the person asked for, in real browsers: a title not out yet is no card of the row,
-and is counted whole in the row's line of what is on its way, at the widths where its cards are
-narrowest."""
+"""The row of what the person asked for, in real browsers: a title not out yet is a card of the row
+that says when it comes out, whole, at the widths where its cards are narrowest."""
 
 from __future__ import annotations
 
@@ -9,6 +8,7 @@ from datetime import datetime
 from typing import Any
 
 import pytest
+from playwright.sync_api import expect
 
 from tests.e2e.watch import library as lib
 from tests.e2e.watch.app import WatchApp
@@ -17,47 +17,38 @@ from tests.e2e.watch.app import WatchApp
 pytestmark = [pytest.mark.e2e, pytest.mark.usefixtures("watch_state")]
 
 # Titles not out yet: one this year, one in a later year.
-_DATES = ("2026-09-28", "2027-09-28")
+_DATES = ("2026-12-28", "2027-09-28")
+# What the card of each says.
+_LINES = '.asked-row [data-asked-state="coming"] .asked-state__text'
 
 
 def _coming(route: Any) -> None:
-    """The person's asked-for list, with titles not out yet put in."""
+    """The person's asked-for list, with titles not out yet put first."""
     answer = route.fetch()
     data = answer.json()
-    for n, date in enumerate(_DATES):
-        tmdb_id = 9900 + n
-        data["items"].append(
-            {
-                "key": f"movie:{tmdb_id}",
-                "ref": f"tmdb-movie-{tmdb_id}",
-                "kind": "movie",
-                "tmdb_id": tmdb_id,
-                "title": f"Northern Light {n}",
-                "year": 2027,
-                "poster_url": None,
-                "state": "coming",
-                "release_date": date,
-                "started": False,
-                "arrived_at": None,
-                "subtitle": None,
-            }
-        )
+    data["items"][:0] = [
+        {
+            "key": f"movie-{9900 + n}",
+            "ref": f"tmdb-movie-{9900 + n}",
+            "kind": "movie",
+            "tmdb_id": 9900 + n,
+            "title": f"Northern Light {n}",
+            "year": 2027,
+            "poster_url": None,
+            "state": "coming",
+            "release_date": date,
+            "started": False,
+            "arrived_at": None,
+            "subtitle": None,
+        }
+        for n, date in enumerate(_DATES)
+    ]
     route.fulfill(response=answer, body=json.dumps(data))
-
-
-# Where the count of what is on its way ends, and where the line's words are cut off.
-_COUNT = """() => {
-  const count = document.querySelector('.asked-row .asked-way__count');
-  const shown = count.closest('.asked-way').getBoundingClientRect();
-  const words = count.parentNode.getBoundingClientRect();
-  return { said: count.textContent, ends: count.getBoundingClientRect().right,
-    cut: Math.min(shown.right, words.right) };
-}"""
 
 
 # Each side of the 600px break: the cards are narrowest there, with a mouse.
 @pytest.mark.parametrize("width", [599, 600])
-def test_asked_coming_title_is_counted_whole_on_the_way_line_and_is_no_card(
+def test_asked_coming_title_is_a_card_that_says_its_day_whole(
     browser: Any, watch_app: WatchApp, width: int
 ) -> None:
     context = browser.new_context(viewport={"width": width, "height": 900})
@@ -69,13 +60,13 @@ def test_asked_coming_title_is_counted_whole_on_the_way_line_and_is_no_card(
         context.route("**/api/watch/asked", _coming)
         page = context.new_page()
         page.goto(f"{watch_app.url}/")
-        way = page.locator(".asked-row .asked-way")
-        way.wait_for()
-        assert page.locator('[data-asked-state="coming"]').count() == 0
-        count = page.evaluate(_COUNT)
-        number = int(count["said"].split()[0])
-        assert number >= len(_DATES), count
-        assert count["said"] == f"{number} on their way"
-        assert count["ends"] <= count["cut"] + 0.5, f"{count['said']!r} is cut off"
+        lines = page.locator(_LINES)
+        # A card the row has not been scrolled to is not laid out, and has no width to be cut at.
+        lines.nth(1).scroll_into_view_if_needed()
+        expect(lines).to_have_text(["Out 28 Dec", "Out 28 Sep 2027"])
+        page.wait_for_function(
+            "sel => [...document.querySelectorAll(sel)].every((e) => e.clientWidth > 0)", arg=_LINES
+        )
+        assert lines.evaluate_all("all => all.every((e) => e.scrollWidth <= e.clientWidth)")
     finally:
         context.close()

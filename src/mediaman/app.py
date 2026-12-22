@@ -289,7 +289,7 @@ def _wait_for_engine() -> None:
             return
 
 
-def _reconcile_delete_intents_in_background(started_before: str) -> None:
+def _reconcile_delete_intents_in_background(started_before: str, secret_key: str = "") -> None:
     """Close delete intents stranded by a crash, on a connection owned by this thread.
 
     Only intents started before *started_before* (this process's start) are
@@ -322,6 +322,7 @@ def _reconcile_delete_intents_in_background(started_before: str) -> None:
                 verify_gone=build_verify_gone(conn),
                 started_before=started_before,
                 delete_roots=delete_roots,
+                secret_key=secret_key,
             )
         finally:
             close_db()
@@ -352,6 +353,7 @@ def _run_startup_reconciliation(app: FastAPI) -> None:
     threading.Thread(
         target=_reconcile_delete_intents_in_background,
         args=(now_utc().isoformat(),),
+        kwargs={"secret_key": app.state.config.secret_key},
         name="delete-intent-reconcile",
         daemon=True,
     ).start()
@@ -703,6 +705,8 @@ def _register_routers(app: FastAPI) -> None:
     from mediaman.web.routes.dashboard import router as dashboard_router
     from mediaman.web.routes.download import router as download_router
     from mediaman.web.routes.downloads import router as downloads_router
+    from mediaman.web.routes.downloads_act import router as downloads_act_router
+    from mediaman.web.routes.downloads_room import router as downloads_room_router
     from mediaman.web.routes.downloads_strip import router as downloads_strip_router
     from mediaman.web.routes.force_password_change import router as force_pw_router
     from mediaman.web.routes.history import router as history_router
@@ -757,6 +761,8 @@ def _register_routers(app: FastAPI) -> None:
     app.include_router(activity_router)
     app.include_router(download_router)
     app.include_router(downloads_router)
+    app.include_router(downloads_act_router)
+    app.include_router(downloads_room_router)
     app.include_router(downloads_strip_router)
     app.include_router(history_router)
     app.include_router(keep_router)

@@ -26,6 +26,7 @@ _FIXED_PROFILE_FIELDS = frozenset({"id", "name", "kind"})
 # Wanting a show follows its new seasons, but never narrows 'future' (only seasons yet to air)
 # to 'all': an owner's choice of 'future' stands.
 _FOLLOW_NEW = "monitor_new = CASE WHEN monitor_new = 'none' THEN 'all' ELSE monitor_new END"
+_FOLLOW_AGAIN = f"UPDATE engine_series SET evicted_whole = 0, {_FOLLOW_NEW} WHERE id = ?"
 
 
 class _Profiles:
@@ -68,7 +69,7 @@ def _needs_file(
 ) -> bool:
     if file_row is None:
         return True
-    if unknown_quality_at_cutoff(file_row):
+    if file_row["upgrades_stopped"] or unknown_quality_at_cutoff(file_row):
         return False
     return below(file_row, profile)
 
@@ -171,8 +172,10 @@ def mark_evicted(
     now: str,
     *,
     audit_id: int | None = None,
+    files: Collection[int] | None = None,
 ) -> list[int]:
     """Record an eviction: set evicted_at, unmonitor and clear the file link, in one transaction.
+    Given *files*, only the links to those: a file that is still there stays on record.
 
     *kind* is ``"series"`` (with the *season* evicted) or ``"movie"``. Safe to call before
     the files are deleted from disk, so a crash between the two cannot trigger a re-download.
@@ -183,10 +186,11 @@ def mark_evicted(
         raise ValueError("evicting a series needs a season")
     with own_transaction(conn):
         if kind == "movie":
+            link, ids = _cleared_link(files)
             cur = conn.execute(
                 "UPDATE engine_movies SET evicted_at = ?, evicted_by_audit_id = ?, monitored = 0,"
-                " file_id = NULL WHERE id = ?",
-                (now, audit_id, title_id),
+                f" file_id = {link} WHERE id = ?",
+                (now, audit_id, *ids, title_id),
             )
             if cur.rowcount == 0:
                 raise LookupError(f"no movie {title_id}")
@@ -194,12 +198,25 @@ def mark_evicted(
         if conn.execute("SELECT 1 FROM engine_series WHERE id = ?", (title_id,)).fetchone() is None:
             raise LookupError(f"no series {title_id}")
         assert season is not None  # checked above
-        _evict_season(conn, title_id, season, now, audit_id)
+        _evict_season(conn, title_id, season, now, audit_id, files)
         return _season_grabs(conn, title_id, [season])
 
 
+def _cleared_link(files: Collection[int] | None) -> tuple[str, tuple[int, ...]]:
+    """The SQL for a ``file_id`` once its link is cleared, if to one of *files* (None: to any)."""
+    if files is None:
+        return "NULL", ()
+    marks = ", ".join("?" for _ in files)
+    return f"CASE WHEN file_id IN ({marks}) THEN NULL ELSE file_id END", tuple(files)
+
+
 def _evict_season(
-    conn: sqlite3.Connection, series_id: int, season: int, now: str, audit_id: int | None
+    conn: sqlite3.Connection,
+    series_id: int,
+    season: int,
+    now: str,
+    audit_id: int | None,
+    files: Collection[int] | None,
 ) -> None:
     conn.execute(
         "INSERT OR IGNORE INTO engine_seasons (series_id, season_number) VALUES (?, ?)",
@@ -212,11 +229,12 @@ def _evict_season(
     )
     # An unlisted episode keeps whether it was had or wanted, which asking again cannot learn
     # from the source. The season's eviction is what stops any search meanwhile.
+    link, ids = _cleared_link(files)
     conn.execute(
         "UPDATE engine_episodes SET monitored = CASE WHEN gone_from_source_at IS NOT NULL"
         " THEN monitored OR file_id IS NOT NULL ELSE 0 END,"
-        " file_id = NULL WHERE series_id = ? AND season_number = ?",
-        (series_id, season),
+        f" file_id = {link} WHERE series_id = ? AND season_number = ?",
+        (*ids, series_id, season),
     )
 
 
@@ -264,7 +282,12 @@ def _movie_grabs(conn: sqlite3.Connection, movie_id: int) -> list[int]:
 
 
 def evict_series(
-    conn: sqlite3.Connection, series_id: int, now: str, *, audit_id: int | None = None
+    conn: sqlite3.Connection,
+    series_id: int,
+    now: str,
+    *,
+    audit_id: int | None = None,
+    files: Collection[int] | None = None,
 ) -> list[int]:
     """Evict every season of a series, and every season the source adds later, in one
     transaction (see ``mark_evicted``). Returns the ids of the active grabs, for the caller to
@@ -277,12 +300,48 @@ def evict_series(
             raise LookupError(f"no series {series_id}")
         seasons = _seasons_of(conn, series_id)
         for season in seasons:
-            _evict_season(conn, series_id, season, now, audit_id)
+            _evict_season(conn, series_id, season, now, audit_id, files)
         conn.execute(
             "UPDATE engine_series SET monitor_new = 'none', evicted_whole = 1 WHERE id = ?",
             (series_id,),
         )
         return _season_grabs(conn, series_id, seasons)
+
+
+_MOVIE_FILES = (
+    "UPDATE engine_movie_files SET upgrades_stopped = ? WHERE id IN"
+    " (SELECT file_id FROM engine_movies WHERE id = ?)"
+)
+_EPISODE_FILES = (
+    "UPDATE engine_episode_files SET upgrades_stopped = ? WHERE id IN"
+    " (SELECT file_id FROM engine_episodes WHERE "
+)
+
+
+def stop_upgrades(conn: sqlite3.Connection, grab_id: int) -> None:
+    """A person stopped this download: nothing takes the place of the files it was to replace
+    by itself until they are wanted again. An episode whose file is another show's counts as
+    having none, so it is the episode that is no longer wanted."""
+    with own_transaction(conn):
+        items = conn.execute(
+            "SELECT episode_id, movie_id FROM engine_grab_items WHERE grab_id = ?", (grab_id,)
+        ).fetchall()
+        for item in items:
+            if item["movie_id"] is not None:
+                conn.execute(_MOVIE_FILES, (1, item["movie_id"]))
+            else:
+                conn.execute(_EPISODE_FILES + "id = ?)", (1, item["episode_id"]))
+                conn.execute(
+                    "UPDATE engine_episodes SET monitored = 0"
+                    f" WHERE id = ? AND file_id IN ({NOT_THERE_SQL})",
+                    (item["episode_id"],),
+                )
+
+
+def unfollow(conn: sqlite3.Connection, series_id: int) -> None:
+    """The seasons the source adds later are not wanted."""
+    with own_transaction(conn):
+        conn.execute("UPDATE engine_series SET monitor_new = 'none' WHERE id = ?", (series_id,))
 
 
 def file_vanished(conn: sqlite3.Connection, kind: str, file_id: int) -> int:
@@ -325,6 +384,7 @@ def redownload(
             if cur.rowcount == 0:
                 raise LookupError(f"no movie {title_id}")
             conn.execute(RESET_ATTEMPTS_SQL, ("movie", title_id, -1, now))
+            conn.execute(_MOVIE_FILES, (0, title_id))
             return
         assert season is not None  # checked above
         _redownload_season(conn, title_id, season, now)
@@ -345,6 +405,7 @@ def _redownload_season(conn: sqlite3.Connection, series_id: int, season: int, no
         (series_id, season),
     )
     conn.execute(RESET_ATTEMPTS_SQL, ("tv", series_id, season, now))
+    conn.execute(_EPISODE_FILES + "series_id = ? AND season_number = ?)", (0, series_id, season))
 
 
 def redownload_series(
@@ -371,10 +432,14 @@ def redownload_series(
             else:
                 _redownload_season(conn, series_id, season, now)
         if seasons is None:
-            conn.execute(
-                f"UPDATE engine_series SET evicted_whole = 0, {_FOLLOW_NEW} WHERE id = ?",
-                (series_id,),
-            )
+            conn.execute(_FOLLOW_AGAIN, (series_id,))
+
+
+def follow_later(conn: sqlite3.Connection, series_id: int) -> None:
+    """Want the seasons the source adds later, of a show evicted as a whole too: a person
+    asked for all of it."""
+    with own_transaction(conn):
+        conn.execute(_FOLLOW_AGAIN, (series_id,))
 
 
 def unmonitor(
@@ -442,12 +507,16 @@ def want(
                 ).fetchone()
             ):
                 raise LookupError(f"no movie {title_id}")
+            conn.execute(_MOVIE_FILES, (0, title_id))
             return
         if conn.execute("SELECT 1 FROM engine_series WHERE id = ?", (title_id,)).fetchone() is None:
             raise LookupError(f"no series {title_id}")
         if missing := set(seasons) - set(_seasons_of(conn, title_id)):
             raise LookupError(f"no season {sorted(missing)} of series {title_id}")
         for season in seasons:
+            conn.execute(
+                _EPISODE_FILES + "series_id = ? AND season_number = ?)", (0, title_id, season)
+            )
             cur = conn.execute(
                 "UPDATE engine_seasons SET monitored = 1"
                 " WHERE series_id = ? AND season_number = ? AND evicted_at IS NULL",
@@ -547,5 +616,6 @@ def set_episodes_wanted(
                 (series_id, season),
             )
         conn.execute(f"UPDATE engine_episodes SET monitored = 1 WHERE id IN ({marks})", chosen)
+        conn.executemany(_EPISODE_FILES + "id = ?)", [(0, episode) for episode in chosen])
         conn.execute("UPDATE engine_series SET monitored = 1 WHERE id = ?", (series_id,))
         return []

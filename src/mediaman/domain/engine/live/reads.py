@@ -57,6 +57,9 @@ _COUNTED = (
     "WHERE l.series_id = e.series_id AND l.season_number = e.season_number "
     "AND l.gone_from_source_at IS NULL))"
 )
+# An aired episode held for review with no file is not missing: nothing searches for it until
+# a person settles it, so it keeps no season from being finished.
+_NOT_HELD = f"NOT (e.numbering_review AND e.file_id IS NULL AND COALESCE({_AIRED}, 0))"
 # Of two episodes at one number, only the one the source lists is shown.
 _NOT_SHADOWED = (
     "(e.gone_from_source_at IS NULL OR NOT EXISTS (SELECT 1 FROM engine_episodes l"
@@ -155,11 +158,18 @@ def title_for(
     tvdb_id: int | None = None,
     path: str | None = None,
 ) -> Title | None:
-    """The tracked title whose folder holds *path* (the deepest one), else the one with the id."""
+    """The tracked title whose folder holds *path* (of several, the one with an id given, else
+    the deepest), else the one with the id."""
     if path is not None:
-        found = _by_path(conn, kind, posixpath.normpath(path))
-        if found is not None:
-            return found
+        held = _by_path(conn, kind, posixpath.normpath(path))
+        named = [
+            row
+            for row in held
+            if row["tmdb_id"] == tmdb_id
+            or (kind == "tv" and tvdb_id is not None and row["tvdb_id"] == tvdb_id)
+        ]
+        if held:
+            return _title(kind, (named or held)[0])
     for column, value in (("tmdb_id", tmdb_id), ("tvdb_id", tvdb_id)):
         if value is None or (column == "tvdb_id" and kind != "tv"):
             continue
@@ -169,8 +179,9 @@ def title_for(
     return None
 
 
-def _by_path(conn: sqlite3.Connection, kind: Kind, path: str) -> Title | None:
-    best: sqlite3.Row | None = None
+def _by_path(conn: sqlite3.Connection, kind: Kind, path: str) -> list[sqlite3.Row]:
+    """The titles whose folder holds *path*, deepest first."""
+    held: list[sqlite3.Row] = []
     for root in conn.execute("SELECT id, path FROM engine_root_folders").fetchall():
         prefix = root["path"].rstrip("/") + "/"
         if not path.startswith(prefix):
@@ -178,12 +189,10 @@ def _by_path(conn: sqlite3.Connection, kind: Kind, path: str) -> Title | None:
         parts = path[len(prefix) :].split("/")
         relatives = ["/".join(parts[:n]) for n in range(1, len(parts) + 1)]
         marks = ", ".join("?" for _ in relatives)
-        for row in _rows(
+        held += _rows(
             conn, kind, f"t.root_folder_id = ? AND t.path IN ({marks})", (root["id"], *relatives)
-        ):
-            if best is None or len(row["rel"]) > len(best["rel"]):
-                best = row
-    return None if best is None else _title(kind, best)
+        )
+    return sorted(held, key=lambda row: len(row["rel"]), reverse=True)
 
 
 # --- States ------------------------------------------------------------------
@@ -209,7 +218,8 @@ def states(
         for chunk in chunks(ids[kind]):
             marks = ", ".join("?" for _ in chunk)
             titles = conn.execute(
-                f"SELECT id, tmdb_id, monitored{', evicted_at, file_id' if kind == 'movie' else ''} "
+                "SELECT id, tmdb_id, year, monitored"
+                f"{', evicted_at, file_id' if kind == 'movie' else ''} "
                 f"FROM {_TABLE[kind]} WHERE tmdb_id IN ({marks})",
                 tuple(chunk),
             ).fetchall()
@@ -219,11 +229,12 @@ def states(
             for title_id, row in by_id.items():
                 key = TitleKey(kind, row["tmdb_id"])
                 if kind == "tv":
-                    found[key] = _show_state(
+                    shown = _show_state(
                         key, bool(row["monitored"]), seasons[title_id], grabs[title_id]
                     )
                 else:
-                    found[key] = _movie_state(key, row, grabs[title_id])
+                    shown = _movie_state(key, row, grabs[title_id])
+                found[key] = replace(shown, year=row["year"])
     return found
 
 
@@ -270,13 +281,16 @@ def _seasons_of(
             f"COALESCE(SUM(NOT e.monitored AND e.file_id IS NULL AND {_AIRED}), 0) AS stopped, "
             # Still to be had: missing now, or to air.
             "COALESCE(SUM(e.monitored AND e.file_id IS NULL), 0) AS to_come, "
-            f"MIN(CASE WHEN NOT {_AIRED} THEN substr(e.air_date_utc, 1, 10) END) AS next_airing "
+            f"MIN(CASE WHEN NOT {_AIRED} THEN substr(e.air_date_utc, 1, 10) END) AS next_airing, "
+            "(SELECT COUNT(*) FROM engine_episodes e WHERE e.series_id = s.series_id "
+            f"AND e.season_number = s.season_number AND {_COUNTED} AND e.monitored "
+            f"AND NOT ({_NOT_HELD})) AS held "
             "FROM engine_seasons s LEFT JOIN engine_episodes e "
             "ON e.series_id = s.series_id AND e.season_number = s.season_number "
-            f"AND {_COUNTED} "
+            f"AND {_COUNTED} AND {_NOT_HELD} "
             f"WHERE s.series_id IN ({marks}) GROUP BY s.series_id, s.season_number "
             "ORDER BY s.series_id, s.season_number",
-            (now, now, now, now, now, now, *chunk),
+            (now, now, now, now, now, now, now, now, now, *chunk),
         ).fetchall()
         for r in rows:
             wanted = bool(r["monitored"])
@@ -293,6 +307,7 @@ def _seasons_of(
                 stopped=stopped,
                 # Worked out, so that an episode a later refresh adds makes it active again.
                 active=wanted and not (stopped and not r["to_come"]),
+                held=r["held"] if wanted else 0,
             )
             out[r["series_id"]].append((state, r["wanted_aired"] if wanted else 0))
     return defaultdict(list, out)
@@ -326,7 +341,7 @@ def _show_state(
     grabs: list[tuple[str, int, int]],
 ) -> TitleState:
     shown = tuple(
-        s if monitored else replace(s, wanted=False, active=False, missing=0, stopped=0)
+        s if monitored else replace(s, wanted=False, active=False, missing=0, stopped=0, held=0)
         for s, _ in seasons
     )
     wanted_aired = sum(n for _, n in seasons) if monitored else 0

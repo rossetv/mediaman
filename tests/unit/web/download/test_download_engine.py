@@ -7,11 +7,13 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.domain.engine import current
-from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey, TitleStatus
+from mediaman.domain.engine import current, news_server
+from mediaman.domain.engine.api import EngineError, EpisodeRef, Release, TitleKey, TitleStatus
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.platform.crypto import generate_download_token
 from mediaman.platform.db import get_db
+from mediaman.shared.audit import log_audit
+from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.web.routes.download import confirm, reset_download_caches, reset_used_tokens
 from mediaman.web.routes.download import status as status_routes
 from mediaman.web.routes.download.confirm import router as confirm_router
@@ -169,15 +171,39 @@ def test_the_link_for_a_film_already_in_the_library_is_spent(app_factory, conn, 
     assert "already been used" in _post(app_factory, conn, token).json()["error"]
 
 
-def test_the_link_for_a_show_nothing_of_which_is_wanted_is_given_back(
+def test_the_link_for_a_show_nothing_of_which_is_wanted_wants_all_of_it(
     app_factory, conn, secret_key, fake
 ):
     fake.add_title(SHOW, frozenset({1}))
     fake.set_wanted(SHOW, False)
+    assert _post(app_factory, conn, _token(secret_key, "tv", SHOW.tmdb_id)).status_code == 200
+    assert [s.wanted for s in fake.states([SHOW])[SHOW].seasons] == [True, True]
+
+
+def test_the_link_for_a_show_an_admin_deleted_is_refused_and_given_back_and_owes_no_mail(
+    app_factory, conn, secret_key, fake
+):
+    fake.add_title(SHOW)
+    fake.forget_files(SHOW)
+    for season in (1, 2):
+        audit_id = log_audit(conn, "601", "deleted", "Deleted a season", actor="boss")
+        record_deleted_media(
+            conn,
+            audit_id,
+            media_type="tv_season",
+            tmdb_id=SHOW.tmdb_id,
+            tvdb_id=9701,
+            season_number=season,
+            title="Salt Road",
+        )
+    conn.commit()
     token = _token(secret_key, "tv", SHOW.tmdb_id)
     for _ in range(2):
         resp = _post(app_factory, conn, token)
-        assert (resp.status_code, resp.json()["download_state"]) == (409, "tracked")
+        assert resp.status_code == 403
+        assert "deleted by an admin" in resp.json()["error"]
+    assert _status(fake, SHOW) is TitleStatus.NOT_WANTED
+    assert conn.execute("SELECT COUNT(*) FROM download_notifications").fetchone()[0] == 0
 
 
 def test_a_used_link_whose_state_cannot_be_read_says_so(
@@ -272,6 +298,22 @@ def test_the_poll_shows_a_season_the_engine_holds_as_ready(db_path, secret_key, 
     assert data["state"] == "ready"
 
 
+@pytest.mark.parametrize(
+    ("outcome", "server_down", "told"),
+    [("client_busy", True, "news_server"), ("unnamed_packs", False, "unnamed_packs")],
+)
+def test_the_poll_says_what_became_of_the_last_search_as_the_downloads_list_does(
+    db_path, secret_key, fake, outcome, server_down, told
+):
+    client = _authed_client(db_path, secret_key)
+    fake.add_title(FILM)
+    fake.searched(FILM, outcome=outcome)
+    if server_down:
+        news_server.stalled(get_db(), now=NOW.isoformat())
+    data = client.get(f"/api/download/status?service=radarr&tmdb_id={FILM.tmdb_id}").json()
+    assert (data["state"], data["looking"], data["told"]) == ("searching", False, told)
+
+
 def test_the_poll_while_the_engine_starts_is_unknown(db_path, secret_key, monkeypatch):
     client = _authed_client(db_path, secret_key)
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
@@ -305,3 +347,34 @@ def test_the_poll_tells_a_film_held_for_room_as_the_downloads_list_does(
 
     assert (data["state"], data["state_label"], data.get("space")) == shown
     assert data["held_for_room"] is True
+
+
+def test_the_poll_says_how_much_of_a_held_film_came(db_path, secret_key, fake):
+    client = _authed_client(db_path, secret_key)
+    fake.add_title(FILM)
+    fake.offer(_film())
+    ref = fake.grab(_film())
+    fake.progress(ref, 1_000)
+    fake.hold(ref, "The download is password protected")
+
+    data = client.get(f"/api/download/status?service=radarr&tmdb_id={FILM.tmdb_id}").json()
+
+    assert (data["state"], data["progress"]) == ("needs_attention", 75)
+
+
+def test_the_poll_does_not_say_searching_while_the_list_cannot_be_built(
+    db_path, secret_key, fake, monkeypatch
+):
+    client = _authed_client(db_path, secret_key)
+    fake.add_title(FILM)
+    fake.offer(_film())
+    fake.progress(fake.grab(_film()), 1_000)
+
+    def fail() -> None:
+        raise EngineError("down")
+
+    monkeypatch.setattr(fake, "queue", fail)
+
+    data = client.get(f"/api/download/status?service=radarr&tmdb_id={FILM.tmdb_id}").json()
+
+    assert data["state"] == "unknown"

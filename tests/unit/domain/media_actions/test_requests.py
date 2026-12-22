@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
 
 import pytest
 
 from mediaman.domain.auth.password_hash import create_user
+from mediaman.domain.downloads.notifications import check_download_notifications
+from mediaman.domain.downloads.request_updates import send_request_updates
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     EngineUnavailable,
@@ -169,18 +172,81 @@ def test_with_no_tmdb_key_a_viewer_is_not_told_downloads_are_unavailable(
     assert "no TMDB key is saved (Settings > Integrations)" in admin.message
 
 
-def test_a_film_the_engine_already_wants_is_already_there(conn, users, fake):
+def _arrive(fake, key: TitleKey, *episodes: EpisodeRef) -> None:
+    release = Release(
+        key=key,
+        guid=f"g{key.tmdb_id}{episodes}",
+        indexer_id=1,
+        indexer="Indexer A",
+        name=f"Release.{key.tmdb_id}{episodes}",
+        quality="WEBDL-1080p",
+        size_bytes=1_000,
+        age_days=2,
+        episodes=episodes,
+    )
+    fake.offer(release)
+    fake.finish(fake.grab(release))
+
+
+def _to_be_mailed(conn) -> list[tuple[str, int | None]]:
+    rows = conn.execute("SELECT username, season_number FROM download_notifications ORDER BY id")
+    return [tuple(r) for r in rows]
+
+
+@pytest.mark.parametrize("kind", ["movie", "tv"])
+def test_a_second_person_asking_for_a_title_on_its_way_is_noted_and_mailed_too(
+    conn, users, fake, kind
+):
+    ask = _add if kind == "movie" else lambda conn, **kw: _show(conn, **kw)
+    ask(conn)
+    result = ask(conn, user="guest")
+    assert (result.outcome, result.ok, result.status) == ("already_there", True, 200)
+    # What the pages go by to say so, where an ask of their own says it is queued.
+    assert result.extra == {"joined": True}
+    assert _to_be_mailed(conn) == [("boss", None), ("guest", None)]
+    assert _asked_count(conn) == 2
+    assert len(asked.requests_of(conn, "guest")) == 1
+
+
+def test_a_film_in_the_library_is_already_added_and_nothing_is_to_be_mailed(conn, users, fake):
     fake.add_title(FILM)
-    result = _add(conn)
-    assert (result.outcome, result.status) == ("already_there", 409)
+    _arrive(fake, FILM)
+    marked: list[bool] = []
+    result = _add(conn, user="guest", mark=lambda: marked.append(True))
+    assert (result.outcome, result.status, marked) == ("already_there", 409, [True])
+    assert _to_be_mailed(conn) == []
 
 
-def test_a_film_evicted_is_wanted_again_when_a_person_asks(conn, users, fake):
+@pytest.mark.parametrize("user", ["boss", "guest"])
+def test_a_film_evicted_for_room_is_wanted_again_when_anyone_asks(conn, users, fake, user):
     fake.add_title(FILM)
     fake.forget_files(FILM)
-    assert _status(fake, FILM) is TitleStatus.NOT_WANTED
+    _evicted(conn, "evicted")
+    assert _add(conn, user=user).outcome == "added"
+    assert _status(fake, FILM) is TitleStatus.QUEUED
+
+
+@pytest.mark.parametrize("tracked", [True, False])
+def test_a_viewers_press_does_not_bring_back_a_film_an_admin_deleted(conn, users, fake, tracked):
+    if tracked:
+        fake.add_title(FILM)
+        fake.forget_files(FILM)
+    _evicted(conn, "deleted", actor="boss")
+    result = _add(conn, user="guest")
+    assert (result.ok, result.status) == (False, 403)
+    assert _status(fake, FILM) in (None, TitleStatus.NOT_WANTED)
+    assert _asked_count(conn) == 0
+
+
+def test_an_admins_press_brings_back_a_film_an_admin_deleted_for_everyone(conn, users, fake):
+    fake.add_title(FILM)
+    fake.forget_files(FILM)
+    _evicted(conn, "deleted", actor="boss")
     assert _add(conn).outcome == "added"
     assert _status(fake, FILM) is TitleStatus.QUEUED
+    # Stopped since: it is no longer the deletion that keeps it away.
+    fake.set_wanted(FILM, False)
+    assert _add(conn, user="guest").outcome == "added"
 
 
 def test_a_title_the_engine_cannot_look_up_is_not_found(conn, users, fake):
@@ -235,10 +301,106 @@ def test_an_admin_brings_back_a_season_an_admin_deleted(conn, users, fake):
     assert _wanted(fake) == {1, 2}
 
 
-def test_a_whole_show_the_engine_tracks_is_already_there(conn, users, fake):
+def test_asking_for_a_whole_show_with_only_a_season_wanted_gets_the_rest(conn, users, fake):
     fake.add_title(SHOW, frozenset({1}))
-    assert _show(conn).status == 409
+    result = _show(conn, user="guest")
+    assert (result.outcome, result.ok) == ("added", True)
+    assert _wanted(fake) == {1, 2, 3}
+    assert _to_be_mailed(conn) == [("guest", None)]
+
+
+def test_a_viewer_asking_for_a_whole_show_gets_all_but_what_an_admin_deleted(conn, users, fake):
+    fake.add_title(SHOW, frozenset({1}))
+    _deleted_by_hand(conn, 2)
+    result = _show(conn, user="guest")
+    assert result.outcome == "added"
+    assert "Season 2 was deleted by an admin" in result.message
+    assert _wanted(fake) == {1, 3}
+    again = _show(conn, user="boss")
+    assert again.outcome == "added"
+    assert _wanted(fake) == {1, 2, 3}
+
+
+def test_a_whole_show_of_which_only_deleted_seasons_are_missing_is_refused(conn, users, fake):
+    fake.add_title(SHOW, frozenset({1}))
+    _arrive(fake, SHOW, EpisodeRef(1, 1))
+    _deleted_by_hand(conn, 2)
+    _deleted_by_hand(conn, 3)
+    result = _show(conn, user="guest")
+    assert (result.ok, result.status) == (False, 403)
     assert _wanted(fake) == {1}
+
+
+@pytest.mark.parametrize("evicted", [False, True])
+def test_a_whole_show_with_a_season_kept_out_still_follows_the_later_ones(
+    conn, users, fake, evicted
+):
+    fake.add_title(SHOW, frozenset({1}))
+    if evicted:
+        fake.forget_files(SHOW)
+    _deleted_by_hand(conn, 2)
+    assert _show(conn, user="guest").ok
+    fake.add_episodes(SHOW.tmdb_id, 4, [PAST])
+    assert _wanted(fake) == {1, 3, 4}
+
+
+def test_a_second_asker_of_a_new_show_still_being_read_is_noted_and_mailed_too(
+    conn, users, fake, monkeypatch
+):
+    fake.know_show(602, "New Tides", tvdb_id=9702, seasons={})
+    fake.add_title(TitleKey("tv", 602))
+    # The other ask's add lands after this one has looked for the show.
+    monkeypatch.setattr(fake, "title_for", lambda *a, **k: None)
+    result = _add(conn, kind="tv", tmdb_id=602, title="New Tides", user="guest")
+    assert (result.outcome, result.ok) == ("already_there", True)
+    assert _to_be_mailed(conn) == [("guest", None)]
+    assert _asked_count(conn) == 1
+
+
+@pytest.mark.parametrize("kind", ["movie", "tv"])
+def test_a_new_titles_ask_is_on_record_while_the_title_is_read(
+    conn, users, fake, monkeypatch, kind
+):
+    add = fake.add_title
+    on_record = []
+
+    def reading(*args, **kwargs):
+        # What a restart now would leave.
+        on_record.append((_to_be_mailed(conn), _asked_count(conn)))
+        return add(*args, **kwargs)
+
+    monkeypatch.setattr(fake, "add_title", reading)
+    assert (_add(conn, user="guest") if kind == "movie" else _show(conn, user="guest")).ok
+    assert on_record == [([("guest", None)], 1)]
+    assert _to_be_mailed(conn) == [("guest", None)]
+    assert _asked_count(conn) == 1
+
+
+def test_a_new_titles_ask_that_fails_leaves_nothing_on_record(conn, users, fake, monkeypatch):
+    def down(*_a, **_k):
+        raise EngineUnavailable("TMDB did not answer")
+
+    monkeypatch.setattr(fake, "add_title", down)
+    assert not _add(conn, user="guest").ok
+    assert (_to_be_mailed(conn), _asked_count(conn)) == ([], 0)
+
+
+def test_an_eviction_after_an_admins_delete_failed_is_anyones_to_undo(conn, users, fake):
+    fake.add_title(FILM)
+    fake.forget_files(FILM)
+    conn.execute(
+        "INSERT INTO delete_intents (media_item_id, target_kind, target_id, started_at,"
+        " completed_at, last_error) VALUES ('10', 'engine', '10', 'then', 'then', 'disk busy')"
+    )
+    _evicted(conn, "deleted")
+    assert _add(conn, user="guest").outcome == "added"
+
+
+def test_a_whole_show_evicted_is_all_wanted_again(conn, users, fake):
+    fake.add_title(SHOW)
+    fake.forget_files(SHOW)
+    assert _show(conn).outcome == "added"
+    assert _wanted(fake) == {1, 2, 3}
 
 
 def _anime_tmdb(monkeypatch) -> None:
@@ -390,6 +552,7 @@ def test_an_add_is_on_the_audit_trail_with_who_asked_and_by_what_door(conn, user
 @pytest.mark.parametrize(("ask_held", "noted"), [(True, 1), (False, 0)])
 def test_a_held_title_is_the_askers_unless_the_caller_opts_out(conn, users, fake, ask_held, noted):
     fake.add_title(FILM)
+    _arrive(fake, FILM)
     assert _add(conn, ask_held=ask_held).status == 409
     assert _asked_count(conn) == noted
     assert conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0] == 0
@@ -419,8 +582,8 @@ def test_a_refused_season_ask_is_the_askers_only_when_it_is_already_there(
     assert _asked_count(conn) == noted
 
 
-def _evicted(conn, action: str) -> None:
-    audit_id = log_audit(conn, "10", action, "for:Quiet Engines")
+def _evicted(conn, action: str, actor: str | None = None) -> None:
+    audit_id = log_audit(conn, "10", action, "for:Quiet Engines", actor=actor)
     record_deleted_media(
         conn,
         audit_id,
@@ -492,7 +655,7 @@ def test_a_title_already_waiting_says_why_it_still_waits(conn, users, fake):
     fake.add_title(FILM)
     _drop_the_indexer(conn)
     result = _add(conn, user="guest")
-    assert (result.status, result.extra["setup"] in result.message) == (409, True)
+    assert (result.status, result.extra["setup"] in result.message) == (200, True)
 
 
 def test_a_bring_back_says_why_it_cannot_be_searched_for(conn, users, fake):
@@ -510,3 +673,170 @@ def test_a_missing_tmdb_key_does_not_hold_back_a_title_already_tracked(conn, use
     conn.commit()
     result = _again(conn, tmdb_id=FILM.tmdb_id)
     assert (result.ok, result.setup) == (True, None)
+
+
+# --- episodes that wait for a check ----------------------------------------------------------
+
+
+def _held_for_review(monkeypatch, fake, season: int) -> None:
+    """One wanted episode of the season waits for a check, as the engine would say."""
+    states = fake.states
+
+    def held(keys):
+        return {
+            key: replace(
+                state,
+                seasons=tuple(
+                    replace(s, held=1) if s.number == season else s for s in state.seasons
+                ),
+            )
+            for key, state in states(keys).items()
+        }
+
+    monkeypatch.setattr(fake, "states", held)
+
+
+@pytest.mark.parametrize("picks", [SeasonPicks(search_seasons=[1]), None])
+def test_asking_for_what_is_here_but_for_a_held_episode_says_so(
+    conn, users, fake, monkeypatch, picks
+):
+    fake.add_title(SHOW, frozenset({1}))
+    _arrive(fake, SHOW, EpisodeRef(1, 1))
+    if picks is None:
+        for season in (2, 3):
+            fake.add_title(SHOW, frozenset({season}))
+            _arrive(fake, SHOW, EpisodeRef(season, 1))
+    _held_for_review(monkeypatch, fake, 1)
+    message = _show(conn, picks, user="guest").message
+    assert "1 episode is still missing and waits for a check" in message
+    assert "already" not in message
+
+
+def test_a_fresh_copy_of_a_season_with_a_held_episode_says_so(conn, users, fake, monkeypatch):
+    fake.add_title(SHOW, frozenset({1}))
+    _arrive(fake, SHOW, EpisodeRef(1, 1))
+    _held_for_review(monkeypatch, fake, 1)
+    result = _again(conn, tvdb_id=9701, season_number=1)
+    assert "1 episode is still missing and waits for a check" in result.message
+
+
+# --- an ask a read did not see to its end ----------------------------------------------------
+
+
+@pytest.fixture
+def cut_short(conn, fake):
+    """Leave what a restart during the read of a new title leaves."""
+    kept = []
+
+    def cut(kind, tmdb_id, title, seasons, user="guest"):
+        read = svc.noted_while_read(conn, fake, kind, tmdb_id, title, "", user, seasons)
+        read.__enter__()
+        kept.append(((kind, tmdb_id), read))  # dropped, it would be closed as a finished read is
+        svc._reading.clear()  # a new process reads nothing
+
+    yield cut
+    for key, read in kept:
+        svc._reading.append(key)
+        read.__exit__(None, None, None)
+
+
+def _sync(conn):
+    check_download_notifications(conn, _KEY)
+
+
+def test_a_season_ask_cut_short_by_a_restart_is_carried_out_as_asked(conn, users, fake, cut_short):
+    cut_short("tv", SHOW.tmdb_id, "Salt Road", [2])
+    _sync(conn)
+    assert _wanted(fake) == {2}
+    assert _to_be_mailed(conn) == [("guest", 2)]
+    # Taken back, it stops what it brought and no more.
+    noted = conn.execute(
+        "SELECT started, started_seasons, asked_seasons FROM user_download_requests"
+    )
+    assert [tuple(r) for r in noted] == [(1, "[2]", "[2]")]
+    fake.set_wanted(SHOW, False)
+    _sync(conn)
+    assert _wanted(fake) == set()  # carried out once
+
+
+def test_a_whole_show_ask_a_restart_cut_short_mid_read_is_still_what_made_it_wanted(
+    conn, users, fake, cut_short
+):
+    cut_short("tv", SHOW.tmdb_id, "Salt Road", None)
+    fake.add_title(SHOW)  # the read had tracked it, wanted whole
+    _sync(conn)
+    noted = conn.execute(
+        "SELECT started, started_seasons, asked_seasons FROM user_download_requests"
+    )
+    assert [tuple(r) for r in noted] == [(1, None, "[-1]")]
+
+
+def test_a_press_after_a_restart_cut_an_ask_short_leaves_one_note(conn, users, fake, cut_short):
+    cut_short("tv", SHOW.tmdb_id, "Salt Road", [2])
+    assert _show(conn, SeasonPicks(search_seasons=[2]), user="guest").ok
+    assert _wanted(fake) == {2}
+    assert _to_be_mailed(conn) == [("guest", 2)]
+
+
+def test_a_cut_short_ask_waits_for_seasons_not_read_yet(conn, users, fake, cut_short):
+    fake.know_show(602, "New Tides", tvdb_id=9702, seasons={})
+    fake.add_title(TitleKey("tv", 602), frozenset())
+    cut_short_engine_title = fake.title_for
+    fake.title_for = lambda *a, **k: None  # noted before the show was tracked
+    cut_short("tv", 602, "New Tides", [1])
+    fake.title_for = cut_short_engine_title
+    _sync(conn)
+    fake.know_show(602, "New Tides", tvdb_id=9702, seasons={1: [PAST]})
+    _sync(conn)
+    assert {s.number for s in fake.states([TitleKey("tv", 602)])[TitleKey("tv", 602)].seasons} == {
+        1
+    }
+    assert fake.states([TitleKey("tv", 602)])[TitleKey("tv", 602)].seasons[0].wanted
+
+
+def test_a_viewers_cut_short_ask_brings_back_no_film_an_admin_deleted_since(
+    conn, users, fake, cut_short
+):
+    cut_short("movie", FILM.tmdb_id, "Paper Lanterns", None)
+    _evicted(conn, "deleted", actor="boss")
+    _sync(conn)
+    assert fake.states([FILM]) == {}
+    assert _to_be_mailed(conn) == []
+
+
+def test_a_second_asker_is_not_lost_when_the_first_asks_read_then_fails(
+    conn, users, fake, monkeypatch
+):
+    add = fake.add_title
+    second = []
+
+    def first_read(key, *args, **kwargs):
+        monkeypatch.setattr(fake, "add_title", add)
+        add(key, *args, **kwargs)  # the row is there while the title is read
+        second.append(_add(conn, user="guest"))
+        fake._titles.pop(key)
+        raise EngineUnavailable("TMDB did not answer")
+
+    monkeypatch.setattr(fake, "add_title", first_read)
+    assert not _add(conn).ok
+    assert second[0].ok
+    _sync(conn)
+    assert _status(fake, FILM) is TitleStatus.QUEUED
+    assert _to_be_mailed(conn) == [("guest", None)]
+
+
+def test_an_ask_cut_short_long_ago_is_not_tried_and_its_person_is_told(
+    conn, users, fake, cut_short, monkeypatch
+):
+    mailer = MagicMock()
+    monkeypatch.setattr("mediaman.domain.mail.provider.load_mailer", lambda _conn, _key: mailer)
+    cut_short("tv", SHOW.tmdb_id, "Salt Road", [2, 3])
+    conn.execute("UPDATE admin_users SET email = 'guest@example.com' WHERE username = 'guest'")
+    conn.execute("UPDATE download_notifications SET created_at = '2020-01-01T12:00:00+00:00'")
+    conn.commit()
+    _sync(conn)
+    assert _status(fake, SHOW) is None
+    send_request_updates(conn, _KEY, [], now=NOW.timestamp())
+    (mail,) = mailer.send.call_args_list
+    assert mail.kwargs["to"] == "guest@example.com"
+    assert mail.kwargs["subject"].startswith("Couldn't find") and "2" in mail.kwargs["subject"]

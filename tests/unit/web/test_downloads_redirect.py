@@ -8,7 +8,6 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -21,48 +20,11 @@ from mediaman.domain.downloads.strip import StripItem
 from mediaman.main import create_app
 from mediaman.platform.db import set_connection
 from mediaman.web.cookies import HOST_SESSION_COOKIE
+from tests.helpers.assets import loaded_files
 
 _TEMPLATES = Path(mediaman.__file__).parent / "web" / "templates"
 
-_STUCK = {
-    "id": "radarr:Stuck Movie#603",
-    "title": "Stuck Movie",
-    "media_type": "movie",
-    "kind": "movie",
-    "state": "searching",
-    "state_label": "Searching",
-    "progress": 0,
-    "abandon_visible": True,
-    "stuck_seasons": [],
-    "attention": "No release matched the quality profile",
-    "tmdb_id": 603,
-    "queued_since": "2020-02-02T10:00:00+00:00",
-}
-
-# A download nobody here asked for.
-_OTHERS = {
-    "id": "Other.Film.2021.1080p.WEB-DL-GRP",
-    "title": "Other Film",
-    "media_type": "movie",
-    "kind": "movie",
-    "state": "downloading",
-    "progress": 40,
-}
-
-
-def _payload(*_args, **_kwargs):
-    return {
-        "hero": None,
-        "queue": [dict(_STUCK), dict(_OTHERS)],
-        "upcoming": [],
-        "recent": [],
-        "subtitle": "1 in progress",
-        "unreachable": [],
-        "outage": "",
-    }
-
-
-# Stuck Movie, Ember Coast and Salt Road.
+# Three films, asked for by the person signed in.
 _ASKED = (603, 11, 13)
 
 
@@ -127,42 +89,18 @@ def test_the_viewer_guard_still_lets_a_viewer_reach_downloads(guarded_app, conn,
     assert reached == [("GET", path, "viewer")]
 
 
-def test_a_viewer_is_told_nothing_an_admin_alone_uses_by_the_downloads_api(signed_in):
-    with patch("mediaman.web.routes.downloads.build_downloads_response", side_effect=_payload):
-        page = signed_in("viewer").get("/api/downloads").json()
-
-    item = page["queue"][0]
-    assert item["title"] == "Stuck Movie"
-    assert not item.get("attention") and not item.get("attention_hint")
-    assert not item.get("abandon_visible")
-    # nor anybody else's download
-    assert "Other Film" not in str(page)
-
-
-def test_an_admin_is_told_what_to_act_on_by_the_downloads_api(signed_in):
-    with patch("mediaman.web.routes.downloads.build_downloads_response", side_effect=_payload):
-        item = signed_in("admin").get("/api/downloads").json()["queue"][0]
-
-    assert item["abandon_visible"]
-    assert item["attention"]
-
-
+@pytest.mark.parametrize("path", ["/", "/pair", "/no/such/page"])
 @pytest.mark.parametrize("role", ["admin", "viewer"])
-def test_watch_carries_the_abandon_dialog_and_its_script_for_an_admin_alone(signed_in, role):
-    html = signed_in(role).get("/").text
-
-    assert ('id="abandon-modal"' in html) is (role == "admin")
-    assert ("/static/js/dl-abandon.js" in html) is (role == "admin")
-
-
-@pytest.mark.parametrize("path", ["/pair", "/no/such/page"])
-@pytest.mark.parametrize("role", ["admin", "viewer"])
-def test_the_abandon_dialog_and_its_script_come_with_the_panel_on_every_page(signed_in, role, path):
+def test_the_download_chip_and_what_it_opens_come_with_every_signed_in_page(signed_in, role, path):
     html = signed_in(role).get(path, headers={"Accept": "text/html"}).text
 
-    assert 'id="dl-pop"' in html
-    assert ('id="abandon-modal"' in html) is (role == "admin")
-    assert ("/static/js/dl-abandon.js" in html) is (role == "admin")
+    chip = re.search(r'<button[^>]*class="dl-chip"[^>]*>', html).group(0)
+    # The panel is titled by role before its first answer is in.
+    assert ("data-admin" in chip) is (role == "admin")
+    files = loaded_files(html)
+    wanted = ("core/later", "core/reauth", "downloads/say", "downloads/panel", "downloads/chip")
+    assert all(files.count(f"js/{name}.js") == 1 for name in wanted), files
+    assert "css/_dl_panel.css" in files
 
 
 def test_an_admins_watch_page_keeps_each_id_once(signed_in):

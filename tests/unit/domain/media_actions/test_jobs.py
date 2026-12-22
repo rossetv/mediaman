@@ -9,7 +9,7 @@ from unittest.mock import patch
 import pytest
 
 from mediaman.domain.downloads import queue as dl_queue
-from mediaman.domain.downloads import requested
+from mediaman.domain.downloads import requested, titles
 from mediaman.domain.downloads.queue import VIEWER_OUTAGE
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineError, QueueStatus, Release, TitleKey
@@ -243,11 +243,11 @@ def test_a_cancel_runs_its_before_step_only_once_every_check_has_passed(conn, pe
 
 def test_a_cancel_drops_the_held_queue_so_the_next_page_read_builds_it_again(conn, people, engine):
     ref = _ref(conn)
-    before = jobs.built_generation()
+    before = titles.built_generation()
 
     jobs.cancel(conn, KEY, ref, user="root", role="admin", via="x")
 
-    assert jobs.built_generation() > before
+    assert titles.built_generation() > before
 
 
 def test_a_retry_fetches_another_copy_of_a_held_download_and_resumes_a_paused_one(
@@ -256,11 +256,11 @@ def test_a_retry_fetches_another_copy_of_a_held_download_and_resumes_a_paused_on
     ref = _download(engine)
     job = _ref(conn)
     engine.pause(ref)
-    before = jobs.built_generation()
+    before = titles.built_generation()
 
     done = jobs.retry(conn, job, user="root", role="admin", via="x", secret_key=KEY)
 
-    assert done == {"action": "resumed"} and jobs.built_generation() > before
+    assert done == {"action": "resumed"} and titles.built_generation() > before
     engine.hold(ref, "broken")
     job = _ref(conn)
     assert jobs.retry(conn, job, user="root", role="admin", via="x", secret_key=KEY) == {

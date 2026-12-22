@@ -3901,7 +3901,7 @@
         tookSeasons(c, ticked, each, comesBack(d) ? queuedAgain(title, d) : r.message || title + ' is queued.', true, false, comesBack(d));
       } else {
         if (comesBack(d)) core.toastQueuedAgain(title, d.download && d.download.mail);
-        else core.toast(title + ' is queued.', { variant: 'success' });
+        else core.toast(core.takenLine(r, title, d.download.mail), { variant: 'success' });
         (d.seasons || []).forEach(function (s) { if (ticked.indexOf(s.number) >= 0) takenSeason(s); });
       }
       redrawActions(ref);
@@ -4211,7 +4211,7 @@
         k.sizeDone = r.size_done || '';
         k.sizeTotal = r.size_total || '';
         k.eta = r.eta || '';
-      } else if (r.state === 'queued' || r.state === 'paused' || r.state === 'searching') {
+      } else if (['queued', 'paused', 'searching', 'stuck', 'given_up', 'coming'].indexOf(r.state) >= 0) {
         k.state = 'queued';
         k.pct = null;
       } else if (r.state === 'needs_attention') {

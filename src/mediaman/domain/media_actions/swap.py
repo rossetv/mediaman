@@ -34,6 +34,7 @@ from plexapi.exceptions import NotFound
 from mediaman.domain.downloads import requested
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
+    STOPPED,
     UNWANTED,
     AlreadyImporting,
     DailyLimitUsed,
@@ -52,6 +53,7 @@ from mediaman.domain.engine.api import (
     ReleaseGone,
     TitleIds,
     TitleKey,
+    TooManyGone,
     UnknownDownload,
     UnknownTitle,
 )
@@ -366,6 +368,26 @@ def _stop(conn: sqlite3.Connection, swap: Swap, drop: Callable[[Swap], None]) ->
     return swap if _ahead(swap, others) is not None else None
 
 
+def lift_stop(engine: Engine, key: TitleKey, episode: EpisodeRef | None) -> None:
+    """Another copy is a new ask: the film, or the episodes of *episode*'s file, is wanted
+    again and nothing a Stop refused of it stays refused. Searches nothing: the swap does."""
+    try:
+        if episode is None:
+            found = engine.states([key]).get(key)
+            # What was deleted to free space is not brought back by this.
+            if found is None or not found.evicted:
+                engine.set_wanted(key, True, search=False)
+            return
+        held = next(
+            (f.episodes for f in engine.files_of(key, episode.season) if episode in f.episodes),
+            (episode,),
+        )
+        engine.set_episodes_wanted(key, frozenset(held), True, search=False)
+    except (EngineError, ValueError):
+        # The swap goes on, and says what it cannot do.
+        logger.warning("swap: %s could not be wanted again", key, exc_info=True)
+
+
 def press(conn: sqlite3.Connection, asked: Pressed) -> tuple[Swap, bool]:
     """Start the swap the press asks for: the swap to tell of then, and whether it was started.
     None is started once the file has had the most replacements, nor while a swap of the film,
@@ -531,16 +553,20 @@ def _note_grab(conn: sqlite3.Connection, swap: Swap, guid: str) -> None:
         row = None
     if row and row["tmdb_id"]:
         kind = "movie" if swap.service == "radarr" else "tv"
-        requested.record(conn, swap.username, kind, row["tmdb_id"], now_utc())
+        # A copy of a file asks for no season of a show.
+        requested.record(
+            conn, swap.username, kind, row["tmdb_id"], now_utc(), asked_for=frozenset()
+        )
     without = " without Dolby Vision" if swap.dolby_vision else ""
+    by = f" by {swap.username}" if swap.username else ""  # none once the account is deleted
     with conn:
         log_audit(
             conn,
             swap.media_id,
             "downloaded",
-            f"Asked for a copy of '{swap.name}'{without} by {swap.username}"
+            f"Asked for a copy of '{swap.name}'{without}{by}"
             f" [rk:{swap.rating_key}] [dv-copy g:{_mark(guid)}]",
-            actor=swap.username,
+            actor=swap.username or None,
         )
 
 
@@ -761,6 +787,7 @@ NOT_READY = (
 )
 _NO_SEARCH = "mediaman couldn’t search for a copy just now."
 _LIMIT_USED = "Every indexer has used up its daily limit."
+_COPIES_GONE = "Several copies were tried and couldn’t be fetched."
 _STOPPED = "The download was stopped."
 _ENDS = (EventKind.IMPORTED, EventKind.FAILED, EventKind.CANCELLED)
 _NOT_ALNUM = re.compile(r"[^a-z0-9]+")
@@ -990,9 +1017,9 @@ def _look_engine(
             continue
         except Evicted:
             return _close(conn, swap, "not_in_arr", _REMOVED)
-        except EngineError:
+        except EngineError as exc:
             logger.warning("swap: the grab could not be sent", exc_info=True)
-            return _retry(conn, swap, _NO_SEARCH)
+            return _retry(conn, swap, _COPIES_GONE if isinstance(exc, TooManyGone) else _NO_SEARCH)
         _note_grab(conn, swap, release.guid)
         return _save(
             conn,
@@ -1111,7 +1138,11 @@ def _follow_engine(
                 if taken is not None:
                     swap = taken
                     continue
-            if end is not None and end.kind is EventKind.CANCELLED and end.reason == UNWANTED:
+            if (
+                end is not None
+                and end.kind is EventKind.CANCELLED
+                and end.reason in (UNWANTED, STOPPED)
+            ):
                 return _close_stopped(conn, swap)
             if end is not None or item is None:
                 said = _STOPPED if end is not None and end.kind is EventKind.CANCELLED else None

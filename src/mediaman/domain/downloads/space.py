@@ -20,11 +20,12 @@ from mediaman.domain.downloads.format._parsing import normalise_for_match
 from mediaman.domain.downloads.format._types import DownloadItem
 from mediaman.domain.engine.api import NO_ROOM, Engine, EngineError, TitleKey
 from mediaman.domain.eviction.config import EvictionConfig, read_eviction_config
-from mediaman.domain.eviction.disks import LibraryDisk, disk_name, library_disks
+from mediaman.domain.eviction.disks import LibraryDisk, disk_name, known_disks, library_disks
 from mediaman.domain.eviction.incoming import _by_path, notice_key, room_is_made_on
-from mediaman.domain.eviction.line import GB
+from mediaman.domain.eviction.line import GB, limit_stopped
 from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.format import format_bytes
+from mediaman.shared.time import now_utc
 
 WAITING = "waiting"
 MAKING_ROOM = "making_room"
@@ -37,6 +38,25 @@ _ON_ITS_WAY = frozenset({"downloading", "queued", "almost_ready"})
 #: What is said of a download held for want of room that nothing makes room for.
 NO_ROOM_WORDS = "There’s no room on the disk for it"
 IMPORTS_ITSELF = "It’s added by itself once there is room"
+#: Where an admin puts right a library's folder, undoes a keep, and allows more or has a disk
+#: checked again.
+_LIBRARIES = "/settings#setg-libraries"
+_KEPT = "/?all=library&type=kept"
+_STORAGE = "/storage"
+
+
+class DiskLine(NamedTuple):
+    """A line of Activity about eviction on a disk."""
+
+    #: The download it is about, as its notice keys it.
+    key: str | None
+    line: str
+    why: str
+    needs_you: bool
+    #: Where an admin puts it right, or "".
+    to: str = ""
+    #: The words of the way to the titles the line only counts, or "".
+    see_all: str = ""
 
 
 class _Notice(NamedTuple):
@@ -78,15 +98,36 @@ def _listed(
     ]
 
 
+def limit_goes_on(need: int | None, next_bytes: int | None, daily_limit_gb: int) -> bool:
+    """Whether what today's limit holds back goes on by itself: a whole day's limit is enough,
+    for what is needed and for the next title to go."""
+    return max(need or 0, next_bytes or 0) <= daily_limit_gb * GB
+
+
+def disk_state(notice: str | None, *, trusted: bool, limit_reached: bool) -> str:
+    """What holds eviction on a disk, told the same by the Storage tab and Activity: untrusted,
+    else the kind of the disk's *notice* (stopped, waiting, making_room or limit), else limit
+    where today's is used up, else ok. A wait stays one then: allowing more would not end it."""
+    if not trusted or notice == "untrusted":
+        return "untrusted"
+    if notice in ("stopped", WAITING, MAKING_ROOM, "limit"):
+        return notice
+    return "limit" if limit_reached else "ok"
+
+
 class Space:
     """The one rule of who waits for room, for one build of a page: what it takes to tell is
     read at most once, and only when a download asks for it."""
 
-    def __init__(self, conn: sqlite3.Connection, engine: Engine, *, hints: bool = False) -> None:
+    def __init__(
+        self, conn: sqlite3.Connection, engine: Engine, *, hints: bool = False, stored: bool = False
+    ) -> None:
         self._conn = conn
         self._engine = engine
         # Whether anyone is shown how much room on which disk.
         self._hints = hints
+        # Whether the disks are taken as the evictor last read them: a poll must not read one.
+        self._stored = stored
 
     @cached_property
     def _notices(self) -> list[_Notice]:
@@ -104,7 +145,7 @@ class Space:
 
     @cached_property
     def _disks(self) -> list[LibraryDisk]:
-        return library_disks(self._conn)
+        return known_disks(self._conn) if self._stored else library_disks(self._conn)
 
     @cached_property
     def _config(self) -> EvictionConfig:
@@ -135,8 +176,9 @@ class Space:
         for the next title to go. A notice that waits is one the evictor cannot cover."""
         if notice.kind == MAKING_ROOM:
             return True
-        most = max(notice.need or 0, notice.next_bytes or 0)
-        return notice.kind == "limit" and most <= self._config.daily_limit_gb * GB
+        return notice.kind == "limit" and limit_goes_on(
+            notice.need, notice.next_bytes, self._config.daily_limit_gb
+        )
 
     def _notice_for(self, key: TitleKey | None, title: str) -> _Notice | None:
         """The notice of the title; of several, one that has no room coming."""
@@ -159,6 +201,25 @@ class Space:
             and disk.disk_key not in self._stopped
             and room_is_made_on(folder, self._disks)
         )
+
+    def room(self, key: TitleKey, title: str, ref: str) -> dict[str, object]:
+        """What the download or search *ref* of the title *key* needs of which disk, as far as
+        the evictor's notice tells: the disk's name, the bytes it needs and, while room is made
+        for it, those still to go; each None when not known."""
+        notice = self._notice_for(key, title)
+        disk = notice.disk if notice else None
+        if disk is None and (folder := self._folders.get(ref)):
+            found = _by_path(folder, self._disks)
+            disk = found.disk_key if found else None
+        need = notice.need if notice else None
+        making = notice is not None and notice.kind == MAKING_ROOM
+        return {
+            "disk": disk_name(disk, self._disks) if disk else None,
+            "need": need,
+            "togo": need if making else None,
+            "share": None,
+            "said": None,
+        }
 
     def waits(self, key: TitleKey, title: str, ref: str) -> bool:
         """Whether the download *ref*, held for want of room, waits for room that is on its way."""
@@ -192,6 +253,85 @@ class Space:
         item["attention"] = ""
         item["attention_hint"] = self._hint(notice) if notice and self._hints else ""
         item["stopped"] = ""
+
+    def disk_lines(self) -> list[DiskLine]:
+        """What eviction is at on each disk, for Activity."""
+        if not self._room_is_made:
+            return []
+        rows = self._conn.execute(
+            "SELECT disk_key, kind, need_bytes, for_title, for_key, next_bytes, held"
+            " FROM eviction_notices ORDER BY disk_key"
+        ).fetchall()
+        disks = {d.disk_key: d for d in self._disks}
+        said: list[DiskLine] = []
+        noticed = set()
+        for disk_key, kind, need, title, key, next_bytes, held in rows:
+            if kind == "cannot_tell":
+                said += self._cannot_tell(held)
+                continue
+            disk = disks.get(disk_key)
+            # The Storage tab shows nothing of a disk that is no longer the library's.
+            if disks and disk is None:
+                continue
+            noticed.add(disk_key)
+            state = disk_state(kind, trusted=disk is None or disk.trusted, limit_reached=False)
+            notice = _Notice(disk_key, state, need, title or "", key, next_bytes=next_bytes)
+            said.append(self._disk_line(notice))
+        for disk in disks.values():
+            if disk.disk_key in noticed or not disk.trusted:
+                continue
+            if limit_stopped(self._conn, disk.disk_key, self._config, now_utc()):
+                said.append(self._disk_line(_Notice(disk.disk_key, "limit", None, "", None)))
+        return said
+
+    def _disk_line(self, notice: _Notice) -> DiskLine:
+        """The line of the disk in the state *notice* carries as its kind."""
+        key, title = notice.key, notice.title
+        if notice.kind == MAKING_ROOM:
+            line = f"Making room for {title}" if title else "Making room on a disk"
+            return DiskLine(key, line, "Evicting titles to free space", False)
+        if notice.kind == WAITING:
+            line = f"{title} is waiting for space" if title else "A disk is short of space"
+            why = "Undo a keep under Kept, or delete a title in your library"
+            return DiskLine(key, line, why, True, _KEPT)
+        if notice.kind == "limit":
+            line = (
+                f"{title} is held by today’s eviction limit"
+                if title
+                else "Today’s eviction limit is reached"
+            )
+            if self._coming(notice):
+                return DiskLine(key, line, "It goes on by itself tomorrow", False)
+            return DiskLine(key, line, "Allow more on the Storage tab", True, _STORAGE)
+        why = (
+            "Check the disk again on the Storage tab"
+            if notice.kind == "stopped"
+            else "mediaman can’t trust a disk: see the Storage tab"
+        )
+        line = f"Eviction has stopped on {disk_name(notice.disk, self._disks)}"
+        return DiskLine(None, line, why, True, _STORAGE)
+
+    def _cannot_tell(self, held: str | None) -> list[DiskLine]:
+        """Downloads that cannot be told for one reason share a line. Each goes ahead all the
+        same, and one that runs out of room says so itself."""
+        alike: dict[tuple[str, bool], list[str]] = {}
+        for one in json.loads(held or "[]"):
+            alike.setdefault((one["reason"], one["admin_fixes"]), []).append(one["title"])
+        said = []
+        for (why, fixes), titles in alike.items():
+            more = len(titles) - 1
+            what = f"{titles[0]} and {more} more fit" if more else f"{titles[0]} fits"
+            said.append(
+                DiskLine(
+                    None,
+                    f"mediaman can’t tell if {what}",
+                    why,
+                    fixes,
+                    _LIBRARIES if fixes else "",
+                    f"See all {len(titles)}" if more else "",
+                )
+            )
+        return said
 
     def _to_do(self, notice: _Notice | None) -> str:
         """What an admin can do about a download held for room that none is coming for."""

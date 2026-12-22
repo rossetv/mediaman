@@ -2116,6 +2116,7 @@ def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) ->
     """Put the app in state *name*, from nothing."""
     from mediaman.domain.engine import current
     from mediaman.domain.engine.fake import FakeEngine
+    from mediaman.domain.eviction.disks import library_disks, remember_disks
 
     if name not in _ADDS:
         raise ValueError(f"no state {name!r}; there are {', '.join(STATES)}")
@@ -2164,6 +2165,8 @@ def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) ->
         states_setup.STATES[name](conn, secret_key)
     if name in ("ai_anthropic", *TASTE):
         _ai_anthropic(conn, secret_key)
+    # What the evictor's pass keeps of the disks, for Activity to read.
+    remember_disks(conn, library_disks(conn))
     conn.commit()
 
 

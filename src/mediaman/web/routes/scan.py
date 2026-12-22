@@ -112,7 +112,7 @@ def trigger_scan(
             thread_conn = open_thread_connection(db_path)
             from mediaman.domain.library.scanner.runner import run_scan_from_db, scan_end
 
-            reconcile_before_scan(thread_conn)
+            reconcile_before_scan(thread_conn, secret_key)
             summary = run_scan_from_db(thread_conn, secret_key)
             finish_scan_run(thread_conn, run_id, *scan_end(summary))
         except Exception as exc:  # rationale: background job runner; a single bad scan must not leak a stuck "running" lease.

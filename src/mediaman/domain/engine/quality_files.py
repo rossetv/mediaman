@@ -295,7 +295,7 @@ def _stock(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 
 
 # The episodes ``store.episodes_for_review`` lists.
-_IN_DOUBT = "numbering_review = 1 AND (file_id IS NOT NULL OR monitored = 1)"
+_IN_DOUBT = f"{store.IN_DOUBT} AND (file_id IS NOT NULL OR monitored = 1)"
 
 
 def episodes_to_check(conn: sqlite3.Connection) -> int:

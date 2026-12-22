@@ -96,7 +96,31 @@ def test_a_refused_delete_puts_the_card_and_its_menu_back() -> None:
     out = _run("deleteRefused")
     assert (out["busy"], out["label"], out["held"], out["focus"]) == (False, "Movie", None, True)
     assert out["keys"] == ["id:m1", "id:m2", "show:77", "id:m3"]
-    assert out["errors"] == ["Couldn’t delete Copperline. This item is kept"]
+    assert out["errors"] == ["Copperline: This item is kept"]
+
+
+def test_a_title_already_deleted_leaves_as_a_deleted_one_does_and_is_no_error() -> None:
+    out = _run("deleteOfOneAlreadyDeleted")
+    assert out["said"] == ["Copperline was already deleted."]
+    assert (out["errors"], out["keys"]) == ([], ["id:m2", "show:77", "id:m3"])
+
+
+def test_a_title_being_deleted_is_said_to_be_and_is_no_error() -> None:
+    out = _run("deleteOfOneBeingDeleted")
+    assert out["said"] == ["Copperline is being deleted."]
+    assert (out["errors"], out["busy"], out["keys"][0]) == ([], False, "id:m1")
+
+
+def test_a_delete_that_left_a_late_file_says_the_server_s_words_alone() -> None:
+    (said,) = _run("deleteThatLeftAFileThatCame")["said"]
+    assert said.endswith("1 file that came meanwhile stays: late.mkv")
+
+
+def test_a_delete_cut_short_says_what_went_and_stays_and_keeps_the_card() -> None:
+    out = _run("deleteCutShort")
+    (said,) = out["errors"]
+    assert said.startswith("Copperline: 1 of 2 files were deleted")
+    assert (out["said"], out["busy"], out["keys"][0]) == ([said], False, "id:m1")
 
 
 def test_cancelling_the_confirm_deletes_nothing() -> None:
@@ -123,8 +147,10 @@ def test_a_delete_that_wants_the_password_asks_for_it_and_goes_through() -> None
 
 
 def test_the_admin_s_watch_scripts_bring_the_password_prompt_before_the_delete_that_asks() -> None:
-    files = list(BUNDLES["watch-admin.js"])
-    assert files.index("js/core/reauth.js") < files.index("js/watch/admin.js")
+    # Every signed-in page loads one of these two before its own scripts.
+    for shell in ("app.js", "app-cast.js"):
+        files = [*BUNDLES[shell], *BUNDLES["watch-admin.js"]]
+        assert files.index("js/core/reauth.js") < files.index("js/watch/admin.js")
 
 
 def test_backing_out_of_the_password_deletes_nothing_and_says_nothing_is_wrong() -> None:

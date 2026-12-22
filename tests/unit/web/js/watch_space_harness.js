@@ -102,7 +102,7 @@ class Server {
     this.stats = stats();
     this.recl = reclaimable();
     this.evicted = evicted();
-    this.downloads = { hero: null, queue: [] };
+    this.downloads = { items: [] };
     this.coming = []; // the evicted films and seasons on their way back, as /api/watch/again says them
     this.calls = [];
     this.fail = {}; // url part: { status, error }
@@ -141,7 +141,10 @@ class Server {
     if (method === 'GET') return Promise.resolve(JSON.parse(JSON.stringify(this.answer(url))));
     if (/^\/api\/media\/.+\/delete$/.test(url)) {
       const refusal = this.deletes.shift();
-      return refusal ? Promise.reject(Object.assign(new Error('refused'), { name: 'APIError', data: {}, ...refusal })) : Promise.resolve({ ok: true });
+      // The server lists a title no longer once it is gone.
+      if (refusal && refusal.unlisted) Object.keys(this.heavy).forEach((k) => { this.heavy[k] = this.heavy[k].slice(1); });
+      if (refusal && !refusal.ok) return Promise.reject(Object.assign(new Error('refused'), { name: 'APIError', data: {}, ...refusal }));
+      return Promise.resolve(refusal || { ok: true });
     }
     const kept = /^\/api\/media\/(.+)\/(keep|unprotect)$/.exec(url);
     if (kept) this.keepOn(kept[1], kept[2] === 'keep');
@@ -518,6 +521,29 @@ const scenarios = {
     return { none: await waiting([]), one: await waiting(['Brightwater · Season 2']),
       many: await waiting(['A', 'B', 'C', 'D']) };
   },
+  // A limit a new day covers, and one it does not.
+  async limitWords() {
+    const said = async (goesOn, left, need = 60) => {
+      const p = await page((s) => {
+        s.stats.notices = [{ kind: 'limit', tabs: ['storage'], disk: '/media/tv', title: 'The Hollow Archive', need_bytes: need * GB, allow_bytes: 250 * GB, allow_gb: 250, goes_on: goesOn, left_bytes: left * GB }];
+      });
+      await p.open();
+      return p.notices('storage')[0];
+    };
+    return { on: await said(true, 12), held: await said(false, 12, 262), spent: await said(true, 0), short: await said(true, 12, 5) };
+  },
+
+  // A download waiting on a disk that today's limit also holds, so nothing there counts as
+  // reclaimable for now.
+  async waitingWhileHeld() {
+    const p = await page((s) => {
+      Object.assign(s.stats.storage.disks[1], { held_by: 'limit', reclaimable_bytes: 0 });
+      s.stats.notices = [{ kind: 'waiting', tabs: ['storage'], disk: s.stats.storage.disks[1].key, name: 'TV & Anime', title: 'The Hollow Archive', need_bytes: 33 * GB }];
+    });
+    await p.open();
+    return p.notices('storage')[0];
+  },
+
   async allow() {
     const p = await page((s) => {
       s.stats.notices = [{ kind: 'limit', tabs: ['storage'], disk: '/media/tv', title: 'The Hollow Archive', need_bytes: 262 * GB, allow_bytes: 250 * GB, allow_gb: 250 }];
@@ -586,11 +612,11 @@ const scenarios = {
     // The server drops the row once it is asked for again; it stays while it comes back.
     p.server.evicted.groups.shift();
     p.server.coming = [{ tmdb_id: 6014, tvdb_id: null, season: null, step: 'queued', pct: null }];
-    p.server.downloads = { hero: { title: 'Windward', media_type: 'movie', tmdb_id: 6014, state: 'downloading', progress: 40, title_ref: 'tmdb-movie-6014' }, queue: [] };
+    p.server.downloads = { items: [{ key: 'movie-6014', kind: 'film', title: 'Windward', state: 'downloading', percent: 40 }] };
     await p.run(2000);
     steps.push(button().textContent);
     // The download gone without the title being back is not Ready.
-    p.server.downloads = { hero: null, queue: [] };
+    p.server.downloads = { items: [] };
     await p.run(2000);
     steps.push(button().textContent);
     p.server.coming = [];
@@ -742,6 +768,7 @@ async function deleting({ replies, answer, items, reauth = 'ok', kind = 'movie' 
   await p.open();
   await p.click(p.one('.space-cat[data-k="' + kind + '"]'));
   await settled(p);
+  p.one('.space-heavy__del').focus(); // as the dialog gives it back in a browser
   await p.click(p.one('.space-heavy__del'));
   await settled(p);
   await settled(p);
@@ -749,7 +776,13 @@ async function deleting({ replies, answer, items, reauth = 'ok', kind = 'movie' 
   return {
     posts: p.posts().filter((c) => c[1].endsWith('/delete')), prompts, asked: p.asked.map((a) => [a.title, a.body, a.confirmLabel, a.confirmVariant]),
     toasts: p.toasts.map((t) => t.message), rows: rows(), dimmed: p.all('.space-heavy__slot.is-deleting').length,
+    focus: (rowIn(p) || { textContent: p.doc.activeElement.className }).textContent,
   };
+}
+
+/* The title in whose row the focus is, where that row is still in the list. */
+function rowIn(p) {
+  return p.all('.space-layer:not(.is-off) .space-heavy__slot').filter((x) => x.contains(p.doc.activeElement)).map((x) => x.querySelector('.space-heavy__row b'))[0];
 }
 
 scenarios.deleteAsksForThePassword = () => deleting({ replies: [REAUTH] });
@@ -758,6 +791,24 @@ scenarios.deleteAsksAgainWhenPlaying = () => deleting({ replies: [PLAYING] });
 scenarios.deletePlayingDeclined = () => deleting({ replies: [PLAYING], answer: [true, false] });
 scenarios.deleteBackedOutOfThePassword = () => deleting({ replies: [REAUTH], reauth: 'cancel' });
 scenarios.deleteRefused = () => deleting({ replies: [{ status: 409, error: 'kept' }] });
+const refused = (error, message) => ({ status: 409, error, message });
+scenarios.deleteAlreadyDeleted = () => deleting({ replies: [{ ...refused('already_deleted', 'It is already deleted.'), unlisted: true }] });
+scenarios.deleteBeingDeleted = () => deleting({ replies: [refused('already_deleting', 'It is already being deleted.')] });
+scenarios.deleteLeftAFileThatCame = () => deleting({
+  replies: [{ ok: true, message: "Deleted 'Sundial'; its files were removed. 1 file that came meanwhile stays: late.mkv" }] });
+scenarios.deleteCutShort = () => deleting({
+  replies: [refused('delete_unconfirmed', '1 of 2 files were deleted; 1 file is still on disk: sundial.mkv. Press Delete again.')] });
+scenarios.deleteOfASharedFolder = () => deleting({
+  replies: [refused('delete_refused', 'Its folder is shared with another title; nothing was deleted')] });
+scenarios.deleteShowSomeAlreadyDeleted = () => deleting({ kind: 'tv',
+  items: [heavyItem(11, 'Dockside', { kind: 'tv', ref: 'show-40', media_ids: ['11', '12', '13'], seasons: 3 })],
+  replies: [refused('already_deleted', 'It is already deleted.')] });
+scenarios.deleteShowAllAlreadyDeleted = () => deleting({ kind: 'tv',
+  items: [heavyItem(11, 'Dockside', { kind: 'tv', ref: 'show-40', media_ids: ['11', '12', '13'], seasons: 3 })],
+  replies: [{ ...refused('already_deleted', 'It is already deleted.'), unlisted: true }] });
+const two = () => [heavyItem(11, 'Dockside', { kind: 'tv', ref: 'show-40', media_ids: ['11', '12'], seasons: 2 }), heavyItem(21, 'Windward', { kind: 'tv', ref: 'show-41', media_ids: ['21'], seasons: 1 })];
+scenarios.deleteShowGoneWithAnotherLeft = () => deleting({ kind: 'tv', items: two(),
+  replies: [{ ...refused('already_deleted', 'It is already deleted.'), unlisted: true }] });
 scenarios.deleteShowInOneRequest = () => deleting({ kind: 'tv', replies: [],
   items: [heavyItem(11, 'Dockside', { kind: 'tv', ref: 'show-40', media_ids: ['11', '12', '13'], seasons: 3 })] });
 scenarios.deleteShowPlaying = () => deleting({ kind: 'tv', replies: [PLAYING],

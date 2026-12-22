@@ -24,7 +24,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
 from functools import cached_property
 from typing import TYPE_CHECKING, NamedTuple
@@ -41,6 +41,7 @@ from mediaman.domain.eviction.disks import (
     has_titles,
     library_disks,
     linked_now,
+    remember_disks,
 )
 from mediaman.domain.eviction.incoming import (
     CannotTell,
@@ -1074,7 +1075,9 @@ def _note_cannot_tell(conn: sqlite3.Connection, cannot: Sequence[CannotTell]) ->
         _clear_notice(conn, CANNOT_TELL_KEY)
         return
     detail = "; ".join(f"{c.title}: {c.reason}" for c in cannot)
-    _set_notice(conn, CANNOT_TELL_KEY, "cannot_tell", detail, for_title=cannot[0].title)
+    # Each by itself too, for Activity to ask an admin about those they can put right.
+    each = json.dumps([asdict(c) for c in cannot])
+    _set_notice(conn, CANNOT_TELL_KEY, "cannot_tell", detail, for_title=cannot[0].title, held=each)
 
 
 def _prune(conn: sqlite3.Connection, now: datetime) -> None:
@@ -1151,6 +1154,7 @@ def _one_pass(
         _clear_notices_but_stopped(conn)
         return
     disks = library_disks(conn)
+    remember_disks(conn, disks)
     try:
         engine = current.engine()
         queue: Sequence[QueueItem] = engine.queue()

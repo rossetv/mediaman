@@ -1,0 +1,668 @@
+// Runs the real downloads panel (say.js, list.js, act.js, panel.js) against the fake DOM and prints
+// one scenario's outcome as JSON. Usage: node downloads_list_harness.js <scenario>
+'use strict';
+process.env.TZ = 'UTC';
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const { Node, makeDocument, click, fire, settle } = require('./fake_dom.js');
+
+const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
+const answers = JSON.parse(fs.readFileSync(path.join(__dirname, 'downloads_fixtures.json'), 'utf8'));
+
+/* What a browser does that the fake DOM leaves out. */
+let dressed = false;
+function asABrowser() {
+  if (dressed) return;
+  dressed = true;
+  const drop = (n) => {
+    const doc = n.ownerDocument;
+    if (doc.activeElement && n.contains(doc.activeElement)) doc.activeElement = doc.body;
+  };
+  const { insertBefore, remove } = Node.prototype;
+  // A node moved or removed with the keyboard in it loses the keyboard.
+  Node.prototype.insertBefore = function (c, ref) { if (c.parentNode) drop(c); return insertBefore.call(this, c, ref); };
+  Node.prototype.remove = function () { if (this.parentNode) drop(this); remove.call(this); };
+  const { get, set } = Object.getOwnPropertyDescriptor(Node.prototype, 'textContent');
+  Object.defineProperty(Node.prototype, 'textContent', { get, set(t) { this.childNodes.forEach((c) => { if (c.nodeType !== 3) drop(c); }); set.call(this, t); } });
+  Object.defineProperty(Node.prototype, 'lastElementChild', { get() { return this.children[this.children.length - 1] || null; } });
+  Node.prototype.scrollTo = function () {};
+  Node.prototype.scrollIntoView = function () {};
+  // Rows stand one under another, as a list lays them.
+  Node.prototype.getBoundingClientRect = function () {
+    if (this.className === 'dlp__body') return { top: 0, bottom: 4000, left: 0, right: 400, width: 400, height: 4000 };
+    const at = this.parentNode ? this.parentNode.children.indexOf(this) : 0;
+    return { top: at * 80, bottom: at * 80 + 80, left: 0, right: 400, width: 400, height: 80 };
+  };
+  Node.prototype.animate = function (frames) {
+    this.ownerDocument.animated.push({ key: this.getAttribute('data-k'), frames });
+    const run = {};
+    setImmediate(() => { if (run.onfinish) run.onfinish(); });
+    return run;
+  };
+}
+
+function page({ phone = false, answer = answers.admin } = {}) {
+  asABrowser();
+  const doc = makeDocument();
+  doc.animated = [];
+  const chip = doc.createElement('button');
+  doc.body.appendChild(chip);
+
+  let clock = Date.UTC(2026, 2, 5, 18);
+  const timers = [];
+  class Clocked extends Date {
+    constructor(...a) { if (a.length) super(...a); else super(clock); }
+    static now() { return clock; }
+  }
+  const sent = { got: [], posted: [], toasts: [], errors: [], later: [], confirms: [], held: [], now: 0 };
+  const server = { answer, refuse: null, post: null, room: null };
+  const copy = (x) => JSON.parse(JSON.stringify(x));
+  const win = {
+    matchMedia: (q) => ({ matches: phone && q.includes('max-width'), addEventListener() {} }),
+    setTimeout: (fn, ms) => { timers.push({ fn, at: clock + ms, ms }); return timers.length; },
+    clearTimeout: (id) => { if (id) timers[id - 1] = null; },
+    addEventListener() {},
+    location: { assign: (to) => sent.got.push('assign ' + to) },
+  };
+  const refusal = (r) => Object.assign(new Error(r.message), r);
+  win.MM = {
+    api: {
+      poll: (fn) => fn,
+      messageOf: (err, fallback) => err.message || fallback,
+      get: (url) => {
+        sent.got.push(url);
+        if (url.endsWith('/room')) return server.room instanceof Error ? Promise.reject(server.room) : Promise.resolve(copy(server.room));
+        if (server.refuse) return Promise.reject(refusal(server.refuse));
+        // An answer may be held back, and let through by hand.
+        if (server.wait) return new Promise((resolve) => { const a = copy(server.answer); sent.held.push(() => resolve(a)); });
+        return Promise.resolve(copy(server.answer));
+      },
+      post: (url, body) => {
+        sent.posted.push([url, body]);
+        return server.post ? server.post(url, body) : Promise.resolve(copy(server.answer));
+      },
+    },
+    reauth: { run: (fn) => fn() },
+    inertPage: { hold() {}, release() {} },
+    downloading: { now() { sent.now += 1; } },
+    later: (message, what, undo) => new Promise((resolve, reject) => {
+      sent.later.push({
+        message,
+        what,
+        undo: () => { undo(); resolve(null); },
+        go: () => win.MM.api.post(what.url, what.body).then(resolve, reject),
+      });
+    }),
+  };
+  win.UIFeedback = {
+    toast: (m) => sent.toasts.push(m),
+    error: (m) => sent.errors.push(m),
+    confirm: (words) => new Promise((resolve) => {
+      const card = doc.createElement('div');
+      card.className = 'ui-confirm-card';
+      const actions = card.appendChild(doc.createElement('div'));
+      actions.className = 'ui-confirm-actions';
+      actions.appendChild(doc.createElement('button'));
+      const yes = actions.appendChild(doc.createElement('button'));
+      doc.body.appendChild(card);
+      sent.confirms.push({ words, card, yes, answer: (ok) => { card.remove(); resolve(ok); } });
+    }),
+  };
+
+  const ctx = vm.createContext({
+    window: win, document: doc, Date: Clocked, Promise,
+    getComputedStyle: () => ({ getPropertyValue: () => '' }),
+  });
+  ['core/dom.js', 'downloads/say.js', 'downloads/list.js', 'downloads/act.js', 'downloads/panel.js']
+    .forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
+  const panel = win.MM.downloads.panel;
+
+  const q = (s) => doc.body.querySelector(s);
+  const qa = (s) => doc.body.querySelectorAll(s);
+  const row = (key) => q('[data-k="' + key + '"]');
+  const words = (node, s) => { const n = node.querySelector(s); return n && !n.hidden ? n.textContent : ''; };
+  const p = {
+    doc, win, chip, server, sent, panel, q, qa, row,
+    async open(admin = true) { panel.open(chip, admin); await settle(); },
+    async press(node) { click(doc, node); await settle(); },
+    async act(key, name) { await p.press(row(key).querySelector('[data-act="' + name + '"]')); },
+    async advance(ms) {
+      const until = clock + ms;
+      for (;;) {
+        const due = timers.map((t, i) => [t, i]).filter(([t]) => t && t.at <= until).sort((a, b) => a[0].at - b[0].at)[0];
+        if (!due) break;
+        const [t, i] = due;
+        timers[i] = null;
+        clock = t.at;
+        t.fn();
+        await settle();
+      }
+      clock = until;
+    },
+    // The waits of the reads, not the short ones of the screen.
+    due: () => timers.filter((t) => t && t.ms >= 1000).map((t) => t.at - clock),
+    keys: () => qa('.dlp__list > li').map((li) => li.getAttribute('data-k')),
+    heads: () => qa('.dlp-head, .dlp-more').map((h) => h.textContent),
+    told: (key) => {
+      const r = row(key);
+      if (!r) return null;
+      return {
+        name: words(r, '.dlp-row__name'), sub: words(r, '.dlp-row__sub'), when: words(r, '.dlp-row__when'),
+        why: words(r, '.dlp-row__why'),
+        play: r.querySelector('.dlp-play') ? r.querySelector('.dlp-play').getAttribute('href') : null,
+        help: r.querySelectorAll('.dlp-row__help [data-act]').map((b) => b.textContent),
+        inside: r.querySelectorAll('.dlp-row__in [data-act]').map((b) => b.textContent),
+        busy: r.querySelectorAll('[aria-busy="true"]').map((b) => b.textContent),
+        errors: r.querySelectorAll('.dlp-error').map((b) => b.textContent),
+      };
+    },
+    outage: () => { const o = q('.dlp-outage'); return o ? o.textContent : null; },
+  };
+  return p;
+}
+
+const without = (answer, key) => ({ ...answer, items: answer.items.filter((i) => i.key !== key) });
+const changed = (answer, key, more) => ({ ...answer, items: answer.items.map((i) => (i.key === key ? { ...i, ...more } : i)) });
+
+const scenarios = {
+  async admin() {
+    // Two more on the way, so that group is cut short.
+    const queued = answers.admin.items.find((i) => i.key === 'movie-514');
+    const at = answers.admin.items.indexOf(queued) + 1;
+    const items = [...answers.admin.items];
+    items.splice(at, 0, { ...queued, key: 'movie-601' }, { ...queued, key: 'movie-602' });
+    const p = page({ answer: { ...answers.admin, items } });
+    await p.open();
+    const out = {
+      title: p.q('.dlp__title').textContent, rate: p.q('.dlp__rate').textContent, expanded: p.chip.getAttribute('aria-expanded'),
+      heads: p.heads(), keys: p.keys(), rows: {},
+    };
+    ['movie-501', 'movie-502', 'tv-602', 'tv-601', 'movie-510'].forEach((k) => { out.rows[k] = p.told(k); });
+    await p.press(p.q('[data-g="way"]'));
+    out.allWay = p.keys().filter((k) => !k.startsWith('head-'));
+    await p.press(p.q('[data-g="back"]'));
+    out.back = p.keys().slice(p.keys().indexOf('more-back') + 1);
+    await p.act('tv-601', 'fold');
+    out.open = {
+      expanded: p.row('tv-601').querySelector('.dlp-row__main').getAttribute('aria-expanded'),
+      ready: p.row('tv-601').querySelectorAll('a.dlp-ep').map((a) => a.getAttribute('href')),
+      episodes: p.row('tv-601').querySelectorAll('.dlp-ep').length,
+      inside: p.told('tv-601').inside,
+    };
+    await p.act('movie-512', 'fold');
+    out.oneOpen = p.qa('.dlp-row.is-open').map((r) => r.getAttribute('data-k'));
+    return out;
+  },
+
+  async viewer() {
+    const p = page({ answer: answers.viewer });
+    await p.open(false);
+    const every = [];
+    for (const item of answers.viewer.items) {
+      if (!p.row(item.key)) await p.press(p.q('[data-g="' + item.group + '"]'));
+      await p.act(item.key, 'fold');
+      every.push(p.told(item.key));
+    }
+    return { title: p.q('.dlp__title').textContent, rate: p.q('.dlp__rate').textContent, heads: p.heads(), every, all: p.q('.dlp__list').textContent };
+  },
+
+  async reread() {
+    const p = page();
+    await p.open();
+    await p.act('movie-512', 'fold');
+    const row = p.row('movie-512');
+    const main = row.querySelector('.dlp-row__main');
+    main.focus();
+    p.doc.animated.length = 0;
+    // The film arrives: it leaves "On the way" for "Ready to watch".
+    const item = answers.admin.items.find((i) => i.key === 'movie-512');
+    const arrived = { ...item, group: 'ready', state: 'ready', percent: 100, minutes: null, play: '/watch/play/9?resume=1', at: '2026-03-05T18:00:00+00:00' };
+    const rest = answers.admin.items.filter((i) => i.key !== 'movie-512');
+    const at = rest.findIndex((i) => i.group === 'ready');
+    p.server.answer = { ...answers.admin, items: [...rest.slice(0, at), arrived, ...rest.slice(at)] };
+    await p.advance(5000);
+    const keys = p.keys();
+    return {
+      same: p.row('movie-512') === row,
+      focus: p.doc.activeElement === main,
+      open: row.classList.contains('is-open'),
+      section: keys.slice(0, keys.indexOf('movie-512')).filter((k) => k.startsWith('head-')).pop(),
+      told: p.told('movie-512'),
+      slid: p.doc.animated.some((a) => a.key === 'movie-512'),
+    };
+  },
+
+  async gone() {
+    const p = page();
+    await p.open();
+    p.row('movie-512').querySelector('.dlp-row__main').focus();
+    p.server.answer = without(answers.admin, 'movie-512');
+    await p.advance(5000);
+    return { row: p.told('movie-512'), focus: p.doc.activeElement.className };
+  },
+
+  async press() {
+    const p = page();
+    await p.open();
+    let answer;
+    p.server.post = () => new Promise((resolve, reject) => { answer = { resolve, reject }; });
+    const button = p.row('movie-501').querySelector('[data-act="another"]');
+    button.focus();
+    await p.press(button);
+    const busy = p.told('movie-501');
+    await p.press(p.row('movie-501').querySelector('[data-act="another"]'));
+    const posted = p.sent.posted.slice();
+    answer.reject(Object.assign(new Error('The indexers did not answer.'), { error: 'failed', status: 502 }));
+    await settle();
+    const refused = p.told('movie-501');
+    const focus = p.doc.activeElement.getAttribute('data-act');
+    await p.act('movie-501', 'another');
+    answer.resolve(changed(answers.admin, 'movie-501', { group: 'way', state: 'searching', told: 'another', stuck: undefined, why: undefined, looking: true, can: ['stop'] }));
+    await settle();
+    const after = p.told('movie-501');
+    return { busy, posted, refused, focus, after, next: p.due() };
+  },
+
+  async stale() {
+    const p = page();
+    await p.open();
+    // A read is out when a press is answered: what it brings is older than the press.
+    p.server.wait = true;
+    await p.advance(5000);
+    p.server.wait = false;
+    p.server.post = () => Promise.resolve(changed(answers.admin, 'tv-602', { group: 'way', state: 'downloading', minutes: 7, stuck: undefined }));
+    await p.act('tv-602', 'resume');
+    const answered = p.told('tv-602');
+    p.server.answer = changed(answers.admin, 'tv-602', { group: 'way', state: 'downloading', minutes: 6, stuck: undefined });
+    p.sent.held[0]();
+    await settle();
+    return { answered, after: p.told('tv-602') };
+  },
+
+  async undo() {
+    const p = page();
+    await p.open();
+    await p.act('movie-512', 'fold');
+    await p.act('movie-512', 'stop');
+    const out = { hidden: p.told('movie-512'), posted: p.sent.posted.length, said: p.sent.later[0].message, what: p.sent.later[0].what };
+    await p.advance(5000);
+    out.stillHidden = p.told('movie-512');
+    p.sent.later[0].undo();
+    await settle();
+    out.back = !!p.told('movie-512');
+    out.postedAfterUndo = p.sent.posted.length;
+    return out;
+  },
+
+  async sendLate() {
+    const p = page();
+    await p.open();
+    await p.act('movie-512', 'fold');
+    await p.act('movie-512', 'stop');
+    await p.act('tv-601', 'fold');
+    await p.act('tv-601', 'stop');
+    // Two waiting at once; the first is refused when it is at last sent.
+    const messages = p.sent.later.map((l) => l.message);
+    p.server.post = () => Promise.reject(Object.assign(new Error('It is being imported.'), { error: 'importing', status: 409 }));
+    p.sent.later[0].go();
+    await settle();
+    const refused = p.told('movie-512');
+    const now = [p.sent.now];
+    p.server.post = null;
+    p.server.answer = without(answers.admin, 'tv-601');
+    p.sent.later[1].go();
+    await settle();
+    now.push(p.sent.now);
+    await p.press(p.q('[data-g="back"]'));
+    await p.act('movie-507:tried', 'fold');
+    await p.act('movie-507:tried', 'clear');
+    return { messages, refused, now, gone: p.told('tv-601'), posted: p.sent.posted, cleared: p.sent.later[2].what.url, clearedSaid: p.sent.later[2].message };
+  },
+
+  async closedRefusal() {
+    const p = page();
+    await p.open();
+    await p.act('movie-512', 'fold');
+    await p.act('movie-512', 'stop');
+    p.panel.close(true);
+    p.server.post = () => Promise.reject(Object.assign(new Error('It is being imported.'), { error: 'importing', status: 409 }));
+    p.sent.later[0].go();
+    await settle();
+    return { errors: p.sent.errors };
+  },
+
+  // Stop and Remove refused or lost with the panel open, whatever of it is in sight.
+  async toldRefusal() {
+    const p = page();
+    await p.open();
+    await p.act('movie-512', 'fold');
+    await p.act('movie-512', 'stop');
+    p.server.post = () => Promise.reject(Object.assign(new Error('Could not reach mediaman.'), { status: 0 }));
+    p.sent.later[0].go();
+    await settle();
+    const back = !!p.told('movie-512');
+    await p.press(p.q('[data-g="back"]'));
+    await p.act('kept:ab12', 'fold');
+    await p.act('kept:ab12', 'remove');
+    p.sent.confirms[0].answer(true);
+    await settle();
+    return { back, kept: !!p.told('kept:ab12'), errors: p.sent.errors };
+  },
+
+  // The keyboard while a message with Undo is up.
+  async undoKeys() {
+    const p = page();
+    await p.open();
+    await p.act('movie-512', 'fold');
+    await p.act('movie-512', 'stop');
+    const host = p.doc.body.appendChild(p.doc.createElement('div'));
+    host.id = 'ui-toast-host';
+    const toast = host.appendChild(p.doc.createElement('div'));
+    toast.className = 'ui-toast';
+    const undo = toast.appendChild(p.doc.createElement('button'));
+    const at = () => p.doc.activeElement;
+    const tab = (shiftKey) => fire(p.doc, at(), 'keydown', { key: 'Tab', shiftKey });
+    p.q('.dlp__title').focus();
+    tab(true);
+    const back = at() === undo;
+    tab(false);
+    const round = at().className;
+    tab(true);
+    // Pressed, the message goes with the focus on its button.
+    p.sent.later[0].undo();
+    toast.className = 'ui-toast is-leaving';
+    await settle();
+    return { back, round, row: p.row('movie-512').contains(at()), act: at().getAttribute('data-act') };
+  },
+
+  // What the keyboard goes back to as the panel shuts.
+  async focusBack() {
+    const p = page();
+    const link = p.doc.body.appendChild(p.doc.createElement('a'));
+    p.panel.open(p.chip, true, link);
+    await settle();
+    p.panel.close(true);
+    const shown = p.doc.activeElement === link;
+    p.panel.open(p.chip, true, link);
+    await settle();
+    link.getClientRects = () => [];
+    p.panel.close(true);
+    const gone = p.doc.activeElement === p.chip;
+    // Over a sheet the chip is out of reach: the focus goes back where it was.
+    const sheet = p.doc.body.appendChild(p.doc.createElement('section'));
+    sheet.focus();
+    p.chip.setAttribute('inert', '');
+    p.panel.open(p.chip, true);
+    await settle();
+    p.panel.close(true);
+    return { shown, gone, under: p.doc.activeElement === sheet };
+  },
+
+  // On a phone, opened over a sheet that has the bar solid, the panel leaves it so.
+  async overSheet() {
+    const p = page({ phone: true });
+    const root = p.doc.documentElement;
+    root.classList.add('has-nav-sheet');
+    await p.open();
+    p.panel.close(true);
+    return { sheet: root.classList.contains('has-nav-sheet') };
+  },
+
+  async forget() {
+    const p = page({ answer: answers.viewer });
+    await p.open(false);
+    await p.act('movie-503', 'fold');
+    await p.act('movie-503', 'forget');
+    return { said: p.sent.later[0].message, what: p.sent.later[0].what, row: p.told('movie-503') };
+  },
+
+  async seasons() {
+    const p = page();
+    await p.open();
+    await p.act('tv-605', 'fold');
+    await p.act('tv-605', 'stop');
+    const dialog = p.sent.confirms[0];
+    const boxes = dialog.card.querySelectorAll('input');
+    const names = dialog.card.querySelectorAll('label').map((l) => l.textContent);
+    boxes.forEach((b) => { b.checked = false; });
+    fire(p.doc, boxes[0], 'change');
+    const none = dialog.yes.disabled;
+    boxes[0].checked = true;
+    boxes[1].checked = true;
+    fire(p.doc, boxes[0], 'change');
+    const some = dialog.yes.disabled;
+    dialog.answer(true);
+    await settle();
+    return {
+      title: dialog.words.title, names, none, some,
+      said: p.sent.later[0].message, what: p.sent.later[0].what,
+      meanwhile: p.told('tv-605'),
+    };
+  },
+
+  async remove() {
+    const p = page();
+    await p.open();
+    await p.press(p.q('[data-g="back"]'));
+    await p.act('kept:ab12', 'fold');
+    await p.act('kept:ab12', 'remove');
+    const asked = p.sent.confirms[0].words;
+    const before = p.sent.posted.length;
+    p.sent.confirms[0].answer(false);
+    await settle();
+    const no = p.sent.posted.length;
+    await p.act('kept:ab12', 'remove');
+    p.sent.confirms[1].answer(true);
+    await settle();
+    return { asked, before, no, posted: p.sent.posted };
+  },
+
+  async room() {
+    const p = page();
+    await p.open();
+    const plan = { ok: true, plan: 'aaaa', disk: 'Films', need: 25769803776, frees: 27917287424, titles: [
+      { id: '1', title: 'Marble Parade', season: null, bytes: 11811160064, poster_url: '/api/poster/1', watched_at: '2025-11-14T20:10:00+00:00', copy: 'found' },
+      { id: '2', title: 'The Yellow Letters', season: 2, bytes: 9663676416, poster_url: '', watched_at: null, copy: 'unchecked' },
+    ] };
+    p.server.room = plan;
+    await p.act('movie-502', 'room');
+    const shown = p.row('movie-502').querySelector('.dlp-plan').textContent;
+    const help = p.told('movie-502').help;
+    const posted = p.sent.posted.length;
+    p.server.post = () => Promise.reject(Object.assign(new Error('The list changed. Look again before removing.'), {
+      error: 'changed', status: 409, data: { room: { ...plan, plan: 'bbbb', titles: plan.titles.slice(0, 1) } },
+    }));
+    await p.act('movie-502', 'make');
+    const afterChange = { help: p.told('movie-502').help, errors: p.told('movie-502').errors };
+    p.server.post = () => Promise.resolve(changed(answers.admin, 'movie-502', { group: 'way', state: 'waiting_for_space', stuck: undefined, room: { disk: 'Films', need: 100, togo: 9663676416, share: 0 }, can: ['stop'] }));
+    await p.act('movie-502', 'make');
+    return { got: p.sent.got.filter((u) => u.endsWith('/room')), shown, help, posted, afterChange, sent: p.sent.posted, after: p.told('movie-502') };
+  },
+
+  async poll() {
+    const p = page();
+    const reads = () => p.sent.got.length;
+    p.panel.prefetch();
+    await settle();
+    p.panel.prefetch();
+    await settle();
+    const shut = reads();
+    await p.open();
+    const busy = p.due();
+    p.server.answer = { ...answers.admin, items: answers.admin.items.filter((i) => ['movie-501', 'movie-503'].includes(i.key)) };
+    await p.advance(5000);
+    const quiet = p.due();
+    // The rows have just moved, and take no press until they are still.
+    await p.advance(400);
+    await p.act('movie-503', 'fold');
+    const looking = changed(p.server.answer, 'movie-503', { looking: true });
+    p.server.post = () => Promise.resolve(looking);
+    p.server.answer = looking;
+    await p.act('movie-503', 'look');
+    const hurried = p.due();
+    const button = p.told('movie-503').busy;
+    p.server.answer = changed(looking, 'movie-503', { looking: false });
+    await p.advance(2000);
+    const after = p.due();
+    p.panel.close(false);
+    const n = reads();
+    await p.advance(120000);
+    return { shut, busy, quiet, hurried, button, toasts: p.sent.toasts, after, whileShut: reads() - n };
+  },
+
+  async outage() {
+    const p = page();
+    await p.open();
+    p.server.answer = { ...answers.admin, outage: 'engine', items: [] };
+    await p.advance(5000);
+    const engine = { said: p.outage(), rows: p.qa('.dlp-row').length, when: p.told('movie-512').when, rate: p.q('.dlp__rate').textContent };
+    p.server.refuse = { status: 0, message: 'no' };
+    await p.advance(5000);
+    const once = p.outage();
+    await p.advance(5000);
+    const unreached = { said: p.outage(), play: p.qa('.dlp-play').length, rows: p.qa('.dlp-row').length };
+    p.server.refuse = null;
+    p.server.answer = answers.admin;
+    await p.press(p.q('[data-act="reach"]'));
+    return { engine, once, unreached, back: { said: p.outage(), play: p.qa('.dlp-play').length > 0 } };
+  },
+
+  async viewerOutage() {
+    const p = page({ answer: answers.viewer });
+    await p.open(false);
+    const rows = p.qa('.dlp-row').length;
+    p.server.answer = { ...answers.viewer, outage: 'unavailable', items: [] };
+    await p.advance(5000);
+    return { rows, after: p.qa('.dlp-row').length, said: p.outage() };
+  },
+
+  async again() {
+    const p = page();
+    await p.open();
+    p.q('.dlp__body').scrollTop = 400;
+    p.panel.close(true);
+    await p.open();
+    return { top: p.q('.dlp__body').scrollTop };
+  },
+
+  // Rows an admin has to act on, wherever the answer puts them, and one still being unpacked.
+  async held() {
+    const find = (key) => answers.admin.items.find((i) => i.key === key);
+    const copy = { ...find('movie-508:better'), state: 'needs_attention', stuck: 'other', why: 'The copy is locked.',
+      percent: null, minutes: null, play: null, can: ['another', 'stop'] };
+    const room = { ...find('movie-503'), group: 'needs', state: 'needs_attention', stuck: 'room', told: 'no_space', why: '', can: ['look', 'stop'] };
+    const unpacking = { ...find('movie-511'), can: ['stop'] };
+    const p = page({ answer: { ...answers.admin, items: [room, unpacking, copy] } });
+    await p.open();
+    const out = { keys: p.keys(), heads: p.heads(), copy: p.told(copy.key), room: p.told(room.key) };
+    await p.act(unpacking.key, 'fold');
+    out.unpacking = p.told(unpacking.key).inside;
+    // While it searches, the route says so only by no longer offering the look.
+    const searching = { ...answers.admin, items: [{ ...room, can: ['stop'] }, unpacking, copy] };
+    p.server.post = () => Promise.resolve(JSON.parse(JSON.stringify(searching)));
+    p.server.answer = searching;
+    await p.act(room.key, 'look');
+    await p.advance(2000);
+    out.next = p.due();
+    out.posted = p.sent.posted;
+    return out;
+  },
+
+  // A stuck row whose press sends it past the rows its new group shows, and one that goes to the fold.
+  async followed() {
+    const find = (key) => answers.admin.items.find((i) => i.key === key);
+    const locked = { ...find('movie-508:better'), state: 'needs_attention', stuck: 'other', why: 'The copy is locked.', can: ['another', 'stop'] };
+    // Two more on the way, so that group is cut short.
+    const more = ['movie-601', 'movie-602'].map((key) => ({ ...find('movie-514'), key }));
+    const start = { ...answers.admin, items: answers.admin.items.flatMap((i) => (i.key === locked.key ? [locked] : i.key === 'movie-514' ? [i, ...more] : [i])) };
+    const p = page({ answer: start });
+    await p.open();
+    const seen = [];
+    const scroll = Node.prototype.scrollIntoView;
+    Node.prototype.scrollIntoView = function () { seen.push(this.getAttribute('data-k')); };
+    const way = start.items.filter((i) => i.group === 'way').length;
+    const press = async (key, act, more) => {
+      const rest = start.items.filter((i) => i.key !== key);
+      const at = more.group === 'way' ? rest.map((i) => i.group).lastIndexOf('way') + 1 : rest.length;
+      p.server.answer = { ...start, items: [...rest.slice(0, at), { ...find(key), ...more }, ...rest.slice(at)] };
+      const button = p.row(key).querySelector('[data-act="' + act + '"]');
+      button.focus();
+      await p.press(button);
+      await p.advance(400);
+      return { row: !!p.row(key), focus: !!p.row(key) && p.row(key).contains(p.doc.activeElement), heads: p.heads(), seen: seen.splice(0) };
+    };
+    const out = { way };
+    out.resumed = await press('tv-602', 'resume', { group: 'way', state: 'downloading', stuck: undefined, can: ['stop'] });
+    await p.press(p.q('[data-g="way"]'));
+    await p.press(p.q('[data-g="way"]'));
+    out.fewer = !!p.row('tv-602');
+    out.copy = await press(locked.key, 'another', { group: 'back', state: 'searching', stuck: undefined, why: undefined, told: 'another', looking: true, can: ['stop'] });
+    Node.prototype.scrollIntoView = scroll;
+    return out;
+  },
+
+  // The body Stop sends for one row, given as an argument; with a second, only those seasons stay ticked.
+  async stopBody() {
+    const item = JSON.parse(process.argv[3]);
+    const keep = JSON.parse(process.argv[4]);
+    const p = page({ answer: { ok: true, admin: true, outage: null, setup: '', rate: 0, items: [item] } });
+    await p.open();
+    if (!p.row(item.key)) await p.press(p.q('[data-g="back"]'));
+    await p.act(item.key, 'fold');
+    await p.act(item.key, 'stop');
+    const dialog = p.sent.confirms[0];
+    if (dialog) {
+      if (keep.length) dialog.card.querySelectorAll('input').forEach((b) => { b.checked = keep.includes(Number(b.getAttribute('value'))); });
+      dialog.answer(true);
+      await settle();
+    }
+    return p.sent.later[0].what.body;
+  },
+
+  async first() {
+    const p = page();
+    p.server.wait = true;
+    p.panel.open(p.chip, true);
+    const loading = p.qa('.dlp-skel').length;
+    p.server.answer = { ...answers.admin, items: [] };
+    p.sent.held[0]();
+    p.server.wait = false;
+    await settle();
+    // The held answer was taken before the server's was changed, so read once more.
+    await p.advance(30000);
+    return { loading, empty: p.q('.dlp-empty') ? p.q('.dlp-empty').textContent : null };
+  },
+
+  async ways() {
+    const out = {};
+    for (const phone of [false, true]) {
+      const p = page({ phone });
+      await p.open();
+      const opened = { focus: p.doc.activeElement.className, body: p.doc.body.style.overflow || '' };
+      fire(p.doc, p.doc.body, 'keydown', { key: 'Escape' });
+      opened.afterEscape = { open: p.panel.isOpen(), chip: p.doc.activeElement === p.chip, expanded: p.chip.getAttribute('aria-expanded'), body: p.doc.body.style.overflow || '' };
+      await p.open();
+      fire(p.doc, p.q('.dlp-row__main'), 'pointerdown');
+      opened.inside = p.panel.isOpen();
+      fire(p.doc, p.chip, 'pointerdown');
+      opened.onChip = p.panel.isOpen();
+      p.doc.activeElement = p.doc.body;
+      fire(p.doc, p.doc.body, 'pointerdown');
+      opened.outside = { open: p.panel.isOpen(), focus: p.doc.activeElement === p.chip };
+      await p.open();
+      // A dialog over the panel, a season picker say, holds it inert: what is pressed is the dialog's.
+      p.q('#dlp').inert = true;
+      fire(p.doc, p.doc.body, 'keydown', { key: 'Escape' });
+      fire(p.doc, p.doc.body, 'pointerdown');
+      opened.covered = p.panel.isOpen();
+      p.q('#dlp').inert = false;
+      await p.press(p.q('.dlp-play'));
+      opened.played = p.panel.isOpen();
+      out[phone ? 'phone' : 'desk'] = opened;
+    }
+    return out;
+  },
+};
+
+scenarios[process.argv[2]]().then((out) => process.stdout.write(JSON.stringify(out)));

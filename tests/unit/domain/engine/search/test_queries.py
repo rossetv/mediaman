@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+import pytest
+
 from mediaman.domain.engine.decide.types import Episode, TitleContext, Unit
 from mediaman.domain.engine.indexers.newznab import SearchKind
 from mediaman.domain.engine.release import quality as q
@@ -14,6 +16,7 @@ from mediaman.domain.engine.search.queries import (
     movie_query,
     searched_episodes,
     season_queries,
+    yearless_movie_query,
 )
 
 PROFILE = QualityProfile(
@@ -144,3 +147,28 @@ def test_a_long_anime_season_keeps_every_absolute_number_query_ahead_of_episode_
         (SearchKind.ANIME, False, None, None, "Example Show"),
     ]
     assert [r.query for r in requests[2:]] == [f"Example Show {n:02d}" for n in range(1, 21)]
+
+
+@pytest.mark.parametrize(
+    ("released", "namesakes", "without"),
+    [
+        ({2019, 2020}, set(), "Example Film"),
+        ({2019}, set(), None),
+        ({2019, 2020}, {2020}, None),
+    ],
+)
+def test_only_a_film_that_may_be_posted_a_year_off_has_a_query_without_its_year(
+    released, namesakes, without
+):
+    ctx = TitleContext(
+        unit=Unit("movie", 3),
+        names=("Example Film",),
+        profile=PROFILE,
+        merged=PROFILE,
+        year=2019,
+        release_years=frozenset(released),
+        namesake_years=frozenset(namesakes),
+    )
+    again = yearless_movie_query(ctx)
+    assert (again and again.query) == without
+    assert movie_query(ctx).query == "Example Film 2019"

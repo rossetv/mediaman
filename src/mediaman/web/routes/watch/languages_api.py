@@ -36,6 +36,7 @@ from mediaman.domain.engine.api import (
     EventKind,
     Evicted,
     GrabRefused,
+    NamesNoEpisode,
     QueueStatus,
     Release,
     ReleaseGone,
@@ -660,9 +661,19 @@ def get_copy(
         return respond_err("unreachable", status=502)
     conn.commit()
     try:
-        engine.grab(found, replace_existing=True)
+        engine.grab(found, replace_existing=True, picked=True)
     except ReleaseGone:
-        return respond_err("search_again", status=409)
+        return respond_err(
+            "gone",
+            status=409,
+            message="The indexer no longer has that copy. Nothing was asked for. Go back and look"
+            " again.",
+        )
+    except NamesNoEpisode as exc:
+        _keep_found(key, everything)
+        return respond_err(
+            "refused", status=409, message=f"{exc}. Nothing was asked for; pick another."
+        )
     except GrabRefused:
         _keep_found(key, everything)
         logger.warning("watch.languages: the engine refused the copy", exc_info=True)
@@ -731,7 +742,15 @@ def _asked(
         logger.warning("watch.languages: the title's TMDB id could not be read", exc_info=True)
         row = None
     if row and row["tmdb_id"]:
-        requested.record_ask(conn, username, "movie" if movie else "tv", row["tmdb_id"], now_utc())
+        requested.record_ask(
+            conn,
+            username,
+            "movie" if movie else "tv",
+            row["tmdb_id"],
+            now_utc(),
+            # A copy of a file asks for no season of a show.
+            asked_for=frozenset(),
+        )
     with conn:
         log_audit(
             conn,

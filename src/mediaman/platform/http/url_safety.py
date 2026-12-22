@@ -461,3 +461,30 @@ def is_safe_outbound_url(
         allowed_hosts=allowed_hosts,
     )
     return safe
+
+
+def leads_inside(url: str) -> bool | None:
+    """Whether *url* leads to this machine or its own network, told from one lookup.
+
+    One inside address among several makes it an inside one. None while it cannot be told: the
+    name is not found, or leads somewhere no request may go.
+    """
+    ok, host, _ = _parse_and_normalise(url)
+    if not ok or host is None:
+        return None
+    if host in _ALLOWED_DOCKER_HOSTNAMES:
+        return True
+    try:
+        addrs = [ipaddress.ip_address(host)]
+    except ValueError:
+        addrs = _resolve_all(host)
+        # A bare name is one of the owner's own network, so a public answer for it (a wildcard
+        # of the DNS search domain, while its container is stopped) says nothing lasting.
+        bare = "." not in host
+    else:
+        bare = False
+    if not addrs or any(_ip_is_blocked(ip, strict=False) for ip in addrs):
+        return None
+    if any(_ip_is_blocked(ip, strict=True) for ip in addrs):
+        return True
+    return None if bare else False
