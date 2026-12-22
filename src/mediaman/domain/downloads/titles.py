@@ -1182,17 +1182,23 @@ def season(
     return cut.item
 
 
-def parts(found: Built, key: str) -> dict[int, dict[str, object]]:
+def parts(
+    found: Built, key: str, out: Mapping[int, int] | None = None
+) -> dict[int, dict[str, object]]:
     """By season number, how each season of the row *key* stands: its state, percent, minutes,
-    looking, told, day, stuck, last_look and next_look, and ``coming``, each episode that
-    downloads with its percent."""
+    looking, told, day, stuck, why, room, last_look and next_look, and ``coming``, each episode
+    that downloads with its percent: none of a download with every episode of its season that
+    is out, by *out* (season to how many). A copy to take the place of one that is there brings
+    nothing of a season, and is left out."""
     row = _row_of(found, key)
     if row is None or row.media is None:
         return {}
+    out = out or {}
     said: dict[int, dict[str, object]] = {}
-    for number in sorted({e.season for p in row.parts for e in p.episodes}):
-        mine = _of_season(row, number)
+    for number in sorted({e.season for p in row.parts if not p.another for e in p.episodes}):
+        mine = [p for p in _of_season(row, number) if not p.another]
         item = _item(key, "show", row.item["title"], mine, outage=found.outage)
+        whole = out.get(number, 0)
         said[number] = {
             k: item.get(k)
             for k in (
@@ -1203,6 +1209,8 @@ def parts(found: Built, key: str) -> dict[int, dict[str, object]]:
                 "told",
                 "day",
                 "stuck",
+                "why",
+                "room",
                 "last_look",
                 "next_look",
             )
@@ -1210,7 +1218,7 @@ def parts(found: Built, key: str) -> dict[int, dict[str, object]]:
             "coming": [
                 {"n": e.number, "percent": p.percent}
                 for p in mine
-                if p.download is not None
+                if p.download is not None and not (whole and len(p.episodes) >= max(whole, 2))
                 for e in p.episodes
             ]
         }
