@@ -18,6 +18,7 @@ from mediaman.domain.library.catalog import LibraryIndex, clear_library_index
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.middleware.viewer_guard import ViewerGuardMiddleware
+from mediaman.web.routes import downloads
 from mediaman.web.routes.downloads import router as downloads_router
 from mediaman.web.routes.downloads_strip import mark_playable, router
 from mediaman.web.routes.watch import ratings_warm
@@ -337,17 +338,27 @@ def test_what_is_ready_says_what_each_person_marked_it_as(viewer, conn, monkeypa
 def test_the_downloads_page_s_poll_tells_the_ring_and_asks_the_engine_nothing_more(
     engine, viewer, monkeypatch
 ):
-    asked = []
-    real = engine.queue
+    asked, by_the_ring = [], []
+    real, ring = engine.queue, downloads._ring
     monkeypatch.setattr(engine, "queue", lambda: asked.append(1) or real())
+
+    def counted(*args, **kwargs):
+        before = len(asked)
+        made = ring(*args, **kwargs)
+        by_the_ring.append(len(asked) - before)
+        return made
+
+    monkeypatch.setattr(downloads, "_ring", counted)
     told = viewer.get("/api/downloads").json()["strip"]
     assert told["summary"]["total"] == 2 and told["summary"]["percent"] == 40
     # Who and what they are the page knows already; a viewer is told no more by this.
     assert told["items"] == []
-    # What the page read is the row's too: its next ask reads nothing more.
-    once = len(asked)
-    assert _get(viewer).json()["summary"] == told["summary"]
-    assert len(asked) == once
+    assert by_the_ring == [0]
+    # As prompt as the page: the next poll has what it found, with no held answer before it.
+    engine.progress(_ref(engine, 11), 200)
+    again = viewer.get("/api/downloads").json()["strip"]
+    assert again["summary"]["percent"] == 60
+    assert _get(viewer).json()["summary"] == again["summary"]
 
 
 def test_an_engine_that_stops_answering_leaves_the_ring_on_downloads_what_it_shows(
