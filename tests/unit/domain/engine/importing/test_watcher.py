@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 from mediaman.domain.engine import failures, state
+from mediaman.domain.engine.api import EngineUnavailable
 from mediaman.domain.engine.clients.base import (
     ClientCategory,
     DownloadClientError,
@@ -39,6 +40,8 @@ from mediaman.domain.engine.importing.select import Left, Reason, VideoFile
 from mediaman.domain.engine.importing.transfer import transfer
 from mediaman.domain.engine.importing.watcher import Watcher
 from mediaman.domain.engine.library import store, wanted
+from mediaman.domain.engine.live.engine import LiveEngine
+from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.reasons import plain_reason
 
 START = datetime(2026, 1, 1, 12, 0, tzinfo=UTC).timestamp()
@@ -2420,6 +2423,46 @@ def test_a_disk_that_keeps_failing_the_import_is_tried_less_and_less_often(
         w.clock[0] += 1
     # The start's own try, one at once, and one after the first wait.
     assert len(imports.calls) == 3
+
+
+def test_try_again_on_a_disk_that_is_away_changes_nothing_and_imports_at_once_when_it_is_back(
+    conn, tmp_path, client, monkeypatch
+):
+    drops: list[bool] = []
+
+    def move(src, dest, **kw):
+        if drops and drops.pop():
+            films.unplug()
+        return transfer(src, dest, **kw)
+
+    films = _Films(conn, tmp_path, client, move=move)
+    searched: list[object] = []
+    parts = RuntimeParts(
+        mode="on", connect=lambda: conn, grabber=None, workers=None, slots={},
+        runner=SimpleNamespace(retry_later=lambda *a, **_k: searched.append(a)),  # type: ignore[arg-type]
+        watcher=films.watcher, client_for=lambda: client,
+        mapper=PathMapper([("/films", str(films.root))]),
+    )  # fmt: skip
+    engine = LiveEngine(parts, clock=lambda: datetime.fromtimestamp(START, UTC))
+    films.download()
+    films.unplug()
+    films.rounds()
+    with pytest.raises(EngineUnavailable, match="disk with the download isn’t connected"):
+        engine.retry("trk-f")
+    assert _state(conn, films.gid) == "held" and films.blocked() == 0 and searched == []
+
+    # The disk drops again as the import runs, so the next try of its own would wait.
+    drops.append(True)
+    films.plug()
+    films.rounds(1)
+    assert _state(conn, films.gid) == "held"
+    woken: list[bool] = []
+    monkeypatch.setattr(films.watcher, "wake", lambda: woken.append(True))
+    films.plug()
+    engine.retry("trk-f")
+    films.watcher.poll()
+    assert woken and _state(conn, films.gid) == "imported" and films.placed()
+    assert films.blocked() == 0 and searched == []
 
 
 # --- one bad folder or download ----------------------------------------------------

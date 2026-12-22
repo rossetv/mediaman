@@ -36,10 +36,16 @@ from mediaman.domain.engine.api import (
 )
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.importing import cleanup
-from mediaman.domain.engine.importing.run import folder_owners, is_not_placed
+from mediaman.domain.engine.importing.run import (
+    DISK_AWAY,
+    folder_owners,
+    is_not_placed,
+    waits_for_disk,
+)
 from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.live import reads
 from mediaman.domain.engine.metadata.tmdb import TmdbError, TmdbNotFoundError
+from mediaman.domain.engine.reasons import plain_reason
 
 if TYPE_CHECKING:
     from mediaman.domain.engine.clients.base import DownloadClient
@@ -268,12 +274,29 @@ def retry(
     mapper: PathMapper,
     next_release: NextRelease,
     later: Callable[[Removal], None] | None = None,
+    disk_missing: Callable[[str], str | None] = lambda _ref: None,
 ) -> str | None:
     """Stop this download, blocklist its release with its twins and fetch the next one for each
     season or movie it was for. Nothing is counted as a failure. Returns the new download's
-    ref, None when nothing was taken (the unit is searched for then)."""
+    ref, None when nothing was taken (the unit is searched for then).
+
+    One held because a disk is away is left as it is, since nothing is wrong with its release:
+    *disk_missing* says what it still lacks (Watcher.disk_missing). While that is a disk this
+    raises ``EngineUnavailable`` with words for a person; once nothing is, the download goes
+    on and its own ref is returned."""
     _require_on(mode)
     row = _download(conn, ref)
+    if waits_for_disk(row["state"], row["last_error"]):
+        missing = disk_missing(ref)
+        if missing is None:
+            missing = str(row["last_error"])
+        if not missing:
+            return ref
+        if waits_for_disk("held", missing):
+            words = plain_reason(missing)
+            if missing != DISK_AWAY:
+                words += ". It’s added by itself once the disk is back"
+            raise EngineUnavailable(words)
     stamp = now.isoformat()
     # Read before the grab ends: the twins come from the searches kept for the title.
     entries = failures._blocklist_entries(conn, row)

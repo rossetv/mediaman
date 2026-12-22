@@ -913,7 +913,7 @@ class Watcher:
         if folder is None:
             return
         look = disk_look(conn, tracking)
-        missing = self._disk_reads.read(f"{grab['id']}:{folder}", lambda _: look(folder))
+        missing = self._disk_reads.read(f"{tracking}:{folder}", lambda _: look(folder))
         if missing is None:
             return  # the disk does not answer
         if missing:
@@ -934,6 +934,24 @@ class Watcher:
         wait = min(RETRY_SECONDS * 2 ** min(tries, 10), MAX_RETRY_SECONDS)
         self._disk_tries[tracking] = (tries + 1, self._clock() + wait)
         self._hand_over_again(job)
+
+    def disk_missing(self, conn: sqlite3.Connection, tracking: str) -> str | None:
+        """For a person who asks for a download held for a disk, from any thread: the reason
+        it still cannot be imported, or "" when all it needs is there; None where that cannot
+        be told yet. With "" the next round, which comes at once, imports it."""
+        job = self._held_jobs.get(tracking)
+        folder = None if job is None else self._local(job)
+        if folder is None:
+            return None
+        look = disk_look(conn, tracking)
+        missing = self._disk_reads.read(f"{tracking}:{folder}", lambda _: look(folder))
+        if missing is None:
+            return DISK_AWAY  # the disk does not answer
+        if not missing:
+            self._disk_tries.pop(tracking, None)
+            self._failed.pop(tracking, None)
+            self.wake()
+        return missing
 
     def _say(self, conn: sqlite3.Connection, grab: sqlite3.Row, reason: str) -> None:
         """Give a held grab another *reason*, which it takes only by way of an import."""

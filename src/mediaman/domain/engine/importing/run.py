@@ -147,6 +147,13 @@ def is_not_placed(grab_state: str, last_error: str | None) -> bool:
     return grab_state == "held" and str(last_error).startswith(NOT_PLACED)
 
 
+def waits_for_disk(grab_state: str, last_error: str | None) -> bool:
+    """Whether a grab is held only while a disk is away: it goes on by itself once it is back."""
+    why = str(last_error)
+    unmounted = why.startswith("the root folder ") and why.endswith(" is not mounted")
+    return grab_state == "held" and (why == DISK_AWAY or unmounted)
+
+
 #: ``is_not_placed`` of a row of ``engine_grabs`` named g.
 KEPT_SQL = f"(g.state = 'held' AND COALESCE(g.last_error, '') LIKE '{NOT_PLACED}%')"
 

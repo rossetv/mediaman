@@ -39,7 +39,7 @@ from mediaman.domain.engine.clients.base import (
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.importing.cleanup import INCOMING
-from mediaman.domain.engine.importing.run import _old_file_at, is_not_placed
+from mediaman.domain.engine.importing.run import _old_file_at, is_not_placed, waits_for_disk
 from mediaman.domain.engine.importing.select import _ARCHIVE
 from mediaman.domain.engine.importing.transfer import ROOM_MARGIN, TEMP_PREFIX
 from mediaman.domain.engine.importing.watcher import _PAST_TRANSFER, NOT_FINISHED
@@ -383,10 +383,11 @@ def _client_uses(
 
 def _stays(grab: sqlite3.Row) -> bool:
     """Whether a download that has yet to be moved on waits for a person: it is not one that
-    waits for room, or for the client to call it finished, and then goes on by itself."""
+    waits for room, for a disk that is away, or for the client to call it finished, and then
+    goes on by itself."""
     why = grab["last_error"] or ""
     by_itself = plain_reason(why) == NO_ROOM or why.startswith(NOT_FINISHED)
-    return grab["state"] == "held" and not by_itself
+    return grab["state"] == "held" and not (by_itself or waits_for_disk("held", why))
 
 
 def _finished_folder(

@@ -382,9 +382,14 @@ class LiveEngine:
             mapper=self._parts.mapper,
             next_release=next_release,
             later=removals.append,
+            disk_missing=self._disk_missing,
         )
         # The next one is fetched in the background: it has no ref yet.
         return None
+
+    def _disk_missing(self, ref: str) -> str | None:
+        watcher = self._parts.watcher
+        return None if watcher is None else watcher.disk_missing(self._conn(), ref)
 
     def resume(self, ref: str) -> bool:
         _require_on(self._parts.mode)
