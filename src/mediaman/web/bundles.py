@@ -168,6 +168,18 @@ BUNDLES: dict[str, tuple[str, ...]] = {
     "watch.js": _WATCH_JS,
     "watch-admin.js": _WATCH_ADMIN_JS,
     "watch-start.js": _WATCH_LAST_JS,
+    # The first-time setup page's own, over site.js: ui.js goes before the parts that register with it.
+    "setup.js": (
+        "js/core/reauth.js",
+        "js/password-form.js",
+        "js/setup/ui.js",
+        "js/setup/plex.js",
+        "js/setup/tmdb.js",
+        "js/setup/library.js",
+        "js/setup/nzbget.js",
+        "js/setup/indexer.js",
+        "js/setup/title.js",
+    ),
     # Only a page that asks for an email loads it; saving one may need the password again.
     "email-prompt.js": ("js/core/reauth.js", "js/email-prompt.js"),
     "tv.css": (
