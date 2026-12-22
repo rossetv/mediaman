@@ -1635,6 +1635,18 @@ def test_a_notice_is_cleared_by_the_first_pass_that_finds_room_on_the_disk(conn,
     assert _notice(conn, str(disk.root)) is None
 
 
+def test_a_download_that_cannot_be_told_gets_a_pass_in_full_at_once(conn, disk, monkeypatch):
+    from mediaman.domain.eviction.incoming import CannotTell
+
+    _just_passed(monkeypatch)
+    disk.base = 50 * GB
+    _incoming(monkeypatch, cannot=[CannotTell("Pooled", "two disks look alike")])
+
+    _pass(conn, now=LATER)
+
+    assert _notice(conn, run.CANNOT_TELL_KEY)["for_title"] == "Pooled"
+
+
 def test_a_disk_that_cannot_be_trusted_keeps_the_pass_in_full_until_it_is_told_of(
     conn, disk, monkeypatch
 ):
