@@ -15,7 +15,7 @@ from mediaman.domain.engine.clients.nzbget_setup import (
     incoming_dest,
 )
 
-SECRETS = ("pässword-not-real", "control-stand-in", "token-stand-in")
+SECRETS = ("hasło-not-real", "control-stand-in", "token-stand-in")
 
 #: An option in every kind of line NZBGet may hold, and a last line with no line break.
 CONFIG = (
@@ -26,11 +26,11 @@ CONFIG = (
     "# news server\n"
     "Server1.Host=news.example.invalid\n"
     "Server1.Username=reader\n"
-    "Server1.Password=pässword-not-real\n"
+    "Server1.Password=hasło-not-real\n"
     "ControlUsername=nzbget\n"
     "ControlPassword=control-stand-in\n"
     "Category1.Name=Films\n"
-    "Category1.DestDir=/srv/médias/films\n"
+    "Category1.DestDir=/srv/filmų/films\n"
     "Notify.py:Token=token-stand-in\n"
     "# the end"
 ).encode()
@@ -116,6 +116,12 @@ class StandInNzbget:
     def __init__(self, fake_http, fake_response, data: bytes = CONFIG):
         self.file = data
         self.login = "control"
+        self.version = "26.3"
+        #: Flags of ``status`` that a restart sets: what a scheduled task or a bad setting does.
+        self.pauses_on_start: tuple[str, ...] = ()
+        #: Whether a resume leaves it paused.
+        self.stays_paused = False
+        self._after: dict[str, object] = {}
         self.status = {
             "DownloadPaused": False,
             "PostPaused": False,
@@ -138,12 +144,22 @@ class StandInNzbget:
     def _start(self):
         return _trimmed_options(self.file, b"\r")
 
+    def after(self, method, change):
+        """Run *change* once, right after the first *method* call has been answered."""
+        self._after[method] = change
+
     def _access(self, method):
         if self.login == "add":
             return method in ("version", "append")
         return not (self.login == "restricted" and method == "saveconfig")
 
     def _handle(self, _verb, url, **kwargs):
+        response = self._answer(url, **kwargs)
+        if change := self._after.pop(self.methods[-1], None):
+            change()
+        return response
+
+    def _answer(self, url, **kwargs):
         if kwargs.get("json") is not None:
             body = json.dumps(kwargs["json"]).encode()  # as requests writes it
         else:
@@ -163,6 +179,13 @@ class StandInNzbget:
             return self._response(
                 content=self._config(_trimmed_options(self.file, b"\n\r \t"), True)
             )
+        if method == "version":
+            return self._reply(json.dumps(self.version).encode())
+        if method in ("resumedownload", "resumepost", "resumescan"):
+            flag = {"resumedownload": "DownloadPaused", "resumepost": "PostPaused"}
+            if not self.stays_paused:
+                self.status[flag.get(method, "ScanPaused")] = False
+            return self._reply(b"true")
         if method == "status":
             return self._reply(json.dumps(self.status).encode())
         if method == "listgroups":
@@ -178,7 +201,7 @@ class StandInNzbget:
             return self._reply(b"true" if saved else b"false")
         assert method == "reload", method
         self._running = self._start()
-        self.status = dict.fromkeys(self.status, 0)
+        self.status = dict.fromkeys(self.status, 0) | dict.fromkeys(self.pauses_on_start, True)
         self._down = 10**6 if self.down_for is None else self.down_for
         return self._reply(b"true")
 
@@ -258,9 +281,18 @@ def client():
     return NzbgetClient(NzbgetConfig("http://nzbget.example.invalid:6789", "nzbget", "pw"))
 
 
+#: Values of the settings file, none of which may be told.
+VALUES = (*SECRETS, "news.example.invalid", "reader", "Films", "/srv/nzbget", "/srv/filmų")
+
+
 def refusal(client, wanted=WANTED) -> CategoriesNotAdded:
     with pytest.raises(CategoriesNotAdded) as caught:
         add_categories(client, wanted)
+    told = "".join(traceback.format_exception(caught.value))
+    told = told.replace(__file__, "")
+    # The traceback quotes this file's own lines, so only the message and its causes count.
+    assert not [value for value in VALUES if value in str(caught.value)], told
+    assert caught.value.__context__ is None or caught.value.__suppress_context__
     return caught.value
 
 
@@ -281,12 +313,23 @@ def test_a_category_already_there_writes_nothing_and_restarts_nothing(client, nz
 
 def test_a_new_category_takes_the_first_number_no_line_uses(client, nzbget):
     nzbget.file = CONFIG + b"\nCategory2.DestDir=/srv/half\nCategory4.Name=unread\n"
+    nzbget._running = nzbget._start()
 
-    add_categories(client, {"mm-tv": "/srv/tv", "unread": "/srv/unread"})
+    add_categories(client, {"mm-tv": "/srv/tv", "mm-movies": "/srv/films"})
 
     assert b"Category3.Name=mm-tv\n" in nzbget.file
-    # NZBGet stopped reading before number 4 until number 3 was filled.
-    assert b"Category5.Name=unread\n" in nzbget.file
+    assert b"Category5.Name=mm-movies\n" in nzbget.file
+
+
+@pytest.mark.parametrize("name", ["mm-tv", "MM-TV"])
+def test_a_name_that_stands_after_a_gap_in_the_numbers_is_not_added_twice(client, nzbget, name):
+    nzbget.file = data = CONFIG + f"\nCategory4.Name={name}\n".encode()
+    nzbget._running = nzbget._start()
+
+    error = refusal(client)
+
+    assert error.code == "nzbget_refused" and "number 2" in str(error)
+    assert nzbget.file == data
 
 
 @pytest.mark.parametrize(
@@ -328,10 +371,12 @@ def test_nothing_is_written_when_nzbget_must_not_be_restarted_or_changed(
         b"server1.password=another",
         b"Server2.Name=caf\x92s server",
         b"Server2.Password=euro\x80",
+        b"Server2.Password=p\xe4ss",
+        "Server2.Password=pässword".encode(),
         "Feed1.Name=films \U0001f3ac".encode(),
-        b"Server2.Password=ends-with-a-space ",
+        b"Server2.Notes=ends-with-a-space ",
     ],
-    ids=["written twice", "not UTF-8", "a lone 0x80", "beyond U+FFFF", "trailing space"],
+    ids=["written twice", "cp1252", "a lone 0x80", "Latin-1", "é", "beyond U+FFFF", "space"],
 )
 def test_nothing_is_written_when_saving_would_alter_a_setting(client, nzbget, line):
     nzbget.file = data = CONFIG + b"\n" + line + b"\n"
@@ -345,7 +390,7 @@ def test_nothing_is_written_when_saving_would_alter_a_setting(client, nzbget, li
 def test_a_category_differing_only_in_capitals_is_refused(client, nzbget):
     error = refusal(client, {"films": "/srv/films"})
 
-    assert error.code == "nzbget_refused" and "'Films'" in str(error)
+    assert error.code == "nzbget_refused" and "Category1" in str(error)
     assert nzbget.file == CONFIG
 
 
@@ -400,10 +445,133 @@ def test_settings_that_cannot_be_put_back_are_said_so_and_show_no_password(clien
 
     error = refusal(client)
 
-    assert error.code == "nzbget_refused" and "before you restart" in str(error)
+    assert error.code == "nzbget_unsure" and "before you restart" in str(error)
     assert "reload" not in nzbget.methods
     told = caplog.text + "".join(traceback.format_exception(error))
     assert not [secret for secret in SECRETS if secret in told]
+
+
+def test_an_unreadable_file_after_the_save_is_put_back(client, nzbget):
+    writes = []
+
+    def damage(data):
+        writes.append(data)
+        return data if len(writes) > 1 else b"# nothing but a comment\n"
+
+    nzbget.damage = damage
+
+    assert refusal(client).code == "nzbget_refused"
+    assert _trimmed_options(nzbget.file, b"\n") == _trimmed_options(CONFIG, b"\n")
+
+
+def _edit(nzbget, old: bytes, new: bytes):
+    def change():
+        nzbget.file = nzbget.file.replace(old, new)
+
+    return change
+
+
+def test_a_save_from_nzbgets_own_page_before_ours_is_not_overwritten(client, nzbget):
+    nzbget.after("xml:loadconfig", _edit(nzbget, b"news.example", b"other.example"))
+
+    assert refusal(client).code == "nzbget_changed"
+    assert nzbget.file == CONFIG.replace(b"news.example", b"other.example")
+    assert "saveconfig" not in nzbget.methods
+
+
+def test_a_save_from_nzbgets_own_page_after_ours_is_left_as_it_is(client, nzbget):
+    nzbget.after("saveconfig", _edit(nzbget, b"news.example", b"other.example"))
+
+    assert refusal(client).code == "nzbget_changed"
+    assert nzbget.file == (CONFIG + ADDED).replace(b"news.example", b"other.example")
+    assert nzbget.methods.count("saveconfig") == 1
+    assert "reload" not in nzbget.methods
+
+
+def test_a_download_arriving_before_the_save_leaves_the_file(client, nzbget):
+    nzbget.after("xml:loadconfig", lambda: nzbget.queue.append({"NZBID": 1}))
+
+    assert refusal(client).code == "nzbget_busy"
+    assert nzbget.file == CONFIG
+
+
+@pytest.mark.parametrize(
+    "arrives",
+    [lambda n: n.queue.append({"NZBID": 1}), lambda n: n.status.update(DownloadPaused=True)],
+    ids=["a download", "a pause"],
+)
+def test_nzbget_is_not_restarted_over_what_arrived_after_the_save(client, nzbget, arrives):
+    nzbget.after("saveconfig", lambda: arrives(nzbget))
+
+    assert refusal(client).code == "nzbget_restart"
+    assert nzbget.file == CONFIG + ADDED
+    assert "reload" not in nzbget.methods
+
+
+def test_a_category_nzbget_has_not_loaded_is_loaded_by_a_restart(client, nzbget):
+    nzbget.file = CONFIG + ADDED
+
+    assert add_categories(client, WANTED) == ["mm-tv"]
+    assert nzbget.file == CONFIG + ADDED
+    assert nzbget.methods.count("reload") == 1
+    assert "saveconfig" not in nzbget.methods
+
+
+def test_a_category_not_loaded_waits_while_nzbget_downloads(client, nzbget):
+    nzbget.file = CONFIG + ADDED
+    nzbget.queue.append({"NZBID": 1})
+
+    assert refusal(client).code == "nzbget_busy"
+    assert "reload" not in nzbget.methods
+
+
+@pytest.mark.parametrize("name", ["Password", "Username"])
+def test_a_login_saved_but_not_loaded_is_not_saved_over(client, nzbget, name):
+    nzbget.file = data = CONFIG.replace(
+        f"Server1.{name}=".encode(), f"Server1.{name}=changed-".encode()
+    )
+
+    assert refusal(client).code == "nzbget_unloaded"
+    assert nzbget.file == data
+    assert "saveconfig" not in nzbget.methods
+
+
+@pytest.mark.parametrize("version", ["25.3", "21.1", "16.4", "testing", ""])
+def test_nzbget_older_than_25_4_or_of_unknown_version_is_refused(client, nzbget, version):
+    nzbget.version = version
+
+    assert refusal(client).code == "nzbget_old"
+    assert nzbget.file == CONFIG
+    assert not {"loadconfig", "saveconfig", "reload"} & set(nzbget.methods)
+
+
+def test_nzbget_25_4_is_new_enough(client, nzbget):
+    nzbget.version = "25.4-testing-20250101"
+
+    assert add_categories(client, WANTED) == ["mm-tv"]
+
+
+def test_a_pause_the_restart_brought_is_resumed_once(client, nzbget):
+    nzbget.pauses_on_start = ("DownloadPaused",)
+
+    assert add_categories(client, WANTED) == ["mm-tv"]
+    assert nzbget.methods.count("resumedownload") == 1
+    assert not nzbget.status["DownloadPaused"]
+
+
+def test_a_pause_that_comes_back_is_told_and_not_resumed_again(client, nzbget):
+    nzbget.pauses_on_start = ("DownloadPaused",)
+    nzbget.stays_paused = True
+
+    assert refusal(client).code == "nzbget_left_paused"
+    assert nzbget.methods.count("resumedownload") == 1
+
+
+def test_everything_paused_after_the_restart_is_left_for_the_owner(client, nzbget):
+    nzbget.pauses_on_start = ("DownloadPaused", "PostPaused", "ScanPaused")
+
+    assert refusal(client).code == "nzbget_left_paused"
+    assert not {"resumedownload", "resumepost", "resumescan"} & set(nzbget.methods)
 
 
 def test_a_write_whose_answer_was_lost_counts_when_the_file_holds_it(client, nzbget):
@@ -427,13 +595,16 @@ def test_nzbget_not_back_within_thirty_seconds_is_said_with_the_file_saved(clien
     assert clock.now == 1030.0
 
 
-def test_only_the_names_of_the_categories_are_logged(client, nzbget, caplog):
-    caplog.set_level("INFO")
+def test_no_value_of_a_setting_is_logged(client, nzbget, caplog):
+    caplog.set_level("DEBUG")
 
     add_categories(client, WANTED)
 
-    assert "mm-tv" in caplog.text
-    assert not [secret for secret in SECRETS if secret in caplog.text]
+    logged = "".join(
+        record.getMessage() for record in caplog.records if record.name.startswith("mediaman")
+    )
+    assert "added 1 categories" in logged
+    assert not [value for value in (*VALUES, "mm-tv", "/srv/médias") if value in logged]
 
 
 @pytest.mark.parametrize(
