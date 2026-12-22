@@ -259,6 +259,45 @@ def test_new_rules_stay_a_named_set_when_one_library_takes_them(api, conn, share
     assert (made["for_titles"], made["own_of"], made["libraries"]) == (True, None, ["3"])
 
 
+@pytest.mark.parametrize(
+    ("for_titles", "picked", "kept"),
+    [(False, False, False), (True, False, True), (False, True, True)],
+    ids=["its own", "made for titles", "a title picks them"],
+)
+def test_rules_a_library_leaves_are_deleted_once_nothing_can_reach_them(
+    api, conn, shared, for_titles, picked, kept
+):
+    left = cs.add_profile(
+        conn, name="Cartoons", kind="tv", min_quality="SDTV", cutoff_quality="SDTV",
+        max_quality="SDTV", for_titles=for_titles, rank=lambda _: 0,
+    )  # fmt: skip
+    cs.set_library_settings(conn, "3", kind="tv", profile_id=left)
+    if picked:
+        store.add_series(conn, tmdb_id=9, title="Larkfield", now=NOW, profile_id=left)
+
+    resp = api.post(
+        URL, json={"libraries": [{"plex_library_id": "3", "profile": str(shared["both"])}]}
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert (left in _rules(conn)) is kept
+
+
+def test_the_default_rules_stay_when_the_last_library_leaves_them(api, conn, shared):
+    resp = api.post(
+        URL,
+        json={
+            "libraries": [
+                {"plex_library_id": i, "profile": str(shared["own"])} for i in ("2", "3")
+            ]
+        },
+    )
+
+    assert resp.status_code == 200, resp.text
+    # setup finds them by name
+    assert shared["both"] in _rules(conn)
+
+
 def test_one_save_counts_as_one_change_and_the_limit_says_how_long_to_wait(api, conn):
     SETTINGS_WRITE_LIMITER.reset()
     body = {"profiles": [{"key": str(_default(conn, k)), "upgrades_allowed": False}

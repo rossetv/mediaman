@@ -555,6 +555,23 @@ class _Save:
             monitor_new=entry.get("monitor_new") or current.get("monitor_new", "all"),
         )
 
+    def delete_left_rules(self) -> None:
+        """Delete the rules libraries moved off that only their own pages reached: nobody's now,
+        not made for single titles, and not the ones setup finds by name."""
+        used = {s["profile_id"] for s in config_store.list_library_settings(self.conn)}
+        used.update(
+            row[0]
+            for row in self.conn.execute(
+                "SELECT profile_id FROM engine_series UNION SELECT profile_id FROM engine_movies"
+            )
+        )
+        for left in {s["profile_id"] for s in self.before.values()} - used - {None}:
+            profile = config_store.get_profile(self.conn, left)
+            if profile is None or profile["for_titles"]:
+                continue
+            if profile["name"] not in DEFAULT_PROFILE_NAMES.values():
+                config_store.delete_profile(self.conn, left)
+
     def _root(self, entry: dict[str, Any]) -> int | None:
         """The root folder the entry names; the library's own when it names none."""
         if "root_folder_id" in entry:
@@ -643,6 +660,7 @@ def save(
                 if new:
                     added.append(os.path.normpath(entry["new_folder"]))
             run.library(entry, root_id)
+        run.delete_left_rules()
     return added
 
 

@@ -116,6 +116,8 @@ def test_a_turned_down_copy_names_the_rule_and_opens_the_rules_that_judged_it() 
     assert "Better than the highest for Films" in got["rows"][0]
     assert "refused word: “hardsub”" in got["rows"][1]
     assert "The rules for Films don’t take it" in got["rows"][2]
+    # Rules of a title's own go by the name the rules page gives them.
+    assert "Below the lowest for Cartoons" in got["rows"][3]
     # A title with rules of its own opens those, not its library.
     assert got["opened"] == [["settings/files/turned/rules-9", {"rule": "terms"}]]
     assert got["raw"] is False

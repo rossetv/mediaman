@@ -111,11 +111,21 @@ def test_looking_at_an_unset_library_leaves_nothing_to_save() -> None:
     assert got["after"] is False
 
 
-def test_the_rules_the_first_library_will_take_are_not_listed_as_spare_ones() -> None:
+def test_the_rules_libraries_will_take_and_have_taken_are_not_listed_for_single_titles() -> None:
     got = _run("firstUse")
 
     assert got["before"] == []
-    assert got["after"] == ["1080p TV"]
+    assert got["after"] == []
+
+
+def test_a_library_s_rules_go_by_its_name_and_none_it_left_is_listed() -> None:
+    got = _run("librarysRules")
+
+    # Made for titles, and nobody's yet: the only ones listed for single titles.
+    assert got["taken"] == ["Small", "HD - 720p"] == got["other"]
+    assert (got["one"], got["two"]) == ("Shows", "Cartoons")
+    # A title given a library's rules lists them, by the library's name.
+    assert got["titles"] == ["Shows", "Small", "HD - 720p"]
 
 
 def test_a_library_that_leaves_shared_rules_takes_its_change_along_and_not_to_the_others() -> None:

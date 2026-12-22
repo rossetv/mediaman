@@ -129,6 +129,8 @@ async function page(view, data, answers) {
   });
   const F = ctx.MM.settings.files;
   F.qualityName = (name) => ({ 'WEBDL-2160p': '4K streaming', SDTV: 'SD TV recording' }[name] || name);
+  // The rules page's own name for rules: a library's go by the library's.
+  F.rules = { label: (profile) => (profile.id === 9 ? 'Cartoons' : profile.name) };
   F.register('home', { title: () => '', draw() {} });
   ['library', 'rules'].forEach((name) => F.register(name, { title: () => name, draw: (v) => { seen.opened.push([v.path, v.state]); } }));
   F.init();
@@ -353,6 +355,7 @@ const scenarios = {
         item({ kind: 'tv', title: 'Lantern Street', year: null, season: 3, episode: 12, quality: 'SDTV', size_bytes: 0,
           library: null, profile_id: 9, rule: 'terms', word: 'hardsub' }),
         item({ rule: 'a_new_rule' }),
+        item({ library: null, profile_id: 9, rule: 'lo' }),
       ] },
     });
     const rows = p.text('.yo-row__label');
