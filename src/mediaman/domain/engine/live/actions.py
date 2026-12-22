@@ -34,6 +34,7 @@ from mediaman.domain.engine.api import (
 )
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.importing import cleanup
+from mediaman.domain.engine.importing.run import unfinished_titles
 from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.live import reads
 from mediaman.domain.engine.metadata.tmdb import TmdbError, TmdbNotFoundError
@@ -172,7 +173,10 @@ def _stop_grabs(
         else:
             logger.info("the job of cancelled grab %s is kept until its import stops", grab_id)
     if client is not None:
-        for tracking, done in cleanup.remove_jobs(client, removable, mapper=mapper).items():
+        removed = cleanup.remove_jobs(
+            client, removable, mapper=mapper, titles=unfinished_titles(conn)
+        )
+        for tracking, done in removed.items():
             if done.outcome not in (cleanup.Outcome.REMOVED, cleanup.Outcome.ALREADY_GONE):
                 logger.warning(
                     "the job %s was kept after its grab was cancelled: %s", tracking, done.detail
