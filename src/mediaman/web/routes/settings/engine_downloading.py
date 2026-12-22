@@ -37,7 +37,7 @@ from mediaman.platform.db import get_db, write_transaction
 from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
 from mediaman.platform.http import SSRFRefused
 from mediaman.platform.rate_limit.instances import SETTINGS_TEST_LIMITER, SETTINGS_WRITE_LIMITER
-from mediaman.platform.storage.deletion import path_within_delete_roots
+from mediaman.platform.storage.deletion import delete_state
 from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.shared.settings_reader import ConfigDecryptError
 from mediaman.shared.time import now_utc, parse_iso_utc
@@ -482,8 +482,7 @@ def _look(delete_roots: list[str], path: str) -> tuple[bool, bool, bool]:
     return (
         os.path.isdir(path),
         os.access(path, os.W_OK | os.X_OK),
-        # The check refuses a delete root itself, so a child of the folder is asked about.
-        path_within_delete_roots(os.path.join(path, "file"), delete_roots),
+        delete_state(path, delete_roots) == "yes",
     )
 
 
