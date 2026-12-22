@@ -41,14 +41,11 @@ def test_a_copy_on_its_way_says_its_time_left_in_hours_and_minutes() -> None:
     }
 
 
-def test_a_stuck_copy_names_the_engine_where_the_server_says_it_fetches_copies() -> None:
-    out = _run("stuck")
-    assert "Radarr" in out["plain"]
-    assert "mediaman" in out["engine"] and "Radarr" not in out["engine"]
+def test_a_stuck_copy_says_mediaman_will_not_put_it_in_place() -> None:
+    assert "mediaman won’t put it in place" in _run("stuck")
 
 
-def test_a_failed_copy_search_names_who_did_not_answer_or_says_the_servers_words() -> None:
+def test_a_failed_copy_search_says_mediaman_did_not_answer_or_the_servers_words() -> None:
     out = _run("searchFails")
-    assert "Radarr" in out["plain"][0]
-    assert "mediaman" in out["engine"][0] and "Radarr" not in " ".join(out["engine"])
+    assert out["silent"][0] == "mediaman didn’t answer"
     assert out["told"][1] == "Not ready yet."
