@@ -195,7 +195,7 @@ def _way(
     found += [way(lib, archives=True, unsure=True) for lib in there if on.get(lib, False) is None]
     if at is None:
         folder = _nearest(dest)
-        beside = not client.inter or (client.seen and _same_disk(client.inter, folder))
+        beside = not client.inter or (bool(client.seen) and _same_disk(client.inter, folder))
         found.append(Way(folder, 1 + beside, passing=True, apart=True))
     return tuple(found)
 

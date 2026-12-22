@@ -42,7 +42,7 @@ _RAW_DISC = (
     re.compile(r"dis[ck][-_. ]\d+[-_. ](?:(?:480|720|1080|2160)[ip][-_. ])?Blu-?ray", re.I),
     re.compile(r"(?:(?:480|720|1080|2160)[ip]|)[-_. ]full[-_. ]Blu-?ray", re.I),
     re.compile(r"\d?x?M?DVD-?[R59](?![a-z\d])", re.I),
-    re.compile(r"\b(?:BR[-_. ]?DISK|BDMV|BDISO|(?:BD|UHD)[-_. ]?(?:25|50|66|100))\b", re.I),
+    re.compile(r"\b(?:BR[-_. ]?DISK|BDMV|BD[-_. ]?ISO|(?:BD|UHD)[-_. ]?(?:25|50|66|100))\b", re.I),
 )
 
 _PROFILE = RejectionKind.PROFILE

@@ -248,6 +248,21 @@ def claim_next(
             )
 
 
+def sweep_waits(conn: sqlite3.Connection, now: str) -> bool:
+    """Whether a sweep's search waits to run. Only the oldest is left waiting: any beside it are
+    closed unrun, as they would all run at once when the daily limits let them."""
+    with own_transaction(conn):
+        waiting = conn.execute(
+            "SELECT id FROM engine_search_jobs WHERE reason = 'cutoff' AND started_at IS NULL"
+            " AND finished_at IS NULL ORDER BY created_at, id"
+        ).fetchall()
+        conn.executemany(
+            "UPDATE engine_search_jobs SET finished_at = ?, outcome = ? WHERE id = ?",
+            [(now, HELD_BACK, job["id"]) for job in waiting[1:]],
+        )
+    return bool(waiting)
+
+
 def end_retries(conn: sqlite3.Connection, kind: str, tmdb_id: int, now: str) -> None:
     """Close the title's searches for another copy still waiting, unrun: a person stopped
     them. Nothing takes the place of the files they were for by itself until they are wanted
@@ -273,21 +288,6 @@ def end_retries(conn: sqlite3.Connection, kind: str, tmdb_id: int, now: str) -> 
         ).fetchall()
     for grab in grabs:
         wanted.stop_upgrades(conn, grab["id"])
-
-
-def sweep_waits(conn: sqlite3.Connection, now: str) -> bool:
-    """Whether a sweep's search waits to run. Only the oldest is left waiting: any beside it are
-    closed unrun, as they would all run at once when the daily limits let them."""
-    with own_transaction(conn):
-        waiting = conn.execute(
-            "SELECT id FROM engine_search_jobs WHERE reason = 'cutoff' AND started_at IS NULL"
-            " AND finished_at IS NULL ORDER BY created_at, id"
-        ).fetchall()
-        conn.executemany(
-            "UPDATE engine_search_jobs SET finished_at = ?, outcome = ? WHERE id = ?",
-            [(now, HELD_BACK, job["id"]) for job in waiting[1:]],
-        )
-    return bool(waiting)
 
 
 def other_copy(conn: sqlite3.Connection, kind: str, tmdb_id: int) -> str | None:
@@ -515,22 +515,17 @@ def search_progress(conn: sqlite3.Connection, unit: Unit) -> SearchProgress:
         "SELECT reason, created_at, started_at, finished_at, outcome FROM engine_search_jobs"
         " WHERE kind = ? AND title_id = ?"
         " AND (season_number IS ? OR season_number IS NULL)"
-        " AND NOT (started_at IS NULL AND finished_at IS NOT NULL) AND outcome IS NOT ?"
+        " AND NOT (started_at IS NULL AND finished_at IS NOT NULL)"
         " AND (? IS NULL OR created_at > ?)",
-        (
-            unit.kind,
-            unit.title_id,
-            season,
-            DAILY_LIMIT,
-            *(2 * [None if start is None else start.isoformat()]),
-        ),
+        (unit.kind, unit.title_id, season, *(2 * [None if start is None else start.isoformat()])),
     ).fetchall()
     return progress_of_jobs(jobs, start)
 
 
 def progress_of_jobs(jobs: Iterable[sqlite3.Row], start: datetime | None) -> SearchProgress:
     """``SearchProgress`` of a unit's search jobs, those closed unstarted left out, counting
-    those created after *start*."""
+    those created after *start*. One the daily limits stopped counts as no search, but is told
+    as how the latest ended."""
     asked, started = [], []
     ended: list[tuple[str, str]] = []
     finished: list[tuple[str, str]] = []
@@ -538,6 +533,9 @@ def progress_of_jobs(jobs: Iterable[sqlite3.Row], start: datetime | None) -> Sea
     for job in jobs:
         created = parse_iso_utc(job["created_at"])
         if created is None or (start is not None and created <= start):
+            continue
+        if job["outcome"] == DAILY_LIMIT:
+            ended.append((job["finished_at"], DAILY_LIMIT))
             continue
         asked.append(created)
         ran = parse_iso_utc(job["started_at"])
