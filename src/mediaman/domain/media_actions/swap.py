@@ -36,6 +36,7 @@ from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     UNWANTED,
     AlreadyImporting,
+    DailyLimitUsed,
     Engine,
     EngineError,
     EngineUnavailable,
@@ -731,6 +732,7 @@ NOT_READY = (
     " later."
 )
 _NO_SEARCH = "mediaman couldn’t search for a copy just now."
+_LIMIT_USED = "Every indexer has used up its daily limit."
 _STOPPED = "The download was stopped."
 _ENDS = (EventKind.IMPORTED, EventKind.FAILED, EventKind.CANCELLED)
 _NOT_ALNUM = re.compile(r"[^a-z0-9]+")
@@ -918,9 +920,9 @@ def _look_engine(
             if episode is None
             else engine.search_releases(key, episode.season, episode.number)
         )
-    except EngineError:
+    except EngineError as exc:
         logger.warning("swap: the download engine could not search", exc_info=True)
-        return _retry(conn, swap, _NO_SEARCH)
+        return _retry(conn, swap, _LIMIT_USED if isinstance(exc, DailyLimitUsed) else _NO_SEARCH)
     # Of a show, only a release of just the file's episodes: any other would replace other files.
     # Never the release of the file there now, which would bring the same copy back.
     there = file.scene_name if file else None

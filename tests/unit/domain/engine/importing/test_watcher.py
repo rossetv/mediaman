@@ -1969,7 +1969,13 @@ def test_an_old_failed_download_that_left_a_video_is_held_for_a_person_once(
 
 @pytest.mark.parametrize(
     "why",
-    [state.TRIED_ANOTHER, "cancelled by request", "no longer wanted", "the title was evicted"],
+    [
+        state.TRIED_ANOTHER,
+        "tried another release, cleared",
+        "cancelled by request",
+        "no longer wanted",
+        "the title was evicted",
+    ],
 )
 @pytest.mark.parametrize("shared", [False, True], ids=["its own", "of a name another has"])
 def test_a_held_download_dropped_after_the_client_forgot_it_loses_its_folder(

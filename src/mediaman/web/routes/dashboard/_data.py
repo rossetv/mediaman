@@ -75,6 +75,8 @@ _NOTICE_TABS = {
     "downloads_off": _BOTH_TABS,
     "not_moved_in": _BOTH_TABS,
     "held_file": _BOTH_TABS,
+    "held_waiting": _BOTH_TABS,
+    "held_newer": _BOTH_TABS,
 }
 
 
