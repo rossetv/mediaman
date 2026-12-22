@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import pytest
 
-from mediaman.domain import arr_or_engine
+from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EpisodeRef, Landing, QueueStatus, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.eviction import copies, incoming, run
@@ -39,7 +39,7 @@ class _Boom:
 @pytest.fixture(autouse=True)
 def _seam(monkeypatch):
     monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
-    monkeypatch.setattr(arr_or_engine, "_published", [None])
+    monkeypatch.setattr(current, "_published", [None])
     monkeypatch.setattr(copies, "_last_search", None)
     monkeypatch.setattr(run, "_last_in_full", None)
     incoming.forget_room_made()
@@ -67,7 +67,7 @@ def fake(root, monkeypatch):
     aired = date(2025, 1, 1)
     engine.know_show(SHOW.tmdb_id, "Salt Road", tvdb_id=9701, seasons={1: [aired], 2: [aired]})
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    monkeypatch.setattr(arr_or_engine, "_published", [engine])
+    monkeypatch.setattr(current, "_published", [engine])
     return engine
 
 
@@ -185,7 +185,7 @@ def test_off_and_shadow_judge_the_line_by_arr_ids_and_never_ask_the_engine(
 ):
     if mode:
         monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
-    monkeypatch.setattr(arr_or_engine, "_published", [_Boom()])
+    monkeypatch.setattr(current, "_published", [_Boom()])
     _movie(conn, "film", f"{root}/film.mkv", tmdb_id=FILM.tmdb_id)
 
     assert _status(conn, root)["film"] == ("not_reclaimable", "not_in_arr")
@@ -319,7 +319,7 @@ def test_an_engine_that_cannot_reach_an_indexer_keeps_no_answer(conn, fake, no_a
 def test_off_and_shadow_ask_radarr_for_a_copy_and_never_the_engine(conn, monkeypatch, mode):
     if mode:
         monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
-    monkeypatch.setattr(arr_or_engine, "_published", [_Boom()])
+    monkeypatch.setattr(current, "_published", [_Boom()])
     insert_settings(conn, evict_only_recoverable="true", radarr_url="http://r", radarr_api_key="k")
     _movie(conn, "film", "/media/film.mkv", tmdb_id=FILM.tmdb_id)
     conn.execute("UPDATE media_items SET radarr_id = 5")
@@ -373,7 +373,7 @@ def test_off_and_shadow_read_radarr_and_sonarr_and_never_the_engine(
 ):
     if mode:
         monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
-    monkeypatch.setattr(arr_or_engine, "_published", [_Boom()])
+    monkeypatch.setattr(current, "_published", [_Boom()])
     asked = []
     monkeypatch.setattr(run, "_arr_clients", lambda c, k: asked.append(k) or {"Radarr": None})
 

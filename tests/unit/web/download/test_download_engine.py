@@ -8,7 +8,7 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.domain import arr_or_engine
+from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey, TitleStatus
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.platform.crypto import generate_download_token
@@ -44,7 +44,7 @@ def _fresh(monkeypatch):
     reset_download_caches()
     _DOWNLOAD_LIMITER_POST.reset()
     monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
-    monkeypatch.setattr(arr_or_engine, "_published", [None])
+    monkeypatch.setattr(current, "_published", [None])
     monkeypatch.setattr(status_routes, "library_title", lambda *a: "movie-1")
 
 
@@ -65,7 +65,7 @@ def fake(monkeypatch):
     engine.know_movie(FILM.tmdb_id, "Paper Lanterns", year=2024)
     engine.know_show(SHOW.tmdb_id, "Salt Road", tvdb_id=9701, seasons={1: [PAST], 2: [PAST]})
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    monkeypatch.setattr(arr_or_engine, "_published", [engine])
+    monkeypatch.setattr(current, "_published", [engine])
     return engine
 
 
@@ -110,7 +110,7 @@ def _status(engine: FakeEngine, key: TitleKey) -> TitleStatus | None:
 def test_off_and_shadow_send_the_link_to_radarr(app_factory, conn, secret_key, monkeypatch, mode):
     if mode:
         monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
-    monkeypatch.setattr(arr_or_engine, "_published", [_Boom()])
+    monkeypatch.setattr(current, "_published", [_Boom()])
     with patch("mediaman.web.routes.download.submit.build_radarr_from_db") as build:
         build.return_value.get_movie_by_tmdb.return_value = None
         resp = _post(app_factory, conn, _token(secret_key))
@@ -125,8 +125,8 @@ def test_while_the_engine_starts_the_link_says_so_and_stays_usable(
     token = _token(secret_key)
     resp = _post(app_factory, conn, token)
     assert resp.status_code == 503
-    assert resp.json()["error"] == arr_or_engine.STARTING
-    monkeypatch.setattr(arr_or_engine, "_published", [FakeEngine(now=NOW)])
+    assert resp.json()["error"] == current.STARTING
+    monkeypatch.setattr(current, "_published", [FakeEngine(now=NOW)])
     assert _post(app_factory, conn, token).status_code != 409
 
 

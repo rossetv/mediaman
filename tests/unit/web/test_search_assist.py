@@ -1594,7 +1594,7 @@ class TestTonight:
     ):
         from datetime import UTC, datetime
 
-        from mediaman.domain import arr_or_engine
+        from mediaman.domain.engine import current
         from mediaman.domain.engine.fake import FakeEngine
 
         engine = FakeEngine(now=datetime(2026, 3, 10, 12, 0, tzinfo=UTC))
@@ -1604,7 +1604,7 @@ class TestTonight:
             engine, "states", lambda keys: (asked.append(len(keys := list(keys))), real(keys))[1]
         )
         monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-        monkeypatch.setattr(arr_or_engine, "_published", [engine])
+        monkeypatch.setattr(current, "_published", [engine])
         tmdb.shows[90] = ("Salt Flats", 22)
         tmdb.lists = {
             "trending": [

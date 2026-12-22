@@ -5,13 +5,14 @@ from __future__ import annotations
 import pytest
 
 from mediaman.domain import arr_or_engine
+from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineUnavailable, TitleStatus
 from mediaman.shared import title_states
 
 
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
-    monkeypatch.setattr(arr_or_engine, "_published", [None])
+    monkeypatch.setattr(current, "_published", [None])
 
 
 @pytest.mark.parametrize("mode", [None, "off", "shadow", "bogus"])
@@ -20,7 +21,7 @@ def test_not_on_takes_the_arr_path_even_with_an_engine_published(monkeypatch, mo
         monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
     else:
         monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
-    arr_or_engine.publish(object())  # type: ignore[arg-type]
+    current.publish(object())  # type: ignore[arg-type]
     assert arr_or_engine.engine_or_none() is None
     assert arr_or_engine.engine_on() is False
 
@@ -28,7 +29,7 @@ def test_not_on_takes_the_arr_path_even_with_an_engine_published(monkeypatch, mo
 def test_on_gives_the_published_engine(monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     engine = object()
-    arr_or_engine.publish(engine)  # type: ignore[arg-type]
+    current.publish(engine)  # type: ignore[arg-type]
     assert arr_or_engine.engine_or_none() is engine
 
 

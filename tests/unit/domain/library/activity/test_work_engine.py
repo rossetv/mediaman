@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mediaman.domain import arr_or_engine
+from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineError, EpisodeRef, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library import activity
@@ -29,7 +29,7 @@ class _Boom:
 @pytest.fixture(autouse=True)
 def _gate(monkeypatch):
     monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
-    monkeypatch.setattr(arr_or_engine, "_published", [None])
+    monkeypatch.setattr(current, "_published", [None])
 
 
 @pytest.fixture(autouse=True)
@@ -63,7 +63,7 @@ def fake(monkeypatch):
     engine.know_movie(FILM.tmdb_id, "Paper Lanterns", year=2024)
     engine.know_show(SHOW.tmdb_id, "Salt Road", tvdb_id=9701, seasons={1: [PAST, PAST]})
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    monkeypatch.setattr(arr_or_engine, "_published", [engine])
+    monkeypatch.setattr(current, "_published", [engine])
     return engine
 
 
@@ -73,7 +73,7 @@ def test_off_and_shadow_read_the_arr_tables_and_never_ask_the_engine(
 ):
     if mode:
         monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
-    monkeypatch.setattr(arr_or_engine, "_published", [_Boom()])
+    monkeypatch.setattr(current, "_published", [_Boom()])
     work = _work(conn)
     assert work["searching"] == {"radarr": 1}
     assert [c["line"] for c in work["care"]] == ["Radarr is low on space"]
@@ -84,7 +84,7 @@ def test_while_the_engine_starts_the_one_care_line_says_so_and_the_arr_tables_ar
 ):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     work = _work(conn)
-    assert work["care"] == [{"line": arr_or_engine.STARTING, "needs_you": False, "by": None}]
+    assert work["care"] == [{"line": current.STARTING, "needs_you": False, "by": None}]
     assert work["searching"] == {}
     assert work["fixing"] == 0
 

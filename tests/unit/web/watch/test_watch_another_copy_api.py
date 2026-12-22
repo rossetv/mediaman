@@ -9,8 +9,8 @@ import defusedxml.ElementTree as ET
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition import swap
+from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineError
 from mediaman.domain.library.metadata.plex_watch import PlexItem, PlexMedia, PlexWatch
 from mediaman.domain.media_actions import requests as download
@@ -342,7 +342,7 @@ def test_while_the_engine_starts_nothing_is_pressed_and_no_arr_is_asked(
     assert _state(alice) == (None, None, False)
     resp = _press(alice)
 
-    assert resp.status_code == 503 and resp.json()["message"] == arr_or_engine.STARTING
+    assert resp.status_code == 503 and resp.json()["message"] == current.STARTING
     assert swap.load(conn, "401") is None and started == []
 
 
@@ -386,7 +386,7 @@ def test_after_a_rollback_before_the_ids_are_turned_back_a_press_writes_and_asks
 
 def test_in_shadow_a_press_still_goes_through_radarr(alice, radarr, monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
-    monkeypatch.setattr(arr_or_engine, "_published", [Boom()])
+    monkeypatch.setattr(current, "_published", [Boom()])
 
     _press(alice)
 

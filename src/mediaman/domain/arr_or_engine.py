@@ -8,19 +8,10 @@ the engine is starting: it never falls back to Radarr or Sonarr then.
 
 from __future__ import annotations
 
-from mediaman.domain.engine.api import Engine, EngineUnavailable
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import Engine
+from mediaman.domain.engine.current import STARTING as STARTING
 from mediaman.domain.engine.gate import engine_mode
-
-#: What a person is told while the engine is on but not running yet.
-STARTING = "The download engine is starting. Try again in a minute."
-
-# The facade bootstrap.engine published, or None. Set only by publish().
-_published: list[Engine | None] = [None]
-
-
-def publish(engine: Engine | None) -> None:
-    """Hold *engine* as the one callers get; None withdraws it. For bootstrap.engine alone."""
-    _published[0] = engine
 
 
 def engine_on() -> bool:
@@ -31,9 +22,4 @@ def engine_on() -> bool:
 def engine_or_none() -> Engine | None:
     """None: take the arr path, as before. The engine: take the engine path. Raises
     ``EngineUnavailable`` (with ``STARTING``) when it is on and not running."""
-    if not engine_on():
-        return None
-    engine = _published[0]
-    if engine is None:
-        raise EngineUnavailable(STARTING)
-    return engine
+    return current.engine() if engine_on() else None

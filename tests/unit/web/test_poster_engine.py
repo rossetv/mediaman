@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 import requests
 
-from mediaman.domain import arr_or_engine
+from mediaman.domain.engine import current
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.platform.db import init_db
 from mediaman.web.routes.poster import fetch
@@ -49,7 +49,7 @@ def conn(db_path):
 @pytest.fixture(autouse=True)
 def _gate(monkeypatch):
     monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
-    monkeypatch.setattr(arr_or_engine, "_published", [None])
+    monkeypatch.setattr(current, "_published", [None])
 
 
 @pytest.fixture
@@ -95,7 +95,7 @@ def test_off_and_shadow_take_the_poster_from_radarr_and_never_ask_tmdb(
 ):
     if mode:
         monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
-    monkeypatch.setattr(arr_or_engine, "_published", [_Boom()])
+    monkeypatch.setattr(current, "_published", [_Boom()])
 
     def _no_tmdb(*_a, **_k):
         raise AssertionError("TMDB was asked")
@@ -116,7 +116,7 @@ def test_with_the_engine_on_the_poster_comes_from_tmdb_and_no_arr_is_built(
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     if running:
         monkeypatch.setattr(
-            arr_or_engine, "_published", [FakeEngine(now=datetime(2026, 3, 10, tzinfo=UTC))]
+            current, "_published", [FakeEngine(now=datetime(2026, 3, 10, tzinfo=UTC))]
         )
     _tmdb(monkeypatch, _Tmdb({("movie", 501): "/lantern.jpg"}))
     _item(conn, tmdb=501, radarr=7)

@@ -8,8 +8,8 @@ from datetime import UTC, datetime, timedelta
 import defusedxml.ElementTree as ET
 import pytest
 
-from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition import swap
+from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineError, EpisodeRef
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library.metadata.plex_watch import (
@@ -739,7 +739,7 @@ def test_while_the_engine_starts_no_copy_is_searched_and_no_arr_is_asked(alice, 
         "/api/watch/languages/201/audio", json={"language": "en", "scope": "episode", "index": 0}
     )
 
-    assert resp.status_code == 503 and resp.json()["message"] == arr_or_engine.STARTING
+    assert resp.status_code == 503 and resp.json()["message"] == current.STARTING
     assert got.status_code == 503
     assert _copies(alice) == []
 
@@ -813,7 +813,7 @@ def test_without_the_mark_a_copy_asked_long_ago_is_still_given_up_on_a_view(
 
 def test_in_shadow_copies_still_come_from_sonarr(alice, sonarr, monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
-    monkeypatch.setattr(arr_or_engine, "_published", [Boom()])
+    monkeypatch.setattr(current, "_published", [Boom()])
 
     assert _search(alice).json()["service"] == "Sonarr"
     assert sonarr.searched == [{"episodeId": 9001}]

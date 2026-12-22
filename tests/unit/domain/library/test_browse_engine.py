@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import pytest
 
-from mediaman.domain import arr_or_engine
+from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library import browse
@@ -34,7 +34,7 @@ _ARR = (
 @pytest.fixture(autouse=True)
 def _on(monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    monkeypatch.setattr(arr_or_engine, "_published", [None])
+    monkeypatch.setattr(current, "_published", [None])
     monkeypatch.setattr(detail, "fetch_ratings", lambda *_a, **_k: {})
     patches = [patch(target) for target in _ARR]
     mocks = [p.start() for p in patches]
@@ -50,7 +50,7 @@ def fake(monkeypatch):
     engine = FakeEngine(now=NOW)
     engine.know_movie(FILM.tmdb_id, "Paper Lanterns", year=2024)
     engine.know_show(SHOW.tmdb_id, "Salt Road", tvdb_id=9701, seasons={1: [PAST], 2: [PAST]})
-    monkeypatch.setattr(arr_or_engine, "_published", [engine])
+    monkeypatch.setattr(current, "_published", [engine])
     return engine
 
 

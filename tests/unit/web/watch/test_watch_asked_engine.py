@@ -8,7 +8,7 @@ from datetime import timedelta
 
 import pytest
 
-from mediaman.domain import arr_or_engine
+from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from tests.unit.web.watch.test_watch_asked_api import (  # noqa: F401 - fixtures
@@ -29,7 +29,7 @@ SHOW = TitleKey("tv", 601)
 @pytest.fixture(autouse=True)
 def _on(monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    monkeypatch.setattr(arr_or_engine, "_published", [None])
+    monkeypatch.setattr(current, "_published", [None])
 
 
 @pytest.fixture
@@ -38,7 +38,7 @@ def fake(monkeypatch):
     engine.know_movie(FILM.tmdb_id, "Paper Lanterns", year=2024)
     past, soon = NOW.date() - timedelta(days=30), NOW.date() + timedelta(days=9)
     engine.know_show(SHOW.tmdb_id, "Salt Road", tvdb_id=9701, seasons={1: [past], 2: [soon]})
-    monkeypatch.setattr(arr_or_engine, "_published", [engine])
+    monkeypatch.setattr(current, "_published", [engine])
     return engine
 
 

@@ -7,8 +7,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from mediaman.domain import arr_or_engine
 from mediaman.domain.auth.password_hash import create_user
+from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     EngineUnavailable,
     EpisodeRef,
@@ -46,7 +46,7 @@ def _fresh(monkeypatch):
         limiter.reset()
     svc._reset_download_dedup_for_tests()
     monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
-    monkeypatch.setattr(arr_or_engine, "_published", [None])
+    monkeypatch.setattr(current, "_published", [None])
     monkeypatch.setattr(svc.TmdbClient, "from_db", classmethod(lambda *_a, **_k: None))
 
 
@@ -72,7 +72,7 @@ def fake(monkeypatch):
         SHOW.tmdb_id, "Salt Road", tvdb_id=9701, seasons={1: [PAST], 2: [PAST], 3: [PAST]}
     )
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    monkeypatch.setattr(arr_or_engine, "_published", [engine])
+    monkeypatch.setattr(current, "_published", [engine])
     return engine
 
 
@@ -106,7 +106,7 @@ def _wanted(engine: FakeEngine) -> set[int]:
 def test_off_and_shadow_ask_radarr_and_never_the_engine(conn, users, monkeypatch, mode):
     if mode:
         monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
-    monkeypatch.setattr(arr_or_engine, "_published", [_Boom()])
+    monkeypatch.setattr(current, "_published", [_Boom()])
     radarr = MagicMock()
     radarr.get_movie_by_tmdb.return_value = None
     with patch(_RADARR, return_value=radarr):
@@ -120,7 +120,7 @@ def test_while_the_engine_starts_an_ask_says_so_and_no_arr_is_asked(
 ):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     result = _add(conn)
-    assert (result.ok, result.status, result.message) == (False, 503, arr_or_engine.STARTING)
+    assert (result.ok, result.status, result.message) == (False, 503, current.STARTING)
 
 
 def test_a_film_asked_for_is_wanted_by_the_engine_and_noted_for_the_person(
@@ -357,7 +357,7 @@ def test_a_fresh_copy_of_a_season_the_engine_holds_whole_is_refused(conn, users,
 
 def test_a_fresh_copy_in_shadow_asks_radarr_and_never_the_engine(conn, users, monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
-    monkeypatch.setattr(arr_or_engine, "_published", [_Boom()])
+    monkeypatch.setattr(current, "_published", [_Boom()])
     radarr = MagicMock()
     radarr.get_movie_by_tmdb.return_value = {"id": 5, "monitored": False}
     with patch(_RADARR, return_value=radarr):
@@ -368,4 +368,4 @@ def test_a_fresh_copy_in_shadow_asks_radarr_and_never_the_engine(conn, users, mo
 def test_a_fresh_copy_while_the_engine_starts_says_so(conn, users, monkeypatch, no_arr):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     result = _again(conn, tmdb_id=FILM.tmdb_id)
-    assert (result.ok, result.status, result.message) == (False, 503, arr_or_engine.STARTING)
+    assert (result.ok, result.status, result.message) == (False, 503, current.STARTING)

@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 from fastapi import FastAPI
 
 from mediaman.config import Config
-from mediaman.domain import arr_or_engine
+from mediaman.domain.engine import current
 from mediaman.domain.engine.gate import engine_mode
 
 if TYPE_CHECKING:
@@ -35,7 +35,7 @@ def start_engine(app: FastAPI, config: Config) -> Callable[[], None]:
     """Start the engine when the gate allows it; return what stops it (nothing to stop when
     it did not start)."""
     app.state.engine = None
-    arr_or_engine.publish(None)
+    current.publish(None)
     if engine_mode() == "off":
         return _nothing
     if not getattr(app.state, "canary_ok", False):
@@ -59,7 +59,7 @@ def start_engine(app: FastAPI, config: Config) -> Callable[[], None]:
         with publishing.lock:
             publishing.ended = True
             app.state.engine = None
-            arr_or_engine.publish(None)
+            current.publish(None)
         runtime.stop(STOP_SECONDS)
 
     return stop
@@ -94,7 +94,7 @@ def _run(app: FastAPI, runtime: Runtime, config: Config, publishing: _Publishing
             if publishing.ended or runtime.stopping:
                 return
             app.state.engine = engine
-            arr_or_engine.publish(engine)
+            current.publish(engine)
         logger.info("the engine started in %s mode", parts.mode)
     finally:
         close_db()

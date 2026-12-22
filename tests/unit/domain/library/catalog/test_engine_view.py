@@ -7,8 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition import build as arr_build
+from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineUnavailable, EpisodeRef, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library import catalog
@@ -32,7 +32,7 @@ class _Boom:
 
 @pytest.fixture(autouse=True)
 def _nothing_published(monkeypatch):
-    monkeypatch.setattr(arr_or_engine, "_published", [None])
+    monkeypatch.setattr(current, "_published", [None])
     monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
 
 
@@ -56,7 +56,7 @@ def fake(monkeypatch):
         seasons={1: [PAST, PAST], 2: [PAST, PAST], 3: [TODAY + timedelta(days=9)]},
     )
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    monkeypatch.setattr(arr_or_engine, "_published", [engine])
+    monkeypatch.setattr(current, "_published", [engine])
     return engine
 
 
@@ -97,7 +97,7 @@ def _grab(engine: FakeEngine, release: Release) -> str:
 def test_off_and_shadow_keep_the_arr_view_and_never_ask_the_engine(monkeypatch, mode):
     if mode:
         monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
-    monkeypatch.setattr(arr_or_engine, "_published", [_Boom()])
+    monkeypatch.setattr(current, "_published", [_Boom()])
     view = catalog.held_arr_view()
     assert not isinstance(view, catalog.EngineView)
     assert view.state("movie", FILM.tmdb_id) == (None, None)

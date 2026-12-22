@@ -9,7 +9,6 @@ from unittest.mock import MagicMock
 import pytest
 import requests
 
-from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition import search_trigger, self_care
 from mediaman.domain.downloads import coming_up, strip
 from mediaman.domain.downloads import queue as dl_queue
@@ -17,6 +16,7 @@ from mediaman.domain.downloads.notifications import check_download_notifications
 from mediaman.domain.downloads.queue import ENGINE_DOWN, build_downloads_response
 from mediaman.domain.downloads.queue.from_engine import TRY_ANOTHER
 from mediaman.domain.downloads.request_updates import engine_cards
+from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     EngineUnavailable,
     EpisodeRef,
@@ -79,7 +79,7 @@ def _fresh():
 def on(monkeypatch):
     """The engine on, with nothing published yet; no arr client may be built."""
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    monkeypatch.setattr(arr_or_engine, "_published", [None])
+    monkeypatch.setattr(current, "_published", [None])
     monkeypatch.setattr(dl_queue, "now_utc", lambda: LATER)
     _no_arrs(monkeypatch)
 
@@ -87,7 +87,7 @@ def on(monkeypatch):
 @pytest.fixture
 def fake(on, monkeypatch):
     engine = FakeEngine(now=NOW)
-    monkeypatch.setattr(arr_or_engine, "_published", [engine])
+    monkeypatch.setattr(current, "_published", [engine])
     return engine
 
 
@@ -184,7 +184,7 @@ class _Down:
 
 
 def test_on_an_engine_that_cannot_be_read_gives_an_empty_queue_it_names(conn, on, monkeypatch):
-    monkeypatch.setattr(arr_or_engine, "_published", [_Down()])
+    monkeypatch.setattr(current, "_published", [_Down()])
 
     data = build_downloads_response(conn, KEY)
 
@@ -202,7 +202,7 @@ def test_on_while_starting_the_queue_is_empty_and_says_the_engine_is_starting(co
     data = build_downloads_response(conn, KEY)
 
     assert data["hero"] is None and data["queue"] == [] and data["upcoming"] == []
-    assert data["outage"] == arr_or_engine.STARTING
+    assert data["outage"] == current.STARTING
     # Not empty, so nothing waited for is taken as done.
     assert data["unreachable"]
 
@@ -213,7 +213,7 @@ def test_off_and_shadow_build_the_arr_queue_and_never_ask_the_engine(conn, monke
         monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
     else:
         monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
-    monkeypatch.setattr(arr_or_engine, "_published", [_Boom()])
+    monkeypatch.setattr(current, "_published", [_Boom()])
     for target in (
         "mediaman.domain.acquisition.build.build_radarr_from_db",
         "mediaman.domain.acquisition.build.build_sonarr_from_db",
@@ -302,7 +302,7 @@ def test_on_while_starting_an_action_answers_that_the_engine_is_starting(conn, o
         jobs.find_item(payload, "engine:dl-1", None)
 
     assert refused.value.code == "unavailable"
-    assert refused.value.message == arr_or_engine.STARTING
+    assert refused.value.message == current.STARTING
 
 
 # --- Coming up ----------------------------------------------------------------------------
@@ -323,14 +323,14 @@ def test_on_coming_up_reads_the_engines_calendar(conn, fake):
 
 
 def test_on_a_calendar_that_cannot_be_read_is_asked_again_soon(conn, on, monkeypatch):
-    monkeypatch.setattr(arr_or_engine, "_published", [_Down()])
+    monkeypatch.setattr(current, "_published", [_Down()])
     clock = [0.0]
 
     assert coming_up.soon(conn, KEY, today=NOW.date(), clock=lambda: clock[0]) == []
     fake = FakeEngine(now=NOW)
     fake.know_movie(SOON.tmdb_id, "Far Lantern", year=2027, release_date=date(2026, 12, 20))
     fake.add_title(SOON)
-    arr_or_engine.publish(fake)
+    current.publish(fake)
     clock[0] = coming_up.RETRY_S + 1
 
     assert coming_up.soon(conn, KEY, today=NOW.date(), clock=lambda: clock[0])
@@ -343,7 +343,7 @@ def test_on_while_starting_coming_up_is_empty_and_asked_again_soon(conn, on):
     fake = FakeEngine(now=NOW)
     fake.know_movie(SOON.tmdb_id, "Far Lantern", year=2027, release_date=date(2026, 12, 20))
     fake.add_title(SOON)
-    arr_or_engine.publish(fake)
+    current.publish(fake)
     clock[0] = coming_up.RETRY_S + 1
 
     assert [
@@ -516,7 +516,7 @@ def arr_path(request, monkeypatch):
         monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
     else:
         monkeypatch.setenv("MEDIAMAN_ENGINE", request.param)
-    monkeypatch.setattr(arr_or_engine, "_published", [_Boom()])
+    monkeypatch.setattr(current, "_published", [_Boom()])
     built: list[str] = []
 
     def builder(name):

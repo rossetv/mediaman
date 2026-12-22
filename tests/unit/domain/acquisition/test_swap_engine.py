@@ -8,8 +8,8 @@ from datetime import UTC, date, datetime
 
 import pytest
 
-from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition import swap
+from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EpisodeRef, EventKind, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.migrate.rekey import REKEYED_KEY
@@ -96,7 +96,7 @@ def _world(monkeypatch, conn):
 def switch_on(monkeypatch, conn, engine, *, ready: bool = True) -> None:
     """The engine on and published; *ready* once the rows kept from before it are moved over."""
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    monkeypatch.setattr(arr_or_engine, "_published", [engine])
+    monkeypatch.setattr(current, "_published", [engine])
     if ready:
         conn.execute("INSERT INTO engine_meta (key, value) VALUES (?, ?)", (REKEYED_KEY, "x"))
         conn.commit()
@@ -223,7 +223,7 @@ def test_until_the_rows_are_moved_to_the_engines_ids_no_swap_moves(monkeypatch, 
 
 def test_in_shadow_the_swap_still_goes_through_radarr(monkeypatch, conn):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
-    monkeypatch.setattr(arr_or_engine, "_published", [_Boom()])
+    monkeypatch.setattr(current, "_published", [_Boom()])
     monkeypatch.setattr(swap, "build_radarr_from_db", lambda conn, secret: None)
     press(conn, arr_id=55)
 

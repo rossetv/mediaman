@@ -12,9 +12,9 @@ import mediaman.domain.engine as engine_pkg
 
 _ENGINE = "mediaman.domain.engine"
 _GATE = _ENGINE + ".gate"
-#: What code outside the engine may import at module level: the gate, and the facade's values,
-#: errors and protocol.
-_ALLOWED = {_GATE, _ENGINE + ".api"}
+#: What code outside the engine may import at module level: the gate, the accessor of the
+#: running engine, and the facade's values, errors and protocol.
+_ALLOWED = {_GATE, _ENGINE + ".api", _ENGINE + ".current"}
 
 
 @pytest.fixture(autouse=True)

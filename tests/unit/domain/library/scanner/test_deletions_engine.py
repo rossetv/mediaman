@@ -10,7 +10,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from mediaman.domain import arr_or_engine
+from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     EngineError,
     EpisodeRef,
@@ -74,7 +74,7 @@ class _Strict(FakeEngine):
 @pytest.fixture(autouse=True)
 def _seam(monkeypatch):
     monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
-    monkeypatch.setattr(arr_or_engine, "_published", [None])
+    monkeypatch.setattr(current, "_published", [None])
 
 
 @pytest.fixture
@@ -111,7 +111,7 @@ def _unlink_refused(monkeypatch, paths) -> None:
 
 def _switch_on(monkeypatch, engine):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    monkeypatch.setattr(arr_or_engine, "_published", [engine])
+    monkeypatch.setattr(current, "_published", [engine])
 
 
 def _fetch(engine, release) -> list[str]:
@@ -192,7 +192,7 @@ def test_off_and_shadow_remove_plex_files_as_before_and_never_ask_the_engine(
 ):
     if mode:
         monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
-    monkeypatch.setattr(arr_or_engine, "_published", [_Boom()])
+    monkeypatch.setattr(current, "_published", [_Boom()])
     film = root / "Quiet Field.mkv"
     film.write_bytes(b"x" * 100)
     action_id = _row(conn, "film", [str(film)])

@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from mediaman.domain import arr_or_engine
+from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library.scanner.arr_dates import ArrDateCache
@@ -35,7 +35,7 @@ class _Stamped:
 @pytest.fixture(autouse=True)
 def _gate(monkeypatch):
     monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
-    monkeypatch.setattr(arr_or_engine, "_published", [None])
+    monkeypatch.setattr(current, "_published", [None])
 
 
 def _radarr():
@@ -54,7 +54,7 @@ def _radarr():
 
 def _on(monkeypatch, engine):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    monkeypatch.setattr(arr_or_engine, "_published", [engine])
+    monkeypatch.setattr(current, "_published", [engine])
 
 
 def _fake_with_files(monkeypatch) -> FakeEngine:
@@ -89,7 +89,7 @@ def _fake_with_files(monkeypatch) -> FakeEngine:
 def test_off_and_shadow_date_from_radarr_and_never_ask_the_engine(mode, monkeypatch):
     if mode:
         monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
-    monkeypatch.setattr(arr_or_engine, "_published", [_Boom()])
+    monkeypatch.setattr(current, "_published", [_Boom()])
     cache = ArrDateCache(radarr_client=_radarr())
     assert cache.get("/data/movies/Paper Lanterns (2024)/f.mkv") == "2024-01-15T10:00:00Z"
     assert cache.radarr_loaded

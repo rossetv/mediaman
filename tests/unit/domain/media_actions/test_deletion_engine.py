@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from mediaman.domain import arr_or_engine
+from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     EngineError,
     EpisodeRef,
@@ -74,7 +74,7 @@ def _fresh(monkeypatch):
     ):
         limiter.reset()
     monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
-    monkeypatch.setattr(arr_or_engine, "_published", [None])
+    monkeypatch.setattr(current, "_published", [None])
     nothing = PlayingNow(frozenset(), frozenset(), True)
     with patch.object(deletion, "playing_now", return_value=nothing):
         yield
@@ -124,7 +124,7 @@ def _unlink_refused(monkeypatch, paths) -> None:
 
 def _switch_on(monkeypatch, engine):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    monkeypatch.setattr(arr_or_engine, "_published", [engine])
+    monkeypatch.setattr(current, "_published", [engine])
 
 
 def _fetch(engine, release) -> list[str]:
@@ -215,7 +215,7 @@ def test_off_and_shadow_delete_through_radarr_and_never_ask_the_engine(
 ):
     if mode:
         monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
-    monkeypatch.setattr(arr_or_engine, "_published", [_Boom()])
+    monkeypatch.setattr(current, "_published", [_Boom()])
     _item(conn, "m1", ["/media/movies/Glass Harbour (2020)/Glass Harbour.mkv"])
     radarr = MagicMock()
     radarr.get_movie_by_id.return_value = {
@@ -244,7 +244,7 @@ def test_while_the_engine_starts_a_delete_says_so_and_changes_nothing(
     with pytest.raises(DeleteRefused) as refused:
         _delete(conn, "m1")
 
-    assert (refused.value.status, refused.value.message) == (503, arr_or_engine.STARTING)
+    assert (refused.value.status, refused.value.message) == (503, current.STARTING)
     assert film.exists()
     assert _exists(conn, "m1")
 

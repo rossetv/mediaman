@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from mediaman.domain import arr_or_engine
+from mediaman.domain.engine import current
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library.scanner import runner
 from mediaman.platform.db import init_db
@@ -27,7 +27,7 @@ def conn(db_path):
 @pytest.fixture(autouse=True)
 def _gate(monkeypatch):
     monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
-    monkeypatch.setattr(arr_or_engine, "_published", [None])
+    monkeypatch.setattr(current, "_published", [None])
 
 
 @pytest.fixture
@@ -42,7 +42,7 @@ def arrs():
 
 def _on(monkeypatch, engine):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    monkeypatch.setattr(arr_or_engine, "_published", [engine])
+    monkeypatch.setattr(current, "_published", [engine])
 
 
 def _scan(conn):
@@ -77,7 +77,7 @@ def test_a_scan_off_or_in_shadow_gives_the_scan_both_arr_clients_and_never_asks_
 ):
     if mode:
         monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
-    monkeypatch.setattr(arr_or_engine, "_published", [_Boom()])
+    monkeypatch.setattr(current, "_published", [_Boom()])
     kwargs = _scan(conn)
     assert kwargs["radarr_client"] is arrs[0].return_value
     assert kwargs["sonarr_client"] is arrs[1].return_value
@@ -111,7 +111,7 @@ def _tell_deleted(conn):
 def test_off_and_shadow_tell_the_arrs_of_deletions_and_link_titles(mode, conn, arrs, monkeypatch):
     if mode:
         monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
-    monkeypatch.setattr(arr_or_engine, "_published", [_Boom()])
+    monkeypatch.setattr(current, "_published", [_Boom()])
     _tell_deleted(conn).assert_called_once()
     with patch("mediaman.domain.library.scanner.arr_link.link_arr_ids") as link:
         runner._link_arr_ids(conn, "test-secret")

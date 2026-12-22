@@ -10,7 +10,7 @@ import pytest
 import requests
 
 from mediaman.bootstrap import scan_jobs
-from mediaman.domain import arr_or_engine
+from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineError, QueueStatus, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library.scanner.phases.delete import remove_orphans
@@ -687,7 +687,7 @@ class TestReconcilingAnEngineDeleteCutShort:
         lib.mkdir()
         (lib / "keep.txt").write_text("x")
         monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(lib))
-        monkeypatch.setattr(arr_or_engine, "_published", [None])
+        monkeypatch.setattr(current, "_published", [None])
         engine = FakeEngine(
             now=datetime(2026, 3, 10, 12, 0, tzinfo=UTC),
             roots={"movie": str(lib), "tv": str(lib), "anime": str(lib)},
@@ -718,7 +718,7 @@ class TestReconcilingAnEngineDeleteCutShort:
         self, conn, held, monkeypatch
     ):
         monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-        monkeypatch.setattr(arr_or_engine, "_published", [held])
+        monkeypatch.setattr(current, "_published", [held])
 
         assert self._reconcile(conn) == 1
 
@@ -727,7 +727,7 @@ class TestReconcilingAnEngineDeleteCutShort:
 
     def test_when_the_engine_cannot_forget_the_delete_stays_pending(self, conn, held, monkeypatch):
         monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-        monkeypatch.setattr(arr_or_engine, "_published", [held])
+        monkeypatch.setattr(current, "_published", [held])
         monkeypatch.setattr(held, "forget_files", MagicMock(side_effect=EngineError("down")))
 
         assert self._reconcile(conn) == 0
@@ -747,7 +747,7 @@ class TestReconcilingAnEngineDeleteCutShort:
     def test_with_the_engine_off_the_delete_is_booked_and_the_engine_is_not_asked(
         self, conn, held, monkeypatch
     ):
-        monkeypatch.setattr(arr_or_engine, "_published", [held])
+        monkeypatch.setattr(current, "_published", [held])
         monkeypatch.setattr(held, "forget_files", MagicMock(side_effect=AssertionError("asked")))
 
         assert self._reconcile(conn) == 1
