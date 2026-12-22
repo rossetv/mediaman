@@ -66,7 +66,7 @@ def _words(exc: NewznabIndexerError, worked: bool) -> str:
         return "mediaman couldn’t find the indexer’s address. Check the address."
     if "(address refused)" in said:
         return "mediaman may not connect to that address. Check the address."
-    if code == 0:
+    if "no answer from" in said:
         return _SILENT if worked else _UNREACHABLE
     if code is not None and 500 <= code <= 599:
         return f"The indexer’s site is down or not answering (HTTP {code}). Try again later."

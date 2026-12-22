@@ -41,7 +41,7 @@ def describe_refusal(exc: BaseException) -> str:
     if isinstance(exc, MailTransportError) and exc.__cause__ is not None:
         exc = exc.__cause__
     if isinstance(exc, SafeHTTPError):
-        answer = f"HTTP {exc.status_code} {exc.body_snippet}"
+        answer = f"{exc.status_words} {exc.body_snippet}"
     elif isinstance(exc, smtplib.SMTPRecipientsRefused):
         answer = "; ".join(f"{code} {_said(reply)}" for code, reply in exc.recipients.values())
     elif isinstance(exc, smtplib.SMTPResponseException):

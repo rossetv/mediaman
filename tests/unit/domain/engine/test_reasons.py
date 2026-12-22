@@ -83,3 +83,5 @@ def test_an_indexer_that_gave_no_answer_is_never_told_as_an_http_status():
 
     assert plain_failure(kept) == "its site did not answer"
     assert plain_reason(kept) == "Example: its site did not answer"
+    said = "Example: no answer from the indexer (timed out)"
+    assert plain_reason(said) == "Example: its site did not answer"

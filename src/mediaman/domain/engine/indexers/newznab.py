@@ -447,7 +447,7 @@ class NewznabClient:
             root = _parse_xml(failure.body_snippet.encode())
         if root is not None:
             self._raise_if_error(root)
-        message = f"{self._config.name}: HTTP {failure.status_code} from the indexer"
+        message = f"{self._config.name}: {failure.status_words} from the indexer"
         if failure.status_code == 0:
             message += f" ({_no_answer(failure)})"
         raise NewznabIndexerError(message, failure.status_code)

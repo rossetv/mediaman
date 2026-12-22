@@ -46,7 +46,9 @@ class SafeHTTPError(Exception):
         self.status_code = status_code
         self.body_snippet = body_snippet
         self.url = _safe_path(url, secrets)
-        super().__init__(f"HTTP {status_code} from {self.url}: {log_snippet(body_snippet, 120)}")
+        #: The status in words: a request that got no response has none, and is given as 0.
+        self.status_words = f"HTTP {status_code}" if status_code else "no answer"
+        super().__init__(f"{self.status_words} from {self.url}: {log_snippet(body_snippet, 120)}")
 
 
 class SafeHTTPRateLimited(SafeHTTPError):

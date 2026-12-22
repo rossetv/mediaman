@@ -416,7 +416,7 @@ class TmdbMetadataClient:
         except SafeHTTPRateLimited as exc:
             raise TmdbRateLimitedError("TMDB's request limit is reached", exc.retry_after) from None
         except SafeHTTPError as exc:
-            raise _http_error(exc.status_code) from None
+            raise _http_error(exc) from None
         except (SSRFRefused, requests.RequestException) as exc:
             raise TmdbError(f"TMDB could not be reached ({type(exc).__name__})") from None
         try:
@@ -428,11 +428,10 @@ class TmdbMetadataClient:
         return payload
 
 
-def _http_error(status: int) -> TmdbError:
-    if status == 0:
-        return TmdbError("TMDB did not answer")
+def _http_error(exc: SafeHTTPError) -> TmdbError:
+    status = exc.status_code
     if status in (401, 403):
         return TmdbAuthError(f"TMDB refused the read token (HTTP {status})")
     if status == 404:
         return TmdbNotFoundError("TMDB has no such item (HTTP 404)")
-    return TmdbError(f"TMDB request failed (HTTP {status})")
+    return TmdbError(f"TMDB request failed ({exc.status_words})")

@@ -444,7 +444,7 @@ def _process_one_notification(
                     f"The mail provider refused the address: HTTP {exc.status_code}"
                 ) from exc
             # The provider's reply may name an address, so it is logged masked, not in a traceback.
-            raise MailTransportError(f"HTTP {exc.status_code}") from exc
+            raise MailTransportError(exc.status_words) from exc
         except MailTransportError as exc:
             if _refused_for_good(exc, email):
                 raise ValueError("The mail server refused the address") from exc
