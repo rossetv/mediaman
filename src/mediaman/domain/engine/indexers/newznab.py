@@ -434,15 +434,16 @@ class NewznabClient:
         *,
         ids: dict[str, int | str] | None = None,
         season: int | None = None,
-        episode: int | None = None,
+        episode: int | str | None = None,
         query: str | None = None,
         categories: list[int] | None = None,
         offset: int = 0,
         limit: int = 100,
         timeout: float | None = None,
     ) -> NewznabPage:
-        """Search the indexer. *timeout* is the longest to wait on each HTTP call (the read
-        timeout, which a server dripping bytes can outlast)."""
+        """Search the indexer. An episode of a show posted by date is asked for by the year, as
+        *season*, and the day ("12/01"), as *episode*. *timeout* is the longest to wait on each
+        HTTP call (the read timeout, which a server dripping bytes can outlast)."""
         caps = self.caps(timeout=timeout)
         ids = {k: v for k, v in (ids or {}).items() if v not in (None, "", 0)}
         movie = kind is SearchKind.MOVIE
@@ -463,7 +464,12 @@ class NewznabClient:
         elif query:
             params["t"] = "search"
             params["q"] = query
-            if not movie and season is not None:
+            if isinstance(episode, str):
+                params["q"] += f" {season} {episode.replace('/', ' ')}"
+            elif episode is None and (season or 0) >= 1900:
+                # The year of a show posted by date.
+                params["q"] += f" {season}"
+            elif not movie and season is not None:
                 params["q"] += f" S{season:02d}" + (
                     f"E{episode:02d}" if episode is not None else ""
                 )

@@ -6,7 +6,7 @@ from __future__ import annotations
 import re
 import time
 from collections import Counter
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
@@ -22,7 +22,7 @@ from mediaman.domain.engine.indexers.newznab import (
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
 from mediaman.domain.engine.library import store
-from mediaman.domain.engine.live import ticker
+from mediaman.domain.engine.live import engine, ticker
 from mediaman.domain.engine.search.runner import SearchRunner
 from mediaman.platform.db import get_db
 
@@ -217,6 +217,64 @@ def test_a_season_with_more_posts_than_any_search_reads_is_found_whole_in_time(w
     world.run(days=4)
 
     assert world.missing() == 5
+
+
+class _ByDate(_Indexer):
+    """Knows its posts by the year and the day in their names alone."""
+
+    def search(self, kind, *, season=None, episode=None, **asked):
+        page = super().search(kind, episode=None, **asked)
+        self.asked[-1] = (*self.asked[-1][:2], episode)
+        day = f".{season}." + (str(episode).replace("/", ".") + "." if episode else "")
+        return [item for item in page if day in item.title]
+
+
+def _nightly(world) -> tuple[Unit, date]:
+    """A show on every night, of which only the last one's episode is wanted."""
+    unit = world.season(1)
+    nights = [START - timedelta(days=n) for n in range(10, 0, -1)]
+    for n, night in enumerate(nights, 2):
+        store.add_episode(
+            world.conn, unit.title_id, 1, n, air_date_utc=night.isoformat(),
+            aired_on=night.date().isoformat(), monitored=int(n == 11),
+        )  # fmt: skip
+    world.conn.execute(
+        "UPDATE engine_episodes SET monitored = 0 WHERE series_id = ? AND episode_number = 1",
+        (unit.title_id,),
+    )
+    world.conn.commit()
+    return unit, nights[-1].date()
+
+
+def _dated(night: date) -> str:
+    return f"Example.Show.{night:%Y.%m.%d}.Some.Guest.1080p.WEB-DL.x264-GRP"
+
+
+def test_a_nightly_show_posted_by_date_is_found_for_one_query_more(world):
+    unit, last = _nightly(world)
+    indexer = _ByDate(_dated(last - timedelta(days=1)), _dated(last))
+    world.start(indexer)
+
+    world.press(unit)
+
+    assert world.grabber.names == [_dated(last)]
+    assert sorted(str(asked) for _, _, asked in indexer.asked) == [f"{last:%m/%d}", "11"]
+
+
+def test_a_search_by_date_the_daily_limit_cut_short_was_not_made_and_keeps_its_place(world):
+    """The limit leaves it one of its two queries: by the number or by the date."""
+    unit, last = _nightly(world)
+    indexer = _ByDate()
+    world.start(indexer, limits=(2,))
+    search_state.enqueue(world.conn, unit, "backlog", START.isoformat())
+
+    assert world.runner.run_next() == search_state.DAILY_LIMIT
+
+    assert len(indexer.asked) == 1
+    progress = search_state.search_progress(world.conn, unit)
+    assert (progress.searches, progress.outcome, progress.looking) == (0, "daily_limit", True)
+    # As the Downloads list counts it.
+    assert engine._progress(world.conn, [unit]) == {unit: progress}
 
 
 def test_a_good_copy_behind_a_page_of_bad_ones_is_found(world):

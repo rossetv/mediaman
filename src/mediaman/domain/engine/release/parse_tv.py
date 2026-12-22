@@ -5,8 +5,8 @@ Sonarr, GPL-3.0: the series regexes of ``Parser/Parser.cs``, the hashed-name
 rejection list, the title normaliser and the release-group rules of
 ``Parser/ReleaseGroupParser.cs``. The patterns were rewritten for Python's
 ``re`` (no repeated group names or variable-width lookbehind, so a chain of
-episodes is captured as one group and split afterwards), and daily-series
-patterns were left out.
+episodes is captured as one group and split afterwards); the air date of a daily
+show is read by ``air_date``.
 
 Pure and self-contained: no I/O. A name that matches nothing, or that looks
 like an obfuscated hash, comes back with ``unparsed=True`` so the caller can
@@ -18,8 +18,15 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass
+from datetime import date
 from typing import NamedTuple
 
+from mediaman.domain.engine.release.air_date import (
+    AIR_DATE,
+    holds_a_date,
+    is_a_range,
+    read_air_date,
+)
 from mediaman.domain.engine.release.entities import unescape_entities
 from mediaman.domain.engine.release.language import (
     is_release_word,
@@ -48,11 +55,13 @@ class ParsedSeries:
     #: A miniseries' "5of10" or "Part 5": the number, and the count where the name gives it.
     part: int | None = None
     parts: int | None = None
+    #: The day it aired, for a name that gives it and no number.
+    air_date: date | None = None
     release_group: str | None = None
     unparsed: bool = False
     #: The season was read from words the title keeps ("2nd Season"), which may be its name.
     season_from_title: bool = False
-    #: What follows the season and episode numbers in the name.
+    #: What follows the season and episode numbers, or the air date, in the name.
     after: str = ""
 
 
@@ -241,6 +250,16 @@ _PACKS = (
             + r"[-_. ]?(?P<season>\d{1,2})(?![-_. ]?(?!(?:19|20)\d{2}(?!\d))\d)"
             r"(?![-_. ]+-[-_. ]+\d{1,3}(?!\d))"
             r"(?:[-_. )\]]|$)"
+        ),
+        False,
+    ),
+)
+
+# ---- named by the day it aired ----------------------------------------------
+_AIRED = (
+    _Pattern(
+        _rx(  # Title 2026.12.01, Title (2026-12-01)
+            r"^" + _TITLE + r"[-_. ]+[\[(]?(?P<date>" + AIR_DATE + r")"
         ),
         False,
     ),
@@ -449,7 +468,7 @@ _COMPACT = (
     ),
 )
 
-_STANDARD_ORDER = _BRACKET + _EXPLICIT + _PACKS + _COMPACT + _PARTS
+_STANDARD_ORDER = _BRACKET + _EXPLICIT + _PACKS + _AIRED + _COMPACT + _PARTS
 # An explicit SxxExx token wins over a dash-number: "S01E05-E07" is episodes, not absolute 7.
 _ANIME_ORDER = (
     _BRACKET
@@ -544,8 +563,8 @@ _REPEATED_SEASON = re.compile(r"(?<![a-z\d])s?(\d{1,4})(?=[ex]\d)", _I)
 _NUMBER = re.compile(r"([^\d]*)(\d+)(\.\d+)?")
 _RANGE = re.compile(r"[-~]|to|thr", _I)
 
-#: The groups of the patterns that hold a season's or an episode's number.
-_NUMBERS = frozenset({"season", "seasons", "eps", "rep", "abs"})
+#: The groups of the patterns that hold a season's or an episode's number, or its day.
+_NUMBERS = frozenset({"season", "seasons", "eps", "rep", "abs", "date"})
 
 _NORMALIZE = re.compile(r"((?:\b|_)(?<!^)([aà](?!$)|an|the|and|or|of)(?!$)(?:\b|_))|\W|_", _I)
 _PERCENT = re.compile(r"(?<=\d)%")
@@ -734,6 +753,20 @@ def _after(name: str, simple: str, m: re.Match[str]) -> str:
     return simple[end:] if at < 0 else name[at + len(numbers) :]
 
 
+def _aired(name: str, simple: str, m: re.Match[str]) -> date | None:
+    """The air date *m* found in *simple*; None for one that is not sure to be the episode's: the
+    name holds another, a part's number stands before it, or it comes after the tags, which *name*
+    still has, as the day of the post does."""
+    day = read_air_date(m["date"])
+    if day is None or holds_a_date(m["title"]) or is_a_range(day, simple[m.end("date") :]):
+        return None
+    if any(p.regex.match(m["title"]) for p in _PARTS):
+        return None
+    before = name[: max(name.find(m["date"], m.end("title")), 0)]
+    tagged = any(re.search(r"\d", tag[0]) for tag in _SIMPLE_TITLE.finditer(before))
+    return None if tagged or not before else day
+
+
 def _unparsed() -> ParsedSeries:
     return ParsedSeries(unparsed=True)
 
@@ -765,6 +798,9 @@ def parse_series(name: str, series_type: str = "standard") -> ParsedSeries:
         if not title:
             continue
         groups = m.groupdict()
+        aired = _aired(name, simple, m) if groups.get("date") else None
+        if groups.get("date") and aired is None:
+            continue
         if groups.get("part") and _part_is_extras(
             simple[m.end("parts" if groups.get("parts") else "part") :]
         ):
@@ -833,6 +869,7 @@ def parse_series(name: str, series_type: str = "standard") -> ParsedSeries:
             is_special=special,
             part=int(groups["part"]) if groups.get("part") else None,
             parts=int(groups["parts"]) if groups.get("parts") else None,
+            air_date=aired,
             release_group=group,
             after=_after(name, simple, m),
             season_from_title=from_title,

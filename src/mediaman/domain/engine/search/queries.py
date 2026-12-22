@@ -5,9 +5,10 @@ for the season when two or more of its episodes are searched for, so season pack
 and one query for each of those episodes while there are at most ``EPISODE_QUERY_CAP`` of them;
 past that the season query alone answers for them. An anime is
 also searched by its name, and by each episode's absolute number, since anime posts are often
-named only that way. Indexers number
-episodes as the scene does, so the scene's numbers are asked for where they are known. The
-title's name rides along with every id query, for an indexer that can search by no id.
+named only that way. A show whose posts are named by the day its episodes aired is asked for by
+the year too, as by a season, and by the day, as by an episode, which is how indexers take them.
+Indexers number episodes as the scene does, so the scene's numbers are asked for where they are
+known. The title's name rides along with every id query, for an indexer that can search by no id.
 """
 
 from __future__ import annotations
@@ -71,19 +72,19 @@ def yearless_movie_query(ctx: TitleContext) -> SearchRequest | None:
     return SearchRequest(SearchKind.MOVIE, query=name)
 
 
-def episode_queries(ctx: TitleContext, episodes: Iterable[Episode]) -> list[SearchRequest]:
+def episode_queries(ctx: TitleContext, episodes: Collection[Episode]) -> list[SearchRequest]:
     """Each season's query (when it has two or more of *episodes*) first, then an anime's name
     and absolute-number queries, then one for each episode of a season with no more than
     ``EPISODE_QUERY_CAP`` of them. The order is what a search keeps when it must cut."""
-    seasons = _by_scene_season(episodes)
-    found = [_tv(ctx, season) for season, held in seasons.items() if len(held) >= 2]
+    held = _by_season(episodes)
+    found = [_tv(ctx, season) for season, numbers in held if len(numbers) >= 2]
     if ctx.series_type == "anime":
-        found += _anime(ctx, [e for held in seasons.values() for e in held])
+        found += _anime(ctx, sorted(episodes, key=_scene))
     found += [
-        _episode(ctx, e)
-        for held in seasons.values()
-        if len(held) <= EPISODE_QUERY_CAP
-        for e in held
+        _tv(ctx, season, number)
+        for season, numbers in held
+        if len(numbers) <= EPISODE_QUERY_CAP
+        for number in numbers
     ]
     return _unique(found)
 
@@ -91,7 +92,7 @@ def episode_queries(ctx: TitleContext, episodes: Iterable[Episode]) -> list[Sear
 def season_queries(ctx: TitleContext, episodes: Iterable[Episode]) -> list[SearchRequest]:
     """One query for each season *episodes* fall in, with an anime's name query."""
     found: list[SearchRequest] = []
-    for season in _by_scene_season(episodes):
+    for season, _ in _by_season(episodes):
         found.append(_tv(ctx, season))
         if ctx.series_type == "anime":
             found += _anime(ctx, [])
@@ -102,17 +103,23 @@ def is_for(request: SearchRequest, episodes: Iterable[Episode]) -> bool:
     """Whether *request* asks for any of *episodes*; one that names no season always may."""
     return request.season is None or any(
         request.season == season and request.episode in (None, number)
-        for season, number in map(_scene, episodes)
+        for e in episodes
+        for season, number in _asked(e)
     )
 
 
 def single_queries(
-    ctx: TitleContext, episodes: Iterable[Episode], turn: int
+    ctx: TitleContext, episodes: Iterable[Episode], turn: int, seasons: Collection[int | None]
 ) -> list[SearchRequest]:
-    """One query each for ``EPISODE_QUERY_CAP`` of *episodes*, others each *turn*."""
-    ordered = sorted(episodes, key=_scene)
+    """One query each for ``EPISODE_QUERY_CAP`` of *episodes* in *seasons*, others each *turn*."""
+    ordered = [
+        (season, number)
+        for season, numbers in _by_season(episodes)
+        if season in seasons
+        for number in numbers
+    ]
     start = turn * EPISODE_QUERY_CAP % len(ordered) if ordered else 0
-    return [_episode(ctx, e) for e in (ordered[start:] + ordered[:start])[:EPISODE_QUERY_CAP]]
+    return [_tv(ctx, *asked) for asked in (ordered[start:] + ordered[:start])[:EPISODE_QUERY_CAP]]
 
 
 def name_queries(ctx: TitleContext, episodes: Iterable[Episode]) -> list[SearchRequest]:
@@ -123,8 +130,8 @@ def name_queries(ctx: TitleContext, episodes: Iterable[Episode]) -> list[SearchR
     if ctx.unit.kind == "movie":
         return [replace(movie_query(ctx), ids=None)]
     return [
-        replace(_episode(ctx, held[0]) if len(held) == 1 else _tv(ctx, season), ids=None)
-        for season, held in _by_scene_season(episodes).items()
+        replace(_tv(ctx, season, numbers[0] if len(numbers) == 1 else None), ids=None)
+        for season, numbers in _by_season(episodes)
     ]
 
 
@@ -147,14 +154,22 @@ def _scene(e: Episode) -> tuple[int, int]:
     return e.season, e.number
 
 
-def _by_scene_season(episodes: Iterable[Episode]) -> dict[int, list[Episode]]:
-    seasons: dict[int, list[Episode]] = {}
+def _asked(e: Episode) -> list[tuple[int, int | str]]:
+    """The season and number indexers know it by and, where its show is posted by date, the year
+    and the day, which they take in place of those."""
+    return [_scene(e), *((day.year, f"{day:%m/%d}") for day in e.asked_days)]
+
+
+def _by_season(episodes: Iterable[Episode]) -> list[tuple[int, list[int | str]]]:
+    """What the *episodes* are asked for by, season after season and then year after year."""
+    seasons: dict[tuple[int, int], list[int | str]] = {}
     for e in sorted(episodes, key=_scene):
-        seasons.setdefault(_scene(e)[0], []).append(e)
-    return seasons
+        for at, (season, number) in enumerate(_asked(e)):
+            seasons.setdefault((min(at, 1), season), []).append(number)
+    return [(season, numbers) for (_, season), numbers in sorted(seasons.items())]
 
 
-def _tv(ctx: TitleContext, season: int, episode: int | None = None) -> SearchRequest:
+def _tv(ctx: TitleContext, season: int, episode: int | str | None = None) -> SearchRequest:
     return SearchRequest(
         SearchKind.TV,
         ids=_ids(ctx, ("tvdbid", "imdbid", "tmdbid")),
@@ -162,10 +177,6 @@ def _tv(ctx: TitleContext, season: int, episode: int | None = None) -> SearchReq
         episode=episode,
         query=_name(ctx) or None,
     )
-
-
-def _episode(ctx: TitleContext, e: Episode) -> SearchRequest:
-    return _tv(ctx, *_scene(e))
 
 
 def _anime(ctx: TitleContext, episodes: Iterable[Episode]) -> list[SearchRequest]:

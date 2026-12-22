@@ -52,7 +52,7 @@ class Searchable(Protocol):
         *,
         ids: dict[str, int | str] | None = None,
         season: int | None = None,
-        episode: int | None = None,
+        episode: int | str | None = None,
         query: str | None = None,
         categories: list[int] | None = None,
         offset: int = 0,
@@ -80,8 +80,9 @@ class IndexerSlot:
 class SearchRequest:
     kind: SearchKind
     ids: dict[str, int | str] | None = None
+    #: The season and number; for a show posted by date, the year and the day ("12/01").
     season: int | None = None
-    episode: int | None = None
+    episode: int | str | None = None
     query: str | None = None
     categories: list[int] | None = None
     limit: int = 100
