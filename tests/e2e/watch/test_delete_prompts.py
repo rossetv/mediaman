@@ -181,3 +181,44 @@ def test_the_password_sheet_on_a_phone_hides_the_page_under_it(
         assert capture.shows_through(page, ".reauth-backdrop", box) < 0.01
     finally:
         page.context.close()
+
+
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+def test_a_long_delete_error_leaves_keep_and_delete_on_a_title_clear(
+    browser: Any, watch_state: WatchApp, viewport: str
+) -> None:
+    context = capture.new_context(
+        browser, watch_state.url, viewport=viewport, token=watch_state.token("amy")
+    )
+    page = context.new_page()
+    why = "2 files are still on disk: " + "A.Long.File.Name." * 6 + "mkv. Press Delete again."
+    page.route(
+        "**/api/media/*/delete",
+        lambda r: _answered(r, 409, {"ok": False, "error": "delete_unconfirmed", "message": why}),
+    )
+    try:
+        page.goto(f"{watch_state.url}/movie/copper-lane-2021-1021")
+        delete = page.locator("[data-ttl-act='admin-delete']")
+        delete.wait_for()
+        capture.settle(page)
+        # At the foot of the screen, as a person scrolling down to the button leaves it.
+        delete.evaluate("b => b.scrollIntoView({block: 'end'})")
+        delete.click()
+        page.wait_for_selector(".ui-confirm-card")
+        page.wait_for_timeout(350)
+        page.click(".ui-confirm-card .btn--danger")
+        page.wait_for_selector(".ui-toast--error.is-visible")
+        capture.settle(page)
+        covered = page.evaluate(
+            """() => {
+              const toast = document.querySelector('.ui-toast--error').getBoundingClientRect();
+              const card = document.querySelector("[data-ttl-act='admin-delete']").parentElement;
+              return [...card.querySelectorAll(':scope > button, :scope > div > button')].filter(b => {
+                const r = b.getBoundingClientRect();
+                return r.top < toast.bottom && r.bottom > toast.top && r.left < toast.right && r.right > toast.left;
+              }).map(b => b.textContent.trim());
+            }"""
+        )
+        assert covered == []
+    finally:
+        capture.close(page)
