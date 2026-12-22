@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from mediaman.domain.engine import failures, state
+from mediaman.domain.engine.api import NO_ROOM
 from mediaman.domain.engine.clients.base import (
     ClientCategory,
     DownloadClientError,
@@ -37,6 +38,8 @@ from mediaman.domain.engine.importing.sample import NotAVideo
 from mediaman.domain.engine.importing.select import Left, Reason, VideoFile
 from mediaman.domain.engine.importing.watcher import Watcher
 from mediaman.domain.engine.library import store, wanted
+from mediaman.domain.engine.reasons import plain_reason
+from mediaman.platform.storage import disk_reads
 
 START = datetime(2026, 1, 1, 12, 0, tzinfo=UTC).timestamp()
 NOW = datetime.fromtimestamp(START, UTC).isoformat()
@@ -65,6 +68,7 @@ class _Client:
         self.queued: list[DownloadJob] = []
         self.finished: list[DownloadJob] = []
         self.removed: list[DownloadJob] = []
+        self.finished_again: list[DownloadJob] = []
         self.reads = 0
         self.history_reads = 0
         self.down = False
@@ -99,6 +103,9 @@ class _Client:
 
     def remove(self, job):
         self.removed.append(job)
+
+    def finish_again(self, job):
+        self.finished_again.append(job)
 
 
 class _Imports:
@@ -1737,6 +1744,76 @@ def test_a_download_held_for_room_is_imported_once_its_folder_has_it_and_not_bef
     w.clock[0] += watcher.HISTORY_SECONDS
     w.poll()
     assert len(imports.calls) == 2
+
+
+def test_a_disk_that_hangs_holds_up_no_round(conn, lib, client, imports, make, monkeypatch):
+    answers = threading.Event()
+    monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.1)
+    monkeypatch.setattr(watcher.os, "statvfs", lambda _p: answers.wait(5))
+    _held_for_room(conn, lib)
+    client.finished = [_done(tracking="trk-full")]
+    w = make()
+    before = threading.active_count()
+    try:
+        for _ in range(3):
+            w.poll()
+        assert not answers.is_set() and imports.calls == []
+        assert threading.active_count() <= before + 1
+    finally:
+        answers.set()
+
+
+@pytest.mark.parametrize("said", ["disk full", "move FAILURE"])
+def test_a_download_the_client_had_no_room_to_finish_is_finished_there_once_there_is(
+    conn, lib, client, make, monkeypatch, said
+):
+    root, _ = lib
+    free = [5]
+    monkeypatch.setattr(
+        watcher.os, "statvfs", lambda _p: SimpleNamespace(f_bavail=free[0], f_frsize=1)
+    )
+    gid = _grab(conn)
+    _at(conn, gid, "downloading")
+    folder = store.add_root_folder(conn, "movie", str(root), NOW)
+    conn.execute("UPDATE engine_movies SET root_folder_id = ?, path = 'film'", (folder,))
+    conn.execute("UPDATE engine_grabs SET size_bytes = 100")
+    conn.commit()
+    client.finished = [replace(_done(), status=JobStatus.WARNING, message=said)]
+    w = make()
+    for _ in range(3):
+        w.poll()
+        w.clock[0] += watcher.HISTORY_SECONDS
+    assert _state(conn, gid) == "held" and client.finished_again == []
+    assert plain_reason(state.get_grab(conn, gid)["last_error"]) == NO_ROOM
+
+    free[0] = watcher.ROOM_MARGIN + 100
+    w.poll()
+    assert [j.tracking_id for j in client.finished_again] == [client.finished[0].tracking_id]
+    assert _state(conn, gid) == "downloading"
+    # It fails again: not tried once more with no more free than before.
+    for _ in range(3):
+        w.clock[0] += watcher.HISTORY_SECONDS
+        w.poll()
+    assert _state(conn, gid) == "held" and len(client.finished_again) == 1
+
+
+def test_a_download_the_client_cannot_move_though_there_is_room_stays_with_the_person(
+    conn, lib, client, make, monkeypatch
+):
+    monkeypatch.setattr(
+        watcher.os, "statvfs", lambda _p: SimpleNamespace(f_bavail=10**12, f_frsize=1)
+    )
+    gid = _grab(conn)
+    _at(conn, gid, "downloading")
+    folder = store.add_root_folder(conn, "movie", str(lib[0]), NOW)
+    conn.execute("UPDATE engine_movies SET root_folder_id = ?, path = 'film'", (folder,))
+    conn.commit()
+    client.finished = [replace(_done(), status=JobStatus.WARNING, message="move FAILURE")]
+
+    make().poll()
+
+    assert state.get_grab(conn, gid)["last_error"] == "move FAILURE"
+    assert client.finished_again == []
 
 
 def test_a_download_held_for_anything_else_as_well_stays_with_the_person(

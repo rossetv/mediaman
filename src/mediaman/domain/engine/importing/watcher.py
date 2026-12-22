@@ -115,6 +115,7 @@ from mediaman.domain.engine.importing.transfer import ROOM_MARGIN, Failure
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.reasons import plain_reason
 from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
+from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.shared.format import format_bytes
 from mediaman.shared.time import parse_iso_utc
 
@@ -154,6 +155,10 @@ _BUSY = frozenset({"sending", "queued", "downloading", "completed"})
 _OPEN_STEPS = tuple(state.IMPORT_STEPS[:-1])
 _PAST_TRANSFER = frozenset(state.IMPORT_STEPS[state.IMPORT_STEPS.index("recorded") :])
 _NO_ROOM = f"{Failure.NO_ROOM}:%"
+# What the client says of a download it had no room to unpack, or may have had none to move.
+_UNPACK_FULL, _NOT_MOVED = "disk full", "move FAILURE"
+# So that a disk that hangs never holds the rounds up, and keeps one thread for each grab on it.
+_room_reads: DiskReads[tuple[int, int] | None] = DiskReads(16, keeps=False)
 
 HandOver = Callable[[DownloadJob, str], "Future[ImportResult]"]
 
@@ -644,7 +649,10 @@ class Watcher:
                 self._remove(job, "a failed download")
             return self._state_of(conn, grab)
         if job.status is JobStatus.WARNING:
-            return self._hold(conn, grab, job.message or "the download finished with a warning")
+            reason = job.message or "the download finished with a warning"
+            if _lacked_room(conn, grab["id"], job.message):
+                reason = f"{Failure.NO_ROOM}: NZBGet says {job.message}"
+            return self._hold(conn, grab, reason)
         if job.status is JobStatus.DELETED:
             if failures.job_deleted(conn, grab["id"], now=_iso(self._clock())):
                 return "cancelled"
@@ -732,24 +740,28 @@ class Watcher:
     ) -> None:
         """Hand over again each download held for nothing but want of room, once its folder
         has it. Only sizes are compared until then; a try that fails is made again only with
-        more free than it had. One the client lists no more is settled (_settle_unlisted). The
+        more free than it had. One the client itself had no room to finish is finished there
+        again. One the client lists no more is settled (_settle_unlisted). The
         history is this round's *read* of it, or is read no sooner than ``HISTORY_SECONDS``
         after the last read."""
         due: list[tuple[sqlite3.Row, list[sqlite3.Row], int, bool]] = []
         for grab in conn.execute(
             "SELECT id, tracking_id, state, kind, release_title, last_error FROM engine_grabs"
             " WHERE state = 'held' AND our_fault = 1"
-            " AND (last_error LIKE ? OR last_error LIKE ?)",
-            (_NO_ROOM, f"{NOT_FINISHED}%"),
+            # The bare word of the client is how an earlier version held one.
+            " AND (last_error LIKE ? OR last_error LIKE ? OR last_error = ?)",
+            (_NO_ROOM, f"{NOT_FINISHED}%", _UNPACK_FULL),
         ).fetchall():
             if grab["tracking_id"] in self._pending:
                 continue
             waiting = _waiting_for_room(conn, grab["id"])
             if waiting is None:
                 continue
-            # Deleted files need no room; with all of them gone the grab is ready to settle.
-            there = [step for step in waiting if not _deleted(step["source_path"])]
-            room = _room_for(there) if there else (0, 0)
+            room = (
+                _room_reads.read(str(grab["id"]), lambda _, left=waiting: _room_for(left))  # type: ignore[misc]
+                if waiting
+                else _room_to_finish(conn, grab["id"])
+            )
             if room is None:
                 continue
             free, needed = room
@@ -780,6 +792,9 @@ class Watcher:
         for grab, waiting, free, short in due:
             tracking = grab["tracking_id"]
             job = history.get(tracking)
+            if not waiting:
+                self._finish_again(conn, client, grab, job or queue.get(tracking), free, short)
+                continue
             if job is None and tracking in queue:
                 # The client is at it again: the grab follows it there.
                 self._move(conn, grab, "downloading")
@@ -798,6 +813,31 @@ class Watcher:
                 self._settle_unlisted(conn, client, grab, sources)
             else:
                 self._hand_over_again(job)
+
+    def _finish_again(
+        self,
+        conn: sqlite3.Connection,
+        client: DownloadClient,
+        grab: sqlite3.Row,
+        job: DownloadJob | None,
+        free: int,
+        short: bool,
+    ) -> None:
+        """Have the client finish the *job* it had no room to, unless there still is none."""
+        if job is None:
+            self._say(conn, grab, MISSING)
+            return
+        if job.status is JobStatus.WARNING:
+            if short:
+                return
+            self._tried_at_free[grab["id"]] = free
+            try:
+                client.finish_again(job)
+            except DownloadClientError as exc:
+                logger.warning("%s was not finished again: %s", grab["release_title"], exc)
+                return
+        # The client is at it again, or done: the grab follows it there.
+        self._move(conn, grab, "downloading")
 
     def _say(self, conn: sqlite3.Connection, grab: sqlite3.Row, reason: str) -> None:
         """Give a held grab another *reason*, which it takes only by way of an import."""
@@ -1373,9 +1413,41 @@ def _held_to_retry(
     return [job for job in jobs if job.status is JobStatus.COMPLETED]
 
 
+def _lacked_room(conn: sqlite3.Connection, grab_id: int, message: str) -> bool:
+    """Whether what the client says of a download, *message*, comes of a full disk: it says so of
+    one it could not unpack, and of one it could not move only the disk's free space tells."""
+    said = set(message.split("; "))
+    if not said or not said <= {_UNPACK_FULL, _NOT_MOVED}:
+        return False
+    room = _room_to_finish(conn, grab_id)
+    return _UNPACK_FULL in said or (room is not None and room[0] < room[1])
+
+
+def _room_to_finish(conn: sqlite3.Connection, grab_id: int) -> tuple[int, int] | None:
+    """The free bytes of the library folder a grab goes to, and the bytes the client needs to
+    finish it there; None when that cannot be told."""
+    row = conn.execute(
+        "SELECT r.path, g.size_bytes FROM engine_grabs g"
+        " LEFT JOIN engine_movies m ON g.kind = 'movie' AND m.id = g.title_id"
+        " LEFT JOIN engine_series t ON g.kind = 'tv' AND t.id = g.title_id"
+        " JOIN engine_root_folders r ON r.id = COALESCE(m.root_folder_id, t.root_folder_id)"
+        " WHERE g.id = ?",
+        (grab_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    needed = (row["size_bytes"] or 0) + ROOM_MARGIN
+
+    def read(_: str) -> tuple[int, int]:
+        room = os.statvfs(row["path"])
+        return room.f_bavail * room.f_frsize, needed
+
+    return _room_reads.read(str(grab_id), read)
+
+
 def _waiting_for_room(conn: sqlite3.Connection, grab_id: int) -> list[sqlite3.Row] | None:
-    """The import steps of a grab whose file has still to go to its folder; None when there
-    are none, or they are held for more than room."""
+    """The import steps of a grab whose file has still to go to its folder, none where no import
+    has planned it yet; None when they all have gone, or are held for more than room."""
     latest = {
         r["source_path"]: r
         for r in conn.execute(
@@ -1384,15 +1456,21 @@ def _waiting_for_room(conn: sqlite3.Connection, grab_id: int) -> list[sqlite3.Ro
             (grab_id,),
         )
     }
+    if not latest:
+        return []
     left = [r for r in latest.values() if r["step"] not in _PAST_TRANSFER]
     if not left or not all(str(r["error"]).startswith(_NO_ROOM[:-1]) for r in left):
         return None
     return left
 
 
-def _room_for(left: Sequence[sqlite3.Row]) -> tuple[int, int] | None:
-    """The free bytes of the folder the files of the steps *left* go to, and the bytes they
-    need there; None when that cannot be told."""
+def _room_for(steps: Sequence[sqlite3.Row]) -> tuple[int, int] | None:
+    """The free bytes of the folder the files of *steps* go to, and the bytes they need there;
+    None when that cannot be told."""
+    # Deleted files need no room; with all of them gone the grab is ready to settle.
+    left = [step for step in steps if not _deleted(step["source_path"])]
+    if not left:
+        return 0, 0
     try:
         needed = sum(os.stat(r["source_path"]).st_size for r in left) + ROOM_MARGIN
         room = os.statvfs(os.path.dirname(left[0]["target_path"]))
