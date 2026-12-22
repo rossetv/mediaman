@@ -10,8 +10,10 @@ import pytest
 
 from mediaman.domain.downloads.notifications import record_download_notification
 from mediaman.domain.engine import failures, state
+from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.library import store
+from mediaman.shared.time import parse_iso_utc
 
 NOW = "2026-01-01T12:00:00+00:00"
 POSTED = "2025-12-31T08:00:00+00:00"
@@ -228,6 +230,22 @@ def test_a_job_deleted_by_hand_is_cancelled_with_no_blocklist_or_count(conn, sho
     assert _blocklisted_guids(conn) == set()
     assert _failures(conn) == (0, None)
     _grab(conn, series, [eps[(1, 1)]], n=1)  # its episode is free again
+
+
+def test_a_job_deleted_by_hand_leaves_its_season_waiting_before_the_next_search(conn, show):
+    series, eps = show
+    gid = _grab(conn, series, [eps[(1, 1)]])
+    later = "2026-01-01T13:00:00+00:00"
+
+    failures.job_deleted(conn, gid, now=later)
+
+    progress = search_state.search_progress(conn, Unit("tv", series, 1))
+    due = planner.next_search_at(
+        parse_iso_utc(later),
+        last_searched_at=progress.last_searched_at,
+        searches=progress.searches,
+    )
+    assert due == parse_iso_utc(later) + planner.BACKOFF_FIRST
 
 
 def test_a_job_deleted_after_it_finished_is_left_as_it_is(conn, show):

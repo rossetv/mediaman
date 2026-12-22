@@ -47,7 +47,7 @@ _MOVIE_FIELDS = frozenset(
 _EPISODE_FIELDS = frozenset(
     {
         "absolute_number", "scene_season", "scene_episode", "scene_absolute", "tmdb_episode_id",
-        "tvdb_episode_id", "title", "air_date_utc", "runtime_minutes", "monitored",
+        "tvdb_episode_id", "title", "air_date_utc", "aired_on", "runtime_minutes", "monitored",
     }
 )  # fmt: skip
 
@@ -726,7 +726,7 @@ _NUMBER_FIELDS = (
     "scene_episode",
     "scene_absolute",
 )
-_INFO_FIELDS = ("title", "air_date_utc", "runtime_minutes")
+_INFO_FIELDS = ("title", "air_date_utc", "aired_on", "runtime_minutes")
 _ID_FIELDS = ("tvdb_episode_id", "tmdb_episode_id")
 _ID_COLUMNS = ("tmdb_episode_id", "tvdb_episode_id")
 
@@ -839,10 +839,26 @@ def _keeps_air_time(stored: str | None, given: str | None) -> bool:
     """
     if not stored or not given or len(stored) <= len("YYYY-MM-DD") or len(given.strip()) != 10:
         return False
+    return _within_a_day(stored, given)
+
+
+def _within_a_day(one: str, other: str) -> bool:
     try:
-        return abs((date.fromisoformat(stored[:10]) - date.fromisoformat(given.strip())).days) <= 1
+        return (
+            abs((date.fromisoformat(one[:10]) - date.fromisoformat(other.strip()[:10])).days) <= 1
+        )
     except ValueError:
         return False
+
+
+def _loses_its_night(stored: str | None, ep: Mapping[str, Any]) -> bool:
+    """Whether the night an episode is stored to have aired no longer holds, where the source's
+    item *ep* gives none: it aired on another day, or that night is only the day the source gives,
+    which the item says is unsure."""
+    given = ep.get("air_date_utc")
+    if not stored or not given or ep.get("aired_on"):
+        return False
+    return not _within_a_day(stored, given) or ("aired_on" in ep and stored == given[:10])
 
 
 def _flag_by_refresh(conn: sqlite3.Connection, reason: str, where: str, *params: Any) -> None:
@@ -896,6 +912,19 @@ def _given(ep: Mapping[str, Any], names: Iterable[str]) -> dict[str, Any]:
     return {f: ep[f] for f in names if ep.get(f) is not None}
 
 
+def held_episodes(conn: sqlite3.Connection, series_id: int) -> set[int]:
+    """The series' episodes a download is under way for, or waits to be imported."""
+    return {
+        r[0]
+        for r in conn.execute(
+            "SELECT i.episode_id FROM engine_grab_items i"
+            " JOIN engine_episodes e ON e.id = i.episode_id"
+            " WHERE i.active = 1 AND e.series_id = ?",
+            (series_id,),
+        )
+    }
+
+
 # The episodes of a series whose absolute numbers count. One the source lacks counts only where
 # it matters what is downloaded or on disk.
 _HOLDS_ABSOLUTE = (
@@ -942,9 +971,11 @@ def refresh_episodes(
     and a moved one is flagged numbering_review. An absolute number it never had, and scene
     numbers where it has none, are filled in once the source gives them at its own place,
     undisputed, and an absolute one only if no episode holds it. A frozen series' numbers
-    never change at all; only titles and air dates follow the source, and its refresh never
-    deletes an episode. An item whose ids match no row of a frozen series is added only when
-    it is marked ``frozen_new`` (plan_refresh marks a new episode that follows the stored
+    never change at all, but for those the plan marks ``renumbers``, which have no file and
+    no download under way (where one has by now, none of them moves); only titles and air
+    dates follow the source, and its refresh never deletes an episode. An item whose ids
+    match no row of a frozen series is added only when it is marked ``frozen_new``
+    (plan_refresh marks a new episode that follows the stored
     ones) and no row holds its number; otherwise it only flags the row at its number.
     A flag a refresh set is cleared by a later refresh that resolves it, one set
     otherwise is not.
@@ -993,15 +1024,7 @@ def refresh_episodes(
         }
         rows = list_episodes(conn, series_id)
         pairs, new, ambiguous = _match_episodes(rows, items)
-        held = {
-            r[0]
-            for r in conn.execute(
-                "SELECT i.episode_id FROM engine_grab_items i"
-                " JOIN engine_episodes e ON e.id = i.episode_id"
-                " WHERE i.active = 1 AND e.series_id = ?",
-                (series_id,),
-            )
-        }
+        held = held_episodes(conn, series_id)
         replaced = _pair_reissued(rows, pairs, new, ambiguous, held)
         for blank, filed in replaced:
             conn.execute("DELETE FROM engine_episodes WHERE id = ?", (blank["id"],))
@@ -1012,6 +1035,13 @@ def refresh_episodes(
                 conn.execute(
                     "UPDATE engine_episodes SET monitored = 0 WHERE id = ?", (filed["id"],)
                 )
+        # The plan gives a number that is freed to another: all of them move, or none does.
+        renumbers = not any(
+            ep.get("renumbers")
+            and _place(row) != (ep["season_number"], ep["episode_number"])
+            and (row["file_id"] is not None or row["id"] in held or row["numbering_settled"])
+            for row, ep in pairs
+        )
         gone = {blank["id"] for blank, _ in replaced}
         rows = [row for row in rows if row["id"] not in gone]
         seen = {row["id"] for row, _ in pairs} | ambiguous
@@ -1020,17 +1050,41 @@ def refresh_episodes(
             _place(row) for row in rows if row["id"] not in seen and row["file_id"] is not None
         }
         unnumbered: list[tuple[sqlite3.Row, Mapping[str, Any]]] = []
-        for row, ep in pairs:
+
+        def is_wanted(ep: Mapping[str, Any], season: int) -> bool:
+            """Whether the show's own wish for new episodes takes in *ep*."""
+            policy = series["monitor_new"]
+            ahead = policy == "future" and (ep.get("air_date_utc") or "") > now
+            return (policy == "all" or ahead) and season != 0 and season not in evicted
+
+        switched_off = {
+            r["season_number"]
+            for r in conn.execute(
+                "SELECT season_number FROM engine_seasons WHERE series_id = ? AND monitored = 0",
+                (series_id,),
+            )
+        }
+        for row, item in pairs:
+            ep = item
+            if ep.get("renumbers") and not renumbers:
+                season, number = _place(row)
+                ep = {**ep, "season_number": season, "episode_number": number, "disputed": None}
             season, number = ep["season_number"], ep["episode_number"]
             moved = _place(row) != (season, number)
             sets: dict[str, Any] = _given(ep, _INFO_FIELDS)
             if _keeps_air_time(row["air_date_utc"], sets.get("air_date_utc")):
                 del sets["air_date_utc"]
+            if _loses_its_night(row["aired_on"], ep):
+                sets["aired_on"] = None
             # renumbered: the row takes the source's number now; kept: it keeps its own.
             renumbered = kept = False
             if frozen:
                 # Filling in an id it lacks renumbers nothing, and ties it on later refreshes.
                 sets |= {k: v for k, v in _given(ep, _ID_FIELDS).items() if row[k] is None}
+                if renumbers and ep.get("renumbers"):
+                    sets |= {"season_number": season, "episode_number": number}
+                    add_season(conn, series_id, season, series["monitor_new"] != "none", now=now)
+                    renumbered = moved
             else:
                 sets |= _given(ep, _ID_FIELDS)
                 if row["file_id"] is None:
@@ -1054,11 +1108,28 @@ def refresh_episodes(
                 disputed = sets["source_disputed"] = bool(verdict)
             if not (frozen or row["file_id"] is None or kept or disputed):
                 unnumbered.append((row, ep))
+            if (
+                renumbered
+                and ep.get("renumbers")
+                and row["season_number"] != season
+                and (row["season_number"] in switched_off or season in evicted)
+            ):
+                # What a person wants of the season it was in, they want of it here.
+                sets["monitored"] = 0
+            wanted = bool(sets.get("monitored", row["monitored"]))
+            # One that was only shown for want of a place has one now. It stays in review where it
+            # is on, though the show asks for none that aired before.
+            placed = bool(
+                renumbers
+                and ep.get("renumbers")
+                and row["review_reason"] == NOT_PLACED
+                and (is_wanted(ep, season) or not wanted)
+            )
             if not (disputed or kept) or settled:
-                if row["review_set_by_refresh"]:
+                if row["review_set_by_refresh"] or placed:
                     sets |= {"numbering_review": 0, "review_set_by_refresh": 0}
                     sets["review_reason"] = None
-            elif not row["numbering_review"] or row["review_set_by_refresh"]:
+            elif not row["numbering_review"] or row["review_set_by_refresh"] or placed:
                 if verdict:
                     reason = ep.get("dispute") or _DISPUTED
                 elif kept:
@@ -1087,6 +1158,15 @@ def refresh_episodes(
                     f"UPDATE engine_episodes SET {columns} WHERE id = ?",
                     (*sets.values(), row["id"]),
                 )
+        for season in {row["season_number"] for row, ep in pairs if ep.get("renumbers")}:
+            # The season of a number that was never one, with nothing left in it.
+            conn.execute(
+                "DELETE FROM engine_seasons WHERE series_id = ? AND season_number = ?"
+                " AND evicted_at IS NULL AND NOT EXISTS (SELECT 1 FROM engine_episodes e"
+                " WHERE e.series_id = engine_seasons.series_id"
+                " AND e.season_number = engine_seasons.season_number)",
+                (series_id, season),
+            )
         for row in rows:
             if row["id"] in ambiguous:
                 _flag_shared(conn, row, items)
@@ -1131,11 +1211,8 @@ def refresh_episodes(
                 continue
             air: str = ep.get("air_date_utc") or ""
             policy = series["monitor_new"]
-            monitored = (
-                (policy == "all" or (policy == "future" and air > now))
-                and season != 0
-                and season not in evicted
-                and not _was_reissued(_reissue_key(ep.get("title"), air), reissued)
+            monitored = is_wanted(ep, season) and not _was_reissued(
+                _reissue_key(ep.get("title"), air), reissued
             )
             add_season(conn, series_id, season, policy != "none" and season != 0, now=now)
             episode_id = add_episode(
