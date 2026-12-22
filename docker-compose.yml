@@ -19,18 +19,16 @@ services:
       - MEDIAMAN_TRUSTED_PROXIES=${MEDIAMAN_TRUSTED_PROXIES:-}
       - MEDIAMAN_FORCE_SECURE_COOKIES=${MEDIAMAN_FORCE_SECURE_COOKIES:-}
       # Colon-separated list of filesystem roots inside which mediaman may
-      # delete files. Required for eviction; fails closed if unset.
+      # delete files. Required to upgrade, delete and evict; fails closed if unset.
       # Example: MEDIAMAN_DELETE_ROOTS=/media/movies:/media/tv
       - MEDIAMAN_DELETE_ROOTS=${MEDIAMAN_DELETE_ROOTS:-}
       - TZ=${TZ:-UTC}
     volumes:
       - ./data:/data
-      # Replace /path/to/your/media with the actual path on your host.
-      # :ro (read-only) is the safe default — mediaman only needs write
-      # access to media roots listed in MEDIAMAN_DELETE_ROOTS. If you
-      # enable eviction, add a second rw-mounted volume for the roots
-      # that mediaman is allowed to delete from.
-      - /path/to/your/media:/media:ro
+      # Replace /path/to/your/media with the actual path on your host. mediaman
+      # and NZBGet must both see it at the same path, and uid 1000 write to it.
+      # Add :ro only if mediaman should neither download nor delete.
+      - /path/to/your/media:/media
     ports:
       - "${MEDIAMAN_PORT:-8282}:${MEDIAMAN_PORT:-8282}"
     restart: unless-stopped
@@ -53,7 +51,7 @@ services:
     # tracked separately rather than blocked on this rollout.
     #
     # Resource caps so a runaway scan or a memory leak in a third-party
-    # client (Plex/Sonarr/Radarr) cannot starve the host. 1 GiB / 1 CPU
+    # client (Plex/NZBGet) cannot starve the host. 1 GiB / 1 CPU
     # is comfortably above the steady-state footprint of a single
     # mediaman process under heavy scan load. Operators with very large
     # libraries (>500k items) can override.

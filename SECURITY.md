@@ -12,7 +12,7 @@ There are no versioned releases. Fixes land on `main`, and CI publishes each bui
 
 ## Scope
 
-In scope: authentication, sessions and password storage (`src/mediaman/domain/auth/`); signing, encryption and key derivation (`src/mediaman/platform/crypto/`, anything reading `MEDIAMAN_SECRET_KEY`); request handling and input validation (`src/mediaman/web/`); filesystem operations during deletion and scanning; and outbound integrations (Plex, Sonarr, Radarr, NZBGet, Mailgun, Amazon SES, SMTP, TMDB, OMDb, OpenAI, Anthropic).
+In scope: authentication, sessions and password storage (`src/mediaman/domain/auth/`); signing, encryption and key derivation (`src/mediaman/platform/crypto/`, anything reading `MEDIAMAN_SECRET_KEY`); request handling and input validation (`src/mediaman/web/`); filesystem operations during deletion and scanning; and outbound integrations (Plex, NZBGet, Newznab indexers, TVmaze, XEM, the Anime-Lists file, Mailgun, Amazon SES, SMTP, TMDB, OMDb, OpenAI, Anthropic).
 
 Out of scope: self-inflicted misconfiguration (a weak key, an exposed admin port, `MEDIAMAN_DELETE_ROOTS` wider than intended), and third-party services we integrate with.
 
@@ -22,4 +22,4 @@ By design, not findings:
 
 - One process only; `MEDIAMAN_WORKERS`, `UVICORN_WORKERS` or `WORKERS` above 1 stops the start.
 - The Content Security Policy still allows inline `style` attributes; scripts are same-origin files with per-request nonces.
-- `MEDIAMAN_DELETE_ROOTS` bounds eviction only. Delete on Watch asks Radarr or Sonarr to delete, wherever the files are.
+- `MEDIAMAN_DELETE_ROOTS` bounds eviction, upgrades and deleting from your library. The download engine also removes its own download folders under `.mediaman-incoming`, listed there or not.

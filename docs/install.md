@@ -3,21 +3,24 @@
 - [What you need](#what-you-need)
 - [Start it](#start-it)
 - [Connect your services](#connect-your-services)
+- [Downloading](#downloading)
+- [Moving from Sonarr or Radarr](#moving-from-sonarr-or-radarr)
 - [People](#people)
 - [Https and a reverse proxy](#https-and-a-reverse-proxy)
 - [Eviction](#eviction)
 - [TVs](#tvs)
 - [The AI, and what it is sent](#the-ai-and-what-it-is-sent)
 - [Backup, update, roll back](#backup-update-roll-back)
+- [Hosts it calls](#hosts-it-calls)
 - [Environment](#environment)
 - [Limits](#limits)
 - [When something is wrong](#when-something-is-wrong)
 
 ## What you need
 
-Docker with Compose on an amd64 or arm64 machine, and a Plex Media Server mediaman can reach, with its token. Everything else is optional:
+Docker with Compose on an amd64 or arm64 machine, and a Plex Media Server mediaman can reach, with its token. To download as well: NZBGet, a Newznab indexer and a free TMDB token. The rest is optional:
 
-![mediaman needs Plex; Radarr, Sonarr, NZBGet, email (Mailgun, Amazon SES or SMTP), TMDB, OMDb and an AI (OpenAI or Claude) are optional. It keeps its database in /data and evicts from the media mount.](images/connections.svg)
+![mediaman needs Plex, and NZBGet, your indexers and TMDB to download. Email (Mailgun, Amazon SES or SMTP), OMDb and an AI (OpenAI or Claude) are optional. It keeps its database in /data and works on the media mount.](images/connections.svg)
 
 ## Start it
 
@@ -34,6 +37,8 @@ services:
     environment:
       # Plain http on a home network. Delete this line behind https.
       MEDIAMAN_FORCE_SECURE_COOKIES: "false"
+      # What mediaman may delete from, to upgrade, delete and evict.
+      MEDIAMAN_DELETE_ROOTS: /media/films:/media/tv
     volumes:
       - mediaman-data:/data
       - /path/to/your/media:/media
@@ -43,7 +48,7 @@ volumes:
     name: mediaman-data
 ```
 
-Put your own folder in place of `/path/to/your/media`, and mount it at the path Plex uses for it: where Plex's libraries are under `/mnt/films`, write `/mnt/films:/mnt/films`, and add `MEDIAMAN_MEDIA_PATH: /mnt/films` under `environment:`, where the weekly email reads its disk figures.
+Put your own folder in place of `/path/to/your/media`, and mount it at the path Plex and NZBGet use for it: where Plex's libraries are under `/mnt/films`, write `/mnt/films:/mnt/films`, name your library folders in `MEDIAMAN_DELETE_ROOTS`, and add `MEDIAMAN_MEDIA_PATH: /mnt/films`, where the weekly email reads its disk figures.
 
 ```bash
 docker compose up -d
@@ -175,14 +180,13 @@ Under Integrations in Settings, fill in a service, save, and press Test.
 | Service | You enter | It gives you |
 |---|---|---|
 | Plex | URL, token | The library, the video and what was watched. Needed. |
-| TMDB | API Read Token | Search past your library, trending and popular rows, title pages, collections |
-| Radarr, Sonarr | URL, API key | Asking for titles, downloading evicted ones again, checking a copy can still be found, deleting titles they hold, by hand or by eviction |
-| NZBGet | URL, user, password | How far a download has got |
+| TMDB | API Read Token | Asking for titles, search past your library, trending and popular rows, title pages, collections |
+| NZBGet | URL, user, password | NZBGet on the Activity tab of the storage panel. Downloading has [its own](#downloading). |
 | AI | An OpenAI or a Claude API key, and which answers | Picks, and asking in your own words |
 | OMDb | API key | Ratings |
 | Email | Mailgun, Amazon SES or SMTP, and its settings | The weekly email and download alerts |
 
-URLs, all but Public URL, are as the container sees them, such as `http://plex:32400` or the machine's own address. Public URL is the address your browser opens Radarr and Sonarr at, for their links on Downloads. The browser never talks to Plex: mediaman passes the video on, and the token never leaves mediaman. Plex's help explains [how to find a token](https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/).
+URLs are as the container sees them, such as `http://plex:32400` or the machine's own address. The browser never talks to Plex: mediaman passes the video on, and the token never leaves mediaman. Plex's help explains [how to find a token](https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/).
 
 Under Libraries & Paths choose the Plex libraries mediaman reads and each one's path as Plex has it, then press Sync now under General & Schedule. Base URL there is the address people open mediaman at; links in emails and the TV page are made from it.
 
@@ -210,7 +214,7 @@ For SES, Test confirms the keys and region only: the first email is the real tes
 Over `http://`, the Plex token, API keys and NZBGet's password cross the network as plain text:
 
 - Plex: your server's address with dashes, then its own code, as in `https://192-168-1-10.<code>.plex.direct:32400`. Its certificate is trusted already; `openssl s_client -connect 192.168.1.10:32400 </dev/null 2>/dev/null | openssl x509 -noout -subject` shows the code. Some routers and DNS filters drop such answers; allow `plex.direct`. With `MEDIAMAN_STRICT_EGRESS` on, mediaman refuses home addresses, and so this name.
-- Radarr, Sonarr, NZBGet: their own https, or the https address of a reverse proxy in front of them.
+- NZBGet and your indexers: their own https, or the https address of a reverse proxy in front of them.
 
 Every certificate is checked, with no switch to skip it. For your own CA, make a bundle that holds the public CAs and yours, mount it, and name it in `REQUESTS_CA_BUNDLE`:
 
@@ -227,6 +231,38 @@ cat my-ca.pem >> ca-bundle.pem
 ```
 
 Then `docker compose up -d`. Only what is in that file is trusted, so without the public CAs TMDB, the AI and your mail provider stop working. Make it again after an update.
+
+## Downloading
+
+In NZBGet:
+
+- **Login.** The control or restricted login, not the add-only one.
+- **KeepHistory** above 0, and unpacking on.
+- **Categories.** One each for movies, TV and anime, whichever you have, with its `DestDir` inside that library's folder, at `.mediaman-incoming/<category>`: for example `/media/films/.mediaman-incoming/films`.
+
+NZBGet and mediaman see the library folders under the same paths, and user 1000 can write in them and in what NZBGet puts there. Downloads are then renamed into place, not copied. If NZBGet must see them elsewhere, add a path mapping under Settings, Media management.
+
+Then, in Settings:
+
+1. **Download clients**: add NZBGet with its categories and press Test.
+2. **Indexers**: add each Newznab indexer's URL and API key. Priority 1 is searched first.
+3. **Media management**: add a root folder for movies, TV and anime.
+4. **Quality profiles**: a profile sets the worst and best quality worth having and where upgrades stop, and optionally language, size and refused words. Give each Plex library a profile and a root folder; nothing downloads without both.
+
+## Moving from Sonarr or Radarr
+
+mediaman replaces them, and Prowlarr. It copies your titles, what you still want, root folders, quality profiles and blocked releases, moving no file and only reading the apps. Add indexers and NZBGet yourself, and check the profiles: custom formats do not carry over. Before mediaman starts downloading, stop the apps searching and let NZBGet's queue empty.
+
+At first start, choose Import from Sonarr or Radarr on the setup step Bring your library. Later, from the command line, in a shell that has their keys:
+
+```bash
+read -rs MEDIAMAN_MIGRATE_SONARR_KEY; export MEDIAMAN_MIGRATE_SONARR_KEY
+read -rs MEDIAMAN_MIGRATE_RADARR_KEY; export MEDIAMAN_MIGRATE_RADARR_KEY
+docker compose exec -e MEDIAMAN_MIGRATE_SONARR_KEY -e MEDIAMAN_MIGRATE_RADARR_KEY mediaman \
+  mediaman-migrate-arr --sonarr-url http://sonarr:8989 --radarr-url http://radarr:7878
+```
+
+That only reports; add `--apply` to do it. Shows need the TMDB token saved first. Where the apps see a folder under another path, add `--root-map /tv=/media/tv`, once for each. To look around before anything is downloaded, start with `MEDIAMAN_ENGINE=shadow`; `--refresh` then brings the copy up to date just before you switch it `on`.
 
 ## People
 
@@ -284,36 +320,28 @@ It says `Negotiated TLS1.3 group: X25519MLKEM768`. Only the key exchange changes
 
 ## Eviction
 
-mediaman keeps disks full and makes room only when a download would leave a disk with less than it keeps free. It evicts titles, the longest untouched first, and stops as soon as there is room. It never evicts a kept title, one being watched or one that arrived today, and by default only titles Radarr or Sonarr can find again. Anyone can download an evicted title again, with one press.
+mediaman keeps disks full and makes room only when a download would leave a disk with less than it keeps free. It evicts titles, the longest untouched first, and stops as soon as there is room. It never evicts a kept title, one being watched or one that arrived today, and by default only titles your indexers still have. Anyone can download an evicted title again, with one press.
 
-![A download needs room. mediaman lines up the titles that could go, longest untouched first. If they cover it, it evicts only what is needed, through Radarr or Sonarr where they hold the title and otherwise itself, all inside MEDIAMAN_DELETE_ROOTS, and the download goes on. If not, nothing is evicted and the download waits. Anyone can download an evicted title again. Delete on Watch goes through Radarr or Sonarr and does not check the roots.](images/how-it-works.svg)
+![A download needs room. mediaman lines up the titles that could go, longest untouched first. If they cover it, it evicts only what is needed, all inside MEDIAMAN_DELETE_ROOTS, and the download goes on. If not, nothing is evicted and the download waits. Anyone can download an evicted title again. Delete on Watch removes files only inside the roots too.](images/how-it-works.svg)
 
-Eviction is off until you name the folders it may delete from, as the container sees them, `:`-separated; the media mount must be writable by uid 1000:
+mediaman deletes only inside the folders you name, as the container sees them, `:`-separated. Without them it cannot upgrade, delete or evict:
 
 ```yaml
-      MEDIAMAN_DELETE_ROOTS: /media/movies:/media/tv
+      MEDIAMAN_DELETE_ROOTS: /media/films:/media/tv
 ```
 
-`/`, `/media`, `/data`, `/mnt`, `/srv`, `/home` and system folders are refused as roots, and one refused root stops all eviction. Each library also needs its folder under Libraries & Paths; a library with none is never evicted from. Automatic eviction is a switch under Cleanup (changing it asks for your password).
+`/`, `/media`, `/data`, `/mnt`, `/srv`, `/home` and system folders are refused as roots, and one refused root stops all eviction. Each library also needs its folder under Libraries & Paths; a library with none is never evicted from. Automatic eviction is a switch under Cleanup, on by default (changing it asks for your password).
 
 | Setting, under Cleanup | Default | What it does |
 |---|---|---|
 | Automatic eviction | On | On or Off |
 | Keep free on each disk | 20 GB | What a disk keeps free, plus room for what is arriving |
 | Most to evict in a day | 250 GB | Per disk. A download needing more waits; an admin can press Allow more today in the storage panel. Can be switched off. |
-| Only evict what can be downloaded again | On | Skips titles Radarr or Sonarr cannot find, or with a hand-picked copy. Off, and cannot be turned on, with no Radarr or Sonarr. |
+| Only evict what can be downloaded again | On | Skips titles your indexers no longer have, or with a hand-picked copy |
 
-How it fits your disks:
+Libraries on one disk share one line and one keep-free amount; each disk keeps its own free space. When a download cannot be covered, it waits, and its card says Waiting for space; the same happens when mediaman cannot tell which disk it will land on or cannot trust a disk (an unplugged drive, say). Admins see this in the storage panel, opened from the meter on Watch.
 
-- **Downloads on a disk of their own:** room is made on the library disk once a download is complete and waiting to import.
-- **Downloads on the library's disk:** room is made when the download starts moving, with allowance for unpacking. mediaman learns where downloads land from where earlier ones were imported; until then it evicts nothing for that download.
-- **One disk:** libraries on it share one line and one keep-free amount.
-- **Several library disks:** each keeps its own free space.
-- **No Radarr or Sonarr:** a disk is judged on its real free space every minute; an evicted title cannot be downloaded again from mediaman, so Automatic eviction starts Off.
-
-When a download cannot be covered, it waits, and its card says Waiting for space; the same happens when mediaman cannot tell which disk it will land on or cannot trust a disk (an unplugged drive, say). Admins see this in the storage panel, opened from the meter on Watch.
-
-Only admins keep a title. Eviction and an admin's Delete ask Radarr or Sonarr to delete files of a title they hold; mediaman removes only a title neither holds. Eviction deletes only inside the roots; an admin's Delete does not look at the roots.
+Only admins keep or delete a title.
 
 ## TVs
 
@@ -457,6 +485,18 @@ secrets:
 
 In step 5, remove the `MEDIAMAN_SECRET_KEY_PREVIOUS_FILE` line and the `mediaman_key_previous` lines you added, and run `docker compose up -d`. Keep `mediaman.key.previous` with the backups made before step 4: they open only with it.
 
+## Hosts it calls
+
+Behind a filtering proxy, allow:
+
+- `plex.tv`, to sign in with Plex
+- `api.themoviedb.org`, `image.tmdb.org`, `api.tvmaze.com` (episode lists), `thexem.info` and `raw.githubusercontent.com` (scene and anime numbering)
+- `m.media-amazon.com`, `images.amazon.com` (posters)
+- your indexers, and whatever host their NZB links point at, which may be another one
+- what you set up: `www.omdbapi.com`; `api.openai.com` or `api.anthropic.com`; `api.mailgun.net`, `api.eu.mailgun.net` or `email.<region>.amazonaws.com`
+
+With `HTTPS_PROXY` set, list Plex and NZBGet in `NO_PROXY`. SMTP connects directly.
+
 ## Environment
 
 | Variable | Default | What it does |
@@ -465,7 +505,8 @@ In step 5, remove the `MEDIAMAN_SECRET_KEY_PREVIOUS_FILE` line and the `mediaman
 | `MEDIAMAN_SECRET_KEY_FILE` | none | A file holding the key, in place of `MEDIAMAN_SECRET_KEY` and `/data/secret.key` ([The key in a file](#the-key-in-a-file)); both stops the start |
 | `MEDIAMAN_SECRET_KEY_PREVIOUS` | none | The old key, only while [changing the key](#change-the-key) |
 | `MEDIAMAN_SECRET_KEY_PREVIOUS_FILE` | none | A file holding the old key, in place of `MEDIAMAN_SECRET_KEY_PREVIOUS` |
-| `MEDIAMAN_DELETE_ROOTS` | none: nothing evicted | Folders eviction may delete from, `:`-separated |
+| `MEDIAMAN_DELETE_ROOTS` | none: nothing deleted | Folders mediaman may delete from, `:`-separated |
+| `MEDIAMAN_ENGINE` | `on` | Downloading. `off` switches downloads off; `shadow` is a dry run that records what it would grab. In both, the download engine evicts and deletes nothing |
 | `MEDIAMAN_FORCE_SECURE_COOKIES` | `Secure`, `false` in the compose above | `false` allows signing in over plain http and turns HSTS off |
 | `MEDIAMAN_TRUSTED_PROXIES` | none | Reverse proxy addresses, comma-separated |
 | `REQUESTS_CA_BUNDLE` | the public CAs in the image | The CAs trusted for https to your services and the internet |
@@ -479,7 +520,7 @@ In step 5, remove the `MEDIAMAN_SECRET_KEY_PREVIOUS_FILE` line and the `mediaman
 - Quality is Automatic (Original for plain H.264 up to 1080p and 20 Mbps with no subtitle chosen), or a step from 1080p down to 480p.
 - One process; a worker count above 1 stops the start.
 - On a disk shared with downloads, a very fast download can fill it before room is made (checked every minute); NZBGet then pauses its queue until you resume it.
-- Without Radarr or Sonarr, an evicted title cannot be downloaded again from mediaman.
+- Downloading is Usenet through NZBGet only; no torrents.
 
 ## When something is wrong
 
@@ -490,6 +531,7 @@ In step 5, remove the `MEDIAMAN_SECRET_KEY_PREVIOUS_FILE` line and the `mediaman
 | Signing in brings the sign-in page back | The cookie needs https: see [Sign in](#sign-in) |
 | Every request is refused | `MEDIAMAN_ALLOWED_HOSTS` does not hold the name you use |
 | `/readyz` answers 503 | The key is not this database's, or the scheduler has not started |
+| Nothing downloads | No TMDB token, indexer or NZBGet (press their Test buttons), or a library without a profile and root folder |
 | Nothing is evicted | `MEDIAMAN_DELETE_ROOTS` unset; no library folder under Libraries & Paths; a folder refused (the log says which); Automatic eviction Off; or no title can be downloaded again |
 | The video stalls behind a proxy | It buffers: see [Https](#https-and-a-reverse-proxy) |
 | One person's wrong passwords stop every device signing in, and the log says every client comes from one address | All devices arrive as that address. If it is your proxy, put it in `MEDIAMAN_TRUSTED_PROXIES`; with no proxy and a container on a bridge network, run it with `network_mode: host` |
