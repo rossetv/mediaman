@@ -458,6 +458,9 @@ def test_a_tmdb_token_saved_after_the_start_is_used_for_the_next_title_added(
     monkeypatch.setattr(runtime, "TmdbMetadataClient", _Tmdb)
     world = World(conn, monkeypatch, tmp_path, "on")
     stopped(world)
+    # No periodic refresh: it reads the token too, so it could take up a saved one before the
+    # title is added, and it asks this stand-in about every title the world tracks.
+    monkeypatch.setattr(world.runtime.ticker, "start", lambda: None)
     parts = world.runtime.start()
     assert parts is not None
     engine = LiveEngine(parts, sources=world.runtime.sources, clock=lambda: NOW)
