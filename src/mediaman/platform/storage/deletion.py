@@ -21,7 +21,7 @@ import os
 import re
 import stat as _stat
 import time
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -31,7 +31,7 @@ from mediaman.platform.storage._delete_roots import (
     _is_forbidden_root,
     _validate_delete_roots,
 )
-from mediaman.platform.storage.mounts import same_mount
+from mediaman.platform.storage.mounts import MountTable, same_mount
 
 
 def path_within_delete_roots(path: str, allowed_roots: list[str]) -> bool:
@@ -80,6 +80,72 @@ def path_on_delete_root_device(path: str, allowed_roots: list[str]) -> bool:
         return same_mount(str(real), str(pinned))
     except (DeletionRefused, OSError, ValueError):
         return True
+
+
+def paths_deletable(paths: Iterable[str], allowed_roots: list[str]) -> dict[str, bool]:
+    """Whether each of *paths* passes both ``path_within_delete_roots`` and
+    ``path_on_delete_root_device``, by path, for a list of many titles.
+
+    The roots and the mount table are read once for all of them, and each folder's links are
+    resolved once, so a library costs one look at each file. A path that cannot be resolved,
+    such as a loop of links, may not go; it stops none of the others. For listing and planning only: a
+    removal judges each path for itself, at that moment.
+    """
+    wanted = dict.fromkeys(paths)
+    try:
+        roots = _validate_delete_roots(allowed_roots)
+    except DeletionRefused:
+        return dict.fromkeys(wanted, False)
+    mounts = MountTable()
+    folders: dict[str, tuple[Path, Path | None]] = {}
+    devices: dict[Path, int | None] = {}
+
+    def judged(path: str) -> bool:
+        above, name = os.path.split(path)
+        if not os.path.isabs(path):
+            return False
+        if name in ("", ".", ".."):
+            return _deletable(path, allowed_roots)
+        if above not in folders:
+            folder = Path(above).resolve()
+            matching = [root for root in roots if root == folder or root in folder.parents]
+            pinned = max(matching, key=lambda root: len(root.parts), default=None)
+            folders[above] = folder, pinned
+        folder, pinned = folders[above]
+        real = os.path.join(folder, name)
+        try:
+            found = os.lstat(real)
+        except OSError:
+            return pinned is not None
+        if _stat.S_ISLNK(found.st_mode):
+            return _deletable(path, allowed_roots)
+        if pinned is None:
+            return False
+        if pinned not in devices:
+            try:
+                devices[pinned] = os.stat(pinned).st_dev
+            except OSError:
+                devices[pinned] = None
+        if devices[pinned] is None:
+            return True
+        if found.st_dev != devices[pinned]:
+            return False
+        here, there = mounts.point_of(real), mounts.point_of(str(pinned))
+        return here is None or there is None or here == there
+
+    may = {}
+    for path in wanted:
+        try:
+            may[path] = bool(path) and judged(path)
+        except (OSError, RuntimeError, ValueError):
+            may[path] = False
+    return may
+
+
+def _deletable(path: str, allowed_roots: list[str]) -> bool:
+    return path_within_delete_roots(path, allowed_roots) and path_on_delete_root_device(
+        path, allowed_roots
+    )
 
 
 def unavailable_folder(path: str, allowed_roots: list[str]) -> str | None:

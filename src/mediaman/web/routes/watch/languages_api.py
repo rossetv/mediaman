@@ -39,6 +39,7 @@ from mediaman.domain.engine.api import (
     TitleKey,
     UnknownTitle,
 )
+from mediaman.domain.engine.decide import search_state
 from mediaman.domain.library.metadata.plex_stream import get_stream_manager
 from mediaman.domain.library.metadata.plex_watch import PlexError, PlexItem, SubtitleFound
 from mediaman.domain.media_actions import swap as swaps
@@ -285,7 +286,10 @@ def _engine_reader(
         failed = any(e.kind is not EventKind.IMPORTED and e.at >= noted for e in mine)
         # Anything put in since the ask is for Plex's tracks to judge, whatever failed besides.
         if failed and not any(e.kind is EventKind.IMPORTED and e.at >= asked for e in mine):
-            return "failed", None, None
+            # Another copy asked for on the Downloads page is not in the queue until its search
+            # ends. Said outright: with nothing read, a copy asked for long ago is given up.
+            looked = search_state.other_copy(conn, key.kind, key.tmdb_id) == "looking"
+            return "waiting" if looked else "failed", None, None
         return None
 
     return read

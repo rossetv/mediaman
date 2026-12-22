@@ -448,6 +448,17 @@ def select_files(
             unread[file.path] = Reason.NOT_A_VIDEO
         kept.append(file)
 
+    # A file that is no video beside a good one of about its size is what an earlier download
+    # of the same name left in the folder: it must not stand for this release.
+    good = [f.size for f in kept if f.path not in unread and f.path not in unchecked]
+    stale = [
+        f
+        for f in kept
+        if unread.get(f.path) is Reason.NOT_A_VIDEO and max(good, default=0) >= f.size * 3 // 4
+    ]
+    flagged += [Left(f, Reason.NOT_A_VIDEO) for f in stale]
+    kept = [f for f in kept if f not in stale]
+
     chosen: tuple[Chosen, ...] = ()
     if not kept:
         pass

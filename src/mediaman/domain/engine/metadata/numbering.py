@@ -65,7 +65,7 @@ class RefreshPlan:
     out: a frozen series' ones that could be neither tied to a stored episode nor added,
     the regular episodes an admin-picked group does not place, and the specials it leaves
     out at a number it gives another special. The group's left-out episodes are also in
-    episodes, marked ``unplaced``, so the store keeps their rows for review. runtime_minutes
+    episodes, marked ``unplaced``, so the store never deletes their rows. runtime_minutes
     is the series' typical episode length: TMDB's, else the middle one of the episodes'."""
 
     episodes: tuple[dict[str, Any], ...]

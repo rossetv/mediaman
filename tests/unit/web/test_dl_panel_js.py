@@ -68,10 +68,22 @@ def test_abandon_opens_its_dialog_and_try_again_asks_before_it_is_sent() -> None
     assert out["posted"] == [["abandon", "5"], ["/api/downloads/4/try-again", {}]]
 
 
-def test_once_tried_again_the_row_says_it_is_searching_again_and_offers_it_no_more() -> None:
+def test_once_tried_again_the_row_says_it_is_looking_and_offers_it_no_more() -> None:
     row = _run("tryAgain")["row"]
-    assert row["line"] == "Searching again soon"
+    assert row["line"] == "Looking for another copy"
     assert row["acts"] == []
+
+
+def test_a_row_says_it_is_looking_for_another_copy_until_it_hears_and_says_how_that_went() -> None:
+    out = _run("engineTryAgain")
+    assert (out["sent"]["line"], out["sent"]["acts"]) == ("Looking for another copy", [])
+    assert out["refused"]["acts"] == ["Try Tengine:t1 again"]
+    assert out["toasts"] == ["Couldn’t try it again. Try again."]
+    assert out["waiting"] == [
+        ["Looking for another copy", None],
+        ["No other copy found yet", "mediaman keeps looking"],
+        ["No other copy found yet", "The file you have is kept"],
+    ]
 
 
 def test_a_confirmed_try_again_hands_the_focus_to_the_panel_not_the_row() -> None:
@@ -80,8 +92,8 @@ def test_a_confirmed_try_again_hands_the_focus_to_the_panel_not_the_row() -> Non
 
 def test_a_try_again_the_server_did_not_take_is_offered_again_on_the_next_answer() -> None:
     out = _run("tryAgainNotTaken")
-    assert out["marked"]["line"] == "Searching again soon"
-    assert out["olderAnswer"]["line"] == "Searching again soon"
+    assert out["marked"]["line"] == "Looking for another copy"
+    assert out["olderAnswer"]["line"] == "Looking for another copy"
     assert out["nextAnswer"]["line"] == "Stalled: no progress for 6 hours"
     assert out["nextAnswer"]["acts"] == ["Try T4 again"]
 

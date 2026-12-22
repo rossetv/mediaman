@@ -50,6 +50,7 @@ from typing import Any
 from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.clients.base import DownloadClient, DownloadJob, JobStatus
 from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.failures import NO_VIDEO, NOT_A_VIDEO, UNREAD_RUNTIME
 from mediaman.domain.engine.importing import cleanup, disks, naming
 from mediaman.domain.engine.importing.sample import RuntimeReader, read_runtime
 from mediaman.domain.engine.importing.select import (
@@ -95,14 +96,10 @@ ROOT_MARKER = ".mediaman-root"
 #: How long after an import's last step the sweep still looks at the folders it wrote to.
 SWEEP_DAYS = 14
 
-#: Why a grab failed whose download holds no video, or only samples and extras.
-NO_VIDEO = "the download holds no video to import"
-#: Why a grab whose files are no video failed.
-NOT_A_VIDEO = "the download holds no readable video"
-#: Why a grab is held when nothing says whether its files are good.
-UNREAD_RUNTIME = "no file's runtime could be read"
 #: Why a grab is held whose download is still packed.
 NOT_UNPACKED = "NZBGet did not unpack this download"
+#: How the reason starts of a grab held because its download's folder could not be read.
+CANNOT_READ = "the download cannot be read"
 
 _GRAB_QUALITY = (
     "quality_source",
@@ -270,15 +267,15 @@ def aside_path(target: str) -> str:
     return posixpath.join(posixpath.dirname(target), f"{ASIDE_PREFIX}{digest}")
 
 
-def unfinished_titles(conn: sqlite3.Connection, *, but: str | None = None) -> list[str]:
-    """The releases of the grabs not finished yet, *but* the one with that tracking id: the
-    folder of each may hold its files, whether the client still lists its job or not."""
+def unfinished_titles(conn: sqlite3.Connection, *, but: str | None = None) -> list[cleanup.Grabbed]:
+    """The grabs not finished yet, *but* the one with that tracking id: the folder named as
+    one's release may hold its files (cleanup.sharer_of)."""
     rows = conn.execute(
-        "SELECT release_title FROM engine_grabs"
+        "SELECT release_title, tracking_id, state FROM engine_grabs"
         " WHERE state NOT IN ('imported', 'failed', 'cancelled') AND tracking_id IS NOT ?",
         (but,),
     ).fetchall()
-    return [str(title) for (title,) in rows]
+    return [cleanup.Grabbed(str(r[0]), str(r[1]), str(r[2])) for r in rows]
 
 
 def stop_for_eviction(
@@ -420,9 +417,7 @@ class Importer:
         except FileNotFoundError:
             files = []
         except (JobTooLarge, UnsafeJobPath, OSError) as exc:
-            return ImportResult(
-                Result.NOT_READY, grab.grab_id, f"the download cannot be read: {exc}"
-            )
+            return ImportResult(Result.NOT_READY, grab.grab_id, f"{CANNOT_READ}: {exc}")
         selection = select_files(
             files, grab, runtime_min=self._runtime(conn, grab), read=self._read
         )
@@ -553,7 +548,7 @@ class Importer:
         except UnsafeJobPath as exc:
             raise _NothingToImport(str(exc), ()) from None
         except (JobTooLarge, OSError) as exc:
-            raise _Hold(f"the download cannot be read: {exc}") from None
+            raise _Hold(f"{CANNOT_READ}: {exc}") from None
         selection = select_files(
             files, grab, runtime_min=self._runtime(conn, grab), read=self._read
         )
@@ -579,9 +574,9 @@ class Importer:
             *selection.flagged,
             *(Left(c.file, Reason.UNKNOWN_RUNTIME) for c in doubtful),
         )
-        # A video beside larger archives is a sample or an extra of what is still in them.
+        # Videos smaller than the archives beside them are samples or extras of what is in them.
         if not (unpacked or planned) and archive_bytes(Path(local_path)) > sum(
-            c.file.size for c in chosen
+            f.size for f in files
         ):
             raise _Hold(NOT_UNPACKED)
         if not chosen:

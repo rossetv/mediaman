@@ -142,6 +142,8 @@ class Runtime:
         #: How to stop each part started so far.
         self._stops: list[Callable[[], object]] = []
         self._retries: DaemonPool | None = None
+        #: The units whose retry waits for that thread.
+        self._retry_waiting: set[Unit] = set()
         self.runner: SearchRunner | None = None
         self.rss: RssLoop | None = None
         self.ticker = ticker.Ticker()
@@ -353,12 +355,17 @@ class Runtime:
         with self._lock:
             if self._stopping:
                 return
+            if unit in self._retry_waiting:
+                return  # the pass not yet begun takes in this failure too
+            self._retry_waiting.add(unit)
             if self._retries is None:
                 self._retries = DaemonPool(1, "engine-retry")
             pool = self._retries
         pool.submit(self._retry, unit)
 
     def _retry(self, unit: Unit) -> None:
+        with self._lock:
+            self._retry_waiting.discard(unit)
         runner = self.runner
         try:
             if runner is None:

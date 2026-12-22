@@ -488,3 +488,19 @@ def test_the_figure_line_agrees_with_the_reclaimable_chip_and_never_prints_a_bad
         assert not re.search(r"(?<![\d.])0 (GB|TB|PB)", line), c
         if c["room"]:
             assert c["chip"].replace("\u00a0", " ") in line, c
+
+
+def test_the_meter_keeps_loading_and_asks_again_until_its_first_figures_come() -> None:
+    out = _run("meterMissed")
+    loading = ["space-meter", "true"]
+    # each pause longer than the last, up to a minute, with the panel closed all along
+    assert out["missed"] == [
+        [*loading, 1, [5000]],
+        [*loading, 2, [15000]],
+        [*loading, 3, [60000]],
+        [*loading, 4, [60000]],
+    ]
+    # nobody sees it: it asks once the page is looked at again, and no more once figures come
+    assert out["hidden"] == [*loading, 4, []]
+    assert out["came"] == ["space-meter", None, 5, []]
+    assert out["words"] == "1.17 TB available"

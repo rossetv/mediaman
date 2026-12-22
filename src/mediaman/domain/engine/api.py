@@ -43,7 +43,7 @@ Kind = Literal["movie", "tv"]
 EVENTS_KEPT = timedelta(days=30)
 #: The problem ``health`` names for an indexer left alone after failing, given its name and
 #: why it failed.
-INDEXER_DOWN = "{name} is not answering ({why}); it is tried again later."
+INDEXER_DOWN = "{name} can’t be used for now: {why}. It is tried again later."
 #: The problem ``health`` names while the whole download client is paused.
 CLIENT_PAUSED = (
     "The download client is paused, so nothing downloads. Resume downloads in the download client."
@@ -520,9 +520,9 @@ class Engine(Protocol):
     def retry(self, ref: str) -> str | None:
         """Stop this download, blocklist its release and fetch the next one the engine would
         take for the same episodes or movie, as a replacement where the download was one.
-        Not counted as a failed download. Returns the new download's ref, None when nothing
-        else is offered (it is searched for then). Raises ``UnknownDownload``,
-        ``AlreadyImporting`` and ``EngineUnavailable``."""
+        Not counted as a failed download. Returns the new download's ref, None when it is not
+        taken yet (it is looked for in the background) or nothing else is offered. Raises
+        ``UnknownDownload``, ``AlreadyImporting`` and ``EngineUnavailable``."""
         ...
 
     def resume(self, ref: str) -> bool:

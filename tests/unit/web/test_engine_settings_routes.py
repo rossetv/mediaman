@@ -105,11 +105,11 @@ def test_an_indexer_is_never_sent_back_with_its_key(client, conn, secret_key):
 def test_the_list_carries_each_indexers_status(client, conn):
     indexer_id = _new_indexer(client).json()["indexer"]["id"]
     config_store.put_indexer_status(
-        conn, indexer_id, failure_count=3, last_failure_reason="timed out"
+        conn, indexer_id, failure_count=3, last_failure_reason="timeout"
     )
     status = client.get("/api/engine/indexers").json()["indexers"][0]["status"]
     assert status["failure_count"] == 3
-    assert status["last_failure_reason"] == "timed out"
+    assert status["last_failure_reason"] == "Its site is not answering."
     assert status["disabled_until"] is None
 
 
@@ -180,7 +180,7 @@ def test_an_indexer_can_be_removed_once(client):
 def test_the_indexer_test_uses_the_stored_key_and_never_returns_it(client, monkeypatch):
     seen = {}
 
-    def fake(config, categories):
+    def fake(config, categories, **_):
         seen.update(key=config.api_key, url=config.base_url, categories=categories)
         return IndexerCheck(True, "The indexer answered a test search and accepted the key.")
 
@@ -194,7 +194,7 @@ def test_the_indexer_test_uses_the_stored_key_and_never_returns_it(client, monke
 
 def test_a_failed_indexer_test_reports_the_message_with_ok_false(client, monkeypatch):
     monkeypatch.setattr(
-        indexer_check, "check_indexer", lambda *a: IndexerCheck(False, "The key was refused.")
+        indexer_check, "check_indexer", lambda *a, **_: IndexerCheck(False, "The key was refused.")
     )
     indexer_id = _new_indexer(client).json()["indexer"]["id"]
     body = client.post(f"/api/engine/indexers/{indexer_id}/test").json()

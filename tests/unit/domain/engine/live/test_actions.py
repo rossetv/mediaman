@@ -655,3 +655,17 @@ def test_a_retry_with_nothing_taken_returns_none_and_one_that_fails_queues_a_sea
     )
     row = conn.execute("SELECT kind, title_id FROM engine_search_jobs").fetchone()
     assert (row["kind"], row["title_id"]) == ("movie", film)
+
+
+def test_a_retry_blocklists_the_release_before_anything_that_could_fail(conn, film, monkeypatch):
+    _grab(conn, "movie", film, "t1")
+
+    def stopped(*_args, **_kwargs):
+        raise RuntimeError("the process stopped here")
+
+    monkeypatch.setattr(actions, "_stop_grabs", stopped)
+
+    with pytest.raises(RuntimeError):
+        actions.retry(conn, "on", "t1", now=NOW, client=None, mapper=MAPPER, next_release=stopped)
+
+    assert state.is_blocklisted(conn, "movie", "Rel.1", guid="g-t1")

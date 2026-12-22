@@ -42,6 +42,7 @@ from mediaman.domain.engine.library.wanted import (
 )
 from mediaman.domain.engine.live import actions, events, reads
 from mediaman.domain.engine.metadata.refresh import RefreshSources, refresh_title
+from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.engine.search.context import unit_for
 from mediaman.domain.engine.state import GRAB_STATES, own_transaction
 from mediaman.shared.time import now_utc, parse_iso_utc
@@ -308,15 +309,26 @@ class LiveEngine:
         )
 
     def retry(self, ref: str) -> str | None:
-        return actions.retry(
+        # The download client may be slow, so the old job is removed by the search that fetches
+        # the next one, before it does. Were this process to stop first, the watcher removes it.
+        removals: list[actions.Removal] = []
+        runner = self._parts.runner
+
+        def next_release(unit: Unit, replacing: frozenset[int]) -> None:
+            runner.retry_later(unit, replacing, first=removals[0] if removals else None)
+
+        actions.retry(
             self._conn(),
             self._parts.mode,
             ref,
             now=self._clock(),
             client=self._client(),
             mapper=self._parts.mapper,
-            next_release=self._parts.runner.retry_next,
+            next_release=next_release,
+            later=removals.append,
         )
+        # The next one is fetched in the background: it has no ref yet.
+        return None
 
     def resume(self, ref: str) -> bool:
         _require_on(self._parts.mode)
@@ -454,7 +466,7 @@ class LiveEngine:
                     bytes_per_second=speeds.get(g["tracking_id"], 0),
                     added_at=parse_iso_utc(g["created_at"]),
                     replaces_existing=g["origin"] == "upgrade",
-                    attention=(g["last_error"] or "") if g["state"] == "held" else "",
+                    attention=plain_reason(g["last_error"] or "") if g["state"] == "held" else "",
                 )
             )
         return items

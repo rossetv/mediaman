@@ -161,6 +161,7 @@
 .setg-pg .eng-fine { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--t1); }
 .setg-pg .eng-fine > .ico { width: 16px; height: 16px; color: var(--success); }
 .setg-pg .eng-checks--flush { margin: 0; }
+.setg-pg .eng-held-link { display: inline-block; margin-top: 10px; font-size: 13px; color: var(--accent-text); }
 
 @media (pointer: coarse) { .setg-pg .eng-seg { min-height: 44px; height: 44px; } }
 .setg-pg #engine-health:focus { outline: none; }

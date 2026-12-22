@@ -16,12 +16,13 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from fastapi import HTTPException
+
 from mediaman.domain.eviction.config import EvictionConfig, read_eviction_config
 from mediaman.domain.eviction.disks import (
     LibraryDisk,
     disk_name,
     libraries_without_folder,
-    library_disks,
 )
 from mediaman.domain.eviction.line import GB, KINDS, Candidate, DiskFigures, Storage, available
 from mediaman.domain.eviction.playing import playing_now
@@ -42,6 +43,7 @@ from mediaman.web.repository.dashboard import (
     read_meta,
     sum_reclaimed_bytes,
 )
+from mediaman.web.routes.dashboard._one_read import OneRead
 
 logger = logging.getLogger(__name__)
 
@@ -82,11 +84,22 @@ def _sessions(conn: sqlite3.Connection, secret_key: str) -> Callable[[], Sequenc
     return read
 
 
+_storage_reads: OneRead[Storage] = OneRead()
+
+
 def read_storage(conn: sqlite3.Connection, secret_key: str, cfg: EvictionConfig) -> Storage:
-    """Every library disk's figures and line, read now."""
-    # Downloads under way are not read here: this estimates, and they are read fresh at the
-    # moment anything is evicted.
-    return available(conn, playing=playing_now(conn, _sessions(conn, secret_key)), cfg=cfg)
+    """Every library disk's figures and line, read now; answers 503 when a read before it holds
+    the disks for too long."""
+
+    def read() -> Storage:
+        # Downloads under way are not read here: this estimates, and they are read fresh at the
+        # moment anything is evicted.
+        return available(conn, playing=playing_now(conn, _sessions(conn, secret_key)), cfg=cfg)
+
+    try:
+        return _storage_reads.get(cfg, read)
+    except TimeoutError as exc:
+        raise HTTPException(503, "The disks are not answering. Try again in a moment.") from exc
 
 
 def _disk_state(figures: DiskFigures, notice: NoticeRow | None) -> str:
@@ -471,7 +484,7 @@ def kept_free(conn: sqlite3.Connection, audit_ids: list[int]) -> dict[int, int]:
     return out
 
 
-def _last_evicted(conn: sqlite3.Connection) -> dict[str, Any] | None:
+def _last_evicted(conn: sqlite3.Connection, disks: Sequence[LibraryDisk]) -> dict[str, Any] | None:
     row = fetch_last_evicted(conn)
     if row is None:
         return None
@@ -480,9 +493,7 @@ def _last_evicted(conn: sqlite3.Connection) -> dict[str, Any] | None:
         "at": row.created_at,
         "size_bytes": row.space_bytes,
         "keep_free_bytes": kept_free(conn, [row.audit_id]).get(row.audit_id),
-        **eviction_reason(
-            row.detail, library_disks(conn) if (row.detail or "").startswith("keep_free:") else ()
-        ),
+        **eviction_reason(row.detail, disks),
     }
 
 
@@ -506,7 +517,7 @@ def space_stats(conn: sqlite3.Connection, secret_key: str) -> dict[str, object]:
         "storage": storage,
         "notices": notices,
         "foot": _foot(cfg, states, {d.disk.disk_key: d.disk.name for d in st.disks}),
-        "last_evicted": _last_evicted(conn),
+        "last_evicted": _last_evicted(conn, [d.disk for d in st.disks]),
         "reclaimed_total_bytes": reclaimed,
         "reclaimed_total": format_bytes(reclaimed),
         "plex_configured": plex_configured,

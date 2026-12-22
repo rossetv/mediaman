@@ -400,7 +400,7 @@ def test_archives_are_held_for_nzbget_to_unpack_and_fail_only_when_it_already_di
 ):
     _, job = lib
     _, eps = show
-    _video(job / name)
+    _video(job / name, b"x" * 100)
     _video(job / "sample.mkv")
     gid = _grab(conn, [eps[0]])
     result = _importer(conn, read=lambda _p: 30.0, runtime_min=45).import_job(
@@ -491,6 +491,39 @@ def _reads(by_name):
         return found
 
     return read
+
+
+@pytest.mark.parametrize(
+    ("good", "result"),
+    [(85, Result.IMPORTED), (40, Result.FAILED)],
+    ids=["its size", "far smaller"],
+)
+def test_a_bad_file_left_in_the_folder_does_not_stand_for_a_good_one_of_its_size(
+    conn, lib, show, good, result
+):
+    root, job = lib
+    _, eps = show
+    _video(job / "obfuscated1.mkv", b"0" * 90)
+    _video(job / "obfuscated2.mkv", b"1" * good)
+    _grab(conn, [eps[0]])
+    read = _reads({"obfuscated1.mkv": "bad", "obfuscated2.mkv": 3000.0})
+    done = _importer(conn, read=read, runtime_min=45).import_job(_job(), str(job))
+    assert done.result is result
+    if result is Result.IMPORTED:
+        assert done.folder_removable
+        assert [p.read_bytes() for p in (root / "Example Show").rglob("*.mkv")] == [b"1" * good]
+
+
+def test_a_bad_video_beside_a_small_archive_is_a_bad_release_not_a_packed_one(conn, lib, show):
+    _, job = lib
+    _, eps = show
+    _video(job / "main.mp4", b"0" * 900)
+    _video(job / "subs.zip", b"x" * 40)
+    _grab(conn, [eps[0]])
+    result = _importer(conn, read=_reads({"main.mp4": "bad"}), runtime_min=45).import_job(
+        _job(), str(job)
+    )
+    assert result.result is Result.FAILED
 
 
 def test_a_download_that_is_no_video_fails_its_release_like_any_failed_download(conn, lib, show):

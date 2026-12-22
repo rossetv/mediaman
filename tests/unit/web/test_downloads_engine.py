@@ -10,10 +10,12 @@ from fastapi.testclient import TestClient
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.downloads import coming_up, requested, strip
 from mediaman.domain.downloads.queue import _reset_previous_queue
-from mediaman.domain.engine import current
+from mediaman.domain.engine import current, state
 from mediaman.domain.engine.api import QueueStatus, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.engine.library import store
 from mediaman.domain.library.catalog import clear_library_index
+from mediaman.domain.media_actions.jobs import forget_built
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.downloads import router as downloads_router
 from mediaman.web.routes.downloads_strip import router as strip_router
@@ -147,6 +149,96 @@ def test_on_an_admin_has_the_engine_try_another_copy_of_a_stuck_download(fake, a
 
     assert reply.status_code == 200
     assert [q.release_name for q in fake.queue() if q.key == FILM] == ["Release.Other"]
+
+
+@pytest.mark.parametrize(
+    ("finished", "outcome", "said"),
+    [(None, None, "looking"), (NOW.isoformat(), "none_taken", "No other copy found yet")],
+    ids=["still-searching", "none-found"],
+)
+def test_on_a_title_searched_for_says_how_its_try_for_another_copy_stands(
+    fake, admin, conn, finished, outcome, said
+):
+    fake.know_movie(FILM.tmdb_id, "Ember Coast", year=2025)
+    fake.add_title(FILM)
+    movie = store.add_movie(conn, tmdb_id=FILM.tmdb_id, title="Ember Coast", now=NOW.isoformat())
+    conn.execute(
+        "INSERT INTO engine_search_jobs (kind, title_id, reason, priority, created_at,"
+        " finished_at, outcome) VALUES ('movie', ?, 'retry', 1, ?, ?, ?)",
+        (movie, NOW.isoformat(), finished, outcome),
+    )
+    conn.commit()
+
+    body = admin.get("/api/downloads").json()
+
+    cards = [*([body["hero"]] if body["hero"] else []), *body["queue"]]
+    assert [c.get("other_copy") for c in cards] == [said]
+
+
+@pytest.mark.parametrize(
+    ("finished", "outcome", "said"),
+    [(None, None, "looking"), (NOW.isoformat(), "none_taken", "No better copy was found")],
+    ids=["still-searching", "none-found"],
+)
+def test_on_a_replacement_asked_for_again_has_a_row_though_nothing_is_missing(
+    fake, admin, conn, monkeypatch, finished, outcome, said
+):
+    monkeypatch.setattr("mediaman.domain.media_actions.jobs.now_utc", lambda: NOW)
+    movie = store.add_movie(conn, tmdb_id=FILM.tmdb_id, title="Ember Coast", now=NOW.isoformat())
+    store.add_movie_file(conn, movie, "Ember Coast.mkv", NOW.isoformat())
+    grab = state.begin_grab(
+        conn, tracking_id="t1", kind="movie", title_id=movie, release_title="Release.601",
+        origin="upgrade", now=NOW.isoformat(), movie_id=movie,
+    )  # fmt: skip
+    state.set_grab_state(conn, grab, "cancelled", NOW.isoformat(), error=state.TRIED_ANOTHER)
+    conn.execute(
+        "INSERT INTO engine_search_jobs (kind, title_id, reason, priority, created_at,"
+        " finished_at, outcome) VALUES ('movie', ?, 'retry', 1, ?, ?, ?)",
+        (movie, NOW.isoformat(), finished, outcome),
+    )
+    conn.commit()
+
+    body = admin.get("/api/downloads").json()
+
+    cards = [*([body["hero"]] if body["hero"] else []), *body["queue"]]
+    assert [(c["title"], c["other_copy"], c["other_copy_hint"]) for c in cards] == [
+        ("Ember Coast", said, "The file you have stays")
+    ]
+
+
+def test_on_a_replacements_row_lasts_as_long_as_the_episode_it_was_for_has_a_file(
+    fake, admin, conn, monkeypatch
+):
+    monkeypatch.setattr("mediaman.domain.media_actions.jobs.now_utc", lambda: NOW)
+    stamp = NOW.isoformat()
+    series = store.add_series(conn, tmdb_id=901, title="Harbour Lights", now=stamp)
+    first, second = (store.add_episode(conn, series, 1, n) for n in (1, 2))
+    file = store.add_episode_file(conn, first, "S01E01.mkv", stamp)
+    grabbed = {"kind": "tv", "title_id": series, "origin": "upgrade", "now": stamp}
+    retried = state.begin_grab(
+        conn, tracking_id="t1", release_title="t1", episode_ids=[first], **grabbed
+    )
+    later = state.begin_grab(
+        conn, tracking_id="t2", release_title="t2", episode_ids=[second], **grabbed
+    )
+    state.set_grab_state(conn, retried, "cancelled", stamp, error=state.TRIED_ANOTHER)
+    state.set_grab_state(conn, later, "cancelled", stamp, error="cancelled by request")
+    conn.execute(
+        "INSERT INTO engine_search_jobs (kind, title_id, season_number, reason, priority,"
+        " created_at, finished_at, outcome) VALUES ('tv', ?, 1, 'retry', 1, ?, ?, 'none_taken')",
+        (series, stamp, stamp),
+    )
+    conn.commit()
+
+    def rows() -> list[str]:
+        forget_built()
+        return [c["title"] for c in admin.get("/api/downloads").json()["queue"]]
+
+    assert rows() == ["Harbour Lights"]
+    conn.execute("UPDATE engine_episodes SET file_id = NULL WHERE id = ?", (first,))
+    store.remove_file(conn, "episode", file)
+    conn.commit()
+    assert rows() == []
 
 
 class _InlinePool:

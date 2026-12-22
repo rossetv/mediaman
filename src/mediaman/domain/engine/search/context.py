@@ -37,8 +37,7 @@ def unit_for(conn: sqlite3.Connection, key: TitleKey, season: int | None = None)
         if key.kind == "movie":
             raise ValueError("a movie has no seasons")
         known = conn.execute(
-            "SELECT 1 FROM engine_episodes WHERE series_id = ? AND season_number = ?"
-            " AND gone_from_source_at IS NULL LIMIT 1",
+            "SELECT 1 FROM engine_episodes WHERE series_id = ? AND season_number = ? LIMIT 1",
             (row["id"], season),
         ).fetchone()
         if known is None:
@@ -62,8 +61,7 @@ def aired_ids(conn: sqlite3.Connection, unit: Unit, now: datetime) -> frozenset[
     if unit.kind == "movie":
         return frozenset()
     rows = conn.execute(
-        "SELECT id, air_date_utc FROM engine_episodes WHERE series_id = ?"
-        " AND gone_from_source_at IS NULL",
+        "SELECT id, air_date_utc FROM engine_episodes WHERE series_id = ?",
         (unit.title_id,),
     ).fetchall()
     return frozenset(
@@ -180,7 +178,7 @@ def _series(conn: sqlite3.Connection, unit: Unit, now: datetime) -> TitleContext
         ).fetchall()
     }
     rows = conn.execute(
-        "SELECT * FROM engine_episodes WHERE series_id = ? AND gone_from_source_at IS NULL"
+        "SELECT * FROM engine_episodes WHERE series_id = ?"
         " ORDER BY season_number, episode_number, id",
         (unit.title_id,),
     ).fetchall()
@@ -188,7 +186,26 @@ def _series(conn: sqlite3.Connection, unit: Unit, now: datetime) -> TitleContext
     wanted: set[int] = set()
     evicted: set[int] = set()
     standings: dict[int, Standing] = {}
+    listed = {
+        (r["season_number"], r["episode_number"]) for r in rows if r["gone_from_source_at"] is None
+    }
     for row in rows:
+        season = seasons.get(row["season_number"])
+        evicted_season = season is not None and season["evicted_at"] is not None
+        asked = bool(
+            series["monitored"]
+            and season is not None
+            and season["monitored"]
+            and row["monitored"]
+            and not row["numbering_review"]
+        )
+        if row["gone_from_source_at"] is not None and (
+            # A listed episode has the number, so releases under it are that one's.
+            (row["season_number"], row["episode_number"]) in listed
+            # Nothing lists it, nobody has or wants it: a season pack need not hold it.
+            or (row["file_id"] is None and not asked and not evicted_season)
+        ):
+            continue
         aired = aired_at(row["air_date_utc"])
         episodes.append(
             Episode(
@@ -202,16 +219,9 @@ def _series(conn: sqlite3.Connection, unit: Unit, now: datetime) -> TitleContext
                 aired=aired is not None and aired <= now + AIRS_SOON,
             )
         )
-        season = seasons.get(row["season_number"])
-        if season is not None and season["evicted_at"] is not None:
+        if evicted_season:
             evicted.add(row["id"])
-        elif (
-            series["monitored"]
-            and season is not None
-            and season["monitored"]
-            and row["monitored"]
-            and not row["numbering_review"]
-        ):
+        elif asked:
             wanted.add(row["id"])
         file = files.get(row["file_id"])
         if file is not None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+from mediaman.domain.engine.decide import rank as rank_module
 from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.decide.rank import best_set, merge_twins, rank
 from mediaman.domain.engine.decide.types import Candidate, Episode, TitleContext, Unit
@@ -253,3 +254,12 @@ def test_a_movie_takes_the_best_one() -> None:
     first = _cand("The.Lord.of.Things.2014.1080p.BluRay-GRP", ctx=ctx)
     second = _cand("The.Lord.of.Things.2014.720p.BluRay-GRP", guid="x", ctx=ctx)
     assert _set([first, second], ctx) == [first.name]
+
+
+def test_releases_of_different_names_are_never_compared_for_twins(monkeypatch) -> None:
+    compared = []
+    monkeypatch.setattr(rank_module, "_twins", lambda a, b: compared.append((a, b)))
+    candidates = [_cand(f"Example.Show.S01E02.1080p.WEB-DL-G{n}", guid=str(n)) for n in range(20)]
+
+    assert merge_twins(candidates) == candidates
+    assert compared == []

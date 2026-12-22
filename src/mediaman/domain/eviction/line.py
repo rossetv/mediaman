@@ -36,10 +36,7 @@ from mediaman.domain.library.scanner.repository.media_items import read_history_
 from mediaman.domain.library.scanner.repository.rekeyed import is_kept_under_another_key
 from mediaman.domain.library.scanner.repository.settings import read_delete_allowed_roots_setting
 from mediaman.domain.media_actions.swap import UNDER_WAY
-from mediaman.platform.storage.deletion import (
-    path_on_delete_root_device,
-    path_within_delete_roots,
-)
+from mediaman.platform.storage.deletion import paths_deletable
 from mediaman.shared.evicted import not_evicted
 from mediaman.shared.format import normalise_media_type
 from mediaman.shared.settings_reader import get_string_setting
@@ -279,14 +276,17 @@ def _paths(row: sqlite3.Row) -> list[object] | None:
     return paths
 
 
-def _within_roots(row: sqlite3.Row, roots: list[str]) -> bool:
-    paths = _paths(row)
-    return paths is not None and all(
-        isinstance(p, str)
-        and path_within_delete_roots(p, roots)
-        and path_on_delete_root_device(p, roots)
-        for p in paths
+def _within_roots(rows: Sequence[sqlite3.Row], roots: list[str]) -> set[str]:
+    """The ids of *rows* whose every path lies where mediaman may delete."""
+    paths = {r["id"]: _paths(r) for r in rows}
+    may = paths_deletable(
+        (p for of_title in paths.values() for p in of_title or () if isinstance(p, str)), roots
     )
+    return {
+        i
+        for i, of_title in paths.items()
+        if of_title is not None and all(isinstance(p, str) and may[p] for p in of_title)
+    }
 
 
 def _on_disk(row: sqlite3.Row, folders: Sequence[str]) -> bool:
@@ -412,7 +412,7 @@ def line_for(
             if cfg.evict_only_recoverable:
                 queue = None
     replacing = _replacing(conn)
-    roots = read_delete_allowed_roots_setting(conn, quiet=True)
+    within = _within_roots(rows, read_delete_allowed_roots_setting(conn, quiet=True))
     # An untrusted disk's files are not read: its titles can go nowhere.
     linked = (
         linked_titles(
@@ -443,7 +443,7 @@ def line_for(
             return "arrived_today", None
         if not place_readable:
             return "unreadable", None
-        if not _within_roots(r, roots):
+        if r["id"] not in within:
             return "outside_folders", None
         if disk.trusted and linked[r["id"]] is None:
             return "unreadable", None

@@ -938,6 +938,28 @@ def test_with_no_indexer_answering_the_engine_cannot_tell_and_says_so(world):
     assert "No indexer answered" in problem
 
 
+def test_a_retry_in_the_live_engine_waits_for_nothing_from_the_download_client(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    live = LiveWorld(tmp_path)
+    try:
+        live.know_movie(FILM.tmdb_id, "The Glass Orchard", year=2024)
+        live.engine.add_title(FILM)
+        ref = _grabbed(live.engine, live, _film("first"))
+        live.offer(_film("second"))
+
+        live.engine.retry(ref)
+
+        assert ref in live.client.jobs
+        live.run_searches()
+        assert ref not in live.client.jobs
+        [item] = live.engine.queue()
+        assert item.release_name == _film("second").name
+    finally:
+        live.close()
+
+
 def test_a_press_in_the_live_engine_searches_at_once_on_the_search_pool(tmp_path, monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     live = LiveWorld(tmp_path, presses_at_once=True)
@@ -1133,13 +1155,12 @@ def test_a_retried_replacement_blocklists_its_release_and_fetches_the_next_in_it
     ref = engine.grab(_film("first"), replace_existing=True)
 
     new = engine.retry(ref)
+    # The live engine answers at once and fetches the next one in a search it queues.
+    driver.run_searches()
 
     [item] = engine.queue()
-    assert (item.ref, item.release_name, item.replaces_existing) == (
-        new,
-        _film("second").name,
-        True,
-    )
+    assert (item.release_name, item.replaces_existing) == (_film("second").name, True)
+    assert item.ref != ref and new in (None, item.ref)
     first = next(r for r in engine.search_releases(FILM) if r.guid == "first")
     assert RejectionKind.BLOCKLISTED in {r.kind for r in first.rejections}
     assert [e.kind for e in engine.events() if e.ref == ref][-1] is EventKind.CANCELLED

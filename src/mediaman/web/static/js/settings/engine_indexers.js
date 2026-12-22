@@ -363,7 +363,7 @@
       if (!recs.length) { showEmpty(); return; }
       if (cfg.order) recs = recs.slice().sort(cfg.order);
       var ul = el('ul', 'eng-list');
-      recs.forEach(function (rec) { ul.appendChild(row(rec)); });
+      recs.forEach(function (rec) { ul.appendChild(row(rec, recs)); });
       list.replaceChildren(ul);
       if (focusId == null) return;
       var li = ul.querySelector('[data-id="' + focusId + '"]');
@@ -380,7 +380,7 @@
       list.replaceChildren(box);
     }
 
-    function row(rec) {
+    function row(rec, all) {
       var li = el('li', 'eng-li', null, { 'data-id': String(rec.id) });
       var line = el('div', 'eng-in');
       li.appendChild(line);
@@ -388,7 +388,7 @@
 
       var txt = el('div', 'eng-txt');
       txt.appendChild(el('span', 'eng-lbl', rec.name));
-      var st = cfg.state(rec);
+      var st = cfg.state(rec, all);
       var stLine = el('div', 'eng-st eng-st--' + st.tone);
       stLine.appendChild(el('span', 'conn-dot ' + st.tone, null, { 'aria-hidden': 'true' }));
       stLine.appendChild(el('span', '', st.text));
@@ -583,12 +583,14 @@
 
   /* ── the indexers ── */
 
-  function indexerState(x) {
+  function indexerState(x, all) {
     var s = x.status || {};
     var why = s.last_failure_reason || '';
     if (!x.enabled) return state('off', 'Turned off');
     if (s.disabled_until && new Date(s.disabled_until) > new Date()) {
-      return state('warn', 'Disabled until ' + clock(s.disabled_until), why);
+      var others = all.some(function (o) { return o.id !== x.id && o.enabled; });
+      var next = 'mediaman tries it again at ' + clock(s.disabled_until) + (others ? ' and uses the other indexers meanwhile.' : '.');
+      return state('warn', 'Disabled until ' + clock(s.disabled_until), why ? why + ' ' + next : next);
     }
     if (s.failure_count > 0) {
       return state('warn', 'Failing, ' + (s.failure_count === 1 ? 'once' : s.failure_count + ' times') + ' in a row', why);

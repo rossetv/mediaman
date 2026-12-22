@@ -10,6 +10,7 @@ import pytest
 from mediaman.domain.engine import state
 from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
 from mediaman.domain.engine.importing import select
+from mediaman.domain.engine.importing.sample import NotAVideo
 from mediaman.domain.engine.importing.select import (
     Episode,
     GrabMatch,
@@ -262,6 +263,16 @@ def test_a_file_only_its_size_can_judge_is_held_to_what_its_release_says_it_is(
         read=lambda _path: None,
     )
     assert bool(selection.chosen) is not sample
+
+
+def test_a_file_that_could_not_be_checked_never_sets_a_bad_one_aside():
+    def read(path):
+        if path.name == "bad.mkv":
+            raise NotAVideo(path)
+
+    files = [_file("bad.mkv", 900), _file("unchecked.mkv", 850)]
+    selection = select_files(files, _tv("Example.Show.S01E04.1080p-GRP", _eps((1, 4))), read=read)
+    assert selection.chosen == ()
 
 
 def test_a_multi_episode_file_is_filed_as_every_episode_its_name_gives():

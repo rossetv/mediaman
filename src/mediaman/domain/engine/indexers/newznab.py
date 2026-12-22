@@ -16,6 +16,8 @@ from __future__ import annotations
 import contextlib
 import ipaddress
 import logging
+import re
+import socket
 import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -154,6 +156,62 @@ def _parse_xml(body: bytes) -> Element:
         return root
     except (ParseError, DefusedXmlException, ValueError) as exc:
         raise NewznabIndexerError(f"unreadable response ({type(exc).__name__})") from None
+
+
+def _no_answer(failure: SafeHTTPError) -> str:
+    """Why a request got no HTTP answer at all."""
+    why = failure.body_snippet
+    if "Timeout" in why or "deadline" in why:
+        return "timed out"
+    if "SSRF" not in why:
+        return "no connection"
+    # The guard refuses a name it cannot find as it refuses a blocked address.
+    try:
+        socket.getaddrinfo(urlsplit(f"//{failure.url}").hostname, None)
+    except (OSError, ValueError):
+        return "name not found"
+    return "address refused"
+
+
+def plain_failure(reason: str) -> str:
+    """Why an indexer last failed, from the reason kept of it, as the end of a sentence:
+    never a class name."""
+    found = re.search(r"HTTP (\d{3}) from", reason)
+    status = int(found.group(1)) if found else None
+    if reason == "timeout" or "(timed out)" in reason:
+        return "its site is not answering"
+    if "(name not found)" in reason:
+        return "its address can’t be found"
+    if "(address refused)" in reason:
+        return "mediaman may not connect to its address"
+    if "(no connection)" in reason:
+        return "mediaman can’t connect to its site"
+    if status is not None and status >= 500:
+        return f"its site is down or not answering (HTTP {status})"
+    if (
+        status in (401, 403)
+        or "credentials refused" in reason
+        or re.search(r"indexer error 1\d\d\b", reason)
+    ):
+        return "it refused the API key"
+    if status == 429 or "rate limited" in reason or "request limit reached" in reason:
+        return "its request limit is used up"
+    if status == 404:
+        return "nothing is at its address (HTTP 404)"
+    if status is not None and status >= 400:
+        return f"it refused the request (HTTP {status})"
+    if "unreadable response" in reason:
+        return "it didn’t answer like an indexer"
+    if "redirect" in reason:
+        return "it sends mediaman to another site, which is refused"
+    if problem := re.search(r"indexer error \w+: (.+)", reason):
+        return f"it reports: {problem.group(1)}"
+    # A message of this module's own, under its class name.
+    if own := re.fullmatch(r"Newznab\w*Error: (.+)", reason):
+        return own.group(1)
+    if re.search(r"\b\w*(?:Error|Exception|Timeout)\b", reason):
+        return "it didn’t answer properly"
+    return reason
 
 
 def _origin(url: str) -> tuple[str, int | None]:
@@ -387,10 +445,10 @@ class NewznabClient:
             root = _parse_xml(failure.body_snippet.encode())
         if root is not None:
             self._raise_if_error(root)
-        raise NewznabIndexerError(
-            f"{self._config.name}: HTTP {failure.status_code} from the indexer",
-            failure.status_code,
-        )
+        message = f"{self._config.name}: HTTP {failure.status_code} from the indexer"
+        if failure.status_code == 0:
+            message += f" ({_no_answer(failure)})"
+        raise NewznabIndexerError(message, failure.status_code)
 
     def _raise_if_error(self, root: Element) -> None:
         if root.tag != "error":

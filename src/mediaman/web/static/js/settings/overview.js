@@ -94,6 +94,8 @@
   }
 
   var storageAsked = 0;
+  var READING = 'Reading the disks…';
+  var UNREAD = 'Couldn’t read the disks.';
 
   // A figure keeps its unit with it when the line wraps.
   function nb(text) { return String(text).replace(/ /g, '\u00a0'); }
@@ -137,17 +139,21 @@
     var key   = document.getElementById('ov-storage-key');
     var note  = document.getElementById('ov-storage-note');
     if (!bar || !chips || !big || !key || !note) return;
+    bar.classList.remove('skel');
     bar.replaceChildren();
     chips.replaceChildren();
     big.replaceChildren();
     note.textContent = '';
     var shown = !!f && f.readable;
-    key.hidden = !shown;
+    // An empty track says all of it is free.
+    bar.hidden = key.hidden = !shown;
     if (!shown) {
-      big.textContent = f && !f.configured ? 'Not set up' : '—';
-      chips.appendChild(el('span', 'chip-note', f && !f.configured
-        ? 'Set library paths under Libraries & Paths to populate this view.'
-        : 'Couldn’t read the disks. Reload to try again.'));
+      var unset = f && !f.configured;
+      if (unset) big.textContent = 'Not set up';
+      else big.appendChild(el('small', '', UNREAD));
+      var said = el('span', 'chip-note', unset ? 'Set library paths under Libraries & Paths to populate this view.' : '');
+      if (!unset) said.appendChild(tryAgain());
+      chips.appendChild(said);
       return;
     }
     big.appendChild(document.createTextNode(nb(size(f.available_bytes)) + ' '));
@@ -239,14 +245,17 @@
     var words = document.getElementById('set-now-words');
     if (!box || !bar || !key || !words) return;
     box.classList.remove('is-loading');
+    bar.classList.remove('skel');
     bar.replaceChildren();
     key.replaceChildren();
     key.hidden = true;
     words.replaceChildren();
-    if (!f || !f.readable) {
+    bar.hidden = !f || !f.readable;
+    if (bar.hidden) {
       words.textContent = f && !f.configured
         ? 'Not set up: give the libraries a folder under Libraries & Paths to see their disks here.'
-        : 'Couldn’t read the disks. Reload to try again.';
+        : UNREAD + ' ';
+      if (!f || f.configured) words.appendChild(tryAgain());
       return;
     }
     // The switch turned and not yet saved: read as it will once saved. Off, only the free space is
@@ -302,6 +311,32 @@
     open.type = 'button';
     open.setAttribute('data-space-open', 'storage');
     words.appendChild(open);
+  }
+
+  // Both drawings as they were served, until the disks have been read.
+  function paintLoading() {
+    var big = document.getElementById('ov-storage-big');
+    var bar = document.getElementById('ov-storage-bar');
+    var chips = document.getElementById('ov-storage-chips');
+    var box = document.getElementById('set-now');
+    var now = document.getElementById('set-now-bar');
+    var words = document.getElementById('set-now-words');
+    if (big) big.replaceChildren(el('small', '', READING));
+    if (chips) chips.replaceChildren();
+    if (words) words.textContent = READING;
+    if (box) box.classList.add('is-loading');
+    [bar, now].forEach(function (node) {
+      if (!node) return;
+      node.hidden = false;
+      node.classList.add('skel');
+    });
+  }
+
+  function tryAgain() {
+    var again = el('button', 'set-now__link', 'Try again');
+    again.type = 'button';
+    again.addEventListener('click', function () { paintLoading(); paintStorage(); });
+    return again;
   }
 
   function paintStorage() {

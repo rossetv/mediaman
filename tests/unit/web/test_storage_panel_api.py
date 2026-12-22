@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import json
 import shutil
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -20,7 +23,7 @@ from mediaman.domain.eviction.line import GB, eviction_day
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.shared.time import now_utc
-from mediaman.web.routes.dashboard import _data, _lists
+from mediaman.web.routes.dashboard import _data, _lists, _one_read
 from mediaman.web.routes.dashboard import router as dashboard_router
 from tests.helpers.factories import (
     insert_admin_user,
@@ -1068,3 +1071,91 @@ class TestCheckTheDiskAgain:
         _CHECK_LIMITER.reset()
 
         assert codes == [409] * 5 + [429]
+
+
+class _HeldRead:
+    """A read of the disks that tells when it runs and ends when the test lets it."""
+
+    def __init__(self) -> None:
+        self.reads = 0
+        self.running, self.go = threading.Event(), threading.Event()
+        self.kept: str | None = None
+
+    def __call__(self) -> tuple[int, str | None]:
+        self.reads += 1
+        found = (self.reads, self.kept)
+        self.running.set()
+        assert self.go.wait(10)
+        return found
+
+
+def _all_waiting(gate, asks: int) -> None:
+    """Returns once *asks* of them wait for the read under way."""
+    for _ in range(2000):
+        if gate._waiting == asks:
+            return
+        time.sleep(0.005)
+    raise AssertionError(f"{gate._waiting} of {asks} wait")
+
+
+class TestOneReadOfTheDisksAtATime:
+    def test_many_asks_at_once_cost_two_reads_and_what_a_keep_changed_shows(self):
+        gate, read = _one_read.OneRead(), _HeldRead()
+        with ThreadPoolExecutor(6) as pool:
+            first = pool.submit(gate.get, "on", read)
+            assert read.running.wait(10)
+            read.kept = "a title"  # after the first read looked
+            others = [pool.submit(gate.get, "on", read) for _ in range(5)]
+            _all_waiting(gate, 5)
+            read.go.set()
+
+            assert first.result(10) == (1, None)
+            assert {other.result(10) for other in others} == {(2, "a title")}
+        assert read.reads == 2
+        # nobody waits, so nothing is left of them for the next ask
+        assert gate.get("on", read) == (3, "a title")
+
+    def test_figures_read_under_other_settings_are_not_shared(self):
+        gate, read = _one_read.OneRead(), _HeldRead()
+        with ThreadPoolExecutor(3) as pool:
+            pool.submit(gate.get, "on", read)
+            assert read.running.wait(10)
+            others = [pool.submit(gate.get, mode, lambda m=mode: m) for mode in ("on", "off")]
+            _all_waiting(gate, 2)
+            read.go.set()
+
+            assert [other.result(10) for other in others] == ["on", "off"]
+
+    def test_a_read_that_fails_leaves_the_next_ask_to_read_for_itself(self):
+        gate = _one_read.OneRead()
+
+        with pytest.raises(OSError, match="gone"):
+            gate.get("on", _raise)
+        assert gate.get("on", lambda: "figures") == "figures"
+
+    def test_while_a_read_hangs_the_other_calls_end_with_the_error(
+        self, client, world, monkeypatch
+    ):
+        read, available = _HeldRead(), _data.available
+
+        def hung(*args, **kwargs):
+            read()
+            return available(*args, **kwargs)
+
+        monkeypatch.setattr(_data, "available", hung)
+        monkeypatch.setattr(_one_read, "WAIT_S", 0.05)
+        with ThreadPoolExecutor(1) as pool:
+            stuck = pool.submit(client.get, "/api/dashboard/stats")
+            assert read.running.wait(10)
+            try:
+                codes = [client.get(path).status_code for path in PATHS[:3]]
+            finally:
+                read.go.set()
+            assert stuck.result(10).status_code == 200
+
+        assert codes == [503, 503, 503]
+        assert read.reads == 1
+
+
+def _raise():
+    raise OSError("gone")

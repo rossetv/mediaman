@@ -381,6 +381,26 @@ def test_the_review_lists_flagged_episodes_with_their_series_and_reason(api, fla
     assert rows[1]["reason"]
 
 
+def test_keeping_a_show_settles_each_episode_that_can_stay(api, flagged, conn):
+    first, second = flagged
+    series = store.get_episode(conn, first)["series_id"]
+    set_aside = store.add_episode(conn, series, 1, 3)
+    store.add_episode(conn, series, 1, 3)
+    conn.execute(
+        "UPDATE engine_episodes SET numbering_review = 1, gone_from_source_at = ? WHERE id = ?",
+        (NOW, set_aside),
+    )
+    conn.commit()
+    unseen = store.add_episode(conn, series, 1, 4)
+    conn.execute("UPDATE engine_episodes SET numbering_review = 1 WHERE id = ?", (unseen,))
+    conn.commit()
+    url = f"/api/engine/numbering-review/series/{series}/keep"
+    got = api.post(url, json={"episode_ids": [first, second, set_aside]}).json()
+    assert (got["kept"], got["left"]) == ([first, second], 1)
+    left = api.get("/api/engine/numbering-review").json()["episodes"]
+    assert [r["episode_id"] for r in left] == [set_aside, unseen]
+
+
 def test_accepting_an_episode_clears_it_from_the_review(api, flagged, conn):
     first, second = flagged
     assert api.post(f"/api/engine/numbering-review/{first}/accept").status_code == 200

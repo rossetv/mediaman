@@ -315,11 +315,25 @@ async function stoppedDisk(rise) {
 }
 
 const scenarios = {
-  async meterDrawn() {
-    const given = JSON.parse(process.argv[3]);
-    const p = await page((s) => { s.stats = given; });
+  // The figures do not come at first, with the panel closed.
+  async meterMissed() {
+    const p = await page((s) => { s.fail['/api/dashboard/stats'] = { status: 503 }; });
     const m = p.$('meter');
-    return m.childNodes.map(shape).concat([[m.className, m.getAttribute('aria-label'), m.hasAttribute('aria-busy')]]);
+    const asks = () => p.server.calls.filter((c) => c[1] === '/api/dashboard/stats').length;
+    const next = () => p.waits().filter((ms) => ms >= 5000);
+    const look = () => [m.className, m.getAttribute('aria-busy'), asks(), next()];
+    const out = { missed: [look()] };
+    for (const ms of [5000, 15000, 60000]) { await p.run(ms); out.missed.push(look()); }
+    p.doc.visibilityState = 'hidden';
+    await p.run(60000);
+    out.hidden = look();
+    p.server.fail = {};
+    p.doc.visibilityState = 'visible';
+    p.doc.dispatchEvent({ type: 'visibilitychange' });
+    await settle();
+    out.came = look();
+    out.words = p.text('#meter');
+    return out;
   },
 
   // The lines that join their parts with a dot, as they are drawn: no-break spaces left in.

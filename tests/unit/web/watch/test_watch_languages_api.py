@@ -18,6 +18,7 @@ from mediaman.domain.engine.api import (
     ReleaseGone,
 )
 from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.engine.library import store
 from mediaman.domain.library.metadata.plex_watch import (
     PlexItem,
     PlexItemNotFound,
@@ -494,6 +495,22 @@ def test_a_copy_that_failed_says_so_and_no_longer_stands_in_the_way_of_another(a
 
     assert again.status_code == 200, again.text
     assert len(coming(engine)) == 1
+
+
+def test_a_copy_another_was_asked_of_reads_as_looked_for_until_the_search_ends(alice, conn, engine):
+    _ask_episode(alice)
+    # Its download is gone, and the engine's search for the next one has not run yet.
+    engine.cancel(_going(engine))
+    now = datetime.now(UTC).isoformat()
+    series = store.add_series(conn, tmdb_id=SHOW.tmdb_id, title="Show", now=now)
+    conn.execute(
+        "INSERT INTO engine_search_jobs (kind, title_id, season_number, reason, priority,"
+        " created_at) VALUES ('tv', ?, 1, 'retry', 1, ?)",
+        (series, now),
+    )
+    conn.commit()
+
+    assert [c["status"] for c in _copies(alice)] == ["waiting"]
 
 
 def test_a_season_copy_with_one_download_failed_is_still_on_its_way_by_the_others(alice, engine):

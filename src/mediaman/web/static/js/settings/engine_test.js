@@ -157,21 +157,35 @@
 
   /* ── what stands in its way ── */
 
+  // A title's held downloads in one line: a show's by its episodes, a film's by its name.
+  function heldLine(h) {
+    var eps = h.episodes, what = h.title;
+    if (eps.length) {
+      var named = eps.length > 3 ? eps.slice(0, 2).join(', ') + ' and ' + (eps.length - 2) + ' more'
+        : eps.length > 1 ? eps.slice(0, -1).join(', ') + ' and ' + eps[eps.length - 1] : eps[0];
+      what = named + ' of ' + h.title;
+    }
+    return what + ': ' + h.reason;
+  }
+
   function loadHealth() {
     var box = byId('engine-health');
     if (!box) return Promise.resolve();
     return MM.api.get('/api/engine/health').then(function (got) {
-      if (!got.problems.length) {
+      var lines = got.problems.concat(got.held.map(heldLine));
+      if (!lines.length) {
         box.replaceChildren(el('div', 'eng-fine', [MM.dom.icon('i-circle-check'), el('span', '', 'No problems')]));
         return;
       }
       var ul = el('ul', 'eng-checks eng-checks--flush');
-      got.problems.forEach(function (p) {
+      lines.forEach(function (p) {
         ul.appendChild(el('li', 'eng-check eng-check--problem', [
           MM.dom.icon('i-circle-exclamation'), el('span', 'eng-check-txt', p),
         ]));
       });
-      box.replaceChildren(ul);
+      var parts = [ul];
+      if (got.held.length) parts.push(el('a', 'eng-held-link', 'See the held downloads', { href: '/downloads' }));
+      box.replaceChildren.apply(box, parts);
     }, function () {
       box.replaceChildren(MM.settings.rows.note('Couldn’t check the engine.', 'err', loadHealth));
     });

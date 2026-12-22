@@ -16,9 +16,11 @@ empty): its folder is looked for under the client's category folders, and import
 found, if the client keeps downloads still on their way elsewhere; otherwise the grab is
 held for the admin, and taken up again if the job comes back. Failed downloads an earlier
 process left in the client are removed once, on the first round that reads its history, and
-a download held because its runtime could not be read is imported once more then, and one held for nothing but want of room is imported again once its folder has room. The job of
-a title evicted meanwhile, a send that landed after the eviction among them, is removed with
-its folder and its grab cancelled, and so is the job of an import an eviction stopped.
+a download held because it was still packed, or it or its runtime could not be read, is
+imported once more then, and one held for nothing but want of room is imported again once its
+folder has room. The job of a title evicted meanwhile, a send that landed after the eviction
+among them, is removed with its folder and its grab cancelled, and so is the job of an import
+an eviction stopped.
 
 After a restart (engine.restart), a grab an earlier process left in ``sending`` is adopted
 when the client has its job, and handled as above when the client keeps lacking it, except
@@ -41,6 +43,7 @@ Nothing runs until start() is called.
 
 from __future__ import annotations
 
+import functools
 import logging
 import os
 import sqlite3
@@ -59,11 +62,11 @@ from mediaman.domain.engine.clients.base import (
     JobStatus,
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.failures import NO_VIDEO, NOT_A_VIDEO, UNREAD_RUNTIME
 from mediaman.domain.engine.importing import cleanup
 from mediaman.domain.engine.importing.run import (
-    NO_VIDEO,
-    NOT_A_VIDEO,
-    UNREAD_RUNTIME,
+    CANNOT_READ,
+    NOT_UNPACKED,
     ImportResult,
     Result,
     unfinished_titles,
@@ -193,7 +196,7 @@ class Watcher:
                 if not self._recovered and read is not None:
                     self._recovered = True
                     left = _failed_jobs(conn, read)
-                    for job in restart.uncleaned(conn, read) + _held_unread(conn, read):
+                    for job in restart.uncleaned(conn, read) + _held_to_retry(conn, read):
                         self._hand_over_again(job)
                 self._sweep(stray, queue, read)
                 history = read or {}
@@ -814,9 +817,11 @@ class Watcher:
 
     def _sharer(self, client: DownloadClient, job: DownloadJob) -> cleanup.Sharer:
         """Who else has files in the job's folder. Raises DownloadClientError."""
-        titles = unfinished_titles(self._connect(), but=job.tracking_id)
+        grabs = unfinished_titles(self._connect(), but=job.tracking_id)
         # The queue first: a job that finishes between the two reads is then in the history.
-        return cleanup.sharer_of(job, client.queue() + client.history(), titles)
+        jobs = client.queue() + client.history()
+        direct = functools.partial(cleanup.writes_direct, client, job, self._mapper)
+        return cleanup.sharer_of(job, jobs, grabs, direct=direct)
 
     def _remove_bad_files(self, job: DownloadJob, flagged: Sequence[Left]) -> None:
         """Remove the files of a finished import that are no video from a folder that stays
@@ -857,13 +862,16 @@ def _failed_jobs(conn: sqlite3.Connection, history: Mapping[str, DownloadJob]) -
     ]
 
 
-def _held_unread(conn: sqlite3.Connection, history: Mapping[str, DownloadJob]) -> list[DownloadJob]:
-    """The finished jobs, from *history* by tracking id, of grabs held because no file's
-    runtime could be read: whatever stopped ffmpeg then may be gone, or its verdict be clear."""
+def _held_to_retry(
+    conn: sqlite3.Connection, history: Mapping[str, DownloadJob]
+) -> list[DownloadJob]:
+    """The finished jobs, from *history* by tracking id, of grabs held for what may have been
+    put right since: no file's runtime could be read, the download was still packed, or its
+    folder could not be read."""
     rows = conn.execute(
-        "SELECT tracking_id FROM engine_grabs"
-        " WHERE state = 'held' AND our_fault = 1 AND last_error = ?",
-        (UNREAD_RUNTIME,),
+        "SELECT tracking_id FROM engine_grabs WHERE state = 'held' AND our_fault = 1"
+        " AND (last_error IN (?, ?) OR last_error LIKE ?)",
+        (UNREAD_RUNTIME, NOT_UNPACKED, f"{CANNOT_READ}%"),
     ).fetchall()
     jobs = [history[t] for (t,) in rows if t in history]
     return [job for job in jobs if job.status is JobStatus.COMPLETED]

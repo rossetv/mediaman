@@ -20,7 +20,14 @@ from mediaman.domain.engine.clients.base import (
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.importing import watcher
-from mediaman.domain.engine.importing.run import NO_VIDEO, NOT_A_VIDEO, ImportResult, Result
+from mediaman.domain.engine.importing.run import (
+    NO_VIDEO,
+    NOT_A_VIDEO,
+    Importer,
+    ImportResult,
+    Result,
+)
+from mediaman.domain.engine.importing.sample import NotAVideo
 from mediaman.domain.engine.importing.select import Left, Reason, VideoFile
 from mediaman.domain.engine.importing.watcher import Watcher
 from mediaman.domain.engine.library import store, wanted
@@ -309,7 +316,8 @@ def _ended_grab(conn, tracking, tmdb_id, *path, **last):
     )  # fmt: skip
     for step in path[:-1]:
         state.set_grab_state(conn, gid, step, EARLIER)
-    state.set_grab_state(conn, gid, path[-1], EARLIER, **last)
+    if path:
+        state.set_grab_state(conn, gid, path[-1], EARLIER, **last)
     return gid
 
 
@@ -375,14 +383,132 @@ def test_an_old_refused_download_never_takes_the_folder_of_a_new_one_of_its_name
     assert not folder.exists() and client.removed == [old, new]  # the last one takes it along
 
 
-def test_a_refused_download_waits_while_one_of_its_name_is_still_downloading(
+def _same_name(status=JobStatus.DOWNLOADING, total=100, remaining=50):
+    return _job(
+        "trk-new", client_id="2", name="Example.Show", status=status,
+        total_bytes=total, remaining_bytes=remaining,
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("job", "inter", "unpacking", "kept"),
+    [
+        # Nothing of these is in the finished folder while NZBGet has an InterDir.
+        (_same_name(JobStatus.QUEUED, remaining=100), "/downloads/intermediate", False, False),
+        (_same_name(), "/downloads/intermediate", False, False),
+        (_same_name(JobStatus.PAUSED, remaining=100), "/downloads/intermediate", False, False),
+        # Post-processing: all is downloaded, or all but the par files nothing asked for.
+        (_same_name(remaining=0), "/downloads/intermediate", False, True),
+        (_same_name(JobStatus.PAUSED, remaining=10), "/downloads/intermediate", False, True),
+        # NZBGet writes into the finished folder as it downloads.
+        (_same_name(), "", False, True),
+        (_same_name(JobStatus.QUEUED), "", False, True),
+        (_same_name(JobStatus.QUEUED, remaining=100), "", False, False),
+        (_same_name(), "/downloads/intermediate", True, True),
+    ],
+    ids=[
+        "queued", "downloading", "paused before it began", "unpacking", "paused pars",
+        "no InterDir", "no InterDir, waiting part way", "no InterDir, not begun",
+        "unpacking as it downloads",
+    ],
+)  # fmt: skip
+def test_a_refused_download_waits_only_while_a_job_of_its_name_has_files_in_the_folder(
+    conn, lib, client, make, job, inter, unpacking, kept
+):
+    _, folder = lib
+    if unpacking:
+        (folder / "_unpack").mkdir()
+    client.finished = [_refused_grab(conn)]
+    client.queued = [job]
+    client.inter = inter
+    make().poll()
+    assert folder.exists() is kept
+
+
+@pytest.mark.parametrize(
+    ("path", "kept"),
+    [([], False), (["queued"], True), (["queued", "downloading", "completed"], True)],
+    ids=["being sent", "queued and gone from the client", "completed"],
+)
+def test_a_refused_download_waits_for_a_grab_of_its_name_only_once_its_files_can_be_there(
+    conn, lib, client, make, path, kept
+):
+    _, folder = lib
+    client.finished = [_refused_grab(conn)]
+    _ended_grab(conn, "Example.Show", 12, *path)
+    make().poll()
+    assert folder.exists() is kept
+
+
+def test_a_refused_download_does_not_wait_for_a_grab_whose_job_of_its_name_has_not_begun(
     conn, lib, client, make
 ):
     _, folder = lib
     client.finished = [_refused_grab(conn)]
-    client.queued = [_job("trk-new", client_id="2", name="Example.Show")]
+    _ended_grab(conn, "Example.Show", 12, "queued")
+    client.queued = [_job("Example.Show", client_id="2", name="Example.Show", remaining_bytes=100)]
     make().poll()
-    assert folder.exists() and client.removed == []
+    assert not folder.exists()
+
+
+def test_the_next_release_of_the_same_name_is_imported_after_the_bad_one_is_removed(
+    conn, lib, client, make
+):
+    root, spare = lib
+    shutil.rmtree(spare)
+    (root / "Other Show").mkdir()
+    name = "Example.Show.S01E01"
+    folder = spare.parent / name
+    rid = store.add_root_folder(conn, "tv", str(root), NOW)
+    show = store.add_series(
+        conn, tmdb_id=1, title="Example Show", now=NOW, root_folder_id=rid, path="Example Show"
+    )
+    episode = store.add_episode(conn, show, 1, 1)
+
+    def grab(tracking):
+        return state.begin_grab(
+            conn, tracking_id=tracking, kind="tv", title_id=show, release_title=name,
+            origin="press", now=NOW, episode_ids=[episode],
+        )  # fmt: skip
+
+    def lands(tracking, client_id, body):
+        folder.mkdir(exist_ok=True)
+        (folder / f"obfuscated{client_id}.mkv").write_bytes(body)
+        path = f"/downloads/.mediaman-incoming/mm-tv/{name}"
+        client.finished.append(_done(path=path, tracking=tracking, client_id=client_id))
+
+    def read(path):
+        if path.read_bytes().startswith(b"0"):
+            raise NotAVideo(path)
+        return 3000.0
+
+    importer = Importer(
+        lambda: conn, clock=lambda: NOW, read=read, next_release=lambda _u: grab("trk-2")
+    )
+
+    def hand_over(job, local_path):
+        future: Future[ImportResult] = Future()
+        future.set_result(importer.import_job(job, local_path))
+        return future
+
+    client.remove = lambda job: client.finished.remove(job)
+    w = Watcher(lambda: conn, lambda: client, PathMapper([("/downloads", str(root))]), hand_over)
+    _at(conn, grab("trk-1"), "queued")
+    lands("trk-1", "1", b"0" * 90)
+    w.poll()
+    w.poll()
+    assert not folder.exists()
+    second = state.get_grab(conn, 2)
+    assert second["state"] == "sending"
+    state.set_grab_state(conn, 2, "queued", NOW)
+    lands("trk-2", "2", b"1" * 85)
+    w.poll()
+    w.poll()
+    assert state.get_grab(conn, 2)["state"] == "imported", state.get_grab(conn, 2)["last_error"]
+    placed = list((root / "Example Show").rglob("*.mkv"))
+    assert [p.read_bytes() for p in placed] == [b"1" * 85]
+    assert not folder.exists() and client.finished == []
+    assert conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0] == 1
 
 
 def test_a_refused_download_waits_while_a_held_grab_of_its_name_may_own_the_folder(
@@ -406,18 +532,25 @@ def test_an_imported_download_leaves_a_folder_another_job_shares(conn, lib, clie
     assert folder.exists() and client.removed == [mine]
 
 
-def test_the_first_round_looks_once_more_at_the_downloads_held_for_an_unread_runtime(
-    conn, lib, client, imports, make
+@pytest.mark.parametrize(
+    "error",
+    [
+        "no file's runtime could be read",
+        "NZBGet did not unpack this download",
+        "the download cannot be read: folders more than 4 deep",
+    ],
+)
+def test_the_first_round_looks_once_more_at_a_download_held_for_what_may_have_been_put_right(
+    conn, lib, client, imports, make, error
 ):
     held = {"our_fault": True}
-    unread = "no file's runtime could be read"
-    _ended_grab(conn, "trk-unread", 11, "completed", "importing", "held", error=unread, **held)
+    _ended_grab(conn, "trk-held", 11, "completed", "importing", "held", error=error, **held)
     _ended_grab(conn, "trk-other", 12, "completed", "importing", "held", error="no root", **held)
-    client.finished = [_done(tracking="trk-unread"), _done(tracking="trk-other")]
+    client.finished = [_done(tracking="trk-held"), _done(tracking="trk-other")]
     w = make()
     w.poll()
-    assert [job.tracking_id for job, _ in imports.calls] == ["trk-unread"]
-    imports.futures[0].set_result(ImportResult(Result.HELD, 1, unread))
+    assert [job.tracking_id for job, _ in imports.calls] == ["trk-held"]
+    imports.futures[0].set_result(ImportResult(Result.HELD, 1, error))
     w.poll()
     w.clock[0] += watcher.HISTORY_SECONDS
     w.poll()
@@ -462,14 +595,21 @@ def test_a_grab_held_for_an_unread_runtime_is_not_tried_again_unless_its_job_is_
     assert imports.calls == [] and _state(conn, gid) == "held"
 
 
-@pytest.mark.parametrize("message", ["move FAILURE", "script FAILURE", "deleted GOOD"])
-def test_any_warning_holds_the_grab_where_the_admin_sees_it(conn, client, make, message):
+@pytest.mark.parametrize(
+    ("message", "told"),
+    [
+        ("move FAILURE", "NZBGet couldn’t move the finished download"),
+        ("script FAILURE", "NZBGet’s post-processing script failed"),
+        ("deleted GOOD", "NZBGet skipped it: it already has a good copy"),
+    ],
+)
+def test_any_warning_holds_the_grab_where_the_admin_sees_it(conn, client, make, message, told):
     gid = _grab(conn)
     _at(conn, gid, "downloading")
     client.finished = [_job(status=JobStatus.WARNING, in_history=True, message=message)]
     make().poll()
     assert _state(conn, gid) == "held"
-    assert failures.held_problems(conn) == (f"Example.Movie is held: {message}",)
+    assert failures.held_problems(conn) == (f"Example.Movie is held: {told}",)
     assert conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0] == 0
 
 
@@ -522,7 +662,9 @@ def test_a_job_the_client_keeps_lacking_holds_its_grab_instead_of_grabbing_again
     w.clock[0] += watcher.VANISHED_SECONDS
     w.poll()
     assert _state(conn, gid) == "held"
-    assert failures.held_problems(conn) == (f"Example.Movie is held: {watcher.MISSING}",)
+    assert failures.held_problems(conn) == (
+        "Example.Movie is held: The download disappeared from NZBGet and its files weren’t found",
+    )
 
 
 def test_a_grab_held_for_a_missing_job_goes_on_when_the_client_lists_it_again(conn, client, make):
@@ -586,6 +728,24 @@ def test_a_folder_is_found_and_cleaned_up_whether_or_not_it_was_sent_to_the_name
     _imported(imports)
     w.poll()
     assert not folder.exists()
+
+
+def test_a_folder_found_on_disk_is_kept_while_a_job_of_its_name_is_moving_files_into_it(
+    conn, lib, client, imports, make
+):
+    folder = _movie_folder(lib, client)
+    client.queued = [
+        _job("someone-elses", name="Example.Movie", category="mm-movies", remaining_bytes=0)
+    ]
+    gid = _grab(conn)
+    _at(conn, gid, "completed")
+    w = make()
+    w.poll()
+    w.clock[0] += watcher.VANISHED_SECONDS
+    w.poll()
+    _imported(imports)
+    w.poll()
+    assert folder.exists()
 
 
 def test_a_folder_found_on_disk_is_imported_again_after_an_import_that_raised(
@@ -860,6 +1020,22 @@ def test_a_file_that_is_no_video_goes_though_its_folder_stays_for_a_person(
     # Outside the category's own incoming folder nothing is touched.
     assert bad.exists() is (dest == "/downloads")
     assert good.exists() and client.removed == []
+
+
+def test_a_file_that_is_no_video_stays_while_another_job_shares_its_folder(
+    conn, lib, client, imports, make
+):
+    _, folder = lib
+    (folder / "bad.mp4").write_bytes(bytes(50))
+    w = _handed_over(conn, client, imports, make)
+    client.finished = [client.finished[0], _done(tracking=None, client_id="99")]
+    flagged = (
+        Left(VideoFile(folder / "bad.mp4", "bad.mp4", 50), Reason.NOT_A_VIDEO),
+        Left(VideoFile(folder / "other.mkv", "other.mkv", 5), Reason.UNPARSED),
+    )
+    imports.futures[0].set_result(ImportResult(Result.IMPORTED, 1, flagged=flagged))
+    w.poll()
+    assert (folder / "bad.mp4").exists()
 
 
 def test_a_held_download_keeps_even_a_file_that_is_no_video(conn, lib, client, imports, make):

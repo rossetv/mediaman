@@ -118,12 +118,12 @@ def test_a_profile_in_use_stays_and_says_why_under_its_row() -> None:
     assert got["said"].startswith("A library or a title still uses this profile.")
 
 
-def test_accepting_source_numbering_posts_the_sources_numbers_and_empties_the_review() -> None:
+def test_using_the_sources_number_posts_it_and_takes_the_episode_off_the_list() -> None:
     got = _run("acceptSource")
     assert got["posted"] == [
         ["POST", "/api/engine/numbering-review/7/accept", {"season_number": 1, "episode_number": 3}]
     ]
-    assert "Nothing to check" in got["left"]
+    assert got["left"] == 0
 
 
 def test_keeping_an_episode_where_it_is_posts_no_numbers() -> None:
@@ -166,8 +166,33 @@ def test_a_library_named_for_its_kind_does_not_say_the_kind_again() -> None:
 
 def test_a_review_reason_that_names_the_sources_number_is_the_only_place_it_is_said() -> None:
     named, silent = _run("reviewReasons")
-    assert named == ["S01E02 · Pilot", "The source numbers this filed episode S01E03."]
-    assert silent[1] == "The source numbers it S01E03"
+    assert named == "The source numbers this filed episode S01E03."
+    assert silent.endswith("The source numbers it S01E03.")
+
+
+def test_a_shows_conflicts_stay_folded_until_opened_and_then_load_in_parts() -> None:
+    assert _run("reviewParts") == {"shows": 1, "folded": 0, "first": 20, "all": 25}
+
+
+def test_keeping_a_whole_show_leaves_those_whose_number_is_taken_and_says_so() -> None:
+    got = _run("keepAll")
+    assert got["folded"] is False
+    assert got["posted"] == [
+        ["POST", "/api/engine/numbering-review/series/3/keep", {"episode_ids": [7, 8]}]
+    ]
+    assert got["rows"] == 1
+    assert "another episode" in got["said"].lower()
+
+
+def test_held_downloads_are_said_by_title_with_a_way_to_downloads() -> None:
+    assert _run("heldDownloads") == {
+        "lines": [
+            "S06E01, S06E04 and 3 more of Example Show: no room",
+            "S01E01 and S01E02 of Another Show: no room",
+            "Example Film: no folder",
+        ],
+        "link": "/downloads",
+    }
 
 
 def test_a_refused_start_clears_the_steps_of_the_run_before() -> None:

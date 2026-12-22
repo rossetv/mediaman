@@ -544,6 +544,33 @@ def test_a_migration_from_the_arrs_leaves_no_given_up_season_for_the_first_start
 #: A process whose engine threads are all busy for good when it ends: a search pressed, an
 #: indexer call of a search, an import and a next-release grab, each stopped the way the
 #: runtime stops them.
+def test_failures_of_one_season_in_a_round_wait_for_one_pass_not_one_each(tmp_path):
+    began, go = threading.Event(), threading.Event()
+    passes: list[Unit] = []
+
+    class Judging:
+        def retry_next(self, unit, **_kwargs):
+            passes.append(unit)
+            began.set()
+            go.wait(5)
+
+    engine = runtime.Runtime("k" * 64, str(tmp_path))
+    engine.runner = Judging()  # type: ignore[assignment]
+    unit = Unit("tv", 1, 1)
+    engine._retry_soon(unit)
+    assert began.wait(5)
+
+    for _ in range(3):
+        engine._retry_soon(unit)
+
+    pool = engine._retries
+    go.set()
+    assert pool is not None
+    pool.submit(int).result(5)  # behind everything queued
+    engine._stop_retries()
+    assert passes == [unit, unit]
+
+
 _BUSY_AT_EXIT = """
 import sys, threading
 from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
