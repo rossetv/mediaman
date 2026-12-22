@@ -162,6 +162,15 @@ def test_due_searches_wait_for_the_first_step_after_airing_and_skip_queued_units
     assert DueSearch(just_aired, "new_episode") in planner.due_searches(conn, NOW + 5 * MINUTE)
 
 
+def test_a_new_episode_does_not_wait_for_its_seasons_turn_in_the_backlog(conn):
+    unit = _episode(conn, 801, timedelta(minutes=20))
+    search_state.enqueue(conn, unit, "backlog", _iso(NOW - timedelta(days=2)))
+    assert planner.due_searches(conn, NOW) == [DueSearch(unit, "new_episode")]
+
+    search_state.enqueue(conn, unit, "new_episode", _iso(NOW))
+    assert planner.due_searches(conn, NOW) == []
+
+
 def test_the_cutoff_sweep_takes_one_an_hour_oldest_first_and_none_searched_this_week(
     conn, tmp_path
 ):

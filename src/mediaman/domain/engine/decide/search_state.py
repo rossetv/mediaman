@@ -9,7 +9,9 @@ why, and never counts as a search. Writes commit before they return, as the stat
 
 from __future__ import annotations
 
+import json
 import sqlite3
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -38,6 +40,8 @@ MAX_INTERRUPTIONS = 3
 DAILY_LIMIT = "daily_limit"
 #: How a search ends that found a release only want of room kept out.
 NO_SPACE = "no_space"
+#: The ``engine_meta`` key of the turns the indexers owe, as [indexer id, unit, since when].
+_OWED_KEY = "owed_searches"
 
 
 @dataclass(frozen=True)
@@ -69,8 +73,7 @@ def enqueue(
     """Queue a search for ``unit`` and return its job id.
 
     When one is already waiting for the unit, that job is returned instead, taking this
-    reason and priority when they rank higher. One with a *now* still to come waits until then,
-    or until it is asked for with a higher priority.
+    reason and priority when they rank higher.
     """
     if reason not in SEARCH_REASONS:
         raise ValueError(f"unknown search reason: {reason!r}")
@@ -93,9 +96,8 @@ def enqueue(
         if priority > row["priority"]:
             conn.execute(
                 "UPDATE engine_search_jobs SET reason = ?, priority = ?,"
-                " requested_by = COALESCE(?, requested_by), created_at = MIN(created_at, ?)"
-                " WHERE id = ?",
-                (reason, priority, requested_by, now, row["id"]),
+                " requested_by = COALESCE(?, requested_by) WHERE id = ?",
+                (reason, priority, requested_by, row["id"]),
             )
         return int(row["id"])
 
@@ -151,31 +153,38 @@ def _passed_over(conn: sqlite3.Connection, now: datetime) -> set[Unit]:
     return {unit for unit in map(_unit, waiting) if passes_over(unit)}
 
 
-def claim_next(conn: sqlite3.Connection, now: str) -> sqlite3.Row | None:
+def claim_next(
+    conn: sqlite3.Connection, now: str, *, backlog: bool = True, first: Unit | None = None
+) -> sqlite3.Row | None:
     """Start the waiting search that ranks first and return its job row; None when none waits.
 
     Searches for what is evicted or no longer wanted are closed on the way, unstarted, as is
     the sweep's for a title no upgrade would be sent for now: one closed unrun does not count
     as a search, so the sweep comes back to it.
 
-    A backlog's search left waiting from before today (UTC) goes next after each search of a
-    higher rank, a person's aside: where the daily limits let few run, new episodes would else
-    use them up day after day.
+    Without *backlog* the searches of its rank wait, as the day has yet to come to their turn.
+    Even so one left waiting from before today (UTC) goes next after each search of a higher
+    rank, a person's aside: where the daily limits let few run, new episodes would else use
+    them up day after day. Of those of its rank the search for the unit *first* goes ahead.
     """
     # Before the transaction: it reads disks.
     passed_over = _passed_over(conn, datetime.fromisoformat(now))
     with own_transaction(conn):
         while True:
             job: sqlite3.Row | None = conn.execute(
-                "SELECT * FROM engine_search_jobs WHERE started_at IS NULL"
-                " AND finished_at IS NULL AND created_at <= :now"
-                " ORDER BY priority >= :press DESC,"
-                " (priority = :backlog AND created_at < :today AND (SELECT priority"
+                "SELECT *, (priority = :backlog AND created_at < :today AND (SELECT priority"
                 " FROM engine_search_jobs WHERE started_at IS NOT NULL"
-                " ORDER BY started_at DESC, id DESC LIMIT 1) > :backlog) DESC,"
-                " priority DESC, created_at, id LIMIT 1",
+                " ORDER BY started_at DESC, id DESC LIMIT 1) > :backlog) AS left_behind"
+                " FROM engine_search_jobs WHERE started_at IS NULL AND finished_at IS NULL"
+                " AND (:open OR priority > :backlog OR left_behind)"
+                " ORDER BY priority >= :press DESC, left_behind DESC,"
+                " priority DESC, (kind = :kind AND title_id = :title AND season_number IS :season)"
+                " DESC, created_at, id LIMIT 1",
                 {
-                    "now": now,
+                    "kind": first and first.kind,
+                    "title": first and first.title_id,
+                    "season": first and _season_param(first),
+                    "open": backlog,
                     "today": now[: len("YYYY-MM-DD")],
                     "press": PRIORITIES["press"],
                     "backlog": PRIORITIES["backlog"],
@@ -296,13 +305,83 @@ def prune_finished(conn: sqlite3.Connection, before: str) -> int:
     return cur.rowcount
 
 
-def waiting_units(conn: sqlite3.Connection) -> set[Unit]:
-    """The units that have a search queued and not yet started."""
+def waiting_units(conn: sqlite3.Connection, ranked_from: str = "backlog") -> set[Unit]:
+    """The units that have a search queued and not yet started, one that ranks at least as high
+    as a search of the reason *ranked_from*."""
     rows = conn.execute(
         "SELECT kind, title_id, season_number FROM engine_search_jobs"
-        " WHERE started_at IS NULL AND finished_at IS NULL"
+        " WHERE started_at IS NULL AND finished_at IS NULL AND priority >= ?",
+        (PRIORITIES[ranked_from],),
     ).fetchall()
-    return {Unit(r["kind"], r["title_id"], r["season_number"]) for r in rows}
+    return {_unit(r) for r in rows}
+
+
+# --- Turns an indexer owes -----------------------------------------------
+
+
+def _owed(conn: sqlite3.Connection) -> list[tuple[int, Unit, str]]:
+    row = conn.execute("SELECT value FROM engine_meta WHERE key = ?", (_OWED_KEY,)).fetchone()
+    return [(i, Unit(*unit), since) for i, unit, since in json.loads(row[0])] if row else []
+
+
+def _keep_owed(conn: sqlite3.Connection, owed: list[tuple[int, Unit, str]]) -> None:
+    rows = [(i, (u.kind, u.title_id, u.season), since) for i, u, since in owed]
+    conn.execute(
+        "INSERT INTO engine_meta (key, value) VALUES (?, ?)"
+        " ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        (_OWED_KEY, json.dumps(rows)),
+    )
+
+
+def note_turns(
+    conn: sqlite3.Connection,
+    unit: Unit,
+    now: str,
+    *,
+    asked: Collection[int],
+    missed: Collection[int],
+) -> None:
+    """Keep that a search for *unit* asked the indexers *asked*, and that the daily limits of
+    those *missed* kept it from them: each then owes the unit a turn, the longest owed first."""
+    with own_transaction(conn):
+        before = _owed(conn)
+        owed = [o for o in before if not (o[1] == unit and o[0] in asked)]
+        there = {i for i, u, _ in owed if u == unit}
+        owed += [(i, unit, now) for i in sorted(missed) if i not in there]
+        if owed != before:
+            _keep_owed(conn, owed)
+
+
+def owes_turns(conn: sqlite3.Connection) -> set[int]:
+    """The indexers that owe any unit a turn."""
+    return {i for i, _, _ in _owed(conn)}
+
+
+def queue_owed(
+    conn: sqlite3.Connection, indexers: Collection[int], missing: set[Unit]
+) -> Unit | None:
+    """Queue the backlog's search any of *indexers* has owed the longest and return its unit;
+    None when they owe none. What is no longer *missing* is owed nothing."""
+    with own_transaction(conn):
+        before = _owed(conn)
+        owed = [o for o in before if o[1] in missing]
+        if owed != before:
+            _keep_owed(conn, owed)
+    first = next(((unit, since) for i, unit, since in owed if i in indexers), None)
+    if first is None:
+        return None
+    unit, since = first
+    enqueue(conn, unit, "backlog", since)
+    return unit
+
+
+def backlog_waits(conn: sqlite3.Connection, indexer_id: int) -> bool:
+    """Whether a search of the backlog waits for the indexer's turn."""
+    waiting = conn.execute(
+        "SELECT 1 FROM engine_search_jobs WHERE reason = 'backlog' AND started_at IS NULL"
+        " AND finished_at IS NULL LIMIT 1"
+    ).fetchone()
+    return waiting is not None or indexer_id in owes_turns(conn)
 
 
 def _latest(values: list[str | None]) -> datetime | None:

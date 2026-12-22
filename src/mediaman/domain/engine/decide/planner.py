@@ -270,12 +270,19 @@ def _oldest_first(entry: tuple[datetime | None, Unit]) -> tuple[datetime, int, i
 def due_searches(conn: sqlite3.Connection, now: datetime) -> list[DueSearch]:
     """The searches to queue now: missing units that are due, then the cutoff sweep's share.
 
-    A unit with a search already waiting is left out. Old finished searches are deleted first.
+    A unit with a search already waiting is left out, unless a new episode of it is to go ahead
+    of the backlog. Old finished searches are deleted first.
     """
     search_state.prune_finished(conn, (now - JOB_KEPT_FOR).isoformat())
     found = wanted_lists(conn, now)
     waiting = search_state.waiting_units(conn)
+    ahead = search_state.waiting_units(conn, ranked_from="retry")
+    missing = [i for i in found.missing if i.unit not in ahead]
     return [
-        *_missing_due(conn, (i for i in found.missing if i.unit not in waiting), now),
+        *(
+            d
+            for d in _missing_due(conn, missing, now)
+            if d.reason == "new_episode" or d.unit not in waiting
+        ),
         *_cutoff_due(conn, (i for i in found.cutoff_unmet if i.unit not in waiting), now),
     ]
