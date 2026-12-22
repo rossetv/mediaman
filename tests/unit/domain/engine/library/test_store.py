@@ -1428,3 +1428,18 @@ def test_a_newcomer_a_person_stopped_stays_stopped_as_the_filed_episode(conn, se
     named = _ep(900, 1, 1, title="Alpha", air_date_utc="2020-01-01")
     store.refresh_episodes(conn, series, [named], LATER)
     assert bool(store.get_episode(conn, ep)["monitored"]) is not stopped
+
+
+def test_a_refresh_writes_only_the_episodes_that_changed(conn, series):
+    listed = [_ep(100, 1, 1, title="One"), _ep(101, 1, 2, title="Two", disputed=False)]
+    for _ in range(2):  # the second notes where the source has each
+        store.refresh_episodes(conn, series, listed, NOW)
+    conn.execute("CREATE TEMP TABLE written (title TEXT)")
+    conn.execute(
+        "CREATE TEMP TRIGGER note AFTER UPDATE ON engine_episodes"
+        " BEGIN INSERT INTO written VALUES (NEW.title); END"
+    )
+    conn.commit()
+    listed[1] = _ep(101, 1, 2, title="Two, renamed", disputed=False)
+    store.refresh_episodes(conn, series, listed, LATER)
+    assert [r["title"] for r in conn.execute("SELECT title FROM written")] == ["Two, renamed"]

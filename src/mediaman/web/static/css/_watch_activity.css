@@ -23,6 +23,7 @@
 .act-say--warn { color: var(--g-warning-text); }
 .act-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .act-tile {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -32,7 +33,7 @@
   transition: background-color var(--dur) var(--ease-out), transform var(--dur) var(--ease-out);
 }
 .act-tile__name { font-size: 12px; font-weight: 600; color: var(--t2); }
-.act-tile__n { margin-top: 3px; font-family: var(--font-display); font-size: 24px; font-weight: 600; letter-spacing: -.02em; line-height: 1.15; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.act-tile__n { margin-top: 3px; font-family: var(--font-display); font-size: min(24px, 19cqi); font-weight: 600; letter-spacing: -.02em; line-height: 1.15; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .act-tile__sub { margin-top: 2px; font-size: 12px; color: var(--t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .act-tile.is-unknown .act-tile__n { color: var(--t3); }
 
@@ -303,7 +304,7 @@
 .act-work + .act-work { border-top: 1px solid var(--hair); }
 .act-work > .act-line { grid-column: 2 / -1; margin-top: -2px; }
 .act-work__ic { display: grid; place-items: center; width: 34px; height: 34px; border-radius: var(--r-md); background: var(--s3); font-size: 14px; color: var(--t2); }
-.act-work__text { min-width: 0; }
+.act-work__text { min-width: 0; overflow-wrap: anywhere; }
 .act-work__text b { display: block; font-size: 14px; font-weight: 500; line-height: 1.35; }
 .act-work__text small { display: block; font-size: 12px; line-height: 1.4; color: var(--t3); }
 .act-work__state { align-self: start; padding-top: 1px; font-size: 13px; color: var(--t2); white-space: nowrap; text-align: right; }
@@ -312,25 +313,47 @@
 .act-work__state.is-quiet { color: var(--t3); }
 .act-work--warn .act-work__ic { background: color-mix(in srgb, var(--warning) 14%, transparent); color: var(--g-warning-text); }
 .act-work--calm .act-work__ic { background: color-mix(in srgb, var(--success) 14%, transparent); color: var(--success); }
+/* A title to open: the whole row when it is the only one, else a line of its own under the count. */
+.act-work--open { position: relative; }
+.act-work--open .act-work__state { align-self: center; font-size: 11px; color: var(--t3); }
+.act-work__open::after { content: ""; position: absolute; inset: 0 -8px; border-radius: var(--r-md); }
+.act-work__open:focus-visible { outline: none; }
+.act-work__open:focus-visible::after { outline: 2px solid var(--g-focus); outline-offset: -2px; }
+.act-work__titles { grid-column: 2 / -1; list-style: none; margin: -8px -8px -4px; }
+.act-work__title { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; padding: 4px 8px; border-radius: var(--r-md); font-size: 13px; line-height: 1.35; color: var(--t2); }
+.act-work__title > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.act-work__title > .ico { flex: none; font-size: 11px; color: var(--t3); }
+.act-work__title:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; }
+.act-work__all { grid-column: 2 / -1; position: relative; justify-self: start; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; margin: -8px -8px -4px; padding: 4px 8px; border-radius: var(--r-md); font-size: 13px; color: var(--t2); }
+.act-work__all > .ico { font-size: 11px; color: var(--t3); }
+.act-work__all:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; }
 
 /* A gentle lift under the pointer. */
 @media (hover: hover) {
   .act-tile:hover, .act-res:hover { background: var(--s3); transform: translateY(-1px); }
   .act-row:hover { background: var(--s2); }
+  .act-work__title:hover, .act-work__all:hover { background: var(--s2); color: var(--t1); }
+  .act-work__open:hover::after { background: color-mix(in srgb, var(--t1) 5%, transparent); }
   .act-grow:hover { transform: translateY(-1px); }
 }
 
 /* ── The foot ── */
 .space__foot .act-foot { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; }
 .space__foot .act-foot[hidden] { display: none; }
-.act-foot__live { display: inline-flex; align-items: center; gap: 9px; min-width: 0; font-size: 12px; color: var(--t2); }
+.act-foot__live { display: inline-flex; align-items: center; gap: 9px; min-width: 0; font-size: 12px; color: var(--t2); white-space: nowrap; }
 .act-foot__who { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; font-size: 12px; color: var(--t3); white-space: nowrap; }
 .act-foot__who > .ico { font-size: 11px; }
 .act-pulse { position: relative; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--success); }
 .act-pulse::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--success); animation: act-pulse 2s var(--ease-out) infinite; }
 .act-foot.is-stale .act-pulse { background: var(--warning); }
-.act-foot.is-stale .act-pulse::after { animation: none; }
+.act-foot.is-stale .act-pulse::after { content: none; }
 .act-foot.is-stale .act-foot__live { color: var(--g-warning-text); }
+/* One row on a narrow phone, where what has gone wrong needs the whole of it. */
+@media (max-width: 379.98px) { .act-foot.is-stale .act-foot__who { display: none; } }
+@media (max-width: 339.98px) {
+  .space__foot .act-foot { gap: 8px; }
+  .act-foot__live, .act-foot__who { font-size: 11px; }
+}
 @keyframes act-pulse { from { transform: scale(1); opacity: .6; } to { transform: scale(2.6); opacity: 0; } }
 
 /* Placeholders, before the first answer. */
@@ -396,8 +419,8 @@
   .act-key__name small { display: block; }
   .act-key__note::before { content: none; }
   .act-chart--net { height: 120px; }
-  .act-tile__n { font-size: 21px; }
-  .act-tile { padding: 10px 11px 11px; }
+  .act-tile__n { font-size: min(21px, 19cqi); }
+  .act-tile { padding: 10px 8px 11px; }
   .act-big { padding: 14px 16px calc(16px + env(safe-area-inset-bottom, 0px)); }
   .act-big__plot { min-height: 0; margin-left: 50px; }
   .act-big .act-x { margin-left: 50px; }

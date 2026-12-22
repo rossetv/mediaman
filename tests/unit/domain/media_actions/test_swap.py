@@ -26,12 +26,16 @@ from mediaman.domain.engine.api import (
     Release,
     TitleKey,
 )
+from mediaman.domain.engine.decide.types import Verdict
 from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.engine.indexers.newznab import NewznabIndexerError
+from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.migrate.rekey import REKEYED_KEY
 from mediaman.domain.media_actions import jobs, swap
 from mediaman.shared.audit import log_audit
 from mediaman.web.history_text import shown_detail
 from mediaman.web.repository.asked import requests_of
+from tests.unit.domain.engine.grab.test_grabber import World
 
 NOW = datetime(2026, 3, 2, 12, 0, tzinfo=UTC)
 FILM = TitleKey("movie", 603)
@@ -275,7 +279,7 @@ def test_a_copy_whose_download_was_stopped_is_not_grabbed_again(monkeypatch, con
     assert after.step == "waiting" and coming(fake) == []
 
 
-@pytest.mark.parametrize("stopped", ["while it is followed", "from Downloads"])
+@pytest.mark.parametrize("stopped", ["while it is followed", "dropped", "from Downloads"])
 def test_a_copy_a_person_stopped_is_closed_and_no_other_is_looked_for(
     monkeypatch, conn, plex, stopped
 ):
@@ -283,6 +287,11 @@ def test_a_copy_a_person_stopped_is_closed_and_no_other_is_looked_for(
     pressed_film(monkeypatch, conn, plex, fake)
     if stopped == "while it is followed":
         monkeypatch.setattr(swap, "_sleep", lambda s: fake.set_wanted(FILM, False))
+        run(conn)
+    elif stopped == "dropped":
+        monkeypatch.setattr(
+            swap, "_sleep", lambda s: fake.retry(fake.queue()[0].ref, fetch_next=False)
+        )
         run(conn)
     else:
         ref = run(conn, follow=False).download_id
@@ -328,6 +337,31 @@ def test_a_release_the_engine_refuses_is_passed_over_for_the_next(monkeypatch, c
     pressed_film(monkeypatch, conn, plex, fake, dolby_vision=False)
 
     assert run(conn, follow=False).release == "Film.2020.2160p.WEB-B"
+
+
+def test_the_walk_asks_an_indexer_for_a_few_gone_copies_and_is_taken_up_again(
+    monkeypatch, conn, plex
+):
+    fake = plain_film_engine()
+    for letter in "ABCDEFG":
+        fake.offer(release(FILM, f"Film.2020.2160p.WEB-{letter}"))
+    # The engine's own way of taking a release, against an indexer whose links are all gone.
+    world = World(conn)
+    source = world.sources[world.indexer_ids[0]]
+    source.answers = [NewznabIndexerError("gone", 404)] * 7
+    ctx = world.movie_ctx()
+    runner = SimpleNamespace(
+        verdict_for=lambda found, **_: (Verdict(world.release(ctx, name=found.name)), ctx)
+    )
+    live = LiveEngine(SimpleNamespace(mode="on", grabber=world.grabber(), runner=runner))
+    monkeypatch.setattr(fake, "grab", live.grab)
+    pressed_film(monkeypatch, conn, plex, fake, dolby_vision=False)
+
+    stopped = run(conn, follow=False)
+
+    assert len(source.links) == 5
+    assert stopped.step == "retry" and "tries again" in stopped.reason
+    assert "couldn’t be fetched" in stopped.reason
 
 
 def test_a_row_that_names_another_engine_title_is_closed_and_nothing_is_grabbed(

@@ -203,6 +203,9 @@ class _Client:
     def resume(self, job: DownloadJob) -> None:
         self.change(job.tracking_id or "", status=JobStatus.QUEUED)
 
+    def news_server_fails(self, since) -> bool:
+        return False
+
     def categories(self) -> list[ClientCategory]:
         return [ClientCategory(c, str(self.downloads / c)) for c in ("mm-movies", "mm-tv")]
 
@@ -1136,7 +1139,7 @@ def test_removing_a_kept_download_drops_it_with_its_folder_and_nothing_else(worl
         with pytest.raises(UnknownDownload):
             call(kept)
 
-    engine.remove_kept(kept)
+    assert engine.remove_kept(kept) is True
 
     assert engine.kept_downloads() == () and engine.queue() == ()
     assert (engine.events(), engine.blocklist(FILM), engine.files_of(FILM)) == before
@@ -1405,6 +1408,16 @@ def test_specials_added_after_a_whole_show_eviction_stay_evicted(world):
     driver.offer(special)
     with pytest.raises(Evicted):
         engine.grab(special)
+
+
+def test_an_add_says_whether_it_is_what_has_later_seasons_wanted(world):
+    engine, _ = world
+    assert engine.add_title(SHOW, frozenset({1})).began_following is False
+    assert engine.add_title(SHOW, frozenset({1}), follow=True).began_following is True
+    assert engine.add_title(SHOW, frozenset({1}), follow=True).began_following is False
+    engine.unfollow(SHOW)
+    assert engine.add_title(SHOW).began_following is True
+    assert engine.add_title(FILM).began_following is False
 
 
 def test_adding_an_evicted_season_with_a_new_one_wants_the_new_one_and_says_evicted(world):

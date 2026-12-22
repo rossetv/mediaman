@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import socket
 import sqlite3
 from datetime import UTC, date, datetime, timedelta, timezone
 
@@ -244,3 +245,62 @@ def test_path_mappings_list_add_remove(conn):
     assert cs.list_path_mappings(conn, a) == []
     cs.delete_client(conn, b)
     assert cs.list_path_mappings(conn) == []
+
+
+def _inside(conn, iid):
+    return cs.get_indexer(conn, KEY, iid)["inside_address"]
+
+
+@pytest.fixture
+def looked_up(monkeypatch):
+    """The names looked up, each of which leads to a home network."""
+    names = []
+
+    def resolve(host, port, *args, **kwargs):
+        names.append(host)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("192.168.1.20", 0))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    return names
+
+
+def test_saving_an_indexer_looks_no_address_up(conn, looked_up):
+    iid = _indexer(conn)
+    cs.update_indexer(conn, KEY, iid, base_url="https://idx.example", priority=3)
+    cs.update_indexer(conn, KEY, iid, base_url="https://box.example")
+    assert looked_up == []
+    assert _inside(conn, iid) is None
+
+
+def test_saving_the_same_address_keeps_what_is_known_of_it(conn):
+    iid = _indexer(conn)
+    cs.note_inside_address(conn, iid, "https://idx.example", True)
+    cs.update_indexer(conn, KEY, iid, base_url="https://idx.example", priority=3)
+    cs.update_indexer(conn, KEY, iid, name="Renamed")
+    assert _inside(conn, iid) == 1
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://box.example",
+        "http://idx.example",
+        "https://idx.example:8443",
+        "https://idx.example/nzb",
+    ],
+)
+def test_nothing_is_known_yet_of_an_edited_address(conn, url):
+    iid = _indexer(conn)
+    cs.note_inside_address(conn, iid, "https://idx.example", False)
+    cs.update_indexer(conn, KEY, iid, base_url=url)
+    assert _inside(conn, iid) is None
+
+
+def test_what_a_request_found_is_noted_only_for_the_address_it_asked(conn):
+    iid = _indexer(conn)
+    cs.note_inside_address(conn, iid, "http://old.example", True)
+    assert _inside(conn, iid) is None
+    cs.note_inside_address(conn, iid, "https://idx.example", False)
+    assert _inside(conn, iid) == 0
+    cs.note_inside_address(conn, iid, "https://idx.example", True)
+    assert _inside(conn, iid) == 0

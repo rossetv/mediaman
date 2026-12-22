@@ -171,3 +171,20 @@ def test_the_link_brings_back_episodes_somebody_stopped(client, conn, secret_key
     assert client.get(link).json()["item"]["download_state"] is None
     assert client.post(link).status_code == 200
     assert all(e.wanted for e in engine.episodes(SHOW, 2))
+
+
+@pytest.mark.parametrize(("followed", "started"), [(1, (1, "[2]")), (2, (0, None))])
+def test_the_link_is_noted_as_starting_only_a_season_it_switched_on(
+    client, conn, secret_key, engine, followed, started
+):
+    conn.execute(
+        "INSERT INTO admin_users (username, password_hash, role, email, created_at)"
+        " VALUES ('sam', 'x', 'viewer', 'a@example.com', '2026-01-01')"
+    )
+    conn.commit()
+    engine.add_title(SHOW, frozenset({followed}))
+
+    client.post(_link(secret_key, _delete_season(conn, 2)))
+
+    row = conn.execute("SELECT started, started_seasons FROM user_download_requests").fetchone()
+    assert tuple(row) == started

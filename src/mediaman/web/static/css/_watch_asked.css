@@ -1,31 +1,80 @@
 /* The Watch page's row of what a person asked for and has not watched. */
 
-.asked-row > .watch-row__head { margin-bottom: 2px; }
 /* Room inside its clip for the ring and the glow of an arrival. */
 .asked-row .watch-row__scroll { padding-top: 20px; margin-top: -20px; }
 .asked-row .watch-row__arrow { margin-top: 14px; }
-.asked-line { padding: 0 var(--pad); margin-bottom: 12px; font-size: 13px; line-height: 1.3; color: var(--t3); }
 
-/* Where a title is on its way to the screen, under its caption. */
+/* When it can be watched, over the caption. */
 .asked-state {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
-  margin-top: -3px;
-  font-size: 12px;
+  margin-bottom: -3px;
+  font-size: 13px;
+  font-weight: 600;
   line-height: 1.3;
-  color: var(--t2);
+  color: var(--t1);
+  font-variant-numeric: tabular-nums;
 }
-.asked-state > .ico { flex: none; width: 12px; text-align: center; font-size: 10px; color: var(--t3); }
 .asked-state__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .asked-state__dot { flex: none; width: 6px; height: 6px; margin: 0 3px; border-radius: 50%; background: var(--success); box-shadow: var(--glow-success); }
-[data-asked-state="new"] .asked-state { color: var(--t1); font-weight: 600; }
-[data-asked-state="coming"] .asked-state { color: var(--t3); }
+.watch-card--asked.is-soft .asked-state { font-weight: 500; color: var(--t2); }
+/* The card's buttons stay level with the caption, a line further down. */
+.watch-card--asked > .card-tools { margin-top: calc(150% + 20px); }
 
-/* What its line already says. */
-.watch-card--asked .watch-badge--in,
-.watch-card--asked .watch-badge--queued { display: none; }
+/* What the line under the poster already says. */
+.watch-card--asked .watch-badge--state { display: none; }
+
+/* The poster is the progress: grey, its colour rising from the foot as the title arrives. */
+.asked-grey { filter: grayscale(.85) brightness(.5) contrast(.95); }
+.watch-card--asked .asked-colour { clip-path: inset(calc(100% - var(--fill, 100) * 1%) 0 0); transition: clip-path calc(var(--dur-slow) * 2.8) var(--ease-out), opacity var(--dur) var(--ease-out); }
+.watch-card--asked.is-filling .asked-colour { transition: clip-path calc(var(--dur-slow) * 2) var(--ease-out), opacity var(--dur) var(--ease-out); }
+.asked-edge { position: absolute; z-index: 1; inset: 0; opacity: 0; transform: translateY(calc(var(--fill, 100) * -1%)); transition: transform calc(var(--dur-slow) * 2) var(--ease-out), opacity var(--dur-slow) var(--ease-out); pointer-events: none; }
+.asked-edge::after { content: ""; position: absolute; right: 0; bottom: 0; left: 0; height: 2px; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--t1) 85%, transparent) 18% 82%, transparent); }
+.watch-card--asked:not(.is-filling) .asked-edge { transition: transform calc(var(--dur-slow) * 2.8) var(--ease-out), opacity var(--dur-slow) var(--ease-out); }
+.watch-card--asked.is-going .asked-edge { opacity: 1; }
+/* No line over an empty card: it waits for the picture, or the stand-in for one. */
+.has-poster-fade .watch-card--asked .watch-card__poster:not([data-noart]) > .asked-colour:not(.is-loaded) ~ .asked-edge { opacity: 0; }
+/* With no picture it is the stand-in that fills: grey, under its own tint. */
+.watch-card--asked.is-filling .watch-card__poster[data-noart] { background: var(--glyph) 50% 30% / 38% auto no-repeat, linear-gradient(165deg, var(--s3), var(--s1) 75%); box-shadow: none; }
+.watch-card--asked.is-filling .watch-card__poster[data-noart]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    var(--glyph) 50% 30% / 38% auto no-repeat,
+    radial-gradient(120% 70% at 20% 0%, color-mix(in srgb, var(--tint) 60%, transparent), transparent 70%),
+    linear-gradient(165deg, color-mix(in srgb, var(--tint) 82%, var(--s3)), color-mix(in srgb, var(--tint) 52%, var(--s1)) 75%);
+  clip-path: inset(calc(100% - var(--fill, 100) * 1%) 0 0);
+  transition: clip-path calc(var(--dur-slow) * 2) var(--ease-out);
+}
+
+/* Play, at the poster's foot: the card's width gives the poster's height at every size. */
+.asked-play {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  margin-top: calc(150% - 42px);
+  border-radius: 50%;
+  background: var(--t1);
+  color: var(--bg);
+  font-size: 13px;
+  box-shadow: var(--shadow-card);
+  transition: transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+.asked-play::after { content: ""; position: absolute; inset: -5px; }
+.asked-play:active { transform: scale(.94); }
+.asked-play:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
+@media (hover: hover) { .asked-play:hover { background: color-mix(in srgb, var(--t1) 84%, var(--bg)); transform: scale(1.06); } }
+.asked-play.is-new { animation: asked-play var(--dur-slow) var(--ease-out) backwards; }
+@keyframes asked-play { from { opacity: 0; transform: translateY(8px) scale(.6); } }
+.watch-card--asked.is-playable .watch-card__title { padding-right: 36px; }
 
 /* Just arrived: a lit edge round the poster, and the word. */
 .asked-new {
@@ -71,15 +120,13 @@
 }
 
 /* The row's place while it loads. */
-.asked-skel .watch-row__title-skel { font-size: 19px; line-height: 1.1; height: 1lh; margin-bottom: 29px; }
+.asked-skel .watch-row__title-skel { font-size: 19px; line-height: 1.1; height: 1lh; }
 .asked-skel .watch-card--skel .skel--line { font-size: 12px; margin-block: calc((1lh - 10px) / 2); }
-.asked-skel .watch-card--skel::after { content: ""; width: 78%; height: 10px; margin-block: 0 6px; border-radius: var(--r-xxs); background: var(--s2); }
+.asked-skel .watch-card--skel::after { content: ""; width: 78%; height: 10px; margin-block: 0 3px; border-radius: var(--r-xxs); background: var(--s2); }
 
 @media (max-width: 1279.98px) {
-  .asked-state { gap: 4px; font-size: 11px; letter-spacing: -.01em; }
-  .asked-state > .ico { width: 10px; font-size: 9px; }
+  .asked-state { gap: 4px; font-size: 12px; letter-spacing: -.01em; }
   .asked-state__dot { margin: 0 2px; }
-  .asked-skel .watch-row__title-skel { margin-bottom: 28px; }
 }
 /* Where a card is narrowest, 112 px with a mouse below 600 px and from 117 px on a touch screen just
    past it, "Arrived 13 days ago" still fits whole. */
@@ -90,53 +137,29 @@
   .asked-state__dot { margin: 0; }
 }
 @media (max-width: 599.98px) {
-  .asked-line { margin-bottom: 10px; font-size: 12px; }
   .asked-new { left: 6px; }
-  .asked-skel .watch-row__title-skel { font-size: 17px; margin-bottom: 22px; }
-  /* Room for the line of what is on its way. */
-  .asked-skel--coming .watch-row__title-skel { margin-bottom: 46px; }
+  .asked-play { right: 6px; width: 30px; height: 30px; margin-top: calc(150% - 36px); font-size: 11px; }
+  .asked-play::after { inset: -7px; }
+  .watch-card--asked.is-playable .watch-card__title { padding-right: 30px; }
+  .asked-skel .watch-row__title-skel { font-size: 17px; }
+  .asked-skel .watch-card--skel::after { margin-bottom: 1px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .asked-arriving .watch-card__poster,
   .asked-arriving .asked-state,
+  .asked-play.is-new,
   .asked-sweep { animation: none; }
+  .watch-card--asked .asked-colour,
+  .watch-card--asked .watch-card__poster::before,
+  .asked-edge { transition: none !important; }
+  .asked-play:active { transform: none; }
 }
+@media (prefers-reduced-motion: reduce) and (hover: hover) { .asked-play:hover { transform: none; } }
 @media (forced-colors: active) {
   .asked-new { color: CanvasText; background: Canvas; outline: 1px solid CanvasText; outline-offset: -1px; }
   .watch-card--asked[data-asked-state="new"] .watch-card__poster::before { outline: 2px solid Highlight; outline-offset: -2px; }
+  .asked-play { border: 1px solid ButtonText; }
+  .asked-edge::after { background: Highlight; }
+  .asked-state__dot { background: CanvasText; }
 }
-
-/* What is still on its way: one line at the row's head, which opens Downloading. */
-.asked-row > .watch-row__head { gap: 12px; }
-/* The heading keeps to one line; the line beside it gives way, its names cut short first. */
-.asked-row > .watch-row__head > :not(.asked-way) { flex: none; }
-.asked-way { display: inline-flex; align-items: center; gap: 6px; min-width: 0; margin-left: auto; padding: 2px 0; border-radius: var(--r-xs); font-size: 12.5px; color: var(--t3); text-decoration: none; white-space: nowrap; }
-.asked-way[hidden] { display: none; }
-.asked-way__dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--warning); box-shadow: var(--glow-warning); }
-.asked-way__words { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.asked-way__warn { flex: none; color: var(--warning); font-weight: 600; }
-.asked-way__warn::before { content: "·"; margin-right: 6px; color: var(--t3); font-weight: 400; }
-.asked-way.is-stuck .asked-way__dot { background: var(--danger); box-shadow: none; }
-@media (hover: hover) {
-  .asked-way:hover { color: var(--t2); }
-  .asked-way:hover .asked-way__count { text-decoration: underline; text-underline-offset: 3px; }
-}
-.asked-way:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
-/* On a phone the line has its own row after the heading's subtitle, so the two stay together, and
-   wraps between words, so no title is cut. The head gives up its box so the line can be ordered
-   past the subtitle, which is not inside it. */
-@media (max-width: 599.98px) {
-  .asked-row { display: flex; flex-direction: column; }
-  .asked-row > .watch-row__head { display: contents; }
-  .asked-row > .watch-row__head > .watch-row__title { position: relative; z-index: 1; padding: 0 var(--pad); margin: 0 0 2px; }
-  .asked-row > .watch-row__head > .asked-way { order: 1; }
-  .asked-row > .watch-row__viewport { order: 2; }
-  .asked-row > .sr-only { order: 3; }
-  .asked-way { align-items: baseline; margin: -8px 0 10px; padding: 2px var(--pad); white-space: normal; }
-  .asked-way__dot { align-self: flex-start; margin-top: 5px; }
-  .asked-way__words { overflow: visible; }
-}
-.asked-line > b { color: var(--t2); font-weight: 500; }
-/* Nothing has come yet: the heading and its line alone. */
-.asked-row.is-only-coming > .watch-row__viewport { display: none; }

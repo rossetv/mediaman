@@ -21,6 +21,8 @@ TEMPLATES = Path(__file__).resolve().parents[3] / "src/mediaman/web/templates"
 _SUBMIT = TEMPLATES.parent / "routes/download/submit.py"
 _ENV = jinja2.Environment(loader=jinja2.FileSystemLoader(TEMPLATES), autoescape=True)
 _TRAILER = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+# Both its labels: the sheet shows one of them.
+_TRAILER_BUTTON = "Trailer Stop trailer"
 _VOID = frozenset({"meta", "link", "img", "input", "br"})
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
@@ -126,8 +128,8 @@ def late() -> dict:
 def test_a_title_already_on_its_way_gets_its_progress_and_not_a_failure(answers: dict) -> None:
     seen = answers["queued"]
 
-    assert seen["step"] == "Looking for a copy" and not seen["alert"]
-    assert "already on its way" in seen["words"]
+    assert seen["pill"] == "Looking for a copy" and not seen["alert"]
+    assert "already on its way" in seen["line"]
     assert len(seen["polls"]) == 1 and "poll_token=p3" in seen["polls"][0]
 
 
@@ -139,20 +141,25 @@ def test_a_title_already_on_its_way_promises_the_email_the_answer_says_is_to_com
 
 
 @pytest.mark.parametrize(
-    ("answer", "said", "links"),
+    ("answer", "said", "links", "focus"),
     [
-        ("inLibrary", "Already in the library", ["/movie/film-tmdb7", _TRAILER]),
-        ("tracked", "Already on the list", [_TRAILER]),
+        ("inLibrary", "Already in the library.", ["/movie/film-tmdb7", _TRAILER], "Play"),
+        (
+            "tracked",
+            "Already on the list. There is nothing to download for it right now.",
+            [_TRAILER],
+            "Already on the list. There is nothing to download for it right now.",
+        ),
     ],
 )
-def test_a_title_already_there_is_said_where_the_button_was_and_is_no_failure(
-    answers: dict, answer: str, said: str, links: list[str]
+def test_a_title_already_there_is_said_under_the_button_and_is_no_failure(
+    answers: dict, answer: str, said: str, links: list[str], focus: str
 ) -> None:
     seen = answers[answer]
 
-    assert said in seen["words"] and not seen["alert"]
-    assert seen["links"] == links and "Download" not in seen["buttons"]
-    assert seen["focus"] == said
+    assert seen["line"] == said and not seen["alert"]
+    assert seen["links"] == links and "Get it" not in seen["buttons"]
+    assert seen["focus"] == focus
 
 
 @pytest.mark.parametrize(
@@ -171,7 +178,7 @@ def test_a_failure_worth_retrying_keeps_a_button_and_the_focus(
     seen = answers[answer]
 
     assert f"Couldn’t start the download. {why}" in seen["words"] and seen["alert"]
-    assert seen["buttons"] == ["Try again"] and seen["busy"] is None
+    assert seen["buttons"][0] == "Try again" and seen["busy"] is None
     assert seen["focus"] == "Try again"
 
 
@@ -188,7 +195,7 @@ def test_a_link_that_cannot_work_again_offers_no_retry(answers: dict) -> None:
     ):
         seen = answers[answer]
         assert said in seen["words"] and seen["alert"]
-        assert seen["buttons"] == ["Reload this page"] and seen["links"] == [""]
+        assert seen["buttons"][0] == "Reload this page" and seen["links"] == ["", _TRAILER]
         assert seen["focus"] == "Reload this page"
 
 
@@ -202,6 +209,14 @@ def test_no_failure_the_server_words_for_an_admin_reaches_a_guest(answers: dict)
         assert not re.search(r"arr\b|TMDB|TVDB|admin|connectivity", words, re.I), words
 
 
+def test_what_stayed_out_of_a_show_and_why_a_press_was_refused_are_said() -> None:
+    out = _run("keptOut")
+    for name in ("taken", "waiting", "here"):
+        assert "Season 2 stays out." in out[name]["words"], name
+        assert not out[name]["alert"], name
+    assert "Only an admin can bring it back." in out["refused"]["words"]
+
+
 def test_a_refusal_that_gives_no_reason_does_not_say_to_try_again(answers: dict) -> None:
     seen = answers["wordless"]
 
@@ -209,13 +224,7 @@ def test_a_refusal_that_gives_no_reason_does_not_say_to_try_again(answers: dict)
     assert "again" not in seen["words"]
 
 
-_BUSY = {
-    "label": "Adding…",
-    "busy": "true",
-    "focused": True,
-    "spinner": True,
-    "minWidth": "132px",
-}
+_BUSY = {"label": "Asking…", "busy": "true", "focused": True, "spinner": True}
 
 
 def test_pressing_keeps_the_focus_sends_once_and_can_be_tried_again() -> None:
@@ -225,61 +234,94 @@ def test_pressing_keeps_the_focus_sends_once_and_can_be_tried_again() -> None:
     assert out["failed"]["posted"] == 1
     assert out["second"] == _BUSY
     assert out["done"]["posted"] == 2 and out["to"] == "/download/t"
-    assert out["done"]["step"] == "Looking for a copy"
+    assert out["done"]["pill"] == "Looking for a copy" and not out["done"]["alert"]
     assert all("poll_token=p2" in url for url in out["polls"])
 
 
-def test_the_press_leaves_the_title_and_puts_the_steps_in_the_button_s_place(run: dict) -> None:
+def test_the_press_turns_the_one_button_into_the_progress(run: dict) -> None:
     seen = run["searching"]
 
-    assert seen["title"] == "Film" and seen["step"] == "Looking for a copy"
-    assert "Download" not in seen["buttons"] and not seen["bar"]
-    assert seen["focus"] and seen["focus"].startswith("Asked for")
+    assert seen["title"] == "Film" and seen["pill"] == "Looking for a copy"
+    assert seen["buttons"] == [_TRAILER_BUTTON] and seen["fill"] == "scaleX(0)"
+    assert seen["focus"] == "Looking for a copy"
 
 
-def test_the_steps_the_bar_and_the_colour_follow_the_download(run: dict) -> None:
-    steps = {k: (v["step"], v["bar"], v["said"]) for k, v in run.items() if v["step"]}
+def test_one_button_goes_from_get_it_to_play(run: dict) -> None:
+    said = {name: (seen["pill"], seen["fill"], seen["said"]) for name, seen in run.items()}
 
-    assert steps == {
-        "searching": ("Looking for a copy", False, "Looking for a copy"),
-        "queued": ("Queued", False, "Queued"),
-        "searchedAgain": ("Looking for a copy", False, "Looking for a copy"),
-        "downloading": ("Downloading", True, "Downloading"),
-        "later": ("Downloading", True, "Downloading"),
-        "unanswered": ("Downloading", True, "Downloading"),
-        "almost": ("Almost ready", False, "Almost ready"),
-        "waiting": ("Added, on its way", False, "Added, on its way"),
-        "last": ("Ready", False, "Ready to watch"),
+    assert said == {
+        "searching": ("Looking for a copy", "scaleX(0)", "Looking for a copy"),
+        "queued": ("Up next", "scaleX(0)", "Up next"),
+        "notFound": ("Not found yet", "scaleX(0)", "Not found yet"),
+        "downloading": ("5 min left", "scaleX(0.34)", "Downloading"),
+        "later": ("Downloading", "scaleX(0.8)", "Downloading"),
+        "unanswered": ("Downloading", "scaleX(0.8)", "Downloading"),
+        "almost": ("Nearly there", "scaleX(1)", "Nearly there"),
+        "arriving": ("Nearly there", "scaleX(1)", "Nearly there"),
+        "ready": ("Play", None, "Ready to watch"),
     }
-    assert run["downloading"]["figures"] == "34% 5 min"
-    assert run["later"]["figures"] == "80%"
-    colours = [run[k]["colour"] for k in ("searching", "downloading", "later", "almost", "last")]
+    assert run["ready"]["kind"] == "ready" and run["ready"]["buttons"] == ["Play", _TRAILER_BUTTON]
+    assert run["ready"]["links"][0] == "/movie/film-tmdb7" and not run["ready"]["polling"]
+    colours = [run[k]["colour"] for k in ("searching", "downloading", "later", "almost", "ready")]
     assert colours == sorted(set(colours)) and colours[-1] == 1
 
 
-def test_an_almost_ready_title_says_what_the_server_says_of_it(run: dict) -> None:
-    assert run["waiting"]["step"] == "Added, on its way"
-
-
-def test_a_bar_that_shuts_keeps_its_figures(run: dict) -> None:
-    assert run["almost"]["figures"] == "80%"
+def test_the_sentence_under_it_says_what_is_to_be_expected(run: dict) -> None:
+    close = "You can close this page. It carries on by itself."
+    assert run["searching"]["line"] == run["downloading"]["line"] == close
+    assert "No good copy is out there yet." in run["notFound"]["line"]
+    assert "being put in its place" in run["almost"]["line"]
+    assert "Plex" in run["arriving"]["line"]
+    assert run["ready"]["line"] == "It’s here."
 
 
 def test_a_service_that_does_not_answer_leaves_the_last_progress_drawn(run: dict) -> None:
     assert run["unanswered"] == run["later"]
 
 
-def test_a_title_that_becomes_ready_ends_with_the_way_to_watch_it(run: dict) -> None:
-    seen = run["ready"]
-
-    assert "Ready to watch" in seen["words"]
-    assert seen["buttons"] == ["Watch on mediaman"]
-    assert seen["links"] == ["/movie/film-tmdb7"]
-    assert seen["focus"] == "Ready to watch"
+@pytest.fixture(scope="module")
+def states() -> dict:
+    return _run("states", notify_by_email=True)
 
 
-def test_a_partly_stopped_download_says_how_many_episodes_are_ready() -> None:
-    assert "9 of 10 episodes are ready" in _run("partly")["words"]
+def test_it_does_not_promise_a_stuck_download_carries_on_by_itself(states: dict) -> None:
+    for name in ("held", "noRoom"):
+        assert states[name]["pill"] == "Delayed", name
+        assert "carries on" not in states[name]["line"], name
+    assert "An admin has to sort this one out." in states["held"]["line"]
+    assert "no room for it yet" in states["noRoom"]["line"]
+
+
+def test_a_title_that_is_not_coming_soon_says_when_it_might(states: dict) -> None:
+    assert states["coming"]["pill"].replace("\xa0", " ").startswith("Out 12 Jan")
+    assert "Expected on Tuesday 12 January" in states["coming"]["line"]
+    assert states["gaveUp"]["pill"] == "Couldn’t find it"
+    assert "once a week" in states["gaveUp"]["line"]
+    assert states["room"]["pill"] == "Making room"
+
+
+def test_a_copy_that_waits_for_the_download_program_is_not_told_as_not_found(states: dict) -> None:
+    assert states["serverDown"]["pill"] == "On hold"
+    assert "This one then goes on by itself." in states["serverDown"]["line"]
+    assert "NZBGet" not in states["serverDown"]["line"]
+    assert "No good copy is out there yet." in states["unnamed"]["line"]
+    assert "packs" not in states["unnamed"]["line"]
+
+
+def test_a_partly_stopped_download_says_how_many_episodes_are_ready(states: dict) -> None:
+    assert states["partly"]["line"] == "9 of 10 episodes are ready."
+    assert states["partly"]["pill"] == "Play"
+
+
+def test_nothing_is_said_to_be_looked_for_while_setup_is_not_done(states: dict) -> None:
+    assert states["setup"]["pill"] == "Not looking yet"
+    assert states["setup"]["line"] == "An admin has to finish setting up downloads."
+
+
+def test_a_paused_download_is_told_as_paused_not_as_looked_for() -> None:
+    seen = _run("paused")
+    assert (seen["pill"], seen["said"]) == ("Paused", "Paused")
+    assert "carries on" not in seen["line"]
 
 
 def test_a_show_is_watched_by_its_own_address() -> None:
@@ -289,19 +331,7 @@ def test_a_show_is_watched_by_its_own_address() -> None:
 
 
 def test_a_title_tmdb_does_not_name_is_watched_on_the_watch_page() -> None:
-    assert _run("run", tmdb_id=None)["ready"]["links"] == ["/"]
-
-
-def test_the_page_shows_an_eta_that_arrives_on_a_later_poll() -> None:
-    out = _run("eta", download_state="queued")
-
-    assert out == {
-        "start": "",
-        "noEtaYet": "34%",
-        "arrives": "34% 5 min",
-        "changes": "34% 4 min",
-        "clears": "34%",
-    }
+    assert _run("run", tmdb_id=None, trailer_key=None)["ready"]["links"] == ["/"]
 
 
 def test_the_wide_backdrop_stays_behind_the_title_after_the_press() -> None:
@@ -318,44 +348,48 @@ def test_only_a_link_with_an_email_promises_one(run: dict) -> None:
     assert "send you a mail" in promised and "send you a mail" not in run["searching"]["words"]
 
 
-def test_the_episodes_come_go_and_stay_as_the_person_left_them() -> None:
+def test_the_episodes_show_which_are_here_and_none_is_a_button() -> None:
     out = _run("episodes", download_state="queued", media_type="tv")
 
-    assert out["none"]
-    assert out["first"] == {
-        "shown": True,
-        "open": False,
-        "summary": "2 episodes",
-        "rows": ["Queued", "Looking for a copy"],
-    }
-    assert out["after"] == {
-        "shown": True,
-        "open": True,
-        "summary": "3 episodes",
-        "rows": ["Ready", "Looking for a copy", "Queued"],
-    }
-    (closing, opening) = out["eased"]
-    assert closing == opening[::-1] and closing[0] == {"height": "20px"}
-    assert set(closing[1].values()) == {0} and {"paddingTop", "marginTop"} <= set(closing[1])
-    assert out["shut"] == {"open": False, "held": ""}
-    assert out["opened"] == {"open": True, "held": "flex-start"}
-    assert out["narrowed"] == "flex-start" and out["letGo"] == ""
-    assert out["gone"] == {"shown": False, "focus": "OL"}
-    assert out["back"]["shown"] and out["back"]["open"] and out["back"]["rows"] == ["Queued"]
+    assert out["none"] == 0
+    assert out["coming"]["numbers"] == ["1 moving", "2 waits"]
+    assert out["coming"]["pill"] == "5 min left"
+    assert out["oneThere"]["numbers"] == ["1 ready", "2 moving", "3 waits"]
+    # One there: the button plays, and the numbers stay plain for whoever holds the link.
+    assert out["oneThere"]["pill"] == "Play" and out["oneThere"]["links"][0] == "/show/film-tmdb7"
+    assert out["oneThere"]["pressable"] == 0
+    assert "carries on" not in out["oneThere"]["line"]
+
+
+@pytest.mark.parametrize(
+    ("answer", "pill"),
+    [("inLibrary", "Play"), ("This download link has already been used", "Reload this page")],
+)
+def test_what_takes_the_place_of_the_focused_button_takes_the_focus(
+    answers: dict, answer: str, pill: str
+) -> None:
+    assert answers[answer]["focus"] == pill
+
+
+def test_with_some_episodes_ready_it_says_those_can_be_watched_and_promises_no_more() -> None:
+    out = _run("episodes", download_state="queued", media_type="tv", notify_by_email=True)
+
+    assert "send you a mail" in out["coming"]["line"]
+    assert out["oneThere"]["pill"] == "Play"
+    assert out["oneThere"]["line"] == "Some episodes can be watched now. The rest follow."
 
 
 def test_a_ready_title_takes_no_more_answers(late: dict) -> None:
-    assert late["ready"]["step"] == "Ready" and late["ready"]["timers"] == 1
+    assert late["ready"]["pill"] == "Play"
     assert "Updates have stopped" not in late["ready"]["words"]
-    assert late["after"]["buttons"] == ["Watch on mediaman"]
 
 
 def test_what_becomes_ready_unasked_takes_no_focus(late: dict) -> None:
-    assert late["after"]["focus"] is None
+    assert late["ready"]["focus"] is None
 
 
 def test_an_answer_that_a_newer_one_overtook_is_not_drawn(late: dict) -> None:
-    assert late["overtaken"]["figures"].startswith("60%")
+    assert late["overtaken"]["fill"] == "scaleX(0.6)"
     assert "Updates have stopped" not in late["overtaken"]["words"]
 
 
@@ -374,7 +408,7 @@ def test_when_updates_stop_the_last_progress_stays_and_a_reload_is_offered(late:
 
     assert "Updates have stopped. Reload the page" in seen["words"]
     assert "You can close this page" not in seen["words"]
-    assert seen["figures"].startswith("34%") and not seen["polling"]
+    assert seen["fill"] == "scaleX(0.34)" and not seen["polling"]
 
 
 @pytest.fixture(scope="module")
@@ -382,13 +416,14 @@ def reconnecting() -> dict:
     return _run("reconnecting", download_state="queued", media_type="tv")
 
 
-def test_failed_polls_in_a_row_say_reconnecting_and_a_good_one_clears_it(
-    reconnecting: dict,
-) -> None:
-    assert "Reconnecting" not in reconnecting["twice"]["words"]
-    assert "Reconnecting…" in reconnecting["thrice"]["words"] and reconnecting["thrice"]["polling"]
-    assert "Reconnecting" not in reconnecting["back"]["words"]
-    assert "You can close this page" in reconnecting["back"]["words"]
+def test_failed_polls_in_a_row_say_so_and_a_good_one_clears_it(reconnecting: dict) -> None:
+    assert "Can’t reach" not in reconnecting["twice"]["line"]
+    assert (
+        "Can’t reach mediaman" in reconnecting["thrice"]["line"]
+        and reconnecting["thrice"]["polling"]
+    )
+    assert "Can’t reach" not in reconnecting["back"]["line"]
+    assert "You can close this page" in reconnecting["back"]["line"]
 
 
 @pytest.fixture(scope="module")
@@ -500,15 +535,14 @@ def test_enter_held_on_close_does_not_go_on_to_the_trailer_button(twice: dict) -
 def test_an_answer_of_unknown_does_not_clear_reconnecting() -> None:
     seen = _run("reconnectingThenUnknown", download_state="queued", media_type="tv")
 
-    assert "Reconnecting…" in seen["words"]
-    assert "You can close this page" not in seen["words"]
+    assert "Can’t reach mediaman" in seen["line"]
 
 
 def test_a_download_somebody_stopped_is_said_so_and_followed_no_more() -> None:
     seen = _run("stopped")
 
     assert "The download was stopped." in seen["words"] and seen["alert"]
-    assert seen["buttons"] == ["Reload this page"] and not seen["polling"]
+    assert seen["buttons"][0] == "Reload this page" and not seen["polling"]
 
 
 def test_while_setup_lacks_something_the_link_says_so_and_promises_nothing() -> None:

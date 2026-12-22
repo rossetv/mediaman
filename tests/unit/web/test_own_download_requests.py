@@ -61,12 +61,34 @@ def test_a_recommendation_asked_for_is_the_asker_s_and_one_refused_is_not(conn, 
     assert [tuple(r) for r in rows] == [("movie", 27205)]
 
 
+def test_asking_again_from_recommended_after_cancelling_lists_it_and_owes_the_mail(conn, engine):
+    conn.execute(
+        "INSERT INTO admin_users (username, password_hash, created_at) VALUES ('admin', 'h', '2026')"
+    )
+    conn.execute(
+        "INSERT INTO cancelled_requests (user_id, media_type, tmdb_id, cancelled_at)"
+        " SELECT id, 'movie', 27205, '2026-01-01T00:00:00+00:00' FROM admin_users"
+    )
+    conn.commit()
+    engine.know_movie(27205, "Inception", year=2010)
+    engine.add_title(TitleKey("movie", 27205))  # another still waits for it
+    suggestion = insert_suggestion(conn, title="Inception", tmdb_id=27205, media_type="movie")
+
+    reply = _make_rec_app(conn).post(f"/api/recommended/{suggestion}/download")
+
+    assert reply.status_code == 200
+    listed = conn.execute("SELECT media_type, tmdb_id FROM user_download_requests").fetchall()
+    assert [tuple(r) for r in listed] == [("movie", 27205)]
+    owed = conn.execute("SELECT username, tmdb_id, notified FROM download_notifications")
+    assert [tuple(r) for r in owed] == [("admin", 27205, 0)]
+
+
 def test_pressing_download_on_a_title_already_on_its_way_makes_it_the_asker_s_too(
     authed_client, app, engine
 ):
     engine.add_title(TitleKey("movie", 7))
     reply = authed_client.post("/api/search/download", json=_valid_body(tmdb_id=7))
-    assert reply.status_code == 409
+    assert reply.status_code == 200
     assert _asked(app) == [("admin", "movie", 7)]
 
 

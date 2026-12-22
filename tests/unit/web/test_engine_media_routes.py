@@ -260,6 +260,18 @@ def test_the_review_lists_flagged_episodes_with_their_series_and_reason(api, fla
     assert [r["taken_by"] for r in rows] == [None, "Slack Tide"]
 
 
+def test_an_episode_noted_for_review_is_listed_and_can_be_settled(api, conn):
+    series = store.add_series(conn, tmdb_id=1, title="Example Show", now=NOW)
+    noted = store.add_episode(conn, series, 1, 1)
+    conn.execute("UPDATE engine_episodes SET review_reason = ?", (store.CLAIMED,))
+    conn.commit()
+    listed = api.get("/api/engine/numbering-review").json()["episodes"]
+    assert [r["episode_id"] for r in listed] == [noted]
+    kept = {"shows": [{"series_id": series, "answers": [{"episode_id": noted}]}]}
+    assert api.post("/api/engine/numbering-review/settle", json=kept).json()["settled"] == 1
+    assert api.get("/api/engine/numbering-review").json()["episodes"] == []
+
+
 # --- files of another show ---
 
 

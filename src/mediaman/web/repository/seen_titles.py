@@ -397,16 +397,21 @@ def with_covered(
     libraries: Sequence[str],
     show_key: str,
     progress: Mapping[str, WatchProgress],
+    covered: Sequence[CoveredSeason] | None = None,
 ) -> dict[str, WatchProgress]:
     """*username*'s *progress* on one show's episodes, with those seen by a mark of the show. One
-    begun keeps its place."""
+    begun keeps its place. *covered* saves reading the show's where ``covered_seasons`` has been
+    read for every show."""
+    if covered is None:
+        covered = covered_seasons(conn, username, libraries, show_key=show_key)
     return dict(progress) | {
         key: replace(progress[key], seen_at=season.seen_at)
         if key in progress and progress[key].played
         else WatchProgress(
             key, season.season_id, show_key, 0.0, 0.0, True, NEVER_PLAYED, season.seen_at
         )
-        for season in covered_seasons(conn, username, libraries, show_key=show_key)
+        for season in covered
+        if season.show_key == show_key
         for key in season.episodes
     }
 

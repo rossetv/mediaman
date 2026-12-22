@@ -1,10 +1,11 @@
 /**
- * download.js — behaviour for the per-token download confirm page.
+ * download.js — behaviour for the per-token download confirm page: one button from Get it to
+ * Play, the sentence under it and, of a show, its episodes.
  *
  * Reads server-supplied values from the #page-bootstrap JSON island (token, poll_token,
- * service, tmdb_id, download_state, notify_by_email) and drives the download trigger and its
- * progress. What takes the button's place is cloned from the page's <template data-part>s. Lives
- * in its own file, not an inline <script>, so the CSP can forbid inline script.
+ * service, tmdb_id, download_state, watch_href, notify_by_email), presses Get it and follows the
+ * download by polling. The words are downloads/say.js's. Lives in its own file, not an inline
+ * <script>, so the CSP can forbid inline script.
  */
 (function () {
   'use strict';
@@ -17,109 +18,222 @@
   }
   var boot = JSON.parse(raw);
 
+  var D = window.MM.downloads;
+  var el = window.MM.dom.el;
+  var icon = window.MM.dom.icon;
+
   var _token = boot.token || '';
   var _pollToken = boot.poll_token || '';
   var _service = boot.service || '';
   var _tmdbId = boot.tmdb_id || 0;
   var _downloadState = boot.download_state || '';
+  var _watchHref = boot.watch_href || '/';
   var _notifyByEmail = boot.notify_by_email === true;
+  var _already = false;
+  var _keptOut = ''; // the seasons that stayed out of a whole show, and why
   var _pollInterval = null;
   var _pollStopped = false;
   var _pollsSent = 0;
   var _pollDrawn = 0;
   var _pollFailures = 0;
+  var _lastAt = 0;
+  var _lineKey = '';
+  var _episodesKey = '';
 
-  /* Failed polls in a row before the page says it is reconnecting. */
+  /* Failed polls in a row before the page says it cannot reach mediaman. */
   var RECONNECT_AFTER = 3;
   /* Set once a 401 has reloaded the page, so a second one shows the notice instead of looping. */
   var RELOADED_KEY = 'mm-download-reloaded';
-
-  /* How long the last step is seen before the way to watch takes the steps' place. */
-  var DONE_AFTER_MS = 900;
-  var STEP_OF = { searching: 1, queued: 1, downloading: 2, almost_ready: 2, needs_attention: 2, ready: 4 };
+  var CLOSE = 'You can close this page. It carries on by itself.';
+  var MAIL = 'We will send you a mail when it is ready to watch.';
+  var SEARCHED = { searching: true, stuck: true, given_up: true };
 
   var page = document.querySelector('.share-page');
-  var hero = document.querySelector('.share-hero');
+  var info = document.querySelector('.share-info');
   var act = document.getElementById('download-action');
+  var flow = act.querySelector('[data-flow]');
+  var line = act.querySelector('[data-say]');
+  var episodes = act.querySelector('[data-eps]');
   var said = document.querySelector('[data-said]');
 
-  function part(name) {
-    return document.querySelector('template[data-part="' + name + '"]').content.firstElementChild.cloneNode(true);
-  }
-
-  /* What can be done and how it goes stand in one place, whose height eases. */
-  function high(px) {
-    return px ? { height: px + 'px' }
-      : { height: 0, paddingTop: 0, paddingBottom: 0, marginTop: 0, marginBottom: 0, borderTopWidth: 0, borderBottomWidth: 0 };
-  }
-
-  function ease(el, from, to, then) {
-    var still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (still || from === to || !el.animate) { if (then) then(); return; }
-    el.style.overflow = 'clip';
-    el.style.overflowClipMargin = '4px';
-    var run = el.animate([high(from), high(to)],
-      { duration: 250, easing: 'cubic-bezier(.2,.8,.2,1)' });
-    run.onfinish = run.oncancel = function () {
-      el.style.overflow = el.style.overflowClipMargin = '';
-      if (then) then();
-    };
-  }
-
-  function show(node, unasked) {
-    /* What comes of itself moves only the focus it takes away. */
-    var keepsFocus = unasked ? act.contains(document.activeElement) : MM.dom.focusStillIn(act);
-    var from = act.offsetHeight;
-    node.classList.add('is-swapping-in');
-    act.replaceChildren(node);
-    var to = act.offsetHeight;
-    ease(act, from, to);
-    letGo();
-    var first = node.querySelector('[tabindex="-1"]') || node.querySelector('.btn');
-    if (keepsFocus && first) first.focus({ preventScroll: true });
-  }
-
-  function say(words) { MM.dom.setText(said, words); }
+  function announce(words) { window.MM.dom.setText(said, words); }
 
   function colour(share) {
     page.style.setProperty('--sat', share);
     page.style.setProperty('--lum', 0.78 + 0.22 * share);
   }
 
-  function triggerDownload(btn) {
-    /* Not the disabled attribute: that would drop the keyboard's focus. */
-    if (btn.getAttribute('aria-disabled') === 'true') return;
-    btn.style.minWidth = btn.offsetWidth + 'px';
-    btn.setAttribute('aria-disabled', 'true');
-    var spin = document.createElement('span');
-    spin.className = 'btn-spinner';
-    spin.setAttribute('aria-hidden', 'true');
-    btn.replaceChildren(spin, document.createTextNode('Adding…'));
-    /* Safari gives a clicked button no focus, and what comes next goes by where it is. */
-    btn.focus();
-
-    MM.api.post('/download/' + _token).then(function(data) {
-      if (data.setup) { fail('noted', '', data.setup); return; }
-      _service = data.service;
-      _tmdbId = data.tmdb_id;
-      showOnItsWay(data.poll_token, false, _notifyByEmail);
-    }, function(err) {
-      showRefusal(err);
-    });
+  /* The words stand at the picture's foot, so what is added under the button would jerk them
+     up: they glide. */
+  function glide(change) {
+    var from = info.getBoundingClientRect().top;
+    change();
+    var by = from - info.getBoundingClientRect().top;
+    if (!by || !info.animate || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
+    info.animate([{ transform: 'translateY(' + by + 'px)' }, { transform: 'none' }], { duration: 250, easing: 'cubic-bezier(.2,.8,.2,1)' });
   }
 
-  function showOnItsWay(pollToken, already, notify) {
+  /* The one button, or what stands in its place: another element only where what it does is
+     another, and then it keeps the focus. */
+  function element(tag) {
+    var node = flow.firstElementChild;
+    if (node && node.tagName === tag.toUpperCase()) return node;
+    var focused = flow.contains(document.activeElement);
+    var made = el(tag, 'share-pill');
+    // A link with no address takes no focus; where it leads is set over this.
+    if (tag === 'a') made.setAttribute('href', '');
+    if (tag === 'div') {
+      made.setAttribute('tabindex', '-1');
+      made.appendChild(el('span', 'share-pill__fill'));
+    }
+    if (tag === 'button') made.setAttribute('type', 'button');
+    made.appendChild(el('span', 'share-pill__in'));
+    flow.textContent = '';
+    flow.appendChild(made);
+    if (focused) made.focus({ preventScroll: true });
+    return made;
+  }
+
+  function pill(tag, kind, words, sign, live) {
+    var node = element(tag);
+    var was = node.getAttribute('data-kind');
+    node.className = 'share-pill is-' + kind + (live ? ' is-live' : '');
+    node.setAttribute('data-kind', kind);
+    ['aria-disabled', 'aria-describedby', 'data-dl'].forEach(function (name) { node.removeAttribute(name); });
+    var inside = node.querySelector('.share-pill__in');
+    var icons = inside.querySelector('.ico') || inside.querySelector('.btn-spinner');
+    if (inside.textContent !== words || !!icons !== !!sign) {
+      inside.textContent = '';
+      if (sign) inside.appendChild(sign);
+      inside.appendChild(document.createTextNode(words));
+    }
+    // What it has become comes in; a figure that moves on does not.
+    if (was !== kind) node.classList.add('is-new');
+    return node;
+  }
+
+  function playPill() {
+    pill('a', 'ready', 'Play', icon('i-play')).setAttribute('href', _watchHref);
+  }
+
+  function getPill(words, sign) {
+    var button = pill('button', 'get', words, sign);
+    button.setAttribute('data-dl', '');
+    return button;
+  }
+
+  function progressPill(told) {
+    var node = pill('div', told.state, told.text, null, told.live);
+    node.querySelector('.share-pill__fill').style.transform = 'scaleX(' + (told.pct || 0) / 100 + ')';
+  }
+
+  function noPill() { flow.textContent = ''; }
+
+  /* The sentence under the button: *lead* in bold, the words, then what *more* adds. */
+  function sentence(lead, words, more) {
+    var key = JSON.stringify([lead, words, !!more]);
+    if (key === _lineKey) return;
+    _lineKey = key;
+    line.textContent = '';
+    line.className = 'share-say';
+    line.removeAttribute('role');
+    line.removeAttribute('tabindex');
+    if (lead) line.appendChild(el('b', '', lead + ' '));
+    if (words) line.appendChild(document.createTextNode(words));
+    if (more) more(line);
+  }
+
+  /* A status as downloads/say.js takes a title. */
+  function titleOf(data) {
+    return {
+      kind: data.kind === 'show' || (!data.kind && _service === 'sonarr') ? 'show' : 'film',
+      state: data.state, percent: data.progress, minutes: data.minutes_left, season: data.season,
+      episode: data.episode, ready: data.ready, of: data.of, episodes: data.episodes || [],
+      day: data.day, arriving: data.arriving, setup: data.setup, stuck: data.stuck, told: data.told, can: [],
+      looking: (data.state === 'searching' || data.state === 'stuck') && data.looking !== false
+    };
+  }
+
+  function isThere(title) { return title.state === 'ready' && !title.arriving; }
+
+  /* *part*: the button plays, and not all of the show is here. */
+  function wordsOf(title, note, part) {
+    if (isThere(title)) return note ? note + '.' : 'It’s here.';
+    if (title.setup && SEARCHED[title.state]) return title.setup;
+    var words;
+    if (title.state === 'needs_attention') words = D.say(title, null).sub + ' ' + D.facts(title, null);
+    else if (title.state === 'paused') words = 'It’s paused for now.';
+    else if ((SEARCHED[title.state] && !title.looking) || title.state === 'coming' || title.state === 'almost_ready') words = D.facts(title, null);
+    else words = part || D.episodes(title) ? '' : CLOSE;
+    if (part) return ['Some episodes can be watched now.', words || 'The rest follow.', _keptOut].filter(Boolean).join(' ');
+    return [words, _notifyByEmail ? MAIL : '', _keptOut].filter(Boolean).join(' ');
+  }
+
+  /* The numbers are not buttons: the link's holder may not be signed in. */
+  function drawEpisodes(title) {
+    var found = D.episodes(title);
+    var key = found ? JSON.stringify([found, title.percent]) : '';
+    if (key === _episodesKey) return;
+    _episodesKey = key;
+    episodes.textContent = '';
+    if (!found) return;
+    var SAID = { ready: 'ready', moving: 'downloading', waits: 'waiting' };
+    if (found.list.length) {
+      var list = el('div', 'share-eps__list', found.list.map(function (e) {
+        var node = el('span', 'share-ep is-' + e.state, [
+          el('span', 'sr-only', e.name + ', ' + SAID[e.state]),
+          el('span', '', String(e.n), { 'aria-hidden': 'true' })
+        ], { title: e.name });
+        if (e.state === 'moving' && typeof title.percent === 'number') node.style.setProperty('--done', Math.round(title.percent / 4) * 4 + '%');
+        return node;
+      }), { role: 'group', 'aria-label': 'Episodes' });
+      episodes.appendChild(list);
+    }
+    if (found.note) episodes.appendChild(el('p', 'share-say', found.note));
+  }
+
+  function draw(data) {
+    var title = titleOf(data);
+    var told = D.pill(title, null);
+    glide(function () {
+      if (told.state === 'ready') playPill();
+      else progressPill(told);
+      var part = told.state === 'ready' && !isThere(title);
+      sentence(_already && !isThere(title) ? 'This was already on its way.' : '', wordsOf(title, data.ready_note, part));
+      drawEpisodes(title);
+    });
+    var done = data.progress || 0;
+    colour(title.state === 'downloading' ? 0.25 + 0.0065 * done : isThere(title) ? 1 : title.state === 'almost_ready' ? 0.92 : 0.25);
+    announce(isThere(title) ? 'Ready to watch' : title.state === 'downloading' ? 'Downloading' : told.text);
+  }
+
+  function press(button) {
+    /* Not the disabled attribute: that would drop the keyboard's focus. */
+    if (button.getAttribute('aria-disabled') === 'true') return;
+    var spin = el('span', 'btn-spinner', null, { 'aria-hidden': 'true' });
+    getPill('Asking…', spin).setAttribute('aria-disabled', 'true');
+    sentence('', '');
+    /* Safari gives a clicked button no focus, and what comes next goes by where it is. Without
+       scrolling: the picture's box would move under the words. */
+    button.focus({ preventScroll: true });
+
+    window.MM.api.post('/download/' + _token).then(function (data) {
+      if (data.setup) { noted(data.setup); return; }
+      _service = data.service;
+      _tmdbId = data.tmdb_id;
+      follow(data.poll_token, false, _notifyByEmail, data.kept_out);
+    }, showRefusal);
+  }
+
+  function follow(pollToken, already, notify, keptOut) {
     if (pollToken) {
       _pollToken = pollToken;
       /* A fresh token means polling can authenticate again. */
       _pollStopped = false;
     }
-    var node = part('on-its-way');
-    node.querySelector('[data-already]').hidden = !already;
-    /* Not there on the page of a link with no email. */
-    var mail = node.querySelector('[data-mail]');
-    if (mail) mail.hidden = !notify;
-    show(node);
+    _already = already;
+    _notifyByEmail = notify;
+    _keptOut = keptOut || '';
     draw({ state: 'searching' });
 
     /* A 401 already stopped polling and told the visitor to reload. */
@@ -129,13 +243,23 @@
     }
   }
 
+  /* Asked for, but nothing is searched for until setup is done. */
+  function noted(setup) {
+    var told = D.pill({ kind: 'film', state: 'searching', setup: setup, can: [] }, null);
+    glide(function () {
+      progressPill(told);
+      sentence('Asked for.', setup);
+    });
+    announce('Asked for. ' + setup);
+  }
+
   /* Polling uses setInterval internally; _startPolling / _stopPolling manage the
      timer and the visibilitychange pause so the tab doesn't hammer the
      server while hidden. */
   function _startPolling() {
     if (!_pollToken) return;
     if (_pollInterval !== null) { clearInterval(_pollInterval); }
-    _pollInterval = setInterval(MM.api.poll(pollStatus), 4000);
+    _pollInterval = setInterval(window.MM.api.poll(pollStatus), 4000);
   }
 
   function _stopPolling() {
@@ -161,33 +285,32 @@
     var poll = ++_pollsSent;
     /* One that a newer answer has overtaken, or that comes once the title is ready. */
     function late() { return poll < _pollDrawn || _downloadState === 'ready'; }
-    MM.api.get(url)
-      .then(function(data) {
+    window.MM.api.get(url)
+      .then(function (data) {
         if (late()) return;
         try { sessionStorage.removeItem(RELOADED_KEY); } catch (e) { /* storage blocked */ }
         /* The server hands out a replacement before the current poll token expires. */
         if (data.poll_token) _pollToken = data.poll_token;
         /* The service did not answer: what is drawn is the last it said. */
-        if (data.state === 'unknown') return;
-        reconnected();
+        if (!data.state || data.state === 'unknown') return;
+        _pollFailures = 0;
+        _lastAt = Date.now();
         _pollDrawn = poll;
         if (data.state === 'stopped') {
           _pollStopped = true;
           _stopPolling();
-          fail('refused', 'The download was stopped.', 'Ask whoever sent you this link.');
+          fail(false, 'The download was stopped.', 'Ask whoever sent you this link.');
           return;
         }
         draw(data);
-
-        if (data.state === 'ready') {
+        if (data.state === 'ready' && !data.arriving) {
           _downloadState = 'ready';
           _stopPolling();
-          setTimeout(function() { showReady(data.ready_note); }, DONE_AFTER_MS);
         }
       })
-      .catch(function(err) {
+      .catch(function (err) {
         if (late()) return;
-        if (err instanceof MM.api.APIError && err.status === 401) {
+        if (err instanceof window.MM.api.APIError && err.status === 401) {
           /* The poll token ran out while the tab sat hidden: a reload brings a fresh one. */
           if (reloadOnce()) return;
           _pollStopped = true;
@@ -195,29 +318,10 @@
           showReloadNotice();
         } else if (++_pollFailures === RECONNECT_AFTER) {
           /* Other failures are transient and the next tick retries; say so when they persist. */
-          act.querySelector('[data-say]').hidden = true;
-          var stuck = act.querySelector('[data-stuck]');
-          stuck.hidden = false;
-          MM.dom.setText(stuck, 'Reconnecting…');
+          var out = D.outage('unreached', false, _lastAt);
+          sentence('', out.title + '. ' + out.line);
         }
       });
-  }
-
-  function showReady(note) {
-    var node = part('ready');
-    if (note) {
-      var line = node.querySelector('.share-done span');
-      line.textContent = note + '. ' + line.textContent;
-    }
-    show(node, true);
-  }
-
-  function reconnected() {
-    var was = _pollFailures >= RECONNECT_AFTER;
-    _pollFailures = 0;
-    if (!was) return;
-    act.querySelector('[data-say]').hidden = false;
-    act.querySelector('[data-stuck]').hidden = true;
   }
 
   /* True when the page is reloading; false when it already did once for this. */
@@ -230,141 +334,77 @@
     return true;
   }
 
-  function draw(data) {
-    var steps = act.querySelector('.share-steps');
-    if (!steps) return;
-    var at = STEP_OF[data.state] || 1;
-    Array.prototype.forEach.call(steps.children, function(li, i) {
-      li.classList.toggle('is-done', i < at);
-      li.classList.toggle('is-now', i === at);
-      if (i === at) li.setAttribute('aria-current', 'step');
-      else li.removeAttribute('aria-current');
-    });
-    steps.classList.toggle('is-all', data.state === 'ready');
-    var held = data.state === 'needs_attention';
-    steps.classList.toggle('is-held', held);
-    var stuck = act.querySelector('[data-stuck]');
-    if (!_pollStopped) {
-      act.querySelector('[data-say]').hidden = held;
-      stuck.hidden = !held;
-      if (held) {
-        MM.dom.setText(stuck, data.held_for_room
-          ? 'There’s no room on the disk for it. It’s added by itself once there is room.'
-          : 'It won’t finish until an admin sorts it out.');
-      }
-    }
-    var second = data.state === 'queued' ? 'Queued' : data.state === 'paused' ? 'Paused' : 'Looking for a copy';
-    MM.dom.setText(steps.children[1].querySelector('span'), second);
-    var third = data.state === 'almost_ready' ? (data.state_label || 'Almost ready')
-      : data.state === 'needs_attention' ? 'Needs attention' : 'Downloading';
-    MM.dom.setText(steps.children[2].querySelector('span'), third);
-
-    var done = data.progress || 0;
-    var running = data.state === 'downloading';
-    act.querySelector('[data-fold]').classList.toggle('is-shut', !running);
-    /* One that shuts keeps its last figures while it does. */
-    if (running) {
-      act.querySelector('progress').value = done;
-      MM.dom.setText(act.querySelector('[data-done]'), done + '%');
-      MM.dom.setText(act.querySelector('[data-eta]'), data.eta || '');
-    }
-    drawEpisodes(data);
-
-    colour(running ? 0.25 + 0.0065 * done : data.state === 'ready' ? 1 : data.state === 'almost_ready' ? 0.92 : 0.25);
-    say({ 1: second, 2: third, 4: 'Ready to watch' }[at]);
-  }
-
-  /* The words stand at the hero's foot: while the list is open they keep their place, and the
-     hero grows under them. */
-  function hold() {
-    var from = hero.getBoundingClientRect().top + hero.clientTop;
-    hero.style.paddingTop = act.closest('.watch-banner__body').getBoundingClientRect().top - from + 'px';
-    hero.style.alignItems = 'flex-start';
-  }
-
-  function letGo() { hero.style.paddingTop = hero.style.alignItems = ''; }
-
-  function toggleEpisodes(box) {
-    var list = box.querySelector('[data-v="ep-list"]');
-    if (box.hasAttribute('open')) {
-      if (box.classList.contains('is-shutting')) return;
-      box.classList.add('is-shutting');
-      ease(list, list.offsetHeight, 0, function () {
-        box.classList.remove('is-shutting');
-        box.removeAttribute('open');
-        letGo();
-      });
-      return;
-    }
-    hold();
-    box.setAttribute('open', '');
-    ease(list, 0, list.offsetHeight);
-  }
-
-  /* Open, the list stays as the person left it while episodes come and go. */
-  function drawEpisodes(data) {
-    var box = act.querySelector('.share-eps');
-    var there = !!(data.episodes && data.episodes.length);
-    if (there) MM.downloads.buildDom.syncEpisodes(box, data);
-    else if (!box.hidden && box.contains(document.activeElement)) act.querySelector('.share-steps').focus({ preventScroll: true });
-    box.hidden = !there;
-    if (!there) letGo();
-  }
-
   /* Polling can no longer authenticate: keep the last progress on screen and
-     tell the visitor to reload, rather than leaving a bar that silently stops. */
+     tell the visitor to reload, rather than leaving a fill that silently stops. */
   function showReloadNotice() {
-    var notice = act.querySelector('[data-stopped]');
-    if (!notice) return;
-    notice.hidden = false;
-    act.querySelector('[data-say]').hidden = true;
-    act.querySelector('[data-stuck]').hidden = true;
-    say('Updates have stopped. Reload the page to see where it is now.');
+    var node = flow.firstElementChild;
+    if (node) node.classList.remove('is-live');
+    sentence('', 'Updates have stopped. ', function (to) {
+      to.appendChild(el('a', 'share-link', 'Reload the page', { href: '' }));
+      to.appendChild(document.createTextNode(' to see where it is now.'));
+    });
+    announce('Updates have stopped. Reload the page to see where it is now.');
   }
 
-  function fail(name, what, why) {
-    var node = part(name);
-    if (what) node.querySelector('[data-what]').textContent = what;
-    node.querySelector('[data-why]').textContent = why;
-    show(node);
+  /* The request did not go through: the button offers what can be done, and why it did not is under it. */
+  function fail(retry, what, why) {
+    glide(function () {
+      var node = retry ? getPill('Try again', icon('i-rotate-right'))
+        : pill('a', 'again', 'Reload this page', icon('i-rotate-right'));
+      if (!retry) node.setAttribute('href', '');
+      node.setAttribute('aria-describedby', 'dl-say');
+      _lineKey = '';
+      sentence('', '', function (to) {
+        to.classList.add('share-say--bad');
+        to.setAttribute('role', 'alert');
+        to.appendChild(icon('i-circle-exclamation'));
+        to.appendChild(el('b', '', what || 'Couldn’t start the download.'));
+        if (why) to.appendChild(document.createTextNode(' ' + why));
+      });
+      _episodesKey = '';
+      episodes.textContent = '';
+    });
   }
 
-  /* The request did not go through: say why where the button is. */
   function showRefusal(err) {
     var told = err.data || {};
     var status = err.status || 0;
-    if (told.setup) { fail(told.poll_token ? 'noted' : 'refused', '', told.setup); return; }
+    if (told.setup) {
+      if (told.poll_token) noted(told.setup);
+      else fail(false, '', told.setup);
+      return;
+    }
+    /* A reason of the person's own, which names no service. */
+    if (told.why) { fail(false, '', told.why); return; }
     if (status === 409 && told.poll_token) {
-      if (told.download_state === 'queued') showOnItsWay(told.poll_token, true, told.notify_by_email === true);
-      else show(part(told.download_state === 'in_library' ? 'in-library' : 'tracked'));
+      if (told.download_state === 'queued') follow(told.poll_token, true, told.notify_by_email === true, told.kept_out);
+      else if (told.download_state === 'in_library') {
+        playPill();
+        sentence('', ['Already in the library.', told.kept_out].filter(Boolean).join(' '));
+      } else {
+        var focused = flow.contains(document.activeElement);
+        noPill();
+        sentence('', ['Already on the list. There is nothing to download for it right now.', told.kept_out].filter(Boolean).join(' '));
+        line.setAttribute('tabindex', '-1');
+        if (focused) line.focus({ preventScroll: true });
+      }
       return;
     }
     if (status === 409) {
-      fail('refused', 'This link has been used already.', 'Reload the page to see where the download is.');
+      fail(false, 'This link has been used already.', 'Reload the page to see where the download is.');
       return;
     }
     /* The server's own words are an admin's: they name the services behind it. */
     if (status && status !== 429 && status < 500) {
-      fail('refused', '', status === 410 ? 'This link does not work any more.' : 'Ask whoever sent you this link.');
+      fail(false, '', status === 410 ? 'This link does not work any more.' : 'Ask whoever sent you this link.');
       return;
     }
-    fail('try-again', '', status ? 'Try again in a moment.' : MM.api.messageOf(err, 'Try again in a moment.'));
+    fail(true, '', status ? 'Try again in a moment.' : window.MM.api.messageOf(err, 'Try again in a moment.'));
   }
 
-  act.addEventListener('click', function(e) {
-    var btn = e.target.closest('[data-dl]');
-    if (btn) triggerDownload(btn);
-    var summary = e.target.closest('.share-eps summary');
-    if (summary) {
-      e.preventDefault();
-      toggleEpisodes(summary.parentNode);
-    }
-  });
-  /* A phone's address bar comes and goes without a turn of the screen. */
-  var width = window.innerWidth;
-  window.addEventListener('resize', function() {
-    if (window.innerWidth !== width) letGo();
-    width = window.innerWidth;
+  act.addEventListener('click', function (e) {
+    var button = e.target.closest('[data-dl]');
+    if (button) press(button);
   });
 
   if (_downloadState === 'queued' && _tmdbId) {

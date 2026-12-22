@@ -43,10 +43,11 @@ def _let_go(page: Any, held: list[Any]) -> None:
 
 
 @pytest.mark.parametrize("watch_state", ["home"], indirect=True)
+@pytest.mark.parametrize("width", [390, 768, 1440])
 def test_the_storage_meter_keeps_its_width_as_its_figure_comes(
-    browser: Any, watch_state: WatchApp
+    browser: Any, watch_state: WatchApp, width: int
 ) -> None:
-    page, held = _held(browser, watch_state, 1440, "**/api/dashboard/stats")
+    page, held = _held(browser, watch_state, width, "**/api/dashboard/stats")
     try:
         before = page.evaluate(_METER)
         _let_go(page, held)
@@ -62,8 +63,6 @@ def test_the_storage_meter_keeps_its_width_as_its_figure_comes(
 def test_the_rows_under_the_asked_row_stay_put_as_it_comes(
     browser: Any, watch_state: WatchApp, width: int
 ) -> None:
-    # Loaded once, so the page knows that something is on its way.
-    watch_state.get("/api/watch/asked", who="amy")
     page, held = _held(browser, watch_state, width, "**/api/watch/asked")
     try:
         before = page.evaluate(_UNDER)

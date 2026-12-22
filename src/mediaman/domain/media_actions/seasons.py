@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from collections.abc import Sequence
-from dataclasses import dataclass, field
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from mediaman.domain.auth.password_hash import get_user_role
+from mediaman.domain.downloads import requested
 from mediaman.domain.engine.api import (
     Engine,
     EngineUnavailable,
@@ -70,10 +71,77 @@ class SeasonAnswer:
     status: int
     message: str
     extra: dict[str, object] = field(default_factory=dict)
+    #: The seasons this request switched on: not wanted before, or evicted.
+    started: frozenset[int] = frozenset()
 
 
 def no_season() -> SeasonAnswer:
     return SeasonAnswer(False, 400, "Pick at least one season.")
+
+
+@dataclass(frozen=True)
+class WholeShow:
+    """What asking for all of a show the engine tracks did."""
+
+    #: Something was asked of the engine that was not wanted or here before.
+    added: bool
+    #: What stayed out and why, "" when none did, and what to answer with where that is all.
+    kept_out: str
+    status: int
+    #: An admin brought back deleted seasons, and nothing stayed out.
+    restored: bool
+    #: What this ask is what made wanted, as ``requested.record`` takes it: seasons, and those
+    #: to come where it is what has the show followed.
+    started: frozenset[int] = frozenset()
+
+
+def want_whole_show(
+    conn: sqlite3.Connection, engine: Engine, tracked: Title, *, actor: str
+) -> WholeShow:
+    """Want every season but Specials of a show the engine tracks, and those to come, for a
+    person who asks for all of it.
+
+    The rules are a season's: one about to be deleted stays out, one an admin deleted comes back
+    for an admin alone, one evicted for room for anyone. Raises as ``add_to_engine_show``."""
+    key = tracked.key
+    found = engine.states([key]).get(key)
+    if found is None:
+        raise UnknownTitle(f"the engine does not track {key}")
+    seasons = {s.number: s for s in found.seasons if s.number != 0}
+    show = show_ids(conn, key.tmdb_id, tracked.tvdb_id, tracked)
+    is_admin = get_user_role(conn, actor) == "admin"
+    refused = season_refusals(conn, show, set(seasons))
+    out: dict[int, Result] = {
+        number: why
+        for number, why in refused.items()
+        if not (why == "removed" and is_admin) and not watch_catalog.season_held(seasons[number])
+    }
+    asked = {n: s for n, s in seasons.items() if n not in out}
+    # A show with no season read yet is wanted whole, as its seasons are read.
+    added = not seasons or any(
+        not (watch_catalog.season_held(s) or (s.wanted and not s.stopped)) for s in asked.values()
+    )
+    evicted = frozenset(n for n, s in asked.items() if s.evicted)
+    started = frozenset(
+        n
+        for n, s in asked.items()
+        if (s.evicted or not s.wanted) and not watch_catalog.season_held(s)
+    )
+    # Season by season, so that what stays out is never wanted; where all of it does, the
+    # later seasons are not followed either.
+    if asked or not seasons:
+        taken = engine.add_title(key, frozenset(asked) - evicted, follow=True)
+        if taken.began_following:
+            started = requested.whole_but(n for n in seasons if n not in started)
+    if evicted:
+        engine.set_wanted(key, True, evicted)
+    return WholeShow(
+        added,
+        " ".join(_sentences(out)),
+        next((status for result, status in _REFUSED if result in out.values()), 200),
+        restored=is_admin and not out and "removed" in refused.values(),
+        started=started,
+    )
 
 
 def add_to_engine_show(
@@ -101,6 +169,7 @@ def add_to_engine_show(
     show = show_ids(conn, key.tmdb_id, tracked.tvdb_id, tracked)
     is_admin = get_user_role(conn, actor) == "admin"
     results: dict[int, Result] = {}
+    started: set[int] = set()
     answering = recording = True
     for number in sorted(set(numbers)):
         if not recording:
@@ -112,6 +181,9 @@ def add_to_engine_show(
         was_removed = season_refusals(conn, show, {number}).get(number) == "removed"
         if result is None and answering:
             result, answering = _want_season(engine, key, seasons[number], stopped)
+            # A wanted season's stopped episodes are not the season: the rest was wanted before.
+            if result == "asked" and (seasons[number].evicted or not seasons[number].wanted):
+                started.add(number)
         result = result or "failed"
         if result in ("asked", "already_asked"):
             try:
@@ -134,8 +206,10 @@ def add_to_engine_show(
                 elif result == "asked":
                     engine.set_wanted(key, False, frozenset({number}))
                 result = refusal
+                started.discard(number)
         results[number] = result
-    return _answer(title, results)
+    answer = _answer(title, results, {n: s.held for n, s in seasons.items()})
+    return replace(answer, started=frozenset(started))
 
 
 def _stopped_episodes(engine: Engine, key: TitleKey, season: SeasonState) -> frozenset[EpisodeRef]:
@@ -240,19 +314,35 @@ def _names(numbers: Sequence[int]) -> str:
     return "seasons " + ", ".join(str(n) for n in numbers[:-1]) + f" and {numbers[-1]}"
 
 
-def _answer(title: str, results: dict[int, Result]) -> SeasonAnswer:
+def _sentences(results: dict[int, Result]) -> list[str]:
+    said = []
+    for result, one, more in _SAID:
+        if numbers := [n for n, r in results.items() if r == result]:
+            names = _names(numbers)
+            verb = one if len(numbers) == 1 else more
+            said.append(f"{names[0].upper()}{names[1:]} {verb}.")
+    return said
+
+
+def _answer(
+    title: str, results: dict[int, Result], held: Mapping[int, int] | None = None
+) -> SeasonAnswer:
+    """*held* counts, by season, the episodes that wait for a check."""
     found = set(results.values())
     said = []
     if "asked" in found:
         added = [n for n, result in results.items() if result == "asked"]
         names, verb = _names(added), "is" if len(added) == 1 else "are"
         said.append(f"{names[0].upper()}{names[1:]} of '{title}' {verb} asked for.")
-    for result, one, more in _SAID:
-        if numbers := [n for n, r in results.items() if r == result]:
-            names = _names(numbers)
-            verb = one if len(numbers) == 1 else more
-            said.append(f"{names[0].upper()}{names[1:]} {verb}.")
-    message = " ".join(said)
+    waiting = {n: (held or {}).get(n, 0) for n, result in results.items() if result == "held"}
+    said += [
+        f"Season {n} is here, but {watch_catalog.waiting_note(count)}."
+        for n, count in waiting.items()
+        if count
+    ]
+    message = " ".join(
+        [*said, *_sentences({n: r for n, r in results.items() if not waiting.get(n)})]
+    )
     told: dict[str, object] = {
         "seasons": [{"number": n, "result": result} for n, result in results.items()]
     }

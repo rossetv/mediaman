@@ -189,21 +189,18 @@ def test_one_button_at_every_width_names_the_person_and_opens_the_menu():
     assert re.search(rf'id="{controlled}" role="menu"', html)
 
 
-def test_the_download_chip_is_an_icon_named_by_its_label_that_opens_a_named_list():
-    html = _render("viewer")
+@pytest.mark.parametrize("role", ["admin", "viewer"])
+def test_the_download_chip_is_always_there_named_by_its_label(role):
+    html = _render(role)
 
     chip = re.search(r'<button[^>]*class="dl-chip"[^>]*>(.*?)</button>', html, re.S)
-    # out of the tab order until nav.js shows it for one of the person's own downloads
-    assert 'tabindex="-1"' in chip.group(0)
-    assert 'aria-haspopup="dialog"' in chip.group(0)
-    # no words on it while something downloads or is looked for: only the ready moment's
-    assert re.sub(r"<[^>]+>", "", chip.group(1)).split() == ["Ready:Play"]
-    controlled = re.search(r'aria-controls="([^"]+)"', chip.group(0)).group(1)
-    pop = re.search(rf'<div class="dl-pop" id="{controlled}"[^>]*>', html).group(0)
-    assert 'role="dialog"' in pop and "inert" in pop
-    title = re.search(r'<(\w+) class="dl-pop__title" id="dl-pop-title">Your downloads<', html)
-    # The panel is named by it, but it is no heading: it would come before the page's own h1.
-    assert title and not re.fullmatch(r"h[1-6]", title.group(1))
+    opening = chip.group(0).split(">")[0]
+    # A viewer's too is in the tab order from the start: it never comes and goes.
+    assert "tabindex" not in opening
+    assert 'aria-haspopup="dialog"' in opening and 'aria-label="Downloads"' in opening
+    assert ("data-admin" in opening) is (role == "admin")
+    # Its mark's "!" is its only text; the words beside it are the script's.
+    assert re.sub(r"<[^>]+>", "", chip.group(1)).split() == ["!"]
     assert "profile-ring" not in html and "profile-count" not in html
 
 

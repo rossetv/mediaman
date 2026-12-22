@@ -1547,6 +1547,17 @@ const scenarios = {
     return { opened: await run({ state: 'needs_attention', pct: null }), polled: await run({ state: 'downloading', pct: 100 }) };
   },
 
+  async downloadJoined() {
+    const film = Object.assign({}, MOVIE_DL, { download: Object.assign({}, MOVIE_DL.download, { mail: 'on' }) });
+    const p = load({ routes: { '/api/watch/title/tmdb-movie-77': film },
+      posted: { '/api/search/download': { ok: true, joined: true, message: 'Meridian is already on its way.' } } });
+    p.run();
+    await openCard(p, 'tmdb-movie-77');
+    click(p.doc, p.q('[data-ttl-act="primary"]'));
+    await settle();
+    return p.toasts.map((t) => t.message);
+  },
+
   async downloadMovie() {
     let status = { state: 'downloading', progress: 42, size_done: '3.1 GB', size_total: '7.4 GB', eta: '6 min left' };
     const p = load({ routes: {
@@ -1742,9 +1753,9 @@ const scenarios = {
       '/api/watch/title/tmdb-tv-90': queued(TV_DL, 'tmdb-tv-90'),
       '/api/watch/title/tmdb-movie-78': queued(MOVIE_DL, 'tmdb-movie-78'),
       // asked of the title alone, whoever's download it is
-      '/api/downloads?soon=tmdb-movie-77': { soon: true, upcoming: [] },
-      '/api/downloads?soon=tmdb-tv-90': { soon: true, upcoming: [] },
-      '/api/downloads?soon=tmdb-movie-78': { soon: false, upcoming: [] },
+      '/api/downloads?soon=tmdb-movie-77': { soon: true },
+      '/api/downloads?soon=tmdb-tv-90': { soon: true },
+      '/api/downloads?soon=tmdb-movie-78': { soon: false },
     } });
     p.ctx.MM.downloading = { label, last: () => ({ items: [] }), subscribe() {} };
     p.run();
