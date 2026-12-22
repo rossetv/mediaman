@@ -1,4 +1,4 @@
-"""The Plex servers a plex.tv sign-in owns, and the first of their addresses that answers.
+"""The Plex servers a plex.tv sign-in owns, and which of a server's addresses answers.
 
 The token a server is reached with is its ``accessToken`` from plex.tv. For a server the account
 owns that is the sign-in's own token, so the sign-in is never signed out: that would revoke the
@@ -99,17 +99,7 @@ def owned_servers(resources: list[object]) -> list[Server]:
     return servers
 
 
-def first_answering(
-    servers: list[Server], answers: Callable[[str, str], bool]
-) -> tuple[Server, str] | None:
-    """The first server and address where ``answers(uri, token)`` is true, trying servers in
-    order and each one's addresses in order, at most ``MAX_TRIES`` in all."""
-    tries = 0
-    for server in servers:
-        for uri in server.uris:
-            if tries >= MAX_TRIES:
-                return None
-            tries += 1
-            if answers(uri, server.token):
-                return server, uri
-    return None
+def answering_address(server: Server, answers: Callable[[str, str], bool]) -> str | None:
+    """The first of *server*'s addresses where ``answers(uri, token)`` is true, trying at most
+    ``MAX_TRIES`` of them."""
+    return next((uri for uri in server.uris[:MAX_TRIES] if answers(uri, server.token)), None)
