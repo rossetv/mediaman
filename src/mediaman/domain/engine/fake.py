@@ -23,10 +23,12 @@ from mediaman.domain.engine.api import (
     Added,
     AddOutcome,
     AlreadyImporting,
+    BlockedRelease,
     CalendarEntry,
     Engine,
     EngineUnavailable,
     EpisodeRef,
+    EpisodeState,
     Event,
     EventKind,
     Evicted,
@@ -44,6 +46,7 @@ from mediaman.domain.engine.api import (
     ReleaseGone,
     SeasonState,
     Title,
+    TitleIds,
     TitleKey,
     TitleState,
     TitleStatus,
@@ -95,6 +98,9 @@ class _Tracked:
     root: str
     wanted: set[Unit] = field(default_factory=set)
     evicted: set[Unit] = field(default_factory=set)
+    #: Episodes of wanted seasons that are not wanted themselves; wanting or evicting their
+    #: season as a whole clears them.
+    unwanted: set[EpisodeRef] = field(default_factory=set)
     files: dict[Slot, MediaFile] = field(default_factory=dict)
     #: The (indexer id, guid) of the release each file came from.
     sources: dict[Slot, tuple[int, str]] = field(default_factory=dict)
@@ -128,7 +134,11 @@ class FakeEngine:
         self._catalog: dict[TitleKey, _Meta] = {}
         self._titles: dict[TitleKey, _Tracked] = {}
         self._offers: list[Release] = []
-        self._blocklist: set[tuple[TitleKey, int, str]] = set()
+        #: By id: each entry, with the (indexer id, guid) it refuses.
+        self._blocklist: dict[int, tuple[BlockedRelease, int, str]] = {}
+        self._ids = itertools.count(1)
+        #: Row ids as ``ids_of`` gives them, made the first time each is asked for.
+        self._row_ids: dict[tuple[str, object], int] = {}
         self._grabs: dict[str, _Grab] = {}
         self._events: list[Event] = []
         self._next_seq = itertools.count(1)
@@ -234,7 +244,7 @@ class FakeEngine:
         """The download failed for the release's fault."""
         grab = self._grabs.pop(ref)
         key = grab.release.key
-        self._blocklist.add((key, grab.release.indexer_id, grab.release.guid))
+        self._block_release(grab.release, reason)
         gave_up = False
         units = {_unit(s) for s in grab.slots}
         for unit in set() if grab.replace_existing else units:
@@ -253,6 +263,10 @@ class FakeEngine:
             self._emit(EventKind.GAVE_UP, grab, reason=reason)
         for release in picks:
             self._start(release, replace_existing=False)
+
+    def block(self, key: TitleKey, release_name: str, reason: str = "") -> int:
+        """A release refused for the title, as if a download of it had failed; its id."""
+        return self._add_block(key, release_name, -1, release_name, "", reason)
 
     def set_trouble(self, problem: str | None) -> None:
         """No indexer or download client answers while *problem* is set."""
@@ -289,6 +303,7 @@ class FakeEngine:
         else:
             outcome = AddOutcome.ALREADY_TRACKED
         tracked.wanted |= units - tracked.evicted
+        self._clear_unwanted(tracked, units - tracked.evicted)
         if seasons is None and not tracked.evict_new:
             tracked.follow = True
         self._ask(key)
@@ -307,12 +322,14 @@ class FakeEngine:
                 tracked.evict_new = False
             tracked.evicted -= units
             tracked.wanted |= units
+            self._clear_unwanted(tracked, units)
             for unit in units:
                 self._failures.pop((key, unit), None)
                 tracked.searches.pop(unit, None)
             self._ask(key)
         else:
             tracked.wanted -= units
+            self._clear_unwanted(tracked, units)
             self._stop(key, units, "no longer wanted")
 
     def states(self, keys: Iterable[TitleKey]) -> Mapping[TitleKey, TitleState]:
@@ -411,7 +428,7 @@ class FakeEngine:
                     entries.append(CalendarEntry(key, name, day))
                 continue
             for episode, day in meta.episodes.items():
-                if day and start <= day <= end and episode.season in tracked.wanted:
+                if day and start <= day <= end and self._wants(tracked, episode):
                     entries.append(CalendarEntry(key, name, day, episode))
         entries.sort(key=lambda e: (e.date, e.title, e.episode or EpisodeRef(0, 0)))
         return tuple(entries)
@@ -490,7 +507,7 @@ class FakeEngine:
         grab = self._stoppable(ref)
         del self._grabs[ref]
         key = grab.release.key
-        self._blocklist.add((key, grab.release.indexer_id, grab.release.guid))
+        self._block_release(grab.release, "tried another release")
         self._emit(EventKind.CANCELLED, grab, reason="tried again with another release")
         if grab.replace_existing:
             started = [self._start(r, replace_existing=True) for r in self._replacements(grab)]
@@ -524,6 +541,7 @@ class FakeEngine:
             tracked.sources.pop(slot, None)
         tracked.evicted |= units
         tracked.wanted -= units
+        self._clear_unwanted(tracked, units)
         if season is None and key.kind == "tv":
             tracked.evict_new, tracked.follow = True, False
         self._stop(key, units, "evicted")
@@ -559,7 +577,119 @@ class FakeEngine:
             for r in self._offers_for(key)
         )
 
+    def episodes(self, key: TitleKey, season: int | None = None) -> tuple[EpisodeState, ...]:
+        if key.kind == "movie":
+            raise ValueError("a movie has no episodes")
+        tracked = self._tracked(key)
+        units = self._units(key, None if season is None else frozenset({season}), specials=True)
+        meta = self._catalog[key]
+        found = []
+        for episode in sorted(meta.episodes):
+            if episode.season not in units:
+                continue
+            file = tracked.files.get(episode)
+            found.append(
+                EpisodeState(
+                    episode=episode,
+                    title=meta.titles.get(episode, ""),
+                    air_date=meta.episodes[episode],
+                    wanted=self._wants(tracked, episode),
+                    evicted=episode.season in tracked.evicted,
+                    has_file=file is not None,
+                    quality="" if file is None else file.quality,
+                )
+            )
+        return tuple(found)
+
+    def set_episodes_wanted(
+        self, key: TitleKey, episodes: frozenset[EpisodeRef], wanted: bool
+    ) -> None:
+        if key.kind == "movie":
+            raise ValueError("a movie has no episodes")
+        tracked = self._tracked(key)
+        known = self._catalog[key].episodes
+        if missing := episodes - set(known):
+            raise ValueError(f"no episode {sorted(missing)} of {key}")
+        if not episodes:
+            return
+        seasons = {e.season for e in episodes}
+        if not wanted:
+            tracked.unwanted |= episodes
+            for ref, grab in list(self._grabs.items()):
+                if grab.release.key != key or grab.status is QueueStatus.IMPORTING:
+                    continue
+                if set(grab.slots) & episodes and all(
+                    not self._wants(tracked, s) for s in grab.slots if s is not None
+                ):
+                    del self._grabs[ref]
+                    self._emit(EventKind.CANCELLED, grab, reason="no longer wanted")
+            return
+        if seasons & tracked.evicted:
+            raise Evicted(f"a season of {tracked.title.name} asked for is evicted")
+        for season in seasons - tracked.wanted:
+            tracked.wanted.add(season)
+            tracked.unwanted |= {e for e in known if e.season == season}
+        tracked.unwanted -= episodes
+        self._ask(key)
+
+    def blocklist(self, key: TitleKey) -> tuple[BlockedRelease, ...]:
+        self._tracked(key)
+        entries = [b for b, _, _ in self._blocklist.values() if b.key == key]
+        return tuple(sorted(entries, key=lambda b: (b.blocked_at, b.id), reverse=True))
+
+    def unblock(self, key: TitleKey, ids: frozenset[int] | None = None) -> int:
+        self._tracked(key)
+        gone = [
+            i
+            for i, (b, _, _) in self._blocklist.items()
+            if b.key == key and (ids is None or i in ids)
+        ]
+        for i in gone:
+            del self._blocklist[i]
+        return len(gone)
+
+    def ids_of(self, key: TitleKey) -> TitleIds:
+        tracked = self._tracked(key)
+        episodes = (
+            {e: self._row_id("episode", (key, e)) for e in sorted(self._catalog[key].episodes)}
+            if key.kind == "tv"
+            else {}
+        )
+        files = {f.path: self._row_id("file", f.path) for f in tracked.files.values()}
+        return TitleIds(self._row_id("title", key), episodes, files)
+
     # --- Inside ------------------------------------------------------------
+
+    def _row_id(self, kind: str, of: object) -> int:
+        return self._row_ids.setdefault((kind, of), next(self._ids))
+
+    def _wants(self, tracked: _Tracked, slot: Slot) -> bool:
+        """Whether the movie or episode is wanted: its season, and the episode itself."""
+        return _unit(slot) in tracked.wanted and slot not in tracked.unwanted
+
+    def _clear_unwanted(self, tracked: _Tracked, units: Collection[Unit]) -> None:
+        tracked.unwanted = {e for e in tracked.unwanted if e.season not in units}
+
+    def _block_release(self, release: Release, reason: str) -> None:
+        if self._blocked(release):
+            return
+        self._add_block(
+            release.key, release.name, release.indexer_id, release.guid, release.indexer, reason
+        )
+
+    def _blocked(self, release: Release) -> bool:
+        return any(
+            (b.key, i, g) == (release.key, release.indexer_id, release.guid)
+            for b, i, g in self._blocklist.values()
+        )
+
+    def _add_block(
+        self, key: TitleKey, name: str, indexer_id: int, guid: str, indexer: str, reason: str
+    ) -> int:
+        entry_id = next(self._ids)
+        entry = BlockedRelease(entry_id, key, name, indexer, reason, self._now)
+        self._blocklist[entry_id] = (entry, indexer_id, guid)
+        return entry_id
 
     def _tracked(self, key: TitleKey) -> _Tracked:
         tracked = self._titles.get(key)
@@ -610,7 +740,7 @@ class FakeEngine:
             numbers = {e.season for e in self._catalog[key].episodes}
             seasons = tuple(self._season(key, n) for n in sorted(numbers))
         wanted_aired = [
-            s for s in self._slots(key) if _unit(s) in tracked.wanted and self._aired(key, s)
+            s for s in self._slots(key) if self._wants(tracked, s) and self._aired(key, s)
         ]
         missing = [s for s in wanted_aired if s not in tracked.files]
         if wanted_aired and not missing:
@@ -641,7 +771,7 @@ class FakeEngine:
             episodes=len(episodes),
             aired=len(aired),
             with_file=sum(e in tracked.files for e in episodes),
-            missing=sum(wanted and e not in tracked.files for e in aired),
+            missing=sum(self._wants(tracked, e) and e not in tracked.files for e in aired),
             next_airing=min(upcoming, default=None),
         )
 
@@ -666,7 +796,7 @@ class FakeEngine:
         return [
             s
             for s in self._slots(key)
-            if _unit(s) in tracked.wanted and self._aired(key, s) and s not in tracked.files
+            if self._wants(tracked, s) and self._aired(key, s) and s not in tracked.files
         ]
 
     def _covered(self, key: TitleKey) -> set[Slot]:
@@ -686,7 +816,7 @@ class FakeEngine:
 
     def _rejections(self, release: Release) -> tuple[Rejection, ...]:
         found = []
-        if (release.key, release.indexer_id, release.guid) in self._blocklist:
+        if self._blocked(release):
             found.append(Rejection(RejectionKind.BLOCKLISTED, "a download of it failed before"))
         tracked = self._titles[release.key]
         overrides = tracked.title.overrides

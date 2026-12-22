@@ -152,6 +152,27 @@ class LiveEngine:
     ) -> api.Title | None:
         return reads.title_for(self._conn(), kind, tmdb_id=tmdb_id, tvdb_id=tvdb_id, path=path)
 
+    def episodes(self, key: TitleKey, season: int | None = None) -> tuple[api.EpisodeState, ...]:
+        return reads.episodes(self._conn(), key, season)
+
+    def set_episodes_wanted(
+        self, key: TitleKey, episodes: frozenset[EpisodeRef], wanted: bool
+    ) -> None:
+        actions.set_episodes_wanted(
+            self._conn(),
+            self._parts.mode,
+            key,
+            episodes,
+            wanted,
+            now=self._clock(),
+            press=self._parts.runner.press,
+            client=self._client(),
+            mapper=self._parts.mapper,
+        )
+
+    def ids_of(self, key: TitleKey) -> api.TitleIds:
+        return reads.ids_of(self._conn(), key)
+
     def set_overrides(self, key: TitleKey, overrides: api.Overrides) -> None:
         actions.set_overrides(self._conn(), self._parts.mode, key, overrides)
 
@@ -202,6 +223,8 @@ class LiveEngine:
             problems.append(api.CLIENT_NOT_ANSWERING)
         if paused:
             problems.append(api.CLIENT_PAUSED)
+        if self._parts.mode == "on":
+            problems.extend(_not_rekeyed(conn))
         return api.Health((*problems, *self._parts.runner.problems()))
 
     def _paused(self, client: DownloadClient) -> bool | None:
@@ -334,6 +357,12 @@ class LiveEngine:
 
     def imported_at(self) -> Mapping[str, datetime]:
         return reads.imported_at(self._conn())
+
+    def blocklist(self, key: TitleKey) -> tuple[api.BlockedRelease, ...]:
+        return reads.blocklist(self._conn(), key)
+
+    def unblock(self, key: TitleKey, ids: frozenset[int] | None = None) -> int:
+        return actions.unblock(self._conn(), self._parts.mode, key, ids)
 
     # --- Inside ---------------------------------------------------------------------
 
@@ -589,6 +618,20 @@ def _close_waiting(
             + ("" if seasons is None else f" AND (season_number IN ({_marks(picked)}){whole})"),
             (now.isoformat(), search_state.NOT_WANTED, title.kind, title.title_id, *picked),
         )
+
+
+def _not_rekeyed(conn: sqlite3.Connection) -> list[str]:
+    """Why the rows kept by Sonarr and Radarr ids are not yet moved to the engine, when a
+    start could not move them; empty once they are."""
+    from mediaman.domain.engine.migrate import rekey
+
+    if conn.execute("SELECT 1 FROM engine_meta WHERE key = ?", (rekey.REKEYED_KEY,)).fetchone():
+        return []
+    return [
+        f"Another-copy and language rows are not yet moved over from Sonarr and Radarr: {why}."
+        " Restart mediaman once that is done."
+        for why in rekey.problems(conn)
+    ]
 
 
 def _remaining(grab: sqlite3.Row, job: DownloadJob | None) -> int:

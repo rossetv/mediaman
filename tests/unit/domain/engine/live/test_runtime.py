@@ -491,3 +491,58 @@ def test_a_shadow_engine_does_not_note_a_switch_on(conn, monkeypatch, tmp_path, 
     world.runtime.start()
 
     assert _switched_on_at(conn) is None
+
+
+def _rekeyed(conn) -> bool:
+    row = conn.execute("SELECT 1 FROM engine_meta WHERE key = 'arr_rekeyed_at'").fetchone()
+    return row is not None
+
+
+def test_an_on_engine_moves_the_rows_kept_by_arr_ids_at_its_start(
+    conn, monkeypatch, tmp_path, stopped
+):
+    world = World(conn, monkeypatch, tmp_path, "on")
+    stopped(world)
+
+    world.runtime.start()
+
+    assert _rekeyed(conn)
+
+
+def test_a_shadow_engine_leaves_the_rows_kept_by_arr_ids_alone(
+    conn, monkeypatch, tmp_path, stopped
+):
+    world = World(conn, monkeypatch, tmp_path, "shadow")
+    stopped(world)
+
+    world.runtime.start()
+
+    assert not _rekeyed(conn)
+
+
+def _asked_copy(conn) -> None:
+    """A copy in another language still followed through the arr: the rows cannot move yet."""
+    conn.execute(
+        "INSERT INTO admin_users (username, password_hash, created_at) VALUES ('admin', 'x', ?)",
+        (ISO,),
+    )
+    conn.execute(
+        "INSERT INTO language_copies (username, rating_key, scope, language, service, arr_id,"
+        " episode_id, release_languages, quality, asked_at, state)"
+        " VALUES ('admin', 'rk-1', 'movie', 'fr', 'radarr', 4, NULL, '[]', 'WEBDL-1080p', ?,"
+        " 'asked')",
+        (ISO,),
+    )
+    conn.commit()
+
+
+def test_an_on_engine_that_cannot_move_the_arr_rows_yet_still_starts(
+    conn, monkeypatch, tmp_path, stopped
+):
+    _asked_copy(conn)
+    world = World(conn, monkeypatch, tmp_path, "on")
+    stopped(world)
+
+    parts = world.runtime.start()
+
+    assert parts is not None and not _rekeyed(conn)

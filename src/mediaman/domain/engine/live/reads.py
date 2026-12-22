@@ -14,15 +14,19 @@ from collections import defaultdict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta
 
+from mediaman.domain.engine import state
 from mediaman.domain.engine.api import (
+    BlockedRelease,
     CalendarEntry,
     EpisodeRef,
+    EpisodeState,
     Kind,
     Landing,
     MediaFile,
     Overrides,
     SeasonState,
     Title,
+    TitleIds,
     TitleKey,
     TitleState,
     TitleStatus,
@@ -472,3 +476,95 @@ def imported_at(conn: sqlite3.Connection) -> dict[str, datetime]:
         for r in cursor:
             found[posixpath.join(r["root"], r["rel"], r["relative_path"])] = _when(r["added_at"])
     return found
+
+
+# --- One title, as the admin manages it ---------------------------------------------
+
+
+def _title_id(conn: sqlite3.Connection, key: TitleKey) -> int:
+    row = conn.execute(
+        f"SELECT id FROM {_TABLE[key.kind]} WHERE tmdb_id = ?", (key.tmdb_id,)
+    ).fetchone()
+    if row is None:
+        raise UnknownTitle(f"no title {key}")
+    return int(row[0])
+
+
+def episodes(
+    conn: sqlite3.Connection, key: TitleKey, season: int | None = None
+) -> tuple[EpisodeState, ...]:
+    """Each episode of the show, or of one season, by season and number; those the source no
+    longer lists are left out, as the season counts leave them out.
+
+    Raises UnknownTitle when it is not tracked, and ValueError for a movie or a season the
+    show does not have."""
+    if key.kind == "movie":
+        raise ValueError("a movie has no episodes")
+    series_id = _title_id(conn, key)
+    if (
+        season is not None
+        and conn.execute(
+            "SELECT 1 FROM engine_seasons WHERE series_id = ? AND season_number = ?",
+            (series_id, season),
+        ).fetchone()
+        is None
+    ):
+        raise ValueError(f"no season {season} of {key}")
+    rows = conn.execute(
+        "SELECT e.season_number, e.episode_number, e.title, e.air_date_utc, e.file_id,"
+        " t.monitored AND n.monitored AND e.monitored AND n.evicted_at IS NULL AS wanted,"
+        " n.evicted_at IS NOT NULL AS evicted, f.quality_name"
+        " FROM engine_episodes e JOIN engine_series t ON t.id = e.series_id"
+        " JOIN engine_seasons n ON n.series_id = e.series_id"
+        " AND n.season_number = e.season_number"
+        " LEFT JOIN engine_episode_files f ON f.id = e.file_id"
+        " WHERE e.series_id = ? AND e.gone_from_source_at IS NULL"
+        + ("" if season is None else " AND e.season_number = ?")
+        + " ORDER BY e.season_number, e.episode_number",
+        (series_id,) if season is None else (series_id, season),
+    ).fetchall()
+    return tuple(
+        EpisodeState(
+            episode=EpisodeRef(r["season_number"], r["episode_number"]),
+            title=r["title"] or "",
+            air_date=_day(r["air_date_utc"]),
+            wanted=bool(r["wanted"]),
+            evicted=bool(r["evicted"]),
+            has_file=r["file_id"] is not None,
+            quality=(r["quality_name"] or "") if r["file_id"] is not None else "",
+        )
+        for r in rows
+    )
+
+
+def blocklist(conn: sqlite3.Connection, key: TitleKey) -> tuple[BlockedRelease, ...]:
+    """The releases refused for the title, newest first. Raises UnknownTitle."""
+    title_id = _title_id(conn, key)
+    return tuple(
+        BlockedRelease(
+            id=r["id"],
+            key=key,
+            release_name=r["release_title"],
+            indexer=r["indexer"] or "",
+            reason=r["reason"] or "",
+            blocked_at=_when(r["created_at"]),
+        )
+        for r in state.blocklist_of(conn, key.kind, title_id)
+    )
+
+
+def ids_of(conn: sqlite3.Connection, key: TitleKey) -> TitleIds:
+    """The title's own row id, its episodes' and its files', as migrate.rekey writes them.
+    Raises UnknownTitle."""
+    title_id = _title_id(conn, key)
+    found: dict[EpisodeRef, int] = {}
+    if key.kind == "tv":
+        # A number the source dropped and gave again: the episode it lists now wins.
+        for r in conn.execute(
+            "SELECT id, season_number, episode_number FROM engine_episodes WHERE series_id = ?"
+            " ORDER BY gone_from_source_at IS NULL, id",
+            (title_id,),
+        ):
+            found[EpisodeRef(r["season_number"], r["episode_number"])] = r["id"]
+    files = {f.path: file_id for file_id, f in files_by_id(conn, key).items()}
+    return TitleIds(title_id, found, files)

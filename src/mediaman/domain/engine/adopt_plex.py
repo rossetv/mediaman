@@ -237,6 +237,13 @@ _Place = tuple[int, int | None, date | None]
 _SAME_DAY = timedelta(days=1)
 
 
+def _added(item: Mapping[str, Any], now: str) -> str:
+    """When Plex first had the item, as its files' arrival; *now* when Plex does not say. The
+    engine dates a file by this, so a whole library adopted at once does not look new."""
+    when = item.get("added_at")
+    return when.isoformat() if isinstance(when, datetime) else now
+
+
 def _day(value: Any) -> date | None:
     """The calendar day of an air date given as a date, a datetime or an ISO string."""
     if isinstance(value, datetime):
@@ -356,7 +363,9 @@ def _movie(
             store.set_title_runtime(conn, "movie", movie_id, info.runtime_minutes)
             for alt in info.alt_titles:
                 store.add_alias(conn, "movie", movie_id, alt.title, "tmdb", alt.season_number)
-        store.add_movie_file(conn, movie_id, parts[-1], now, **_file_fields(path, size, "movie"))
+        store.add_movie_file(
+            conn, movie_id, parts[-1], _added(item, now), **_file_fields(path, size, "movie")
+        )
     if dropped:
         partial.append(_left_out(title, dropped))
     return Adopted(item["title"], "movie", 1)
@@ -416,6 +425,8 @@ def _series(
     series_type = lib["series_type_default"]
     plan = plan_refresh(info, "tmdb", series_type=series_type)
     attached = 0
+    # Plex dates a season, not each episode: the newest episode's arrival.
+    added = {s["season_number"]: _added(s, now) for s in seasons}
     with _atomic(conn):
         series_id = store.add_series(
             conn,
@@ -447,6 +458,7 @@ def _series(
             for place in places:
                 aside.update(i for i in _match(episode_ids, dated, *place) if i)
         for path, (size, parts, places) in held.items():
+            when = min((added[s] for s, _, _ in places), default=now)
             matches = [_match(episode_ids, dated, *place) for place in places]
             matched = list(dict.fromkeys(m for m, _ in matches if m))
             blocked = {b for _, b in matches if b}
@@ -472,7 +484,7 @@ def _series(
                 conn,
                 ids,
                 posixpath.relpath("/".join(parts), folder),
-                now,
+                when,
                 **_file_fields(path, size, "tv"),
             )
             attached += 1
