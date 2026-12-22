@@ -115,6 +115,7 @@ RINGS = {
     "_settings_ai.css": 3,
     "_settings_ai_options.css": 3,
     "_settings_engine.css": 1,
+    "_settings_files.css": 2,
     "_tv_remote.css": 3,
     "_ui_feedback.css": 2,
     "_watch.css": 4,
