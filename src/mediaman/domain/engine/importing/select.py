@@ -565,19 +565,22 @@ class Videos:
 
     def _places(self, file: VideoFile) -> tuple[list[Place], set[Place]]:
         """Where the episodes *file* is taken to hold are in the show, and where a namesake has
-        those the names give."""
+        those the names give. One that is none of the grab's is where its own name says; where that
+        says nothing it may be any episode, and its length tells nothing."""
+        own, release = (
+            {(s, n) for s in parsed.seasons for n in parsed.episodes}
+            for parsed in (self._series(file.path.name), self._series(self._grab.release_title))
+        )
         ids = self.episodes(file)
-        mine = [(e.season, e.number) for e in self._grab.episodes if not ids or e.id in ids]
-        for parsed in (self._series(file.path.name), self._series(self._grab.release_title)):
-            if theirs := {(s, n) for s in parsed.seasons for n in parsed.episodes}:
-                return mine, theirs
-        return mine, set(mine)
+        mine = [(e.season, e.number) for e in self._grab.episodes if e.id in ids] or list(own)
+        return mine, own or release or set(mine)
 
     def _whose_of(self, file: VideoFile) -> Whose:
         ours, others = self._grab.show, self._grab.namesakes
         if ours is None:
             return Whose()
-        places = self._places(file)[0]
+        ids = self.episodes(file)
+        places = [(e.season, e.number) for e in self._grab.episodes if not ids or e.id in ids]
         release = self._series(self._grab.release_title)
         said = Whose(Says.NOTHING, among=others)
         if not release.unparsed:

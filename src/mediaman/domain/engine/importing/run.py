@@ -60,7 +60,7 @@ from mediaman.domain.engine.clients.base import (
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide.profiles import file_quality
-from mediaman.domain.engine.decide.whose import Says, runs_as
+from mediaman.domain.engine.decide.whose import Says, fits, runs_as
 from mediaman.domain.engine.failures import (
     NO_VIDEO,
     NOT_A_VIDEO,
@@ -1055,19 +1055,25 @@ class Importer:
         lack this very episode, so only the file there shows the new one to be another's. A
         recording with adverts, or cut short, gives way to one that runs as the source lists; one a
         little shorter than listed does not, as many a source counts the adverts in. Where the
-        length of the file there cannot be read, the one listed stands for it. A person who asked
-        for the copy has said it is the one."""
+        length of the file there cannot be read, the one listed stands for it, and one without the
+        adverts is as good unless it runs more like another show's. A person who asked for the copy
+        has said it is the one."""
         fetched = state.get_grab(conn, grab.grab_id)
         if not seconds or grab.show is None or (fetched is not None and fetched["asked"]):
             return None
         there = self._library_length(conn, grab, ids)
         if there is None or _near(seconds, there):
             return None
-        listed = (
-            grab.show.runs([(e.season, e.number) for e in grab.episodes if e.id in ids]) or 0
-        ) * 60
+        places = [(e.season, e.number) for e in grab.episodes if e.id in ids]
+        listed = (grab.show.runs(places) or 0) * 60
         if not there:
             if not listed or _near(seconds, listed):
+                return None
+            if WHOLE * listed <= seconds < listed and not any(
+                fits(seconds, other, places)
+                and abs(seconds - (other.runs(places) or 0) * 60) < listed - seconds
+                for other in grab.namesakes
+            ):
                 return None
             return (
                 f"it runs {round(seconds / 60)} minutes, the source lists {round(listed / 60)},"
