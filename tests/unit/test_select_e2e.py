@@ -16,7 +16,12 @@ _spec.loader.exec_module(select_e2e)
 W = "src/mediaman/web/"
 AUTH = "src/mediaman/domain/auth/"
 E2E = "tests/e2e/"
-TV = [f"{E2E}test_tv.py", f"{E2E}test_tv_adapt.py", f"{E2E}test_tv_long_row.py"]
+TV = [
+    f"{E2E}test_tv.py",
+    f"{E2E}test_tv_adapt.py",
+    f"{E2E}test_tv_long_row.py",
+    f"{E2E}test_tv_pointer.py",
+]
 SETUP = f"{E2E}test_setup.py"
 SETTINGS = [
     SETUP,
