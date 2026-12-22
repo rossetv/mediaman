@@ -357,6 +357,22 @@ def test_the_old_servers_choices_go_only_when_the_person_saves_after_being_told(
     assert "other_server" not in client.get("/api/setup/libraries").json()
 
 
+def test_the_person_is_told_again_when_another_server_comes_back_after_the_right_one(
+    client, conn, scans, folders, monkeypatch
+):
+    films = ("1", "movie", folders["films"])
+    _save(client, films)
+    _switch(monkeypatch, folders["films"])
+    assert _save(client, films).json()["error"] == "other_server"
+    _serves(monkeypatch, _Plex(folders))
+    client.get("/api/setup/libraries")  # the right server answers again
+    _switch(monkeypatch, folders["films"])
+
+    again = _save(client, films)
+
+    assert (again.status_code, again.json()["error"]) == (409, "other_server")
+
+
 def test_titles_are_linked_to_the_new_servers_libraries_by_folder_or_keep_their_own_rules(
     client, conn, scans, folders, monkeypatch
 ):

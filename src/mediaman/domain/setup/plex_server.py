@@ -122,7 +122,8 @@ def is_known_server(conn: sqlite3.Connection, server_id: str) -> bool:
         note_server(conn, server_id)
     elif _raw(conn, _TROUBLE_KEY) is not None:
         with write_transaction(conn):
-            conn.execute("DELETE FROM settings WHERE key = ?", (_TROUBLE_KEY,))
+            # What the person was told goes too: another server met later is news again.
+            conn.execute("DELETE FROM settings WHERE key IN (?, ?)", (_TROUBLE_KEY, _TOLD_KEY))
     return True
 
 
