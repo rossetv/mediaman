@@ -411,6 +411,9 @@ def _link_library(
             " linked to the one most use",
         )
     default = "anime" if kind == "anime" else "standard"
+    # What the app has comes with its own wishes; this is for what only Plex has, which is
+    # followed for new episodes alone, as in a library set up by hand.
+    follow = "none" if kind == "movie" else "future"
     config_store.set_library_settings(
         conn,
         library_id,
@@ -418,7 +421,7 @@ def _link_library(
         profile_id=profile_id,
         root_folder_id=root_id,
         series_type_default=default if chosen is None else chosen["series_type_default"],
-        monitor_new="all" if chosen is None else chosen["monitor_new"],
+        monitor_new=follow if chosen is None else chosen["monitor_new"],
     )
     report.adopted("library settings")
 

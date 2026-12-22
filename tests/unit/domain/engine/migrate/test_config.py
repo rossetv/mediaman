@@ -334,6 +334,8 @@ def test_a_library_is_linked_to_the_root_and_profile_its_titles_use(conn, report
         ("anime", "/anime", "tv"),
     ]
     assert settings["3"]["series_type_default"] == "anime"
+    # Reading Plex later for what the apps lack fetches nothing old.
+    assert [s["monitor_new"] for s in settings.values()] == ["none", "future", "future"]
     assert not [line for line in report.lines if line.startswith("library settings")]
 
 
