@@ -21,7 +21,12 @@ from mediaman.domain.eviction.line import (
 )
 from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.platform.storage import deletion, mounts
-from tests.helpers.factories import insert_admin_user, insert_media_item, insert_settings
+from tests.helpers.factories import (
+    insert_admin_user,
+    insert_media_item,
+    insert_scheduled_action,
+    insert_settings,
+)
 
 NOW = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
 NOBODY = PlayingNow(frozenset(), frozenset(), True)
@@ -656,6 +661,13 @@ def test_a_disk_that_cannot_be_read_has_its_available_worked_from_the_mark_it_re
     assert figures.available_bytes == figures.free_bytes - figures.keep_free_bytes
 
 
+def _track(conn, media_id, *paths):
+    conn.execute(
+        "UPDATE media_items SET tracked_files = ? WHERE id = ?",
+        (json.dumps([{"path": path} for path in paths]), media_id),
+    )
+
+
 def test_the_delete_roots_and_the_mounts_are_read_as_often_however_many_files_there_are(
     conn, root, monkeypatch
 ):
@@ -669,15 +681,36 @@ def test_the_delete_roots_and_the_mounts_are_read_as_often_however_many_files_th
 
         monkeypatch.setattr(module, name, counted)
 
-    def files(show):
-        return json.dumps([{"path": f"{root}/{show}/Season 1/e{n}.mkv"} for n in range(20)])
+    def add(show):
+        _season(conn, root, show, 1)
+        _track(conn, f"{show}-s1", *(f"{root}/{show}/Season 1/e{n}.mkv" for n in range(20)))
 
-    _season(conn, root, "one", 1, tracked_files=files("one"))
+    add("one")
     _line(conn)
     for_one = len(reads)
     reads.clear()
     for show in ("two", "three", "four"):
-        _season(conn, root, show, 1, tracked_files=files(show))
-    assert {c.status for c in _line(conn)} == {"reclaimable"}
+        add(show)
+    line = _line(conn)
+    assert [(c.status, len(c.paths)) for c in line] == [("reclaimable", 21)] * 4
 
     assert len(reads) == for_one <= 2
+
+
+def test_a_title_whose_path_goes_round_in_a_loop_of_links_holds_back_only_itself(conn, root):
+    for name in ("kept", "other"):
+        (root / name).symlink_to(root / f"{name}-back")
+        (root / f"{name}-back").symlink_to(root / name)
+    _movie(conn, root, "kept")
+    _movie(conn, root, "other")
+    _movie(conn, root, "inside")
+    _track(conn, "inside", f"{root}/other/film.mkv")
+    _movie(conn, root, "sound")
+    insert_scheduled_action(conn, media_item_id="kept", action="protected_forever", token="k")
+
+    assert _status(conn) == {
+        "kept": ("kept", None),
+        "other": ("outside_folders", None),
+        "inside": ("outside_folders", None),
+        "sound": ("reclaimable", None),
+    }

@@ -556,3 +556,25 @@ def test_many_paths_judged_together_get_the_answers_each_gets_alone(
 
     assert paths_deletable(paths, allowed) == alone
     assert set(alone.values()) == ({True, False} if some_may else {False})
+
+
+def test_a_file_on_another_device_than_its_root_may_not_go_judged_alone_or_with_others(
+    tmp_path, monkeypatch
+):
+    here, away = _write(tmp_path / "tv" / "e01.mkv"), _write(tmp_path / "tv" / "e02.mkv")
+    real, moved = os.lstat, os.path.realpath(away)
+
+    def lstat(path, **kwargs):
+        found = real(path, **kwargs)
+        if os.fspath(path) != moved:
+            return found
+        fields = list(found)
+        fields[2] += 1  # st_dev
+        return os.stat_result(fields)
+
+    monkeypatch.setattr(os, "lstat", lstat)
+    roots = [str(tmp_path / "tv")]
+
+    assert not path_on_delete_root_device(str(away), roots)
+    assert path_on_delete_root_device(str(here), roots)
+    assert paths_deletable([str(here), str(away)], roots) == {str(here): True, str(away): False}

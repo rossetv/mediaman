@@ -88,7 +88,8 @@ def paths_deletable(paths: Iterable[str], allowed_roots: list[str]) -> dict[str,
     ``path_on_delete_root_device``, by path, for a list of many titles.
 
     The roots and the mount table are read once for all of them, and each folder's links are
-    resolved once, so a library costs one look at each file. For listing and planning only: a
+    resolved once, so a library costs one look at each file. A path that cannot be resolved,
+    such as a loop of links, may not go; it stops none of the others. For listing and planning only: a
     removal judges each path for itself, at that moment.
     """
     wanted = dict.fromkeys(paths)
@@ -133,7 +134,13 @@ def paths_deletable(paths: Iterable[str], allowed_roots: list[str]) -> dict[str,
         here, there = mounts.point_of(real), mounts.point_of(str(pinned))
         return here is None or there is None or here == there
 
-    return {path: bool(path) and judged(path) for path in wanted}
+    may = {}
+    for path in wanted:
+        try:
+            may[path] = bool(path) and judged(path)
+        except (OSError, RuntimeError, ValueError):
+            may[path] = False
+    return may
 
 
 def _deletable(path: str, allowed_roots: list[str]) -> bool:
