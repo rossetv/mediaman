@@ -30,7 +30,7 @@
       </button>
       <button type="button" class="su-src-card" data-src="empty">
         <span class="su-src-tiles" aria-hidden="true"><span class="glyph su-glyph-plain"><svg class="ico"><use href="#i-plus"/></svg></span></span>
-        <span class="su-src-t"><b>Start empty</b><small>Bring nothing in. Your library fills as people ask for things.</small></span>
+        <span class="su-src-t"><b>Start empty</b><small>Bring nothing in: just say where your folders are. Your library fills as people ask for things.</small></span>
         <svg class="ico su-src-go" aria-hidden="true"><use href="#i-chevron-right"/></svg>
       </button>
     </div>
@@ -69,13 +69,14 @@
 
     <section class="su-src-panel" id="src-plex" aria-labelledby="src-plex-h" hidden>
       <div class="su-src-top"><button type="button" class="su-link su-src-other" data-src-other><svg class="ico" aria-hidden="true"><use href="#i-chevron-left"/></svg>Other ways</button></div>
-      <h2 class="su-src-h" id="src-plex-h">Adopt from Plex</h2>
+      <h2 class="su-src-h" id="src-plex-h"><span data-adopt>Adopt from Plex</span><span data-empty hidden>Start empty</span></h2>
       <div class="su-src-in">
-        <p class="su-hint su-src-keys">Say what each library holds and where its folder is, as mediaman sees it. Only your files’ names are read. Shows come across only with a TMDB Read Token, which lists their episodes; without one, only films do.</p>
+        <p class="su-hint su-src-keys" data-empty hidden>Nothing is brought in. Say what each library holds and where its folder is, as mediaman sees it, so that what people ask for has somewhere to go.</p>
+        <p class="su-hint su-src-keys" data-adopt>Say what each library holds and where its folder is, as mediaman sees it. Only your files’ names are read. Shows come across only with a TMDB Read Token, which lists their episodes; without one, only films do.</p>
         <p class="su-fine su-src-load" id="src-plex-load" role="status">Reading your Plex libraries. The first time, this can take a moment…</p>
-        <ul class="su-plibs" id="src-plex-list" aria-label="Libraries to adopt"></ul>
+        <ul class="su-plibs" id="src-plex-list" aria-label="Your Plex libraries"></ul>
         <div class="su-check">
-          <button type="button" class="btn-test su-check-btn su-go" id="src-plex-run" disabled><span class="btn-label">Adopt</span><span class="btn-busy" aria-hidden="true"><span class="btn-spinner"></span>Starting…</span></button>
+          <button type="button" class="btn-test su-check-btn su-go" id="src-plex-run" disabled><span class="btn-label"><span data-adopt>Adopt</span><span data-empty hidden>Use these folders</span></span><span class="btn-busy" aria-hidden="true"><span class="btn-spinner"></span>Starting…</span></button>
           <p class="su-fine su-src-note" id="src-plex-note" hidden></p>
         </div>
       </div>

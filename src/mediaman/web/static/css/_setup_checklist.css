@@ -44,6 +44,8 @@
 .setg-pg .setup-card-tick .ico { font-size: 12px; }
 .setg-pg .setup-card-row .btn { flex-shrink: 0; }
 .setg-pg .setup-card:has(.setup-card-steps[hidden]) .setup-card-hd { padding-bottom: 12px; }
+.setg-pg .setup-card-acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; }
+.setg-pg .setup-card-acts a { text-decoration: none; }
 
 /* Extras under Services: quiet rows, each with what it adds and a way to set it up. */
 .setg-pg .ov-extras {

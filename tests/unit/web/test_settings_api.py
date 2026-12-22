@@ -2103,3 +2103,17 @@ class TestAiBudget:
         client = _client(app_factory, authed_client, conn)
         assert client.put("/api/settings", json={"ai_monthly_budget": value}).status_code == 200
         assert client.get("/api/settings").json()["ai_monthly_budget"] == int(value)
+
+
+@pytest.mark.parametrize(("reauthed", "status", "left"), [(False, 403, 2), (True, 200, 0)])
+def test_the_saved_apps_are_removed_only_with_a_recent_password(
+    app_factory, authed_client, conn, reauthed, status, left
+):
+    insert_settings(conn, radarr_url="http://radarr", radarr_api_key="k")
+    client = _client(app_factory, authed_client, conn, with_reauth=reauthed)
+
+    resp = client.delete("/api/settings/arr")
+
+    assert resp.status_code == status
+    rows = conn.execute("SELECT COUNT(*) FROM settings WHERE key LIKE 'radarr%'").fetchone()
+    assert rows[0] == left

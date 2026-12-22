@@ -21,6 +21,7 @@ from mediaman.platform.rate_limit import RateLimiter
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes import setup as setup_routes
 from mediaman.web.routes import setup_import
+from tests.helpers.factories import insert_settings
 from tests.unit.domain.engine.migrate.test_service import FakeRadarr, FakeSonarr
 
 SONARR_KEY = "sonarr-key-setup-import-5d1e"
@@ -764,6 +765,49 @@ def _finish_setup(conn: sqlite3.Connection) -> None:
         " VALUES ('setup_finished', 'true', 0, '2026')"
     )
     conn.commit()
+
+
+def test_starting_empty_with_folders_leaves_libraries_that_can_download(client_for, conn, tmp_path):
+    client = client_for()
+    choice = {"plex_library": "1", "kind": "movie", "folder": str(tmp_path)}
+
+    assert client.post("/api/setup/import/empty", json={"choices": [choice]}).status_code == 204
+
+    library = conn.execute(
+        "SELECT r.path, p.kind FROM engine_library_settings s"
+        " JOIN engine_root_folders r ON r.id = s.root_folder_id"
+        " JOIN engine_quality_profiles p ON p.id = s.profile_id"
+    ).fetchone()
+    assert tuple(library) == (str(tmp_path), "movie")
+    assert conn.execute("SELECT COUNT(*) FROM engine_movies").fetchone()[0] == 0
+
+
+def test_starting_empty_with_a_folder_mediaman_cannot_see_is_not_recorded(
+    client_for, conn, tmp_path
+):
+    choice = {"plex_library": "1", "kind": "movie", "folder": str(tmp_path / "gone")}
+
+    resp = client_for().post("/api/setup/import/empty", json={"choices": [choice]})
+
+    assert resp.json()["error"] == "bad_choice"
+    assert _setting(conn, "setup_source") is None
+
+
+def test_an_install_still_on_the_apps_can_move_in_after_setup_has_finished(
+    client_for, conn, monkeypatch
+):
+    monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 1})
+    monkeypatch.setattr(service, "apply", lambda *a, **_: {"series": 1})
+    _finish_setup(conn)
+    insert_settings(conn, sonarr_url="http://sonarr", sonarr_api_key="k")
+    client = client_for()
+
+    job_id = _start_arr(client)
+    _until(_job(job_id), "ready")
+    applied = client.post(f"/api/setup/import/{job_id}/apply")
+
+    assert applied.status_code == 202
+    assert client.post("/api/setup/import/empty").json()["error"] == "setup_done"
 
 
 @pytest.mark.parametrize("which", range(5))

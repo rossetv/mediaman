@@ -32,6 +32,7 @@ from mediaman.domain.ai.usage import month_usage
 from mediaman.domain.auth.middleware import resolve_admin_page_session
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library.activity.last_active import active_people
+from mediaman.shared.arr_move import MOVE_IN_PATH, library_still_in_arr
 from mediaman.shared.settings_reader import ConfigDecryptError
 from mediaman.shared.time import now_utc
 from mediaman.web.repository.search_assist import DAILY_LIMITS, daily_limit
@@ -168,6 +169,7 @@ def settings_page(request: Request) -> Response:
             "ai_picks_people": len(picks_people(conn, now_utc())),
             "engine_settings": engine_settings_shown(),
             "engine_on": engine_mode() == "on",
+            "move_in_path": MOVE_IN_PATH if library_still_in_arr(conn) else None,
         },
     )
     response.headers["Cache-Control"] = "no-store, private"

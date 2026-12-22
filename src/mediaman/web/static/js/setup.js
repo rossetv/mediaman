@@ -349,7 +349,7 @@
     code: '', hasUsers: false, done: {}, skipped: [], saved: {},
     plex: null, server: '', version: '', libs: [], chosen: {}, libsState: 'new',
     client: null, clientRead: null, clientRes: null, mail: 'mailgun', mailRes: null,
-    src: { view: 'choose', flow: '', kind: '', job: '', state: '', summary: null, done: false, poll: null, rows: null, stopping: null, asked: false, retry: '' }
+    src: { view: 'choose', flow: '', kind: '', job: '', state: '', summary: null, done: false, poll: null, rows: null, stopping: null, asked: false, retry: '', empty: false }
   };
 
   function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
@@ -1053,6 +1053,10 @@
     $('#src-plex').hidden = view !== 'plex';
     $('#src-lede').hidden = view !== 'choose';
     if (view !== 'choose') srcTmdbShow();
+    /* The Plex folders serve adopting and starting empty, which reads no token. */
+    $$('[data-adopt]', stepEl('source')).forEach(function (el) { el.hidden = src.empty; });
+    $$('[data-empty]', stepEl('source')).forEach(function (el) { el.hidden = !src.empty; });
+    $('#src-tmdb').hidden = src.empty;
     srcRender();
   }
 
@@ -1377,30 +1381,36 @@
 
   function srcPick(which) {
     srcFailClear();
-    if (which === 'empty') { srcEmpty(); return; }
-    src.flow = which;
-    srcView(which);
-    if (which === 'plex') { srcPlexLoad(); $('#src-plex-h').focus({ preventScroll: true }); }
+    src.empty = which === 'empty';
+    src.flow = src.empty ? 'plex' : which;
+    srcView(src.flow);
+    if (src.flow === 'plex') { srcPlexLoad(); $('#src-plex-h').focus({ preventScroll: true }); }
     else $('#src-sonarr-url').focus({ preventScroll: true });
   }
 
   function srcOther() {
-    var from = src.view;
+    var from = src.empty ? 'empty' : src.view;
     srcFailClear();
     srcView('choose');
     $('.su-src-card[data-src="' + from + '"]').focus({ preventScroll: true });
   }
 
-  function srcEmpty() {
-    var form = stepEl('source');
-    busy(form, true);
-    MM.reauth.run(function () { return MM.api.post('/api/setup/import/empty', {}); }, REAUTH).then(function () {
-      busy(form, false);
+  /* Start empty: the folders are set up and nothing is brought in. */
+  function srcEmpty(choices) {
+    var box = $('#src-plex .su-check'), btn = $('.su-check-btn', box);
+    if (box.classList.contains('is-busy')) return;
+    function over() { box.classList.remove('is-busy'); btn.removeAttribute('aria-disabled'); }
+    box.classList.add('is-busy');
+    btn.setAttribute('aria-disabled', 'true');
+    srcFailClear();
+    MM.reauth.run(function () { return MM.api.post('/api/setup/import/empty', { choices: choices }); }, REAUTH).then(function () {
+      over();
       saved('source');
     }, function (err) {
-      busy(form, false);
+      over();
       var code = errCode(err);
-      srcFail(code, '', null, WAITING.indexOf(code) >= 0 ? '' : 'Couldn’t save your choice. Try again.');
+      srcFail(code, '', null, code === 'bad_choice' ? importError(code, err)
+        : WAITING.indexOf(code) >= 0 ? '' : 'Couldn’t save your folders. Try again.');
     });
   }
 
@@ -1491,7 +1501,8 @@
 
   function srcPlexRun() {
     var choices = (src.rows || []).map(function (r) { return { plex_library: r.id, kind: r.kind, folder: r.folder.trim() }; });
-    srcStart($('#src-plex .su-check'), '/api/setup/import/plex', { choices: choices }, 'plex');
+    if (src.empty) srcEmpty(choices);
+    else srcStart($('#src-plex .su-check'), '/api/setup/import/plex', { choices: choices }, 'plex');
   }
 
   /* ── Checks: the shared Check button and its one line of answer ── */

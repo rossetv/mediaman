@@ -45,7 +45,7 @@ from mediaman.domain.engine.current import DOWNLOADS_OFF
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library.metadata.build import build_plex_from_db
 from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
-from mediaman.platform.db import get_db
+from mediaman.platform.db import get_db, write_transaction
 from mediaman.platform.http import SafeHTTPError, SSRFRefused
 from mediaman.platform.rate_limit import get_client_ip
 from mediaman.platform.rate_limit.instances import (
@@ -64,7 +64,8 @@ from mediaman.platform.storage import (
 from mediaman.platform.storage._delete_roots import DeletionRefused, _validate_delete_roots
 from mediaman.platform.storage.disk_reads import DiskReads, settings_disk_reads
 from mediaman.platform.storage.mounts import same_mount
-from mediaman.shared.audit import security_event
+from mediaman.shared.arr_move import ARR_SETTING_KEYS
+from mediaman.shared.audit import security_event, security_event_or_raise
 from mediaman.shared.settings_reader import ConfigDecryptError, get_setting
 from mediaman.shared.time import now_iso
 from mediaman.web.cookies import read_session_token
@@ -367,6 +368,38 @@ def _switch_without_key(conn: sqlite3.Connection, body_dict: dict[str, object]) 
     if not isinstance(provider, str) or provider == get_provider(conn):
         return None
     return None if _set_after(conn, body_dict, f"{provider}_api_key") else provider
+
+
+@router.delete("/api/settings/arr")
+def api_forget_arrs(
+    request: Request,
+    admin: str = Depends(get_current_admin),
+    session_token: str | None = Depends(read_session_token),
+) -> Response:
+    """Remove the saved Sonarr and Radarr addresses and keys, for an install that no longer
+    uses them: while they are saved and no library was brought in, nothing is deleted.
+    Needs a recent password.
+    """
+    conn = get_db()
+    needs_reauth = not has_recent_reauth(conn, session_token, admin)
+    reserved = _reserve_settings_write(request, conn, admin, {}, needs_reauth=needs_reauth)
+    if isinstance(reserved, JSONResponse):
+        return reserved
+    if needs_reauth:
+        _SETTINGS_WRITE_LIMITER.release(admin, reserved)
+        return _settings_reauth_required(admin)
+    marks = ",".join("?" * len(ARR_SETTING_KEYS))
+    with write_transaction(conn):
+        # rationale: only "?" placeholders are interpolated; every value is bound
+        conn.execute(f"DELETE FROM settings WHERE key IN ({marks})", ARR_SETTING_KEYS)  # nosec B608
+        security_event_or_raise(
+            conn,
+            event="settings.write",
+            actor=admin,
+            ip=get_client_ip(request),
+            detail={"removed": list(ARR_SETTING_KEYS)},
+        )
+    return respond_ok()
 
 
 @router.put("/api/settings")

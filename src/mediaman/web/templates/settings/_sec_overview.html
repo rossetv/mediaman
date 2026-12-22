@@ -4,6 +4,23 @@
 
 {% call c.setg_block("setg-overview", "Overview", "Jump to any section to make changes") %}
 
+  {# Sonarr or Radarr is saved and its library was never brought in: say why nothing is deleted. #}
+  {% if move_in_path %}
+  <section class="setup-card" data-arr-waiting aria-labelledby="arr-waiting-title">
+    <div class="setup-card-hd">
+      <div>
+        <h3 id="arr-waiting-title">Nothing is deleted yet</h3>
+        <p class="setup-card-count">Sonarr or Radarr is still set up and its library has not been brought into mediaman, so deleting and eviction are off: they would download it all again. Bring the library in or, if you no longer use them, remove their saved addresses and keys.</p>
+      </div>
+      <p class="setup-card-acts">
+        <a class="btn btn--primary btn--sm" href="{{ move_in_path }}">Bring the library in</a>
+        <button type="button" class="btn btn--ghost btn--sm" data-arr-forget>Remove their settings</button>
+      </p>
+      <p class="setup-card-count" data-arr-msg role="alert" hidden></p>
+    </div>
+  </section>
+  {% endif %}
+
   {# Finish setting up: painted by setup-checklist.js from /api/setup/state; hidden until it has progress to show.
      Each step's row takes its tile from data-setup-tiles, and a done step says what is connected from
      the data-on-* values; Plex's name and the libraries' names come from Plex. #}
