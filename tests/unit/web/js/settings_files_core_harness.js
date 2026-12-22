@@ -177,6 +177,19 @@ const scenarios = {
     return { min: got.min_quality, max: got.max_quality, unsaved: p.F.isDirty() };
   },
 
+  // Someone else moved the library to other rules and another folder, and its old rules are gone.
+  async changedElsewhere() {
+    let n = 0;
+    const theirs = answer({ profiles: [rules(9)], libraries: [{ ...entry('1', 9), root_folder_id: 7 }] });
+    const p = await page({ [READ]: () => (n++ ? theirs : answer()), [SAVE]: theirs });
+    p.F.library('1').monitor_new = 'future';
+    await p.F.reload();
+    const got = p.F.library('1');
+    const shown = [got.profile_id, got.root_folder_id, got.monitor_new];
+    await p.F.save();
+    return { shown, sent: copy(p.saves()[0]) };
+  },
+
   async late() {
     const p = await page({ [DELETE]: { ok: true } });
     const request = { method: 'DELETE', url: '/api/engine/profiles/7?let_go=1' };

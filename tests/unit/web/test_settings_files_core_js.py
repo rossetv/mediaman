@@ -83,6 +83,16 @@ def test_a_fresh_read_keeps_the_unsaved_change_and_takes_what_else_changed() -> 
     assert _run("readAgain") == {"min": "DVD", "max": "Bluray-1080p", "unsaved": True}
 
 
+def test_a_save_puts_back_nothing_that_someone_else_changed_in_a_library() -> None:
+    got = _run("changedElsewhere")
+
+    assert got["shown"] == [9, 7, "future"]
+    assert got["sent"] == {
+        "profiles": [],
+        "libraries": [{"plex_library_id": "1", "monitor_new": "future"}],
+    }
+
+
 def test_what_is_sent_late_goes_when_its_toast_does_or_the_page_does_and_never_after_undo() -> None:
     got = _run("late")
 

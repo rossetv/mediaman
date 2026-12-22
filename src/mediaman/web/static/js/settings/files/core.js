@@ -40,7 +40,6 @@
   var NO_ANSWER = 'mediaman didn’t answer. Your changes are still here.';
   // Rules' fields that are the server's to say.
   var SERVERS = ['id', 'own_of', 'libraries', 'titles', 'for_titles'];
-  var LIBRARY = ['kind', 'profile_id', 'root_folder_id', 'new_folder', 'series_type_default', 'monitor_new'];
 
   var frame = MM.settings.views({ base: 'settings/files', name: 'files', attr: 'data-files', ids: ['library', 'rules'], load: load });
   var F = MM.settings.files = frame.page;
@@ -80,17 +79,24 @@
     return out;
   }
 
-  function libraryOut(entry) {
-    var out = {
-      plex_library_id: entry.plex_library_id,
-      kind: entry.kind,
-      profile: entry.profile_id === null || entry.profile_id === undefined ? null : String(entry.profile_id),
-      root_folder_id: entry.root_folder_id === undefined ? null : entry.root_folder_id,
-      new_folder: entry.new_folder || null
-    };
+  /* What of a library differs from *was*, as a save takes it; all of one that is not saved. A save
+     holds nothing else, so it puts back nothing that someone else has changed meanwhile. */
+  function libraryOut(entry, was) {
+    function differs(key) { return !was || !same(entry[key], was[key]); }
+    var out = { plex_library_id: entry.plex_library_id };
+    if (differs('kind')) out.kind = entry.kind;
+    if (differs('profile_id')) {
+      out.profile = entry.profile_id === null || entry.profile_id === undefined ? null : String(entry.profile_id);
+    }
+    // The folder is one choice, of one there is or a new one.
+    if (differs('root_folder_id') || differs('new_folder')) {
+      out.root_folder_id = entry.root_folder_id === undefined ? null : entry.root_folder_id;
+      out.new_folder = entry.new_folder || null;
+    }
     // What nobody chose is the server's to say: it goes by the library's kind.
-    if (entry.series_type_default) out.series_type_default = entry.series_type_default;
-    if (entry.monitor_new) out.monitor_new = entry.monitor_new;
+    ['series_type_default', 'monitor_new'].forEach(function (key) {
+      if (entry[key] && differs(key)) out[key] = entry[key];
+    });
     return out;
   }
 
@@ -109,10 +115,9 @@
       if (!used && !String(p.name || '').trim() && (p.for_library || fresh[p.id] === JSON.stringify(p))) return;
       profiles.push(Object.assign({ key: String(p.id) }, fieldsOf(p)));
     });
-    var libraries = mine.libraries.filter(function (l) {
-      var was = libraryIn(base.libraries, l.plex_library_id);
-      return !was || LIBRARY.some(function (key) { return !same(l[key], was[key]); });
-    }).map(libraryOut);
+    var libraries = mine.libraries.map(function (l) {
+      return libraryOut(l, libraryIn(base.libraries, l.plex_library_id));
+    }).filter(function (out) { return Object.keys(out).length > 1; });
     return { profiles: profiles, libraries: libraries };
   }
 
@@ -135,8 +140,11 @@
       var entry = clone(libraryIn(mine.libraries, change.plex_library_id));
       entry.profile_id = now(entry.profile_id);
       var had = libraryIn(next.libraries, change.plex_library_id);
-      if (had) Object.assign(had, entry);
-      else next.libraries.push(entry);
+      if (!had) { next.libraries.push(entry); return; }
+      Object.keys(change).forEach(function (key) {
+        var field = key === 'profile' ? 'profile_id' : key;
+        if (field !== 'plex_library_id') had[field] = entry[field];
+      });
     });
     return next;
   }
