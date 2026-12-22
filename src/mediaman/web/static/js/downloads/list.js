@@ -5,9 +5,10 @@
  *   MM.downloads.list(box, home).draw(view, quiet)
  *
  * *box* is a <ul>; *home* takes the keyboard where its row has gone; *quiet* draws with no motion.
- * *view*: {items, admin, outage, setup, asOf, loading, open, plans, busy, errors, all}, the items
- * as GET /api/downloads gives them, in its order; open, plans, busy and errors by item key, all by
- * group. Needs core/dom.js and downloads/say.js.
+ * *view*: {items, admin, outage, setup, asOf, loading, open, pressed, plans, busy, errors, all}, the
+ * items as GET /api/downloads gives them, in its order; open and pressed an item key, plans, busy
+ * and errors by item key, all by group. The open and the pressed row show however long their group.
+ * Needs core/dom.js and downloads/say.js.
  */
 (function () {
   'use strict';
@@ -247,22 +248,24 @@
     // What an admin has to act on stands under Needs you, a stuck copy from the background too.
     var of = function (group) { return items.filter(function (i) { return (D.holds(i) ? 'needs' : i.group) === group; }); };
     var row = function (item) { wants.push({ k: item.key, t: 'row', item: item }); };
+    var kept = function (item) { return item.key === view.open || item.key === view.pressed; };
     GROUPS.forEach(function (g) {
       var these = of(g[0]);
       if (!these.length) return;
       wants.push({ k: 'head-' + g[0], t: 'head', words: g[1] });
+      var few = these.filter(function (item, n) { return n < g[2] || kept(item); });
       // Never "Show 1 more": that one takes no more room than the button would.
-      var long = these.length > g[2] + 1;
+      var long = these.length > few.length + 1;
       var cut = long && !view.all[g[0]];
-      (cut ? these.slice(0, g[2]) : these).forEach(row);
-      if (long) wants.push({ k: 'more-' + g[0], t: 'more', g: g[0], open: !cut, words: cut ? 'Show ' + (these.length - g[2]) + ' more' : 'Show fewer' });
+      (cut ? few : these).forEach(row);
+      if (long) wants.push({ k: 'more-' + g[0], t: 'more', g: g[0], open: !cut, words: cut ? 'Show ' + (these.length - few.length) + ' more' : 'Show fewer' });
     });
     var back = of('back');
     if (back.length) {
       var left = back.filter(function (i) { return i.state === 'kept'; }).length;
       var words = 'In the background' + (left ? ' · ' + left + (left === 1 ? ' leftover' : ' leftovers') : '');
       wants.push({ k: 'more-back', t: 'more', g: 'back', open: !!view.all.back, words: words });
-      if (view.all.back) back.forEach(row);
+      (view.all.back ? back : back.filter(kept)).forEach(row);
     }
     return wants;
   }

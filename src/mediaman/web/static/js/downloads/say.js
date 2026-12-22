@@ -7,7 +7,8 @@
  *   holds(item)               whether an admin has to act on it, wherever the list has it
  *   why(item)                 what holds it up, where an admin has to act, else ""
  *   facts(item, outage, setup)  the sentences of its opened row, "" where there is nothing to add
- *   episodes(item)            {list: [{n, state, name, play}], note}, or null for fewer than two
+ *   episodes(item)            {list: [{n, state, name, play}], note}, or null for fewer than two, or
+ *                             where of several seasons one comes whole
  *   pill(item, outage, how)   {state, text, pct, live, play}: one button from Get it to Play;
  *                             with how.percent, "34% · 12 min left"
  *   outage(code, admin, asOf) {title, line, retry, link} of the note over the list
@@ -120,8 +121,11 @@
     return 'for ' + (names.length > 2 ? names[0] + ' and ' + (names.length - 1) + ' others' : names.join(' and '));
   }
 
+  // Of several seasons no one is named, and `ready`, `of` and `episodes` are of the first to land alone.
+  function several(item) { return item.kind === 'show' && !known(item.season); }
+
   function some(item) {
-    return item.of > 1 && item.ready > 0 && item.ready < item.of ? item.ready + ' of ' + item.of + ' ready' : '';
+    return !several(item) && item.of > 1 && item.ready > 0 && item.ready < item.of ? item.ready + ' of ' + item.of + ' ready' : '';
   }
 
   // Only an admin's rows stand under Needs you; a viewer's stuck one is among those on the way.
@@ -315,13 +319,13 @@
     if (all.length < 2) return null;
     var moving = all.filter(function (e) { return e.state === 'moving'; });
     var ready = all.filter(function (e) { return e.state === 'ready'; });
-    if (moving.length === all.length) return { list: [], note: 'All ' + all.length + ' episodes come together.' };
+    if (moving.length === all.length) return several(item) ? null : { list: [], note: 'All ' + all.length + ' episodes come together.' };
     var note = '';
     if (moving.length && item.state === 'downloading' && known(item.minutes)) {
       var first = moving[0];
-      note = moving.length > 1 ? 'The next one in ' + duration(item.minutes) + '.'
+      note = moving.length > 1 || several(item) ? 'The next one in ' + duration(item.minutes) + '.'
         : 'Episode ' + first.n + (first.name ? ', ' + first.name + ',' : '') + ' in ' + duration(item.minutes) + '.';
-    } else if (!moving.length && ready.length && ready.length < all.length) {
+    } else if (!several(item) && !moving.length && ready.length && ready.length < all.length) {
       note = ready.length + ' ready.';
     }
     return {

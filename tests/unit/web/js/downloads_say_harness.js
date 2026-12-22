@@ -46,6 +46,17 @@ const scenarios = {
       arrivingPill: D.pill({ ...find('admin', 'movie-510'), arriving: true, play: null }),
       several: D.episodes({ ...show, episodes: show.episodes.map((e) => (e.n === 5 ? { ...e, state: 'moving' } : e)) }),
       together: D.episodes({ ...show, episodes: show.episodes.map((e) => ({ ...e, state: 'moving', play: null })) }),
+      // The episodes are of the season that lands first alone.
+      seasons: (() => {
+        const two = { ...show, season: null, seasons: [{ n: 1, missing: 5 }, { n: 2, missing: 8 }] };
+        const as = (state) => ({ ...two, episodes: show.episodes.map((e) => ({ ...e, state: state(e), play: null })) });
+        return {
+          together: D.episodes(as(() => 'moving')),
+          next: D.episodes(two).note,
+          some: D.episodes(as((e) => (e.n < 4 ? 'ready' : 'waits'))).note,
+          sub: D.say({ ...two, play: null }).sub,
+        };
+      })(),
       one: D.episodes({ ...show, episodes: show.episodes.slice(0, 1) }),
       long: D.say({ ...find('admin', 'movie-512'), minutes: 1285 }).when,
       short: D.say({ ...find('admin', 'movie-512'), minutes: 0 }).when,

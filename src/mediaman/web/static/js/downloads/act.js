@@ -5,8 +5,9 @@
  *   MM.downloads.press(act, item, host)   *act* is the button's data-act (list.js)
  *   MM.downloads.visible(items)           the items as drawn while something waits to be sent
  *
- * *host* is the panel: {state: {open, busy, errors, plans}, redraw(), take(answer), reread(),
- * hurry(key, act), refocus(key)}. Needs core/api.js, dom.js, later.js, reauth.js and ui-feedback.js.
+ * *host* is the panel: {state: {open, pressed, busy, errors, plans}, redraw(),
+ * take(answer, key), reread(), hurry(key, act), refocus(key)}. Needs core/api.js, dom.js, later.js,
+ * reauth.js and ui-feedback.js.
  */
 (function () {
   'use strict';
@@ -46,13 +47,14 @@
     var key = item.key;
     var state = host.state;
     state.busy[key] = act;
+    state.pressed = key;
     delete state.errors[key];
     host.redraw();
     window.MM.reauth.run(function () { return window.MM.api.post(address(key, path), body); }, words).then(function (answer) {
       delete state.busy[key];
       delete state.plans[key];
       if (state.open === key && D.holds(item)) state.open = null;
-      host.take(answer);
+      host.take(answer, key);
       if (act === 'look' || act === 'another' || act === 'smaller') host.hurry(key, act);
     }, function (err) {
       delete state.busy[key];
