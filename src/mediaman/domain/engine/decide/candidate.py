@@ -24,9 +24,11 @@ from mediaman.domain.engine.release.parsed import parse_release
 
 # A later season the parser gives no number to: one said mid-title, a final one, a sequel's numeral.
 _UNSURE_SEASON = re.compile(
-    r"(?i:\bseason[ ]?\d|\b(?:\d+(?:st|nd|rd|th)|second|third|fourth|fifth|final)[ ]+season\b)"
-    r"| (?:II|III|IV)$"
+    r"(?i:\bseason[ ]?(?P<number>\d{1,2})"
+    r"|\b(?:(?P<nth>\d+)(?:st|nd|rd|th)|(?P<word>second|third|fourth|fifth)|final)[ ]+season\b)"
+    r"| (?P<numeral>II|III|IV)$"
 )
+_SEASON_WORDS = {"second": 2, "third": 3, "fourth": 4, "fifth": 5, "ii": 2, "iii": 3, "iv": 4}
 
 
 def build_candidate(
@@ -118,31 +120,29 @@ def _unsure(series: ParsedSeries, ctx: TitleContext, *, anime: bool) -> bool:
     """Whether the name leaves open which episodes its numbers are.
 
     A part counts the show's episodes only right after the show's name: an id does not tell it
-    from a part of a story. An anime's title may say a later season without saying which, and its
-    numbers would be read as the first one's. Neither a show whose own name says so is doubted,
-    nor a number past the first season's last, which can only count through the show.
+    from a part of a story. An anime's title may say a later season that its numbers do not count
+    within: they are read through the show only where that lands in the season said, and never
+    where the title does not give its number. A show whose own name says so is not doubted.
     """
     own = _own_names(ctx)
     if series.part:
         return series.normalized_title not in own | {normalize_title(a) for a in ctx.aliases}
-    if not anime or series.seasons or not _UNSURE_SEASON.search(series.title):
+    if not anime or series.seasons or series.normalized_title in own:
         return False
-    if series.normalized_title in own:
+    said = _UNSURE_SEASON.search(series.title)
+    if said is None:
         return False
-    last = max((e.number for e in ctx.episodes if _scene_season(e) == 1), default=None)
-    return last is None or min(series.absolute_episodes, default=0) <= last
+    digits = said["number"] or said["nth"]
+    word = (said["word"] or said["numeral"] or "").lower()
+    season = int(digits) if digits else _SEASON_WORDS.get(word)
+    return any(_scene_season(e) != season for e in _through(series, ctx.episodes))
 
 
 def _episode_ids(
     series: ParsedSeries, episodes: tuple[Episode, ...], *, anime: bool
 ) -> tuple[int, ...]:
     if anime and series.absolute_episodes:
-        found = _each(
-            series.absolute_episodes,
-            episodes,
-            lambda e, n: e.scene_absolute == n,
-            lambda e, n: e.absolute == n,
-        )
+        found = _through(series, episodes)
         if series.seasons:
             found = _settle(series, episodes, found)
     elif series.is_full_season or series.is_multi_season:
@@ -156,6 +156,16 @@ def _episode_ids(
         found = []
     unique = {e.id: e for e in found}
     return tuple(e.id for e in sorted(unique.values(), key=lambda e: (e.season, e.number)))
+
+
+def _through(series: ParsedSeries, episodes: tuple[Episode, ...]) -> list[Episode]:
+    """The episodes the absolute numbers count through the whole show."""
+    return _each(
+        series.absolute_episodes,
+        episodes,
+        lambda e, n: e.scene_absolute == n,
+        lambda e, n: e.absolute == n,
+    )
 
 
 def _part(number: int, count: int | None, episodes: tuple[Episode, ...]) -> list[Episode]:

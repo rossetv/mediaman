@@ -160,11 +160,15 @@ _TWO_SEASONS = tuple(
         ("[Grp] Example Show 2nd Season Part 2 - 05 [1080p]", ()),
         ("[Grp] Example Show Final Season - 05 [1080p]", ()),
         ("[Grp] Example Show II - 05 [1080p]", ()),
-        # A number past the first season's last counts through the show, whatever season is meant.
-        ("[Grp] Example Show (The Final Season) - 17 [1080p]", (205,)),
-        ("[Grp] Example Show Final Season - 22 [1080p]", (210,)),
-        ("[Grp] Example Show IV - 14 [1080p]", (202,)),
+        # A number counted through the show is read only where it lands in the season said.
+        ("[Grp] Example Show II - 14 [1080p]", (202,)),
+        ("[Grp] Example Show 2nd Season Part 2 - 17 [1080p]", (205,)),
         ("[Grp] Example Show II - 12 [1080p]", ()),
+        ("[Grp] Example Show III - 13 [1080p]", ()),
+        ("[Grp] Example Show IV - 14 [1080p]", ()),
+        # Which season is the final one is not known, so neither is what its numbers count.
+        ("[Grp] Example Show Final Season - 13 [1080p]", ()),
+        ("[Grp] Example Show (The Final Season) - 17 [1080p]", ()),
     ],
 )
 def test_an_anime_name_that_says_a_season_is_never_read_as_another(name, ids) -> None:
