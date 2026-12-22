@@ -31,6 +31,7 @@ from mediaman.domain.engine.clients.base import (
     DownloadClient,
     DownloadClientError,
     DownloadJob,
+    DownloadLoginError,
     DownloadNoAnswerError,
     DownloadRefusedError,
     JobStatus,
@@ -94,6 +95,10 @@ _STEP_NAMES = (
 
 #: How an upload whose articles are gone is told.
 _DAMAGED = "was damaged"
+
+_LOGIN_REFUSED = (
+    "NZBGet turned this login away. Check its user name and password in Settings, Downloading."
+)
 
 _TRANSFER_WORDS = {
     Failure.NO_ROOM: "There is not enough free space for the test folder.",
@@ -521,6 +526,8 @@ class TestRun:
             raise _TryNext(
                 SEND, "was refused by NZBGet", "NZBGet's Messages say why.", code="nzbget_refused"
             ) from None
+        except DownloadLoginError:
+            raise self._fail(SEND, _LOGIN_REFUSED) from None
         except DownloadClientError:
             logger.warning("the engine test could not reach NZBGet", exc_info=True)
             raise self._fail(
@@ -543,6 +550,8 @@ class TestRun:
         while True:
             try:
                 job = self._find_job()
+            except DownloadLoginError:
+                raise self._fail(DOWNLOAD, _LOGIN_REFUSED) from None
             except DownloadClientError:
                 logger.warning("NZBGet did not answer while the test waited", exc_info=True)
                 job = None

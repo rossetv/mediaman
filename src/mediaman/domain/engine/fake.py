@@ -56,6 +56,7 @@ from mediaman.domain.engine.api import (
     UnknownTitle,
 )
 from mediaman.domain.engine.importing.run import not_placed_reason
+from mediaman.domain.engine.problems import Problem
 from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.engine.state import FAILURE_CAP
 
@@ -621,7 +622,10 @@ class FakeEngine:
             else []
         )
         problems = tuple(INDEXER_DOWN.format(name=n, why=self._trouble) for n in names)
-        return Health(problems + ((CLIENT_PAUSED,) if self._client_paused else ()))
+        if not self._client_paused:
+            return Health(problems)
+        paused = Problem("nzbget_paused", "stop", "get", "nzbget", CLIENT_PAUSED)
+        return Health((*problems, CLIENT_PAUSED), (paused,))
 
     def can_redownload(self, key: TitleKey, season: int | None = None) -> bool:
         self._answering()

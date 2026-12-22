@@ -35,7 +35,10 @@ from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from enum import StrEnum
-from typing import Literal, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
+
+if TYPE_CHECKING:
+    from mediaman.domain.engine.problems import Problem
 
 Kind = Literal["movie", "tv"]
 
@@ -457,6 +460,8 @@ class TitleIds:
 class Health:
     #: Each in plain words, for an admin; empty when all is well.
     problems: tuple[str, ...] = ()
+    #: Those of ``problems.judge``, each with its code; a held download has none.
+    found: tuple[Problem, ...] = ()
 
     @property
     def ok(self) -> bool:

@@ -264,7 +264,7 @@ class LiveEngine:
         )
         # A second client saved is nothing wrong, only something Settings can tidy.
         said = [p.text for p in found.problems if p.code != "nzbget_second"]
-        return api.Health((*said, *held_problems(conn)))
+        return api.Health((*said, *held_problems(conn)), tuple(found.problems))
 
     def _paused(self, client: DownloadClient) -> bool:
         """Whether the whole download client is paused; raises as the client does when it

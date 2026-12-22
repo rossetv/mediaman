@@ -175,8 +175,11 @@ def test_an_indexer_running_out_is_told_beside_one_that_only_has_to_be_waited_fo
 
 def test_a_client_that_does_not_answer_or_is_paused_says_the_words_the_queue_knows():
     # The download queue matches these two sentences to tell the client's own problems apart.
-    for answer in ("silent", "name", "refused", "login"):
-        assert [p.text for p in judge(_nzbget(answer))] == [CLIENT_NOT_ANSWERING]
+    assert [p.text for p in judge(_nzbget("silent"))] == [CLIENT_NOT_ANSWERING]
+    # One that answers and turns the login away, or an address, is not "not answering".
+    for answer in ("name", "refused", "login", "add_only"):
+        [problem] = judge(_nzbget(answer, worked=False))
+        assert "not answering" not in problem.text
     assert [p.text for p in judge(_nzbget(paused=True))] == [CLIENT_PAUSED]
 
 

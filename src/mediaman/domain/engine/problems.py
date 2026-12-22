@@ -318,10 +318,33 @@ def _nzbget(client: NzbgetFacts) -> list[Problem]:
             code = "nzbget_down" if client.worked else "nzbget_never"
             return [stop(code, CLIENT_NOT_ANSWERING)]
         case "name" | "refused" as what:
-            return [stop("nzbget_address", CLIENT_NOT_ANSWERING, what)]
-        case "login" | "add_only" as login:
-            refusal = "wrong" if login == "login" else "add_only"
-            return [stop("nzbget_login", CLIENT_NOT_ANSWERING, refusal)]
+            why = "cannot be found" if what == "name" else "is one mediaman may not connect to"
+            return [
+                stop(
+                    "nzbget_address",
+                    f"The address of NZBGet {why}, so nothing downloads or imports. Check it in"
+                    " Settings, Downloading.",
+                    what,
+                )
+            ]
+        case "login":
+            return [
+                stop(
+                    "nzbget_login",
+                    "NZBGet turns mediaman’s login away, so nothing downloads or imports. Check"
+                    " its user name and password in Settings, Downloading.",
+                    "wrong",
+                )
+            ]
+        case "add_only":
+            return [
+                stop(
+                    "nzbget_login",
+                    "NZBGet’s login may only add downloads, so nothing can be followed or"
+                    " imported. Use its full or restricted login, in Settings, Downloading.",
+                    "add_only",
+                )
+            ]
     found = []
     if client.history_days == 0:
         found.append(

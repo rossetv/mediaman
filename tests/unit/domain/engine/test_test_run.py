@@ -12,6 +12,7 @@ from mediaman.domain.engine import test_run
 from mediaman.domain.engine.clients.base import (
     DownloadClientError,
     DownloadJob,
+    DownloadLoginError,
     DownloadRefusedError,
     JobStatus,
 )
@@ -775,3 +776,16 @@ def test_nothing_small_and_files_left_behind_have_codes_of_their_own(download, w
     left.run()
 
     assert (empty.status()["code"], left.status()["code"]) == ("nothing_small", "left_behind")
+
+
+def test_a_refused_login_is_said_and_not_told_as_nzbget_not_answering(download, work):
+    class _Refuses(_Nzbget):
+        def add_nzb(self, *args):
+            raise DownloadLoginError("401")
+
+    run = TestRun(_setup(_Refuses(download), work))
+    run.run()
+
+    text = run.status()["steps"][test_run.SEND]["text"]
+    assert "login" in text and "reached" not in text
+    assert run.status()["code"] == "other"

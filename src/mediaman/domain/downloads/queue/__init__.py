@@ -13,8 +13,6 @@ from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
 
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
-    CLIENT_NOT_ANSWERING,
-    CLIENT_PAUSED,
     NO_ROOM,
     Engine,
     EngineError,
@@ -43,8 +41,20 @@ VIEWER_OUTAGE = "Downloads aren’t available"
 # What the queue names as not answering while the engine cannot be read.
 ENGINE_NAME = "the download engine"
 ENGINE_DOWN = "Can’t reach the download engine"
-# Of the engine's health, the problems that leave nothing downloading.
-_CLIENT_DOWN = (CLIENT_NOT_ANSWERING, CLIENT_PAUSED)
+# Of the engine's problems, those that leave nothing downloading, by their codes.
+_CLIENT_DOWN = frozenset(
+    {
+        "no_nzbget",
+        "nzbget_off",
+        "nzbget_down",
+        "nzbget_never",
+        "nzbget_address",
+        "nzbget_login",
+        "nzbget_password_unreadable",
+        "nzbget_no_history",
+        "nzbget_paused",
+    }
+)
 
 
 class DownloadsResponse(TypedDict):
@@ -101,7 +111,8 @@ def _engine_response(engine: Engine | None, why: str = "") -> DownloadsResponse:
     if engine is not None:
         try:
             items, upcoming, recent, rate = engine_queue(engine, now_utc())
-            outage = " ".join(p for p in engine.health().problems if p in _CLIENT_DOWN)
+            found = engine.health().found
+            outage = " ".join(p.text for p in found if p.code in _CLIENT_DOWN)
         except EngineError:
             logger.warning("Failed to read the download engine's queue", exc_info=True)
             return _engine_response(None, ENGINE_DOWN)
