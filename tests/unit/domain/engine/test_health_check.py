@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
@@ -227,6 +228,7 @@ def disks(monkeypatch):
     slow with ``disks.hold``."""
     monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.1)
     monkeypatch.setattr(health_check, "SECOND_LOOK_S", 0.6)
+    monkeypatch.setattr(health_check, "SLOW_AFTER_S", 0.0, raising=False)
     health_check._folder_reads.reset()
     health_check._unanswering.clear()
     released = threading.Event()
@@ -251,6 +253,32 @@ def disks(monkeypatch):
 def _films(conn, media, name="movies"):
     root = store.add_root_folder(conn, "movie", str(media / name), NOW)
     config_store.set_library_settings(conn, "1", kind="movie", root_folder_id=root)
+
+
+def test_a_disk_slow_to_wake_is_still_being_checked_and_called_slow_only_after_half_a_minute(
+    conn, secret_key, media, disks, monkeypatch
+):
+    monkeypatch.setattr(health_check, "SLOW_AFTER_S", 30.0)
+    _films(conn, media)
+    root = store.add_root_folder(conn, "tv", str(media / "elsewhere"), NOW)
+    config_store.set_library_settings(conn, "2", kind="tv", root_folder_id=root)
+    disks.hold.update({"/movies": 1.0, "/elsewhere": None})
+
+    first = _find(conn, secret_key, [str(media)])
+
+    assert [library.fact.trouble for library in first.libraries[:2]] == ["folder_checking"] * 2
+    facts = replace(first.facts, gaps=())
+    assert problems.state(facts, problems.judge(facts)) == "care"
+
+    time.sleep(0.6)  # the films disk has woken
+    started = time.monotonic()
+    second = _find(conn, secret_key, [str(media)])
+    assert time.monotonic() - started < 0.3
+    assert [library.fact.trouble for library in second.libraries[:2]] == [None, "folder_checking"]
+
+    health_check._unanswering[str(media / "elsewhere")] -= 31
+    third = _find(conn, secret_key, [str(media)])
+    assert third.libraries[1].fact.trouble == "folder_slow"
 
 
 def test_a_disk_that_is_only_spinning_up_answers_the_second_look(conn, secret_key, media, disks):
@@ -360,18 +388,24 @@ def test_what_nzbget_did_before_proves_only_what_has_not_changed_since(
 
 
 @pytest.mark.parametrize(
-    ("hours", "code", "level"),
-    [(2, "indexer_down", "stop"), (25, "indexer_address", "stop")],
+    ("first", "last", "code"),
+    [
+        (2, 0, "indexer_down"),
+        (25, 25, "indexer_down"),
+        (25, 0, "indexer_address"),
+    ],
 )
-def test_a_name_that_stays_unfound_for_a_day_asks_for_a_person(hours, code, level):
+def test_an_address_is_called_wrong_only_once_its_name_was_missed_again_a_day_later(
+    first, last, code
+):
     indexer = problems.IndexerFacts(
         1, "A", True, False, True, key_worked=True, failure="name",
-        since=NOON - timedelta(hours=hours),
+        since=NOON - timedelta(hours=first), failed_last=NOON - timedelta(hours=last),
     )  # fmt: skip
 
     [problem] = problems.judge(problems.Facts("on", NOON, indexers=(indexer,)))
 
-    assert (problem.code, problem.level, problem.worked) == (code, level, True)
+    assert (problem.code, problem.worked) == (code, True)
 
 
 def test_the_days_until_an_indexer_runs_out_are_counted_from_the_day_where_it_is(conn, secret_key):

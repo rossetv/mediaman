@@ -385,6 +385,12 @@
           acts: [check('all', 'Check again')]
         });
     },
+    folder_checking: function (p) {
+      var folders = (p.kinds || []).length > 1 ? ' folders' : ' folder';
+      return folder(p, 'Still checking the ' + (kindsOf(p) || 'library') + folders,
+        'The disk has not answered for ' + (p.path || 'it') + ' yet. It may be waking up.',
+        { acts: [check('all', 'Check again')] });
+    },
     folder_missing: function (p) {
       return folder(p, 'A library folder is missing', 'mediaman can’t find ' + (p.path || 'it') + '.', {
         todo: 'Check that the disk is there, or choose another folder.',
@@ -421,6 +427,9 @@
 
   /* The line above a lead's title. */
   function lead(p, data) {
+    if (p.code === 'folder_checking') return ['care', 'Still checking'];
+    // A disk may yet answer, so it is not said that nothing can download.
+    if (p.code === 'folder_slow' && p.level === 'stop') return ['care', 'Needs a look'];
     if (p.level === 'setup') return ['go', 'Not ready yet'];
     if (p.level === 'warn') return ['care', 'Downloading works, but'];
     if (p.level !== 'stop') return ['care', 'Needs a look'];
@@ -442,7 +451,7 @@
     var words = make(p, data, opts || {});
     return Object.assign({
       text: '', todo: '', brief: '', short: '', nav: words.title, form: null, acts: [], to: placeOf(p),
-      tone: p.level === 'stop' ? 'bad' : p.level === 'warn' ? 'care' : 'off',
+      tone: p.code === 'folder_slow' ? 'care' : p.level === 'stop' ? 'bad' : p.level === 'warn' ? 'care' : 'off',
       lead: lead(p, data)
     }, words);
   }
@@ -523,6 +532,7 @@
       not_writable: ['bad', 'mediaman can’t write there'],
       folder_missing: ['bad', 'The folder can’t be found'],
       folder_slow: ['care', 'Its disk is slow to answer'],
+      folder_checking: ['off', 'Still being checked'],
       may_not_delete: ['care', 'Upgrades can’t replace files there']
     }[state];
     if (known) return known;

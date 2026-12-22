@@ -61,8 +61,12 @@ SECOND_LOOK_S = 5.0
 # Whether each folder is there, may be written in and may be deleted from. A look that hangs
 # keeps its thread, so there are enough that a dead disk never takes a healthy disk's turn.
 _folder_reads: DiskReads[tuple[bool, bool, bool]] = DiskReads(64)
-# The folders that did not answer a second look: they are not waited for again until they do.
-_unanswering: set[str] = set()
+#: How long a look at a folder may go unanswered before its disk is called slow; until then
+#: the folder is still being checked, as a hard disk can take a while to wake.
+SLOW_AFTER_S = 30.0
+# The folders that did not answer a second look, each with when that look began: they are not
+# waited for again until they do.
+_unanswering: dict[str, float] = {}
 
 
 class _Flight:
@@ -356,6 +360,7 @@ def _indexers(
             failure=failure_code(reason) if failing else None,
             why=plain_failure(reason) if failing else "",
             since=status.initial_failure if failing else None,
+            failed_last=status.most_recent_failure if failing else None,
             until=status.disabled_until if failing else None,
             used_up=kept.used_up(
                 indexer_id,
@@ -393,16 +398,26 @@ def _look(delete_roots: list[str], path: str) -> tuple[bool, bool, bool]:
 
 def _looks(paths: list[str], delete_roots: list[str]) -> dict[str, tuple[bool, bool, bool] | None]:
     """A look at each of *paths*; None for one whose disk has not answered a second look."""
-    reader = partial(_look, delete_roots)
-    ends = time.monotonic() + SECOND_LOOK_S
+
+    def reader(path: str) -> tuple[bool, bool, bool]:
+        try:
+            return _look(delete_roots, path)
+        finally:
+            _unanswering.pop(path, None)  # answered, however late: the next wait starts over
+
+    started = time.monotonic()
+    ends = started + SECOND_LOOK_S
     looks = _folder_reads.read_all(paths, reader)
     late = [p for p in paths if looks[p] is None and p not in _unanswering]
     while late and time.monotonic() < ends:
         time.sleep(0.1)
         looks.update(_folder_reads.read_all(late, reader))
         late = [p for p in late if looks[p] is None]
-    _unanswering.update(late)
-    _unanswering.difference_update([p for p in paths if looks[p] is not None])
+    for path in late:
+        _unanswering.setdefault(path, started)
+    for path in paths:
+        if looks[path] is not None:
+            _unanswering.pop(path, None)
     return looks
 
 
@@ -490,7 +505,11 @@ def _libraries(
             elif dest is not None and there(dest) and shut_to_us(dest):
                 trouble, path = "not_writable", dest
             elif silent := [p for p in (*own, dest) if p is not None and looks[p] is None]:
-                trouble, path = "folder_slow", silent[0]
+                # The one that has gone unanswered longest decides.
+                now = time.monotonic()
+                path = min(silent, key=lambda p: _unanswering.get(p, now))
+                long = now - _unanswering.get(path, now) >= SLOW_AFTER_S
+                trouble = "folder_slow" if long else "folder_checking"
         fact = problems.LibraryFacts(kind, own[0] if own else None, trouble, path)
         typed = bool(client and client[f"category_{kind}"])
         libraries.append(Library(own, names[kind], typed, fact))

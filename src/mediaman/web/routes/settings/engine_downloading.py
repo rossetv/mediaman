@@ -466,7 +466,7 @@ def _failed(
         alone = replace(indexer, in_use=True, used_up=None, days=None)
         failed += problems.judge(problems.Facts(facts.mode, facts.now, indexers=(alone,)))
     if nzbget_wanted:
-        failed += [p for p in found.problems if p.code == "folder_slow"]
+        failed += [p for p in found.problems if p.code in ("folder_slow", "folder_checking")]
     return failed
 
 

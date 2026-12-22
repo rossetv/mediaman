@@ -9,11 +9,12 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from mediaman.domain.engine.problems import CODES
+from mediaman.domain.engine.problems import CODES, Facts, LibraryFacts, judge
 
 HARNESS = Path(__file__).parent / "js" / "settings_downloading_harness.js"
 
@@ -267,3 +268,38 @@ def test_a_press_on_what_was_not_asked_does_not_say_it_still_does_not_answer(see
 
 def test_a_saved_field_that_was_not_checked_is_said_to_be(seen) -> None:
     assert "not checked" in seen["skipped"]["fix"]["toasts"][0]
+
+
+WORDS = Path(__file__).parents[3] / "src/mediaman/web/static/js/settings/downloading/words.js"
+
+
+def _headline(found) -> str:
+    """The line the card puts above its title for *found*, the page's own."""
+    script = (
+        "global.window = global; require(process.argv[1]);"
+        "const W = MM.settings.downloadingWords;"
+        "console.log(W.problem(JSON.parse(process.argv[2]), {}).lead[1])"
+    )
+    problem = {"code": found.code, "level": found.level, "kinds": list(found.kinds)}
+    result = subprocess.run(
+        ["node", "-e", script, str(WORDS), json.dumps(problem)],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+    return result.stdout.strip()
+
+
+@pytest.mark.parametrize(
+    ("tv", "headline"),
+    [("folder_slow", "Needs a look"), (None, "Downloading works, but")],
+)
+def test_with_no_library_folder_answering_the_card_does_not_say_downloading_works(tv, headline):
+    libraries = (
+        LibraryFacts("movie", "/media/films", "folder_slow", "/media/films"),
+        LibraryFacts("tv", "/media/tv", tv, "/media/tv"),
+    )
+    [found] = judge(Facts("on", datetime(2026, 1, 1, tzinfo=UTC), libraries=libraries))
+
+    assert _headline(found) == headline

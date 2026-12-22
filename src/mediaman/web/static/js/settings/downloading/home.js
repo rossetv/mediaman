@@ -83,7 +83,7 @@
     var all = problems(data);
     var out = STATIONS.map(function (station) {
       var here = all.filter(function (p) { return p.at === station; });
-      var soft = ['indexer_used_up', 'indexer_limited'];
+      var soft = ['indexer_used_up', 'indexer_limited', 'folder_slow'];
       if (here.some(function (p) { return p.level === 'setup'; })) return 'none';
       if (here.some(function (p) { return p.level === 'stop' && soft.indexOf(p.code) < 0; })) return 'bad';
       if (station !== 'find' && !data.nzbget) return 'none';

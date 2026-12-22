@@ -29,7 +29,12 @@ NzbgetAnswer = Literal[
     "ok", "silent", "name", "refused", "login", "add_only", "password_unreadable"
 ]
 LibraryTrouble = Literal[
-    "category_missing", "folder_unseen", "not_writable", "folder_missing", "folder_slow"
+    "category_missing",
+    "folder_unseen",
+    "not_writable",
+    "folder_missing",
+    "folder_slow",
+    "folder_checking",
 ]
 
 #: Every code, with the part of a download it stops and what it is about.
@@ -65,6 +70,7 @@ _CODES: dict[str, tuple[str, str]] = {
     "not_writable": ("file", "folder"),
     "folder_missing": ("file", "folder"),
     "folder_slow": ("file", "folder"),
+    "folder_checking": ("file", "folder"),
     "may_not_delete": ("file", "folder"),
     "not_moved_over": ("file", "engine"),
 }
@@ -145,6 +151,8 @@ class IndexerFacts:
     #: The failure in plain words, as the end of a sentence.
     why: str = ""
     since: datetime | None = None
+    #: When it last failed.
+    failed_last: datetime | None = None
     until: datetime | None = None
     #: The daily limit used up today: "searches" or "downloads".
     used_up: str | None = None
@@ -432,10 +440,11 @@ def _trouble(indexer: IndexerFacts) -> str | None:
 def _indexers(indexers: Iterable[IndexerFacts], now: datetime) -> list[Problem]:
     asked = [
         replace(i, failure="silent", why="its site is not answering")
-        # A name not found for a day has moved or gone, which only a person can put right.
+        # A name missed again a day after it was first missed has moved or gone, which only a
+        # person can put right.
         if i.failure == "name"
         and i.worked
-        and (i.since is None or now - i.since < _NAME_GONE_AFTER)
+        and not (i.since and i.failed_last and i.failed_last - i.since >= _NAME_GONE_AFTER)
         else i
         for i in indexers
         if i.in_use
@@ -502,10 +511,11 @@ def _days(count: int) -> str:
 
 def _libraries(libraries: tuple[LibraryFacts, ...]) -> list[Problem]:
     in_use = {lib.kind for lib in libraries if lib.folder}
-    # A slow disk may yet answer, so it stops nothing.
-    troubled = {
-        lib.kind for lib in libraries if lib.folder and lib.trouble not in (None, "folder_slow")
-    }
+    # A disk that has not answered may yet, so it counts for nothing here: only when no
+    # library folder answers at all is that told as more than a warning.
+    waiting = ("folder_slow", "folder_checking")
+    troubled = {lib.kind for lib in libraries if lib.folder and lib.trouble not in (None, *waiting)}
+    silent = {lib.kind for lib in libraries if lib.folder and lib.trouble in waiting}
     # Nothing can be filed once every library in use is in some trouble.
     level: Level = "stop" if in_use <= troubled else "warn"
     by_code: dict[str, list[LibraryFacts]] = {}
@@ -537,7 +547,13 @@ def _libraries(libraries: tuple[LibraryFacts, ...]) -> list[Problem]:
             "folder_slow": f"The disk of the {words} {folders} is slow to answer, so mediaman"
             f" cannot look at {path}. Check that the disk is connected and running, then check"
             " again.",
+            "folder_checking": f"mediaman is still checking the {words} {folders}: the disk"
+            f" has not answered for {path} yet.",
         }[code]
-        stops: Level = "warn" if code == "folder_slow" else level
+        stops = level
+        if code == "folder_slow":
+            stops = "stop" if in_use <= silent else "warn"
+        elif code == "folder_checking":
+            stops = "warn"
         found.append(_problem(code, stops, text, kinds=kinds, path=path, folders=apart))
     return found

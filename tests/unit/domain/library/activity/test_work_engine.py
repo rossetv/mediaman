@@ -188,7 +188,9 @@ def test_a_problem_that_passes_by_itself_needs_nobody(conn, fake, monkeypatch):
     stuck = Problem("indexer_key", "warn", "find", "indexer", "Indexer B refused its key.")
     # Waits, and only a person ends it.
     rows = Problem("not_moved_over", "wait", "file", "engine", "Rows are not moved over.")
-    health = Health((waiting.text, stuck.text, rows.text), (waiting, stuck, rows))
+    checking = Problem("folder_checking", "warn", "file", "folder", "Still checking a folder.")
+    said = (waiting, stuck, rows, checking)
+    health = Health(tuple(p.text for p in said), said)
     monkeypatch.setattr(fake, "health", lambda: health)
 
-    assert [line["needs_you"] for line in _work(conn)["care"]] == [False, True, True]
+    assert [line["needs_you"] for line in _work(conn)["care"]] == [False, True, True, False]

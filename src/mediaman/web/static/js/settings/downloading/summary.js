@@ -14,8 +14,9 @@
 
   var D = MM.settings.downloading;
   var W = MM.settings.downloadingWords;
-  // Ends by itself, at midnight or when the site's own limit does: nothing to put right.
-  var SOFT = ['indexer_used_up', 'indexer_limited'];
+  // May end by itself, at midnight, when a site's limit does or when a disk answers: not shown
+  // as a failure.
+  var SOFT = ['indexer_used_up', 'indexer_limited', 'folder_slow'];
   var EXPIRY = ['indexer_expiring', 'indexer_expired'];
   // What the setup card has a row for is not said a second time above it.
   var ON_THE_CARD = ['no_nzbget', 'nzbget_off', 'no_indexer', 'indexers_off', 'no_tmdb'];
@@ -64,7 +65,8 @@
     row.hidden = !p || (!!card && !card.hidden && ON_THE_CARD.indexOf(p.code) !== -1);
     if (!p) return;
     var words = W.problem(p, data);
-    var how = p.level === 'setup' ? 'Downloading isn’t ready yet' : p.level === 'warn' ? 'Downloading works' : words.lead[1];
+    var how = p.level === 'setup' ? 'Downloading isn’t ready yet'
+      : p.level === 'warn' && p.code !== 'folder_checking' ? 'Downloading works' : words.lead[1];
     var more = all.length > 1 ? ' · ' + (all.length - 1) + ' more to look at' : '';
     row.querySelector('.ov-alert__i').className = 'yo-row__ico ov-alert__i is-' + (soft(p) ? 'warn' : p.level);
     row.querySelector('[data-title]').textContent = words.title;

@@ -772,6 +772,7 @@ def test_a_check_of_an_nzbget_that_cannot_be_asked_says_so(api, working, conn, n
 def test_a_check_names_the_folder_whose_disk_did_not_answer(api, working, folders, monkeypatch):
     monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.1)
     monkeypatch.setattr(health_check, "SECOND_LOOK_S", 0.3)
+    monkeypatch.setattr(health_check, "SLOW_AFTER_S", 0.0, raising=False)
     health_check._folder_reads.reset()
     health_check._unanswering.clear()
     released = threading.Event()
