@@ -348,7 +348,7 @@ def test_an_add_is_on_the_audit_trail_with_who_asked_and_by_what_door(conn, user
     detail, actor = conn.execute(
         "SELECT detail, actor FROM audit_log WHERE action='downloaded'"
     ).fetchone()
-    assert detail == f"Added 'Paper Lanterns' to Radarr by boss via claude [tmdb:{FILM.tmdb_id}]"
+    assert detail == f"Added film 'Paper Lanterns' by boss via claude [tmdb:{FILM.tmdb_id}]"
     assert actor == "boss"
 
 

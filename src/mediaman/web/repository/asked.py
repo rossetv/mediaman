@@ -205,9 +205,11 @@ def _body_of(detail: str) -> Mapping[str, object]:
 
 
 def _added_to(name: str, detail: str) -> Kind | None:
-    if detail.startswith(f"Added '{name}' to Radarr"):
+    # Stored lines name the app that took the add, not the kind.
+    if detail.startswith((f"Added film '{name}' by ", f"Added '{name}' to Radarr")):
         return "movie"
-    return "tv" if detail.startswith(f"Added '{name}' to Sonarr") else None
+    shows = (f"Added show '{name}' by ", f"Added '{name}' to Sonarr")
+    return "tv" if detail.startswith(shows) else None
 
 
 class _WrittenWith:

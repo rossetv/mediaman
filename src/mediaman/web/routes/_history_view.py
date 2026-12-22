@@ -53,7 +53,7 @@ _SPACE_LABELS = {"evicted": "Freed", "evicted_trial": "Would free"}
 _DROPPED_KEYS = frozenset({"ua_hash"})
 _LEGACY_BODY_RE = re.compile(r"^actor=(.+?) ip=(\S+)(?: (.*))?$", re.S)
 _KEPT_RE = re.compile(r"Kept (?:for [\w ]+?|forever)(?= by| \(|;|$)")
-_ADDED_RE = re.compile(r"Added '.*' to (?:Radarr|Sonarr)")
+_ADDED_RE = re.compile(r"Added (?:(?:film|show) '.*' by |'.*' to (?:Radarr|Sonarr))")
 
 
 @dataclass(frozen=True, slots=True)

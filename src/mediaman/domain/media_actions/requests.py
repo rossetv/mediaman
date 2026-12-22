@@ -399,8 +399,8 @@ def _engine_show(
 def _added_detail(title: str, kind: str, actor: str, via: str, tmdb_id: int) -> str:
     """The audit line of an add: who asked for what is read back from it."""
     if kind == "movie":
-        return f"Added '{title}' to Radarr by {actor}{_via_note(via)} [tmdb:{tmdb_id}]"
-    return f"Added '{title}' to Sonarr by {actor}{_via_note(via)}"
+        return f"Added film '{title}' by {actor}{_via_note(via)} [tmdb:{tmdb_id}]"
+    return f"Added show '{title}' by {actor}{_via_note(via)}"
 
 
 def _record_engine_add(

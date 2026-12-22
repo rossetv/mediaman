@@ -16,6 +16,7 @@ from mediaman.domain.engine.api import TitleKey
 from mediaman.domain.library import catalog as catalog
 from mediaman.domain.library.catalog import _library
 from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.domain.media_actions.requests import _added_detail
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.platform.storage import disk_cache
 from mediaman.shared.deleted_media import record_deleted_media
@@ -33,6 +34,7 @@ from tests.helpers.factories import (
     insert_scheduled_action,
     insert_settings,
 )
+from tests.unit.web.test_history_view import _describe
 from tests.unit.web.watch.test_watch_catalog_api import Downloads
 
 NOW = now_utc().replace(microsecond=0)
@@ -172,8 +174,8 @@ def _ask(conn, title, tmdb_id=None, *, by="aoife", email=ADDRESS, at=None, **fie
     )
 
 
-def _audit(conn, title, *, by="aoife", to="Radarr", at=None, actor_id=None):
-    detail = f"Added '{title}' to {to} by {by}" if to else f"Downloaded '{title}'"
+def _audit(conn, title, *, by="aoife", to="Radarr", at=None, actor_id=None, detail=None):
+    detail = detail or (f"Added '{title}' to {to} by {by}" if to else f"Downloaded '{title}'")
     conn.execute(
         "INSERT INTO audit_log (media_item_id, action, detail, created_at, actor, actor_id)"
         " VALUES (:title, 'downloaded', :detail, :at, :by,"
@@ -827,3 +829,23 @@ class TestHasAny:
         conn.commit()
         assert _titles(aoife) == []
         assert asked._shown["aoife"] == {}
+
+
+@pytest.mark.parametrize(
+    ("detail", "ref"),
+    [
+        (_added_detail("Glass House", "movie", "aoife", "", 11), "movie-101"),
+        (_added_detail("Glass House", "tv", "aoife", "", 70), "show-500"),
+        ("Added 'Glass House' to Radarr by aoife [tmdb:11]", "movie-101"),
+        ("Added 'Glass House' to Sonarr by aoife", "show-500"),
+    ],
+    ids=["film", "show", "stored film", "stored show"],
+)
+def test_an_added_line_reads_right_in_the_asked_list_and_in_history(aoife, conn, detail, ref):
+    _film(conn, "101", "Glass House")
+    _season(conn, "501", "500", 1, "Glass House", 77)
+    _audit(conn, "Glass House", detail=detail)
+
+    assert [item["ref"] for item in _body(aoife)["items"]] == [ref]
+    history = _describe(action="downloaded", detail=detail, is_security=False, title="Glass House")
+    assert history.summary == "Added to downloads"

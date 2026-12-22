@@ -1756,7 +1756,7 @@ def _following(
 
 
 def held_show_tmdb_id(conn: sqlite3.Connection, listed: lib.LibraryShow) -> int | None:
-    """As ``_show_tmdb_id``, from what is held: neither Sonarr nor TMDB is asked."""
+    """As ``_show_tmdb_id``, from what is held: TMDB is not asked."""
     row = conn.execute(
         "SELECT MAX(tmdb_id) AS tmdb_id FROM media_items WHERE show_rating_key = ?", (listed.key,)
     ).fetchone()
