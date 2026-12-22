@@ -180,6 +180,15 @@ async function takeGuides(p) {
 }
 
 const shows = (p) => p.text('.stxl-show__t b');
+const guideSwitch = (p) => p.top().querySelector('[data-show="1"]').querySelector('[data-seg="all"]');
+
+/* What Harbour Lights' switch for all shows, and what its Done then sends. */
+async function doneAsShown(p) {
+  const shown = guideSwitch(p).querySelectorAll('[aria-checked="true"]').map((b) => b.textContent);
+  await p.press(p.top().querySelector('[data-show="1"]').querySelector('[data-done]'));
+  await p.toastGoes();
+  return { shown, sent: p.calls[p.calls.length - 1][2].shows[0].answers };
+}
 
 /* ── The scenarios ── */
 
@@ -209,6 +218,21 @@ const scenarios = {
     await p.leavePage();
     await p.toastGoes();
     return { sent: p.calls.filter((c) => !c[2].check).map((c) => [c[2].shows[0].series_id, c[3]]) };
+  },
+
+  async doubtsCameBack() {
+    const p = await doubts(two());
+    await p.press(guideSwitch(p).querySelectorAll('button')[1]);
+    await p.go('settings/files');
+    await p.go('settings/files/doubts');
+    return doneAsShown(p);
+  },
+
+  async doubtsUndoneChoice() {
+    const p = await doubts(two());
+    await takeGuides(p);
+    await p.undo();
+    return doneAsShown(p);
   },
 
   async doubtsReopened() {

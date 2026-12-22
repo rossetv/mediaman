@@ -115,6 +115,12 @@
     return pick === 'src' && !offered(x) ? 'keep' : pick;
   }
 
+  /* The choice all of a show's episodes are held to, or '' where they differ. */
+  function chosenForAll(show) {
+    var first = chosen(show.eps[0]);
+    return show.eps.every(function (x) { return chosen(x) === first; }) ? first : '';
+  }
+
   function placeOf(x) {
     var pick = chosen(x);
     if (pick === 'src') return [x.source_season, x.source_episode];
@@ -296,7 +302,7 @@
       '</b><small>' + (many ? F.plural(n, 'episode') : about) + '</small></span>' +
       (many ? F.ico('i-chevron-down') + '</button>' : '</div>');
     var all = bulk ? '<div class="stxl-ep stxl-ep--all"><span class="stxl-ep__n">All ' + n + '</span>' +
-      F.seg('all', [['keep', 'Keep yours'], ['src', 'Use the guide’s']], 'keep', 'All ' + n + ' episodes') + '</div>' : '';
+      F.seg('all', [['keep', 'Keep yours'], ['src', 'Use the guide’s']], chosenForAll(show), 'All ' + n + ' episodes') + '</div>' : '';
     return '<div class="setg-card stxl-show" data-show="' + show.id + '">' + hd + F.foldHtml(
       (many ? '<p class="stxl-facts">' + about + '</p>' : '') + all +
       F.foldHtml('<ul class="stxl-eps"></ul>', !bulk || unfolded.has(show.id), 'data-each') +
@@ -319,9 +325,7 @@
     function shut() { return each.classList.contains('is-shut'); }
 
     function together() {
-      if (!all) return;
-      var first = chosen(show.eps[0]);
-      F.setSeg(all, show.eps.every(function (x) { return chosen(x) === first; }) ? first : '');
+      if (all) F.setSeg(all, chosenForAll(show));
     }
 
     function fill() {

@@ -48,6 +48,14 @@ def test_leaving_the_page_while_the_toast_waits_sends_the_answer_once() -> None:
     assert _run("doubtsLeave") == {"sent": [[1, "keepalive"]]}
 
 
+def test_the_switch_for_all_shows_a_choice_still_held_after_going_back() -> None:
+    assert _run("doubtsCameBack") == {"shown": ["Use the guide’s"], "sent": GUIDES}
+
+
+def test_the_switch_for_all_shows_the_choice_an_undone_answer_had() -> None:
+    assert _run("doubtsUndoneChoice") == {"shown": ["Use the guide’s"], "sent": GUIDES}
+
+
 def test_an_answered_show_is_not_asked_again_while_it_waits_to_be_sent() -> None:
     assert _run("doubtsReopened") == {"shows": ["Tidewater"]}
 
