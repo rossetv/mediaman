@@ -330,6 +330,7 @@ _WRITES = {
     "advance_import_step": lambda c: state.advance_import_step(c, 1, "transferring", NOW),
     "add_blocklist": lambda c: state.add_blocklist(c, "tv", 1, "r", NOW),
     "remove_blocklist": lambda c: state.remove_blocklist(c, "tv", 1),
+    "unblock_reason": lambda c: state.unblock_reason(c, "tv", 1, "r"),
     "record_failure": lambda c: state.record_failure(c, "tv", 1, NOW),
     "reset_attempts": lambda c: state.reset_attempts(c, "tv", 1, NOW),
     "plan_scan": lambda c: state.plan_scan(c, "1", "/tv", NOW),

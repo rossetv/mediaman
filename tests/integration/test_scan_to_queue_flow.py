@@ -28,10 +28,10 @@ def _fake_plex(items: list[dict]) -> MagicMock:
 
 
 class TestScanToQueueFlow:
-    def test_scanner_populates_db_and_api_returns_queue(
+    def test_scanner_populates_db_and_the_downloads_list_answers(
         self, app_factory, authed_client, conn, db_path, secret_key, monkeypatch
     ):
-        """ScanEngine upserts items; /api/downloads reflects them."""
+        """ScanEngine upserts items; /api/downloads answers from the same database."""
         monkeypatch.setenv("MEDIAMAN_SECRET_KEY", secret_key)
         monkeypatch.setenv("MEDIAMAN_DATA_DIR", str(db_path.parent))
 
@@ -75,10 +75,9 @@ class TestScanToQueueFlow:
         resp = client.get("/api/downloads")
         assert resp.status_code == 200
         body = resp.json()
-        assert "queue" in body
-        assert "hero" in body
-        assert "upcoming" in body
-        assert "recent" in body
+        # What the scan found is held, not on its way: the list has no row of it.
+        assert body["ok"] and body["admin"]
+        assert body["items"] == []
 
     def test_scanner_does_not_orphan_real_items(self, conn, secret_key):
         """Two sequential scans: items present in both are retained."""

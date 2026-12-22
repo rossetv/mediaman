@@ -1742,9 +1742,9 @@ const scenarios = {
       '/api/watch/title/tmdb-tv-90': queued(TV_DL, 'tmdb-tv-90'),
       '/api/watch/title/tmdb-movie-78': queued(MOVIE_DL, 'tmdb-movie-78'),
       // asked of the title alone, whoever's download it is
-      '/api/downloads?soon=tmdb-movie-77': { soon: true, upcoming: [] },
-      '/api/downloads?soon=tmdb-tv-90': { soon: true, upcoming: [] },
-      '/api/downloads?soon=tmdb-movie-78': { soon: false, upcoming: [] },
+      '/api/downloads?soon=tmdb-movie-77': { soon: true },
+      '/api/downloads?soon=tmdb-tv-90': { soon: true },
+      '/api/downloads?soon=tmdb-movie-78': { soon: false },
     } });
     p.ctx.MM.downloading = { label, last: () => ({ items: [] }), subscribe() {} };
     p.run();
