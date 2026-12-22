@@ -198,12 +198,14 @@
     if (!sub || !F.data) return;
     var lost = F.data.roots.filter(function (r) { return r.exists === false && r.libraries.length; })[0];
     var doubts = F.data.doubts.episodes;
+    var files = F.data.doubts.files_to_check;
     var unset = !F.saved.libraries.length && F.plex && F.plex.libraries.length;
     sub.textContent = lost ? lost.path + ' can’t be found'
       : doubts ? plural(doubts, 'episode') + ' to check'
+        : files ? plural(files, 'file') + ' to check'
         : unset ? 'Not set up yet' : 'How good, and where it goes';
     sub.classList.toggle('is-bad', !!lost);
-    sub.classList.toggle('is-warn', !lost && !!doubts);
+    sub.classList.toggle('is-warn', !lost && !!(doubts || files));
   }
 
   /* ── The save bar ── */

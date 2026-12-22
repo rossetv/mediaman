@@ -155,15 +155,22 @@
     return '<h3 class="yo-group__head' + (first ? ' stxf-h1' : '') + '">' + title + '</h3><div class="yo-group">' + body + '</div>';
   }
 
+  function askRow(title, sub) {
+    return row(to('doubts'), '<span class="yo-row__ico stxf-ico--ask">' + F.ico('i-circle-exclamation') + '</span>',
+      '<span class="stxf-name">' + title + '</span>', '<span class="stxf-name">' + sub + '</span>', chev());
+  }
+
   function doubtsRow() {
     var doubts = F.data.doubts;
-    if (!doubts.episodes) return '';
-    var shows = doubts.shows;
-    var names = doubts.show_count > shows.length || doubts.show_count > 3
-      ? shows.slice(0, 2).join(', ') + ' and ' + (doubts.show_count - 2) + ' others' : F.join(shows);
-    return '<div class="yo-group stxf-top">' + row(to('doubts'), '<span class="yo-row__ico stxf-ico--ask">' + F.ico('i-circle-exclamation') + '</span>',
-      '<span class="stxf-name">' + F.plural(doubts.episodes, 'episode') + ' to check</span>',
-      '<span class="stxf-name">' + F.esc(names) + '</span>', chev()) + '</div>';
+    var out = '';
+    if (doubts.episodes) {
+      var shows = doubts.shows;
+      var names = doubts.show_count > shows.length || doubts.show_count > 3
+        ? shows.slice(0, 2).join(', ') + ' and ' + (doubts.show_count - 2) + ' others' : F.join(shows);
+      out += askRow(F.plural(doubts.episodes, 'episode') + ' to check', F.esc(names));
+    }
+    if (doubts.other_files) out += askRow(F.plural(doubts.other_files, 'file') + ' of another show', 'Two shows share a name');
+    return out ? '<div class="yo-group stxf-top">' + out + '</div>' : '';
   }
 
   function libraries(first) {
