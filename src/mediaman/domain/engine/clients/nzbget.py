@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import base64
 import json
+import os
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -57,8 +59,12 @@ _HISTORY_FIELDS = frozenset(
         "DeleteStatus",
         "MarkStatus",
         "SuccessArticles",
+        "FailedArticles",
     }
 )
+
+#: The types of file a video of a release comes as.
+_VIDEOS = frozenset({".avi", ".m2ts", ".m4v", ".mkv", ".mov", ".mp4", ".ts", ".wmv"})
 
 #: The oldest NZBGet whose ``append`` takes the post-processing parameters.
 _MIN_MAJOR_VERSION = 16
@@ -67,7 +73,36 @@ _MIN_MAJOR_VERSION = 16
 _DEFAULT_KEEP_HISTORY_DAYS = "7"
 
 _OK = ("SUCCESS", "NONE")
-_DELETE_FAILED = ("HEALTH", "DUPE", "SCAN", "COPY", "BAD")
+_DELETE_FAILED = ("HEALTH", "SCAN", "BAD")
+#: NZBGet turned the job away as one it has or had already, which says nothing against it.
+_DELETE_DUPLICATE = ("DUPE", "COPY", "GOOD")
+
+#: What NZBGet logs as a news server cannot be connected to or refuses the login. The lines hold
+#: the server's name and more, so they are matched and never shown.
+_SERVER_FAILS = {
+    "ERROR": re.compile(r"Authorization .*failed|Connection to .* failed|requested authorization"),
+    "WARNING": re.compile(r"Blocking .* for \d+ sec"),
+    # What a server answers when asked for an article, where NZBGet is set to list its details:
+    # a login, an account or too many connections refused, not an article it lacks (41x to 43x).
+    "DETAIL": re.compile(r"failed, could not (?:fetch article|join group): (?:400|48\d|499|50\d)"),
+}
+#: How many of the log's latest entries are read. A server that fails is tried again every few
+#: seconds and says so each time.
+_LOG_ENTRIES = 200
+#: What a job's own log says of a file NZBGet renamed after the download, by version: 25.4 and
+#: 26.3 give whole paths, later ones the bare names. 21.1 only renames files back to their own
+#: names, by their par2 or archive.
+_RENAMED = (
+    re.compile(r"(?P<old>.+) renamed to (?P<new>.+)"),
+    re.compile(r"Renam(?:ed|ing)(?: completed file)? (?P<old>.+) to (?P<new>.+)"),
+)
+#: What it says when it looked and left the names as they were.
+_NOT_RENAMED = re.compile(
+    r"Filename .+ is not excessively obfuscated|No files needed renaming|Skipping Post-unpack"
+    r"|No qualifying media file"
+)
+#: How many entries of a job's log are read.
+_JOB_LOG_ENTRIES = 2000
 
 
 @dataclass(frozen=True)
@@ -101,6 +136,10 @@ def _int64(high: object, low: object) -> int:
     hi = high if isinstance(high, int) else 0
     lo = low if isinstance(low, int) else 0
     return (hi << 32) | lo
+
+
+def _count(value: object) -> int:
+    return value if isinstance(value, int) else 0
 
 
 def _slim_history_entry(obj: dict[str, object]) -> dict[str, object]:
@@ -197,11 +236,12 @@ class NzbgetClient:
     def _call_list(
         self,
         method: str,
+        params: list[object] | None = None,
         *,
         max_bytes: int = _MAX_BYTES,
         object_hook: Callable[[dict[str, object]], object] | None = None,
     ) -> list[dict[str, object]]:
-        result = self._call(method, max_bytes=max_bytes, object_hook=object_hook)
+        result = self._call(method, params, max_bytes=max_bytes, object_hook=object_hook)
         if not isinstance(result, list) or not all(isinstance(r, dict) for r in result):
             raise DownloadClientError(f"NZBGet reply for '{method}' is not a list of objects")
         return result
@@ -268,6 +308,8 @@ class NzbgetClient:
                     in_history=False,
                     client_paused=globally_paused,
                     finishing=g.get("Status") in _FINISHING,
+                    articles_got=_count(g.get("SuccessArticles")),
+                    articles_failed=_count(g.get("FailedArticles")),
                 )
             )
         return jobs
@@ -295,8 +337,11 @@ class NzbgetClient:
                     output_path=str(h.get("FinalDir") or h.get("DestDir") or "") or None,
                     message=message,
                     our_fault=our_fault,
+                    duplicate=status is JobStatus.WARNING and delete_status in _DELETE_DUPLICATE,
                     unpacked=h.get("UnpackStatus") == "SUCCESS",
                     nothing_downloaded=h.get("SuccessArticles") == 0,
+                    articles_got=_count(h.get("SuccessArticles")),
+                    articles_failed=_count(h.get("FailedArticles")),
                     # NZBGet's own rule for deleting DestDir with a history entry
                     # (HistoryCoordinator::HistoryDelete); any other entry goes alone.
                     removal_deletes_files=delete_status not in ("", "NONE")
@@ -335,6 +380,8 @@ class NzbgetClient:
             (failed if delete_status in _DELETE_FAILED else warned).append(
                 f"deleted {delete_status}"
             )
+            if delete_status in _DELETE_DUPLICATE:
+                ours.append(f"deleted {delete_status}")
         if failed:
             return JobStatus.FAILED, "; ".join(failed + warned), False
         if warned:
@@ -407,6 +454,33 @@ class NzbgetClient:
         total = _int64(status.get("TotalInterDiskSpaceHi"), status["TotalInterDiskSpaceLo"])
         free = _int64(status.get("FreeInterDiskSpaceHi"), status.get("FreeInterDiskSpaceLo"))
         return (total, free) if total > 0 else None
+
+    def news_server_fails(self, since: float) -> bool:
+        status = self._call("status")
+        if isinstance(status, dict) and (
+            status.get("DownloadPaused") or status.get("QuotaReached")
+        ):
+            return False
+        return any(
+            _count(entry.get("Time")) >= since
+            and (said := _SERVER_FAILS.get(str(entry.get("Kind")))) is not None
+            and said.search(str(entry.get("Text"))) is not None
+            for entry in self._call_list("log", [0, _LOG_ENTRIES])
+        )
+
+    def renamed_alike(self, job: DownloadJob) -> int | None:
+        if not job.client_id.isdecimal():
+            return None  # found on disk
+        given: dict[str, set[str]] = {}
+        looked = False
+        for entry in self._call_list("loadlog", [int(job.client_id), 0, _JOB_LOG_ENTRIES]):
+            text = str(entry.get("Text"))
+            renamed = next((m for told in _RENAMED if (m := told.fullmatch(text))), None)
+            looked = looked or renamed is not None or _NOT_RENAMED.match(text) is not None
+            if renamed and os.path.splitext(renamed["new"])[1].lower() in _VIDEOS:
+                given.setdefault(renamed["new"], set()).add(renamed["old"])
+        most = max(map(len, given.values()), default=0)
+        return most if most > 1 else 0 if looked else None
 
     def keep_history_days(self) -> int:
         return self._keep_history_days(self._config())

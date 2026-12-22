@@ -9,9 +9,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.session_store import create_session
-from mediaman.domain.downloads import coming_up, requested, strip
+from mediaman.domain.downloads import coming_up, requested, strip, titles
 from mediaman.domain.downloads.queue import _reset_previous_queue
-from mediaman.domain.engine import current, state
+from mediaman.domain.engine import current, news_server, state
 from mediaman.domain.engine.api import QueueStatus, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.library import store
@@ -157,6 +157,41 @@ def test_on_a_replacement_asked_for_again_has_a_row_though_nothing_is_missing(
     (card,) = _rows(admin)
 
     assert (card["group"], card["state"], card.get("told"), card.get("copy")) == row
+
+
+@pytest.mark.parametrize("held", [True, False], ids=["another-copy", "nothing-there"])
+def test_a_find_the_news_server_holds_up_is_told_as_such_and_is_not_over(fake, admin, conn, held):
+    stamp = NOW.isoformat()
+    if held:
+        movie = store.add_movie(conn, tmdb_id=FILM.tmdb_id, title="Ember Coast", now=stamp)
+        store.add_movie_file(conn, movie, "Ember Coast.mkv", stamp)
+        grab = state.begin_grab(
+            conn, tracking_id="t1", kind="movie", title_id=movie, release_title="Release.601",
+            origin="upgrade", now=stamp, movie_id=movie,
+        )  # fmt: skip
+        state.set_grab_state(conn, grab, "cancelled", stamp, error=state.TRIED_ANOTHER)
+        conn.execute(
+            "INSERT INTO engine_search_jobs (kind, title_id, reason, priority, created_at,"
+            " finished_at, outcome) VALUES ('movie', ?, 'retry', 1, ?, ?, 'client_busy')",
+            (movie, stamp, stamp),
+        )
+        conn.commit()
+    else:
+        fake.know_movie(FILM.tmdb_id, "Ember Coast", year=2025)
+        fake.add_title(FILM)
+        fake.searched(FILM, outcome="client_busy")
+    (busy,) = _rows(admin)
+    assert busy.get("told") == "client_busy"
+
+    news_server.stalled(conn, now=stamp)
+    titles.reset()
+    (card,) = _rows(admin)
+
+    assert (card["state"], card["told"], "clear" in card["can"]) == (
+        "searching",
+        "news_server",
+        False,
+    )
 
 
 def test_on_a_replacements_row_lasts_as_long_as_the_episode_it_was_for_has_a_file(

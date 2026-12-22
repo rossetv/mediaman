@@ -153,6 +153,27 @@ const SCENARIOS = {
     }
     return out;
   },
+  // Seasons that stayed out of a whole show, and a refusal that names its reason.
+  async keptOut() {
+    const out = {};
+    const taken = page();
+    taken.answer = () => Promise.resolve({ ok: true, kept_out: 'Season 2 stays out.', service: 'sonarr', tmdb_id: 1, poll_token: 'p' });
+    taken.start();
+    await press(taken);
+    out.taken = seen(taken);
+    for (const [name, status, data] of [
+      ['waiting', 409, { poll_token: 'p', download_state: 'queued', kept_out: 'Season 2 stays out.' }],
+      ['here', 409, { poll_token: 'p', download_state: 'in_library', kept_out: 'Season 2 stays out.' }],
+      ['refused', 403, { why: 'Only an admin can bring it back.' }],
+    ]) {
+      const p = page();
+      p.start();
+      p.refuse(status, data);
+      await press(p);
+      out[name] = seen(p);
+    }
+    return out;
+  },
   // setup lacks something: the link's answer says so, taken or refused
   async setup() {
     const SAID = 'It can’t be searched for yet: an admin has to finish setting up downloads.';

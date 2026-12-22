@@ -83,6 +83,11 @@ def test_the_overview_shows_the_saved_weekly_email_day_and_its_next_date() -> No
     # nor the line on how often it runs, until a day is set again
     assert out["unscheduled"]["support"] is False
     assert out["rescheduled"]["support"] is True
+    # without all that sending needs there is no next date, and nothing is promised
+    for missing, needed in (("noAddress", "Base URL"), ("noKey", "Set up email")):
+        assert out[missing]["scan"].startswith("Not set up"), missing
+        assert needed in out[missing]["scan"] and "Dec" not in out[missing]["scan"], missing
+        assert out[missing]["support"] is False, missing
 
 
 def test_the_open_recipients_are_every_user_who_gets_it_ticked() -> None:

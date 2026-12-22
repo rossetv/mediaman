@@ -14,10 +14,12 @@
  * Cross-module dependencies:
  *   MM.api  (core/api.js)
  *   MM.settings.integrations.summary (settings/integrations.js) — the line above the services
+ *   MM.settings.integrations.mailFields (settings/integrations.js) — what sending an email needs
  *   MM.settings.savebar.isEdited
  *
  * Exposes:
  *   MM.settings.overview.init({ boot })
+ *   MM.settings.overview.paintSchedule() — once the fields hold what is saved
  *   MM.settings.overview.refreshOverviewHero(sent) — `sent`: the values of the last save, by id
  *   MM.settings.overview.paintService(service, tone, word, optional) — called by integrations.js
  */
@@ -62,14 +64,41 @@
     }
   }
 
+  // What the weekly email still lacks to be sent, as { to, say }, or null.
+  function mailLacks() {
+    var sb = MM.settings.savebar;
+    function kept(id) {
+      var value = sb && sb.savedValue ? sb.savedValue(id) : undefined;
+      if (value === undefined) {
+        var el = document.getElementById(id);
+        value = el ? el.value : '';
+      }
+      return String(value || '').trim();
+    }
+    // The provider's own settings first: the Base URL alone sends nothing.
+    if (!MM.settings.integrations.mailFields(kept).every(kept)) return { to: '#intg-email', say: 'Set up email' };
+    return kept('base_url') ? null : { to: '#setg-general', say: 'Add a Base URL' };
+  }
+
   function paintSchedule() {
     var big = document.getElementById('ov-scan-big');
     var when = document.getElementById('ov-scan-when');
     if (!big || !when) return;
+    var lacks = mailLacks();
     var scheduled = !!String(SCHEDULE.scan_day).trim();
     // How often it runs says nothing while it never runs.
     var support = document.getElementById('ov-scan-support');
-    if (support) support.hidden = !scheduled;
+    if (support) support.hidden = !!lacks || !scheduled;
+    if (lacks) {
+      big.textContent = 'Not set up';
+      var link = document.createElement('a');
+      link.href = lacks.to;
+      link.textContent = lacks.say;
+      when.replaceChildren();
+      when.appendChild(link);
+      when.appendChild(document.createTextNode(' to send it.'));
+      return;
+    }
     if (!scheduled) {
       big.textContent = 'Not scheduled';
       when.replaceChildren();
@@ -413,7 +442,6 @@
   function init(opts) {
     wireArrForget();
     setSchedule((opts && opts.boot) || {});
-    paintSchedule();
     paintStorage();
     paintSideLine();
   }
@@ -466,6 +494,7 @@
 
   MM.settings.overview = {
     init: init,
+    paintSchedule: paintSchedule,
     refreshOverviewHero: refreshOverviewHero,
     paintService: paintService,
     paintSideLine: paintSideLine,

@@ -14,16 +14,18 @@ import sqlite3
 import threading
 import weakref
 from collections.abc import Callable, Iterator, Mapping
+from dataclasses import replace
 from datetime import date, datetime
 from typing import Any, NamedTuple
 
 from cryptography.exceptions import InvalidTag
 
-from mediaman.domain.engine import config_store
+from mediaman.domain.engine import config_store, news_server
 from mediaman.domain.engine.api import EngineUnavailable
 from mediaman.domain.engine.clients.base import DownloadClientError
 from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetConfig
 from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.grab.grabber import WaitingFull
 from mediaman.domain.engine.indexers.newznab import NewznabClient, NewznabConfig
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatus
@@ -33,6 +35,7 @@ from mediaman.platform.crypto import CryptoInputError
 from mediaman.platform.db import get_db
 from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
 from mediaman.shared.settings_reader import get_setting
+from mediaman.shared.time import now_utc
 
 logger = logging.getLogger(__name__)
 
@@ -81,26 +84,45 @@ _client_configs: weakref.WeakKeyDictionary[NewznabClient, NewznabConfig] = (
 )
 
 
-def _client_for(config: NewznabConfig, existing: IndexerSlot | None) -> NewznabClient:
+def _client_for(
+    config: NewznabConfig,
+    existing: IndexerSlot | None,
+    connect: Callable[[], sqlite3.Connection],
+) -> NewznabClient:
     """The client of the slot already built when it was built from this same config, whose
     cached caps and connections are worth keeping; else a new one."""
     old = existing.client if existing is not None else None
     if isinstance(old, NewznabClient) and _client_configs.get(old) == config:
         return old
-    client = NewznabClient(config)
+
+    def note_inside(inside: bool) -> None:
+        try:
+            config_store.note_inside_address(connect(), config.id, config.base_url, inside)
+        except sqlite3.Error:
+            logger.warning("could not note where indexer %d leads", config.id, exc_info=True)
+            return
+        # The saved row now says so too, and the client is still current with it.
+        _client_configs[client] = replace(config, inside_address=inside)
+
+    client = NewznabClient(config, note_inside=note_inside)
     _client_configs[client] = config
     return client
 
 
 def build_slots(
-    conn: sqlite3.Connection, secret_key: str, slots: dict[int, IndexerSlot] | None = None
+    conn: sqlite3.Connection,
+    secret_key: str,
+    slots: dict[int, IndexerSlot] | None = None,
+    *,
+    connect: Callable[[], sqlite3.Connection] = get_db,
 ) -> dict[int, IndexerSlot]:
     """The indexers that are turned on and can be asked, by id, each with its limits and flags.
 
     With *slots*, that dict is brought up to date in place and returned, so everything holding
     it sees the change; an indexer no longer set up leaves it, the others stay in it throughout.
     An indexer whose saved address, key, name and path are unchanged keeps its client.
-    A reader that walks the dict while it changes should walk a copy.
+    A reader that walks the dict while it changes should walk a copy. *connect* gives a client
+    the connection of the thread it is used on.
     """
     built: dict[int, IndexerSlot] = {}
     for listed in config_store.list_indexers(conn, secret_key):
@@ -115,11 +137,12 @@ def build_slots(
             name=row["name"],
             id=row["id"],
             api_path=row["api_path"],
+            inside_address=row["inside_address"],
         )
         built[row["id"]] = IndexerSlot(
             id=row["id"],
             name=row["name"],
-            client=_client_for(config, None if slots is None else slots.get(row["id"])),
+            client=_client_for(config, None if slots is None else slots.get(row["id"]), connect),
             priority=row["priority"],
             search_enabled=bool(row["search_enabled"]),
             rss_enabled=bool(row["rss_enabled"]),
@@ -178,8 +201,14 @@ class SavedClient:
     """The download client as it is saved now: read at each use, and built again only when its
     row or the path mappings have changed. Safe to call from any thread."""
 
-    def __init__(self, connect: Callable[[], sqlite3.Connection], secret_key: str) -> None:
+    def __init__(
+        self,
+        connect: Callable[[], sqlite3.Connection],
+        secret_key: str,
+        clock: Callable[[], datetime] = now_utc,
+    ) -> None:
         self._connect = connect
+        self._clock = clock
         self._secret_key = secret_key
         self._lock = threading.Lock()
         #: The rows the setup was built from, and the setup.
@@ -211,7 +240,8 @@ class SavedClient:
 
     def send_to(self) -> DownloadSetup:
         """The setup a grab may be sent with; ``EngineUnavailable`` when there is none, or
-        its client keeps no history. A client that cannot be read now is let through."""
+        its client keeps no history, and ``WaitingFull`` while its news server gives nothing. A
+        client that cannot be read now is let through."""
         setup = self.setup()
         if setup is None:
             raise EngineUnavailable("no download client is set up")
@@ -224,6 +254,8 @@ class SavedClient:
                 if days == 0:
                     raise EngineUnavailable(KEEPS_NO_HISTORY)
                 self._checked = setup
+        if not news_server.may_send(self._connect(), self._clock()):
+            raise WaitingFull(news_server.PROBLEM)
         return setup
 
 

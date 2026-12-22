@@ -121,6 +121,8 @@
 .setg-pg .ov-scan .support { margin-top: 4px; }
 .setg-pg .ov-scan .ov-foot { padding-top: 14px; }
 .setg-pg .ov-scan .when b { color: var(--t1); font-weight: 500; }
+/* A finger's 44px, and the focus ring clear of the heading above and the words after. */
+.setg-pg .ov-scan .when a { display: inline-block; min-width: 44px; padding: 12px 6px; margin: -4px 4px -4px -6px; color: var(--accent-text); }
 
 /* The services: a quiet line saying how they stand, then a tile each, logo, name and dot on one line.
    A tile is the way to its service's row; one with a problem says it in words. */

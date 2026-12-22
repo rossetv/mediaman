@@ -35,6 +35,7 @@
   var TOLD = {
     none_found: 'No good copy is out there yet. mediaman keeps looking by itself.',
     none_taken: 'The copies out there don’t fit its rules.',
+    unnamed_packs: 'Only packs whose videos’ names don’t say their episodes were found.',
     no_space: NO_ROOM,
     daily_limit: 'The indexers are at their daily limit. It goes on after midnight UTC.',
     unavailable: 'No indexer answered.',
@@ -42,7 +43,14 @@
     not_fetched: 'A copy was found but couldn’t be fetched. It tries again by itself.',
     failed: 'The last copy failed. mediaman keeps looking by itself.',
     none_better: 'The copy you have is the best there is right now.',
-    another: 'Looking for another copy.'
+    another: 'Looking for another copy.',
+    news_server: 'NZBGet gets nothing from its news server. This goes on by itself once the server answers.'
+  };
+  // Where a viewer is told other words than an admin.
+  var VIEWERS = {
+    none_taken: 'No good copy is out there yet.',
+    unnamed_packs: 'No good copy is out there yet.',
+    news_server: 'An admin has to look at the downloads first. This one then goes on by itself.'
   };
 
   function known(n) { return typeof n === 'number' && isFinite(n); }
@@ -198,6 +206,7 @@
         if (looking) {
           return said('Looking', item.told === 'another' || copy ? 'Finding another copy' : line(kind, who), { live: true });
         }
+        if (item.told === 'news_server') return said('On hold', line(copy || kind, who));
         if (state === 'given_up') return said('Couldn’t find it', line(kind, 'still looks once a week', who));
         return said('Not found yet', line(kind, item.since ? 'since ' + since(item.since) : '', who));
       case 'coming': {
@@ -286,7 +295,7 @@
           return [!item.told && item.group === 'way' ? 'Looking for a copy. Most are found within a few minutes.' : 'Looking for a copy.'];
         }
         return [
-          item.told === 'none_taken' && !admin ? 'No good copy is out there yet.' : TOLD[item.told] || TOLD.none_found,
+          (!admin && VIEWERS[item.told]) || TOLD[item.told] || TOLD.none_found,
           item.next_look ? nextLook(item.next_look) : ''
         ];
       case 'given_up':

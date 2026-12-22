@@ -256,6 +256,44 @@ def test_needs_you_shows_only_what_waits_on_an_admin_and_says_when_nothing_does(
     assert out["back"] > 1 and out["focused"] == "all"
 
 
+def test_the_search_row_names_the_first_titles_counts_the_rest_and_opens_them():
+    out = _plain("searching")
+    assert out["many"]["first"] == (
+        "Searching for 7 titlesHeron LakeThe Long CoastKestrel Pointand 4 more"
+    )
+    assert out["many"]["links"] == [
+        ["Heron Lake", "tmdb-movie-11", "/#title=tmdb-movie-11"],
+        ["The Long Coast", "tmdb-tv-22", "/#title=tmdb-tv-22"],
+        ["Kestrel Point", "tmdb-movie-33", "/#title=tmdb-movie-33"],
+        # The rest are opened where every search is listed.
+        ["and 4 more", None, "/downloads"],
+    ]
+    assert out["one"]["first"] == "Searching for The Long Coast"
+    assert out["one"]["links"] == [["The Long Coast", "tmdb-tv-22", "/#title=tmdb-tv-22"]]
+    assert out["unnamed"] == {"first": "Searching for 3 titles", "links": []}
+
+
+def test_a_line_that_counts_titles_leads_to_all_of_them():
+    assert _run("seeAll") == [["See all 12", "/storage"]]
+
+
+def test_a_title_to_press_is_not_redrawn_while_a_download_moves_on():
+    out = _run("searching")
+    assert out["moved"] == ["25%", "75%"]
+    assert out["stayed"] is True
+
+
+def test_a_line_says_its_reason_and_two_alike_stay_two():
+    out = _plain("alike")
+    assert out["first"] == [
+        ["Salt Road needs attention", "Needs you"],
+        ["Salt Road needs attention", "Needs you"],
+        ["Heron Lake is waiting for space", "Needs you · Free some space"],
+        ["Making room for Kestrel Point", "Evicting titles"],
+    ]
+    assert out["then"] == out["first"] + [["Eviction has stopped", "Needs you"]]
+
+
 def test_as_live_moves_on_each_point_keeps_its_place_and_the_window_slides_by_one_transform():
     out = _run("steady")
     # One new at the right; the oldest is kept until it has slid off the left edge.
@@ -402,7 +440,7 @@ def test_a_paint_that_throws_shows_the_graphs_broken_logs_once_and_the_asking_go
 def test_a_401_handed_back_stops_the_asking_and_says_signed_out_not_unreachable():
     out = _run("signedOut")
     assert (out["asked"], out["waiting"]) == (0, 0)
-    assert out["foot"] == "Signed out\u00a0·\u00a0sign in again to see it live"
+    assert out["foot"] == "Signed out\u00a0·\u00a0sign in again"
     assert out["graph"] is True  # what was drawn stays; no failure screen over it
 
 
@@ -410,7 +448,7 @@ def test_a_401_before_anything_has_come_takes_the_skeleton_down_and_says_signed_
     out = _run("signedOutFirst")
     assert out["skeleton"] is False
     assert out["say"].startswith("Signed out")
-    assert out["foot"] == "Signed out\u00a0·\u00a0sign in again to see it live"
+    assert out["foot"] == "Signed out\u00a0·\u00a0sign in again"
 
 
 def test_the_asking_goes_on_after_a_fetch_that_fails_before_the_first_answer_and_after():
@@ -418,7 +456,7 @@ def test_the_asking_goes_on_after_a_fetch_that_fails_before_the_first_answer_and
     assert out["before"] == {"asked": 2, "say": "Couldn’t load activity"}
     assert out["drawn"] is True
     assert out["after"] == 3  # the answer that mends it, then two more that fail
-    assert out["foot"] == "Can’t reach mediaman · trying again"
+    assert out["foot"] == "Can’t reach mediaman · retrying"
 
 
 def test_the_failure_notice_is_not_rebuilt_while_the_asking_keeps_failing():

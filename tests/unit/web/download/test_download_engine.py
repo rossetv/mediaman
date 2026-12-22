@@ -169,15 +169,15 @@ def test_the_link_for_a_film_already_in_the_library_is_spent(app_factory, conn, 
     assert "already been used" in _post(app_factory, conn, token).json()["error"]
 
 
-def test_the_link_for_a_show_nothing_of_which_is_wanted_is_given_back(
+def test_the_link_for_a_show_nothing_of_which_is_wanted_wants_it_again(
     app_factory, conn, secret_key, fake
 ):
     fake.add_title(SHOW, frozenset({1}))
     fake.set_wanted(SHOW, False)
-    token = _token(secret_key, "tv", SHOW.tmdb_id)
-    for _ in range(2):
-        resp = _post(app_factory, conn, token)
-        assert (resp.status_code, resp.json()["download_state"]) == (409, "tracked")
+
+    assert _post(app_factory, conn, _token(secret_key, "tv", SHOW.tmdb_id)).status_code == 200
+
+    assert _status(fake, SHOW) is not TitleStatus.NOT_WANTED
 
 
 def test_a_used_link_whose_state_cannot_be_read_says_so(

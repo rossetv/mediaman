@@ -120,7 +120,7 @@ RINGS = {
     "_tv_remote.css": 3,
     "_ui_feedback.css": 2,
     "_watch.css": 4,
-    "_watch_activity.css": 4,
+    "_watch_activity.css": 7,
     "_watch_ask.css": 5,
     "_watch_asked.css": 1,
     "_watch_browse.css": 9,
