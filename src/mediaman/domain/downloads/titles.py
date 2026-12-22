@@ -721,9 +721,12 @@ def _dress(
     engine: Engine,
     rows: Sequence[Row],
     today: date,
+    *,
+    ask_posters: bool,
 ) -> list[Row]:
     """*rows* with the address and poster of each title, the episodes of a show and what of it
-    plays; a title that arrived and that Plex does not list yet is almost ready, not ready."""
+    plays; a title that arrived and that Plex does not list yet is almost ready, not ready.
+    Without *ask_posters* a poster not held is left out, and TMDB is not waited for."""
     from mediaman.web.routes.downloads_strip import (
         SMALL_DRAWN_WIDTH,
         held_poster,
@@ -744,7 +747,8 @@ def _dress(
         media: held_ref(index, view, media.kind, media.tmdb_id, row.item["title"])
         for row, media in titled
     }
-    _hold_posters(conn, secret_key, [media for media, ref in refs.items() if ref is None])
+    if ask_posters:
+        _hold_posters(conn, secret_key, [media for media, ref in refs.items() if ref is None])
     years = {m: state.year for m, state in engine.states(refs).items()}
     keys = _episode_keys(
         conn,
@@ -879,7 +883,7 @@ def _tried(conn: sqlite3.Connection, now: datetime) -> list[tuple[TitleKey, str,
     return found
 
 
-def _build(conn: sqlite3.Connection, secret_key: str) -> Built:
+def _build(conn: sqlite3.Connection, secret_key: str, *, ask_posters: bool = True) -> Built:
     response = build_downloads_response(conn)
     outage = _outage(response)
     if response["unreachable"]:
@@ -901,7 +905,7 @@ def _build(conn: sqlite3.Connection, secret_key: str) -> Built:
             makes_room=False,
             server_down=bool(news_server.problems(conn)),
         )
-        rows = _dress(conn, secret_key, engine, rows, now.date())
+        rows = _dress(conn, secret_key, engine, rows, now.date(), ask_posters=ask_posters)
         rows = _ordered(_labelled(conn, engine, rows))
     except EngineError:
         return Built(response, outage="engine")
@@ -1192,8 +1196,9 @@ def _row_of(found: Built, key: str) -> Row | None:
 
 
 def find(conn: sqlite3.Connection, secret_key: str, key: str) -> Row | None:
-    """The row *key* of a current build, for a press on it: None when there is none."""
-    return _row_of(built(conn, secret_key), key)
+    """The row *key* of a current build, for a press on it: None when there is none. A press
+    needs no poster, so it never waits for TMDB."""
+    return _row_of(_fresh() or _build(conn, secret_key, ask_posters=False), key)
 
 
 def one(
@@ -1247,7 +1252,7 @@ def season(
         engine = current.engine()
     except EngineError:
         return None
-    (cut,) = _dress(conn, secret_key, engine, [cut], now_utc().date())
+    (cut,) = _dress(conn, secret_key, engine, [cut], now_utc().date(), ask_posters=False)
     return cut.item
 
 

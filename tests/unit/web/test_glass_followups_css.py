@@ -127,7 +127,7 @@ RINGS = {
     "_watch_cards.css": 3,
     "_watch_cast.css": 1,
     "_watch_collection.css": 1,
-    "_watch_detail.css": 12,
+    "_watch_detail.css": 9,
     "_watch_downloading.css": 1,
     "_watch_explore.css": 4,
     "_watch_grid.css": 4,
