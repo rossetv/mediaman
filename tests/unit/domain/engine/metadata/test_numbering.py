@@ -776,46 +776,53 @@ def test_a_frozen_series_takes_the_air_time_for_an_episode_tvmaze_confirms(conn)
 # --- The night an episode aired -------------------------------------------------
 
 
-def _night(season, number, night, starts_after=True):
+def _night(season, number, night, late=True):
     """An episode as TVmaze gives it, by the night, with its time in UTC on the next day."""
     day = int(night[-2:]) + 1
     return _ep(season, number, air=f"{night[:-2]}{day:02d}T05:35:00+00:00", aired_on=night,
-               after_midnight=starts_after)  # fmt: skip
+               after_midnight=late)  # fmt: skip
 
 
 def _days(plan):
     return {place: item.get("aired_on", "not said") for place, item in _by_place(plan).items()}
 
 
-def test_a_show_after_midnight_is_dated_by_the_night_and_any_other_by_tmdb():
-    tmdb = _series(_ep(1, 1, air="2020-01-06"), _ep(1, 2, air="2020-01-07"))
-    nights = [_night(1, 1, "2020-01-05"), _night(1, 2, "2020-01-06")]
-    late = _days(plan_refresh(tmdb, "tmdb", tvmaze=_seasons(*nights)))
-    assert late == {(1, 1): "2020-01-05", (1, 2): "2020-01-06"}
-    evenings = [replace(e, after_midnight=False) for e in nights]
-    evening = _days(plan_refresh(tmdb, "tmdb", tvmaze=_seasons(*evenings)))
-    assert evening == {(1, 1): "2020-01-06", (1, 2): "2020-01-07"}
+def test_an_episode_is_dated_by_its_night_however_tvmaze_numbers_it():
+    tmdb = _series(_ep(5, 1, air="2020-01-07"), _ep(5, 2, air="2020-01-08"))
+    nights = [_night(2020, 3, "2020-01-06"), _night(2020, 4, "2020-01-07")]
+    assert _days(plan_refresh(tmdb, "tmdb", tvmaze=_seasons(*nights))) == {
+        (5, 1): "2020-01-06",
+        (5, 2): "2020-01-07",
+    }
 
 
-def test_a_night_tvmaze_does_not_pair_is_unsure_only_for_a_show_after_midnight():
+def test_tmdbs_day_stands_where_tvmaze_has_none_and_nothing_is_said_where_it_was_not_asked():
     tmdb = _series(_ep(5, 1, air="2020-01-06"))
-    by_year = _night(2020, 1, "2020-01-05")
-    assert _days(plan_refresh(tmdb, "tmdb", tvmaze=_seasons(by_year))) == {(5, 1): None}
-    evening = replace(by_year, after_midnight=False)
-    assert _days(plan_refresh(tmdb, "tmdb", tvmaze=_seasons(evening))) == {(5, 1): "2020-01-06"}
-    # TVmaze has no such show, or did not answer.
     assert _days(plan_refresh(tmdb, "tmdb", tvmaze=())) == {(5, 1): "2020-01-06"}
     assert _days(plan_refresh(tmdb, "tmdb")) == {(5, 1): "not said"}
 
 
-@pytest.mark.parametrize(("paired", "day"), [(True, "2020-01-05"), (False, None)])
-def test_a_frozen_series_is_dated_by_the_night_too(conn, paired, day):
+def test_a_night_is_unsure_where_both_days_fit_as_well_as_each_other():
+    """One of TVmaze's nights is both the day and the day before, for all anyone can tell."""
+    tmdb = _series(_ep(1, 1, air="2020-03-03"))
+    far = _seasons(_night(2020, 1, "2020-01-06"))
+    assert _days(plan_refresh(tmdb, "tmdb", tvmaze=far)) == {(1, 1): None}
+
+
+def test_a_special_goes_by_the_nights_around_it():
+    tmdb = _series(_ep(0, 1, air="2020-01-08"), _ep(1, 1, air="2020-01-07"),
+                   _ep(1, 2, air="2020-01-09"))  # fmt: skip
+    nights = [_night(2020, 1, "2020-01-06"), _night(2020, 2, "2020-01-08")]
+    assert _days(plan_refresh(tmdb, "tmdb", tvmaze=_seasons(*nights)))[0, 1] == "2020-01-07"
+
+
+def test_a_frozen_series_is_dated_by_the_night_too(conn):
     sid = store.add_series(
         conn, tmdb_id=1, title="Example Show", now=NOW, numbering_source="frozen"
     )
     store.add_episode(conn, sid, 1, 1, tvdb_episode_id=501, air_date_utc="2020-01-06")
     tmdb = _series(_ep(1, 1, tvdb_episode_id=501, air="2020-01-06"))
-    tvmaze = _seasons(_night(1 if paired else 2020, 1, "2020-01-05"))
+    tvmaze = _seasons(_night(2020, 1, "2020-01-05"))
     plan = plan_refresh(tmdb, "frozen", tvmaze=tvmaze, stored=store.list_episodes(conn, sid))
     store.refresh_episodes(conn, sid, plan.episodes, NOW)
-    assert store.list_episodes(conn, sid)[0]["aired_on"] == day
+    assert store.list_episodes(conn, sid)[0]["aired_on"] == "2020-01-05"

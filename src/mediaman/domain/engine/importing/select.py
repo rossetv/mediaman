@@ -48,7 +48,7 @@ from mediaman.domain.engine.importing.sample import (
     read_runtime,
 )
 from mediaman.domain.engine.library import store
-from mediaman.domain.engine.library.dated import posted_by_date
+from mediaman.domain.engine.library.dated import airs_daily, posted_by_date
 from mediaman.domain.engine.library.namesakes import load_show, namesakes
 from mediaman.domain.engine.release.parse_tv import ParsedSeries, parse_series
 from mediaman.domain.engine.release.parsed import ParsedRelease, parse_release
@@ -177,6 +177,8 @@ class GrabMatch:
     told: Mapping[Place, Told] = field(default_factory=dict, compare=False)
     #: Whether the show's releases are named by it.
     by_date: bool = False
+    #: Whether it is news, a talk show or on most days of the week.
+    daily: bool = False
 
 
 @dataclass(frozen=True)
@@ -299,6 +301,9 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
         "SELECT id, series_type FROM engine_series WHERE id = ?", (row["title_id"],)
     ).fetchone()
     others, show = namesakes(conn, row["title_id"]), load_show(conn, row["title_id"])
+    daily = series is not None and airs_daily(
+        conn, series, store.list_episodes(conn, row["title_id"])
+    )
     return GrabMatch(
         grab_id,
         "tv",
@@ -327,8 +332,8 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
         namesakes=others,
         show=show if others else None,
         told=show.episodes if show else {},
-        by_date=series is not None
-        and posted_by_date(conn, series, store.list_episodes(conn, row["title_id"])),
+        by_date=series is not None and posted_by_date(conn, series, daily=daily),
+        daily=daily,
     )
 
 
@@ -615,7 +620,9 @@ class Videos:
         alone = day is not None and len(self._grab.episodes) == 1
         if alone and parsed.air_date == day and gives_only_a_day(parsed):
             return (self._grab.episodes[0].id,)
-        found = aired_then(parsed, self._grab.told, by_date=self._grab.by_date)
+        found = aired_then(
+            parsed, self._grab.told, by_date=self._grab.by_date, daily=self._grab.daily
+        )
         ours = tuple(e.id for e in self._grab.episodes if (e.season, e.number) in found)
         if ours and (len(found) == 1 or alone):
             return ours

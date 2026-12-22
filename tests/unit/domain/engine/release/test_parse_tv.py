@@ -443,6 +443,10 @@ def test_a_name_with_an_air_date_gives_the_show_and_the_day(name, title, year, a
         "Made.Up.Tonight.2026.12.01.05.1080p.WEB-GRP",
         "Made.Up.Tonight.2026.12.01.05.WEB-GRP",
         "Made.Up.Tonight.2026.12.01.05-GRP",
+        "Made.Up.Tonight.2026.12.01.05.December.1080p.WEB-GRP",
+        "Made.Up.Tonight.2026.12.01.12.Dec.1080p.WEB-GRP",
+        "Made.Up.Tonight.2026.12.01.02.Bob.Someone.1080p.WEB-GRP",
+        "Made.Up.Tonight.2026.12.11.12.Bob.Someone.1080p.WEB-GRP",
         "Made.Up.Tonight.Special.1080p.WEB.H264-GRP.20261201",  # the day it was posted
         "Made.Up.Tonight.Special.1080p.WEB.H264-GRP.2026.12.01",
         "Made.Up.Tonight.2026.1080p.WEB-GRP",

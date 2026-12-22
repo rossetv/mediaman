@@ -9,7 +9,7 @@ a year first is never read with its day before its month.
 from __future__ import annotations
 
 import re
-from datetime import date
+from datetime import date, timedelta
 
 from mediaman.domain.engine.release.language import reads_as_title_word
 
@@ -21,11 +21,16 @@ _DATE = (
 )
 #: One that no more of a date or a time follows at once.
 AIR_DATE = _DATE + r"(?![-_. ]\d\d[-_. ]\d\d(?!\d))"
+_MONTHS = re.compile(
+    r"jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
+    r"|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?",
+    re.I,
+)
 #: What makes a date the first of a few days: "-05", " to 05", ".05", unless the number starts a
 #: title, as the word after it, the last group, then says.
 _GOES_ON = re.compile(
     r"-\d{1,2}(?![a-z\d])|[-_. ]+(?:to|thru|through|and|&|\+)[-_. ]+\d{1,2}(?![a-z\d])"
-    r"|[-_. ]+(?:[0-3]\d|(?:19|20)\d\d)(?![a-z\d])(?:[_. ]+(?P<word>[a-z]+)(?![a-z\d]))?",
+    r"|[-_. ]+(?P<number>[0-3]\d|(?:19|20)\d\d)(?![a-z\d])(?:[_. ]+(?P<word>[a-z]+)(?![a-z\d]))?",
     re.I,
 )
 _ANY_DATE = re.compile(_DATE)
@@ -35,12 +40,15 @@ def holds_a_date(name: str) -> bool:
     return _ANY_DATE.search(name) is not None
 
 
-def is_a_range(after: str) -> bool:
-    """Whether *after*, what follows a date in a name, makes it one of several days."""
+def is_a_range(day: date, after: str) -> bool:
+    """Whether *after*, what follows *day* in a name, may make it one of several days."""
     more = _GOES_ON.match(after)
-    return holds_a_date(after) or (
-        more is not None and not (more["word"] and reads_as_title_word(more["word"].lower()))
-    )
+    if more is None:
+        return holds_a_date(after)
+    number, word = more["number"] or "0", more["word"] or ""
+    a_day = number[0] == "0" or int(number) == (day + timedelta(days=1)).day
+    in_a_title = reads_as_title_word(word.lower()) and not _MONTHS.fullmatch(word)
+    return a_day or not in_a_title or holds_a_date(after)
 
 
 def read_air_date(text: str) -> date | None:

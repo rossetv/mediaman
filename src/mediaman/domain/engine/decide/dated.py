@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from collections.abc import Collection, Mapping, Sequence
 from datetime import date
-from itertools import pairwise
+from itertools import pairwise, takewhile
 
 from mediaman.domain.engine.decide.whose import (
     _GROUP_ONLY,
@@ -32,9 +32,10 @@ _PART_NUMBER = re.compile(
     r"(?<![a-z0-9])(?:part|pt)[-_. ]?(\d{1,2})(?!\.\d(?!\d))(?![a-z\d])", re.I
 )
 _PARTS_ON = re.compile(r"[-_. ]*(?:[-&+]|and|to)[-_. ]*\d{1,2}(?![\da-z])", re.I)
-#: What is shown beside an episode and posted under its day.
+#: What is shown beside a race or a match and posted under its day.
 _BESIDE_IT = re.compile(
-    r"(?<![a-z])(?:qualifying|qualification|practice|sprint|warm[-_. ]?up|prelims?|preliminaries"
+    r"(?<![a-z])(?:qualifying|qualification|practice|fp[-_. ]?[1-3]|sprint|shakedown|podium"
+    r"|warm[-_. ]?up|prelims?|preliminaries"
     r"|(?:pre|post|after)[-_. ]?(?:race|show|game|match|fight)|weigh[-_. ]?ins?|countdown"
     r"|kick[-_. ]?off|press[-_. ]conference|highlights?|recap|preview|web[-_. ]?(?:extra|exclusive)"
     r"|extended[-_. ]interview|behind[-_. ]the[-_. ]scenes)(?![a-z])",
@@ -43,11 +44,12 @@ _BESIDE_IT = re.compile(
 
 
 def aired_then(
-    parsed: ParsedSeries, told: Mapping[Place, Told], *, by_date: bool
+    parsed: ParsedSeries, told: Mapping[Place, Told], *, by_date: bool, daily: bool
 ) -> tuple[Place, ...]:
     """The episodes of *told* that *parsed*, named by a day, may be: one where that is settled,
     several of one day that nothing tells apart, none where no episode is known to fit. *by_date*
-    says the show's releases are mostly named so."""
+    says the show's releases are mostly named so, and *daily* that it is news, a talk show or on
+    most days of the week."""
     day = parsed.air_date
     if day is None:
         return ()
@@ -58,7 +60,7 @@ def aired_then(
     said = _by_title(_words(words), [_title_keys(titles[place]) for place in near])[0]
     named = {near[at] for at in said}
     found = [place for place in near if days[place] == day and told[place].sure]
-    if named and not named & set(found):
+    if named and not named & set(found) and not _has_words(words, [titles[p] for p in found]):
         found = sorted(named)
     elif found:
         # One that may have aired that day as well.
@@ -70,8 +72,19 @@ def aired_then(
         found = _of_part(number, found, titles)
     if len(found) == 1 and not found[0][0] and found[0] not in named:
         return ()
-    beside = [_run_on(what) for what in _BESIDE_IT.findall(words)]
+    beside = [] if daily else [_run_on(what) for what in _BESIDE_IT.findall(words)]
     return tuple(p for p in found if all(what in _run_on(titles[p]) for what in beside))
+
+
+def _has_words(after: str, titles: Sequence[str]) -> bool:
+    """Whether the words before the tags in *after* stand together in one of *titles*, as one of
+    two guests may in the title of a night with both."""
+    said = [word[1] for word in takewhile(lambda word: not _tag(word), _words(after))]
+    for title in titles:
+        own = [folded for _, folded in _words(title)]
+        if any(own[at : at + len(said)] == said for at in range(len(own))):
+            return True
+    return False
 
 
 def _run_on(text: str) -> str:

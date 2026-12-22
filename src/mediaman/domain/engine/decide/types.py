@@ -77,6 +77,8 @@ class TitleContext:
     awaiting_xem: frozenset[int] = frozenset()
     #: The show with what tells its episodes from another's; None for a movie.
     show: Show | None = None
+    #: Whether the show is news, a talk show or on most days of the week.
+    daily: bool = False
     #: The other shows known by its name.
     namesakes: tuple[Show, ...] = ()
     #: Slots wanted in the library, with a file or not.

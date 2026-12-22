@@ -263,8 +263,10 @@ def _asked_days(conn, sid):
     ids=["four nights a week", "twice a week", "weekly", "all at once", "every few days"],
 )
 def test_only_a_show_on_most_days_is_asked_for_by_date_by_its_air_dates_alone(conn, gaps, daily):
-    asked = _asked_days(conn, _aired_every(conn, *gaps))
+    sid = _aired_every(conn, *gaps)
+    asked = _asked_days(conn, sid)
     assert all(asked) if daily else not any(asked)
+    assert load_context(conn, Unit("tv", sid, 1), NOW).daily is daily
 
 
 def test_an_anime_is_never_asked_for_by_date(conn):
@@ -281,6 +283,7 @@ def test_a_weekly_show_is_asked_for_by_date_once_a_post_named_by_date_was_taken(
     dated = "Made.Up.Tonight.2025.08.20.1080p.WEB-GRP"
     store.add_episode_file(conn, second["id"], "two.mkv", ISO, release_title=dated)
     assert all(_asked_days(conn, sid))
+    assert not load_context(conn, Unit("tv", sid, 1), NOW).daily
 
 
 def test_an_episode_is_asked_for_by_its_night_or_both_days_it_may_be(conn):

@@ -156,7 +156,8 @@ def _aired_id(series: ParsedSeries, ctx: TitleContext) -> tuple[int, ...]:
     ids = {(e.season, e.number): e.id for e in ctx.episodes}
     told = ctx.show.episodes if ctx.show else {}
     here = {place: t for place, t in told.items() if place in ids}
-    found = aired_then(series, here, by_date=any(e.asked_days for e in ctx.episodes))
+    by_date = any(e.asked_days for e in ctx.episodes)
+    found = aired_then(series, here, by_date=by_date, daily=ctx.daily)
     return (ids[found[0]],) if len(found) == 1 else ()
 
 

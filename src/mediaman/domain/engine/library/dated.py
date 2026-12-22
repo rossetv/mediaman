@@ -14,19 +14,24 @@ from mediaman.domain.engine.release.parse_tv import parse_series
 _TWO_WEEKS = timedelta(days=11)
 
 
-def posted_by_date(
+def airs_daily(
     conn: sqlite3.Connection, series: sqlite3.Row, episodes: Iterable[sqlite3.Row]
 ) -> bool:
-    """Whether it is one: news or a talk show, one that aired on four days or more of a week for
-    two weeks, or one with a file that came from such a release. It is then searched for by date
-    too, which costs queries, and an episode is not taken for that of the day before or after."""
+    """Whether it is news or a talk show, or aired on four days or more of a week for two weeks."""
     if series["series_type"] == "anime":
         return False
     if airs_by_date(conn, series["id"]):
         return True
     days = sorted({day for e in episodes if e["season_number"] and (day := aired_day(e))})
-    if any(last - first <= _TWO_WEEKS for first, last in zip(days, days[7:], strict=False)):
-        return True
+    return any(last - first <= _TWO_WEEKS for first, last in zip(days, days[7:], strict=False))
+
+
+def posted_by_date(conn: sqlite3.Connection, series: sqlite3.Row, *, daily: bool) -> bool:
+    """Whether it is one: it *airs daily*, or a file of it came from such a release. It is then
+    searched for by date too, which costs queries, and an episode is not taken for that of the day
+    before or after."""
+    if daily or series["series_type"] == "anime":
+        return daily
     files = conn.execute(
         "SELECT release_title FROM engine_episode_files"
         " WHERE series_id = ? AND release_title IS NOT NULL",

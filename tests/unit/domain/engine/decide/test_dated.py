@@ -45,6 +45,7 @@ def _judged(name: str, show: Show, *namesakes: Show, daily: bool = False):
         wanted=frozenset(ids.values()),
         show=show,
         namesakes=namesakes,
+        daily=daily,
     )
     item = NewznabItem(
         title=name, guid="g", link="https://indexer.example.invalid/get/g", size=None, pubdate=None,
@@ -127,6 +128,22 @@ def test_a_title_of_the_night_beside_it_says_more_than_the_day(day, rest, ids):
     assert _taken(_on(day, rest), _show(*NIGHTS)) == ids
 
 
+@pytest.mark.parametrize(
+    ("day", "rest", "ids"),
+    [
+        ("01", "Ada.Example", (1,)),
+        ("01", "Bob.Someone", (1,)),
+        ("01", "Ada.Example.Bob.Someone", (1,)),
+        ("02", "Ada.Example", (2,)),
+        ("02", "Ada.Example.Bob.Someone", (1,)),
+        ("01", "Ada", (1,)),
+    ],
+)
+def test_a_night_whose_own_title_has_the_words_keeps_them(day, rest, ids):
+    nights = (Told("Ada Example, Bob Someone", "2026-12-01"), Told("Ada Example", "2026-12-02"))
+    assert _taken(_on(day, rest), _show(*nights)) == ids
+
+
 def test_nights_whose_day_is_unsure_are_told_by_their_title_alone():
     nights = _show(*(Told(t.title, t.aired, sure=False) for t in NIGHTS))
     assert _taken(_on("01", "Bob.Someone"), nights) == (2,)
@@ -139,6 +156,9 @@ RACES = (Told("Example Grand Prix", "2026-11-22"), Told("Second Grand Prix", "20
 @pytest.mark.parametrize(
     ("day", "rest", "ids"),
     [
+        ("06", "FP3", ()),
+        ("06", "Shakedown", ()),
+        ("06", "Podium", ()),
         ("06", "", (2,)),
         ("06", "Second.Grand.Prix", (2,)),
         ("06", "Race", (2,)),
@@ -153,6 +173,11 @@ RACES = (Told("Example Grand Prix", "2026-11-22"), Told("Second Grand Prix", "20
 )
 def test_what_goes_with_a_race_is_not_the_race(day, rest, ids):
     assert _taken(_on(day, rest), _show(*RACES)) == ids
+
+
+@pytest.mark.parametrize("rest", ["Election.Preview", "Year.In.Recap", "Jane.Practice"])
+def test_a_guest_or_a_topic_of_a_daily_show_is_no_part_of_a_race(rest):
+    assert _taken(_on("01", rest), _show(*NIGHTS), daily=True) == (1,)
 
 
 def test_an_episode_that_is_the_qualifying_is_found_by_that_name():

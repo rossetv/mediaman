@@ -716,13 +716,14 @@ def _aired(name: str, simple: str, m: re.Match[str]) -> date | None:
     """The air date *m* found in *simple*; None for one that is not sure to be the episode's: the
     name holds another, a part's number stands before it, or it comes after the tags, which *name*
     still has, as the day of the post does."""
-    if holds_a_date(m["title"]) or is_a_range(simple[m.end("date") :]):
+    day = read_air_date(m["date"])
+    if day is None or holds_a_date(m["title"]) or is_a_range(day, simple[m.end("date") :]):
         return None
     if any(p.regex.match(m["title"]) for p in _PARTS):
         return None
     before = name[: max(name.find(m["date"], m.end("title")), 0)]
     tagged = any(re.search(r"\d", tag[0]) for tag in _SIMPLE_TITLE.finditer(before))
-    return None if tagged or not before else read_air_date(m["date"])
+    return None if tagged or not before else day
 
 
 def _unparsed() -> ParsedSeries:

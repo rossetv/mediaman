@@ -677,8 +677,9 @@ def test_a_grab_carries_what_aired_when_in_its_show(conn):
     match = select.find_grab(conn, _job("aaa"))
     told = {place: (t.aired, t.sure) for place, t in match.told.items()}
     assert told == {(1, 1): ("2026-12-01", True), (1, 2): ("2026-12-02", False)}
-    assert not match.by_date
+    assert not (match.by_date or match.daily)
     conn.execute(
         "INSERT INTO engine_meta (key, value) VALUES (?, '1')", (f"posted_by_date:{series}",)
     )
-    assert select.find_grab(conn, _job("aaa")).by_date
+    match = select.find_grab(conn, _job("aaa"))
+    assert match.by_date and match.daily
