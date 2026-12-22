@@ -318,9 +318,9 @@ def _seasons_said(
 def _held_as(
     state: object, done: object, refs: tuple[object, ...], held: Held
 ) -> tuple[object, object]:
-    """(state, percent) of a title as Radarr or Sonarr's answer has them, unless the strip holds
-    it under one of *refs*: then as the strip has them. A title they only want, with no download,
-    is "wanted", never "queued"."""
+    """(state, percent) of a title as Watch's answer has them, unless the strip holds it under
+    one of *refs*: then as the strip has them. A title only wanted, with no download, is
+    "wanted", never "queued"."""
     hit = next((held[r] for r in refs if isinstance(r, str) and r in held), None)
     if hit is not None:
         return hit
