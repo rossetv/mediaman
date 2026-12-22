@@ -1150,6 +1150,9 @@ def glance(
         "own": [
             {
                 "key": i["key"],
+                # By these the card's words for a search are the list's.
+                "group": i["group"],
+                "told": i.get("told", ""),
                 "state": i["state"],
                 "percent": i["percent"],
                 "minutes": i["minutes"],

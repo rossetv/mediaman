@@ -63,7 +63,7 @@
     var live = own[item.key];
     var v = { kind: item.kind === 'movie' ? 'film' : 'show', state: item.state, fill: 0, day: item.release_date, setup: setup };
     if (live) {
-      ['state', 'percent', 'minutes', 'ready', 'of', 'several', 'looking', 'play'].forEach(function (name) { v[name] = live[name]; });
+      ['state', 'group', 'told', 'percent', 'minutes', 'ready', 'of', 'several', 'looking', 'play'].forEach(function (name) { v[name] = live[name]; });
       v.fill = live.fill || 0;
       v.day = live.day || item.release_date;
       // The strip offers only what just came; what is there plays without that.

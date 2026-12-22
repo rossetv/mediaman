@@ -182,6 +182,14 @@ const scenarios = {
     }
     return { words };
   },
+  async just_asked() {
+    const t = load({ items: [item(8, 'queued'), item(9, 'queued'), item(10, 'queued')] });
+    await settle();
+    // Not searched yet, searched without a find, and waiting for the news server.
+    await t.strip([own(8, 'searching', { group: 'way', told: '' }), own(9, 'searching', { group: 'looking', told: '' }),
+      own(10, 'searching', { group: 'looking', told: 'news_server' })]);
+    return { lines: t.lines() };
+  },
   async ready_show() {
     const t = load({ items: [item(2, 'ready', { kind: 'show', held_ref: 'show-2', play: '/watch/play/21' })] });
     await settle();

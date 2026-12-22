@@ -206,6 +206,16 @@ def test_the_home_row_is_told_when_its_counts_are_of_one_season_of_several(
     assert own["several"] is several
 
 
+def test_the_home_row_is_told_where_a_title_not_yet_searched_for_stands(conn, people, fake):
+    fake.add_title(FILM)
+    _ask(conn, "mia", FILM)
+
+    (own,) = titles.glance(conn, KEY, "mia", admin=False)["own"]
+
+    # by these the card says it is being looked for, not that nothing was found
+    assert (own["state"], own["group"], own["told"]) == ("searching", "way", "")
+
+
 def test_the_chip_follows_what_moves_though_another_episode_of_the_show_is_stuck(
     conn, people, fake
 ):
