@@ -85,7 +85,9 @@ def test_a_show_of_one_season_has_its_tile_and_asks_by_a_question() -> None:
     assert out["errors"] == []
 
 
-@pytest.mark.parametrize(("n", "ticked", "button"), [(5, 5, "Get the whole show"), (60, 1, "Get Season 1")])
+@pytest.mark.parametrize(
+    ("n", "ticked", "button"), [(5, 5, "Get the whole show"), (60, 1, "Get Season 1")]
+)
 def test_the_panel_of_seasons_walks_every_row_and_back_to_its_button(
     n: int, ticked: int, button: str
 ) -> None:
@@ -180,7 +182,11 @@ def test_how_the_title_stands_is_read_only_while_it_may_change_and_is_seen(
 def test_a_title_nobody_can_look_for_yet_says_why_before_and_after_it_is_asked_for() -> None:
     out = _run("setup")
     sentence = "Downloading is not set up yet. An admin has to finish it."
-    assert out["before"] == {"button": "Get this film", "line": sentence, "buttons": ["Get this film"]}
+    assert out["before"] == {
+        "button": "Get this film",
+        "line": sentence,
+        "buttons": ["Get this film"],
+    }
     assert out["dialog"]["text"] == sentence
     assert out["toast"] == sentence
     for seen in (out["after"], out["reload"]):

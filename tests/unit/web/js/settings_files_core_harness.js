@@ -64,6 +64,7 @@ async function page(answers = {}) {
         return node;
       },
       success(message) { toasts.push({ message }); },
+      error(message) { toasts.push({ message }); },
       dismiss(node) { node.classList.add('is-leaving'); },
     },
   };
@@ -188,6 +189,34 @@ const scenarios = {
     const shown = [got.profile_id, got.root_folder_id, got.monitor_new];
     await p.F.save();
     return { shown, sent: copy(p.saves()[0]) };
+  },
+
+  // Someone else deleted the rules this page gives a library, and forgot the folder it gives another.
+  async goneMeanwhile() {
+    const libraries = [entry('1', 7), entry('2', 7)];
+    const after = answer({ libraries, roots: [{ id: 1 }] });
+    const before = answer({ profiles: [rules(7), rules(9)], libraries, roots: [{ id: 1 }, { id: 2 }] });
+    const gone = { ok: false, error: 'not_found', status: 404, message: 'These rules are gone.', at: { library: '1' } };
+    let reads = 0;
+    let saves = 0;
+    const p = await page({ [READ]: () => (reads++ ? after : before), [SAVE]: () => (saves++ ? after : gone) });
+    p.F.library('1').profile_id = 9;
+    p.F.library('2').root_folder_id = 2;
+    p.F.library('2').monitor_new = 'future';
+    await p.F.save();
+    const bar = p.said();
+    await p.press();
+    return { bar, sent: copy(p.saves()[1]) };
+  },
+
+  // All this page changed was in rules that are gone.
+  async goneWithAllThatWasChanged() {
+    const gone = { ok: false, error: 'not_found', status: 404, message: 'These rules are gone.', at: { profile: '9' } };
+    let reads = 0;
+    const p = await page({ [READ]: () => (reads++ ? answer() : answer({ profiles: [rules(7), rules(9)] })), [SAVE]: gone });
+    p.F.profile(9).upgrades_allowed = false;
+    await p.F.save();
+    return { up: p.up(), unsaved: p.F.isDirty(), said: p.toasts.map((t) => t.message) };
   },
 
   async late() {

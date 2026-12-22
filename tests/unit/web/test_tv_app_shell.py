@@ -32,7 +32,7 @@ SHARED_JS = ["js/downloads/say.js", "js/title/words.js"]
 
 def test_every_file_of_the_app_is_es5() -> None:
     out = _run("es5")
-    assert out == {name: "ES5" for name in _run("files")}
+    assert out == dict.fromkeys(_run("files"), "ES5")
     assert set(SHARED_JS) <= set(out)
 
 

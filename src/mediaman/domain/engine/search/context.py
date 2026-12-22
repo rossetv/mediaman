@@ -11,6 +11,7 @@ from mediaman.domain.engine.api import TitleKey, UnknownTitle
 from mediaman.domain.engine.decide.planner import aired_at, may_air_at
 from mediaman.domain.engine.decide.profiles import base_and_merged, file_standing
 from mediaman.domain.engine.decide.types import Candidate, Episode, TitleContext, Unit
+from mediaman.domain.engine.library import namesakes
 from mediaman.domain.engine.metadata.refresh import awaits_xem
 from mediaman.domain.engine.release.series_type import SeriesType
 from mediaman.domain.engine.release.upgrade import Standing
@@ -101,7 +102,7 @@ def _base(conn: sqlite3.Connection, unit: Unit, title: sqlite3.Row) -> TitleCont
     """What a movie and a show share: names, ids and profiles, with nothing wanted yet."""
     profiles = base_and_merged(*_profile_rows(conn, title), title["profile_overrides"])
     if profiles is None:
-        raise NoProfile(f"{title['title']} has no quality profile")
+        raise NoProfile(f"{title['title']} has no quality rules")
     alias_kind = "movie" if unit.kind == "movie" else "series"
     aliases = conn.execute(
         "SELECT alias FROM engine_title_aliases WHERE kind = ? AND title_id = ?"
@@ -229,11 +230,16 @@ def _series(conn: sqlite3.Connection, unit: Unit, now: datetime) -> TitleContext
         elif asked:
             wanted.add(row["id"])
         file = files.get(row["file_id"])
-        if file is not None:
-            standings[row["id"]] = file_standing(file, base.merged, base.original_language)
+        if file is not None and file["other_show_state"] not in namesakes.NOT_THERE:
+            standings[row["id"]] = replace(
+                file_standing(file, base.merged, base.original_language),
+                left_alone=file["other_show_state"] is not None,
+            )
     return replace(
         base,
         tvdb_id=series["tvdb_id"],
+        show=namesakes.show_of(series, rows),
+        namesakes=namesakes.namesakes(conn, unit.title_id),
         series_type=cast(SeriesType, series["series_type"]),
         # The first season is numbered alike by the sources and by releases. A frozen series
         # takes no new episode while XEM is silent, and its stored numbers need no XEM.

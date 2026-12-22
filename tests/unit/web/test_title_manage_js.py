@@ -94,10 +94,40 @@ def test_what_plays_now_goes_only_after_a_second_yes() -> None:
 def test_a_refusal_half_way_says_what_went_and_what_did_not_and_reads_the_title_again() -> None:
     out = _run("halfway")
     assert out["toasts"] == [
-        "Season 1 of Harbour Lights was deleted. Season 3 was not: "
-        "Another library item uses files of this season."
+        "Only part of Harbour Lights was deleted: 1 of 2 seasons. "
+        "Season 3: Nothing was deleted; 1 file is still on disk: b.mkv (Permission denied). "
+        "Press Delete again."
     ]
     assert (out["refreshed"], out["sent"]) == (1, 1)
+
+
+def test_a_refused_delete_is_told_in_the_server_s_words_and_the_title_is_read_again() -> None:
+    out = _run("refused")
+    why = "1 of 2 files were deleted; 1 file is still on disk: b.mkv. Press Delete again."
+    assert out["season"] == {
+        "answer": {"ok": False},
+        "toasts": [f"Season 1 of Harbour Lights: {why}"],
+        "refreshed": 1,
+    }
+    assert out["seasonOfTwo"] == {"toasts": [f"Harbour Lights: {why}"], "refreshed": 1}
+    assert out["seasonFilm"] == {"toasts": [f"Quarry: {why}"], "refreshed": 1}
+
+
+def test_what_was_deleted_already_is_said_to_be_and_goes_from_the_page() -> None:
+    out = _run("refused")
+    assert out["gone"] == {
+        "answer": {"ok": True},
+        "toasts": ["Season 1 of Harbour Lights was already deleted."],
+        "refreshed": 1,
+    }
+    assert out["goneOfTwo"]["toasts"] == [
+        "Part or all of Harbour Lights was already deleted. Nothing was deleted now."
+    ]
+    assert out["goneFilm"] == {"toasts": ["Quarry was already deleted."], "refreshed": 1}
+
+
+def test_only_all_of_a_show_is_deleted_as_the_whole_show() -> None:
+    assert _run("wholeShow") == [[[["4402"], True]], [[["4402"], None]]]
 
 
 def test_a_delete_that_is_not_answered_is_not_sent_again_and_is_not_said_to_have_failed() -> None:

@@ -280,6 +280,7 @@ def test_while_setup_lacks_something_a_preview_says_it_is_not_looked_for() -> No
     said = ["Not looking yet", "It can’t be searched for yet."]
     assert _run("setup") == {"after": said, "reloaded": said}
 
+
 def test_a_continue_watching_card_resumes_at_once_and_its_menu_works_the_episode() -> None:
     out = _run("going")
     assert out["gets"] == ["show-2"]
@@ -575,6 +576,7 @@ def test_a_mark_is_in_the_open_preview_and_in_a_reply_on_its_way() -> None:
 
 def test_a_title_asked_for_while_its_reply_is_on_the_way_is_read_again() -> None:
     assert _run("queuedOnItsWay") == "Up next"
+
 
 def test_closing_folds_to_the_card_as_it_settles_not_as_it_is_lifted() -> None:
     out = _run("foldsToSettledCard")

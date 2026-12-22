@@ -71,6 +71,7 @@ from mediaman.domain.engine.decide.types import (
     Verdict,
 )
 from mediaman.domain.engine.gate import engine_mode
+from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.grabber import Grabber, HeldBack, WaitingFull
 from mediaman.domain.engine.indexers.newznab import plain_failure
 from mediaman.domain.engine.indexers.search import (
@@ -332,6 +333,8 @@ class SearchRunner:
             there = _file_sources(conn, unit)
             hits = [h for h in hits if _hit_key(h) not in there]
             stopped = _given_up_slots(conn, ctx)
+        follows = asked and job["reason"] == "retry" and not rest
+        enough = allowance.kept_enough(conn, unit) if follows else frozenset()
         verdicts = self._judge(conn, hits, ctx, aired)
         ranked = rank(
             (
@@ -339,6 +342,7 @@ class SearchRunner:
                 for v in verdicts
                 if self._may_take(conn, v, ctx, aired, replacing)
                 and not stopped & set(_slots(v.candidate, ctx))
+                and not _replaces(v.candidate, ctx, enough)
             ),
             ctx,
             now=now,
@@ -545,12 +549,14 @@ class SearchRunner:
         aired = aired_ids(conn, unit, now)
         verdicts = self._judge(conn, hits, ctx, aired)
         stopped = _given_up_slots(conn, ctx)
+        enough = allowance.kept_enough(conn, unit) if asked else frozenset()
         ranked = rank(
             (
                 v.candidate
                 for v in verdicts
                 if self._may_take(conn, v, ctx, aired, replacing)
                 and not stopped & set(_slots(v.candidate, ctx))
+                and not _replaces(v.candidate, ctx, enough)
             ),
             ctx,
             now=now,
@@ -1038,6 +1044,12 @@ def _takeable(verdict: Verdict, *, replace_existing: bool) -> bool:
 
 def _slots(c: Candidate, ctx: TitleContext) -> tuple[int, ...]:
     return c.episode_ids if ctx.unit.kind == "tv" else (ctx.unit.title_id,)
+
+
+def _replaces(c: Candidate, ctx: TitleContext, slots: frozenset[int]) -> bool:
+    """Whether the release holds any of *slots* and takes the place of a file."""
+    held = _slots(c, ctx)
+    return not slots.isdisjoint(held) and any(s in ctx.standings for s in held)
 
 
 def _given_up_slots(conn: sqlite3.Connection, ctx: TitleContext) -> frozenset[int]:

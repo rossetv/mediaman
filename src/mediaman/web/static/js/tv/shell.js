@@ -44,7 +44,6 @@
   var DUR_MS = 250;                // as long as tv-app.css's slowest move
   var FADE_MS = 100;               // as long as tv-app.css's fade of a screen going
   var WHEEL_MS = 150;              // one step per notch, so that a trackpad does not fly; under a remote's own pace in link mode
-  var STILL_MS = 3000;             // the pointer hides after this long still
   var REST_MS = 400;               // the pointer rests this long on a row's arrow, or a screen's top or foot, before it scrolls
   var REPEAT_MS = 350;             // and scrolls on this often while it stays there
   var EDGE = 32;                   // stage pixels from the top or the foot where a resting pointer scrolls the screen
@@ -552,7 +551,6 @@
       if (pointing) tipDone();
       pointer(false);
       untip();
-      root.classList.add('tv-still');
     }
     if (what === 'back') {
       var gap = Date.now() - backKeyAt;
@@ -593,13 +591,9 @@
     pointedFrom = [e.clientX, e.clientY];
     stirred();
     pointer(true);
-    root.classList.remove('tv-still');
     clearTimeout(stillTimer);
-    stillTimer = setTimeout(function () {
-      root.classList.add('tv-still');
-      // A pointer lying still no longer scrolls the screen or pages a row.
-      aim(null);
-    }, STILL_MS);
+    // A pointer lying still, hidden by then, no longer scrolls the screen or pages a row.
+    stillTimer = setTimeout(function () { aim(null); }, window.MMTV.STILL_MS);
     var item = TV.focus.under(e.target), before = pointedOver;
     pointedOver = item;
     // Only a move from one focusable onto another moves the focus, not one over what has slid
@@ -634,7 +628,7 @@
   }
 
   /* What the pointer rests on acts after REST_MS still, then each REPEAT_MS while it has further to
-     go and the pointer stays: it hides after STILL_MS, and what it rested on waits for its next move. */
+     go and the pointer stays: it hides after MMTV.STILL_MS, and what it rested on waits for its next move. */
   function aim(act) {
     if (act === aimed) {
       if (act && !aimTimer && !aimSpent) aimTimer = setTimeout(again, REPEAT_MS);

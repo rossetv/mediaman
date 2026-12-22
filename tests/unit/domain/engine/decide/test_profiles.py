@@ -107,8 +107,9 @@ def test_a_title_with_no_profile_or_an_unreadable_one_has_nothing_below_cutoff()
 def test_a_files_standing_keeps_its_revision_group_and_language_score():
     base, _ = base_and_merged(LIBRARY, None, None)
     row = _file(
-        "WEBDL-1080p", revision_version=2, revision_real=1, languages='["en"]', release_group="GRP"
-    )
+        "WEBDL-1080p", revision_version=2, revision_real=1, languages='["en"]',
+        release_group="GRP", release_title="Example.Show.S01E01-GRP",
+    )  # fmt: skip
     standing = file_standing(row, base)
     assert standing.quality == q.WEBDL_1080P
     assert (standing.revision.real, standing.revision.version) == (1, 2)

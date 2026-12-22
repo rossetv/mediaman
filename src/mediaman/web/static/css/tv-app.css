@@ -13,7 +13,6 @@
 /* tv.js's screen under the app as it comes fades out fast, so that its words never show through the
    app's; it can take no focus once hidden. */
 html.is-app #s, html.is-app #o { visibility: hidden; opacity: 0; -webkit-transition: opacity .06s linear, visibility 0s .25s; transition: opacity .06s linear, visibility 0s .25s; }
-html.tv-still.is-app, html.tv-still.is-app * { cursor: none; }
 
 .tva-stage, .tvx { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; overflow: hidden; -webkit-transform-origin: 0 0; transform-origin: 0 0; }
 .tvx { z-index: 3; pointer-events: none; color: #fff; font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; }

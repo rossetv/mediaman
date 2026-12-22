@@ -301,7 +301,9 @@ def test_a_season_got_back_from_its_tile_shows_its_episodes_with_the_place_left_
     tv.page.wait_for_selector(".is-eps .tvt-card.has-bar .tvt-num:text-is('3')", timeout=20000)
     tv.focus_shown()
     assert tv.focused().startswith("Season 2")
-    assert tv.page.evaluate("() => TV.focus.current() === document.querySelector('.tvt-tile.is-at')")
+    assert tv.page.evaluate(
+        "() => TV.focus.current() === document.querySelector('.tvt-tile.is-at')"
+    )
     assert tv.page.locator(".is-eps .tvt-card.has-bar").count() == 1, "where amy left it"
     # The stand-in Plex has no episode pictures; nothing else may fail.
     assert [url for _, url in tv.failed if "/api/tv/device/img/" not in url] == []

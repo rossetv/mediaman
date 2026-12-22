@@ -162,11 +162,18 @@ def title_for(
     tvdb_id: int | None = None,
     path: str | None = None,
 ) -> Title | None:
-    """The tracked title whose folder holds *path* (the deepest one), else the one with the id."""
+    """The tracked title whose folder holds *path* (of several, the one with an id given, else
+    the deepest), else the one with the id."""
     if path is not None:
-        found = _by_path(conn, kind, posixpath.normpath(path))
-        if found is not None:
-            return found
+        held = _by_path(conn, kind, posixpath.normpath(path))
+        named = [
+            row
+            for row in held
+            if row["tmdb_id"] == tmdb_id
+            or (kind == "tv" and tvdb_id is not None and row["tvdb_id"] == tvdb_id)
+        ]
+        if held:
+            return _title(kind, (named or held)[0])
     for column, value in (("tmdb_id", tmdb_id), ("tvdb_id", tvdb_id)):
         if value is None or (column == "tvdb_id" and kind != "tv"):
             continue
@@ -176,8 +183,9 @@ def title_for(
     return None
 
 
-def _by_path(conn: sqlite3.Connection, kind: Kind, path: str) -> Title | None:
-    best: sqlite3.Row | None = None
+def _by_path(conn: sqlite3.Connection, kind: Kind, path: str) -> list[sqlite3.Row]:
+    """The titles whose folder holds *path*, deepest first."""
+    held: list[sqlite3.Row] = []
     for root in conn.execute("SELECT id, path FROM engine_root_folders").fetchall():
         prefix = root["path"].rstrip("/") + "/"
         if not path.startswith(prefix):
@@ -185,12 +193,10 @@ def _by_path(conn: sqlite3.Connection, kind: Kind, path: str) -> Title | None:
         parts = path[len(prefix) :].split("/")
         relatives = ["/".join(parts[:n]) for n in range(1, len(parts) + 1)]
         marks = ", ".join("?" for _ in relatives)
-        for row in _rows(
+        held += _rows(
             conn, kind, f"t.root_folder_id = ? AND t.path IN ({marks})", (root["id"], *relatives)
-        ):
-            if best is None or len(row["rel"]) > len(best["rel"]):
-                best = row
-    return None if best is None else _title(kind, best)
+        )
+    return sorted(held, key=lambda row: len(row["rel"]), reverse=True)
 
 
 # --- States ------------------------------------------------------------------

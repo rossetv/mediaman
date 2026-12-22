@@ -3,6 +3,7 @@ rules that are in use."""
 
 from __future__ import annotations
 
+import threading
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -10,8 +11,10 @@ import pytest
 from mediaman.domain.engine import config_store as cs
 from mediaman.domain.engine import quality_files
 from mediaman.domain.engine.library import store, wanted
+from mediaman.domain.engine.migrate import config as migrate_config
 from mediaman.platform.db.engine_schema import DEFAULT_PROFILE_NAMES
 from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER
+from mediaman.platform.storage import disk_reads
 from mediaman.web.routes.settings import router
 
 NOW = "2026-01-01T12:00:00+00:00"
@@ -202,7 +205,11 @@ def _resolved(conn):
     """The rules each title is judged by, as they read."""
     rows = _rules(conn)
     return [
-        {k: v for k, v in rows[r["resolved_profile_id"]].items() if k not in ("id", "name")}
+        {
+            k: v
+            for k, v in rows[r["resolved_profile_id"]].items()
+            if k not in ("id", "name", "page_made")
+        }
         for r in wanted.wanted_episodes(conn, lambda *_: False)
     ]
 
@@ -257,6 +264,152 @@ def test_new_rules_stay_a_named_set_when_one_library_takes_them(api, conn, share
     )
     made = next(p for p in resp.json()["profiles"] if p["name"] == "Old shows")
     assert (made["for_titles"], made["own_of"], made["libraries"]) == (True, None, ["3"])
+
+
+def _give(api, conn, library, rules, *profiles):
+    """One save: *library* takes *rules*, an id or the key of one of *profiles*."""
+    resp = api.post(
+        URL,
+        json={
+            "profiles": list(profiles),
+            "libraries": [{"plex_library_id": library, "profile": str(rules)}],
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    return cs.get_library_settings(conn, library)["profile_id"]
+
+
+def _own_rules(api, conn, **fields):
+    """Rules of library 3's own, as its page makes them."""
+    return _give(api, conn, "3", "new-1", {"key": "new-1", "for_library": "3", **fields})
+
+
+def _let_go(api, conn, shared):
+    assert api.delete(f"/api/engine/profiles/{shared['both']}?let_go=1").status_code == 200
+    return cs.get_library_settings(conn, "3")["profile_id"]
+
+
+def _first_of_its_own(api, conn, shared):
+    conn.execute("UPDATE engine_library_settings SET profile_id = NULL WHERE plex_library_id = '3'")
+    conn.commit()
+    resp = api.post(URL, json={"libraries": [{"plex_library_id": "3"}]})
+    assert resp.status_code == 200, resp.text
+    return cs.get_library_settings(conn, "3")["profile_id"]
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        # the page sends a copy's fields as they stood
+        lambda api, conn, shared: _own_rules(
+            api, conn, upgrades_allowed=False, refused_terms=["hardsub"]
+        ),
+        _first_of_its_own,
+        _let_go,
+    ],
+    ids=["a copy nobody touched", "a library that had none", "after a delete"],
+)
+def test_rules_the_page_made_for_a_library_are_deleted_when_it_leaves_them(api, conn, shared, make):
+    left = make(api, conn, shared)
+
+    _give(api, conn, "3", shared["own"])
+
+    assert left not in _rules(conn)
+
+
+def _named_on_the_old_page(api, conn, shared):
+    rules = cs.add_profile(
+        conn, name="Weekend", kind="tv", min_quality="SDTV", cutoff_quality="SDTV",
+        max_quality="SDTV", rank=lambda _: 0,
+    )  # fmt: skip
+    return _give(api, conn, "3", rules)
+
+
+def _brought_in(api, conn, shared):
+    fields = dict.fromkeys(("min_quality", "cutoff_quality", "max_quality"), "HDTV-720p")
+    rules, _added = migrate_config._profile_id(conn, "HD-720p", {"kind": "tv", **fields})
+    return _give(api, conn, "3", rules)
+
+
+def _renamed_default(api, conn, shared):
+    _give(api, conn, "2", shared["own"])
+    return _give(api, conn, "3", shared["both"], {"key": str(shared["both"]), "name": "Evenings"})
+
+
+def _made_then(**change):
+    def make(api, conn, shared):
+        rules = _own_rules(api, conn)
+        return _give(api, conn, "3", rules, {"key": str(rules), **change})
+
+    return make
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        _named_on_the_old_page,
+        _brought_in,
+        _renamed_default,
+        _made_then(name="Evenings"),
+        _made_then(max_quality="Bluray-2160p"),
+        lambda api, conn, shared: _own_rules(api, conn, max_quality="Bluray-2160p"),
+    ],
+    ids=[
+        "named on the old page",
+        "brought in",
+        "a renamed default",
+        "made by the page, then named",
+        "made by the page, then changed",
+        "changed as the page made it",
+    ],
+)
+def test_rules_someone_named_or_tuned_stay_when_a_library_leaves_them(api, conn, shared, make):
+    left = make(api, conn, shared)
+
+    _give(api, conn, "3", shared["own"])
+
+    assert left in _rules(conn)
+
+
+def test_rules_a_title_picks_stay_when_their_library_leaves_them(api, conn, shared):
+    left = _own_rules(api, conn)
+    store.add_series(conn, tmdb_id=9, title="Larkfield", now=NOW, profile_id=left)
+
+    _give(api, conn, "3", shared["own"])
+
+    assert left in _rules(conn)
+
+
+def test_the_default_rules_stay_when_the_last_library_leaves_them(api, conn, shared):
+    resp = api.post(
+        URL,
+        json={
+            "libraries": [{"plex_library_id": i, "profile": str(shared["own"])} for i in ("2", "3")]
+        },
+    )
+
+    assert resp.status_code == 200, resp.text
+    # setup finds them by name
+    assert shared["both"] in _rules(conn)
+
+
+def test_a_typed_folder_is_looked_for_before_it_is_saved(api, conn, tmp_path, monkeypatch):
+    def found(path):
+        return api.get("/api/engine/folder", params={"path": path}).json()["found"]
+
+    assert found(str(tmp_path)) is True
+    assert found(str(tmp_path / "nowhere")) is False
+    assert found(f"{tmp_path}/sub/..") is False  # a save refuses it
+
+    release = threading.Event()
+    monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.05)
+    monkeypatch.setattr(quality_files, "_read_folder", lambda *_: release.wait(5))
+    try:
+        # A disk that does not answer is said to be that, not a folder that is missing.
+        assert found(str(tmp_path / "asleep")) is None
+    finally:
+        release.set()
+        quality_files._disk_reads.reset()
 
 
 def test_one_save_counts_as_one_change_and_the_limit_says_how_long_to_wait(api, conn):

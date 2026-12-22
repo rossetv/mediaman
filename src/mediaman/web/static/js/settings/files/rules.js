@@ -47,9 +47,17 @@
       .map(function (l) { return String(l.plex_library_id); });
   }
 
-  /* One library's alone, so the page calls them by its name. */
-  function own(profile) {
-    return !profile.for_titles && !profile.titles.length && users(profile.id).length === 1;
+  /* The library these rules are called after, or null for rules with a name of their own: those
+     made for single titles, and those no library uses. Where several share them, the one they were
+     named after, else the first. */
+  function owner(profile) {
+    if (profile.for_titles) return null;
+    var held = users(profile.id);
+    var name = String(profile.name || '').trim();
+    return held.filter(function (id) {
+      var its = F.libraryName(id);
+      return name === its || name.replace(/ \d+$/, '') === its;
+    })[0] || held[0] || null;
   }
 
   /* New rules nobody has touched: they are not saved, and not listed. */
@@ -58,22 +66,18 @@
       !users(profile.id).length && JSON.stringify(fieldsOf(profile)) === profile._blank;
   }
 
-  /* A kind's default rules, unused while a library of that kind has still to take them. */
-  function waiting(profile) {
-    return profile.name === DEFAULTS[profile.kind] && !profile.for_titles && !profile.titles.length && !users(profile.id).length &&
-      F.plex.libraries.some(function (l) {
-        return !saved(l.plex_library_id) && F.libs.rulesKind(l.suggested_kind) === profile.kind;
-      });
-  }
-
-  /* Listed with the rules for single titles. A copy made for a library it has left is not. */
+  /* Listed with the rules for single titles: made for them, given to one, or nobody's. A library's
+     rules are reached from its own page; those it has just left are listed once a save has kept them. */
   function named(profile) {
-    return !deleted[profile.id] && !own(profile) && !blank(profile) && !waiting(profile) &&
-      !(isNew(profile.id) && profile.for_library && !users(profile.id).length);
+    if (deleted[profile.id] || blank(profile)) return false;
+    if (profile.for_titles || profile.titles.length) return true;
+    if (users(profile.id).length || profile.for_library || profile.name === DEFAULTS[profile.kind]) return false;
+    return !F.saved.libraries.some(function (l) { return String(l.profile_id) === String(profile.id); });
   }
 
   function label(profile) {
-    if (own(profile)) return F.libraryName(users(profile.id)[0]);
+    var of = owner(profile);
+    if (of !== null) return F.libraryName(of);
     return String(profile.name || '').trim() || (profile.for_library ? F.libraryName(profile.for_library) : 'New rules');
   }
 
@@ -89,11 +93,13 @@
     return String(Math.round(gb * (gb < 1 ? 100 : 10)) / (gb < 1 ? 100 : 10));
   }
 
-  /* MB a minute of what is typed in GB; the stored value where the text still says it. */
+  /* MB a minute of what is typed in GB, null for nothing typed (any size) and undefined for what
+     is no size; the stored value where the text still says it. */
   function typedMb(text, kind, stored) {
-    var clean = text.replace(',', '.').replace(/[^\d.]/g, '');
-    var gb = parseFloat(clean);
-    if (!(gb > 0)) return null;
+    var clean = text.trim().replace(/\s*gb$/i, '').replace(',', '.');
+    if (!clean) return null;
+    var gb = /^(\d+\.?\d*|\.\d+)$/.test(clean) ? parseFloat(clean) : 0;
+    if (!(gb > 0)) return undefined;
     return clean === shownGb(stored, kind) ? stored : gb * 1024 / MINUTES[kind];
   }
 
@@ -248,6 +254,7 @@
     var allChips = false;
     var drawn = null;
     var first = true;
+    var notSize = ''; // said once something typed as a size was none
 
     function drawChips(added) {
       var terms = rules().refused_terms;
@@ -298,13 +305,23 @@
     q('lang').addEventListener('change', function () { change(languagePatch(q('lang').value)); });
     each('[data-size]', function (input) {
       var field = input.getAttribute('data-size');
+      var was = rules()[field]; // the limit as the typing began
+      var none = (field === 'max_mb_per_min' ? 'Largest' : 'Smallest') +
+        ' file: that isn’t a size, so it stays as it was. Type a number of GB, or leave it empty for any.';
+      input.addEventListener('focus', function () { was = rules()[field]; });
       input.addEventListener('input', function () {
         var saved = savedIn(F.saved.profiles, 'id', spec.pid());
+        var mb = typedMb(input.value, kind, saved ? saved[field] : null);
+        // "0" and "0." may yet become a size: they are only called none when the field is left.
+        notSize = mb === undefined && !/^\s*0*[.,]?0*\s*$/.test(input.value) ? none : '';
         var patch = {};
-        patch[field] = typedMb(input.value, kind, saved ? saved[field] : null);
+        patch[field] = mb === undefined ? was : mb;
         change(patch);
       });
-      input.addEventListener('blur', sync);
+      input.addEventListener('blur', function () {
+        if (typedMb(input.value, kind, null) === undefined) notSize = none;
+        sync();
+      });
     });
     q('lift').addEventListener('click', function () { change({ max_mb_per_min: null }); });
     q('allow').addEventListener('click', function () { change({ refused_terms: without(rules().refused_terms) }); });
@@ -402,17 +419,21 @@
       var others = users(profile.id).filter(function (id) { return id !== libraryId; }).map(F.libraryName);
       if (profile.titles.length) others.push(F.plural(profile.titles.length, 'title'));
       var shared = others.length || profile.for_titles;
+      var of = owner(profile);
       if (shared) {
-        q('who').innerHTML = '<b>' + F.esc(label(profile)) + '</b>' + (others.length
-          ? ', shared with ' + F.esc(F.join(others)) + '. A change here changes them too.'
-          : ', the rules you made for single titles.');
+        var withThem = F.esc(F.join(others)) + '. A change here changes them too.';
+        // A library's rules have no name to lead with: the page is already called by it.
+        q('who').innerHTML = of !== null ? 'Shared with ' + withThem
+          : '<b>' + F.esc(label(profile)) + '</b>' + (others.length ? ', shared with ' + withThem : ', the rules you made for single titles.');
       }
       F.fold(q('shared'), !!shared, first);
 
-      var mine = own(profile);
+      // A library's own are offered under its name, this one's as the first choice.
+      var mine = of === libraryId;
       var choices = F.draft.profiles.filter(function (p) {
         if (p.kind !== kind || p === profile && mine) return false;
-        return named(p) || (own(p) && users(p.id)[0] !== libraryId);
+        var theirs = owner(p);
+        return theirs !== libraryId && (theirs !== null || named(p));
       });
       var select = q('same');
       select.innerHTML = '<option value="own">' + F.esc(F.libraryName(libraryId)) + '</option>' + choices.map(function (p) {
@@ -480,7 +501,7 @@
       var min = profile.min_mb_per_min;
       var max = profile.max_mb_per_min;
       var bad = min !== null && max !== null && min > max;
-      var wrong = bad ? 'The smallest is bigger than the largest.' : typing ? tight : '';
+      var wrong = bad ? 'The smallest is bigger than the largest.' : notSize || (typing ? tight : '');
       q('sizeerr').hidden = !wrong;
       q('sizeerr').textContent = wrong;
       each('[data-size]', function (input) { input.setAttribute('aria-invalid', String(bad)); });
@@ -642,7 +663,7 @@
     });
     var short = F.effect.short(result, rootOf, null);
     if (short) short.name = 'the disk for ' + F.libraryName(short.library);
-    return F.effect.say(result, profile.kind === 'movie' ? 'film' : 'episode', short).replace(/<[^>]+>/g, '');
+    return F.effect.say(result, profile.kind === 'movie' ? 'film' : 'episode', short, true).replace(/<[^>]+>/g, '');
   }
 
   /* Takes out of the draft what was changed about rules that are to be deleted, so that no save
@@ -753,18 +774,23 @@
   function drawRules(v) {
     var profile = F.profile(v.pid);
     var choose = isNew(v.pid) && !users(v.pid).length;
+    var head = owner(profile) === null
+      ? '<div class="setg-card"><div class="setg-card-bd">' +
+        F.row('Name', '', '<input class="inp inp--fluid" type="text" maxlength="100" aria-label="Name" placeholder="Such as Small files" autocomplete="off" data-name>') +
+        (choose ? F.row('For', '', F.seg('for', [['movie', 'Films'], ['tv', 'Shows']], profile.kind, 'For')) : '') +
+        '</div></div>'
+      : '';
     v.used = null;
-    v.body.innerHTML = F.head(v) + '<div class="setg-card"><div class="setg-card-bd">' +
-      F.row('Name', '', '<input class="inp inp--fluid" type="text" maxlength="100" aria-label="Name" placeholder="Such as Small files" autocomplete="off" data-name>') +
-      (choose ? F.row('For', '', F.seg('for', [['movie', 'Films'], ['tv', 'Shows']], profile.kind, 'For')) : '') +
-      '</div></div><div data-rules></div><div data-used></div>';
+    v.body.innerHTML = F.head(v) + head + '<div data-rules></div><div data-used></div>';
     var input = v.body.querySelector('[data-name]');
-    input.value = profile.name || '';
-    input.addEventListener('input', function () {
-      F.profile(v.pid).name = input.value;
-      input.removeAttribute('aria-invalid');
-      F.changed();
-    });
+    if (input) {
+      input.value = profile.name || '';
+      input.addEventListener('input', function () {
+        F.profile(v.pid).name = input.value;
+        input.removeAttribute('aria-invalid');
+        F.changed();
+      });
+    }
     if (choose) {
       F.wireSeg(v.body.querySelector('[data-seg="for"]'), function (kind) {
         var name = F.profile(v.pid).name;
@@ -784,7 +810,7 @@
 
   function syncRules(v) {
     var input = v.body.querySelector('[data-name]');
-    if (document.activeElement !== input) input.value = F.profile(v.pid).name || '';
+    if (input && document.activeElement !== input) input.value = F.profile(v.pid).name || '';
     v.card.sync();
     drawUsed(v);
   }
@@ -792,6 +818,7 @@
   function refusedName(v, at) {
     if (at.profile === undefined || String(at.profile) !== String(v.pid)) return;
     var input = v.body.querySelector('[data-name]');
+    if (!input) return;
     input.setAttribute('aria-invalid', 'true');
     v.el.scrollTop = 0;
     input.focus({ preventScroll: true });
@@ -833,7 +860,6 @@
 
   F.rules = {
     users: users,
-    own: own,
     named: named,
     label: label,
     starting: starting,

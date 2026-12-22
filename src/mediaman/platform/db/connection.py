@@ -128,6 +128,7 @@ _ADDED_COLUMNS = (
     ("download_notifications", "season_number", "INTEGER"),
     ("download_notifications", "username", "TEXT"),
     ("delete_intents", "confirmed_at", "TEXT"),
+    ("delete_intents", "files", "TEXT"),
     ("plex_links", "libraries", "TEXT"),
     ("plex_links", "last_tried_at", "TEXT"),
     ("plex_plays", "library_id", "TEXT"),
@@ -203,11 +204,19 @@ _ADDED_COLUMNS = (
     ("admin_users", "taste_invite_later_until", "TEXT"),
     # 1 for rules made for single titles, which stay a named set while one library uses them.
     ("engine_quality_profiles", "for_titles", "INTEGER NOT NULL DEFAULT 0"),
+    # 1 while rules are as the Quality & Files page made them for a library: only those are
+    # deleted when no one uses them any more.
+    ("engine_quality_profiles", "page_made", "INTEGER NOT NULL DEFAULT 0"),
     ("engine_indexers", "expires_on", "TEXT"),
     # The nearest of the 30, 14 and 7 day marks mailed, or passed when the date was typed.
     ("engine_indexers", "expiry_notice", "INTEGER"),
     # 1 when a person asked for the download, so that fetching its next copy is theirs too.
     ("engine_grabs", "asked", "INTEGER NOT NULL DEFAULT 0"),
+    # The show of the same name a file turned out to be of, and what is done about it.
+    ("engine_episode_files", "other_show", "TEXT"),
+    ("engine_episode_files", "other_show_state", "TEXT"),
+    # How long the file runs, read once where that may tell two shows of one name apart.
+    ("engine_episode_files", "length_seconds", "REAL"),
 )
 
 # Not in SCHEMA, which runs before an older table has these columns.
@@ -226,6 +235,8 @@ CREATE INDEX IF NOT EXISTS idx_audit_log_actor_id_created
     ON audit_log(actor_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_audit_log_action_created
     ON audit_log(action, created_at);
+CREATE INDEX IF NOT EXISTS idx_engine_episode_files_other_show
+    ON engine_episode_files(other_show_state) WHERE other_show_state IS NOT NULL;
 CREATE TRIGGER IF NOT EXISTS tv_people_viewer_left
 AFTER DELETE ON tv_people
 BEGIN

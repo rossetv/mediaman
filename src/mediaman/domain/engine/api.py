@@ -345,6 +345,17 @@ class Landing:
 
 
 @dataclass(frozen=True)
+class OldFile:
+    """A file a download's import deletes once what it brings is in place."""
+
+    path: str
+    #: What it takes up on disk.
+    bytes: int
+    #: Why it may stay, or give no space back; "" where it goes.
+    doubt: str = ""
+
+
+@dataclass(frozen=True)
 class DiskUse:
     """What a download still does to one disk, measured from its files."""
 
@@ -363,6 +374,8 @@ class DiskUse:
     guessed: bool = False
     #: Passing, and not begun: nothing of it is there until its turn comes.
     waits: bool = False
+    #: Of the disk of its library: the files it replaces, there until all of it is.
+    replaces: tuple[OldFile, ...] = ()
 
 
 class RejectionKind(StrEnum):
@@ -521,8 +534,9 @@ class Engine(Protocol):
         tvdb_id: int | None = None,
         path: str | None = None,
     ) -> Title | None:
-        """The tracked title a library item is: the one whose folder holds *path* first, else
-        the one with the id. None when none is."""
+        """The tracked title a library item is: one whose folder holds *path* first (of two
+        titles in one folder, the one with an id given), else the one with the id. None when
+        none is."""
         ...
 
     def queue(self) -> tuple[QueueItem, ...]:
@@ -630,14 +644,16 @@ class Engine(Protocol):
         """The title's files, or one season's, by path."""
         ...
 
-    def forget_files(self, key: TitleKey, season: int | None = None) -> tuple[MediaFile, ...]:
+    def forget_files(
+        self, key: TitleKey, season: int | None = None, gone: Collection[str] | None = None
+    ) -> tuple[MediaFile, ...]:
         """Evict: record the movie, or the seasons, as evicted and not wanted, cancel their
-        downloads not yet importing, and forget their files. Returns the files it forgot. Call it
-        after removing them from disk: a crash between the two leaves the title held with no
-        files, and a later call forgets it, whereas files left behind a forgotten title are
-        lost track of. Only a file imported since the caller read the title is then still on
-        disk, for the caller to delete. A file still in use elsewhere (by an episode of another
-        season, or an import replacing it) is kept and not returned."""
+        downloads not yet importing, and forget their files, or only those at the paths *gone*
+        when given: any other, such as one imported meanwhile, stays on record. Returns the
+        files it forgot. Call it after removing them from disk: a crash between the two leaves
+        the title held with no files, and a later call forgets it, whereas files left behind a
+        forgotten title are lost track of. A file still in use elsewhere (by an episode of
+        another season, or an import replacing it) is kept and not returned."""
         ...
 
     def imported_at(self) -> Mapping[str, datetime]:

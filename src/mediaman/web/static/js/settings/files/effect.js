@@ -165,8 +165,9 @@
   function b(text) { return '<b>' + text + '</b>'; }
 
   /* The result in words, as HTML. *unit* is "film" or "episode"; *full* is short()'s answer with
-     the disk's name in it, or null. */
-  function say(result, unit, full) {
+     the disk's name in it, or null. With *gone* the rules are being deleted, so there is no "this"
+     for new copies to follow. */
+  function say(result, unit, full, gone) {
     if (result.unknown) return 'mediaman can’t work out what this does to the files you have.';
     var lines = [];
     if (result.newly) {
@@ -183,7 +184,7 @@
       lines.push(take);
     }
     if (result.done) lines.push(b(F.plural(result.done, unit)) + ' now count' + (result.done === 1 ? 's' : '') + ' as good enough.');
-    if (!result.newly && !result.waiting && !result.done) lines.push('New copies follow this.');
+    if (!gone && !result.newly && !result.waiting && !result.done) lines.push('New copies follow this.');
     lines.push(result.below || result.language ? 'A copy goes only when a better one is in place.' : 'Nothing you have is deleted.');
     if (result.language) lines.push('Copies in another language can also be replaced, and aren’t counted here.');
     return lines.join(' ');

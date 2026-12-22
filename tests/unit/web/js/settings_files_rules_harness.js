@@ -122,6 +122,15 @@ const scenarios = {
     await settled();
     return { body: seen.body, meanwhile, undone: now() };
   },
+  // No file is on them, so nothing changes for one.
+  async deleteWithNoFiles() {
+    inUse();
+    F.data.stock = [];
+    const seen = asked();
+    F.rules.remove(F.profile(9));
+    await settled();
+    return { body: seen.body };
+  },
   async alreadyGone() {
     const run = async (start, status) => {
       inUse();
@@ -228,6 +237,24 @@ const scenarios = {
     F.saved.libraries = [entry('1', 7), entry('2', 7)];
     F.draft.libraries = [];
     return { before, after: listed() };
+  },
+  // Two libraries, then the second takes the first's rules, and the first the second's.
+  librarysRules: () => {
+    const run = (saved, leave) => {
+      unset();
+      F.saved.profiles.push(rules(9, { name: 'Cartoons 2' }), rules(11, { name: 'Small', for_titles: true }),
+        rules(13, { name: 'HD - 720p' }));
+      F.saved.libraries = saved;
+      F.draft = JSON.parse(JSON.stringify(F.saved));
+      leave();
+      return F.draft.profiles.filter(F.rules.named).map(F.rules.label);
+    };
+    const each = [entry('1', 7), entry('2', 9)];
+    const got = { taken: run(each, () => F.rules.use('2', 7)), one: F.rules.label(F.profile(7)) };
+    got.other = run(each, () => F.rules.use('1', 9));
+    got.two = F.rules.label(F.profile(9));
+    got.titles = run(each, () => { F.profile(7).titles = [{ id: 4, kind: 'tv', name: 'Larkfield' }]; });
+    return got;
   },
   // Two libraries on the same rules; one page changes them and then takes its library off them.
   leftShared: () => {

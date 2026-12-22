@@ -1,4 +1,5 @@
-"""Quality & Files' lists — episodes to check, turned down, finished downloads — run under node
+"""Quality & Files' lists — episodes to check, turned down, finished downloads — and its folder
+block, run under node
 against a small fake DOM, over the page's real core."""
 
 from __future__ import annotations
@@ -46,6 +47,14 @@ def test_undo_brings_the_show_back_and_nothing_is_ever_sent() -> None:
 
 def test_leaving_the_page_while_the_toast_waits_sends_the_answer_once() -> None:
     assert _run("doubtsLeave") == {"sent": [[1, "keepalive"]]}
+
+
+def test_the_switch_for_all_shows_a_choice_still_held_after_going_back() -> None:
+    assert _run("doubtsCameBack") == {"shown": ["Use the guide’s"], "sent": GUIDES}
+
+
+def test_the_switch_for_all_shows_the_choice_an_undone_answer_had() -> None:
+    assert _run("doubtsUndoneChoice") == {"shown": ["Use the guide’s"], "sent": GUIDES}
 
 
 def test_an_answered_show_is_not_asked_again_while_it_waits_to_be_sent() -> None:
@@ -108,6 +117,8 @@ def test_a_turned_down_copy_names_the_rule_and_opens_the_rules_that_judged_it() 
     assert "Better than the highest for Films" in got["rows"][0]
     assert "refused word: “hardsub”" in got["rows"][1]
     assert "The rules for Films don’t take it" in got["rows"][2]
+    # A title given a library's rules is told of them by the library's name.
+    assert got["rows"][3].endswith("Below the lowest for Films")
     # A title with rules of its own opens those, not its library.
     assert got["opened"] == [["settings/files/turned/rules-9", {"rule": "terms"}]]
     assert got["raw"] is False
@@ -123,6 +134,32 @@ def test_removing_a_folder_needs_the_password_first_and_undo_keeps_it() -> None:
     assert got["mappings"] == 0
 
 
+def test_a_password_given_a_moment_ago_is_not_asked_for_again() -> None:
+    assert _run("pathsRemoveUnlocked") == {"asked": 0, "rows": 0}
+
+
+def test_a_password_the_server_no_longer_takes_is_asked_for_before_the_row_goes() -> None:
+    assert _run("pathsRemoveRefused") == {"asked": 2, "rows": 1, "toasts": 1}
+
+
+def test_a_file_of_another_show_can_be_kept_and_one_in_doubt_replaced() -> None:
+    got = _run("otherShows")
+
+    assert got["before"] == {
+        "buttons": [["Keep"], ["Keep", "Replace"]],
+        "nav": "1 file to check",
+        "settled": 0,
+    }
+    assert got["after"]["buttons"] == [["Keep"], ["Keep"]]
+    assert got["after"]["nav"] != "1 file to check"
+    # one dealt with meanwhile is what was asked for
+    assert got["left"] == 1 and got["errors"] == []
+    assert got["posted"] == [
+        ["POST", "/api/engine/other-shows/2", {"replace": True}],
+        ["POST", "/api/engine/other-shows/1", {"replace": False}],
+    ]
+
+
 def test_a_folder_is_added_only_as_whole_paths_the_server_can_find() -> None:
     got = _run("pathsAdd")
     assert got["relative"]["posts"] == 0 and "slash" in got["relative"]["said"]
@@ -134,6 +171,33 @@ def test_a_folder_is_added_only_as_whole_paths_the_server_can_find() -> None:
         "local_prefix": "/data/done",
     }
     assert got["left"] == ""
+
+
+def test_a_typed_folder_is_taken_only_once_the_server_finds_it() -> None:
+    got = _run("folderAdd")
+
+    assert got["nowhere"]["chosen"] is None and "can’t find that folder" in got["nowhere"]["said"]
+    assert got["asleep"]["chosen"] is None and "didn’t answer" in got["asleep"]["said"]
+    assert got["dots"]["chosen"] is None and "“..”" in got["dots"]["said"]
+    assert got["there"] == {"said": "", "chosen": "/media/films"}
+
+
+def test_a_size_that_is_no_size_keeps_the_limit_there_was_and_says_so() -> None:
+    got = _run("sizeTyped")
+
+    for kept in (got["letters"], got["slipped"], got["nothing"]):
+        assert (kept["limit"], kept["shown"]) == (100, "11.7")
+        # One line serves both sizes, so it names the one that was wrong.
+        assert kept["said"].startswith("Largest file: that isn’t a size")
+    assert (got["half"]["limit"], got["half"]["said"]) == (0.5 * 1024 / 120, "")
+    assert (got["cleared"]["limit"], got["cleared"]["said"]) == (None, "")
+
+
+def test_checking_again_says_when_a_folder_is_still_missing() -> None:
+    assert _run("checkAgain") == {
+        "folder": ["/media/films still can’t be found"],
+        "mapping": ["/data/done still can’t be found"],
+    }
 
 
 def test_with_no_download_client_there_is_a_way_to_add_one_and_no_form() -> None:

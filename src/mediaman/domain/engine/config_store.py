@@ -38,12 +38,12 @@ _PROFILE_FIELDS = frozenset(
         "name", "kind", "min_quality", "cutoff_quality", "max_quality", "upgrades_allowed",
         "upgrade_revisions", "dolby_vision_allowed", "preferred_language",
         "prefer_original_language", "refuse_without_preferred", "refused_terms",
-        "min_mb_per_min", "max_mb_per_min", "for_titles",
+        "min_mb_per_min", "max_mb_per_min", "for_titles", "page_made",
     }
 )  # fmt: skip
 _PROFILE_FLAGS = (
     "upgrades_allowed", "upgrade_revisions", "dolby_vision_allowed",
-    "prefer_original_language", "refuse_without_preferred", "for_titles",
+    "prefer_original_language", "refuse_without_preferred", "for_titles", "page_made",
 )  # fmt: skip
 _INDEXER_FIELDS = frozenset(
     {
@@ -175,7 +175,8 @@ def profile_used(conn: sqlite3.Connection, profile_id: int) -> bool:
 
 
 def update_profile(conn: sqlite3.Connection, profile_id: int, rank: Rank, **changes: Any) -> None:
-    """Change fields of a profile; the bounds are checked as they will stand.
+    """Change fields of a profile; the bounds are checked as they will stand. Rules changed
+    or renamed are no longer the page's own.
 
     Raises ProfileInUse when the kind changes while a library setting or a title uses it.
     """
@@ -187,10 +188,14 @@ def update_profile(conn: sqlite3.Connection, profile_id: int, rank: Rank, **chan
         if changes.get("kind", current["kind"]) != current["kind"] and profile_used(
             conn, profile_id
         ):
-            raise ProfileInUse("A library or a title uses this profile, so its kind cannot change.")
+            raise ProfileInUse(
+                "A library or a title uses these rules, so what they are for cannot change."
+            )
         merged = {**current, **changes}
         _check(merged["kind"], PROFILE_KINDS, "profile kind")
         _check_bounds(merged, rank)
+        if changes:
+            changes["page_made"] = False
         _update(conn, "engine_quality_profiles", profile_id, _prepare(changes))
 
 
@@ -209,7 +214,7 @@ def delete_profile(conn: sqlite3.Connection, profile_id: int) -> None:
         if get_profile(conn, profile_id) is None:
             raise KeyError(profile_id)
         if profile_used(conn, profile_id):
-            raise ProfileInUse("A library or a title still uses this profile.")
+            raise ProfileInUse("A library or a title still uses these rules.")
         conn.execute("DELETE FROM engine_quality_profiles WHERE id = ?", (profile_id,))
 
 

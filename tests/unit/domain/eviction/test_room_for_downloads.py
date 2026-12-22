@@ -236,6 +236,25 @@ class World:
             ref, grab, units, category or ("mm-films" if copied else "mm-movies"), got
         )
 
+    def has_file(self, ref: str, units: int) -> Path:
+        """The film of the download *ref* has a file already, which that download replaces."""
+        ((film,),) = self.conn.execute(
+            "SELECT title_id FROM engine_grabs WHERE tracking_id = ?", (ref,)
+        ).fetchall()
+        store.record_movie_file(self.conn, film, "old.mkv", ISO, size_bytes=units * UNIT)
+        return self.listed(self.library / ref / "old.mkv", units)
+
+    def listed(self, path: Path, units: int) -> Path:
+        """A file in the library, of a title too new to go."""
+        write(path, units)
+        insert_media_item(
+            self.conn, id=path.name, plex_rating_key=path.name, plex_library_id=1,
+            title=path.name, added_at=self.now.isoformat(), file_path=str(path),
+            file_size_bytes=units * UNIT,
+        )  # fmt: skip
+        self.conn.commit()
+        return path
+
     def sent(self, ref: str, film: int, size: int) -> None:
         """The film's release *OFFERED* goes to the client."""
         grab = state.begin_grab(
@@ -795,6 +814,108 @@ def test_only_a_copy_needs_room_beside_its_own_bytes(world, monkeypatch, copied)
 
     # The copy is refused with less than 7 free, for its 3 and the 4 it leaves.
     assert world.evicts() == (2 if copied else 0)
+
+
+def test_a_better_copy_costs_no_more_than_it_takes_to_be_written_beside_the_old_file(world):
+    for _ in range(10):
+        world.title()
+    world.download("Amber", 12)
+    old = world.has_file("Amber", 10)
+    world.set_free(8)
+
+    # It takes 12 at once, and gives 10 back: 8 + 4 - 12 + 10 are free in the end.
+    assert world.evicts() == 4
+    write(world.folder("Amber") / "film.mkv", 7)
+    assert world.evicts() == 0
+    write(world.folder("Amber") / "film.mkv", 5)
+    assert world.evicts() == 0
+    world.to("Amber", "completed")
+    assert world.evicts() == 0
+    old.unlink()
+    world.to("Amber", "imported")
+    assert world.free() == 10 * UNIT
+    assert world.evicts() == 0
+
+
+def test_a_better_copy_that_fails_gives_nothing_back(world):
+    for _ in range(10):
+        world.title()
+    world.download("Amber", 5)
+    world.has_file("Amber", 10)
+    world.set_free(1)
+    write(world.folder("Amber") / "film.mkv", 1)
+
+    # 4 more are to come, for which 0 are free.
+    assert world.evicts() == 4
+    world.to("Amber", "failed")
+    write(world.library / "other.bin", 3)
+    assert world.evicts() == 1
+
+
+@pytest.mark.parametrize(
+    "why", ["kept", "playing", "linked", "gone", "not in Plex", "waits for a person"]
+)
+def test_an_old_file_that_may_not_go_or_give_its_space_back_is_not_counted_on(world, caplog, why):
+    for _ in range(12):
+        world.title()
+    world.download("Amber", 12)
+    old = world.has_file("Amber", 10)
+    if why == "kept":
+        world.conn.execute(
+            "INSERT INTO scheduled_actions (media_item_id, action, scheduled_at, token_used)"
+            " VALUES ('old.mkv', 'protected_forever', ?, 1)",
+            (ISO,),
+        )
+    elif why == "playing":
+        world.playing = frozenset({"old.mkv"})
+    elif why == "linked":
+        os.link(old, world.library / "seed.mkv")
+    elif why == "gone":
+        old.unlink()
+    elif why == "not in Plex":
+        world.conn.execute("DELETE FROM media_items WHERE id = 'old.mkv'")
+    else:
+        world.to("Amber", "held", UNREAD_RUNTIME)
+        write(world.folder("Amber") / "film.mkv", 12)
+    world.conn.commit()
+    world.set_free(1 if why == "waits for a person" else 8)
+
+    with caplog.at_level("INFO"):
+        assert world.evicts() == (1 if why == "waits for a person" else 6)
+    if why not in ("gone", "waits for a person"):
+        assert "old.mkv is not counted" in caplog.text
+
+
+def test_a_pack_gives_back_only_the_files_whose_every_episode_it_brings(world):
+    for _ in range(10):
+        world.title()
+    conn = world.conn
+    show = store.add_series(conn, tmdb_id=900, title="Show", now=ISO)
+    conn.execute(
+        "UPDATE engine_series SET root_folder_id = ?, path = 'Show' WHERE id = ?",
+        (world.root[world.library], show),
+    )
+    conn.commit()
+    store.refresh_episodes(
+        conn,
+        show,
+        [{"tmdb_episode_id": n, "season_number": 1, "episode_number": n} for n in range(1, 6)],
+        ISO,
+    )
+    one, two, three, four, five = (e["id"] for e in store.list_episodes(conn, show))
+    for name, episodes, units in (("a.mkv", (one, two), 2), ("b.mkv", (three, four), 3)):
+        store.record_episode_file(conn, episodes, name, ISO, size_bytes=units * UNIT)
+        world.listed(world.library / "Show" / name, units)
+    grab = state.begin_grab(
+        conn, tracking_id="Pack", kind="tv", title_id=show, release_title="Pack.1080p-GRP",
+        origin="upgrade", now=ISO, episode_ids=(one, two, three, five), size_bytes=10 * UNIT,
+    )  # fmt: skip
+    world._listed("Pack", grab, 10, "mm-movies", 0)
+    world.download("Birch", 10)
+    world.set_free(14)
+
+    # 20 are to come and 2 to be kept, for the 14 free and the 2 of the first file.
+    assert world.evicts() == 6
 
 
 # --- From asked for to downloaded ----------------------------------------------------------------

@@ -108,6 +108,16 @@ def test_title_for_prefers_the_folder_that_holds_the_path_over_the_id(conn, tv_r
     assert reads.title_for(conn, "movie", tmdb_id=11) is None
 
 
+def test_title_for_tells_two_titles_in_one_folder_apart_by_their_ids(conn, tv_root, show):
+    other = store.add_series(conn, tmdb_id=12, title="Example Show", now=STAMP, tvdb_id=98)
+    store.set_title_path(conn, "series", other, tv_root, "Example Show")
+    path = "/media/tv/Example Show/Season 1/a.mkv"
+
+    assert reads.title_for(conn, "tv", tmdb_id=12, path=path).key == TitleKey("tv", 12)  # type: ignore[union-attr]
+    assert reads.title_for(conn, "tv", tvdb_id=98, path=path).key == TitleKey("tv", 12)  # type: ignore[union-attr]
+    assert reads.title_for(conn, "tv", tvdb_id=99, path=path).key == SHOW  # type: ignore[union-attr]
+
+
 def test_title_for_reads_overrides(conn, tv_root):
     store.add_series(
         conn, tmdb_id=12, title="Other", now=STAMP, series_type="anime",

@@ -86,7 +86,7 @@ function load(state, facts) {
   const run = (f) => new Function(...names, 'MM', fs.readFileSync(path.join(JS, f), 'utf8'))(...names.map((n) => (n === 'Date' ? Clock : win[n])), win.MM);
   run('core/dom.js');
   win.MMWatch.core.el = win.MM.dom.el;
-  ['core/api.js', 'core/modal.js', 'modal-a11y.js', 'ui-feedback.js', 'core/reauth.js', 'watch/admin.js'].forEach(run);
+  ['core/api.js', 'core/modal.js', 'modal-a11y.js', 'ui-feedback.js', 'core/reauth.js', 'watch/core.js', 'watch/admin.js'].forEach(run);
   const late = [];
   win.MM.later = (message, what, undo) => new Promise((resolve) => { late.push({ message, what, undo, resolve }); });
   win.MM.title = { page };
@@ -225,10 +225,48 @@ const scenarios = {
   },
   async halfway() {
     const p = show();
-    p.replies[DEL('4401')] = [[409, { ok: false, error: 'delete_refused', message: 'Another library item uses files of this season; nothing was deleted', deleted: ['4401'] }]];
+    p.replies[DEL('4401')] = [[409, { ok: false, error: 'delete_unconfirmed', message: 'Season 3: Nothing was deleted; 1 file is still on disk: b.mkv (Permission denied). Press Delete again.', deleted: ['4401'] }]];
     await twoAsked(p);
     await p.answer(true);
     return { toasts: p.toasts(), refreshed: p.page.refreshed, open: !!p.sheet(), sent: p.writes().length };
+  },
+  /* What is refused of one season from its own row, of two, and of a film; and what was gone already. */
+  async refused() {
+    const out = {};
+    const no = (error, message) => [[409, { ok: false, error, message }]];
+    const one = (p) => p.win.MMWatch.admin.deleteSeasons('1234', 'Harbour Lights', [{ id: '4401', number: 1 }], p.row('delete'));
+    for (const [name, reply] of [['season', no('delete_unconfirmed', '1 of 2 files were deleted; 1 file is still on disk: b.mkv. Press Delete again.')], ['gone', no('already_deleted', 'It is already deleted.')]]) {
+      const p = show();
+      p.replies[DEL('4401')] = reply;
+      const answered = one(p);
+      await p.wait(400);
+      await p.answer(true);
+      out[name] = { answer: await answered, toasts: p.toasts(), refreshed: p.page.refreshed };
+      const two = show();
+      two.replies[DEL('4401')] = reply;
+      await twoAsked(two);
+      await two.answer(true);
+      out[name + 'OfTwo'] = { toasts: two.toasts(), refreshed: two.page.refreshed };
+      const f = film();
+      f.replies[DEL('501')] = reply;
+      await f.press(f.row('delete'));
+      await f.answer(true);
+      out[name + 'Film'] = { toasts: f.toasts(), refreshed: f.page.refreshed };
+    }
+    return out;
+  },
+  /* All of it, and all but a season that is kept. */
+  async wholeShow() {
+    const out = [];
+    for (const seasons of [[season(1), season(2)], [season(1), season(2), season(3, FOREVER)]]) {
+      const p = show(seasons);
+      await p.press(p.row('delete'));
+      await p.tick('all');
+      await p.press(p.row('go', p.sheet()));
+      await p.answer(true);
+      out.push(p.writes().map(([, body]) => [body.seasons, body.whole_show]));
+    }
+    return out;
   },
   async noAnswer() {
     const p = show();

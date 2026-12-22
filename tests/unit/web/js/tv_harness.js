@@ -14,6 +14,8 @@ const STAGE = template('tv.html').match(/<main id="s">(.*?)<\/main>/s)[1]
 // The TV app's own markup, as tv.html has it, and its files in the order the page's bundle joins them.
 const APP_MARKUP = template('tv.html').match(/<div id="tva".*?(?=\n\s*<script)/s)[0]
   .replace(/\{% include "([^"]+)" %\}/g, (all, name) => template(name)).replace(/\{#.*?#\}/gs, '');
+// The classes the page's root opens with.
+const ROOT_CLASS = (template('tv.html').match(/<html[^>]* class="([^"]*)"/) || ['', ''])[1];
 // The files of the TV's script bundle that run after tv.js, in its order.
 const APP_FILES = fs.readFileSync(path.join(WEB, '../bundles.py'), 'utf8')
   .match(/"tv\.js": \(([\s\S]*?)\),/)[1].match(/js\/[\w/-]+\.js/g).filter((f) => f !== 'js/tv.js');
@@ -132,6 +134,7 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
   const reloads = [];
   const appDoc = app ? appDocument((e) => document.onclick && document.onclick(e)) : null;
   if (appDoc) parse(appDoc, APP_MARKUP, appDoc.body);
+  if (appDoc) appDoc.documentElement.className = ROOT_CLASS;
   // What is drawn on the page is found by its id while it is drawn.
   const document = {
     body, createElement: (tag) => (appDoc ? appDoc.createElement(tag) : element()), on: {}, opts: {},
@@ -255,8 +258,8 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
     parsed() { (document.on.DOMContentLoaded || []).forEach((fn) => fn({})); },
     appDoc, hist, errors, win: ctx, press, fireWin,
     // A pointer's move over a node, at x, y.
-    hover(node, x, y = 0) {
-      const e = { target: node, clientX: x, clientY: y };
+    hover(node, x, y = 0, more = {}) {
+      const e = { target: node, clientX: x, clientY: y, ...more };
       (document.on.mousemove || []).forEach((fn) => fn(e));
       document.onmousemove(e);
     },
@@ -5822,6 +5825,91 @@ const POINTER = {
     const drifted = { on: pointing(t), focused: t.focused() };
     t.hover(node('h3'), 430, 500);
     return { first, moved, keyed, drifted, again: { on: pointing(t), focused: t.focused() }, errors: t.errors };
+  },
+  // A film a phone started plays under a pointer at rest mid-screen; then it moves, is left, and a key is pressed.
+  async film() {
+    const t = await opened();
+    const body = t.appDoc.body, hides = () => t.appDoc.documentElement.classList.contains('tv-still');
+    const move = (x, y) => t.hover(body, x, y);
+    move(900, 500);
+    t.now = film();
+    await t.step(1100);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(1000);
+    const out = { app: t.up(), rests: hides() };
+    // The browser tells of a move as something new lies under it, and as its bars go for full screen.
+    move(900, 500);
+    t.win.onresize();
+    move(900, 600);
+    out.untouched = hides();
+    // Small steps add up to a move, though the browser tells of its place again between them.
+    move(912, 600);
+    move(912, 600);
+    move(924, 600);
+    out.moved = hides();
+    await t.step(2900);
+    out.soon = hides();
+    await t.step(200);
+    out.left = hides();
+    move(1000, 600);
+    out.again = hides();
+    t.key(RIGHT);
+    out.keyed = hides();
+    return { ...out, errors: t.errors };
+  },
+  // A set moves its own pointer a little at each arrow; then arrows are pressed with it at rest.
+  async arrowSteps() {
+    const t = await opened();
+    const hides = () => t.appDoc.documentElement.classList.contains('tv-still');
+    const move = (x) => t.hover(t.appDoc.body, x, 500);
+    move(900);
+    t.key(RIGHT);
+    move(912);
+    t.key(RIGHT);
+    move(924);
+    const added = hides();
+    t.key(RIGHT);
+    move(936);
+    t.key(RIGHT);
+    t.key(RIGHT);
+    move(948);
+    return { added, rested: hides(), errors: t.errors };
+  },
+  // A pointer that shows is adjusted a little at a time, then only drifts, as far as a held remote does.
+  async nudges() {
+    const t = await opened();
+    const hides = () => t.appDoc.documentElement.classList.contains('tv-still');
+    const move = (x) => t.hover(t.appDoc.body, x, 500);
+    move(900);
+    move(930);
+    for (const x of [944, 930, 944]) { await t.step(2000); move(x); }
+    const adjusted = hides();
+    for (const x of [934, 943, 935, 944]) { await t.step(1000); move(x); }
+    const drifted = hides();
+    move(958);
+    return { adjusted, drifted, after: hides(), errors: t.errors };
+  },
+  // A set that gives one place on the screen for every move.
+  async oneScreenPlace() {
+    const t = await opened();
+    const move = (x) => t.hover(t.appDoc.body, x, 500, { screenX: 5, screenY: 5 });
+    move(900);
+    move(940);
+    return { hides: t.appDoc.documentElement.classList.contains('tv-still'), errors: t.errors };
+  },
+  // The browser's bars go with no move to tell of it: the next drift is a bar's height from the last.
+  async bars(key) {
+    const t = await opened();
+    const hides = () => t.appDoc.documentElement.classList.contains('tv-still');
+    const move = (x, y) => t.hover(t.appDoc.body, x, y);
+    move(900, 500);
+    t.win.onresize();
+    if (key) t.key(RIGHT);
+    move(901, 400);
+    const drifted = hides();
+    move(940, 400);
+    return { drifted, moved: hides(), errors: t.errors };
   },
   // Back is hidden from a pointer on the first level, where it would ask to leave; a click on it goes back.
   async back() {

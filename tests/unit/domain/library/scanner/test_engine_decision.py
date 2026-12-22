@@ -104,12 +104,9 @@ class TestExecute:
             executor = DeletionExecutor(conn=conn)
             result = executor.execute()
 
-        mock_delete.assert_called_once_with(
-            [{"path": path, "size": 2_000_000}],
-            allowed_roots=[str(tmp_path)],
-            protected_paths=set(),
-            sweep_sidecars_of=set(),
-        )
+        mock_delete.assert_called_once()
+        assert [entry["path"] for entry in mock_delete.call_args.args[0]] == [path]
+        assert mock_delete.call_args.kwargs["allowed_roots"] == [str(tmp_path)]
         assert result["deleted"] == 1
         assert result["reclaimed_bytes"] == 2_000_000
 

@@ -55,8 +55,6 @@ from mediaman.domain.engine.api import (
     UnknownDownload,
     UnknownTitle,
 )
-from mediaman.domain.engine.importing.select import VIDEO_EXTENSIONS
-from mediaman.domain.engine.release.parsed import parse_release
 from mediaman.domain.library.metadata.build import build_plex_from_db
 from mediaman.domain.media_actions.releases import engine_in_place_of
 from mediaman.platform.db import get_db, write_transaction
@@ -626,6 +624,8 @@ def _let_go(link: str | None) -> None:
 def _named(name: str, kind: Kind) -> set[tuple[str, int]] | set[tuple[int, int]] | None:
     """What a file's name says it holds: a film's title and year, or a file's episodes; None
     where it does not say."""
+    from mediaman.domain.engine.release.parsed import parse_release
+
     parsed = parse_release(name, kind)
     if parsed.unparsed:
         return None
@@ -639,6 +639,8 @@ def _newer_copy(path: str, kind: Kind, since: str) -> str | None:
     """A video beside the empty name *path* that is the same film, or holds every episode of it,
     and was imported after *since*: another copy that came in its place under another name. None
     where that cannot be told, as of a file the engine does not track."""
+    from mediaman.domain.engine.importing.select import VIDEO_EXTENSIONS
+
     old = _named(os.path.basename(path), kind)
     began = parse_iso_utc(since)
     if not old or not began:

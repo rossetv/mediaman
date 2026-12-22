@@ -641,7 +641,7 @@
           : 'Delete ' + (on.length === held.length ? 'all of it' : many(on.length, 'season')) + (bytes(on) ? ' · ' + admin.sizeOf(bytes(on)) : ''),
         'go', function (b) {
           busy = true;
-          admin.deleteSeasons(wrapper().show_rk, T.page.data().title, on.map(function (s) { return { id: s.id, number: s.number }; }), b).then(function (out) {
+          admin.deleteSeasons(wrapper().show_rk, T.page.data().title, on.map(function (s) { return { id: s.id, number: s.number }; }), b, on.length === held.length).then(function (out) {
             busy = false;
             if (out.ok) {
               mine().picks = {};
