@@ -289,6 +289,15 @@
         });
       }
       saving = false;
+      // Gone since the page was read: until it is read again, every try and Discard meet the same answer.
+      if (err && err.status === 404 && err.data && err.data.at) {
+        return load().then(function () {
+          var words = MM.api.messageOf(err, NO_ANSWER) + ' Someone changed the settings meanwhile.';
+          if (isDirty()) fail(words, bar.label());
+          else window.UIFeedback.error(words);
+          return false;
+        });
+      }
       if (err && err.error === 'reauth_cancelled') fail('Confirm it’s you to save.', setup ? 'Set Up' : 'Save Settings');
       else if (wait) fail('Too many changes. Try again in ' + howLong(wait) + '.');
       else if (!err || !err.status || err.status >= 500) fail(NO_ANSWER);
@@ -306,6 +315,19 @@
 
   /* ── Reading ── */
 
+  /* A choice of rules or of a folder that a new read no longer holds goes back to how the library
+     is saved: no save that names it would be taken. */
+  function stillThere(draft, saved, roots) {
+    draft.libraries.forEach(function (l) {
+      var was = libraryIn(saved.libraries, l.plex_library_id) || {};
+      if (l.profile_id && !profileIn(draft.profiles, l.profile_id)) l.profile_id = was.profile_id || null;
+      if (l.root_folder_id && !roots.some(function (r) { return r.id === l.root_folder_id; })) {
+        l.root_folder_id = was.root_folder_id || null;
+      }
+    });
+    return draft;
+  }
+
   /* Settles once the views have redrawn, or the read has failed; the one under way serves them all. */
   function load() {
     if (loading) return loading;
@@ -319,7 +341,7 @@
     ]).then(function (got) {
       loading = null;
       var next = picked(got[0]);
-      F.draft = F.saved ? rebase(F.saved, F.draft, next) : clone(next);
+      F.draft = F.saved ? stillThere(rebase(F.saved, F.draft, next), next, got[0].roots) : clone(next);
       F.saved = next;
       F.data = got[0];
       F.plex = got[1];
