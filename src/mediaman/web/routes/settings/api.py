@@ -388,21 +388,31 @@ def api_forget_arrs(
     from mediaman.domain.engine.migrate import adopt_titles
     from mediaman.web.routes import setup_import
 
-    marks = ",".join("?" * len(ARR_SETTING_KEYS))
-    with write_transaction(conn):
-        # rationale: only "?" placeholders are interpolated; every value is bound
-        conn.execute(f"DELETE FROM settings WHERE key IN ({marks})", ARR_SETTING_KEYS)  # nosec B608
-        security_event_or_raise(
-            conn,
-            event="settings.write",
-            actor=admin,
-            ip=get_client_ip(request),
-            detail={"removed": list(ARR_SETTING_KEYS)},
-        )
-        # Not wanted only while their files might still come with the move.
-        adopt_titles.want_left_out(conn)
-    # A move waiting to be applied or tried again lets go of its keys.
-    setup_import.let_waiting_moves_go()
+    # A move being applied would carry on with deleting back on, so none is given up meanwhile.
+    with setup_import.held_off() as free:
+        if not free:
+            _SETTINGS_WRITE_LIMITER.release(admin, reserved)
+            return respond_err(
+                "busy",
+                status=409,
+                message="The move or a reading from Plex is still running. Wait for it to finish,"
+                " then try again.",
+            )
+        marks = ",".join("?" * len(ARR_SETTING_KEYS))
+        with write_transaction(conn):
+            # rationale: only "?" placeholders are interpolated; every value is bound
+            conn.execute(f"DELETE FROM settings WHERE key IN ({marks})", ARR_SETTING_KEYS)  # nosec B608
+            security_event_or_raise(
+                conn,
+                event="settings.write",
+                actor=admin,
+                ip=get_client_ip(request),
+                detail={"removed": list(ARR_SETTING_KEYS)},
+            )
+            # Not wanted only while their files might still come with the move.
+            adopt_titles.want_left_out(conn)
+        # A move waiting to be applied or tried again lets go of its keys.
+        setup_import.let_waiting_moves_go()
     current.carry_over()
     return respond_ok()
 
