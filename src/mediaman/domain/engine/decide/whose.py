@@ -64,6 +64,8 @@ class Told:
     #: The day it aired, as an ISO 8601 date or time.
     aired: str | None = None
     minutes: int | None = None
+    #: Whether that is the very day where it was shown, and not one that may be a day off.
+    sure: bool = True
 
 
 @dataclass(frozen=True)
@@ -107,6 +109,11 @@ class Show:
     def _years(self, seasons: Collection[int]) -> set[int]:
         dates = (told.aired for (season, _), told in self.episodes.items() if season in seasons)
         return {int(d[:4]) for d in dates if d and _YEAR.match(d)}
+
+    def on_day(self, day: date) -> set[Place]:
+        """Its episodes that aired that day, or a day off it."""
+        aired = {place: _day(told.aired) for place, told in self.episodes.items()}
+        return {place for place, at in aired.items() if at and abs((at - day).days) <= 1}
 
     def may_have(
         self,
@@ -178,9 +185,19 @@ def whose_name(
     seasons = set(parsed.seasons) | {season for season, _ in places}
     # A namesake is numbered as the name says, this show as its episodes were found.
     numbered = {(s, n) for s in parsed.seasons for n in parsed.episodes} or set(places)
-    here = tuple(n for n in namesakes if n.may_have(numbered if single else (), seasons, day))
+    aired = parsed.air_date
+
+    def there(other: Show) -> set[Place]:
+        return other.on_day(aired) if aired else numbered
+
+    here = tuple(
+        n
+        for n in namesakes
+        if not (aired and n.episodes and not there(n))
+        and n.may_have(there(n) if single else (), seasons, day)
+    )
     shows = [ours, *here]
-    keys = [ours._keys(places), *(n._keys(numbered) for n in here)] if single else []
+    keys = [ours._keys(places), *(n._keys(there(n)) for n in here)] if single else []
     by_title, end, start = _by_title(words, keys)
     if single and not by_title and not end and _mostly(words, ours, places):
         by_title = {_OURS}

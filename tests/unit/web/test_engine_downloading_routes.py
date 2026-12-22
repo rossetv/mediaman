@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 
 from mediaman.domain.engine import config_store, health_check, read_cache, state
 from mediaman.domain.engine.clients import checks, nzbget_setup
+from mediaman.domain.engine.indexers import search
 from mediaman.domain.engine.indexers.search import IndexerOutcome
 from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library import store
@@ -73,7 +74,10 @@ class StandIns:
         host = url.split("/")[2]
         self.asked.append(host)
         if host in self.hanging:
-            self.release.wait(5)
+            self.release.wait(30)
+            # It never answers: an answer once the test is over would be followed by a request
+            # that nothing stands in for any more.
+            raise RuntimeError("the indexer hung")
         if host in self.refusing:
             said = f'<error code="100" description="bad key {kwargs["params"]["apikey"]}"/>'
         else:
@@ -605,13 +609,38 @@ def test_what_a_check_did_not_get_to_is_named(api, working, net, monkeypatch):
 def test_one_indexer_that_hangs_does_not_hold_the_others(
     api, working, conn, secret_key, net, monkeypatch
 ):
-    monkeypatch.setattr(engine_downloading, "_INDEXER_S", 0.05)
-    slow = _indexer(conn, secret_key, "slow.example")
-    net.hanging.add("slow.example")
+    # The first asked hangs, and its time runs out only once the second has answered: asked
+    # one after the other, the second could not answer first. No time of the machine's decides.
+    other = _indexer(conn, secret_key, "two.example")
+    net.hanging.add("one.example")
+    answered = threading.Event()
+    in_order: list[bool] = []
+    ask, wait_for = engine_downloading._ask_indexer, search.wait
+
+    def told(slot, categories):
+        outcome = ask(slot, categories)
+        if slot.id == other:
+            answered.set()
+        return outcome
+
+    def deadline(futures, timeout):
+        give_up = time.monotonic() + 10
+        while True:
+            done, rest = wait_for(futures, timeout=0.01)
+            if not rest or answered.is_set() or time.monotonic() > give_up:
+                in_order.append(not rest or answered.is_set())
+                return done, rest
+
+    monkeypatch.setattr(engine_downloading, "_ask_indexer", told)
+    monkeypatch.setattr(search, "wait", deadline)
+
     body = _check(api)
+
     rows = {row["id"]: row for row in body["indexers"]}
-    assert rows[working["indexer"]]["state"] == "ok"
-    assert config_store.get_indexer_status(conn, slow)["last_failure_reason"] == "timeout"
+    assert in_order == [True, True]
+    assert rows[other]["state"] == "ok"
+    status = config_store.get_indexer_status(conn, working["indexer"])
+    assert status["last_failure_reason"] == "timeout"
 
 
 def test_many_indexers_cost_one_try_of_the_limit(api, working, conn, secret_key):

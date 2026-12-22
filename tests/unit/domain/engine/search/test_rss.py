@@ -15,6 +15,8 @@ import pytest
 from mediaman.domain.engine import state
 from mediaman.domain.engine.api import ReleaseGone
 from mediaman.domain.engine.clients.base import DownloadJob
+from mediaman.domain.engine.decide import search_state
+from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab.grabber import Grabber, WaitingFull
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer
 from mediaman.domain.engine.indexers.newznab import NewznabIndexerError, NewznabItem
@@ -191,6 +193,22 @@ def test_no_feed_is_read_until_setup_is_finished(world):
 def test_a_post_tagged_with_the_shows_id_is_taken_whatever_its_name(world):
     feed = _Indexer(_item("Some.Other.Name.S01E01.1080p.WEB-DL.x264-GRP", 0, tvdbid=4242))
     assert world.loop(world.indexers(feed)).poll() == 1
+
+
+def test_a_post_named_by_the_day_an_episode_aired_is_taken_for_that_episode(world):
+    world.conn.execute(
+        "UPDATE engine_episodes SET air_date_utc = '2026-02-28', aired_on = '2026-02-28' WHERE id = ?",
+        (world.episodes[1],),
+    )
+    world.conn.commit()
+    dated = "Example.Show.2026.02.28.Some.Guest.1080p.WEB-DL.x264-GRP"
+    feed = _Indexer(_item(dated, 0), _item(dated.replace("28", "21"), 0))
+
+    assert world.loop(world.indexers(feed)).poll() == 1
+
+    assert world.client.adds == [(dated, "mm-tv", 50)]
+    [held] = world.conn.execute("SELECT episode_id FROM engine_grab_items").fetchall()
+    assert held["episode_id"] == world.episodes[1]
 
 
 def test_a_post_under_an_alias_is_taken_when_the_name_has_joining_words(world):
@@ -783,6 +801,27 @@ def test_a_limited_feed_reads_no_longer_at_a_time_than_lets_it_keep_up(world, mo
     assert posted and {i.guid for i in posted} <= given
     # The thirty hours since took no more than their share of half the daily limit.
     assert len(feed.asked) - before <= 50 * 30 / 24 + 2
+
+
+def test_a_feed_with_a_daily_limit_rests_twice_as_long_while_a_backlog_waits_for_its_queries(world):
+    clock = [NOW]
+    world.status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: clock[0])
+    feed = _Indexer(_old_post())
+    # Half of the limit is a read every half hour.
+    loop = world.loop(world.indexers(feed, daily_query_limit=96), clock=lambda: clock[0])
+    unit = Unit("movie", world.movie)
+
+    read_at = []
+    for quarter in range(20):
+        clock[0] = NOW + quarter * timedelta(minutes=15)
+        if quarter == 5:
+            search_state.enqueue(world.conn, unit, "backlog", ISO)
+        before = len(feed.asked)
+        loop.poll()
+        if len(feed.asked) > before:
+            read_at.append(quarter / 4)
+
+    assert read_at == [0, 0.5, 1, 2, 3, 4]
 
 
 def test_a_film_posted_under_another_year_it_was_released_in_is_grabbed(world):

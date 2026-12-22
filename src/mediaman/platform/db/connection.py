@@ -229,6 +229,9 @@ _ADDED_COLUMNS = (
     ("engine_episode_files", "other_show_state", "TEXT"),
     # How long the file runs, read once where that may tell two shows of one name apart.
     ("engine_episode_files", "length_seconds", "REAL"),
+    # The night the episode aired where it was shown, an ISO date and as its releases are named;
+    # air_date_utc may be on the day after. NULL when that night is unsure.
+    ("engine_episodes", "aired_on", "TEXT"),
 )
 
 # Not in SCHEMA, which runs before an older table has these columns.
