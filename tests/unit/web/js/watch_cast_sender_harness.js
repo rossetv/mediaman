@@ -2032,6 +2032,36 @@ const scenarios = {
     await t.w.clock.advance(300);
     out.cancelled.pressed = t.w.tv.loads.length;
 
+    t = await make();
+    t.page.play.keep({ quality: 'best', next: { rating_key: '103', label: 'S1 · E103', missing: 'Episode 102 isn’t here.' } });
+    await t.end();
+    await t.w.clock.advance(60000);
+    out.gap = { now: look(t.page), loads: t.w.tv.loads.length };
+
+    t = await make();
+    await t.end();
+    t.page.sender.pause();
+    await t.w.clock.advance(60000);
+    out.paused = { now: look(t.page), loads: t.w.tv.loads.length };
+
+    // Nothing here later, and an episode missing: as the player kept it, and as the next one's page says.
+    const said = 'Episode 102 isn’t here.';
+    t = await make(true, false);
+    t.page.play.keep({ quality: 'best', next: null, missing: said });
+    await t.end();
+    out.gapAtEnd = [t.page.sender.over().reason, t.page.sender.over().missing];
+
+    t = await make();
+    t.page.pages = { '/watch/play/102': { 'data-item': JSON.stringify({ rating_key: '102', title: 'Glass Orchard', subtitle: 'S1 · E102' }), 'data-missing': said, 'data-start-s': '0' } };
+    const going = t.page.sender.start({ next: true });
+    await t.w.clock.advance(3000);
+    await going;
+    const next = t.w.tv.media[t.w.tv.media.length - 1];
+    next.say('PLAYING');
+    next.say('IDLE', { idleReason: 'FINISHED' });
+    await settle();
+    out.gapAfter = [t.page.sender.over().reason, t.page.sender.over().missing];
+
     t = await make(false);
     await t.end();
     await t.w.clock.advance(30000);

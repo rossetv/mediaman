@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.domain.engine import current
+from mediaman.domain.engine import current, news_server
 from mediaman.domain.engine.api import EngineError, EpisodeRef, Release, TitleKey, TitleStatus
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.platform.crypto import generate_download_token
@@ -296,6 +296,22 @@ def test_the_poll_shows_a_season_the_engine_holds_as_ready(db_path, secret_key, 
     fake.finish(fake.grab(release))
     data = client.get(f"/api/download/status?service=sonarr&tmdb_id={SHOW.tmdb_id}").json()
     assert data["state"] == "ready"
+
+
+@pytest.mark.parametrize(
+    ("outcome", "server_down", "told"),
+    [("client_busy", True, "news_server"), ("unnamed_packs", False, "unnamed_packs")],
+)
+def test_the_poll_says_what_became_of_the_last_search_as_the_downloads_list_does(
+    db_path, secret_key, fake, outcome, server_down, told
+):
+    client = _authed_client(db_path, secret_key)
+    fake.add_title(FILM)
+    fake.searched(FILM, outcome=outcome)
+    if server_down:
+        news_server.stalled(get_db(), now=NOW.isoformat())
+    data = client.get(f"/api/download/status?service=radarr&tmdb_id={FILM.tmdb_id}").json()
+    assert (data["state"], data["looking"], data["told"]) == ("searching", False, told)
 
 
 def test_the_poll_while_the_engine_starts_is_unknown(db_path, secret_key, monkeypatch):

@@ -345,6 +345,8 @@ def _submit_to_engine(
             raise already_there(True)
         if season_number is None and not movie:
             whole = want_whole_show(conn, engine, tracked, actor=asker or "")
+            payload["started"] = bool(whole.started)
+            payload["started_seasons"] = whole.started
             if not whole.added:
                 if whole.kept_out and not on_its_way(engine, key):
                     _unmark_token_used(payload["token"])

@@ -11,6 +11,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from mediaman.domain.auth.password_hash import get_user_role
+from mediaman.domain.downloads import requested
 from mediaman.domain.engine.api import (
     Engine,
     EngineUnavailable,
@@ -18,7 +19,6 @@ from mediaman.domain.engine.api import (
     SeasonState,
     Title,
     TitleKey,
-    TitleStatus,
     UnknownTitle,
 )
 from mediaman.domain.library import catalog as watch_catalog
@@ -90,8 +90,9 @@ class WholeShow:
     status: int
     #: An admin brought back deleted seasons, and nothing stayed out.
     restored: bool
-    #: The seasons this ask is what made wanted; None for the whole of a show nothing of was.
-    started: frozenset[int] | None = frozenset()
+    #: What this ask is what made wanted, as ``requested.record`` takes it: seasons, and those
+    #: to come where it is what has the show followed.
+    started: frozenset[int] = frozenset()
 
 
 def want_whole_show(
@@ -126,11 +127,12 @@ def want_whole_show(
         for n, s in asked.items()
         if (s.evicted or not s.wanted) and not watch_catalog.season_held(s)
     )
-    from_nothing = bool(started) and found.status is TitleStatus.NOT_WANTED
     # Season by season, so that what stays out is never wanted; where all of it does, the
     # later seasons are not followed either.
     if asked or not seasons:
-        engine.add_title(key, frozenset(asked) - evicted, follow=True)
+        taken = engine.add_title(key, frozenset(asked) - evicted, follow=True)
+        if taken.began_following:
+            started = requested.whole_but(n for n in seasons if n not in started)
     if evicted:
         engine.set_wanted(key, True, evicted)
     return WholeShow(
@@ -138,7 +140,7 @@ def want_whole_show(
         " ".join(_sentences(out)),
         next((status for result, status in _REFUSED if result in out.values()), 200),
         restored=is_admin and not out and "removed" in refused.values(),
-        started=None if from_nothing else started,
+        started=started,
     )
 
 

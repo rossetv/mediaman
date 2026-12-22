@@ -3483,6 +3483,68 @@ const scenarios = {
     await t.step(how === 'wait' ? 11000 : 100);
     return Object.assign(out, { written: written.length, asks: t.paths('ask').map((c) => c.body.what) });
   },
+  // Pause on the countdown: what is said then, long after, and what Play or OK asks.
+  async pausedCount(how) {
+    const t = await playing();
+    t.now = film({ state: 'upnext', url: null, upnext_in_s: 9, next: NEXT });
+    await t.step(1100);
+    t.answers.ask = { ok: true };
+    t.key(how === 'playPause' ? 179 : 19);
+    // mediaman may still tell of a countdown for a poll or two.
+    await t.step(15000);
+    const held = { says: t.says(), focused: t.held() };
+    t.key(how === 'ok' ? OK : how === 'playPause' ? 179 : 415);
+    await t.step(100);
+    return { held, asks: t.paths('ask').map((c) => c.body.what) };
+  },
+  async stopOn(state) {
+    const t = await playing();
+    t.now = film({ state, url: null, upnext_in_s: state === 'upnext' ? 9 : null, next: NEXT });
+    await t.step(1100);
+    t.answers.ask = { ok: true };
+    t.key(413);
+    await t.step(100);
+    return t.paths('ask').map((c) => c.body.what);
+  },
+  // Pause before the film's stream is ready, then Play or not.
+  async pausedLoading(then) {
+    const t = tv({ kept: 'old' });
+    t.answers.poll = () => ready({ play: t.now });
+    t.now = film({ state: 'loading' });
+    t.run();
+    await t.step(50);
+    t.key(19);
+    if (then === 'play') t.key(415);
+    await t.step(100);
+    t.video.fire('loadedmetadata');
+    await t.step(1000);
+    return { paused: t.video.paused, says: t.says(), report: t.last('poll').body.report.state };
+  },
+  // Pause after Play now, before the next episode's play has come.
+  async pausedBeforeItComes() {
+    const t = await playing();
+    t.now = film({ state: 'upnext', url: null, upnext_in_s: 9, next: NEXT });
+    await t.step(1100);
+    t.answers.ask = { ok: true };
+    t.key(415);
+    t.key(19);
+    t.now = film({ play_id: 'p2', rating_key: '502', state: 'loading', start_s: 0 });
+    await t.step(1100);
+    t.video.fire('loadedmetadata');
+    await t.step(6000);
+    return { paused: t.video.paused, says: t.says() };
+  },
+  // An episode missing before the next: at the end, with and without one later.
+  async gap(state) {
+    const t = await playing();
+    t.now = film({ state, url: null, missing: 'Episode 4 isn’t here.', next: state === 'upnext' ? NEXT : null });
+    await t.step(30000);
+    return { says: t.says(), focused: t.held(), asks: t.paths('ask').length };
+  },
+  async gapCredits() {
+    const t = await skipping({ start_s: 2690, next: NEXT, missing: 'Episode 4 isn’t here.' }, 40000);
+    return { says: t.says(), jumped: t.video.sets.filter((s) => s > 2700), asks: t.paths('ask').length, paused: t.video.paused };
+  },
   async noCountdown() {
     const t = await playing();
     t.now = film({ state: 'upnext', url: null, next: { season: null, episode: null, title: null } });
@@ -5744,6 +5806,12 @@ Object.assign(PLAYER, {
       await t.step(1000);
       t.key(code);
       await t.step(50);
+      // The one key that plays and pauses holds a countdown first: pressed again, it goes on.
+      if (card === 'next' && name === 'both') {
+        await t.step(1000);
+        t.key(code);
+        await t.step(50);
+      }
       out[name] = t.paths('ask').map((c) => c.body.what);
     }
     return out;

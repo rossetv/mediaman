@@ -26,6 +26,7 @@ from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.copies import is_fresh
 from mediaman.domain.eviction.line import ARRIVED_TODAY_FOR
 from mediaman.domain.library import catalog
+from mediaman.domain.library.following import show_title
 from mediaman.domain.library.scanner.repository.scheduled_actions import (
     fetch_ids_without_own_files,
 )
@@ -272,28 +273,17 @@ def tracked_title(conn: sqlite3.Connection, engine: Engine, ref: str) -> Title |
     if kind == "tmdb":
         which, _, tmdb = rest.partition("-")
         return engine.title_for("movie" if which == "movie" else "tv", tmdb_id=int(tmdb))
-    if kind == "movie":
-        row = conn.execute(
-            "SELECT tmdb_id, NULL AS tvdb_id, file_path FROM media_items"
-            " WHERE id = ? AND media_type = 'movie'",
-            (rest,),
-        ).fetchone()
-    elif kind == "show":
-        row = conn.execute(
-            "SELECT tmdb_id, tvdb_id, file_path FROM media_items WHERE show_rating_key = ?"
-            " ORDER BY season_number LIMIT 1",
-            (rest,),
-        ).fetchone()
-    else:
+    if kind == "show":
+        return show_title(conn, engine, rest)
+    if kind != "movie":
         return None
+    row = conn.execute(
+        "SELECT tmdb_id, file_path FROM media_items WHERE id = ? AND media_type = 'movie'",
+        (rest,),
+    ).fetchone()
     if row is None:
         return None
-    return engine.title_for(
-        "movie" if kind == "movie" else "tv",
-        tmdb_id=row["tmdb_id"],
-        tvdb_id=row["tvdb_id"],
-        path=row["file_path"] or None,
-    )
+    return engine.title_for("movie", tmdb_id=row["tmdb_id"], path=row["file_path"] or None)
 
 
 def _is_film(ref: str) -> bool:

@@ -2094,10 +2094,18 @@ class TestTitleDownloadNotify:
     def test_a_refused_download_owes_nothing_and_an_accepted_one_does(self, emailed, library, arr):
         body = {"media_type": "movie", "tmdb_id": 12, "title": "Glass Onion"}
         arr.movie(state="in_library")
+        # Plex lists it too: until it does, its mail is still to come.
+        insert_media_item(library, id="120", plex_rating_key="120", title="Glass Onion")
+        library.execute("UPDATE media_items SET tmdb_id = 12 WHERE id = '120'")
+        library.commit()
+        catalog.clear_library_index()
         assert emailed.post("/api/search/download", json=body).status_code == 409
         assert self._notify(emailed, "tmdb-movie-12") is False
 
         arr.forget_files(TitleKey("movie", 12))
+        library.execute("DELETE FROM media_items WHERE id = '120'")
+        library.commit()
+        catalog.clear_library_index()
         assert emailed.post("/api/search/download", json=body).status_code == 200
         assert self._notify(emailed, "tmdb-movie-12") is True
         row = library.execute("SELECT username FROM download_notifications").fetchone()

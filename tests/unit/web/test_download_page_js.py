@@ -300,6 +300,14 @@ def test_a_title_that_is_not_coming_soon_says_when_it_might(states: dict) -> Non
     assert states["room"]["pill"] == "Making room"
 
 
+def test_a_copy_that_waits_for_the_download_program_is_not_told_as_not_found(states: dict) -> None:
+    assert states["serverDown"]["pill"] == "On hold"
+    assert "This one then goes on by itself." in states["serverDown"]["line"]
+    assert "NZBGet" not in states["serverDown"]["line"]
+    assert "No good copy is out there yet." in states["unnamed"]["line"]
+    assert "packs" not in states["unnamed"]["line"]
+
+
 def test_a_partly_stopped_download_says_how_many_episodes_are_ready(states: dict) -> None:
     assert states["partly"]["line"] == "9 of 10 episodes are ready."
     assert states["partly"]["pill"] == "Play"

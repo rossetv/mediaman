@@ -449,7 +449,9 @@ def _carry_out(conn: sqlite3.Connection, engine: Engine, secret_key: str, row: s
         if username and added.outcome is not AddOutcome.ALREADY_TRACKED:
             detail = _added_detail(title, kind, username, "web", tmdb_id)
             log_audit(conn, title, "downloaded", detail, actor=username)
-    if username and added.outcome is not AddOutcome.ALREADY_TRACKED:
+    # Such an ask is of a title that was not tracked, though the read it was cut short in may have
+    # tracked it: this ask is what made it wanted all the same.
+    if username:
         requested.record(
             conn, username, kind, tmdb_id, now_utc(),
             started=True, seasons=wanted, asked_for=wanted,
@@ -712,6 +714,11 @@ def _engine_whole_show(
 ) -> AddResult:
     key, tvdb_id = tracked.key, tracked.tvdb_id
     asked = want_whole_show(conn, engine, tracked, actor=actor)
+
+    def claimed(result: AddResult) -> AddResult:
+        # An ask that adds no season may still be what has the later ones wanted.
+        return replace(result, started=bool(asked.started), started_seasons=asked.started)
+
     if asked.added:
         _record_engine_add(
             conn,
@@ -726,19 +733,18 @@ def _engine_whole_show(
             # The name under which a season's deletion is seen to be asked for again.
             audit_id=f"tvdb:{tvdb_id}" if asked.restored and tvdb_id else None,
         )
-        result = replace(
-            _added(title), started=asked.started != frozenset(), started_seasons=asked.started
-        )
+        result = _added(title)
         if asked.kept_out:
-            return replace(result, message=with_note(result.message, asked.kept_out))
-        return result
+            result = replace(result, message=with_note(result.message, asked.kept_out))
+        return claimed(result)
     if on_its_way(engine, key):
-        return _join_ask(
+        joined = _join_ask(
             conn, title, "tv", key.tmdb_id, tvdb_id, notify_email, actor, mark, asked.kept_out
         )
+        return claimed(joined)
     if asked.kept_out:
         return _no("refused", "seasons", asked.kept_out, asked.status)
-    return _already_there(conn, title, mark, held_note(engine, key))
+    return claimed(_already_there(conn, title, mark, held_note(engine, key)))
 
 
 def _added_detail(title: str, kind: str, actor: str, via: str, tmdb_id: int) -> str:
@@ -896,10 +902,11 @@ def add_title(
             conn, secret_key, key, picks.search_seasons
         ):
             found = current.engine().title_for(kind, tmdb_id=tmdb_id)
-            result = _join_ask(
+            joined = _join_ask(
                 conn, title, kind, tmdb_id, found.tvdb_id if found else None, notify_email, user,
                 None, season_number=next(iter(picks.search_seasons or ()), None),
             )  # fmt: skip
+            result = replace(joined, started=result.started, started_seasons=result.started_seasons)
         result = _told_setup(conn, role, result, kind, tmdb_id)
         if result.ok and (reading or being_read(kind, tmdb_id)):
             keep_if_read_fails(conn, kind, tmdb_id, notify_email, user, picks.to_add())

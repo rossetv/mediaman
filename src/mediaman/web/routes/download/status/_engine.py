@@ -143,7 +143,7 @@ def _with_list_fields(
         ]
     if "stuck" in listed and "part" not in listed:
         told["stuck"] = "room" if listed["stuck"] == "room" else "admin"
-    for field in ("day", "looking", "arriving"):
+    for field in ("day", "looking", "arriving", "told"):
         if field in listed:
             told[field] = listed[field]
     return item

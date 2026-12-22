@@ -37,9 +37,12 @@
 .space-meter:active { transform: scale(.97); }
 /* Its ring lies on the bar's island, inside its edge, so it takes the glass's ring colour. */
 .space-meter:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; border-radius: var(--r-pill); }
-/* As wide as the bar and the figure it stands in for ("1.17 TB available", 8.1em), so the bar does
-   not shift as they come. */
-.space-meter__skel { width: calc(52px + 10px + 8.1em); height: 8px; border-radius: var(--r-pill); background: var(--s3); }
+.space-meter__skel { height: 6px; border-radius: var(--r-pill); background: var(--s3); }
+/* The room of the widest figure the meter shows, held before the figures come and whatever they
+   are, so nothing in the header moves when they do. */
+.space-meter__room { display: inline-block; }
+.space-meter__room::after { content: "0.00 GB available"; display: block; height: 0; visibility: hidden; }
+.wbar.is-snug .space-meter__room { text-align: center; }
 .space-meter__bar {
   position: relative;
   flex: none;
@@ -73,7 +76,6 @@
   .space-meter .space-meter__free { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .space-meter > .ico { flex: none; }
   .space-meter .space-meter__bar { flex-shrink: 99; width: 36px; min-width: 18px; } /* it gives way before the words */
-  .space-meter .space-meter__skel { width: calc(36px + 8px + 4.6em); }
 }
 /* Without room the little bar goes first, so "1.17 TB available" still reads whole; only with
    less room again is it the bar alone. Never a figure cut short. */
@@ -89,10 +91,6 @@
 }
 .wbar.is-tight .space-meter > .space-meter__free { display: none; }
 .wbar.is-tight .space-meter { min-width: 44px; }
-@media (max-width: 339.98px) {
-  .space-meter { gap: 6px; padding: 0 6px; }
-  .space-meter .space-meter__bar { width: 28px; }
-}
 
 /* ── The panel ── */
 
@@ -197,7 +195,10 @@ html.has-space.has-you .watch-keep-menu { z-index: calc(var(--z-modal) + 3); }
 .space-tab__count:empty { display: none; }
 /* A narrow phone: the four tabs stop short of the close button. */
 @media (max-width: 379.98px) { .space__tabs .space-tab { padding: 0 7px; } }
+/* The narrowest: the header's meter and the tabs both give. */
 @media (max-width: 339.98px) {
+  .space-meter { gap: 6px; padding: 0 6px; }
+  .space-meter .space-meter__bar { width: 28px; }
   .space__tabs { gap: 0; }
   .space__tabs .space-tab { padding: 0 4px; font-size: 13px; }
 }
@@ -673,16 +674,9 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
 .space-item .space-mini { width: 44px; height: 66px; }
 .space-item:has([aria-busy="true"]) { opacity: .6; }
 .space-item__text { min-width: 0; }
-.space-item__title {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  font-size: 15px;
-  font-weight: 500;
-  line-height: 1.3;
-  overflow-wrap: anywhere;
-}
+.space-item__title { display: block; font-size: 15px; font-weight: 500; line-height: 1.3; overflow-wrap: anywhere; }
+/* Clamped here, not on the link: its tap area reaches past its words and must not be clipped. */
+.space-item__title > span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 @media (hover: hover) {
   a.space-item__title:hover { text-decoration: underline; text-decoration-color: var(--t4); text-underline-offset: 3px; }
 }
@@ -690,7 +684,6 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
 .space-item small.space-item__when { display: flex; align-items: center; gap: 5px; color: var(--t2); }
 .space-item__when > .ico { flex: none; font-size: 11px; }
 .space-item__when > span { text-wrap: pretty; }
-.space-item__title { padding-block: 13px; margin-block: -13px; }
 .space-next { display: inline-block; margin-right: 6px; padding: 1px 7px; border-radius: var(--r-pill); background: var(--s3); font-size: 11px; font-style: normal; font-weight: 600; color: var(--t2); white-space: nowrap; vertical-align: 1px; }
 .space-item .space-mini > img { transition: filter var(--dur-slow) var(--ease-out); }
 /* The front of the line while room is made: it is the one going now. */
