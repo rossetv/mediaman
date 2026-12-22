@@ -67,7 +67,7 @@ function load(reply) {
   const run = (f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx);
   ['core/dom.js', 'modal-a11y.js', 'core/modal.js', 'watch/core.js', 'watch/keep.js'].forEach(run);
   ctx.MMWatch.browse = { card: (f) => build(doc, ['article', { class: 'watch-card' },
-    ['a', { class: 'watch-card__link', href: f.href || '#' }, ['span', { class: 'watch-card__poster' }, ['span', { class: 'watch-card__title' }, f.title], ...(f.download_state ? [['span', { class: 'watch-badge--state' }, f.download_state]] : [])]],
+    ['a', { class: 'watch-card__link', href: f.href || '#' }, ['span', { class: 'watch-card__poster' }, ['span', { class: 'watch-card__title' }, f.title], ...(f.download_state ? [['span', { class: 'watch-badge--state watch-badge--' + f.download_state }, ['span', {}, f.download_state]]] : [])]],
     ['div', { class: 'card-tools' }, ['button', { class: 'card-tool card-tool--eye', tabindex: '-1' }], ['button', { class: 'card-tool card-tool--thumb' }]]]) };
   ctx.MMWatch.detail = { open: (ref, o) => opened.push([ref, o && o.title]) };
   run('watch/collection.js');
@@ -253,6 +253,18 @@ const scenarios = {
     const second = ids(p);
     await p.answer(1);
     return { first, second, sent: p.posts.map((x) => [x.url, x.body]), rows: p.rows(), events: p.events, said: p.q('.coll-dialog__said').textContent, left: p.get() };
+  },
+
+  /* A film asked for before the page was loaded: its card, and the line over the row. */
+  async askedBefore() {
+    const say = async (setup) => {
+      const p = load(SAGA());
+      p.ctx.MM.title = { page: { now: () => ({ setup }) } };
+      await p.into('tmdb-movie-2');
+      const line = p.q('.coll__setup');
+      return [p.q('.coll .watch-badge--queued').textContent, line.hasAttribute('hidden') ? null : line.textContent];
+    };
+    return { setup: await say('An admin has to finish.'), ready: await say('') };
   },
 
   async setup() {

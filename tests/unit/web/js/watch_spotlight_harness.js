@@ -28,6 +28,15 @@ function seeded(seed) {
   return () => { n = (n * 1103515245 + 12345) % 2147483648; return n / 2147483648; };
 }
 
+/* A title's `now`: nothing of it wanted, unless *over* says otherwise. */
+const nowOf = (over = {}) => ({ library_ref: null, tracked: false, follows: false, setup: '', outage: null, mail: 'on', mailed: false,
+  item: null, copy: null, evicted: null, airs: null, seasons: [], ...over });
+const way = (state, over = {}) => ({ state, percent: null, minutes: null, looking: state === 'searching', told: null, mine: true, can: [], ...over });
+
+/* What the preview says of a pick: a film not in the library, or *opts.preview*. */
+const previewOf = (opts) => opts.preview || { ref: 'pick-1', kind: 'movie', title: 'Pick 1', in_library: false, play: null, seasons: [],
+  download: { request: { url: '/api/x' } }, now: nowOf(opts.now) };
+
 function load(opts = {}) {
   const doc = makeDocument();
   doc.hidden = false;
@@ -36,8 +45,11 @@ function load(opts = {}) {
   const sights = [];
   const asked = [];
   const toasts = [];
+  const posts = [];
+  const told = [];
   const ctx = {
-    document: Object.assign(doc, { dispatchEvent: () => {} }), CustomEvent: class {}, console, JSON, Array, Object, String, Promise,
+    document: Object.assign(doc, { dispatchEvent: (e) => { told.push(e.detail.download_state); (doc.listeners[e.type] || []).forEach((fn) => fn(e)); } }),
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } }, console, JSON, Array, Object, String, Promise,
     WeakMap, WeakSet, Date, Error, Map, Set, parseInt, parseFloat, encodeURIComponent,
     Math: Object.assign(Object.create(Math), { random: opts.seed ? seeded(opts.seed) : () => 0.999999 }),
     setTimeout: () => 0, clearTimeout: () => {},
@@ -46,20 +58,24 @@ function load(opts = {}) {
     requestAnimationFrame: (fn) => fn(),
     MutationObserver: class { constructor(fn) { observers.push(fn); } observe() { watching.observe++; } disconnect() { watching.disconnect++; } },
     IntersectionObserver: class { constructor(fn) { sights.push(fn); } observe() {} disconnect() {} },
-    MM: { api: { get: (url) => { asked.push(url); return Promise.resolve({ in_library: false, download: { state: opts.state || null, request: { url: '/api/x' } } }); },
-      post: () => (opts.post ? Promise.reject(opts.post) : Promise.resolve({})), messageOf: (e, f) => f },
-      downloading: { label: { waiting_for_space: 'Waiting for space' } } },
+    MM: { api: { get: (url) => {
+      asked.push(url);
+      const read = /\/now$/.test(url);
+      return Promise.resolve(JSON.parse(JSON.stringify(read ? nowOf(opts.after || { item: way('searching') }) : previewOf(opts))));
+    },
+      post: (url, body) => { posts.push([url, body]); return opts.post ? Promise.reject(opts.post) : Promise.resolve({ ok: true, ...opts.reply }); },
+      messageOf: (e, f) => f } },
     UIFeedback: { toast: (m) => toasts.push(m) },
     addEventListener() {}, removeEventListener() {},
   };
   ctx.window = ctx;
   vm.createContext(ctx);
-  ['core/dom.js', 'watch/core.js', 'watch/spotlight.js'].forEach((file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx));
+  ['core/dom.js', 'downloads/say.js', 'title/words.js', 'watch/core.js', 'watch/spotlight.js'].forEach((file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx));
   const opened = [];
   ctx.MMWatch.detail = { open: (ref) => opened.push(ref) };
   const box = ctx.MMWatch.spotlight.node(opts.items || [pick(1), pick(2), pick(3)]);
   if (box) doc.body.appendChild(box);
-  return { ctx, doc, box, observers, watching, sights, asked, opened, toasts };
+  return { ctx, doc, box, observers, watching, sights, asked, opened, toasts, posts, told };
 }
 
 /* What the hero shows and says: the pick shown, whether it turns and is held, and its words. */
@@ -85,16 +101,70 @@ function filled(p) {
 }
 
 const scenarios = {
-  // What the preview says is already asked for is not offered again.
+  // What is on its way says how far it is and leads to Downloads; a press on it asks for nothing.
   async alreadyAsked() {
     const out = {};
-    for (const stateNow of ['queued', 'needs_attention', 'downloading', 'waiting_for_space']) {
-      const get = load({ state: stateNow }).box.querySelector('.rec-spot__get');
+    const stands = { queued: way('queued'), downloading: way('downloading', { percent: 34, minutes: 12 }), needs_attention: way('needs_attention', { why: 'no_space' }) };
+    for (const [name, item] of Object.entries(stands)) {
+      const p = load({ now: { item } });
+      const get = p.box.querySelector('.rec-spot__get');
       get.wake();
       await settle();
-      out[stateNow] = [get.textContent, get.getAttribute('aria-disabled')];
+      fire(p.doc, get, 'click');
+      await settle();
+      out[name] = [get.textContent, get.hasAttribute('data-dl-open'), p.posts.length];
     }
     return out;
+  },
+
+  // While setup lacks something: after a press, and on a page loaded anew.
+  async setup() {
+    const SAID = 'It can’t be searched for yet.';
+    const kept = { setup: SAID, item: way('searching') };
+    const say = (p) => {
+      const slide = p.box.querySelector('.rec-spot__slide');
+      const line = slide.querySelector('.rec-spot__line');
+      return [slide.querySelector('.rec-spot__get').textContent, line && line.textContent];
+    };
+    const pressed = load({ reply: { setup: SAID }, after: kept });
+    const get = pressed.box.querySelector('.rec-spot__get');
+    get.wake();
+    await settle();
+    fire(pressed.doc, get, 'click');
+    await settle();
+    const again = load({ now: kept });
+    again.box.querySelector('.rec-spot__get').wake();
+    await settle();
+    return { after: say(pressed), reloaded: say(again) };
+  },
+
+  // A whole new show is asked for with no season lists.
+  async wholeShow() {
+    const season = (number) => ({ number, status: 'not_asked', asked: false, askable: true, refusal: null, have: 0, out: 8, all: 8,
+      stopped: 0, airs: null, evicted: null, part: null, coming: [] });
+    const body = { media_type: 'tv', tmdb_id: 7, title: 'Brightwater' };
+    const p = load({ preview: { ref: 'pick-1', kind: 'show', title: 'Brightwater', in_library: false, play: null,
+      seasons: [{ number: 1, in_library: false }, { number: 2, in_library: false }],
+      download: { request: { url: '/api/search/download', body } }, now: nowOf({ seasons: [season(1), season(2)] }) } });
+    const get = p.box.querySelector('.rec-spot__get');
+    get.wake();
+    await settle();
+    const label = get.textContent;
+    fire(p.doc, get, 'click');
+    await settle();
+    return { label, sent: p.posts.map((x) => x[1]), after: get.textContent, reads: p.asked.length, told: p.told };
+  },
+
+  // The title's page tells of every step of a download: the pick is asked about only as it turns.
+  async toldElsewhere() {
+    const p = load();
+    p.box.querySelector('.rec-spot__get').wake();
+    await settle();
+    for (const pct of [10, 20, 30]) {
+      p.doc.dispatchEvent({ type: 'mm:title-changed', detail: { ref: 'pick-1', download_state: 'downloading', download_pct: pct } });
+      await settle();
+    }
+    return p.asked.length;
   },
 
   async kept() {

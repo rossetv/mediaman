@@ -198,6 +198,22 @@
     film.why_not = /^(queued|downloading|needs_attention|waiting_for_space)$/.test(state || '') ? 'requested' : 'held';
   }
 
+  /* Why nothing is being looked for, as the page on show was told it of this person; ''. */
+  function setupNote() {
+    var page = window.MM.title && window.MM.title.page;
+    var now = page && page.now();
+    return (now && now.setup) || '';
+  }
+
+  /* A film only asked for says so on its card, and while setup lacks something that it is not
+     looked for. */
+  function relabel(card, film, setup) {
+    var state = film.download_state;
+    if (state !== 'queued' && !(setup && state === 'searching')) return;
+    var badge = card.querySelector('.watch-badge--queued');
+    if (badge) badge.childNodes[badge.childNodes.length - 1].textContent = setup ? 'Not looking yet' : 'Asked for';
+  }
+
   /* The row of the view, in its place and scrolled to where it was. */
   function show() {
     var v = view;
@@ -221,6 +237,8 @@
     words.appendChild(v.title);
     v.name = el('p', 'coll__name');
     words.appendChild(v.name);
+    v.setup = el('p', 'coll__name coll__setup');
+    words.appendChild(v.setup);
     head.appendChild(words);
     v.button = el('button', 'btn watch-btn--grey coll__get');
     v.button.type = 'button';
@@ -359,6 +377,10 @@
     var held = films.filter(function (f) { return f.why_not === 'held'; }).length;
     v.name.textContent = v.coll.name + ' · ' + plural(films.length, 'film', 'films') +
       (held ? ' · ' + (held === films.length ? 'all' : held) + ' in the library' : '');
+    var setup = setupNote();
+    v.cards.forEach(function (card, i) { relabel(card, films[i], setup); });
+    v.setup.textContent = setup;
+    v.setup.hidden = !setup || !films.some(function (f) { return f.why_not === 'requested'; });
     var n = missing(v.coll).length;
     var busy = job && job.busy && job.coll.name === v.coll.name;
     var text = busy ? 'Adding ' + Math.min(job.count, job.at + 1) + ' of ' + job.count + '…'
@@ -717,10 +739,15 @@
     return window.MM.api.post('/api/search/download', {
       media_type: 'movie', tmdb_id: Number(f.ref.replace('tmdb-movie-', '')), title: f.title
     }).then(function (r) {
-      if (r && r.setup) unsearched(j, item, r.setup); else done(item, 'Queued');
+      if (r && r.setup) unsearched(j, item, r.setup); else done(item, 'Asked for');
     }, function (err) {
       if (j.run !== run) return;
-      if (err && err.data && err.data.setup) { unsearched(j, item, err.data.setup); return; }
+      var setup = err && err.data && err.data.setup;
+      if (setup) {
+        if (err.status === 409) unsearched(j, item, setup); // asked for already
+        else refused(j, item, setup);
+        return;
+      }
       if (err && err.status === 409) {
         done(item, 'Already added');
         return;
@@ -738,8 +765,14 @@
     });
   }
 
-  /* Setup keeps it from being searched for: the server's sentence stands for it and the summary. */
+  /* Asked for, though setup keeps it from being looked for: the server's sentence is the summary. */
   function unsearched(j, item, said) {
+    done(item, 'Not looking yet');
+    j.setup = said;
+  }
+
+  /* Setup keeps it from being asked for. */
+  function refused(j, item, said) {
     item.state = 'failed';
     item.note = said;
     j.setup = said;
@@ -775,15 +808,15 @@
     var unasked = items.filter(function (i) { return i.state === 'unasked'; }).length;
     var failed = items.length - got - unasked;
     j.busy = false;
-    var queued = items.some(function (i) { return i.had; }) ? 'queued or in the library.' : 'queued.';
+    var asked = items.some(function (i) { return i.had; }) ? 'asked for or in the library.' : 'asked for.';
     var name = items[0].film.title;
     var words = [];
     if (got) words.push((items.length === 1 ? name + ' is ' : got === items.length ? got + ' films are '
-      : got + ' of ' + items.length + (got === 1 ? ' films is ' : ' films are ')) + queued);
+      : got + ' of ' + items.length + (got === 1 ? ' films is ' : ' films are ')) + asked);
     if (failed) words.push(got ? plural(failed, 'was', 'were') + ' not.'
-      : items.length === 1 ? name + ' was not queued.'
-      : failed === items.length ? 'None of the ' + failed + ' films was queued.'
-      : plural(failed, 'film was', 'films were') + ' not queued.');
+      : items.length === 1 ? name + ' was not asked for.'
+      : failed === items.length ? 'None of the ' + failed + ' films was asked for.'
+      : plural(failed, 'film was', 'films were') + ' not asked for.');
     if (unasked) words.push((items.length === 1 ? name + ' is' : got || failed ? plural(unasked, 'is', 'are')
       : unasked + ' films are') + ' not asked for yet: ' + WHEN);
     var text = j.setup || words.join(' ');
