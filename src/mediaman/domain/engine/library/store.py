@@ -870,14 +870,32 @@ def _given(ep: Mapping[str, Any], names: Iterable[str]) -> dict[str, Any]:
     return {f: ep[f] for f in names if ep.get(f) is not None}
 
 
-def _never_given(row: sqlite3.Row, ep: Mapping[str, Any]) -> dict[str, Any]:
-    """The numbers of the source's that a filed episode has none of. The scene ones only where it
-    has none of the three, so that no scene number is made of two answers."""
+# The episodes of a series whose absolute numbers count. One the source lacks counts only where
+# it matters what is downloaded or on disk.
+_HOLDS_ABSOLUTE = (
+    "series_id = ? AND season_number > 0 AND absolute_number IS NOT NULL"
+    " AND (gone_from_source_at IS NULL OR file_id IS NOT NULL OR monitored = 1)"
+)
+
+
+def _fill_numbers(conn: sqlite3.Connection, row: sqlite3.Row, ep: Mapping[str, Any]) -> None:
+    """Give a filed episode the numbers of the source's that it has none of. The scene ones only
+    where it has none of the three, so that no scene number is made of two answers; the absolute
+    one only where no episode holds it, as two that do are both flagged."""
     absolute, *scene = _NUMBER_FIELDS
-    names = [absolute] if row[absolute] is None else []
+    names = []
+    if row[absolute] is None and ep.get(absolute) is not None:
+        holder = f"SELECT 1 FROM engine_episodes WHERE {_HOLDS_ABSOLUTE} AND absolute_number = ?"
+        if _one(conn, holder, row["series_id"], ep[absolute]) is None:
+            names.append(absolute)
     if all(row[f] is None for f in scene):
         names += scene
-    return _given(ep, names)
+    sets = _given(ep, names)
+    if sets:
+        conn.execute(
+            f"UPDATE engine_episodes SET {', '.join(f'{k} = ?' for k in sets)} WHERE id = ?",
+            (*sets.values(), row["id"]),
+        )
 
 
 def refresh_episodes(
@@ -897,11 +915,11 @@ def refresh_episodes(
     Numbers (season, episode, absolute, scene) of an episode with a file never change,
     and a moved one is flagged numbering_review. An absolute number it never had, and scene
     numbers where it has none, are filled in once the source gives them at its own place,
-    undisputed. A frozen series' numbers never change at all; only titles and air dates
-    follow the source, and its refresh never deletes an episode. An item whose ids match no
-    row of a frozen series is added only when it is marked ``frozen_new`` (plan_refresh
-    marks a new episode that follows the stored ones) and no row holds its number;
-    otherwise it only flags the row at its number.
+    undisputed, and an absolute one only if no episode holds it. A frozen series' numbers
+    never change at all; only titles and air dates follow the source, and its refresh never
+    deletes an episode. An item whose ids match no row of a frozen series is added only when
+    it is marked ``frozen_new`` (plan_refresh marks a new episode that follows the stored
+    ones) and no row holds its number; otherwise it only flags the row at its number.
     A flag a refresh set is cleared by a later refresh that resolves it, one set
     otherwise is not.
 
@@ -975,6 +993,7 @@ def refresh_episodes(
         unlisted_files = {
             _place(row) for row in rows if row["id"] not in seen and row["file_id"] is not None
         }
+        unnumbered: list[tuple[sqlite3.Row, Mapping[str, Any]]] = []
         for row, ep in pairs:
             season, number = ep["season_number"], ep["episode_number"]
             moved = _place(row) != (season, number)
@@ -1008,7 +1027,7 @@ def refresh_episodes(
             else:
                 disputed = sets["source_disputed"] = bool(verdict)
             if not (frozen or row["file_id"] is None or kept or disputed):
-                sets |= _never_given(row, ep)
+                unnumbered.append((row, ep))
             if not (disputed or kept) or settled:
                 if row["review_set_by_refresh"]:
                     sets |= {"numbering_review": 0, "review_set_by_refresh": 0}
@@ -1104,6 +1123,9 @@ def refresh_episodes(
                 )
             if ep.get("disputed"):
                 _flag_by_refresh(conn, ep.get("dispute") or _DISPUTED, "id = ?", episode_id)
+        # Only now does every other episode hold the number this refresh leaves it with.
+        for row, ep in unnumbered:
+            _fill_numbers(conn, row, ep)
         _flag_conflicts(conn, series_id)
         if series["series_type"] == "anime":
             _flag_repeated_absolutes(conn, series_id)
@@ -1200,13 +1222,8 @@ def _flag_repeated_absolutes(conn: sqlite3.Connection, series_id: int) -> None:
     A source that gives no number leaves the stored one, so a number one source gave can
     repeat one another source gives later.
     """
-    live = (
-        "series_id = ? AND season_number > 0 AND absolute_number IS NOT NULL"
-        # One the source lacks counts only where it matters what is downloaded or on disk.
-        " AND (gone_from_source_at IS NULL OR file_id IS NOT NULL OR monitored = 1)"
-    )
     repeated = conn.execute(
-        f"SELECT absolute_number FROM engine_episodes WHERE {live}"
+        f"SELECT absolute_number FROM engine_episodes WHERE {_HOLDS_ABSOLUTE}"
         " GROUP BY absolute_number HAVING COUNT(*) > 1",
         (series_id,),
     ).fetchall()
@@ -1214,7 +1231,7 @@ def _flag_repeated_absolutes(conn: sqlite3.Connection, series_id: int) -> None:
         _flag_by_refresh(
             conn,
             f"absolute number {number} is held by more than one episode",
-            f"{live} AND absolute_number = ? AND numbering_settled = 0",
+            f"{_HOLDS_ABSOLUTE} AND absolute_number = ? AND numbering_settled = 0",
             series_id,
             number,
         )
