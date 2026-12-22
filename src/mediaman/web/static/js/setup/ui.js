@@ -405,7 +405,7 @@
     if (!form) return;
     var fields = fine() ? Array.prototype.slice.call(form.querySelectorAll('.inp')) : [];
     var to = fields.filter(function (i) { return !i.value; })[0] || fields[0] || form.querySelector('[data-first]') ||
-      form.querySelector('.btn--primary') || form.querySelector('button') || form.querySelector('a');
+      form.querySelector('.btn--primary') || form.querySelector('button:not([data-all])') || form.querySelector('a');
     if (to) to.focus({ preventScroll: true });
   };
 

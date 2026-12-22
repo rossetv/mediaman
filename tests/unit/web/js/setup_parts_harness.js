@@ -72,6 +72,17 @@ const SERVERS = [{ n: 0, name: 'Attic Box', version: '1.41.0.8992-8463ad060' }, 
 const signIn = (state, extra) => ({ id: 's1', state, servers: SERVERS, server: null, version: null, reason: null, tried: null, ...extra });
 const libraries = (name) => fixtures.libraries[name];
 
+/* The library part with a finished job of `kind` and what it came to. */
+function cameTo(kind, state, summary, answers, jobState = 'done') {
+  const sum = { series: 0, movies: 0, wanted: 0, profiles: [], roots: [], notes: [], skipped: [], skipped_total: 0, ...summary };
+  return open('library', {
+    state,
+    answers,
+    job: { job: { id: 'j1', kind, state: jobState, phase: '', done: 0, total: 0, summary: sum, error: null }, elsewhere: null },
+  });
+}
+const named = (n, reason) => Array.from({ length: n }, (_, i) => ({ title: 'Lantern Keepers ' + (i + 1), reason }));
+
 const scenarios = {
   async twoServers() {
     const t = await open('plex', {
@@ -373,6 +384,58 @@ const scenarios = {
     const t = await open('library', { state: 'tmdb_connected', answers: { 'POST /api/setup/import/plex': { id: 'j1' } } });
     await t.press('[data-read]');
     return { sent: t.sent('POST', '/api/setup/import/plex'), done: t.done };
+  },
+
+  async stillOwed() {
+    const owed = [
+      { title: '<img src=x>', reason: 'TMDB could not be read for it' },
+      { title: 'Attic films', reason: 'Plex could not list it (ConnectionError)' },
+    ];
+    /* The first press is refused; the second is never answered. */
+    let presses = 0;
+    const skipped = [{ title: 'Shed Stories', reason: 'the engine refused it: UNIQUE constraint failed: engine_movies.tmdb_id' }];
+    const t = await cameTo('plex', 'overview_read_still_owed', { series: 86, owed, owed_total: 2, specials: 12, skipped, skipped_total: 1 }, {
+      'POST /api/setup/import/plex': () => (presses++ ? new Promise(() => {}) : refusal('no_plex', 'Plex is not connected.')),
+    });
+    const seen = { words: t.words(), images: t.all('img').length, button: t.q('[type="submit"]').textContent };
+    await t.submit();
+    seen.refused = t.q('[data-bad]').textContent;
+    await t.submit();
+    const button = t.q('[type="submit"]');
+    return { ...seen, sent: t.sent('POST', '/api/setup/import/plex').length, working: [button.textContent, button.disabled] };
+  },
+
+  async oneOfEach() {
+    const t = await cameTo('plex', 'overview_read_still_owed', { owed: named(1, 'TMDB could not be read for it'), owed_total: 1, specials: 1 });
+    /* The same library once the job is forgotten, as after a restart. */
+    const later = await open('library', { state: 'overview_read_still_owed' });
+    return { words: t.words(), later: later.words() };
+  },
+
+  async longList() {
+    const t = await cameTo('plex', 'overview_read_still_owed', { owed: named(50, 'TMDB could not be read for it'), owed_total: 55 });
+    const rest = () => t.q('[data-rest]');
+    const cut = { hidden: rest().hidden, behind: rest().querySelectorAll('.fs-left').length, all: t.all('.fs-left').length };
+    await t.press('[data-all]');
+    return { cut, shown: !rest().hidden, buttons: t.all('[data-all]').length, last: t.all('.fs-left')[50].textContent };
+  },
+
+  async movedPartly() {
+    const partial = [{ title: 'The Lantern Keepers', reason: '1 file was left out and will not be fetched again' }];
+    const sum = { series: 86, movies: 1240, partial, partial_total: 3 };
+    const seen = {};
+    for (const [name, jobState, state] of [['ready', 'ready', 'tmdb_connected'], ['moved', 'done', 'library_moved']]) {
+      const t = await cameTo('arr', state, sum, {}, jobState);
+      seen[name] = { heads: t.all('.fs-h2').map((h) => h.textContent), folds: t.all('summary').map((x) => x.textContent), words: t.words() };
+    }
+    return seen;
+  },
+
+  async focusOfALongResult() {
+    const partial = named(8, '1 file was left out');
+    const t = await cameTo('arr', 'library_one_app', { partial, partial_total: 8 });
+    t.row.body.focus();
+    return { on: t.page.doc.activeElement.textContent };
   },
 
   async plexNotReady() {

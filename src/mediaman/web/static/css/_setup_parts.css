@@ -182,8 +182,9 @@
 .fs-cat { display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 6px 12px; align-items: center; width: 100%; }
 .fs-cat > b { grid-column: 1 / -1; margin-top: 4px; }
 .fs-cat > span { font-size: 13px; color: var(--t3); }
-.fs-left { padding: 8px 0; font-size: 13px; line-height: 1.4; color: var(--t3); }
+.fs-left { padding: 8px 0; font-size: 13px; line-height: 1.4; color: var(--t3); overflow-wrap: anywhere; }
 .fs-left b { display: block; font-size: 14px; font-weight: 500; color: var(--t1); }
+.fs-all { min-height: 44px; margin-top: 4px; }
 
 /* A line to copy */
 .fs-where { display: grid; gap: 8px; font-size: 13px; line-height: 1.45; color: var(--t3); }

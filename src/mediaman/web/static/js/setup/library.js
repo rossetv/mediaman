@@ -13,6 +13,7 @@
 
   var JOBS = '/api/setup/import';
   var ELSEWHERE_MS = 4000;
+  var SHOWN = 5;
   var APPS = { radarr: { name: 'Radarr', port: 7878 }, sonarr: { name: 'Sonarr', port: 8989 } };
   var PHASES = { sync: 'Reading your Plex libraries', adopt: 'Adding titles from Plex' };
   var LOCAL = /^(https?:\/\/)?(localhost|127\.|\[::1\])/i;
@@ -91,13 +92,40 @@
     return boxes.length ? '<dl class="fs-count">' + boxes.join('') + '</dl>' : '';
   }
 
-  /* A line that opens onto the titles it counts, each with the server's reason. */
+  /* Two reasons carry an error's own name or the database's: neither is for a person. */
+  function plain(reason) {
+    return String(reason || '')
+      .replace(/^(Plex could not list it) \(\w+\)$/, '$1')
+      .replace(/^(the engine refused it|refused by the library)\b.*constraint failed.*$/, 'mediaman couldn’t add it');
+  }
+
+  /* The titles a count is of, each with the server's reason. A long list shows its first few. */
+  function lines(total, list) {
+    list = list || [];
+    var rest = total - list.length;
+    var all = list.map(function (t) { return '<div class="fs-left"><b>' + esc(t.title) + '</b>' + esc(plain(t.reason)) + '</div>'; });
+    if (rest > 0) all.push('<div class="fs-left">and ' + num(rest) + ' more</div>');
+    /* Never a button that shows only one more line. */
+    if (all.length <= SHOWN + 1) return all.join('');
+    return '<div>' + all.slice(0, SHOWN).join('') + '<div data-rest tabindex="-1" hidden>' + all.slice(SHOWN).join('') + '</div>' +
+      '<button type="button" class="btn btn--ghost fs-all" data-all>Show all</button></div>';
+  }
+
+  document.addEventListener('click', function (e) {
+    var btn = e.target.closest && e.target.closest('[data-all]');
+    if (!btn) return;
+    var rest = btn.parentNode.querySelector('[data-rest]');
+    rest.hidden = false;
+    btn.remove();
+    /* The pressed button is gone: the focus goes to what it showed. */
+    rest.focus({ preventScroll: true });
+  });
+
+  /* A line that opens onto the titles it counts. */
   function titles(total, one, more, list) {
     if (!total) return '';
-    var rest = total - (list || []).length;
     return '<details class="fold-more"><summary>' + plural(total, one, more) + ui.icon('i-chevron-down') + '</summary>' +
-      (list || []).map(function (t) { return '<div class="fs-left"><b>' + esc(t.title) + '</b>' + esc(t.reason) + '</div>'; }).join('') +
-      (rest > 0 ? '<div class="fs-left">and ' + num(rest) + ' more</div>' : '') + '</details>';
+      lines(total, list) + '</details>';
   }
 
   function notes(sum) {
@@ -402,6 +430,7 @@
       html: counts([[sum.movies, 'film', 'films'], [sum.series, 'show', 'shows'], [sum.wanted, 'still wanted', 'still wanted'],
         [(sum.profiles || []).length, 'quality profile', 'quality profiles']]) +
         folders(roots, job.error) + titles(sum.skipped_total, 'title stays behind', 'titles stay behind', sum.skipped) +
+        titles(sum.partial_total, 'title comes over with some files left out', 'titles come over with some files left out', sum.partial) +
         '<h4 class="fs-sub">Two things first, so nothing downloads twice</h4><ol class="fs-how fs-how--tight">' +
         '<li><span>In Radarr and Sonarr, switch off every indexer.</span></li><li><span>Let NZBGet’s queue finish, or empty it.</span></li></ol>' +
         '<p class="fs-note">Indexers, NZBGet, custom formats and history aren’t copied, and no file is moved.' +
@@ -477,6 +506,21 @@
     };
   }
 
+  function partly(sum) {
+    return titles(sum.partial_total, 'title came in with some files left out', 'titles came in with some files left out', sum.partial);
+  }
+
+  function specials(n) {
+    if (!n) return '';
+    return '<p class="fs-note">' + plural(n, 'special was left out: TMDB numbers it otherwise.', 'specials were left out: TMDB numbers them otherwise.') + '</p>';
+  }
+
+  /* What another reading may still bring in: titles, and whole libraries. */
+  function stillToRead(sum) {
+    if (!sum.owed_total) return '';
+    return ui.msg('Not everything could be read yet.', num(sum.owed_total) + ' still to read:', 'warn') + lines(sum.owed_total, sum.owed);
+  }
+
   function appNames(library) {
     return library.apps.filter(function (a) { return APPS[a]; }).map(function (a) { return APPS[a].name; });
   }
@@ -503,10 +547,11 @@
     var wanted = !sum.wanted ? '' : plural(sum.wanted, 'title is', 'titles are') + ' still wanted. ' +
       (state.mode === 'off' ? 'Downloading is switched off, so mediaman doesn’t look for them yet. '
         : 'mediaman looks for ' + (sum.wanted === 1 ? 'it' : 'them') + ' once downloads are ' + (connected ? 'running' : 'connected') + '. ');
-    view.title = behind ? 'Brought over. ' + plural(behind, 'title stays', 'titles stay') + ' behind' : 'It’s all here';
+    view.title = behind ? 'Brought over. ' + plural(behind, 'title stays', 'titles stay') + ' behind'
+      : sum.partial_total ? 'Brought over' : 'It’s all here';
     view.lead = wanted + 'You can stop ' + (names.join(' and ') || 'Sonarr and Radarr') + ' now.';
     view.html = counts([[sum.movies, 'film', 'films'], [sum.series, 'show', 'shows']]) +
-      titles(behind, 'title, and why', 'titles, and why', sum.skipped) + notes(sum) + LINE;
+      titles(behind, 'title, and why', 'titles, and why', sum.skipped) + partly(sum) + notes(sum) + LINE;
     return view;
   }
 
@@ -521,12 +566,13 @@
     var owed = library.state === 'reading';
     var knows = [[sum.movies, 'film', 'films'], [sum.series, 'show', 'shows']].filter(function (c) { return c[0]; })
       .map(function (c) { return plural(c[0], c[1], c[2]); }).join(' and ');
+    var kept = 'Nothing you have is fetched again.';
     return {
-      lead: (knows ? 'mediaman knows your ' + knows + '.' : 'mediaman has read your Plex library.') +
-        ' Nothing you have is fetched again. New episodes come by themselves.',
+      /* With nothing read and some still to read, no reading and no new episodes can be claimed. */
+      lead: !knows && sum.owed_total ? kept
+        : (knows ? 'mediaman knows your ' + knows + '.' : 'mediaman has read your Plex library.') + ' ' + kept + ' New episodes come by themselves.',
       html: titles(sum.skipped_total, 'title couldn’t be matched', 'titles couldn’t be matched', sum.skipped) +
-        titles(sum.partial_total, 'title came in with some files left out', 'titles came in with some files left out', sum.partial) +
-        (owed ? readWarning(body.ctx) : '') + LINE,
+        partly(sum) + specials(sum.specials) + stillToRead(sum) + (owed ? readWarning(body.ctx) : '') + LINE,
       acts: (owed ? main('Read it again') : '') + (library.open ? other('Bring over from Sonarr or Radarr', 'data-bring', 'secondary') : ''),
       wire: function (el) { wireBring(body, el); },
       submit: function (el, btn) { read(body, el, btn); },
@@ -546,7 +592,9 @@
   }
 
   function unread(body) {
-    return unreadView(body, 'mediaman hasn’t read your Plex library yet. Reading it changes nothing in your files, and nothing you have is fetched again.', true);
+    /* Still owed may mean that part of it is in. */
+    var all = body.ctx.state.library.state === 'reading' ? 'all of ' : '';
+    return unreadView(body, 'mediaman hasn’t read ' + all + 'your Plex library yet. Reading it changes nothing in your files, and nothing you have is fetched again.', true);
   }
 
   function empty(body) {

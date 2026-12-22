@@ -204,3 +204,52 @@ def test_plex_is_not_read_before_its_libraries_have_folders():
     seen = _out()["plexNotReady"]
     assert seen["disabled"] is True
     assert "folders first" in seen["words"]
+
+
+def test_what_could_not_be_read_is_named_in_plain_words_beside_a_way_to_read_it_again():
+    seen = _out()["stillOwed"]
+    assert "Not everything could be read yet.2 still to read:" in seen["words"]
+    assert "Attic filmsPlex could not list it" in seen["words"]
+    assert "ConnectionError" not in seen["words"]
+    assert "constraint" not in seen["words"]
+    assert "12 specials were left out: TMDB numbers them otherwise." in seen["words"]
+    assert seen["images"] == 0
+    assert seen["button"] == "Read it again"
+
+
+def test_reading_again_says_a_refusal_in_the_servers_words_and_is_held_while_it_works():
+    seen = _out()["stillOwed"]
+    assert seen["refused"] == "Plex is not connected."
+    assert seen["sent"] == 2
+    assert seen["working"] == ["Starting…", True]
+
+
+def test_one_title_still_owed_and_one_special_left_out_read_as_one():
+    words = _out()["oneOfEach"]["words"]
+    assert "1 still to read:" in words
+    assert "1 special was left out: TMDB numbers it otherwise." in words
+    # With nothing read, it claims no reading and promises no new episodes.
+    assert "has read your Plex library" not in words
+    assert "New episodes" not in words
+
+
+def test_a_library_still_owed_is_not_said_to_be_wholly_unread():
+    assert "hasn’t read all of your Plex library" in _out()["oneOfEach"]["later"]
+
+
+def test_a_long_list_shows_its_first_few_until_all_are_asked_for():
+    seen = _out()["longList"]
+    assert seen["cut"] == {"hidden": True, "behind": 46, "all": 51}
+    assert (seen["shown"], seen["buttons"], seen["last"]) == (True, 0, "and 5 more")
+
+
+def test_a_move_names_the_titles_that_came_without_some_files():
+    seen = _out()["movedPartly"]
+    assert seen["ready"]["folds"] == ["3 titles come over with some files left out"]
+    assert seen["moved"]["folds"] == ["3 titles came in with some files left out"]
+    assert seen["moved"]["heads"] == ["Brought over"]
+    assert "The Lantern Keepers1 file was left out" in seen["moved"]["words"]
+
+
+def test_the_focus_of_a_result_goes_to_its_way_on_not_into_a_folded_list():
+    assert _out()["focusOfALongResult"] == {"on": "Bring over from Sonarr too"}
