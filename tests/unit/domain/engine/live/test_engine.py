@@ -429,7 +429,7 @@ def test_a_client_that_hangs_holds_one_probe_however_often_health_is_asked(conn,
     from mediaman.domain.engine import health_check
     from mediaman.domain.engine.api import CLIENT_NOT_ANSWERING
 
-    monkeypatch.setattr(health_check, "PROBE_SECONDS", 0.05)
+    monkeypatch.setattr(health_check, "PROBE_SECONDS", 0.5)
     release = threading.Event()
 
     class Hangs(_Client):
@@ -438,15 +438,18 @@ def test_a_client_that_hangs_holds_one_probe_however_often_health_is_asked(conn,
             release.wait(10)
             return False
 
+    def probes() -> int:
+        return sum(t.name == "engine-health-probe" for t in threading.enumerate())
+
+    before = probes()
     client = Hangs()
     engine = _on(conn, client)
     try:
         engine.health()
         started = time.monotonic()
         answers = [engine.health().problems for _ in range(5)]
-        probes = [t for t in threading.enumerate() if t.name == "engine-health-probe"]
-        assert len(probes) <= 1 and client.asked == 1
-        assert time.monotonic() - started < 0.05
+        assert time.monotonic() - started < 0.5
+        assert probes() - before <= 1 and client.asked == 1
         assert all(CLIENT_NOT_ANSWERING in a for a in answers)
     finally:
         release.set()

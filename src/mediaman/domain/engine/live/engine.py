@@ -56,9 +56,9 @@ logger = logging.getLogger(__name__)
 FRESH_S = 120.0
 #: A watcher's good read of the download client this recent, with no failed one since, tells
 #: the health check the client answers, and whether it is paused, without asking it.
-ANSWERED_S = 10.0
+ANSWERED_S = 5.0
 #: How long the health check keeps the client's own answer on whether it is paused.
-PAUSE_KEPT_S = 10.0
+PAUSE_KEPT_S = 5.0
 _ACTIVE = tuple(sorted(GRAB_STATES - {"imported", "failed", "cancelled"}))
 _TITLES = {"movie": "engine_movies", "tv": "engine_series"}
 #: A grab's state as the queue shows it, before the client's word on it.
