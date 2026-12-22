@@ -57,6 +57,9 @@
   display: flex; margin: 22px 0 14px;
 }
 .setg-pg .ov-storage .bar span { display: block; height: 100%; }
+/* While the disks are read: filled, as an empty track says all of it is free. */
+.setg-pg .ov-storage .bar.skel { background: var(--s4); box-shadow: none; }
+.setg-pg .ov-storage .big { min-height: 1lh; }
 .setg-pg .ov-storage .ov-key[hidden] { display: none; }
 .setg-pg .ov-storage .ov-key { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 12px; }
 .setg-pg .ov-storage .ov-key span { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }

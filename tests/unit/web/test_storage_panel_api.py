@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import shutil
+import threading
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -20,7 +22,7 @@ from mediaman.domain.eviction.line import GB, eviction_day
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.shared.time import now_utc
-from mediaman.web.routes.dashboard import _data, _lists
+from mediaman.web.routes.dashboard import _data, _held, _lists
 from mediaman.web.routes.dashboard import router as dashboard_router
 from tests.helpers.factories import (
     insert_admin_user,
@@ -1086,3 +1088,56 @@ class TestCheckTheDiskAgain:
         _CHECK_LIMITER.reset()
 
         assert codes == [409] * 5 + [429]
+
+
+class TestADiskThatDoesNotAnswer:
+    """The figures are read again for every ask, and an ask does not wait for a slow read."""
+
+    @pytest.fixture
+    def stuck(self, monkeypatch):
+        """Holds every read from when it is set to the end of the test, or its release."""
+        read, waits = _data.available, SimpleNamespace(on=False, release=threading.Event())
+
+        def slow(*args, **kwargs):
+            if waits.on:
+                waits.release.wait(10)
+            return read(*args, **kwargs)
+
+        monkeypatch.setattr(_data, "available", slow)
+        yield waits
+        waits.release.set()
+
+    def test_the_last_known_figures_are_shown_at_once_and_then_the_new_ones(
+        self, get, world, stuck, monkeypatch
+    ):
+        assert get("/api/dashboard/stats")["stale"] is False
+        stuck.on = True
+        world.readings["tv"] = (938 * GB, 30 * GB)
+        monkeypatch.setattr(_held, "WAIT_S", 0.0)
+
+        while_stuck = get("/api/dashboard/stats")
+
+        assert (while_stuck["stale"], while_stuck["storage"]["free_bytes"]) == (True, 45 * GB)
+        get("/api/dashboard/heaviest?kind=movie")
+        stuck.release.set()
+        monkeypatch.setattr(_held, "WAIT_S", 10.0)
+        after = get("/api/dashboard/stats")
+        assert (after["stale"], after["storage"]["free_bytes"]) == (False, 55 * GB)
+
+    def test_with_nothing_known_yet_the_page_draws_and_the_figures_are_to_be_asked_again(
+        self, client, conn, world, stuck, monkeypatch, secret_key
+    ):
+        stuck.on = True
+        monkeypatch.setattr(_held, "WAIT_S", 0.0)
+        monkeypatch.setattr(_held, "FIRST_WAIT_S", 0.0)
+
+        assert _data.meter_stats(conn, secret_key) is None
+        assert client.get("/api/dashboard/heaviest?kind=movie").status_code == 503
+
+    def test_figures_read_under_other_settings_are_not_shown(self, get, conn, world, stuck):
+        off = read_eviction_config(conn)
+        _data.read_storage("k", off)
+        stuck.on = True
+
+        with pytest.raises(_data.StorageUnread):
+            _data.read_storage("k", replace(off, keep_free_gb=off.keep_free_gb + 1), first_wait=0)

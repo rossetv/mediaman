@@ -1405,6 +1405,18 @@ def test_the_storage_figures_say_when_no_disk_is_set_up_or_cannot_be_read() -> N
     assert [t.split(" ")[0] for _, t in folder["nowKey"]] == ["Stays", "Free"]
 
 
+def test_the_storage_figures_load_until_the_disks_answer_and_follow_the_last_known_ones() -> None:
+    seen = [[_plain(big), *rest] for big, *rest in _run("storageAsksAgain")]
+    # nothing known yet: still loading, and asked again; then the last known, asked again; then
+    # the new ones, which a later ask that fails leaves on show
+    assert seen == [
+        ["Reading", True, True, 1],
+        ["10 GB available of 100 GB", False, False, 1],
+        ["20 GB available of 100 GB", False, False, 0],
+        ["20 GB available of 100 GB", False, False, 0],
+    ]
+
+
 def test_the_side_list_line_follows_the_eviction_switch_and_discard() -> None:
     out = _run("sideLine")
     assert out == {

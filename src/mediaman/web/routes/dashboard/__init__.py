@@ -17,8 +17,14 @@ from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.platform.db import get_db
 from mediaman.shared.format import format_bytes
 from mediaman.web.repository.dashboard import fetch_notices, fetch_reclaimed_chart
+from mediaman.web.responses import respond_err
 from mediaman.web.routes.dashboard import eviction
-from mediaman.web.routes.dashboard._data import read_storage, space_stats
+from mediaman.web.routes.dashboard._data import (
+    StorageUnread,
+    meter_stats,
+    read_storage,
+    space_stats,
+)
 from mediaman.web.routes.dashboard._lists import evicted_list, heaviest, reclaimable_lines
 
 logger = logging.getLogger(__name__)
@@ -27,11 +33,19 @@ router = APIRouter()
 router.include_router(eviction.router)
 
 
+def _unread() -> JSONResponse:
+    """The answer while the disks have told nothing yet: the page asks again."""
+    return respond_err("busy", status=503)
+
+
 @router.get("/api/dashboard/stats")
 def api_dashboard_stats(
     request: Request, username: str = Depends(get_current_admin)
 ) -> JSONResponse:
-    return JSONResponse(space_stats(get_db(), request.app.state.config.secret_key))
+    try:
+        return JSONResponse(space_stats(get_db(), request.app.state.config.secret_key))
+    except StorageUnread:
+        return _unread()
 
 
 @router.get("/api/dashboard/reclaimable")
@@ -43,7 +57,10 @@ def api_dashboard_reclaimable(
     """The line on each disk in eviction order, *limit* titles of each, with the skipped titles."""
     conn = get_db()
     cfg = read_eviction_config(conn)
-    st = read_storage(conn, request.app.state.config.secret_key, cfg)
+    try:
+        st, _fresh = read_storage(request.app.state.config.secret_key, cfg)
+    except StorageUnread:
+        return _unread()
     return JSONResponse(reclaimable_lines(conn, st, cfg, fetch_notices(conn), limit))
 
 
@@ -58,7 +75,10 @@ def api_dashboard_heaviest(
     """The titles of a kind that take most room, each with whether it is kept or may go; *part*
     keeps only those with some of them reclaimable, or some of them staying."""
     conn = get_db()
-    st = read_storage(conn, request.app.state.config.secret_key, read_eviction_config(conn))
+    try:
+        st, _fresh = read_storage(request.app.state.config.secret_key, read_eviction_config(conn))
+    except StorageUnread:
+        return _unread()
     return JSONResponse(heaviest(conn, st, kind, limit, part))
 
 
@@ -92,6 +112,7 @@ def api_dashboard_reclaimed_chart(username: str = Depends(get_current_admin)) ->
 
 
 __all__ = [
+    "meter_stats",
     "router",
     "space_stats",
 ]

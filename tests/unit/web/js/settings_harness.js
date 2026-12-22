@@ -3700,6 +3700,40 @@ const scenarios = {
   },
 
 
+  // The figures as the server answers them in turn: busy, the last known, the new ones, no answer.
+  async storageAsksAgain() {
+    const G = 1 << 30;
+    const known = (free, stale) => ({ mode: 'on', stale, storage: {
+      configured: true, readable: true, would_be: false, total_bytes: 100 * G, free_bytes: free * G, disks: [],
+      reclaimable_bytes: 0, available_bytes: free * G, stays_bytes: (100 - free) * G,
+      kinds: Object.fromEntries(['movie', 'tv', 'anime', 'other'].map((k) => [k, { size_bytes: 0, reclaimable_bytes: 0 }])),
+    } });
+    const answers = [Promise.reject({ status: 503 }), known(10, true), known(20, false), Promise.reject({ status: 500 })];
+    const h = build();
+    ['ov-storage-chips', 'ov-storage-big', 'ov-storage-note', 'ov-storage-key', 'set-now', 'set-now-key', 'set-now-words',
+      'ov-key-stays', 'ov-key-reclaimable-word', 'ov-key-reclaimable', 'ov-key-free'].forEach((id) => h.add('div', { id }));
+    ['ov-storage-bar', 'set-now-bar'].forEach((id) => h.add('div', { id, className: 'skel' }));
+    h.doc.getElementById('ov-storage-big').textContent = 'Reading';
+    h.ctx.MM.api = { poll: (fn) => fn, get: () => Promise.resolve(answers.shift()) };
+    h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/overview.js');
+    const seen = [];
+    const look = async () => {
+      await h.flush();
+      seen.push([h.doc.getElementById('ov-storage-big').textContent, h.doc.getElementById('ov-storage-bar').classList.contains('skel'),
+        h.doc.getElementById('set-now-bar').classList.contains('skel'), h.timers.length]);
+    };
+    h.ctx.MM.settings.overview.init({ boot: {} });
+    await look();
+    h.timers.shift().fn();
+    await look();
+    h.timers.shift().fn();
+    await look();
+    h.ctx.MM.settings.savebar = { isEdited: () => false };
+    h.ctx.MM.settings.overview.refreshOverviewHero();
+    await look();
+    return seen;
+  },
+
   // The Email card with Mailgun, Amazon SES and SMTP; `served` is what is saved.
   // Each provider's rows stand in their own place, and only the chosen one's is on show.
   async mailSwitch() {

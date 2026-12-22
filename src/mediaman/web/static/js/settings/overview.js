@@ -138,6 +138,7 @@
     var key   = document.getElementById('ov-storage-key');
     var note  = document.getElementById('ov-storage-note');
     if (!bar || !chips || !big || !key || !note) return;
+    bar.classList.remove('skel');
     bar.replaceChildren();
     chips.replaceChildren();
     big.replaceChildren();
@@ -240,6 +241,7 @@
     var words = document.getElementById('set-now-words');
     if (!box || !bar || !key || !words) return;
     box.classList.remove('is-loading');
+    bar.classList.remove('skel');
     bar.replaceChildren();
     key.replaceChildren();
     key.hidden = true;
@@ -305,14 +307,26 @@
     words.appendChild(open);
   }
 
+  // How soon to ask again when what came was the last known, or the disks have told nothing yet.
+  var AGAIN_MS = 2000;
+  var storageTimer = null;
+
   function paintStorage() {
     var mine = ++storageAsked;
+    clearTimeout(storageTimer);
+    function again() { storageTimer = setTimeout(MM.api.poll(paintStorage), AGAIN_MS); }
     MM.api.get('/api/dashboard/stats')
       .then(function (data) {
         if (mine !== storageAsked) return;
         paintOverviewStorage(data.storage, data.mode);
         paintNow(data.storage);
-      }, function () { if (mine === storageAsked) { paintOverviewStorage(null); paintNow(null); } });
+        if (data.stale) again();
+      }, function (err) {
+        if (mine !== storageAsked) return;
+        if (err && err.status === 503) again();
+        // What is on show already stays: it is the last known.
+        else if (!shownStorage) { paintOverviewStorage(null); paintNow(null); }
+      });
   }
 
   var SIDE_LINES = {
