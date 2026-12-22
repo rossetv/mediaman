@@ -491,7 +491,7 @@ class TestRun:
         except FileNotFoundError:
             raise self._fail(
                 IMPORT,
-                "mediaman cannot see the download. Check the path mappings under Media management.",
+                "mediaman cannot see the download. Check the path mappings under Quality & Files.",
             ) from None
         except (OSError, JobTooLarge, UnsafeJobPath):
             logger.warning("the engine test could not read the download", exc_info=True)

@@ -1,6 +1,6 @@
 """Settings' Cleanup strip and path fields in a real browser, Chromium and WebKit: the strip's
 bar is the storage panel's, round at both ends and every part drawn the bar's height, however thin
-a part is; and every path field, on Libraries and in Media management, is drawn in one style.
+a part is; and every path field, on Libraries and in Quality & Files, is drawn in one style.
 Extreme figures come from the stand-in's own answers, changed on their way to the page."""
 
 from __future__ import annotations
