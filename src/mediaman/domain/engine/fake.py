@@ -429,7 +429,8 @@ class FakeEngine:
                 continue
             for episode, day in meta.episodes.items():
                 if day and start <= day <= end and self._wants(tracked, episode):
-                    entries.append(CalendarEntry(key, name, day, episode))
+                    named = meta.titles.get(episode, "")
+                    entries.append(CalendarEntry(key, name, day, episode, named))
         entries.sort(key=lambda e: (e.date, e.title, e.episode or EpisodeRef(0, 0)))
         return tuple(entries)
 

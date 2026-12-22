@@ -14,7 +14,7 @@ from unittest.mock import patch
 import pytest
 
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import TitleKey
+from mediaman.domain.engine.api import EpisodeRef, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.mail.newsletter import send_newsletter
 from mediaman.platform.crypto import validate_download_token
@@ -179,7 +179,8 @@ def test_a_new_episode_of_their_show_leads_the_mail(conn, monkeypatch):
     _seed_week(conn)
     engine = FakeEngine(now=_NOW)
     aired = [(_NOW - timedelta(days=30)).date(), (_NOW - timedelta(days=1)).date()]
-    engine.know_show(9055, "Clay Show", tvdb_id=55, seasons={1: aired})
+    named = {EpisodeRef(1, 2): "Raku Night"}
+    engine.know_show(9055, "Clay Show", tvdb_id=55, seasons={1: aired}, titles=named)
     engine.add_title(TitleKey("tv", 9055))
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     monkeypatch.setattr(current, "_published", [engine])
@@ -187,6 +188,7 @@ def test_a_new_episode_of_their_show_leads_the_mail(conn, monkeypatch):
     (mail,) = _send(conn)
 
     assert mail["subject"] == "New episode: Clay Show"
+    assert "Raku Night" in mail["html"]
 
 
 def test_every_recipient_s_download_links_name_their_own_account_and_no_address(conn):

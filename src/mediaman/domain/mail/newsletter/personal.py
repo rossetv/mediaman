@@ -99,7 +99,7 @@ def read_engine_calendar(engine: Engine, since: datetime, now: datetime) -> Cale
     for entry in entries:
         if entry.episode is None:
             continue
-        aired = Aired(entry.date, "")
+        aired = Aired(entry.date, entry.episode_title)
         season, number = entry.episode.season, entry.episode.number
         found[("tmdb", entry.key.tmdb_id, season, number)] = aired
         if tvdb_id := tvdb_ids.get(entry.key):

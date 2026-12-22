@@ -291,6 +291,8 @@ class CalendarEntry:
     #: An episode's air date, or a movie's release date.
     date: date
     episode: EpisodeRef | None = None
+    #: The episode's name; "" for a movie or where the source has none.
+    episode_title: str = ""
 
 
 @dataclass(frozen=True)

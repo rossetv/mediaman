@@ -335,7 +335,7 @@ def calendar(conn: sqlite3.Connection, start: date, end: date) -> tuple[Calendar
     # air-date index.
     after = (end + timedelta(days=1)).isoformat()
     episodes = conn.execute(
-        "SELECT t.tmdb_id, t.title AS show, e.season_number, e.episode_number, "
+        "SELECT t.tmdb_id, t.title AS show, e.season_number, e.episode_number, e.title AS name, "
         "substr(e.air_date_utc, 1, 10) AS day "
         "FROM engine_episodes e JOIN engine_series t ON t.id = e.series_id "
         "JOIN engine_seasons s ON s.series_id = e.series_id AND s.season_number = e.season_number "
@@ -355,6 +355,7 @@ def calendar(conn: sqlite3.Connection, start: date, end: date) -> tuple[Calendar
             r["show"],
             date.fromisoformat(r["day"]),
             EpisodeRef(r["season_number"], r["episode_number"]),
+            r["name"] or "",
         )
         for r in episodes
     ]
