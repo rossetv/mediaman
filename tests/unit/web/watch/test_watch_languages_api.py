@@ -12,6 +12,7 @@ from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition import swap
 from mediaman.domain.engine.api import EngineError, EpisodeRef
 from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.engine.library import store
 from mediaman.domain.library.metadata.plex_watch import (
     PlexItem,
     PlexItemNotFound,
@@ -729,6 +730,27 @@ def test_with_the_engine_on_a_copy_is_grabbed_as_a_replacement_and_followed_to_i
     _search(alice)
     again = alice.post("/api/watch/languages/201/audio", json=body)
     assert again.status_code == 200, again.text
+
+
+def test_a_copy_another_was_asked_of_reads_as_looked_for_until_the_search_ends(
+    alice, conn, monkeypatch
+):
+    fake = _offering_audio()
+    _engine_on(monkeypatch, conn, fake)
+    _search(alice)
+    body = {"language": "en", "scope": "episode", "index": 0}
+    alice.post("/api/watch/languages/201/audio", json=body)
+    # Its download is gone, and the engine's search for the next one has not run yet.
+    fake.cancel(next(q.ref for q in fake.queue() if q.release_name))
+    series = store.add_series(conn, tmdb_id=SHOW.tmdb_id, title="Show", now=ENGINE_NOW.isoformat())
+    conn.execute(
+        "INSERT INTO engine_search_jobs (kind, title_id, season_number, reason, priority,"
+        " created_at) VALUES ('tv', ?, 1, 'retry', 1, ?)",
+        (series, ENGINE_NOW.isoformat()),
+    )
+    conn.commit()
+
+    assert [c["status"] for c in _copies(alice)] == ["waiting"]
 
 
 def test_while_the_engine_starts_no_copy_is_searched_and_no_arr_is_asked(alice, conn, monkeypatch):
