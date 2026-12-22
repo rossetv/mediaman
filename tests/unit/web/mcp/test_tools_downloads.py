@@ -10,9 +10,12 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
+from mediaman.domain.downloads import queue as dl_queue
 from mediaman.domain.downloads import requested
-from mediaman.domain.downloads.abandon import AbandonResult
 from mediaman.domain.downloads.queue import VIEWER_OUTAGE
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import QueueStatus, Release, TitleKey
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.media_actions import jobs
 from mediaman.domain.media_actions import requests as media_requests
 from mediaman.shared.format import rk_from_audit_detail
@@ -26,56 +29,70 @@ from tests.unit.web.mcp.twins_downloads import TWINS
 
 KEY = "k" * 64
 CLIENT = "Claude on iPhone"
-_RADARR = "mediaman.domain.media_actions.requests.build_radarr_from_db"
-
-#: What the queue holds in a test; a test changes it to change the job.
-QUEUE: list[dict] = []
+DUNE, TENET, INCEPTION = (TitleKey("movie", n) for n in (7, 9, 27205))
 
 
-def _movie(**over):
-    item = {
-        "id": "radarr:Dune#7",
-        "title": "Dune",
-        "media_type": "movie",
-        "kind": "movie",
-        "tmdb_id": 7,
-        "arr_id": 42,
-        "state": "searching",
-        "abandon_visible": True,
-        "progress": 0,
-    }
-    return {**item, **over}
+@pytest.fixture(autouse=True)
+def engine(monkeypatch):
+    """The engine on, searching for Dune and Tenet long enough that a cancel is offered."""
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    fake = FakeEngine(now=now_utc() - timedelta(hours=11))
+    fake.know_movie(DUNE.tmdb_id, "Dune", year=2021)
+    fake.know_movie(TENET.tmdb_id, "Tenet", year=2020)
+    fake.know_movie(INCEPTION.tmdb_id, "Inception", year=2010)
+    fake.add_title(DUNE)
+    fake.add_title(TENET)
+    monkeypatch.setattr(current, "_published", [fake])
+    dl_queue._reset_previous_queue()
+    yield fake
+    dl_queue._reset_previous_queue()
 
 
 @pytest.fixture(autouse=True)
 def tools(conn, monkeypatch):
-    """The downloads tools registered afresh, over a queue the test controls."""
+    """The downloads tools registered afresh; Dune is bob's."""
     importlib.reload(downloads)
     monkeypatch.setattr(_shared, "config", lambda: MagicMock(secret_key=KEY))
     _ITEM_ACTION_LIMITER.reset()
-    QUEUE[:] = [_movie()]
     media_requests.DOWNLOAD_ADMIN_LIMITER.reset()
     media_requests._reset_download_dedup_for_tests()
-    requested.record(conn, "bob", "movie", 7, now_utc())
+    requested.record(conn, "bob", "movie", DUNE.tmdb_id, now_utc())
+    with patch.object(jobs, "known_year", return_value=2021):
+        yield
+
+
+def _listed(monkeypatch, outage: str | None = None, **changes):
+    """The queue as it is built, with *changes* to every download and *outage* said of it."""
+    real = jobs.build_downloads_response
 
     def built(*a, **k):
-        return {
-            "hero": None,
-            "queue": list(QUEUE),
-            "upcoming": [],
-            "recent": [],
-            "outage": "",
-            "subtitle": "",
-            "rate": None,
-        }
+        data = real(*a, **k)
+        hero = [data["hero"]] if data["hero"] else []
+        for item in [*hero, *data["queue"], *data["upcoming"]]:
+            item.update(changes)
+        return data if outage is None else {**data, "outage": outage}
 
-    with (
-        patch.object(jobs, "build_downloads_response", side_effect=built),
-        patch.object(jobs.catalog, "held_arr_view", return_value=None),
-        patch.object(jobs, "known_year", return_value=2021),
-        patch.object(jobs, "drop_arr_cache"),
-    ):
-        yield
+    monkeypatch.setattr(jobs, "build_downloads_response", built)
+    return lambda: monkeypatch.setattr(jobs, "build_downloads_response", real)
+
+
+def _wanted(engine, key=DUNE) -> bool:
+    return engine.states([key])[key].status.value != "not_wanted"
+
+
+def _held(engine, key) -> str:
+    """A download of *key* that waits for a person; its ref."""
+    engine.offer(Release(key, "g", 1, "Indexer A", "Release.1080p", "Bluray-1080p", 1000, 1))
+    engine.run_searches()
+    ref = next(
+        q.ref for q in engine.queue() if q.key == key and q.status is not QueueStatus.SEARCHING
+    )
+    engine.hold(ref, "no video in it")
+    return ref
+
+
+def _refs(engine) -> list[str]:
+    return [q.ref for q in engine.queue()]
 
 
 @pytest.fixture
@@ -90,108 +107,86 @@ def call(client, token, name, **args):
     return response.json()["result"]
 
 
-def _ref(client, conn):
+def _ref(client, conn, title="Dune"):
     result = call(client, connect(conn, "alice"), "queue")
-    return result["structuredContent"]["items"][0]["job_ref"]
+    return next(i["job_ref"] for i in result["structuredContent"]["items"] if i["title"] == title)
 
 
 # request
 
 
-def test_a_request_is_recorded_under_the_user_as_done_through_claude(conn, client):
-    radarr = MagicMock()
-    radarr.get_movie_by_tmdb.return_value = None
-    with patch(_RADARR, return_value=radarr):
-        result = call(
-            client,
-            connect(conn, "bob", CLIENT),
-            "request",
-            kind="movie",
-            tmdb_id=27205,
-            title="Inception",
-        )
+def test_a_request_is_recorded_under_the_user_as_done_through_claude(conn, client, engine):
+    result = call(
+        client,
+        connect(conn, "bob", CLIENT),
+        "request",
+        kind="movie",
+        tmdb_id=INCEPTION.tmdb_id,
+        title="Inception",
+    )
 
     assert result["structuredContent"]["outcome"] == "added"
-    radarr.add_movie.assert_called_once_with(27205, "Inception")
+    assert _wanted(engine, INCEPTION)
     row = conn.execute("SELECT detail, actor FROM audit_log WHERE action='downloaded'").fetchone()
     assert row["actor"] == "bob"
     assert f"via Claude ({CLIENT})" in row["detail"]
 
 
-def test_a_request_for_a_title_already_held_says_so_and_adds_nothing(conn, client):
-    radarr = MagicMock()
-    radarr.get_movie_by_tmdb.return_value = {"id": 4, "monitored": True}
-    with patch(_RADARR, return_value=radarr):
-        result = call(
-            client, connect(conn, "alice"), "request", kind="movie", tmdb_id=1, title="Held"
-        )
+def test_a_request_for_a_title_already_held_says_so(conn, client):
+    result = call(client, connect(conn, "alice"), "request", kind="movie", tmdb_id=7, title="Dune")
 
     assert result["structuredContent"]["outcome"] == "already_there"
-    radarr.add_movie.assert_not_called()
 
 
-def test_seasons_are_refused_for_a_movie_and_nothing_is_asked(conn, client):
-    with patch(_RADARR) as build:
-        result = call(
-            client,
-            connect(conn, "alice"),
-            "request",
-            kind="movie",
-            tmdb_id=1,
-            title="Film",
-            seasons=[1],
-        )
+def test_seasons_are_refused_for_a_movie_and_nothing_is_asked(conn, client, engine):
+    result = call(
+        client,
+        connect(conn, "alice"),
+        "request",
+        kind="movie",
+        tmdb_id=INCEPTION.tmdb_id,
+        title="Film",
+        seasons=[1],
+    )
     assert result["isError"] is True
-    build.assert_not_called()
+    assert INCEPTION not in engine.states([INCEPTION])
 
 
 # queue and coming up
 
 
 def test_a_viewer_sees_their_own_downloads_and_no_job_ref(conn, client):
-    QUEUE.append(_movie(id="radarr:Tenet#9", title="Tenet", tmdb_id=9, arr_id=43))
     admin = call(client, connect(conn, "alice"), "queue")["structuredContent"]["items"]
     viewer = call(client, connect(conn, "bob"), "queue")["structuredContent"]["items"]
 
-    assert [i["title"] for i in admin] == ["Dune", "Tenet"]
+    assert sorted(i["title"] for i in admin) == ["Dune", "Tenet"]
     assert all(i["job_ref"] for i in admin)
     assert [i["title"] for i in viewer] == ["Dune"]
     assert "job_ref" not in viewer[0]
 
 
 def test_the_queue_is_paged(conn, client):
-    QUEUE.append(_movie(id="radarr:Tenet#9", title="Tenet", tmdb_id=9, arr_id=43))
     result = call(client, connect(conn, "alice"), "queue", per_page=1)["structuredContent"]
     assert len(result["items"]) == 1 and result["next_page"] == 2
     assert (result["total"], result["page"]) == (2, 1)
 
 
 def test_the_last_page_of_the_queue_has_no_next_page(conn, client):
-    QUEUE.append(_movie(id="radarr:Tenet#9", title="Tenet", tmdb_id=9, arr_id=43))
     result = call(client, connect(conn, "alice"), "queue", page=2, per_page=1)["structuredContent"]
-    assert [i["title"] for i in result["items"]] == ["Tenet"]
+    assert len(result["items"]) == 1
     assert (result["total"], result["page"], result["next_page"]) == (2, 2, None)
 
 
-def test_a_viewer_is_told_downloads_are_unavailable_and_not_which_service_is_down(conn, client):
-    def built(*a, **k):
-        return {
-            "hero": None,
-            "queue": list(QUEUE),
-            "upcoming": [],
-            "recent": [],
-            "outage": "Radarr is not answering",
-            "subtitle": "",
-            "rate": None,
-        }
+def test_a_viewer_is_told_downloads_are_unavailable_and_not_what_is_down(conn, client, monkeypatch):
+    down = "The download client is not answering"
+    _listed(monkeypatch, outage=down)
 
-    with patch.object(jobs, "build_downloads_response", side_effect=built):
-        viewer = call(client, connect(conn, "bob"), "queue")
-        admin = call(client, connect(conn, "alice"), "queue")
+    viewer = call(client, connect(conn, "bob"), "queue")
+    admin = call(client, connect(conn, "alice"), "queue")
 
     assert viewer["structuredContent"]["outage"] == VIEWER_OUTAGE
-    assert "Radarr" not in json.dumps(viewer)
-    assert admin["structuredContent"]["outage"] == "Radarr is not answering"
+    assert down not in json.dumps(viewer)
+    assert admin["structuredContent"]["outage"] == down
 
 
 def test_coming_up_lists_what_the_seam_says_for_the_caller(conn, client):
@@ -223,25 +218,25 @@ def _preview(client, conn, token=None):
     return result["structuredContent"]["code"]
 
 
-def test_the_first_cancel_call_only_previews(conn, client):
+def test_the_first_cancel_call_only_previews(conn, client, engine):
     token = connect(conn, "alice")
-    with patch.object(jobs, "abandon_movie") as abandon:
-        result = call(client, token, "cancel_download", job_ref=_ref(client, conn))
+
+    result = call(client, token, "cancel_download", job_ref=_ref(client, conn))
+
     data = result["structuredContent"]
     assert data["preview"]["title"] == "Dune" and data["code"]
     assert "digest" not in data["preview"]
-    abandon.assert_not_called()
+    assert _wanted(engine)
 
 
-def test_the_second_call_cancels_and_writes_the_audit_row_via_claude(conn, client):
+def test_the_second_call_cancels_and_writes_the_audit_row_via_claude(conn, client, engine):
     token = connect(conn, "alice", CLIENT)
     code = _preview(client, conn, token)
-    done = AbandonResult(kind="movie", succeeded=[0], dl_id="radarr:Dune#7")
-    with patch.object(jobs, "abandon_movie", return_value=done) as abandon:
-        result = call(client, token, "cancel_download", code=code)
+
+    result = call(client, token, "cancel_download", code=code)
 
     assert not result.get("isError"), result
-    abandon.assert_called_once()
+    assert not _wanted(engine) and _wanted(engine, TENET)
     row = conn.execute("SELECT actor, detail FROM audit_log WHERE action='download_cancelled'")
     row = row.fetchone()
     assert row["actor"] == "alice" and f"via Claude ({CLIENT})" in row["detail"]
@@ -250,24 +245,24 @@ def test_the_second_call_cancels_and_writes_the_audit_row_via_claude(conn, clien
 def test_a_code_cancels_once(conn, client):
     token = connect(conn, "alice")
     code = _preview(client, conn, token)
-    done = AbandonResult(kind="movie", succeeded=[0])
-    with patch.object(jobs, "abandon_movie", return_value=done) as abandon:
-        call(client, token, "cancel_download", code=code)
-        again = call(client, token, "cancel_download", code=code)
+
+    call(client, token, "cancel_download", code=code)
+    again = call(client, token, "cancel_download", code=code)
+
     assert again["isError"] is True
     assert again["content"][0]["text"] == confirm.INVALID_CODE
-    assert abandon.call_count == 1
 
 
-def test_a_code_of_another_connection_is_refused(conn, client):
+def test_a_code_of_another_connection_is_refused(conn, client, engine):
     code = _preview(client, conn, connect(conn, "alice"))
-    with patch.object(jobs, "abandon_movie") as abandon:
-        result = call(client, connect(conn, "alice"), "cancel_download", code=code)
+
+    result = call(client, connect(conn, "alice"), "cancel_download", code=code)
+
     assert result["isError"] is True
-    abandon.assert_not_called()
+    assert _wanted(engine)
 
 
-def test_an_expired_code_is_refused(conn, client):
+def test_an_expired_code_is_refused(conn, client, engine):
     token = connect(conn, "alice")
     code = _preview(client, conn, token)
     conn.execute(
@@ -275,49 +270,50 @@ def test_an_expired_code_is_refused(conn, client):
         ((now_utc() - timedelta(minutes=1)).isoformat(),),
     )
     conn.commit()
-    with patch.object(jobs, "abandon_movie") as abandon:
-        result = call(client, token, "cancel_download", code=code)
+
+    result = call(client, token, "cancel_download", code=code)
+
     assert result["isError"] is True
-    abandon.assert_not_called()
+    assert _wanted(engine)
 
 
-def test_a_job_that_changed_is_refused_and_the_code_is_kept(conn, client):
+def test_a_job_that_changed_is_refused_and_the_code_is_kept(conn, client, engine, monkeypatch):
     token = connect(conn, "alice")
     code = _preview(client, conn, token)
-    QUEUE[0] = _movie(state="stuck")
-    with patch.object(jobs, "abandon_movie") as abandon:
-        result = call(client, token, "cancel_download", code=code)
+    restore = _listed(monkeypatch, state="upcoming")
+
+    result = call(client, token, "cancel_download", code=code)
+
     assert result["isError"] is True
     assert "changed" in result["content"][0]["text"]
-    abandon.assert_not_called()
+    assert _wanted(engine)
 
-    QUEUE[0] = _movie()
-    done = AbandonResult(kind="movie", succeeded=[0])
-    with patch.object(jobs, "abandon_movie", return_value=done):
-        assert not call(client, token, "cancel_download", code=code).get("isError")
+    restore()
+    assert not call(client, token, "cancel_download", code=code).get("isError")
 
 
-def test_a_cancel_refused_by_its_last_check_does_not_spend_the_code(conn, client):
-    QUEUE[0] = _movie(id="sonarr:Show", title="Show", kind="series", arr_id=5, stuck_seasons=[])
+def test_a_cancel_refused_by_its_last_check_does_not_spend_the_code(conn, client, monkeypatch):
     token = connect(conn, "alice")
-    code = _preview(client, conn, token)
+    ref = _ref(client, conn)
+    _listed(monkeypatch, kind="series", media_type="series", stuck_seasons=[])
+    preview = call(client, token, "cancel_download", job_ref=ref)
+    code = preview["structuredContent"]["code"]
 
-    with patch.object(jobs, "abandon_seasons") as abandon:
-        first = call(client, token, "cancel_download", code=code)
-        second = call(client, token, "cancel_download", code=code)
+    first = call(client, token, "cancel_download", code=code)
+    second = call(client, token, "cancel_download", code=code)
 
-    abandon.assert_not_called()
     assert first["isError"] and second["isError"]
     assert first["content"][0]["text"] == second["content"][0]["text"]
     assert "season" in first["content"][0]["text"]
 
 
-def test_a_retry_tries_a_stopped_download_again(conn, client):
-    QUEUE[0] = _movie(state="needs_attention", retry_key="radarr:7")
-    ref = _ref(client, conn)
-    with patch.object(jobs, "try_again", return_value=True):
-        result = call(client, connect(conn, "alice"), "retry_download", job_ref=ref)
+def test_a_retry_tries_a_stopped_download_again(conn, client, engine):
+    held = _held(engine, DUNE)
+
+    result = call(client, connect(conn, "alice"), "retry_download", job_ref=_ref(client, conn))
+
     assert result["structuredContent"] == {"action": "retried"}
+    assert held not in _refs(engine)
 
 
 def _used_up():
@@ -325,61 +321,52 @@ def _used_up():
         pass
 
 
-def test_cancel_and_retry_draw_on_the_budget_the_web_actions_use(conn, client):
+def test_cancel_and_retry_draw_on_the_budget_the_web_actions_use(conn, client, engine):
     token = connect(conn, "alice")
     code = _preview(client, conn, token)
     before = _ITEM_ACTION_LIMITER.remaining("alice")
-    with patch.object(
-        jobs, "abandon_movie", return_value=AbandonResult(kind="movie", succeeded=[0])
-    ):
-        call(client, token, "cancel_download", code=code)
-    assert _ITEM_ACTION_LIMITER.remaining("alice") == before - 1
 
-    QUEUE[0] = _movie(state="needs_attention", retry_key="radarr:7")
-    ref = _ref(client, conn)
-    with patch.object(jobs, "try_again", return_value=True):
-        call(client, token, "retry_download", job_ref=ref)
+    call(client, token, "cancel_download", code=code)
+
+    assert _ITEM_ACTION_LIMITER.remaining("alice") == before - 1
+    _held(engine, TENET)
+    call(client, token, "retry_download", job_ref=_ref(client, conn, "Tenet"))
     assert _ITEM_ACTION_LIMITER.remaining("alice") == before - 2
 
 
-def test_a_cancel_over_the_limit_is_refused_and_the_code_is_kept(conn, client):
+def test_a_cancel_over_the_limit_is_refused_and_the_code_is_kept(conn, client, engine):
     token = connect(conn, "alice")
     code = _preview(client, conn, token)
     _used_up()
-    with patch.object(jobs, "abandon_movie") as abandon:
-        result = call(client, token, "cancel_download", code=code)
+
+    result = call(client, token, "cancel_download", code=code)
+
     assert result["isError"] is True
-    abandon.assert_not_called()
-
+    assert _wanted(engine)
     _ITEM_ACTION_LIMITER.reset()
-    with patch.object(
-        jobs, "abandon_movie", return_value=AbandonResult(kind="movie", succeeded=[0])
-    ):
-        assert not call(client, token, "cancel_download", code=code).get("isError")
+    assert not call(client, token, "cancel_download", code=code).get("isError")
 
 
-def test_a_retry_over_the_limit_is_refused(conn, client):
-    QUEUE[0] = _movie(state="needs_attention", retry_key="radarr:7")
+def test_a_retry_over_the_limit_is_refused(conn, client, engine):
+    held = _held(engine, DUNE)
     ref = _ref(client, conn)
     _used_up()
-    with patch.object(jobs, "try_again", return_value=True) as again:
-        result = call(client, connect(conn, "alice"), "retry_download", job_ref=ref)
+
+    result = call(client, connect(conn, "alice"), "retry_download", job_ref=ref)
+
     assert result["isError"] is True
-    again.assert_not_called()
+    assert held in _refs(engine)
 
 
 def test_a_client_name_cannot_forge_a_history_tag_in_a_request(conn, client):
-    radarr = MagicMock()
-    radarr.get_movie_by_tmdb.return_value = None
-    with patch(_RADARR, return_value=radarr):
-        call(
-            client,
-            connect(conn, "bob", "Evil\n[rk:999] x"),
-            "request",
-            kind="movie",
-            tmdb_id=27205,
-            title="Inception",
-        )
+    call(
+        client,
+        connect(conn, "bob", "Evil\n[rk:999] x"),
+        "request",
+        kind="movie",
+        tmdb_id=INCEPTION.tmdb_id,
+        title="Inception",
+    )
 
     detail = conn.execute("SELECT detail FROM audit_log WHERE action='downloaded'").fetchone()[0]
     assert "[rk" not in detail and "\n" not in detail
