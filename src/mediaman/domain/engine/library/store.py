@@ -220,6 +220,28 @@ def set_title_path(
             raise LookupError(f"no {kind} {title_id}")
 
 
+def free_folder(
+    conn: sqlite3.Connection, root_folder_id: int, folder: str, year: int | None, tmdb_id: int
+) -> str:
+    """*folder*, which a new title is to get, with the title's year where another title has that
+    folder already, else with its id: two shows of one name would share their files' names too, and
+    one's could take the place of the other's."""
+    taken = {
+        str(row[0]).casefold()
+        for table in ("engine_series", "engine_movies")
+        for row in conn.execute(
+            f"SELECT path FROM {table} WHERE root_folder_id = ? AND path IS NOT NULL",
+            (root_folder_id,),
+        )
+    }
+    if folder.casefold() not in taken:
+        return folder
+    # Room for what is added, in a name a disk takes.
+    base = folder.encode()[:200].decode(errors="ignore").rstrip(" .")
+    dated = f"{base} ({year})"
+    return dated if year and dated.casefold() not in taken else f"{base} (tmdb-{tmdb_id})"
+
+
 def get_title_path(conn: sqlite3.Connection, kind: str, title_id: int) -> str | None:
     """The title's full path (root joined with the relative path), or None if not set."""
     row = conn.execute(

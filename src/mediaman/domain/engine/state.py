@@ -30,6 +30,15 @@ SEARCH_REASONS = frozenset({"press", "new_episode", "cutoff", "backlog", "retry"
 TRIED_ANOTHER = "tried another release"
 #: The same once a person has cleared what was said of the try for another copy.
 _TRIED_ANOTHER_CLEARED = "tried another release, cleared"
+#: How the reason starts of a release that turned out to be of another show of the same name. It
+#: is blocked for the title it was fetched for alone: for the other show it is the right one.
+OTHER_SHOW = "the download is of another show: "
+#: The same where it may be.
+MAYBE_OTHER_SHOW = "the download may be of another show: "
+_BLOCKS_SQL = (
+    f"(title_id = ? OR (COALESCE(reason, '') NOT LIKE '{OTHER_SHOW}%'"
+    f" AND COALESCE(reason, '') NOT LIKE '{MAYBE_OTHER_SHOW}%'))"
+)
 IMPORT_STEPS = ("planned", "transferring", "verified", "recorded", "old_removed", "done")
 IMPORT_FAILED = "failed"
 # 'sending' is a scan claimed by the sender; a new request then plans a fresh scan.
@@ -451,9 +460,10 @@ def fail_release(
             guid = entry.get("guid")
             if guid is not None and _one(
                 conn,
-                "SELECT 1 FROM engine_blocklist WHERE kind = ? AND guid = ? LIMIT 1",
+                f"SELECT 1 FROM engine_blocklist WHERE kind = ? AND guid = ? AND {_BLOCKS_SQL} LIMIT 1",
                 row["kind"],
                 guid,
+                row["title_id"],
             ):
                 continue
             conn.execute(
@@ -637,16 +647,22 @@ def is_blocklisted(
     guid: str | None = None,
     indexer_id: int | None = None,
     published_at: str | None = None,
+    title_id: int | None = None,
 ) -> bool:
     """True for an entry of this kind with the same guid, or the same release title
-    from the same indexer (or both without one) published within BLOCKLIST_TIME_SLACK.
+    from the same indexer (or both without one) published within BLOCKLIST_TIME_SLACK. An
+    entry for being of another show counts for the title it was made for alone, *title_id*.
 
     Matching on the title needs a readable time on both sides, so an entry without
     one blocks only its own guid.
     """
     _check(kind, _KINDS, "kind")
     if guid is not None and _one(
-        conn, "SELECT 1 FROM engine_blocklist WHERE kind = ? AND guid = ? LIMIT 1", kind, guid
+        conn,
+        f"SELECT 1 FROM engine_blocklist WHERE kind = ? AND guid = ? AND {_BLOCKS_SQL} LIMIT 1",
+        kind,
+        guid,
+        title_id,
     ):
         return True
     published = parse_iso_utc(published_at)
@@ -654,8 +670,9 @@ def is_blocklisted(
         return False
     rows = conn.execute(
         "SELECT published_at FROM engine_blocklist"
-        " WHERE kind = ? AND release_title = ? AND indexer_id IS ? AND published_at IS NOT NULL",
-        (kind, release_title, indexer_id),
+        " WHERE kind = ? AND release_title = ? AND indexer_id IS ? AND published_at IS NOT NULL"
+        f" AND {_BLOCKS_SQL}",
+        (kind, release_title, indexer_id, title_id),
     ).fetchall()
     for row in rows:
         listed = parse_iso_utc(row["published_at"])

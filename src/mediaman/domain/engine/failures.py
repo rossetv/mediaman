@@ -190,6 +190,7 @@ def is_blocked(
         guid=candidate.guid,
         indexer_id=candidate.indexer_id,
         published_at=candidate.published_at,
+        title_id=ctx.unit.title_id,
     ):
         return True
     size = candidate.size_bytes

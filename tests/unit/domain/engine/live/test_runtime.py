@@ -862,3 +862,34 @@ def test_a_download_that_failed_by_itself_waits_for_the_ticker_to_search_again(
 
     assert search_state.waiting_units(conn) == {Unit("movie", 1)}
     assert pool.given == []
+
+
+def test_the_files_the_library_holds_are_looked_over_as_the_engine_starts(
+    conn, monkeypatch, tmp_path, stopped
+):
+    world = World(conn, monkeypatch, tmp_path, "shadow")
+    stopped(world)
+    root = store.add_root_folder(conn, "tv", str(tmp_path / "shows"), NOW.isoformat())
+    old, new = (
+        store.add_series(
+            conn, tmdb_id=tmdb_id, title=title, now=NOW.isoformat(), year=year,
+            root_folder_id=root, path=title,
+        )
+        for tmdb_id, title, year in (
+            (71, "Harbour Lights", 2005), (72, "Harbour Lights (2024)", 2024),
+        )
+    )  # fmt: skip
+    episode = store.add_episode(conn, old, 1, 1, air_date_utc="2005-02-21")
+    store.add_episode(conn, new, 1, 1, air_date_utc="2024-02-22")
+    wrong = store.add_episode_file(
+        conn, [episode], "a.mkv", NOW.isoformat(),
+        release_title="Harbour.Lights.S01E01.2024.2160p.WEB-DL-GRP",
+    )  # fmt: skip
+    # How long it runs is known, as no real video lies here.
+    conn.execute("UPDATE engine_episode_files SET length_seconds = 3300")
+    conn.commit()
+    (tmp_path / "shows" / "Harbour Lights").mkdir(parents=True)
+    (tmp_path / "shows" / "Harbour Lights" / "a.mkv").write_bytes(b"video")
+
+    assert world.runtime.start() is not None
+    world.wait_for(lambda: store.get_episode_file(conn, wrong)["other_show_state"] == "unsure")
