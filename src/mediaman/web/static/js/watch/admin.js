@@ -1082,7 +1082,7 @@
           return true;
         }, function (err) {
           delete _busy[id];
-          var gone = !!err && err.error === 'already_deleted';
+          var gone = !!err && (err.error === 'already_deleted' || err.error === 'not_in_library');
           if (gone) emit('done', detail);
           else notSaved(detail, !!err && err.error === 'kept');
           if (!backedOut(err)) core.sayNotDeleted(title || 'the item', err);
