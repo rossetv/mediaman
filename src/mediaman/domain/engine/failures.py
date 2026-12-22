@@ -30,7 +30,7 @@ import sqlite3
 from collections.abc import Callable
 
 from mediaman.domain.engine import state
-from mediaman.domain.engine.decide.rank import merge_twins
+from mediaman.domain.engine.decide.rank import merge_twins, name_key
 from mediaman.domain.engine.decide.search_state import enqueue
 from mediaman.domain.engine.decide.types import Candidate, Unit
 from mediaman.domain.engine.indexers.newznab import NewznabItem
@@ -170,10 +170,14 @@ def _blocklist_entries(conn: sqlite3.Connection, grab: sqlite3.Row) -> list[dict
     }
     if published is None or grab["guid"] is None or grab["indexer_id"] is None:
         return [own]
+    # A twin has the same name, and reading a name is what costs: only those are read.
+    name = name_key(grab["release_title"])
     others = {
         (r["indexer_id"], r["guid"]): dict(r)
         for r in rows
-        if r["indexer_id"] is not None and (r["indexer_id"], r["guid"]) != own_key
+        if r["indexer_id"] is not None
+        and (r["indexer_id"], r["guid"]) != own_key
+        and name_key(r["release_title"]) == name
     }
     kind = grab["kind"]
     merged = merge_twins([_candidate(own, kind), *(_candidate(o, kind) for o in others.values())])

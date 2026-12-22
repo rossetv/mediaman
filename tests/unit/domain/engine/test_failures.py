@@ -317,3 +317,25 @@ def test_a_locked_database_while_flagging_retrying_still_reports_what_gave_up(
 
     assert gave_up == [1]
     assert "database is locked" in caplog.text
+
+
+def test_a_failure_reads_no_kept_release_of_another_name(conn, show, indexers, monkeypatch):
+    # A long show keeps thousands of releases; reading each one holds up every other request.
+    series, eps = show
+    a, b = indexers
+    _found(conn, series, ("g-own", a, POSTED), ("g-twin", b, POSTED))
+    job = state.open_search_job(conn, "tv", series, "press", NOW, season_number=1)
+    others = [
+        {"guid": f"g-{n}", "indexer_id": a, "release_title": f"Example.Show.S01E{n}-OTHER"}
+        for n in range(50)
+    ]
+    state.record_candidates(conn, job, others, NOW)
+    gid = _grab(conn, series, [eps[(1, 1)]], indexer=a)
+    read = []
+    parse = failures.parse_release
+    monkeypatch.setattr(failures, "parse_release", lambda *args: read.append(args) or parse(*args))
+
+    failures.release_failed(conn, gid, "par failure", now=NOW, next_release=lambda unit: None)
+
+    assert _blocklisted_guids(conn) == {"g-own", "g-twin"}
+    assert len(read) == 2
