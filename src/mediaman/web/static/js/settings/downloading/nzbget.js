@@ -37,8 +37,9 @@
       a.acts = a.acts.filter(function (act) { return act[0] !== 'go:' + BASE + '/nzbget'; });
       return a;
     }
+    // With no category for a library it is not "Working".
     var missing = (D.data.problems || []).filter(function (q) { return q.code === 'category_missing'; })[0];
-    if (missing) return place(v, missing);
+    if (missing) return S.fromProblem(v, missing);
     var days = client.history_days;
     var kept = days ? 'it keeps its history for ' + D.plural(days, 'day') : '';
     return {
@@ -46,13 +47,6 @@
       text: [v.fresh ? 'Checked just now. The login is good' + (kept ? ' and ' + kept : '') + '.'
         : kept ? kept.charAt(0).toUpperCase() + kept.slice(1) + ', which mediaman needs.' : 'mediaman can reach it.']
     };
-  }
-
-  /* NZBGet has no category for a library: it is not "Working" until it has. */
-  function place(v, p) {
-    var a = S.fromProblem(v, p);
-    if (D.data.nzbget.can_add_categories) a.text.push(S.restarts((p.kinds || []).length > 1));
-    return a;
   }
 
   function refused(v) {

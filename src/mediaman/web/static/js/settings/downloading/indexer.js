@@ -376,11 +376,6 @@
     });
   };
 
-  /* What adding categories does, said before it is pressed. */
-  S.restarts = function (several) {
-    return (several ? 'Adding them' : 'Adding it') + ' writes NZBGet’s settings and restarts NZBGet.';
-  };
-
   /* Adds them. A refusal stays as the view's answer until something else is pressed. */
   S.cats = function (v, act, kinds) {
     // NZBGet is restarted and then watched, so the answer is slow to come.

@@ -341,7 +341,8 @@
       var page = BASE + '/library-' + ((p.kinds || [])[0] || 'movie');
       return folder(p, all ? 'NZBGet doesn’t know your libraries yet' : 'NZBGet has no place for ' + kindsOf(p),
         'It needs a category for ' + (several ? 'each one' : 'it') + ', so it knows where to put the files. ' +
-        (can ? 'mediaman can add ' + (several ? 'them' : 'it') + '.' : 'Add ' + (several ? 'them' : 'it') + ' in NZBGet.'), {
+        (can ? 'mediaman can add ' + (several ? 'them' : 'it') + ': that writes NZBGet’s settings and restarts NZBGet.'
+          : 'Add ' + (several ? 'them' : 'it') + ' in NZBGet.'), {
           acts: can ? [['cats:' + (p.kinds || []).join(','), several ? 'Add them for me' : 'Add it for me', 'primary'],
             go(page, 'Show me how', 'ghost')] : [go(page, 'Show me how')]
         });

@@ -36,7 +36,7 @@
     a.title = 'NZBGet has no place for ' + word;
     a.text = ['It needs a category, so it knows where to put the files. ' +
       (can ? 'mediaman can add it' + (several ? ', with the others that are missing' : '') + ', or you can, as below.' : 'Add it in NZBGet, as below.'),
-      can ? S.restarts(several) : ''];
+      can ? (several ? 'Adding them' : 'Adding it') + ' writes NZBGet’s settings and restarts NZBGet.' : ''];
     a.acts = can && add ? [add, ['check:nzbget', 'Check again', 'ghost']] : [['check:nzbget', 'Check again', 'primary']];
   }
 
