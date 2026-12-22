@@ -129,10 +129,13 @@
   var NOTES = {
     on: 'Automatic eviction is on: reclaimable titles are evicted only when a disk needs room.',
     off: 'Automatic eviction is off: nothing is evicted, and a download waits when its disk is full.',
+    downloads_off: 'Downloads are switched off on this server, so nothing is evicted.',
+    not_moved_in: 'Nothing is evicted until your library is brought in.',
   };
 
-  // The dashboard's figures, as a figure of this page: `f` is its `storage`, `mode` the eviction mode.
-  function paintOverviewStorage(f, mode) {
+  // The dashboard's figures, as a figure of this page: `f` is its `storage`, `mode` the eviction mode,
+  // `foot` what holds eviction up, whatever it is set to.
+  function paintOverviewStorage(f, mode, foot) {
     var bar   = document.getElementById('ov-storage-bar');
     var chips = document.getElementById('ov-storage-chips');
     var big   = document.getElementById('ov-storage-big');
@@ -182,7 +185,7 @@
     document.getElementById('ov-key-reclaimable-word').textContent = f.configured && f.would_be ? 'Would be reclaimable' : 'Reclaimable';
     document.getElementById('ov-key-free').textContent = size(f.free_bytes);
     note.textContent = f.configured
-      ? NOTES[mode] || ''
+      ? NOTES[foot && foot.state] || NOTES[mode] || ''
       : 'Whole media folder. Give each library a folder under Libraries & Paths to see what is reclaimable.';
   }
 
@@ -344,7 +347,7 @@
     MM.api.get('/api/dashboard/stats')
       .then(function (data) {
         if (mine !== storageAsked) return;
-        paintOverviewStorage(data.storage, data.mode);
+        paintOverviewStorage(data.storage, data.mode, data.foot);
         paintNow(data.storage);
       }, function () { if (mine === storageAsked) { paintOverviewStorage(null); paintNow(null); } });
   }
@@ -378,7 +381,7 @@
 
   /* Sonarr and Radarr no longer used: their saved addresses and keys go, so deleting works again. */
   function wireArrForget() {
-    var card = document.querySelector('[data-arr-waiting]');
+    var card = document.querySelector('[data-arr-card]');
     var btn = card && card.querySelector('[data-arr-forget]');
     if (!btn) return;
     var msg = card.querySelector('[data-arr-msg]');

@@ -1289,6 +1289,12 @@ def test_overview_draws_what_stays_what_is_reclaimable_and_what_is_free() -> Non
     assert _run("storageFigures")["other"]["chips"][-1] == "Other 145 GB"
 
 
+def test_the_storage_note_does_not_say_titles_are_evicted_while_something_holds_it() -> None:
+    off, not_moved = _run("storageFigures")["held"]
+    assert off["note"] == "Downloads are switched off on this server, so nothing is evicted."
+    assert not_moved["note"] == "Nothing is evicted until your library is brought in."
+
+
 def test_cleanups_strip_draws_the_storage_panels_parts_and_their_key() -> None:
     out = _run("storageFigures")["on"]
     words = _plain(out["words"])
