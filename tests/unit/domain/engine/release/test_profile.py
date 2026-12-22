@@ -223,3 +223,47 @@ def test_min_equal_to_cutoff_is_accepted() -> None:
 
 def test_multi_with_no_preferred_language_scores_zero() -> None:
     assert _tv().language_score(["multi"], "ja") == 0
+
+
+@pytest.mark.parametrize(
+    ("kw", "release", "rule"),
+    [
+        ({"min_quality": q.HDTV_720P}, {"quality": q.SDTV}, "lo"),
+        ({}, {"quality": q.REMUX_2160P}, "hi"),
+        ({}, {"quality": q.RAWHD}, "never"),
+        ({"dolby_vision_allowed": False}, {"dolby_vision": True}, "dv"),
+        ({"refused_terms": ("x265",)}, {"name": "Some.Show.S01E01.x265"}, "terms"),
+        ({"max_mb_per_minute": 10.0}, {"size_mb": 1000.0, "runtime_minutes": 45.0}, "big"),
+        ({"min_mb_per_minute": 10.0}, {"size_mb": 100.0, "runtime_minutes": 45.0}, "small"),
+    ],
+)
+def test_a_refusal_names_the_rule_behind_it(
+    kw: dict[str, object], release: dict[str, object], rule: str
+) -> None:
+    args: dict[str, object] = {
+        "name": "Some.Show.S01E01",
+        "quality": q.WEBDL_1080P,
+        "languages": ["unknown"],
+        "dolby_vision": False,
+    } | release
+    refused = _tv(**kw).refusal(**args)  # type: ignore[arg-type]
+    assert refused is not None and refused[0] == rule
+
+
+@pytest.mark.parametrize(
+    ("original", "languages", "refused"),
+    [
+        ("en", ["fr"], True),
+        ("en", ["en"], False),
+        ("en", ["unknown"], False),
+        ("en", ["multi"], False),
+        ("cn", ["yue"], False),
+        (None, ["fr"], False),
+    ],
+)
+def test_only_the_original_language_refuses_other_languages(
+    original: str | None, languages: list[str], refused: bool
+) -> None:
+    p = _tv(prefer_original_language=True, refuse_without_preferred_language=True)
+    got = _reject(p, languages=languages, original_language=original)
+    assert (got is not None) is refused
