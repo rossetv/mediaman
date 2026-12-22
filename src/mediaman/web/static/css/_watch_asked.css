@@ -34,6 +34,8 @@
 .asked-edge::after { content: ""; position: absolute; right: 0; bottom: 0; left: 0; height: 2px; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--t1) 85%, transparent) 18% 82%, transparent); }
 .watch-card--asked:not(.is-filling) .asked-edge { transition: transform calc(var(--dur-slow) * 2.8) var(--ease-out), opacity var(--dur-slow) var(--ease-out); }
 .watch-card--asked.is-going .asked-edge { opacity: 1; }
+/* No line over an empty card: it waits for the picture, or the stand-in for one. */
+.has-poster-fade .watch-card--asked .watch-card__poster:not([data-noart]) > .asked-colour:not(.is-loaded) ~ .asked-edge { opacity: 0; }
 /* With no picture it is the stand-in that fills: grey, under its own tint. */
 .watch-card--asked.is-filling .watch-card__poster[data-noart] { background: var(--glyph) 50% 30% / 38% auto no-repeat, linear-gradient(165deg, var(--s3), var(--s1) 75%); box-shadow: none; }
 .watch-card--asked.is-filling .watch-card__poster[data-noart]::before {
