@@ -689,6 +689,8 @@ def test_a_season_or_episode_by_its_whole_name(title, name, outcome):
                 "AAC 2.0",
                 "DDP 5.1",
                 "H 264",
+                "English Dub [1080p]",
+                "Eng Subs [1080p]",
             )
         ),
         ("Moon Tide", "[Group] Moon Tide - 07 - 10 Years Later 1080p", True, "7"),
@@ -696,6 +698,7 @@ def test_a_season_or_episode_by_its_whole_name(title, name, outcome):
         ("Moon Tide", "[Group] Moon Tide - 05 - 12 Web of Lies [1080p]", True, "5"),
         ("Moon Tide", "[Group] Moon Tide - 05 - 10 Proper Manners [1080p]", True, "5"),
         ("Moon Tide", "[Group] Moon Tide - 13 - 24 Revised [1080p]", True, "13"),
+        ("Moon Tide", "[Group] Moon Tide - 05 - 10 French Dressing [1080p]", True, "5"),
         # a title, or a title's number
         ("Moon Tide", "[Group] Moon Tide - 11 - 511 Kinderheim [1080p]", True, "11"),
         ("Moon Tide", "[Group] Moon Tide - 05 - 12 Angry Days [1080p]", True, "5"),

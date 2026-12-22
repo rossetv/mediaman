@@ -160,7 +160,7 @@ def join_tags(name: str) -> str:
 
 # Whole-word tags the patterns above do not match standing alone, and audio and subtitle ones.
 _OTHER_TAG = re.compile(
-    r"(?:bd|uhd)?-?remux|bd|v\d|multi-?subs?"
+    r"(?:bd|uhd)?-?remux|bd|v\d|(?:multi-?)?sub(?:s|bed)?"
     r"|(?:dd[p+]?|e-?ac-?3|ac3|aac|flac|opus|dts(?:-?hd)?|truehd|atmos)(?:\d\d)?",
     _I,
 )

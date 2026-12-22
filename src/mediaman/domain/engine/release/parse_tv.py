@@ -21,7 +21,11 @@ from dataclasses import dataclass
 from typing import NamedTuple
 
 from mediaman.domain.engine.release.entities import unescape_entities
-from mediaman.domain.engine.release.language import is_release_word, reads_as_title_word
+from mediaman.domain.engine.release.language import (
+    is_release_word,
+    names_a_language,
+    reads_as_title_word,
+)
 from mediaman.domain.engine.release.parse_movie import GROUP_NOISE_RE
 from mediaman.domain.engine.release.quality_parse import is_release_tag, join_tags
 
@@ -544,6 +548,7 @@ def _is_tag(word: str) -> bool:
     return (
         lower in _BATCH_WORDS
         or is_release_word(lower)
+        or names_a_language(lower)
         or is_release_tag(word)
         or _SIMPLE_TITLE.fullmatch(word) is not None
     )
