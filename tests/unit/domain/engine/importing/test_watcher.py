@@ -1496,6 +1496,90 @@ def test_a_grab_held_since_a_restart_that_the_client_never_took_is_searched_for_
     assert _state(conn, gid) == "failed" and len(asked) == 1
 
 
+def _lost_send(conn, client, w):
+    """A send of an earlier process that the client has not listed for long enough."""
+    gid = _grab(conn, at=EARLIER)
+    w.poll()
+    w.clock[0] += watcher.VANISHED_SECONDS
+    w.poll()
+    assert _state(conn, gid) == "failed"
+    return gid
+
+
+def test_a_failed_read_starts_the_wait_for_a_missing_job_again(conn, client, make):
+    gid = _grab(conn, at=EARLIER)
+    w = make()
+    w.poll()
+    client.down = True
+    w.clock[0] += watcher.VANISHED_SECONDS
+    w.poll()
+    client.down = False
+    w.poll()  # the client may only just be back up
+    assert _state(conn, gid) == "sending"
+
+
+def test_the_job_of_a_send_judged_lost_is_followed_again_when_it_shows_up(conn, client, make):
+    w = make()
+    gid = _lost_send(conn, client, w)
+    client.queued = [_job(status=JobStatus.DOWNLOADING)]
+    w.poll()
+    w.poll()
+    assert _state(conn, gid) == "downloading" and client.removed == []
+
+
+def test_the_job_of_a_send_judged_lost_goes_once_something_replaced_it(conn, client, make):
+    w = make()
+    gid = _lost_send(conn, client, w)
+    movie = state.get_grab(conn, gid)["title_id"]
+    other = state.begin_grab(
+        conn, tracking_id="trk-2", kind="movie", title_id=movie, release_title="Another.Movie",
+        origin="press", now=NOW, movie_id=movie,
+    )  # fmt: skip
+    state.set_grab_state(conn, other, "queued", NOW, client_job_id="8")
+    late = _job(status=JobStatus.DOWNLOADING)
+    client.queued = [late, _job(tracking="trk-2", client_id="8")]
+    w.poll()
+    assert client.removed == [late] and _state(conn, gid) == "failed"
+    assert _state(conn, other) == "queued"
+
+
+def _skipped_job(**kw):
+    return _job(
+        status=JobStatus.WARNING, in_history=True, message="deleted COPY", our_fault=True,
+        duplicate=True, **kw,
+    )  # fmt: skip
+
+
+def test_a_download_skipped_as_a_duplicate_with_no_files_left_gives_way_to_the_next_release(
+    conn, client, make
+):
+    gid = _grab(conn)
+    _at(conn, gid, "queued")
+    client.finished = [_skipped_job()]
+    asked = []
+    make(next_release=asked.append).poll()
+    row = state.get_grab(conn, gid)
+    assert row["state"] == "failed" and row["our_fault"] == 1 and len(asked) == 1
+    assert [r[0] for r in conn.execute("SELECT reason FROM engine_blocklist")] == [failures.SKIPPED]
+    assert conn.execute("SELECT COUNT(*) FROM engine_wanted_attempts").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("apart", [True, False], ids=["finished", "perhaps not finished"])
+def test_a_download_skipped_as_a_duplicate_whose_files_are_there_is_imported_or_held(
+    conn, lib, client, imports, make, apart
+):
+    gid = _grab(conn)
+    _at(conn, gid, "queued")
+    folder = _movie_folder(lib, client)
+    client.inter = "/downloads/intermediate" if apart else ""
+    client.finished = [_skipped_job()]
+    w = make()
+    w.poll()
+    w.poll()  # with the import under way, or the grab held, nothing more happens
+    assert [path for _, path in imports.calls] == ([str(folder)] if apart else [])
+    assert _state(conn, gid) == ("completed" if apart else "held")
+
+
 def test_a_send_an_earlier_process_left_is_not_fetched_again_while_its_folder_is_there(
     conn, lib, client, make
 ):

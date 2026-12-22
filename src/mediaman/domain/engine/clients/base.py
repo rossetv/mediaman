@@ -70,6 +70,8 @@ class DownloadJob:
     #: Not one of the job's articles could be downloaded. False too where it is not known.
     #: History only.
     nothing_downloaded: bool = False
+    #: The client turned the job away as one it has or had already. History only.
+    duplicate: bool = False
     #: How many of the job's articles were downloaded so far, and how many could not be.
     articles_got: int = 0
     articles_failed: int = 0
@@ -145,7 +147,8 @@ class DownloadClient(Protocol):
 
     def news_server_fails(self, since: float) -> bool:
         """Whether the client has failed to connect to a news server, or was refused by one,
-        since *since* (a time stamp), and may download. Raises DownloadClientError."""
+        since *since* (a time stamp), and is neither paused nor over its quota. Raises
+        DownloadClientError."""
         ...
 
     def test(self, category: str | None = None) -> None:

@@ -9,7 +9,8 @@ The download side is settled by the watcher as it reads the client, with the cal
 * a grab the old process left in ``sending`` is adopted when the client has its job, by its
   tracking id; when the client keeps lacking it, it is imported from its folder if that is
   on disk, and ``lost_send`` fails it as ours when nothing of it is there, so that it is
-  searched for again; it is never sent again (its NZB went with the old process);
+  searched for again; it is never sent again (its NZB went with the old process). A job of it
+  that shows up after that (``late``) is followed again, or removed once something replaced it;
 * a finished job is imported, and a failed one goes through engine.failures, as at any time;
 * a job the client reports as deleted by hand cancels its grab
   (engine.failures.job_deleted); one it merely lacks is held, as it may have left the
@@ -74,6 +75,15 @@ def lost_send(conn: sqlite3.Connection, grab_id: int, *, now: str) -> bool:
     as ours, with nothing blocklisted or counted, so what it was for is searched for again.
     False when it had moved on."""
     return state.fail_sending_grab(conn, grab_id, now, error=LOST_SEND, our_fault=True)
+
+
+def late(conn: sqlite3.Connection, *, since: str) -> list[sqlite3.Row]:
+    """The grabs failed by ``lost_send`` at or after *since*, whose job may still show up."""
+    return conn.execute(
+        "SELECT id, tracking_id, state, state_since FROM engine_grabs"
+        " WHERE state = 'failed' AND last_error = ? AND state_since >= ? ORDER BY id",
+        (LOST_SEND, since),
+    ).fetchall()
 
 
 def uncleaned(conn: sqlite3.Connection, history: Mapping[str, DownloadJob]) -> list[DownloadJob]:

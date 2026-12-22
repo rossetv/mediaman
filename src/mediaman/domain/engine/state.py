@@ -381,6 +381,33 @@ def hold_failed_grab(conn: sqlite3.Connection, grab_id: int, now: str, *, error:
         )
 
 
+def take_back_grab(conn: sqlite3.Connection, grab_id: int, now: str, *, client_job_id: str) -> bool:
+    """Follow again a failed grab whose job the client turned out to have. False, with nothing
+    written, when another grab holds or has since brought any of what it was for."""
+    with own_transaction(conn):
+        replaced = _one(
+            conn,
+            "SELECT 1 FROM engine_grab_items i JOIN engine_grab_items o"
+            " ON o.episode_id = i.episode_id OR o.movie_id = i.movie_id"
+            " JOIN engine_grabs g ON g.id = o.grab_id"
+            " WHERE i.grab_id = ? AND g.id != i.grab_id"
+            " AND (o.active = 1 OR g.id > i.grab_id AND g.state = 'imported')",
+            grab_id,
+        )
+        if replaced or not grab_units(conn, grab_id):
+            return False
+        moved = conn.execute(
+            "UPDATE engine_grabs SET state = 'queued', state_since = ?, updated_at = ?,"
+            " last_error = NULL, our_fault = 0, client_job_id = ?"
+            " WHERE id = ? AND state = 'failed'",
+            (now, now, client_job_id, grab_id),
+        ).rowcount
+        if moved:
+            conn.execute("UPDATE engine_grab_items SET active = 1 WHERE grab_id = ?", (grab_id,))
+            _grab_event(conn, "grabbed", grab_id, now)
+    return bool(moved)
+
+
 def fail_release(
     conn: sqlite3.Connection,
     grab_id: int,

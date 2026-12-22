@@ -10,11 +10,11 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from mediaman.domain.engine import news_server, state
-from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
+from mediaman.domain.engine.clients.base import DownloadClientError, DownloadJob, JobStatus
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide.search_state import claim_next, enqueue, waiting_units
 from mediaman.domain.engine.decide.types import Unit
-from mediaman.domain.engine.importing.watcher import STALL_SECONDS, TIDY_SECONDS, Watcher
+from mediaman.domain.engine.importing.watcher import MISSING, STALL_SECONDS, TIDY_SECONDS, Watcher
 from mediaman.domain.engine.library import store
 
 START = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
@@ -28,7 +28,8 @@ class _World:
         self.conn = conn
         self.now = START
         self.jobs: dict[str, DownloadJob] = {}
-        self.refuses = False
+        #: What the client's log says of its news server: None when it cannot be read.
+        self.refuses: bool | None = False
         self.log_reads: list[float] = []
         self.retried: list[Unit] = []
         self.restart()
@@ -57,6 +58,8 @@ class _World:
 
     def news_server_fails(self, since):
         self.log_reads.append(since)
+        if self.refuses is None:
+            raise DownloadClientError("no answer")
         return self.refuses
 
     # What a test does.
@@ -88,13 +91,16 @@ class _World:
         """*release* is sent and fails with not one of its articles there."""
         grab = self.send(title, release)
         self.poll(60)
+        self.fails(grab)
+        return grab
+
+    def fails(self, grab: int) -> None:
         ref = state.get_grab(self.conn, grab)["tracking_id"]
         self.jobs[ref] = replace(
             self.jobs[ref], status=JobStatus.FAILED, remaining_bytes=0, in_history=True,
             message="deleted HEALTH", nothing_downloaded=True, articles_failed=40,
         )  # fmt: skip
         self.poll(60)
-        return grab
 
     def gets_an_article(self) -> None:
         for got in (0, 1):
@@ -197,7 +203,9 @@ def test_a_give_up_the_account_brought_about_is_taken_back(world):
     assert _unit(world, first) in waiting_units(world.conn)
 
 
-def test_dead_uploads_of_one_title_are_each_blamed(world):
+@pytest.mark.parametrize("log", [False, None], ids=["names no fault", "cannot be read"])
+def test_dead_uploads_of_one_title_are_each_blamed_while_the_log(world, log):
+    world.refuses = log
     world.dies("Alpha", "One")
     world.dies("Alpha", "Two")
     assert not world.told()
@@ -221,6 +229,87 @@ def test_a_restart_forgets_neither_the_first_failure_nor_that_the_account_is_at_
     world.restart()
     world.dies("Gamma")
     assert world.failures() == 1 and not world.may_send()
+
+
+def test_one_title_alone_blames_the_account_once_the_log_names_a_server_that_fails(world):
+    world.refuses = True
+    world.dies("Alpha", "One")
+    assert world.log_reads == [] and not world.told()
+    for copy in ("Two", "Three"):
+        world.dies("Alpha", copy)
+    assert world.told() and world.failures() == 1 and len(world.log_reads) == 1
+    world.send("Gamma")
+    world.gets_an_article()
+    assert world.blocked() == set() and world.failures() == 0
+
+
+def test_dead_uploads_of_two_titles_days_apart_are_each_blamed(world):
+    world.dies("Alpha")
+    world.poll(3 * 86400)
+    world.dies("Beta")
+    assert not world.told() and world.may_send()
+    assert world.blocked() == {"Alpha.One", "Beta.One"} and world.failures() == 2
+
+
+@pytest.mark.parametrize("log", [False, True], ids=["names no fault", "names a fault"])
+def test_what_was_given_back_and_is_dead_again_is_blamed_unless_the_log(world, log):
+    world.refuses = log
+    world.dies("Alpha")
+    world.dies("Beta")
+    world.poll(news_server.GIVE_BACK_AFTER.total_seconds() + TIDY_SECONDS)
+    assert world.blocked() == set() and world.told()
+
+    world.dies("Alpha")
+    world.dies("Beta")
+
+    assert world.told() is log
+    assert world.failures() == (0 if log else 2)
+    assert world.blocked() == {"Alpha.One", "Beta.One"}
+
+
+def _held(world, title: str) -> int:
+    """A download the client stopped listing."""
+    grab = world.send(title)
+    now = world.now.isoformat()
+    state.set_grab_state(world.conn, grab, "downloading", now)
+    state.set_grab_state(world.conn, grab, "held", now, error=MISSING, our_fault=True)
+    return grab
+
+
+def test_a_held_download_that_comes_back_failed_while_the_account_is_at_fault_is_not_blamed(world):
+    world.dies("Alpha")
+    world.dies("Beta")
+    grab = _held(world, "Gamma")
+    world.fails(grab)
+    assert state.get_grab(world.conn, grab)["our_fault"] == 1 and world.failures() == 1
+
+
+def test_a_held_download_that_comes_back_finished_shows_the_account_is_well(world):
+    world.dies("Alpha")
+    world.dies("Beta")
+    ref = state.get_grab(world.conn, _held(world, "Gamma"))["tracking_id"]
+    world.jobs[ref] = replace(world.jobs[ref], status=JobStatus.COMPLETED, in_history=True)
+    world.poll(60)
+    assert not world.told()
+
+
+def test_a_clock_set_back_stops_neither_the_tries_nor_the_judging(world):
+    world.dies("Alpha")
+    world.dies("Beta")
+    world.now -= timedelta(days=30)
+    assert world.may_send()
+    world.poll(60)
+    assert world.blocked() == set()  # given back, as after hours with nothing tried
+
+    world.send("Gamma")
+    world.gets_an_article()
+    world.refuses = True
+    world.poll(1)
+    world.now -= timedelta(days=30)
+    world.poll(1)
+    assert not world.told()
+    world.poll(STALL_SECONDS)
+    assert world.told()
 
 
 def test_a_release_that_is_dead_again_with_the_account_well_is_blamed(world):

@@ -12,8 +12,9 @@ again every ``RESEND_INTERVAL_S`` by the resend thread, which ``start`` starts, 
 saved by then; one ``grab`` call keeps to the client it began with. At most
 ``WAITING_CAP`` grabs wait, and a grab past that is refused with ``WaitingFull`` before
 anything is written or fetched. One still waiting after ``WAITING_LIMIT`` is failed as ours,
-unless the client is known to have it. A grab cancelled while it is sent or waits is not sent
-again, and a send of it that landed is taken back out of the client.
+unless the client is known to have it, or nothing is sent for its news server's fault. A grab
+cancelled while it is sent or waits is not sent again, and a send of it that landed is taken
+back out of the client.
 
 The waiting grabs live in memory only: after a restart, a grab still in ``sending`` must be
 looked for by its tracking id in the client, and failed as ours when the client lacks it.
@@ -31,7 +32,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import NamedTuple, Protocol
 
-from mediaman.domain.engine import state
+from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.api import (
     EngineError,
     EngineUnavailable,
@@ -73,15 +74,17 @@ RESEND_INTERVAL_S = 30.0
 WAITING_CAP = 100
 #: A grab the client has not taken in this long is failed.
 WAITING_LIMIT = timedelta(hours=1)
-#: How long a release its indexer no longer has is blocklisted; it may be posted back.
+#: How long a release its indexer no longer has is blocklisted, as it may be posted back, and one
+#: NZBGet turned away as one it had before, which it forgets in time.
 GONE_FOR = timedelta(days=7)
 #: The blocklist's reason for one.
 GONE = "the release is gone"
 
 
 class WaitingFull(EngineUnavailable):
-    """Too many grabs wait for the download client: no other release can be taken now, so a
-    caller walking a list of picks stops instead of trying the next."""
+    """Too many grabs wait for the download client, or its news server gives nothing: no other
+    release can be taken now, so a caller walking a list of picks stops instead of trying the
+    next."""
 
 
 class HeldBack(GrabRefused):
@@ -132,13 +135,15 @@ class Grabber:
         client_id: int | None = None,
         on_sent: Callable[[], None] | None = None,
         send_to: Callable[[], SendTo] | None = None,
+        look_in: Callable[[], DownloadClient | None] | None = None,
         categories: Mapping[str, str] = DEFAULT_CATEGORIES,
     ) -> None:
         """*client_id* is the download client's row in ``engine_download_clients``, written
         on each grab so the grab can be looked for in that client later. *on_sent* is called
         after the client took a grab (to wake the watcher); its failure is logged and goes no
         further. With *send_to*, each grab and resend asks it where to go, so a changed
-        client is followed; it raises ``EngineUnavailable`` while nothing may be sent.
+        client is followed; it raises ``EngineUnavailable`` while nothing may be sent. *look_in*
+        gives the client saved now even then, to look for what was sent and take it back.
         Without it, *client* is used; *categories* names its category for each kind of
         library."""
         if send_to is None:
@@ -150,6 +155,7 @@ class Grabber:
                 return fixed
 
         self._send_to = send_to
+        self._look_in = look_in or (lambda: send_to().client)
         self._on_sent = on_sent
         self._indexers = indexers
         self._status = status
@@ -359,10 +365,13 @@ class Grabber:
         if row is None or row["state"] != "sending":
             self._forget(w)
             return
+        over = self._clock() - w.since >= WAITING_LIMIT
+        if over and self._kept_back():
+            return  # nor is the client read for it at each round, however long that lasts
         self._hand_over(conn, w)
         with self._lock:
             expirable = w.grab_id in self._waiting and w.grab_id not in self._in_client
-        if expirable and self._clock() - w.since >= WAITING_LIMIT:
+        if expirable and over:
             self._forget(w)
             self._fail(
                 conn, w.grab_id, "the download client did not take it in time", our_fault=True
@@ -387,6 +396,10 @@ class Grabber:
                 return False
             self._forget(w)
             return False
+        except WaitingFull as exc:
+            logger.debug("%s waits: %s", w.name, exc)
+            self._wait(conn, w)
+            return True
         except Exception as exc:
             logger.warning("%s waits for the download client: %s", w.name, type(exc).__name__)
             self._wait(conn, w)
@@ -414,10 +427,10 @@ class Grabber:
         """The client's job id for the grab: from a new add to *client*, or, for a resend
         (None), found in the client saved now or added to it."""
         if client is None:
-            client = self._send_to().client
-            job = self._find(w.tracking_id, client)
+            job = self._find(w.tracking_id, self._saved_client())
             if job is not None:
                 return job.client_id
+            client = self._send_to().client
         unanswered: Exception
         try:
             return client.add_nzb(w.nzb, w.name, w.category, w.priority, w.tracking_id)
@@ -432,11 +445,28 @@ class Grabber:
             raise unanswered
         return job.client_id
 
+    def _saved_client(self) -> DownloadClient:
+        client = self._look_in()
+        if client is None:
+            raise EngineUnavailable("no download client is set up")
+        return client
+
+    def _kept_back(self) -> bool:
+        """Whether nothing may be sent just now for a reason that passes by itself: then the
+        client is not why a grab waits, and it goes on waiting."""
+        try:
+            self._send_to()
+        except WaitingFull:
+            return True
+        except EngineUnavailable:
+            return False
+        return False
+
     def _withdraw(self, w: _Waiting, client: DownloadClient | None = None) -> None:
         """Take a cancelled grab's job out of the client, where a send may have put it, and
         forget the grab; while the client cannot tell, it waits for the next round."""
         try:
-            client = client or self._send_to().client
+            client = client or self._saved_client()
             job = self._find(w.tracking_id, client)
             if job is not None:
                 client.remove(job)
@@ -529,8 +559,8 @@ class Grabber:
         conn = self._connect()
         with state.own_transaction(conn):
             conn.execute(
-                "DELETE FROM engine_blocklist WHERE reason = ? AND created_at < ?",
-                (GONE, (self._clock() - GONE_FOR).isoformat()),
+                "DELETE FROM engine_blocklist WHERE reason IN (?, ?) AND created_at < ?",
+                (GONE, failures.SKIPPED, (self._clock() - GONE_FOR).isoformat()),
             )
 
     def _now(self) -> str:

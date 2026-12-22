@@ -323,6 +323,7 @@ _WRITES = {
     ),
     "fail_sending_grab": lambda c: state.fail_sending_grab(c, 1, NOW, error="x", our_fault=True),
     "fail_release": lambda c: state.fail_release(c, 1, NOW, error="x"),
+    "take_back_grab": lambda c: state.take_back_grab(c, 1, NOW, client_job_id="7"),
     "hold_failed_grab": lambda c: state.hold_failed_grab(c, 1, NOW, error="x"),
     "cancel_grab": lambda c: state.cancel_grab(c, 1, NOW, error="x"),
     "mark_retrying": lambda c: state.mark_retrying(c, 1),

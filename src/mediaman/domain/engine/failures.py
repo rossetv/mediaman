@@ -50,6 +50,8 @@ DELETED_BY_HAND = "the download was deleted in the download client"
 NO_VIDEO = "the download holds no video to import"
 #: Why a grab whose files are no video failed.
 NOT_A_VIDEO = "the download holds no readable video"
+#: Why a grab failed that NZBGet turned away as one it has or had already, with no files of it left.
+SKIPPED = "NZBGet skipped it as one it had before"
 #: Why a grab is held when nothing says whether its files are good.
 UNREAD_RUNTIME = "no file's runtime could be read"
 #: The reasons that say what was posted is bad, not that it could not be had: missing articles,
@@ -102,8 +104,9 @@ def release_failed(
 
 
 def set_aside(conn: sqlite3.Connection, grab_id: int, reason: str, *, now: str) -> bool:
-    """Fail the grab as ours and keep its release from being taken again until it is given back
-    (news_server), with nothing counted. False when the grab could not fail from where it is."""
+    """Fail the grab as ours and blocklist its release for a time, with nothing counted: one the
+    news server gave nothing of until it is given back (news_server), a ``SKIPPED`` one for as long
+    as one that is gone (grabber). False when the grab could not fail from where it is."""
     grab = state.get_grab(conn, grab_id)
     if grab is None:
         return False

@@ -357,7 +357,7 @@ class TestHistory:
     ):
         job = one_history(client, rpc, DeleteStatus=status)
         assert job.status is JobStatus.WARNING
-        assert job.our_fault
+        assert job.our_fault and job.duplicate
 
     def test_the_articles_a_job_got_and_failed_are_counted_in_the_queue_and_the_history(
         self, client, rpc
@@ -411,6 +411,15 @@ class TestNewsServerFails:
     def test_a_server_that_refuses_since_then_fails(self, client, rpc, kind, text):
         assert self.ask(client, rpc, kind, text)
         assert not self.ask(client, rpc, kind, text, time=999_999)
+
+    @pytest.mark.parametrize(
+        ("answer", "fails"), [("502 account ended", True), ("430 no such article", False)]
+    )
+    def test_what_a_server_answers_for_an_article_tells_a_refusal_from_a_missing_one(
+        self, client, rpc, answer, fails
+    ):
+        text = f"Article a.rar @ News (news.example) failed, could not fetch article: {answer}"
+        assert self.ask(client, rpc, "DETAIL", text) is fails
 
     def test_another_error_is_not_the_news_servers(self, client, rpc):
         assert not self.ask(client, rpc, "ERROR", "Could not create file /dl/x: No space left")

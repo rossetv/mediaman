@@ -245,6 +245,7 @@ class Runtime:
                 connect=self._connect,
                 clock=self._clock,
                 send_to=saved.send_to,
+                look_in=client_for,
                 on_sent=watcher.wake,
             )
             resumed = workers.resume_all()

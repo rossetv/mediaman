@@ -307,6 +307,8 @@ class SearchRunner:
             return "unknown_title"
         except NoProfile:
             return "no_profile"
+        # What a person wants another copy of is replaced, whether or not the job still says so.
+        replacing |= chosen & ctx.standings.keys()
         aired = aired_ids(conn, unit, now)
         if unit.kind == "movie":
             if unit.title_id not in ctx.wanted:
@@ -436,7 +438,11 @@ class SearchRunner:
                     return "grabbed" if grabbed else "grab_evicted"
                 except WaitingFull as exc:
                     logger.warning("grabbing %s: %s", pick.name, exc)
-                    return "grabbed" if grabbed else "client_busy"
+                    if not grabbed:
+                        return "client_busy"
+                    # Ending as this one could not, the search for the rest says what it waits for.
+                    self._queue_rest(ctx.unit, reason, requested_by, asked=asked)
+                    return "grabbed"
                 except EngineUnavailable as exc:
                     logger.warning("grabbing %s: %s", pick.name, exc)
                     unavailable = True
@@ -523,6 +529,17 @@ class SearchRunner:
                 )
         return job_id
 
+    def _queue_rest(
+        self, unit: Unit, reason: str, requested_by: int | None, *, asked: bool
+    ) -> None:
+        """Queue again, for the same reason, a search that could send only some of its picks."""
+        with self._asked_lock:
+            job_id = search_state.enqueue(
+                self._connect(), unit, reason, self._clock().isoformat(), requested_by=requested_by
+            )
+            if asked:
+                self._asked_jobs.add(job_id)
+
     def _retry(
         self,
         conn: sqlite3.Connection,
@@ -540,6 +557,7 @@ class SearchRunner:
             return "unknown_title"
         except NoProfile:
             return "no_profile"
+        replacing |= chosen & ctx.standings.keys()
         if replacing:
             # A replacement is never the release the files there came from.
             there = _file_sources(conn, unit)

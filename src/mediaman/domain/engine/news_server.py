@@ -1,18 +1,18 @@
 """Whether NZBGet's news server account is at fault rather than what is downloaded.
 
 An account that has lapsed or is refused shows in two ways. Either NZBGet cannot connect and its
-queue stands still, which the watcher sees and NZBGet's log confirms (``stalled``). Or the
-server answers and has no article to give, so that every download fails with none fetched: one
-such failure is a dead upload, and so are several of one title, but another title's, with no
-article got in between, is the account (``at_fault``).
+queue stands still, which the watcher sees and NZBGet's log confirms (``stalled``). Or every
+download fails with not one article fetched (``at_fault``). One such failure is a dead upload.
+Several soon after one another, with no article got in between, are the account when they are of
+different titles, or when NZBGet's log says that a server failed; else each is a dead upload.
 
 While it is at fault the admin is told (``problems``), next to nothing is sent (``may_send``)
 and no release is blamed. Each download that failed so is only set aside, on the blocklist, so
-that the next try takes another. All of them are given back, and the first one's failure is no
-longer counted, once an article gets through (``got_through``); what a search found and could
-not send meanwhile is searched for again then too. If that never comes because
-nothing is left to try, they are given back to be tried again (``try_again``). A release that
-fails so again after it was given back, with the account well, is a dead upload.
+that the next try takes another. All of them are given back, the failures counted before it was
+known are no longer counted, and what a search found and could not send is searched for again,
+once an article gets through (``got_through``). If that never comes because nothing is left to
+try, they are given back to be tried again (``try_again``). A release that fails so once more
+after that is a dead upload, unless the log says that a server failed.
 
 What is known is kept in the database: a restart in the middle neither blames a release nor
 sends more. Only the download watcher writes it.
@@ -23,7 +23,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 
 from mediaman.domain.engine import state
@@ -45,6 +45,8 @@ SET_ASIDE = "NZBGet got nothing from its news server"
 #: How long after the last download sent one more is tried, and how long with one still there.
 TRY_EVERY = timedelta(hours=1)
 TRY_BESIDE = timedelta(days=1)
+#: How soon after one another downloads must fail so to have one cause.
+TOGETHER = timedelta(hours=6)
 #: How long nothing may have been tried before what was set aside is tried again.
 GIVE_BACK_AFTER = timedelta(hours=6)
 
@@ -56,21 +58,37 @@ NOT_SENT = "client_busy"
 _KEY = "news_server"
 
 
-def at_fault(conn: sqlite3.Connection, grab_id: int, *, now: str) -> bool:
+def at_fault(
+    conn: sqlite3.Connection,
+    grab_id: int,
+    *,
+    now: str,
+    server_fails: Callable[[str], bool | None],
+) -> bool:
     """Take note that the grab's download failed with not one article fetched, and tell whether
-    the account is why."""
+    the account is why. *server_fails* says whether NZBGet's log has a server failing since a
+    time, None when that cannot be told; it is asked only where that decides."""
     grab = state.get_grab(conn, grab_id)
     if grab is None:
         return False
     down, dead = _read(conn)
-    if down is None and _given_back(conn, grab):
-        return False
+    if grab_id not in dead and _given_back(conn, grab):
+        if down is None:
+            return False
+        if server_fails(grab["created_at"]) is False:
+            if not dead:
+                # Nothing speaks against the account any more.
+                _recovered(conn, dead, now)
+            return False
+    if down is None and not _lately(conn, dead, now, TOGETHER):
+        dead = []
     if grab_id not in dead:
         dead.append(grab_id)
-    others = [state.get_grab(conn, other) for other in dead]
-    if down is None and any(o is not None and _title(o) != _title(grab) for o in others):
-        down = now
-        logger.warning("NZBGet gets no article of any download from its news server")
+    if down is None and len(dead) > 1:
+        run = [g for g in (state.get_grab(conn, other) for other in dead) if g is not None]
+        if any(_title(g) != _title(grab) for g in run) or server_fails(run[0]["created_at"]):
+            down = now
+            logger.warning("NZBGet gets no article of any download from its news server")
     _write(conn, down, dead)
     return down is not None
 
@@ -91,25 +109,13 @@ def got_through(conn: sqlite3.Connection, *, now: str) -> None:
             _write(conn, None, [])
         return
     logger.info("NZBGet downloads from its news server again")
-    unsent = conn.execute(
-        "SELECT DISTINCT kind, title_id, season_number, reason FROM engine_search_jobs"
-        " WHERE outcome = ? AND finished_at >= ?",
-        (NOT_SENT, down),
-    ).fetchall()
-    _give_back(conn, None, dead, now)
-    for job in unsent:
-        unit = Unit(job["kind"], job["title_id"], job["season_number"])
-        enqueue(conn, unit, job["reason"], now)
+    _recovered(conn, dead, now)
 
 
 def try_again(conn: sqlite3.Connection, *, now: str) -> None:
     """Give back what was set aside once nothing has been tried for ``GIVE_BACK_AFTER``."""
     down, dead = _read(conn)
-    if down is None or not dead:
-        return
-    last = parse_iso_utc(max((g["state_since"] for g in _failed(conn, dead)), default=None))
-    at = parse_iso_utc(now)
-    if last is None or at is None or at - last >= GIVE_BACK_AFTER:
+    if down is not None and dead and not _lately(conn, dead, now, GIVE_BACK_AFTER):
         _give_back(conn, down, dead, now)
 
 
@@ -118,9 +124,11 @@ def may_send(conn: sqlite3.Connection, now: datetime) -> bool:
     then to see whether it is again."""
     if _read(conn)[0] is None:
         return True
+    # A time still to come was written before the clock was set back.
     last, under_way = conn.execute(
         "SELECT MAX(state_since), MAX(state IN ('queued', 'downloading')) FROM engine_grabs"
-        " WHERE client_job_id IS NOT NULL"
+        " WHERE client_job_id IS NOT NULL AND state_since <= ?",
+        (now.isoformat(),),
     ).fetchone()
     at = parse_iso_utc(last)
     return at is None or now - at >= (TRY_BESIDE if under_way else TRY_EVERY)
@@ -129,6 +137,29 @@ def may_send(conn: sqlite3.Connection, now: datetime) -> bool:
 def problems(conn: sqlite3.Connection) -> tuple[str, ...]:
     """The account's fault in plain words for the admin, as health reports."""
     return () if _read(conn)[0] is None else (PROBLEM,)
+
+
+def _recovered(conn: sqlite3.Connection, dead: Sequence[int], now: str) -> None:
+    """The account is at fault no more: give back what was set aside, and search again for each
+    season or film whose last search found something and could not send it."""
+    unsent = conn.execute(
+        "SELECT kind, title_id, season_number, reason FROM engine_search_jobs"
+        " WHERE outcome = ? AND id IN (SELECT MAX(id) FROM engine_search_jobs"
+        " GROUP BY kind, title_id, season_number)",
+        (NOT_SENT,),
+    ).fetchall()
+    _give_back(conn, None, dead, now)
+    for job in unsent:
+        unit = Unit(job["kind"], job["title_id"], job["season_number"])
+        enqueue(conn, unit, job["reason"], now)
+
+
+def _lately(conn: sqlite3.Connection, dead: Sequence[int], now: str, within: timedelta) -> bool:
+    """Whether the last of the grabs *dead* failed less than *within* ago (or ahead, by a clock
+    set back since)."""
+    last = parse_iso_utc(max((g["state_since"] for g in _failed(conn, dead)), default=None))
+    at = parse_iso_utc(now)
+    return last is not None and at is not None and abs(at - last) < within
 
 
 def _title(grab: sqlite3.Row) -> tuple[str, int]:

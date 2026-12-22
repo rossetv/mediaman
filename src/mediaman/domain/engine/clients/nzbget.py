@@ -78,6 +78,9 @@ _DELETE_DUPLICATE = ("DUPE", "COPY", "GOOD")
 _SERVER_FAILS = {
     "ERROR": re.compile(r"Authorization .*failed|Connection to .* failed|requested authorization"),
     "WARNING": re.compile(r"Blocking .* for \d+ sec"),
+    # What a server answers when asked for an article, where NZBGet is set to list its details:
+    # a login, an account or too many connections refused, not an article it lacks (41x to 43x).
+    "DETAIL": re.compile(r"failed, could not (?:fetch article|join group): (?:400|48\d|499|50\d)"),
 }
 #: How many of the log's latest entries are read. A server that fails is tried again every few
 #: seconds and says so each time.
@@ -298,6 +301,7 @@ class NzbgetClient:
                     output_path=str(h.get("FinalDir") or h.get("DestDir") or "") or None,
                     message=message,
                     our_fault=our_fault,
+                    duplicate=status is JobStatus.WARNING and delete_status in _DELETE_DUPLICATE,
                     unpacked=h.get("UnpackStatus") == "SUCCESS",
                     nothing_downloaded=h.get("SuccessArticles") == 0,
                     articles_got=_count(h.get("SuccessArticles")),
