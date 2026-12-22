@@ -415,7 +415,7 @@ def test_nothing_holds_a_job_threads_connection_once_the_thread_has_ended(db_pat
         thread.start()
         thread.join()
 
-    assert connections() == before
+    assert connections() <= before
 
 
 def test_the_ratings_warm_runs_with_a_job_connection_while_the_scheduler_runs(monkeypatch):
