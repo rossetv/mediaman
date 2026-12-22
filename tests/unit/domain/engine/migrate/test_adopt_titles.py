@@ -936,6 +936,22 @@ def test_an_engine_series_of_another_tmdb_id_sharing_the_tvdb_id_is_not_merged(c
     assert conn.execute("SELECT COUNT(*) FROM engine_series").fetchone()[0] == 2
 
 
+def test_a_series_sonarr_holds_no_tmdb_id_for_is_matched_to_the_engines_by_tvdb_id(conn, roots):
+    root = conn.execute("SELECT id FROM engine_root_folders WHERE kind = 'anime'").fetchone()[0]
+    series = store.add_series(
+        conn, tmdb_id=80555, title="Harbour Lights", now=NOW, tvdb_id=70001,
+        root_folder_id=root, path="Harbour Lights (2019)",
+    )  # fmt: skip
+    conn.commit()
+    data = _data(series=[_series(tmdbId=None)])
+
+    report = FakeReport()
+    _adopt(conn, data, report, NOW, tmdb_ids=find_tmdb_ids(conn, data, FakeTmdb(80555)))
+
+    assert _besides_profiles(report) == []
+    assert id_map.engine_id(conn, "sonarr", "series", 11) == series
+
+
 @pytest.mark.parametrize(
     ("data", "left_out"),
     [
