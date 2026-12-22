@@ -86,6 +86,25 @@ def test_a_note_an_earlier_version_left_of_a_whole_disk_is_passed_over(conn):
     assert left.fetchone()[0] == 0
 
 
+def test_what_a_stopped_download_has_is_waited_for_until_the_client_has_removed_it(
+    conn, monkeypatch
+):
+    monkeypatch.setattr(removed, "now_utc", lambda: NOW)
+    for name in ("a", "b"):
+        removed.note_removal(conn, f"/media/films/{name}", 5, held_for=name)
+    later = NOW + timedelta(days=3)
+    removed.forget_old(conn, later)
+    removed.follow_stopped(conn, lambda ref: "not yet")
+    assert [one.is_recent(later) for one in removed.removals(conn)] == [True, True]
+
+    monkeypatch.setattr(removed, "now_utc", lambda: later)
+    removed.follow_stopped(conn, lambda ref: "gone" if ref == "a" else "refused")
+
+    [left] = removed.removals(conn)
+    assert left.path == "/media/films/a"
+    assert left.is_recent(later) and not left.is_recent(later + removed.COMES_WITHIN)
+
+
 def test_every_delete_of_library_files_tells_of_them():
     """One that forgot to would have titles evicted for space that is on its way."""
     untold = []

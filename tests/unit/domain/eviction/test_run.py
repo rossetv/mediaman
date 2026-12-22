@@ -106,7 +106,7 @@ def _incoming(monkeypatch, disk_key=None, *landings: Landing, cannot=()):
         for n, landing in enumerate(landings)
     )
     report = IncomingReport({disk_key: Incoming(named)} if named else {}, tuple(cannot))
-    monkeypatch.setattr(run, "foresee_engine", lambda by_root, disks, uses, wishes: report)
+    monkeypatch.setattr(run, "foresee_engine", lambda *_: report)
 
 
 def _movie(

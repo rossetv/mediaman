@@ -476,6 +476,16 @@ def _engine_item(row: DeletionRow) -> EngineItem:
     )
 
 
+class _Removal(NamedTuple):
+    """What the engine says of a removal, the files looked at, the paths of them and of other
+    titles that are kept, and those that go."""
+
+    found: EngineRemoval
+    entries: list[dict[str, Any]]
+    protected: set[str]
+    goes: set[str]
+
+
 def read_engine_removal(engine: Engine, items: Iterable[EngineItem]) -> EngineRemoval:
     """What the engine holds of *items*, read before any file goes.
 
@@ -1066,30 +1076,37 @@ class DeletionExecutor:
         self._playing = None
         self._evicting = frozenset()
 
-    def would_stay(self, action_id: int) -> bool:
-        """Whether a pass would not carry out the deletion *action_id* now, by what was taken up.
-        Asks all that ``_delete_one`` does before it removes a file, and changes nothing."""
+    def would_remove(self, action_id: int) -> tuple[DeletionRow, set[str]] | None:
+        """The deletion *action_id* and the files a pass would remove for it now, by what was
+        taken up; None where it would hold it back. With ``disk_lets_go`` it asks all that
+        ``_delete_one`` does before it removes a file, and changes nothing. It reads no disk."""
         try:
             self._engine = current.engine()
         except EngineUnavailable:
-            return True
+            return None
         row, now_iso = fetch_deletion(self._conn, action_id), now_utc().isoformat()
-        if row is None or not row.library_selected:
-            return True
-        roots = self._allowed_roots()
         if (
-            is_kept_deletion(self._conn, row.id, now_iso)
+            row is None
+            or not row.library_selected
+            or is_kept_deletion(self._conn, row.id, now_iso)
             or self._obstacle(row, now_iso)
             or self._held_with(row, now_iso)
-            or _unavailable_for(row, roots) is not None
-            or _new_copy(row)
         ):
-            return True
+            return None
         try:
-            self._plan_removal([row], roots)
+            return row, self._plan_removal([row]).goes
         except _MayNotGo:
-            return True
-        return False
+            return None
+
+    def disk_lets_go(self, row: DeletionRow, goes: Iterable[str]) -> bool:
+        """Whether the disk holds nothing against removing the files *goes* of *row*. For after
+        any open transaction: a disk that hangs would hold up every write."""
+        roots = self._allowed_roots()
+        return (
+            _unavailable_for(row, roots) is None
+            and not _new_copy(row)
+            and all(why_not_deletable(path, roots) is None for path in goes)
+        )
 
     def _obstacle(self, row: DeletionRow, now_iso: str) -> _Obstacle | None:
         """What *row* itself has against its removal now, None when nothing."""
@@ -1623,11 +1640,14 @@ class DeletionExecutor:
         """
         engine = self._engine
         try:
-            plan = self._plan_removal(closing, allowed_roots)
+            plan = self._plan_removal(closing)
+            for path in sorted(plan.goes):
+                if (refusal := why_not_deletable(path, allowed_roots)) is not None:
+                    raise _MayNotGo(refusal)
         except _MayNotGo as why:
             (self._wait_for_engine if why.waits else self._refuse)(row, closing, str(why))
             return None
-        found, entries, protected = plan
+        found, entries, protected, _ = plan
         plex = {_norm(path) for done in closing for path in tracked_paths(done) or []}
         staying = {_norm(path) for path in protected}
         result = _delete_files_on_disk(
@@ -1691,11 +1711,9 @@ class DeletionExecutor:
             result = replace(result, failed=[*result.failed, (first, held[0])])
         return result
 
-    def _plan_removal(
-        self, closing: Sequence[DeletionRow], allowed_roots: list[str]
-    ) -> tuple[EngineRemoval, list[dict[str, Any]], set[str]]:
-        """What the engine says of the removal of *closing*, the files to remove, and the paths to
-        keep. Raises ``_MayNotGo`` when it must wait or is refused; changes nothing."""
+    def _plan_removal(self, closing: Sequence[DeletionRow]) -> _Removal:
+        """What the removal of *closing* takes and leaves. Raises ``_MayNotGo`` when it must wait
+        or is refused; changes nothing, and reads no disk."""
         if any(done.media_type != "movie" and done.season_number is None for done in closing):
             raise _MayNotGo("its season number is not known", waits=True)
         try:
@@ -1725,14 +1743,11 @@ class DeletionExecutor:
             own = {_norm(path) for path in tracked_paths(done) or []}
             if own and own <= staying:
                 raise _MayNotGo(_ALL_SHARED if own <= found.shared else _USED_ELSEWHERE)
-        for path in sorted((plex | set(extra)) - staying):
-            if (refusal := why_not_deletable(path, allowed_roots)) is not None:
-                raise _MayNotGo(refusal)
         entries = [
             *(entry for done in closing for entry in done.tracked_files or []),
             *({"path": f.path, "size": f.size_bytes} for f in extra.values()),
         ]
-        return found, entries, protected
+        return _Removal(found, entries, protected, (plex | set(extra)) - staying)
 
     def _forget_booked(self, rows: Sequence[DeletionRow]) -> None:
         """Have the engine forget the titles of *rows*, booked as deleted with no removal of

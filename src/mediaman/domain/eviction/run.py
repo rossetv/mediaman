@@ -4,9 +4,11 @@ What a disk is short of is reckoned, never read off how its free space moves:
 
     what must stay free there + what downloads have still to write there
     - what is free now - the bytes of the files deleted there in the last ten minutes
+    - what a stopped download has there, until the download client has removed it
 
 Whoever deleted them (see ``removed``), their space may be late, so a title may go ten minutes
-later than it could, and none goes for space already on its way. While the disk is short, titles
+later than it could, and none goes for space already on its way. Of a title only the files that
+will go are counted, not one another title tracks too. While the disk is short, titles
 leave it whole, in line order, each through the guarded removal the deletion pass uses.
 
 Room for a download, or for a release that is fetched only once there is room for it, is made
@@ -54,6 +56,7 @@ from mediaman.domain.eviction.incoming import (
     Incoming,
     IncomingReport,
     Landing,
+    There,
     foresee_engine,
 )
 from mediaman.domain.eviction.line import (
@@ -70,6 +73,7 @@ from mediaman.domain.eviction.removed import (
     Space,
     Watch,
     begin_watch,
+    follow_stopped,
     forget_old,
     note_removal,
     read_watch,
@@ -123,6 +127,9 @@ _last_in_full: datetime | None = None
 #: The downloads and releases the last full pass could make no room for, and the notices it left:
 #: until either changes they need no full pass, which would search for copies of titles again.
 _turned_down: tuple[frozenset[str], list[tuple[object, ...]]] | None = None
+#: What each download had on each disk when last measured: once it is stopped, or while the client
+#: is down, nothing else tells what comes back.
+_there: There = {}
 # One for the process: a disk that hangs keeps one thread, and is waited for once.
 _free_reads: DiskReads[int] = DiskReads(16, keeps=False)
 
@@ -141,22 +148,28 @@ class _Look:
     incoming: Incoming
     #: The bytes of files deleted there lately, whose space may be on its way.
     coming: int = 0
+    #: The bytes there of stopped downloads, which the download client has yet to remove.
+    stopped: int = 0
 
     def by(self, watch: Watch) -> Watch:
         """*watch* once the disk is found like this."""
         stay = [one for one in self.incoming.landings if not (one.passing or one.wish)]
         return watch.seen(
-            self.free + self.incoming.leaving,
+            self.free + self.incoming.leaving + self.stopped,
             {one.download_id: one.bytes for one in stay},
             {one.download_id: one.written for one in stay},
         )
 
     def without(self, gone: Landing) -> _Look:
-        """The disk were the download *gone* stopped and what is there of it deleted."""
-        landings = tuple(one for one in self.incoming.landings if one.id != gone.id)
-        written = 0 if gone.passing else gone.written
-        incoming = replace(self.incoming, landings=landings)
-        return replace(self, incoming=incoming, coming=self.coming + written)
+        """The disk were the download *gone* stopped, what is there of it still to be removed."""
+        held = sum(self.incoming.there.get(gone.download_id, ()))
+        incoming = self.incoming.without(gone.download_id)
+        return replace(self, incoming=incoming, stopped=self.stopped + held)
+
+    @property
+    def as_it_is(self) -> _Look:
+        """The disk by what is free there now alone."""
+        return replace(self, coming=0, stopped=0)
 
     def short(self, keep_free: int, landings: Iterable[Landing]) -> int:
         """The bytes the disk lacks for its keep-free amount and *landings*, 0 when it has them.
@@ -166,7 +179,7 @@ class _Look:
         is written after those before it, which by then have given back what is theirs to give.
         """
         landings = list(landings)
-        free, leaving = self.free + self.coming, self.incoming.leaving
+        free, leaving = self.free + self.coming + self.stopped, self.incoming.leaving
         old = [*self.incoming.replaces, *(file for one in landings for file in one.replaces)]
         # By path, so that none counts twice.
         gives = sum({file.path: file.bytes for file in old}.values())
@@ -447,12 +460,13 @@ class _Pass:
         """The time now, ``now`` being when the pass began."""
         return self.now + timedelta(seconds=time.monotonic() - self.started)
 
-    def coming(self, disk: LibraryDisk) -> int:
-        """The bytes of the files that went lately whose space may be on its way to *disk*; those
-        of one whose disk cannot be told may be on their way to any."""
+    def coming(self, disk: LibraryDisk) -> tuple[int, int]:
+        """The bytes of the files that went lately whose space may be on its way to *disk*, those
+        of one whose disk cannot be told being maybe on their way to any; and the bytes there of
+        stopped downloads."""
         now, disks = self.time(), list(self.disks)
-        return sum(
-            one.bytes
+        found = [
+            one
             for one in removals(self.conn)
             if one.is_recent(now)
             and one.path not in self.own
@@ -461,7 +475,9 @@ class _Pass:
                 # One a crash or a failure left in place frees nothing.
                 or (on == disk and not os.path.lexists(one.path))
             )
-        )
+        ]
+        stopped = sum(one.bytes for one in found if one.held_for)
+        return sum(one.bytes for one in found) - stopped, stopped
 
     def look(self, disk: LibraryDisk) -> _Look | None:
         """What is free on *disk* now, and what the downloads still do to it; None when it
@@ -477,7 +493,7 @@ class _Pass:
             leaving=max(before.leaving, now.leaving),
             replaces=(*before.replaces, *now.replaces),
         )
-        return _Look(free, both, self.coming(disk))
+        return _Look(free, both, *self.coming(disk))
 
     def late_space(self, disk: LibraryDisk, look: _Look) -> tuple[Space, str]:
         """How it stands with the space of what was evicted from *disk* and was not there at once,
@@ -485,15 +501,17 @@ class _Pass:
         watch = read_watch(self.conn, disk.disk_key)
         if watch is None:
             return "back", ""
+        if watch.going:
+            watch = watch.after_a_crash(removals(self.conn))
+            if not watch.gone:
+                save_watch(self.conn, disk.disk_key, None)
+                return "back", ""
         watch, said = look.by(watch).judged(self.time())
         save_watch(self.conn, disk.disk_key, None if said == "back" else watch)
         return said, watch.title
 
     def _incoming(self, disk: LibraryDisk) -> Incoming:
-        engine = self.engine
-        report = foresee_engine(
-            engine.landing_by_disk(), self.disks, engine.still_to_write(), engine.wishes()
-        )
+        report = _foresee(self.conn, self.engine, self.disks)
         return report.by_disk.get(disk.disk_key, Incoming()).counting(self._goes)
 
     def _goes(self, old: OldFile) -> bool:
@@ -546,22 +564,24 @@ class _Pass:
         executor = DeletionExecutor(conn=self.conn, roots=self.roots)
         return executor.execute(only=only, **guards._asdict())
 
-    def would_stay(self, candidates: Iterable[Candidate]) -> set[str]:
-        """The ids of those the deletion pass would hold back now, such as one kept since."""
+    def would_go(self, candidates: Iterable[Candidate]) -> dict[str, set[str]]:
+        """The files the deletion pass would remove now of each of *candidates*, by its id; one
+        it would hold back, such as one kept since, is left out."""
         conn, guards = self.conn, self.guards
+        found: dict[str, set[str]] = {}
         if guards is None:
-            return {candidate.media_item_id for candidate in candidates}
+            return found
         executor = DeletionExecutor(conn=conn, roots=self.roots)
         executor.take_up(**guards._asdict())
         conn.commit()
-        stay = set()
         for candidate in candidates:
             # Lined up only to be asked about, and by itself, as it would go.
             action_id = schedule_eviction(conn, candidate.media_item_id, "", now_iso())
-            if executor.would_stay(action_id):
-                stay.add(candidate.media_item_id)
+            would = executor.would_remove(action_id)
             conn.rollback()
-        return stay
+            if would is not None and executor.disk_lets_go(*would):
+                found[candidate.media_item_id] = would[1]
+        return found
 
     def all_held(self, disk: LibraryDisk) -> bool:
         """Whether the deletion pass would hold every title of *disk*: Plex's libraries cannot be
@@ -766,13 +786,15 @@ class _Room:
         playing = self.run.playing()
         if not playing.readable:
             return None
-        held = self.run.would_stay(chosen)
+        goes = self.run.would_go(chosen)
         all_go = True
         for candidate in chosen:
-            frees = frees_now(self.disk.disk_key, candidate.paths)
+            going = goes.get(candidate.media_item_id, ())
+            # One another title tracks stays, and frees nothing.
+            paths = [path for path in candidate.paths if os.path.normpath(path) in going]
+            frees = frees_now(self.disk.disk_key, paths)
             if (
                 not frees
-                or candidate.media_item_id in held
                 or _plays(playing, candidate.media_item_id, candidate.show_rating_key)
                 or is_replacing(self.run.conn, candidate.media_item_id)
             ):
@@ -791,7 +813,7 @@ def _plan(
     """The keep-free amount plus each download that titles can cover whole within today's limit;
     any other costs no title. With it, the bytes that would go for the first the limit holds."""
     plan = _Plan(disk.disk_key, run.cfg.keep_free_gb * GB)
-    over, here = 0, replace(look, coming=0)
+    over, here = 0, look.as_it_is
     for landing in look.incoming.landings:
         if landing.passing and plan.short_for(landing, here) == plan.short(here):
             continue  # the disk has room for it as it is
@@ -808,6 +830,30 @@ def _plan(
     return plan, over
 
 
+def _await_removal(conn: sqlite3.Connection, ref: str) -> None:
+    """Count what the stopped download *ref* has on each disk as on its way, until the download
+    client has removed it."""
+    for key, held in _there.pop(ref, {}).items():
+        if any(held):
+            note_removal(conn, os.path.join(key, f".stopped-{ref}"), sum(held), held_for=ref)
+
+
+def _foresee(
+    conn: sqlite3.Connection, engine: Engine, disks: Sequence[LibraryDisk]
+) -> IncomingReport:
+    """What the downloads still do to each disk; and what those that were stopped, by whoever it
+    was, have there is counted as on its way from now on."""
+    landing, uses = engine.landing_by_disk(), engine.still_to_write()
+    report = foresee_engine(landing, disks, uses, engine.wishes(), _there)
+    follow_stopped(conn, engine.taken_out)
+    for ref in _there.keys() - uses.keys():
+        if engine.taken_out(ref) == "not yet":
+            _await_removal(conn, ref)
+        _there.pop(ref, None)
+    _there.update(report.there())
+    return report
+
+
 def _take_back(run: _Pass, disk: LibraryDisk, look: _Look) -> _Look:
     """Stop better copies nobody asked for, as few as it takes, before a title goes for want of
     the room they hold; the disk as it then is."""
@@ -816,25 +862,23 @@ def _take_back(run: _Pass, disk: LibraryDisk, look: _Look) -> _Look:
     def short(one: _Look) -> int:
         return one.short(keep_free, one.incoming.landings)
 
-    past: set[tuple[str, bool]] = set()
+    past: set[str] = set()
     while need := short(look):
         may = [
             (short(look.without(one)), one.written, one)
             for one in look.incoming.landings
-            if one.yields and one.id not in past
+            if one.yields and one.download_id not in past
         ]
         # Of those that are enough alone, the one with the least downloaded for nothing; else the
         # one that helps most.
         left, _, one = min(may, key=lambda each: each[:2], default=(need, 0, None))
         if one is None or left >= need:
             break
-        past.add(one.id)
+        past.add(one.download_id)
+        # Before it is stopped, for a crash; a note of one that goes on after all runs out.
+        _await_removal(run.conn, one.download_id)
         if run.engine.take_back(one.download_id):
             logger.info("eviction: the better copy of %s gives up its room", one.title)
-            if not one.passing and one.written:
-                # The client deletes what is there of it, which is waited for as any file is.
-                stopped = os.path.join(disk.disk_key, f".stopped-{one.download_id}")
-                note_removal(run.conn, stopped, one.written)
             look = look.without(one)
     return look
 
@@ -927,7 +971,7 @@ def _make_room(
         watch = now.by(earlier or begin_watch())
         watch = watch._replace(back=watch.back if earlier else 0, title=_named(candidate))
         # Kept before it goes, for a crash.
-        save_watch(conn, key, watch._replace(gone=watch.gone + room.size(candidate)))
+        save_watch(conn, key, watch._replace(going=candidate.paths))
         last_audit = conn.execute("SELECT COALESCE(MAX(id), 0) FROM audit_log").fetchone()[0]
         freed = run.evict(candidate, plan.detail)
         room.stay(candidate) if freed is None else room.done.add(candidate.media_item_id)
@@ -986,7 +1030,7 @@ def _tell(
         kind = "waiting" if plan.waiting else "limit"
         named = (plan.waiting or plan.held)[0]
         detail, need = f"for:{named.title}", plan.short_for(named, look)
-    elif need := plan.short(replace(look, coming=0)):
+    elif need := plan.short(look.as_it_is):
         kind = "making_room"
     else:
         _clear_notice(conn, key)
@@ -1195,7 +1239,7 @@ def _one_pass(
             *(QueueItem(one.ref, one.key, one.title, QueueStatus.QUEUED) for one, _ in wishes),
         ]
         # After the disks' free space, which library_disks has read.
-        report = foresee_engine(engine.landing_by_disk(), disks, engine.still_to_write(), wishes)
+        report = _foresee(conn, engine, disks)
     except EngineUnavailable as exc:
         logger.info("eviction: evicting nothing: %s", exc)
         return

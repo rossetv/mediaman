@@ -45,6 +45,7 @@ from mediaman.domain.eviction.config import EvictionConfig
 from mediaman.domain.eviction.copies import CopyResult
 from mediaman.domain.eviction.disks import NO_ANSWER, LibraryDisk
 from mediaman.domain.eviction.playing import PlayingNow
+from mediaman.domain.library.scanner import deletions
 from mediaman.domain.library.scanner.repository.scheduled_actions import schedule_eviction
 from mediaman.platform.storage import disk_reads
 from mediaman.platform.storage.deletion import delete_tracked_files
@@ -86,6 +87,12 @@ class _Engine(FakeEngine):
 
     def take_back(self, ref):
         return allowance.take_back(self.world.conn, ref, self.world.now)
+
+    def taken_out(self, ref):
+        cancelled = self.world.conn.execute(
+            "SELECT 1 FROM engine_grabs WHERE tracking_id = ? AND state = 'cancelled'", (ref,)
+        ).fetchone()
+        return self.world.taken_out.get(ref, "not yet") if cancelled else "gone"
 
     def wishes(self):
         return wishes.claims(self.world.conn, self.world.now)
@@ -149,6 +156,8 @@ class World:
         self.plex = {"1": "movie", "2": "movie"}
         self.now = NOW
         self.downloads: dict[str, int] = {}
+        #: What became of the client's job of each cancelled download, where that is known.
+        self.taken_out: dict[str, str] = {}
 
     def disk_of(self, path) -> Path:
         path = str(path)
@@ -359,6 +368,16 @@ class World:
         ).fetchone()
 
 
+def tracks(conn, media_id: str, *files: Path) -> None:
+    """Plex lists *files* for the title."""
+    held = [{"path": str(path), "size": path.stat().st_size} for path in files]
+    conn.execute(
+        "UPDATE media_items SET tracked_files = ?, file_size_bytes = ? WHERE id = ?",
+        (json.dumps(held), sum(one["size"] for one in held), media_id),
+    )
+    conn.commit()
+
+
 def keep_forever(conn, media_id: str) -> None:
     conn.execute(
         "INSERT INTO scheduled_actions (media_item_id, action, scheduled_at, token_used)"
@@ -391,6 +410,7 @@ def world(conn, tmp_path, monkeypatch):
     monkeypatch.setattr(current, "_published", [found.engine])
     monkeypatch.setattr(run, "_last_in_full", None)
     monkeypatch.setattr(run, "_turned_down", None)
+    monkeypatch.setattr(run, "_there", {})
     monkeypatch.setattr(removed, "now_utc", lambda: found.now)
     monkeypatch.setattr(run, "GB", UNIT)
     monkeypatch.setattr(allowance, "GB", UNIT)
@@ -1552,6 +1572,169 @@ def test_no_title_goes_while_a_better_copy_nobody_asked_for_can_give_up_its_room
     assert allowance._rooms(world.conn).for_title(Unit("movie", film)) < 8 * UNIT
 
 
+def _stopped(world, *, archives: Path | None = None, library: Path | None = None) -> Path:
+    """A better copy of 8, of which 5 are there, in *archives* or as a film; its file."""
+    for _ in range(14):
+        world.title()
+    if archives:
+        archives.mkdir(exist_ok=True)
+        world.client.inter = str(archives)
+    number = world.download("Better", 8, got=5, library=library)
+    world.has_file("Better", 1)
+    world.conn.execute("UPDATE engine_grabs SET origin = 'upgrade', asked = 0")
+    world.conn.commit()
+    name = "Better.1080p-GRP"
+    file = (
+        archives / f"{name}.#{number}" / "film.rar" if archives else world.inside / name / "a.mkv"
+    )
+    write(file, 5)
+    return file
+
+
+@pytest.mark.parametrize(
+    ("kind", "wanted"), [("archives", 6), ("a film", 9), ("archives of one for another disk", 6)]
+)
+def test_all_a_stopped_better_copy_has_on_a_disk_is_waited_for_until_the_client_removed_it(
+    world, search, kind, wanted
+):
+    world.set_free(1000, world.second)
+    elsewhere = world.second if "another" in kind else None
+    archives = world.library / ".inter" if "archives" in kind else None
+    file = _stopped(world, archives=archives, library=elsewhere)
+    world.set_free(KEEP + 5)
+    assert search(wanted) == "no_space"
+    world.run_pass()
+    assert _states(world)["Better"] == "cancelled"
+
+    went = 0
+    for minute in (1, 9, 12, 30, 23 * 60):
+        # The download client is down, and its files stay.
+        world.now = NOW + timedelta(minutes=minute)
+        went += world.evicts()
+        assert world.notice(str(world.library))[0] == "making_room"
+    assert went == 0
+
+    file.unlink()
+    went += world.evicts()
+    world.taken_out["Better"] = "gone"
+    went += world.evicts()
+    assert went == 0 and world.free() >= (KEEP + wanted) * UNIT
+
+
+def test_a_restart_just_after_a_better_copy_is_stopped_still_waits_for_what_it_has(
+    world, search, monkeypatch
+):
+    _stopped(world, archives=world.library / ".inter")
+    world.set_free(KEEP + 5)
+    assert search(6) == "no_space"
+    take_back = world.engine.take_back
+
+    def killed(ref):
+        take_back(ref)
+        raise SystemExit
+
+    monkeypatch.setattr(world.engine, "take_back", killed)
+    with pytest.raises(SystemExit):
+        world.run_pass()
+    assert _states(world)["Better"] == "cancelled"
+    monkeypatch.setattr(run, "_there", {})
+    assert world.evicts() == 0
+
+
+def test_what_a_stopped_download_has_is_not_waited_for_once_the_client_will_not_remove_it(
+    world, search
+):
+    _stopped(world, archives=world.library / ".inter")
+    world.set_free(KEEP + 5)
+    assert search(6) == "no_space"
+    assert world.evicts() == 0
+    world.taken_out["Better"] = "refused"
+    assert world.evicts() == 5, "it is unpacked beside its archives"
+
+
+@pytest.mark.parametrize("replaces", [False, True])
+def test_what_a_download_passing_through_has_is_waited_for_while_the_client_is_down(
+    world, replaces
+):
+    world.title(3)
+    inter = world.library / ".inter"
+    world.client.inter = str(inter)
+    number = world.download("Film", 8, got=5, library=world.second)
+    if replaces:
+        world.has_file("Film", 1)
+    write(inter / f"Film.1080p-GRP.#{number}" / "film.rar", 5)
+    world.set_free(1000, world.second)
+    world.set_free(3)
+    assert world.evicts() == 0
+    world.set_free(0)
+    world.client = None
+    assert world.evicts() == 0
+    world.to("Film", "cancelled")
+    assert world.evicts() == 0
+    assert world.notice(str(world.library))[0] == "making_room"
+
+
+def test_what_a_download_a_person_cancelled_has_is_waited_for_too(world):
+    world.title(3)
+    inter = world.library / ".inter"
+    world.client.inter = str(inter)
+    number = world.download("Film", 8, got=5, library=world.second)
+    write(inter / f"Film.1080p-GRP.#{number}" / "film.rar", 5)
+    world.set_free(1000, world.second)
+    world.set_free(3)
+    assert world.evicts() == 0
+    world.set_free(0)
+    world.to("Film", "cancelled")
+    assert world.evicts() == 0
+    world.taken_out["Film"] = "gone"
+    world.now += timedelta(minutes=1)
+    assert world.evicts() == 0
+    world.now += timedelta(minutes=11)
+    assert world.evicts() == 3
+
+
+def test_a_file_another_title_shares_is_not_counted_on_to_go(world, search):
+    first, second = world.title(3), world.title(3)
+    shared = second.with_name("both.mkv")
+    write(shared, 3)
+    tracks(world.conn, "old2", second, shared)
+    world.listed(shared, 0)
+    tracks(world.conn, shared.name, shared)
+    world.set_free(KEEP)
+
+    assert search(9) == "no_space"
+    assert world.evicts() == 0
+    assert first.exists() and second.exists()
+    assert world.notice(str(world.library))[0] == "waiting"
+
+    assert search(6) == "no_space"
+    assert world.evicts() == 6
+    assert shared.exists()
+
+
+def test_no_disk_is_read_while_the_database_is_held_for_writing(world, search, monkeypatch):
+    world.title(3), world.title(3)
+    world.set_free(KEEP + 1)
+    assert search(7) == "no_space"
+    read: list[tuple[str, bool]] = []
+
+    def watched(name, real):
+        def reads(*asked):
+            read.append((name, world.conn.in_transaction))
+            return real(*asked)
+
+        return reads
+
+    names = ("_unavailable_for", "_new_copy", "why_not_deletable")
+    for name in names:
+        monkeypatch.setattr(deletions, name, watched(name, getattr(deletions, name)))
+
+    assert world.evicts() == 6
+
+    assert {name for name, _ in read} == set(names)
+    assert not [name for name, writing in read if writing]
+
+
 def test_no_more_better_copies_give_up_their_room_than_it_takes(world, search):
     for _ in range(12):
         world.title()
@@ -1593,6 +1776,37 @@ def test_a_restart_halfway_through_making_room_for_a_film_takes_no_title_twice(
         world.now += timedelta(minutes=6)
     assert sum(path.exists() for path in world.library.glob("Old */film.mkv")) == 5
     assert _asked_again(world) == 1
+
+
+@pytest.mark.parametrize("went", [0, 1, 2])
+def test_a_restart_as_a_title_goes_waits_only_for_the_space_of_what_went(
+    world, search, monkeypatch, went
+):
+    world.title(2), world.title(2)
+    films = [world.library / "Old 1" / name for name in ("film.mkv", "second.mkv")]
+    write(films[1], 2)
+    tracks(world.conn, "old1", *films)
+    world.set_free(KEEP)
+    assert search(6) == "no_space"
+
+    def killed(self, candidate, detail):
+        for path in films[:went]:
+            removed.note_removal(world.conn, str(path), 2 * UNIT)
+            path.unlink()
+        world.ghosts[world.library] += went * 2 * UNIT
+        raise SystemExit
+
+    with monkeypatch.context() as while_killed:
+        while_killed.setattr(run._Pass, "evict", killed)
+        with pytest.raises(SystemExit):
+            world.run_pass()
+    world.now += timedelta(minutes=11)
+
+    if went:
+        assert world.evicts() == 0
+        assert world.notice(str(world.library))[0] == "stopped"
+    else:
+        assert world.evicts() == 6
 
 
 def test_a_film_for_a_second_library_on_one_disk_is_not_given_the_first_ones_room(world, search):
@@ -1740,12 +1954,17 @@ class Simulation:
     """Downloads of every kind, driven at random, and what they truly still need of each disk,
     worked out from the steps left and never from what mediaman measures."""
 
-    def __init__(self, world: World, dice: random.Random) -> None:
+    def __init__(self, world: World, dice: random.Random, monkeypatch) -> None:
         self.world, self.dice = world, dice
         self.on: dict[str, _Going] = {}
         self.copying: dict[Path, str] = {}
         self.library_of: dict[Path, tuple[Path, int]] = {}
-        client = world.client
+        #: Files of titles that a title too new to go tracks as well.
+        self.shared: list[Path] = []
+        #: What the download client has still to delete of each cancelled download.
+        self.left: dict[str, list[Path]] = {}
+        self.client = client = world.client
+        monkeypatch.setattr(world.engine, "take_back", self.take_back)
         base = world.fast.parent
         where = dice.choice(["", "fast", "media", "beside"])
         self.inter = base / where / ".inter" if where else None
@@ -1778,11 +1997,20 @@ class Simulation:
         world, dice = self.world, self.dice
         ref, units = f"New {len(world.downloads)}", dice.randint(1, 8)
         library = dice.choice([world.library, world.library, world.second])
-        category = dice.choice(list(world.client.dests))
+        category = dice.choice(list(self.client.dests))
         number = world.download(ref, units, library=library, category=category)
+        if dice.random() < 0.3:
+            film = "SELECT title_id FROM engine_grabs WHERE tracking_id = ?"
+            ((film,),) = world.conn.execute(film, (ref,)).fetchall()
+            store.record_movie_file(world.conn, film, "gone.mkv", ISO, size_bytes=0)
+            world.conn.execute(
+                "UPDATE engine_grabs SET origin = 'upgrade', asked = 0 WHERE tracking_id = ?",
+                (ref,),
+            )
+            world.conn.commit()
         going = self.on[ref] = _Going(ref, library, units)
         name = f"{ref}.1080p-GRP"
-        folder = world.client.dests[category] / name
+        folder = self.client.dests[category] / name
         first = self.inter / f"{name}.#{number}" if self.inter else folder
         archived, film = dice.random() < 0.5, folder / "film.mkv"
         got = first / ("film.rar" if archived else "film.mkv")
@@ -1806,7 +2034,10 @@ class Simulation:
         going.todo = [*steps, ["record", "imported"]]
 
     def go_on(self) -> None:
-        if moving := [going for going in self.on.values() if not going.waits]:
+        moving = [going for going in self.on.values() if not going.waits]
+        if self.world.client is None:
+            moving = [going for going in moving if ["record", "completed"] not in going.todo]
+        if moving:
             self._step(self.dice.choice(moving))
 
     def _step(self, going: _Going) -> None:
@@ -1828,6 +2059,8 @@ class Simulation:
         elif kind == "move":
             step[2].parent.mkdir(exist_ok=True)
             what.rename(step[2])
+            if what.parent.name == "_unpack":
+                what.parent.rmdir()
             if self.copying.get(going.library) == going.ref:
                 del self.copying[going.library]
                 world.conn.execute(
@@ -1862,7 +2095,7 @@ class Simulation:
 
     def _files(self, going: _Going) -> list[Path]:
         name = f"{going.ref}.1080p-GRP"
-        tops = [*self.world.client.dests.values(), *([self.inter] if self.inter else [])]
+        tops = [*self.client.dests.values(), *([self.inter] if self.inter else [])]
         found = [f for top in tops for f in top.glob(f"{name}*")]
         return found + [step[1] for step in going.todo if PART[:15] in str(step[1])]
 
@@ -1875,8 +2108,44 @@ class Simulation:
     def cancel(self) -> None:
         if self.on:
             going = self.dice.choice(list(self.on.values()))
-            self._drop(going)
             self.world.to(going.ref, "cancelled")
+            self._stop(going)
+
+    def take_back(self, ref: str) -> bool:
+        taken = allowance.take_back(self.world.conn, ref, self.world.now)
+        if taken:
+            self._stop(self.on[ref])
+        return taken
+
+    def _stop(self, going: _Going) -> None:
+        """The client deletes what is there of a cancelled download: at once, some time later, or
+        never."""
+        files = [path for path in self._files(going) if PART[:15] not in str(path)]
+        if self.world.client is not None and self.dice.random() < 0.4:
+            files = []
+        away = [path.rename(path.with_name(f"kept {path.name}")) for path in files if path.exists()]
+        self._drop(going)
+        self.left[going.ref] = [path.rename(path.with_name(path.name[5:])) for path in away]
+        if not away:
+            self.world.taken_out[going.ref] = "gone"
+
+    def delete(self) -> None:
+        """The client deletes some of what it has left of a cancelled download."""
+        late = [ref for ref, paths in self.left.items() if paths]
+        if late and self.world.client is not None:
+            ref = self.dice.choice(late)
+            shutil.rmtree(self.left[ref].pop())
+            if not self.left[ref]:
+                self.world.taken_out[ref] = "gone"
+
+    def refuse(self) -> None:
+        if late := [ref for ref, paths in self.left.items() if paths]:
+            ref = self.dice.choice(late)
+            self.world.taken_out[ref] = "refused"
+            del self.left[ref]
+
+    def outage(self) -> None:
+        self.world.client = None if self.world.client else self.client
 
     def lose(self) -> None:
         """The client drops a download, its files with it, and says nothing of it."""
@@ -1914,7 +2183,14 @@ class Simulation:
         library = self.dice.choice([self.world.library, self.world.second])
         free = max(self.world.free(library) // UNIT, 0)
         if units := min(self.dice.randint(1, 3), free):
-            self.library_of[self.world.title(units, library)] = (library, units)
+            film = self.world.title(units, library)
+            self.library_of[film] = (library, units)
+            if free > units and self.dice.random() < 0.3:
+                number = self.world.titles
+                shared = self.world.listed(film.with_name(f"shared {number}.mkv"), 1)
+                self.shared.append(shared)
+                tracks(self.world.conn, shared.name, shared)
+                tracks(self.world.conn, f"old{number}", film, shared)
 
     def half_evict(self) -> None:
         if self.world.free() > 3 * UNIT:
@@ -1965,7 +2241,14 @@ class Simulation:
             # One whose turn to be copied has not come is looked at again when it does.
             behind = going.todo[0][0] == "room" and going.library in self.copying
             after, most = after + now, max(most, 0 if foreseen and behind else top)
-        free = world.free(disk)
+        free = world.free(disk) + sum(
+            self._size(file)
+            for paths in self.left.values()
+            for path in paths
+            if world.disk_of(path) == disk
+            for file in path.rglob("*")
+            if file.is_file()
+        )
         return max(KEEP * UNIT + after - free - world.ghosts[disk], most - free, 0)
 
     @staticmethod
@@ -1977,8 +2260,12 @@ class Simulation:
 def test_whatever_happens_no_title_goes_that_was_not_needed_and_none_waits_untold(
     world, monkeypatch, seed
 ):
+    """No title goes from a disk that the space on its way there is enough for, whether late, of
+    what a running download has there or of a stopped one the client has yet to delete; none goes
+    for a download that the titles which may go cannot make all the room for; and no more go than
+    it takes."""
     dice = random.Random(seed)
-    sim = Simulation(world, dice)
+    sim = Simulation(world, dice, monkeypatch)
     libraries = (world.library, world.second)
     for _ in range(14):
         sim.title()
@@ -2003,6 +2290,7 @@ def test_whatever_happens_no_title_goes_that_was_not_needed_and_none_waits_untol
 
     def playing_meanwhile(self):
         if dice.random() < 0.3:
+            went_for.clear()
             dice.choice([sim.go_on, sim.go_on, sim.cancel])()
             look()
         return playing(self)
@@ -2010,11 +2298,14 @@ def test_whatever_happens_no_title_goes_that_was_not_needed_and_none_waits_untol
     evict = run._Pass.evict
 
     late: set[Path] = set()
+    #: The disks titles went from this pass, each with the download they went for.
+    went_for: set[tuple[str, str]] = set()
 
     def evict_late(self, candidate, detail):
         """Now and then the space of what goes is not back at once."""
         library, _ = sim.library_of[Path(candidate.paths[0])]
         freed = evict(self, candidate, detail)
+        went_for.add((str(library), detail.removeprefix("for:")))
         if freed and dice.random() < 0.4:
             world.ghosts[library] += freed
             late.add(library)
@@ -2025,14 +2316,24 @@ def test_whatever_happens_no_title_goes_that_was_not_needed_and_none_waits_untol
     def passes() -> dict[Path, int]:
         there[:] = [path for path in sim.library_of if path.exists()]
         short.clear()
+        went_for.clear()
         look()
         world.run_pass()
+        for library, title in went_for:
+            row = world.conn.execute(
+                "SELECT kind, for_title, held FROM eviction_notices WHERE disk_key = ?", (library,)
+            ).fetchone()
+            kind, named, held = row or ("", "", None)
+            waits = [one["title"] for one in json.loads(held or "[]") if one["kind"] == "waiting"]
+            assert title not in [*waits, *([named] if kind == "waiting" else [])], str(sim)
+        assert all(path.exists() for path in sim.shared)
         return gone()
 
     often = [sim.go_on] * 9 + [sim.begin] * 3
     rare = [
         sim.cancel, sim.lose, sim.puzzle, sim.fill, sim.clear, sim.title, sim.title,
-        sim.half_evict, sim.settle, sim.restart, sim.solve,
+        sim.half_evict, sim.settle, sim.restart, sim.solve, sim.outage, sim.delete, sim.delete,
+        sim.refuse,
     ]  # fmt: skip
     for turn in range(60):
         happened = dice.choice(often + rare)
@@ -2055,6 +2356,9 @@ def test_whatever_happens_no_title_goes_that_was_not_needed_and_none_waits_untol
             told = world.notice(str(library)) or world.notice(run.CANNOT_TELL_KEY)
             assert told or not sim.short(library, foreseen=True), said
 
+    world.client = sim.client
+    while any(sim.left.values()):
+        sim.delete()
     sim.settle()
     sim.solve()
     world.playing = frozenset()

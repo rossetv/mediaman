@@ -3,17 +3,23 @@
 A disk can give a file's space back late: a snapshot or a program that has the file open keeps
 it. Whatever deletes a library file, be it the evictor, a person or an import that replaces it,
 passes ``note_removal`` to ``delete_tracked_files``, which notes the file just before it goes.
-For ``COMES_WITHIN`` the evictor then counts its bytes as on their way.
+For ``COMES_WITHIN`` the evictor then counts its bytes as on their way. So it does for what a
+stopped download has on a disk, from when the download client has removed that, and until then.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
+from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime, timedelta
-from typing import Any, Literal, NamedTuple
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 from mediaman.shared.time import now_utc, parse_iso_utc
+
+if TYPE_CHECKING:
+    from mediaman.domain.engine.api import TakenOut
 
 #: How long the space of a file that went is waited for.
 COMES_WITHIN = timedelta(minutes=10)
@@ -29,22 +35,32 @@ class Removal(NamedTuple):
     path: str
     bytes: int
     at: datetime
+    #: The stopped download whose files these are, while the download client has yet to remove them.
+    held_for: str = ""
 
     def is_recent(self, now: datetime) -> bool:
         """Whether its space may still be on its way; not once the clock has been set back
         past it, as nothing then says when it went."""
-        return abs(now - self.at) < COMES_WITHIN
+        return bool(self.held_for) or abs(now - self.at) < COMES_WITHIN
 
 
 def note_removal(
-    conn: sqlite3.Connection, path: str, size: int, *, at: datetime | None = None
+    conn: sqlite3.Connection,
+    path: str,
+    size: int,
+    *,
+    at: datetime | None = None,
+    held_for: str = "",
 ) -> None:
     """Note that the file at *path*, of *size* bytes, is about to go. Commits, so that a crash
     after it went does not lose it. Raises ``OSError`` where it cannot be noted."""
+    note = {"bytes": size, "at": (at or now_utc()).isoformat()}
+    if held_for:
+        note["held_for"] = held_for
     try:
         conn.execute(
             "INSERT OR REPLACE INTO eviction_meta (key, value) VALUES (?, ?)",
-            (_KEY + path, json.dumps({"bytes": size, "at": (at or now_utc()).isoformat()})),
+            (_KEY + path, json.dumps(note)),
         )
         conn.commit()
     except sqlite3.Error as exc:
@@ -56,7 +72,10 @@ def _read(key: str, value: str) -> Removal | None:
     try:
         held = json.loads(value)
         at = parse_iso_utc(held["at"])
-        return None if at is None else Removal(key.removeprefix(_KEY), int(held["bytes"]), at)
+        if at is None:
+            return None
+        path, ref = key.removeprefix(_KEY), str(held.get("held_for", ""))
+        return Removal(path, int(held["bytes"]), at, ref)
     except (KeyError, TypeError, ValueError):
         return None
 
@@ -73,9 +92,25 @@ def removals(conn: sqlite3.Connection) -> list[Removal]:
     return [found for _, found in _rows(conn) if found is not None]
 
 
+def follow_stopped(conn: sqlite3.Connection, taken_out: Callable[[str], TakenOut]) -> None:
+    """Ask *taken_out* of each stopped download whose files are waited for: once they are removed
+    their space may still be late, and what the download client refuses to remove never comes."""
+    for one in removals(conn):
+        said = taken_out(one.held_for) if one.held_for else "not yet"
+        if said == "gone":
+            note_removal(conn, one.path, one.bytes)
+        elif said == "refused":
+            with conn:
+                conn.execute("DELETE FROM eviction_meta WHERE key = ?", (_KEY + one.path,))
+
+
 def forget_old(conn: sqlite3.Connection, now: datetime) -> None:
     """Drop the notes over a day old, and those that cannot be read. Commits."""
-    old = [(key,) for key, found in _rows(conn) if found is None or abs(now - found.at) > _KEPT]
+    old = [
+        (key,)
+        for key, found in _rows(conn)
+        if found is None or not (found.held_for or abs(now - found.at) <= _KEPT)
+    ]
     with conn:
         conn.executemany("DELETE FROM eviction_meta WHERE key = ?", old)
 
@@ -101,6 +136,18 @@ class Watch(NamedTuple):
     held: datetime | None = None
     #: The title removed last.
     title: str = ""
+    #: The files of the title being removed: found again in a later pass, that removal was cut off.
+    going: Sequence[str] = ()
+
+    def after_a_crash(self, noted: Iterable[Removal]) -> Watch:
+        """The watch with what went of the files being removed, by those *noted*."""
+        going = {os.path.normpath(path) for path in self.going}
+        went = [
+            one
+            for one in noted
+            if os.path.normpath(one.path) in going and not os.path.lexists(one.path)
+        ]
+        return self._replace(gone=self.gone + sum(one.bytes for one in went), going=())
 
     def seen(self, free: int, to_come: dict[str, int], written: dict[str, int]) -> Watch:
         """The watch once the disk is looked at again: what downloads wrote there meanwhile is no

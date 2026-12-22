@@ -13,13 +13,17 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 from mediaman.domain.eviction.disks import LibraryDisk
 
 if TYPE_CHECKING:
     from mediaman.domain.engine import api as engine_api
+
+
+#: By download and disk, the bytes there of it that go by themselves, and those that stay.
+There = dict[str, dict[str, tuple[int, int]]]
 
 
 @dataclass(frozen=True)
@@ -66,6 +70,17 @@ class Incoming:
     landings: tuple[Landing, ...] = ()
     leaving: int = 0
     replaces: tuple[engine_api.OldFile, ...] = ()
+    #: What each download has there now, by its id: what goes by itself, and what stays.
+    there: Mapping[str, tuple[int, int]] = field(default_factory=dict)
+
+    def without(self, download_id: str) -> Incoming:
+        """The same but for that download and what is there of it."""
+        going, _ = self.there.get(download_id, (0, 0))
+        return replace(
+            self,
+            landings=tuple(one for one in self.landings if one.download_id != download_id),
+            leaving=max(self.leaving - going, 0),
+        )
 
     def counting(self, goes: Callable[[engine_api.OldFile], bool]) -> Incoming:
         """The same, with only the files to be replaced that *goes* says will go."""
@@ -90,6 +105,14 @@ class CannotTell:
 class IncomingReport:
     by_disk: Mapping[str, Incoming]
     cannot_tell: tuple[CannotTell, ...]
+
+    def there(self) -> There:
+        """By download, what of it is on each disk now."""
+        found: There = {}
+        for key, incoming in self.by_disk.items():
+            for ref, held in incoming.there.items():
+                found.setdefault(ref, {})[key] = held
+        return found
 
 
 def _by_path(folder: str, disks: Sequence[LibraryDisk]) -> LibraryDisk | None:
@@ -138,12 +161,15 @@ def foresee_engine(
     disks: Sequence[LibraryDisk],
     uses: Mapping[str, tuple[engine_api.DiskUse, ...] | None],
     wishes: Sequence[tuple[engine_api.Landing, tuple[engine_api.DiskUse, ...]]] = (),
+    known: Mapping[str, Mapping[str, tuple[int, int]]] | None = None,
 ) -> IncomingReport:
     """What the downloads still do to each disk, those that have begun first and *wishes*, the
     releases that wait for room, last, and the downloads of which that cannot be told. *by_root*
-    is the download engine's ``landing_by_disk``, and *uses* its ``still_to_write``."""
+    is the download engine's ``landing_by_disk``, and *uses* its ``still_to_write``. *known* is
+    what was on each disk of those of which nothing can be told now, as while the client is down."""
     landings: dict[str, list[Landing]] = {}
     leaving: dict[str, int] = {}
+    there: dict[str, dict[str, tuple[int, int]]] = {}
     replaces: dict[str, list[engine_api.OldFile]] = {}
     cannot: list[CannotTell] = []
     fetched = [(item, uses.get(item.ref, ())) for items in by_root.values() for item in items]
@@ -161,12 +187,24 @@ def foresee_engine(
             continue  # nothing goes for it, and it is told as having no room
         if why:
             cannot.append(CannotTell(item.title, why))
+        if found is None or all(u.guessed and not (u.left or u.leaving) for u in found):
+            for key, (going, _) in (known or {}).get(item.ref, {}).items():
+                leaving[key] = leaving.get(key, 0) + going
+            measured = False
+        else:
+            measured = not wish
         for use in found or ():
             disk = _by_path(f"{use.folder}/-", disks) if use.passing else home
             if disk is None or not disk.trusted or disk.pooled:
                 continue
             key = disk.disk_key
             leaving[key] = leaving.get(key, 0) + use.leaving
+            written = max(item.bytes - use.left, 0)
+            if measured:
+                goes, stays = there.setdefault(key, {}).get(item.ref, (0, 0))
+                # What passes through is all counted as leaving.
+                stays += 0 if use.passing else written
+                there[key][item.ref] = goes + use.leaving, stays
             if use.left:
                 landings.setdefault(key, []).append(
                     Landing(
@@ -176,7 +214,7 @@ def foresee_engine(
                         notice_key(item.key),
                         passing=use.passing,
                         at_once=use.at_once,
-                        written=max(item.bytes - use.left, 0),
+                        written=written,
                         waits=use.waits,
                         yields=item.unasked and not use.fetched,
                         wish=wish,
@@ -191,6 +229,7 @@ def foresee_engine(
                 tuple(sorted(landings.get(key, ()), key=lambda one: (one.wish, not one.written))),
                 leaving.get(key, 0),
                 tuple(replaces.get(key, ())),
+                there.get(key, {}),
             )
             for key in leaving
         },
