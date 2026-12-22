@@ -166,6 +166,25 @@ def has_unsent_notification(
     return row is not None
 
 
+def release_notifications(conn: sqlite3.Connection, username: str) -> None:
+    """Take the account of *username*, about to be deleted, off its notifications, so that
+    nobody is mailed for it and no later account takes them over. Does not commit.
+
+    One made from an emailed link names no account: it is this one's by the address it was
+    sent to, if no other account has that. The rows stay, for requested_tvdb_id.
+    """
+    conn.execute(
+        "UPDATE download_notifications SET username = NULL, email = '', notified = 1, "
+        "claimed_at = NULL WHERE username = :name OR (username IS NULL AND EXISTS ("
+        "SELECT 1 FROM admin_users a WHERE a.username = :name "
+        "AND a.email = download_notifications.email COLLATE NOCASE "
+        "AND julianday(download_notifications.created_at) >= julianday(a.created_at) "
+        "AND NOT EXISTS (SELECT 1 FROM admin_users o "
+        "WHERE o.email = a.email COLLATE NOCASE AND o.id != a.id)))",
+        {"name": username},
+    )
+
+
 def _build_mailer(
     conn: sqlite3.Connection,
     secret_key: str,
@@ -578,4 +597,5 @@ __all__ = [
     "has_unsent_notification",
     "reconcile_stranded_notifications",
     "record_download_notification",
+    "release_notifications",
 ]
