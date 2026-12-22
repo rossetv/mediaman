@@ -37,13 +37,14 @@ _ALIASES: dict[str, tuple[str, ...]] = {
         "vostfr",
         "subfrench",
     ),
-    "de": ("german", "ger", "deutsch"),
+    "de": ("german", "ger", "deutsch", "swissgerman", "videomann"),
     "es": ("spanish", "spa", "esp", "castellano", "latino"),
     "it": ("italian", "ita"),
-    "pt": ("portuguese", "por", "ptbr"),
+    "pt": ("portuguese", "por", "ptbr", "dublado", "brazilian"),
     "nl": ("dutch", "flemish"),
     "ru": ("russian", "rus"),
-    "pl": ("polish", "pol"),
+    # "lektor" is the Polish word for a voice-over track.
+    "pl": ("polish", "pol", "pldub", "pldubbed", "dubpl", "lektor", "lektorpl", "pllek", "lekpl"),
     "ja": ("japanese", "jap", "jpn"),
     "ko": ("korean", "kor"),
     "zh": ("chinese", "mandarin", "chi", "chs", "cht"),
@@ -53,7 +54,7 @@ _ALIASES: dict[str, tuple[str, ...]] = {
     "da": ("danish", "dan"),
     "fi": ("finnish", "fin"),
     "no": ("norwegian", "nor"),
-    "cs": ("czech", "cze"),
+    "cs": ("czech", "cze", "czdub", "dabing", "czdabing"),
     "hu": ("hungarian", "hun"),
     "tr": ("turkish", "tur"),
     "el": ("greek", "ell"),
@@ -61,14 +62,44 @@ _ALIASES: dict[str, tuple[str, ...]] = {
     "ar": ("arabic", "ara"),
     "th": ("thai",),
     "uk": ("ukrainian", "ukr"),
-    "ro": ("romanian", "rum"),
+    "ro": ("romanian", "rum", "rodubbed"),
     "ta": ("tamil",),
     "te": ("telugu",),
+    "af": ("afrikaans",),
+    "az": ("azerbaijani",),
+    "bg": ("bulgarian", "bgaudio"),
+    "bn": ("bengali",),
+    "ca": ("catalan", "catala"),
+    "fa": ("persian", "farsi"),
+    "ga": ("irish",),
+    "is": ("icelandic",),
+    "ka": ("georgian",),
+    "kn": ("kannada",),
+    "lt": ("lithuanian",),
+    "lv": ("latvian",),
+    "ml": ("malayalam",),
+    "mn": ("mongolian",),
+    "mr": ("marathi",),
+    "sk": ("slovak",),
+    "sq": ("albanian",),
+    "tl": ("tagalog",),
+    "ur": ("urdu",),
+    "uz": ("uzbek",),
+    "vi": ("vietnamese",),
 }
 _CODE_BY_TOKEN = {token: code for code, tokens in _ALIASES.items() for token in tokens}
+# A language and "dub" written as one word ("GERDUB", "HINDIDUB").
+_CODE_BY_TOKEN |= {t + "dub": code for t, code in _CODE_BY_TOKEN.items() if len(t) > 2}
+# Two letters are too often a word: Polish, Czech and Slovak releases tag them in capitals, and any
+# of these counts beside a word for dubbing.
+_SHORT_CODES = {"pl": "pl", "cz": "cs", "sk": "sk", "ua": "uk"}
+_CAPITAL_TAGS = frozenset({"PL", "CZ", "SK"})
+_DUB_WORDS = frozenset({"dub", "dubbed", "dubbing", "dabing", "lektor"})
 
 # Tags that make a language a subtitle, not audio, when they sit next to it.
-_SUBTITLE_WORDS = frozenset({"sub", "subs", "subbed", "subtitle", "subtitles", "subtitled", "hc"})
+_SUBTITLE_WORDS = frozenset(
+    {"sub", "subs", "subbed", "subtitle", "subtitles", "subtitled", "hc", "napisy", "titulky"}
+)
 # Tags that are subtitles on their own, whatever the surrounding tokens.
 _SUBTITLE_ONLY = frozenset({"vostfr", "subfrench"})
 _MULTI_WORDS = frozenset({"multi", "multiaudio", "multilang", "multilingual", "dualaudio"})
@@ -86,7 +117,7 @@ _EPISODE_TITLE_END = re.compile(
 
 _TECHNICAL_SUFFIXES = ("mux", "rip", "scr", "dvd", "bd", "hd", "dl")
 
-_TOKEN = re.compile(r"[a-z0-9]+")
+_TOKEN = re.compile(r"[A-Za-z0-9]+")
 
 # Words that are release tags, never part of an episode title. When one follows a language
 # tag, the language is audio.
@@ -94,7 +125,7 @@ _TECHNICAL_WORDS = frozenset(
     {
         # audio
         "ac3", "ac3d", "aac", "dts", "dd", "ddp", "eac3", "truehd", "atmos", "flac", "opus",
-        "mp3", "ws", "dubbed", "dub", "dual", "audio", "dl", "multi",
+        "mp3", "av1", "ws", "dubbed", "dub", "dubbing", "dual", "audio", "dl", "multi",
         # picture
         "hdr", "hdr10", "hdr10plus", "hlg", "dv", "dovi", "sdr", "uhd", "fhd", "hd", "sd",
         "10bit", "8bit", "hq", "hybrid", "imax", "ntsc", "pal",
@@ -130,6 +161,40 @@ def _is_plain_word(token: str) -> bool:
     )
 
 
+def is_release_word(token: str) -> bool:
+    """Whether a word, lower case and whole, tags a release: audio, picture, service or source."""
+    return token in _TECHNICAL_WORDS
+
+
+def names_a_language(token: str) -> bool:
+    """Whether a word, lower case, is a language or says there are several."""
+    return token in _CODE_BY_TOKEN or token in _MULTI_WORDS
+
+
+def reads_as_title_word(token: str) -> bool:
+    """Whether a word, lower case, is one an episode's title could hold: letters that are
+    neither a release tag nor a language."""
+    return (
+        token.isalpha()
+        and token not in _SUBTITLE_WORDS
+        and token not in _TECHNICAL_WORDS
+        and not token.endswith(_TECHNICAL_SUFFIXES)
+        and not names_a_language(token)
+    )
+
+
+def _tag(tokens: list[str], written: list[str], i: int) -> str | None:
+    """The language token *i* tags, MULTI for several, else None."""
+    token = tokens[i]
+    if token in _MULTI_WORDS:
+        return MULTI
+    if token in _SHORT_CODES and (
+        written[i] in _CAPITAL_TAGS or _DUB_WORDS.intersection(tokens[max(i - 1, 0) : i + 2])
+    ):
+        return _SHORT_CODES[token]
+    return _CODE_BY_TOKEN.get(token)
+
+
 def _episode_title_span(tokens: list[str]) -> tuple[int, int]:
     """The token range holding an episode title, empty when the name has no episode marker."""
     marker = next((i for i, t in enumerate(tokens) if _EPISODE_MARKER.fullmatch(t)), None)
@@ -161,31 +226,33 @@ def parse_languages(name: str, title_end: int = 0) -> list[str]:
     """
     if len(name) > _MAX_NAME_LENGTH:
         return [UNKNOWN]
-    text = name[title_end:].lower()
+    text = name[title_end:]
     matches = list(_TOKEN.finditer(text))
-    raw = [m.group() for m in matches]
+    raw = [m.group().lower() for m in matches]
     # "dual" is a tag only before an audio word: rewrite it to a multi word, drop it otherwise.
     keep = [i for i, t in enumerate(raw) if t != _DUAL or _is_dual_tag(raw, i)]
     tokens = ["dualaudio" if raw[i] == _DUAL else raw[i] for i in keep]
     # A token written after a hyphen is the release group, not a word of an episode title.
     after_hyphen = [matches[i].start() > 0 and text[matches[i].start() - 1] == "-" for i in keep]
     title_start, title_stop = _episode_title_span(tokens)
+    written = [matches[i].group() for i in keep]
+    tags = [_tag(tokens, written, i) for i in range(len(tokens))]
     found: list[str] = []
     i = 0
     while i < len(tokens):
-        if tokens[i] not in _CODE_BY_TOKEN and tokens[i] not in _MULTI_WORDS:
+        if tags[i] is None:
             i += 1
             continue
         # A run of language tags stands together: "Multi.German.English.Subs" are subtitles.
         end = i
-        while end < len(tokens) and (tokens[end] in _CODE_BY_TOKEN or tokens[end] in _MULTI_WORDS):
+        while end < len(tokens) and tags[end] is not None:
             end += 1
         # A subtitle word before the run, or after it with nothing language-like behind it,
         # makes the run subtitles; "ITA.SPA.Sub.Ita.Eng" keeps ITA.SPA as audio.
         is_subs = (i > 0 and tokens[i - 1] in _SUBTITLE_WORDS) or (
             end < len(tokens)
             and tokens[end] in _SUBTITLE_WORDS
-            and not (end + 1 < len(tokens) and tokens[end + 1] in _CODE_BY_TOKEN)
+            and not (end + 1 < len(tokens) and tags[end + 1] is not None)
         )
         in_episode_title = (
             title_start <= i
@@ -195,11 +262,8 @@ def parse_languages(name: str, title_end: int = 0) -> list[str]:
             and _is_plain_word(tokens[end])
         )
         if not is_subs and not in_episode_title:
-            for token in tokens[i:end]:
-                if token in _SUBTITLE_ONLY:
-                    continue
-                code = MULTI if token in _MULTI_WORDS else _CODE_BY_TOKEN[token]
-                if code not in found:
+            for token, code in zip(tokens[i:end], tags[i:end], strict=True):
+                if token not in _SUBTITLE_ONLY and code is not None and code not in found:
                     found.append(code)
         i = end
     if found == ["de"] and any(

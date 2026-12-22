@@ -3,6 +3,7 @@
 Adapted from Sonarr (https://github.com/Sonarr/Sonarr) and Radarr (https://github.com/Radarr/Radarr),
 DecisionEngine/Specifications/*.cs and the title and id matching of Parser/ParsingService.cs,
 Copyright (c) Team Sonarr and Team Radarr, GPL-3.0. Kept: raw disk, the profile's qualities,
+hardcoded subtitles, 3D, extras,
 refused terms, Dolby Vision, language and size, sample, title and episode match, season packs,
 monitored, queue, upgrade, same-group repacks, blocklist and free space. Left out: torrent,
 delay, daily-series and indexer-flag checks. Deliberate differences: an overlap with an active
@@ -22,7 +23,8 @@ from mediaman.domain.engine.api import RejectionKind
 from mediaman.domain.engine.decide.types import Candidate, Reason, Refusal, TitleContext, Verdict
 from mediaman.domain.engine.release.parse_movie import normalise_title
 from mediaman.domain.engine.release.parse_tv import normalize_title
-from mediaman.domain.engine.release.profile import QualityProfile
+from mediaman.domain.engine.release.parsed import unfit_after
+from mediaman.domain.engine.release.profile import PREFERRED_LANGUAGE_SCORE, QualityProfile
 from mediaman.domain.engine.release.upgrade import Standing, is_upgrade
 
 _MB = 1024 * 1024
@@ -56,6 +58,7 @@ def evaluate(
         return Verdict(candidate, (identity,))
     found = [
         *_raw_disc(candidate),
+        *_unfit(candidate, ctx),
         *_profile(candidate, ctx),
         *_sample(candidate),
         *_packs(candidate, ctx),
@@ -187,6 +190,15 @@ def _raw_disc(candidate: Candidate) -> list[Refusal]:
     return []
 
 
+def _unfit(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
+    why = candidate.parsed.unfit
+    if why is None and not _title_matches(candidate, ctx):
+        # An id vouched for a name we do not know: judge what follows the title we do.
+        known = (*ctx.names, *ctx.aliases)
+        why = next(filter(None, (unfit_after(candidate.parsed, t) for t in known)), None)
+    return [Refusal(_PROFILE, why, Reason.UNFIT)] if why else []
+
+
 def _sample(candidate: Candidate) -> list[Refusal]:
     if "sample" in candidate.name.lower() and candidate.size_bytes < SAMPLE_MAX_BYTES:
         return [Refusal(_PROFILE, "it is a sample", Reason.SAMPLE)]
@@ -233,7 +245,9 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
         if current is None or is_upgrade(ctx.merged, current, offered, series_type=ctx.series_type):
             continue
         text = "it is no better than the file already there"
-        if (
+        if current.score >= PREFERRED_LANGUAGE_SCORE > offered.score:
+            text = "it is not in the preferred language, as the file already there is"
+        elif (
             offered.revision.is_repack
             and offered.quality == current.quality
             and offered.revision > current.revision

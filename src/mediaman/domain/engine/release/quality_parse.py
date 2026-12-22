@@ -21,9 +21,9 @@ _I = re.IGNORECASE
 MAX_NAME_LENGTH = 512
 
 _SOURCE_COMMON_HEAD = (
-    r"(?P<bluray>BluRay|Blu-Ray|HD-?DVD|BDMux|BD(?!$))",
+    r"(?P<bluray>BluRay|Blu-Ray|MBluRay|UHD2?BD|HD-?DVD|BDMux|BD(?!$))",
     r"(?P<webdl>WEB[-_. ]DL(?:mux)?|WEBDL|AmazonHD|AmazonSD|iTunesHD|MaxdomeHD|NetflixU?HD|WebHD"
-    r"|HBOMaxHD|DisneyHD|[. ]WEB[. ](?:[xh][ .]?26[456]|AVC|HEVC|EAC3|DDP?[ .]?5[. ]1)"
+    r"|HBOMaxHD|DisneyHD|[. ]WEB[. ](?:[xh][ .]?26[456]|AVC|HEVC|EAC3|DDP?[ .]?5[. ]1|DV|DoVi|HDR)"
     r"|[. ](?-i:WEB)$|(?:720|1080|2160)p[-. ]WEB[-. ]|[-. ]WEB[-. ](?:720|1080|2160)p"
     r"|\b\s/\sWEB\s/\s\b|(?:AMZN|ATVP|DP|NF)[. -]WEB[. -](?!Rip))",
     r"(?P<webrip>WebRip|Web-Rip|WEBMux)",
@@ -60,13 +60,20 @@ _SOURCE = {"tv": _source_regex(_SOURCE_TV), "movie": _source_regex(_SOURCE_MOVIE
 
 _RAWHD = re.compile(r"\b(?:RawHD|Raw[-_. ]HD)\b", _I)
 _MPEG2 = re.compile(r"\bMPEG[-_. ]?2\b")
+# The raw disc patterns backtrack several deep on a long name, so they are asked only of one
+# that holds a word they need.
+_DISC_WORDS = re.compile(r"blu[-_. ]?ray|bd|hd[-_. ]?dvd|disk|uhd", _I)
+_BLURAY_WORD = re.compile(r"blu-?ray", _I)
+_HD_CODEC = re.compile(r"\b(?:AVC|HEVC|VC[-_. ]?1|MVC|MPEG[-_. ]?2)\b", _I)
+_FOUR_DIGITS = re.compile(r"\d{4}")
+_YEAR_WORD = re.compile(r"\d{4}\b")
+_GERMAN = re.compile(r"german", _I)
 # Python cannot look behind for alternatives of two lengths, so (?<!HD[._ -]|HD) is two lookbehinds.
 _BRDISK = re.compile(
     r"^(?!.*\b((?<!HD[._ -])(?<!HD)DVD|BDRip|720p|MKV|XviD|WMV|d3g|(BD)?REMUX"
-    r"|^(?=.*1080p)(?=.*HEVC)|[xh][-_. ]?26[456]|German.*[DM]L"
-    r"|((?<=\d{4}).*German.*([DM]L)?)(?=.*\b(AVC|HEVC|VC[-_. ]?1|MVC|MPEG[-_. ]?2)\b))\b)"
+    r"|^(?=.*1080p)(?=.*HEVC)|[xh][-_. ]?26[456]|German.*[DM]L)\b)"
     r"(((?=.*\b(Blu[-_. ]?ray|BD|HD[-_. ]?DVD)\b)(?=.*\b(AVC|HEVC|VC[-_. ]?1|MVC|MPEG[-_. ]?2|BDMV|ISO)\b))"
-    r"|^((?=.*\b(((?=.*\b((.*_)?COMPLETE.*|Dis[ck])\b)(?=.*(Blu[-_. ]?ray|HD[-_. ]?DVD)))"
+    r"|^((?=.*\b(((?=.*\b(COMPLETE|Dis[ck])\b)(?=.*(Blu[-_. ]?ray|HD[-_. ]?DVD)))"
     r"|3D[-_. ]?BD|BR[-_. ]?DISK|Full[-_. ]?Blu[-_. ]?ray"
     r"|^((?=.*((BD|UHD)[-_. ]?(25|50|66|100|ISO)))))))).*",
     _I,
@@ -94,13 +101,20 @@ _REMUX = re.compile(
     r"(?:[_. \[]|\d{4}p-|\bHybrid-)(?:(?:BD|UHD)[-_. ]?)?Remux\b|(?:(?:BD|UHD)[-_. ]?)?Remux[_. ]\d{4}p",
     _I,
 )
-_GERMAN_REMUX = re.compile(
-    r"((?<=\d{4}).*German.*([DM]L)?)(?=.*\b(AVC|HEVC|VC[_. -]?1|MVC|MPEG[_. -]?2))(?=.*Blu-?ray)",
+_EDGE = r"(?<![A-Za-z0-9])", r"(?![A-Za-z0-9])"
+# Dolby Vision with its profile ("DV8", "DVP8", "dvhe.08"), and either written as one word with
+# HDR ("DVHDR", "HDR10DV").
+_DV = r"(?:DVHE(?:\.0[4578])?|DVP?[4578]|DV|DoVi[4578]?|Dolby[-_. ]?Vision)"
+_HDR_TAG = r"(?:HDR10(?:\+|P(?:lus)?)?|HDR)"
+_HDR = re.compile(_EDGE[0] + rf"(?:{_DV}?{_HDR_TAG}{_DV}?|HLG)" + _EDGE[1], _I)
+_DOLBY_VISION = re.compile(_EDGE[0] + rf"{_HDR_TAG}?{_DV}{_HDR_TAG}?" + _EDGE[1], _I)
+# Tags written with a hyphen, whose second half is not a release group.
+_HYPHENATED = re.compile(
+    _EDGE[0]
+    + rf"(?:{_DV}-{_HDR_TAG}|{_HDR_TAG}-{_DV}|(?:Half|Full|H|F)-(?:SBS|OU)|3D-H?(?:SBS|OU))"
+    + _EDGE[1],
     _I,
 )
-_EDGE = r"(?<![A-Za-z0-9])", r"(?![A-Za-z0-9])"
-_HDR = re.compile(_EDGE[0] + r"(?:HDR10(?:\+|Plus)?|HDR|HLG)" + _EDGE[1], _I)
-_DOLBY_VISION = re.compile(_EDGE[0] + r"(?:DV|DoVi|Dolby[-_. ]?Vision)" + _EDGE[1], _I)
 
 _RESOLUTION_VALUES = {
     "r360": 360,
@@ -131,10 +145,47 @@ def parse_quality(name: str, kind: Kind) -> ParsedQuality:
     if len(name) > MAX_NAME_LENGTH:
         return ParsedQuality(q.UNKNOWN, Revision(), hdr=False, dolby_vision=False)
     name = name.strip()
-    flags = {"hdr": bool(_HDR.search(name)), "dolby_vision": bool(_DOLBY_VISION.search(name))}
+    hdr, dolby_vision = picture_flags(name)
+    flags = {"hdr": hdr, "dolby_vision": dolby_vision}
     if not name:
         return ParsedQuality(q.UNKNOWN, Revision(), **flags)
     return ParsedQuality(_quality(name, kind), _revision(name), **flags)
+
+
+def join_tags(name: str) -> str:
+    """*name*, its length kept, with no hyphen inside a picture or 3D tag ("HDR-DV", "Half-SBS"):
+    what a release group is read from."""
+    return _HYPHENATED.sub(lambda tag: tag[0].replace("-", "."), name)
+
+
+# Whole-word tags the patterns above do not match standing alone, and audio and subtitle ones.
+_OTHER_TAG = re.compile(
+    r"(?:bd|uhd)?-?remux|bd|v\d|(?:multi-?)?sub(?:s|bed)?"
+    r"|(?:dd[p+]?|e-?ac-?3|ac3|aac|flac|opus|dts(?:-?hd)?|truehd|atmos)(?:\d\d)?",
+    _I,
+)
+
+
+def is_release_tag(word: str) -> bool:
+    """Whether *word*, the whole of it, tags a resolution, source, codec, picture, audio or
+    revision."""
+    patterns = (
+        _RESOLUTION,
+        _SOURCE["tv"],
+        _CODEC,
+        _HD_CODEC,
+        _HDR,
+        _DOLBY_VISION,
+        _PROPER,
+        _REPACK,
+        _OTHER_TAG,
+    )
+    return any(rx.fullmatch(word) for rx in patterns)
+
+
+def picture_flags(text: str) -> tuple[bool, bool]:
+    """Whether *text* tags HDR, and Dolby Vision."""
+    return bool(_HDR.search(text)), bool(_DOLBY_VISION.search(text))
 
 
 def _revision(name: str) -> Revision:
@@ -187,10 +238,22 @@ def _hdtv(resolution: int) -> Quality:
     return {2160: q.HDTV_2160P, 1080: q.HDTV_1080P, 720: q.HDTV_720P}.get(resolution, q.SDTV)
 
 
+def _german_disc_from(name: str, after: re.Pattern[str]) -> int | None:
+    """Where "German" ends when it follows *after* and an HD video codec comes later: how a
+    German remux or disc is named."""
+    year = after.search(name)
+    german = year and _GERMAN.search(name, year.end())
+    return german.end() if german and _HD_CODEC.search(name, german.end()) else None
+
+
 def _quality(name: str, kind: Kind) -> Quality:
     normalized = name.replace("_", " ").strip()
     movie = kind == "movie"
-    brdisk = movie and bool(_BRDISK.search(normalized))
+    brdisk = (
+        movie
+        and _german_disc_from(normalized, _YEAR_WORD) is None
+        and bool(_DISC_WORDS.search(normalized) and _BRDISK.search(normalized))
+    )
 
     if _RAWHD.search(normalized) and not brdisk:
         return q.RAWHD
@@ -199,7 +262,10 @@ def _quality(name: str, kind: Kind) -> Quality:
     source = matches[-1] if matches else None
     resolution = _resolution(normalized)
     codec = _CODEC.search(normalized)
-    remux = bool(_REMUX.search(normalized) or _GERMAN_REMUX.search(normalized))
+    german = _german_disc_from(normalized, _FOUR_DIGITS)
+    remux = bool(_REMUX.search(normalized)) or (
+        german is not None and bool(_BLURAY_WORD.search(normalized, german))
+    )
     lowered = normalized.lower()
 
     if source:
