@@ -3,7 +3,7 @@
    the grab bar the sheets' (.profile-handle, _nav.css), the season picks the Keep dialog's. */
 
 .dlp { position: fixed; z-index: calc(var(--z-nav) + 2); inset: 0; visibility: hidden; pointer-events: none; transition: visibility 0s linear var(--dur-slow); }
-.dlp.is-open { visibility: visible; transition: visibility 0s; }
+.dlp.is-open { visibility: visible; transition: none; } /* any transition of it, however short, would leave it unfocusable as it opens */
 .dlp__veil { position: absolute; inset: 0; display: none; background: var(--g-dim); opacity: 0; transition: opacity var(--dur) var(--ease-out); }
 /* What sits on it takes the glass's veils and lifted words, as the bar's islands do (_nav.css). */
 .dlp__panel {

@@ -38,17 +38,17 @@ def test_following_a_downloading_title_to_downloads_shuts_the_card_and_leaves_th
         page.wait_for_selector("#ttl:not([hidden]) [data-dl-open]")
         capture.settle(page)
         page.click("#ttl [data-dl-open]")
-        page.wait_for_selector(".dl-pop[open]")
+        page.wait_for_selector(".dlp.is-open")
         page.wait_for_function("() => document.getElementById('ttl').hidden")
         capture.settle(page)
 
         seen = page.evaluate(
             """() => {
-              const panel = document.querySelector('.dl-pop__panel');
+              const panel = document.querySelector('.dlp__panel');
               const r = panel.getBoundingClientRect();
               const hit = document.elementFromPoint(r.left + r.width / 2, r.top + 40);
               return { front: !!hit && panel.contains(hit),
-                focus: !!document.activeElement.closest('.dl-pop'),
+                focus: !!document.activeElement.closest('.dlp'),
                 url: location.search + location.hash, scroll: document.body.style.overflow };
             }"""
         )
@@ -58,7 +58,7 @@ def test_following_a_downloading_title_to_downloads_shuts_the_card_and_leaves_th
         assert seen["scroll"] != "hidden" or viewport == "390", seen
 
         page.keyboard.press("Escape")
-        page.wait_for_function("() => !document.querySelector('.dl-pop').hasAttribute('open')")
+        page.wait_for_function("() => !document.querySelector('.dlp.is-open')")
         assert page.evaluate("() => getComputedStyle(document.body).overflow") != "hidden"
         assert page.evaluate("() => document.getElementById('ttl').hidden")
     finally:
@@ -96,12 +96,12 @@ def test_opening_another_title_while_the_card_shuts_does_not_open_downloads_behi
         page.wait_for_timeout(1200)
         capture.settle(page)
         assert not page.evaluate("() => document.getElementById('ttl').hidden")
-        assert not page.evaluate("() => !!document.querySelector('.dl-pop[open]')")
+        assert not page.evaluate("() => !!document.querySelector('.dlp.is-open')")
 
         page.keyboard.press("Escape")
         page.wait_for_function("() => document.getElementById('ttl').hidden")
         page.wait_for_timeout(600)
-        assert not page.evaluate("() => !!document.querySelector('.dl-pop[open]')")
+        assert not page.evaluate("() => !!document.querySelector('.dlp.is-open')")
     finally:
         context.close()
 
@@ -130,8 +130,8 @@ def test_a_slow_step_back_through_the_history_still_opens_downloads_once_the_car
         )
         page.click("#ttl [data-dl-open]")
         page.wait_for_function("() => document.getElementById('ttl').hidden")
-        page.wait_for_selector(".dl-pop[open]")
-        assert page.evaluate("() => !!document.activeElement.closest('.dl-pop')")
+        page.wait_for_selector(".dlp.is-open")
+        assert page.evaluate("() => !!document.activeElement.closest('.dlp')")
     finally:
         context.close()
 
@@ -154,7 +154,7 @@ def test_a_step_back_the_browser_never_makes_still_opens_downloads_once_the_card
         page.evaluate("() => { history.go = () => {}; }")
         page.click("#ttl [data-dl-open]")
         page.wait_for_function("() => document.getElementById('ttl').hidden", timeout=5000)
-        page.wait_for_selector(".dl-pop[open]")
-        assert page.evaluate("() => !!document.activeElement.closest('.dl-pop')")
+        page.wait_for_selector(".dlp.is-open")
+        assert page.evaluate("() => !!document.activeElement.closest('.dlp')")
     finally:
         context.close()
