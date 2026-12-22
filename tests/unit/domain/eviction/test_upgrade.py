@@ -114,26 +114,25 @@ def test_a_deletion_that_took_all_its_files_is_booked_as_deleted_and_one_part_do
 
 
 @pytest.mark.parametrize(
-    ("settings", "roots", "expected"),
-    [({"dry_run": "true"}, True, "off"), ({}, False, "off"), ({}, True, "on")],
-    ids=["dry_run", "cleanup_off", "cleanup_on"],
+    "settings",
+    [{}, {"radarr_url": "http://radarr", "radarr_api_key": "key"}, {"dry_run": "true"}],
+    ids=["no_arr", "arr_and_cleanup_on", "dry_run"],
 )
-def test_the_mode_follows_what_cleanup_was(conn, monkeypatch, settings, roots, expected):
-    if not roots:
-        monkeypatch.delenv("MEDIAMAN_DELETE_ROOTS")
+def test_the_upgrade_turns_eviction_on_for_nobody(conn, settings):
     _old_install(conn, **settings)
 
     run_upgrade(conn)
 
-    assert _mode(conn) == expected
+    assert _mode(conn) == "off"
 
 
-def test_a_mode_already_saved_is_kept(conn):
-    _old_install(conn, eviction_mode="off")
+@pytest.mark.parametrize("mode", ["on", "off"])
+def test_a_mode_already_saved_is_kept(conn, mode):
+    _old_install(conn, eviction_mode=mode)
 
     run_upgrade(conn)
 
-    assert _mode(conn) == "off"
+    assert _mode(conn) == mode
 
 
 def test_a_saved_trial_mode_becomes_off_on_every_run(conn):

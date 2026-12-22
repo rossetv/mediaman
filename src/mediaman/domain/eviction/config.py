@@ -8,7 +8,8 @@ from dataclasses import dataclass
 from mediaman.shared.settings_reader import get_bool_setting, get_int_setting
 
 MODES = ("on", "off")
-DEFAULT_MODE = "on"
+#: Eviction deletes files, so it runs only where someone has chosen it.
+DEFAULT_MODE = "off"
 KEEP_FREE_GB_RANGE = (1, 1000)
 DAILY_LIMIT_GB_RANGE = (10, 10000)
 DEFAULT_KEEP_FREE_GB = 20
@@ -32,8 +33,6 @@ def read_eviction_config(conn: sqlite3.Connection) -> EvictionConfig:
     """Read the eviction settings; unset or unreadable values fall back to their defaults."""
     row = conn.execute("SELECT value FROM settings WHERE key = 'eviction_mode'").fetchone()
     mode = str(row["value"]).strip().strip('"').lower() if row and row["value"] else ""
-    if mode == "trial":
-        mode = "off"  # a trial run saved by an earlier version: nothing is evicted, as before
     if mode not in MODES:
         mode = DEFAULT_MODE
     return EvictionConfig(

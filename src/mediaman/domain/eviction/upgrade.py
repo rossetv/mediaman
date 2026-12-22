@@ -6,7 +6,6 @@ import sqlite3
 
 from mediaman.domain.library.scanner.repository import (
     clear_pending_deletions,
-    read_delete_allowed_roots_setting,
 )
 from mediaman.domain.library.scanner.repository.scheduled_actions import (
     ClearedDeletions,
@@ -24,15 +23,15 @@ _CLEANUP_SETTINGS = ("dry_run", "min_age_days", "inactivity_days", "grace_days",
 
 
 def run_upgrade(conn: sqlite3.Connection) -> None:
-    """Book deletions that took all their files, call off the rest, choose the mode, ready the notice.
+    """Book deletions that took all their files, call off the rest, store the mode, ready the notice.
 
     Runs once: a row in ``eviction_meta`` says it has. A fresh install, with no media and no
     cleanup settings, changes nothing and gets no notice. Keeps stay as they are. A scheduled
     deletion that had removed all its files but was not booked is booked as the deletion it
     was: only evictions are finished now, so nothing later would.
 
-    The mode is set only where none is stored: off where the old dry run was on, off
-    where cleanup was off (no folder deletion may remove from), else on. Every run, a saved mode of "trial" (a mode that no longer exists) becomes off.
+    Where no mode is stored, off is: eviction is for an admin to turn on. Every run, a saved
+    mode of "trial" (a mode that no longer exists) becomes off.
     """
     _retire_trial(conn)
     if _meta(conn, UPGRADE_DONE) is not None:
@@ -89,17 +88,7 @@ def _is_fresh(conn: sqlite3.Connection) -> bool:
 
 
 def _set_mode_if_unset(conn: sqlite3.Connection) -> None:
-    # A dry run switched off by the upgrade must not become a live one, so it reads as off.
-    if _old_dry_run(conn) or not read_delete_allowed_roots_setting(conn, quiet=True):
-        mode = "off"
-    else:
-        mode = "on"
     conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value, encrypted, updated_at) VALUES (?, ?, 0, ?)",
-        ("eviction_mode", mode, now_iso()),
+        "INSERT OR IGNORE INTO settings (key, value, encrypted, updated_at) VALUES (?, 'off', 0, ?)",
+        ("eviction_mode", now_iso()),
     )
-
-
-def _old_dry_run(conn: sqlite3.Connection) -> bool:
-    row = conn.execute("SELECT value FROM settings WHERE key = 'dry_run'").fetchone()
-    return row is not None and str(row["value"]).strip().lower() == "true"

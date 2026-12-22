@@ -82,7 +82,7 @@ def world(conn, tmp_path, monkeypatch):
         (tmp_path / name / "a-file").write_text("x")
     readings["movies"] = (700 * GB, 25 * GB)
     readings["tv"] = (938 * GB, 20 * GB)
-    insert_settings(conn, evict_only_recoverable="false")
+    insert_settings(conn, eviction_mode="on", evict_only_recoverable="false")
     insert_settings(
         conn,
         plex_libraries=json.dumps(["1", "2"]),

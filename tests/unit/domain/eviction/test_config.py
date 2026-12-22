@@ -18,7 +18,7 @@ def _set(conn, **values):
 
 def test_nothing_saved_reads_the_defaults(conn):
     cfg = read_eviction_config(conn)
-    assert (cfg.mode, cfg.keep_free_gb, cfg.daily_limit_gb) == ("on", 20, 250)
+    assert (cfg.mode, cfg.keep_free_gb, cfg.daily_limit_gb) == ("off", 20, 250)
     assert cfg.daily_limit_on is True
     assert cfg.evict_only_recoverable is True
 
@@ -55,9 +55,19 @@ def test_numbers_are_clamped_or_defaulted(conn, key, stored, expected):
     assert getattr(read_eviction_config(conn), key) == expected
 
 
-def test_an_unknown_mode_reads_as_on(conn):
-    _set(conn, eviction_mode="sometimes")
-    assert read_eviction_config(conn).mode == "on"
+@pytest.mark.parametrize(
+    "stored",
+    [
+        {},
+        {"eviction_mode": ""},
+        {"eviction_mode": "sometimes"},
+        {"radarr_url": "http://r", "radarr_api_key": "k"},
+    ],
+    ids=["nothing", "empty", "unknown", "old_radarr_settings"],
+)
+def test_eviction_is_off_until_a_mode_is_chosen(conn, stored):
+    _set(conn, **stored)
+    assert read_eviction_config(conn).mode == "off"
 
 
 def test_recoverable_saved_off_stays_off(conn):
