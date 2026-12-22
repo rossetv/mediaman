@@ -322,12 +322,31 @@ def update_indexer(
     api_key: str | None = None,
     **changes: Any,
 ) -> None:
-    """Change an indexer; without a new *api_key* the stored one is kept."""
+    """Change an indexer; without a new *api_key* the stored one is kept. Whether an
+    edited address is an inside one is not known until a request is sent to it."""
     _unknown(changes, _INDEXER_FIELDS)
+    fields = _prepare(changes)
+    if "base_url" in fields:
+        old = _row(conn, "SELECT base_url FROM engine_indexers WHERE id = ?", indexer_id)
+        if old is not None and old["base_url"] != fields["base_url"]:
+            fields["inside_address"] = None
     with write_transaction(conn):
-        _update(conn, "engine_indexers", indexer_id, _prepare(changes))
+        _update(conn, "engine_indexers", indexer_id, fields)
         if api_key is not None:
             _seal(conn, secret_key, "engine_indexers", "api_key", indexer_id, api_key)
+
+
+def note_inside_address(
+    conn: sqlite3.Connection, indexer_id: int, base_url: str, inside: bool
+) -> None:
+    """Note whether *base_url* is an inside address, for an indexer that still has that address
+    and nothing noted."""
+    with write_transaction(conn):
+        conn.execute(
+            "UPDATE engine_indexers SET inside_address = ?"
+            " WHERE id = ? AND base_url = ? AND inside_address IS NULL",
+            (inside, indexer_id, base_url),
+        )
 
 
 def get_indexer(

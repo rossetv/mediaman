@@ -792,7 +792,7 @@ def test_a_request_is_queued_and_logged(tv, home, conn, engine, monkeypatch):
 def test_a_title_already_asked_for_is_told_so(tv, home, engine):
     engine.add_title(DUNE)
     resp = tv.post("app/request", _DUNE)
-    assert (resp.status_code, resp.json()["outcome"]) == (409, "already_asked")
+    assert (resp.status_code, resp.json()["outcome"]) == (200, "already_asked")
 
 
 def test_a_title_already_downloading_is_told_so(tv, home, engine):

@@ -185,7 +185,7 @@ class World:
         )
         self.runtime = runtime.Runtime("k" * 64, str(tmp_path), clock=lambda: NOW)
 
-    def _build_slots(self, conn, key, slots=None):
+    def _build_slots(self, conn, key, slots=None, **_):
         if slots is None:
             return self.slots
         slots.clear()

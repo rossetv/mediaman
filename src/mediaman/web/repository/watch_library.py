@@ -614,8 +614,8 @@ def _ask_keys(row: sqlite3.Row) -> list[str]:
 _TMDB_TAG = re.compile(r"\[tmdb:(\d+)\]$")
 
 
-def _asked_since(conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> set[int]:
-    """The audit ids of the evicted *rows* whose title a download was asked for after."""
+def asked_since(conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> set[int]:
+    """The audit ids of the removed *rows* whose title a download was asked for after."""
     keys = {k for r in rows for k in _ask_keys(r)}
     if not keys:
         return set()
@@ -702,7 +702,7 @@ def evicted_titles(
         if row["action"] == "evicted" or (gone and of in ever_evicted)
     ]
     back = _held_again(conn, libraries, rows)
-    asked = _asked_since(conn, [row for row in rows if row["action"] == "evicted"])
+    asked = asked_since(conn, [row for row in rows if row["action"] == "evicted"])
     found = [
         Evicted(
             audit_id=row["audit_id"],

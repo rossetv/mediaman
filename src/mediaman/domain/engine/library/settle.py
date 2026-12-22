@@ -51,7 +51,7 @@ def _write(
     flagged = {
         row["id"]: row
         for row in conn.execute(
-            "SELECT * FROM engine_episodes WHERE series_id = ? AND numbering_review = 1",
+            f"SELECT * FROM engine_episodes WHERE series_id = ? AND {store.IN_DOUBT}",
             (series_id,),
         )
     }

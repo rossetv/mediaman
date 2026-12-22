@@ -52,10 +52,15 @@ from pathlib import Path
 from typing import Any
 
 from mediaman.domain.engine import failures, state
-from mediaman.domain.engine.clients.base import DownloadClient, DownloadJob, JobStatus
+from mediaman.domain.engine.clients.base import (
+    DownloadClient,
+    DownloadClientError,
+    DownloadJob,
+    JobStatus,
+)
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide.profiles import file_quality
-from mediaman.domain.engine.decide.whose import Says, runs_as
+from mediaman.domain.engine.decide.whose import Says, fits, runs_as
 from mediaman.domain.engine.failures import (
     NO_VIDEO,
     NOT_A_VIDEO,
@@ -138,13 +143,19 @@ NOT_PLACED = "mediaman couldn’t place the video in this download"
 
 
 def is_not_placed(grab_state: str, last_error: str | None) -> bool:
-    """Whether a grab is a failed download held only so a person sees the video it keeps:
+    """Whether a grab is a finished download held only so a person sees the video it keeps:
     nothing of it is still to be downloaded or copied."""
-    return grab_state == "held" and str(last_error).startswith(NOT_PLACED)
+    reason = str(last_error)
+    return grab_state == "held" and (reason.startswith(NOT_PLACED) or failures.cannot_tell(reason))
 
 
 #: ``is_not_placed`` of a row of ``engine_grabs`` named g.
-KEPT_SQL = f"(g.state = 'held' AND COALESCE(g.last_error, '') LIKE '{NOT_PLACED}%')"
+KEPT_SQL = "(g.state = 'held' AND ({}))".format(
+    " OR ".join(
+        f"COALESCE(g.last_error, '') LIKE '{pattern}'"
+        for pattern in (f"{NOT_PLACED}%", *failures.CANNOT_TELL)
+    )
+)
 
 
 def not_placed_reason(video_bytes: int, detail: str = "") -> str:
@@ -444,9 +455,12 @@ class Importer:
         read: RuntimeReader = read_runtime,
         move: Move = transfer,
         delete: Delete = delete_tracked_files,
+        renamed_alike: Callable[[DownloadJob], int | None] = lambda _job: None,
     ) -> None:
         """*next_release* grabs the next release for a season or movie whose release turned out
-        bad; without it a retry search is queued."""
+        bad; without it a retry search is queued. *renamed_alike* tells how many videos of a job
+        the download client renamed to one name, None when that cannot be told."""
+        self._renamed_alike = renamed_alike
         self._connect = connect
         self._next_release = next_release
         self._request_scan = request_scan
@@ -502,11 +516,19 @@ class Importer:
         if grab.state != "importing":
             state.set_grab_state(conn, grab.grab_id, "importing", self._clock())
         try:
-            flagged = self._plan(conn, grab, local_path, unpacked=job.unpacked)
+            flagged = self._plan(conn, grab, local_path, job)
         except _Hold as hold:
             return self._held(conn, grab.grab_id, str(hold))
         except _Stop as stop:
             return self._stopped(conn, grab.grab_id, str(stop))
+        except _CannotTell as untold:
+            failed = ImportResult(Result.FAILED, grab.grab_id, str(untold), untold.flagged)
+            # Before the next release is grabbed, which may land in a folder of the same name.
+            failed = self._look_through(conn, grab, failed, local_path, unpacked=job.unpacked)
+            now, keep = self._clock(), failed.folder is not Folder.MAY_GO
+            if failures.set_aside(conn, grab.grab_id, str(untold), now=now, keep=keep):
+                failures.grab_next(conn, grab.grab_id, now=now, next_release=self._next_release)
+            return failed
         except _NothingToImport as nothing:
             failed = ImportResult(Result.FAILED, grab.grab_id, str(nothing), nothing.flagged)
             # Before the next release is grabbed, which may land in a folder of the same name.
@@ -783,8 +805,8 @@ class Importer:
     def _library_length(
         self, conn: sqlite3.Connection, grab: GrabMatch, ids: tuple[int, ...]
     ) -> float | None:
-        """How long the library's files of the episodes *ids*, or of the film, run together; None
-        when it has none, they cannot be read, or they hold other episodes too."""
+        """How long the library's files of the episodes *ids*, or of the film, run together; 0
+        when that cannot be read, None when it has none, or they hold other episodes too."""
         files = _old_files(conn, grab, ids)
         if grab.kind == "tv" and any(
             row is not None and row["other_show_state"] not in (None, namesakes.KEPT)
@@ -807,7 +829,7 @@ class Importer:
             except NotAVideo:
                 length = None
             if not length:
-                return None
+                return 0.0
             total += length
         places = [(e.season, e.number) for e in grab.episodes if e.id in ids]
         if grab.show is not None and any(
@@ -846,10 +868,10 @@ class Importer:
     # --- planning -------------------------------------------------------------
 
     def _plan(
-        self, conn: sqlite3.Connection, grab: GrabMatch, local_path: str, *, unpacked: bool
+        self, conn: sqlite3.Connection, grab: GrabMatch, local_path: str, job: DownloadJob
     ) -> tuple[Left, ...]:
-        """Write a step for each chosen file not planned yet; returns the flagged files.
-        *unpacked* says the client unpacked the download's archives."""
+        """Write a step for each chosen file not planned yet; returns the flagged files."""
+        unpacked = job.unpacked
         live = [r for r in _steps(conn, grab.grab_id) if r["step"] != "failed"]
         planned = {r["source_path"] for r in live}
         try:
@@ -904,6 +926,8 @@ class Importer:
                 files or discs or packed >= SMALL_BYTES or not has_program(Path(local_path))
             ):
                 raise _Hold(NOT_UNPACKED)
+        if not planned and (untold := self._untold(grab, job, chosen, flagged)):
+            raise _CannotTell(untold, flagged)
         if not chosen:
             if planned:
                 left = (Reason.SAMPLE, Reason.EXTRA)
@@ -960,6 +984,40 @@ class Importer:
         self._planned.add(grab.grab_id)
         return flagged
 
+    def _untold(
+        self,
+        grab: GrabMatch,
+        job: DownloadJob,
+        chosen: Sequence[Chosen],
+        flagged: Sequence[Left],
+    ) -> str:
+        """Why nobody can tell the episode of any video of the download, for a person; empty when
+        that is not what is wrong with it. One video left of a season's pack may be any of its
+        episodes, even where only one was wanted."""
+        if grab.kind == "movie":
+            return ""
+        look = Videos([c.file for c in chosen], grab, self._read)
+        if any(look.claim(c.file) for c in chosen):
+            return ""
+        unnamed = [f for f in flagged if f.reason not in (Reason.SAMPLE, Reason.EXTRA)]
+        if (chosen and not look.is_pack) or any(f.reason is not Reason.UNPARSED for f in unnamed):
+            return ""
+        if not chosen and not unnamed:
+            return ""
+        try:
+            alike = self._renamed_alike(job)
+        except DownloadClientError as exc:
+            logger.warning("the download client's log of a job not read: %s", exc)
+            alike = None
+        if alike is not None and alike > 1:
+            return failures.one_name(alike)
+        if chosen:
+            # Named after the pack, it may be the last of many where nothing says it is not.
+            named = {grab.release_title.casefold(), job.name.casefold()}
+            unsure = alike is None and any(c.file.path.stem.casefold() in named for c in chosen)
+            return failures.UNNAMED_ONE if unsure else ""
+        return failures.UNNAMED if len(unnamed) > 1 else failures.UNNAMED_ONE
+
     def _stays(
         self,
         conn: sqlite3.Connection,
@@ -999,17 +1057,31 @@ class Importer:
         None where it does not, or nothing tells. What is known of the other shows of the name may
         lack this very episode, so only the file there shows the new one to be another's. A
         recording with adverts, or cut short, gives way to one that runs as the source lists; one a
-        little shorter than listed does not, as many a source counts the adverts in. A person who
-        asked for the copy has said it is the one."""
+        little shorter than listed does not, as many a source counts the adverts in. Where the
+        length of the file there cannot be read, the one listed stands for it, and one without the
+        adverts is as good unless it runs more like another show's. A person who asked for the copy
+        has said it is the one."""
         fetched = state.get_grab(conn, grab.grab_id)
         if not seconds or grab.show is None or (fetched is not None and fetched["asked"]):
             return None
         there = self._library_length(conn, grab, ids)
         if there is None or _near(seconds, there):
             return None
-        listed = (
-            grab.show.runs([(e.season, e.number) for e in grab.episodes if e.id in ids]) or 0
-        ) * 60
+        places = [(e.season, e.number) for e in grab.episodes if e.id in ids]
+        listed = (grab.show.runs(places) or 0) * 60
+        if not there:
+            if not listed or _near(seconds, listed):
+                return None
+            if WHOLE * listed <= seconds < listed and not any(
+                fits(seconds, other, places)
+                and abs(seconds - (other.runs(places) or 0) * 60) < listed - seconds
+                for other in grab.namesakes
+            ):
+                return None
+            return (
+                f"it runs {round(seconds / 60)} minutes, the source lists {round(listed / 60)},"
+                " and the length of the file there cannot be read"
+            )
         if _near(seconds, listed) and not WHOLE * listed <= there <= (1 + _NEAR) * listed:
             return None
         return f"it runs {round(seconds / 60)} minutes, and the file there {round(there / 60)}"
@@ -1530,6 +1602,15 @@ class Importer:
 
 class _Unjudged(Exception):
     """What a download's folder holds cannot be told now."""
+
+
+class _CannotTell(Exception):
+    """Nobody can tell which episode each video of the download is, which says nothing against
+    what was posted."""
+
+    def __init__(self, reason: str, flagged: Sequence[Left]) -> None:
+        super().__init__(reason)
+        self.flagged = tuple(flagged)
 
 
 class _NothingToImport(Exception):

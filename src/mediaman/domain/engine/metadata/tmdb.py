@@ -14,7 +14,7 @@ a caller names.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any
@@ -42,10 +42,14 @@ _CONNECT_TIMEOUT_S = 5.0
 #: TMDB serves 100 changed ids a page; a fortnight is a few hundred pages at most.
 _MAX_CHANGE_PAGES = 1000
 
-# TMDB's release_dates types: 2 limited theatrical, 3 theatrical, 4 digital, 5 physical.
+# TMDB's release_dates types: 1 premiere, 2 limited theatrical, 3 theatrical, 4 digital,
+# 5 physical, 6 television.
 _CINEMA_TYPES = frozenset({2, 3})
 _DIGITAL_TYPES = frozenset({4})
 _PHYSICAL_TYPES = frozenset({5})
+# The dates whose year a release may be named with: a disc or television one a year later
+# is common and would let in another film of the name.
+_YEAR_TYPES = _CINEMA_TYPES | {1}
 
 
 class TmdbError(Exception):
@@ -159,9 +163,8 @@ def _alt_titles(entries: Iterable[Mapping[str, Any]]) -> tuple[AltTitle, ...]:
     return tuple(found)
 
 
-def _release_date(entries: Iterable[Mapping[str, Any]], types: frozenset[int]) -> str | None:
-    """The earliest date of a type across every country, as an ISO 8601 UTC string."""
-    dates: list[datetime] = []
+def _dates(entries: Iterable[Mapping[str, Any]], types: frozenset[int]) -> Iterator[datetime]:
+    """The release dates of *entries* of *types* that can be read."""
     for entry in entries:
         if _int(entry.get("type")) not in types or not isinstance(entry.get("release_date"), str):
             continue
@@ -169,7 +172,12 @@ def _release_date(entries: Iterable[Mapping[str, Any]], types: frozenset[int]) -
             parsed = datetime.fromisoformat(entry["release_date"])
         except ValueError:
             continue
-        dates.append(parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed)
+        yield parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed
+
+
+def _release_date(entries: Iterable[Mapping[str, Any]], types: frozenset[int]) -> str | None:
+    """The earliest date of a type across every country, as an ISO 8601 UTC string."""
+    dates = list(_dates(entries, types))
     return min(dates).astimezone(UTC).isoformat() if dates else None
 
 
@@ -321,8 +329,9 @@ class TmdbMetadataClient:
             raise TmdbResponseError(f"TMDB's series {tmdb_id} was unusable: {exc}") from None
 
     def movie(self, tmdb_id: int) -> MovieInfo:
-        """The movie with its alternative titles and its cinema, digital and physical release
-        dates (the earliest of each across countries)."""
+        """The movie with its alternative titles, its cinema, digital and physical release
+        dates (the earliest of each across countries) and the years of its premiere and cinema
+        dates."""
         payload = self._get(
             f"/movie/{tmdb_id}", {"append_to_response": "alternative_titles,release_dates"}
         )
@@ -341,6 +350,7 @@ class TmdbMetadataClient:
                 cinema_date=_release_date(releases, _CINEMA_TYPES),
                 digital_date=_release_date(releases, _DIGITAL_TYPES),
                 physical_date=_release_date(releases, _PHYSICAL_TYPES),
+                release_years=tuple(sorted({d.year for d in _dates(releases, _YEAR_TYPES)})),
                 runtime_minutes=_positive(payload.get("runtime")),
                 alt_titles=_alt_titles(dicts_in(payload.get("alternative_titles"), "titles")),
             )

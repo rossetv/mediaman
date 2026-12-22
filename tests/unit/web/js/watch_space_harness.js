@@ -509,6 +509,29 @@ const scenarios = {
     return { none: await waiting([]), one: await waiting(['Brightwater · Season 2']),
       many: await waiting(['A', 'B', 'C', 'D']) };
   },
+  // A limit a new day covers, and one it does not.
+  async limitWords() {
+    const said = async (goesOn, left, need = 60) => {
+      const p = await page((s) => {
+        s.stats.notices = [{ kind: 'limit', tabs: ['storage'], disk: '/media/tv', title: 'The Hollow Archive', need_bytes: need * GB, allow_bytes: 250 * GB, allow_gb: 250, goes_on: goesOn, left_bytes: left * GB }];
+      });
+      await p.open();
+      return p.notices('storage')[0];
+    };
+    return { on: await said(true, 12), held: await said(false, 12, 262), spent: await said(true, 0), short: await said(true, 12, 5) };
+  },
+
+  // A download waiting on a disk that today's limit also holds, so nothing there counts as
+  // reclaimable for now.
+  async waitingWhileHeld() {
+    const p = await page((s) => {
+      Object.assign(s.stats.storage.disks[1], { held_by: 'limit', reclaimable_bytes: 0 });
+      s.stats.notices = [{ kind: 'waiting', tabs: ['storage'], disk: s.stats.storage.disks[1].key, name: 'TV & Anime', title: 'The Hollow Archive', need_bytes: 33 * GB }];
+    });
+    await p.open();
+    return p.notices('storage')[0];
+  },
+
   async allow() {
     const p = await page((s) => {
       s.stats.notices = [{ kind: 'limit', tabs: ['storage'], disk: '/media/tv', title: 'The Hollow Archive', need_bytes: 262 * GB, allow_bytes: 250 * GB, allow_gb: 250 }];
