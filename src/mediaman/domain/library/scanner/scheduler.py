@@ -349,6 +349,7 @@ def _register_maintenance_jobs(
     from apscheduler.triggers.interval import IntervalTrigger
 
     from mediaman.domain.auth.oauth.store import sweep as sweep_oauth
+    from mediaman.domain.downloads.request_updates import mail_request_updates
     from mediaman.domain.library.activity import sample_every
     from mediaman.domain.library.catalog import fill_title_meta
     from mediaman.domain.library.plex_link.sync import read_plays
@@ -407,6 +408,17 @@ def _register_maintenance_jobs(
         coalesce=True,
         # A reading that comes late is of no use: the next one is due soon.
         misfire_grace_time=sample_every(),
+    )
+    # "Still looking" and "couldn't find it", to those waiting on a title not found yet.
+    scheduler.add_job(
+        lambda: mail_request_updates(_open_db_for_job(), secret_key),
+        IntervalTrigger(hours=1),
+        id="mail_request_updates",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=_DEFAULT_MISFIRE_GRACE_SECONDS,
+        next_run_time=datetime.now(UTC) + _SOON_AFTER_A_START,
     )
     # Once after a start: a dry run killed part-way leaves a copy of the whole database behind.
     scheduler.add_job(

@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
@@ -40,7 +41,8 @@ from mediaman.domain.downloads.notifications import (
     addressee,
 )
 from mediaman.domain.downloads.queue.from_engine import not_out_yet
-from mediaman.domain.engine.api import Engine, QueueStatus
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import Engine, EngineUnavailable, QueueStatus
 from mediaman.domain.mail.sending import MailTransportError, describe_refusal
 from mediaman.platform.http import SafeHTTPError
 from mediaman.shared.format import mask_email
@@ -439,3 +441,18 @@ def send_request_updates(
                 row.title,
                 exc_info=True,
             )
+
+
+def mail_request_updates(conn: sqlite3.Connection, secret_key: str) -> None:
+    """Mail the people waiting on what the engine still searches for, and on what it gave up
+    on; nobody while the engine cannot be asked, as it cannot tell then."""
+    try:
+        engine = current.engine()
+    except EngineUnavailable:
+        return
+    try:
+        cards = engine_cards(engine, now_utc().date())
+        send_request_updates(conn, secret_key, cards, now=time.time())
+    # rationale: the mails are tried again at the next run, whatever failed in this one
+    except Exception:
+        logger.warning("request updates: pass failed", exc_info=True)

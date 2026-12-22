@@ -7,14 +7,18 @@ import gc
 import sqlite3
 import threading
 import time
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import TitleKey
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library.scanner import scheduler as _sched_module
 from mediaman.domain.library.scanner.scheduler import start_scheduler, stop_scheduler
 from mediaman.platform.db import init_db
+from tests.helpers.factories import insert_download_notification, insert_settings
 
 
 @pytest.fixture(autouse=True)
@@ -671,3 +675,38 @@ def test_the_activity_history_is_sampled_every_minute_and_every_step_while_the_t
 
 def _live_job():
     return _sched_module._scheduler.get_job("activity_sample")
+
+
+@patch("apscheduler.schedulers.background.BackgroundScheduler")
+def test_the_scheduled_job_mails_those_waiting_on_a_title_still_searched_for(
+    mock_cls, monkeypatch, tmp_path
+):
+    conn = init_db(str(tmp_path / "mm.db"))
+    insert_settings(
+        conn,
+        mailgun_domain="test.example.com",
+        mailgun_api_key="dummy-key",
+        mailgun_from_address="noreply@test.example.com",
+    )
+    two_hours_ago = datetime.now(UTC) - timedelta(hours=2)
+    engine = FakeEngine(now=two_hours_ago)
+    engine.know_movie(42, "Dune", year=2021)
+    engine.add_title(TitleKey("movie", 42))
+    insert_download_notification(
+        conn,
+        email="a@example.com",
+        title="Dune",
+        tmdb_id=42,
+        created_at=two_hours_ago.isoformat(),
+    )
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [engine])
+    monkeypatch.setattr(_sched_module, "_open_db_for_job", lambda: conn)
+    mailgun = MagicMock()
+    monkeypatch.setattr("mediaman.domain.mail.mailgun.MailgunClient", lambda *a, **kw: mailgun)
+
+    start_scheduler(scan_fn=lambda: None, secret_key="x" * 64)
+    jobs = {c.kwargs.get("id"): c.args[0] for c in mock_cls.return_value.add_job.call_args_list}
+    jobs.get("mail_request_updates", lambda: None)()
+
+    assert [c.kwargs["to"] for c in mailgun.send.call_args_list] == ["a@example.com"]
