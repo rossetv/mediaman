@@ -63,8 +63,10 @@ import os
 import sqlite3
 import threading
 import time
+from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future
+from concurrent.futures import wait as wait_for
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
@@ -99,6 +101,7 @@ from mediaman.domain.engine.importing.run import (
     disk_look,
     folder_owners,
     kept_folders,
+    library_root,
     not_placed_reason,
     shows_library,
     there,
@@ -140,6 +143,8 @@ VANISHED_SECONDS = 60.0
 #: Wait before a failed import is handed over again, doubled by each further failure, up to a cap.
 RETRY_SECONDS = 5.0
 MAX_RETRY_SECONDS = 600.0
+#: The longest a round waits for a download's files to go.
+REMOVE_SECONDS = 2.0
 #: Seconds between two runs of the tidy callable.
 TIDY_SECONDS = 3600.0
 
@@ -166,9 +171,6 @@ _DISK_HOLDS = (
     f"{Failure.TARGET_FOLDER_MISSING}:%",
     f"{CANNOT_READ}: [Errno%",
 )
-
-# So that a disk that hangs never holds the rounds up, and keeps one thread for each grab on it.
-_room_reads: DiskReads[tuple[int, int] | None] = DiskReads(16, keeps=False)
 
 HandOver = Callable[[DownloadJob, str], "Future[ImportResult]"]
 
@@ -241,12 +243,24 @@ class Watcher:
         self._held_jobs: dict[str, DownloadJob] = {}
         # How often such a grab was handed over with its disk there, and when it may be next.
         self._disk_tries: dict[str, tuple[int, float]] = {}
-        # So that a disk that hangs never holds the rounds up.
-        self._disk_reads: DiskReads[Judge] = DiskReads(16)
+        # So that a disk that hangs never holds the rounds up. The reads of each disk, or of the
+        # disks a download goes between, are apart: one takes no other's few threads.
+        self._disk_reads: dict[tuple[str, str | None], DiskReads[Judge]] = defaultdict(
+            lambda: DiskReads(4)
+        )
+        self._room_reads: dict[tuple[str, str | None], DiskReads[tuple[int, int] | None]] = (
+            defaultdict(lambda: DiskReads(4, keeps=False))
+        )
         # What _ask reads. What came too late answers a later round, up to HISTORY_SECONDS away;
         # what decides that something goes is read afresh.
-        self._looks: DiskReads[tuple[Any, OSError | None]] = DiskReads(16, late_ttl=150.0)
-        self._fresh_looks: DiskReads[tuple[Any, OSError | None]] = DiskReads(16, keeps=False)
+        self._looks: dict[str, DiskReads[tuple[Any, OSError | None]]] = defaultdict(
+            lambda: DiskReads(4, late_ttl=150.0)
+        )
+        self._fresh_looks: dict[str, DiskReads[tuple[Any, OSError | None]]] = defaultdict(
+            lambda: DiskReads(4, keeps=False)
+        )
+        # The latest removal from each disk, which may still be going on.
+        self._removals: dict[str, Future[Any]] = {}
         # The disks that did not answer: once one does, what was passed over there is seen to.
         self._silent: set[str] = set()
         # The finished downloads handed over only to have their folder looked through, and those
@@ -279,7 +293,11 @@ class Watcher:
             else:
                 queue, read = found
                 if read is not None:
-                    back = {disk for disk in list(self._silent) if self._answers(disk)}
+                    back = {
+                        disk
+                        for disk in list(self._silent)
+                        if not self._removing(disk) and self._answers(disk)
+                    }
                     self._silent -= back
                     if back or not self._recovered:
                         self._recovered = True
@@ -472,6 +490,7 @@ class Watcher:
             logger.info("%s was left alone: it changed since its download was dropped", folder)
         else:
             self._remove(job, "a dropped download")
+            return _disk_of(folder) not in self._silent
         return True
 
     # --- reading the client ---------------------------------------------------
@@ -841,7 +860,13 @@ class Watcher:
             waiting = _waiting_for_room(conn, grab["id"])
             if waiting is None:
                 continue
-            room = _room_reads.read(str(grab["id"]), lambda _, left=waiting: _room_for(left))  # type: ignore[misc]
+            disks = self._disks(conn, grab["tracking_id"], waiting[0]["source_path"])
+            if not all(map(self._answers, filter(None, disks))):
+                continue
+            room = self._room_reads[disks].read(
+                str(grab["id"]),
+                lambda _, left=waiting: _room_for(left),  # type: ignore[misc]
+            )
             if room is None:
                 continue
             free, needed = room
@@ -947,7 +972,7 @@ class Watcher:
         folder = self._local(job)
         if folder is None:
             return
-        judge = self._judge(disk_look(conn, tracking), tracking, folder)
+        judge = self._judge(conn, tracking, folder)
         if judge is None:
             return  # the disk does not answer
         missing = judge(conn)
@@ -1000,7 +1025,7 @@ class Watcher:
         folder = self._local(job)
         if folder is None:
             return None
-        judge = self._judge(disk_look(conn, tracking), tracking, folder)
+        judge = self._judge(conn, tracking, folder)
         if judge is None:
             return DISK_AWAY  # the disk does not answer
         missing = judge(conn)
@@ -1011,9 +1036,17 @@ class Watcher:
             self.wake()
         return missing
 
-    def _judge(self, look: Callable[[str], Judge], tracking: str, folder: str) -> Judge | None:
-        """*look* at *folder* by a thread of its own; None when the disks do not answer."""
-        return self._disk_reads.read(f"{tracking}:{folder}", lambda _: look(folder))
+    def _judge(self, conn: sqlite3.Connection, tracking: str, folder: str) -> Judge | None:
+        """disk_look at *folder* by a thread of its own; None when the disks do not answer."""
+        disks = self._disks(conn, tracking, folder)
+        if not all(map(self._answers, filter(None, disks))):
+            return None
+        look = disk_look(conn, tracking)
+        return self._disk_reads[disks].read(f"{tracking}:{folder}", lambda _: look(folder))
+
+    def _disks(self, conn: sqlite3.Connection, tracking: str, path: str) -> tuple[str, str | None]:
+        """The disk a download's files are on, with *path* one of them, and that they go to."""
+        return _disk_of(path), library_root(conn, tracking)
 
     def _left_on_disk(self, grab: sqlite3.Row) -> DownloadJob | None:
         """The job of a grab held for a disk that the client lists no more, built from its
@@ -1028,9 +1061,8 @@ class Watcher:
         """Why a download held for a disk is held when neither its job nor its folder is found:
         a disk that may hold it is away, or else it is gone. None when that cannot be told now.
         Raises DownloadClientError."""
-        look = disk_look(conn, grab["tracking_id"])
         for _category, folder in self._places(grab):
-            judge = self._judge(look, grab["tracking_id"], folder)
+            judge = self._judge(conn, grab["tracking_id"], folder)
             if judge is None:
                 return None
             why = judge(conn)
@@ -1163,7 +1195,7 @@ class Watcher:
                 return None, exc
 
         disk = _disk_of(path)
-        reads = self._fresh_looks if afresh else self._looks
+        reads = (self._fresh_looks if afresh else self._looks)[disk]
         # The disk first, so that one that hangs is waited for once and not for each path on it.
         found = reads.read(f"{what}\0{path}", tried) if self._answers(disk) else None
         if found is None:
@@ -1181,7 +1213,31 @@ class Watcher:
                 next(entries, None)
             return None, None
 
-        return self._looks.read(f"answers\0{disk}", listed) is not None
+        return self._looks[disk].read("answers", listed) is not None
+
+    def _removing(self, disk: str) -> bool:
+        last = self._removals.get(disk)
+        return last is not None and not last.done()
+
+    def _let_go[T](self, disk: str, remove: Callable[[], T]) -> T | None:
+        """What *remove*, which deletes from *disk*, returns; None when it is not over in time,
+        or could not begin as the disk does not answer or the removal before it still goes on.
+        By a thread of its own: a dead disk may list its folders from memory, and then keep
+        whoever deletes from it for ever. One not over is looked at again (_silent)."""
+        if not self._removing(disk) and self._answers(disk):
+            over = self._removals[disk] = Future()
+
+            def run() -> None:
+                try:
+                    over.set_result(remove())
+                except Exception as exc:
+                    over.set_exception(exc)
+
+            threading.Thread(target=run, name="download-remove", daemon=True).start()
+            if wait_for([over], REMOVE_SECONDS).done:
+                return cast(T, over.result())
+        self._silent.add(disk)
+        return None
 
     # --- what earlier processes left ----------------------------------------------
 
@@ -1514,9 +1570,9 @@ class Watcher:
         if client is None:
             return None
         folder = self._local(job)
-        if folder is not None and not self._answers(_disk_of(folder)):
-            logger.info("the job of %s is kept until its disk answers", what)
-            self._silent.add(_disk_of(folder))
+        disk = None if folder is None else _disk_of(folder)
+        if disk is not None and (self._removing(disk) or not self._answers(disk)):
+            self._silent.add(disk)
             return cleanup.Outcome.FAILED
         try:
             if not self._may_remove(client, job, what, None if look is None else look[1]):
@@ -1528,22 +1584,30 @@ class Watcher:
         except DownloadClientError as exc:
             logger.warning("download client not read: %s", exc)
             return None
-        if job.client_id:
-            done = cleanup.remove_job(
-                client,
-                job,
-                category_root=root,
-                mapper=self._mapper,
-                sharer=lambda: self._sharer(client, job),
-            )
-        elif job.output_path is None:
-            done = cleanup.Cleaned(cleanup.Outcome.ALREADY_GONE)
-        elif root is None:
-            done = cleanup.Cleaned(cleanup.Outcome.REFUSED, f"no folder for {job.category}")
-        else:
-            done = cleanup.remove_job_folder(
+
+        owners = folder_owners(self._connect(), but=job.tracking_id)
+
+        def remove() -> cleanup.Cleaned:
+            if job.client_id:
+                return cleanup.remove_job(
+                    client,
+                    job,
+                    category_root=root,
+                    mapper=self._mapper,
+                    sharer=lambda: self._sharer_among(client, job, owners),
+                )
+            if job.output_path is None:
+                return cleanup.Cleaned(cleanup.Outcome.ALREADY_GONE)
+            if root is None:
+                return cleanup.Cleaned(cleanup.Outcome.REFUSED, f"no folder for {job.category}")
+            return cleanup.remove_job_folder(
                 job.output_path, category_root=root, mapper=self._mapper
             )
+
+        done = remove() if disk is None else self._let_go(disk, remove)
+        if done is None:
+            logger.info("the job of %s goes once its disk lets it", what)
+            return cleanup.Outcome.FAILED
         if done.outcome not in (cleanup.Outcome.REMOVED, cleanup.Outcome.ALREADY_GONE):
             logger.warning("the job of %s was kept: %s", what, done.detail)
         return done.outcome
@@ -1571,15 +1635,23 @@ class Watcher:
 
     def _sharer(self, client: DownloadClient, job: DownloadJob) -> cleanup.Sharer:
         """Who else has files in the job's folder. Raises DownloadClientError."""
-        grabs = folder_owners(self._connect(), but=job.tracking_id)
+        return self._sharer_among(client, job, folder_owners(self._connect(), but=job.tracking_id))
+
+    def _sharer_among(
+        self, client: DownloadClient, job: DownloadJob, grabs: Sequence[cleanup.Grabbed]
+    ) -> cleanup.Sharer:
+        """_sharer, with the *grabs* that may own the folder read before: for another thread."""
         # The queue first: a job that finishes between the two reads is then in the history.
         jobs = client.queue() + client.history()
         folder = self._local(job)
 
         def direct() -> bool:
-            # A disk that does not answer may hold it: the folder is then left to the others.
-            silent = folder is not None and not self._answers(_disk_of(folder))
-            return silent or cleanup.writes_direct(client, job, self._mapper)
+            if folder is not None:
+                try:
+                    self._ask("unpacks", os.path.join(folder, "_unpack"), os.path.isdir)
+                except TimeoutError:
+                    return True  # it may be: the folder is then left to the others
+            return cleanup.writes_direct(client, job, self._mapper)
 
         return cleanup.sharer_of(job, jobs, grabs, direct=direct)
 
@@ -1591,8 +1663,9 @@ class Watcher:
         folder = self._local(job)
         if not bad or client is None or job.output_path is None or folder is None:
             return
-        if not self._answers(_disk_of(folder)):
-            self._silent.add(_disk_of(folder))
+        disk = _disk_of(folder)
+        if self._removing(disk) or not self._answers(disk):
+            self._silent.add(disk)
             return
         try:
             if not self._may_remove(client, job, "an imported download's bad file"):
@@ -1603,12 +1676,16 @@ class Watcher:
         except DownloadClientError as exc:
             logger.warning("download client not read: %s", exc)
             return
-        for file in bad:
-            done = cleanup.remove_job_file(
-                f"{job.output_path}/{file.relative}", category_root=root, mapper=self._mapper
-            )
-            if done.outcome not in (cleanup.Outcome.REMOVED, cleanup.Outcome.ALREADY_GONE):
-                logger.warning("a file that is no video was kept: %s", done.detail)
+
+        def remove() -> None:
+            for file in bad:
+                done = cleanup.remove_job_file(
+                    f"{job.output_path}/{file.relative}", category_root=root, mapper=self._mapper
+                )
+                if done.outcome not in (cleanup.Outcome.REMOVED, cleanup.Outcome.ALREADY_GONE):
+                    logger.warning("a file that is no video was kept: %s", done.detail)
+
+        self._let_go(disk, remove)
 
 
 def _failed_jobs(conn: sqlite3.Connection, history: Mapping[str, DownloadJob]) -> list[DownloadJob]:

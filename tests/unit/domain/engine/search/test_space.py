@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -11,6 +12,7 @@ from mediaman.domain.engine.api import DiskUse
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.search import space
+from mediaman.platform.storage import disk_reads
 
 GB = 1024**3
 NOW = "2026-03-01T12:00:00+00:00"
@@ -111,10 +113,33 @@ def test_a_download_under_way_takes_only_what_it_has_still_to_write(conn, monkey
     assert space.free_bytes_for(conn, Unit("tv", sid)) == 472 * GB
 
 
-def test_a_disk_downloads_pass_through_that_does_not_answer_has_no_room_either(conn, monkeypatch):
-    tv = store.add_root_folder(conn, "tv", "/media/tv", NOW)
-    sid, _ = _show(conn, 1, tv)
-    engine = SimpleNamespace(still_to_write=dict, temp_disk=lambda: ("/media/unmounted", 0))
+def _through(monkeypatch, folder):
+    """Have the client download to *folder* first."""
+    engine = SimpleNamespace(still_to_write=dict, temp_disk=lambda: (folder, 0))
     monkeypatch.setattr(space.current, "engine", lambda: engine)
 
-    assert space.free_bytes_for(conn, Unit("tv", sid)) == 0
+
+def test_a_clients_folder_mediaman_does_not_see_leaves_the_librarys_own_room(conn, monkeypatch):
+    sid, _ = _show(conn, 1, store.add_root_folder(conn, "tv", "/media/tv", NOW))
+    _through(monkeypatch, "/downloads/unshared")
+
+    assert space.free_bytes_for(conn, Unit("tv", sid)) == 500 * GB
+
+
+def test_a_clients_disk_that_does_not_answer_has_no_room(conn, monkeypatch):
+    sid, _ = _show(conn, 1, store.add_root_folder(conn, "tv", "/media/tv", NOW))
+    _through(monkeypatch, "/downloads/hung")
+    answers, statvfs = threading.Event(), space.os.statvfs
+
+    def hangs(path):
+        if path == "/downloads/hung":
+            answers.wait(5)
+        return statvfs(path)
+
+    monkeypatch.setattr(space.os, "statvfs", hangs)
+    monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.05)
+    try:
+        assert space.free_bytes_for(conn, Unit("tv", sid)) == 0
+    finally:
+        answers.set()
+        space._temp_reads.reset()

@@ -36,12 +36,13 @@ from mediaman.domain.engine.importing.run import (
     folder_owners,
     is_not_placed,
     kept_folders,
+    mark_root,
 )
 from mediaman.domain.engine.importing.sample import NotAVideo
 from mediaman.domain.engine.importing.select import Left, Reason, VideoFile
-from mediaman.domain.engine.importing.transfer import transfer
+from mediaman.domain.engine.importing.transfer import Failed, Failure, transfer
 from mediaman.domain.engine.importing.watcher import Watcher
-from mediaman.domain.engine.library import store, wanted
+from mediaman.domain.engine.library import presence, store, wanted
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.reasons import plain_reason
@@ -2350,6 +2351,7 @@ def test_a_download_finished_while_its_disk_was_away_is_imported_once_it_is_back
     conn, films, left_behind
 ):
     folder = films.download()
+    presence.note_seen(conn, mark_root)
     films.unplug()
     if left_behind != "nothing":
         folder.mkdir(parents=True)
@@ -2718,3 +2720,133 @@ def test_what_a_hung_disk_kept_from_being_removed_goes_once_it_answers(
         time.sleep(0.01)
 
     assert not folder.exists() and client.removed == [failed]
+
+
+@pytest.mark.parametrize("holds", [None, ".DS_Store"])
+def test_the_first_download_of_a_new_library_that_is_no_mount_of_its_own_is_imported(
+    conn, films, holds
+):
+    (films.root / "Other Film (2001)").rmdir()
+    if holds:
+        (films.root / holds).touch()
+    films.download()
+    films.rounds()
+    assert _state(conn, films.gid) == "imported" and films.placed()
+
+
+def test_nothing_is_imported_onto_the_bare_mount_point_of_a_library_that_was_there(conn, films):
+    presence.note_seen(conn, mark_root)
+    films.unplug()
+    films.root.mkdir()
+    films.download()
+    films.rounds()
+    assert _state(conn, films.gid) == "held" and "connected" in films.why()
+    assert not films.placed()
+
+
+@pytest.mark.parametrize("ends_at", ["unlink", "rmdir"])
+def test_a_removal_a_dead_disk_never_ends_holds_up_no_other_download(
+    conn, films, monkeypatch, ends_at
+):
+    """The disk still lists its folders, from memory."""
+    films.download()
+    films.client.finished = [replace(films.client.finished[0], status=JobStatus.FAILED)]
+    other = store.add_movie(conn, tmdb_id=77, title="Another Film", now=NOW)
+    gid = state.begin_grab(
+        conn, tracking_id="trk-o", kind="movie", title_id=other, release_title="Another.Film",
+        origin="press", now=NOW, movie_id=other,
+    )  # fmt: skip
+    _at(conn, gid, "queued")
+    films.client.queued = [_job("trk-o", status=JobStatus.DOWNLOADING)]
+    answers, real = threading.Event(), getattr(os, ends_at)
+
+    def hangs(*args, **kwargs):
+        answers.wait(10)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(os, ends_at, hangs)
+    monkeypatch.setattr(watcher, "REMOVE_SECONDS", 0.05)
+    began = time.monotonic()
+    try:
+        films.rounds()
+        assert _state(conn, gid) == "downloading" and time.monotonic() - began < 5
+        assert len([t for t in threading.enumerate() if t.name == "download-remove"]) == 1
+    finally:
+        answers.set()
+    for thread in [t for t in threading.enumerate() if t.name == "download-remove"]:
+        thread.join(5)
+    films.rounds()
+    assert films.client.finished == []
+
+
+@pytest.mark.parametrize("held_for", ["its disk", "room"])
+def test_many_downloads_held_on_a_hung_disk_keep_none_on_another_from_being_tried(
+    conn, client, monkeypatch, tmp_path, held_for
+):
+    free = [0]
+
+    def move(*args, **kwargs):
+        full = held_for == "room" and not free[0]
+        return Failed(Failure.NO_ROOM, "full") if full else transfer(*args, **kwargs)
+
+    films = _Films(conn, tmp_path, client, move=move)
+    monkeypatch.setattr(os, "statvfs", lambda _: SimpleNamespace(f_bavail=free[0], f_frsize=1))
+    films.download()
+    if held_for == "its disk":
+        films.unplug()
+    films.rounds()
+    assert _state(conn, films.gid) == "held"
+    hung = tmp_path / "hung"
+    _hold_many(conn, films, hung, held_for)
+    answers = threading.Event()
+
+    def hangs(real):
+        # The disk still lists the library itself, from memory.
+        def call(path, *args, **kwargs):
+            if str(path).startswith(f"{hung}/.mediaman-incoming"):
+                answers.wait(20)
+            return real(path, *args, **kwargs)
+
+        return call
+
+    for name in ("scandir", "stat", "lstat"):
+        monkeypatch.setattr(os, name, hangs(getattr(os, name)))
+    monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.05)
+    try:
+        films.rounds()
+        assert _state(conn, films.gid) == "held"
+        if held_for == "its disk":
+            films.plug()
+        free[0] = 1 << 40
+        films.rounds()
+        assert _state(conn, films.gid) == "imported"
+    finally:
+        answers.set()
+
+
+def _hold_many(conn, films, root, held_for):
+    """Hold 20 finished downloads, more than there are disk reads at once, of a library *root*."""
+    (root / "Old Film (1999)").mkdir(parents=True)
+    root_id = store.add_root_folder(conn, "movie", str(root), NOW)
+    why = f"{Failure.NO_ROOM}: full" if held_for == "room" else watcher.DISK_AWAY
+    for n in range(20):
+        name = f"Film.{n}"
+        movie = store.add_movie(
+            conn, tmdb_id=100 + n, title=name, now=NOW, root_folder_id=root_id, path=name
+        )
+        gid = state.begin_grab(
+            conn, tracking_id=name, kind="movie", title_id=movie, release_title=name,
+            origin="press", now=NOW, movie_id=movie,
+        )  # fmt: skip
+        folder = f"{root}/.mediaman-incoming/mm-movies/{name}"
+        for step in ("queued", "downloading", "completed", "importing"):
+            state.set_grab_state(conn, gid, step, NOW)
+        if held_for == "room":
+            conn.execute(
+                "INSERT INTO engine_import_steps (grab_id, source_path, target_path, step, error,"
+                " updated_at) VALUES (?, ?, ?, 'failed', ?, ?)",
+                (gid, f"{folder}/a.mkv", f"{root}/{name}/a.mkv", why, NOW),
+            )
+            conn.commit()
+        failures.hold(conn, gid, why, now=NOW)
+        films.client.finished.append(_done(folder, tracking=name, category="mm-movies"))

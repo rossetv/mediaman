@@ -35,7 +35,7 @@ from mediaman.domain.engine.importing.run import (
 )
 from mediaman.domain.engine.importing.sample import NotAVideo
 from mediaman.domain.engine.importing.transfer import Failed, Failure, transfer
-from mediaman.domain.engine.library import store, wanted
+from mediaman.domain.engine.library import presence, store, wanted
 from mediaman.platform.storage import TrackedFilesResult, delete_tracked_files
 from mediaman.platform.storage import mounts as mount_table
 
@@ -735,6 +735,8 @@ def test_a_copy_stays_when_the_library_file_is_gone(conn, lib, show):
 def test_a_root_holding_only_mediamans_own_folders_counts_as_not_mounted(conn, lib, show):
     root, job = lib
     _, eps = show
+    presence.note_seen(conn, mark_root)
+    (root / ".mediaman-root").unlink()
     (root / "Other Show").rmdir()
     (root / ".mediaman-swap").mkdir()
     (root / ".mediaman-part-a1b2c3").write_bytes(b"x")
@@ -1103,10 +1105,18 @@ def test_a_folder_without_real_content_that_is_not_its_own_mount_is_never_marked
     assert not (root / ROOT_MARKER).exists()
 
 
+def test_an_empty_folder_a_person_adds_is_marked_though_it_is_no_mount(tmp_path, monkeypatch):
+    root = tmp_path / "anime"
+    root.mkdir()
+    _mount_table(monkeypatch, "/", tmp_path)
+    assert mark_root(str(root), added=True)
+    assert (root / ROOT_MARKER).is_file()
+
+
 def test_a_missing_root_is_never_marked(tmp_path, monkeypatch):
     root = tmp_path / "tv"
     _mount_table(monkeypatch, "/", root)
-    assert not mark_root(str(root))
+    assert not mark_root(str(root)) and not mark_root(str(root), added=True)
     assert not root.exists()
 
 
@@ -2004,6 +2014,7 @@ def test_a_failed_download_judged_only_later_is_then_held_for_a_person(conn, lib
     _, eps = show
     read = _download(job, {"a.mkv": (90, 22)})
     gid = _grab(conn, [eps[0]])
+    presence.note_seen(conn, lambda _: False)
     (root / "Other Show").rename(root.parent / "away")
     importer = _importer(conn, read=read, minutes=45)
     assert importer.import_job(_job(), str(job)).folder is run.Folder.UNJUDGED

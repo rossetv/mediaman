@@ -124,3 +124,11 @@ def test_a_disk_is_told_of_as_away_only_once_it_has_been_silent_for_longer_than_
         assert presence.disconnected(conn) == [str(library)]
     finally:
         presence._silent.clear()
+
+
+def test_an_emptied_library_mediaman_could_not_mark_is_away(conn, library):
+    (library / "Show").mkdir()
+    presence.note_seen(conn, lambda _: False)
+    _unplug(library, incoming=True)
+
+    assert presence.away(conn) == [str(library)]

@@ -292,22 +292,38 @@ class _Title:
     root: str
 
 
-def shows_library(root: str, seen: presence.Look | None = None) -> bool:
+def shows_library(root: str) -> bool:
     """What the disk alone says of a library folder: it holds something that is neither
     mediaman's own nor hidden, or the marker mediaman writes into a root it has seen mounted
     (the download client can recreate the incoming folder on the boot disk under a mount point
     left empty). A bare mount point may keep the marker, so this never says it is there."""
     try:
-        seen = presence.look(root) if seen is None else seen
+        seen = presence.look(root)
     except OSError:
         return False
     return seen.holds or seen.marked
 
 
 def there(conn: sqlite3.Connection, root: str, seen: presence.Look) -> bool:
-    """Whether what a look at the library folder *root* found is the library: it shows one, and
-    presence does not take it for what an absent disk left behind."""
-    return shows_library(root, seen) and not presence.is_away(conn, root, seen)
+    """Whether what a look at the library folder *root* found is the library: it is there, and
+    presence does not take it for what an absent disk left behind. A new one may be empty, but
+    not one the engine has files in."""
+    if seen.missing or presence.is_away(conn, root, seen):
+        return False
+    return seen.holds or seen.marked or not _has_files(conn, root)
+
+
+def _has_files(conn: sqlite3.Connection, root: str) -> bool:
+    """Whether the engine records a file of any title in the library folder *root*."""
+    found = conn.execute(
+        "SELECT 1 FROM engine_movies t JOIN engine_root_folders r ON r.id = t.root_folder_id"
+        " WHERE r.path = :root AND t.file_id IS NOT NULL"
+        " UNION ALL SELECT 1 FROM engine_episodes e JOIN engine_series t ON t.id = e.series_id"
+        " JOIN engine_root_folders r ON r.id = t.root_folder_id"
+        " WHERE r.path = :root AND e.file_id IS NOT NULL LIMIT 1",
+        {"root": root},
+    ).fetchone()
+    return found is not None
 
 
 def _mounted(conn: sqlite3.Connection, root: str) -> bool:
@@ -346,6 +362,13 @@ def unreadable_reason(conn: sqlite3.Connection, path: str, exc: Exception) -> st
     if isinstance(exc, TimeoutError):
         return DISK_AWAY  # it gave no answer in time: asked again here, it could hang for ever
     return DISK_AWAY if disk_away(conn, path) else f"{CANNOT_READ}: {exc}"
+
+
+def library_root(conn: sqlite3.Connection, tracking_id: str) -> str | None:
+    """The library folder the download's files go to; None when it is not known."""
+    grab = find_grab(conn, _tracking(tracking_id))
+    title = None if grab is None else _title(conn, grab)
+    return None if title is None else title.root
 
 
 #: What a look at a held download's disks found, to be judged by what the database knows.
@@ -405,17 +428,17 @@ def disk_look(conn: sqlite3.Connection, tracking_id: str) -> Callable[[str], Jud
     return look
 
 
-def mark_root(root: str) -> bool:
-    """Write the marker into a root folder a person has just added, so that it counts as
-    mounted while it is still empty. A root that holds real content is marked. One that
-    holds nothing, or only hidden files and folders (what an unmounted mount point looks like
-    once the download client recreates its incoming folder), is marked only when the mount
-    table shows it is a mount itself. A missing root is never marked. Returns whether the
-    root is marked."""
+def mark_root(root: str, *, added: bool = False) -> bool:
+    """Write the marker into a root folder, so that it counts as mounted while it is still
+    empty. A root that holds real content is marked, as is one a person has *added* just now.
+    Any other that holds nothing, or only hidden files and folders (what an unmounted mount
+    point looks like once the download client recreates its incoming folder), is marked only
+    when the mount table shows it is a mount itself. A missing root is never marked. Returns
+    whether the root is marked."""
     try:
         with os.scandir(root) as entries:
             names = [entry.name for entry in entries]
-        real = any(not name.startswith(".") for name in names)
+        real = added or any(not name.startswith(".") for name in names)
         if not real and ROOT_MARKER not in names and not disks.is_own_mount(root):
             return False
     except OSError:

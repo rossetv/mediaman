@@ -17,13 +17,14 @@ from mediaman.platform.storage.disk_reads import DiskReads
 _TABLES = {"movie": "engine_movies", "tv": "engine_series"}
 # One for the process: a disk that hangs keeps one thread, and is waited for once.
 _free_reads: DiskReads[int] = DiskReads(16, keeps=False)
+_temp_reads: DiskReads[tuple[int | None]] = DiskReads(16, keeps=False)
 
 
 def free_bytes_for(conn: sqlite3.Connection, unit: Unit) -> int | None:
     """What is free on the disk of the title's library root, less what the downloads under way
     have still to write there, whichever library they are for; or on the disk the download
-    client downloads to first, where that has less. None when the title has no root; a disk that
-    does not answer has no room."""
+    client downloads to first, where mediaman sees it and it has less. None when the title has no
+    root; a disk that does not answer has no room."""
     table = _TABLES[unit.kind]
     row = conn.execute(
         f"SELECT r.path FROM {table} t JOIN engine_root_folders r ON r.id = t.root_folder_id"
@@ -41,7 +42,7 @@ def free_bytes_for(conn: sqlite3.Connection, unit: Unit) -> int | None:
         temp = current.engine().temp_disk()
     except EngineUnavailable:
         temp = None
-    temp_free = _free_reads.read(temp[0], _free) if temp else None
+    temp_free = _temp_reads.read(temp[0], _free_if_seen) if temp else None
     disks = unwritten.library_disks(conn)
     to_write = _still_to_write(conn, disks)
     room = free - to_write[disks.get(root, root)]
@@ -49,8 +50,19 @@ def free_bytes_for(conn: sqlite3.Connection, unit: Unit) -> int | None:
         return room
     if temp_free is None:
         return 0
+    if temp_free[0] is None:
+        return room
     folder, to_come = temp
-    return min(room, temp_free - max(to_write[disks.get(folder, folder)], to_come))
+    return min(room, temp_free[0] - max(to_write[disks.get(folder, folder)], to_come))
+
+
+def _free_if_seen(folder: str) -> tuple[int | None]:
+    """What is free on the disk of *folder*; None in it where mediaman does not see the folder,
+    as where the client's own is not shared with it."""
+    try:
+        return (_free(folder),)
+    except OSError:
+        return (None,)
 
 
 def _free(folder: str) -> int:

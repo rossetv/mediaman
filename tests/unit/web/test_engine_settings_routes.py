@@ -528,8 +528,8 @@ def test_a_saved_root_is_marked_only_while_the_engine_is_on(
 
     monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
     seen = []
-    monkeypatch.setattr(run, "mark_root", lambda root: seen.append(root) or True)
+    monkeypatch.setattr(run, "mark_root", lambda root, *, added: seen.append((root, added)))
     api = authed_client(app_factory(engine_media.router, conn=conn), conn, with_reauth=True)
     resp = api.post("/api/engine/roots", json={"kind": "tv", "path": str(tmp_path)})
     assert resp.status_code == (201 if mode != "off" else 404)
-    assert seen == ([str(tmp_path)] if marked else [])
+    assert seen == ([(str(tmp_path), True)] if marked else [])

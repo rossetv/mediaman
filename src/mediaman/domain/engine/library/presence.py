@@ -3,8 +3,8 @@
 A disk that is unplugged leaves its mount point behind: gone, or an empty folder on another
 disk. In a container even that empty folder is a mount of its own, so the mount table cannot tell
 it from a new library, and the download client may make its incoming folder in it. What mediaman
-knows can: a folder it has seen holding its marker, or in which titles are recorded, and that
-now holds neither, is not the library. One it knows nothing of is new, and may be empty.
+knows can: a folder it has seen holding titles or its marker, or in which titles are recorded,
+and that now holds neither, is not the library. One it knows nothing of is new, and may be empty.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ AWAY = (
     " disk. It goes on by itself once the disk is back; if you put an empty disk in its place,"
     " make a folder on it."
 )
-# The ``engine_meta`` key, before the path, of a folder seen with its marker.
+# The ``engine_meta`` key, before the path, of a folder seen with something in it or its marker.
 _SEEN = "library_seen:"
 _TITLES = {"movie": "engine_movies", "tv": "engine_series"}
 
@@ -47,6 +47,7 @@ class Look(NamedTuple):
     #: It holds something that is neither mediaman's own nor hidden.
     holds: bool
     marked: bool
+    missing: bool = False
 
 
 def look(folder: str) -> Look:
@@ -60,7 +61,7 @@ def look(folder: str) -> Look:
                     return Look(real, True, False)
                 marked = marked or entry.name == MARKER
     except (FileNotFoundError, NotADirectoryError):
-        pass
+        return Look(real, False, False, missing=True)
     return Look(real, False, marked)
 
 
@@ -83,10 +84,10 @@ def is_away(conn: sqlite3.Connection, folder: str, seen: Look) -> bool:
     alone does not tell where titles are recorded: it may have been left on the mount point."""
     if seen.holds:
         return False
-    return has_titles(conn, folder, seen.real) or (not seen.marked and _was_marked(conn, folder))
+    return has_titles(conn, folder, seen.real) or (not seen.marked and _was_seen(conn, folder))
 
 
-def _was_marked(conn: sqlite3.Connection, folder: str) -> bool:
+def _was_seen(conn: sqlite3.Connection, folder: str) -> bool:
     row = conn.execute("SELECT 1 FROM engine_meta WHERE key = ?", (_SEEN + folder,)).fetchone()
     return row is not None
 
@@ -123,16 +124,16 @@ def library_away(conn: sqlite3.Connection, kind: str, title_id: int) -> str | No
 
 
 def note_seen(conn: sqlite3.Connection, mark: Callable[[str], bool]) -> None:
-    """Note each library folder that is there and holds its marker, which *mark* leaves in one
-    that may have it. A folder no longer a library is forgotten."""
+    """Note each library folder that is there and holds something, or its marker, which *mark*
+    leaves in one that may have it. A folder no longer a library is forgotten."""
     folders = _folders(conn)
     looks = _looks.read_all(folders, look)
-    there = [f for f, found in looks.items() if found and not is_away(conn, f, found)]
+    there = {f: found for f, found in looks.items() if found and not is_away(conn, f, found)}
     marked = _marks.read_all(there, mark)
     with conn:
         conn.executemany(
             "INSERT OR IGNORE INTO engine_meta (key, value) VALUES (?, '1')",
-            [(_SEEN + f,) for f in there if marked[f]],
+            [(_SEEN + f,) for f, found in there.items() if found.holds or marked[f]],
         )
         conn.executemany(
             "DELETE FROM engine_meta WHERE key = ?",

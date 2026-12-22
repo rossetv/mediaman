@@ -24,7 +24,7 @@ from mediaman.domain.engine.importing.cleanup import INCOMING
 from mediaman.domain.engine.importing.run import Importer, is_not_placed, kept_folders
 from mediaman.domain.engine.importing.sample import NotAVideo
 from mediaman.domain.engine.importing.watcher import Watcher
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.live import actions
 from mediaman.platform.storage import TrackedFilesResult, delete_tracked_files
 
@@ -124,6 +124,7 @@ class _World:
         self.titles: list[tuple[str, int, int, str]] = []
         films = store.add_root_folder(conn, "movie", str(self.root / "movies"), self.iso())
         shows = store.add_root_folder(conn, "tv", str(self.root / "tv"), self.iso())
+        presence.note_seen(conn, run.mark_root)  # as the engine does while it runs
         # Two films whose releases go by one name, and so land in one folder.
         self.twin = rng.random() < 0.4
         for n in range(2):
