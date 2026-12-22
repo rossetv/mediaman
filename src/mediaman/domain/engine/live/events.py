@@ -13,6 +13,7 @@ from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 
 from mediaman.domain.engine import api, state
+from mediaman.domain.engine.reasons import plain_reason
 from mediaman.shared.time import parse_iso_utc
 
 #: Events older than this are pruned. Longer than ``api.EVENTS_KEPT``, which readers may rely on.
@@ -34,7 +35,7 @@ def _event(row: sqlite3.Row) -> api.Event:
         quality=row["quality"],
         replaced=bool(row["replaced"]),
         retrying=bool(row["retrying"]),
-        reason=row["reason"],
+        reason=plain_reason(row["reason"]),
     )
 
 

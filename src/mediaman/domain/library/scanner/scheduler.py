@@ -17,7 +17,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
+from mediaman.platform.idle_pool import IdlePool
+
 if TYPE_CHECKING:
+    from apscheduler.executors.base import BaseExecutor
     from apscheduler.schedulers.background import BackgroundScheduler
     from apscheduler.triggers.cron import CronTrigger
     from apscheduler.triggers.interval import IntervalTrigger
@@ -36,16 +39,6 @@ RatingsFn = Callable[[sqlite3.Connection, Callable[[], bool]], None]
 # module docstring is preserved — annotations are strings at runtime.
 _scheduler: BackgroundScheduler | None = None
 _scheduler_lock = threading.Lock()
-
-# Track every DB connection opened by background scheduler jobs so they
-# can be closed deterministically on shutdown. Without this list each
-# ``get_db()`` call from inside an APScheduler worker thread allocates a
-# new thread-local SQLite connection that is never closed when the
-# scheduler stops, leaking file descriptors and write transactions on
-# every reload.
-_scheduler_connections: list[sqlite3.Connection] = []
-_scheduler_connections_lock = threading.Lock()
-
 
 # Misfire grace window for every job (in seconds). If the process is
 # paused (deploy, host reboot, long GC) for longer than this window the
@@ -66,19 +59,11 @@ _FIRST_SWAP_LOOK_AFTER = timedelta(hours=1)
 _DAILY_PICKS_AT = (4, 30)
 
 
-def _track_connection(conn: sqlite3.Connection) -> sqlite3.Connection:
-    with _scheduler_connections_lock:
-        # A worker thread has one connection for all the jobs it runs.
-        if conn not in _scheduler_connections:
-            _scheduler_connections.append(conn)
-    return conn
-
-
 def _open_db_for_job() -> sqlite3.Connection:
-    """Open a thread-local DB connection and remember it for shutdown."""
+    """The job thread's own DB connection, closed when the thread ends."""
     from mediaman.platform.db import get_db
 
-    return _track_connection(get_db())
+    return get_db()
 
 
 def _remove_stale_dry_run_copies(conn: sqlite3.Connection) -> None:
@@ -86,30 +71,6 @@ def _remove_stale_dry_run_copies(conn: sqlite3.Connection) -> None:
     from mediaman.domain.engine.migrate.service import remove_stale_dry_run_copies
 
     remove_stale_dry_run_copies(conn)
-
-
-def _close_tracked_connections() -> None:
-    """Close every connection registered by background jobs.
-
-    Called from stop_scheduler. Safe to call concurrently with
-    in-flight jobs because APScheduler waits for each job to settle
-    before signalling completion (we pass ``wait=False`` for fast
-    shutdown but the worker threads still drain their current tick).
-    Errors closing one connection don't prevent the rest from being
-    cleaned up.
-    """
-    with _scheduler_connections_lock:
-        connections = list(_scheduler_connections)
-        _scheduler_connections.clear()
-    for conn in connections:
-        # rationale: shutdown path — close every connection regardless of individual failures.
-        try:
-            conn.close()
-        except sqlite3.ProgrammingError:
-            # A connection only its own thread may close, which is when that thread ends.
-            logger.debug("scheduler.shutdown.close_db_left_to_its_thread")
-        except Exception:
-            logger.exception("scheduler.shutdown.close_db_failed")
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,6 +122,17 @@ def _add_library_sync_job(
 
 #: The executor of the jobs that run every minute; see ``start_scheduler``.
 _FAST_EXECUTOR = "fast"
+
+
+def _job_executor(workers: int, name: str) -> BaseExecutor:
+    """An APScheduler executor whose threads end when no job is running."""
+    from apscheduler.executors.pool import BasePoolExecutor
+
+    class _IdleExecutor(BasePoolExecutor):  # type: ignore[misc]  # apscheduler has no types
+        def __init__(self) -> None:
+            super().__init__(IdlePool(workers, name))
+
+    return _IdleExecutor()
 
 
 def _minutely_from(offset: timedelta) -> IntervalTrigger:
@@ -586,8 +558,8 @@ def start_scheduler(
         # so a long scan or sync cannot hold them back.
         _scheduler = BackgroundScheduler(
             executors={
-                "default": {"type": "threadpool", "max_workers": 4},
-                _FAST_EXECUTOR: {"type": "threadpool", "max_workers": 2},
+                "default": _job_executor(4, "scheduler"),
+                _FAST_EXECUTOR: _job_executor(2, "scheduler-fast"),
             }
         )
         _register_scan_jobs(
@@ -615,9 +587,4 @@ def stop_scheduler() -> None:
         scheduler_to_stop = _scheduler
         _scheduler = None
     if scheduler_to_stop is not None:
-        try:
-            scheduler_to_stop.shutdown(wait=False)
-        finally:
-            # Close DB connections opened by job lambdas regardless of
-            # whether shutdown raised, so the connections are never leaked.
-            _close_tracked_connections()
+        scheduler_to_stop.shutdown(wait=False)

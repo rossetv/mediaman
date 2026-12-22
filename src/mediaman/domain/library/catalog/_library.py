@@ -20,13 +20,13 @@ import sqlite3
 import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
-from concurrent.futures import ThreadPoolExecutor
 from typing import Protocol
 
 import requests
 
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.platform.http import SafeHTTPError
+from mediaman.platform.idle_pool import IdlePool
 
 from ._dedupe import LibraryIndex, library_ids
 from ._discover import _failure
@@ -58,7 +58,7 @@ _asking: set[int] = set()
 _generation = [0]
 # (database file, libraries) -> (held until, generation, index); one entry at most.
 _held: dict[tuple[str, tuple[str, ...]], tuple[float, int, LibraryIndex]] = {}
-_pool: ThreadPoolExecutor | None = None
+_pool: IdlePool | None = None
 
 
 class _Movie(Protocol):
@@ -233,9 +233,9 @@ def _ask_later(client: TmdbClient, tvdb_ids: set[int]) -> None:
             _asking.difference_update(todo)
 
 
-def _executor() -> ThreadPoolExecutor:
+def _executor() -> IdlePool:
     global _pool
     with _lock:
         if _pool is None:
-            _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="watch-tvdb")
+            _pool = IdlePool(1, "watch-tvdb")
         return _pool

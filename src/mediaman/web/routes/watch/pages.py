@@ -14,7 +14,7 @@ import re
 import sqlite3
 import time
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import Future, ThreadPoolExecutor, wait
+from concurrent.futures import Future, wait
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Concatenate, ParamSpec, TypeVar, cast
 from urllib.parse import parse_qsl, quote, urlencode
@@ -48,6 +48,7 @@ from mediaman.domain.library.metadata.plex_watch import (
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.domain.tv.players import get_players
 from mediaman.platform.http import SafeHTTPClient, SafeHTTPError, allowed_outbound_hosts
+from mediaman.platform.idle_pool import IdlePool
 from mediaman.shared.scrub_filter import register_secret
 from mediaman.shared.settings_reader import get_bool_setting, get_string_setting, plex_is_configured
 from mediaman.shared.time import now_utc, parse_iso_strict_utc
@@ -73,7 +74,6 @@ from mediaman.web.repository.watch_progress import (
     seen_movies,
     show_progress,
 )
-from mediaman.web.routes.dashboard import space_stats
 from mediaman.web.routes.downloads_strip import payload_for
 from mediaman.web.routes.poster.title_art import title_art
 from mediaman.web.routes.watch import all_titles, list_page, ratings_warm
@@ -134,7 +134,7 @@ _UNREACHABLE_TTL_S = 10.0
 # Positive: Plex answered, good until then. Negative: Plex failed, skipped until its negation.
 _reachable_until = [0.0]
 # The Continue watching episodes are read from Plex together on these threads.
-_EPISODE_READS = ThreadPoolExecutor(max_workers=8, thread_name_prefix="watch-episode")
+_EPISODE_READS = IdlePool(8, "watch-episode")
 _KEY_RE = re.compile(r"[0-9]{1,18}")
 # The only places the player's Back may return to; anything else falls back to the item's own page.
 # Watch's old address is still read, as a way back saved before Watch moved to the root.
@@ -1446,9 +1446,6 @@ def watch_shell(
             "grid": grid,
             "library_types": [t for t in all_titles.TYPES if is_admin or not t[2]],
             "library_total": library_total,
-            "space_stats": space_stats(conn, request.app.state.config.secret_key)
-            if is_admin
-            else None,
             "page_data": {
                 "is_admin": is_admin,
                 "tmdb_configured": tmdb_configured,

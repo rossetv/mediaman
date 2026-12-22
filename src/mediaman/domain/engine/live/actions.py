@@ -9,6 +9,7 @@ search runner's calls. A download's ref is its tracking id.
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import re
@@ -34,6 +35,7 @@ from mediaman.domain.engine.api import (
 )
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.importing import cleanup
+from mediaman.domain.engine.importing.run import unfinished_titles
 from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.live import reads
 from mediaman.domain.engine.metadata.tmdb import TmdbError, TmdbNotFoundError
@@ -51,6 +53,8 @@ logger = logging.getLogger(__name__)
 RefreshTitle = Callable[
     [sqlite3.Connection, str, int, datetime, "RefreshSources"], "RefreshPlan | None"
 ]
+#: Removes cancelled jobs from the download client, on the connection of the thread that runs it.
+Removal = Callable[[sqlite3.Connection], None]
 #: Starts a search a person asked for.
 Press = Callable[[Unit], object]
 #: Grabs the next release for a unit, or queues a search when none is taken. The ids are the
@@ -141,8 +145,10 @@ def _stop_grabs(
     *,
     client: DownloadClient | None,
     mapper: PathMapper,
+    later: Callable[[Removal], None] | None = None,
 ) -> list[int]:
-    """Cancel these grabs and remove their jobs from the client (when there is one). A grab
+    """Cancel these grabs and remove their jobs from the client (when there is one), which
+    *later* is handed to do when given, so the caller does not wait for it. A grab
     still being sent is cancelled too: the grabber then never sends it, and takes back out a
     send that landed. One being imported cannot be cancelled from here, nor one an import took
     meanwhile: its id is returned, with nothing of it touched."""
@@ -172,12 +178,31 @@ def _stop_grabs(
         else:
             logger.info("the job of cancelled grab %s is kept until its import stops", grab_id)
     if client is not None:
-        for tracking, done in cleanup.remove_jobs(client, removable, mapper=mapper).items():
-            if done.outcome not in (cleanup.Outcome.REMOVED, cleanup.Outcome.ALREADY_GONE):
-                logger.warning(
-                    "the job %s was kept after its grab was cancelled: %s", tracking, done.detail
-                )
+        remove = functools.partial(
+            _remove_jobs, client=client, tracking_ids=removable, mapper=mapper
+        )
+        if later is None:
+            remove(conn)
+        else:
+            later(remove)
     return left
+
+
+def _remove_jobs(
+    conn: sqlite3.Connection,
+    *,
+    client: DownloadClient,
+    tracking_ids: list[str],
+    mapper: PathMapper,
+) -> None:
+    removed = cleanup.remove_jobs(
+        client, tracking_ids, mapper=mapper, titles=unfinished_titles(conn)
+    )
+    for tracking, done in removed.items():
+        if done.outcome not in (cleanup.Outcome.REMOVED, cleanup.Outcome.ALREADY_GONE):
+            logger.warning(
+                "the job %s was kept after its grab was cancelled: %s", tracking, done.detail
+            )
 
 
 def _download(conn: sqlite3.Connection, ref: str) -> sqlite3.Row:
@@ -220,6 +245,7 @@ def retry(
     client: DownloadClient | None,
     mapper: PathMapper,
     next_release: NextRelease,
+    later: Callable[[Removal], None] | None = None,
 ) -> str | None:
     """Stop this download, blocklist its release with its twins and fetch the next one for each
     season or movie it was for. Nothing is counted as a failure. Returns the new download's
@@ -229,29 +255,44 @@ def retry(
     stamp = now.isoformat()
     # Read before the grab ends: the twins come from the searches kept for the title.
     entries = failures._blocklist_entries(conn, row)
-    left = _stop_grabs(
-        conn, [row["id"]], stamp, "tried another release", client=client, mapper=mapper
-    )
-    if left:
-        raise AlreadyImporting(f"{ref} is being imported")
+    # Why it was held says whether what was posted is bad; otherwise only that it was refused.
+    held_as = row["last_error"] if row["state"] == "held" else None
+    reason = held_as if held_as in failures.PROVED_BAD else state.TRIED_ANOTHER
+    # Blocklisted first, so a stop from here on cannot leave the release free to be taken again.
+    added = []
     for entry in entries:
         guid = entry.get("guid")
         if guid is not None and state.is_blocklisted(
             conn, row["kind"], str(entry["release_title"]), guid=str(guid)
         ):
             continue
-        state.add_blocklist(
-            conn,
-            row["kind"],
-            row["title_id"],
-            str(entry["release_title"]),
-            stamp,
-            guid=None if guid is None else str(guid),
-            indexer_id=entry.get("indexer_id"),  # type: ignore[arg-type]
-            published_at=entry.get("published_at"),  # type: ignore[arg-type]
-            size_bytes=entry.get("size_bytes"),  # type: ignore[arg-type]
-            reason="tried another release",
+        added.append(
+            state.add_blocklist(
+                conn,
+                row["kind"],
+                row["title_id"],
+                str(entry["release_title"]),
+                stamp,
+                guid=None if guid is None else str(guid),
+                indexer_id=entry.get("indexer_id"),  # type: ignore[arg-type]
+                published_at=entry.get("published_at"),  # type: ignore[arg-type]
+                size_bytes=entry.get("size_bytes"),  # type: ignore[arg-type]
+                reason=reason,
+            )
         )
+    left = _stop_grabs(
+        conn,
+        [row["id"]],
+        stamp,
+        state.TRIED_ANOTHER,
+        client=client,
+        mapper=mapper,
+        later=later,
+    )
+    if left:
+        # An import took it meanwhile: what it holds is wanted after all.
+        state.remove_blocklist(conn, row["kind"], row["title_id"], added)
+        raise AlreadyImporting(f"{ref} is being imported")
     replacing: frozenset[int] = frozenset()
     if row["origin"] == "upgrade":
         replacing = frozenset(

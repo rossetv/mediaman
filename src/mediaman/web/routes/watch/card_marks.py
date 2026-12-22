@@ -6,12 +6,12 @@ import logging
 import sqlite3
 import threading
 from collections.abc import Callable, Mapping
-from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from typing import Any
 
 from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.platform.idle_pool import IdlePool
 from mediaman.platform.storage import disk_cache
 from mediaman.shared.time import now_utc
 from mediaman.web.repository.search import held_scores
@@ -27,7 +27,7 @@ _lock = threading.Lock()
 _asking: set[int] = set()
 # More marked shows than this of unknown seasons on one page are not asked of at once.
 _ASKING_MAX = 60
-_pool: ThreadPoolExecutor | None = None
+_pool: IdlePool | None = None
 
 
 def title_key(media_type: object, tmdb_id: object) -> TitleKey | None:
@@ -130,7 +130,7 @@ def _ask_later(client: TmdbClient, tmdb_id: int) -> None:
 
     with _lock:
         if _pool is None:
-            _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="watch-seasons")
+            _pool = IdlePool(1, "watch-seasons")
     try:
         _pool.submit(run)
     except RuntimeError:  # the pool is shut down (interpreter exit)

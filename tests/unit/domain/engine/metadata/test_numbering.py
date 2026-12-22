@@ -189,7 +189,7 @@ def test_a_special_the_group_leaves_out_at_a_number_it_gives_another_is_reported
     assert [r["tmdb_episode_id"] for r in at_s00e01] == [2]
 
 
-def test_a_picked_group_lacking_the_newest_episode_keeps_its_row_for_review(conn):
+def test_a_picked_group_lacking_the_newest_episode_keeps_its_row_without_asking(conn):
     episodes = [_ep(1, 1, air="2020-01-01"), _ep(1, 2, air="2020-01-08"),
                 _ep(1, 3, air="2020-01-15")]  # fmt: skip
     sid = store.add_series(conn, tmdb_id=1, title="Example Show", now=NOW)
@@ -201,7 +201,7 @@ def test_a_picked_group_lacking_the_newest_episode_keeps_its_row_for_review(conn
     store.refresh_episodes(conn, sid, plan.episodes, NOW)
     rows = store.list_episodes(conn, sid)
     assert [(r["tmdb_episode_id"], r["numbering_review"]) for r in rows] == [
-        (101, 0), (102, 0), (103, 1)
+        (101, 0), (102, 0), (103, 0)
     ]  # fmt: skip
 
 

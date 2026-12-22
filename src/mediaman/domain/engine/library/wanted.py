@@ -72,6 +72,16 @@ def _needs_file(
     return below(file_row, profile)
 
 
+# The episodes asking for a season again wants: the listed ones, those with a file or kept
+# by a person, and, in a season the source lacks altogether, the aired ones, which came with
+# the library and are real. One already wanted is left as it is.
+_ASKABLE = (
+    "(gone_from_source_at IS NULL OR file_id IS NOT NULL OR numbering_settled = 1"
+    " OR (substr(air_date_utc, 1, 10) <= date('now') AND NOT EXISTS ("
+    "SELECT 1 FROM engine_episodes l WHERE l.series_id = engine_episodes.series_id"
+    " AND l.season_number = engine_episodes.season_number AND l.gone_from_source_at IS NULL)))"
+)
+
 _EPISODES_FROM = (
     " FROM engine_episodes e"
     " JOIN engine_series s ON s.id = e.series_id"
@@ -79,10 +89,9 @@ _EPISODES_FROM = (
 )
 _EPISODES_WHERE = (
     " WHERE s.monitored = 1 AND n.monitored = 1 AND n.evicted_at IS NULL AND e.monitored = 1"
-    # A search under a number the source has dropped or disputed would grab the wrong episode,
-    # unless a person kept the dropped one (numbering_settled is cleared when one goes).
+    # A search under a number in doubt would grab the wrong episode. That the source lacks
+    # one is no doubt: gone_from_source_at holds nothing back.
     " AND e.numbering_review = 0"
-    " AND (e.gone_from_source_at IS NULL OR e.numbering_settled = 1)"
 )
 _MOVIES_FROM = " FROM engine_movies m"
 _MOVIES_WHERE = " WHERE m.monitored = 1 AND m.evicted_at IS NULL"
@@ -197,9 +206,12 @@ def _evict_season(
         " WHERE series_id = ? AND season_number = ?",
         (now, audit_id, series_id, season),
     )
+    # An unlisted episode keeps whether it was had or wanted, which asking again cannot learn
+    # from the source. The season's eviction is what stops any search meanwhile.
     conn.execute(
-        "UPDATE engine_episodes SET monitored = 0, file_id = NULL"
-        " WHERE series_id = ? AND season_number = ?",
+        "UPDATE engine_episodes SET monitored = CASE WHEN gone_from_source_at IS NOT NULL"
+        " THEN monitored OR file_id IS NOT NULL ELSE 0 END,"
+        " file_id = NULL WHERE series_id = ? AND season_number = ?",
         (series_id, season),
     )
 
@@ -280,7 +292,8 @@ def redownload(
 
     Monitors what was evicted, and the series it belongs to (eviction is per season, so
     the series' other seasons keep their own state), and forgets past search failures.
-    Episodes the source no longer lists stay unmonitored, unless a person kept them.
+    Of the episodes no source lists, in a season it lists in part, only those had, wanted
+    or kept by a person are wanted again.
     """
     _table(kind)
     if kind == "series" and season is None:
@@ -311,8 +324,7 @@ def _redownload_season(conn: sqlite3.Connection, series_id: int, season: int, no
     conn.execute("UPDATE engine_series SET monitored = 1 WHERE id = ?", (series_id,))
     conn.execute(
         "UPDATE engine_episodes SET monitored = 1"
-        " WHERE series_id = ? AND season_number = ?"
-        " AND (gone_from_source_at IS NULL OR numbering_settled = 1)",
+        f" WHERE series_id = ? AND season_number = ? AND {_ASKABLE}",
         (series_id, season),
     )
     conn.execute(RESET_ATTEMPTS_SQL, ("tv", series_id, season, now))
@@ -427,8 +439,7 @@ def want(
             if cur.rowcount:
                 conn.execute(
                     "UPDATE engine_episodes SET monitored = 1"
-                    " WHERE series_id = ? AND season_number = ?"
-                    " AND (gone_from_source_at IS NULL OR numbering_settled = 1)",
+                    f" WHERE series_id = ? AND season_number = ? AND {_ASKABLE}",
                     (title_id, season),
                 )
         conn.execute("UPDATE engine_series SET monitored = 1 WHERE id = ?", (title_id,))
@@ -463,7 +474,7 @@ def set_episodes_wanted(
         if show is None:
             raise LookupError(f"no series {series_id}")
         ids: dict[tuple[int, int], int] = {}
-        # A number the source dropped and gave again: the episode it lists now wins.
+        # Of two episodes at one number, the one the source lists wins.
         for r in conn.execute(
             "SELECT id, season_number, episode_number FROM engine_episodes WHERE series_id = ?"
             " ORDER BY gone_from_source_at IS NULL, id",

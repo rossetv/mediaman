@@ -3700,6 +3700,32 @@ const scenarios = {
   },
 
 
+  // No answer at first, then the figures once Try again is pressed.
+  async storageTriedAgain() {
+    const G = 1 << 30;
+    const answers = [Promise.reject({ status: 500 }), { mode: 'on', storage: {
+      configured: true, readable: true, would_be: false, total_bytes: 100 * G, free_bytes: 20 * G, disks: [],
+      reclaimable_bytes: 0, available_bytes: 20 * G, stays_bytes: 80 * G,
+      kinds: Object.fromEntries(['movie', 'tv', 'anime', 'other'].map((k) => [k, { size_bytes: 0, reclaimable_bytes: 0 }])),
+    } }];
+    const h = build();
+    ['ov-storage-chips', 'ov-storage-big', 'ov-storage-note', 'ov-storage-key', 'set-now', 'set-now-key', 'set-now-words',
+      'ov-key-stays', 'ov-key-reclaimable-word', 'ov-key-reclaimable', 'ov-key-free', 'ov-storage-bar', 'set-now-bar'].forEach((id) => h.add('div', { id }));
+    h.ctx.MM.api = { get: () => Promise.resolve(answers.shift()) };
+    h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/overview.js');
+    const $ = (id) => h.doc.getElementById(id);
+    const look = () => [$('ov-storage-big').textContent, $('ov-storage-bar').hidden, $('set-now-words').textContent,
+      ['ov-storage-bar', 'set-now-bar'].map((id) => $(id).classList.contains('skel')), h.timers.length];
+    h.ctx.MM.settings.overview.init({ boot: {} });
+    await h.flush();
+    const failed = look();
+    const cards = $('ov-storage-chips').children[0].children.map((c) => c.textContent);
+    $('set-now-words').children[0].dispatchEvent({ type: 'click' });
+    const asking = look();
+    await h.flush();
+    return { failed, cards, asking, came: look() };
+  },
+
   // The Email card with Mailgun, Amazon SES and SMTP; `served` is what is saved.
   // Each provider's rows stand in their own place, and only the chosen one's is on show.
   async mailSwitch() {

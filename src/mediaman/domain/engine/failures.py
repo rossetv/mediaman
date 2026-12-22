@@ -20,20 +20,23 @@ Adapted from Sonarr (https://github.com/Sonarr/Sonarr) and Radarr (https://githu
 Download/FailedDownloadService.cs and Download/RedownloadFailedDownloadService.cs, Copyright (c)
 Team Sonarr and Team Radarr, GPL-3.0: a failed download blocklists its release and searches for
 another at once. Deliberate differences: the twins on other indexers are blocklisted too, the
-next release comes from recent searches when one is kept, and failures are capped.
+same upload of unplayable content is refused under another name (``is_blocked``), the next
+release comes from recent searches when one is kept, and failures are capped.
 """
 
 from __future__ import annotations
 
 import logging
+import re
 import sqlite3
 from collections.abc import Callable
 
 from mediaman.domain.engine import state
-from mediaman.domain.engine.decide.rank import merge_twins
+from mediaman.domain.engine.decide.rank import merge_twins, name_key
 from mediaman.domain.engine.decide.search_state import enqueue
-from mediaman.domain.engine.decide.types import Candidate, Unit
+from mediaman.domain.engine.decide.types import Candidate, TitleContext, Unit
 from mediaman.domain.engine.indexers.newznab import NewznabItem
+from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.engine.release.parsed import parse_release
 
 logger = logging.getLogger(__name__)
@@ -42,6 +45,24 @@ logger = logging.getLogger(__name__)
 NextRelease = Callable[[Unit], object]
 
 DELETED_BY_HAND = "the download was deleted in the download client"
+
+#: Why a grab failed whose download holds no video, or only samples and extras.
+NO_VIDEO = "the download holds no video to import"
+#: Why a grab whose files are no video failed.
+NOT_A_VIDEO = "the download holds no readable video"
+#: Why a grab is held when nothing says whether its files are good.
+UNREAD_RUNTIME = "no file's runtime could be read"
+#: The reasons that say what was posted is bad, not that it could not be had: missing articles,
+#: a takedown or a password say nothing against a repost. An unread runtime counts only once a
+#: person asks for another copy, which is when such a grab is blocklisted at all.
+PROVED_BAD = (NO_VIDEO, NOT_A_VIDEO, UNREAD_RUNTIME)
+#: One group's postings of one release differ in size by at most this share.
+_SAME_UPLOAD_SIZE = 0.005
+_WORD_BREAK = re.compile(r"[^a-z0-9]+")
+_YEAR = re.compile(r"(19|20)\d\d")
+
+#: The sizes of a title's unplayable releases, by the words of their names (``_upload_key``).
+BadUploads = dict[tuple[str, ...], list[int]]
 
 
 def release_failed(
@@ -121,7 +142,58 @@ def held_problems(conn: sqlite3.Connection) -> tuple[str, ...]:
         " WHERE state = 'held' AND our_fault = 1 ORDER BY state_since, id"
     ).fetchall()
     return tuple(
-        f"{r['release_title']} is held: {r['last_error'] or 'no reason given'}" for r in rows
+        f"{r['release_title']} is held: {plain_reason(r['last_error'] or 'no reason given')}"
+        for r in rows
+    )
+
+
+def bad_uploads(conn: sqlite3.Connection, kind: str, title_id: int) -> BadUploads:
+    """The title's blocklisted releases proved bad, read once for a whole pass of judging."""
+    marks = ", ".join("?" for _ in PROVED_BAD)
+    found: BadUploads = {}
+    for title, size in conn.execute(
+        "SELECT release_title, size_bytes FROM engine_blocklist WHERE kind = ? AND title_id = ?"
+        f" AND size_bytes IS NOT NULL AND reason IN ({marks})",
+        (kind, title_id, *PROVED_BAD),
+    ):
+        found.setdefault(_upload_key(title), []).append(size)
+    return found
+
+
+def is_blocked(
+    conn: sqlite3.Connection, ctx: TitleContext, candidate: Candidate, bad: BadUploads
+) -> bool:
+    """Whether the blocklist holds *candidate*: the release itself, or one of *bad* posted again
+    under another name, which would be as broken."""
+    if state.is_blocklisted(
+        conn,
+        ctx.unit.kind,
+        candidate.name,
+        guid=candidate.guid,
+        indexer_id=candidate.indexer_id,
+        published_at=candidate.published_at,
+    ):
+        return True
+    size = candidate.size_bytes
+    if not bad or not size or not candidate.parsed.release_group:
+        return False
+    return any(
+        abs(size - other) <= other * _SAME_UPLOAD_SIZE
+        for other in bad.get(_upload_key(candidate.name), ())
+    )
+
+
+def _upload_key(name: str) -> tuple[str, ...]:
+    """A release name as the words that tell one upload from another: all of them but a year,
+    which one posting may carry and the next not. Any other difference, such as the quality,
+    HDR, the source, the edition, a language, a repack or the group, makes it another release:
+    a second broken download costs less than a title that never arrives."""
+    words = [w for w in _WORD_BREAK.split(name.lower()) if w]
+    return tuple(
+        word
+        for word, after in zip(words, [*words[1:], ""], strict=True)
+        # A year before a month is the date of a daily episode, which tells episodes apart.
+        if not _YEAR.fullmatch(word) or (len(after) == 2 and after.isdigit())
     )
 
 
@@ -170,10 +242,14 @@ def _blocklist_entries(conn: sqlite3.Connection, grab: sqlite3.Row) -> list[dict
     }
     if published is None or grab["guid"] is None or grab["indexer_id"] is None:
         return [own]
+    # A twin has the same name, and reading a name is what costs: only those are read.
+    name = name_key(grab["release_title"])
     others = {
         (r["indexer_id"], r["guid"]): dict(r)
         for r in rows
-        if r["indexer_id"] is not None and (r["indexer_id"], r["guid"]) != own_key
+        if r["indexer_id"] is not None
+        and (r["indexer_id"], r["guid"]) != own_key
+        and name_key(r["release_title"]) == name
     }
     kind = grab["kind"]
     merged = merge_twins([_candidate(own, kind), *(_candidate(o, kind) for o in others.values())])

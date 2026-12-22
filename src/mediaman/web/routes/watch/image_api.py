@@ -13,7 +13,6 @@ import logging
 import math
 import re
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
 
 import requests
 from fastapi import APIRouter, Depends
@@ -22,6 +21,7 @@ from starlette.responses import Response
 
 from mediaman.domain.auth.middleware import get_current_user
 from mediaman.platform.http import SafeHTTPClient, SafeHTTPError
+from mediaman.platform.idle_pool import IdlePool
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.platform.storage import disk_cache
 from mediaman.shared.format import log_snippet
@@ -50,7 +50,7 @@ _TMDB_HTTP = SafeHTTPClient(
 
 # Apart from the server's worker threads, which an image host that hangs must not hold; each fetch
 # is capped at a few seconds, so eight clear a scrolling grid.
-_FETCHES = ThreadPoolExecutor(max_workers=8, thread_name_prefix="tmdb-image")
+_FETCHES = IdlePool(8, "tmdb-image")
 _FETCH_WAIT_S = 10.0
 
 # Scrolling a genre grid quickly asks for some 360 posters never fetched before in a minute.

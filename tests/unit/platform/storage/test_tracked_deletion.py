@@ -10,8 +10,10 @@ from mediaman.platform.storage import (
     DeletionRefused,
     delete_tracked_files,
     path_on_delete_root_device,
+    path_within_delete_roots,
     remove_empty_folders,
 )
+from mediaman.platform.storage.deletion import paths_deletable
 from tests.helpers.mountinfo import container_mounts
 
 #: A bind mount of another host folder inside the root; it reports the root's device id.
@@ -482,3 +484,97 @@ def test_a_folder_walk_does_not_remove_a_bare_folder_that_is_a_mount_of_another_
 
     assert removed == []
     assert (gone.parent / "poster.jpg").exists()
+
+
+@pytest.mark.parametrize(
+    ("roots", "some_may"),
+    [
+        (["{base}/tv"], True),
+        (["{base}/tv/Show", "{base}/tv"], True),
+        (["{base}/tv", "{base}/not-there"], True),
+        (["{base}/not-there"], True),
+        (["{base}/tv", "/usr"], False),
+        (["{base}/tv", "{base}/link-to-tv"], False),
+        (["{base}/tv", "tv"], False),
+        ([], False),
+    ],
+    ids=["one", "nested", "one missing", "missing", "forbidden", "a link", "relative", "none"],
+)
+def test_many_paths_judged_together_get_the_answers_each_gets_alone(
+    tmp_path, monkeypatch, roots, some_may
+):
+    base = container_mounts(
+        monkeypatch,
+        tmp_path,
+        _OTHER_MOUNT,
+        "22 20 0:30 / {base}/tv/Show/bound.mkv rw - fuse.grpcfuse /other rw",
+    )
+    _write(tmp_path / "tv" / "Show" / "Season 01" / "e01.mkv")
+    _write(tmp_path / "tv" / "Show" / "bound.mkv")
+    _write(tmp_path / "tv" / "Movies" / "Film.mkv")
+    _write(tmp_path / "elsewhere" / "e09.mkv")
+    (tmp_path / "link-to-tv").symlink_to(tmp_path / "tv")
+    (tmp_path / "tv" / "out").symlink_to(tmp_path / "elsewhere")
+    (tmp_path / "tv" / "Show" / "in.mkv").symlink_to(tmp_path / "tv" / "Show" / "bound.mkv")
+    (tmp_path / "tv" / "Show" / "out.mkv").symlink_to(tmp_path / "elsewhere" / "e09.mkv")
+    (tmp_path / "tv" / "Show" / "dangling.mkv").symlink_to(tmp_path / "gone")
+    allowed = [root.format(base=base) for root in roots]
+    paths = [
+        path.format(base=base)
+        for path in (
+            "{base}/tv",
+            "{base}/tv/",
+            "{base}/tv/Show",
+            "{base}/tv/Show/",
+            "{base}/tv/Show/.",
+            "{base}/tv/Show/..",
+            "{base}/tv/Show/Season 01/e01.mkv",
+            "{base}//tv//Show/./Season 01/e01.mkv",
+            "{base}/tv/Show/../../elsewhere/e09.mkv",
+            "{base}/elsewhere/../tv/Show/Season 01/e01.mkv",
+            "{base}/tv/Show/bound.mkv",
+            "{base}/tv/Movies",
+            "{base}/tv/Movies/Film.mkv",
+            "{base}/tv/out/e09.mkv",
+            "{base}/link-to-tv/Show/Season 01/e01.mkv",
+            "{base}/tv/Show/in.mkv",
+            "{base}/tv/Show/out.mkv",
+            "{base}/tv/Show/dangling.mkv",
+            "{base}/tv/Show/gone.mkv",
+            "{base}/not-there/Show/e01.mkv",
+            "{base}/tv-other/e01.mkv",
+            "/{base}/tv/Show/Season 01/e01.mkv",
+            "tv/Show/Season 01/e01.mkv",
+            "/",
+            "",
+        )
+    ]
+    alone = {
+        path: path_within_delete_roots(path, allowed) and path_on_delete_root_device(path, allowed)
+        for path in paths
+    }
+
+    assert paths_deletable(paths, allowed) == alone
+    assert set(alone.values()) == ({True, False} if some_may else {False})
+
+
+def test_a_file_on_another_device_than_its_root_may_not_go_judged_alone_or_with_others(
+    tmp_path, monkeypatch
+):
+    here, away = _write(tmp_path / "tv" / "e01.mkv"), _write(tmp_path / "tv" / "e02.mkv")
+    real, moved = os.lstat, os.path.realpath(away)
+
+    def lstat(path, **kwargs):
+        found = real(path, **kwargs)
+        if os.fspath(path) != moved:
+            return found
+        fields = list(found)
+        fields[2] += 1  # st_dev
+        return os.stat_result(fields)
+
+    monkeypatch.setattr(os, "lstat", lstat)
+    roots = [str(tmp_path / "tv")]
+
+    assert not path_on_delete_root_device(str(away), roots)
+    assert path_on_delete_root_device(str(here), roots)
+    assert paths_deletable([str(here), str(away)], roots) == {str(here): True, str(away): False}

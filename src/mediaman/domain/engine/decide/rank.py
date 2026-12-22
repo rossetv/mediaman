@@ -40,13 +40,18 @@ def merge_twins(candidates: Iterable[Candidate]) -> list[Candidate]:
     time within 2 minutes. The one on the best indexer leads and the others follow it as
     fallbacks. A release with no posting time is nobody's twin."""
     groups: list[list[Candidate]] = []
+    # Only releases of one name can be twins, so no other group is compared with: a long show
+    # keeps thousands of releases, and comparing each with all of them takes minutes.
+    named: dict[str, list[list[Candidate]]] = {}
     for candidate in candidates:
-        for group in groups:
+        same_name = named.setdefault(name_key(candidate.name), [])
+        for group in same_name:
             if _twins(group[0], candidate):
                 group.append(candidate)
                 break
         else:
-            groups.append([candidate])
+            same_name.append([candidate])
+            groups.append(same_name[-1])
     return [_merge(group) for group in groups]
 
 
@@ -72,8 +77,7 @@ def best_set(ranked: Iterable[Candidate], ctx: TitleContext) -> list[Candidate]:
 
 
 def _twins(a: Candidate, b: Candidate) -> bool:
-    if _name_key(a.name) != _name_key(b.name):
-        return False
+    """Whether two releases of the same name are one post."""
     larger = max(a.size_bytes, b.size_bytes)
     if abs(a.size_bytes - b.size_bytes) > larger * TWIN_SIZE_TOLERANCE:
         return False
@@ -134,5 +138,6 @@ def _posted(c: Candidate) -> datetime | None:
     return datetime.fromisoformat(c.published_at) if c.published_at else None
 
 
-def _name_key(name: str) -> str:
+def name_key(name: str) -> str:
+    """A release name once normalised: twins share it."""
     return _NOT_ALNUM.sub("", name.lower())

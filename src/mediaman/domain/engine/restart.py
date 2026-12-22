@@ -1,7 +1,8 @@
 """Pick up what a stopped process left part-way.
 
 ``reconcile`` runs once when the engine starts, before any search runs: each search the old
-process had started and never finished is closed and queued again in its old place.
+process had started and never finished is closed and queued again in its old place, and
+episodes held for review only because their source lacks them are given back.
 
 The download side is settled by the watcher as it reads the client, with the calls below:
 
@@ -33,6 +34,7 @@ from collections.abc import Mapping
 from mediaman.domain.engine import state
 from mediaman.domain.engine.clients.base import DownloadJob
 from mediaman.domain.engine.decide.search_state import requeue_interrupted
+from mediaman.domain.engine.library.store import release_unlisted_episodes
 from mediaman.platform.db.connection import write_transaction
 from mediaman.platform.db.engine_schema import SWITCHED_ON_KEY
 
@@ -46,6 +48,9 @@ STRAY_DAYS = 30
 def reconcile(conn: sqlite3.Connection, *, now: str) -> int:
     """Queue again each search the old process left running; returns how many. Call before
     the search runner starts: a search running in this process would look the same."""
+    released = release_unlisted_episodes(conn)
+    if released:
+        logger.info("%d episodes their source merely lacks are no longer held for review", released)
     count = requeue_interrupted(conn, now)
     if count:
         logger.info(

@@ -190,6 +190,22 @@ def test_a_redownload_leaves_episodes_the_source_dropped_unmonitored(conn, serie
     assert gone["monitored"] == 0
 
 
+@pytest.mark.parametrize("want_again", ["redownload", "want"])
+def test_asking_again_wants_an_unlisted_episode_that_was_had(conn, series, want_again):
+    had = store.list_episodes(conn, series)[0]["id"]
+    store.add_episode_file(conn, had, "a.mkv", NOW)
+    store.refresh_episodes(conn, series, [_ep(11, 1, 2), _ep(20, 2, 1)], LATER)
+    wanted.mark_evicted(conn, "series", series, 1, LATER)
+    assert had not in _ids(wanted.wanted_episodes(conn, _never))
+    if want_again == "redownload":
+        wanted.redownload(conn, "series", series, 1, now=LATER)
+    else:
+        conn.execute("UPDATE engine_seasons SET evicted_at = NULL")
+        conn.commit()
+        wanted.want(conn, "series", series, [1])
+    assert had in _ids(wanted.wanted_episodes(conn, _never))
+
+
 def test_a_redownload_monitors_a_dropped_episode_a_person_kept(conn, series):
     wanted.mark_evicted(conn, "series", series, 1, LATER)
     store.refresh_episodes(conn, series, [_ep(11, 1, 2), _ep(20, 2, 1)], LATER)
@@ -352,11 +368,11 @@ def test_an_eviction_is_on_disk_for_another_connection_when_it_returns(conn, ser
         other.close()
 
 
-def test_an_episode_flagged_for_numbering_review_or_gone_from_source_is_not_wanted(conn, series):
+def test_a_flagged_episode_is_not_wanted_and_one_the_source_lacks_is(conn, series):
     first, second, third = _ids(store.list_episodes(conn, series))
     conn.execute("UPDATE engine_episodes SET numbering_review = 1 WHERE id = ?", (first,))
     conn.execute("UPDATE engine_episodes SET gone_from_source_at = ? WHERE id = ?", (NOW, second))
-    assert _ids(wanted.wanted_episodes(conn, _always)) == [third]
+    assert _ids(wanted.wanted_episodes(conn, _always)) == [second, third]
 
 
 def test_evicting_a_missing_title_raises_lookup_error(conn):
@@ -573,3 +589,22 @@ def test_stopping_an_episode_returns_only_the_grabs_left_with_nothing_wanted(con
 
     assert stopped == [alone] and both not in stopped
     assert _wanted_pairs(conn) == [(1, 2)]
+
+
+def test_asking_again_wants_an_episode_with_no_source_number_recorded(conn, series):
+    wanted.mark_evicted(conn, "series", series, 1, LATER)
+    # A row a refresh added has no source number until the next one.
+    conn.execute("UPDATE engine_episodes SET source_season = NULL, source_episode = NULL")
+    conn.commit()
+    wanted.redownload(conn, "series", series, 1, now=LATER)
+    assert len(wanted.wanted_episodes(conn, _never)) == 3
+
+
+def test_asking_for_a_season_the_source_lacks_altogether_wants_its_aired_episodes(conn, series):
+    store.add_season(conn, series, 3, False, now=NOW)
+    aired = store.add_episode(conn, series, 3, 1, air_date_utc="2020-01-01", monitored=0)
+    store.add_episode(conn, series, 3, 2, air_date_utc="2099-01-01", monitored=0)
+    store.refresh_episodes(conn, series, [_ep(10, 1, 1), _ep(11, 1, 2), _ep(20, 2, 1)], LATER)
+    wanted.want(conn, "series", series, [3])
+    rows = wanted.wanted_episodes(conn, _never)
+    assert [r["id"] for r in rows if r["season_number"] == 3] == [aired]

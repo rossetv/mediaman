@@ -368,6 +368,21 @@ def _status_text(value: Any) -> Any:
     return value
 
 
+def indexer_has_answered(conn: sqlite3.Connection, indexer_id: int) -> bool:
+    """Whether a release was ever grabbed from the indexer, or one of its releases is still
+    kept from a search: its address has worked."""
+    return (
+        _row(
+            conn,
+            "SELECT 1 FROM engine_grabs WHERE indexer_id = ? UNION ALL"
+            " SELECT 1 FROM engine_release_candidates WHERE indexer_id = ? LIMIT 1",
+            indexer_id,
+            indexer_id,
+        )
+        is not None
+    )
+
+
 def get_indexer_status(conn: sqlite3.Connection, indexer_id: int) -> dict[str, Any]:
     """The indexer's status record, times as UTC datetimes and count_day as a date.
 

@@ -33,6 +33,7 @@ from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.search import runner as runner_module
 from mediaman.domain.engine.search import space
 from mediaman.domain.engine.search.runner import SearchRunner
+from mediaman.platform.db import get_db
 
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 ISO = NOW.isoformat()
@@ -304,7 +305,7 @@ def test_a_full_waiting_list_stops_the_walk_down_the_picks(world):
     runner = world.runner(world.slots(_Indexer(E01, E02)), grabber, **FAST)
     world.queue()
 
-    assert runner.run_next() == "unavailable"
+    assert runner.run_next() == "client_busy"
     assert [c.name for c, _, _ in grabber.calls] == [E01]
 
 
@@ -782,7 +783,7 @@ def test_a_retry_does_not_take_a_pack_that_also_covers_a_season_that_gave_up(wor
     for _ in range(state.FAILURE_CAP):
         state.record_failure(world.conn, "tv", world.series, ISO, season_number=2)
 
-    assert runner.retry_next(unit) == "none_taken"
+    assert runner.retry_next(unit, asked=False) == "none_taken"
 
     assert grabber.calls == []
     assert search_state.waiting_units(world.conn) == {unit}
@@ -793,7 +794,7 @@ def test_with_nothing_kept_from_a_search_a_failed_download_queues_a_retry_search
     runner = world.runner(world.slots(_Indexer(PACK)), grabber, **FAST)
     unit = Unit("tv", world.series, 1)
 
-    runner.retry_next(unit)
+    runner.retry_next(unit, asked=False)
 
     assert grabber.calls == []
     assert search_state.waiting_units(world.conn) == {unit}
@@ -825,7 +826,7 @@ def test_past_the_most_releases_kept_the_oldest_title_retries_by_searching_again
     )
     unit = Unit("tv", world.series, 1)
 
-    assert runner.retry_next(unit) == "none_kept"
+    assert runner.retry_next(unit, asked=False) == "none_kept"
 
     assert len(grabber.calls) == 1
     assert search_state.waiting_units(world.conn) == {unit}
@@ -940,8 +941,11 @@ def _another_copy(world, runner, kept: bool, grabber) -> list[tuple[str, bool]]:
         runner.run_next()
     before = len(grabber.calls)
     runner.retry_next(Unit("tv", world.series, 1), frozenset({world.episodes[1]}))
-    if not kept:
-        assert world.finished(_retry_job(world)["id"])
+    # Whatever was queued has run to its end before what was grabbed is read.
+    queued = world.conn.execute("SELECT id FROM engine_search_jobs WHERE reason = 'retry'")
+    jobs = [job for (job,) in queued]
+    assert kept or jobs
+    assert all(world.finished(job) for job in jobs)
     return [(c.name, replacing) for c, _, replacing in grabber.calls[before:]]
 
 
@@ -1052,3 +1056,113 @@ def test_a_search_after_the_indexers_are_swapped_asks_only_the_new_ones(world):
 
     assert old.asked == [] and new.asked
     assert [r.indexer for r in listed] == ["Indexer 1"]
+
+
+def test_asking_for_another_copy_returns_before_the_kept_release_is_fetched(world):
+    other = "Example.Show.S01.720p.HDTV.x264-OTHER"
+    indexer = _Indexer(PACK, other)
+    fetching = threading.Event()
+    grabber = _Grabber()
+    runner = world.runner(world.slots(indexer), grabber, **FAST)
+    world.queue()
+    assert runner.run_next() == "grabbed"
+    asked = len(indexer.asked)
+    state.add_blocklist(
+        world.conn, "tv", world.series, PACK, ISO, guid=_item(PACK, indexer.id).guid
+    )
+    grabber.each = lambda: fetching.wait(5)
+
+    runner.retry_later(Unit("tv", world.series, 1))
+
+    job = _retry_job(world)
+    assert job["finished_at"] is None
+    fetching.set()
+    assert world.finished(job["id"])
+    assert world.job(job["id"])["outcome"] == "grabbed"
+    assert grabber.calls[-1][0].name == other
+    assert len(indexer.asked) == asked
+
+
+def test_another_copy_with_none_kept_to_take_asks_the_indexers_and_says_so(world):
+    indexer = _Indexer(PACK)
+    grabber = _Grabber()
+    runner = world.runner(world.slots(indexer), grabber, **FAST)
+    world.queue()
+    assert runner.run_next() == "grabbed"
+    asked = len(indexer.asked)
+    state.add_blocklist(
+        world.conn, "tv", world.series, PACK, ISO, guid=_item(PACK, indexer.id).guid
+    )
+
+    runner.retry_later(Unit("tv", world.series, 1))
+
+    job = _retry_job(world)["id"]
+    assert world.finished(job)
+    assert world.job(job)["outcome"] == "none_taken"
+    assert len(indexer.asked) > asked
+    assert len(grabber.calls) == 1
+
+
+BROKEN = "Example.Show.2015.S01E01.1080p.WEB-DL.H.264.AAC-GRP"
+SAME = "S01E01.1080p.WEB-DL.H.264.AAC-GRP"
+UNPLAYABLE = "the download holds no readable video"
+
+
+@pytest.mark.parametrize(
+    ("blocked", "reason", "offered", "taken"),
+    [
+        # The same upload under another name; the same size of the next episode is its own.
+        (BROKEN, UNPLAYABLE, (SAME, "S01E02.1080p.WEB-DL.H.264.AAC-GRP"), [1]),
+        # Another group's, though it ranks below the same upload.
+        (BROKEN, UNPLAYABLE, (SAME, "S01E01.720p.HDTV.x264-OTHER"), [1]),
+        # The group's own fix of it.
+        (BROKEN, UNPLAYABLE, ("S01E01.REPACK.1080p.WEB-DL.H.264.AAC-GRP",), [0]),
+        # Articles gone or taken down says nothing against the content: a repost may work.
+        (BROKEN, "par FAILURE", (SAME,), [0]),
+        # The group's other releases of the episode.
+        (
+            "Example.Show.S01E01.1080p.WEB-DL.DV.H265-GRP",
+            UNPLAYABLE,
+            ("S01E01.1080p.WEB-DL.HDR.H265-GRP",),
+            [0],
+        ),
+        (BROKEN, UNPLAYABLE, ("S01E01.1080p.AMZN.WEB-DL.H.264.AAC-GRP",), [0]),
+    ],
+    ids=["another-episode", "another-group", "repack", "missing-articles", "hdr", "source"],
+)
+def test_only_the_same_upload_of_unplayable_content_is_not_taken_again(
+    world, blocked, reason, offered, taken
+):
+    names = [f"Example.Show.{name}" for name in offered]
+    indexer = _Indexer(*names)
+    grabber = _Grabber()
+    runner = world.runner(world.slots(indexer), grabber, **FAST)
+    state.add_blocklist(
+        world.conn, "tv", world.series, blocked, ISO, guid="gone", size_bytes=2 * 1024**3,
+        reason=reason,
+    )  # fmt: skip
+    world.queue()
+
+    runner.run_next()
+
+    assert [c.name for c, _, _ in grabber.calls] == [names[i] for i in taken]
+
+
+def test_judging_reads_the_blocked_names_once_however_many_releases_it_judges(world):
+    indexer = _Indexer(*(f"Example.Show.S01E01.1080p.WEB-DL.x264-G{n}" for n in range(20)))
+    runner = world.runner(world.slots(indexer), _Grabber(), **FAST)
+    for n in range(10):
+        state.add_blocklist(
+            world.conn, "tv", world.series, f"{BROKEN}{n}", ISO, guid=f"gone-{n}",
+            size_bytes=2 * 1024**3, reason=UNPLAYABLE,
+        )  # fmt: skip
+    world.queue()
+    statements: list[str] = []
+    # The runner's own connection on this thread.
+    get_db().set_trace_callback(statements.append)
+
+    runner.run_next()
+
+    get_db().set_trace_callback(None)
+    read = [s for s in statements if s.startswith("SELECT release_title") and "blocklist" in s]
+    assert len(read) == 1

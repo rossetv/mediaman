@@ -242,3 +242,20 @@ def test_the_calendar_reads_episodes_through_the_air_date_index(conn, show):
     query = next(s for s in seen if "FROM engine_episodes" in s)
     plan = " ".join(str(r[3]) for r in conn.execute("EXPLAIN QUERY PLAN " + query))
     assert "idx_engine_episodes_air_date" in plan
+
+
+def test_an_episode_the_source_lacks_leaves_a_season_it_lists_in_part_finished(conn, show):
+    listed = {"tmdb_episode_id": 1, "season_number": 1, "episode_number": 1}
+    conn.execute("UPDATE engine_episodes SET tmdb_episode_id = 1 WHERE episode_number = 1")
+    # A frozen series keeps every row the source lacks.
+    conn.execute("UPDATE engine_series SET numbering_source = 'frozen'")
+    store.add_season(conn, show, 2, now=STAMP)
+    store.add_episode(conn, show, 2, 1, air_date_utc="2026-03-01")
+    conn.commit()
+    store.refresh_episodes(conn, show, [listed], STAMP)
+
+    one, two = reads.states(conn, [SHOW], NOW)[SHOW].seasons
+
+    assert (one.with_file, one.missing) == (1, 0)
+    # A season the source lists none of is still told as missing what it is.
+    assert two.missing == 1

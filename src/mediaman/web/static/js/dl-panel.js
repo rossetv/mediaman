@@ -44,6 +44,8 @@
   var opening = 0; // which opening an answer belongs to
   var armed = ''; // the download whose Try again asks to be pressed again
   var again = {}; // id -> true: tried again here, until the server's next answer says so itself
+  var sending = {}; // id -> true: its Try again is on its way
+  var LOOKING = 'Looking for another copy';
 
   var el = window.MM.dom.el;
   var icon = window.MM.dom.icon;
@@ -118,7 +120,10 @@
     var state = item.state;
     if (state === 'ready' && item.playable === false) return ['importing', item.line || 'In your library soon', ''];
     if (state === 'ready') return ['ready', item.line || 'Ready to watch', ''];
-    if (state === 'needs_attention' && searchingSoon(item)) return ['attention', 'Searching again soon', admin ? item.attention || '' : '', '', true];
+    if (state === 'needs_attention' && searchingSoon(item)) {
+      var now = sending[item.id] || /^engine:/.test(String(item.id)) ? LOOKING : 'Searching again soon';
+      return ['attention', now, admin ? item.attention || '' : '', '', true];
+    }
     if (state === 'needs_attention') {
       if (admin) return ['attention', item.attention || LABEL.needs_attention, item.fixing || item.attention_hint || item.stopped || ''];
       return ['attention', item.fixing || ADMIN_FIX, ''];
@@ -134,13 +139,15 @@
     if (state === 'paused') return ['waiting', item.state_label || 'Paused', ''];
     if (state === 'finding_copy') return ['waiting', LABEL.finding_copy, '', '', true];
     if (state === 'searching' || state === 'stuck') {
+      if (item.other_copy === 'looking') return ['waiting', LOOKING, '', '', true];
+      if (item.other_copy) return ['waiting', item.other_copy, item.other_copy_hint || 'mediaman keeps looking'];
       var hint = String(item.search_hint || item.line || '').split(' · ')[0];
       return ['waiting', LABEL.searching + (hint ? ' · ' + hint.charAt(0).toLowerCase() + hint.slice(1) : ''), '', '', true];
     }
     return null;
   }
 
-  function searchingSoon(item) { return item.retry_pending === true || !!again[item.id]; }
+  function searchingSoon(item) { return item.retry_pending === true || !!again[item.id] || !!sending[item.id]; }
   function canTryAgain(item) { return admin && item.state === 'needs_attention' && !!item.stopped && !!item.id && !searchingSoon(item); }
   // Abandon stops a search, so it is offered only on what is searched for.
   function canAbandon(item) {
@@ -287,16 +294,24 @@
     if (sure) question(sure, false);
   }
 
+  // The row says what is happening, and drops its button, as soon as it is pressed.
   function tryAgain(item) {
     var title = item.title || 'this download';
-    window.MM.api.post('/api/downloads/' + encodeURIComponent(String(item.id)) + '/try-again', { arr_id: item.arr_id || null }).then(function () {
-      again[item.id] = true;
-      drawn = '';
-      draw();
-      window.UIFeedback.toast('mediaman will try ' + title + ' again within the hour', { variant: 'success' });
+    var id = String(item.id);
+    function redraw() { drawn = ''; draw(); }
+    sending[id] = true;
+    redraw();
+    window.MM.api.post('/api/downloads/' + encodeURIComponent(id) + '/try-again', { arr_id: item.arr_id || null }).then(function () {
+      delete sending[id];
+      again[id] = true;
+      redraw();
+      var said = /^engine:/.test(id) ? 'Looking for another copy of ' + title : 'mediaman will try ' + title + ' again within the hour';
+      window.UIFeedback.toast(said, { variant: 'success' });
       window.clearTimeout(timer);
       ask();
     }, function (err) {
+      delete sending[id];
+      redraw();
       window.UIFeedback.error(window.MM.api.messageOf(err, 'Couldn’t try it again. Try again.'));
     });
   }
@@ -397,7 +412,7 @@
     // shape under the reader as the panel's own answer came in. It stands in only where that fails.
     var answer = page || (failed ? fromStrip(false) : null);
     var done = fromStrip(true);
-    var model = JSON.stringify([answer, done, coming, failed, again, new Date(Date.now()).toDateString()]);
+    var model = JSON.stringify([answer, done, coming, failed, again, sending, new Date(Date.now()).toDateString()]);
     if (model === drawn) return;
     drawn = model;
     // What had the focus comes back after the redraw: the same control of the same download.

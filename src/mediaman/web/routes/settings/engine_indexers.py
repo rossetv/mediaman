@@ -90,6 +90,16 @@ def _iso(value: object) -> str | None:
     return value.isoformat() if isinstance(value, datetime) else None
 
 
+def _why(reason: str | None) -> str | None:
+    """The kept reason an indexer failed, as a sentence for a person."""
+    if not reason:
+        return reason
+    from mediaman.domain.engine.indexers.newznab import plain_failure
+
+    said = plain_failure(reason)
+    return said[:1].upper() + said[1:] + "."
+
+
 def _shape(row: dict[str, Any], keyed: set[int], status: dict[str, Any]) -> dict[str, Any]:
     out = {k: row[k] for k in ("id", "name", "base_url", "api_path", "categories", "priority")}
     out.update({k: bool(row[k]) for k in _BOOLEANS})
@@ -97,7 +107,7 @@ def _shape(row: dict[str, Any], keyed: set[int], status: dict[str, Any]) -> dict
     out["has_key"] = row["id"] in keyed
     out["status"] = {
         "failure_count": status["failure_count"],
-        "last_failure_reason": status["last_failure_reason"],
+        "last_failure_reason": _why(status["last_failure_reason"]),
         **{k: _iso(status[k]) for k in _STATUS_TIMES},
     }
     return out
@@ -248,7 +258,8 @@ def try_indexer(
         id=row["id"],
         api_path=row["api_path"],
     )
-    result = check_indexer(config, row["categories"])
+    worked = config_store.indexer_has_answered(conn, indexer_id)
+    result = check_indexer(config, row["categories"], worked=worked)
     if result.ok:
         return respond_ok({"message": result.message})
     return respond_err("test_failed", status=200, message=result.message)

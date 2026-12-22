@@ -26,7 +26,7 @@ from mediaman.domain.engine.indexers.newznab import (
 )
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService
-from mediaman.platform.http.client import SafeHTTPRateLimited
+from mediaman.platform.http.client import SafeHTTPRateLimited, scrub_urls
 
 logger = logging.getLogger(__name__)
 
@@ -164,8 +164,7 @@ def _failure(
         return True, "it did not serve an NZB"
     if isinstance(exc, NewznabIndexerError) and exc.code in _GONE_CODES:
         return True, f"the release is gone ({exc.code})"
-    code = exc.code if isinstance(exc, NewznabIndexerError) else None
-    why = f"failed ({type(exc).__name__}" + (f" {code})" if code is not None else ")")
+    why = f"failed: {scrub_urls(str(exc))[:200]}"
     status.record_failure(slot.id, f"NZB fetch {why}")
     return False, why
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -39,15 +39,16 @@ class Client:
 
     jobs: list[DownloadJob] = field(default_factory=list)
     removed: list[str] = field(default_factory=list)
+    root: str = "/dl"
 
     def queue(self):
-        return list(self.jobs)
+        return [job for job in self.jobs if not job.in_history]
 
     def history(self):
-        return []
+        return [job for job in self.jobs if job.in_history]
 
     def categories(self):
-        return [ClientCategory("tv", "/dl")]
+        return [ClientCategory("tv", self.root)]
 
     def remove(self, job):
         self.removed.append(job.tracking_id)
@@ -534,6 +535,25 @@ def test_a_cancelled_download_ends_cancelled_its_job_goes_and_it_cannot_be_cance
         actions.cancel(conn, "on", "nope", now=NOW, client=client, mapper=MAPPER)
 
 
+@pytest.mark.parametrize("held", [True, False])
+def test_a_cancelled_download_leaves_its_folder_only_while_a_held_grab_uses_it(
+    conn, film, show, tmp_path, held
+):
+    _grab(conn, "movie", film, "t1", st="completed")
+    if held:
+        _grab(conn, "tv", show, "t2", st="held")  # the client no longer lists it
+    root = tmp_path / ".mediaman-incoming" / "tv"
+    folder = root / "Rel.1"
+    folder.mkdir(parents=True)
+    (folder / "a.mkv").write_bytes(b"x")
+    job = replace(_job("t1"), status=JobStatus.COMPLETED, in_history=True, output_path=str(folder))
+    client = Client([job], root=str(root))
+
+    actions.cancel(conn, "on", "t1", now=NOW, client=client, mapper=MAPPER)
+
+    assert folder.exists() is held
+
+
 def test_a_download_being_imported_cannot_be_cancelled_or_retried(conn, film):
     held_state = "importing"
     gid = _grab(conn, "movie", film, "t1", held_state)
@@ -635,3 +655,17 @@ def test_a_retry_with_nothing_taken_returns_none_and_one_that_fails_queues_a_sea
     )
     row = conn.execute("SELECT kind, title_id FROM engine_search_jobs").fetchone()
     assert (row["kind"], row["title_id"]) == ("movie", film)
+
+
+def test_a_retry_blocklists_the_release_before_anything_that_could_fail(conn, film, monkeypatch):
+    _grab(conn, "movie", film, "t1")
+
+    def stopped(*_args, **_kwargs):
+        raise RuntimeError("the process stopped here")
+
+    monkeypatch.setattr(actions, "_stop_grabs", stopped)
+
+    with pytest.raises(RuntimeError):
+        actions.retry(conn, "on", "t1", now=NOW, client=None, mapper=MAPPER, next_release=stopped)
+
+    assert state.is_blocklisted(conn, "movie", "Rel.1", guid="g-t1")
