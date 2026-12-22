@@ -819,7 +819,7 @@ def test_a_show_request_tells_what_became_of_its_seasons(
         media_requests,
         "_engine_show",
         lambda conn, *_: media_requests._from_seasons(
-            _seasons._answer("Severed", results, []), None, conn, "Severed"
+            _seasons._answer("Severed", results), None, conn, "Severed"
         ),
     )
     show = {"media_type": "tv", "tmdb_id": 55, "title": "Severed", "search_seasons": [3, 4]}
