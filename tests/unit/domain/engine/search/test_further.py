@@ -230,6 +230,19 @@ def test_a_good_copy_behind_a_page_of_bad_ones_is_found(world):
     assert world.grabber.names == [good]
 
 
+def test_a_film_found_on_a_later_page_is_not_asked_for_without_its_year_too(world):
+    [film] = world.films(1)
+    world.conn.execute("UPDATE engine_movies SET release_years = '2019,2020'")
+    good = FILM.format(n=0, g=1)
+    indexer = _Indexer(*(CAM.format(n=0, g=g) for g in range(150)), good)
+    world.start(indexer)
+
+    world.press(film)
+
+    assert world.grabber.names == [good]
+    assert [how for how, _, _ in indexer.asked] == ["id", "id"]
+
+
 def test_a_post_that_carries_no_id_is_found_by_its_name_and_judged_like_any_other(world):
     [film] = world.films(1)
     good, other = FILM.format(n=0, g=1), "Example.Film.0.2019.Extra.1080p.WEB-DL.x264-GRP"

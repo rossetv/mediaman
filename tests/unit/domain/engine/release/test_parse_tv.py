@@ -409,3 +409,40 @@ def test_an_episode_after_a_season_with_no_dash_is_not_a_season_pack(name, title
 )
 def test_a_seasons_creditless_opening_is_not_the_season(name, series_type, full) -> None:
     assert parse_series(name, series_type).is_full_season is full
+
+
+@pytest.mark.parametrize(
+    "tags",
+    [
+        "Completed",
+        "COMPLETED",
+        "Completed [1080p]",
+        "Final",
+        "TV",
+        "OVA",
+        "Specials",
+        "Hi10P",
+        "1080p-GRP",
+        "BD-GRP",
+        "BD 1080p-GRP",
+        "WEB-DL-GRP",
+        "x265-GRP[720p]",
+        "Hi10P-GRP",
+        "Completed-Judas",
+        "Batch-Judas",
+        "Web-Judas",
+        "Remux-Judas",
+        "Bluray-Judas",
+        "Dubbed-Judas",
+    ],
+)
+def test_a_range_from_a_later_episode_is_read_before_a_lone_tag(tags):
+    p = parse_series(f"Moon Tide - 13 - 24 {tags}", "anime")
+    assert p.absolute_episodes == tuple(range(13, 25))
+
+
+@pytest.mark.parametrize(
+    "title", ["Final Days", "TV Dinner", "Real-Time", "Proper-Manners", "Jean-Paul"]
+)
+def test_a_number_that_opens_an_episode_title_ends_no_range(title):
+    assert parse_series(f"Moon Tide - 07 - 10 {title}", "anime").absolute_episodes == (7,)

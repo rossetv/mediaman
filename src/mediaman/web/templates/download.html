@@ -49,7 +49,7 @@
     <summary data-v="ep-toggle">{{ icon("i-chevron-right") }}<span></span></summary>
     <div class="dl-hero-episodes" data-v="ep-list"></div>
   </details>
-  <p class="share-say" data-say><b data-already hidden>This was already on its way. </b>You can close this page: the download carries on without it.{% if mail %}<span data-mail> We will send you a mail when it is ready to watch.</span>{% endif %}</p>
+  <p class="share-say" data-say><b data-already hidden>This was already on its way. </b>You can close this page: the download carries on without it.{% if mail %}<span data-mail> We will send you a mail when it is ready to watch.</span>{% endif %}<span data-kept></span></p>
   <p class="share-say" data-stuck hidden></p>
   <p class="share-say" data-stopped hidden>Updates have stopped. <a class="share-link" href="">Reload the page</a> to see where it is now.</p>
 </div>
@@ -62,7 +62,7 @@
 
 {% macro there(title, text, watch=True, trailer=False) %}
 <div class="share-stack">
-  <div class="share-done">{{ share.tick() }}<div><strong tabindex="-1">{{ title }}</strong><span>{{ text }}</span></div></div>
+  <div class="share-done">{{ share.tick() }}<div><strong tabindex="-1">{{ title }}</strong><span>{{ text }}</span><span data-kept></span></div></div>
   {% if watch or trailer %}<div class="watch-actions">
     {% if watch %}<a class="btn btn--lg watch-btn--play" href="{{ watch_href }}">{{ icon("i-play") }}Watch on mediaman</a>{% endif %}
     {% if trailer %}{{ trailer_button() }}{% endif %}

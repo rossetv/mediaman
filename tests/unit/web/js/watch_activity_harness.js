@@ -172,7 +172,7 @@ async function page(opts = {}) {
   const run = (file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx);
   ['core/dom.js', 'watch/core.js'].forEach(run);
   let layer = null;
-  ctx.MMWatch.address = { layer(def) { layer = def; }, url: (_p, h) => '#' + h, push() {}, replace() {}, close() { layer.close('pop'); }, top: () => 'storage' };
+  ctx.MMWatch.address = { layer(def) { layer = def; }, url: (_p, h) => '#' + h, name() {}, path: (h) => h, push() {}, replace() {}, close() { layer.close('pop'); }, top: () => 'storage' };
   ctx.MMWatch.keep = { closeMenu() {}, joinPanel() {}, isBusy: () => false };
   ['watch/space.js', 'watch/activity.js'].forEach(run);
   await settle();
@@ -598,6 +598,63 @@ const scenarios = {
       item('a', 7190 * MB), item('b', 3590 * MB), item('c', 3500 * MB), item('d', 7200 * MB), item('e', 0), item('f', -MB)] } });
     const under = await rows({ downloads: { rate: MB, left: GIB - 1, count: 1, items: [] } });
     return { head: timed.head, subs: timed.subs, under: under.head };
+  },
+
+  // The row for the running searches: several titles, one, and a count with no names; then the
+  // download moves on while a name stands under the pointer.
+  async searching() {
+    const names = [{ ref: 'tmdb-movie-11', title: 'Heron Lake' }, { ref: 'tmdb-tv-22', title: 'The Long Coast' },
+      { ref: 'tmdb-movie-33', title: 'Kestrel Point' }];
+    const work = (searching, titles) => ({ searching, searching_titles: titles, scanning: false, ai: null, care: [] });
+    const rows = async (over) => {
+      const p = await page({ live: { downloads: { rate: 0, left: 0, count: 0, items: [] }, work: over } });
+      await p.open();
+      const all = p.doc.querySelectorAll('#space-activity .act-work');
+      return {
+        first: all[0].textContent,
+        links: all[0].querySelectorAll('a').map((a) => [a.textContent, a.getAttribute('data-title-ref'), a.getAttribute('href')]),
+      };
+    };
+    const many = await rows(work({ movies: 4, shows: 3 }, names));
+    const one = await rows(work({ shows: 1 }, [names[1]]));
+    const unnamed = await rows(work({ movies: 2, shows: 1 }));
+
+    const p = await page({ live: { work: work({ movies: 1 }, [names[0]]) } });
+    await p.open();
+    const link = p.one('#space-activity .act-work a');
+    const row = link ? link.closest('.act-work') : p.one('#space-activity .act-work');
+    let taken = 0;
+    const remove = row.remove.bind(row);
+    row.remove = () => { taken += 1; remove(); };
+    const before = p.doc.querySelectorAll('#space-activity .act-work__state')[0].textContent;
+    p.set({ work: work({ movies: 1 }, [names[0]]), downloads: { rate: 100 * MB, left: MB, count: 1,
+      items: [{ title: 'Iron Petal Academy · Season 1', state: 'downloading', done: 30 * 1024 * MB, size: 40 * 1024 * MB }] } });
+    await p.tick();
+    const moved = [before, p.doc.querySelectorAll('#space-activity .act-work__state')[0].textContent];
+    return { many, one, unnamed, moved, stayed: !!link && p.one('#space-activity .act-work a') === link && taken === 0 };
+  },
+
+  // A line that counts titles it does not name.
+  async seeAll() {
+    const care = [{ line: 'mediaman can’t tell if Heron Lake and 11 more fit', why: 'Going to a pooled disk', needs_you: false, more: ['See all 12', '/storage'] }];
+    const p = await page({ live: { work: { searching: {}, scanning: false, ai: null, care } } });
+    await p.open();
+    const row = p.doc.querySelectorAll('#space-activity .act-work').find((li) => /can’t tell/.test(li.textContent));
+    return row.querySelectorAll('a').map((a) => [a.textContent, a.getAttribute('href')]);
+  },
+
+  // A line with its reason, and two seasons of one show that say the same; then a third line comes.
+  async alike() {
+    const care = [{ line: 'Salt Road needs attention', needs_you: true }, { line: 'Salt Road needs attention', needs_you: true },
+      { line: 'Heron Lake is waiting for space', why: 'Free some space', needs_you: true }, { line: 'Making room for Kestrel Point', why: 'Evicting titles', needs_you: false }];
+    const work = (lines) => ({ searching: {}, scanning: false, ai: null, care: lines });
+    const p = await page({ live: { downloads: { rate: 0, left: 0, count: 0, items: [] }, work: work(care) } });
+    await p.open();
+    const rows = () => p.doc.querySelectorAll('#space-activity .act-work').map((li) => [li.querySelector('b').textContent, (li.querySelector('small') || { textContent: '' }).textContent]);
+    const first = rows();
+    p.set({ downloads: { rate: 0, left: 0, count: 0, items: [] }, work: work(care.concat({ line: 'Eviction has stopped', needs_you: true })) });
+    await p.tick();
+    return { first, then: rows() };
   },
 
   // What the download engine says, under All and under Needs you, and back.

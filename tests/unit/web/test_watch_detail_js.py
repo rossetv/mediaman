@@ -340,6 +340,12 @@ def test_a_title_that_is_gone_offers_no_try_again() -> None:
     assert _run("loadNotFound") == ["Close"]
 
 
+def test_a_download_somebody_else_has_on_its_way_says_so_and_that_an_email_comes() -> None:
+    assert _run("downloadJoined") == [
+        "Meridian is already on its way. You’ll get an email when it’s ready."
+    ]
+
+
 def test_download_turns_into_queued_then_downloading_then_ready_to_watch_in_place() -> None:
     out = _run("downloadMovie")
     assert out["busy"]["text"] == "Adding…"

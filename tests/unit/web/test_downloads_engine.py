@@ -11,11 +11,12 @@ from fastapi.testclient import TestClient
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.downloads import coming_up, requested, strip
 from mediaman.domain.downloads.queue import _reset_previous_queue
-from mediaman.domain.engine import current, state
+from mediaman.domain.engine import current, news_server, state
 from mediaman.domain.engine.api import QueueStatus, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.library import store
 from mediaman.domain.library.catalog import clear_library_index
+from mediaman.domain.media_actions import jobs
 from mediaman.domain.media_actions.jobs import forget_built
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.downloads import router as downloads_router
@@ -214,6 +215,35 @@ def test_on_a_replacement_asked_for_again_has_a_row_though_nothing_is_missing(
         ("Ember Coast", said, "The file you have stays")
     ]
     assert cards[0].get("finished", False) is (outcome is not None)
+
+
+def test_a_try_for_another_copy_the_news_server_holds_up_says_so_and_is_not_over(
+    on, conn, monkeypatch
+):
+    monkeypatch.setattr(jobs, "now_utc", lambda: NOW)
+    stamp = NOW.isoformat()
+    movie = store.add_movie(conn, tmdb_id=FILM.tmdb_id, title="Ember Coast", now=stamp)
+    store.add_movie_file(conn, movie, "Ember Coast.mkv", stamp)
+    grab = state.begin_grab(
+        conn, tracking_id="t1", kind="movie", title_id=movie, release_title="Release.601",
+        origin="upgrade", now=stamp, movie_id=movie,
+    )  # fmt: skip
+    state.set_grab_state(conn, grab, "cancelled", stamp, error=state.TRIED_ANOTHER)
+    news_server.stalled(conn, now=stamp)
+    conn.execute(
+        "INSERT INTO engine_search_jobs (kind, title_id, reason, priority, created_at,"
+        " finished_at, outcome) VALUES ('movie', ?, 'retry', 1, ?, ?, 'client_busy')",
+        (movie, stamp, stamp),
+    )
+    conn.commit()
+
+    (admins,) = jobs.other_copy_rows(conn, [], admin=True)
+    (viewers,) = jobs.other_copy_rows(conn, [], admin=False)
+
+    assert news_server.CAUSE in admins["other_copy"] and news_server.CAUSE in news_server.PROBLEM
+    assert "admin" in viewers["other_copy"] and "NZBGet" not in viewers["other_copy"]
+    assert "news server" not in viewers["other_copy"]
+    assert not admins["finished"] and not viewers["finished"]
 
 
 def test_on_a_finished_try_for_another_copy_is_cleared_by_an_admin(fake, admin, conn, monkeypatch):

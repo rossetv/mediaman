@@ -106,7 +106,7 @@ def _run_scheduled_scan(db_path: str | None, secret_key: str) -> None:
     heartbeat_thread = threading.Thread(target=_heartbeat_loop, name="scan-heartbeat", daemon=True)
     heartbeat_thread.start()
     try:
-        reconcile_before_scan(db_conn)
+        reconcile_before_scan(db_conn, secret_key)
         summary = run_scan_from_db(db_conn, secret_key)
         finish_scan_run(db_conn, run_id, *scan_end(summary))
     except Exception as exc:  # rationale: scheduler must survive a single bad row
@@ -124,10 +124,13 @@ def _run_scheduled_scan(db_path: str | None, secret_key: str) -> None:
 def _run_library_sync_job(secret_key: str) -> None:
     from mediaman.domain.library.scanner.runner import run_library_sync
     from mediaman.platform.db import get_db
+    from mediaman.web.repository.delete_intents import reconcile_before_scan
 
     db_conn = None
     try:
         db_conn = get_db()
+        # A delete that had to wait, as for a title that played, goes on with the next sync.
+        reconcile_before_scan(db_conn, secret_key)
         run_library_sync(db_conn, secret_key)
     except Exception:  # rationale: scheduler must survive a single bad row
         logger.exception("Library sync failed")

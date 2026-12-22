@@ -5,11 +5,14 @@ from __future__ import annotations
 import json
 import threading
 import time
+from datetime import UTC, date, datetime
 
 import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.engine import current
+from mediaman.domain.engine.api import TitleKey
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library.activity import history
 from mediaman.domain.library.activity.sampler import Sampler
 from mediaman.web.models.settings import SettingsUpdate
@@ -48,6 +51,31 @@ def test_the_server_now_says_which_sources_are_set_up_and_what_mediaman_is_busy_
     assert [c["line"] for c in body["work"]["care"]] == [current.DOWNLOADS_OFF]
     assert body["point"]["apps"]["mediaman"][1] > 0
     assert body["live"][-1]["at"] == body["point"]["at"]
+
+
+def test_the_first_titles_searched_for_are_named_once_each(
+    app_factory, authed_client, conn, monkeypatch
+):
+    engine = FakeEngine(now=datetime(2026, 3, 10, 12, 0, tzinfo=UTC))
+    # A show searched for two seasons of is one title.
+    past = [date(2026, 1, 1)]
+    engine.know_show(601, "Salt Road", tvdb_id=9701, seasons={1: past, 2: past})
+    engine.add_title(TitleKey("tv", 601))
+    for i, name in enumerate(("Paper Lanterns", "Heron Lake", "Kestrel Point"), 501):
+        engine.know_movie(i, name, year=2024)
+        engine.add_title(TitleKey("movie", i))
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [engine])
+    monkeypatch.setattr("mediaman.domain.library.activity._engine_read", None)
+
+    work = authed_client(app_factory(router, conn=conn), conn).get("/api/activity").json()["work"]
+
+    assert work["searching"] == {"movies": 3, "shows": 1}
+    assert work["searching_titles"] == [
+        {"ref": "tmdb-tv-601", "title": "Salt Road"},
+        {"ref": "tmdb-movie-501", "title": "Paper Lanterns"},
+        {"ref": "tmdb-movie-502", "title": "Heron Lake"},
+    ]
 
 
 @pytest.mark.parametrize("url", ["/api/activity", "/api/activity/history?period=1h"])

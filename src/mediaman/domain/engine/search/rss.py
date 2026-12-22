@@ -61,6 +61,7 @@ from mediaman.domain.engine.library.wanted import (
 from mediaman.domain.engine.release.parse_movie import normalise_title
 from mediaman.domain.engine.release.parse_tv import normalize_title
 from mediaman.domain.engine.release.parsed import parse_release
+from mediaman.domain.engine.search import turned_down
 from mediaman.domain.engine.search.context import (
     NoProfile,
     aired_ids,
@@ -305,12 +306,16 @@ class _Titles:
         lookups = {k for t in titles for k in _keys(kind, t)}
         if year >= _EARLIEST_YEAR:
             lookups |= {f"{k}{year}" for k in lookups}
-        named = {
+        found = {
             n
             for k in lookups
             for n in self._names.get((kind, k), ())
-            if (year < _EARLIEST_YEAR or n.year is None or n.year == year)
-            and (n.season is None or n.season == season)
+            if n.season is None or n.season == season
+        }
+        named = {n for n in found if year < _EARLIEST_YEAR or n.year is None or n.year == year}
+        # No title of that year: a film may be posted a year off, which the decision rules on.
+        named = named or {
+            n for n in found if kind == "movie" and n.year and abs(n.year - year) == 1
         }
         if len({n.title_id for n in named}) != 1:
             return None
@@ -588,13 +593,21 @@ class RssLoop:
         free = free_bytes_for(conn, ctx.unit)
         aired = aired_ids(conn, ctx.unit, now)
         accepted: list[Candidate] = []
+        verdicts: list[Verdict] = []
         bad = failures.bad_uploads(conn, ctx.unit.kind, ctx.unit.title_id)
         for item, slot, _ in members:
-            candidate = build_candidate(item, ctx, indexer_priority=slot.priority)
-            blocklisted = failures.is_blocked(conn, ctx, candidate, bad)
-            verdict = evaluate(candidate, ctx, blocklisted=blocklisted, free_bytes=free)
-            if verdict.accepted and not holds_unaired(ctx.unit, candidate, aired):
-                accepted.append(candidate)
+            try:
+                candidate = build_candidate(item, ctx, indexer_priority=slot.priority)
+                blocklisted = failures.is_blocked(conn, ctx, candidate, bad)
+                verdict = evaluate(candidate, ctx, blocklisted=blocklisted, free_bytes=free)
+                verdicts.append(verdict)
+                if verdict.accepted and not holds_unaired(ctx.unit, candidate, aired):
+                    accepted.append(candidate)
+            except sqlite3.Error:
+                raise
+            except Exception as exc:
+                logger.warning("RSS: %s could not be judged: %s", item.title, type(exc).__name__)
+        turned_down.note(conn, verdicts, ctx, now)
         grabs = 0
         ranked = rank(accepted, ctx, now=now)
         for candidate in best_set(ranked, ctx):

@@ -17,12 +17,10 @@ from __future__ import annotations
 import concurrent.futures
 import json
 import logging
-import os
 import shutil
 import sqlite3
 import threading
 from collections.abc import Callable
-from pathlib import Path
 from typing import Annotated
 
 import requests as _requests
@@ -58,13 +56,11 @@ from mediaman.platform.rate_limit.instances import (
 )
 from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER as _SETTINGS_WRITE_LIMITER
 from mediaman.platform.storage import (
+    delete_state,
     disk_usage_allowed_roots,
-    path_within_delete_roots,
     resolve_safe_readonly_path,
 )
-from mediaman.platform.storage._delete_roots import DeletionRefused, _validate_delete_roots
 from mediaman.platform.storage.disk_reads import DiskReads, settings_disk_reads
-from mediaman.platform.storage.mounts import same_mount
 from mediaman.shared.arr_move import ARR_SETTING_KEYS
 from mediaman.shared.audit import security_event, security_event_or_raise
 from mediaman.shared.settings_reader import ConfigDecryptError, get_setting
@@ -771,44 +767,6 @@ _delete_checks: DiskReads[str] = DiskReads(4)
 _MAX_FILES_FOLDERS = 16
 
 
-def _folder_on_root_device(folder: str, roots: list[str]) -> bool:
-    """Whether *folder*, fully resolved, is on the disk of the root the guard pins its files to.
-
-    The guard resolves each file's parent and pins the longest root above the file, which may
-    be the folder itself; both are done here for the folder.
-    """
-    try:
-        real = Path(folder).resolve()
-        pinned = max(
-            (
-                root
-                for root in _validate_delete_roots(roots)
-                if root == real or root in real.parents
-            ),
-            key=lambda root: len(root.parts),
-        )
-        return pinned == real or same_mount(str(real), str(pinned))
-    except (DeletionRefused, OSError, ValueError):
-        return True
-
-
-def _delete_state(folder: str, roots: list[str]) -> str:
-    """``yes`` when a file in *folder* lies inside the delete roots as the deletion guard counts
-    it, ``other_disk`` when it is inside but on a different disk from its root (the guard refuses
-    those), ``unusable`` when the folder is under a root the guard refuses to use, else ``no``."""
-    if "\0" in folder:
-        return "no"
-    # The folder itself may be a root, which the guard does not count as inside one.
-    if path_within_delete_roots(os.path.join(folder, "_"), roots):
-        return "yes" if _folder_on_root_device(folder, roots) else "other_disk"
-    target = os.path.normpath(folder)
-    for root in roots:
-        for spelled in {os.path.normpath(root), os.path.realpath(root)}:
-            if target == spelled or target.startswith(os.path.join(spelled, "")):
-                return "unusable"
-    return "no"
-
-
 _MISSING: dict[str, float] = {}
 _NOT_ALLOWED: dict[str, float] = {}
 
@@ -862,6 +820,6 @@ def api_disk_usage(
     if usage is _MISSING:
         return respond_err("not_found", status=404, message="Folder not found.")
     roots = read_delete_allowed_roots_setting(get_db(), quiet=True)
-    states = _delete_checks.read_all(files, lambda folder: _delete_state(folder, roots))
+    states = _delete_checks.read_all(files, lambda folder: delete_state(folder, roots))
     deletable = {folder: state for folder, state in states.items() if state is not None}
     return JSONResponse({**usage, "deletable": deletable})
