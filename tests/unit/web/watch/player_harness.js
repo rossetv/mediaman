@@ -5308,6 +5308,79 @@ const scenarios = {
     return out;
   },
 
+  /* The episode ends with one missing before what follows: the card, long after, and its press. */
+  async gap_end(p) {
+    await streamPlays(p, 0);
+    p.video.paused = true; p.video.ended = true;
+    fire(p.video, 'ended');
+    await settle();
+    const card = p.q('[data-upnext]');
+    p.tick(30000);
+    await settle();
+    const out = {
+      card: !gone(card), counts: card.classList.contains('is-counting'),
+      words: card.querySelector('.player-card-title').textContent,
+      went: p.calls.some((c) => c.page && /502/.test(c.url)),
+    };
+    const play = p.q('[data-upnext-play]');
+    click(play || p.q('[data-upnext-cancel]'));
+    await settle();
+    out.pressed = p.calls.some((c) => c.page && /502/.test(c.url));
+    out.href = p.win.location.href;
+    return out;
+  },
+
+  /* Played into the title's last minutes, what follows is asked once more. */
+  async look_again(p) {
+    await streamPlays(p, 0);
+    const asks = () => p.calls.filter((c) => c.page && /next=only/.test(c.url)).length;
+    const at = async (s) => { p.video.currentTime = s; fire(p.video, 'timeupdate'); await settle(); };
+    await at(100);
+    const early = asks();
+    await at(2850);
+    await at(2900);
+    const title = p.q('[data-upnext]') && p.q('[data-upnext]').querySelector('.player-card-title');
+    return { early: early, asks: asks(), next: !!p.q('[data-next-btn]'), said: title ? title.textContent.trim() : null };
+  },
+
+  /* The next-episode card's count held by `holds` and gone on from by `goes`: the system's Pause
+     or Play, a key, or the Play button. With `over`, the count began over the credits. */
+  async session_held(p) {
+    const media = p.win.navigator.mediaSession;
+    const ways = { pause: () => media.handlers.pause({}), play: () => media.handlers.play({}), space: () => key(' '), k: () => key('k'), button: () => press(p.q('[data-play]')) };
+    const [holds, goes, over] = p.win.serverPlays.split(',');
+    const card = p.q('[data-upnext]');
+    const went = () => p.calls.some((c) => c.page && /502/.test(c.url));
+    const look = () => ({ card: !gone(card), counts: card.classList.contains('is-counting') || !p.q('[data-upnext-in]').hidden, went: went(), paused: p.video.paused });
+    if (over) {
+      p.replies[0].ok.markers = [{ kind: 'credits', start_s: 2700, end_s: 3000, final: true }];
+      await streamPlays(p, 2690);
+      p.video.paused = false;
+      for (let i = 0; i < 30 && gone(card); i++) { playOn(p, 1); await settle(); }
+    } else {
+      await streamPlays(p, 0);
+    }
+    endsNow(p);
+    const out = { before: look() };
+    const plays = p.video.plays;
+    if (holds) {
+      ways[holds]();
+      /* The choice of autoplay made again starts no count. */
+      click(p.q('[data-autoplay]'));
+      click(p.q('[data-autoplay]'));
+      p.tick(30000);
+      await settle();
+      out.held = look();
+    }
+    if (goes) {
+      ways[goes]();
+      await settle();
+      out.went = went();
+    }
+    out.replayed = p.video.plays - plays;
+    return out;
+  },
+
   /* The episode ends, the next-episode card counts down, Cancel dismisses it. */
   async upnext_cancel(p) {
     await streamPlays(p, 0);
@@ -5417,10 +5490,7 @@ const scenarios = {
     const ways = {
       click: () => press(p.video),
       touch: () => press(p.video, 'touch'),
-      space: () => key(' '),
-      k: () => key('k'),
       escape: () => key('Escape'),
-      button: () => press(p.q('[data-play]')),
     };
     await streamPlays(p, 0);
     const out = {};
