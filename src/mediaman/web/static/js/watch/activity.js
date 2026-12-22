@@ -1292,11 +1292,12 @@
     if (d.sources.nzbget === 'down') {
       list.push({ key: 'nzbdown', icon: 'i-triangle-exclamation', cls: 'act-work--warn', name: 'Downloads', sub: 'Can’t see them while NZBGet isn’t answering.', needs: true });
     }
-    // What the download engine says: what waits on an admin, or that it is off or starting.
+    // What the download engine and eviction say: what waits on an admin, or what goes on by itself.
     (wk.care || []).forEach(function (c) {
+      var key = 'care:' + c.line + (c.why || '');
       list.push(c.needs_you
-        ? { key: 'care:' + c.line, icon: 'i-triangle-exclamation', cls: 'act-work--warn', name: c.line, sub: 'Needs you', needs: true }
-        : { key: 'care:' + c.line, icon: 'i-rotate-right', name: c.line });
+        ? { key: key, icon: 'i-triangle-exclamation', cls: 'act-work--warn', name: c.line, sub: 'Needs you' + (c.why ? '\u00a0·\u00a0' + c.why : ''), needs: true }
+        : { key: key, icon: 'i-rotate-right', name: c.line, sub: c.why });
     });
     var found = Object.keys(wk.searching || {}).reduce(function (s, k) { return s + wk.searching[k]; }, 0);
     if (found) {
@@ -1317,6 +1318,9 @@
       list = list.filter(function (o) { return o.needs; });
       if (!list.length) list.push({ key: 'calm-needs', icon: 'i-circle-check', cls: 'act-work--calm', name: 'Nothing needs you', sub: 'What mediaman can’t sort out by itself shows here' });
     }
+    // Two seasons of a show can say the same: each row still needs a key of its own.
+    var taken = {};
+    list.forEach(function (o) { while (taken[o.key]) o.key += '+'; taken[o.key] = true; });
     var sig = JSON.stringify(list);
     if (N.works._sig === sig) return;
     N.works._sig = sig;
@@ -1418,7 +1422,7 @@
     if (!foot) return;
     var sayNode = foot.querySelector('.act-foot__say');
     foot.classList.toggle('is-stale', failed);
-    setText(sayNode, signedOff ? 'Signed out\u00a0·\u00a0sign in again to see it live' : failed ? 'Can’t reach mediaman\u00a0·\u00a0trying again' : 'Updated live\u00a0·\u00a0every 2 s');
+    setText(sayNode, signedOff ? 'Signed out\u00a0·\u00a0sign in again' : failed ? 'Can’t reach mediaman\u00a0·\u00a0retrying' : 'Updated live\u00a0·\u00a0every 2 s');
   }
 
   /* A paint that throws leaves the graphs saying so, once in the console, and the asking going on. */

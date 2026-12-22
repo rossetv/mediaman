@@ -634,6 +634,20 @@ const scenarios = {
     return { many, one, unnamed, moved, stayed: !!link && p.one('#space-activity .act-work a') === link && taken === 0 };
   },
 
+  // A line with its reason, and two seasons of one show that say the same; then a third line comes.
+  async alike() {
+    const care = [{ line: 'Salt Road needs attention', needs_you: true }, { line: 'Salt Road needs attention', needs_you: true },
+      { line: 'Heron Lake is waiting for space', why: 'Free some space', needs_you: true }, { line: 'Making room for Kestrel Point', why: 'Evicting titles', needs_you: false }];
+    const work = (lines) => ({ searching: {}, scanning: false, ai: null, care: lines });
+    const p = await page({ live: { downloads: { rate: 0, left: 0, count: 0, items: [] }, work: work(care) } });
+    await p.open();
+    const rows = () => p.doc.querySelectorAll('#space-activity .act-work').map((li) => [li.querySelector('b').textContent, (li.querySelector('small') || { textContent: '' }).textContent]);
+    const first = rows();
+    p.set({ downloads: { rate: 0, left: 0, count: 0, items: [] }, work: work(care.concat({ line: 'Eviction has stopped', needs_you: true })) });
+    await p.tick();
+    return { first, then: rows() };
+  },
+
   // What the download engine says, under All and under Needs you, and back.
   async needsYou() {
     const care = [{ line: 'No indexer can be reached, so nothing new will download.', needs_you: true },

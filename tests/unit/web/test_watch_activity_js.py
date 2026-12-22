@@ -277,6 +277,17 @@ def test_a_title_to_press_is_not_redrawn_while_a_download_moves_on():
     assert out["stayed"] is True
 
 
+def test_a_line_says_its_reason_and_two_alike_stay_two():
+    out = _plain("alike")
+    assert out["first"] == [
+        ["Salt Road needs attention", "Needs you"],
+        ["Salt Road needs attention", "Needs you"],
+        ["Heron Lake is waiting for space", "Needs you · Free some space"],
+        ["Making room for Kestrel Point", "Evicting titles"],
+    ]
+    assert out["then"] == out["first"] + [["Eviction has stopped", "Needs you"]]
+
+
 def test_as_live_moves_on_each_point_keeps_its_place_and_the_window_slides_by_one_transform():
     out = _run("steady")
     # One new at the right; the oldest is kept until it has slid off the left edge.
@@ -439,7 +450,7 @@ def test_the_asking_goes_on_after_a_fetch_that_fails_before_the_first_answer_and
     assert out["before"] == {"asked": 2, "say": "Couldn’t load activity"}
     assert out["drawn"] is True
     assert out["after"] == 3  # the answer that mends it, then two more that fail
-    assert out["foot"] == "Can’t reach mediaman · trying again"
+    assert out["foot"] == "Can’t reach mediaman · retrying"
 
 
 def test_the_failure_notice_is_not_rebuilt_while_the_asking_keeps_failing():

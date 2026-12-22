@@ -34,18 +34,19 @@ _LISTED = 3
 # a walk of the queue.
 _ENGINE_READ_EVERY = 8.0
 _engine_lock = threading.Lock()
-# (the engine read, when, care lines, searches); None before the first read.
-_engine_read: tuple[object, float, list[dict[str, object]], dict[str, int]] | None = None
+# (the engine read, when, care lines, searches, titles searched for); None before the first read.
+_Work = tuple[list[dict[str, object]], dict[str, int], list[dict[str, str]]]
+_engine_read: tuple[object, float, _Work] | None = None
 _engine_error = ""
 
 
-def _read_engine(
-    conn: sqlite3.Connection, engine: Engine
-) -> tuple[list[dict[str, object]], dict[str, int]]:
-    """The care lines and searches counted by what is searched for, movies and shows. A download
-    that waits for room on its way (domain.downloads.space) needs nobody."""
+def _read_engine(conn: sqlite3.Connection, engine: Engine) -> _Work:
+    """The care lines, the searches counted by what is searched for, movies and shows, and the
+    first few of those titles. A download that waits for room on its way (domain.downloads.space)
+    needs nobody."""
     from mediaman.domain.downloads.space import NO_ROOM_WORDS, Space
     from mediaman.domain.engine.failures import held_problems
+    from mediaman.domain.eviction.incoming import notice_key
 
     # The queue says which held downloads need someone, so health's line for each is left out.
     held = set(held_problems(conn))
@@ -55,26 +56,38 @@ def _read_engine(
         if p not in held
     ]
     space = Space(conn, engine)
+    disks = space.disk_lines()
+    # Two disks can say the same; each line once.
+    care.extend(
+        {"line": line, "why": why, "needs_you": needs}
+        for line, why, needs in dict.fromkeys(said[1:] for said in disks)
+    )
+    asked = {key for key, _line, _why, needs in disks if key and needs}
     searching: dict[str, set[int]] = {}
+    named: dict[str, str] = {}  # the title of each search, by its ref
     for item in engine.queue():
         if item.status is QueueStatus.SEARCHING:
             kind = "movies" if item.key.kind == "movie" else "shows"
             searching.setdefault(kind, set()).add(item.key.tmdb_id)
+            named.setdefault(f"tmdb-{item.key.kind}-{item.key.tmdb_id}", item.title)
         elif item.status is QueueStatus.NEEDS_ATTENTION:
             why = item.attention
             if why == NO_ROOM:
-                if space.waits(item.key, item.title, item.ref):
+                # A disk's line that asks an admin about this download has said it.
+                if space.waits(item.key, item.title, item.ref) or notice_key(item.key) in asked:
                     continue
                 why = NO_ROOM_WORDS
             said = f"{item.title} needs attention" + (f": {why}" if why else "")
             care.append({"line": said, "needs_you": True})
-    return care, {k: len(v) for k, v in sorted(searching.items())}
+    titles = [{"ref": ref, "title": title} for ref, title in list(named.items())[:_LISTED]]
+    return care, {k: len(v) for k, v in sorted(searching.items())}, titles
 
 
 def _engine_work(conn: sqlite3.Connection, work: dict[str, object]) -> None:
     """Fill *work*'s care lines and searches from the engine.
 
-    The searches are counted by what is searched for, movies and shows. While the engine
+    The searches are counted by what is searched for, movies and shows, the first few of them
+    named. While the engine
     is off or starting, or cannot be read, the one care line says so. The engine is read once
     for every tab that polls within a few seconds; a read that fails is logged when its error
     changes, not at each poll.
@@ -96,12 +109,14 @@ def _engine_work(conn: sqlite3.Connection, work: dict[str, object]) -> None:
                     if said != _engine_error:
                         _engine_error = said
                         logger.warning("activity.engine_unreadable", exc_info=True)
-                    read = ([], {})
+                    read = ([], {}, [])
                 else:
                     _engine_error = ""
-                held = _engine_read = (engine, now, *read)
-        care = [dict(line) for line in held[2]]
-        work["searching"] = dict(held[3])
+                held = _engine_read = (engine, now, read)
+        lines, counts, titles = held[2]
+        care = [dict(line) for line in lines]
+        work["searching"] = dict(counts)
+        work["searching_titles"] = list(titles)
     except EngineUnavailable as exc:
         care = [{"line": str(exc), "needs_you": False}]
     work["care"] = care
@@ -109,7 +124,13 @@ def _engine_work(conn: sqlite3.Connection, work: dict[str, object]) -> None:
 
 def _work(conn: sqlite3.Connection) -> dict[str, object]:
     """What mediaman itself is busy with, from the engine and its own tables."""
-    work: dict[str, object] = {"searching": {}, "scanning": False, "ai": None, "care": []}
+    work: dict[str, object] = {
+        "searching": {},
+        "searching_titles": [],
+        "scanning": False,
+        "ai": None,
+        "care": [],
+    }
     try:
         _engine_work(conn, work)
         work["scanning"] = is_scan_running(conn)

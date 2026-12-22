@@ -180,3 +180,55 @@ def test_a_used_up_daily_limit_is_told_as_needing_nobody(conn, fake, monkeypatch
     monkeypatch.setattr(fake, "health", lambda: Health((line,)))
 
     assert _work(conn)["care"] == [{"line": line, "needs_you": False}]
+
+
+def _eviction(conn, kind, *, mode="on", need=10, title="Salt Road", key="tv:601"):
+    conn.execute(
+        "INSERT INTO settings (key, value, encrypted, updated_at)"
+        " VALUES ('eviction_mode', ?, 0, '2026-03-10')",
+        (mode,),
+    )
+    conn.execute(
+        "INSERT INTO eviction_notices (disk_key, kind, for_title, for_key, need_bytes,"
+        " updated_at) VALUES ('/media', ?, ?, ?, ?, '2026-03-10')",
+        (kind, title, key, need),
+    )
+    conn.commit()
+
+
+@pytest.mark.parametrize(
+    ("kind", "need", "line", "needs_you"),
+    [
+        ("making_room", 10, "Making room for Salt Road", False),
+        ("waiting", 10, "Salt Road is waiting for space", True),
+        ("limit", 10, "Salt Road is held by today’s eviction limit", False),
+        ("limit", 10**13, "Salt Road is held by today’s eviction limit", True),
+        ("stopped", None, "Eviction has stopped", True),
+    ],
+)
+def test_what_eviction_is_at_is_listed_and_says_whether_an_admin_must_act(
+    kind, need, line, needs_you, conn, fake
+):
+    _eviction(conn, kind, need=need)
+
+    [said] = _work(conn)["care"]
+
+    assert (said["line"], said["needs_you"]) == (line, needs_you)
+
+
+def test_a_notice_left_from_before_eviction_was_switched_off_is_not_listed(conn, fake):
+    _eviction(conn, "stopped", mode="off")
+
+    assert _work(conn)["care"] == []
+
+
+def test_a_download_the_disk_waits_for_an_admin_over_is_said_once(conn, fake):
+    fake.add_title(FILM)
+    release = Release(FILM, "g", 1, "Indexer A", "Paper.Lanterns", "WEBDL-1080p", 1_000, 2)
+    fake.offer(release)
+    fake.hold(fake.grab(release), "no_room: 9 bytes needed, 1 free")
+    _eviction(conn, "waiting", title="Paper Lanterns", key="movie:501")
+
+    lines = [c["line"] for c in _work(conn)["care"]]
+
+    assert lines == ["Paper Lanterns is waiting for space"]

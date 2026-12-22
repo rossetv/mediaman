@@ -193,6 +193,43 @@ class Space:
         item["attention_hint"] = self._hint(notice) if notice and self._hints else ""
         item["stopped"] = ""
 
+    def disk_lines(self) -> list[tuple[str | None, str, str, bool]]:
+        """What eviction is at on each disk, for Activity: the key of the download it is about,
+        the line, why, and whether an admin must act."""
+        if not self._room_is_made:
+            return []
+        rows = self._conn.execute(
+            "SELECT disk_key, kind, need_bytes, for_title, for_key, next_bytes"
+            " FROM eviction_notices ORDER BY disk_key"
+        ).fetchall()
+        said: list[tuple[str | None, str, str, bool]] = []
+        for disk, kind, need, title, key, next_bytes in rows:
+            if kind == MAKING_ROOM:
+                line = f"Making room for {title}" if title else "Making room on a disk"
+                said.append((key, line, "Evicting titles to free space", False))
+            elif kind == WAITING:
+                line = f"{title} is waiting for space" if title else "A disk is short of space"
+                said.append((key, line, "Undo a keep or delete something by hand", True))
+            elif kind == "limit":
+                needs = not self._coming(
+                    _Notice(disk, kind, need, title or "", key, next_bytes=next_bytes)
+                )
+                line = (
+                    f"{title} is held by today’s eviction limit"
+                    if title
+                    else "Today’s eviction limit is reached"
+                )
+                why = "Allow more on the Storage tab" if needs else "It goes on by itself tomorrow"
+                said.append((key, line, why, needs))
+            elif kind in ("stopped", "untrusted"):
+                why = (
+                    "Check the disk again on the Storage tab"
+                    if kind == "stopped"
+                    else "mediaman can’t trust a disk: see the Storage tab"
+                )
+                said.append((None, "Eviction has stopped", why, True))
+        return said
+
     def _to_do(self, notice: _Notice | None) -> str:
         """What an admin can do about a download held for room that none is coming for."""
         if notice is None:
