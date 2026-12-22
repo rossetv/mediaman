@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
 import sqlite3
 import threading
 from datetime import UTC, datetime, timedelta
@@ -16,6 +15,7 @@ from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library.scanner.phases.delete import remove_orphans
 from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
 from mediaman.domain.media_actions import deletion as delete_route
+from mediaman.platform.db import get_db
 from mediaman.shared.scheduled_action_kinds import (
     ACTION_PROTECTED_FOREVER,
     ACTION_SCHEDULED_DELETION,
@@ -36,6 +36,7 @@ from tests.helpers.library_index import library_movies
 from tests.unit.web.test_library_mutations import (
     _insert_movie,
     _insert_tv_season,
+    _paths,
     library,  # noqa: F401
 )
 
@@ -81,7 +82,7 @@ class TestDeleteIntentPersistence:
         real = delete_route.delete_tracked_files
 
         def removal(*args, **kwargs):
-            seen.extend(conn.execute("SELECT completed_at FROM delete_intents").fetchall())
+            seen.extend(get_db().execute("SELECT completed_at FROM delete_intents").fetchall())
             return real(*args, **kwargs)
 
         with patch.object(delete_route, "delete_tracked_files", side_effect=removal):
@@ -149,6 +150,7 @@ class TestReconcilePendingDeleteIntents:
 
     def test_interrupted_intent_is_booked_deleted_when_verified_gone(self, conn):
         _insert_movie(conn, "m2")
+        _remove_files(conn, "m2")
         _record_delete_intent(conn, "m2", "radarr", "none")
 
         assert reconcile_pending_delete_intents(conn, verify_gone=lambda _i: True) == 1
@@ -165,6 +167,7 @@ class TestReconcilePendingDeleteIntents:
 
     def test_a_title_verified_gone_leaves_the_held_library_index_at_once(self, conn):
         _insert_movie(conn, "m2")
+        _remove_files(conn, "m2")
         _record_delete_intent(conn, "m2", "radarr", "none")
         assert library_movies(conn) == {550: "movie-m2"}
 
@@ -187,7 +190,7 @@ class TestReconcilePendingDeleteIntents:
             "SELECT completed_at, last_error FROM delete_intents WHERE id = ?", (intent_id,)
         ).fetchone()
         assert intent["completed_at"] is not None
-        assert "Radarr no longer has it" in intent["last_error"]
+        assert "still on disk" in intent["last_error"]
         assert "press Delete again" not in intent["last_error"]
         assert _audit_actions(conn, "m2") == ["delete_failed"]
 
@@ -424,6 +427,13 @@ class TestReconcilePendingDeleteIntents:
         assert conn.execute("SELECT id FROM media_items WHERE id = 'm4'").fetchone()
 
 
+def _remove_files(conn, media_id: str) -> None:
+    for path in _paths(conn, media_id):
+        path.unlink()
+        # An emptied folder reads as a mount that dropped.
+        (path.parent / "other.txt").write_text("x")
+
+
 def _audit_actions(conn, media_id: str) -> list[str]:
     rows = conn.execute(
         "SELECT action FROM audit_log WHERE media_item_id = ?", (media_id,)
@@ -625,8 +635,7 @@ class TestStartupReconciliationIsOffTheStartupPath:
 
         reconcile.assert_not_called()
         assert thread_cls.call_args.kwargs["daemon"] is True
-        secret_key, started_before = thread_cls.call_args.kwargs["args"]
-        assert secret_key is app.state.config.secret_key
+        (started_before,) = thread_cls.call_args.kwargs["args"]
         assert started_before <= now_utc().isoformat()
         thread_cls.return_value.start.assert_called_once()
 
@@ -708,14 +717,11 @@ class TestStartupReconciliationIsOffTheStartupPath:
         self,
         conn,
         library,  # noqa: F811
-        monkeypatch,
     ):
         from mediaman import app as app_factory
 
         _insert_movie(conn)
-        for row in conn.execute("SELECT tracked_files FROM media_items"):
-            for entry in json.loads(row["tracked_files"]):
-                os.remove(entry["path"])
+        _remove_files(conn, "m1")
         _record_delete_intent(conn, "m1", "engine", "movie:550:")
 
         with patch("mediaman.platform.db.get_db", return_value=conn):
@@ -723,6 +729,26 @@ class TestStartupReconciliationIsOffTheStartupPath:
 
         assert conn.execute("SELECT id FROM media_items WHERE id = 'm1'").fetchone() is None
         assert "deleted" in _audit_actions(conn, "m1")
+
+    def test_the_background_job_waits_for_the_engine_before_it_books_a_delete(
+        self,
+        conn,
+        library,  # noqa: F811
+        monkeypatch,
+    ):
+        from mediaman import app as app_factory
+
+        _insert_movie(conn)
+        _remove_files(conn, "m1")
+        _record_delete_intent(conn, "m1", "engine", "movie:550:")
+        monkeypatch.setattr(current, "_published", [None])
+        # The engine, which starts beside the job, comes up while it waits.
+        monkeypatch.setattr(app_factory.time, "sleep", lambda _s: current.publish(library))
+
+        with patch("mediaman.platform.db.get_db", return_value=conn):
+            app_factory._reconcile_delete_intents_in_background("9999-01-01T00:00:00+00:00")
+
+        assert conn.execute("SELECT id FROM media_items WHERE id = 'm1'").fetchone() is None
 
 
 def _add_progress(conn, rating_key: str, media_item_id: str) -> None:

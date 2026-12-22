@@ -56,6 +56,9 @@ from mediaman.bootstrap.tls import log_openssl_version
 from mediaman.config import ConfigError, load_config
 from mediaman.domain.ai.models import catalogue
 from mediaman.domain.ai.options import OPTIONS as AI_OPTIONS
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import EngineUnavailable
+from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.setup import guard as setup_guard
 from mediaman.platform.crypto.canary import bootstrap_crypto
 from mediaman.platform.db.connection import SchemaTooOldError
@@ -268,6 +271,24 @@ class _Templates(Jinja2Templates):
         return response
 
 
+# How long the start's reconcile waits for the engine, which starts beside it.
+_ENGINE_WAIT_SECONDS = 300
+
+
+def _wait_for_engine() -> None:
+    """Wait while the engine is on and not running yet: it must forget a deleted title
+    before the delete is booked."""
+    for _ in range(_ENGINE_WAIT_SECONDS):
+        if engine_mode() != "on":
+            return
+        try:
+            current.engine()
+        except EngineUnavailable:
+            time.sleep(1)
+        else:
+            return
+
+
 def _reconcile_delete_intents_in_background(started_before: str) -> None:
     """Close delete intents stranded by a crash, on a connection owned by this thread.
 
@@ -287,6 +308,8 @@ def _reconcile_delete_intents_in_background(started_before: str) -> None:
 
         conn = get_db()
         try:
+            if conn.execute("SELECT 1 FROM delete_intents WHERE completed_at IS NULL").fetchone():
+                _wait_for_engine()
             try:
                 delete_roots = read_delete_allowed_roots_setting(conn)
             except Exception:
