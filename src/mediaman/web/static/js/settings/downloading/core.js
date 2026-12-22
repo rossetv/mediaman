@@ -48,11 +48,15 @@
 
   /* ── Reading and sending ── */
 
+  // What is said of downloading outside this section follows the read (summary.js).
+  function told() { document.dispatchEvent(new CustomEvent('mm:downloading-read')); }
+
   function paint(data) {
     reads += 1;
     D.data = data;
     frame.lost = false;
     frame.renderAll('data');
+    told();
   }
 
   function load() {
@@ -66,6 +70,7 @@
       frame.lost = true;
       // What was read before stays on show.
       if (!D.data) frame.renderAll();
+      told();
     });
   }
 

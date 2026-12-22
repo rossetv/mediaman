@@ -69,12 +69,14 @@ def test_with_the_engine_awake_an_admin_gets_each_engine_section_with_its_link_a
         assert f"/static/js/settings/{name}/core.js?v=v1" in html
         assert f'id="setg-{name}-bar"' in html
     assert "/static/css/_settings_downloading.css?v=v1" in html
+    assert "/static/js/settings/downloading/summary.js?v=v1" in html
+    assert 'data-ov-service="nzbget"' in html and "data-ov-downloading" in html
     # The bootstrap that starts the modules still runs after every one of them.
     scripts = re.search(r'data-scripts="([^"]+)"', html).group(1).split()
     assert scripts[-1].startswith("/static/js/settings.js")
 
 
-@pytest.mark.parametrize("sec", (*_ENGINE, *_OLD))
+@pytest.mark.parametrize("sec", [*_ENGINE, *_OLD])
 def test_an_engine_section_s_address_is_there_only_while_the_engine_is_awake(
     admin, monkeypatch, sec
 ):
