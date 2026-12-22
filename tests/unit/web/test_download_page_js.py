@@ -518,3 +518,10 @@ def test_while_setup_lacks_something_the_link_says_so_and_promises_nothing() -> 
         assert "searched for yet" in words, case
         assert "carries on" not in words and "Try again" not in words, case
         assert "Looking for a copy" not in words and out[case]["polls"] == [], case
+
+
+def test_an_ask_that_was_taken_before_setup_is_finished_is_not_drawn_as_an_error() -> None:
+    out = _run("setup", notify_by_email=True)
+    for case in ("taken", "waiting"):
+        assert not out[case]["alert"] and "Reload" not in out[case]["words"], case
+    assert out["refused"]["alert"]

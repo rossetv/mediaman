@@ -3191,13 +3191,13 @@
       if (row) row.replaceWith(evictedRow(found.it));
     }
     MM.api.post('/api/media/redownload', found.it.redownload).then(function (r) {
-      if (r && r.setup) { unqueue(); core.toast(r.setup, { variant: 'info' }); return; }
+      if (r && r.setup) { unqueue(); core.toast(r.setup, { variant: 'info', duration: 10000 }); return; }
       core.toastQueuedAgainAsking(name);
       a.asked = true;
       schedule();
     }, function (err) {
       unqueue();
-      core.toast(MM.api.messageOf(err, 'Couldn’t ask for ' + name + ' again. Try again.'), { variant: 'error' });
+      core.toast(MM.api.messageOf(err, 'Couldn’t ask for ' + name + ' again. Try again.'), { variant: 'error', duration: err.data && err.data.setup ? 10000 : 0 });
     });
   }
 

@@ -2586,3 +2586,13 @@ def test_while_setup_lacks_something_a_download_says_so_and_never_that_it_is_que
         assert "queued" not in said and "Try again" not in said, case
         assert not [e for e in out[case]["events"] if "queued" in str(e)], case
     assert "searched for yet" in out["refused"]["viewer"]
+
+
+def test_an_ask_refused_for_unfinished_setup_leaves_no_button_adding() -> None:
+    assert "Adding" not in _run("setupAfterwards")["button"]
+
+
+def test_seasons_taken_before_setup_is_finished_read_as_asked_for_and_not_as_a_success() -> None:
+    out = _run("setupAfterwards")
+    assert out["chip"] == "Asked for"
+    assert "searched for yet" in out["said"] and not out["good"]

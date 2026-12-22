@@ -160,20 +160,25 @@
       sending = true;
       b.setAttribute('aria-busy', 'true');
       MM.api.post(url, seasonsOf(data, req.body)).then(function (r) {
-        if (r && r.setup) { core.toast(r.setup, { variant: 'info' }); return; }
+        if (r && r.setup) { core.toast(r.setup, { variant: 'info', duration: 10000 }); return; }
         core.toast(item.title + ' is queued.', { variant: 'success' });
         settled('Queued', 'i-clock');
         document.dispatchEvent(new CustomEvent('mm:title-changed', {
           detail: { ref: item.pick_ref, download_state: 'queued', download_pct: null, title: item.title, kind: item.kind, year: item.year }
         }));
       }, function (err) {
-        if (err && err.status === 409 && !(err.data && err.data.setup)) {
+        var setup = err && err.data && err.data.setup;
+        if (setup && err.status === 409) {
+          core.toast(item.title + ' was asked for already. ' + setup, { variant: 'info', duration: 10000 });
+          return;
+        }
+        if (err && err.status === 409) {
           settled('Queued', 'i-clock');
           core.toast(MM.api.messageOf(err, item.title + ' has already been added.'), { variant: 'info' });
           return;
         }
         var why = core.viewerRefusal(err) || MM.api.messageOf(err, 'Try again.');
-        core.toast('Couldn’t add ' + item.title + '.' + (why ? ' ' + why : ''), { variant: 'error' });
+        core.toast('Couldn’t add ' + item.title + '.' + (why ? ' ' + why : ''), { variant: 'error', duration: setup ? 10000 : 0 });
       }).then(function () {
         sending = false;
         b.removeAttribute('aria-busy');

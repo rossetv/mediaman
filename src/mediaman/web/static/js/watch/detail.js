@@ -3637,7 +3637,7 @@
     drawSeasons();
     MM.api.post(url, Object.assign({}, req.body, { search_seasons: numbers })).then(function (r) {
       var ok = r || {};
-      if (ok.setup) back = false;
+      if (ok.setup) { tookUnsearched(c, numbers, ok.seasons, ok.setup); return; }
       tookSeasons(c, numbers, ok.seasons, back ? queuedAgain(d.title || c.title, d) : ok.message || plural(numbers.length, 'season', 'seasons') + ' asked for.', true, false, back);
     }, function (err) {
       if (err && err.data && err.data.duplicate) {
@@ -3936,15 +3936,36 @@
 
   /* Setup keeps it from being searched for: the server's sentence, and nothing said to be queued. */
   function saidSetup(c, ref, k, ticked, r) {
+    k.busy = false;
     if (r.seasons) {
       k.tracked = true;
       redrawActions(ref);
-      tookSeasons(c, ticked, r.seasons, r.message, true, false, false);
+      tookUnsearched(c, ticked, r.seasons, r.setup);
       return;
     }
     k.error = r.setup;
     k.errorFinal = true;
     redrawActions(ref);
+  }
+
+  /* Seasons taken but not searched for: their chips say asked for, and the sentence stands where the
+     press was, as no success. The title is not read again, which would call them queued. */
+  function tookUnsearched(c, numbers, results, setup) {
+    var taken = (results || numbers.map(function (n) { return { number: n, result: 'asked' }; }))
+      .filter(function (one) { return one.result === 'asked' || one.result === 'already_asked'; })
+      .map(function (one) { return one.number; });
+    allSeasons(c.data).forEach(function (s) {
+      if (taken.indexOf(s.number) < 0) return;
+      takenSeason(s);
+      if (c.picks) c.picks[s.number] = false;
+    });
+    c.asks++;
+    c.ask = { busy: false, text: 'Asked for. ' + setup, bad: true, failed: [], final: true };
+    if (c !== cur || !isOpen) { core.toast(c.ask.text, { duration: 10000 }); return; }
+    statusEl.textContent = c.ask.text;
+    drawSeasons();
+    var out = body.querySelector('.season-pick__out');
+    if (out) reveal(out.firstElementChild);
   }
 
   /* Whether an accepted download of a pick will be emailed to this person is
