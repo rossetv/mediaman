@@ -203,6 +203,8 @@ _ADDED_COLUMNS = (
     ("engine_indexers", "expires_on", "TEXT"),
     # The nearest of the 30, 14 and 7 day marks mailed, or passed when the date was typed.
     ("engine_indexers", "expiry_notice", "INTEGER"),
+    # 1 when a person asked for the download, so that fetching its next copy is theirs too.
+    ("engine_grabs", "asked", "INTEGER NOT NULL DEFAULT 0"),
 )
 
 # Not in SCHEMA, which runs before an older table has these columns.
@@ -235,6 +237,9 @@ def _add_missing_columns(conn: sqlite3.Connection) -> None:
         existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
         if column not in existing:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {sql_type}")
+            if (table, column) == ("engine_grabs", "asked"):
+                # Only a person's press was stored at this priority.
+                conn.execute("UPDATE engine_grabs SET asked = 1 WHERE priority = 100")
 
 
 def _fill_first_listed(conn: sqlite3.Connection) -> None:

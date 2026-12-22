@@ -296,13 +296,8 @@ def retry(
         raise AlreadyImporting(f"{ref} is being imported")
     replacing: frozenset[int] = frozenset()
     if row["origin"] == "upgrade":
-        replacing = frozenset(
-            r[0]
-            for r in conn.execute(
-                "SELECT COALESCE(episode_id, movie_id) FROM engine_grab_items WHERE grab_id = ?",
-                (row["id"],),
-            )
-        )
+        # A download that also brought something missing was no swap of the rest.
+        replacing = state.asked_of(conn, row["id"])
     fetched: str | None = None
     for kind, title_id, season in state.grab_units(conn, row["id"]):
         unit = Unit(kind, title_id, None if kind == "movie" else season)  # type: ignore[arg-type]
