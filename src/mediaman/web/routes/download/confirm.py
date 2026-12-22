@@ -36,7 +36,7 @@ from mediaman.web.repository.download import (
     SuggestionEnrichment,
     fetch_suggestion_enrichment,
 )
-from mediaman.web.routes.download._season import deleted_season, sonarr_media_id
+from mediaman.web.routes.download._season import deleted_season, show_media_id
 from mediaman.web.routes.download._tokens import is_token_used, token_account
 from mediaman.web.routes.downloads_strip import library_of, library_title
 
@@ -311,7 +311,7 @@ def _poll_token(item: dict[str, object], tmdb_id: int | None, secret_key: str) -
         media_item_id=(
             f"radarr:{title}"
             if is_movie
-            else sonarr_media_id(title, cast("int | None", item["season_number"]))
+            else show_media_id(title, cast("int | None", item["season_number"]))
         ),
         service="radarr" if is_movie else "sonarr",
         tmdb_id=tmdb_id,

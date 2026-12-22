@@ -29,7 +29,7 @@ def deleted_season(conn: sqlite3.Connection, payload: DownloadTokenPayload) -> D
     return stored
 
 
-def sonarr_media_id(title: str, season_number: int | None) -> str:
+def show_media_id(title: str, season_number: int | None) -> str:
     """The media id of a poll token; :func:`season_of_media_id` reads the season back."""
     if season_number is None:
         return f"sonarr:{title}"

@@ -53,7 +53,7 @@ from ._season import (
     already_there,
     deleted_season,
     season_name,
-    sonarr_media_id,
+    show_media_id,
 )
 from ._tokens import _mark_token_used, _unmark_token_used, token_account
 from .confirm import read_download_state
@@ -136,7 +136,7 @@ def _record_and_respond(
 
     poll_token = generate_poll_token(
         media_item_id=(
-            sonarr_media_id(title, season_number) if service == "sonarr" else f"radarr:{title}"
+            show_media_id(title, season_number) if service == "sonarr" else f"radarr:{title}"
         ),
         service=service,
         tmdb_id=tmdb_id if tmdb_id is not None else 0,
@@ -458,7 +458,7 @@ def _answer_already_there(
     if tmdb_id:
         extra["poll_token"] = generate_poll_token(
             media_item_id=(
-                sonarr_media_id(title, season_number) if service == "sonarr" else f"radarr:{title}"
+                show_media_id(title, season_number) if service == "sonarr" else f"radarr:{title}"
             ),
             service=service,
             tmdb_id=tmdb_id,
