@@ -616,6 +616,7 @@ class TestOverAndDone:
         _ask(conn, "Glass House", 11, at=_ago(days=20))
         _delete(conn, "Glass House", 11, _ago(days=5))
         _ask(conn, "Glass House", 11, at=_ago(days=1))
+        engine.know_movie(11, "Glass House", year=2024)
         engine.movie(11)
 
         assert _titles(aoife) == ["Glass House"]

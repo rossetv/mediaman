@@ -95,7 +95,10 @@ def test_a_title_asked_for_by_name_alone_holds_no_place_in_the_home_count(
     assert asked.has_any(conn, "aoife", ["1"], index) is False
 
 
-def test_while_the_engine_starts_nothing_on_its_way_is_shown_and_the_row_is_incomplete(conn, aoife):
+def test_while_the_engine_starts_nothing_on_its_way_is_shown_and_the_row_is_incomplete(
+    conn, aoife, monkeypatch
+):
+    monkeypatch.setattr(current, "_published", [None])
     _ask(conn, "Paper Lanterns", FILM.tmdb_id)
     body = _body(aoife)
     assert body["items"] == []

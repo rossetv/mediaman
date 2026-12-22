@@ -1980,7 +1980,8 @@ class TestSeasonStatus:
             {"season_number": 3, "episode_count": 8, "air_date": "2020-01-01"},
             {"season_number": 4, "episode_count": 8, "air_date": "2099-01-01"},
         ]
-        self._series(arr, self._season(1), self._season(2), self._season(3), (4, "not_out"))
+        self._series(arr, *(self._season(n) for n in (1, 2, 3, 4)))
+        arr._know_show(77, 5500, later=(4,))  # still to air, and nothing asks for it
 
         body = viewer.get("/api/watch/title/show-500").json()
 

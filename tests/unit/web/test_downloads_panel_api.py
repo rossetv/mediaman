@@ -96,7 +96,12 @@ def test_each_download_s_poster_is_also_given_at_the_size_the_list_draws_it(app_
             "mediaman.web.routes.downloads.title_art",
             return_value={"poster_url": "/api/poster/900"},
         ),
-        patch("mediaman.web.routes.downloads.library_title", return_value="movie-900"),
+        patch(
+            "mediaman.web.routes.downloads.held_ref",
+            side_effect=lambda _index, _view, _kind, tmdb_id, _title: (
+                None if tmdb_id == 1 else "movie-900"
+            ),
+        ),
     ):
         body = client.get("/api/downloads").json()
     assert [i["small_poster_url"] for i in _every(body)] == [

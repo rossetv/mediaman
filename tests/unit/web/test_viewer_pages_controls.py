@@ -32,7 +32,7 @@ _SEARCHING = {
     "abandon_visible": True,
     "stuck_seasons": [],
     "tmdb_id": 603,
-    "queued_since": "2020-02-02T10:00:00+00:00",
+    "searching_since": 1580637600.0,  # 2020-02-02
 }
 _UPCOMING = {
     "id": "upcoming:9",
@@ -103,17 +103,17 @@ def test_downloads_abandon_is_offered_by_the_api_and_on_watch_to_an_admin_alone(
 
 
 @pytest.mark.parametrize("role", ["admin", "viewer"])
-def test_the_ids_and_dates_kept_for_completion_are_told_to_admins_alone(make_client, role):
+def test_the_ids_and_dates_kept_for_the_server_are_told_to_admins_alone(make_client, role):
     api = _get_downloads(make_client(downloads_router, role))
     body = api.json()
     items = [body["hero"], *body["queue"]]
-    told = [(i.get("tmdb_id"), i.get("queued_since")) for i in items]
+    told = [(i.get("tmdb_id"), i.get("searching_since")) for i in items]
 
     if role == "admin":
-        assert told == [(603, "2020-02-02T10:00:00+00:00")] * 2
+        assert told == [(603, 1580637600.0)] * 2
     else:
         assert told == [(None, None)] * 2
-        assert "2020-02-02" not in api.text
+        assert "1580637600" not in api.text
 
 
 def test_the_downloads_api_still_lists_the_items_for_a_viewer(make_client):

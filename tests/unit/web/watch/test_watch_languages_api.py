@@ -88,7 +88,7 @@ def _offering_audio() -> FakeEngine:
             )
         )  # fmt: skip
     # Its clock, which dates its events, a little ahead of the one the copies are noted by.
-    fake.advance(datetime.now(UTC) - NOW)
+    fake.advance(datetime.now(UTC) - NOW + timedelta(seconds=30))
     return fake
 
 

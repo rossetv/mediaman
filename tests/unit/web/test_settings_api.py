@@ -589,8 +589,10 @@ class TestSettingsPutPersistsEveryDeclaredKey:
         assert get_resp.status_code == 200
         return get_resp.json()
 
-    def test_put_persists_plain_fields(self, app_factory, authed_client, conn):
+    def test_put_persists_plain_fields(self, app_factory, authed_client, conn, monkeypatch):
         """All plain (non-secret, non-URL) keys round-trip correctly."""
+        # Evicting only what can be fetched again is refused while downloads are off.
+        monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
         data = self._put_and_get(app_factory, authed_client, conn, self._PLAIN_FIELDS)
         for key, expected in self._PLAIN_FIELDS.items():
             assert key in data, f"key {key!r} missing from GET response"
@@ -1307,7 +1309,7 @@ class TestTesterFailureMessages:
         [
             (SafeHTTPError(401, "Unauthorized", "u"), "auth_failed", "rejected"),
             (SafeHTTPError(0, "refused by SSRF guard", "u"), "ssrf_refused", "allowed"),
-            (SafeHTTPError(0, "transport error: timeout", "u"), "timeout", "in time"),
+            (SafeHTTPError(0, "transport error: ReadTimeout", "u"), "timeout", "in time"),
             (
                 SafeHTTPError(0, "transport error: ConnectionError", "u"),
                 "connection_refused",

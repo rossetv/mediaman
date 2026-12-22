@@ -14,6 +14,7 @@ _TABLES = {
         "detail",
         "need_bytes",
         "for_title",
+        "for_key",
         "updated_at",
         "reclaimable_bytes",
         "held",

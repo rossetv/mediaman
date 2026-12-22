@@ -189,7 +189,7 @@ def test_an_upgrade_that_dies_after_calling_off_keeps_its_history_line_when_run_
     _old_install(conn)
     _schedule(conn, "m1")
 
-    def dies(_conn):
+    def dies(_conn, _mode):
         raise sqlite3.OperationalError("disk I/O error")
 
     with monkeypatch.context() as m:
