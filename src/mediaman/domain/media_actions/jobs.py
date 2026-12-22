@@ -505,6 +505,10 @@ def cancel_item(
         raise _engine_error(exc) from exc
     except ValueError as exc:
         raise JobError("invalid", "It doesn’t have that season.") from exc
+    if held:
+        from mediaman.domain.media_actions import swap as swaps
+
+        swaps.stopped_by_a_person(conn, ref_of(item))
     forget_built()
     if via != "web":
         # The engine has already acted: a note that cannot be written must not undo that.

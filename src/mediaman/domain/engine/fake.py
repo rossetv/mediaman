@@ -20,6 +20,7 @@ from mediaman.domain.engine.api import (
     CLIENT_PAUSED,
     EVENTS_KEPT,
     INDEXER_DOWN,
+    UNWANTED,
     Added,
     AddOutcome,
     AlreadyImporting,
@@ -332,7 +333,7 @@ class FakeEngine:
         else:
             tracked.wanted -= units
             self._clear_unwanted(tracked, units)
-            self._stop(key, units, "no longer wanted")
+            self._stop(key, units, UNWANTED)
 
     def states(self, keys: Iterable[TitleKey]) -> Mapping[TitleKey, TitleState]:
         return {key: self._state(key) for key in keys if key in self._titles}
@@ -625,7 +626,7 @@ class FakeEngine:
                     not self._wants(tracked, s) for s in grab.slots if s is not None
                 ):
                     del self._grabs[ref]
-                    self._emit(EventKind.CANCELLED, grab, reason="no longer wanted")
+                    self._emit(EventKind.CANCELLED, grab, reason=UNWANTED)
             return
         if seasons & tracked.evicted:
             raise Evicted(f"a season of {tracked.title.name} asked for is evicted")

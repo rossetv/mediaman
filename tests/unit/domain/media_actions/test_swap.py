@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 from plexapi.exceptions import NotFound
 
+from mediaman.domain.downloads.queue import build_downloads_response
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     EngineError,
@@ -25,7 +26,7 @@ from mediaman.domain.engine.api import (
 )
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.migrate.rekey import REKEYED_KEY
-from mediaman.domain.media_actions import swap
+from mediaman.domain.media_actions import jobs, swap
 from mediaman.shared.audit import log_audit
 
 NOW = datetime(2026, 3, 2, 12, 0, tzinfo=UTC)
@@ -254,6 +255,31 @@ def test_a_copy_whose_download_was_stopped_is_not_grabbed_again(monkeypatch, con
     after = run(conn)
 
     assert after.step == "waiting" and coming(fake) == []
+
+
+@pytest.mark.parametrize("stopped", ["while it is followed", "from Downloads"])
+def test_a_copy_a_person_stopped_is_closed_and_no_other_is_looked_for(
+    monkeypatch, conn, plex, stopped
+):
+    fake = film_engine()
+    pressed_film(monkeypatch, conn, plex, fake)
+    if stopped == "while it is followed":
+        monkeypatch.setattr(swap, "_sleep", lambda s: fake.set_wanted(FILM, False))
+        run(conn)
+    else:
+        ref = run(conn, follow=False).download_id
+        fake.hold(ref, "no_room: 4000 bytes needed, 0 free")
+        card = jobs.find_item(build_downloads_response(conn), f"engine:{ref}")
+        jobs.cancel_item(conn, card, user="admin", via="web")
+
+    after = run(conn)
+
+    assert swap.state(after) == {
+        "step": "retry",
+        "reason": "The download was stopped.",
+        "tried": True,
+    }
+    assert after.step == "not_in_arr" and coming(fake) == []
 
 
 def test_a_download_not_in_within_a_day_is_looked_at_again_daily(monkeypatch, conn, plex):

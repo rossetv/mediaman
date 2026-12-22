@@ -34,6 +34,7 @@ from plexapi.exceptions import NotFound
 from mediaman.domain.downloads import requested
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
+    UNWANTED,
     AlreadyImporting,
     Engine,
     EngineError,
@@ -240,7 +241,36 @@ def _retry(conn: sqlite3.Connection, swap: Swap, said: str, **changes: Any) -> S
 
 def state(swap: Swap) -> dict[str, object]:
     """What a person is told of the swap."""
-    return {"step": swap.step, "reason": swap.reason, "tried": True}
+    step: str = swap.step
+    # One a person stopped is told as a copy that didn't finish, with no promise to try again.
+    if step == "not_in_arr" and (swap.reason or "").startswith(_STOPPED):
+        step = "retry"
+    return {"step": step, "reason": swap.reason, "tried": True}
+
+
+def stopped_by_a_person(conn: sqlite3.Connection, download_id: str) -> None:
+    """Close the swap whose download a person stopped, where the download is a swap's."""
+    row = conn.execute(_SELECT + " WHERE s.download_id = ?", (download_id,)).fetchone()
+    if row:
+        _close_stopped(conn, _from_row(row))
+
+
+def _close_stopped(conn: sqlite3.Connection, swap: Swap) -> Swap:
+    """The swap over because a person stopped its download: the file they have stays, and no
+    other copy is looked for."""
+    changes = _hand_back(conn, swap)
+    path = replace(swap, **changes).old_path
+    still = " The old copy is still there." if path and os.path.exists(path) else ""
+    return _save(
+        conn,
+        swap,
+        step="not_in_arr",
+        reason=f"{_STOPPED}{still}",
+        release=None,
+        download_id=None,
+        command_id=None,
+        **changes,
+    )
 
 
 # ── The press ──
@@ -991,6 +1021,8 @@ def _follow_engine(
                 if taken is not None:
                     swap = taken
                     continue
+            if end is not None and end.kind is EventKind.CANCELLED and end.reason == UNWANTED:
+                return _close_stopped(conn, swap)
             if end is not None or item is None:
                 said = _STOPPED if end is not None and end.kind is EventKind.CANCELLED else None
                 return _retry(conn, swap, said or _DOWNLOAD_FAILED, release=None, download_id=None)
