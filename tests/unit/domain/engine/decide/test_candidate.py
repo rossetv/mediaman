@@ -199,11 +199,42 @@ def test_a_number_the_said_season_has_counts_within_it(name, ids) -> None:
     assert build_candidate(_item(name), ctx).episode_ids == ids
 
 
+_SECOND = tuple(range(201, 213))
+
+
+@pytest.mark.parametrize(
+    ("name", "ids"),
+    [
+        # A number the season also has is unclear beside a part, and never the first season's.
+        ("[Grp] Example Show S2 Part 2 - 05 [1080p]", ()),
+        ("Example Show S2 Part 2 - 05 [1080p]", ()),
+        ("Example Show S02 Cour 2 - 05 [1080p]", ()),
+        ("[Grp] Example Show Season 2 Part 2 - 05 [1080p]", ()),
+        ("[Grp] Example Show S2 Part 2 - 17 [1080p]", (205,)),
+        ("Example Show S2 Part 2 - 17 [1080p]", (205,)),
+        ("[Grp] Example Show S2 - Subtitle Arc - 05 [1080p]", (205,)),
+        ("Example Show S02 Subtitle Arc - 05 [1080p]", (205,)),
+        ("[Grp] Example Show S2 - Subtitle Arc 05 [1080p]", (205,)),
+        ("[Grp] Example Show S2 - Subtitle Arc - 05 1080p WEB", (205,)),
+        ("Example Show S3 Subtitle Arc - 05 [1080p]", ()),
+        # No number of an episode follows these: the season's pack still.
+        ("[Grp] Example Show S2 (01-12) [1080p]", _SECOND),
+        ("[Grp] Example Show S2 [BD 1080p FLAC 2.0]", _SECOND),
+        ("[Grp] Example Show S2 - Subtitle Arc [1080p]", _SECOND),
+        ("[Grp] Example Show S2 1080p WEB H.264", _SECOND),
+        ("[Grp] Example Show S2 Vol. 02 [BD]", _SECOND),
+    ],
+)
+def test_a_short_season_before_more_words_is_that_season(name, ids) -> None:
+    assert build_candidate(_item(name), _ctx(_TWO_SEASONS, "anime")).episode_ids == ids
+
+
 @pytest.mark.parametrize(
     ("title", "name"),
     [
         ("Example Show II", "[Grp] Example Show II - Subtitle Arc - 05 [1080p]"),
         ("Example Show V", "[Grp] Example Show V - 05 [1080p]"),
+        ("Example Show S2", "Example Show S2 Subtitle Arc - 05 [1080p]"),
     ],
 )
 def test_a_numeral_of_the_shows_own_name_is_no_season_before_a_subtitle(title, name) -> None:

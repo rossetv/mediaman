@@ -519,8 +519,9 @@ class Videos:
         self.files, self._grab, self._elsewhere = files, grab, elsewhere
         self._kind: Kind = "movie" if grab.kind == "movie" else "tv"
         release = parse_release(grab.release_title, self._kind, grab.series_type).series
+        held = None if release is None else self._read_as(release).series
         #: The release is a season's, whatever number of its episodes the grab is for.
-        self.is_pack = release is not None and (release.is_full_season or release.is_multi_season)
+        self.is_pack = held is not None and (held.is_full_season or held.is_multi_season)
         self._read = read
         self._read_already: dict[Path, float | NotAVideo | None] = {}
         self.whole = cache(self._whole)
@@ -649,8 +650,11 @@ class Videos:
         return Reason.NOT_IN_GRAB
 
     def _read_name(self, name: str) -> Reading:
+        return self._read_as(parse_series(name, self._grab.series_type))
+
+    def _read_as(self, series: ParsedSeries) -> Reading:
         return read_series(
-            parse_series(name, self._grab.series_type),
+            series,
             names=(self._grab.name,),
             aliases=self._grab.titles,
             episodes=self._grab.show_episodes,

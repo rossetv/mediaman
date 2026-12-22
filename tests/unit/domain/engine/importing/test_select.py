@@ -674,6 +674,7 @@ def test_each_file_of_a_seasons_pack_is_read_within_the_season_it_says(conn) -> 
         ((2, 13), "Example Show II - 12"),
         ((2, 1), "Example Show II - 13"),
         ((1, 2), "Example Show II Part 2 - 02"),
+        ((1, 5), "Example Show S2 Part 2 - 05"),
     ],
 )
 def test_a_file_that_says_another_episode_or_season_is_refused(conn, grabbed, name) -> None:
@@ -684,3 +685,10 @@ def test_a_file_that_says_another_episode_or_season_is_refused(conn, grabbed, na
 def test_a_number_that_says_too_little_is_never_guessed_among_files(conn, grabbed) -> None:
     names = ["Example Show 2nd Season Part 2 - 01", "Example Show 2nd Season Part 2 - 02"]
     assert _anime_pack(conn, grabbed, names) == ({}, dict.fromkeys(names, Reason.AMBIGUOUS))
+
+
+def test_one_episode_with_a_short_season_before_more_words_is_no_seasons_pack() -> None:
+    files = [_file("abc.mkv", 3000), _file("def.mkv", 1100)]
+    grab = _tv("[Grp] Example Show S2 Part 2 - 17", _eps((2, 5)), "anime")
+    selection = select_files(files, grab, read=_reader({}))
+    assert _summary(selection)[0] == {"abc.mkv": (100,)}
