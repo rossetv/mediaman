@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -153,8 +154,16 @@ def test_on_an_admin_has_the_engine_try_another_copy_of_a_stuck_download(fake, a
 
 @pytest.mark.parametrize(
     ("finished", "outcome", "said"),
-    [(None, None, "looking"), (NOW.isoformat(), "none_taken", "No other copy found yet")],
-    ids=["still-searching", "none-found"],
+    [
+        (None, None, "looking"),
+        (NOW.isoformat(), "none_taken", "No other copy found yet"),
+        (
+            NOW.isoformat(),
+            "daily_limit",
+            "Every indexer has used up its daily limit: ask again after midnight UTC",
+        ),
+    ],
+    ids=["still-searching", "none-found", "daily-limit"],
 )
 def test_on_a_title_searched_for_says_how_its_try_for_another_copy_stands(
     fake, admin, conn, finished, outcome, said
@@ -204,6 +213,32 @@ def test_on_a_replacement_asked_for_again_has_a_row_though_nothing_is_missing(
     assert [(c["title"], c["other_copy"], c["other_copy_hint"]) for c in cards] == [
         ("Ember Coast", said, "The file you have stays")
     ]
+    assert cards[0].get("finished", False) is (outcome is not None)
+
+
+def test_on_a_finished_try_for_another_copy_is_cleared_by_an_admin(fake, admin, conn, monkeypatch):
+    monkeypatch.setattr("mediaman.domain.media_actions.jobs.now_utc", lambda: NOW)
+    stamp = NOW.isoformat()
+    movie = store.add_movie(conn, tmdb_id=FILM.tmdb_id, title="Ember Coast", now=stamp)
+    store.add_movie_file(conn, movie, "Ember Coast.mkv", stamp)
+    grab = state.begin_grab(
+        conn, tracking_id="t1", kind="movie", title_id=movie, release_title="Release.601",
+        origin="upgrade", now=stamp, movie_id=movie,
+    )  # fmt: skip
+    state.set_grab_state(conn, grab, "cancelled", stamp, error=state.TRIED_ANOTHER)
+    conn.execute(
+        "INSERT INTO engine_search_jobs (kind, title_id, reason, priority, created_at,"
+        " finished_at, outcome) VALUES ('movie', ?, 'retry', 1, ?, ?, 'none_taken')",
+        (movie, stamp, stamp),
+    )
+    conn.commit()
+    (card,) = admin.get("/api/downloads").json()["queue"]
+
+    cleared = admin.post(f"/api/downloads/{card['id']}/clear", json={})
+    again = admin.post(f"/api/downloads/{card['id']}/clear", json={})
+
+    assert (cleared.status_code, again.status_code) == (200, 404)
+    assert admin.get("/api/downloads").json()["queue"] == []
 
 
 def test_on_a_replacements_row_lasts_as_long_as_the_episode_it_was_for_has_a_file(
@@ -255,7 +290,6 @@ class _InlinePool:
 def test_on_a_title_with_no_held_tmdb_details_gets_its_poster_from_tmdb(
     fake, admin, monkeypatch, tmp_path
 ):
-    from types import SimpleNamespace
 
     from mediaman.domain.library.catalog import _discover
     from mediaman.platform.rate_limit import RateLimiter
@@ -291,7 +325,6 @@ def test_on_a_title_with_no_held_tmdb_details_gets_its_poster_from_tmdb(
 def test_on_a_tmdb_that_fails_leaves_the_page_without_a_poster_and_is_not_asked_each_view(
     fake, admin, monkeypatch, tmp_path
 ):
-    from types import SimpleNamespace
 
     from mediaman.domain.library.catalog import _discover
     from mediaman.platform.http import SafeHTTPError

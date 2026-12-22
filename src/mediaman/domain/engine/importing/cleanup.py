@@ -133,6 +133,8 @@ def sharer_of(
             found = Sharer.OTHER
     listed = {other.tracking_id for other in jobs}
     for grab in grabs:
+        if grab.tracking_id == job.tracking_id:
+            continue
         # A queued or downloading grab whose job is listed was judged by that job above;
         # one the client no longer lists may have finished.
         may = grab.state in ("completed", "importing", "held") or (
@@ -357,15 +359,16 @@ def _remove_inside(root: Path, between: tuple[str, ...], name: str, *, folder: b
     return Cleaned(Outcome.REMOVED)
 
 
-def sweep_temp(folder: str, now: float, older_than: float) -> list[str]:
+def sweep_temp(folder: str, now: float, older_than: float | None) -> list[str]:
     """Remove the temp files a crashed copy left in *folder*, and return their names.
 
     Only plain files named as a copy names them, and last written more than *older_than*
-    seconds before *now* (a time stamp), are removed; the folder is not walked further
-    down. Raises ValueError for an *older_than* under MIN_TEMP_AGE, since a copy still
-    syncing can leave its file untouched for that long.
+    seconds before *now* (a time stamp), are removed, or whatever their age where it is None,
+    which is only for before any copy can run; the folder is not walked further down. Raises
+    ValueError for an *older_than* under MIN_TEMP_AGE, since a copy still syncing can leave
+    its file untouched for that long.
     """
-    if older_than < MIN_TEMP_AGE:
+    if older_than is not None and older_than < MIN_TEMP_AGE:
         raise ValueError(f"older_than must be at least {MIN_TEMP_AGE} seconds")
     removed: list[str] = []
     fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
@@ -375,7 +378,8 @@ def sweep_temp(folder: str, now: float, older_than: float) -> list[str]:
         for name in names:
             with contextlib.suppress(FileNotFoundError):
                 info = os.lstat(name, dir_fd=fd)
-                if not stat.S_ISREG(info.st_mode) or now - info.st_mtime <= older_than:
+                young = older_than is not None and now - info.st_mtime <= older_than
+                if not stat.S_ISREG(info.st_mode) or young:
                     continue
                 os.unlink(name, dir_fd=fd)
                 removed.append(name)

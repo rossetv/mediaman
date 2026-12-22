@@ -15,8 +15,9 @@ logged and not counted.
 
 An indexer's health is settled once per search from all its answers, so one slow indexer is
 counted as failing once, not once per query. Searches nobody pressed for leave
-``1 - AUTOMATIC_SHARE`` of each indexer's daily queries for the ones a person asks for. A
-search that finds nothing is no failure. In shadow mode nothing is grabbed.
+``1 - AUTOMATIC_SHARE`` of each indexer's daily queries for the ones a person asks for, as
+does a copy check, unless a download a person asked for is under way. A search a person asked
+for that the daily limits stopped says so. A search that finds nothing is no failure. In shadow mode nothing is grabbed.
 
 What each search found, the looks that grab nothing among them, is also kept in memory, up to
 ``KEPT_HITS`` releases for ``CANDIDATES_KEPT``, download links and all (the stored candidates
@@ -41,7 +42,9 @@ from datetime import datetime, timedelta
 
 from mediaman.domain.engine import failures, shadow, state
 from mediaman.domain.engine.api import (
+    DAILY_LIMIT,
     INDEXER_DOWN,
+    DailyLimitUsed,
     EngineUnavailable,
     EpisodeRef,
     Evicted,
@@ -68,7 +71,7 @@ from mediaman.domain.engine.decide.types import (
     Verdict,
 )
 from mediaman.domain.engine.gate import engine_mode
-from mediaman.domain.engine.grab.grabber import Grabber, WaitingFull
+from mediaman.domain.engine.grab.grabber import Grabber, HeldBack, WaitingFull
 from mediaman.domain.engine.indexers.newznab import plain_failure
 from mediaman.domain.engine.indexers.search import (
     UNSENT,
@@ -80,6 +83,7 @@ from mediaman.domain.engine.indexers.search import (
 )
 from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.release.quality import UNKNOWN
+from mediaman.domain.engine.search import turned_down
 from mediaman.domain.engine.search.context import (
     NoProfile,
     aired_ids,
@@ -159,12 +163,12 @@ class SearchRunner:
         self._pending: deque[int] = deque()
         self._running = 0
         self._pending_lock = threading.Lock()
-        #: The units whose download a person asked for, for when it fails.
-        self._asked: set[Unit] = set()
         #: Queued retry searches a person waits for, those to try what searches kept before
         #: asking the indexers, and what each may replace the files of; the job rows have no
         #: place for any of it.
         self._asked_jobs: set[int] = set()
+        #: Those that are the rest of a press, which follow no failed download.
+        self._rest_jobs: set[int] = set()
         self._kept_first: set[int] = set()
         self._first: dict[int, Callable[[sqlite3.Connection], None]] = {}
         self._replacing_jobs: dict[int, frozenset[int]] = {}
@@ -276,8 +280,15 @@ class SearchRunner:
             replacing = self._replacing_jobs.pop(job["id"], frozenset())
             kept_first = job["id"] in self._kept_first
             self._asked_jobs.discard(job["id"])
+            rest = job["id"] in self._rest_jobs
+            self._rest_jobs.discard(job["id"])
             self._kept_first.discard(job["id"])
             first = self._first.pop(job["id"], None)
+        chosen = replacing
+        if job["reason"] == "retry" and not rest:
+            # A restart forgets what went with a queued job; the download it follows does not.
+            theirs = state.asked_items(conn, unit.kind, unit.title_id, unit.season)
+            asked, chosen = asked or bool(theirs), chosen | theirs
         if first is not None:
             try:
                 first(conn)
@@ -285,7 +296,9 @@ class SearchRunner:
                 # The next copy is fetched all the same; the watcher removes the old job.
                 logger.exception("clearing up before search %s failed", job["id"])
         if kept_first and (hits := self._kept_hits(unit, now)):
-            outcome = self._retry(conn, unit, hits, now, replacing=replacing, asked=asked)
+            outcome = self._retry(
+                conn, unit, hits, now, replacing=replacing, asked=asked, chosen=chosen
+            )
             if outcome in ("grabbed", "shadow"):
                 return outcome
         try:
@@ -311,7 +324,7 @@ class SearchRunner:
             requests = episode_queries(ctx, episodes)
         found = self._search(requests, pressed=asked)
         if not found.answered:
-            return "unavailable"
+            return "daily_limit" if asked and self._limits_used_up() else "unavailable"
         self._keep(unit, found.hits, now)
         hits, stopped = found.hits, frozenset[int]()
         if replacing:
@@ -331,16 +344,19 @@ class SearchRunner:
             now=now,
         )
         self._record(conn, job["id"], verdicts, ranked, now)
+        turned_down.note(conn, verdicts, ctx, now)
         if not verdicts:
             return "none_found"
         if not ranked:
-            return "none_taken"
+            return _none_taken(verdicts)
         if engine_mode() != "on":
             picks = best_set(ranked, ctx)
             logger.info("shadow: would grab %s", ", ".join(c.name for c in picks))
             shadow.record(conn, picks, ranked, ctx, origin="search", now=now)
             return "shadow"
-        return self._grab(ranked, ctx, job["reason"], job["requested_by"], asked=asked)
+        return self._grab(
+            ranked, ctx, job["reason"], job["requested_by"], asked=asked, chosen=chosen
+        )
 
     def _grab(
         self,
@@ -350,10 +366,14 @@ class SearchRunner:
         requested_by: int | None,
         *,
         asked: bool,
+        chosen: frozenset[int],
     ) -> str:
         """Grab the best set; a pick that is gone, refused or cannot be fetched now gives way to
         the next best for what it held. A press stops starting grabs after ``GRAB_BUDGET_S``.
-        A pick takes the place of any file there is for what it holds."""
+        A pick takes the place of any file there is for what it holds.
+
+        When *asked*, a pick is the person's only if it brings something missing or something of
+        *chosen*, what they want another copy of: not the upgrades found beside those."""
         origin = _ORIGINS.get(reason, "backlog")
         ends = self._clock() + timedelta(seconds=GRAB_BUDGET_S) if reason == "press" else None
         grabbed = 0
@@ -361,30 +381,52 @@ class SearchRunner:
         free = free_bytes_for(self._connect(), ctx.unit)
         covered: set[int] = set()
         left = list(ranked)
+        #: Packs held for the files they replace, though they also bring something missing, and
+        #: upgrades of what those hold, which sent first would shut them out.
+        held: list[Candidate] = []
+        waiting: list[Candidate] = []
+        only_way = False
         while True:
             picks = best_set([c for c in left if not covered & set(_slots(c, ctx))], ctx)
             if not picks:
-                break
+                if not held:
+                    break
+                # Nothing else brought what the packs have missing: they are tried again as the
+                # only way, and after them the upgrades that waited, for what is left.
+                left, held, waiting, only_way = held + waiting, [], [], True
+                continue
             left = [c for c in left if not any(c is p for p in picks)]
             for pick in picks:
                 if ends is not None and self._clock() >= ends:
                     logger.info("the press ran out of time before %s; queued a retry", pick.name)
-                    search_state.enqueue(
-                        self._connect(), ctx.unit, "retry", self._clock().isoformat()
-                    )
+                    self._queue_retry(ctx.unit, self._clock(), frozenset(), asked=asked, rest=True)
                     return "grabbed" if grabbed else "out_of_time"
                 if not has_room(free, pick.size_bytes):
                     logger.info("%s was not taken: the picks before it leave no room", pick.name)
                     continue
                 slots = _slots(pick, ctx)
+                missing = any(s not in ctx.standings for s in slots)
+                if not (only_way or missing) and any(
+                    set(slots) & set(_slots(h, ctx)) for h in held
+                ):
+                    waiting.append(pick)
+                    continue
+                theirs = asked and (missing or not chosen.isdisjoint(slots))
                 try:
                     self._grabber.grab(
                         Verdict(pick),
                         ctx,
-                        origin=origin,
+                        origin="backlog" if origin == "press" and not theirs else origin,
                         replace_existing=any(s in ctx.standings for s in slots),
                         requested_by=requested_by,
+                        asked=theirs,
+                        only_way=only_way and missing,
                     )
+                except HeldBack as exc:
+                    logger.info("%s was not taken: %s", pick.name, exc)
+                    if missing and not only_way:
+                        held.append(pick)
+                    continue
                 except (GrabRefused, ReleaseGone) as exc:
                     logger.info("%s was not taken: %s", pick.name, exc)
                     continue
@@ -398,8 +440,6 @@ class SearchRunner:
                     unavailable = True
                     continue
                 grabbed += 1
-                with self._asked_lock:
-                    (self._asked.add if asked else self._asked.discard)(ctx.unit)
                 covered.update(slots)
                 if free is not None:
                     free -= pick.size_bytes
@@ -416,16 +456,19 @@ class SearchRunner:
 
         *replacing* holds the episode ids (or the movie id) of a download that was replacing
         files, and so does the next: for those a release no better than the file is taken too,
-        unless its quality is lower. *asked* says a person asked for another copy; without it the download failed by itself, and the search
-        starts at once only when a person had asked for that download."""
-        with self._asked_lock:
-            asked = asked or bool({unit, Unit(unit.kind, unit.title_id, None)} & self._asked)
+        unless its quality is lower. *asked* says a person asked for another copy; without it the
+        download failed by itself, and counts as a person's, its search starting at once, only
+        when they had asked for that download."""
         conn = self._connect()
+        theirs = state.asked_items(conn, unit.kind, unit.title_id, unit.season)
+        asked, chosen = asked or bool(theirs), replacing | theirs
         now = self._clock()
         hits = self._kept_hits(unit, now)
         outcome = "none_kept"
         if hits:
-            outcome = self._retry(conn, unit, hits, now, replacing=replacing, asked=asked)
+            outcome = self._retry(
+                conn, unit, hits, now, replacing=replacing, asked=asked, chosen=chosen
+            )
             if outcome in ("grabbed", "shadow"):
                 return outcome
         job_id = self._queue_retry(unit, now, replacing, asked=asked)
@@ -457,6 +500,7 @@ class SearchRunner:
         *,
         asked: bool,
         kept_first: bool = False,
+        rest: bool = False,
         first: Callable[[sqlite3.Connection], None] | None = None,
     ) -> int:
         conn = self._connect()
@@ -467,6 +511,8 @@ class SearchRunner:
                 self._asked_jobs.add(job_id)
             if kept_first:
                 self._kept_first.add(job_id)
+            if rest:
+                self._rest_jobs.add(job_id)
             if first is not None:
                 self._first[job_id] = first
             if replacing:
@@ -484,6 +530,7 @@ class SearchRunner:
         *,
         replacing: frozenset[int],
         asked: bool,
+        chosen: frozenset[int],
     ) -> str:
         try:
             ctx = load_context(conn, unit, now)
@@ -509,13 +556,13 @@ class SearchRunner:
             now=now,
         )
         if not ranked:
-            return "none_taken"
+            return _none_taken(verdicts)
         if engine_mode() != "on":
             picks = best_set(ranked, ctx)
             logger.info("shadow: would grab %s", ", ".join(c.name for c in picks))
             shadow.record(conn, picks, ranked, ctx, origin="retry", now=now)
             return "shadow"
-        return self._grab(ranked, ctx, "retry", None, asked=asked)
+        return self._grab(ranked, ctx, "retry", None, asked=asked, chosen=chosen)
 
     def _may_take(
         self,
@@ -635,10 +682,8 @@ class SearchRunner:
                 raise ReleaseGone(f"{release.name} is no longer offered")
         # A person's pick may be for what is not wanted; eviction and downloads under way
         # still count.
-        with self._asked_lock:
-            self._asked.add(unit)
         slots = [e.id for e in ctx.episodes] if unit.kind == "tv" else [unit.title_id]
-        picked = replace(ctx, wanted=frozenset(slots))
+        picked = replace(ctx, wanted=frozenset(slots), awaiting_xem=frozenset())
         candidate = build_candidate(hit.item, picked, indexer_priority=hit.priority)
         empty = tuple(i for i in candidate.episode_ids if i not in ctx.standings)
         if unit.kind == "tv" and not replace_existing and empty:
@@ -705,9 +750,20 @@ class SearchRunner:
             requests = season_queries(ctx, searched)
         if not requests:
             return False
-        hits = self._answered(requests).hits
+        # Only an eviction asks this; where a person waits for a download, the room may be for it.
+        hits = self._answered(requests, pressed=self._someone_waits(conn)).hits
         self._keep(ctx.unit, hits, now)
-        return any(_takeable(v, replace_existing=True) for v in self._judge(conn, hits, ctx, aired))
+        # It is asked of titles on a full disk, which their going makes room on.
+        verdicts = self._judge(conn, hits, ctx, aired, any_size=True)
+        return any(_takeable(v, replace_existing=True) for v in verdicts)
+
+    def _someone_waits(self, conn: sqlite3.Connection) -> bool:
+        """Whether a download a person asked for is under way."""
+        row = conn.execute(
+            "SELECT 1 FROM engine_grabs g JOIN engine_grab_items i ON i.grab_id = g.id"
+            " AND i.active = 1 WHERE g.origin = 'press' OR g.asked = 1 LIMIT 1"
+        ).fetchone()
+        return row is not None
 
     def _looking(
         self, key: TitleKey, season: int | None
@@ -726,12 +782,20 @@ class SearchRunner:
         return (
             conn,
             now,
-            replace(ctx, wanted=frozenset(slots), evicted=frozenset(), active=frozenset()),
+            replace(
+                ctx,
+                wanted=frozenset(slots),
+                evicted=frozenset(),
+                active=frozenset(),
+                awaiting_xem=frozenset(),
+            ),
         )
 
-    def _answered(self, requests: list[SearchRequest]) -> _Found:
-        found = self._search(requests, pressed=True)
+    def _answered(self, requests: list[SearchRequest], *, pressed: bool = True) -> _Found:
+        found = self._search(requests, pressed=pressed)
         if not found.answered:
+            if pressed and self._limits_used_up():
+                raise DailyLimitUsed
             raise EngineUnavailable("no indexer answered")
         return found
 
@@ -795,15 +859,29 @@ class SearchRunner:
         )
 
     def problems(self) -> list[str]:
-        """Each indexer left alone for now after failing, in plain words for an admin."""
+        """Each indexer not asked for now, after failing or at a daily limit, in plain words
+        for an admin."""
         now = self._clock()
         found = []
         for slot in self._indexers:
+            if used := self._used_up(slot):
+                found.append(DAILY_LIMIT.format(name=slot.name, what=used))
+                continue
             status = self._status.get(slot.id)
             if status.disabled_until is not None and status.disabled_until > now:
                 why = plain_failure(status.last_failure_reason or "it failed")
                 found.append(INDEXER_DOWN.format(name=slot.name, why=why))
         return found
+
+    def _used_up(self, slot: IndexerSlot) -> str | None:
+        return self._status.used_up(
+            slot.id, query_limit=slot.daily_query_limit, grab_limit=slot.daily_grab_limit
+        )
+
+    def _limits_used_up(self) -> bool:
+        """Whether every indexer that searches is at a daily limit."""
+        searching = [s for s in self._indexers if s.enabled and s.search_enabled]
+        return bool(searching) and all(self._used_up(s) for s in searching)
 
     def _may_ask(self, slot: IndexerSlot, *, pressed: bool) -> bool:
         """Whether the indexer may be asked one more query, counting it if so."""
@@ -845,11 +923,14 @@ class SearchRunner:
         hits: list[SearchHit],
         ctx: TitleContext,
         aired: frozenset[int],
+        *,
+        any_size: bool = False,
     ) -> list[Verdict]:
         """A verdict on each release, once however many queries found it. One with no guid is
         left out: it could be told apart from no other, nor blocklisted. A release that is not a
-        season pack is refused while an episode it holds has not aired."""
-        free = free_bytes_for(conn, ctx.unit)
+        season pack is refused while an episode it holds has not aired. With *any_size* none is
+        refused for want of room."""
+        free = None if any_size else free_bytes_for(conn, ctx.unit)
         bad = failures.bad_uploads(conn, ctx.unit.kind, ctx.unit.title_id)
         verdicts: dict[tuple[int, str], Verdict] = {}
         for hit in hits:
@@ -936,6 +1017,15 @@ def _key(c: Candidate) -> tuple[int, str]:
 
 def _hit_key(hit: SearchHit) -> tuple[int, str]:
     return hit.indexer_id, hit.item.guid
+
+
+def _none_taken(verdicts: Iterable[Verdict]) -> str:
+    """How a search that took none of *verdicts* ended: ``NO_SPACE`` when only want of room kept
+    one out."""
+    full = any(
+        v.rejections and all(r.reason is Reason.NO_SPACE for r in v.rejections) for v in verdicts
+    )
+    return search_state.NO_SPACE if full else "none_taken"
 
 
 def _takeable(verdict: Verdict, *, replace_existing: bool) -> bool:

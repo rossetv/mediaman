@@ -99,6 +99,7 @@
     btn.focus();
 
     MM.api.post('/download/' + _token).then(function(data) {
+      if (data.setup) { fail('noted', '', data.setup); return; }
       _service = data.service;
       _tmdbId = data.tmdb_id;
       showOnItsWay(data.poll_token, false, _notifyByEmail);
@@ -252,7 +253,7 @@
           : 'It won’t finish until an admin sorts it out.');
       }
     }
-    var second = data.state === 'queued' ? 'Queued' : 'Looking for a copy';
+    var second = data.state === 'queued' ? 'Queued' : data.state === 'paused' ? 'Paused' : 'Looking for a copy';
     MM.dom.setText(steps.children[1].querySelector('span'), second);
     var third = data.state === 'almost_ready' ? (data.state_label || 'Almost ready')
       : data.state === 'needs_attention' ? 'Needs attention' : 'Downloading';
@@ -332,6 +333,7 @@
   function showRefusal(err) {
     var told = err.data || {};
     var status = err.status || 0;
+    if (told.setup) { fail(told.poll_token ? 'noted' : 'refused', '', told.setup); return; }
     if (status === 409 && told.poll_token) {
       if (told.download_state === 'queued') showOnItsWay(told.poll_token, true, told.notify_by_email === true);
       else show(part(told.download_state === 'in_library' ? 'in-library' : 'tracked'));

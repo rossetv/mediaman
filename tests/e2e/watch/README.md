@@ -25,7 +25,7 @@ It prints the address and two logins (amy, an admin; bob, a viewer) and serves u
 | `upgrade` | The notice about the scheduled deletions called off |
 | `ai_anthropic` | Made-up OpenAI and Claude keys, Claude in use with Opus for picks, and this month's calls of both |
 | `ai_budget_near` | This month's AI spending at $170 of its $200 cap (85%): amy gets the red dot into Settings and the pop-up once |
-| `setup_partial` | Setup half done: Plex and libraries saved, apps and email skipped, so Overview reads "3 of 6 done" |
+| `setup_partial` | Setup half done: Plex and libraries saved, apps and email skipped, so Overview reads "3 of 7 done" (no indexer either) |
 | `fresh` | New install: no account, no settings; open `/setup` and type `K7QM-3XB9` |
 | `fresh_closed`, `fresh_spent` | The same, once its 30 minutes ran out; once ten wrong codes were typed |
 | `mail` | Mail set up with the stand-in's own address (mails go to `mail.jsonl`). amy (admin) has weekly and ready, not updates; bob (viewer) ready and updates, not weekly; a request notification of bob's is waiting |
@@ -38,6 +38,12 @@ It prints the address and two logins (amy, an admin; bob, a viewer) and serves u
 | `taste_held` | As `taste` with a note amy wrote twenty minutes ago whose update failed: the next waits until an hour after she asked (`held` is `wait`) |
 | `taste_moved` | As `taste` with amy's portrait made an hour ago over one with other shares (coastal drama 52%, gentle comedy 20%, quiet thrillers 28%, now gone; heists are new), and she last looked over the one before, so the check-in is due |
 | `taste_old` | As `taste` with amy's portrait kept before styles had keys, offers or posters: each lane only a name, a share, its anchors' titles and what it loves. The first read looks the posters up behind the page |
+| `files` | Settings, Quality & Files: three libraries set up, seven numbers in doubt in three shows, five copies turned down, a folder for finished downloads |
+| `files_first` | As `files` before anything is set up: what Plex lists, and the folder guessed for each library |
+| `files_wrong` | Films' folder full and not one mediaman may delete from, TV's folder and the finished-downloads folder missing, one library not set up |
+| `files_many` | Seven sets of rules for single titles, 34 refused words and hundreds of numbers in doubt |
+| `files_long` | Very long folders, rules' names, refused words and titles |
+| `files_trial` | As `files`, the engine in shadow: rules can change, nothing is downloaded |
 
 In every other state mail is not set up and nobody has an address.
 

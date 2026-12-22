@@ -1,0 +1,140 @@
+"""Quality & Files' lists — episodes to check, turned down, finished downloads — run under node
+against a small fake DOM, over the page's real core."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+HARNESS = Path(__file__).parent / "js" / "settings_files_lists_harness.js"
+SETTLE = "/api/engine/numbering-review/settle"
+GUIDES = [
+    {"episode_id": 1, "season_number": 2, "episode_number": 6},
+    {"episode_id": 2, "season_number": 2, "episode_number": 7},
+]
+
+
+def _run(scenario: str):
+    result = subprocess.run(
+        ["node", str(HARNESS), scenario], capture_output=True, text=True, check=False, timeout=30
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_a_show_s_numbers_are_only_checked_until_its_toast_goes_and_then_sent_once() -> None:
+    got = _run("doubtsSend")
+    show = {"series_id": 1, "answers": GUIDES}
+    assert got["before"] == {
+        "calls": [["POST", SETTLE, {"check": True, "shows": [show]}]],
+        "shows": ["Tidewater"],
+        "nav": "1 episode to check",
+    }
+    assert got["sent"] == [["POST", SETTLE, {"check": False, "shows": [show]}]]
+    assert got["toast"] == "Harbour Lights: 2 numbers changed"
+    assert "S2 E5 to E6, the guide’s S2 E6 to E7" in got["facts"]
+
+
+def test_undo_brings_the_show_back_and_nothing_is_ever_sent() -> None:
+    assert _run("doubtsUndo") == {
+        "shows": ["Harbour Lights", "Tidewater"],
+        "nav": "3 episodes to check",
+        "calls": [True],
+    }
+
+
+def test_leaving_the_page_while_the_toast_waits_sends_the_answer_once() -> None:
+    assert _run("doubtsLeave") == {"sent": [[1, "keepalive"]]}
+
+
+def test_an_answered_show_is_not_asked_again_while_it_waits_to_be_sent() -> None:
+    assert _run("doubtsReopened") == {"shows": ["Tidewater"]}
+
+
+def test_a_number_another_episode_has_is_said_on_its_row_and_nothing_is_taken() -> None:
+    got = _run("doubtsTaken")
+    assert got["shows"] == ["Harbour Lights", "Tidewater"]
+    assert got["said"] == ["S2 E6 is also “Low Water”. Each needs its own number."]
+    assert (got["toasts"], got["posts"]) == (0, 1)
+
+
+def test_an_answer_refused_when_sent_brings_the_episode_back_with_why() -> None:
+    got = _run("doubtsRefusedLate")
+    assert got["shows"] == ["Harbour Lights", "Tidewater"]
+    assert got["rows"] == 3  # a clashing move leaves the whole show, so both of it are asked again
+    assert got["reads"] == 2  # what is settled is the server's to say
+    assert got["said"] == ["S2 E7 is another episode’s number too. Each needs its own number."]
+    assert got["toldToo"] == 1
+
+
+def test_an_answer_the_server_never_heard_comes_back() -> None:
+    assert _run("doubtsNotHeard") == {"shows": ["Harbour Lights", "Tidewater"], "errors": 1}
+
+
+def test_a_typed_number_must_be_whole_and_is_the_one_sent() -> None:
+    got = _run("doubtsOwnNumber")
+    assert got["empty"] == {"said": ["Type a season and an episode."], "posts": 0}
+    assert got["answers"] == [[1, 9]]
+    assert got["toast"] == "Tidewater: 1 number changed"
+
+
+def test_a_reason_is_said_in_words_and_an_unknown_one_is_never_shown_raw() -> None:
+    got = _run("doubtsReasons")
+    assert got["raw"] == []
+    assert got["words"][2] == "mediaman isn’t sure of the number."
+    assert got["words"][3] == "“Slack <Tide>” has the same number."
+    assert len(set(got["words"])) == 4
+
+
+def test_a_long_list_builds_a_show_s_rows_a_page_at_a_time_and_only_once_opened() -> None:
+    assert _run("doubtsMany") == {"shut": 0, "opened": 12, "more": 24}
+
+
+def test_keeping_every_number_leaves_out_the_one_that_cannot_keep_its_own() -> None:
+    got = _run("doubtsKeepAll")
+    assert got["left"]["shows"] == ["Show 1"]
+    assert got["left"]["nav"] == "1 episode to check"
+    assert got["left"]["said"] == ["S1 E4 is also “Low Water”. Each needs its own number."]
+    assert (got["toast"], got["sent"], got["held"]) == ("29 numbers kept", 29, False)
+
+
+def test_nothing_in_doubt_says_all_is_settled() -> None:
+    assert "All settled" in _run("doubtsNone")["said"][0]
+
+
+def test_a_turned_down_copy_names_the_rule_and_opens_the_rules_that_judged_it() -> None:
+    got = _run("turned")
+    assert "Better than the highest for Films" in got["rows"][0]
+    assert "refused word: “hardsub”" in got["rows"][1]
+    assert "The rules for Films don’t take it" in got["rows"][2]
+    # A title with rules of its own opens those, not its library.
+    assert got["opened"] == [["settings/files/turned/rules-9", {"rule": "terms"}]]
+    assert got["raw"] is False
+
+
+def test_removing_a_folder_needs_the_password_first_and_undo_keeps_it() -> None:
+    got = _run("pathsRemove")
+    assert got["cancelled"] == {"rows": 1, "toasts": 0}
+    assert got["gone"] == {"rows": 0, "deletes": 0}
+    assert got["back"] == 1
+    assert got["asked"] == 2  # backed out, then given: the third removal asks no more
+    assert got["deletes"] == [["DELETE", "/api/engine/path-mappings/3", "keepalive"]]
+    assert got["mappings"] == 0
+
+
+def test_a_folder_is_added_only_as_whole_paths_the_server_can_find() -> None:
+    got = _run("pathsAdd")
+    assert got["relative"]["posts"] == 0 and "slash" in got["relative"]["said"]
+    assert got["missing"]["rows"] == 0 and "can’t find that folder" in got["missing"]["said"]
+    assert got["found"] == {"said": "", "posts": 2, "rows": 1}
+    assert got["sent"] == {
+        "client_id": 1,
+        "remote_prefix": "/downloads/done",
+        "local_prefix": "/data/done",
+    }
+    assert got["left"] == ""
+
+
+def test_with_no_download_client_there_is_a_way_to_add_one_and_no_form() -> None:
+    assert _run("pathsNoClient") == {"forms": 0, "to": "settings/clients"}

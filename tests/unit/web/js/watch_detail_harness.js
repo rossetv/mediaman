@@ -1695,6 +1695,44 @@ const scenarios = {
     return out;
   },
 
+  // One of a title stuck while another of it still comes in, and then not.
+  async partlyStuck() {
+    const p = load({ routes: { '/api/watch/title/tmdb-movie-77': Object.assign({}, MOVIE_DL, { download: Object.assign({}, MOVIE_DL.download, { state: 'downloading', pct: 42, answered: true }) }) } });
+    let tell;
+    let state = { items: [] };
+    p.ctx.MM.downloading = { label, last: () => state, subscribe(fn) { tell = fn; } };
+    p.run();
+    tell();
+    await openCard(p, 'tmdb-movie-77');
+    const to = (...items) => {
+      state = { items: items.map((item) => Object.assign({ ref: 'tmdb-movie-77' }, item)) };
+      tell();
+      return { pill: primary(p) && primary(p).text, status: p.text('[data-ttl-part="under"] .ttl__status'), note: p.text('.ttl__note') };
+    };
+    const held = { state: 'needs_attention', attention: 'No files found', attention_hint: '' };
+    const going = { state: 'downloading' };
+    return {
+      admin: to(going, held),
+      viewer: to(going, Object.assign({}, held, { attention: '' })),
+      importing: to({ state: 'almost_ready', space: '' }, held),
+      alone: to(held),
+      waiting: to({ state: 'almost_ready', space: 'waiting' }, held),
+    };
+  },
+
+  // A download the client pauses while the page follows it.
+  async pausedByPoll() {
+    const p = load({ routes: {
+      '/api/watch/title/tmdb-movie-77': Object.assign({}, MOVIE_DL, { download: Object.assign({}, MOVIE_DL.download, { state: 'downloading', pct: 42 }) }),
+      '/api/download/status?service=radarr&tmdb_id=77': { state: 'paused', progress: 42 },
+    } });
+    p.run();
+    await openCard(p, 'tmdb-movie-77');
+    p.tick();
+    await settle();
+    return { primary: primary(p).text };
+  },
+
   // A film or show still to come out, opened from wherever, and one Downloading
   // does not list as coming soon.
   async notOut() {
@@ -1923,6 +1961,47 @@ const scenarios = {
     click(p.doc, p.q('[data-ttl-act="retry"]'));
     await settle();
     return { err, posts: p.posts.length, events: p.events };
+  },
+
+  // Setup lacks something: the server's sentence, whether it took the ask or refused it.
+  async downloadSetup() {
+    const SAID = 'It can’t be searched for yet: an admin has to finish setting up downloads.';
+    const refused = new APIError(503, 'unavailable', SAID);
+    refused.data.setup = SAID;
+    const run = async (answer) => {
+      const p = load({ routes: { '/api/watch/title/tmdb-movie-77': MOVIE_DL }, posted: { '/api/search/download': answer } });
+      p.run();
+      await openCard(p, 'tmdb-movie-77');
+      click(p.doc, p.q('[data-ttl-act="primary"]'));
+      await settle();
+      return { under: p.text('[data-ttl-part="under"]'), toasts: p.toasts.map((t) => t.message), events: p.events,
+        viewer: p.ctx.MMWatch.core.viewerRefusal(refused) };
+    };
+    return { taken: await run(() => Promise.resolve({ ok: true, setup: SAID, message: 'Asked for Meridian. ' + SAID })), refused: await run(refused) };
+  },
+
+  // An ask refused while setup lacks something leaves no button waiting; seasons of a tracked show it takes
+  // read as asked for, not as on their way, whatever the title then reads as.
+  async setupAfterwards() {
+    const SAID = 'It can’t be searched for yet: an admin has to finish setting up downloads.';
+    const err = new APIError(409, 'conflict', SAID);
+    err.data.setup = SAID;
+    const m = load({ routes: { '/api/watch/title/tmdb-movie-77': MOVIE_DL }, posted: { '/api/search/download': err } });
+    m.run();
+    await openCard(m, 'tmdb-movie-77');
+    click(m.doc, m.q('[data-ttl-act="primary"]'));
+    await settle();
+    let taken = false;
+    const after = () => { const d = asked('tmdb-tv-90', {}); if (taken) d.seasons[3] = one(4, 'queued', { asked: true }); return Promise.resolve(d); };
+    const p = load({ routes: { '/api/watch/title/tmdb-tv-90': after }, posted: { '/api/search/download': () => { taken = true;
+      return Promise.resolve({ ok: true, setup: SAID, message: 'Season 4 is asked for. ' + SAID, seasons: [{ number: 4, result: 'asked' }] }); } } });
+    p.run();
+    p.ctx.MMWatch.detail.open('tmdb-tv-90', {});
+    await settle();
+    click(p.doc, p.q('.season-chip[data-season="4"]'));
+    click(p.doc, p.q('[data-ttl-act="ask-seasons"]'));
+    await settle();
+    return { button: primary(m).text, chip: chipsOf(p)[3][1], said: p.text('.season-pick__out'), good: !!p.q('.season-pick__out .ttl__note-ok') };
   },
 
   // Radarr refused the request itself: the reason, with no Try again, as pressing again would be refused again.

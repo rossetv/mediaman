@@ -36,6 +36,7 @@ from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     UNWANTED,
     AlreadyImporting,
+    DailyLimitUsed,
     Engine,
     EngineError,
     EngineUnavailable,
@@ -54,6 +55,8 @@ from mediaman.domain.engine.api import (
     UnknownDownload,
     UnknownTitle,
 )
+from mediaman.domain.engine.importing.select import VIDEO_EXTENSIONS
+from mediaman.domain.engine.release.parsed import parse_release
 from mediaman.domain.library.metadata.build import build_plex_from_db
 from mediaman.domain.media_actions.releases import engine_in_place_of
 from mediaman.platform.db import get_db, write_transaction
@@ -349,19 +352,7 @@ def _stop(conn: sqlite3.Connection, swap: Swap, drop: Callable[[Swap], None]) ->
     others = _others(conn, swap)
     if any(o.step == "done" and o.updated_at > swap.pressed_at for o in others):
         drop(swap)
-        # The file was replaced: the old one is not put back beside it.
-        _let_go(swap.safety_link)
-        return _save(
-            conn,
-            swap,
-            step="done",
-            reason=_SAYS["done"],
-            release=None,
-            download_id=None,
-            command_id=None,
-            safety_link=None,
-            sent=None,
-        )
+        return _close(conn, swap, "done", _SAYS["done"])
     if swap.done_count + sum(o.done_count for o in others) >= MOST_REPLACEMENTS:
         drop(swap)
         return _save(
@@ -556,10 +547,15 @@ def _note_grab(conn: sqlite3.Connection, swap: Swap, guid: str) -> None:
 
 
 def _close(
-    conn: sqlite3.Connection, swap: Swap, step: Step, reason: str, *, replaced: bool = False
+    conn: sqlite3.Connection,
+    swap: Swap,
+    step: Step,
+    reason: str,
+    *,
+    replaced: bool | None = None,
 ) -> Swap:
     """The swap over with nothing swapped, and not counted; the link is settled as ``_release``
-    does, with *replaced* where another copy is in place."""
+    does, with *replaced* where another copy was looked for in its place."""
     return _save(
         conn,
         swap,
@@ -572,14 +568,24 @@ def _close(
     )
 
 
-def _release(conn: sqlite3.Connection, swap: Swap, *, replaced: bool) -> dict[str, Any]:
-    """What a swap that is over saves of its link: let go where *replaced* says another copy is
-    in place; else as ``_hand_back``, so the link is never let go while the old file's name is
-    empty and mediaman did not delete the title."""
+def _release(conn: sqlite3.Connection, swap: Swap, *, replaced: bool | None) -> dict[str, Any]:
+    """What a swap that is over saves of its link: let go where *replaced* says all the old file
+    holds is in place; else as ``_hand_back``, so the link is never let go while the old file's
+    name is empty and mediaman did not delete the title. Where *replaced* is False, what is in
+    place lacks some of it: the link stays held if another file has the old file's name."""
     if replaced or not swap.safety_link:
         _let_go(swap.safety_link)
         return {"safety_link": None, "sent": None}
+    if replaced is False and _another_file_at(swap.old_path, swap.safety_link):
+        return {}
     return _hand_back(conn, swap)
+
+
+def _another_file_at(path: str | None, link: str) -> bool:
+    try:
+        return bool(path) and not os.path.samefile(path or "", link)
+    except OSError:
+        return False
 
 
 def _there(path: str | None) -> bool:
@@ -617,15 +623,61 @@ def _let_go(link: str | None) -> None:
         logger.warning("swap: the safety link %s could not be removed", link, exc_info=True)
 
 
-def _put_back(conn: sqlite3.Connection, link: str | None, path: str | None) -> bool:
-    """Put the old file back from its safety link, inside the folders mediaman may delete from;
-    whether it is there now."""
+def _named(name: str, kind: Kind) -> set[tuple[str, int]] | set[tuple[int, int]] | None:
+    """What a file's name says it holds: a film's title and year, or a file's episodes; None
+    where it does not say."""
+    parsed = parse_release(name, kind)
+    if parsed.unparsed:
+        return None
+    if parsed.movie:
+        return {(parsed.movie.normalised_title, parsed.movie.year)}
+    series = parsed.series
+    return {(s, e) for s in series.seasons for e in series.episodes} if series else None
+
+
+def _newer_copy(path: str, kind: Kind, since: str) -> str | None:
+    """A video beside the empty name *path* that is the same film, or holds every episode of it,
+    and was imported after *since*: another copy that came in its place under another name. None
+    where that cannot be told, as of a file the engine does not track."""
+    old = _named(os.path.basename(path), kind)
+    began = parse_iso_utc(since)
+    if not old or not began:
+        return None
+    try:
+        with os.scandir(os.path.dirname(path)) as entries:
+            videos = [
+                e
+                for e in entries
+                if e.is_file(follow_symlinks=False)
+                and os.path.splitext(e.name)[1].lower() in VIDEO_EXTENSIONS
+                and not _NOT_THE_TITLE.search(e.name)
+            ]
+    except OSError:
+        return None
+    copies = [e.path for e in videos if old <= (_named(e.name, kind) or set())]
+    if not copies:
+        return None
+    try:
+        imported = current.engine().imported_at()
+    except (EngineError, sqlite3.Error):
+        return None
+    return next((c for c in copies if (at := imported.get(c)) is not None and at > began), None)
+
+
+def _put_back(
+    conn: sqlite3.Connection, link: str | None, path: str | None, kind: Kind, since: str
+) -> bool:
+    """Put the old file back from its safety link, inside the folders mediaman may delete from
+    and never beside a copy of it that is newer than *since*; whether it is there now."""
     if not path:
         return False
     if os.path.exists(path):
         _let_go(link)
         return True
     if not link or not os.path.exists(link):
+        return False
+    if newer := _newer_copy(path, kind, since):
+        logger.warning("swap: %s is not put back from %s: %s is there", path, link, newer)
         return False
     roots = _delete_roots(conn)
     if not (path_within_delete_roots(link, roots) and path_within_delete_roots(path, roots)):
@@ -651,7 +703,7 @@ def _hand_back(conn: sqlite3.Connection, swap: Swap) -> dict[str, Any]:
     if swap.safety_link:
         if _deleted(conn, swap):
             _let_go(swap.safety_link)
-        elif not _put_back(conn, swap.safety_link, swap.old_path):
+        elif not _put_back(conn, swap.safety_link, swap.old_path, _kind(swap), swap.pressed_at):
             return {}
         return {"safety_link": None, "sent": None}
     return {"sent": "lost" if swap.sent == "lost" else None}
@@ -706,9 +758,16 @@ NOT_READY = (
     " later."
 )
 _NO_SEARCH = "mediaman couldn’t search for a copy just now."
+_LIMIT_USED = "Every indexer has used up its daily limit."
 _STOPPED = "The download was stopped."
 _ENDS = (EventKind.IMPORTED, EventKind.FAILED, EventKind.CANCELLED)
 _NOT_ALNUM = re.compile(r"[^a-z0-9]+")
+# A sample or an extra is named for its title and is no copy of it.
+_NOT_THE_TITLE = re.compile(
+    r"(?:^|[-.])(?:sample|trailer|other|behindthescenes|deleted|featurette|interview|scene|short)"
+    r"\.[^.]+$",
+    re.IGNORECASE,
+)
 
 
 def engine_ready(conn: sqlite3.Connection) -> bool:
@@ -809,6 +868,16 @@ def _engine_file(
     return _File(ids.files[file.path], file.path, _release_of(file), held, file.size_bytes)
 
 
+def _replaced(engine: Engine, key: TitleKey, ids: TitleIds, swap: Swap) -> bool:
+    """Whether the engine's files on disk hold every episode the show's old file does: those the
+    swap knows it by, and those its name says, as a press anew knows only the one pressed."""
+    held = {e for f in engine.files_of(key) if _there(f.path) for e in f.episodes}
+    lost = {*swap.episode_ids, *([swap.episode_id] if swap.episode_id else [])}
+    lost -= {ids.episodes.get(e) for e in held}
+    named = _named(posixpath.basename(swap.old_path or ""), "tv") or set()
+    return not lost and named <= {(e.season, e.number) for e in held}
+
+
 def _cancel(conn: sqlite3.Connection, engine: Engine, swap: Swap) -> None:
     """Stop the swap's download, if it grabbed one, so that it does not put the copy in."""
     if not swap.download_id:
@@ -858,7 +927,12 @@ def _look_engine(
         return _retry(conn, swap, _PLEX_UNREACHABLE)
     elif swap.old_file_id is not None and not _is_old(file, swap):
         _cancel(conn, engine, swap)
-        return _close(conn, swap, "done", _CHANGED, replaced=_there(file.path))
+        try:
+            replaced = _there(file.path) if episode is None else _replaced(engine, key, ids, swap)
+        except EngineError:
+            logger.warning("swap: the download engine could not be read", exc_info=True)
+            return _retry(conn, swap, _NO_SEARCH)
+        return _close(conn, swap, "done", _CHANGED, replaced=replaced)
     elif not _same_file(file, plays):
         logger.warning(
             "swap: the engine's file %s is not the one Plex plays for %s, %s",
@@ -887,9 +961,9 @@ def _look_engine(
             if episode is None
             else engine.search_releases(key, episode.season, episode.number)
         )
-    except EngineError:
+    except EngineError as exc:
         logger.warning("swap: the download engine could not search", exc_info=True)
-        return _retry(conn, swap, _NO_SEARCH)
+        return _retry(conn, swap, _LIMIT_USED if isinstance(exc, DailyLimitUsed) else _NO_SEARCH)
     # Of a show, only a release of just the file's episodes: any other would replace other files.
     # Never the release of the file there now, which would bring the same copy back.
     there = file.scene_name if file else None
@@ -1069,7 +1143,7 @@ def _finish_engine(
     left pending for the daily look where the engine did not take it, and Plex scans its
     folder; the replacement is counted once Plex has the new file."""
     pending = not _mark_engine(conn, engine, key) if swap.dolby_vision else swap.mark_pending
-    file = None
+    file, replaced = None, False
     try:
         ids = engine.ids_of(key)
         file = _engine_file(engine, key, ids, _episode(swap, ids), None)
@@ -1079,7 +1153,13 @@ def _finish_engine(
     if file and folder:
         _scan(conn, secret_key, swap.section_id, folder)
         _wait_for_plex(conn, secret_key, swap, file)
-    link = _release(conn, swap, replaced=file is not None and _there(file.path))
+    if file:
+        try:
+            tv = swap.service == "sonarr"
+            replaced = _replaced(engine, key, ids, swap) if tv else _there(file.path)
+        except EngineError:
+            logger.warning("swap: the new file could not be read", exc_info=True)
+    link = _release(conn, swap, replaced=replaced)
     return _save(
         conn,
         swap,
@@ -1241,18 +1321,24 @@ def scan_folders(
         _scan(conn, secret_key, section_id, folder)
 
 
-def held_apart(conn: sqlite3.Connection) -> list[tuple[str, str]]:
+HeldWhy = Literal["newer", "waiting", "failed"]
+
+
+def held_apart(conn: sqlite3.Connection) -> list[tuple[str, str, HeldWhy]]:
     """The name and safety link of each swap whose old file is only in the safety folder, its
-    library name empty: what a person has to put back."""
-    rows = conn.execute(
-        "SELECT name, old_path, safety_link FROM title_swaps WHERE safety_link IS NOT NULL"
-        " ORDER BY name"
-    ).fetchall()
-    return [
-        (r["name"], r["safety_link"])
-        for r in rows
-        if _there(r["safety_link"]) and not _there(r["old_path"])
-    ]
+    library name empty, and why it is there: a newer copy took its place; no one has tried to
+    put it back, as its swap is unfinished; or putting it back failed."""
+    held = []
+    tried_all = engine_ready(conn)
+    for row in conn.execute(_SELECT + " WHERE s.safety_link IS NOT NULL ORDER BY s.name"):
+        swap = _from_row(row)
+        if not swap.safety_link or not _there(swap.safety_link) or _there(swap.old_path):
+            continue
+        why: HeldWhy = "failed" if tried_all or swap.step not in _NOT_OVER else "waiting"
+        if swap.old_path and _newer_copy(swap.old_path, _kind(swap), swap.pressed_at):
+            why = "newer"
+        held.append((swap.name, swap.safety_link, why))
+    return held
 
 
 def _let_go_of_spare_links(
@@ -1346,13 +1432,28 @@ def _settle_spare_of_gone(
             original,
         )
         return None
-    if owner.step == "done" or _deleted(conn, owner):
+    if _deleted(conn, owner) or (
+        owner.step == "done" and _replaced_now(conn, replace(owner, old_path=original))
+    ):
         if path_within_delete_roots(link, roots):
             _let_go(link)
-    elif _put_back(conn, link, original):
+    elif _put_back(conn, link, original, _kind(owner), owner.pressed_at):
         logger.warning("swap: %s was put back from %s, which no swap held", original, link)
         return owner.section_id, os.path.dirname(original)
     return None
+
+
+def _replaced_now(conn: sqlite3.Connection, swap: Swap) -> bool:
+    """Whether all the old file of a swap that is done holds is in place now."""
+    if _kind(swap) == "movie":
+        return True
+    try:
+        engine = current.engine()
+        found = _engine_title(conn, engine, swap)
+        return found is not None and _replaced(engine, *found, swap)
+    except EngineError:
+        logger.warning("swap: the download engine could not be read", exc_info=True)
+        return False
 
 
 def look_again(conn: sqlite3.Connection, secret_key: str) -> None:

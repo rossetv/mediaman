@@ -323,6 +323,7 @@ _WRITES = {
     ),
     "fail_sending_grab": lambda c: state.fail_sending_grab(c, 1, NOW, error="x", our_fault=True),
     "fail_release": lambda c: state.fail_release(c, 1, NOW, error="x"),
+    "hold_failed_grab": lambda c: state.hold_failed_grab(c, 1, NOW, error="x"),
     "cancel_grab": lambda c: state.cancel_grab(c, 1, NOW, error="x"),
     "mark_retrying": lambda c: state.mark_retrying(c, 1),
     "begin_import_step": lambda c: state.begin_import_step(c, 1, "/dl/a", NOW),
@@ -334,12 +335,13 @@ _WRITES = {
     "plan_scan": lambda c: state.plan_scan(c, "1", "/tv", NOW),
     "claim_scan": lambda c: state.claim_scan(c, 1),
     "set_scan_state": lambda c: state.set_scan_state(c, 1, "failed", NOW),
+    "clear_replacements_asked_again": lambda c: state.clear_replacements_asked_again(c, "tv", 1),
 }
 
 
 def test_every_write_of_the_state_store_is_guarded():
     readers = {"get_grab", "grab_units", "is_blocklisted", "blocklist_of", "own_transaction"}
-    readers.add("replacements_asked_again")
+    readers |= {"replacements_asked_again", "asked_items", "asked_of"}
     public = {
         name
         for name, value in vars(state).items()

@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 from urllib.parse import urlparse
 
 import pytest
+import requests
 
 from mediaman.domain.library.metadata import plex as plex_module
 from mediaman.domain.library.metadata.plex import PlexClient, PlexResponseTooLarge
@@ -259,3 +260,13 @@ def test_a_non_numeric_total_size_is_a_history_error_the_scanner_handles(fake_ht
 
     assert fetched.items == []
     assert fetched.skipped_keys == {"501", "502", "503"}
+
+
+def test_a_history_request_with_no_answer_is_not_told_as_too_large():
+    client, _ = _client()
+    silent = plex_module.SafeHTTPError(0, "transport error: ReadTimeout", "http://plex")
+    with (
+        patch.object(client._http, "get", side_effect=silent),
+        pytest.raises(requests.RequestException, match="no answer"),
+    ):
+        client.get_watch_history("501")

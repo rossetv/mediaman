@@ -161,9 +161,9 @@ def test_a_job_nested_too_deep_is_refused(tmp_path, monkeypatch):
 # === Selection ===
 
 
-def _eps(*places, **numbers):
+def _eps(*places, minutes=None, **numbers):
     return tuple(
-        Episode(id=100 + n, season=s, number=e, **numbers.get(f"e{n}", {}))
+        Episode(id=100 + n, season=s, number=e, minutes=minutes, **numbers.get(f"e{n}", {}))
         for n, (s, e) in enumerate(places)
     )
 
@@ -172,12 +172,26 @@ def _tv(release, episodes, series_type="standard"):
     return GrabMatch(1, "tv", 5, release, "completed", episodes=episodes, series_type=series_type)
 
 
+def _film(release="Example.Film.2020.1080p.BluRay-GRP", minutes=None, titles=("Example Film",)):
+    return GrabMatch(
+        2, "movie", 9, release, "completed", movie_id=9, titles=titles, minutes=minutes
+    )
+
+
 def _file(relative, size=1000):
     return VideoFile(JOB / relative, relative, size)
 
 
 def _reader(runtimes):
-    return lambda path: runtimes.get(path.name, FULL)
+    """Reads each file's length in seconds, by name; "bad" for one that is no video."""
+
+    def read(path):
+        found = runtimes.get(path.name, FULL)
+        if found == "bad":
+            raise NotAVideo(path)
+        return found
+
+    return read
 
 
 def _summary(selection):
@@ -188,12 +202,25 @@ def _summary(selection):
     )
 
 
+def _taken(files, grab):
+    """What is chosen of *files*, each a name with its size and how many minutes it runs."""
+    found = [_file(name, size) for name, (size, _minutes) in files.items()]
+    lengths = {
+        name.rsplit("/", 1)[-1]: minutes if minutes in (None, "bad") else minutes * 60
+        for name, (_size, minutes) in files.items()
+    }
+    selection = select_files(found, grab, read=_reader(lengths))
+    return set(_summary(selection)[0]), selection
+
+
+# --- which file of a grab ---
+
+
 def test_one_episode_takes_its_main_file_whatever_its_name_and_skips_the_sample():
     files = [_file("a8f3k2.mkv", 900), _file("Sample/a8f3k2-sample.mkv", 20)]
     selection = select_files(
         files,
-        _tv("Example.Show.S01E04.1080p-GRP", _eps((1, 4))),
-        runtime_min=45,
+        _tv("Example.Show.S01E04.1080p-GRP", _eps((1, 4), minutes=45)),
         read=_reader({"a8f3k2-sample.mkv": SHORT}),
     )
     assert _summary(selection) == (
@@ -212,19 +239,6 @@ def test_the_only_file_is_flagged_when_its_name_says_another_episode():
     assert _summary(selection) == ({}, {"Example.Show.S01E05.mkv": Reason.NOT_IN_GRAB}, {})
 
 
-def test_one_episode_with_several_files_takes_the_largest_whatever_its_name_and_flags_the_rest():
-    selection = select_files(
-        [_file("a8f3k2.mkv", 900), _file("b7d1q9.mkv", 300), _file("Example.Show.S01E04.mkv", 100)],
-        _tv("Example.Show.S01E04.1080p-GRP", _eps((1, 4))),
-        read=_reader({}),
-    )
-    assert _summary(selection) == (
-        {"a8f3k2.mkv": (100,)},
-        {"b7d1q9.mkv": Reason.NOT_MAIN, "Example.Show.S01E04.mkv": Reason.NOT_MAIN},
-        {},
-    )
-
-
 def test_the_largest_file_of_a_one_episode_grab_is_flagged_when_its_name_says_another_episode():
     selection = select_files(
         [_file("Example.Show.S01E05.mkv", 900), _file("a8f3k2.mkv", 300)],
@@ -236,43 +250,6 @@ def test_the_largest_file_of_a_one_episode_grab_is_flagged_when_its_name_says_an
         "Example.Show.S01E05.mkv": Reason.NOT_IN_GRAB,
         "a8f3k2.mkv": Reason.NOT_MAIN,
     }
-
-
-def test_a_file_is_not_taken_for_a_sample_when_the_runtime_is_not_known():
-    selection = select_files(
-        [_file("a8f3k2.mkv")],
-        _tv("Example.Show.S01E04-GRP", _eps((1, 4))),
-        runtime_min=None,
-        read=_reader({"a8f3k2.mkv": SHORT}),
-    )
-    assert _summary(selection) == ({"a8f3k2.mkv": (100,)}, {}, {})
-
-
-@pytest.mark.parametrize(("quality", "sample"), [("480p", False), ("1080p", True)])
-def test_a_file_only_its_size_can_judge_is_held_to_what_its_release_says_it_is(
-    tmp_path, quality, sample
-):
-    path = tmp_path / "a8f3k2.avi"
-    with path.open("wb") as file:
-        file.write(b"RIFF\x00\x00\x00\x00AVI ")
-        file.truncate(100 * 1024 * 1024)
-    selection = select_files(
-        [VideoFile(path, path.name, path.stat().st_size)],
-        _tv(f"Example.Show.S01E04.{quality}.WEB-DL.x264-GRP", _eps((1, 4))),
-        runtime_min=45,
-        read=lambda _path: None,
-    )
-    assert bool(selection.chosen) is not sample
-
-
-def test_a_file_that_could_not_be_checked_never_sets_a_bad_one_aside():
-    def read(path):
-        if path.name == "bad.mkv":
-            raise NotAVideo(path)
-
-    files = [_file("bad.mkv", 900), _file("unchecked.mkv", 850)]
-    selection = select_files(files, _tv("Example.Show.S01E04.1080p-GRP", _eps((1, 4))), read=read)
-    assert selection.chosen == ()
 
 
 def test_a_multi_episode_file_is_filed_as_every_episode_its_name_gives():
@@ -294,35 +271,26 @@ def test_the_one_unnamed_file_of_an_episode_range_is_not_spread_over_the_range()
 
 
 def test_a_season_pack_maps_each_file_by_its_own_name():
-    episodes = _eps((1, 1), (1, 2), (1, 3), (1, 4))
     files = [
         _file("Example.Show.S01E01.mkv"),
         _file("Example.Show.S01E02E03.mkv"),
-        _file("Example.Show.S01E04.mkv"),
+        _file("Example.Show.S01E03.mkv"),
         _file("Example.Show.S02E01.mkv"),
         _file("Example.Show.Recap.mkv"),
-        _file("Example.Show.S01E04.Extended.mkv"),
     ]
-    selection = select_files(files, _tv("Example.Show.S01.1080p-GRP", episodes), read=_reader({}))
+    selection = select_files(
+        files, _tv("Example.Show.S01.1080p-GRP", _eps((1, 1), (1, 2), (1, 3))), read=_reader({})
+    )
     assert _summary(selection) == (
-        {"Example.Show.S01E01.mkv": (100,), "Example.Show.S01E02E03.mkv": (101, 102)},
+        {"Example.Show.S01E01.mkv": (100,)},
         {
             "Example.Show.S02E01.mkv": Reason.NOT_IN_GRAB,
             "Example.Show.Recap.mkv": Reason.UNPARSED,
-            "Example.Show.S01E04.mkv": Reason.SAME_EPISODE,
-            "Example.Show.S01E04.Extended.mkv": Reason.SAME_EPISODE,
+            "Example.Show.S01E02E03.mkv": Reason.SAME_EPISODE,
+            "Example.Show.S01E03.mkv": Reason.SAME_EPISODE,
         },
         {},
     )
-
-
-def test_a_season_pack_with_one_file_is_not_spread_over_the_season():
-    selection = select_files(
-        [_file("q1w2e3.mkv")],
-        _tv("Example.Show.S01.1080p-GRP", _eps((1, 1), (1, 2), (1, 3))),
-        read=_reader({}),
-    )
-    assert _summary(selection) == ({}, {"q1w2e3.mkv": Reason.UNPARSED}, {})
 
 
 def test_a_pack_for_one_wanted_episode_takes_only_the_file_named_for_it():
@@ -358,98 +326,269 @@ def test_a_name_two_numberings_read_as_different_episodes_is_flagged():
     assert _summary(selection)[1]["Example.Show.S01E01.mkv"] is Reason.AMBIGUOUS
 
 
-def test_a_file_whose_runtime_cannot_be_read_is_flagged_not_imported():
-    selection = select_files(
-        [_file("a8f3k2.mkv")],
-        _tv("Example.Show.S01E04-GRP", _eps((1, 4))),
-        runtime_min=45,
-        read=_reader({"a8f3k2.mkv": None}),
-    )
-    assert _summary(selection) == ({}, {"a8f3k2.mkv": Reason.UNKNOWN_RUNTIME}, {})
-
-
-def test_a_movie_takes_its_largest_file_and_leaves_extras_and_other_files():
-    grab = GrabMatch(2, "movie", 9, "Example.Film.2020.1080p-GRP", "completed", movie_id=9)
-    files = [
-        _file("bonus.mkv", 800),
-        _file("Example.Film.2020.mkv", 9000),
-        _file("Featurettes/Making.Of.mkv", 500),
-        _file("Example.Film.2020-trailer.mkv", 100),
-    ]
-    selection = select_files(files, grab, runtime_min=110, read=_reader({}))
-    assert _summary(selection) == (
-        {"Example.Film.2020.mkv": 9},
-        {"bonus.mkv": Reason.NOT_MAIN},
-        {
-            "Featurettes/Making.Of.mkv": Reason.EXTRA,
-            "Example.Film.2020-trailer.mkv": Reason.EXTRA,
-        },
-    )
-
-
-def test_a_movie_whose_largest_file_has_no_runtime_takes_no_smaller_one():
-    grab = GrabMatch(2, "movie", 9, "Example.Film.2020-GRP", "completed", movie_id=9)
-    files = [_file("main.mkv", 9000), _file("other.mkv", 800)]
-    selection = select_files(files, grab, runtime_min=110, read=_reader({"main.mkv": None}))
-    assert selection.chosen == ()
-    assert _summary(selection)[1] == {
-        "main.mkv": Reason.UNKNOWN_RUNTIME,
-        "other.mkv": Reason.NOT_MAIN,
-    }
-
-
 def test_when_nothing_is_chosen_the_samples_are_flagged_for_a_person():
     selection = select_files(
         [_file("a8f3k2.mkv")],
-        _tv("Example.Show.S01E04-GRP", _eps((1, 4))),
-        runtime_min=22,
+        _tv("Example.Show.S01E04-GRP", _eps((1, 4), minutes=22)),
         read=_reader({"a8f3k2.mkv": SHORT}),
     )
     assert _summary(selection) == ({}, {"a8f3k2.mkv": Reason.SAMPLE}, {})
 
 
+@pytest.mark.parametrize(("quality", "sample"), [("480p", False), ("1080p", True)])
+def test_a_file_only_its_size_can_judge_is_held_to_what_its_release_says_it_is(
+    tmp_path, quality, sample
+):
+    path = tmp_path / "a8f3k2.avi"
+    with path.open("wb") as file:
+        file.write(b"RIFF\x00\x00\x00\x00AVI ")
+        file.truncate(100 * 1024 * 1024)
+    selection = select_files(
+        [VideoFile(path, path.name, path.stat().st_size)],
+        _tv(f"Example.Show.S01E04.{quality}.WEB-DL.x264-GRP", _eps((1, 4), minutes=45)),
+        read=lambda _path: None,
+    )
+    assert bool(selection.chosen) is not sample
+
+
+# --- by length ---
+
+
 @pytest.mark.parametrize(
-    "relative",
+    "name",
     [
-        "sample/a8f3k2.mkv",
-        "SAMPLES/a8f3k2.mkv",
-        "Sample.mkv",
-        "a8f3k2-SAMPLE.mkv",
-        "Example.Film.2020.sample.mkv",
+        "Example.Film.2020.DUAL.PT5.1.mkv",
+        "a8f3k2.mkv",
+        "movie-interview.mkv",
+        "Sample/movie.mkv",
+        "Featurettes/movie.mkv",
     ],
 )
-def test_a_sample_is_told_by_its_name_when_no_runtime_is_known(relative):
-    grab = GrabMatch(2, "movie", 9, "Example.Film.2020-GRP", "completed", movie_id=9)
-    files = [_file("Example.Film.2020.mkv", 20000), _file(relative, 9000)]
-    selection = select_files(files, grab, runtime_min=None, read=_reader({}))
-    assert _summary(selection)[0] == {"Example.Film.2020.mkv": 9}
-    assert _summary(selection)[2] == {relative: Reason.SAMPLE}
+@pytest.mark.parametrize(("minutes", "whole"), [(100, True), (66, True), (64, False), (50, False)])
+def test_a_film_is_told_from_a_part_of_it_by_how_long_it_runs_not_by_its_name(name, minutes, whole):
+    files = {name: (1000, minutes), "other.mkv": (300, 20)}
+    taken, selection = _taken(files, _film(minutes=100))
+    assert taken == ({name} if whole else set())
+    if not whole:
+        details = {left.file.relative: left.detail for left in selection.flagged}
+        assert details[name] == f"it runs {minutes} of 100 minutes"
+
+
+@pytest.mark.parametrize("name", ["Film.1of2.mkv", "CD1/a8f3k2.mkv", "Film.Part.1.mkv"])
+@pytest.mark.parametrize(("minutes", "whole"), [(100, True), (91, True), (89, False)])
+def test_a_part_number_counts_until_a_film_runs_nearly_its_runtime(name, minutes, whole):
+    assert _taken({name: (1000, minutes)}, _film(minutes=100))[0] == ({name} if whole else set())
+
+
+def test_each_episode_is_held_to_its_own_runtime_and_a_double_to_both():
+    episodes = tuple(
+        Episode(id=n, season=1, number=n, minutes=minutes)
+        for n, minutes in enumerate([90, 45, 45, 45], start=1)
+    )
+    files = {
+        "Show.S01E01.mkv": (2000, 45),
+        "Show.S01E02.The.Storm.Part.1.mkv": (900, 44),
+        "Show.S01E03E04.mkv": (900, 46),
+    }
+    taken, selection = _taken(files, _tv("Show.S01-GRP", episodes))
+    assert taken == {"Show.S01E02.The.Storm.Part.1.mkv"}
+    assert {left.reason for left in selection.flagged} == {Reason.PART}
+
+
+def test_a_slot_with_its_adverts_does_not_make_an_episode_a_part():
+    assert _taken({"a.mkv": (900, 41)}, _tv("Show.S01E01", _eps((1, 1), minutes=60)))[0]
 
 
 @pytest.mark.parametrize(
-    "relative",
-    ["grp-the-interview.mkv", "grp-the.big-short.mkv", "movie-scene.mkv", "Other/movie.mkv"],
+    ("files", "taken"),
+    [
+        # A later posting wins, from any group and whatever its size and quality.
+        ({"Film.1080p-A.mkv": (9000, 100), "Film.PROPER.720p-B.mkv": (4000, 100)}, 1),
+        ({"Film.PROPER-A.mkv": (9000, 100), "Film.REAL.PROPER-B.mkv": (4000, 100)}, 1),
+        # Then the better quality, then the larger.
+        ({"Film.720p-A.mkv": (9000, 100), "Film.1080p-B.mkv": (4000, 100)}, 1),
+        ({"Film.1080p-A.mkv": (4000, 100), "Film.1080p-B.mkv": (9000, 100)}, 1),
+        # But only among those that are the whole.
+        ({"Film.1080p-A.mkv": (4000, 100), "Film.PROPER.2160p-B.mkv": (9000, 50)}, 0),
+        # A long extra is not the film, however good its name.
+        ({"a8f3k2.mkv": (9000, 100), "Featurettes/Making.Of.2160p.mkv": (4000, 80)}, 0),
+    ],
 )
-def test_a_film_named_like_an_extra_is_taken_unless_a_larger_video_is_beside_it(relative):
-    grab = GrabMatch(2, "movie", 9, "Example.Film.2020-GRP", "completed", movie_id=9)
-    alone = select_files([_file(relative, 9000), _file("b.mkv", 20)], grab, read=_reader({}))
-    assert _summary(alone)[0] == {relative: 9}
-    beside = select_files([_file(relative, 9000), _file("b.mkv", 9001)], grab, read=_reader({}))
-    assert _summary(beside)[0] == {"b.mkv": 9}
-    assert _summary(beside)[2] == {relative: Reason.EXTRA}
+def test_of_several_whole_films_the_latest_posting_then_the_best_is_taken(files, taken):
+    assert _taken(files, _film(minutes=100))[0] == {list(files)[taken]}
 
 
-@pytest.mark.parametrize("relative", ["The.Sampler.2020.mkv", "sampler/The.Sampler.2020.mkv"])
-def test_a_title_that_merely_holds_the_word_is_not_taken_for_a_sample(relative):
-    grab = GrabMatch(2, "movie", 9, "The.Sampler.2020-GRP", "completed", movie_id=9)
-    selection = select_files([_file(relative, 9000)], grab, runtime_min=None, read=_reader({}))
-    assert _summary(selection)[0] == {relative: 9}
+@pytest.mark.parametrize("length", [None, "bad"])
+def test_a_smaller_video_is_not_taken_while_a_far_larger_one_cannot_be_read(length):
+    files = {"main.mkv": (9000, length), "other.mkv": (800, 100)}
+    assert _taken(files, _film(minutes=100))[0] == set()
+    # A whole one of about its size is, though a smaller later posting is beside it.
+    files |= {"Film.PROPER.mkv": (800, 100), "Film.mkv": (8000, 100)}
+    assert _taken(files, _film(minutes=100))[0] == {"Film.mkv"}
+
+
+def test_a_video_of_no_name_is_not_the_episode_while_parts_of_it_are_there_by_name():
+    parts = {"Show.S01E01.cd1.mkv": (900, 22), "Show.S01E01.cd2.mkv": (900, 22)}
+    grab = _tv("Show.S01E01-GRP", _eps((1, 1), minutes=45))
+    assert _taken({"a8f3k2.mkv": (1000, 45)} | parts, grab)[0] == set()
+    assert _taken({"a8f3k2.mkv": (1000, 45), "Show.S01E01.nfo.mkv": (20, 12)}, grab)[0]
+
+
+def test_what_names_a_wanted_episode_is_no_extra_beside_a_larger_other_one():
+    files = {
+        "Show.S01E01.mkv": (2000, 90),
+        "Show - S01E02 - Exit-Interview.mkv": (900, 44),
+        "Show.S01E03-SCENE.mkv": (900, 44),
+        "Show.S01E01-sample.mkv": (20, 1),
+    }
+    taken, selection = _taken(files, _tv("Show.S01-GRP", _eps((1, 1), (1, 2), (1, 3))))
+    assert taken == set(files) - {"Show.S01E01-sample.mkv"}
+    assert _summary(selection)[2] == {"Show.S01E01-sample.mkv": Reason.SAMPLE}
+
+
+# --- by name, where no length can tell ---
 
 
 @pytest.mark.parametrize(
-    "name", ["Sample.mkv", "Example.Film.2020-sample.mkv", "sample/Example.mkv"]
+    ("name", "titles", "whole"),
+    [
+        ("Example.Film.2020.1of2.avi", ("Example Film",), False),
+        ("CD1/a8f3k2.avi", ("Example Film",), False),
+        ("Example.Film.Part.1.2020.avi", ("Example Film",), False),
+        ("Example.Film.pt.II.avi", ("Example Film",), False),
+        ("Example.Film.Part.4.avi", ("Example Film", "Example Film: Part IV"), True),
+        ("Example.Film.Part.4.1of2.avi", ("Example Film: Part IV",), False),
+        ("Example.Film.2020.DUAL.PT5.1.avi", ("Example Film",), True),
+        ("Example.Film.2020.PT.5.1.avi", ("Example Film",), True),
+        ("Example.Film.2020.720p-PTV.avi", ("Example Film",), True),
+    ],
 )
-def test_the_only_video_is_kept_whatever_its_name(name):
-    grab = GrabMatch(2, "movie", 9, "Example.Film.2020-GRP", "completed", movie_id=9)
-    selection = select_files([_file(name, 9000)], grab, runtime_min=None, read=_reader({}))
-    assert _summary(selection)[0] == {name: 9}
+@pytest.mark.parametrize("length", [None, 50])
+def test_a_part_number_no_title_has_keeps_a_file_whose_length_says_nothing(
+    name, titles, whole, length
+):
+    taken, selection = _taken({name: (1000, length)}, _film(titles=titles))
+    assert taken == ({name} if whole else set())
+    assert whole or selection.flagged[0].detail
+
+
+def test_a_part_number_of_the_release_keeps_a_film_whose_length_says_nothing():
+    grab = _film("Example.Film.2020.CD1.DVDRip-GRP")
+    assert _taken({"a8f3k2.avi": (1000, None)}, grab)[0] == set()
+
+
+@pytest.mark.parametrize("title", ["The Storm: Part 1", "The Storm (1)"])
+def test_an_episodes_title_may_number_a_part(title):
+    episodes = _eps((1, 1), (1, 2), e0={"title": title})
+    files = {"Show.S01E01.The.Storm.Part.1.mkv": (900, 44), "Show.S01E02.Part.1.mkv": (900, 44)}
+    assert _taken(files, _tv("Show.S01-GRP", episodes))[0] == {"Show.S01E01.The.Storm.Part.1.mkv"}
+
+
+@pytest.mark.parametrize(
+    ("files", "taken"),
+    [
+        # Two of about one size may be two halves, and nothing says which is the film.
+        ({"a.avi": (1000, None), "b.avi": (900, None)}, None),
+        ({"film-a.mkv": (1000, 50), "film-b.mkv": (600, 50)}, None),
+        # Far longer and far smaller: the film, or a long making of.
+        ({"a.mkv": (9000, 100), "b.mkv": (500, 200)}, None),
+        ({"a.avi": (9000, None), "b.avi": (800, None), "c.avi": (100, None)}, "a.avi"),
+        ({"a.mkv": (9000, 100), "b.mkv": (8000, 30)}, "a.mkv"),
+        # A later posting explains the second one, but not one that is much smaller or shorter.
+        ({"Film-A.mkv": (1000, 100), "Film.PROPER-B.mkv": (900, 100)}, "Film.PROPER-B.mkv"),
+        ({"Film.avi": (1000, None), "Film.PROPER.avi": (900, None)}, "Film.PROPER.avi"),
+        ({"Film.avi": (1000, None), "Film.PROPER.avi": (500, None)}, "Film.avi"),
+        ({"Film.mkv": (1000, 100), "Film.PROPER.mkv": (900, 1)}, "Film.mkv"),
+        ({"Film.avi": (1000, None), "Film.PROPER.mkv": (500, 50)}, None),
+        # Nor one nothing shows to be a video.
+        ({"Film.mkv": (1000, 100), "Film.PROPER.mkv": (1000, None)}, "Film.mkv"),
+        ({"Film.mkv": (1000, 100), "Film.duplicate1.mkv": (1001, 100)}, "Film.duplicate1.mkv"),
+        # One that could not be checked never sets a bad one of its size aside.
+        ({"bad.mkv": (1200, "bad"), "b.avi": (800, None)}, None),
+    ],
+)
+def test_where_no_length_can_tell_one_video_is_taken_only_when_nothing_else_may_be_it(files, taken):
+    assert _taken(files, _film())[0] == ({taken} if taken else set())
+
+
+def test_two_halves_that_cannot_be_opened_are_not_told_by_a_runtime(tmp_path):
+    paths = [tmp_path / "vid1.avi", tmp_path / "vid2.avi"]
+    for path in paths:
+        with path.open("wb") as file:
+            file.write(b"RIFF\x00\x00\x00\x00AVI ")
+            file.truncate(300 * 1024 * 1024)
+    files = [VideoFile(p, p.name, p.stat().st_size) for p in paths]
+    grab = _tv("Show.S01E01-GRP", _eps((1, 1), minutes=45))
+    assert select_files(files, grab, read=lambda _path: None).chosen == ()
+    assert select_files(files[:1], grab, read=lambda _path: None).chosen
+
+
+@pytest.mark.parametrize("name", ["sample/a8f3k2.mkv", "a8f3k2-SAMPLE.mkv", "movie-scene.mkv"])
+def test_a_sample_or_an_extra_is_told_by_its_name_beside_a_far_larger_and_longer_video(name):
+    beside = {"Example.Film.2020.mkv": (20000, 100)}
+    taken, selection = _taken({name: (9000, 10)} | beside, _film())
+    assert taken == set(beside) and list(_summary(selection)[2]) == [name]
+    # As long as the other, it may be the film itself: it is never passed over as worthless.
+    assert _taken({name: (9000, 100)} | beside, _film())[1].skipped == ()
+    assert _taken({name: (9000, 10)}, _film())[0] == {name}
+    # Nor does one that is no video say anything of it.
+    broken = {"Example.Film.2020.mkv": (20000, "bad")}
+    assert _taken({name: (9000, 50)} | broken, _film())[1].skipped == ()
+
+
+def test_a_title_that_merely_holds_the_word_is_not_taken_for_a_sample():
+    files = {"sampler/The.Sampler.2020.mkv": (400, 10), "a.mkv": (1000, 100)}
+    assert _taken(files, _film())[1].skipped == ()
+
+
+# --- copies ---
+
+
+@pytest.mark.parametrize(
+    ("other", "reason"),
+    [
+        (("Show.S01E01.duplicate1.mkv", 990), Reason.DUPLICATE),
+        # Another size or another name: it may be something else.
+        (("Show.S01E01.duplicate1.mkv", 900), Reason.NOT_MAIN),
+        (("Show.S01E01.Extended.mkv", 990), Reason.NOT_MAIN),
+        (("Show.S01E01.cd2.mkv", 990), Reason.NOT_MAIN),
+    ],
+)
+@pytest.mark.parametrize("pack", [False, True], ids=["one episode", "a pack"])
+def test_only_the_same_name_at_the_same_size_is_a_copy(other, reason, pack):
+    episodes = _eps((1, 1), *([(1, 2)] if pack else []), minutes=45)
+    files = [_file("Show.S01E01.mkv", 1000), _file(*other)]
+    chosen, flagged, _ = _summary(select_files(files, _tv("Show", episodes), read=_reader({})))
+    assert chosen == {"Show.S01E01.mkv": (100,)}
+    assert flagged == {other[0]: reason}
+
+
+# --- what a grab says of its title ---
+
+
+def test_a_grab_carries_every_name_of_its_title_and_how_long_each_part_of_it_runs(conn):
+    movie = store.add_movie(conn, tmdb_id=9, title="Example Film", now=NOW, runtime_minutes=118)
+    conn.execute(
+        "INSERT INTO engine_title_aliases (kind, title_id, alias, alias_normalised, source)"
+        " VALUES ('movie', ?, 'Example Film Part II', 'examplefilmpartii', 'tmdb')",
+        (movie,),
+    )
+    conn.commit()
+    show = store.add_series(conn, tmdb_id=1, title="Example Show", now=NOW, runtime_minutes=45)
+    special = store.add_episode(conn, show, 0, 1)
+    pilot = store.add_episode(conn, show, 1, 1, runtime_minutes=90, title="Pilot")
+    second = store.add_episode(conn, show, 1, 2)
+    kw = {"origin": "press", "now": NOW}
+    state.begin_grab(
+        conn, tracking_id="m1", kind="movie", title_id=movie, release_title="Example.Film-GRP",
+        movie_id=movie, **kw,
+    )  # fmt: skip
+    state.begin_grab(
+        conn, tracking_id="t1", kind="tv", title_id=show, release_title="Example.Show-GRP",
+        episode_ids=[special, pilot, second], **kw,
+    )  # fmt: skip
+    film, tv = select.find_grab(conn, _job("m1")), select.find_grab(conn, _job("t1"))
+    assert set(film.titles) == {"Example Film", "Example Film Part II"} and film.minutes == 118
+    # A special runs any length, so the show's own says nothing of one.
+    assert [(e.title, e.minutes) for e in tv.episodes] == [(None, None), ("Pilot", 90), (None, 45)]
+    assert tv.titles == ("Example Show",)

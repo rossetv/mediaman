@@ -1,0 +1,397 @@
+// Runs Quality & Files' three list views over its real core.js against the small fake DOM and
+// prints one scenario's outcome as JSON. Usage: node settings_files_lists_harness.js <scenario>
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const { Node, makeDocument, build, click, fire, settle } = require('./fake_dom.js');
+
+const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
+const SCRIPTS = ['core/later.js', 'settings/views.js', 'settings/files/core.js',
+  'settings/files/doubts.js', 'settings/files/turned.js', 'settings/files/paths.js'];
+const SETTLE = '/api/engine/numbering-review/settle';
+
+/* The fake DOM builds no markup from text, and the views are drawn that way. */
+const VOID = new Set(['input', 'br', 'img', 'hr']);
+const plain = (text) => text.replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" }[e]));
+function parse(doc, html, into) {
+  const re = /<\/([\w-]+)>|<([\w-]+)((?:\s+[\w-]+(?:="[^"]*")?)*)\s*(\/?)>|([^<]+)/g;
+  const open = [into];
+  let m;
+  while ((m = re.exec(html))) {
+    const top = open[open.length - 1];
+    if (m[1]) open.pop();
+    else if (m[2]) {
+      const el = doc.createElement(m[2]);
+      (m[3].match(/[\w-]+(="[^"]*")?/g) || []).forEach((pair) => {
+        const at = pair.indexOf('=');
+        if (at < 0) el.setAttribute(pair, '');
+        else el.setAttribute(pair.slice(0, at), plain(pair.slice(at + 2, -1)));
+      });
+      top.appendChild(el);
+      if (!m[4] && !VOID.has(m[2])) open.push(el);
+    } else top.appendChild(doc.createTextNode(plain(m[5])));
+  }
+}
+Object.defineProperty(Node.prototype, 'innerHTML', {
+  set(html) { this.textContent = ''; parse(this.ownerDocument, html, this); },
+});
+Node.prototype.insertAdjacentHTML = function (_where, html) {
+  const box = this.ownerDocument.createElement('div');
+  parse(this.ownerDocument, html, box);
+  box.childNodes.slice().reverse().forEach((n) => this.insertBefore(n, this.firstChild));
+};
+['hidden', 'disabled'].forEach((name) => Object.defineProperty(Node.prototype, name, {
+  get() { return this.hasAttribute(name); },
+  set(on) { this.toggleAttribute(name, on); },
+}));
+Object.defineProperty(Node.prototype, 'value', {
+  get() { return this.typed === undefined ? this.getAttribute('value') || '' : this.typed; },
+  set(v) { this.typed = String(v); },
+});
+Node.prototype.scrollIntoView = function () {};
+
+class APIError extends Error {
+  constructor(error, message, status, _issues, data) {
+    super(message);
+    Object.assign(this, { error, status, data });
+  }
+}
+
+/* The pane with Quality & Files on *view*. *answers* are the server's, by "METHOD url". */
+async function page(view, data, answers) {
+  const doc = makeDocument();
+  doc.body.appendChild(build(doc, ['div', { class: 'setg-pg', 'data-stx': '' },
+    ['a', { class: 'stx-link', 'data-sec': 'files' }, ['span', { class: 'stx-link__sub' }]],
+    ['div', { class: 'stx__body' }, ['section', { class: 'stx-sec', 'data-sec': 'files' }, ['div', { 'data-files': '' }]]]]));
+  doc.body.appendChild(build(doc, ['div', { id: 'setg-files-bar' }, ['b', { class: 'sb-msg' }],
+    ['span', { class: 'stx-save__note' }], ['button', { 'data-discard': '' }], ['button', { 'data-save': '' }]]));
+  const calls = [];
+  const toasts = [];
+  const errors = [];
+  const dialogs = [];
+  const onWindow = {};
+  const all = Object.assign({
+    'GET /api/engine/quality-files': Object.assign({ profiles: [], libraries: [], roots: [], mappings: [], client: null,
+      doubts: { episodes: 0, shows: [], show_count: 0 }, turned_down: 0 }, data),
+    'GET /api/engine/libraries': { libraries: [], plex_available: true },
+  }, answers);
+  const call = (method) => (url, raw) => {
+    // What waits for its toast is written out as it was pressed.
+    const body = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (body !== undefined || method !== 'GET') calls.push([method, url].concat(body === undefined ? [] : [body]));
+    const answer = all[method + ' ' + url];
+    const got = typeof answer === 'function' ? answer(body) : answer || {};
+    return got instanceof Error ? Promise.reject(got) : Promise.resolve(JSON.parse(JSON.stringify(got)));
+  };
+  const ctx = {
+    document: doc, console,
+    setTimeout: (f, ms) => { if (!ms) setImmediate(f); }, clearTimeout() {},
+    matchMedia: (query) => ({ matches: query.includes('reduced-motion') }),
+    requestAnimationFrame: (f) => f(),
+    addEventListener: (type, fn) => { (onWindow[type] = onWindow[type] || []).push(fn); },
+    MutationObserver: class {
+      constructor(fn) { this.fn = fn; }
+      observe(node) { node.observer = this.fn; }
+      disconnect() {}
+    },
+    fetch: (url, how) => {
+      calls.push([how.method, url].concat(how.body ? [JSON.parse(how.body)] : [], 'keepalive'));
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(all[how.method + ' ' + url] || { ok: true, left: [] }) });
+    },
+    UIFeedback: {
+      toast: (message, how) => {
+        const node = doc.createElement('div');
+        toasts.push({ message, node, action: how.action });
+        return node;
+      },
+      success: (message) => { toasts.push({ message }); },
+      error: (message) => { errors.push(message); },
+      dismiss: (node) => { node.classList.add('is-leaving'); if (node.observer) node.observer(); },
+      confirm: () => Promise.resolve(true),
+    },
+    MM: {
+      api: { get: call('GET'), post: call('POST'), delete: call('DELETE'), APIError,
+        messageOf: (e, words) => (e.data && e.data.message) || words },
+      reauth: { run: (fn) => fn(), openModal: (how) => dialogs.push(how) },
+      settings: { rows: { bytes: (n) => n / 1e9 + ' GB' } },
+      you: {
+        go: (to) => doc.listeners['mm:you-shown'].forEach((f) => f({ detail: { group: 'settings', view: to } })),
+        retitle() {}, up() {},
+      },
+    },
+    MMWatch: { core: { tint: () => '2' } },
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  SCRIPTS.forEach((file) => {
+    vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx, { filename: file });
+  });
+  const F = ctx.MM.settings.files;
+  F.qualityName = (name) => ({ 'WEBDL-2160p': '4K streaming', SDTV: 'SD TV recording' }[name] || name);
+  F.register('home', { title: () => '', draw() {} });
+  ['library', 'rules'].forEach((name) => F.register(name, { title: () => name, draw: (v) => { seen.opened.push([v.path, v.state]); } }));
+  F.init();
+
+  const top = () => doc.querySelectorAll('[data-files]').pop();
+  const buttons = () => top().querySelectorAll('button');
+  const seen = {
+    doc, F, calls, toasts, errors, dialogs, onWindow, opened: [], top,
+    go: async (to) => { ctx.MM.you.go(to); await settle(); },
+    button: (words) => buttons().find((b) => b.textContent === words),
+    press: async (el) => { click(doc, el); await settle(); },
+    text: (selector) => top().querySelectorAll(selector).map((n) => n.textContent),
+    count: (selector) => top().querySelectorAll(selector).length,
+    undo: async () => { toasts[toasts.length - 1].action.onClick(); await settle(); },
+    toastGoes: async () => { ctx.UIFeedback.dismiss(toasts[toasts.length - 1].node); await settle(); },
+    leavePage: async () => { onWindow.pagehide.forEach((f) => f()); await settle(); },
+    nav: () => doc.querySelector('.stx-link__sub').textContent,
+  };
+  await seen.go(view);
+  return seen;
+}
+
+/* ── Episodes to check ── */
+
+let nextId = 0;
+function episode(series, show, season, number, more) {
+  nextId += 1;
+  return Object.assign({ episode_id: nextId, series_id: series, series_title: show, season_number: season,
+    episode_number: number, title: 'Part ' + number, source_season: null, source_episode: null, has_file: true,
+    reason: 'the source numbers this filed episode S01E01' }, more);
+}
+const later = (series, show, season, number) => episode(series, show, season, number,
+  { source_season: season, source_episode: number + 1 });
+
+const two = () => [later(1, 'Harbour Lights', 2, 5), later(1, 'Harbour Lights', 2, 6), episode(2, 'Tidewater', 1, 4)];
+
+function doubts(episodes, settled) {
+  return page('settings/files/doubts', {}, {
+    'GET /api/engine/numbering-review': { episodes },
+    ['POST ' + SETTLE]: settled || { ok: true, settled: 2, left: [] },
+  });
+}
+
+/* Harbour Lights takes the guide's numbers. */
+async function takeGuides(p) {
+  const card = p.top().querySelector('[data-show="1"]');
+  await p.press(card.querySelector('[data-seg="all"]').querySelectorAll('button')[1]);
+  await p.press(card.querySelector('[data-done]'));
+}
+
+const shows = (p) => p.text('.stxl-show__t b');
+
+/* ── The scenarios ── */
+
+const scenarios = {
+  async doubtsSend() {
+    const p = await doubts(two());
+    const facts = p.text('small')[0];
+    await takeGuides(p);
+    const before = { calls: p.calls.slice(), shows: shows(p), nav: p.nav() };
+    await p.toastGoes();
+    await p.leavePage();
+    return { facts, before, toast: p.toasts[0].message, sent: p.calls.slice(1) };
+  },
+
+  async doubtsUndo() {
+    const p = await doubts(two());
+    await takeGuides(p);
+    await p.undo();
+    await p.toastGoes();
+    await p.leavePage();
+    return { shows: shows(p), nav: p.nav(), calls: p.calls.map((c) => c[2].check) };
+  },
+
+  async doubtsLeave() {
+    const p = await doubts(two());
+    await takeGuides(p);
+    await p.leavePage();
+    await p.toastGoes();
+    return { sent: p.calls.filter((c) => !c[2].check).map((c) => [c[2].shows[0].series_id, c[3]]) };
+  },
+
+  async doubtsReopened() {
+    const p = await doubts(two());
+    await takeGuides(p);
+    await p.go('settings/files');
+    await p.go('settings/files/doubts');
+    return { shows: shows(p) };
+  },
+
+  async doubtsTaken() {
+    const list = two();
+    const p = await doubts(list, { ok: true, settled: 0,
+      left: [{ series_id: 1, episode_id: list[0].episode_id, error: 'taken', number: [2, 6], by: 'Low Water' }] });
+    await takeGuides(p);
+    return { shows: shows(p), said: p.text('.stxl-err').filter(Boolean), toasts: p.toasts.length, posts: p.calls.length };
+  },
+
+  async doubtsRefusedLate() {
+    const list = two();
+    let n = 0;
+    let reads = 0;
+    const p = await page('settings/files/doubts', {}, {
+      // The clash left the whole show, so the server holds what it held.
+      'GET /api/engine/numbering-review': () => { reads += 1; return { episodes: list }; },
+      ['POST ' + SETTLE]: () => (n++ ? { ok: true, settled: 0,
+        left: [{ series_id: 1, episode_id: list[1].episode_id, error: 'taken', number: [2, 7], by: 'another episode' }] }
+        : { ok: true, settled: 2, left: [] }),
+    });
+    await takeGuides(p);
+    await p.toastGoes();
+    return { shows: shows(p), episodes: p.text('.stxl-show__t small')[0], rows: p.count('li'),
+      said: p.text('.stxl-err').filter(Boolean), toldToo: p.errors.length, reads };
+  },
+
+  async doubtsNotHeard() {
+    let n = 0;
+    const p = await doubts(two(), () => (n++ ? new APIError('network_error', 'gone', 0) : { ok: true, settled: 2, left: [] }));
+    await takeGuides(p);
+    await p.toastGoes();
+    return { shows: shows(p), errors: p.errors.length };
+  },
+
+  async doubtsOwnNumber() {
+    const p = await doubts(two());
+    const card = p.top().querySelector('[data-show="2"]');
+    const other = card.querySelector('[data-seg="ep"]').querySelectorAll('button').pop();
+    await p.press(other);
+    await p.press(card.querySelector('[data-done]'));
+    const empty = { said: p.text('.stxl-err').filter(Boolean), posts: p.calls.length };
+    const input = card.querySelectorAll('input')[1];
+    input.value = '9x';
+    fire(p.doc, input, 'input');
+    await p.press(card.querySelector('[data-done]'));
+    await p.toastGoes();
+    return { empty, answers: p.calls[p.calls.length - 1][2].shows[0].answers.map((a) => [a.season_number, a.episode_number]),
+      toast: p.toasts[0].message };
+  },
+
+  async doubtsReasons() {
+    const raw = [
+      'the source gave this number to another episode, which no longer has it',
+      'the source listed an episode at this number that the stored numbering could not place',
+      'a_reason_from_a_newer_server',
+    ];
+    const p = await doubts(raw.map((reason, i) => episode(i + 1, 'Show ' + i, 1, 1, { reason }))
+      .concat([episode(4, 'Tidewater', 1, 4, { taken_by: 'Slack <Tide>' })]));
+    const words = p.text('.stxl-show__t small');
+    return { words, raw: raw.filter((r) => p.top().textContent.includes(r)) };
+  },
+
+  async doubtsMany() {
+    const list = [];
+    for (let show = 1; show <= 3; show++) {
+      for (let n = 1; n <= 40; n++) list.push(episode(show, 'Show ' + show, 1, n));
+    }
+    const p = await doubts(list);
+    const shut = p.count('li');
+    await p.press(p.top().querySelector('button.stxl-show__hd'));
+    const opened = p.count('li');
+    await p.press(p.button('Show 12 more'));
+    return { shut, opened, more: p.count('li') };
+  },
+
+  async doubtsKeepAll() {
+    const list = [];
+    for (let show = 1; show <= 2; show++) {
+      for (let n = 1; n <= 15; n++) list.push(episode(show, 'Show ' + show, 1, n));
+    }
+    const held = list[3].episode_id;
+    const p = await doubts(list, (body) => ({ ok: true, settled: 29, left: body.check
+      ? [{ series_id: 1, episode_id: held, error: 'taken', number: [1, 4], by: 'Low Water' }] : [] }));
+    await p.press(p.button('Keep every number as it is'));
+    const left = { shows: shows(p), said: p.text('.stxl-err').filter(Boolean), nav: p.nav() };
+    await p.toastGoes();
+    const sent = p.calls[p.calls.length - 1][2].shows.flatMap((s) => s.answers);
+    return { left, toast: p.toasts[0].message, sent: sent.length, held: sent.some((a) => a.episode_id === held) };
+  },
+
+  async doubtsNone() {
+    const p = await doubts([]);
+    return { said: p.text('.tv-empty') };
+  },
+
+  /* ── Turned down ── */
+
+  async turned() {
+    const item = (more) => Object.assign({ at: new Date().toISOString(), kind: 'movie', title: 'The Glass Orchard', year: 2019,
+      season: null, episode: null, quality: 'WEBDL-2160p', size_bytes: 19e9, release: 'The.Glass.Orchard.2019.2160p.WEB-DL',
+      library: '1', profile_id: null, rule: 'hi', word: null }, more);
+    const p = await page('settings/files/turned', {
+      libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7 }],
+      profiles: [{ id: 7, name: 'Films rules' }, { id: 9, name: 'Small files' }],
+    }, {
+      'GET /api/engine/libraries': { plex_available: true, libraries: [{ plex_library_id: '1', title: 'Films' }] },
+      'GET /api/engine/turned-down': { items: [
+        item({}),
+        item({ kind: 'tv', title: 'Lantern Street', year: null, season: 3, episode: 12, quality: 'SDTV', size_bytes: 0,
+          library: null, profile_id: 9, rule: 'terms', word: 'hardsub' }),
+        item({ rule: 'a_new_rule' }),
+      ] },
+    });
+    const rows = p.text('.yo-row__label');
+    await p.press(p.top().querySelectorAll('button[data-rules]')[1]);
+    return { rows, opened: p.opened, raw: p.doc.body.textContent.includes('2160p.WEB-DL') };
+  },
+
+  /* ── Finished downloads ── */
+
+  async pathsRemove() {
+    const mapping = { id: 3, client_id: 1, client: 'NZBGet', remote_prefix: '/downloads/done', local_prefix: '/data/done', exists: true };
+    const p = await page('settings/files/paths', { mappings: [mapping], client: { id: 1, name: 'NZBGet' } }, {
+      'POST /api/auth/reauth': { expires_in_seconds: 300 },
+      'DELETE /api/engine/path-mappings/3': { ok: true },
+    });
+    const bin = () => p.top().querySelector('[data-x]');
+    await p.press(bin());
+    p.dialogs[0].onCancel();
+    await settle();
+    const cancelled = { rows: p.count('.stxl-map'), toasts: p.toasts.length };
+    await p.press(bin());
+    await p.dialogs[1].onSubmit('secret');
+    await settle();
+    const gone = { rows: p.count('.stxl-map'), deletes: p.calls.filter((c) => c[0] === 'DELETE').length };
+    await p.undo();
+    const back = p.count('.stxl-map');
+    await p.press(bin());
+    await p.leavePage();
+    await p.toastGoes();
+    return { cancelled, gone, back, asked: p.dialogs.length,
+      deletes: p.calls.filter((c) => c[0] === 'DELETE'), mappings: p.F.data.mappings.length };
+  },
+
+  async pathsAdd() {
+    let n = 0;
+    const p = await page('settings/files/paths', { client: { id: 1, name: 'NZBGet' } }, {
+      'POST /api/engine/path-mappings': (body) => (n++ ? { ok: true, mapping: Object.assign({ id: 5 }, body) }
+        : new APIError('not_a_folder', 'mediaman can’t find that folder.', 400)),
+    });
+    const inputs = p.top().querySelectorAll('input');
+    const form = p.top().querySelector('form');
+    const add = async (there, here) => {
+      inputs[0].value = there;
+      inputs[1].value = here;
+      fire(p.doc, form, 'submit');
+      await settle();
+      const err = p.top().querySelector('.stxl-err');
+      return { said: err.hidden ? '' : err.textContent, posts: p.calls.length, rows: p.count('.stxl-map') };
+    };
+    const relative = await add('/downloads/done', 'data/done');
+    const missing = await add('/downloads/done', '/nowhere');
+    const found = await add(' /downloads/done ', '/data/done');
+    return { relative, missing, found, sent: p.calls[1][2], left: inputs[1].value };
+  },
+
+  async pathsNoClient() {
+    const p = await page('settings/files/paths', {}, {});
+    return { forms: p.count('form'), to: p.top().querySelector('[data-you-go]').getAttribute('data-you-go') };
+  },
+};
+
+const scenario = scenarios[process.argv[2]];
+scenario().then((got) => process.stdout.write(JSON.stringify(got))).catch((e) => {
+  process.stderr.write(String(e && e.stack || e));
+  process.exit(1);
+});

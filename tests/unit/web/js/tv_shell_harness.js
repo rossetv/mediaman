@@ -108,6 +108,13 @@ scenarios.tipColdOpens = async () => {
 // A TV in link mode sends its arrows as turns of the wheel: neither they nor an arrow key bring the
 // tip, which tells how to leave a pointer mode the TV is not in. A real move of the pointer does.
 // `old`: the TV had the earlier tip, and the arrows after it, kept as done.
+scenarios.longToast = async () => {
+  const t = await opened();
+  t.win.TV.toast('It can’t be searched for yet: no indexer is set up (Settings > Indexers) and no download client is set up (Settings > Download clients).');
+  await t.step(6000);
+  return t.appDoc.querySelector('.tvx-toast').className;
+};
+
 scenarios.tipWheel = async (old) => {
   const t = await opened({ kept: old ? { 'mm-tv-arrows': '1' } : null });
   const seen = [];

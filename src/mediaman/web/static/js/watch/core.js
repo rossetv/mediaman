@@ -50,6 +50,10 @@
       look = 'i-clock';
       kind = 'queued';
       text = window.MM.downloading.label.queued;
+    } else if (state === 'searching') {
+      look = 'i-magnifying-glass';
+      kind = 'queued';
+      text = window.MM.downloading.label.searching;
     } else if (state === 'waiting_for_space') {
       look = 'i-clock';
       kind = 'queued';
@@ -182,6 +186,7 @@
   }
 
   function viewerRefusal(err) {
+    if (err && err.data && err.data.setup) return err.data.setup;
     if (isAdmin() || !err || !(err.status >= 500)) return null;
     return err.data && err.data.retry === false ? 'It can’t be added right now.' : 'Try again later.';
   }

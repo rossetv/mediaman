@@ -110,12 +110,21 @@ class IndexerStatusService:
         st = self.get(indexer_id)
         if st.disabled_until is not None and st.disabled_until > now:
             return True
-        if st.count_day == now.date():
-            if query_limit is not None and st.query_count >= query_limit:
-                return True
-            if grab_limit is not None and st.grab_count >= grab_limit:
-                return True
-        return False
+        return self.used_up(indexer_id, query_limit=query_limit, grab_limit=grab_limit) is not None
+
+    def used_up(
+        self, indexer_id: int, *, query_limit: int | None, grab_limit: int | None
+    ) -> str | None:
+        """Which daily limit is used up today, "searches" or "downloads"; None for neither.
+        A day is a UTC one."""
+        st = self.get(indexer_id)
+        if st.count_day != self._clock().date():
+            return None
+        if query_limit is not None and st.query_count >= query_limit:
+            return "searches"
+        if grab_limit is not None and st.grab_count >= grab_limit:
+            return "downloads"
+        return None
 
     def record_success(self, indexer_id: int) -> None:
         with self._lock:

@@ -175,6 +175,7 @@
 <template data-part="tracked">{{ tracked(trailer=item.trailer_key) }}</template>
 <template data-part="try-again">{{ failed(True) }}</template>
 <template data-part="refused">{{ failed(False) }}</template>
+<template data-part="noted"><p class="share-say" role="status"><b>Asked for.</b> <span data-why></span></p></template>
 {% endif %}
 {% endif %}
 

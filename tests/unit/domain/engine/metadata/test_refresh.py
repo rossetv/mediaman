@@ -6,6 +6,9 @@ from datetime import datetime, timedelta
 
 import pytest
 
+from mediaman.domain.engine.decide.candidate import build_candidate
+from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.metadata.anime_lists import AnimeEntry, AnimeLookup
 from mediaman.domain.engine.metadata.refresh import (
@@ -30,6 +33,7 @@ from mediaman.domain.engine.metadata.types import (
     SeriesInfo,
 )
 from mediaman.domain.engine.metadata.xem import XemError
+from mediaman.domain.engine.search.context import load_context
 
 NOW = datetime.fromisoformat("2026-03-01T12:00:00+00:00")
 LONG_AGO = "2025-01-01T00:00:00+00:00"
@@ -85,8 +89,8 @@ class FakeTmdb:
 
 
 class FakeTvmaze:
-    def __init__(self, error=None):
-        self.error = error
+    def __init__(self, error=None, seasons=()):
+        self.error, self.seasons = error, seasons
 
     def lookup(self, *, tvdb_id=None, imdb_id=None):
         if self.error:
@@ -96,17 +100,25 @@ class FakeTvmaze:
     def episodes(self, tvmaze_id):
         if self.error:
             raise self.error
-        return ()
+        return self.seasons
 
 
 class FakeXem:
-    def __init__(self, mapping=(), error=None):
+    def __init__(self, mapping=(), error=None, names=None):
         self._mapping, self.error = mapping, error
+        self.names = names or {}
+        self.name_reads = 0
 
     def mapping(self, tvdb_id):
         if self.error:
             raise self.error
         return self._mapping
+
+    def all_names(self):
+        self.name_reads += 1
+        if self.error:
+            raise self.error
+        return self.names
 
 
 class FakeAnime:
@@ -125,6 +137,10 @@ def _movie(conn, tmdb_id=500, **fields):
     return store.add_movie(conn, tmdb_id=tmdb_id, title=f"Film {tmdb_id}", now=LONG_AGO, **fields)
 
 
+def _aliases(conn):
+    return [r["alias"] for r in conn.execute("SELECT alias FROM engine_title_aliases ORDER BY id")]
+
+
 def _sources(conn, **kwargs):
     kwargs.setdefault("tmdb", FakeTmdb(conn))
     return RefreshSources(**kwargs)
@@ -141,8 +157,7 @@ def test_a_series_refresh_writes_its_episodes_runtime_status_and_names(conn):
     assert len(store.list_episodes(conn, series)) == 3
     assert (row["runtime_minutes"], row["status"]) == (42, "Returning Series")
     assert row["last_refreshed_at"] == NOW.isoformat()
-    aliases = conn.execute("SELECT alias FROM engine_title_aliases").fetchall()
-    assert [a["alias"] for a in aliases] == ["Sample Show"]
+    assert _aliases(conn) == ["Show 1", "Sample Show"]  # the name it had, then TMDB's others
 
 
 def test_a_failed_read_writes_nothing_and_keeps_what_is_stored(conn):
@@ -160,18 +175,180 @@ def test_a_failed_read_writes_nothing_and_keeps_what_is_stored(conn):
 
 
 @pytest.mark.parametrize("failing", ["tvmaze", "xem"])
-def test_an_optional_tvmaze_failure_still_refreshes_but_a_failed_xem_does_not(conn, failing):
+def test_a_refresh_goes_on_when_tvmaze_or_xem_fails(conn, failing):
     series = _series(conn, series_type="anime", tvdb_id=9)
     sources = _sources(
         conn,
-        tvmaze=FakeTvmaze(TvmazeError("down")) if failing == "tvmaze" else FakeTvmaze(),
-        xem=FakeXem(error=XemError("down")) if failing == "xem" else FakeXem(),
+        tvmaze=FakeTvmaze(TvmazeError("down") if failing == "tvmaze" else None),
+        xem=FakeXem(error=XemError("down") if failing == "xem" else None),
     )
-    plan = refresh_title(conn, "series", series, NOW, sources)
-    assert (plan is not None) == (failing == "tvmaze")
-    assert (store.get_series(conn, series)["last_refreshed_at"] is not None) == (
-        failing == "tvmaze"
+    assert refresh_title(conn, "series", series, NOW, sources) is not None
+    assert len(store.list_episodes(conn, series)) == 3
+
+
+def test_numbers_xem_gave_are_kept_while_it_is_down_and_no_other_count_joins_them(conn):
+    series = _series(conn, series_type="anime", tvdb_id=9)
+    mapping = tuple(
+        EpisodeInfo(1, n, absolute_number=10 + n, scene_season=2, scene_episode=n)
+        for n in (1, 2, 3)
     )
+    tmdb = FakeTmdb(conn)
+    up = _sources(conn, tmdb=tmdb, tvmaze=FakeTvmaze(seasons=_info().seasons), xem=FakeXem(mapping))
+    refresh_title(conn, "series", series, NOW, up)
+
+    tmdb.infos[1] = _info(episodes=4)
+    down = _sources(
+        conn,
+        tmdb=tmdb,
+        tvmaze=FakeTvmaze(seasons=_info(episodes=4).seasons),
+        xem=FakeXem(error=XemError("down")),
+    )
+    assert refresh_title(conn, "series", series, NOW + timedelta(days=1), down) is not None
+    rows = store.list_episodes(conn, series)
+    assert [r["absolute_number"] for r in rows] == [11, 12, 13, None]
+    assert [r["scene_season"] for r in rows] == [2, 2, 2, None]
+    assert not any(r["numbering_review"] for r in rows)
+
+
+def test_an_anime_added_while_xem_is_down_is_numbered_once_it_answers_within_the_hour(conn):
+    series = _series(conn, series_type="anime", tvdb_id=9)
+    tmdb = FakeTmdb(conn)
+    tmdb.infos[1] = _info(status="Ended")
+    tvmaze = FakeTvmaze(seasons=_info().seasons)
+    xem = FakeXem(
+        tuple(EpisodeInfo(1, n, absolute_number=10 + n, scene_season=2) for n in (1, 2, 3)),
+        error=XemError("down"),
+    )
+    sources = _sources(conn, tmdb=tmdb, tvmaze=tvmaze, xem=xem)
+
+    def numbers():
+        return [
+            (r["absolute_number"], r["scene_season"]) for r in store.list_episodes(conn, series)
+        ]
+
+    refresh_title(conn, "series", series, NOW, sources)
+    assert numbers() == [(None, None)] * 3
+    xem.error = None
+    assert run_due_refreshes(conn, NOW + timedelta(hours=1), 5, sources) == 1
+    assert numbers() == [(11, 2), (12, 2), (13, 2)]
+    assert run_due_refreshes(conn, NOW + timedelta(hours=2), 5, sources) == 0
+
+
+def test_an_anime_xem_had_nothing_for_is_numbered_from_the_other_sources_while_it_is_down(conn):
+    series = _series(conn, series_type="anime", tvdb_id=9)
+    tmdb = FakeTmdb(conn)
+    xem = FakeXem()
+    refresh_title(conn, "series", series, NOW, _sources(conn, tmdb=tmdb, xem=xem))
+    tmdb.infos[1] = _info(episodes=4)
+    xem.error = XemError("down")
+    sources = _sources(
+        conn, tmdb=tmdb, tvmaze=FakeTvmaze(seasons=_info(episodes=4).seasons), xem=xem
+    )
+    refresh_title(conn, "series", series, NOW + timedelta(days=1), sources)
+    assert [r["absolute_number"] for r in store.list_episodes(conn, series)] == [1, 2, 3, 4]
+
+
+def _taken(conn, series_id, name):
+    """The (season, episode) places a release of this name is read as holding."""
+    item = NewznabItem(
+        title=name, guid=name, link="https://indexer.example.invalid/get", size=None,
+        pubdate=None, indexer_id=1, categories=(), grabs=None, tvdbid=None, imdbid=None,
+        tmdbid=None, tvmazeid=None,
+    )  # fmt: skip
+    places = {
+        r["id"]: (r["season_number"], r["episode_number"])
+        for r in store.list_episodes(conn, series_id)
+    }
+    ctx = load_context(conn, Unit("tv", series_id), NOW)
+    return [places[i] for i in build_candidate(item, ctx).episode_ids]
+
+
+def test_while_xem_is_down_only_the_first_season_is_taken_by_season_and_episode(conn):
+    profile = conn.execute("SELECT id FROM engine_quality_profiles WHERE kind = 'tv'").fetchone()
+    series = _series(conn, series_type="anime", tvdb_id=9, profile_id=profile["id"])
+    tmdb = FakeTmdb(conn)
+    seasons = tuple(
+        SeasonInfo(s, (EpisodeInfo(s, 1, tmdb_episode_id=10 + s, air_date_utc="2020-01-01"),))
+        for s in (0, 1, 2)
+    )
+    tmdb.infos[1] = SeriesInfo(tmdb_id=1, title="Example Show", seasons=seasons)
+    xem = FakeXem(error=XemError("down"))
+    sources = _sources(conn, tmdb=tmdb, xem=xem)
+    refresh_title(conn, "series", series, NOW, sources)
+
+    assert _taken(conn, series, "Example.Show.S01E01.1080p.WEB-DL-GRP") == [(1, 1)]
+    assert _taken(conn, series, "Example.Show.S02E01.1080p.WEB-DL-GRP") == []
+    assert _taken(conn, series, "Example.Show.S00E01.1080p.WEB-DL-GRP") == []
+    assert _taken(conn, series, "Example.Show.S02.1080p.WEB-DL-GRP") == []
+
+    xem.error = None
+    refresh_title(conn, "series", series, NOW + timedelta(hours=1), sources)
+    assert _taken(conn, series, "Example.Show.S02E01.1080p.WEB-DL-GRP") == [(2, 1)]
+
+
+def test_a_frozen_anime_takes_its_stored_episodes_as_before_while_xem_is_down(conn):
+    profile = conn.execute("SELECT id FROM engine_quality_profiles WHERE kind = 'tv'").fetchone()
+    series = _series(
+        conn, series_type="anime", tvdb_id=9, numbering_source="frozen", profile_id=profile["id"]
+    )
+    store.add_season(conn, series, 2, True)
+    store.add_episode(conn, series, 2, 1, tmdb_episode_id=12, title="Part 1")
+    refresh_title(conn, "series", series, NOW, _sources(conn, xem=FakeXem(error=XemError("down"))))
+    assert _taken(conn, series, "Example.Show.S02E01.1080p.WEB-DL-GRP") == [(2, 1)]
+
+
+@pytest.mark.parametrize("known_to_xem", [True, False])
+def test_a_frozen_anime_xem_numbers_takes_no_new_episode_while_it_is_down(conn, known_to_xem):
+    series = _series(conn, series_type="anime", tvdb_id=9, numbering_source="frozen")
+    store.add_season(conn, series, 1, True)
+    for n in (1, 2):
+        store.add_episode(
+            conn, series, 1, n, tmdb_episode_id=100 + n, title=f"Part {n}",
+            air_date_utc=f"2020-01-0{n}", absolute_number=n,
+        )  # fmt: skip
+    tmdb = FakeTmdb(conn)
+    tmdb.infos[1] = _info(episodes=2)
+    mapping = (EpisodeInfo(1, 3, absolute_number=4),) if known_to_xem else ()
+    xem = FakeXem(mapping)
+    sources = _sources(conn, tmdb=tmdb, tvmaze=FakeTvmaze(seasons=_info().seasons), xem=xem)
+    refresh_title(conn, "series", series, NOW, sources)
+
+    tmdb.infos[1] = _info(episodes=3)
+    xem.error = XemError("down")
+    refresh_title(conn, "series", series, NOW + timedelta(days=1), sources)
+    numbers = [r["absolute_number"] for r in store.list_episodes(conn, series)]
+    assert numbers == ([1, 2] if known_to_xem else [1, 2, 3])
+
+    xem.error = None
+    refresh_title(conn, "series", series, NOW + timedelta(days=2), sources)
+    numbers = [r["absolute_number"] for r in store.list_episodes(conn, series)]
+    assert numbers == ([1, 2, 4] if known_to_xem else [1, 2, 3])
+
+
+def test_xems_scene_names_become_aliases_from_one_read_a_day(conn):
+    one = _series(conn, 1, series_type="anime", tvdb_id=9)
+    two = _series(conn, 2, tvdb_id=10)  # not an anime
+    xem = FakeXem(
+        names={
+            9: (AltTitle("Scene Name", "xem"), AltTitle("Scene Name Two", "xem", 2)),
+            10: (AltTitle("Other Scene Name", "xem"),),
+        }
+    )
+    sources = _sources(conn, xem=xem)
+    refresh_title(conn, "series", one, NOW, sources)
+    refresh_title(conn, "series", two, NOW, sources)
+    found = conn.execute(
+        "SELECT title_id, alias, season_number FROM engine_title_aliases"
+        " WHERE source = 'xem' ORDER BY id"
+    ).fetchall()
+    assert [tuple(r) for r in found] == [
+        (one, "Scene Name", None),
+        (one, "Scene Name Two", 2),
+        (two, "Other Scene Name", None),
+    ]
+    assert xem.name_reads == 1
+    refresh_title(conn, "series", one, NOW + timedelta(days=1), sources)
+    assert xem.name_reads == 2
 
 
 def test_tvmaze_not_knowing_the_show_is_not_a_failure(conn):
@@ -212,7 +389,70 @@ def test_a_frozen_series_reads_tvdb_ids_only_for_episodes_no_stored_row_holds(co
     store.add_episode(conn, series, 1, 1, tmdb_episode_id=101, title="Part 1")
     tmdb = FakeTmdb(conn)
     refresh_title(conn, "series", series, NOW, _sources(conn, tmdb=tmdb))
-    assert tmdb.tvdb_asked == [(1, 2), (1, 3)]
+    assert tmdb.tvdb_asked == [(1, 3), (1, 2)]
+
+
+def test_a_new_episode_of_a_frozen_series_is_found_behind_many_specials_tmdb_alone_has(conn):
+    series = _series(conn, numbering_source="frozen")
+    store.add_season(conn, series, 1, True)
+    for n in (1, 2):
+        store.add_episode(
+            conn, series, 1, n, tmdb_episode_id=100 + n, title=f"Part {n}",
+            air_date_utc=f"2020-01-0{n}",
+        )  # fmt: skip
+    specials = tuple(EpisodeInfo(0, n, tmdb_episode_id=1000 + n) for n in range(1, 46))
+    tmdb = FakeTmdb(conn)
+    tmdb.infos[1] = SeriesInfo(
+        tmdb_id=1, title="Show 1", seasons=(SeasonInfo(0, specials), *_info().seasons)
+    )
+    sources = _sources(conn, tmdb=tmdb)
+
+    def asked(at):
+        tmdb.tvdb_asked = []
+        assert refresh_title(conn, "series", series, at, sources) is not None
+        return len(tmdb.tvdb_asked)
+
+    assert asked(NOW) == 40
+    assert (1, 3) in {
+        (r["season_number"], r["episode_number"]) for r in store.list_episodes(conn, series)
+    }
+    # only what was never asked, then nothing until TMDB may have filled an id in
+    assert asked(NOW + timedelta(days=1)) == 6
+    assert asked(NOW + timedelta(days=2)) == 0
+    assert asked(NOW + timedelta(days=7)) == 39
+
+
+@pytest.mark.parametrize("kind", ["series", "movie"])
+def test_a_renamed_title_takes_the_new_name_and_keeps_the_old_as_an_alias(conn, kind):
+    tmdb = FakeTmdb(conn)
+    root = store.add_root_folder(conn, "tv" if kind == "series" else "movie", "/media", LONG_AGO)
+    where = {"root_folder_id": root, "path": "Working Name"}
+    if kind == "series":
+        title = _series(conn, **where)
+    else:
+        title = _movie(conn, **where)
+        tmdb.movies[500] = MovieInfo(500, "Final Name")
+    refresh_title(conn, kind, title, NOW, _sources(conn, tmdb=tmdb))
+    table = "engine_series" if kind == "series" else "engine_movies"
+    row = conn.execute(f"SELECT * FROM {table}").fetchone()
+    new = "Example Show" if kind == "series" else "Final Name"
+    old = "Show 1" if kind == "series" else "Film 500"
+    assert (row["title"], row["path"]) == (new, "Working Name")
+    assert old in _aliases(conn)
+
+
+def test_a_frozen_series_keeps_its_own_name_until_tmdb_renames_it(conn):
+    series = _series(conn, numbering_source="frozen")
+    tmdb = FakeTmdb(conn)
+    sources = _sources(conn, tmdb=tmdb)
+    refresh_title(conn, "series", series, NOW, sources)
+    assert store.get_series(conn, series)["title"] == "Show 1"
+    assert "Example Show" in _aliases(conn)
+
+    tmdb.infos[1] = SeriesInfo(tmdb_id=1, title="Renamed Show", seasons=_info().seasons)
+    refresh_title(conn, "series", series, NOW + timedelta(days=1), sources)
+    assert store.get_series(conn, series)["title"] == "Renamed Show"
+    assert {"Show 1", "Example Show"} <= set(_aliases(conn))
 
 
 def test_a_movie_refresh_writes_runtime_and_names_and_returns_an_empty_plan(conn):
@@ -403,6 +643,24 @@ def test_a_stored_old_release_date_lets_a_movie_rest_after_a_restart(conn):
     )
     conn.commit()
     assert run_due_refreshes(conn, NOW, 5, _sources(conn, tmdb=FakeTmdb(conn))) == 0
+
+
+@pytest.mark.parametrize(
+    ("dates", "asked"),
+    [
+        ({"cinema_date": "2026-01-20"}, True),
+        ({"cinema_date": "2023-01-20"}, False),
+        ({"cinema_date": "2025-11-01", "digital_date": "2026-01-20"}, False),
+    ],
+    ids=["no home date yet", "long out of cinemas", "home date known"],
+)
+def test_a_film_with_only_a_recent_cinema_date_is_asked_again_after_a_day(conn, dates, asked):
+    movie = _movie(conn)
+    tmdb = FakeTmdb(conn)
+    tmdb.movies[500] = MovieInfo(500, "Film 500", **dates)
+    sources = _sources(conn, tmdb=tmdb)
+    refresh_title(conn, "movie", movie, NOW - timedelta(days=2), sources)
+    assert run_due_refreshes(conn, NOW, 5, sources) == int(asked)
 
 
 def test_recent_episodes_start_at_the_first_day_of_the_window_whatever_the_time_of_day(conn):

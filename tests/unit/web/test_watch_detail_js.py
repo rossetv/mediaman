@@ -352,7 +352,7 @@ def test_download_turns_into_queued_then_downloading_then_ready_to_watch_in_plac
     queued = out["queued"]
     assert "dl-state--queued" in queued["primary"]["cls"]
     assert queued["primary"]["text"] == "Queued"
-    assert "Downloading" in queued["note"]
+    assert "Follow it in Downloads" in queued["note"]
     assert queued["focusKept"] is True
     assert queued["email"] is False
     assert out["downloading"]["primary"]["text"] == "Downloading 42%"
@@ -361,7 +361,7 @@ def test_download_turns_into_queued_then_downloading_then_ready_to_watch_in_plac
     assert (out["downloading"]["fillInPill"], out["downloading"]["figuresInRow"]) == (True, True)
     assert "3.1 GB of 7.4 GB" in out["downloading"]["line"]
     assert out["downloading"]["line"].endswith("GB6 min left"), "the server's words, as they are"
-    assert out["downloading"]["note"] == "Follow it in Downloading."
+    assert out["downloading"]["note"] == "Follow it in Downloads."
     assert out["downloading"]["to"] == "/?dl=1"
     assert out["downloading"]["opener"] is True
     assert out["done"]["primary"]["text"] == "Ready to watch"
@@ -1592,13 +1592,13 @@ def test_a_film_queued_elsewhere_on_the_page_is_queued_in_its_panel() -> None:
 
 
 def test_a_title_still_looked_for_says_so_as_its_card_does() -> None:
-    queued = ["Queued", "Waiting for a download slot. Follow it in Downloading."]
+    queued = ["Queued", "Waiting for a download slot. Follow it in Downloads."]
     assert _run("lookedFor") == {
-        "searching": ["Looking for a copy", "Follow it in Downloading."],
+        "searching": ["Looking for a copy", "Follow it in Downloads."],
         "redrawn": False,  # nothing new: an open menu stays
         "stuck": [
             "Looking for a copy",
-            "Looking for a copy · next attempt in ~4h. Follow it in Downloading.",
+            "Looking for a copy · next attempt in ~4h. Follow it in Downloads.",
         ],
         "queued": queued,
         "other": queued,
@@ -1610,14 +1610,14 @@ def test_a_film_that_will_not_import_says_it_needs_attention_not_downloading() -
     assert out["plain"] == {
         "pill": "Downloading 42%",
         "status": None,
-        "note": "Follow it in Downloading.",
+        "note": "Follow it in Downloads.",
         "bar": True,
     }
     stuck = "No files found are eligible for import · Cancel it in Downloading"
     assert out["admin"] == {
         "pill": None,
         "status": "Needs attention",
-        "note": stuck + ". Follow it in Downloading.",
+        "note": stuck + ". Follow it in Downloads.",
         "bar": False,
     }
     assert (out["viewer"]["pill"], out["viewer"]["status"]) == (None, "Needs attention")
@@ -1626,7 +1626,22 @@ def test_a_film_that_will_not_import_says_it_needs_attention_not_downloading() -
 
 def test_a_viewer_is_told_a_stuck_film_waits_for_an_admin_as_the_download_page_says() -> None:
     note = _run("troubled")["viewer"]["note"]
-    assert note == "It won’t finish until an admin sorts it out. Follow it in Downloading."
+    assert note == "It won’t finish until an admin sorts it out. Follow it in Downloads."
+
+
+def test_a_title_partly_stuck_says_it_downloads_and_tells_an_admin_of_the_part() -> None:
+    out = _run("partlyStuck")
+    for way in ("admin", "importing"):
+        assert out[way]["status"] is None, way
+        assert out[way]["pill"] == "Downloading 42%", way
+        assert out[way]["note"] == "Part of it is stuck. Follow it in Downloads.", way
+    assert out["viewer"] == {**out["admin"], "note": "Follow it in Downloads."}
+    for way in ("alone", "waiting"):
+        assert out[way]["status"] == "Needs attention", way
+
+
+def test_a_download_paused_while_followed_is_not_left_saying_downloading() -> None:
+    assert _run("pausedByPoll")["primary"] == "Queued"
 
 
 def test_a_season_held_back_is_not_called_downloading() -> None:
@@ -1874,7 +1889,7 @@ def test_a_title_not_out_yet_says_so_instead_of_queued() -> None:
     assert out["tmdb-movie-77"] == {
         "pill": None,
         "status": film,
-        "note": "Follow it in Downloading.",
+        "note": "Follow it in Downloads.",
     }
     assert out["tmdb-tv-90"]["status"] == film
     # one Downloading does not list as coming soon is queued
@@ -1958,7 +1973,7 @@ def test_a_season_picked_on_a_show_is_named_in_the_address_without_a_new_entry()
 
 def test_what_a_download_says_with_its_own_full_stop_is_not_given_a_second() -> None:
     out = _run("troubled")["stopped"]
-    assert out["note"] == "Not an upgrade for existing movie file. Follow it in Downloading."
+    assert out["note"] == "Not an upgrade for existing movie file. Follow it in Downloads."
 
 
 def test_the_title_s_hero_takes_its_cards_tint_and_glyph_for_when_it_has_no_picture() -> None:
@@ -2576,3 +2591,23 @@ def test_a_title_opened_draws_only_the_rows_its_window_can_show_before_its_first
     out = _run("hugeSeason")
     # A 900 px window shows no more than 19 rows of at least 48 px.
     assert [out["huge"]["atFirst"], out["usual"]["atFirst"]] == [19, 19]
+
+
+def test_while_setup_lacks_something_a_download_says_so_and_never_that_it_is_queued() -> None:
+    out = _run("downloadSetup")
+    for case in ("taken", "refused"):
+        said = out[case]["under"] + " ".join(out[case]["toasts"])
+        assert "searched for yet" in said, case
+        assert "queued" not in said and "Try again" not in said, case
+        assert not [e for e in out[case]["events"] if "queued" in str(e)], case
+    assert "searched for yet" in out["refused"]["viewer"]
+
+
+def test_an_ask_refused_for_unfinished_setup_leaves_no_button_adding() -> None:
+    assert "Adding" not in _run("setupAfterwards")["button"]
+
+
+def test_seasons_taken_before_setup_is_finished_read_as_asked_for_and_not_as_a_success() -> None:
+    out = _run("setupAfterwards")
+    assert out["chip"] == "Asked for"
+    assert "searched for yet" in out["said"] and not out["good"]

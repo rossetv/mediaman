@@ -1297,6 +1297,22 @@
   }
 
   /* A notice as words: { look, icon, head, rest, more, act, turning }. */
+  /* Old files an unfinished or failed swap still holds apart: put back by hand only where that
+     was tried and failed. */
+  function heldNotice(kind, files) {
+    var one = files.length === 1;
+    var whose = one ? nbTitle(files[0].title) : files.length + ' titles';
+    var paths = files.map(function (f) { return (one ? '' : f.title + ': ') + f.path; }).join('; ') + '.';
+    var newer = kind === 'held_newer';
+    return { look: 'warn', icon: 'i-triangle-exclamation',
+      head: newer ? 'mediaman kept the old cop' + (one ? 'y' : 'ies') + ' of ' + whose + ' apart.' : 'mediaman holds the only copy of ' + whose + '.',
+      rest: newer
+        ? ' A newer copy is in the library, so ' + (one ? 'it wasn’t' : 'they weren’t') + ' put back. Delete ' + (one ? 'it' : 'them') + ' if you don’t need ' + (one ? 'it' : 'them') + ': ' + paths
+        : kind === 'held_waiting'
+          ? ' A swap for another copy hasn’t finished, so ' + (one ? 'it isn’t' : 'they aren’t') + ' back in the library yet. ' + (one ? 'It is' : 'They are') + ' at ' + paths
+          : ' It couldn’t put ' + (one ? 'it' : 'them') + ' back in the library. Move ' + (one ? 'it' : 'each') + ' back by hand from ' + paths };
+  }
+
   function noticeOf(n, where) {
     var title = n.title ? nbTitle(n.title) : '';
     var d = n.name || n.disk;
@@ -1344,11 +1360,9 @@
         return { look: 'warn', icon: 'i-triangle-exclamation', head: 'mediaman can’t tell if ' + (title || 'a download') + ' fits.',
           rest: n.detail ? ' ' + n.detail : '' };
       case 'held_file':
-        var files = n.files || [];
-        return { look: 'warn', icon: 'i-triangle-exclamation',
-          head: 'mediaman holds the only copy of ' + (files.length === 1 ? nbTitle(files[0].title) : files.length + ' titles') + '.',
-          rest: ' It couldn’t put ' + (files.length === 1 ? 'it' : 'them') + ' back in the library. Move ' + (files.length === 1 ? 'it' : 'each') + ' back by hand from '
-            + files.map(function (f) { return (files.length === 1 ? '' : f.title + ': ') + f.path; }).join('; ') + '.' };
+      case 'held_waiting':
+      case 'held_newer':
+        return heldNotice(n.kind, n.files || []);
       case 'downloads_off':
         return { look: 'warn', icon: 'i-triangle-exclamation', head: 'Downloads are switched off on this server.',
           rest: ' Nothing is evicted to make room and nothing new is downloaded until they are switched on again.' };
@@ -3100,6 +3114,9 @@
 
   /* ── Re-download: Evicted → Queued → Downloading N% → Ready → Play ── */
 
+  // The steps at which nothing comes in yet, each with its icon; drawn as Queued is.
+  var HELD = { queued: 'i-clock', searching: 'i-magnifying-glass', waiting_for_space: 'i-clock', needs_attention: 'i-triangle-exclamation' };
+
   function rowOf(id) { return panes.evicted.querySelector('.space-item[data-id="' + id + '"]'); }
 
   function paintGo(li, a, now) {
@@ -3107,10 +3124,10 @@
     if (!b) return;
     b.classList.remove('is-queued', 'is-downloading', 'is-ready', 'is-play');
     // Almost ready: the file is in and the library does not list it yet; it looks as a download that is whole.
-    b.classList.add('is-' + (a.step === 'arriving' ? 'downloading' : a.step));
+    b.classList.add('is-' + (a.step === 'arriving' ? 'downloading' : HELD[a.step] ? 'queued' : a.step));
     b.setAttribute('aria-disabled', a.step === 'play' ? 'false' : 'true');
     var name = a.item.title;
-    var words = a.step === 'queued' ? 'Queued' : a.step === 'downloading' ? 'Downloading ' + a.pct + '%'
+    var words = a.step === 'queued' ? 'Queued' : HELD[a.step] ? MM.downloading.label[a.step] : a.step === 'downloading' ? 'Downloading ' + a.pct + '%'
       : a.step === 'arriving' ? 'Almost ready' : a.step === 'ready' ? 'Ready' : 'Play';
     b.setAttribute('aria-label', a.step === 'play' ? 'Play ' + name : name + ': ' + words);
     if (a.step === 'downloading') b.style.setProperty('--got', a.pct / 100);
@@ -3118,7 +3135,7 @@
     else b.style.removeProperty('--got');
     var s = b.querySelector('.space-go__say');
     var node = el('span', 'space-go__say-in');
-    var name2 = { queued: 'i-clock', arriving: 'i-clock', ready: 'i-check', play: 'i-play' }[a.step];
+    var name2 = HELD[a.step] || { arriving: 'i-clock', ready: 'i-check', play: 'i-play' }[a.step];
     if (name2) node.append(MM.dom.icon(name2));
     if (a.step === 'downloading') {
       add(node, text('Downloading '), el('span', 'space-go__pct', a.pct + '%'));
@@ -3185,18 +3202,19 @@
     a = again[id] = { item: found.it, group: groupKey(found.g), groupData: groupData, step: 'queued', pct: 0, since: Date.now() };
     var name = found.it.title;
     paintGo(li, a);
-    core.toastQueuedAgainAsking(name);
-    MM.api.post('/api/media/redownload', found.it.redownload).then(function () {
+    function unqueue() {
+      delete again[id];
+      var row = rowOf(id);
+      if (row) row.replaceWith(evictedRow(found.it));
+    }
+    MM.api.post('/api/media/redownload', found.it.redownload).then(function (r) {
+      if (r && r.setup) { unqueue(); core.toast(r.setup, { variant: 'info', duration: 10000 }); return; }
+      core.toastQueuedAgainAsking(name);
       a.asked = true;
       schedule();
     }, function (err) {
-      delete again[id];
-      var row = rowOf(id);
-      if (row) {
-        var fresh = evictedRow(found.it);
-        row.replaceWith(fresh);
-      }
-      core.toast(MM.api.messageOf(err, 'Couldn’t ask for ' + name + ' again. Try again.'), { variant: 'error' });
+      unqueue();
+      core.toast(MM.api.messageOf(err, 'Couldn’t ask for ' + name + ' again. Try again.'), { variant: 'error', duration: err.data && err.data.setup ? 10000 : 0 });
     });
   }
 
@@ -3244,6 +3262,7 @@
         if (d && d.state === 'downloading' && d.progress >= 1) step(id, 'downloading', Math.min(100, Math.round(d.progress)));
         else if (left.step === 'downloading') step(id, 'downloading', Math.min(100, left.pct || 1));
         else if (left.step === 'arriving') step(id, 'arriving');
+        else if (HELD[left.step]) step(id, left.step);
       });
     }, function () {});
   }

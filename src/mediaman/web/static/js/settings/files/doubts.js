@@ -1,0 +1,576 @@
+/**
+ * settings/files/doubts.js — Episodes to check: the numbers in doubt, answered a show at a time.
+ *
+ * An answer is checked with the server first and then sent late (F.later), so that Undo takes it
+ * back by never sending it. A show's rows are built as they come into view: a library can have
+ * hundreds in doubt at once.
+ */
+(function () {
+  'use strict';
+
+  var F = MM.settings.files;
+  var READ = '/api/engine/numbering-review';
+  var SETTLE = '/api/engine/numbering-review/settle';
+  var PAGE = 12;
+  var MANY = 20; // past this each show is shut until opened
+  var NO_ANSWER = 'mediaman didn’t answer. Check these again.';
+
+  // Why the server holds a number in doubt, by how its reason begins.
+  var WHY = [
+    [/^the sources number this episode differently/, 'The two episode guides don’t agree on the number.'],
+    [/^(TVmaze|TMDB) has no episode at this number/, 'One of the two episode guides has nothing here.'],
+    [/^the sources give different air dates/, 'The two episode guides don’t agree on the air date.'],
+    [/^the sources give this number another episode's title/, 'The two episode guides put different episodes here.'],
+    [/^absolute number \d+/, 'Two episodes would get the same running number.'],
+    [/^no source gives this new episode an absolute number/, 'The episode guides give no running number.'],
+    [/^TVmaze (was not consulted|does not confirm)/, 'A second episode guide doesn’t confirm the number.'],
+    [/^the source numbers this filed episode/, 'The episode guide gives another number.'],
+    [/^the source now gives this number to another episode/, 'The episode guide now gives the number to another episode.'],
+    [/^the source gave this number to another episode/, 'The episode guide gave the number to another episode for a while.'],
+    [/^the source lists an episode at this number/, 'The episode guide has an episode here that doesn’t fit.'],
+    [/^the source listed an episode at this number/, 'The episode guide had an episode here that didn’t fit.'],
+    [/^another episode shares this one's id/, 'Two episodes share one entry in the episode guide.'],
+    [/^the source no longer lists this episode/, 'The episode guide no longer lists it.'],
+    [/^the picked episode group leaves this episode out/, 'The episode order picked for the show leaves it out.'],
+    [/^Flagged for you to check/, 'Flagged for you to check.']
+  ];
+  var UNSURE = 'mediaman isn’t sure of the number.';
+  // The reasons that are a difference of numbers, which the numbers themselves say better.
+  var NUMBERED = [WHY[0][1], WHY[7][1]];
+
+  var list = null; // as the server gave it
+  var failed = false;
+  var taken = new Set(); // answered, so not asked again
+  var sent = []; // answered and heard back: a read begun from now on no longer holds them
+  var busy = new Set(); // shows whose answers are being checked
+  var choice = new Map();
+  var typed = new Map(); // [season, episode] as typed, by episode
+  var errors = new Map(); // by episode id, or 'show-<id>'
+  var view = null;
+  var many = false;
+  var opened = new Set(); // shows opened while many
+  var unfolded = new Set(); // shows gone through one by one
+
+  function code(season, episode) { return 'S' + season + ' E' + episode; }
+
+  function make(html) {
+    var box = document.createElement('div');
+    box.innerHTML = html;
+    return box.firstElementChild;
+  }
+
+  function offered(x) {
+    return x.source_season !== null && x.source_episode !== null &&
+      (x.source_season !== x.season_number || x.source_episode !== x.episode_number);
+  }
+
+  function nameOf(x) { return x.title || 'Episode ' + x.episode_number; }
+
+  /* Another episode has its number, and the guide offers no other to go by. */
+  function held(x) { return !!x.taken_by && !offered(x); }
+
+  /* Why the number is in doubt, as markup. */
+  function whyOf(x) {
+    if (held(x)) return '“' + F.esc(x.taken_by) + '” has the same number.';
+    var reason = x.reason || '';
+    for (var i = 0; i < WHY.length; i++) {
+      if (WHY[i][0].test(reason)) return WHY[i][1];
+    }
+    return UNSURE;
+  }
+
+  /* What is still to be answered, by show. */
+  function shows() {
+    var out = [];
+    var by = {};
+    (list || []).forEach(function (x) {
+      if (taken.has(x.episode_id)) return;
+      var show = by[x.series_id];
+      if (!show) {
+        show = by[x.series_id] = { id: x.series_id, title: x.series_title, eps: [] };
+        out.push(show);
+      }
+      show.eps.push(x);
+    });
+    return out;
+  }
+
+  function total(of) { return of.reduce(function (n, show) { return n + show.eps.length; }, 0); }
+
+  /* The count on the home view and in the section list is of what is left here. */
+  function recount() {
+    var left = shows();
+    F.data.doubts = {
+      episodes: total(left),
+      shows: left.slice(0, 3).map(function (show) { return show.title; }),
+      show_count: left.length
+    };
+    F.nav();
+  }
+
+  /* ── Answers ── */
+
+  function chosen(x) {
+    var pick = choice.get(x.episode_id) || 'keep';
+    return pick === 'src' && !offered(x) ? 'keep' : pick;
+  }
+
+  function placeOf(x) {
+    var pick = chosen(x);
+    if (pick === 'src') return [x.source_season, x.source_episode];
+    if (pick === 'own') {
+      var own = typed.get(x.episode_id) || [String(x.season_number), ''];
+      return [own[0] === '' ? null : Number(own[0]), Number(own[1]) || null];
+    }
+    return [x.season_number, x.episode_number];
+  }
+
+  function moved(x) {
+    var place = placeOf(x);
+    return place[0] !== x.season_number || place[1] !== x.episode_number;
+  }
+
+  function answerOf(x) {
+    var place = placeOf(x);
+    return chosen(x) === 'keep' ? { episode_id: x.episode_id }
+      : { episode_id: x.episode_id, season_number: place[0], episode_number: place[1] };
+  }
+
+  /* The first episode whose answer cannot be sent, and why. Two that only keep a number they
+     share are the server's to judge. */
+  function clash(show) {
+    var seen = {};
+    for (var i = 0; i < show.eps.length; i++) {
+      var x = show.eps[i];
+      var place = placeOf(x);
+      if (place[0] === null || place[1] === null) return [x, 'Type a season and an episode.'];
+      var at = code(place[0], place[1]);
+      var y = seen[at];
+      if (y && (moved(x) || moved(y))) {
+        var mine = moved(x) ? x : y;
+        return [mine, at + ' is also “' + nameOf(mine === x ? y : x) + '”. Each needs its own number.'];
+      }
+      seen[at] = x;
+    }
+    return null;
+  }
+
+  function taking(left) {
+    var at = code(left.number[0], left.number[1]);
+    // The server says "another episode" for one it has no title of.
+    return (left.by === 'another episode' ? at + ' is another episode’s number too' : at + ' is also “' + left.by + '”') +
+      '. Each needs its own number.';
+  }
+
+  function wordsOf(err) {
+    return err && err.status && err.status < 500 ? MM.api.messageOf(err, NO_ANSWER) : NO_ANSWER;
+  }
+
+  /* Takes the answered episodes off the page and says so with Undo. */
+  function send(message, payload, ids) {
+    var title = {};
+    shows().forEach(function (show) { title[show.id] = show.title; });
+    ids.forEach(function (id) { taken.add(id); });
+    recount();
+    F.later(message, { method: 'POST', url: SETTLE, body: { check: false, shows: payload } }, function () {
+      back(ids);
+    }).then(function (got) {
+      if (!got) return;
+      sent = sent.concat(ids);
+      if (!got.left.length) return;
+      got.left.forEach(function (left) { errors.set(left.episode_id, taking(left)); });
+      window.UIFeedback.error(title[got.left[0].series_id] + ': ' + taking(got.left[0]));
+      // A show a move clashed in was not changed at all: only the server knows what is settled.
+      read();
+    }, function (err) {
+      var words = wordsOf(err);
+      payload.forEach(function (show) { errors.set('show-' + show.series_id, words); });
+      back(ids);
+      window.UIFeedback.error(words);
+    });
+  }
+
+  function back(ids) {
+    ids.forEach(function (id) { taken.delete(id); });
+    recount();
+    paint();
+  }
+
+  /* ── A show's card ── */
+
+  function lineHtml(x, mixed) {
+    var id = x.episode_id;
+    var own = typed.get(id) || [String(x.season_number), ''];
+    var options = [['keep', 'Keep ' + code(x.season_number, x.episode_number)]];
+    if (offered(x)) options.push(['src', code(x.source_season, x.source_episode)]);
+    options.push(['own', 'Other']);
+    function box(label, value, length) {
+      return '<label>' + label + '<input class="inp inp--num" inputmode="numeric" maxlength="' + length + '" value="' + F.esc(value) + '"></label>';
+    }
+    return '<li class="stxl-ep" data-ep="' + id + '"><div class="stxl-ep__t"><span class="stxl-ep__n">' + F.esc(nameOf(x)) + '</span>' +
+      (x.has_file ? '' : '<span class="stxl-ep__f">No file yet</span>') +
+      (mixed ? '<small class="stxl-ep__why">' + whyOf(x) + '</small>' : '') + '</div>' +
+      F.seg('ep', options, chosen(x), 'Number for ' + nameOf(x)) +
+      F.foldHtml('<div class="stxl-own">' + box('Season', own[0], 3) + box('Episode', own[1], 4) + '</div>', chosen(x) === 'own', 'data-own') +
+      '<p class="stxl-err" role="alert"' + (errors.has(id) ? '>' + F.esc(errors.get(id)) : ' hidden>') + '</p></li>';
+  }
+
+  function line(x, mixed, changed) {
+    var row = make(lineHtml(x, mixed));
+    var fold = row.querySelector('[data-own]');
+    var inputs = Array.prototype.slice.call(row.querySelectorAll('input'));
+    var err = row.querySelector('.stxl-err');
+    function clear() {
+      errors.delete(x.episode_id);
+      err.hidden = true;
+      inputs.forEach(function (input) { input.removeAttribute('aria-invalid'); });
+    }
+    F.wireSeg(row.querySelector('[data-seg="ep"]'), function (pick) {
+      clear();
+      choice.set(x.episode_id, pick);
+      changed();
+      F.fold(fold, pick === 'own');
+      if (pick === 'own') inputs[1].focus({ preventScroll: true });
+    });
+    inputs.forEach(function (input) {
+      input.addEventListener('input', function () {
+        input.value = input.value.replace(/\D/g, '');
+        typed.set(x.episode_id, [inputs[0].value, inputs[1].value]);
+        clear();
+      });
+    });
+    return row;
+  }
+
+  function span(a, b) {
+    if (a[0] === b[0] && a[1] === b[1]) return code(a[0], a[1]);
+    return code(a[0], a[1]) + ' to ' + (a[0] === b[0] ? 'E' + b[1] : code(b[0], b[1]));
+  }
+
+  /* What a show's episodes have in common, in words. */
+  function aboutShow(show, bulk) {
+    var eps = show.eps;
+    var why = whyOf(eps[0]);
+    if (eps.some(function (x) { return whyOf(x) !== why; })) {
+      why = eps.every(held) ? 'Other episodes have the same numbers.' : 'The numbers are in doubt for different reasons.';
+    }
+    var by = eps.every(offered) && eps.every(function (x) {
+      return x.source_season === x.season_number && x.source_episode - x.episode_number === eps[0].source_episode - eps[0].episode_number;
+    }) ? eps[0].source_episode - eps[0].episode_number : 0;
+    if (by && NUMBERED.indexOf(why) !== -1) {
+      var n = Math.abs(by);
+      why = 'The episode guide counts ' + (eps.length > 1 ? 'these ' : 'it ') +
+        (n === 1 ? 'one' : n === 2 ? 'two' : n) + (by > 0 ? ' later.' : ' earlier.');
+    }
+    if (bulk) {
+      var a = eps[0];
+      var z = eps[eps.length - 1];
+      why += ' Yours are ' + span([a.season_number, a.episode_number], [z.season_number, z.episode_number]) +
+        ', the guide’s ' + span([a.source_season, a.source_episode], [z.source_season, z.source_episode]) + '.';
+    }
+    if (eps.some(offered)) why += ' Files keep their names.';
+    return why;
+  }
+
+  F.listWaiting = function (v, failed) {
+    return '<div class="setg-block">' + F.head(v) + (failed
+      ? '<div class="setg-card"><div class="tv-empty"><b>These didn’t load.</b><button type="button" class="setg-retry" data-again>Try again</button></div></div>'
+      : '<div class="yo-group" aria-busy="true">' + [120, 90, 150].map(function (width) {
+        return '<div class="yo-row stx-skel"><span class="skel yo-row__ico"></span><span class="yo-row__label">' +
+          '<span class="skel skel--line" style="width:' + width + 'px"></span></span></div>';
+      }).join('') + '</div><span class="sr-only" role="status">Loading</span>') + '</div>';
+  };
+
+  /* A letter tile stands in for a title's poster: no picture is read for these lists. */
+  F.poster = function (title) {
+    var core = window.MMWatch && window.MMWatch.core;
+    return '<span class="stxl-poster" data-tint="' + (core ? core.tint(title) : 0) + '" aria-hidden="true">' +
+      F.esc(String(title).replace(/^The /, '').charAt(0)) + '</span>';
+  };
+
+  function cardHtml(show, bulk, open) {
+    var n = show.eps.length;
+    var about = aboutShow(show, bulk);
+    var tag = many ? 'button type="button" aria-expanded="' + open + '"' : 'div';
+    var hd = '<' + tag + ' class="stxl-show__hd">' + F.poster(show.title) + '<span class="stxl-show__t"><b>' + F.esc(show.title) +
+      '</b><small>' + (many ? F.plural(n, 'episode') : about) + '</small></span>' +
+      (many ? F.ico('i-chevron-down') + '</button>' : '</div>');
+    var all = bulk ? '<div class="stxl-ep stxl-ep--all"><span class="stxl-ep__n">All ' + n + '</span>' +
+      F.seg('all', [['keep', 'Keep yours'], ['src', 'Use the guide’s']], 'keep', 'All ' + n + ' episodes') + '</div>' : '';
+    return '<div class="setg-card stxl-show" data-show="' + show.id + '">' + hd + F.foldHtml(
+      (many ? '<p class="stxl-facts">' + about + '</p>' : '') + all +
+      F.foldHtml('<ul class="stxl-eps"></ul>', !bulk || unfolded.has(show.id), 'data-each') +
+      '<div class="stxl-ft"></div>', open, 'data-body') + '</div>';
+  }
+
+  function card(show) {
+    var bulk = show.eps.length > 1 && show.eps.every(offered);
+    var mixed = show.eps.some(function (x) { return whyOf(x) !== whyOf(show.eps[0]); });
+    var open = !many || opened.has(show.id) || errors.has('show-' + show.id);
+    var el = make(cardHtml(show, bulk, open));
+    var body = el.querySelector('[data-body]');
+    var each = el.querySelector('[data-each]');
+    var ul = el.querySelector('ul');
+    var ft = el.querySelector('.stxl-ft');
+    var hd = el.querySelector('.stxl-show__hd');
+    var all = el.querySelector('[data-seg="all"]');
+    var rows = new Map();
+
+    function shut() { return each.classList.contains('is-shut'); }
+
+    function together() {
+      if (!all) return;
+      var first = chosen(show.eps[0]);
+      F.setSeg(all, show.eps.every(function (x) { return chosen(x) === first; }) ? first : '');
+    }
+
+    function fill() {
+      show.eps.slice(rows.size, rows.size + PAGE).forEach(function (x) {
+        var row = line(x, mixed, together);
+        rows.set(x.episode_id, row);
+        ul.appendChild(row);
+      });
+      foot();
+    }
+
+    function foot() {
+      var left = show.eps.length - rows.size;
+      var more = shut() ? '<button type="button" class="btn btn--ghost" data-one>One by one</button>'
+        : left && rows.size ? '<button type="button" class="btn btn--ghost" data-more>Show ' + Math.min(PAGE, left) + ' more</button>' : '';
+      var err = errors.get('show-' + show.id);
+      ft.innerHTML = (err ? '<p class="stxl-err" role="alert">' + F.esc(err) + '</p>' : '') + more +
+        '<button type="button" class="btn btn--primary" data-done>Done</button>';
+    }
+
+    function unfold() {
+      unfolded.add(show.id);
+      F.fold(each, true);
+      if (!rows.size) fill();
+      else foot();
+    }
+
+    function focusRow(x) {
+      var on = rows.get(x.episode_id).querySelector('.aio-seg-b[tabindex="0"]');
+      if (on) on.focus({ preventScroll: true });
+    }
+
+    function openCard(open) {
+      if (open) opened.add(show.id);
+      else opened.delete(show.id);
+      hd.setAttribute('aria-expanded', String(open));
+      F.fold(body, open);
+      if (open && !bulk && !rows.size) fill();
+    }
+
+    /* Says *message* on the episode's row, opening what hides it. */
+    function say(x, message) {
+      errors.set(x.episode_id, message);
+      if (many) openCard(true);
+      if (shut()) unfold();
+      while (!rows.has(x.episode_id)) fill();
+      var row = rows.get(x.episode_id);
+      var err = row.querySelector('.stxl-err');
+      err.textContent = message;
+      err.hidden = false;
+      var still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      row.scrollIntoView({ block: 'nearest', behavior: still ? 'auto' : 'smooth' });
+      if (chosen(x) === 'own') {
+        var input = row.querySelectorAll('input')[1];
+        input.setAttribute('aria-invalid', 'true');
+        input.focus({ preventScroll: true });
+      } else {
+        focusRow(x);
+      }
+    }
+
+    function done(button) {
+      if (busy.has(show.id)) return;
+      errors.delete('show-' + show.id);
+      var no = clash(show);
+      if (no) { say(no[0], no[1]); return; }
+      var payload = [{ series_id: show.id, answers: show.eps.map(answerOf) }];
+      var changed = show.eps.filter(moved).length;
+      var ids = show.eps.map(function (x) { return x.episode_id; });
+      var refused = wait(button);
+      busy.add(show.id);
+      MM.api.post(SETTLE, { check: true, shows: payload }).then(function (got) {
+        busy.delete(show.id);
+        if (got.left.length) {
+          refused();
+          got.left.forEach(function (left) {
+            var x = show.eps.filter(function (e) { return e.episode_id === left.episode_id; })[0];
+            if (x) say(x, taking(left));
+          });
+          return;
+        }
+        send(show.title + ': ' + (changed ? F.plural(changed, 'number') + ' changed' : 'numbers kept'), payload, ids);
+        away(show.id);
+      }, function (err) {
+        busy.delete(show.id);
+        refused();
+        errors.set('show-' + show.id, wordsOf(err));
+        foot();
+      });
+    }
+
+    if (all) {
+      F.wireSeg(all, function (pick) {
+        show.eps.forEach(function (x) {
+          choice.set(x.episode_id, pick);
+          errors.delete(x.episode_id);
+        });
+        rows.forEach(function (row) {
+          F.setSeg(row.querySelector('[data-seg="ep"]'), pick);
+          F.fold(row.querySelector('[data-own]'), false);
+          row.querySelector('.stxl-err').hidden = true;
+        });
+      });
+    }
+    el.addEventListener('click', function (e) {
+      if (e.target.closest('[data-done]')) done(e.target.closest('[data-done]'));
+      else if (e.target.closest('[data-one]')) { unfold(); focusRow(show.eps[0]); }
+      else if (e.target.closest('[data-more]')) {
+        var from = rows.size;
+        fill();
+        focusRow(show.eps[from]);
+      } else if (many && e.target.closest('.stxl-show__hd')) openCard(hd.getAttribute('aria-expanded') !== 'true');
+    });
+
+    if (bulk ? !shut() : open) fill();
+    else foot();
+    // A show that came back with a refusal opens on it.
+    var wrong = show.eps.filter(function (x) { return errors.has(x.episode_id); })[0];
+    if (wrong) {
+      if (many) openCard(true);
+      if (shut()) unfold();
+      while (!rows.has(wrong.episode_id)) fill();
+    }
+    return el;
+  }
+
+  /* A button at work; the function returned puts it back. */
+  function wait(button) {
+    var words = button.textContent;
+    button.style.minWidth = button.offsetWidth + 'px';
+    button.setAttribute('aria-disabled', 'true');
+    button.innerHTML = '<span class="btn-spinner"></span>Saving…';
+    return function () {
+      button.removeAttribute('aria-disabled');
+      button.textContent = words;
+    };
+  }
+
+  /* ── The view ── */
+
+  function intro(left) {
+    var n = total(left);
+    return n ? F.plural(n, 'episode') + ' with a number in doubt. Nothing is downloaded for ' + (n === 1 ? 'it' : 'them') + ' until you say.' : '';
+  }
+
+  /* Folds an answered show's card away. */
+  function away(id) {
+    var el = view && view.body.querySelector('[data-show="' + id + '"]');
+    if (!el) return;
+    var next = el.nextElementSibling || el.previousElementSibling;
+    F.leave(el).then(function () {
+      if (!view) return;
+      var left = shows();
+      if (!left.length) { paint(); return; }
+      var sub = view.body.querySelector('.setg-block-hd .sub');
+      if (sub) sub.textContent = intro(left);
+      var to = next && next.querySelector('button.stxl-show__hd, .aio-seg-b[tabindex="0"]');
+      if (to) to.focus({ preventScroll: true });
+    });
+  }
+
+  /* Every show's numbers kept at once, but for those the server says cannot be. */
+  function keepAll(button) {
+    var left = shows().filter(function (show) { return !busy.has(show.id); });
+    var payload = left.map(function (show) {
+      return {
+        series_id: show.id,
+        answers: show.eps.map(function (x) { return { episode_id: x.episode_id }; })
+      };
+    });
+    var back = wait(button);
+    left.forEach(function (show) { busy.add(show.id); });
+    function free() { left.forEach(function (show) { busy.delete(show.id); }); }
+    MM.api.post(SETTLE, { check: true, shows: payload }).then(function (got) {
+      free();
+      var refused = got.left.map(function (one) { return one.episode_id; });
+      var ids = [];
+      payload.forEach(function (show) {
+        errors.delete('show-' + show.series_id);
+        show.answers = show.answers.filter(function (a) { return refused.indexOf(a.episode_id) === -1; });
+        show.answers.forEach(function (a) {
+          errors.delete(a.episode_id);
+          ids.push(a.episode_id);
+        });
+      });
+      got.left.forEach(function (one) { errors.set(one.episode_id, taking(one)); });
+      if (ids.length) {
+        send(F.plural(ids.length, 'number') + ' kept', payload.filter(function (show) { return show.answers.length; }), ids);
+      }
+      // To the top while the long list is still there, so the pane sees the scroll.
+      if (view) view.el.scrollTop = 0;
+      paint();
+    }, function (err) {
+      free();
+      back();
+      window.UIFeedback.error(wordsOf(err));
+    });
+  }
+
+  function paint() {
+    var v = view;
+    if (!v) return;
+    if (failed || !list) {
+      v.body.innerHTML = F.listWaiting(v, failed);
+      return;
+    }
+    var at = v.el.scrollTop;
+    var left = shows();
+    var keep = many && left.length
+      ? '<div class="stxl-all"><button type="button" class="btn btn--ghost" data-all>Keep every number as it is</button></div>' : '';
+    v.body.innerHTML = '<div class="setg-block">' + F.head(v, intro(left)) + (left.length ? '' :
+      '<div class="setg-card"><div class="tv-empty stxl-done">' + F.ico('i-circle-check') +
+      '<b>All settled</b>mediaman carries on with these shows.</div></div>') + '<div data-shows></div>' + keep + '</div>';
+    var into = v.body.querySelector('[data-shows]');
+    left.forEach(function (show) { into.appendChild(card(show)); });
+    v.el.scrollTop = at;
+  }
+
+  function read() {
+    var had = sent.slice();
+    failed = false;
+    paint();
+    MM.api.get(READ).then(function (got) {
+      had.forEach(function (id) { taken.delete(id); });
+      sent = sent.filter(function (id) { return had.indexOf(id) === -1; });
+      list = got.episodes;
+      many = total(shows()) > MANY;
+      recount();
+      paint();
+    }, function () {
+      failed = true;
+      paint();
+    });
+  }
+
+  F.register('doubts', {
+    title: function () { return 'Episodes to check'; },
+    draw: function (v) {
+      view = v;
+      list = null;
+      v.body.addEventListener('click', function (e) {
+        var keep = e.target.closest('[data-all]');
+        if (keep && keep.getAttribute('aria-disabled') !== 'true') keepAll(keep);
+        else if (e.target.closest('[data-again]')) read();
+      });
+      read();
+    },
+    // The rules' draft is not shown here, so nothing of it redraws these.
+    redraw: function () {},
+    gone: function () { view = null; }
+  });
+})();
