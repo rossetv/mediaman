@@ -218,6 +218,15 @@ def test_a_run_imports_into_its_own_folder_then_removes_the_job_and_every_folder
     assert run.status()["running"] is False
 
 
+@pytest.mark.parametrize("name", ["Example Show - 1x01", "grp-exs101", "a9f3", "Example.Film.2019"])
+def test_a_run_imports_the_video_whatever_its_name_says(download, work, name):
+    (download / f"{SMALL}.mkv").rename(download / f"{name}.mkv")
+    run = TestRun(_setup(_Nzbget(download), work))
+    run.run()
+
+    assert _states(run) == ["ok"] * 5, _texts(run)
+
+
 def test_a_download_folder_inside_a_library_is_left_and_said(download, work, tmp_path):
     run = TestRun(_setup(_Nzbget(download), work, roots=[str(tmp_path / "nzbget")]))
     run.run()

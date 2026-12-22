@@ -668,6 +668,8 @@ class Videos:
 
     def _named(self, file: VideoFile) -> Said:
         """What the file's name says of the title it is of."""
+        if not self._known:
+            return Said(Named.NOTHING)  # nothing to tell another title from
         movie, series, years = self._release.movie, self._release.series, set(self._grab.years)
         if self._kind == "movie":
             if episode := episode_in(file.relative, self._known):
