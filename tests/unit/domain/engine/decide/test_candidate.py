@@ -160,6 +160,11 @@ _TWO_SEASONS = tuple(
         ("[Grp] Example Show 2nd Season Part 2 - 05 [1080p]", ()),
         ("[Grp] Example Show Final Season - 05 [1080p]", ()),
         ("[Grp] Example Show II - 05 [1080p]", ()),
+        # A number past the first season's last counts through the show, whatever season is meant.
+        ("[Grp] Example Show (The Final Season) - 17 [1080p]", (205,)),
+        ("[Grp] Example Show Final Season - 22 [1080p]", (210,)),
+        ("[Grp] Example Show IV - 14 [1080p]", (202,)),
+        ("[Grp] Example Show II - 12 [1080p]", ()),
     ],
 )
 def test_an_anime_name_that_says_a_season_is_never_read_as_another(name, ids) -> None:
@@ -170,6 +175,24 @@ def test_a_numeral_that_is_part_of_the_shows_own_name_is_no_season() -> None:
     ctx = replace(_ctx(_TWO_SEASONS, "anime"), names=("Example Show II",))
     candidate = build_candidate(_item("[Grp] Example Show II - 05 [1080p]"), ctx)
     assert candidate.episode_ids == (105,)
+
+
+_ONE_SEASON = tuple(Episode(100 + n, 1, n, absolute=n) for n in range(1, 13))
+
+
+@pytest.mark.parametrize(
+    ("title", "name", "ids"),
+    [
+        ("Example 2nd Season", "[Grp] Example 2nd Season - 05 [1080p]", (105,)),
+        ("Our Second Season", "[Grp] Our Second Season - 05 [1080p]", (105,)),
+        ("Our Second Season", "Our Second Season - 05 [1080p]", (105,)),
+        ("Example 2nd Season", "[Grp] Example 2nd Season S2 - 05 [1080p]", ()),
+        ("Example", "[Grp] Example 2nd Season - 05 [1080p]", ()),
+    ],
+)
+def test_a_season_said_by_the_shows_own_title_is_no_season(title, name, ids) -> None:
+    ctx = replace(_ctx(_ONE_SEASON, "anime"), names=(title,))
+    assert build_candidate(_item(name), ctx).episode_ids == ids
 
 
 _MINISERIES = (Episode(1, 0, 1), *(Episode(100 + n, 1, n) for n in range(1, 11)))
@@ -188,6 +211,12 @@ _MINISERIES = (Episode(1, 0, 1), *(Episode(100 + n, 1, n) for n in range(1, 11))
         # Portuguese audio.
         ("Example.Show.PT.5.1.1080p.WEB-DL-GRP", _MINISERIES, ()),
         ("Example.Show.Part.2.1080p.WEB-DL-GRP", _TWO_SEASONS, ()),
+        ("Example.Show.Part.3.The.Harbour.1080p.WEB-DL-GRP", _MINISERIES, (103,)),
+        ("Example.Show.Pt.3.Making.Of.1080p.WEB-DL-GRP", _MINISERIES, ()),
+        ("Example.Show.Part.3.of.10.Extras.1080p.WEB-DL-GRP", _MINISERIES, ()),
+        ("Example.Show.3of10.The.Making.Of.1080p.WEB-DL-GRP", _MINISERIES, ()),
+        ("Example.Show.Part.3.Behind.the.Scenes.1080p.WEB-DL-GRP", _MINISERIES, ()),
+        ("Example.Show.Part.3.Plus.Extras.1080p.WEB-DL-GRP", _MINISERIES, (103,)),
     ],
 )
 def test_a_miniseries_part_is_read_only_where_one_season_holds_it(name, episodes, ids) -> None:

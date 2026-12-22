@@ -21,6 +21,7 @@ import re
 
 from mediaman.domain.engine.api import RejectionKind
 from mediaman.domain.engine.decide.candidate import ids_agree
+from mediaman.domain.engine.decide.profiles import FileStanding
 from mediaman.domain.engine.decide.rank import name_key
 from mediaman.domain.engine.decide.types import Candidate, Reason, Refusal, TitleContext, Verdict
 from mediaman.domain.engine.decide.whose import length_would_tell
@@ -41,7 +42,7 @@ _EARLIEST_YEAR = 1800
 _RAW_DISC = (
     re.compile(r"dis[ck][-_. ]\d+[-_. ](?:(?:480|720|1080|2160)[ip][-_. ])?Blu-?ray", re.I),
     re.compile(r"(?:(?:480|720|1080|2160)[ip]|)[-_. ]full[-_. ]Blu-?ray", re.I),
-    re.compile(r"\d?x?M?DVD-?[R59](?:[ ._]|$)", re.I),
+    re.compile(r"\d?x?M?DVD-?[R59](?![a-z\d])", re.I),
     re.compile(r"\b(?:BR[-_. ]?DISK|BDMV|(?:BD|UHD)[-_. ]?(?:25|50|66|100))\b", re.I),
 )
 
@@ -240,6 +241,7 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
             return [Refusal(RejectionKind.EXISTING_FILE, text, Reason.NOT_AN_UPGRADE)]
         own = name_key(current.release_name or "") == name_key(candidate.name)
         better = is_upgrade(ctx.merged, current, offered, series_type=ctx.series_type)
+        better = better and not _on_language_alone(ctx, current, offered)
         if better and not own and not _cannot_tell(candidate, ctx):
             continue
         text = "it is no better than the file already there"
@@ -258,6 +260,15 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
             text = "a repack from another group than the file already there"
         return [Refusal(RejectionKind.EXISTING_FILE, text, Reason.NOT_AN_UPGRADE)]
     return []
+
+
+def _on_language_alone(ctx: TitleContext, current: Standing, offered: Standing) -> bool:
+    """Whether only its language could speak for the release, against a file that may hold the
+    preferred one: no reason to give the file up."""
+    if not isinstance(current, FileStanding) or not current.language_open:
+        return False
+    rank = ctx.merged.rank
+    return rank(offered.quality) == rank(current.quality) and offered.revision == current.revision
 
 
 def _cannot_tell(candidate: Candidate, ctx: TitleContext) -> bool:

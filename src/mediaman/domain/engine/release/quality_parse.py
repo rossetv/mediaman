@@ -80,9 +80,10 @@ _BRDISK = re.compile(
 )
 # What tells a show's disc set from an encode where the film rule would not: a bare "BD" is how
 # anime encodes are tagged, any season pack may say "Complete" (a disc set says it before
-# "Bluray"), and no Blu-ray holds FLAC or 10-bit AVC.
+# "Bluray"), and no Blu-ray holds FLAC, AAC or 10-bit AVC.
 _LOOSE_DISC_WORD = re.compile(r"\bBD\b|\bCOMPLETE\b(?![-. ]+(?:UHD[-. ]+)?Blu-?ray)", _I)
-_ENCODE_ONLY = re.compile(r"\b(?:FLAC|Hi10P?)(?![a-z])", _I)
+_COMPLETE_DISC = re.compile(r"\bCOMPLETE[-. ]+(?:UHD[-. ]+)?Blu-?ray\b", _I)
+_ENCODE_ONLY = re.compile(r"\b(?:FLAC|AAC|Hi10P?)(?![a-z])", _I)
 _PROPER = re.compile(r"\bproper\b", _I)
 _REPACK = re.compile(r"\b(?:repack\d?|rerip\d?)\b", _I)
 _VERSION = re.compile(
@@ -261,7 +262,11 @@ def _is_brdisk(name: str) -> bool:
 def is_show_disc(name: str) -> bool:
     """Whether a release of a show that names no episode is a raw Blu-ray's, by Radarr's BR-DISK
     rule. The quality of a show's name never says so: a file there may be named as a disc is."""
-    name = name.replace("_", " ")
+    # The rule's "1080p HEVC" exemption only sees a name that opens on a word, not on "[Group]".
+    name = re.sub(r"^\W+", "", name.replace("_", " "))
+    # "German DL" marks an encode to the film rule, which a set calling itself complete is not.
+    if _COMPLETE_DISC.search(name):
+        name = _GERMAN.sub(" ", name)
     return not _ENCODE_ONLY.search(name) and _is_brdisk(_LOOSE_DISC_WORD.sub(" ", name))
 
 

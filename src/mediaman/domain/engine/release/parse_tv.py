@@ -50,6 +50,8 @@ class ParsedSeries:
     parts: int | None = None
     release_group: str | None = None
     unparsed: bool = False
+    #: The season was read from words the title keeps ("2nd Season"), which may be its name.
+    season_from_title: bool = False
     #: What follows the season and episode numbers in the name.
     after: str = ""
 
@@ -260,6 +262,13 @@ _PARTS = (
         ),
         False,
     ),
+)
+
+# What makes a "Part 3" the extras that go with it, not the third episode.
+_PART_EXTRAS = _rx(
+    r"^[-_. )\]]*(?:bonus|interviews|trailers?|teaser)(?![a-z])"
+    r"|(?<![a-z])(?:extras|featurettes?|bloopers?|gag[-_. ]reels?|behind[-_. ]the[-_. ]scenes"
+    r"|deleted[-_. ]scenes|special[-_. ]features|making[-_. ]of)(?![a-z])"
 )
 
 # A season said in the words of an anime's title ("2nd Season", "Second Season", "S2").
@@ -497,6 +506,11 @@ _YEAR_IN_TITLE = re.compile(
 _EMPTY_BRACKETS = re.compile(r"\(\s*\)|\[\s*\]")
 _SPECIAL_MARKER = re.compile(r"\b(?:special|ova|ovd|ncop|nced)\b", _I)
 _SPECIAL_WORD = re.compile(r"\bspecials?\b", _I)
+# "S2 - NCOP1" is the season's opening without its credits, not the season.
+_CREDITLESS = re.compile(
+    r"(?<![a-z])(?:S|Season[-_. ]?)\d{1,2}[\])]?[-_. ]+(?:-[-_. ]+)?NC(?:OP|ED)(?:v?\d+)?(?![a-z])",
+    _I,
+)
 #: Words before "Extras" or "Specials" that say they come with what was asked for.
 BESIDE = re.compile(
     r"(?:\+|&|(?<![a-z])(?:incl(?:udes?|uding)?|with|plus|and|w))[-_. /(\[]*(?:(?:all|the)[-_. ]+)*$",
@@ -682,6 +696,12 @@ def _special_words(rest: str) -> bool:
     return found is not None and not BESIDE.search(rest, 0, found.start())
 
 
+def _part_is_extras(rest: str) -> bool:
+    """Whether what follows a part's number names extras, not as something that comes with it."""
+    found = _PART_EXTRAS.search(rest)
+    return found is not None and not BESIDE.search(rest, 0, found.start())
+
+
 def _after(name: str, simple: str, m: re.Match[str]) -> str:
     """What follows the numbers *m* found in *simple*, read in *name*, which still has its
     resolution."""
@@ -724,6 +744,10 @@ def parse_series(name: str, series_type: str = "standard") -> ParsedSeries:
         if not title:
             continue
         groups = m.groupdict()
+        if groups.get("part") and _part_is_extras(
+            simple[m.end("parts" if groups.get("parts") else "part") :]
+        ):
+            continue
 
         seasons: list[int] = []
         if groups.get("seasons"):
@@ -751,9 +775,12 @@ def parse_series(name: str, series_type: str = "standard") -> ParsedSeries:
         # A half number ("05.5") is a recap between two episodes, not either of them.
         if decimal and len(absolute) == 1:
             absolute = []
+        from_title = False
         if pattern.anime and not seasons:
-            title, said = _said_season(title)
+            whole = title
+            title, said = _said_season(whole)
             seasons = [] if said is None else [said]
+            from_title = said is not None and title == whole
         # "S2 - 05" may count within the season or through the whole show: give both.
         if seasons and groups.get("abs") and not episodes:
             episodes = list(absolute)
@@ -767,7 +794,7 @@ def parse_series(name: str, series_type: str = "standard") -> ParsedSeries:
             special = True
         named = episodes or groups.get("eps") or groups.get("abs") or groups.get("special")
         full = bool(seasons) and not (named or _EPISODE_WORD.search(rest))
-        if full and _special_words(rest):
+        if full and (_special_words(rest) or _CREDITLESS.search(rest)):
             full, special = False, True
 
         # Sonarr reads the group from the cleaned name; anchor on the title end so a
@@ -787,5 +814,6 @@ def parse_series(name: str, series_type: str = "standard") -> ParsedSeries:
             parts=int(groups["parts"]) if groups.get("parts") else None,
             release_group=group,
             after=_after(name, simple, m),
+            season_from_title=from_title,
         )
     return _unparsed()

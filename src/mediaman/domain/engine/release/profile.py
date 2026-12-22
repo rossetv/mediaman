@@ -114,6 +114,15 @@ class QualityProfile:
             score += ORIGINAL_LANGUAGE_SCORE
         return score
 
+    def leaves_open(self, languages: list[str], original_language: str | None = None) -> bool:
+        """Whether a file of these languages may or may not hold the preferred one."""
+        code = self.preferred_language
+        if code is None:
+            return False
+        if MULTI in languages:
+            return code not in languages and code != original_language
+        return _has_language(languages, code, original_language) is None
+
     def ranking_score(
         self, languages: list[str], dolby_vision: bool, original_language: str | None = None
     ) -> int:
