@@ -1078,7 +1078,8 @@ def test_a_save_checks_again_only_the_services_it_changed() -> None:
         failed,
     ]
     assert out["elsewhere"] == out["refused"] == []
-    assert out["emptied"] == [[], ["off", "Not set up"]]
+    # Docker is optional, so its pill left unset is the quiet one.
+    assert out["emptied"] == [[], ["is-spare", "Not set up"]]
 
 
 def test_only_checks_nobody_pressed_are_marked_automatic() -> None:
