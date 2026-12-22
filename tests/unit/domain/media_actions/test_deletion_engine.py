@@ -61,9 +61,9 @@ class _Strict(FakeEngine):
 
     conn = None
 
-    def forget_files(self, key: TitleKey, season: int | None = None) -> tuple[MediaFile, ...]:
+    def forget_files(self, key, season=None, gone=None) -> tuple[MediaFile, ...]:
         assert self.conn is not None and not self.conn.in_transaction
-        return super().forget_files(key, season)
+        return super().forget_files(key, season, gone)
 
 
 @pytest.fixture(autouse=True)
@@ -348,11 +348,11 @@ def test_a_failed_unlink_leaves_the_title_to_the_engine_and_a_second_press_finis
 class _ForgetFailsOnce(FakeEngine):
     failed = False
 
-    def forget_files(self, key: TitleKey, season: int | None = None) -> tuple[MediaFile, ...]:
+    def forget_files(self, key, season=None, gone=None) -> tuple[MediaFile, ...]:
         if not self.failed:
             self.failed = True
             raise EngineError("the engine could not write")
-        return super().forget_files(key, season)
+        return super().forget_files(key, season, gone)
 
 
 def test_a_forget_that_fails_after_the_files_went_is_finished_by_a_second_press(

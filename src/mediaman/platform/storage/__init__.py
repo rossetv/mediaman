@@ -57,9 +57,11 @@ from mediaman.platform.storage._delete_roots import (
 from mediaman.platform.storage.deletion import (
     TrackedFilesResult,
     delete_tracked_files,
+    file_stamp,
     path_on_delete_root_device,
     path_within_delete_roots,
     remove_empty_folders,
+    saw_it_go,
     still_on_disk,
     unavailable_folder,
 )
@@ -88,6 +90,7 @@ __all__ = [
     "_validate_single_root",
     "delete_tracked_files",
     "disk_usage_allowed_roots",
+    "file_stamp",
     "get_aggregate_disk_usage",
     "get_directory_size",
     "get_disk_usage_for_paths",
@@ -97,6 +100,7 @@ __all__ = [
     "path_within_delete_roots",
     "remove_empty_folders",
     "resolve_safe_readonly_path",
+    "saw_it_go",
     "still_on_disk",
     "unavailable_folder",
 ]

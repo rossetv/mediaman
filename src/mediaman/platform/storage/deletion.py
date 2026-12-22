@@ -192,16 +192,56 @@ def unavailable_folder(path: str, allowed_roots: list[str]) -> str | None:
     return str(closest)
 
 
-def still_on_disk(paths: Collection[str], *, wait_seconds: float) -> list[str]:
-    """Return which of *paths* are still on disk once up to *wait_seconds* have passed.
+def file_stamp(path: str) -> list[int] | None:
+    """Return what tells the file at *path* from any put there after it, or None when there is none.
+
+    A new file may reuse the inode, the size and a set modification time; its
+    change time cannot be set. The last number tells its folder. Raises ``OSError``
+    when the disk cannot say.
+    """
+    try:
+        found = os.lstat(path)
+        folder = os.stat(os.path.dirname(path))
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    return [found.st_ino, found.st_ctime_ns, folder.st_ino]
+
+
+def saw_it_go(path: str, stamp: list[int]) -> bool:
+    """Return True when the folder *path* was in is there and no longer holds its file.
+
+    A folder moved away, or the bare mount point of one unmounted, tells nothing; nor
+    does one that holds the file under another name.
+    """
+    inode, _, folder_inode = stamp
+    folder = os.path.dirname(path)
+    try:
+        with os.scandir(folder) as entries:
+            there = [entry.inode() for entry in entries]
+        return inode not in there and (bool(there) or os.stat(folder).st_ino == folder_inode)
+    except OSError:
+        return False
+
+
+def still_on_disk(stamps: Mapping[str, list[int]], *, wait_seconds: float) -> list[str]:
+    """Return which of the files *stamps*, by path, are still on disk once up to
+    *wait_seconds* have passed. Another file put at a path since is not one of them.
 
     A network mount can show a removed file for a moment after its removal.
     """
+
+    def there(path: str) -> bool:
+        try:
+            now = file_stamp(path)
+        except OSError:
+            return True
+        return now is not None and now[0] == stamps[path][0]
+
     deadline = time.monotonic() + wait_seconds
-    left = [path for path in paths if os.path.lexists(path)]
+    left = [path for path in stamps if there(path)]
     while left and time.monotonic() < deadline:
         time.sleep(_GONE_POLL_SECONDS)
-        left = [path for path in left if os.path.lexists(path)]
+        left = [path for path in left if there(path)]
     return left
 
 
@@ -261,10 +301,11 @@ def delete_tracked_files(
     allowed_roots: list[str],
     protected_paths: Collection[str] = frozenset(),
     sweep_sidecars_of: Collection[str] = frozenset(),
+    stamps: Mapping[str, list[int] | None] | None = None,
 ) -> TrackedFilesResult:
     """Remove each tracked file of an item and its same-stem sidecars, nothing else.
 
-    *tracked_files* holds ``{"path", "size"}`` entries. Every path is checked
+    *tracked_files* holds entries with a ``"path"``. Every path is checked
     before anything is removed (absolute, strict descendant of a validated
     root, not a symlink, on the root's device) and it must be a regular file; any failure raises
     ``DeletionRefused`` with nothing removed. Each removal re-checks the root,
@@ -288,6 +329,9 @@ def delete_tracked_files(
     video whose folder cannot be listed when its sidecars are looked for, or
     is missing while ``unavailable_folder`` finds its mount down, is reported
     in ``failed``.
+
+    With *stamps* (path -> ``file_stamp`` when the removal was worked out) a tracked
+    file that came or changed since is left, with its sidecars, and reported in ``failed``.
     """
     roots = _validate_delete_roots(allowed_roots)
     targets = [_checked_tracked_path(entry, roots) for entry in tracked_files]
@@ -312,6 +356,11 @@ def delete_tracked_files(
             skipped.append(str(target))
             continue
         try:
+            if stamps is not None:
+                now = file_stamp(str(target))
+                if now is not None and now != stamps.get(str(target)):
+                    failed.append((str(target), f"{target.name} came or changed meanwhile"))
+                    continue
             size = _unlink_regular_file(target, roots)
         except (DeletionRefused, OSError) as exc:
             failed.append((str(target), str(exc)))

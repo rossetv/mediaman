@@ -152,11 +152,16 @@ class TestWholeShow:
 
     def test_a_failure_part_way_says_which_seasons_went(self, app_factory, authed_client, conn):
         _show(conn, 3)
-        conn.execute("UPDATE media_items SET tracked_files = NULL WHERE id = 's3'")
-        conn.commit()
         client = authed_client(_app(app_factory, conn), conn)
+        removals = iter([delete_route.delete_tracked_files] * 2)
 
-        resp = client.post("/api/media/s1/delete", json={"seasons": ["s2", "s3"]})
+        def fails_the_third(*args, **kwargs):
+            for removal in removals:
+                return removal(*args, **kwargs)
+            raise OSError("read-only")
+
+        with patch.object(delete_route, "delete_tracked_files", fails_the_third):
+            resp = client.post("/api/media/s1/delete", json={"seasons": ["s2", "s3"]})
 
         assert resp.status_code == 409
         assert sorted(resp.json()["deleted"]) == ["s1", "s2"]

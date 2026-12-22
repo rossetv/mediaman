@@ -1,0 +1,607 @@
+"""What a delete takes and what it says, by a person and by the deletion pass alike: real files,
+and the live engine's own tables."""
+
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import EngineError, TitleKey
+from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.library import store
+from mediaman.domain.engine.live.engine import LiveEngine
+from mediaman.domain.engine.live.runtime import RuntimeParts
+from mediaman.domain.eviction.playing import PlayingNow
+from mediaman.domain.library.scanner import deletions
+from mediaman.domain.library.scanner.deletions import DeletionExecutor, recover_stuck_deletions
+from mediaman.domain.library.scanner.repository.scheduled_actions import schedule_eviction
+from mediaman.domain.media_actions import deletion
+from mediaman.domain.media_actions.deletion import DeletePlan, DeleteRefused, delete_confirm
+from mediaman.platform.storage import deletion as storage
+from mediaman.shared.time import now_iso
+from mediaman.web.repository.delete_intents import (
+    build_verify_gone,
+    reconcile_pending_delete_intents,
+)
+from tests.helpers.factories import insert_media_item, insert_scheduled_action
+
+NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
+STAMP = NOW.isoformat()
+SHOW = TitleKey("tv", 11)
+
+
+class _Stopped(BaseException):
+    """The process dies here."""
+
+
+class World:
+    def __init__(self, conn, media: Path) -> None:
+        self.conn = conn
+        self.films, self.tv = media / "films", media / "tv"
+        for folder in (self.films, self.tv):
+            folder.mkdir(parents=True)
+            (folder / "keep.txt").write_text("x")
+        self.roots = [str(self.films), str(self.tv)]
+        self.film_root = store.add_root_folder(conn, "movie", str(self.films), STAMP)
+        self.tv_root = store.add_root_folder(conn, "tv", str(self.tv), STAMP)
+        parts = RuntimeParts(
+            mode="on", connect=lambda: conn, runner=None, grabber=None, watcher=None,
+            workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
+        )  # fmt: skip
+        self.engine = LiveEngine(parts, clock=lambda: NOW)
+
+    def write(self, path: Path, size: int) -> str:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x" * size)
+        return str(path)
+
+    def film(self, name: str, tmdb: int, folder: str, file: str, *, listed=True, held=True) -> str:
+        path = self.write(self.films / folder / file, 100)
+        if held:
+            film = store.add_movie(
+                self.conn, tmdb_id=tmdb, title=name, now=STAMP,
+                root_folder_id=self.film_root, path=folder,
+            )  # fmt: skip
+            store.add_movie_file(self.conn, film, file, STAMP, size_bytes=100)
+        if listed:
+            self.item(name, [path], tmdb=tmdb)
+        return path
+
+    def show(self, tmdb: int, folder: str) -> int:
+        return store.add_series(
+            self.conn, tmdb_id=tmdb, title="Salt Road", now=STAMP,
+            root_folder_id=self.tv_root, path=folder, tvdb_id=tmdb + 9000,
+        )  # fmt: skip
+
+    def episode(self, series: int, season: int, number: int, folder="Salt Road", size=100) -> str:
+        """An episode the engine imported: on disk and on its record."""
+        episode = store.add_episode(self.conn, series, season, number, monitored=1)
+        name = f"Season {season:02d}/Salt Road S{season:02d}E{number:02d}.mkv"
+        path = self.write(self.tv / folder / name, size)
+        store.add_episode_file(self.conn, episode, name, STAMP, size_bytes=size)
+        return path
+
+    def item(self, name, paths, *, tmdb=None, season=None) -> None:
+        insert_media_item(
+            self.conn, id=name, title=name, media_type="movie" if season is None else "tv_season",
+            season_number=season, plex_rating_key=name, file_path=paths[0],
+            show_rating_key=None if season is None else "show", file_size_bytes=100 * len(paths),
+        )  # fmt: skip
+        self.conn.execute(
+            "UPDATE media_items SET tracked_files = ?, tmdb_id = ?, tvdb_id = ? WHERE id = ?",
+            (
+                json.dumps([{"path": p, "size": 100} for p in paths]),
+                tmdb,
+                None if season is None else tmdb + 9000,
+                name,
+            ),
+        )
+        self.conn.execute(
+            "INSERT OR IGNORE INTO settings (key, value, updated_at)"
+            " VALUES ('plex_libraries', '[\"1\"]', '2026-01-01')"
+        )
+        self.conn.commit()
+
+    def listed(self, name: str) -> tuple[int, list[str]] | None:
+        row = self.conn.execute(
+            "SELECT file_size_bytes, tracked_files FROM media_items WHERE id = ?", (name,)
+        ).fetchone()
+        return row and (row[0], [entry["path"] for entry in json.loads(row[1])])
+
+    def held(self, season: int = 1) -> list[str]:
+        return [f.path for f in self.engine.files_of(SHOW, season)]
+
+    def history(self, *actions: str) -> list[str]:
+        marks = ", ".join("?" for _ in actions)
+        rows = self.conn.execute(
+            f"SELECT detail FROM audit_log WHERE action IN ({marks}) ORDER BY id", actions
+        )
+        return [row[0] for row in rows]
+
+    def booked(self) -> int:
+        return len(self.history("deleted", "evicted"))
+
+
+@pytest.fixture
+def world(conn, tmp_path, monkeypatch):
+    made = World(conn, tmp_path / "media")
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", ":".join(made.roots))
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [made.engine])
+    monkeypatch.setattr(deletion, "_LOCAL_GONE_WAIT_SECONDS", 0)
+    deletion._DELETE_LIMITER.reset()
+    nothing = PlayingNow(frozenset(), frozenset(), True)
+    with patch.object(deletion, "playing_now", return_value=nothing):
+        yield made
+
+
+def press(conn, *names: str) -> str:
+    """A person deletes the items; what the answer says."""
+    try:
+        return delete_confirm(
+            conn, DeletePlan(names, None), user="ann", role="admin", via="web", reauthed=True,
+            even_if_playing=False, secret_key="x",
+        ).message  # fmt: skip
+    except DeleteRefused as refused:
+        return f"{refused.error}: {refused.message}"
+
+
+def evict(conn, name: str) -> str:
+    """The deletion pass takes the item; what History says of it, booked or not."""
+    row = conn.execute(
+        "SELECT id FROM scheduled_actions WHERE media_item_id = ? AND action = 'scheduled_deletion'",
+        (name,),
+    ).fetchone()
+    action = row["id"] if row else schedule_eviction(conn, name, "for:Lantern Bay", now_iso())
+    conn.commit()
+    DeletionExecutor(conn=conn).execute(only={action})
+    rows = conn.execute("SELECT action, detail FROM audit_log WHERE media_item_id = ?", (name,))
+    return "\n".join(f"{r['action']}: {r['detail']}" for r in rows)
+
+
+Delete = Callable[..., str]
+both_doors = pytest.mark.parametrize("delete", [press, evict])
+
+
+def _meanwhile(monkeypatch, then: Callable[[], object]) -> None:
+    """*then* happens once, right after what goes was removed."""
+    real, done = storage.delete_tracked_files, []
+
+    def remove(*args, **kwargs):
+        result = real(*args, **kwargs)
+        if not done:
+            done.append(True)
+            then()
+        return result
+
+    monkeypatch.setattr(deletion, "delete_tracked_files", remove)
+    monkeypatch.setattr(deletions, "delete_tracked_files", remove)
+
+
+def _before_the_removal(monkeypatch, then: Callable[[], object]) -> None:
+    """*then* happens once, when what goes is worked out and nothing is removed yet."""
+    real, done = storage.delete_tracked_files, []
+
+    def remove(*args, **kwargs):
+        if not done:
+            done.append(True)
+            then()
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(deletion, "delete_tracked_files", remove)
+    monkeypatch.setattr(deletions, "delete_tracked_files", remove)
+
+
+def _dies_after(monkeypatch, files: int) -> None:
+    real, gone = storage._unlink_regular_file, []
+
+    def unlink(path, roots):
+        if len(gone) == files:
+            raise _Stopped
+        gone.append(path)
+        return real(path, roots)
+
+    monkeypatch.setattr(storage, "_unlink_regular_file", unlink)
+
+
+def _restart(world: World) -> None:
+    """What a start and the first pass after it do with whatever was cut short."""
+    recover_stuck_deletions(world.conn, book=False)
+    world.conn.commit()
+    reconcile_pending_delete_intents(
+        world.conn, build_verify_gone(world.conn), delete_roots=world.roots
+    )
+    for (action,) in world.conn.execute("SELECT id FROM scheduled_actions").fetchall():
+        DeletionExecutor(conn=world.conn).execute(only={action})
+
+
+# --- Only the title's own files -------------------------------------------------------
+
+
+@both_doors
+@pytest.mark.parametrize("listed", [True, False], ids=["in the library", "not yet"])
+def test_of_two_films_in_one_folder_only_the_deleted_one_goes(world, delete, listed):
+    other = world.film("alpha", 1, "Pair", "Alpha.mkv", listed=listed)
+    mine = world.film("beta", 2, "Pair", "Beta.mkv")
+
+    delete(world.conn, "beta")
+
+    assert os.path.exists(other) and not os.path.exists(mine)
+    assert world.booked() == 1
+    assert [f.path for f in world.engine.files_of(TitleKey("movie", 1))] == [other]
+
+
+@both_doors
+def test_of_two_shows_in_one_folder_only_the_deleted_ones_season_goes(world, delete):
+    older, newer = world.show(11, "Salt Road"), world.show(12, "Salt Road")
+    other, mine = world.episode(older, 1, 1), world.episode(newer, 1, 5)
+    world.item("new", [mine], tmdb=12, season=1)
+
+    delete(world.conn, "new")
+
+    assert os.path.exists(other) and not os.path.exists(mine)
+    assert world.held() == [other]
+
+
+@both_doors
+@pytest.mark.parametrize("held", [True, False], ids=["the engine holds it", "Plex alone lists it"])
+def test_a_folder_that_is_a_link_to_another_films_never_takes_that_films_file(world, delete, held):
+    other = world.film("reed", 2, "Reed (2021)", "Film.mkv", held=held)
+    os.symlink(world.films / "Reed (2021)", world.films / "Glass (2020)")
+    world.item("glass", [str(world.films / "Glass (2020)" / "Film.mkv")], tmdb=1)
+
+    said = delete(world.conn, "glass")
+
+    assert os.path.exists(other) and world.booked() == 0
+    assert "another title" in said.lower()
+
+
+@both_doors
+def test_a_file_the_engine_has_for_another_title_is_refused(world, delete):
+    path = world.film("reed", 2, "Reed (2021)", "Film.mkv", listed=False)
+    world.item("glass", [path], tmdb=1)
+
+    assert "another title" in delete(world.conn, "glass")
+
+    assert os.path.exists(path) and world.listed("glass") is not None
+
+
+# --- What goes is worked out once ------------------------------------------------------
+
+
+@both_doors
+def test_an_episode_that_comes_while_its_season_is_deleted_stays_and_is_told(
+    world, delete, monkeypatch
+):
+    show = world.show(11, "Salt Road")
+    first = world.episode(show, 1, 1)
+    world.item("s1", [first], tmdb=11, season=1)
+    came = []
+    _meanwhile(monkeypatch, lambda: came.append(world.episode(show, 1, 2)))
+
+    said = delete(world.conn, "s1")
+
+    assert os.path.exists(came[0]) and not os.path.exists(first)
+    assert "S01E02" in said and world.booked() == 1
+    assert world.held() == came  # so that a later delete finds it
+
+
+@both_doors
+def test_a_new_copy_of_the_same_name_is_not_taken_for_the_one_worked_out(
+    world, delete, monkeypatch
+):
+    path = world.film("glass", 1, "Glass (2020)", "Glass.mkv")
+
+    def replaced():
+        os.unlink(path)
+        world.write(Path(path), 9000)
+
+    _before_the_removal(monkeypatch, replaced)
+
+    said = delete(world.conn, "glass")
+
+    assert os.path.getsize(path) == 9000
+    assert world.booked() == 0 and "meanwhile" in said
+
+
+@both_doors
+def test_a_film_whose_file_was_replaced_since_the_scan_waits_for_one(world, delete):
+    old = world.film("glass", 1, "Glass (2020)", "Glass 720p.mkv")
+    new = world.write(world.films / "Glass (2020)" / "Glass 2160p.mkv", 9000)
+    os.unlink(old)
+    store.add_movie_file(world.conn, 1, "Glass 2160p.mkv", STAMP, size_bytes=9000)
+    store.remove_file(world.conn, "movie", 1)
+
+    assert "last library scan" in delete(world.conn, "glass")
+
+    assert os.path.exists(new) and world.booked() == 0
+
+
+def test_the_seasons_of_one_press_are_all_checked_before_the_first_goes(world):
+    show = world.show(11, "Salt Road")
+    first, second = (world.episode(show, season, 1) for season in (1, 2))
+    world.item("s1", [first], tmdb=11, season=1)
+    world.item("s2", [second], tmdb=11, season=2)
+    os.rename(second, second + ".moved")
+
+    press(world.conn, "s1", "s2")
+
+    assert os.path.exists(first) and world.booked() == 0
+
+
+# --- A restart -----------------------------------------------------------------------
+
+
+@both_doors
+@pytest.mark.parametrize("gone", [0, 1, 2])
+def test_a_delete_a_restart_cut_short_is_finished_with_the_file_only_the_engine_had(
+    world, delete, monkeypatch, gone
+):
+    show = world.show(11, "Salt Road")
+    first, second = world.episode(show, 1, 1), world.episode(show, 1, 2)
+    world.item("s1", [first], tmdb=11, season=1)
+    with monkeypatch.context() as dying:
+        _dies_after(dying, gone)
+        if gone == 2:
+            dying.setattr(deletion, "still_on_disk", _raises(_Stopped), raising=False)
+            dying.setattr(DeletionExecutor, "_commit_record", _raises(_Stopped))
+        with pytest.raises(_Stopped):
+            delete(world.conn, "s1")
+    world.conn.rollback()
+
+    _restart(world)
+
+    assert not os.path.exists(first) and not os.path.exists(second)
+    assert world.booked() == 1 and world.held() == []
+
+
+def test_a_film_whose_file_went_is_booked_and_forgotten_though_its_folder_was_left_empty(
+    world, monkeypatch
+):
+    world.film("glass", 1, "Glass (2020)", "Glass.mkv")
+    with monkeypatch.context() as dying:
+        dying.setattr(deletion, "_remove_bare_folders", _raises(_Stopped))
+        with pytest.raises(_Stopped):
+            press(world.conn, "glass")
+
+    _restart(world)
+
+    film = TitleKey("movie", 1)
+    assert world.listed("glass") is None and world.booked() == 1
+    assert world.engine.states([film])[film].evicted
+
+
+def test_a_delete_the_engine_did_not_forget_leaves_an_episode_that_came_on_its_record(
+    world, monkeypatch
+):
+    show = world.show(11, "Salt Road")
+    world.item("s1", [world.episode(show, 1, 1)], tmdb=11, season=1)
+    came = []
+    with monkeypatch.context() as failing:
+        _meanwhile(failing, lambda: came.append(world.episode(show, 1, 2)))
+        failing.setattr(LiveEngine, "forget_files", _raises(EngineError("busy")))
+        assert "did not forget" in press(world.conn, "s1")
+
+    _restart(world)
+
+    assert world.held() == came and os.path.exists(came[0])
+    assert world.booked() == 1
+
+
+def _raises(error):
+    def fail(*_args, **_kwargs):
+        raise error
+
+    return fail
+
+
+def _cut_short_with_one_left(world, monkeypatch) -> tuple[str, str]:
+    show = world.show(11, "Salt Road")
+    files = [world.episode(show, 1, 1), world.episode(show, 1, 2)]
+    world.item("s1", files, tmdb=11, season=1)
+    with monkeypatch.context() as dying:
+        _dies_after(dying, 1)
+        with pytest.raises(_Stopped):
+            press(world.conn, "s1")
+    [left] = [path for path in files if os.path.exists(path)]
+    [gone] = [path for path in files if path != left]
+    return left, gone
+
+
+def test_the_start_removes_no_file_put_there_since_the_delete_was_cut_short(world, monkeypatch):
+    left, _ = _cut_short_with_one_left(world, monkeypatch)
+    os.unlink(left)
+    world.write(Path(left), 9000)
+
+    _restart(world)
+
+    assert os.path.getsize(left) == 9000
+    assert world.booked() == 0
+    assert world.listed("s1") == (9000, [left])
+
+
+def test_the_start_removes_nothing_more_of_a_season_kept_since(world, monkeypatch):
+    left, _ = _cut_short_with_one_left(world, monkeypatch)
+    insert_scheduled_action(world.conn, media_item_id="s1", action="protected_forever", token="t")
+
+    _restart(world)
+
+    assert os.path.exists(left) and world.booked() == 0
+    assert world.listed("s1") == (100, [left])
+    assert "kept" in world.history("delete_failed")[0]
+
+
+def test_the_start_waits_with_a_delete_while_the_disk_is_away_and_finishes_it_after(
+    world, monkeypatch
+):
+    left, _ = _cut_short_with_one_left(world, monkeypatch)
+    away = world.tv.with_name("away")
+    os.rename(world.tv, away)
+    world.tv.mkdir()
+
+    _restart(world)
+    _restart(world)
+
+    assert world.listed("s1") is not None and world.booked() == 0
+    assert len(world.history("delete_incomplete")) == 1
+
+    world.tv.rmdir()
+    os.rename(away, world.tv)
+    _restart(world)
+
+    assert not os.path.exists(left)
+    assert world.listed("s1") is None and world.booked() == 1
+
+
+# --- Nothing removed is not called deleted -------------------------------------------------
+
+
+@both_doors
+def test_a_film_renamed_by_hand_waits_for_a_scan_and_keeps_its_record(world, delete):
+    path = world.film("glass", 1, "Glass (2020)", "Glass.mkv")
+    os.rename(path, path + ".renamed.mkv")
+
+    said = delete(world.conn, "glass")
+
+    assert "scan" in said and world.booked() == 0
+    assert world.listed("glass") == (100, [path])
+    film = TitleKey("movie", 1)
+    assert [f.path for f in world.engine.files_of(film)] == [path]
+    assert not world.engine.states([film])[film].evicted
+
+
+def _refuse_unlink_of(monkeypatch, stuck: str) -> None:
+    real = storage._unlink_regular_file
+
+    def unlink(path, roots):
+        if str(path) == stuck:
+            raise PermissionError(1, "Operation not permitted", stuck)
+        return real(path, roots)
+
+    monkeypatch.setattr(storage, "_unlink_regular_file", unlink)
+
+
+def test_a_delete_that_fails_half_way_says_what_went_and_lists_what_stayed(world, monkeypatch):
+    show = world.show(11, "Salt Road")
+    files = [world.episode(show, 1, number) for number in (1, 2, 3)]
+    world.item("s1", files, tmdb=11, season=1)
+    with monkeypatch.context() as locked:
+        _refuse_unlink_of(locked, files[1])
+        said = press(world.conn, "s1")
+
+    assert "2 of 3 files were deleted" in said and "S01E02" in said
+    assert world.listed("s1") == (100, [files[1]])
+    assert world.held() == [files[1]]
+    [state] = world.engine.states([SHOW])[SHOW].seasons
+    assert state.evicted and state.with_file == 1
+
+    press(world.conn, "s1")
+
+    assert not os.path.exists(files[1]) and world.listed("s1") is None and world.held() == []
+
+
+def test_the_pass_that_fails_half_way_takes_what_went_off_the_engines_record(world, monkeypatch):
+    show = world.show(11, "Salt Road")
+    files = [world.episode(show, 1, number) for number in (1, 2)]
+    world.item("s1", files, tmdb=11, season=1)
+    with monkeypatch.context() as locked:
+        _refuse_unlink_of(locked, files[1])
+        assert "Not deleted yet" in evict(world.conn, "s1")
+
+    assert world.held() == [files[1]] and world.booked() == 0
+
+
+# --- Two at once -----------------------------------------------------------------------
+
+
+def test_a_second_press_during_the_delete_books_nothing_and_a_later_one_is_told_it_is_done(
+    world, monkeypatch
+):
+    world.film("glass", 1, "Glass (2020)", "Glass.mkv")
+    second = []
+    _before_the_removal(monkeypatch, lambda: second.append(press(world.conn, "glass")))
+
+    assert press(world.conn, "glass").startswith("Deleted")
+
+    assert "already being deleted" in second[0]
+    assert world.booked() == 1
+    assert "already deleted" in press(world.conn, "glass")
+
+
+def test_the_pass_leaves_a_film_a_person_is_deleting(world, monkeypatch):
+    world.film("glass", 1, "Glass (2020)", "Glass.mkv")
+    _before_the_removal(monkeypatch, lambda: evict(world.conn, "glass"))
+
+    assert press(world.conn, "glass").startswith("Deleted")
+
+    assert world.booked() == 1
+
+
+# --- A disk that is not there ------------------------------------------------------------
+
+
+@both_doors
+def test_a_disk_that_goes_away_during_the_delete_books_nothing(world, delete, monkeypatch):
+    path = world.film("glass", 1, "Glass (2020)", "Glass.mkv")
+    away = world.films.with_name("away")
+
+    def unmounted():
+        os.rename(world.films, away)
+        world.films.mkdir()
+
+    _before_the_removal(monkeypatch, unmounted)
+
+    delete(world.conn, "glass")
+
+    film = TitleKey("movie", 1)
+    assert world.booked() == 0 and world.listed("glass") == (100, [path])
+    assert not world.engine.states([film])[film].evicted
+
+    world.films.rmdir()
+    os.rename(away, world.films)
+    _restart(world)
+
+    assert not os.path.exists(path) and world.booked() == 1
+
+
+@both_doors
+def test_a_disk_that_answers_with_an_error_is_not_a_missing_file(world, delete, monkeypatch):
+    path = world.film("glass", 1, "Glass (2020)", "Glass.mkv")
+    real = os.lstat
+
+    def lstat(asked, *args, **kwargs):
+        if str(asked) == path:
+            raise OSError(5, "Input/output error", path)
+        return real(asked, *args, **kwargs)
+
+    with monkeypatch.context() as broken:
+        broken.setattr(os, "lstat", lstat)
+        assert "could not be read" in delete(world.conn, "glass")
+
+    film = TitleKey("movie", 1)
+    assert os.path.exists(path)
+    assert world.booked() == 0 and world.listed("glass") is not None
+    assert [f.path for f in world.engine.files_of(film)] == [path]
+
+
+# --- Every season of a show ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("seasons", "wanted"), [((1, 2), False), ((1,), True)])
+def test_a_show_is_followed_no_more_once_all_its_seasons_go_in_one_delete(world, seasons, wanted):
+    show = world.show(11, "Salt Road")
+    for season in (1, 2):
+        world.item(f"s{season}", [world.episode(show, season, 1)], tmdb=11, season=season)
+
+    press(world.conn, *(f"s{season}" for season in seasons))
+    store.add_season(world.conn, show, 3, now=STAMP)
+
+    [third] = [s for s in world.engine.states([SHOW])[SHOW].seasons if s.number == 3]
+    assert third.wanted is wanted

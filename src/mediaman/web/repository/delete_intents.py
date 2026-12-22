@@ -9,20 +9,26 @@ at startup and before each scan.  The write helpers here are used by
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import sqlite3
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Collection, Iterator, Mapping
+from contextlib import contextmanager
 from datetime import timedelta
+from pathlib import Path
+from typing import NamedTuple
 
 from mediaman.domain.engine import current
 from mediaman.domain.library import catalog as watch_catalog
-from mediaman.domain.library.scanner.deletions import EngineItem, read_engine_removal
+from mediaman.domain.library.scanner.removal import RemovalItem, engine_targets, forget_gone
 from mediaman.domain.library.scanner.repository import (
     audit_lost_removals,
     read_delete_allowed_roots_setting,
 )
-from mediaman.platform.storage.deletion import unavailable_folder
+from mediaman.platform.db import write_transaction
+from mediaman.platform.storage import saw_it_go, unavailable_folder
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.shared.time import now_utc
 from mediaman.web.repository.library_api import _parse_tracked_files
@@ -33,13 +39,72 @@ logger = logging.getLogger(__name__)
 _IN_FLIGHT = timedelta(hours=1)
 
 
+@contextmanager
+def deleting(media_ids: Collection[str]) -> Iterator[bool]:
+    """Hold *media_ids* for one delete, which is all this process may run of them at a time;
+    yields False, holding nothing, when another holds one."""
+    with _deleting_lock:
+        free = _deleting.isdisjoint(media_ids)
+        if free:
+            _deleting.update(media_ids)
+    try:
+        yield free
+    finally:
+        if free:
+            with _deleting_lock:
+                _deleting.difference_update(media_ids)
+
+
+_deleting: set[str] = set()
+_deleting_lock = threading.Lock()
+
+
+class IntentFile(NamedTuple):
+    """A file a delete is to remove, as it was when that was worked out."""
+
+    size_bytes: int
+    stamp: list[int]
+
+
+def _files_json(files: Mapping[str, IntentFile]) -> str:
+    return json.dumps({path: list(file) for path, file in files.items()})
+
+
+def intent_files(intent: sqlite3.Row) -> dict[str, IntentFile] | None:
+    """The files the delete was to remove; None for one recorded before they were."""
+    if intent["files"] is None:
+        return None
+    return {
+        path: IntentFile(size, stamp) for path, (size, stamp) in json.loads(intent["files"]).items()
+    }
+
+
+def open_intent_files(conn: sqlite3.Connection, media_item_id: str) -> dict[str, IntentFile]:
+    """The files known to be gone by a delete of the item that was cut short; not one whose
+    path holds another file since."""
+    gone: dict[str, IntentFile] = {}
+    for intent in conn.execute(
+        "SELECT files, confirmed_at FROM delete_intents "
+        "WHERE media_item_id = ? AND completed_at IS NULL AND files IS NOT NULL",
+        (media_item_id,),
+    ).fetchall():
+        for path, file in (intent_files(intent) or {}).items():
+            if intent["confirmed_at"] is not None or (
+                saw_it_go(path, file.stamp) and not os.path.lexists(path)
+            ):
+                gone[path] = file
+    return gone
+
+
 def _record_delete_intent(
     conn: sqlite3.Connection,
     media_item_id: str,
     target_kind: str,
     target_id: str,
+    files: Mapping[str, IntentFile] | None = None,
 ) -> int:
-    """Insert a delete intent row and return its ``id``.
+    """Insert a delete intent row, with the *files* that are to go, and return its ``id``.
+    It takes the place of any the item still has open.
 
     Must be called *before* anything is removed so that a
     crash between the removal and the local DB cleanup can be
@@ -47,12 +112,23 @@ def _record_delete_intent(
     `reconcile_pending_delete_intents`.
     """
     now = now_utc().isoformat()
-    with conn:
+    with write_transaction(conn):
+        conn.execute(
+            "UPDATE delete_intents SET completed_at = ?, last_error = 'started again' "
+            "WHERE media_item_id = ? AND completed_at IS NULL",
+            (now, media_item_id),
+        )
         cur = conn.execute(
             "INSERT INTO delete_intents "
-            "(media_item_id, target_kind, target_id, started_at) "
-            "VALUES (?, ?, ?, ?)",
-            (media_item_id, target_kind, str(target_id), now),
+            "(media_item_id, target_kind, target_id, started_at, files) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (
+                media_item_id,
+                target_kind,
+                str(target_id),
+                now,
+                None if files is None else _files_json(files),
+            ),
         )
     return cur.lastrowid  # type: ignore[return-value]
 
@@ -89,8 +165,10 @@ def _fail_delete_intent(
     error: str,
     *,
     actor: str | None = None,
+    space_bytes: int | None = None,
 ) -> None:
-    """Close a delete intent whose delete failed, and audit the failure.
+    """Close a delete intent whose delete failed, and audit the failure, with the
+    *space_bytes* of what went.
 
     The intent is completed with ``last_error`` set so the startup reconcile
     never books the item as deleted: it was not confirmed gone, so the
@@ -106,7 +184,9 @@ def _fail_delete_intent(
         )
         # Another run may have closed it, or booked the delete, first.
         if closed.rowcount:
-            log_audit(conn, media_item_id, "delete_failed", detail, actor=actor)
+            log_audit(
+                conn, media_item_id, "delete_failed", detail, space_bytes=space_bytes, actor=actor
+            )
 
 
 _INTERRUPTED_DETAIL = "Delete interrupted; not confirmed — press Delete again"
@@ -152,9 +232,13 @@ def build_verify_gone(conn: sqlite3.Connection) -> VerifyGone:
 
 
 def _tracked_file_on_disk(
-    conn: sqlite3.Connection, media_item_id: str, delete_roots: list[str]
+    conn: sqlite3.Connection,
+    media_item_id: str,
+    delete_roots: list[str],
+    removed: Collection[str] = (),
 ) -> bool:
-    """True when any file tracked for the item still exists locally, or may.
+    """True when any file tracked for the item still exists locally, or may; one of
+    *removed* is only looked for, as its folder may be left empty.
 
     With *delete_roots* set, a tracked path whose folder looks unmounted counts
     too: a missing path under a down mount proves nothing.
@@ -165,16 +249,28 @@ def _tracked_file_on_disk(
     entries = _parse_tracked_files(row["tracked_files"]) if row else None
     paths = [path for entry in entries or () if isinstance(path := entry.get("path"), str) and path]
     return any(os.path.lexists(path) for path in paths) or (
-        bool(delete_roots) and any(unavailable_folder(path, delete_roots) for path in paths)
+        bool(delete_roots)
+        and any(
+            unavailable_folder(path, delete_roots)
+            for path in paths
+            if str(Path(path)) not in removed
+        )
     )
 
 
-def _engine_forgets(conn: sqlite3.Connection, item: sqlite3.Row, media_item_id: str) -> None:
-    """Have the engine forget the title whose files an admin delete removed.
+def _engine_forgets(
+    conn: sqlite3.Connection,
+    item: sqlite3.Row,
+    media_item_id: str,
+    removed: Collection[str] | None,
+) -> None:
+    """Have the engine forget the title whose files an admin delete *removed*; None when it
+    recorded none, and every file of the title must then be off the disk.
 
     A delete cut short between the unlink and the forget leaves the engine holding a title
     whose files are gone. Raises when the engine cannot be asked (off or not running yet
-    included) or fails: the intent then stays pending, not booked.
+    included) or fails, or has a file of the title that is still on disk: the intent then stays
+    pending, not booked.
     """
     engine = current.engine()
     entries = _parse_tracked_files(item["tracked_files"])
@@ -182,20 +278,18 @@ def _engine_forgets(conn: sqlite3.Connection, item: sqlite3.Row, media_item_id: 
     movie = item["media_type"] == "movie"
     # The engine writes on this thread's connection, so nothing may be left open.
     conn.commit()
-    found = read_engine_removal(
+    season = None if movie else item["season_number"]
+    targets = engine_targets(
         engine,
-        [
-            EngineItem(
-                movie,
-                item["tmdb_id"],
-                item["tvdb_id"],
-                None if movie else item["season_number"],
-                paths,
-            )
-        ],
+        [RemovalItem(media_item_id, movie, item["tmdb_id"], item["tvdb_id"], season, paths)],
     )
-    for target in found.targets:
-        engine.forget_files(target.key, target.season)
+    for target in targets:
+        gone = removed
+        if gone is None:
+            gone = [f.path for f in engine.files_of(target.key, target.season)]
+            if left := [path for path in gone if os.path.lexists(path)]:
+                raise LookupError(f"{left[0]} is still on disk")
+        forget_gone(engine, target, gone)
 
 
 def _reconcile_one_intent(
@@ -245,10 +339,16 @@ def _reconcile_one_intent(
     # and leave it pending so the next run retries without aborting the rest.
     try:
         confirmed = intent["confirmed_at"] is not None
+        if intent["files"] is not None and not confirmed:
+            from mediaman.domain.media_actions.deletion import finish_delete
+
+            return finish_delete(conn, intent)
         gone = confirmed or (verify_gone is not None and bool(verify_gone(intent)))
-        on_disk = gone and _tracked_file_on_disk(conn, media_item_id, delete_roots or [])
+        on_disk = gone and _tracked_file_on_disk(
+            conn, media_item_id, delete_roots or [], intent_files(intent) or ()
+        )
         if gone and not on_disk and intent["target_kind"] == "engine":
-            _engine_forgets(conn, item, media_item_id)
+            _engine_forgets(conn, item, media_item_id, intent_files(intent))
         if on_disk and not confirmed:
             _fail_delete_intent(
                 conn, intent_id, media_item_id, _FILE_LEFT_DETAIL, _FILE_LEFT_DETAIL
@@ -347,9 +447,10 @@ def reconcile_pending_delete_intents(
 ) -> int:
     """Find unresolved delete intents and close each one.
 
-    An interrupted intent whose item the optional *verify_gone* cannot
-    confirm gone is closed as failed; the media row stays. One confirmed
-    before its cleanup failed is booked without asking again.
+    A delete cut short is finished: the files it recorded and had not removed go now
+    (``finish_delete``). One with no files recorded, whose item the optional
+    *verify_gone* cannot confirm gone, is closed as failed; the media row stays. One
+    confirmed before its cleanup failed is booked without asking again.
 
     With *started_before* (an ISO timestamp as ``now_utc().isoformat()``
     writes it) only intents started earlier are touched, so a run that
@@ -364,7 +465,7 @@ def reconcile_pending_delete_intents(
     Returns the number of intents resolved during this call.
     """
     sql = (
-        "SELECT id, media_item_id, target_kind, target_id, last_error, confirmed_at "
+        "SELECT id, media_item_id, target_kind, target_id, last_error, confirmed_at, files "
         "FROM delete_intents WHERE completed_at IS NULL"
     )
     params: tuple[str, ...] = ()
