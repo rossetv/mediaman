@@ -30,6 +30,7 @@ from typing import NamedTuple
 
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineUnavailable, QueueItem
+from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.eviction.config import EvictionConfig, read_eviction_config
 from mediaman.domain.eviction.copies import check_ahead, check_now, stale_misses
 from mediaman.domain.eviction.disks import (
@@ -75,6 +76,7 @@ from mediaman.domain.library.scanner.repository.scheduled_actions import (
     tracked_paths,
 )
 from mediaman.platform.storage.disk_reads import DiskReads
+from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.audit import log_audit
 from mediaman.shared.settings_reader import get_setting
 from mediaman.shared.time import now_iso, now_utc
@@ -129,8 +131,17 @@ class _Plan:
         return self.need + landing.bytes - free + (0 if self.landings else self.reserved)
 
     @property
+    def named(self) -> Landing | None:
+        """The download a notice of the plan names."""
+        return self.landings[0] if self.landings else None
+
+    @property
     def for_title(self) -> str | None:
-        return self.landings[0].title if self.landings else None
+        return self.named.title if self.named else None
+
+    @property
+    def for_key(self) -> str | None:
+        return self.named.key if self.named else None
 
     @property
     def detail(self) -> str:
@@ -260,6 +271,7 @@ def _set_notice(
     *,
     need: int | None = None,
     for_title: str | None = None,
+    for_key: str | None = None,
     reclaimable: int | None = None,
     held: str | None = None,
     free: int | None = None,
@@ -268,15 +280,15 @@ def _set_notice(
     if _notice(conn, disk_key) == (kind, detail):
         conn.execute(
             "UPDATE eviction_notices SET need_bytes = ?, reclaimable_bytes = ?, held = ?,"
-            " free_bytes = ? WHERE disk_key = ?",
-            (need, reclaimable, held, free, disk_key),
+            " free_bytes = ?, for_key = ? WHERE disk_key = ?",
+            (need, reclaimable, held, free, for_key, disk_key),
         )
     else:
         conn.execute(
             "INSERT OR REPLACE INTO eviction_notices (disk_key, kind, detail, need_bytes,"
-            " for_title, updated_at, reclaimable_bytes, held, free_bytes)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (disk_key, kind, detail, need, for_title, now_iso(), reclaimable, held, free),
+            " for_title, updated_at, reclaimable_bytes, held, free_bytes, for_key)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (disk_key, kind, detail, need, for_title, now_iso(), reclaimable, held, free, for_key),
         )
     conn.commit()
 
@@ -532,18 +544,23 @@ def _named(candidate: Candidate) -> str:
 
 
 def _held_json(
-    plan: _Plan, free: int, named: str | None, *, with_landings: bool = False
+    plan: _Plan, free: int, named: Landing | None, *, with_landings: bool = False
 ) -> str | None:
     """The downloads the disk leaves waiting or held by the limit, but the one its notice names;
     with *with_landings*, those room was to be made for too."""
     held = [
-        {"title": landing.title, "kind": kind, "need": plan.short_for(landing, free)}
+        {
+            "title": landing.title,
+            "key": landing.key,
+            "kind": kind,
+            "need": plan.short_for(landing, free),
+        }
         for kind, landings in (
             ("waiting", plan.landings + plan.waiting if with_landings else plan.waiting),
             ("limit", plan.held),
         )
         for landing in landings
-        if landing.title != named
+        if landing != named
     ]
     return json.dumps(held) if held else None
 
@@ -653,8 +670,9 @@ def _make_room(
             plan.detail,
             need=plan.need - free,
             for_title=plan.for_title,
+            for_key=plan.for_key,
             reclaimable=room.reclaimable(),
-            held=_held_json(plan, free, plan.for_title),
+            held=_held_json(plan, free, plan.named),
         )
         plays = run.plays(candidate)
         if plays is None:
@@ -755,8 +773,9 @@ def _make_room(
             plan.detail,
             need=need,
             for_title=plan.for_title,
+            for_key=plan.for_key,
             reclaimable=reclaimable,
-            held=_held_json(plan, free, plan.for_title),
+            held=_held_json(plan, free, plan.named),
         )
         _audit_change(
             conn,
@@ -785,8 +804,9 @@ def _make_room(
             detail,
             need=short,
             for_title=landing.title,
+            for_key=landing.key,
             reclaimable=reclaimable,
-            held=_held_json(plan, free, landing.title),
+            held=_held_json(plan, free, landing),
         )
         _audit_change(
             conn,
@@ -919,7 +939,7 @@ def _one_pass(
     _prune(conn, now)
     with conn:
         cleanup_expired_snoozes(conn, now.isoformat())
-    if cfg.mode == "off":
+    if cfg.mode == "off" or engine_mode() != "on" or library_still_in_arr(conn):
         _clear_notices_but_stopped(conn)
         return
     disks = library_disks(conn)

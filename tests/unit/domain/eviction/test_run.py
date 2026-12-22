@@ -1328,17 +1328,17 @@ def test_two_downloads_waiting_on_one_disk_are_both_in_its_notice(conn, disk, mo
     _incoming(
         monkeypatch,
         str(disk.root),
-        Landing("First Big", 100 * GB),
-        Landing("Second Big", 200 * GB),
+        Landing("Big", 100 * GB, key="movie:1"),
+        Landing("Big", 200 * GB, key="movie:2"),
     )
     _movie(conn, disk, "film", days_untouched=300)
 
     _pass(conn)
 
     notice = _notice(conn, str(disk.root))
-    assert notice["for_title"] == "First Big"
+    assert (notice["for_title"], notice["for_key"]) == ("Big", "movie:1")
     assert json.loads(notice["held"]) == [
-        {"title": "Second Big", "kind": "waiting", "need": 200 * GB}
+        {"title": "Big", "key": "movie:2", "kind": "waiting", "need": 200 * GB}
     ]
 
 
@@ -1518,8 +1518,8 @@ def test_an_unplugged_library_on_a_disk_with_another_library_loses_nothing_and_i
     (movies / "film.mkv").write_bytes(b"x")
     tv = media / "tv"
     tv.mkdir()
-    monkeypatch.undo()
-    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(media))
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [FakeEngine(now=NOW)])
     _incoming(monkeypatch)
     insert_settings(conn, plex_libraries='["1", "2"]', keep_free_gb="0", eviction_mode="on")
     conn.execute(
