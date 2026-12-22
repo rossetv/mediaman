@@ -58,6 +58,8 @@ _EXTRAS_FILE = re.compile(
 )
 
 
+# RAR, ZIP and 7z archives, whole or split.
+_ARCHIVE = re.compile(r"\.(?:rar|r\d{2}|zip|7z|\d{3})$", re.IGNORECASE)
 # A sample is told by its name too, since its runtime is not always known: a folder named
 # "sample" or "samples", or a file named "sample", or ending in "-sample" or ".sample".
 _SAMPLE_FOLDER = re.compile(r"(?:^|/)samples?/", re.IGNORECASE)
@@ -251,6 +253,17 @@ def video_files(root: Path) -> list[VideoFile]:
     return sorted(found, key=lambda f: f.relative)
 
 
+def archive_bytes(root: Path) -> int:
+    """The size of the archives of the job at *root*, told by name; *root* was walked by
+    video_files, so it is no larger than a job may be."""
+    return sum(
+        os.lstat(os.path.join(folder, name)).st_size
+        for folder, _below, files in os.walk(root)
+        for name in files
+        if _ARCHIVE.search(name)
+    )
+
+
 # === Selection ===
 
 
@@ -261,8 +274,11 @@ def _is_named_sample(file: VideoFile, files: Sequence[VideoFile]) -> bool:
     return bool(named) and any(other.size > file.size for other in files)
 
 
-def _is_extra(file: VideoFile) -> bool:
-    return bool(_EXTRAS_FOLDER.search(file.relative) or _EXTRAS_FILE.search(file.path.name))
+def _is_extra(file: VideoFile, files: Sequence[VideoFile]) -> bool:
+    """Named like an extra, with a larger video in the job, as for a sample: a film may be
+    called ``the-interview.mkv``."""
+    named = _EXTRAS_FOLDER.search(file.relative) or _EXTRAS_FILE.search(file.path.name)
+    return bool(named) and any(other.size > file.size for other in files)
 
 
 def _lookup(
@@ -417,7 +433,7 @@ def select_files(
         if _is_named_sample(file, files):
             skipped.append(Left(file, Reason.SAMPLE))
             continue
-        if _is_extra(file):
+        if _is_extra(file, files):
             skipped.append(Left(file, Reason.EXTRA))
             continue
         result = detect_sample(file.path, runtime_min, special=special, full_hd=full_hd, read=read)

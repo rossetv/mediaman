@@ -415,6 +415,19 @@ def test_a_sample_is_told_by_its_name_when_no_runtime_is_known(relative):
     assert _summary(selection)[2] == {relative: Reason.SAMPLE}
 
 
+@pytest.mark.parametrize(
+    "relative",
+    ["grp-the-interview.mkv", "grp-the.big-short.mkv", "movie-scene.mkv", "Other/movie.mkv"],
+)
+def test_a_film_named_like_an_extra_is_taken_unless_a_larger_video_is_beside_it(relative):
+    grab = GrabMatch(2, "movie", 9, "Example.Film.2020-GRP", "completed", movie_id=9)
+    alone = select_files([_file(relative, 9000), _file("b.mkv", 20)], grab, read=_reader({}))
+    assert _summary(alone)[0] == {relative: 9}
+    beside = select_files([_file(relative, 9000), _file("b.mkv", 9001)], grab, read=_reader({}))
+    assert _summary(beside)[0] == {"b.mkv": 9}
+    assert _summary(beside)[2] == {relative: Reason.EXTRA}
+
+
 @pytest.mark.parametrize("relative", ["The.Sampler.2020.mkv", "sampler/The.Sampler.2020.mkv"])
 def test_a_title_that_merely_holds_the_word_is_not_taken_for_a_sample(relative):
     grab = GrabMatch(2, "movie", 9, "The.Sampler.2020-GRP", "completed", movie_id=9)

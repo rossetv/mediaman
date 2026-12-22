@@ -65,6 +65,8 @@ class DownloadJob:
     #: Removing the job makes the client delete the folder it wrote the job into, files and
     #: all. History only.
     removal_deletes_files: bool = False
+    #: The client unpacked the job's archives. False too where it is not known. History only.
+    unpacked: bool = False
 
     @property
     def progress(self) -> float:

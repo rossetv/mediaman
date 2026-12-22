@@ -276,6 +276,7 @@ class NzbgetClient:
                     output_path=str(h.get("FinalDir") or h.get("DestDir") or "") or None,
                     message=message,
                     our_fault=our_fault,
+                    unpacked=h.get("UnpackStatus") == "SUCCESS",
                     # NZBGet's own rule for deleting DestDir with a history entry
                     # (HistoryCoordinator::HistoryDelete); any other entry goes alone.
                     removal_deletes_files=delete_status not in ("", "NONE")

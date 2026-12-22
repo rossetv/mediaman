@@ -59,6 +59,7 @@ from mediaman.domain.engine.importing.select import (
     Reason,
     UnsafeJobPath,
     VideoFile,
+    archive_bytes,
     find_grab,
     select_files,
     video_files,
@@ -100,6 +101,8 @@ NO_VIDEO = "the download holds no video to import"
 NOT_A_VIDEO = "the download holds no readable video"
 #: Why a grab is held when nothing says whether its files are good.
 UNREAD_RUNTIME = "no file's runtime could be read"
+#: Why a grab is held whose download is still packed.
+NOT_UNPACKED = "NZBGet did not unpack this download"
 
 _GRAB_QUALITY = (
     "quality_source",
@@ -360,7 +363,7 @@ class Importer:
         if grab.state != "importing":
             state.set_grab_state(conn, grab.grab_id, "importing", self._clock())
         try:
-            flagged = self._plan(conn, grab, local_path)
+            flagged = self._plan(conn, grab, local_path, unpacked=job.unpacked)
         except _Hold as hold:
             return self._held(conn, grab.grab_id, str(hold))
         except _Stop as stop:
@@ -507,8 +510,11 @@ class Importer:
 
     # --- planning -------------------------------------------------------------
 
-    def _plan(self, conn: sqlite3.Connection, grab: GrabMatch, local_path: str) -> tuple[Left, ...]:
-        """Write a step for each chosen file not planned yet; returns the flagged files."""
+    def _plan(
+        self, conn: sqlite3.Connection, grab: GrabMatch, local_path: str, *, unpacked: bool
+    ) -> tuple[Left, ...]:
+        """Write a step for each chosen file not planned yet; returns the flagged files.
+        *unpacked* says the client unpacked the download's archives."""
         live = [r for r in _steps(conn, grab.grab_id) if r["step"] != "failed"]
         planned = {r["source_path"] for r in live}
         try:
@@ -517,9 +523,9 @@ class Importer:
             if planned:
                 return ()
             raise _Hold(f"the download is not at {local_path}") from None
-        except (JobTooLarge, UnsafeJobPath) as exc:
+        except UnsafeJobPath as exc:
             raise _NothingToImport(str(exc), ()) from None
-        except OSError as exc:
+        except (JobTooLarge, OSError) as exc:
             raise _Hold(f"the download cannot be read: {exc}") from None
         selection = select_files(
             files, grab, runtime_min=self._runtime(conn, grab), read=self._read
@@ -546,6 +552,11 @@ class Importer:
             *selection.flagged,
             *(Left(c.file, Reason.UNKNOWN_RUNTIME) for c in doubtful),
         )
+        # A video beside larger archives is a sample or an extra of what is still in them.
+        if not (unpacked or planned) and archive_bytes(Path(local_path)) > sum(
+            c.file.size for c in chosen
+        ):
+            raise _Hold(NOT_UNPACKED)
         if not chosen:
             if planned:
                 left = (Reason.SAMPLE, Reason.EXTRA)

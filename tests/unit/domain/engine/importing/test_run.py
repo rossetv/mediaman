@@ -19,6 +19,7 @@ from mediaman.domain.engine.clients.base import (
     JobStatus,
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.importing import select
 from mediaman.domain.engine.importing.run import (
     NO_VIDEO,
     ROOT_MARKER,
@@ -68,10 +69,10 @@ def show(conn, lib):
     return series, eps
 
 
-def _job(tracking="trk-1"):
+def _job(tracking="trk-1", **kw):
     return DownloadJob(
         client_id="1", tracking_id=tracking, name="job", status=JobStatus.COMPLETED,
-        category="mm-tv", total_bytes=0, remaining_bytes=0, in_history=True,
+        category="mm-tv", total_bytes=0, remaining_bytes=0, in_history=True, **kw,
     )  # fmt: skip
 
 
@@ -389,6 +390,52 @@ def test_a_download_with_no_video_or_only_a_sample_fails_and_its_folder_may_go(
     assert result.result is Result.FAILED and result.folder_removable
     grab = state.get_grab(conn, gid)
     assert grab["state"] == "failed" and grab["last_error"] == NO_VIDEO
+
+
+@pytest.mark.parametrize("name", ["a.rar", "a.r00", "a.7z.001", "sub/a.ZIP"])
+@pytest.mark.parametrize("unpacked", [False, True])
+def test_archives_are_held_for_nzbget_to_unpack_and_fail_only_when_it_already_did(
+    conn, lib, show, name, unpacked
+):
+    _, job = lib
+    _, eps = show
+    _video(job / name)
+    _video(job / "sample.mkv")
+    gid = _grab(conn, [eps[0]])
+    result = _importer(conn, read=lambda _p: 30.0, runtime_min=45).import_job(
+        _job(unpacked=unpacked), str(job)
+    )
+    assert result.result is (Result.FAILED if unpacked else Result.HELD)
+    assert result.folder_removable is unpacked
+    blocked = conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0]
+    assert blocked == (1 if unpacked else 0)
+    if not unpacked:
+        assert state.get_grab(conn, gid)["last_error"] == "NZBGet did not unpack this download"
+
+
+@pytest.mark.parametrize(("archive", "result"), [(500, Result.HELD), (5, Result.IMPORTED)])
+def test_a_video_beside_larger_archives_still_packed_is_not_taken_for_the_episode(
+    conn, lib, show, archive, result
+):
+    _, job = lib
+    _, eps = show
+    _video(job / "sample.mkv", b"x" * 50)
+    _video(job / "a.rar", b"x" * archive)
+    _grab(conn, [eps[0]])
+    assert _importer(conn).import_job(_job(), str(job)).result is result
+
+
+def test_a_download_too_large_to_read_is_held_with_its_files(conn, lib, show, monkeypatch):
+    _, job = lib
+    _, eps = show
+    monkeypatch.setattr(select, "MAX_ENTRIES", 1)
+    for name in ("a.mkv", "b.mkv"):
+        _video(job / name)
+    gid = _grab(conn, [eps[0]])
+    result = _importer(conn).import_job(_job(), str(job))
+    assert result.result is Result.HELD and not result.folder_removable
+    assert state.get_grab(conn, gid)["our_fault"] == 1
+    assert conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0] == 0
 
 
 def test_a_download_with_nothing_to_import_blocklists_counts_and_asks_for_the_next(conn, lib, show):
