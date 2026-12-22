@@ -1,0 +1,104 @@
+"""Setup's NZBGet and indexer parts (static/js/setup/), driven with made-up answers."""
+
+from __future__ import annotations
+
+import json
+from functools import cache
+from pathlib import Path
+
+from tests.helpers.node_batch import run_node
+
+HARNESS = Path(__file__).parent / "js" / "setup_downloads_harness.js"
+LOOK = ["/api/downloads/movie-501/look", {}]
+
+
+@cache
+def _out():
+    result = run_node(HARNESS)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_each_of_nzbgets_checks_that_fails_says_what_puts_it_right():
+    out = _out()["fourChecks"]
+    assert (out["stage"], out["checks"]) == ("result", ["ok", "bad", "bad", "bad"])
+    news, history, categories = out["fixes"]
+    assert "text of nzbget_no_news" in news
+    assert "KeepHistory" in history
+    assert "text of category_missing" in categories
+
+
+def test_categories_are_added_for_the_person_only_where_the_server_says_it_can():
+    out = _out()["fourChecks"]
+    assert "Set it up for me" in out["acts"]
+    assert "Set it up for me" not in out["cannotActs"]
+    assert out["cannotCopies"] == ["mm-tv", "/media/telly/.mediaman-incoming/mm-tv"]
+
+
+def test_adding_the_categories_checks_again_and_sets_a_waiting_first_title_off():
+    out = _out()["setItUp"]
+    assert out["posts"] == [
+        ["/api/engine/downloading/categories", {"kinds": ["tv"]}],
+        ["/api/engine/downloading/check", {"what": "nzbget"}],
+        LOOK,
+    ]
+    assert out["notes"] == ["NZBGet is connected"]
+
+
+def test_a_refused_login_leaves_the_rest_unchecked_and_is_put_right_at_the_password():
+    out = _out()["refusedLogin"]
+    assert out["checks"] == ["bad", "wait", "wait", "wait"]
+    assert out["acts"][0] == "Change the login"
+    assert out["under"] == "title of nzbget_login. text of nzbget_login"
+    assert out["secret"] == ""
+
+
+def test_a_login_the_server_saved_but_nzbget_refused_is_typed_again_and_changed_not_added():
+    out = _out()["saveThatFails"]
+    assert out["prefilled"] == ["http://192.168.1.20:6789", "nzbget"]
+    assert out["bare"] == {"asked": 0, "under": "Enter the password."}
+    assert out["stage"] == "ask"
+    assert (out["secret"], out["url"]) == ("", "http://192.168.1.20:6789")
+    assert out["under"] == "NZBGet refuses the login."
+    assert [(a["password"], a.get("client")) for a in out["asked"]] == [("made-up", None), ("", 7)]
+
+
+def test_nzbgets_name_for_a_folder_is_saved_and_said_again_where_it_is_still_not_seen():
+    out = _out()["otherNames"]
+    assert out["bare"] == "Type the whole path, starting with a slash."
+    assert out["posts"][0] == [
+        "/api/engine/path-mappings",
+        {"client_id": 1, "remote_prefix": "/data/films", "local_prefix": "/media/films"},
+    ]
+    assert out["under"] == "Still not that folder."
+    assert out["notes"] == []
+
+
+def test_an_indexers_address_pasted_with_its_key_goes_into_both_fields():
+    out = _out()["pasted"]
+    assert out["fields"] == ["https://indexer.example", "abc123"]
+    assert out["asked"] == [
+        {"address": "https://indexer.example", "key": "abc123", "path": "/newznab"}
+    ]
+    assert out["notes"] == ["Example works"]
+    # A key the server has taken does not stay on the page.
+    assert out["taken"] == ""
+    assert out["posts"] == [LOOK]
+
+
+def test_an_indexer_saved_with_a_refused_key_keeps_its_address_and_not_the_key():
+    out = _out()["refusedKey"]
+    assert (out["stage"], out["address"], out["key"]) == ("fix", "https://indexer.example", "")
+    assert out["under"] == "It refuses your key."
+    assert (out["reopened"], out["reopenedUnder"]) == (
+        "fix",
+        "title of indexer_key. text of indexer_key",
+    )
+    assert out["posts"] == []
+
+
+def test_an_indexer_is_removed_only_on_a_yes():
+    out = _out()["removal"]
+    assert out["kept"] == 0
+    assert out["deleted"] == [["/api/engine/indexers/3"]]
+    assert (out["left"], out["toasts"]) == (1, ["Example removed"])
