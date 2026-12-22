@@ -215,7 +215,7 @@
     });
     var others = el('button', 'btn btn--sm btn--ghost tl-rest', null, { type: 'button' });
     others.addEventListener('click', function () {
-      var list = askable(all()).filter(out);
+      var list = askable(all()).filter(ofMany);
       var d = page().data();
       var now = page().now();
       // A show of which nothing is here or asked for, and not followed yet, is asked for whole.
@@ -231,14 +231,14 @@
   }
 
   function number(s) { return s.number; }
-  function out(s) { return s.now.status !== 'not_out'; }
+  /* Whether a press for many seasons asks for *s* too: one an admin deleted comes back by its own. */
+  function ofMany(s) { return s.now.status !== 'not_out' && s.now.refusal !== 'removed'; }
   function askable(list) { return list.filter(function (s) { return s.number && s.now && s.now.askable; }); }
 
   /* Whether asking works at all just now, as the title's button has it. */
   function takes() {
     var d = page().data();
-    var outage = page().now() && page().now().outage;
-    return !!(d.download || d.seasons_request) && outage !== 'off' && outage !== 'starting' && outage !== 'engine' && outage !== 'unavailable';
+    return !!(d.download || d.seasons_request) && MM.title.words.takes(page().now() || {});
   }
 
   function nothing(list) { return !list.some(function (s) { return here(s) || (s.now && s.now.part); }); }
@@ -246,7 +246,7 @@
   /* What "Get all" and "Get the other" ask for, every season out that can be asked for; none
      where neither is offered. */
   function others(list) {
-    var can = askable(list).filter(out);
+    var can = askable(list).filter(ofMany);
     // With a few seasons and none of them here, the title's own button gets the whole show.
     return takes() && can.length > 1 && !(nothing(list) && can.length <= 5) ? can : [];
   }
@@ -254,7 +254,8 @@
   function rest(button, list) {
     var can = others(list);
     button.hidden = !can.length;
-    text(button, (nothing(list) ? 'Get all ' : 'Get the other ') + can.length);
+    var all = nothing(list) && !list.some(function (s) { return s.now && s.now.refusal === 'removed'; });
+    text(button, (all ? 'Get all ' : 'Get the other ') + can.length);
     attr(button, 'aria-disabled', sending.rest ? 'true' : null);
   }
 
@@ -392,7 +393,7 @@
       if (act !== 'downloads') button.addEventListener('click', function () { pressed(s.number, act, button); });
       row.insertBefore(button, row.querySelector('.sl__chev'));
     }
-    var busy = !!sending[s.number] || (!!sending.rest && act === 'get' && out(s));
+    var busy = !!sending[s.number] || (!!sending.rest && act === 'get' && ofMany(s));
     text(button.querySelector('span'), offer.text);
     attr(button, 'aria-label', offer.text + ' ' + s.name);
     attr(button, 'aria-busy', busy ? 'true' : null);

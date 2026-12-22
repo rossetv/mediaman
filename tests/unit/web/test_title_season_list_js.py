@@ -68,6 +68,13 @@ def test_only_a_whole_show_nobody_follows_yet_is_asked_for_without_season_number
     assert out["times"] == 1
 
 
+def test_a_press_for_many_seasons_leaves_out_what_an_admin_deleted():
+    assert _run("allButDeleted") == {
+        "some": {"words": "Get the other 2", "sent": [1, 15]},
+        "none": {"words": "Get the other 59", "first": 1, "last": 59},
+    }
+
+
 def test_a_press_that_takes_its_button_away_leaves_the_focus_in_the_list():
     out = _run("keepFocus")
     assert out["accepted"][0] == "sl-1"

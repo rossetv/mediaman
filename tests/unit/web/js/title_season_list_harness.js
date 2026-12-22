@@ -393,6 +393,28 @@ const scenarios = {
     };
   },
 
+  /* The same press where an admin deleted one of the seasons: of some here, then of none. */
+  async allButDeleted() {
+    const told = (t) => {
+      const rest = t.host.querySelector('.tl-rest');
+      const words = rest.textContent;
+      t.click(rest);
+      return { words, sent: t.calls.ask[0].numbers };
+    };
+    const some = setUp('ttl_mixed');
+    some.state.now.seasons.push({ ...some.season(15), number: 16, refusal: 'removed' });
+    some.state.d.more_seasons.push({ ...some.state.d.more_seasons[0], number: 16, name: 'Season 16' });
+    some.draw();
+    const none = setUp('ttl_many');
+    none.state.d.in_library = false;
+    none.state.d.seasons.forEach((s) => { s.key = null; });
+    none.state.now.seasons.forEach((s) => Object.assign(s, { status: 'not_asked', asked: false, askable: true, have: 0, part: null }));
+    none.season(60).refusal = 'removed';
+    none.draw();
+    const nobody = told(none);
+    return { some: told(some), none: { words: nobody.words, first: nobody.sent[0], last: nobody.sent[nobody.sent.length - 1] } };
+  },
+
   /* An opened season: held and missing episodes in order, and a viewer is given no switch. */
   async episodes() {
     const t = setUp('ttl_mixed');

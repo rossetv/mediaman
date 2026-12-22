@@ -629,8 +629,8 @@
   }
 
   function seasonsAsked(s) {
-    var d = s.data, outage = s.now.outage;
-    return d.kind === 'show' && (d.download || d.seasons_request) && outage !== 'off' ? askable(seasonsOf(s)) : [];
+    var d = s.data;
+    return d.kind === 'show' && (d.download || d.seasons_request) && W.takes(s.now) ? askable(seasonsOf(s)) : [];
   }
 
   /* The buttons after the first, each there only while it can be pressed. */
@@ -652,7 +652,7 @@
     }
     if (s.playGo && s.playGo.resume) extra('over', 'Start over', function () { play(s, s.playGo.key, 0); });
     var can = stand.mode === 'play' ? seasonsAsked(s) : [];
-    if (can.length) extra('more', can.length === 1 ? 'Get ' + can[0].name : 'Get more seasons', function () { askMore(s); }, 'i-download');
+    if (can.length) extra('more', can.length === 1 ? 'Get ' + can[0].name + (deleted(can[0]) ? ' back' : '') : 'Get more seasons', function () { askMore(s); }, 'i-download');
     if (stand.mode !== 'play' && s.main.mode !== 'retry' && d.in_library && d.plex_error === 'unreachable') {
       extra('again', 'Try again', function () { retry(s); });
     }
@@ -1015,7 +1015,7 @@
     if (n.status === 'not_out' && n.asked) said += ' ' + ONCE_OUT;
     var at = TV.focus.current();
     if (at && at === tileOf(s, season.number) && byNumber(seasonsAsked(s), season.number)) {
-      said += ' Press OK to ' + (n.evicted || n.refusal === 'removed' ? 'get it back' : n.status === 'not_out' ? 'get it when it’s out' : 'get it') + '.';
+      said += ' Press OK to ' + (n.evicted || deleted(season) ? 'get it back' : n.status === 'not_out' ? 'get it when it’s out' : 'get it') + '.';
     }
     return said;
   }
@@ -1232,24 +1232,28 @@
     });
   }
 
+  /* A season an admin deleted, which only a press that says so brings back. */
+  function deleted(season) { return season.now.refusal === 'removed'; }
+
   /* One season, asked first. */
   function askFor(s, season) {
-    var n = season.now, count = countOf(season);
+    var n = season.now, count = countOf(season), back = n.evicted || deleted(season);
     TV.dialog({
-      title: 'Get ' + season.name + (n.evicted ? ' back?' : '?'),
-      text: s.now.setup || (n.status === 'not_out' ? ONCE_OUT : (count ? episodesSaid(count) + '. ' : '') + SHOWS_UP),
-      buttons: [{ label: n.evicted ? 'Get it back' : 'Get it', go: function () { request(s, [season.number]); } }, { label: 'Not now' }],
+      title: 'Get ' + season.name + (back ? ' back?' : '?'),
+      text: s.now.setup || (deleted(season) ? 'Deleted by an admin. ' : '') + (n.status === 'not_out' ? ONCE_OUT : (count ? episodesSaid(count) + '. ' : '') + SHOWS_UP),
+      buttons: [{ label: back ? 'Get it back' : 'Get it', go: function () { request(s, [season.number]); } }, { label: 'Not now' }],
     });
   }
 
   /* A panel of the seasons that may be asked for, ticked and its button in focus, so that OK
-     twice asks. A long show is ticked at its first season alone. */
+     twice asks. A long show is ticked at its first season alone, and none that an admin deleted is. */
   function askMore(s) {
     var can = seasonsAsked(s);
     if (!can.length) return;
     if (can.length === 1) { askFor(s, can[0]); return; }
-    var out = can.filter(function (season) { return season.now.status !== 'not_out'; });
-    var chosen = (out.length > 5 ? [out[0]] : can).map(function (season) { return season.number; });
+    var kept = can.filter(function (season) { return !deleted(season); });
+    var out = kept.filter(function (season) { return season.now.status !== 'not_out'; });
+    var chosen = (out.length > 5 ? [out[0]] : kept).map(function (season) { return season.number; });
     var dim = node('div', 'tvx-dim');
     var box = dim.appendChild(node('div', 'tvt-pn'));
     box.setAttribute('role', 'dialog');
@@ -1293,7 +1297,7 @@
       row.setAttribute('aria-checked', chosen.indexOf(season.number) >= 0 ? 'true' : 'false');
       row.appendChild(node('i', '', '✓'));
       row.appendChild(node('span', '', season.name));
-      row.appendChild(node('small', '', season.now.status === 'not_out' ? W.season(season.now, !!s.data.admin, s.now).text
+      row.appendChild(node('small', '', season.now.status === 'not_out' || deleted(season) ? W.season(season.now, !!s.data.admin, s.now).text
         : countOf(season) ? episodesSaid(countOf(season)) : ''));
       row.mmNumber = season.number;
       row.onclick = TV.safe(toggle);
@@ -1307,7 +1311,7 @@
       TV.close(function () { request(s, numbers); });
     });
     count();
-    TV.layer(dim, { focus: can.length });
+    TV.layer(dim, { focus: chosen.length ? can.length : 0 });
   }
 
   /* 'Season 3', 'Seasons 2 and 3', 'Seasons 1, 2 and 3'. */
@@ -1420,7 +1424,7 @@
   // Back from standby, the screen on top is read at once.
   document.addEventListener('visibilitychange', TV.safe(function () {
     var s = top();
-    if (s && !document.hidden && pace(s) !== null) readNow(s);
+    if (s && !document.hidden) readNow(s);
   }), false);
 
   /* As a film ends, the title beneath shows where it got to. */

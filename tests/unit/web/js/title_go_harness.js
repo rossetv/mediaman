@@ -153,6 +153,16 @@ const SCENARIOS = {
     await w.answer(TITLES.ttl_stuck.now);
     return { hidden, shown, afterStop: { next: w.next(), changed: w.seen.changed.length } };
   },
+  /* A page with nothing to read for by itself, shown again. */
+  async shownAgain() {
+    const read = (now) => {
+      const w = watching(now);
+      const alone = w.next();
+      w.document.listeners.visibilitychange.forEach((fn) => fn());
+      return [alone, w.reads.length];
+    };
+    return { idle: read(TITLES.ttl_none.now), off: read({ ...TITLES.ttl_none.now, outage: 'off' }) };
+  },
   async unreached() {
     const w = watching(TITLES.ttl_coming.now);
     const lost = [];

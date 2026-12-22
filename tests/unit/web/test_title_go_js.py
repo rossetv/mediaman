@@ -56,6 +56,10 @@ def test_a_hidden_tab_and_a_closed_title_are_not_read() -> None:
     }
 
 
+def test_a_page_shown_again_is_read_though_nothing_of_it_was_on_its_way() -> None:
+    assert _run("shownAgain") == {"idle": [None, 1], "off": [None, 1]}
+
+
 def test_the_page_is_told_it_is_out_of_date_only_after_a_minute_unreached() -> None:
     assert _run("unreached") == {"first": False, "after": True, "told": 2, "back": False}
 

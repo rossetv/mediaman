@@ -230,6 +230,62 @@ def test_a_season_an_admin_deleted_is_told_so_and_an_admin_may_get_it_back() -> 
     assert (theirs["text"], theirs["press"]) == ("Deleted by an admin", None)
 
 
+def _deleted(now: dict, *numbers: int) -> dict:
+    """*now* of a show followed, with none of it here and *numbers* of it deleted by an admin."""
+    seasons = [
+        {**now["seasons"][0], "number": n, "refusal": "removed" if n in numbers else None}
+        for n in (1, 2, 3)
+    ]
+    return {**now, "tracked": True, "seasons": seasons}
+
+
+def test_the_button_of_a_show_leaves_out_what_an_admin_deleted_unless_nothing_else_is_left() -> (
+    None
+):
+    d, now = _title("ttl_none_show")
+    some, one, whole = _ask(
+        ["stand", d, _deleted(now, 2), True],
+        ["stand", d, _deleted(now, 2, 3), True],
+        ["stand", d, _deleted(now, 1, 2, 3), True],
+    )
+    assert (some["text"], some["seasons"]) == ("Get 2 seasons", [1, 3])
+    assert (one["text"], one["seasons"]) == ("Get Season 1", [1])
+    assert (whole["text"], whole["seasons"]) == ("Get it back", [1, 2, 3])
+    (line,) = _ask(["line", d, _deleted(now, 2), True])
+    assert line["text"].startswith("2 seasons now")
+
+
+@pytest.mark.parametrize("refusal", [None, "removed"])
+def test_a_show_partly_here_offers_a_season_only_while_asking_works(refusal: str | None) -> None:
+    d, now = _title("ttl_here_show")
+    here = {**now["seasons"][0], "airs": None}
+    now["seasons"] = [here, {
+        **here, "number": 9, "status": "not_asked", "asked": False, "askable": True,
+        "refusal": refusal, "have": 0, "part": None, "evicted": None,
+    }]  # fmt: skip
+    outages = [None, "paused", "off", "starting", "engine", "unavailable"]
+    lines = _ask(*(["line", d, {**now, "outage": o}, True] for o in outages))
+    assert [bool(line["link"]) for line in lines] == [True, True, False, False, False, False]
+    assert len({line["text"] for line in lines}) == 1
+
+
+def test_a_season_that_only_waits_for_plex_says_that_a_mail_will_come() -> None:
+    d, now = _title("ttl_none_show", mail="on", mailed=True)
+    came = {**now["seasons"][0], "number": 1, "status": "held", "asked": True, "askable": False}
+    now["seasons"] = [came, {**now["seasons"][0], "number": 2}]
+    item = {
+        **TITLES["ttl_coming_show"]["now"]["item"], "state": "almost_ready", "arriving": True,
+        "season": 1,
+    }  # fmt: skip
+    mine, theirs = _ask(
+        ["line", d, {**now, "item": {**item, "mine": True}}, False],
+        ["line", d, {**now, "item": {**item, "mine": False}, "mailed": False}, False],
+    )
+    assert "You’ll get an email" in mine["text"] and mine["link"] is None
+    assert theirs["link"]["text"] == "Email me when it’s ready"
+    assert theirs["link"]["seasons"] == [1]
+
+
 def test_a_title_that_cannot_be_asked_for_now_says_why() -> None:
     assert "switched off" in _line("ttl_off")
     assert _line("ttl_off", admin=False) == "This isn’t in the library yet."

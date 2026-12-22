@@ -100,7 +100,7 @@
 
     function shown() {
       if (document.hidden) clearTimeout(timer);
-      else if (pace() !== null) read();
+      else read();
     }
 
     document.addEventListener('visibilitychange', shown);

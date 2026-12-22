@@ -135,6 +135,9 @@
     return shown(isStuck(x) ? 'stuck' : 'way', p.text, icon, { pct: p.pct, live: p.live });
   }
 
+  /* Whether asking works at all just now. */
+  W.takes = function (now) { return !/^(off|starting|engine|unavailable)$/.test(now.outage || ''); };
+
   /* What the button would ask for: {text, seasons}, {wait} for what is only to be waited
    * for, or null. */
   function toGet(d, now) {
@@ -144,19 +147,27 @@
     }
     var can = [];
     var out = [];
+    var deleted = [];
     var soon = null;
     for (var i = 0; i < now.seasons.length; i++) {
       var s = now.seasons[i];
-      if (s.number && s.askable) {
+      if (s.number && s.askable && s.refusal === 'removed') {
+        deleted.push(s.number);
+      } else if (s.number && s.askable) {
         can.push(s.number);
         if (s.status !== 'not_out') out.push(s.number);
       } else if (s.status === 'not_out' && s.asked && !soon) {
         soon = s;
       }
     }
+    // What an admin deleted is brought back by a press that says so, never among others.
+    if (!can.length && deleted.length) {
+      return { text: deleted.length === 1 ? 'Get ' + nameOf(d, deleted[0]) + ' back' : 'Get it back', seasons: deleted };
+    }
     if (!can.length) return soon ? { wait: soon.airs ? 'Out ' + day(soon.airs, true) : 'Not out yet' } : null;
     var one = can.length === 1 ? can[0] : out.length > 5 ? out[0] : null;
     if (one !== null) return { text: 'Get ' + nameOf(d, one), seasons: [one] };
+    if (deleted.length) return { text: 'Get ' + plural(can.length, 'season'), seasons: can };
     // A show not followed yet is asked for whole, so that later seasons come too.
     return { text: 'Get the whole show', seasons: now.tracked ? can : null };
   }
@@ -302,11 +313,14 @@
       var s = seasons[i];
       if (s.part && isStuck(s.part) && !stuck) stuck = s;
       if (s.status === 'held' || s.status === 'partly_held') have = true;
-      if (s.number && s.askable) can.push(s);
-      if (s.number && s.askable && s.status === 'not_asked' && !s.evicted) {
+      if (s.number && s.askable) {
         // An admin alone may bring back what one deleted.
-        if (s.refusal === 'removed') removed = removed || s;
-        else fresh = fresh || s;
+        if (s.refusal === 'removed') {
+          removed = removed || s;
+        } else {
+          can.push(s);
+          if (s.status === 'not_asked' && !s.evicted) fresh = fresh || s;
+        }
       }
       if (s.status === 'not_out' && !soon) soon = s;
     }
@@ -331,11 +345,14 @@
       return say(name + ' is on its way' + far + '.');
     }
     if (now.copy) return copyLine(d, now.copy, now, admin);
+    // In place, and only for Plex to list.
+    if (!playing && now.item && now.item.arriving) return withMail('', mailOf(now, true, now.item.mine));
+    function get(text, s) { return W.takes(now) ? { act: 'get', text: text, seasons: [s.number] } : null; }
     if (have && fresh) {
-      return say(nameOf(d, fresh.number) + ' is out, but not here yet.', { link: { act: 'get', text: 'Get it', seasons: [fresh.number] } });
+      return say(nameOf(d, fresh.number) + ' is out, but not here yet.', { link: get('Get it', fresh) });
     }
     if (have && removed && admin) {
-      return say(nameOf(d, removed.number) + ' was deleted by an admin.', { link: { act: 'get', text: 'Get it back', seasons: [removed.number] } });
+      return say(nameOf(d, removed.number) + ' was deleted by an admin.', { link: get('Get it back', removed) });
     }
     if (!have && can.length > 1) {
       var out = can.filter(function (s) { return s.status !== 'not_out'; }).length;
@@ -476,7 +493,7 @@
     var count = checks ? (s.all || 0) + checks : s.all || s.out || listed.episode_count;
     var episodes = count ? plural(count, 'episode') : '';
     var lead = episodes ? episodes + ' · ' : '';
-    function get(text) { return s.askable && now.outage !== 'off' ? { act: 'get', text: text } : null; }
+    function get(text) { return s.askable && W.takes(now) ? { act: 'get', text: text } : null; }
 
     if (checks && !s.part && !s.have && /^(held|partly_held|asked)$/.test(s.status)) return row('wait', episodes);
     if (checks && s.status === 'held') return row('part', s.have + ' of ' + count + ' here', { pct: s.have / count * 100 });

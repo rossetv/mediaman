@@ -242,6 +242,21 @@ def test_a_deleted_season_says_so_to_an_admin_and_offers_to_bring_it_back() -> N
     assert "Press OK to get it back." in said
 
 
+def test_a_deleted_season_is_unticked_among_the_seasons_to_get_and_says_why() -> None:
+    out = _run("deletedInPanel")
+    assert out["panel"]["notes"][0] == "Deleted by an admin"
+    assert (out["panel"]["ticked"], out["panel"]["button"]) == (2, "Get 2 seasons")
+    assert out["sent"][0]["search_seasons"] == [2, 3]
+    assert out["button"] == "Get Season 1 back"
+    assert out["dialog"]["title"] == "Get Season 1 back?"
+    assert out["dialog"]["text"].startswith("Deleted by an admin.")
+    assert out["errors"] == []
+
+
+def test_a_title_with_nothing_on_its_way_is_read_as_the_tv_comes_back_from_standby() -> None:
+    assert _run("standby") == [0, 1]
+
+
 def test_an_episode_is_played_from_where_the_server_says_it_was_left() -> None:
     assert _run("keptEpisode") == {"plays": [900, 900], "errors": []}
 

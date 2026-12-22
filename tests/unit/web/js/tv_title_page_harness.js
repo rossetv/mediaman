@@ -84,6 +84,7 @@ async function titled(f, { old = false } = {}) {
     return box && {
       title: box.children[0].textContent,
       rows: box.querySelectorAll('.tvt-k').map((k) => k.querySelector('span').textContent),
+      notes: box.querySelectorAll('.tvt-k').map((k) => k.querySelector('small').textContent),
       ticked: box.querySelectorAll('.tvt-k').filter((k) => k.getAttribute('aria-checked') === 'true').length,
       button: box.querySelector('.tvx-btn').textContent,
     };
@@ -218,6 +219,37 @@ const SCENARIOS = {
     t.win.TV.focus.to(t.all('.tvt-tile').filter((n) => n.querySelector('b').textContent === 'Season 1')[0]);
     await t.step(600);
     return t.all('.tvt-none').filter((n) => !n.hasAttribute('hidden')).map((n) => n.textContent)[0] || '';
+  },
+  // The panel of a show of three seasons, of which an admin deleted the first; then of a show with
+  // that one alone to get.
+  async deletedInPanel() {
+    const f = showOf(3);
+    f.now.tracked = true;
+    f.now.seasons[0].refusal = 'removed';
+    const t = await titled(f);
+    t.answers['app/request'] = { ok: true, outcome: 'queued' };
+    await t.press(OK, 400);
+    const out = { panel: t.panel() };
+    await t.press(OK, 100);
+    out.sent = t.sentTo('app/request');
+    const one = showOf(1);
+    one.now.tracked = true;
+    one.now.seasons[0].refusal = 'removed';
+    const u = await titled(one);
+    out.button = u.button().textContent;
+    await u.press(OK, 400);
+    out.dialog = u.dialog();
+    out.errors = t.errors.concat(u.errors);
+    return out;
+  },
+  // A title with nothing on its way, back from standby.
+  async standby() {
+    const t = await titled(fixture('ttl_none'));
+    const before = t.reads();
+    t.hide(true);
+    t.hide(false);
+    await t.step(100);
+    return [before, t.reads()];
   },
   // OK on the tile of a season that is not here.
   async tileOk() {

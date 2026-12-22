@@ -176,7 +176,12 @@ def build(
         _last_look(conn, title, item, seasons)
     email = get_user_email(conn, username)
     # A season asked for by itself has a notice of its own.
-    asked_seasons = (s["number"] for s in seasons if s["part"])
+    asked_seasons = {s["number"] for s in seasons if s["part"]}
+    if item is not None and item.get("arriving"):
+        # In place, a season waits only for Plex: its mail is still to come.
+        asked_seasons |= {
+            e.season for row in found.rows if row.item["key"] == title.key for e in row.arrived
+        }
     outage = titles.told_outage(found.outage, admin=admin)
     evicted = airs = None
     if title.kind == "movie" and library_ref is None:

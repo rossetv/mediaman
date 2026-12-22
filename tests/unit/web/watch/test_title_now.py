@@ -687,6 +687,22 @@ def test_mail_says_the_persons_choice_and_whether_a_notice_waits(
     assert (_film(client)["mail"], _film(client)["mailed"]) == ("none", False)
 
 
+@pytest.mark.parametrize("season", [1, 2])
+def test_the_mail_of_a_season_that_only_waits_for_plex_is_said_to_come(
+    client, fake, conn, monkeypatch, season
+):
+    monkeypatch.setattr(catalog_api, "load_mailer", lambda *_a: object())
+    conn.execute("UPDATE admin_users SET email = 'mia@example.com' WHERE username = 'mia'")
+    fake.add_title(SHOW, frozenset({1}))
+    fake.finish(_grab(fake, SHOW, "s1", *[(1, n) for n in (1, 2, 3, 4)]))
+    insert_download_notification(
+        conn, title="Harbour Lights", tmdb_id=601, username="mia", email="mia@example.com",
+        season_number=season, media_type="tv", service="sonarr", notified=0,
+    )  # fmt: skip
+
+    assert _now(client, "tmdb-tv-601", "mia")["mailed"] is (season == 1)
+
+
 def test_a_ref_that_is_not_there_is_404_and_a_person_who_asks_too_often_is_429(
     client, fake, monkeypatch
 ):
