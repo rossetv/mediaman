@@ -1528,7 +1528,8 @@ def test_a_leftover_download_with_files_for_a_person_is_kept(conn, lib, client, 
     client.finished = [_done(tracking="trk-imported")]
     w = make()
     w.poll()
-    _imported(imports, flagged=(Left(None, Reason.EXTRA),))
+    left = VideoFile(folder / "other.mkv", "other.mkv", 5)
+    _imported(imports, flagged=(Left(left, Reason.EXTRA),))
     w.poll()
     assert folder.exists() and client.removed == []
 
@@ -2023,3 +2024,27 @@ def test_a_download_held_for_room_the_client_lists_otherwise_does_not_wait_in_si
     assert grab["state"] == says
     assert says != "held" or grab["last_error"] == "par FAILURE"
     assert imports.calls == []
+
+
+def test_past_imports_the_client_forgot_go_only_without_videos_and_one_line_tells_the_rest(
+    conn, lib, client, caplog
+):
+    empty = _movie_job_folder(lib, "trk-empty", "notes.nfo")
+    cuts = [_movie_job_folder(lib, name) for name in ("trk-a", "trk-b")]
+    cancelled = _movie_job_folder(lib, "trk-off", "notes.nfo")
+    for tmdb, name in enumerate(("trk-empty", "trk-a", "trk-b"), start=11):
+        _ended_grab(conn, name, tmdb, "completed", "importing", "imported")
+    _ended_grab(conn, "trk-off", 20, "completed", "cancelled")
+    importer = Importer(lambda: conn, clock=lambda: NOW, read=lambda _p: 3000.0)
+
+    def hand_over(job, local_path):
+        done: Future[ImportResult] = Future()
+        done.set_result(importer.import_job(job, local_path))
+        return done
+
+    mapper = PathMapper([("/downloads", str(lib[0]))])
+    Watcher(lambda: conn, lambda: client, mapper, hand_over, clock=lambda: START).poll()
+    assert not empty.exists() and cancelled.exists()
+    assert all((folder / "film.mkv").exists() for folder in cuts)
+    told = [r.getMessage() for r in caplog.records if "past imports" in r.getMessage()]
+    assert len(told) == 1 and told[0].endswith("2, holding 10 B")

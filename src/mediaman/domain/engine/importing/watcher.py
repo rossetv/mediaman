@@ -92,6 +92,7 @@ from mediaman.domain.engine.importing.select import (
 from mediaman.domain.engine.importing.transfer import ROOM_MARGIN, Failure
 from mediaman.domain.engine.library import store
 from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
+from mediaman.shared.format import format_bytes
 from mediaman.shared.time import parse_iso_utc
 
 logger = logging.getLogger(__name__)
@@ -187,6 +188,10 @@ class Watcher:
         self._failed: dict[str, tuple[int, float]] = {}
         # The free space of a grab's folder when it was last tried again for want of room.
         self._tried_at_free: dict[int, int] = {}
+        # The past imports whose folders the first round handed over, until each is judged,
+        # and the bytes of video in each folder the library does not cover.
+        self._judging: set[str] = set()
+        self._uncovered: dict[str, int] = {}
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
@@ -217,12 +222,11 @@ class Watcher:
                     self._clean_up_failed(conn, read)
                     categories = self._categories_listed()
                     self._hold_unplaced(conn, read, categories)
-                    for job in (
-                        restart.uncleaned(conn, read)
-                        + _held_to_retry(conn, read)
-                        + self._unlisted_imports(conn, read, categories)
-                    ):
+                    past = restart.uncleaned(conn, read)
+                    past += self._unlisted_imports(conn, read, categories)
+                    for job in past + _held_to_retry(conn, read):
                         self._hand_over_again(job)
+                    self._judging = {j.tracking_id for j in past if j.tracking_id in self._pending}
                 self._sweep(conn, stray, queue, read)
                 history = read or {}
                 for grab in grabs:
@@ -974,9 +978,11 @@ class Watcher:
                 continue
             del self._pending[tracking]
             if future.cancelled():
+                self._judged(tracking, job)
                 continue
             error = future.exception()
             if error is not None:
+                self._judged(tracking, job)
                 count = self._failed.get(tracking, (0, 0.0))[0] + 1
                 wait = min(RETRY_SECONDS * 2 ** (count - 1), MAX_RETRY_SECONDS)
                 self._failed[tracking] = (count, self._clock() + wait)
@@ -991,13 +997,34 @@ class Watcher:
             result = future.result()
             if not job.client_id and job.output_path is None:
                 self._after_stand_in(tracking, result)
-            elif result.folder_removable:
+                continue
+            self._judged(tracking, job, result)
+            if result.folder_removable:
                 failed = result.result is Result.FAILED
                 self._remove(job, "a failed download" if failed else "an imported download")
             elif result.result is Result.STOPPED:
                 self._remove(job, "a stopped import")
             elif result.result in (Result.FAILED, Result.IMPORTED):
                 self._remove_bad_files(job, result.flagged)
+
+    def _judged(self, tracking: str, job: DownloadJob, result: ImportResult | None = None) -> None:
+        """Once every past import the first round handed over has been looked at, say in one
+        line how much the folders that stay hold."""
+        if tracking not in self._judging:
+            return
+        self._judging.discard(tracking)
+        if result is not None and result.result is Result.IMPORTED and not result.folder_removable:
+            gone = (Reason.NOT_A_VIDEO, Reason.DUPLICATE)
+            videos = sum(f.file.size for f in result.flagged if f.reason not in gone)
+            self._uncovered[str(job.output_path)] = videos
+        if not self._judging and self._uncovered:
+            logger.warning(
+                "download folders of past imports kept for videos the library does not cover:"
+                " %d, holding %s",
+                len(self._uncovered),
+                format_bytes(sum(self._uncovered.values())),
+            )
+            self._uncovered = {}
 
     def _after_stand_in(self, tracking: str, result: ImportResult) -> None:
         """Clean up after an import handed over without its job, once the client's job is

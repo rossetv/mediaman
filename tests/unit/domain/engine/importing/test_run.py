@@ -666,13 +666,14 @@ def test_the_second_copy_of_an_episode_goes_with_the_folder(conn, lib, show, rel
     ("left", "goes"),
     [
         ("Example.Show.S01E01.mkv", True),
-        ("Example.Show.S01E01.720p.HDTV.mkv", True),
-        # Better than what the library has, another episode, a part, or too small to be it.
-        ("Example.Show.S01E01.2160p.BluRay.mkv", False),
+        ("Example.Show.S01E01.duplicate2.mkv", True),
+        # Another name (another cut, another episode, a part), or a later posting than the
+        # library's file.
+        ("Example.Show.S01E01.Extended.mkv", False),
+        ("Example.Show.S01E01.720p.HDTV.mkv", False),
         ("Example.Show.S01E02.mkv", False),
         ("Example.Show.S01E01.cd2.mkv", False),
-        ("Example.Show.S01E01.Making.Of.mkv", False),
-        ("another video.mkv", False),
+        ("Example.Show.S01E01.PROPER.mkv", False),
     ],
 )
 def test_a_file_left_by_a_past_import_goes_only_when_the_library_has_it(
@@ -681,12 +682,43 @@ def test_a_file_left_by_a_past_import_goes_only_when_the_library_has_it(
     _, job = lib
     _, eps = show
     _video(job / "Example.Show.S01E01.duplicate1.mkv", b"x" * 100)
-    # Two episodes of one release, one of them imported: the other has no file.
     _grab(conn, [eps[0]])
     assert _importer(conn).import_job(_job(), str(job)).result is Result.IMPORTED
-    _video(job / left, b"x" * (10 if "Making" in left else 90))
+    _video(job / left, b"x" * 100)
     again = _importer(conn).import_job(_job(), str(job))
     assert again.result is Result.IMPORTED and again.folder_removable is goes
+
+
+def test_another_cut_beside_an_episode_is_kept_at_import_and_at_the_next_start(conn, lib, show):
+    _, job = lib
+    _, eps = show
+    _video(job / f"{RELEASE}.mkv", b"x" * 100)
+    cut = _video(job / "Example.Show.S01E01.Extended.mkv", b"x" * 90)
+    _grab(conn, [eps[0]])
+    for _ in range(2):
+        result = _importer(conn).import_job(_job(), str(job))
+        assert result.result is Result.IMPORTED and not result.folder_removable
+    assert cut.exists()
+
+
+@pytest.mark.parametrize("now", ["worse", "unreadable"])
+def test_a_copy_stays_when_it_may_be_better_than_what_the_library_has_now(conn, lib, show, now):
+    _, job = lib
+    _, eps = show
+    _video(job / f"{RELEASE}.mkv", b"x" * 100)
+    _grab(conn, [eps[0]])
+    _importer(conn).import_job(_job(), str(job))
+    _video(job / f"{RELEASE}.duplicate1.mkv", b"x" * 100)
+    read = None
+    if now == "worse":
+        # Another copy, of a lower quality, has taken its place since.
+        conn.execute(
+            "UPDATE engine_episode_files SET quality_name = 'SDTV', imported_from_grab_id = NULL"
+        )
+        conn.commit()
+        read = 3000.0
+    again = _importer(conn, read=lambda _p: read, runtime_min=45).import_job(_job(), str(job))
+    assert not again.folder_removable
 
 
 def test_a_copy_stays_when_the_library_file_is_gone(conn, lib, show):

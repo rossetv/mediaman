@@ -69,7 +69,6 @@ from mediaman.domain.engine.importing.select import (
     part_numbers,
     same_name,
     select_files,
-    series_episodes,
     video_files,
 )
 from mediaman.domain.engine.importing.transfer import (
@@ -81,7 +80,7 @@ from mediaman.domain.engine.importing.transfer import (
 )
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.release.parsed import ParsedRelease, parse_release
-from mediaman.domain.engine.release.quality import UNKNOWN, Kind, rank
+from mediaman.domain.engine.release.quality import UNKNOWN, Kind, Revision, rank
 from mediaman.domain.library.scanner._sync_library import mark_replaced
 from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
 from mediaman.platform.storage import (
@@ -119,7 +118,7 @@ def is_not_placed(grab_state: str, last_error: str | None) -> bool:
 
 
 def not_placed_reason(video_bytes: int) -> str:
-    return f"{NOT_PLACED} ({format_bytes(video_bytes)}); trying again deletes it"
+    return f"{NOT_PLACED} ({format_bytes(video_bytes)})"
 
 
 _GRAB_QUALITY = (
@@ -440,7 +439,11 @@ class Importer:
         if not local_path:
             # Handed over without its job (Path("") would read the working folder).
             return ImportResult(Result.IMPORTED, grab.grab_id)
-        taken = {r["source_path"]: r["target_path"] for r in _steps(conn, grab.grab_id)}
+        taken = {
+            r["source_path"]: r["target_path"]
+            for r in _steps(conn, grab.grab_id)
+            if r["target_path"] is not None and r["step"] in _RECORDED
+        }
         try:
             # A file copied from here is done with while its copy is there.
             files = [
@@ -1441,52 +1444,48 @@ def _mark_copies(
     local_path: str,
 ) -> list[Left]:
     """*flagged*, what an imported grab's import did not take, with each file marked a copy
-    that holds only what the library has, in the grab's quality or better."""
+    that the library covers, by the import's own rule: an imported file's name again, with
+    what it was filed as still there in the same quality or better."""
     imported = [VideoFile(Path(s), os.path.relpath(s, local_path), 0) for s in taken]
-    names = {same_name(f) for f in imported}
-    parts = {part_numbers(f) for f in imported}
+    names = {(same_name(f), part_numbers(f)) for f in imported}
     kind: Kind = "movie" if grab.kind == "movie" else "tv"
-    episodes = () if kind == "movie" else series_episodes(conn, grab.title_id)
     quality = rank(kind, file_quality(_file_fields(conn, grab, 0))) or 0
-    row = state.get_grab(conn, grab.grab_id)
-    # What one episode, or the film, of this release weighs.
-    weight = 0 if row is None else (row["size_bytes"] or 0) // max(len(grab.episodes), 1)
 
-    def in_library(file: VideoFile) -> bool:
-        if part_numbers(file) and part_numbers(file) not in parts:
+    def covered(file: VideoFile) -> bool:
+        if (same_name(file), part_numbers(file)) not in names:
             return False
-        named = same_name(file) in names
-        # The file's own name may say it is better than what it came with.
-        own = rank(kind, parse_release(file.path.name, kind).quality) or 0
-        needed = max(quality, own)
         if kind == "movie":
-            held = _old_files(conn, grab, ()) if named else []
+            held = _old_files(conn, grab, ())
         else:
-            claim = claim_of(file, episodes, grab.series_type)
+            claim = claim_of(file, grab.episodes, grab.series_type)
+            if len(grab.episodes) == 1:
+                claim = (grab.episodes[0].id,)
             if not isinstance(claim, tuple):
-                one = named and len(grab.episodes) == 1
-                claim = (grab.episodes[0].id,) if one else ()
+                return False
             found = [store.get_episode(conn, i) for i in claim]
             held = [e["file_id"] for e in found if e is not None and e["file_id"] is not None]
             if len(held) != len(claim):
                 return False
+        # The file's own name may say it is better than the release it came in.
+        own = parse_release(file.path.name, kind)
+        needed = max(quality, rank(kind, own.quality) or 0)
         for file_id in held:
             current = _file_row(conn, grab.kind, file_id)
             path = _file_path(conn, grab.kind, file_id)
             if current is None or path is None or not _plain_file(path):
                 return False
-            from_this = current["imported_from_grab_id"] == grab.grab_id and own <= quality
-            as_good = from_this or (needed and (rank(kind, file_quality(current)) or 0) >= needed)
-            size = current["size_bytes"] or 0
-            # Under another name and far smaller, it may be something else: a featurette.
-            if not as_good or not (named or file.size * 2 >= min(size, weight or size)):
+            if own.revision > Revision(current["revision_real"], current["revision_version"]):
+                return False
+            from_this = current["imported_from_grab_id"] == grab.grab_id and needed == quality
+            if not from_this and not (
+                needed and (rank(kind, file_quality(current)) or 0) >= needed
+            ):
                 return False
         return bool(held)
 
+    unjudged = (Reason.NOT_A_VIDEO, Reason.UNKNOWN_RUNTIME)
     return [
-        Left(f.file, Reason.DUPLICATE)
-        if f.reason is not Reason.NOT_A_VIDEO and in_library(f.file)
-        else f
+        Left(f.file, Reason.DUPLICATE) if f.reason not in unjudged and covered(f.file) else f
         for f in flagged
     ]
 

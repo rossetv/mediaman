@@ -191,11 +191,13 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
             row["state"],
             movie_id=None if item is None else int(item["movie_id"]),
         )
-    episodes = _episodes(
-        conn,
-        "engine_grab_items i JOIN engine_episodes e ON e.id = i.episode_id WHERE i.grab_id = ?",
-        grab_id,
-    )
+    episodes = conn.execute(
+        "SELECT e.id, e.season_number, e.episode_number, e.absolute_number, e.scene_season,"
+        " e.scene_episode, e.scene_absolute FROM engine_grab_items i"
+        " JOIN engine_episodes e ON e.id = i.episode_id WHERE i.grab_id = ?"
+        " ORDER BY e.season_number, e.episode_number",
+        (grab_id,),
+    ).fetchall()
     series = conn.execute(
         "SELECT series_type FROM engine_series WHERE id = ?", (row["title_id"],)
     ).fetchone()
@@ -205,33 +207,19 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
         row["title_id"],
         row["release_title"],
         row["state"],
-        episodes=episodes,
+        episodes=tuple(
+            Episode(
+                id=e["id"],
+                season=e["season_number"],
+                number=e["episode_number"],
+                absolute=e["absolute_number"],
+                scene_season=e["scene_season"],
+                scene_number=e["scene_episode"],
+                scene_absolute=e["scene_absolute"],
+            )
+            for e in episodes
+        ),
         series_type="standard" if series is None else series["series_type"],
-    )
-
-
-def series_episodes(conn: sqlite3.Connection, series_id: int) -> tuple[Episode, ...]:
-    return _episodes(conn, "engine_episodes e WHERE e.series_id = ?", series_id)
-
-
-def _episodes(conn: sqlite3.Connection, source: str, value: int) -> tuple[Episode, ...]:
-    rows = conn.execute(
-        "SELECT e.id, e.season_number, e.episode_number, e.absolute_number, e.scene_season,"
-        f" e.scene_episode, e.scene_absolute FROM {source}"
-        " ORDER BY e.season_number, e.episode_number",
-        (value,),
-    ).fetchall()
-    return tuple(
-        Episode(
-            id=e["id"],
-            season=e["season_number"],
-            number=e["episode_number"],
-            absolute=e["absolute_number"],
-            scene_season=e["scene_season"],
-            scene_number=e["scene_episode"],
-            scene_absolute=e["scene_absolute"],
-        )
-        for e in rows
     )
 
 
