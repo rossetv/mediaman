@@ -40,7 +40,13 @@ FILM = "Example.Film.2014.1080p.BluRay.x264-GRP"
 URL = "http://nzbget.example.invalid"
 MOVED = "http://moved.example.invalid"
 #: Threads a shadow engine may run: its ticker, its RSS poll and its searches.
-_SHADOW_THREADS = ("engine-ticker", "engine-rss", "engine-search", "indexer-search")
+_SHADOW_THREADS = (
+    "engine-ticker",
+    "engine-rss",
+    "engine-search",
+    "engine-test-leftovers",
+    "indexer-search",
+)
 
 
 def _item(name: str, indexer_id: int, **ids) -> NewznabItem:
@@ -464,6 +470,37 @@ def test_a_tmdb_token_saved_after_the_start_is_used_for_the_next_title_added(
     with pytest.raises(EngineUnavailable, match="no TMDB key"):
         engine.add_title(TitleKey("movie", 5555))
     assert len(asked) == 2, "a cleared token is not used again"
+
+
+@pytest.mark.parametrize("mode", ["shadow", "on"])
+def test_the_start_clears_what_an_engine_test_left_and_only_on_asks_the_client(
+    conn, monkeypatch, tmp_path, stopped, mode
+):
+    world = World(conn, monkeypatch, tmp_path, mode)
+    stopped(world)
+    left = DownloadJob(
+        client_id="5",
+        tracking_id="mm-test-old",
+        name="old",
+        status=JobStatus.FAILED,
+        category="mm-test",
+        total_bytes=1,
+        remaining_bytes=0,
+        in_history=True,
+    )
+    removed: list[DownloadJob] = []
+    world.client.history = lambda: [] if removed else [left]
+    world.client.remove = removed.append
+    folder = tmp_path / "engine-test-old"
+    folder.mkdir()
+
+    world.runtime.start()
+
+    world.wait_for(lambda: not folder.exists())
+    if mode == "on":
+        world.wait_for(lambda: removed == [left])
+    else:
+        assert removed == []
 
 
 def test_a_stop_during_the_start_returns_at_once_and_the_start_then_starts_nothing(

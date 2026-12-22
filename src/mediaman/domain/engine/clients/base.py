@@ -67,6 +67,9 @@ class DownloadJob:
     removal_deletes_files: bool = False
     #: The client unpacked the job's archives. False too where it is not known. History only.
     unpacked: bool = False
+    #: Not one of the job's articles could be downloaded. False too where it is not known.
+    #: History only.
+    nothing_downloaded: bool = False
 
     @property
     def progress(self) -> float:
@@ -130,6 +133,11 @@ class DownloadClient(Protocol):
         """Where the client writes a download until it has finished, as the client sees
         it; empty when it writes straight into the category's folder, so that a folder
         there may still be being written."""
+        ...
+
+    def inter_disk(self) -> tuple[int, int] | None:
+        """The size of the disk ``inter_dir`` is on and what is free there, as the client reads
+        them; None when it does not say. Raises DownloadClientError when it cannot be reached."""
         ...
 
     def test(self, category: str | None = None) -> None:

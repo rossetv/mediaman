@@ -3,8 +3,9 @@
 The run finds the smallest release of a title the admin names that is under SIZE_CAP, sends it
 to NZBGet in its own category, waits for the download, places its video in a fresh folder of
 its own outside every library, then removes the NZBGet job, the folder it made and, when it is
-plainly the test's own, NZBGet's download folder. An upload NZBGet cannot finish is cleared away
-and the next smallest release tried, TRIES in all.
+plainly the test's own, NZBGet's download folder. A release that cannot be fetched, sent or
+finished is cleared away and the next smallest one tried, TRIES in all. What a restart cuts short
+is cleared by ``clear_leftovers``.
 
 It writes no database row: whatever it needs from the database is read beforehand and handed
 in as a ``Setup``, the indexers are asked with no status store, and the NZB is fetched without
@@ -66,7 +67,7 @@ CATEGORY = "mm-test"
 FOLDER_PREFIX = "engine-test-"
 #: The largest release a test may fetch.
 SIZE_CAP = 200 * 1024 * 1024
-#: How many releases a run tries while each upload turns out damaged.
+#: How many releases a run tries while each one fails in a way another may not.
 TRIES = 3
 #: The episodes a show is searched by when its name alone finds nothing small enough.
 _EARLY_EPISODES = ((1, 1), (1, 2), (2, 1))
@@ -90,6 +91,9 @@ _STEP_NAMES = (
     "Import it into a test folder",
     "Clean up",
 )
+
+#: How an upload whose articles are gone is told.
+_DAMAGED = "was damaged"
 
 _TRANSFER_WORDS = {
     Failure.NO_ROOM: "There is not enough free space for the test folder.",
@@ -126,8 +130,56 @@ class _Stop(Exception):
     """A step met a problem its text already says; the run goes on to clean up."""
 
 
-class _Damaged(Exception):
-    """NZBGet could not finish the download: the upload is at fault, so another may work."""
+class _TryNext(Exception):
+    """This release failed at *step*, but another may work. *why* ends "The upload ..."."""
+
+    def __init__(
+        self,
+        step: int,
+        why: str,
+        advice: str = "Another title may work.",
+        *,
+        nothing_came: bool = False,
+    ) -> None:
+        super().__init__(why)
+        self.step, self.why, self.advice, self.nothing_came = step, why, advice, nothing_came
+
+
+def _why_failed(job: DownloadJob) -> _TryNext:
+    said = job.message.split("; ")
+    if "unpack PASSWORD" in said:
+        return _TryNext(DOWNLOAD, "needs a password")
+    if "deleted HEALTH" in said:
+        return _TryNext(
+            DOWNLOAD,
+            _DAMAGED,
+            "Dead uploads are common, so another title may work.",
+            nothing_came=job.nothing_downloaded,
+        )
+    if any(part.startswith("par ") for part in said):
+        return _TryNext(DOWNLOAD, "could not be repaired")
+    if any(part.startswith("unpack ") for part in said):
+        return _TryNext(
+            DOWNLOAD, "could not be unpacked", "NZBGet's Messages say why; another title may work."
+        )
+    return _TryNext(DOWNLOAD, "could not be finished")
+
+
+def _all_failed(failed: Sequence[_TryNext]) -> str:
+    """What to say when the last release there is to try has failed too."""
+    last = failed[-1]
+    damaged = all(f.why == _DAMAGED for f in failed)
+    if damaged and all(f.nothing_came for f in failed):
+        return (
+            "Not one article of any upload tried could be downloaded, so your news server account "
+            "may be at fault. In NZBGet, look at Messages, and check the server's address, login "
+            "and subscription under Settings, News-Servers."
+        )
+    if len(failed) == 1:
+        return f"The upload {last.why}, and no other small release was found. {last.advice}"
+    if damaged:
+        return f"All {len(failed)} uploads tried were damaged. {last.advice}"
+    return f"None of the {len(failed)} uploads tried worked; the last one {last.why}. {last.advice}"
 
 
 def _real(path: str) -> str:
@@ -178,6 +230,18 @@ def pick_releases(hits: Sequence[SearchHit], title: str, kind: Kind) -> list[Sea
     for hit in sorted(fit, key=lambda h: (h.item.size or 0, h.priority)):
         by_name.setdefault(hit.item.title.casefold(), hit)
     return list(by_name.values())[:TRIES]
+
+
+def _sweep_folders(work: str) -> None:
+    try:
+        names = os.listdir(work)
+    except OSError:
+        return
+    for name in names:
+        path = os.path.join(work, name)
+        if name.startswith(FOLDER_PREFIX) and not os.path.islink(path) and os.path.isdir(path):
+            shutil.rmtree(path, ignore_errors=True)
+            logger.info("the engine test removed a folder an earlier run left")
 
 
 def _mb(size: int) -> str:
@@ -267,33 +331,29 @@ class TestRun:
                 self.finished = True
 
     def _try(self, hits: list[SearchHit]) -> None:
+        failed: list[_TryNext] = []
         for n, hit in enumerate(hits):
-            if n:
-                which = "first upload was damaged" if n == 1 else "second upload was damaged too"
-                self._set(FIND, "ok", f"The {which}, trying another: {_named(hit)}")
-            self._send(hit)
+            if failed:
+                which = "first" if n == 1 else "second"
+                text = f"The {which} upload {failed[-1].why}, trying another: {_named(hit)}"
+                self._set(FIND, "ok", text)
+                self._set(DOWNLOAD, "pending")
             try:
+                self._send(hit)
                 local = self._download()
-            except _Damaged:
-                if n + 1 == len(hits):
-                    tried = (
-                        f"All {len(hits)} uploads tried were damaged."
-                        if n
-                        else "The upload was damaged, and no other small release was found."
-                    )
-                    raise self._fail(
-                        DOWNLOAD,
-                        f"{tried} Dead uploads are common, so another title may work.",
-                    ) from None
+            except _TryNext as fault:
+                failed.append(fault)
+                if len(failed) == len(hits):
+                    raise self._fail(fault.step, _all_failed(failed)) from None
                 if self._clock() >= self._ends:
                     raise self._fail(
-                        DOWNLOAD,
-                        "The upload was damaged, and there was no time to try another within "
+                        fault.step,
+                        f"The upload {fault.why}, and there was no time to try another within "
                         f"{self._timeout_min} minutes.",
                     ) from None
-                self._set(DOWNLOAD, "pending")
-                self._clean_nzbget()
-                self._sent = False
+                if self._sent:
+                    self._clean_nzbget()
+                    self._sent = False
                 continue
             self._import(local)
             return
@@ -311,7 +371,8 @@ class TestRun:
                 "mediaman's data folder is inside a library folder, so the test would write "
                 "there. Nothing was searched.",
             )
-        self._sweep_leftovers()
+        with _sweeping:
+            self._sweep_leftovers()
         if not s.indexers:
             raise self._fail(FIND, "No indexer is set up for searching. Add one under Indexers.")
         kind = SearchKind.MOVIE if s.kind == "movie" else SearchKind.TV
@@ -345,7 +406,9 @@ class TestRun:
             nzb = cast(NzbSource, slot.client).fetch_nzb(hit.item.link)
         except (NewznabError, SafeHTTPError, OSError):
             logger.warning("the engine test could not fetch the NZB", exc_info=True)
-            raise self._fail(SEND, f"{slot.name} did not hand over the release.") from None
+            raise _TryNext(
+                SEND, f"was not handed over by {slot.name}", "Test the indexer under Indexers."
+            ) from None
         # A name of its own for each try, so a job that could not be removed is not taken for it.
         self._sends += 1
         self._tracking = f"{CATEGORY}-{self.run_id}-{self._sends}"
@@ -355,7 +418,7 @@ class TestRun:
             # It may have been added: the download step looks for it either way.
             logger.warning("NZBGet did not confirm the test download", exc_info=True)
         except DownloadRefusedError:
-            raise self._fail(SEND, "NZBGet refused the release.") from None
+            raise _TryNext(SEND, "was refused by NZBGet", "NZBGet's Messages say why.") from None
         except DownloadClientError:
             logger.warning("the engine test could not reach NZBGet", exc_info=True)
             raise self._fail(
@@ -396,8 +459,21 @@ class TestRun:
     def _finished(self, job: DownloadJob) -> str:
         if job.status is JobStatus.DELETED:
             raise self._fail(DOWNLOAD, "The download was deleted in NZBGet before it finished.")
+        said = job.message.split("; ")
+        if "disk full" in said:
+            raise self._fail(
+                DOWNLOAD,
+                "NZBGet ran out of disk space. Free some where it downloads, then run the test "
+                "again.",
+            )
         if job.status is JobStatus.FAILED:
-            raise _Damaged
+            raise _why_failed(job)
+        if any(part.startswith("move ") for part in said):
+            raise self._fail(
+                DOWNLOAD,
+                "NZBGet could not move the download into its folder. Check that disk and the "
+                "folder's permissions.",
+            )
         if not job.output_path:
             raise self._fail(DOWNLOAD, "NZBGet did not say where it put the download.")
         try:
@@ -448,7 +524,7 @@ class TestRun:
     def _sweep_leftovers(self) -> None:
         """Remove the folders and NZBGet jobs of a run a restart cut short: a run lives in
         memory only, so none of those can belong to a run going now but this one's own."""
-        self._sweep_folders()
+        _sweep_folders(self.setup.work_dir)
         with _registry:
             owned = {r._tracking for r in _runs.values() if not r.finished}
         client = self.setup.client
@@ -461,18 +537,6 @@ class TestRun:
                     logger.info("the engine test removed an NZBGet job an earlier run left")
         except DownloadClientError:
             logger.warning("the engine test could not clear NZBGet of earlier jobs", exc_info=True)
-
-    def _sweep_folders(self) -> None:
-        work = self.setup.work_dir
-        try:
-            names = os.listdir(work)
-        except OSError:
-            return
-        for name in names:
-            path = os.path.join(work, name)
-            if name.startswith(FOLDER_PREFIX) and not os.path.islink(path) and os.path.isdir(path):
-                shutil.rmtree(path, ignore_errors=True)
-                logger.info("the engine test removed a folder an earlier run left")
 
     # --- cleaning up ---
 
@@ -582,6 +646,25 @@ class TestRun:
 
 _runs: dict[str, TestRun] = {}
 _registry = threading.Lock()
+# Held while leftovers are cleared, so no run sends a job that the clearing would take for one.
+_sweeping = threading.Lock()
+
+
+def clear_leftovers(
+    work_dir: str, client: DownloadClient | None, mapper: PathMapper, roots: Sequence[str]
+) -> None:
+    """Remove what a run cut short by a restart left, unless a run is going. With no *client*
+    only the test folders go. Never raises."""
+    try:
+        with _sweeping:
+            if current() is not None:
+                return
+            if client is None:
+                _sweep_folders(work_dir)
+            else:
+                TestRun(Setup("", "movie", (), client, mapper, roots, work_dir))._sweep_leftovers()
+    except Exception:
+        logger.warning("the engine test could not clear what an earlier run left", exc_info=True)
 
 
 def current() -> TestRun | None:

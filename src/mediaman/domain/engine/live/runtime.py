@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import cast
 
-from mediaman.domain.engine import given_up_mail
+from mediaman.domain.engine import given_up_mail, test_run
 from mediaman.domain.engine.api import EngineUnavailable
 from mediaman.domain.engine.clients.base import DownloadClient
 from mediaman.domain.engine.clients.path_mapping import PathMapper
@@ -53,6 +53,7 @@ from mediaman.domain.engine.live.config import (
     SavedClient,
     SavedPaths,
     build_slots,
+    media_roots,
 )
 from mediaman.domain.engine.metadata.anime_lists import AnimeLists
 from mediaman.domain.engine.metadata.refresh import RefreshSources, run_due_refreshes
@@ -277,6 +278,20 @@ class Runtime:
                 build_slots(self._connect(), self._secret_key, slots)
                 runner.set_indexers(list(slots.values()))
 
+        # What an engine test cut short by a restart left. On its own thread, as the download
+        # client may be slow to answer; in shadow it is not asked, so only folders go.
+        leftovers = threading.Thread(
+            target=test_run.clear_leftovers,
+            args=(
+                self._data_dir,
+                None if setup is None else setup.client,
+                PathMapper([]) if setup is None else setup.mapper,
+                media_roots(conn),
+            ),
+            name="engine-test-leftovers",
+            daemon=True,
+        )
+        self._launch(leftovers.start, lambda: None)
         self._register_jobs(runner, reload_indexers)
         self._launch(self.ticker.start, lambda: self.ticker.stop(timeout=2))
         return RuntimeParts(
