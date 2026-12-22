@@ -84,8 +84,8 @@ class _Engine(FakeEngine):
     def temp_room(self):
         return unwritten.temp_room(self.folders(), self.world.jobs)
 
-    def make_way(self):
-        allowance.make_way(self.world.conn, self.world.now)
+    def take_back(self, ref):
+        return allowance.take_back(self.world.conn, ref, self.world.now)
 
     def wishes(self):
         return wishes.claims(self.world.conn, self.world.now)
@@ -1340,6 +1340,7 @@ def test_a_film_too_big_for_the_space_free_is_fetched_once_room_is_made_and_not_
         "over the limit",
         "cannot be deleted",
         "gone already",
+        "not recorded",
         "smaller than recorded",
         "in a library Plex does not list now",
     ],
@@ -1387,6 +1388,9 @@ def test_nothing_goes_for_a_film_whose_room_cannot_all_be_made_and_its_title_say
         paths[-1].parent.chmod(0o555)
     elif why == "gone already":
         paths.pop().unlink()
+    elif why == "not recorded":
+        world.conn.execute("UPDATE media_items SET tracked_files = NULL WHERE id = ?", (last,))
+        world.conn.commit()
     elif why == "smaller than recorded":
         paths[-1].write_bytes(b"x" * (UNIT // 2))
     elif why == "in a library Plex does not list now":
@@ -1486,30 +1490,81 @@ def test_no_title_goes_for_a_better_copy_nobody_asked_for(world, search, reason,
     assert wishes.waiting(conn, NOW) == [] and world.evicts() == 0
 
 
-@pytest.mark.parametrize("begun", [False, True])
-def test_a_better_copy_nobody_asked_for_makes_way_unless_it_has_begun(world, search, begun):
-    for _ in range(12):
-        world.title()
-    world.download("Better", 8)
-    world.has_file("Better", 1)
+def _better(world, ref: str, units: int, *, got: int = 0) -> None:
+    """A better copy of *units* nobody asked for, *got* of them downloaded to the fast disk."""
+    number = world.download(ref, units, got=got)
+    world.has_file(ref, 1, f"{ref}.mkv")
     world.conn.execute(
-        "UPDATE engine_grabs SET state = 'queued', origin = 'upgrade', asked = 0"
-        " WHERE tracking_id = 'Better'"
+        "UPDATE engine_grabs SET origin = 'upgrade', asked = 0 WHERE tracking_id = ?", (ref,)
     )
     world.conn.commit()
-    world.set_free(KEEP + 14)
-    world.run_pass()
-    if begun:
-        write(world.folder("Better") / "film.mkv", 1)
-    world.jobs["Better"] = replace(world.jobs["Better"], status=JobStatus.QUEUED)
-    grabbed = "SELECT state FROM engine_grabs WHERE tracking_id = 'Better'"
-    world.run_pass()
-    assert world.conn.execute(grabbed).fetchone()[0] == "queued", "there is room for it"
+    if got:
+        write(world.fast / ".inter" / f"{ref}.1080p-GRP.#{number}" / "film.mkv", got)
 
-    # What had begun keeps its room, and the film pays for its own.
-    assert search(8) == "grabbed"
-    assert world.evicts() == (1 if begun else 0)
-    assert world.conn.execute(grabbed).fetchone()[0] == ("queued" if begun else "cancelled")
+
+def _states(world) -> dict[str, str]:
+    return dict(world.conn.execute("SELECT tracking_id, state FROM engine_grabs").fetchall())
+
+
+@pytest.mark.parametrize(
+    ("how", "goes_on"),
+    [
+        ("sending", False),
+        ("queued, not listed yet", False),
+        ("queued", False),
+        ("begun", False),
+        ("begun here", False),
+        ("being unpacked", True),
+        ("asked for", True),
+    ],
+)
+def test_no_title_goes_while_a_better_copy_nobody_asked_for_can_give_up_its_room(
+    world, search, how, goes_on
+):
+    for _ in range(12):
+        world.title()
+    got = {"begun": 1, "being unpacked": 8, "asked for": 1}.get(how, 0)
+    _better(world, "Better", 8, got=got)
+    if how in ("sending", "queued, not listed yet"):
+        world.to("Better", how.split(",")[0])
+        world.jobs.pop("Better", None)
+    elif how == "queued":
+        world.jobs["Better"] = replace(world.jobs["Better"], status=JobStatus.QUEUED)
+    elif how == "begun here":
+        write(world.folder("Better") / "film.mkv", 3)
+    elif how == "asked for":
+        world.conn.execute("UPDATE engine_grabs SET asked = 1")
+        world.conn.commit()
+    world.set_free(KEEP + 8)
+    world.run_pass()
+    assert "cancelled" not in _states(world).values(), "nothing else wants the room"
+
+    found = search(6)
+    evicted = world.evicts()
+
+    assert (evicted > 0) is goes_on
+    assert (_states(world)["Better"] != "cancelled") is goes_on
+    if found == "no_space" and not goes_on:
+        assert _asked_again(world) == 1
+    # It is not sent again into the room it gave up.
+    film = store.add_movie(world.conn, tmdb_id=555, title="Other", now=ISO)
+    store.set_title_path(world.conn, "movie", film, world.root[world.library], "Other")
+    assert allowance._rooms(world.conn).for_title(Unit("movie", film)) < 8 * UNIT
+
+
+def test_no_more_better_copies_give_up_their_room_than_it_takes(world, search):
+    for _ in range(12):
+        world.title()
+    for ref, units in (("Small", 2), ("Fits", 5), ("Large", 9)):
+        _better(world, ref, units, got=1)
+    world.set_free(KEEP + 16)
+
+    # 16 are to come and 5 more are wanted.
+    assert search(5) == "no_space"
+    assert world.evicts() == 0
+    assert _asked_again(world) == 1
+    gone = [ref for ref, state in _states(world).items() if state == "cancelled"]
+    assert gone == ["Fits"]
 
 
 def test_a_restart_halfway_through_making_room_for_a_film_takes_no_title_twice(

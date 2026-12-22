@@ -70,11 +70,10 @@ class Rooms:
         counts at its full size on the disk of its library."""
         by_root = reads.landing_by_disk(self._conn)
         uses = self._engine.still_to_write() if self._engine and by_root else {}
-        upgrades = {ref for _, ref in reads.unasked_upgrades(self._conn)} if by_root else set()
         for root, landings in by_root.items():
             for landing in landings:
                 found = uses.get(landing.ref)
-                if landing.ref in upgrades and found and all(use.waits for use in found):
+                if landing.unasked and found and all(use.waits for use in found):
                     idle = self.idle[landing.ref] = Counter()
                     for use in found:
                         idle[self._disk(use.folder if use.passing else root)] += use.left

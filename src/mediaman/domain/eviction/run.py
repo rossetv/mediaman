@@ -151,6 +151,13 @@ class _Look:
             {one.download_id: one.written for one in stay},
         )
 
+    def without(self, gone: Landing) -> _Look:
+        """The disk were the download *gone* stopped and what is there of it deleted."""
+        landings = tuple(one for one in self.incoming.landings if one.id != gone.id)
+        written = 0 if gone.passing else gone.written
+        incoming = replace(self.incoming, landings=landings)
+        return replace(self, incoming=incoming, coming=self.coming + written)
+
     def short(self, keep_free: int, landings: Iterable[Landing]) -> int:
         """The bytes the disk lacks for its keep-free amount and *landings*, 0 when it has them.
 
@@ -801,6 +808,37 @@ def _plan(
     return plan, over
 
 
+def _take_back(run: _Pass, disk: LibraryDisk, look: _Look) -> _Look:
+    """Stop better copies nobody asked for, as few as it takes, before a title goes for want of
+    the room they hold; the disk as it then is."""
+    keep_free = run.cfg.keep_free_gb * GB
+
+    def short(one: _Look) -> int:
+        return one.short(keep_free, one.incoming.landings)
+
+    past: set[tuple[str, bool]] = set()
+    while need := short(look):
+        may = [
+            (short(look.without(one)), one.written, one)
+            for one in look.incoming.landings
+            if one.yields and one.id not in past
+        ]
+        # Of those that are enough alone, the one with the least downloaded for nothing; else the
+        # one that helps most.
+        left, _, one = min(may, key=lambda each: each[:2], default=(need, 0, None))
+        if one is None or left >= need:
+            break
+        past.add(one.id)
+        if run.engine.take_back(one.download_id):
+            logger.info("eviction: the better copy of %s gives up its room", one.title)
+            if not one.passing and one.written:
+                # The client deletes what is there of it, which is waited for as any file is.
+                stopped = os.path.join(disk.disk_key, f".stopped-{one.download_id}")
+                note_removal(run.conn, stopped, one.written)
+            look = look.without(one)
+    return look
+
+
 def _make_room(
     run: _Pass,
     disk: LibraryDisk,
@@ -835,6 +873,7 @@ def _make_room(
         logger.warning("eviction: the deletion pass would hold every title on %s now", key)
         _clear_notice(conn, key)
         return False
+    now = _take_back(run, disk, now)
     start = now
     plan, over_limit = _plan(run, disk, start, room, left)
     short_at_start = plan.short(start)
@@ -992,7 +1031,8 @@ def _stop(
     did not come back."""
     conn, key = run.conn, disk.disk_key
     logger.error(
-        "eviction: free space on %s did not rise after %s was evicted; evicting nothing more"
+        "eviction: free space on %s did not rise after %s was evicted, or something else used it;"
+        " evicting nothing more"
         " there until it does, or an admin checks it again",
         key,
         evicted,
@@ -1148,7 +1188,6 @@ def _one_pass(
     disks = library_disks(conn)
     try:
         engine = current.engine()
-        engine.make_way()
         wishes = engine.wishes()
         # What is there of a title already is no room for the rest of it.
         queue: Sequence[QueueItem] = [

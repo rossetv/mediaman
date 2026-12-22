@@ -39,6 +39,9 @@ class Landing:
     written: int = 0
     #: Whether nothing of it is there until those before it are done.
     waits: bool = False
+    #: Whether it is a better copy nobody asked for, still being downloaded: it gives up its room
+    #: before a title goes.
+    yields: bool = False
     #: Whether it is not fetched yet, and will be only once there is room for it.
     wish: bool = False
     #: The files its import deletes from the disk.
@@ -175,6 +178,7 @@ def foresee_engine(
                         at_once=use.at_once,
                         written=max(item.bytes - use.left, 0),
                         waits=use.waits,
+                        yields=item.unasked and not use.fetched,
                         wish=wish,
                         replaces=use.replaces,
                     )

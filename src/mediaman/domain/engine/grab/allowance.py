@@ -152,17 +152,23 @@ def _rooms(conn: sqlite3.Connection) -> Rooms:
     return Rooms(conn, kept=kept, upgrade=True)
 
 
+def take_back(conn: sqlite3.Connection, ref: str, now: datetime) -> bool:
+    """Stop the upgrade *ref*, whose room something wanted needs; False when it is past that. The
+    watcher takes its job out of the client, and the sweep looks for it again once there is room."""
+    grab = conn.execute("SELECT id FROM engine_grabs WHERE tracking_id = ?", (ref,)).fetchone()
+    return grab is not None and cancel_grab(conn, grab[0], now.isoformat(), error=MADE_WAY)
+
+
 def make_way(conn: sqlite3.Connection, now: datetime) -> None:
     """Take back the upgrades nobody asked for that have not begun and whose room is now wanted
-    for something else, so that none starts into it; the sweep looks for them again."""
+    for something else, so that none starts into it."""
     from mediaman.domain.engine.live.reads import unasked_upgrades
 
     upgrades = unasked_upgrades(conn)
     rooms = _rooms(conn) if upgrades else None
-    for grab_id, ref in upgrades:
+    for _, ref in upgrades:
         if rooms and ref in rooms.idle and rooms.withdraw(ref):
-            # The watcher takes the job of a cancelled one out of the client.
-            cancel_grab(conn, grab_id, now.isoformat(), error=MADE_WAY)
+            take_back(conn, ref, now)
 
 
 def note_waiting(conn: sqlite3.Connection) -> None:

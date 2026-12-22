@@ -337,6 +337,8 @@ class Landing:
     title: str
     folder: str
     bytes: int
+    #: A better copy of files there that nobody asked for: no title goes for its room.
+    unasked: bool = False
 
 
 @dataclass(frozen=True)
@@ -369,6 +371,8 @@ class DiskUse:
     guessed: bool = False
     #: Not begun: nothing of it is there until its turn comes, after those before it.
     waits: bool = False
+    #: All of it is downloaded: it is being unpacked, or imported.
+    fetched: bool = False
     #: Of the disk of its library: the files it replaces, there until all of it is.
     replaces: tuple[OldFile, ...] = ()
 
@@ -603,9 +607,9 @@ class Engine(Protocol):
         0 where the disk does not answer."""
         ...
 
-    def make_way(self) -> None:
-        """Take back the better copies nobody asked for that have not begun to download and whose
-        room something wanted needs."""
+    def take_back(self, ref: str) -> bool:
+        """Stop a better copy nobody asked for that is not downloaded yet, so that its room is
+        there for something wanted; False when it is past that."""
         ...
 
     def wishes(self) -> tuple[tuple[Landing, tuple[DiskUse, ...]], ...]:

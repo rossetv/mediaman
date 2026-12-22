@@ -415,6 +415,7 @@ def unasked_upgrades(conn: sqlite3.Connection) -> list[tuple[int, str]]:
 def landing_by_disk(conn: sqlite3.Connection) -> dict[str, tuple[Landing, ...]]:
     """By root folder, the active downloads that will land there, with their whole size."""
     by_root: dict[str, list[Landing]] = defaultdict(list)
+    unasked = {ref for _, ref in unasked_upgrades(conn)}
     for kind in ("tv", "movie"):
         rows = conn.execute(
             "SELECT g.tracking_id, g.title_id, g.size_bytes, t.tmdb_id, t.title, "
@@ -431,6 +432,7 @@ def landing_by_disk(conn: sqlite3.Connection) -> dict[str, tuple[Landing, ...]]:
                     r["title"],
                     _folder(r["root"], r["rel"]),
                     r["size_bytes"] or 0,
+                    r["tracking_id"] in unasked,
                 )
             )
     return {root: tuple(landings) for root, landings in by_root.items()}

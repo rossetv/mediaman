@@ -250,8 +250,11 @@ class LiveEngine:
     def temp_room(self) -> int | None:
         return unwritten.temp_room(self._folders(), self._jobs())
 
-    def make_way(self) -> None:
-        allowance.make_way(self._conn(), self._clock())
+    def take_back(self, ref: str) -> bool:
+        taken = allowance.take_back(self._conn(), ref, self._clock())
+        if taken and self._parts.watcher is not None:
+            self._parts.watcher.wake()  # it takes the job out of the client
+        return taken
 
     def wishes(self) -> tuple[tuple[api.Landing, tuple[api.DiskUse, ...]], ...]:
         return wishes.claims(self._conn(), self._clock())

@@ -434,7 +434,10 @@ def _client_uses(
         if where == "downloading":
             raise FileNotFoundError("neither the client nor its folder shows the download")
     here, begun = here or _Files(), here is not None
-    waits = job is not None and not any(here) and not _begun(client, job)
+    # One just sent is not in the client's list as last read.
+    unseen = job is None and where in ("sending", "queued")
+    waits = not any(here) and (unseen or (job is not None and not _begun(client, job)))
+    fetched = over or (job is not None and job.total_bytes > 0 and job.remaining_bytes <= 0)
     home, at = libraries.get(root, root), _library_on(_nearest(dest), libraries)
     renamed = same_mount(_nearest(dest), root)
 
@@ -502,7 +505,7 @@ def _client_uses(
             uses.append(
                 DiskUse(lib, left, going, left, passing=True, guessed=not sure, waits=waits)
             )
-    return tuple(uses)
+    return tuple(replace(use, fetched=fetched) for use in uses)
 
 
 def _stays(grab: sqlite3.Row) -> bool:
@@ -651,7 +654,7 @@ def _import_uses(
             spare = ROOM_MARGIN
     uses = [DiskUse(root, left, going.pop(home, 0), left + spare)]
     uses += [DiskUse(lib, 0, bytes_, passing=True) for lib, bytes_ in going.items()]
-    return tuple(uses)
+    return tuple(replace(use, fetched=True) for use in uses)
 
 
 def _take_off_parts(
