@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from mediaman.domain.engine.config_store import EXPIRY_MARKS
+from mediaman.domain.engine.config_store import EXPIRY_MARKS, EXPIRY_SENT_PREFIX
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.mail.choices import admin_addresses
 from mediaman.domain.mail.email_change import mail_template, send_logged
@@ -36,16 +36,43 @@ def _when(days: int) -> str:
     return {0: "today", 1: "tomorrow"}.get(days, f"in {days} days")
 
 
+def _sent_key(to: str, indexer_id: int, expires_on: str) -> str:
+    return f"{EXPIRY_SENT_PREFIX}{indexer_id}:{expires_on}:{to.lower()}"
+
+
+def _had(conn: sqlite3.Connection, to: str, indexer_id: int, expires_on: str, mark: int) -> bool:
+    """Whether *to* was mailed this mark, or a nearer one, for this date of the indexer. It
+    outlasts the date being cleared or changed, so typing it again mails nothing twice."""
+    row = conn.execute(
+        "SELECT value FROM engine_meta WHERE key = ?", (_sent_key(to, indexer_id, expires_on),)
+    ).fetchone()
+    return row is not None and int(row[0]) <= mark
+
+
+def _drop_old_records(conn: sqlite3.Connection, today: date) -> None:
+    """Forget who was mailed about a date more than a year past: it is never mailed again, and
+    the record holds an address."""
+    # The date follows the colon after the indexer id.
+    start = len(EXPIRY_SENT_PREFIX) + 1
+    with conn:
+        conn.execute(
+            "DELETE FROM engine_meta WHERE key LIKE ?"
+            " AND substr(key, ? + instr(substr(key, ?), ':'), 10) < ?",
+            (f"{EXPIRY_SENT_PREFIX}%", start, start, (today - timedelta(days=365)).isoformat()),
+        )
+
+
 def mail_expiring_indexers(
     conn: sqlite3.Connection, secret_key: str, today: date | None = None
 ) -> int:
     """One mail to every admin with an address for the indexers that have reached a mark not yet
-    mailed; returns how many the provider took. Marks passed while nothing ran are one mail.
-    Unless one is taken, the next check tries again."""
+    mailed to them; returns how many the provider took. Marks passed while nothing ran are one
+    mail. The next check tries again for an admin whose mail was not taken."""
     # With downloads off there is no Indexers section to act on.
     if engine_mode() == "off":
         return 0
     today = today or local_today(conn)
+    _drop_old_records(conn, today)
     due = []
     for row in conn.execute(
         "SELECT id, name, expires_on, expiry_notice FROM engine_indexers"
@@ -66,26 +93,45 @@ def mail_expiring_indexers(
     site = get_string_setting(conn, "base_url", secret_key=secret_key).strip().rstrip("/")
     if not site.lower().startswith(("http://", "https://")):
         site = ""
-    html = mail_template("indexer_expiry.html").render(
-        indexers=[
-            {"name": row["name"], "date": f"{expires.day} {expires:%b %Y}", "when": _when(days)}
-            for row, _, expires, days in due
-        ],
-        url=f"{site}{_INDEXER_SETTINGS}" if site else "",
-        site=site,
-    )
-    subject = (
-        "A mediaman indexer expires soon"
-        if len(due) == 1
-        else f"{len(due)} mediaman indexers expire soon"
-    )
-    sent = sum(send_logged(mailer, to, subject, html, "indexer_expiry") for to in admins)
-    if sent:
-        with conn:
-            # Not one whose date was changed while the mail went out.
-            conn.executemany(
-                "UPDATE engine_indexers SET expiry_notice = ? WHERE id = ? AND expires_on = ?",
-                [(mark, row["id"], row["expires_on"]) for row, mark, _, _ in due],
-            )
+    sent = 0
+    for to in admins:
+        theirs = [d for d in due if not _had(conn, to, d[0]["id"], d[0]["expires_on"], d[1])]
+        if not theirs:
+            continue
+        html = mail_template("indexer_expiry.html").render(
+            indexers=[
+                {
+                    "name": row["name"],
+                    "date": f"{expires.day} {expires:%b %Y}",
+                    "when": _when(days),
+                }
+                for row, _, expires, days in theirs
+            ],
+            url=f"{site}{_INDEXER_SETTINGS}" if site else "",
+            site=site,
+        )
+        subject = (
+            "A mediaman indexer expires soon"
+            if len(theirs) == 1
+            else f"{len(theirs)} mediaman indexers expire soon"
+        )
+        if send_logged(mailer, to, subject, html, "indexer_expiry"):
+            sent += 1
+            with conn:
+                conn.executemany(
+                    "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)",
+                    [
+                        (_sent_key(to, row["id"], row["expires_on"]), str(mark))
+                        for row, mark, _, _ in theirs
+                    ],
+                )
+    with conn:
+        for row, mark, _, _ in due:
+            if all(_had(conn, to, row["id"], row["expires_on"], mark) for to in admins):
+                # Not for a date that was changed while the mail went out.
+                conn.execute(
+                    "UPDATE engine_indexers SET expiry_notice = ? WHERE id = ? AND expires_on = ?",
+                    (mark, row["id"], row["expires_on"]),
+                )
     logger.info("mail.indexer_expiry indexers=%d sent=%d", len(due), sent)
     return sent
