@@ -73,7 +73,9 @@ async function page(answers = {}) {
   ctx.MM.reauth = { run: (fn) => fn() };
   ctx.MM.you = { go() {}, up() {}, retitle() {} };
   ctx.MM.settings = {};
-  vm.runInContext(fs.readFileSync(path.join(JS, 'settings', 'files', 'core.js'), 'utf8'), ctx);
+  // What files/core.js is built on, where it is a file of its own.
+  ['core/later.js', 'settings/views.js', 'settings/files/core.js'].map((f) => path.join(JS, f)).filter((f) => fs.existsSync(f))
+    .forEach((f) => vm.runInContext(fs.readFileSync(f, 'utf8'), ctx));
   const F = ctx.MM.settings.files;
   F.register('home', { title: () => '', draw() {} });
   F.init();
@@ -92,6 +94,7 @@ async function page(answers = {}) {
     // The toast's time is up.
     go: async (i) => { toasts[i].node.classList.add('is-leaving'); leaving.get(toasts[i].node)(); await settle(); },
     pagehide: async () => { (ctx.listeners.pagehide || []).forEach((fn) => fn({})); await settle(); },
+    paneHidden: async () => { (doc.listeners['mm:you-hidden'] || []).forEach((fn) => fn({ detail: { group: 'settings' } })); await settle(); },
     tick: async () => { timers.splice(0).forEach((fn) => fn()); await settle(); },
   };
 }
@@ -186,6 +189,21 @@ const scenarios = {
     await p.go(2);
     out.leaving = { sent: deletes(), dismissed: p.toasts[2].node.classList.contains('is-leaving') };
     return out;
+  },
+
+  async twoAtOnce() {
+    const p = await page({ 'POST /first': { ok: true }, 'POST /second': { ok: true }, 'POST /third': { ok: true } });
+    const late = (name) => p.F.later(name, { method: 'POST', url: '/' + name, body: { name } }, () => {});
+    const sent = () => p.sent.filter((c) => c.method === 'POST').map((c) => [c.url, c.keepalive, c.body.name]);
+    late('first');
+    late('second');
+    await p.pagehide();
+    await p.pagehide();
+    await p.go(0);
+    const left = sent();
+    late('third');
+    await p.paneHidden();
+    return { left, hidden: sent().slice(left.length) };
   },
 };
 

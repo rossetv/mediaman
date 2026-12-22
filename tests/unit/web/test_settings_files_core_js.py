@@ -80,3 +80,10 @@ def test_what_is_sent_late_goes_when_its_toast_does_or_the_page_does_and_never_a
     assert got["whileOffered"] == []
     assert got["toastGone"] == {"sent": [False], "got": {"ok": True}}
     assert got["leaving"] == {"sent": [False, True], "dismissed": True}
+
+
+def test_two_that_wait_each_go_once_as_the_page_or_the_pane_goes() -> None:
+    got = _run("twoAtOnce")
+
+    assert got["left"] == [["/first", True, "first"], ["/second", True, "second"]]
+    assert got["hidden"] == [["/third", True, "third"]]
