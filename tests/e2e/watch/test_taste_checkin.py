@@ -15,6 +15,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import expect
 
 from tests.e2e.watch import capture, states, taste_data
@@ -989,16 +990,21 @@ def test_one_opened_by_hand_and_closed_does_not_come_by_itself_afterwards(
 
 
 def _on_screen(page: Any, selector: str) -> bool:
-    """Whether *selector* lies wholly in the viewport, and uncovered at its middle, once its scroll
-    has settled."""
-    page.wait_for_timeout(600)
-    return page.evaluate(
-        """(s) => { const r = document.querySelector(s).getBoundingClientRect();
-        const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-        return r.top >= -1 && r.bottom <= innerHeight + 1 && r.left >= -1 && r.right <= innerWidth + 1
-          && !!at && document.querySelector(s).contains(at); }""",
-        selector,
-    )
+    """Whether *selector* comes to lie wholly in the viewport, and uncovered at its middle, within
+    3 s: a smooth scroll takes as long as the machine needs, and a toast lasts 4 s, so one left
+    under it fails all the same."""
+    try:
+        page.wait_for_function(
+            """(s) => { const el = document.querySelector(s), r = el.getBoundingClientRect();
+            const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            return r.top >= -1 && r.bottom <= innerHeight + 1 && r.left >= -1
+              && r.right <= innerWidth + 1 && !!at && el.contains(at); }""",
+            arg=selector,
+            timeout=3000,
+        )
+    except PlaywrightTimeoutError:
+        return False
+    return True
 
 
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
