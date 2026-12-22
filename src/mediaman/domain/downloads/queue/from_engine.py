@@ -7,12 +7,14 @@ is out yet is coming up instead. What was imported in the last week is recent.
 
 from __future__ import annotations
 
+import json
+import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta
-from typing import cast
+from typing import NamedTuple, cast
 
 from mediaman.domain.downloads.format import build_episode_summary, build_item
-from mediaman.domain.downloads.format._parsing import format_relative_time
+from mediaman.domain.downloads.format._parsing import format_relative_time, normalise_for_match
 from mediaman.domain.downloads.format._types import (
     ABANDON_BUTTON_VISIBLE_AFTER_SECONDS,
     DownloadItem,
@@ -38,6 +40,15 @@ UPCOMING_DAYS = 365
 
 #: How long an imported download is listed as recent.
 RECENT = timedelta(days=7)
+
+WAITING = "waiting"
+MAKING_ROOM = "making_room"
+_SPACE_LABELS = {WAITING: "Waiting for space", MAKING_ROOM: "Making room"}
+# A notice of the day's limit holds a download as one without room does.
+_SPACE_KIND = {"waiting": WAITING, "limit": WAITING, "making_room": MAKING_ROOM}
+# Only a download still on its way goes on once there is room: the engine does not retry one
+# it holds for a person.
+_ON_ITS_WAY = frozenset({"downloading", "queued", "almost_ready"})
 
 #: What a download that needs a person says an admin can do about it.
 TRY_ANOTHER = "Waits for you to try another copy"
@@ -306,3 +317,89 @@ def engine_queue(
     recent_items = [{**item, "readiness": _readiness(k, states.get(k))} for k, item in recent]
     rate = sum(q.bytes_per_second for q in downloads)
     return items, list(upcoming.values()), recent_items, rate
+
+
+class _Notice(NamedTuple):
+    disk: str
+    kind: str
+    need: int | None
+    title: str
+    detail: str | None
+    since: str | None
+    reclaimable: int | None
+
+
+def _listed(disk: str, raw: str | None, reclaimable: int | None) -> list[_Notice]:
+    """The other downloads a disk's notice lists as waiting, each as a notice of its own."""
+    try:
+        held = json.loads(raw) if raw else []
+    except ValueError:
+        return []
+    if not isinstance(held, list):
+        return []
+    return [
+        _Notice(disk, h["kind"], h.get("need"), h["title"], None, None, reclaimable)
+        for h in held
+        if isinstance(h, dict) and h.get("kind") in _SPACE_KIND and isinstance(h.get("title"), str)
+    ]
+
+
+def _notices(conn: sqlite3.Connection) -> list[_Notice]:
+    rows = conn.execute(
+        "SELECT disk_key, kind, need_bytes, for_title, detail, updated_at, reclaimable_bytes, held"
+        " FROM eviction_notices WHERE kind IN ('waiting', 'limit', 'making_room') ORDER BY disk_key"
+    ).fetchall()
+    notices: list[_Notice] = []
+    for row in rows:
+        if row[3]:
+            notices.append(_Notice(*row[:7]))
+        notices += _listed(row[0], row[7], row[6])
+    return notices
+
+
+def _space_hint(conn: sqlite3.Connection, notice: _Notice) -> str:
+    """What an admin is told of the notice: how much room, and on which disk."""
+    from mediaman.domain.eviction.disks import disk_name, library_disks
+
+    disk = disk_name(notice.disk, library_disks(conn))
+    need = format_bytes(notice.need).replace(".0 ", " ") if notice.need else ""
+    if notice.kind == MAKING_ROOM:
+        (gone,) = conn.execute(
+            "SELECT COUNT(*) FROM audit_log"
+            " WHERE action = 'evicted' AND detail = ? AND created_at >= ?",
+            (notice.detail, notice.since or ""),
+        ).fetchone()
+        if gone:
+            line = f"Evicted {gone} title{'s' if gone != 1 else ''} from {disk}"
+            return f"{line}, {need} to go" if need else line
+        line = f"Evicting older titles from {disk}"
+        return f"{line}, {need}" if need else line
+    needs = f"Needs {need or 'room'}"
+    if notice.kind == "limit":
+        return f"{needs} on {disk}. Today’s limit there is reached."
+    if notice.reclaimable:
+        there = format_bytes(notice.reclaimable).replace(".0 ", " ")
+        return f"{needs} on {disk}; {there} there is reclaimable."
+    return f"{needs} on {disk}. Nothing there is reclaimable."
+
+
+def mark_space(conn: sqlite3.Connection, items: Iterable[DownloadItem]) -> None:
+    """Tell each of *items* that the evictor's notices say waits for room on its disk, or has
+    room made for it, so: it is shown as importing, with ``space`` saying which, never as a
+    fault. ``attention_hint`` says how much room on which disk, for an admin alone. A notice
+    names its title, a show's by the show's name."""
+    notices = _notices(conn)
+    if not notices:
+        return
+    for item in items:
+        if item["state"] not in _ON_ITS_WAY:
+            continue
+        name = normalise_for_match(item["title"])
+        notice = next((n for n in notices if normalise_for_match(n.title) == name), None)
+        if notice is None:
+            continue
+        kind = _SPACE_KIND[notice.kind]
+        item["state"] = "almost_ready"
+        item["state_label"] = _SPACE_LABELS[kind]
+        item["space"] = kind
+        item["attention_hint"] = _space_hint(conn, notice)

@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 import threading
-from typing import NotRequired, TypedDict, cast
+from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
 
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
@@ -20,6 +20,9 @@ from mediaman.domain.engine.api import (
     EngineUnavailable,
 )
 from mediaman.shared.time import now_utc
+
+if TYPE_CHECKING:
+    from mediaman.domain.downloads.format import DownloadItem
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +86,7 @@ def downloads_subtitle(active: int, coming: int, outage: str = "") -> str:
 def _engine_response(engine: Engine | None, why: str = "") -> DownloadsResponse:
     """The queue as the engine tells it; with no *engine*, the empty one of an engine that
     cannot be read, for *why*."""
-    from mediaman.domain.downloads.format import DownloadItem, select_hero
+    from mediaman.domain.downloads.format import select_hero
     from mediaman.domain.downloads.queue.from_engine import engine_queue
 
     global _last_hero
@@ -126,4 +129,9 @@ def build_downloads_response(
         engine = current.engine()
     except EngineUnavailable as exc:
         return _engine_response(None, str(exc))
-    return _engine_response(engine)
+    from mediaman.domain.downloads.queue.from_engine import mark_space
+
+    response = _engine_response(engine)
+    hero = response["hero"]
+    mark_space(conn, cast("list[DownloadItem]", [*([hero] if hero else []), *response["queue"]]))
+    return response
