@@ -10,10 +10,12 @@ A source that fails is logged and the title is left as it was, with its refresh 
 and tried again an hour later; a stored value is never cleared by a failed read. TMDB is the one
 source a refresh cannot go without. TVmaze is optional: a refresh made without it cross-checks
 nothing and leaves every flag as it is. XEM is read for an anime series when a client is set and
-the series has a TVDB id, and is optional too: what it said last is what the stored episodes hold,
-so while it fails nothing is written over their numbers. With no XEM mapping, absolute numbers
-come from TMDB's absolute group, the anime list or a running count. XEM's scene names, for every
-series at once, are read once a day and kept as aliases.
+the series has a TVDB id. With no XEM mapping, absolute numbers come from TMDB's absolute group,
+the anime list or a running count. While XEM fails, and unless it last had no mapping for the
+series, it is the one to number it, so nothing is given a number that would stay: a frozen series
+takes no new episode, another gets no absolute or scene number written over or in, and both are
+refreshed again in an hour. XEM's scene names, for every series at once, are read once a day and
+kept as aliases.
 
 A series is always refreshed whole: ``refresh_episodes`` drops the episodes a list leaves out, so
 a partial list (the current season only) would delete the rest.
@@ -36,7 +38,7 @@ import json
 import logging
 import sqlite3
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -87,6 +89,8 @@ _XEM_NUMBERS = ("absolute_number", "scene_season", "scene_episode", "scene_absol
 _HOME_DATE_KNOWN = "home_release:"  # movie id
 _TMDB_NAME = "tmdb_name:"  # frozen series id
 _TVDB_IDS = "tvdb_ids:"  # series' TMDB id
+_XEM_UNMAPPED = "xem_unmapped:"  # series id: XEM last had no mapping for it
+_XEM_AWAITED = "xem_awaited:"  # series id: its numbers wait for XEM to answer
 #: TMDB's code for an absolute-order episode group.
 _ABSOLUTE_GROUP = 2
 #: Episodes older than this are not read for the schedule, which looks 30 days back at most.
@@ -224,19 +228,15 @@ def _due(
     """The first *limit* due titles, never-refreshed first, then the longest ago."""
     found: list[tuple[str, str, int]] = []
     recent = _recent_episodes(conn, at)
+    awaited = _keys(conn, _XEM_AWAITED)
     for row in conn.execute("SELECT id, last_refreshed_at, status FROM engine_series"):
         if _skip(sources, ("series", row["id"]), row["last_refreshed_at"], at):
             continue
-        if schedule.series_due(
+        if f"{_XEM_AWAITED}{row['id']}" in awaited or schedule.series_due(
             row["last_refreshed_at"], row["status"], recent.get(row["id"], ()), at
         ):
             found.append((row["last_refreshed_at"] or "", "series", row["id"]))
-    dated = {
-        key
-        for (key,) in conn.execute(
-            "SELECT key FROM engine_meta WHERE key LIKE ?", (f"{_HOME_DATE_KNOWN}%",)
-        )
-    }
+    dated = _keys(conn, _HOME_DATE_KNOWN)
     for row in conn.execute("SELECT id, last_refreshed_at, release_date FROM engine_movies"):
         if _skip(sources, ("movie", row["id"]), row["last_refreshed_at"], at):
             continue
@@ -255,6 +255,11 @@ def _due(
             found.append((row["last_refreshed_at"] or "", "movie", row["id"]))
     found.sort()
     return [(kind, title_id) for _, kind, title_id in found[:limit]]
+
+
+def _keys(conn: sqlite3.Connection, prefix: str) -> set[str]:
+    rows = conn.execute("SELECT key FROM engine_meta WHERE key LIKE ?", (f"{prefix}%",))
+    return {key for (key,) in rows}
 
 
 def _awaits_home_date(last: str | None, cinema: str | None, at: datetime) -> bool:
@@ -305,6 +310,10 @@ class _Series:
     scene_names: tuple[AltTitle, ...] = ()
     #: What to remember of a frozen series' TVDB id reads; None when none was needed.
     tvdb_reads: dict[str, list[Any]] | None = None
+    #: Whether XEM had a mapping; None when it was not asked or did not answer.
+    xem_mapped: bool | None = None
+    #: Numbers were held back until XEM answers.
+    awaits_xem: bool = False
 
 
 def _read_series(
@@ -321,15 +330,18 @@ def _read_series(
         tmdb.episode_group(source.partition(":")[2]) if source.startswith("tmdb_group:") else None
     )
     xem: tuple[EpisodeInfo, ...] = ()
-    xem_failed = False
+    xem_mapped = None
+    awaits_xem = False
     scene_names: tuple[AltTitle, ...] = ()
-    if anime and sources.xem is not None and tvdb_id is not None:
-        try:
-            xem = sources.xem.mapping(tvdb_id)
-        except XemError as exc:
-            xem_failed = True
-            logger.warning("XEM could not be read for series %d: %s", row["id"], exc)
+    if sources.xem is not None and tvdb_id is not None:
         scene_names = _scene_names(sources, sources.xem, at).get(tvdb_id, ())
+        if anime:
+            try:
+                xem = sources.xem.mapping(tvdb_id)
+                xem_mapped = bool(xem)
+            except XemError as exc:
+                awaits_xem = _recall(conn, f"{_XEM_UNMAPPED}{row['id']}") is None
+                logger.warning("XEM could not be read for series %d: %s", row["id"], exc)
     absolute_group = None
     if anime and not any(x.absolute_number for x in xem):
         for summary in tmdb.episode_groups(row["tmdb_id"]):
@@ -353,22 +365,20 @@ def _read_series(
         tvdb_ids=tvdb_ids,
         anime_entries=_anime_entries(sources, row["tmdb_id"]) if anime else (),
     )
-    # A frozen series' stored numbers are never written over anyway.
-    if xem_failed and source != "frozen":
-        _keep_numbers(plan.episodes, store.list_episodes(conn, row["id"]))
-    return _Series(info, plan, tvmaze_id, scene_names, reads)
+    if awaits_xem:
+        plan = _without_numbers(plan, frozen=source == "frozen")
+    return _Series(info, plan, tvmaze_id, scene_names, reads, xem_mapped, awaits_xem)
 
 
-def _keep_numbers(items: tuple[dict[str, Any], ...], rows: list[sqlite3.Row]) -> None:
-    """With XEM silent, take out of *items* every number that would replace a stored one, and
-    for a series XEM has numbered, every number counted another way."""
-    mapped = any(r["scene_season"] is not None or r["scene_absolute"] is not None for r in rows)
-    held = {r["tmdb_episode_id"]: r for r in rows}
-    for item in items:
-        row = held.get(item.get("tmdb_episode_id"))
-        for name in _XEM_NUMBERS:
-            if mapped or (row is not None and row[name] is not None):
-                item.pop(name, None)
+def _without_numbers(plan: RefreshPlan, *, frozen: bool) -> RefreshPlan:
+    """*plan* with nothing that gives a number for good: a frozen series' numbers never change,
+    so it takes no new episode; another writes no absolute or scene number, which leaves the
+    stored ones."""
+    if frozen:
+        kept = tuple(e for e in plan.episodes if not e.get("frozen_new"))
+    else:
+        kept = tuple({k: v for k, v in e.items() if k not in _XEM_NUMBERS} for e in plan.episodes)
+    return replace(plan, episodes=kept)
 
 
 def _scene_names(
@@ -491,6 +501,9 @@ def _write_series(conn: sqlite3.Connection, series_id: int, read: _Series, stamp
     _add_aliases(conn, "series", series_id, (*info.alt_titles, *read.scene_names))
     if read.tvdb_reads is not None:
         _remember(conn, f"{_TVDB_IDS}{info.tmdb_id}", json.dumps(read.tvdb_reads))
+    if read.xem_mapped is not None:
+        _remember(conn, f"{_XEM_UNMAPPED}{series_id}", None if read.xem_mapped else "1")
+    _remember(conn, f"{_XEM_AWAITED}{series_id}", "1" if read.awaits_xem else None)
 
 
 def _release_date(info: MovieInfo) -> str | None:

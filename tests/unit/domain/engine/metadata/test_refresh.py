@@ -206,18 +206,75 @@ def test_numbers_xem_gave_are_kept_while_it_is_down_and_no_other_count_joins_the
     assert not any(r["numbering_review"] for r in rows)
 
 
-def test_a_new_anime_is_numbered_from_the_other_sources_while_xem_is_down(conn):
+def test_an_anime_added_while_xem_is_down_is_numbered_once_it_answers_within_the_hour(conn):
     series = _series(conn, series_type="anime", tvdb_id=9)
-    sources = _sources(
-        conn, tvmaze=FakeTvmaze(seasons=_info().seasons), xem=FakeXem(error=XemError("down"))
+    tmdb = FakeTmdb(conn)
+    tmdb.infos[1] = _info(status="Ended")
+    tvmaze = FakeTvmaze(seasons=_info().seasons)
+    xem = FakeXem(
+        tuple(EpisodeInfo(1, n, absolute_number=10 + n, scene_season=2) for n in (1, 2, 3)),
+        error=XemError("down"),
     )
+    sources = _sources(conn, tmdb=tmdb, tvmaze=tvmaze, xem=xem)
+
+    def numbers():
+        return [
+            (r["absolute_number"], r["scene_season"]) for r in store.list_episodes(conn, series)
+        ]
+
     refresh_title(conn, "series", series, NOW, sources)
-    assert [r["absolute_number"] for r in store.list_episodes(conn, series)] == [1, 2, 3]
+    assert numbers() == [(None, None)] * 3
+    xem.error = None
+    assert run_due_refreshes(conn, NOW + timedelta(hours=1), 5, sources) == 1
+    assert numbers() == [(11, 2), (12, 2), (13, 2)]
+    assert run_due_refreshes(conn, NOW + timedelta(hours=2), 5, sources) == 0
+
+
+def test_an_anime_xem_had_nothing_for_is_numbered_from_the_other_sources_while_it_is_down(conn):
+    series = _series(conn, series_type="anime", tvdb_id=9)
+    tmdb = FakeTmdb(conn)
+    xem = FakeXem()
+    refresh_title(conn, "series", series, NOW, _sources(conn, tmdb=tmdb, xem=xem))
+    tmdb.infos[1] = _info(episodes=4)
+    xem.error = XemError("down")
+    sources = _sources(
+        conn, tmdb=tmdb, tvmaze=FakeTvmaze(seasons=_info(episodes=4).seasons), xem=xem
+    )
+    refresh_title(conn, "series", series, NOW + timedelta(days=1), sources)
+    assert [r["absolute_number"] for r in store.list_episodes(conn, series)] == [1, 2, 3, 4]
+
+
+@pytest.mark.parametrize("known_to_xem", [True, False])
+def test_a_frozen_anime_xem_numbers_takes_no_new_episode_while_it_is_down(conn, known_to_xem):
+    series = _series(conn, series_type="anime", tvdb_id=9, numbering_source="frozen")
+    store.add_season(conn, series, 1, True)
+    for n in (1, 2):
+        store.add_episode(
+            conn, series, 1, n, tmdb_episode_id=100 + n, title=f"Part {n}",
+            air_date_utc=f"2020-01-0{n}", absolute_number=n,
+        )  # fmt: skip
+    tmdb = FakeTmdb(conn)
+    tmdb.infos[1] = _info(episodes=2)
+    mapping = (EpisodeInfo(1, 3, absolute_number=4),) if known_to_xem else ()
+    xem = FakeXem(mapping)
+    sources = _sources(conn, tmdb=tmdb, tvmaze=FakeTvmaze(seasons=_info().seasons), xem=xem)
+    refresh_title(conn, "series", series, NOW, sources)
+
+    tmdb.infos[1] = _info(episodes=3)
+    xem.error = XemError("down")
+    refresh_title(conn, "series", series, NOW + timedelta(days=1), sources)
+    numbers = [r["absolute_number"] for r in store.list_episodes(conn, series)]
+    assert numbers == ([1, 2] if known_to_xem else [1, 2, 3])
+
+    xem.error = None
+    refresh_title(conn, "series", series, NOW + timedelta(days=2), sources)
+    numbers = [r["absolute_number"] for r in store.list_episodes(conn, series)]
+    assert numbers == ([1, 2, 4] if known_to_xem else [1, 2, 3])
 
 
 def test_xems_scene_names_become_aliases_from_one_read_a_day(conn):
     one = _series(conn, 1, series_type="anime", tvdb_id=9)
-    two = _series(conn, 2, series_type="anime", tvdb_id=10)
+    two = _series(conn, 2, tvdb_id=10)  # not an anime
     xem = FakeXem(
         names={
             9: (AltTitle("Scene Name", "xem"), AltTitle("Scene Name Two", "xem", 2)),
