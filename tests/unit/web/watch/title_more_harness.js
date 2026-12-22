@@ -24,7 +24,9 @@ function page({ gets, noTracks = false }) {
   let given = null;
   let made = 0;
   let closed = 0;
+  doc.dispatchEvent = () => {};
   const ctx = {
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
     document: doc, Promise, Array, Object, String, Math, Date: { now: () => clock }, encodeURIComponent,
     setTimeout: (fn) => timers.push(fn), clearTimeout: (id) => { timers[id - 1] = null; },
     addEventListener() {},

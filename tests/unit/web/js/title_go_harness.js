@@ -97,6 +97,22 @@ const SCENARIOS = {
     click(w.document, retry);
     return { asked: w.state.asked.length, onButton: w.document.activeElement === w.go.button };
   },
+  /* What is said aloud as it is asked for and lands, with nothing under the button either time. */
+  async spoken() {
+    const w = paged('ttl_none', false);
+    const said = () => w.document.body.querySelectorAll('.sr-only').filter((n) => n.getAttribute('role') === 'status').map((n) => n.textContent).join('');
+    const out = [said()];
+    w.state.now.mail = null;
+    w.go.draw();
+    w.state.now = { ...w.state.now, item: { ...copy(TITLES.ttl_coming.now.item), state: 'searching', told: null, looking: true, percent: null } };
+    w.go.draw();
+    out.push(said());
+    w.state.d = copy(TITLES.ttl_here.d);
+    w.state.now = copy(TITLES.ttl_here.now);
+    w.go.draw();
+    out.push(said());
+    return out;
+  },
   async paces() {
     const out = {};
     for (const name of ['ttl_coming', 'ttl_lost', 'ttl_soon_asked', 'ttl_here', 'ttl_none', 'ttl_off', 'ttl_mixed']) {
@@ -152,6 +168,16 @@ const SCENARIOS = {
     w.watch.stop();
     await w.answer(TITLES.ttl_stuck.now);
     return { hidden, shown, afterStop: { next: w.next(), changed: w.seen.changed.length } };
+  },
+  /* A press that brings something of a title that had nothing on its way, a moment later. */
+  async pressOnIdle() {
+    const w = watching(TITLES.ttl_here.now);
+    const before = w.next();
+    w.watch.press()();
+    await w.answer(TITLES.ttl_here.now);
+    const soon = w.next();
+    for (let i = 0; i < 20 && w.next() !== null; i++) { await w.step(w.next()); await w.answer(TITLES.ttl_here.now); }
+    return { before, soon, after: w.next() };
   },
   /* A page with nothing to read for by itself, shown again. */
   async shownAgain() {

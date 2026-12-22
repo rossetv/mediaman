@@ -492,7 +492,7 @@
     var name = episode === null ? s.name : 'Episode ' + episode + ' of ' + s.name;
     function send() {
       if (on) return MM.api.post(what.url, what.body);
-      return MM.later(name + ' is no longer fetched' + (s.now && s.now.have ? '. What is here stays' : ''), what, undo);
+      return MM.later(name + ' is no longer fetched' + ((episode === null ? s.now && s.now.have : (at(s.number).data || { episodes: [] }).episodes.some(function (e) { return e.number === episode; })) ? '. What is here stays' : ''), what, undo);
     }
     // One press of this switch at a time: what still waits for its Undo goes first.
     if (before) MM.later.flush();
@@ -615,7 +615,7 @@
         });
       }]);
     }
-    var said = lookedSaid(s);
+    var said = lookedSaid(s) || MM.title.words.copyOf(now, page().admin, page().now() || {});
     if (said) {
       parts.push(['said', function () { return el('p', 'st__said', null, { role: 'status' }); }, function (p) { kit().text(p, said); }]);
     }

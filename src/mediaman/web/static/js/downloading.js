@@ -174,9 +174,9 @@
     now: now,
     label: {
       needs_attention: 'Needs attention',
-      waiting_for_space: 'Waiting for space',
+      waiting_for_space: 'Making room',
       searching: 'Looking for a copy',
-      stuck: 'Looking for a copy',
+      stuck: 'Not found yet',
       queued: 'Up next'
     },
     left: function (minutes) { return minutes < 1 ? '<1m left' : window.MM.dom.minutes(minutes) + ' left'; },

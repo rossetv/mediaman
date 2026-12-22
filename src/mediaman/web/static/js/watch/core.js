@@ -27,7 +27,7 @@
 
   /* The download state on a poster, or null when the title can be downloaded. *inLibrary* counts
      as Ready where nothing is downloading or wrong with it. *says* is what the title's own page says of
-     one on its way, {text, icon}, where it has been open. */
+     one on its way, {text, icon, stuck}: stuck, only an admin can put it right. */
   function stateBadge(state, pct, inLibrary, says) {
     var look;
     var kind;
@@ -37,7 +37,7 @@
     if (window.MM.downloading.importing(state, pct)) {
       look = 'i-arrow-down';
       kind = 'downloading';
-      text = 'Importing';
+      text = 'Nearly there';
     } else if (state === 'downloading') {
       look = 'i-arrow-down';
       kind = 'downloading';
@@ -70,8 +70,10 @@
     } else {
       return null;
     }
-    if (says && says.text && kind !== 'in' && !said) {
-      text = says.text;
+    // In place for the downloader, and not listed by Plex yet, it is not ready.
+    if (says && says.text && !said && !(kind === 'in' && inLibrary)) {
+      if (kind === 'in') kind = 'queued';
+      text = says.stuck && isAdmin() ? 'Needs you' : says.text;
       look = says.icon || look;
     }
     var badge = el('span', 'watch-badge watch-badge--state watch-badge--' + kind);

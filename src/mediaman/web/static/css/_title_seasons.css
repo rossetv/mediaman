@@ -125,7 +125,7 @@ button.sl__open:active::after { background: rgb(255 255 255 / .06); }
   .st__f { min-height: 44px; }
   .st__acts { width: 100%; margin: 0; }
   .st__acts > .ep-more { margin-left: auto; }
-  .st-b { flex: 1; min-height: 36px; padding-inline: 8px; }
+  .st-b { flex: 1 1 auto; min-height: 36px; padding-inline: 8px; white-space: nowrap; }
   .sl-find { order: 3; flex: 1 1 100%; }
   .sl-find input { font-size: 16px; min-height: 44px; }
   .sl-find .hx-x { top: 0; }
@@ -137,4 +137,10 @@ button.sl__open:active::after { background: rgb(255 255 255 / .06); }
 @media (forced-colors: active) {
   .sl-tile[aria-pressed="true"], .ep-range > .fpill.on { forced-color-adjust: none; background: Highlight; color: HighlightText; }
   .gl { border: 1px solid CanvasText; }
+}
+
+/* On the narrowest phones what an episode is about goes under its picture. */
+@media (max-width: 359.98px) {
+  .ttl .sl .watch-ep { --ep-thumb: 88px; grid-template-areas: "num thumb text" ". about about"; }
+  .ttl .sl .watch-ep__more { margin-left: calc(6px + 18px + 10px); }
 }

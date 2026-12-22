@@ -74,6 +74,8 @@ def test_the_best_copy_says_what_it_loses_and_one_meant_press_asks_for_it_once()
     assert out["tooSoon"] == 0
     assert out["sent"] == [["audio", {"language": "pl", "scope": "movie", "index": 0}]]
     assert out["rows"][2] == ["pl", "wait", "get"]
+    # The title's page reads again how it stands.
+    assert out["told"] == ["mediaman:poll:now"]
 
 
 def test_another_copy_picked_from_the_others_says_its_own_loss_and_is_the_one_asked() -> None:

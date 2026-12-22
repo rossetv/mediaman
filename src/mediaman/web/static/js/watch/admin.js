@@ -1174,7 +1174,7 @@
      no longer the season named. *all* is given where they are all there is of the show here: the
      numbers of its seasons still on their way, which stay. With none, the show is meant, not its seasons,
      and none that comes later is fetched. */
-  function deleteSeasons(showRk, title, seasons, opener, all) {
+  function deleteSeasons(showRk, title, seasons, opener, all, working) {
     var whole = !!all && !all.length;
     var ids = seasons.map(function (s) { return String(s.id); });
     var names = seasonNames(seasons.map(function (s) { return s.number; }));
@@ -1213,6 +1213,7 @@
         if (!stillAsNamed(seasons)) return changed(title + ' changed while this was open, so nothing was deleted.');
         ids.forEach(retireToast);
         emit('busy', detail);
+        if (working) working(true);
         return postDelete(ids[0], ids.slice(1), items, whole).then(function (data) {
           emit('done', detail);
           core.sayDeleted(names + ' of ' + title, data);
@@ -1226,6 +1227,7 @@
           return readAgain(items, showRk).then(function (now) {
             if (!now) return changed(CHANGED_SINCE + ' Look at ' + title + ' again.');
             emit('done', Object.assign({}, detail, { action: 'changed' }));
+            if (working) working(false);
             return ask(now, true);
           });
         });

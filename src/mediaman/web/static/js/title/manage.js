@@ -242,8 +242,7 @@
     /* The Undo goes with its message: the focus goes back to the switch, in the sheet or on the page. */
     function undone() {
       over();
-      var tog = MM.dom.qa('[data-k="fetch"]').filter(function (n) { return n.getClientRects().length; })[0];
-      if (own === me && tog) tog.focus({ preventScroll: true });
+      if (own === me) backTo('[data-k="fetch"]');
     }
     me.stopping = true;
     changed();
@@ -283,7 +282,7 @@
   /* Whether the facts, once read, should have something to manage: till then their place is held. */
   function expected() {
     var d = T.page.data();
-    if (!d || d.draft) return true;
+    if (!d || d.draft) return /^(movie|show)-/.test(T.page.ref() || '');
     var now = d.now || {};
     return !!(d.in_library || now.tracked || now.item || now.evicted);
   }
@@ -421,10 +420,18 @@
     save(path, { profile_id: id }, function () {
       global.UIFeedback.toast('Quality set to ' + profileName(engine()), {
         variant: 'success', dialog: document.getElementById('ttl'),
-        action: { label: 'Undo', onClick: function () { save(path, { profile_id: was }, function () {}); } }
+        action: { label: 'Undo', onClick: function () { save(path, { profile_id: was }, function () {}); if (path === url('profile')) backToQuality(); } }
       });
     }, function () { e.profile_id = was; });
   }
+
+  /* An Undo goes with its message: the focus goes back to the row it was of, or to the choice where that is open. */
+  function backTo(at) {
+    var to = MM.dom.qa(at).filter(function (n) { return n.getClientRects().length; })[0];
+    if (to) to.focus({ preventScroll: true });
+  }
+
+  function backToQuality() { backTo('[data-k="quality"], #title-sheet [role="radio"][aria-checked="true"]'); }
 
   /* One change at a time, whose answer is the facts as they are after it. */
   function save(path, body, done, failed) {
@@ -476,7 +483,7 @@
         else if (number === null && list.length === 1) fileFacts(node, list[0]);
         else {
           node.appendChild(group(list.map(function (f, i) {
-            return opens(row('file-' + i, fileName(f), admin.sizeOf(f.bytes), quality(f.quality), function (b) { open(fileView(f, 'file-' + i), b); }), 'file-' + i);
+            return opens(row('file-' + i, fileName(f), admin.sizeOf(f.bytes), MM.dom.quality(f.quality), function (b) { open(fileView(f, 'file-' + i), b); }), 'file-' + i);
           })));
         }
       }
@@ -496,15 +503,9 @@
   }
   function fileName(f) { return f.episodes && f.episodes.length ? episodes(f.episodes) : 'The file'; }
 
-  function quality(q) {
-    var size = /2160/.test(q) ? '4K' : /1080/.test(q) ? 'HD 1080p' : /720/.test(q) ? 'HD 720p' : q || 'Not known';
-    var from = /web/i.test(q) ? ', from the web' : /blu-?ray|remux/i.test(q) ? ', from a disc' : /hdtv/i.test(q) ? ', from TV' : '';
-    return size + (size === q ? '' : from);
-  }
-
   function fileFacts(node, f) {
     node.appendChild(el('dl', 'tl-facts', [
-      ['Quality', quality(f.quality)], ['Size', admin.sizeOf(f.bytes)],
+      ['Quality', MM.dom.quality(f.quality)], ['Size', admin.sizeOf(f.bytes)],
       ['Arrived', f.arrived && upper(MM.dom.lately(f.arrived))], ['Came from', f.from],
       ['Kept on', [f.disk, f.library].filter(Boolean).join(', in ')]
     ].filter(function (r) { return r[1]; }).map(function (r) { return el('div', '', [el('dt', '', r[0]), el('dd', '', r[1])]); })));
@@ -528,7 +529,7 @@
           MM.api.get(filesUrl(one ? number : null)).then(function (data) { me.files[from] = data.files; sheet.render(); }, function () { delete me.files[from]; });
         }
         var f = found();
-        return f ? quality(f.quality).split(',')[0] + ' · ' + admin.sizeOf(f.bytes) : '';
+        return f ? MM.dom.quality(f.quality).split(',')[0] + ' · ' + admin.sizeOf(f.bytes) : '';
       },
       open: function (opener) {
         var view = {
@@ -569,7 +570,7 @@
 
   function refusedName(r) {
     if (isShow() ? r.season === null : !r.quality) return r.release;
-    if (!isShow()) return quality(r.quality);
+    if (!isShow()) return MM.dom.quality(r.quality);
     var name = r.season === 0 ? 'Specials' : 'Season ' + r.season;
     return r.episodes.length ? name + ', ' + episodes(r.episodes).replace(/^E/, 'e') : 'All of ' + name;
   }
@@ -580,7 +581,7 @@
     words.classList.toggle('is-open', on);
     var b = button('rf__t', [
       el('b', '', refusedName(r)),
-      el('small', '', [r.why, isShow() && r.quality && quality(r.quality).split(',')[0], MM.dom.day(r.at)].filter(Boolean).join(' · ')),
+      el('small', '', [r.why, isShow() && r.quality && MM.dom.quality(r.quality).split(',')[0], MM.dom.day(r.at)].filter(Boolean).join(' · ')),
       words
     ], 'refused-' + r.id, function () {
       on = openRow[r.id] = !openRow[r.id];
@@ -623,6 +624,7 @@
   /* The seasons held, to tick: a kept one cannot be. */
   function deleteView() {
     var busy = false;
+    var deleting = false; // not while a question over the sheet is open
     return {
       id: 'delete', wide: 420, title: function () { return 'Delete'; },
       draw: function (node) {
@@ -653,12 +655,15 @@
           list.unshift(every);
         }
         node.appendChild(group(list));
-        var go = button('btn tl-solid-danger tl-wide', busy ? 'Deleting…' : !on.length ? 'Choose what to delete'
+        var go = button('btn tl-solid-danger tl-wide', deleting ? 'Deleting…' : !on.length ? 'Choose what to delete'
           : 'Delete ' + (on.length === held.length ? allOfIt : many(on.length, 'season')) + (bytes(on) ? ' · ' + admin.sizeOf(bytes(on)) : ''),
         'go', function (b) {
           busy = true;
-          admin.deleteSeasons(wrapper().show_rk, T.page.data().title, on.map(function (s) { return { id: s.id, number: s.number }; }), b, on.length === held.length ? coming : null).then(function (out) {
-            busy = false;
+          admin.deleteSeasons(wrapper().show_rk, T.page.data().title, on.map(function (s) { return { id: s.id, number: s.number }; }), b, on.length === held.length ? coming : null, function (on) {
+            deleting = on;
+            sheet.render();
+          }).then(function (out) {
+            busy = deleting = false;
             if (out.ok) {
               mine().picks = {};
               sheet.close();

@@ -238,6 +238,7 @@
         posting = false;
         // The press's own answer may be an end already: no wait for the next ask to say so.
         heard = true;
+        document.dispatchEvent(new CustomEvent('mediaman:poll:now', { detail: { by: 'copy' } }));
         if (data && data.step) (live[key] || []).slice().forEach(function (f) { if (f !== me) f.nudge(); });
         if (!closed && data && data.step) apply(hear(data));
       }, function (err) {

@@ -282,7 +282,11 @@ def _epoch(at: datetime | None) -> float:
 
 
 def _download_part(
-    q: QueueItem, room: Mapping[str, tuple[bool, dict[str, object]]], outage: str
+    q: QueueItem,
+    room: Mapping[str, tuple[bool, dict[str, object]]],
+    outage: str,
+    *,
+    server_down: bool,
 ) -> Part:
     waiting, needed = room.get(q.ref, (False, None))
     state: State = "waiting_for_space" if waiting else _STATUS_STATES[q.status]
@@ -311,6 +315,7 @@ def _download_part(
         added=_epoch(q.added_at),
         stuck=stuck,
         why=why,
+        told=_HELD_UP if server_down and state == "downloading" else "",
         another=q.replaces_existing and q.asked,
         room=needed if waiting or stuck == "room" else None,
         download=q,
@@ -585,7 +590,9 @@ def gather(
             else:
                 # A better copy nobody asked for is no news of the title: it has its own row.
                 unasked = q.replaces_existing and not q.asked
-                (better if unasked else main)[q.key].append(_download_part(q, room, outage))
+                (better if unasked else main)[q.key].append(
+                    _download_part(q, room, outage, server_down=server_down)
+                )
             name(q.key, card)
     for card in response["upcoming"]:
         entry = cast("Any", card["entry"])
@@ -883,7 +890,9 @@ def _tried(conn: sqlite3.Connection, now: datetime) -> list[tuple[TitleKey, str,
     return found
 
 
-def _build(conn: sqlite3.Connection, secret_key: str, *, ask_posters: bool = True) -> Built:
+def _gathered(conn: sqlite3.Connection) -> Built:
+    """The list before what only draws it is read: its rows have no address or poster, and one
+    that arrived is not told from one Plex lists."""
     response = build_downloads_response(conn)
     outage = _outage(response)
     if response["unreachable"]:
@@ -905,11 +914,23 @@ def _build(conn: sqlite3.Connection, secret_key: str, *, ask_posters: bool = Tru
             makes_room=False,
             server_down=bool(news_server.problems(conn)),
         )
-        rows = _dress(conn, secret_key, engine, rows, now.date(), ask_posters=ask_posters)
-        rows = _ordered(_labelled(conn, engine, rows))
     except EngineError:
         return Built(response, outage="engine")
     return Built(response, tuple(rows), outage)
+
+
+def _build(conn: sqlite3.Connection, secret_key: str, *, ask_posters: bool = True) -> Built:
+    found = _gathered(conn)
+    if not found.rows:
+        return found
+    today = now_utc().date()
+    try:
+        engine = current.engine()
+        rows = _dress(conn, secret_key, engine, found.rows, today, ask_posters=ask_posters)
+        rows = _ordered(_labelled(conn, engine, rows))
+    except EngineError:
+        return Built(found.response, outage="engine")
+    return replace(found, rows=tuple(rows))
 
 
 _lock = threading.Lock()
@@ -1193,6 +1214,11 @@ def glance(
 
 def _row_of(found: Built, key: str) -> Row | None:
     return next((row for row in found.rows if row.item["key"] == key), None)
+
+
+def standing(conn: sqlite3.Connection) -> Built:
+    """The list for how each title stands alone: as held, else read without what draws it."""
+    return _fresh() or _gathered(conn)
 
 
 def find(conn: sqlite3.Connection, secret_key: str, key: str) -> Row | None:

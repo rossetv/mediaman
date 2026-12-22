@@ -255,6 +255,14 @@ def test_a_deleted_season_is_unticked_among_the_seasons_to_get_and_says_why() ->
     assert out["errors"] == []
 
 
+def test_a_show_an_admin_deleted_is_asked_to_come_back_whole() -> None:
+    out = _run("allDeleted")
+    assert (out["button"], out["tile"]) == ("Get it back", "Deleted")
+    assert out["dialog"]["title"] == "Get it back?"
+    assert out["sent"][0]["search_seasons"] == [1, 2, 3]
+    assert out["errors"] == []
+
+
 def test_a_title_with_nothing_on_its_way_is_read_as_the_tv_comes_back_from_standby() -> None:
     assert _run("standby") == [0, 1]
 

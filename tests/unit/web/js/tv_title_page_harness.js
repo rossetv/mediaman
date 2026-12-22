@@ -242,6 +242,21 @@ const SCENARIOS = {
     out.errors = t.errors.concat(u.errors);
     return out;
   },
+  // A show all of which an admin deleted.
+  async allDeleted() {
+    const f = showOf(3);
+    f.now.tracked = true;
+    f.now.seasons.forEach((s) => { s.refusal = 'removed'; });
+    const t = await titled(f);
+    t.answers['app/request'] = { ok: true, outcome: 'queued' };
+    const out = { button: t.button().textContent, tile: t.all('.tvt-tile')[0].querySelector('small').textContent };
+    await t.press(OK, 400);
+    out.dialog = t.dialog();
+    await t.press(OK, 100);
+    out.sent = t.sentTo('app/request');
+    out.errors = t.errors;
+    return out;
+  },
   // A title with nothing on its way, back from standby.
   async standby() {
     const t = await titled(fixture('ttl_none'));

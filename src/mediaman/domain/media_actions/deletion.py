@@ -254,7 +254,8 @@ def _work_out(
             error="upstream_check_failed",
         ) from exc
     except RemovalRefused as exc:
-        why = str(exc)
+        logger.warning("Not deleted: %s", exc)
+        why = exc.plain
         why = f"{why[0].upper()}{why[1:]}; nothing was deleted"
         raise _about(DeleteRefused(why), found, exc.media_id) from exc
     for item, (each, snapshot) in zip(items, found, strict=True):

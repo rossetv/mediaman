@@ -274,6 +274,15 @@ def test_undo_of_a_quality_is_for_the_title_it_was_set_on() -> None:
     assert (out["back"], out["toasts"]) == ("QualityHD 1080p", ["The download engine is starting."])
 
 
+def test_undo_of_a_quality_gives_the_focus_back_to_its_row() -> None:
+    assert _run("qualityUndoFocus") == "quality"
+
+
+def test_the_sheet_reads_deleting_only_while_something_is_deleted() -> None:
+    out = _run("deletingBehind")
+    assert out == {"first": "Delete 2 seasons", "again": "Delete 2 seasons", "asked": True}
+
+
 def test_allow_all_allows_the_copies_shown_and_no_other() -> None:
     out = _run("allow")
     assert out["names"] == [

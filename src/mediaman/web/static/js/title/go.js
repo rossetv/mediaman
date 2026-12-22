@@ -32,6 +32,7 @@
     var pending = false;
     var refused = null; // {text, final, seasons, mode} of a press the server turned down
     var drawn = {};
+    var spoken = el('p', 'sr-only', null, { role: 'status' }); // what the button turned into, where no line says it
 
     function ask(seasons, from) {
       if (pending) return;
@@ -174,6 +175,15 @@
       attr(under, 'hidden', d.kind === 'movie' && stand.mode === 'play' && !nodes.length ? '' : null);
     }
 
+    /* A press on Get, and the title landing, are said even where the line stays as it was. */
+    function speak(was, lineWas) {
+      var line = (drawn.line || {}).key;
+      if (button.parentNode && spoken.parentNode !== button.parentNode) button.parentNode.appendChild(spoken);
+      if (was && was !== stand.mode && (!line || line === lineWas)) {
+        spoken.textContent = stand.mode === 'play' ? 'Ready to play' : stand.mode === 'none' ? '' : stand.text;
+      }
+    }
+
     /* What a film would take, which only an admin is told before asking. */
     function askSize(d) {
       if (size !== undefined || !page.admin || d.kind !== 'movie' || stand.mode !== 'get') return;
@@ -189,6 +199,8 @@
       var now = page.now();
       stand = window.MM.title.words.stand(d, now, page.admin);
       var pressedUnder = under.contains(document.activeElement);
+      var was = drawn.mode;
+      var lineWas = (drawn.line || {}).key;
       // Said until the title stands otherwise than when it was pressed.
       if (refused && refused.mode !== stand.mode) refused = null;
       drawButton();
@@ -197,6 +209,7 @@
       if (held) attr(more, 'aria-label', 'More for ' + d.title);
       askSize(d);
       drawUnder(d, now);
+      speak(was, lineWas);
       // What was pressed under the button went with its words.
       if (pressedUnder && !under.contains(document.activeElement)) button.focus({ preventScroll: true });
     }

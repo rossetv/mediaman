@@ -291,13 +291,13 @@ def test_what_radarr_or_sonarr_has_is_never_under_available_to_download() -> Non
 
 def test_a_download_badge_names_its_percentage_and_a_library_one_its_class() -> None:
     out = _run("stateBadges")
-    assert out["texts"] == ["Downloading 95%", "Downloading", "Importing"]
+    assert out["texts"] == ["Downloading 95%", "Downloading", "Nearly there"]
     assert out["said"] == [["Downloading "], [], []]
     assert out["owned"].endswith("watch-badge--in")
 
 
 def test_a_badge_says_importing_by_the_rule_every_page_shares() -> None:
-    assert _run("stateBadges")["shared"] == "Importing"
+    assert _run("stateBadges")["shared"] == "Nearly there"
 
 
 def test_a_download_radarr_will_not_import_says_it_needs_attention_and_never_importing() -> None:
@@ -1787,7 +1787,7 @@ def test_what_is_downloading_leads_the_results_from_what_the_page_knows_already(
     assert out["heads"] == ["Downloading", "In your library"]
     assert out["status"].startswith("1 downloading, 1 in your library")
     assert out["later"] == "50% · 14 min left"
-    assert out["allIn"] == "Importing", "all in, it imports, with no time left"
+    assert out["allIn"] == "Nearly there", "all in, it imports, with no time left"
     assert out["done"] == [[], ["In your library", "Available to download"]]
     # Found alone, it is not said that nothing matches.
     assert out["alone"] == [[salt], ["Downloading"], False]
@@ -2227,4 +2227,4 @@ def test_a_heading_over_a_card_that_arrives_with_tmdb_does_not_glide_beside_it()
 
 
 def test_a_badge_says_a_download_held_for_room_waits_for_space() -> None:
-    assert _run("stateBadges")["room"] == "Waiting for space"
+    assert _run("stateBadges")["room"] == "Making room"

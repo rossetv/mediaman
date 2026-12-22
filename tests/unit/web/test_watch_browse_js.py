@@ -64,7 +64,7 @@ def test_a_title_change_updates_the_badge_on_its_cards() -> None:
         "queued": "Up next",
         "says": "Not found yet",
         "downloading": "Downloading 42%",
-        "importing": "Importing",
+        "importing": "Nearly there",
         "inLibrary": "Ready",
     }
 

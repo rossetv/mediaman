@@ -19,6 +19,7 @@
   var MOST_HITS = 7;
   var SEARCH_MS = 200;
   var FOLD_MS = 280;    // as --dur-slow has it
+  var letRoomGo = function () {}; // gives up the room kept at the page's end: see holdRoom
   var SVG = 'http://www.w3.org/2000/svg';
   var ICONS = { here: 'i-check', wait: 'i-clock-regular', room: 'i-hard-drive', look: 'i-magnifying-glass', lost: 'i-magnifying-glass', bad: 'i-circle-exclamation' };
   var DISCS = { here: 'is-here', wait: 'is-wait', room: 'is-wait', look: 'is-wait is-live', lost: 'is-wait', bad: 'is-bad', off: 'is-off' };
@@ -128,6 +129,7 @@
   function reset() {
     var d = page().data();
     title = page().ref();
+    letRoomGo();
     opened = {};
     closing = {};
     runsOpen = {};
@@ -183,6 +185,8 @@
     results(section.querySelector('.sl-found'), found);
     var ul = section.querySelector('.sl--all');
     ul.hidden = !!found;
+    // It is of the whole list, and would stand between the field and what was found.
+    if (found) others.hidden = true;
     if (!found) rows(ul, many ? runs(list) : list.map(function (s) { return [s]; }));
     // A press that took its own button away leaves the focus in the list.
     if (onRest && others.hidden) focus(list[0].number);
@@ -488,6 +492,7 @@
 
   function toggle(n) {
     if (opened[n]) {
+      holdRoom();
       delete opened[n];
       closing[n] = true;
       setTimeout(function () {
@@ -501,11 +506,39 @@
     redraw();
   }
 
+  /* What folds near the page's end would scroll the page back, and put an episode under the finger
+     that is about to press again. So its room is kept at the end until it is scrolled out of sight. */
+  function holdRoom() {
+    var sheet = host.closest('.ttl__sheet');
+    var page = sheet && sheet.closest('.ttl');
+    if (!page || !(page.scrollHeight > page.clientHeight)) return;
+    letRoomGo();
+    var spacer = sheet.appendChild(el('div', '', null, { 'aria-hidden': 'true' }));
+    spacer.style.height = host.offsetHeight + 'px';
+    function trim() {
+      var end = page.scrollHeight - spacer.offsetHeight;
+      var need = Math.max(0, Math.ceil(page.scrollTop + page.clientHeight - end));
+      if (need < spacer.offsetHeight) spacer.style.height = need + 'px';
+      if (!need) letRoomGo();
+    }
+    var folded = setTimeout(function () {
+      page.addEventListener('scroll', trim, { passive: true });
+      trim();
+    }, FOLD_MS + 40);
+    letRoomGo = function () {
+      clearTimeout(folded);
+      page.removeEventListener('scroll', trim);
+      spacer.remove();
+      letRoomGo = function () {};
+    };
+  }
+
   /* ── A run of alike seasons ── */
 
   function runRow(first) {
     var head = el('button', 'sl__open', [el('span', 'gl'), el('span', 'sl__t', [el('b'), el('small')])], { type: 'button' });
     head.addEventListener('click', function () {
+      if (runsOpen[first]) holdRoom();
       runsOpen[first] = !runsOpen[first];
       redraw();
     });

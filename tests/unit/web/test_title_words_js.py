@@ -290,6 +290,91 @@ def test_a_season_that_only_waits_for_plex_says_that_a_mail_will_come() -> None:
     assert theirs["link"]["seasons"] == [1]
 
 
+def _copy(**more) -> dict:
+    """A better copy of a film or season at 34%, of a title that plays."""
+    return {
+        **TITLES["ttl_coming"]["now"]["item"], "copy": "better", "state": "downloading",
+        "percent": 34, "minutes": 12, "play": "/play/501", **more,
+    }  # fmt: skip
+
+
+def test_a_copy_on_its_way_says_how_the_copy_stands_and_never_play() -> None:
+    assert _line("ttl_here", copy=_copy()) == "A better copy: 34% · 12 min left."
+    assert _line("ttl_here", copy=_copy(state="queued")) == "A better copy: Up next."
+
+
+def test_a_season_whose_copy_is_to_be_replaced_says_so_in_its_row() -> None:
+    d, now = _title("ttl_here_show", copy=_copy(season=1))
+    one, two = _ask(*(["season", s, True, now] for s in now["seasons"][:2]))
+    assert one["text"].endswith("A better copy: 34% · 12 min left")
+    assert "copy" not in two["text"]
+
+
+def _one_coming(part: dict, coming: list = (), **now_more) -> tuple[dict, dict]:
+    """A show that plays with one more season on its way, as *part* says."""
+    d, now = _title("ttl_here_show", **now_more)
+    held = {**now["seasons"][0], "airs": None}
+    now["seasons"] = [held, {
+        **held, "number": 3, "status": "asked", "asked": True, "have": 0, "coming": list(coming),
+        "part": {"percent": None, "minutes": None, "looking": False, "told": None, "day": None,
+                 "stuck": None, **part},
+    }]  # fmt: skip
+    return d, now
+
+
+@pytest.mark.parametrize(
+    ("part", "outage", "said"),
+    [
+        ({"state": "searching", "looking": True}, None, "Season 3 is being looked for."),
+        (
+            {"state": "searching", "looking": True}, "client",
+            "Season 3 is being looked for. The download program isn’t answering.",
+        ),
+        (
+            {"state": "downloading", "percent": 34}, "paused",
+            "Season 3 is on hold. The download program is paused.",
+        ),
+        ({"state": "queued"}, None, "Season 3 is on its way."),
+    ],
+)  # fmt: skip
+def test_a_season_is_on_its_way_only_while_something_brings_it(part, outage, said) -> None:
+    d, now = _one_coming(part, outage=outage)
+    (line,) = _ask(["line", d, now, True])
+    assert line["text"] == said
+
+
+def test_how_far_the_next_of_several_episodes_is_is_not_said_of_the_season() -> None:
+    each = [{"n": n, "percent": p} for n, p in ((1, 41), (2, 12), (3, 12))]
+    part = {"state": "downloading", "percent": 41, "minutes": 12}
+    d, now = _one_coming(part, each)
+    line, row = _ask(["line", d, now, True], ["season", now["seasons"][1], True, now])
+    assert line["text"] == "Season 3 is on its way: the next episode, 41%, 12 min left."
+    assert row["text"] == "Next episode · 41% · 12 min left"
+    pack = [{"n": n, "percent": 41} for n in (1, 2, 3)]
+    d, now = _one_coming(part, pack)
+    (row,) = _ask(["season", now["seasons"][1], True, now])
+    assert row["text"] == "41% · 12 min left"
+
+
+def test_a_film_that_stands_still_for_the_news_server_says_so() -> None:
+    item = {**TITLES["ttl_coming"]["now"]["item"], "told": "news_server"}
+    assert _line("ttl_coming", item=item).startswith("NZBGet gets nothing from its news server.")
+    assert _line("ttl_coming", False, item=item).startswith("An admin has to look")
+
+
+def test_a_show_is_checked_while_mediaman_starts_as_a_film_is() -> None:
+    film = _stand("ttl_starting")
+    d, now = _title("ttl_none_show", outage="starting", seasons=[])
+    (show,) = _ask(["stand", d, now, True])
+    assert (show["mode"], show["text"]) == (film["mode"], film["text"]) == ("off", "Checking…")
+
+
+def test_an_admin_is_promised_the_mail_where_the_size_of_a_film_is_not_known() -> None:
+    d, now = _title("ttl_none", mail="on")
+    (line,) = _ask(["line", d, now, True, {"low": None, "high": None, "free": None}])
+    assert line["text"] == "You’ll get an email when it’s ready."
+
+
 def test_a_title_that_cannot_be_asked_for_now_says_why() -> None:
     assert "switched off" in _line("ttl_off")
     assert _line("ttl_off", admin=False) == "This isn’t in the library yet."

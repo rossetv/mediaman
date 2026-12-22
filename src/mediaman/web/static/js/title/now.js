@@ -53,7 +53,8 @@
       // Nothing of it is listed while the downloader is out, wanted or not.
       if (now.outage === 'off' || now.outage === 'engine' || now.outage === 'unavailable') return WAITING_MS;
       var all = brought(now);
-      if (!all.length) return null;
+      // What was pressed may take a moment to be on its way.
+      if (!all.length) return Date.now() - pressedAt < MINUTE_MS ? MOVING_MS : null;
       if (Date.now() - pressedAt < MINUTE_MS && all.some(looking)) return SOON_MS;
       return all.some(function (x) { return MOVING[x.state]; }) ? MOVING_MS : WAITING_MS;
     }

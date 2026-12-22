@@ -186,7 +186,9 @@ def test_look_now_on_a_downloading_season_says_at_once_that_it_is_downloading():
 
 def test_find_takes_a_number_or_a_name_and_drops_an_answer_to_what_is_no_longer_typed():
     out = _run("find")
+    # "Get the other N" is of the whole list, and stands in nobody's way to what was found.
     assert out["number"] == {
+        "rest": True,
         "hits": ["Season 20", "Season 1, episode 20"],
         "under": ["20 episodes", "Episode 20"],
         "list": True,

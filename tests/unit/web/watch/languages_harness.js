@@ -74,9 +74,12 @@ function titlePage({ info = HOUSE, found = {}, asked = {}, season = null } = {})
   const doc = makeDocument();
   const host = doc.body.appendChild(doc.createElement('div'));
   let clock = 1000000;
+  const told = [];
+  doc.dispatchEvent = (e) => told.push(e.type);
   const ctx = {
     document: doc, Promise, Array, Object, String, Math, Date: { now: () => clock }, encodeURIComponent,
     setTimeout: () => 0, clearTimeout: () => {}, requestAnimationFrame: () => 0,
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
   };
   ctx.window = ctx;
   vm.createContext(ctx);
@@ -112,7 +115,7 @@ function titlePage({ info = HOUSE, found = {}, asked = {}, season = null } = {})
     changed: () => { changed++; },
   });
   const p = {
-    host, sent, searched, posted,
+    host, sent, searched, posted, told,
     changes: () => changed,
     wait: () => { clock += 1000; },
     open: async () => { stack.push(langs.pageView()); show(); await settle(); },
@@ -168,7 +171,7 @@ const scenarios = {
     press(button);
     press(button);
     await settle();
-    return { before, tooSoon, sent: p.sent, rows: p.rows(), said: p.said('pl') };
+    return { before, tooSoon, told: p.told, sent: p.sent, rows: p.rows(), said: p.said('pl') };
   },
 
   /* Subtitles added at the press, twice over, then another of those found. */

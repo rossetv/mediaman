@@ -513,6 +513,31 @@ const scenarios = {
     await refused.press(refused.row('pick-3', refused.sheet()));
     return { set, sent: p.writes(), other: p.page.f.engine.profile_id, back: refused.row('quality').textContent, toasts: refused.toasts() };
   },
+  /* Undo of a quality, whose toast takes the pressed button with it. */
+  async qualityUndoFocus() {
+    const p = show();
+    p.page.f.engine.profiles.push({ id: 3, name: '4K', upgrades: false });
+    p.replies['POST /api/watch/manage/show-1234/profile'] = [[200, showFacts()], [200, showFacts()]];
+    await p.press(p.row('quality'));
+    await p.press(p.row('pick-3', p.sheet()));
+    p.doc.activeElement = p.doc.body;
+    await p.press(p.doc.querySelector('.ui-toast__action'));
+    return p.focus();
+  },
+  /* What the sheet's button reads behind each question, and between them. */
+  async deletingBehind() {
+    const p = show();
+    const go = () => p.row('go', p.sheet()).textContent.split(' · ')[0];
+    p.replies[DEL('4401')] = [[409, { ok: false, error: 'plan_changed', message: 'Changed' }], [200, { ok: true, message: 'Gone' }]];
+    p.replies['GET /api/show/1234/seasons'] = [[200, { show_title: 'Harbour Lights', show_kept: null, seasons: [
+      { id: '4401', season_number: 1, kept: false, keep: null, file_size_bytes: 1 }, { id: '4403', season_number: 3, kept: false, keep: null, file_size_bytes: 2 }] }]];
+    await twoAsked(p);
+    p.page.changed();
+    const first = go();
+    await p.answer(true);
+    p.page.changed();
+    return { first, again: go(), asked: !!p.question() };
+  },
   async allow() {
     const p = show();
     const one = FIXTURES.refused.items[0];

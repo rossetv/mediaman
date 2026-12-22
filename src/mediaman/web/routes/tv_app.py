@@ -28,7 +28,7 @@ from starlette.responses import Response
 from mediaman.domain.auth import tv_viewer
 from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.auth.tv_viewer import Viewer, device_viewer
-from mediaman.domain.downloads import strip
+from mediaman.domain.downloads import card_words, strip
 from mediaman.domain.library import catalog
 from mediaman.platform.db import get_db
 from mediaman.platform.idle_pool import IdlePool
@@ -268,6 +268,8 @@ _COMING = (
     "wanted",
 )
 
+_TMDB_REF = re.compile(r"tmdb-(movie|tv)-(\d{1,10})")
+
 #: (state, percent) of each title the downloads strip holds, by its refs.
 Held = dict[str, tuple[str, int]]
 
@@ -330,9 +332,11 @@ def _card(
     raw: dict[str, Any],
     strip_held: Held,
     here: Callable[[], frozenset[str]],
+    says: Callable[[tuple[object, ...]], str | None],
 ) -> dict[str, Any] | None:
     """One card as the TV shows it, from a card of any of the Watch page's rows; None for one
-    that names no title the TV can open. *here* reads the names of the TV's people."""
+    that names no title the TV can open. *here* reads the names of the TV's people, and *says*
+    what the page of the title of some refs says of it."""
     ref = raw.get("library_ref") or raw.get("dismiss_ref") or raw.get("ref")
     href = raw.get("href")
     href = href if isinstance(href, str) else ""
@@ -348,8 +352,8 @@ def _card(
         rating_key = ref.removeprefix("movie-")
     show = raw.get("kind") in ("show", "tv") or ref.startswith(("show-", "tmdb-tv-"))
     pct = raw.get("progress_pct")
+    refs = (raw.get("tmdb_ref"), raw.get("ref"), ref)
     if "download_state" in raw:
-        refs = (raw.get("tmdb_ref"), ref)
         state, done = _held_as(raw["download_state"], raw.get("download_pct"), refs, strip_held)
     else:
         # The Downloads row's own cards are the strip's.
@@ -371,9 +375,26 @@ def _card(
             else None
         ),
         "progress": pct / 100 if isinstance(pct, int | float) and pct else None,
-        "state": _coming(state, done),
+        "state": (coming := _coming(state, done)),
+        "says": says(refs) if coming else None,
         "together": _watched_with(here, raw.get("together")),
     }
+
+
+def _says(username: str | None) -> Callable[[tuple[object, ...]], str | None]:
+    """What the page of a title on its way says of it to *username*, by its refs."""
+    view = cache(catalog.download_view)
+    admin = cache(lambda: bool(username) and get_user_role(get_db(), str(username)) == "admin")
+
+    def says(refs: tuple[object, ...]) -> str | None:
+        for ref in refs:
+            named = _TMDB_REF.fullmatch(ref) if isinstance(ref, str) else None
+            told = view().says(named[1], int(named[2])) if named else None
+            if told is not None:
+                return card_words.as_told(told, admin=admin())
+        return None
+
+    return says
 
 
 def _watched_with(here: Callable[[], frozenset[str]], shared: Any) -> dict[str, Any] | None:
@@ -398,7 +419,10 @@ def _cards(
         strip_held = _strip_held(request)
     # Read once for all the cards, and only where one is of a title watched together.
     here = cache(lambda: frozenset(repo.people(get_db(), held.id)))
-    cards = (_card(request, held, raw, strip_held, here) for raw in raws if isinstance(raw, dict))
+    says = _says(held.owner)
+    cards = (
+        _card(request, held, raw, strip_held, here, says) for raw in raws if isinstance(raw, dict)
+    )
     return [card for card in cards if card is not None]
 
 

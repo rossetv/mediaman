@@ -705,6 +705,7 @@
       if (s.playGo) play(s, s.playGo.key, s.playGo.at);
     } else if (mode === 'get') {
       if (s.data.kind === 'movie') askFilm(s);
+      else if (seasonsAsked(s).length > 1 && seasonsAsked(s).every(deleted)) askBack(s);
       else askMore(s);
     } else if (mode === 'off') readNow(s);
     else if (mode === 'retry') retry(s);
@@ -913,6 +914,8 @@
     if (!n) return '';
     var row = W.season(n, !!s.data.admin, s.now);
     if (row.mark === 'dl') return row.text;
+    // The rest of the words has no room.
+    if (row.mark === 'off' && deleted(season)) return 'Deleted';
     if (row.mark === 'off' && n.status !== 'not_out') return W.run([n], s.now).text;
     if (n.status === 'held' && n.airs && n.out) return episodesSaid(n.out);
     return row.text.split(/ · |\. | to make | because /)[0];
@@ -1233,6 +1236,16 @@
 
   /* A season an admin deleted, which only a press that says so brings back. */
   function deleted(season) { return season.now.refusal === 'removed'; }
+
+  /* A show an admin deleted, all of which the button has back. */
+  function askBack(s) {
+    var numbers = seasonsAsked(s).map(function (season) { return season.number; });
+    TV.dialog({
+      title: 'Get it back?',
+      text: s.now.setup || 'Deleted by an admin. ' + who(numbers) + '. ' + SHOWS_UP,
+      buttons: [{ label: 'Get it back', go: function () { request(s, numbers); } }, { label: 'Not now' }],
+    });
+  }
 
   /* One season, asked first. */
   function askFor(s, season) {

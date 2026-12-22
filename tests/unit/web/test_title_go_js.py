@@ -56,6 +56,14 @@ def test_a_hidden_tab_and_a_closed_title_are_not_read() -> None:
     }
 
 
+def test_a_press_on_get_and_the_title_landing_are_said_aloud() -> None:
+    assert _run("spoken") == ["", "Looking for a copy", "Ready to play"]
+
+
+def test_what_a_press_brings_a_moment_later_is_read_for_a_minute() -> None:
+    assert _run("pressOnIdle") == {"before": None, "soon": 5000, "after": None}
+
+
 def test_a_page_shown_again_is_read_though_nothing_of_it_was_on_its_way() -> None:
     assert _run("shownAgain") == {"idle": [None, 1], "off": [30000, 1]}
 

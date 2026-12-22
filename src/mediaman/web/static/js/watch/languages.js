@@ -77,6 +77,11 @@
     else if (r.top < s.top) within.scrollTop -= s.top - r.top;
   }
 
+  /* The title's page, and all that shows its downloads, reads again how it stands. */
+  function copyAsked() { document.dispatchEvent(new CustomEvent('mediaman:poll:now', { detail: { by: 'copy' } })); }
+
+  function qualityOf(copy) { return copy.quality ? MM.dom.quality(copy.quality) : ''; }
+
   function sizeText(bytes) {
     if (!bytes) return '';
     if (bytes >= 1e9) return (bytes / 1e9).toFixed(bytes >= 1e10 ? 0 : 1) + ' GB';
@@ -784,7 +789,7 @@
       var p = el('div', 'lp-have');
       p.appendChild(span('lp-have-label', 'You have'));
       p.appendChild(chips(have.languages || []));
-      var meta = [have.quality, sizeText(have.size_bytes)].filter(Boolean).join(' · ');
+      var meta = [qualityOf(have), sizeText(have.size_bytes)].filter(Boolean).join(' · ');
       if (meta) p.appendChild(span('lp-have-meta', meta));
       return p;
     }
@@ -803,7 +808,7 @@
       top.appendChild(chips(ver.languages, want));
       if (i === 0 && !still) top.appendChild(span('player-av-tag lp-best', 'Best match'));
       c.appendChild(top);
-      var meta = [ver.season_pack ? seasonName() : '', ver.quality, sizeText(ver.size_bytes), ageText(ver.age_days), ver.indexer].filter(Boolean).join(' · ');
+      var meta = [ver.season_pack ? seasonName() : '', qualityOf(ver), sizeText(ver.size_bytes), ageText(ver.age_days), ver.indexer].filter(Boolean).join(' · ');
       c.appendChild(span('lp-ver-meta', meta));
       var line = span('lp-ver-line');
       line.appendChild(document.createTextNode(ver.season_pack ? 'Replaces the season’s episodes once it’s ready' : 'Replaces the copy you have once it’s ready'));
@@ -1031,6 +1036,7 @@
         yes.disabled = no.disabled = true;
         yes.textContent = 'Asking…';
         MM.api.post(base + '/audio', { language: code, scope: scope, index: index }).then(function (data) {
+          copyAsked();
           if (!alive) return;
           take(Object.assign({}, info || {}, { copies: data.copies || [] }));
           var mine = (data.copies || []).filter(function (c) { return c.language === code; })[0];
@@ -1624,7 +1630,7 @@
         function yesWords() { return found[at].season_pack ? 'Get the season' : 'Get this copy'; }
         function show() {
           var ver = found[at];
-          quality.textContent = ver.quality || 'Another copy';
+          quality.textContent = qualityOf(ver) || 'Another copy';
           size.textContent = sizeText(ver.size_bytes);
           var ago = agoText(ver.age_days);
           facts.textContent = 'Audio in ' + spokenLanguages(ver) + '.' + (ago ? ' Added ' + ago + '.' : '') +
@@ -1644,6 +1650,7 @@
           yes.textContent = 'Asking…';
           note.hidden = true;
           MM.api.post(base + '/audio', { language: code, scope: scope, index: at }).then(function (data) {
+            copyAsked();
             take(Object.assign({}, info || {}, { copies: data.copies || [] }));
             if (alive) ctx.back();
           }, function (err) {
@@ -1680,7 +1687,7 @@
               o.setAttribute('aria-selected', String(i === at));
               o.setAttribute('tabindex', i === at ? '0' : '-1');
               var words = span('player-av-text');
-              words.appendChild(span('player-av-main', [ver.quality, sizeText(ver.size_bytes)].filter(Boolean).join(' · ')));
+              words.appendChild(span('player-av-main', [qualityOf(ver), sizeText(ver.size_bytes)].filter(Boolean).join(' · ')));
               words.appendChild(span('player-av-sub', ['Audio in ' + spokenLanguages(ver), agoText(ver.age_days)].filter(Boolean).join(' · ')));
               o.appendChild(words);
               o.appendChild(icon('i-check', 'player-menu-tick'));

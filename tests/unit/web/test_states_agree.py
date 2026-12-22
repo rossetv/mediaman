@@ -6,14 +6,17 @@ emailed link's status never tell two different things."""
 
 from __future__ import annotations
 
+import json
+import re
 from collections.abc import Callable
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.session_store import create_session
-from mediaman.domain.downloads import strip, titles
+from mediaman.domain.downloads import card_words, strip, titles
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import NO_ROOM, EpisodeRef, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
@@ -22,11 +25,12 @@ from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
-from mediaman.web.routes import downloads_act
+from mediaman.web.routes import downloads_act, tv_app
 from mediaman.web.routes.download.status._engine import engine_status
 from mediaman.web.routes.downloads import router as downloads_router
 from mediaman.web.routes.watch import asked_api, catalog_api, manage_api, title_now
 from tests.helpers.factories import insert_admin_user, insert_download_notification
+from tests.helpers.node_batch import run_node
 from tests.unit.web.test_tv_app_routes import (  # noqa: F401 - fixtures
     amy,
     app,
@@ -325,6 +329,36 @@ def test_no_two_places_disagree_on_a_title(conn, fake, pages, tv, of, state):
     assert {p: w for p, w in said.items() if w not in (word, None)} == {}
     # Where something is on its way or stuck, Downloads lists it.
     assert "Downloads" in said or word in ("off", "here")
+
+
+def _failed_search(w: World) -> None:
+    w.fake.searched(w.key, 1 if w.key.kind == "tv" else None)
+
+
+@pytest.mark.parametrize("key", [FILM, SHOW], ids=["film", "show"])
+@pytest.mark.parametrize("state", [*STATES, "not-found"])
+def test_a_card_says_the_words_of_its_title_s_page(conn, fake, pages, state, key):
+    go = _failed_search if state == "not-found" else STATES[state][0]
+    go(World(conn, fake, key))
+    conn.commit()
+    harness = Path(__file__).parent / "js" / "title_words_harness.js"
+    calls = []
+    for name in ("alex", "amy"):
+        d = pages(name).get(f"/api/watch/title/tmdb-{key.kind}-{key.tmdb_id}").json()
+        calls.append(["stand", d, d["now"], name == "alex"])
+    ran = run_node(harness, json.dumps(calls))
+    assert ran.returncode == 0, ran.stderr
+    buttons = [b for b in json.loads(ran.stdout) if b["mode"] in ("way", "stuck")]
+
+    says = catalog.download_view().says(key.kind, key.tmdb_id)
+
+    assert (says is None) == (state == "given-up")
+    # The page adds how far a download is.
+    told = [re.sub(r"^\d+% · (?!On hold).*", "Downloading", b["text"]) for b in buttons]
+    if says is not None:
+        assert told == [card_words.as_told(says, admin=admin) for admin in (True, False)]
+        on_tv = [tv_app._says(n)((f"tmdb-{key.kind}-{key.tmdb_id}",)) for n in ("alex", "amy")]
+        assert on_tv == told
 
 
 @pytest.mark.parametrize("press", ["stop", "resume", "look", "switch-off", "switch-on"])

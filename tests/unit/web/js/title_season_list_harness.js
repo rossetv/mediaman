@@ -523,7 +523,8 @@ const scenarios = {
     const t = setUp('ttl_many');
     const hits = () => t.host.querySelector('.sl-found').querySelectorAll('b').map((b) => b.textContent);
     t.type('20');
-    const number = { hits: hits(), under: t.host.querySelector('.sl-found').querySelectorAll('small').map((s) => s.textContent), list: t.host.querySelector('.sl--all').hidden };
+    const rest = t.host.querySelector('.tl-rest').hidden;
+    const number = { rest, hits: hits(), under: t.host.querySelector('.sl-found').querySelectorAll('small').map((s) => s.textContent), list: t.host.querySelector('.sl--all').hidden };
     t.type('tide');
     const waiting = t.host.querySelector('.sl-found').textContent;
     await t.wait(300);

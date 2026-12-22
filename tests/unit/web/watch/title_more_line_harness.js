@@ -16,7 +16,9 @@ function page() {
   const doc = makeDocument();
   const reads = [];
   const choosers = [];
+  doc.dispatchEvent = () => {};
   const ctx = {
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
     document: doc, Promise, Array, Object, String, Math, Date, Intl, encodeURIComponent,
     setTimeout: () => 0, clearTimeout: () => {}, addEventListener() {},
   };
