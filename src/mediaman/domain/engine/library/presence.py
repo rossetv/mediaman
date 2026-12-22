@@ -27,6 +27,12 @@ AWAY = (
     " disk. It goes on by itself once the disk is back; if you put an empty disk in its place,"
     " make a folder on it."
 )
+#: The same of one that was never there.
+NOT_FOUND = (
+    "mediaman can’t find the library folder {folder}, so nothing is downloaded for it. Check the"
+    " folder’s path and the mounts of mediaman’s container, or make the folder. It goes on by"
+    " itself once the folder is there."
+)
 #: What a person is told of one that is new and empty and could not be marked.
 UNMARKED = (
     "mediaman can’t write to the library folder {folder}, so nothing can be added to it. Check"
@@ -88,14 +94,18 @@ def has_titles(conn: sqlite3.Connection, *folders: str) -> bool:
 
 
 def is_away(conn: sqlite3.Connection, folder: str, seen: Look) -> bool:
-    """Whether *seen*, what a look at *folder* found, is only what its disk left behind. A marker
-    alone does not tell where titles are recorded: it may have been left on the mount point."""
+    """Whether *seen*, what a look at *folder* found, is only what its disk left behind, or
+    nothing at all: the client would make a missing folder on another disk. A marker alone does
+    not tell where titles are recorded: it may have been left on the mount point."""
     if seen.holds:
         return False
-    if has_titles(conn, folder, seen.real):
+    if seen.missing or has_titles(conn, folder, seen.real):
         return True
-    known = _noted(conn, folder) == _WAS_SEEN or _has_files(conn, folder)
-    return not seen.marked and known
+    return not seen.marked and _was_used(conn, folder)
+
+
+def _was_used(conn: sqlite3.Connection, folder: str) -> bool:
+    return _noted(conn, folder) == _WAS_SEEN or _has_files(conn, folder)
 
 
 def _noted(conn: sqlite3.Connection, folder: str) -> str | None:
@@ -147,6 +157,15 @@ def disconnected(conn: sqlite3.Connection) -> list[str]:
     return [f for f in away(conn) if now - _silent.get(f, -SILENT_S) >= SILENT_S]
 
 
+def why_away(conn: sqlite3.Connection, folder: str) -> str:
+    """What to tell a person of a library folder that is away."""
+    found = _looks.read(folder, look)
+    never = found is not None and found.missing and not _was_used(conn, folder)
+    if never and not has_titles(conn, folder):
+        return NOT_FOUND.format(folder=folder)
+    return AWAY.format(folder=folder)
+
+
 def library_away(conn: sqlite3.Connection, kind: str, title_id: int) -> str | None:
     """The library folder of the title (``movie`` or ``tv``) where its disk is away, else None."""
     row = conn.execute(
@@ -164,11 +183,7 @@ def note_seen(conn: sqlite3.Connection, mark: Callable[[str], bool]) -> None:
     library is forgotten."""
     folders = _folders(conn)
     looks = _looks.read_all(folders, look)
-    there = {
-        f: found
-        for f, found in looks.items()
-        if found and not found.missing and not is_away(conn, f, found)
-    }
+    there = {f: found for f, found in looks.items() if found and not is_away(conn, f, found)}
     marked = _marks.read_all(there, mark)
     with conn:
         conn.executemany(

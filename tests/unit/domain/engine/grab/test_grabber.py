@@ -910,7 +910,12 @@ def library(world, tmp_path):
     return folder
 
 
-def test_nothing_is_fetched_for_a_library_whose_disk_is_away(world, library):
+@pytest.mark.parametrize("left", ["an empty folder", "nothing, and it was never seen"])
+def test_nothing_is_fetched_for_a_library_whose_disk_is_away(world, library, left):
+    if left != "an empty folder":
+        world.conn.execute("DELETE FROM media_items")
+        world.conn.commit()
+        library.rmdir()
     ctx = world.tv()
 
     with pytest.raises(LibraryAway):

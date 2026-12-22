@@ -161,3 +161,13 @@ def test_a_disk_too_slow_to_mark_is_not_told_of_as_one_mediaman_cannot_write_to(
     presence.note_seen(conn, slow)
 
     assert presence.unmarked(conn) == []
+
+
+def test_a_library_folder_that_was_never_there_is_away_until_it_is_made(conn, library):
+    library.rmdir()
+    presence.note_seen(conn, mark_root)
+    assert presence.away(conn) == [str(library)]
+
+    library.mkdir()
+    presence.note_seen(conn, mark_root)
+    assert presence.away(conn) == [] and (library / presence.MARKER).is_file()

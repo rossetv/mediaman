@@ -302,7 +302,7 @@ class Grabber:
         if full:
             raise WaitingFull(f"{candidate.name}: too many grabs wait for the download client")
         if folder := presence.library_away(conn, unit.kind, unit.title_id):
-            raise LibraryAway(presence.AWAY.format(folder=folder))
+            raise LibraryAway(presence.why_away(conn, folder))
 
         asked = asked or origin == "press"
         priority = _priority(origin, replace_existing=replace_existing, asked=asked)

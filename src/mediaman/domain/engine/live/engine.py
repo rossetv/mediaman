@@ -287,15 +287,12 @@ class LiveEngine:
         if self._parts.mode == "on":
             problems.extend(_not_rekeyed(conn))
             # One already told of, as a folder that is missing, is not told of twice.
-            for line, folders in (
-                (presence.AWAY, presence.disconnected(conn)),
-                (presence.UNMARKED, presence.unmarked(conn)),
-            ):
-                problems.extend(
-                    line.format(folder=folder)
-                    for folder in folders
-                    if not any(folder in said for said in problems)
-                )
+            for folder in presence.disconnected(conn):
+                if not any(folder in said for said in problems):
+                    problems.append(presence.why_away(conn, folder))
+            for folder in presence.unmarked(conn):
+                if not any(folder in said for said in problems):
+                    problems.append(presence.UNMARKED.format(folder=folder))
             problems.extend(
                 f"{i.title}, season {i.episodes[0].season}: {i.attention[0].lower()}"
                 f"{i.attention[1:]}. mediaman goes on looking for others."

@@ -461,6 +461,16 @@ def test_health_names_a_library_folder_whose_disk_is_away_until_it_is_back(conn,
     assert presence.AWAY.format(folder=folder) not in engine.health().problems
 
 
+def test_health_says_a_library_folder_that_was_never_there_cannot_be_found(conn, tmp_path):
+    folder = tmp_path / "tv"
+    store.add_root_folder(conn, "tv", str(folder), NOW.isoformat())
+    engine = _on(conn, _Client())
+
+    said = [p for p in engine.health().problems if str(folder) in p]
+
+    assert said == [presence.NOT_FOUND.format(folder=folder)]
+
+
 def test_health_names_a_new_library_folder_mediaman_cannot_write_to(conn, tmp_path):
     folder = tmp_path / "tv"
     folder.mkdir()
