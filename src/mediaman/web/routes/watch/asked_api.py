@@ -67,7 +67,8 @@ _ORDER = get_args(State)
 def api_watch_asked(request: Request, username: str = Depends(get_current_user)) -> JSONResponse:
     """``items`` are cards as of a discover row, each with its ``state`` (ready, arriving: there
     but not yet in Plex, downloading, queued or coming), ``started`` and ``arrived_at`` of a
-    ready one and ``release_date`` of one that is coming, None when unknown. ``held_ref`` is the
+    ready one, its ``ready_note`` where only some episodes are coming ("1 of 3 episodes is
+    ready"), and ``release_date`` of one that is coming, None when unknown. ``held_ref`` is the
     library's own title of it, for a season on its way too, or None. ``complete`` is False when
     the download engine is off, starting or did not answer, so that some on their way may be
     missing."""
@@ -176,8 +177,9 @@ class _Row:
         self, request: asked.Request, title: str | None, ref: str | None, over: bool
     ) -> dict[str, Any] | None:
         if ref is not None:
-            watched = self.held.is_watched(ref, request.season)
-            return None if over or watched else self._ready(ref, request)
+            if over or self.held.is_watched(ref, request.season):
+                return None
+            return self._held_card(request, ref)
         if request.kind and not request.tmdb_id and isinstance(self.view, catalog.EngineView):
             if over:
                 return None
@@ -191,6 +193,26 @@ class _Row:
             return None
         item = self._on_its_way_card(request, request.kind, request.tmdb_id, state, release_date)
         return {**item, "held_ref": title}
+
+    def _held_card(self, request: asked.Request, ref: str) -> dict[str, Any]:
+        """The card of what the library holds some of: ready by the rule the ready mail goes by,
+        saying how many episodes are where some were stopped; while the engine brings more that
+        the rule waits for, on its way."""
+        note: str | None = ""
+        found = None
+        tmdb_id = request.tmdb_id
+        if request.kind == "tv" and tmdb_id and isinstance(self.view, catalog.EngineView):
+            found = self.view.title_state("tv", tmdb_id)
+        if found is not None:
+            note = catalog.ready_note(found, request.season)
+        if note is None and tmdb_id:
+            self.asked_of.add("tv")
+            state, release_date = self._on_its_way(request, tmdb_id)
+            if state in ("downloading", "queued", "coming"):
+                card = self._on_its_way_card(request, "tv", tmdb_id, state, release_date)
+                return {**card, "held_ref": ref}
+        card = self._ready(ref, request)
+        return {**card, "ready_note": note} if note else card
 
     def _entry(self, kind: str, tmdb_id: int) -> Mapping[str, Any]:
         """The engine's name and year of the title; empty where it has none."""
