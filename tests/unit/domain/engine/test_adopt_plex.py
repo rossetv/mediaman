@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mediaman.domain.engine import adopt_plex, config_store
+from mediaman.domain.engine import adopt_plex, config_store, state
 from mediaman.domain.engine.adopt_plex import adopt_from_plex
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide.profiles import below_cutoff
@@ -721,3 +721,158 @@ def test_an_adopted_episode_file_dates_from_when_plex_had_its_season(conn, libs)
 
     dates = {r[0] for r in conn.execute("SELECT added_at FROM engine_episode_files")}
     assert dates == {ARRIVED.isoformat()}
+
+
+# --- titles asked for before the library is read ---
+
+
+def _asked_movie(conn, root, **more):
+    film = store.add_movie(
+        conn, tmdb_id=50, title="Example Film", now=NOW, root_folder_id=root, path="Example Film",
+        plex_library_id="1", **more,
+    )  # fmt: skip
+    conn.commit()
+    return film
+
+
+def _asked_show(conn, root, seasons=3, asked=1):
+    """A show with two aired episodes a season, of which only season *asked* is wanted."""
+    show = store.add_series(
+        conn, tmdb_id=7, title="Example Show", now=NOW, monitor_new="none", tvdb_id=70,
+        root_folder_id=root, path="Example Show", plex_library_id="1",
+    )  # fmt: skip
+    for season in range(1, seasons + 1):
+        store.add_season(conn, show, season, season == asked)
+        for n in (1, 2):
+            store.add_episode(
+                conn, show, season, n, monitored=int(season == asked), air_date_utc=GONE
+            )
+    conn.commit()
+    return show
+
+
+def _plex_show(*seasons, episodes=(1, 2)):
+    return FakePlex(
+        seasons=[
+            _season(s, [
+                (n, f"/media/tv/Drama/Example Show/Season {s:02d}/Show.S{s:02d}E{n:02d}.1080p.mkv")
+                for n in episodes
+            ])
+            for s in seasons
+        ]
+    )  # fmt: skip
+
+
+def _held(conn):
+    return [
+        (e["season_number"], e["episode_number"], e["file_id"] is not None, e["monitored"])
+        for e in conn.execute(
+            "SELECT * FROM engine_episodes ORDER BY season_number, episode_number"
+        )
+    ]
+
+
+def _grab(conn, tracking="t1", **items):
+    kind = "movie" if "movie_id" in items else "tv"
+    grab = state.begin_grab(
+        conn, tracking_id=tracking, kind=kind, title_id=1, release_title="R", origin="press",
+        now=NOW, **items,
+    )  # fmt: skip
+    state.set_grab_state(conn, grab, "downloading", NOW)
+    return grab
+
+
+def test_a_film_asked_for_before_the_library_was_read_takes_the_file_plex_has(conn, libs):
+    root = libs(profile=_profile(conn, "movie", "Bluray-1080p"))
+    film = _asked_movie(conn, root)
+    assert wanted.wanted_movies(conn, below_cutoff) != []
+
+    first = adopt_from_plex(conn, FakePlex(movies=[_movie()]), None, now=NOW)
+    again = adopt_from_plex(conn, FakePlex(movies=[_movie()]), None, now=NOW)
+
+    assert [a.title for a in first.adopted] == ["Example Film"] and again.adopted == []
+    assert wanted.wanted_movies(conn, below_cutoff) == []
+    assert store.get_title_path(conn, "movie", film) == "/media/movies/Example Film (2020)"
+    row = store.get_movie(conn, film)
+    assert (row["monitored"], row["file_id"]) == (1, 1)
+    assert conn.execute("SELECT COUNT(*) FROM engine_movie_files").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("why", ["evicted", "has a file", "not on disk"])
+def test_a_tracked_film_takes_no_file_it_should_not(conn, libs, tmp_path, files_on_disk, why):
+    film = _asked_movie(conn, libs())
+    if why == "evicted":
+        wanted.mark_evicted(conn, "movie", film, None, NOW)
+    elif why == "has a file":
+        store.add_movie_file(conn, film, "mine.mkv", NOW, size_bytes=1)
+    else:
+        files_on_disk()
+    conn.commit()
+    before = tuple(store.get_movie(conn, film))
+
+    adopt_from_plex(conn, FakePlex(movies=[_movie()]), None, now=NOW)
+
+    assert tuple(store.get_movie(conn, film)) == before
+
+
+def test_one_season_asked_for_first_leaves_every_file_of_the_show_known_and_the_wish_as_it_was(
+    conn, libs
+):
+    show = _asked_show(conn, libs(kind="tv", root="/media/tv"))
+
+    adopt_from_plex(conn, _plex_show(1, 2, 3), None, now=NOW)
+
+    assert _held(conn) == [(s, n, True, int(s == 1)) for s in (1, 2, 3) for n in (1, 2)]
+    assert store.get_title_path(conn, "series", show) == "/media/tv/Drama/Example Show"
+    adopt_from_plex(conn, _plex_show(1, 2, 3), None, now=NOW)
+    assert conn.execute("SELECT COUNT(*) FROM engine_episode_files").fetchone()[0] == 6
+
+
+def test_an_episode_with_a_file_keeps_it_and_one_in_another_folder_is_left_alone(conn, libs):
+    show = _asked_show(conn, libs(kind="tv", root="/media/tv"), seasons=1)
+    (first, second) = [e["id"] for e in store.list_episodes(conn, show)]
+    mine = store.add_episode_file(conn, first, "Season 01/mine.mkv", NOW, size_bytes=1)
+    conn.commit()
+
+    summary = adopt_from_plex(conn, _plex_show(1), None, now=NOW)
+
+    assert [x.reason for x in summary.skipped] == ["already tracked"]
+    assert store.get_episode(conn, first)["file_id"] == mine
+    assert store.get_episode(conn, second)["file_id"] is None
+    assert store.get_title_path(conn, "series", show) == "/media/tv/Example Show"
+
+
+def test_a_download_under_way_for_what_plex_has_is_stopped(conn, libs):
+    film = _asked_movie(conn, libs())
+    grab = _grab(conn, movie_id=film)
+
+    adopt_from_plex(conn, FakePlex(movies=[_movie()]), None, now=NOW)
+
+    assert state.get_grab(conn, grab)["state"] == "cancelled"
+    assert store.get_movie(conn, film)["file_id"] is not None
+
+
+def test_a_download_being_put_in_the_library_goes_on_and_its_title_is_not_touched(conn, libs):
+    film = _asked_movie(conn, libs())
+    grab = _grab(conn, movie_id=film)
+    state.set_grab_state(conn, grab, "completed", NOW)
+    state.set_grab_state(conn, grab, "importing", NOW)
+
+    adopt_from_plex(conn, FakePlex(movies=[_movie()]), None, now=NOW)
+
+    assert state.get_grab(conn, grab)["state"] == "importing"
+    row = store.get_movie(conn, film)
+    assert (row["file_id"], row["path"]) == (None, "Example Film")
+
+
+def test_a_season_s_download_is_stopped_for_the_episode_plex_has_and_the_rest_stays_wanted(
+    conn, libs
+):
+    show = _asked_show(conn, libs(kind="tv", root="/media/tv"), seasons=1)
+    (first, second) = [e["id"] for e in store.list_episodes(conn, show)]
+    grab = _grab(conn, episode_ids=[first, second])
+
+    adopt_from_plex(conn, _plex_show(1, episodes=(1,)), None, now=NOW)
+
+    assert state.get_grab(conn, grab)["state"] == "cancelled"
+    assert _held(conn) == [(1, 1, True, 1), (1, 2, False, 1)]

@@ -6,6 +6,7 @@ import json
 
 import pytest
 
+from mediaman.domain.engine import state
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.metadata.tmdb import FindResult, TmdbError, TmdbRateLimitedError
 from mediaman.domain.engine.migrate import id_map
@@ -998,3 +999,93 @@ def test_a_series_tmdb_has_no_entry_for_is_left_out_but_a_failed_lookup_is_not(c
 
     assert len(none_found.left_out) == 1
     assert failed.lines and failed.left_out == []
+
+
+# --- titles asked for before the move ---
+
+
+@pytest.fixture
+def on_disk(conn, tmp_path):
+    """Root folders that are there, holding the files of Harbour Lights and Quiet Orchard."""
+    found = {}
+    for name, kind, title, file in (
+        ("anime", "anime", "Harbour Lights (2019)", _episode_file()["relativePath"]),
+        ("movies", "movie", "Quiet Orchard (2018)", _movie_file()["relativePath"]),
+    ):
+        path = tmp_path / name / title / file
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"x")
+        found[kind] = (store.add_root_folder(conn, kind, str(tmp_path / name), NOW), path)
+    conn.commit()
+    return found
+
+
+def _their_movie(tmp_path):
+    film = _movie(path=f"{tmp_path}/movies/Quiet Orchard (2018)", hasFile=True, movieFileId=601)
+    return _data(series=[], movies=[film], movie_files=[_movie_file()])
+
+
+def _asked_film(conn, root):
+    film = store.add_movie(
+        conn, tmdb_id=60001, title="Quiet Orchard", now=NOW, root_folder_id=root, path="Orchard"
+    )
+    conn.commit()
+    return film
+
+
+def test_a_film_asked_for_before_the_move_takes_radarrs_file_and_its_download_is_stopped(
+    conn, on_disk, tmp_path
+):
+    film = _asked_film(conn, on_disk["movie"][0])
+    grab = state.begin_grab(
+        conn, tracking_id="t1", kind="movie", title_id=film, release_title="R", origin="press",
+        now=NOW, movie_id=film,
+    )  # fmt: skip
+    data = _their_movie(tmp_path)
+
+    adopt_titles(conn, data, FakeReport(), NOW)
+    conn.commit()
+    adopt_titles(conn, data, FakeReport(), NOW)
+
+    row = store.get_movie(conn, film)
+    assert (row["path"], row["monitored"]) == ("Quiet Orchard (2018)", 1)
+    assert store.get_movie_file(conn, row["file_id"])["relative_path"] == "Quiet Orchard (2018).mkv"
+    assert conn.execute("SELECT COUNT(*) FROM engine_movie_files").fetchone()[0] == 1
+    assert state.get_grab(conn, grab)["state"] == "cancelled"
+
+
+def test_a_file_radarr_lists_that_is_not_on_disk_is_not_recorded(conn, on_disk, tmp_path):
+    film = _asked_film(conn, on_disk["movie"][0])
+    on_disk["movie"][1].unlink()
+
+    adopt_titles(conn, _their_movie(tmp_path), FakeReport(), NOW)
+
+    row = store.get_movie(conn, film)
+    assert (row["file_id"], row["path"]) == (None, "Orchard")
+
+
+def test_a_season_asked_for_before_the_move_takes_sonarrs_files_by_air_date_and_keeps_its_wish(
+    conn, on_disk, tmp_path
+):
+    show = store.add_series(
+        conn, tmdb_id=80001, title="Harbour Lights", now=NOW, monitor_new="none", tvdb_id=70001,
+        root_folder_id=on_disk["anime"][0], path="Harbour Lights",
+    )  # fmt: skip
+    store.add_season(conn, show, 1, False)
+    store.add_season(conn, show, 2, True)
+    # Sonarr's 1x01 and 1x02 are a day's 1x01 and 2x01 here; 1x02 here aired much later.
+    for season, number, aired in ((1, 1, "2019-04-06"), (2, 1, "2019-04-13"), (1, 2, "2021-01-01")):
+        store.add_episode(
+            conn, show, season, number, monitored=int(season == 2), air_date_utc=aired
+        )
+    conn.commit()
+    series = _series(path=f"{tmp_path}/anime/Harbour Lights (2019)")
+
+    adopt_titles(conn, _data([series], _episodes(), [_episode_file()]), FakeReport(), NOW)
+
+    held = [
+        (e["season_number"], e["episode_number"], e["file_id"] is not None, e["monitored"])
+        for e in store.list_episodes(conn, show)
+    ]
+    assert held == [(1, 1, True, 0), (1, 2, False, 0), (2, 1, True, 1)]
+    assert store.get_series(conn, show)["path"] == "Harbour Lights (2019)"

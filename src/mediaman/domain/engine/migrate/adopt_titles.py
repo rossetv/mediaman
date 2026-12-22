@@ -8,7 +8,9 @@ at all, keeping the engine rows of what is still there. A title the arr holds un
 id, removed and added again, is the engine title of the same TMDB id (or TVDB id, of a
 series) the map names by an id the arr no longer lists: the map moves to the new id. So is
 one the engine holds with no map row for that arr, added by the engine itself or adopted
-from Plex. A series keeps Sonarr's numbering as it is (frozen), scene numbers and specials
+from Plex. Such a title may lack files the arr has, as one asked for before the move does: each
+movie or episode with no file takes the arr's, where that is on disk, and a download under way
+for it is stopped; what it wants stays. A series keeps Sonarr's numbering as it is (frozen), scene numbers and specials
 included.
 """
 
@@ -23,6 +25,14 @@ from contextlib import AbstractContextManager, contextmanager, nullcontext
 from functools import partial
 from typing import Any, Protocol
 
+from mediaman.domain.engine.adopt_plex import (
+    air_day,
+    being_imported,
+    episodes_lacking_files,
+    match_episode,
+    movie_lacks_file,
+    stop_downloads,
+)
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.metadata.tmdb import (
     TmdbAuthError,
@@ -106,11 +116,18 @@ def adopt_titles(
     for group in _groups(series_list):
         # Read from the arr with the caller's write released, so a slow app cannot hold it.
         with idle():
+            lacking = (
+                {} if refresh else _lacking_files(conn, "sonarr", "series", group, listed, now)
+            )
             loaded = {
                 s["id"]: (episodes.get(s["id"]) or [], files.get(s["id"]) or [])
                 for s in group
-                if _to_read(conn, "sonarr", "series", s, refresh)
+                if s.get("id") in lacking or _to_read(conn, "sonarr", "series", s, refresh)
             }
+            for series in group:
+                if (tracked := lacking.get(series.get("id"))) is not None:
+                    fits = _episodes_to_fill(conn, tracked, series, *loaded[series["id"]])
+                    stop_downloads(conn, now, episode_ids=[e for _, ids in fits for e in ids])
         for series in group:
             if checkpoint is not None:
                 checkpoint()
@@ -126,6 +143,9 @@ def adopt_titles(
                     _adopt_series, conn, series, *arr, now, tmdb_ids, profiles.get("sonarr") or {}
                 ),
                 partial(_refresh_series, conn, series, *arr, now) if refresh else None,
+                partial(_fill_series, conn, series, *arr, now)
+                if series.get("id") in lacking
+                else None,
             )
     # Movie files come as a list, or as an object read page by page that answers ``get``.
     movie_files: Any = data.get("radarr_moviefiles") or {}
@@ -135,11 +155,17 @@ def adopt_titles(
     listed = {m.get("id") for m in movies}
     for group in _groups(movies):
         with idle():
+            lacking = {} if refresh else _lacking_files(conn, "radarr", "movie", group, listed, now)
             found = {
                 m["id"]: movie_files.get(m["id"]) or m.get("movieFile")
                 for m in group
-                if _to_read(conn, "radarr", "movie", m, refresh)
+                if m.get("id") in lacking or _to_read(conn, "radarr", "movie", m, refresh)
             }
+            for movie in group:
+                if (tracked := lacking.get(movie.get("id"))) is not None and _movie_on_disk(
+                    conn, movie, found[movie["id"]]
+                ):
+                    stop_downloads(conn, now, movie_id=tracked)
         for movie in group:
             if checkpoint is not None:
                 checkpoint()
@@ -153,6 +179,9 @@ def adopt_titles(
                 listed,
                 partial(_adopt_movie, conn, movie, movie_file, now, profiles.get("radarr") or {}),
                 partial(_refresh_movie, conn, movie, movie_file, now) if refresh else None,
+                partial(_fill_movie, conn, movie, movie_file, now)
+                if movie.get("id") in lacking
+                else None,
             )
 
 
@@ -181,6 +210,7 @@ def _adopt_one(
     listed: set[Any],
     adopt: Callable[[Report], None],
     refresh: Callable[..., None] | None = None,
+    fill: Callable[..., None] | None = None,
 ) -> None:
     arr_id = _positive(record.get("id"))
     name = _name(record)
@@ -200,6 +230,8 @@ def _adopt_one(
             report.adopted("library links")
         if refresh is not None:
             _whole(conn, report, f"{kind} refreshed", name, partial(refresh, engine_id=engine_id))
+        elif fill is not None:
+            _whole(conn, report, f"{kind} files", name, partial(fill, engine_id=engine_id))
         return
     _whole(conn, report, kind, name, adopt)
 
@@ -279,6 +311,173 @@ def _readded(
         ):
             found.add(title)
     return found.pop() if len(found) == 1 else None
+
+
+def _lacking_files(
+    conn: sqlite3.Connection,
+    service: str,
+    kind: str,
+    group: list[Any],
+    listed: set[Any],
+    now: str,
+) -> dict[Any, int]:
+    """The arr titles of *group* the engine already has but may lack files of, by arr id with
+    the engine's: one met for the first time with any file missing, and one adopted before that
+    still wants something, which the arr may have fetched since."""
+    lacking: dict[Any, int] = {}
+    for record in group:
+        arr_id = _positive(record.get("id"))
+        if arr_id is None:
+            continue
+        known = id_map.engine_id(conn, service, kind, arr_id)
+        if known is None or not _still_adopted(conn, kind, known, record):
+            known, first = _readded(conn, service, kind, record, listed), True
+        else:
+            first = False
+        if known is None:
+            continue
+        if kind == "movie":
+            lacks = movie_lacks_file(conn, known, idle=False)
+        else:
+            gaps = episodes_lacking_files(conn, known, idle=False)
+            lacks = bool(gaps) and (first or bool(gaps & _wanted_episodes(conn, known, now)))
+        if lacks:
+            lacking[arr_id] = known
+    return lacking
+
+
+def _wanted_episodes(conn: sqlite3.Connection, series_id: int, now: str) -> set[int]:
+    rows = conn.execute(
+        "SELECT e.id FROM engine_episodes e JOIN engine_series s ON s.id = e.series_id"
+        " JOIN engine_seasons n ON n.series_id = e.series_id AND n.season_number = e.season_number"
+        " WHERE e.series_id = ? AND e.monitored AND n.monitored AND s.monitored"
+        " AND e.air_date_utc <= ?",
+        (series_id, now),
+    )
+    return {row[0] for row in rows}
+
+
+def _on_disk(conn: sqlite3.Connection, root_id: int, folder: str, name: str | None) -> bool:
+    row = conn.execute("SELECT path FROM engine_root_folders WHERE id = ?", (root_id,)).fetchone()
+    return name is not None and os.path.isfile(posixpath.join(row["path"], folder, name))
+
+
+def _movie_on_disk(
+    conn: sqlite3.Connection, movie: Mapping[str, Any], movie_file: Mapping[str, Any] | None
+) -> bool:
+    """Whether the file Radarr lists for the movie is on disk where Radarr says."""
+    if movie_file is None:
+        return False
+    try:
+        root_id, folder = _location(conn, "movie", movie)
+    except _Unresolved:
+        return False
+    return _on_disk(conn, root_id, folder, _text(movie_file.get("relativePath")))
+
+
+def _fill_movie(
+    conn: sqlite3.Connection,
+    movie: Mapping[str, Any],
+    movie_file: Mapping[str, Any] | None,
+    now: str,
+    report: Report,
+    *,
+    engine_id: int,
+) -> None:
+    """Give a movie the engine has with no file the one Radarr has, in Radarr's folder."""
+    if (
+        movie_file is None
+        or not _movie_on_disk(conn, movie, movie_file)
+        or not movie_lacks_file(conn, engine_id)
+        or being_imported(conn, "movie", engine_id)
+    ):
+        return
+    _relocate(conn, "movie", movie, engine_id)
+    engine_file = store.add_movie_file(
+        conn,
+        engine_id,
+        _text(movie_file.get("relativePath")) or "",
+        _time(movie_file.get("dateAdded")) or now,
+        **_file_fields(report, movie_file, "movie"),
+    )
+    if (arr_id := _positive(movie_file.get("id"))) is not None:
+        id_map.record(conn, "radarr", "moviefile", arr_id, engine_file)
+    report.adopted("moviefile")
+
+
+def _episodes_to_fill(
+    conn: sqlite3.Connection,
+    engine_id: int,
+    series: Mapping[str, Any],
+    episodes: list[dict[str, Any]],
+    files: list[dict[str, Any]],
+    *,
+    idle: bool = False,
+) -> list[tuple[dict[str, Any], list[int]]]:
+    """Each file Sonarr has on disk for episodes the engine has with no file, with those.
+
+    An episode is told by the id map, else by its number where the air dates agree, as the
+    engine may number the series otherwise. A series with files keeps its folder, so only what
+    is in that one fits. *idle* leaves out episodes with a download under way."""
+    try:
+        root_id, folder = _location(conn, "series", series)
+    except _Unresolved:
+        return []
+    row = conn.execute("SELECT * FROM engine_series WHERE id = ?", (engine_id,)).fetchone()
+    rows = store.list_episodes(conn, engine_id)
+    if any(e["file_id"] is not None for e in rows) and (
+        (row["root_folder_id"], row["path"]) != (root_id, store.clean_relative_path(folder))
+    ):
+        return []
+    numbered = {(e["season_number"], e["episode_number"]): e["id"] for e in rows}
+    dated = {e["id"]: d for e in rows if (d := air_day(e["air_date_utc"])) is not None}
+    lacking = episodes_lacking_files(conn, engine_id, idle=idle)
+    by_file: dict[int, list[int]] = {}
+    for ep in episodes:
+        season, file_id = _number(ep.get("seasonNumber")), _positive(ep.get("episodeFileId"))
+        if season is None or file_id is None:
+            continue
+        arr_id = _positive(ep.get("id"))
+        known = None if arr_id is None else _mapped_row(conn, "episode", arr_id, engine_id)
+        if known is None:
+            aired = air_day(_time(ep.get("airDateUtc")) or ep.get("airDate"))
+            number = _number(ep.get("episodeNumber"))
+            known, _ = match_episode(numbered, dated, season, number, aired)
+        if known in lacking:
+            lacking.discard(known)
+            by_file.setdefault(file_id, []).append(known)
+    return [
+        (f, by_file[f["id"]])
+        for f in files
+        if f.get("id") in by_file and _on_disk(conn, root_id, folder, _text(f.get("relativePath")))
+    ]
+
+
+def _fill_series(
+    conn: sqlite3.Connection,
+    series: Mapping[str, Any],
+    episodes: list[dict[str, Any]],
+    files: list[dict[str, Any]],
+    now: str,
+    report: Report,
+    *,
+    engine_id: int,
+) -> None:
+    """Give the episodes of a series the engine has with no file the ones Sonarr has."""
+    fits = _episodes_to_fill(conn, engine_id, series, episodes, files, idle=True)
+    if not fits or being_imported(conn, "tv", engine_id):
+        return
+    _relocate(conn, "series", series, engine_id)
+    for f, held in fits:
+        engine_file = store.add_episode_file(
+            conn,
+            held,
+            _text(f.get("relativePath")) or "",
+            _time(f.get("dateAdded")) or now,
+            **_file_fields(report, f, "tv"),
+        )
+        id_map.record(conn, "sonarr", "episodefile", f["id"], engine_file)
+        report.adopted("episodefile")
 
 
 def _link_to_library(conn: sqlite3.Connection, kind: str, engine_id: int) -> bool:
