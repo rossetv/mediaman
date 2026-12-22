@@ -237,6 +237,9 @@ def _add_missing_columns(conn: sqlite3.Connection) -> None:
         existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
         if column not in existing:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {sql_type}")
+            if (table, column) == ("engine_grabs", "asked"):
+                # Only a person's press was stored at this priority.
+                conn.execute("UPDATE engine_grabs SET asked = 1 WHERE priority = 100")
 
 
 def _fill_first_listed(conn: sqlite3.Connection) -> None:

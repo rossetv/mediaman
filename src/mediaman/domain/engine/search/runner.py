@@ -68,6 +68,7 @@ from mediaman.domain.engine.decide.types import (
     Verdict,
 )
 from mediaman.domain.engine.gate import engine_mode
+from mediaman.domain.engine.grab.allowance import only_way_to_missing
 from mediaman.domain.engine.grab.grabber import Grabber, WaitingFull
 from mediaman.domain.engine.indexers.newznab import plain_failure
 from mediaman.domain.engine.indexers.search import (
@@ -276,9 +277,11 @@ class SearchRunner:
             self._asked_jobs.discard(job["id"])
             self._kept_first.discard(job["id"])
             first = self._first.pop(job["id"], None)
+        chosen = replacing
         if job["reason"] == "retry":
-            # A restart forgets what went with a queued job; the download that failed does not.
-            asked = asked or state.failed_was_asked(conn, unit.kind, unit.title_id, unit.season)
+            # A restart forgets what went with a queued job; the download it follows does not.
+            theirs = state.asked_items(conn, unit.kind, unit.title_id, unit.season)
+            asked, chosen = asked or bool(theirs), chosen | theirs
         if first is not None:
             try:
                 first(conn)
@@ -286,7 +289,9 @@ class SearchRunner:
                 # The next copy is fetched all the same; the watcher removes the old job.
                 logger.exception("clearing up before search %s failed", job["id"])
         if kept_first and (hits := self._kept_hits(unit, now)):
-            outcome = self._retry(conn, unit, hits, now, replacing=replacing, asked=asked)
+            outcome = self._retry(
+                conn, unit, hits, now, replacing=replacing, asked=asked, chosen=chosen
+            )
             if outcome in ("grabbed", "shadow"):
                 return outcome
         try:
@@ -341,7 +346,9 @@ class SearchRunner:
             logger.info("shadow: would grab %s", ", ".join(c.name for c in picks))
             shadow.record(conn, picks, ranked, ctx, origin="search", now=now)
             return "shadow"
-        return self._grab(ranked, ctx, job["reason"], job["requested_by"], asked=asked)
+        return self._grab(
+            ranked, ctx, job["reason"], job["requested_by"], asked=asked, chosen=chosen
+        )
 
     def _grab(
         self,
@@ -351,10 +358,14 @@ class SearchRunner:
         requested_by: int | None,
         *,
         asked: bool,
+        chosen: frozenset[int],
     ) -> str:
         """Grab the best set; a pick that is gone, refused or cannot be fetched now gives way to
         the next best for what it held. A press stops starting grabs after ``GRAB_BUDGET_S``.
-        A pick takes the place of any file there is for what it holds."""
+        A pick takes the place of any file there is for what it holds.
+
+        When *asked*, a pick is the person's only if it brings something missing or something of
+        *chosen*, what they want another copy of: not the upgrades found beside those."""
         origin = _ORIGINS.get(reason, "backlog")
         ends = self._clock() + timedelta(seconds=GRAB_BUDGET_S) if reason == "press" else None
         grabbed = 0
@@ -376,14 +387,19 @@ class SearchRunner:
                     logger.info("%s was not taken: the picks before it leave no room", pick.name)
                     continue
                 slots = _slots(pick, ctx)
+                missing = any(s not in ctx.standings for s in slots)
+                theirs = asked and (missing or not chosen.isdisjoint(slots))
                 try:
                     self._grabber.grab(
                         Verdict(pick),
                         ctx,
-                        origin=origin,
+                        origin="backlog" if origin == "press" and not theirs else origin,
                         replace_existing=any(s in ctx.standings for s in slots),
                         requested_by=requested_by,
-                        asked=asked,
+                        asked=theirs,
+                        only_way=only_way_to_missing(
+                            slots, (_slots(c, ctx) for c in ranked), ctx.standings
+                        ),
                     )
                 except (GrabRefused, ReleaseGone) as exc:
                     logger.info("%s was not taken: %s", pick.name, exc)
@@ -418,12 +434,15 @@ class SearchRunner:
         download failed by itself, and counts as a person's, its search starting at once, only
         when they had asked for that download."""
         conn = self._connect()
-        asked = asked or state.failed_was_asked(conn, unit.kind, unit.title_id, unit.season)
+        theirs = state.asked_items(conn, unit.kind, unit.title_id, unit.season)
+        asked, chosen = asked or bool(theirs), replacing | theirs
         now = self._clock()
         hits = self._kept_hits(unit, now)
         outcome = "none_kept"
         if hits:
-            outcome = self._retry(conn, unit, hits, now, replacing=replacing, asked=asked)
+            outcome = self._retry(
+                conn, unit, hits, now, replacing=replacing, asked=asked, chosen=chosen
+            )
             if outcome in ("grabbed", "shadow"):
                 return outcome
         job_id = self._queue_retry(unit, now, replacing, asked=asked)
@@ -482,6 +501,7 @@ class SearchRunner:
         *,
         replacing: frozenset[int],
         asked: bool,
+        chosen: frozenset[int],
     ) -> str:
         try:
             ctx = load_context(conn, unit, now)
@@ -513,7 +533,7 @@ class SearchRunner:
             logger.info("shadow: would grab %s", ", ".join(c.name for c in picks))
             shadow.record(conn, picks, ranked, ctx, origin="retry", now=now)
             return "shadow"
-        return self._grab(ranked, ctx, "retry", None, asked=asked)
+        return self._grab(ranked, ctx, "retry", None, asked=asked, chosen=chosen)
 
     def _may_take(
         self,

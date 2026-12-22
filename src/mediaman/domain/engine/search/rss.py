@@ -36,6 +36,7 @@ from mediaman.domain.engine.decide.rank import best_set, rank
 from mediaman.domain.engine.decide.specs import evaluate
 from mediaman.domain.engine.decide.types import Candidate, TitleContext, Unit, Verdict
 from mediaman.domain.engine.gate import engine_mode
+from mediaman.domain.engine.grab.allowance import only_way_to_missing
 from mediaman.domain.engine.grab.grabber import Grabber, WaitingFull
 from mediaman.domain.engine.indexers.newznab import (
     NewznabCredentialsError,
@@ -568,12 +569,14 @@ class RssLoop:
                 logger.info("RSS: %s waits: the picks before it leave no room", offered.name)
                 continue
             slots = offered.episode_ids if ctx.unit.kind == "tv" else (ctx.unit.title_id,)
+            others = [c.episode_ids for c in ranked]  # only a show has packs
             try:
                 self._grabber.grab(
                     Verdict(offered),
                     ctx,
                     origin="rss",
                     replace_existing=any(s in ctx.standings for s in slots),
+                    only_way=only_way_to_missing(slots, others, ctx.standings),
                 )
             except WaitingFull as exc:
                 logger.warning("RSS: %s: %s", offered.name, type(exc).__name__)

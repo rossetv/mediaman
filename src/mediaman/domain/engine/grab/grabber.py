@@ -194,6 +194,7 @@ class Grabber:
         replace_existing: bool = False,
         requested_by: int | None = None,
         asked: bool = False,
+        only_way: bool = False,
     ) -> str:
         """Take the verdict's release for the title of *ctx* and return the grab's ref.
 
@@ -201,7 +202,8 @@ class Grabber:
         ``upgrade`` (which needs *replace_existing*). With *replace_existing* it is stored
         as ``upgrade``, and a release whose rejections are all ``EXISTING_FILE`` is taken.
         *asked* says a person asked for it, which ``press`` says by itself; unasked, one that
-        only replaces files is refused (``GrabRefused``) while the allowance holds it back.
+        replaces files is refused (``GrabRefused``) while the allowance holds it back.
+        *only_way* says nothing else its search found brings what is missing of it.
         A grab the client could not take yet is returned too: it waits for the client.
         Raises ``Evicted``, ``GrabRefused``, ``ReleaseGone`` and ``EngineUnavailable``, the
         last as ``WaitingFull`` when too many grabs already wait for the client.
@@ -233,8 +235,7 @@ class Grabber:
 
         asked = asked or origin == "press"
         priority = _priority(origin, replace_existing=replace_existing, asked=asked)
-        # One that also brings something missing is never held back.
-        limited = replace_existing and not asked and all(s in ctx.standings for s in slots)
+        limited = replace_existing and not asked and any(s in ctx.standings for s in slots)
         tracking_id = uuid.uuid4().hex
         quality, revision = candidate.quality, candidate.revision
         try:
@@ -242,7 +243,7 @@ class Grabber:
             with self._record_lock if limited else contextlib.nullcontext():
                 if limited:
                     why = allowance.held_back(
-                        conn, unit, slots, candidate.size_bytes, self._clock()
+                        conn, unit, slots, candidate.size_bytes, self._clock(), only_way=only_way
                     )
                     if why:
                         raise GrabRefused(f"{candidate.name}: {why}")

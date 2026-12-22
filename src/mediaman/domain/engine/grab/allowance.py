@@ -1,14 +1,15 @@
 """Whether an upgrade nobody asked for may be sent, whether the sweep, the feed or a retry of a
 failed download found the release.
 
-What a person asks for, and what brings a missing episode or movie, is never held back.
+What a person asks for, and what brings a missing episode or movie without replacing a file,
+is never held back.
 """
 
 from __future__ import annotations
 
 import os
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Container, Iterable
 from datetime import datetime, timedelta
 
 from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES
@@ -32,9 +33,12 @@ def held_back(
     slots: tuple[int, ...],
     size: int,
     now: datetime,
+    *,
+    only_way: bool,
 ) -> str | None:
     """Why an upgrade of *size* bytes for *slots* of *unit* is not to be sent now, or None
-    when it may."""
+    when it may. With *only_way* it alone brings something missing: the disk then does not hold
+    it, but failed copies still do, so that it is not fetched over and over."""
     seasons: set[int | None] = {None}
     if unit.kind == "tv":
         marks = ", ".join("?" * len(slots))
@@ -46,6 +50,8 @@ def held_back(
         }
     if seasons & _failing_seasons(conn, unit, now):
         return "too many of its copies have failed lately"
+    if only_way:
+        return None
     if not size:
         return "its size is not known"
     spare = _spare_space(conn)(unit)
@@ -54,6 +60,15 @@ def held_back(
     if size > spare:
         return "it would leave its disk too little free space"
     return None
+
+
+def only_way_to_missing(
+    slots: tuple[int, ...], offers: Iterable[tuple[int, ...]], on_file: Container[int]
+) -> bool:
+    """Whether a release for *slots* brings a missing episode or movie that none of the *offers*
+    of its search brings without also replacing a file."""
+    alone = {s for offer in offers if all(x not in on_file for x in offer) for s in offer}
+    return any(s not in on_file and s not in alone for s in slots)
 
 
 def sweep_passes_over(conn: sqlite3.Connection, now: datetime) -> Callable[[Unit], bool]:

@@ -18,6 +18,7 @@ from mediaman.domain.engine.api import EngineUnavailable, RejectionKind, Release
 from mediaman.domain.engine.clients.base import DownloadJob
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.grabber import Grabber, WaitingFull
 from mediaman.domain.engine.grab.nzb_fetch import FETCH_BUDGET_S, HostPacer
 from mediaman.domain.engine.indexers import search as search_module
@@ -33,6 +34,7 @@ from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.search import runner as runner_module
 from mediaman.domain.engine.search import space
 from mediaman.domain.engine.search.runner import SearchRunner
+from mediaman.domain.eviction.disks import LibraryDisk
 from mediaman.platform.db import get_db
 
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
@@ -95,7 +97,7 @@ class _Grabber:
         #: Whether each call said a person asked for it.
         self.asked: list[bool] = []
 
-    def grab(self, verdict, ctx, *, origin, replace_existing=False, requested_by=None, asked=False):
+    def grab(self, verdict, ctx, *, origin, replace_existing=False, asked=False, **_):
         self.calls.append((verdict.candidate, origin, replace_existing))
         self.asked.append(asked)
         if self.each is not None:
@@ -1215,3 +1217,99 @@ def test_judging_reads_the_blocked_names_once_however_many_releases_it_judges(wo
     get_db().set_trace_callback(None)
     read = [s for s in statements if s.startswith("SELECT release_title") and "blocklist" in s]
     assert len(read) == 1
+
+
+BETTER_E01 = "Example.Show.S01E01.1080p.WEB-DL.x264-GRP"
+
+
+def _with_e01_on_disk(world, monkeypatch, *offers: str, free_gb: int = 1):
+    """A runner that sends real grabs: E01 on file, E02 missing, *free_gb* free on a disk of
+    which eviction keeps 20 GB."""
+    store.add_episode_file(world.conn, world.episodes[0], "e01.mkv", ISO, quality_name="HDTV-720p")
+    root = store.add_root_folder(world.conn, "tv", "/media/tv", ISO)
+    world.conn.execute("UPDATE engine_series SET root_folder_id = ?, path = 'show'", (root,))
+    world.conn.execute(
+        "INSERT INTO settings (key, value, updated_at) VALUES ('eviction_mode', 'on', ?)", (ISO,)
+    )
+    world.conn.commit()
+    disk = LibraryDisk("/media/tv", ("1",), ("/media/tv",), 1000 * 1024**3, free_gb * 1024**3, True)
+    monkeypatch.setattr(allowance, "library_disks", lambda conn: [disk])
+    slots = world.slots(_Indexer(*offers))
+    client = _Client()
+    pacer = HostPacer(clock=lambda: 0.0, sleep=lambda _s: None)
+    grabber = Grabber(
+        client, {s.id: s for s in slots}, world.status, pacer=pacer, clock=lambda: NOW
+    )
+    return world.runner(slots, grabber, **FAST), client
+
+
+def _sent(client: _Client) -> dict[str, int]:
+    """Each release sent, with its priority in the client."""
+    return {name: priority for name, _, priority in client.adds}
+
+
+@pytest.mark.parametrize(("free_gb", "sent"), [(1, {E02: 100}), (500, {BETTER_E01: -50, E02: 100})])
+def test_a_press_for_a_missing_episode_asks_for_no_upgrade_of_the_others(
+    world, monkeypatch, free_gb, sent
+):
+    runner, client = _with_e01_on_disk(world, monkeypatch, BETTER_E01, E02, free_gb=free_gb)
+    world.queue("press")
+
+    runner.run_next()
+
+    assert _sent(client) == sent
+
+
+def test_fetching_again_a_failed_episode_a_person_asked_for_asks_for_no_upgrade(world, monkeypatch):
+    runner, client = _with_e01_on_disk(world, monkeypatch, BETTER_E01, E02)
+    failed = state.begin_grab(
+        world.conn, tracking_id="pressed", kind="tv", title_id=world.series, release_title=E02,
+        origin="press", now=ISO, episode_ids=[world.episodes[1]], asked=1,
+    )  # fmt: skip
+    state.set_grab_state(world.conn, failed, "failed", ISO)
+    world.queue("retry")
+
+    runner.run_next()
+
+    assert list(_sent(client)) == [E02]
+
+
+def test_another_copy_cut_off_by_a_restart_is_still_the_persons(world, monkeypatch):
+    runner, client = _with_e01_on_disk(world, monkeypatch, BETTER_E01)
+    refused = state.begin_grab(
+        world.conn, tracking_id="refused", kind="tv", title_id=world.series, release_title=E01,
+        origin="upgrade", now=ISO, episode_ids=[world.episodes[0]],
+    )  # fmt: skip
+    state.cancel_grab(world.conn, refused, ISO, error=state.TRIED_ANOTHER)
+    world.queue("retry")
+
+    runner.run_next()
+
+    assert list(_sent(client)) == [BETTER_E01]
+
+
+@pytest.mark.parametrize(
+    ("offers", "failed_copies", "sent"),
+    [
+        ((PACK, E02), 0, [E02]),
+        # Nothing else brings the missing episode, so the full disk does not hold the pack.
+        ((PACK,), 0, [PACK]),
+        ((PACK,), 3, []),
+    ],
+)
+def test_a_pack_that_also_replaces_is_held_like_any_upgrade_while_the_episode_comes_alone(
+    world, monkeypatch, offers, failed_copies, sent
+):
+    runner, client = _with_e01_on_disk(world, monkeypatch, *offers)
+    for n in range(failed_copies):
+        grab = state.begin_grab(
+            world.conn, tracking_id=f"copy-{n}", kind="tv", title_id=world.series,
+            release_title=PACK, origin="upgrade", now=ISO, episode_ids=world.episodes,
+            client_job_id=str(n),
+        )  # fmt: skip
+        state.set_grab_state(world.conn, grab, "failed", ISO)
+    world.queue()
+
+    runner.run_next()
+
+    assert list(_sent(client)) == sent
