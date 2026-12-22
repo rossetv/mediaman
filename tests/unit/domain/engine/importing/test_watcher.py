@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from mediaman.domain.engine import failures, state
+from mediaman.domain.engine import failures, restart, state
 from mediaman.domain.engine.api import EngineUnavailable
 from mediaman.domain.engine.clients.base import (
     ClientCategory,
@@ -46,6 +46,7 @@ from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.reasons import plain_reason
 from mediaman.platform.storage import disk_reads
+from tests.helpers.factories import insert_media_item
 
 START = datetime(2026, 1, 1, 12, 0, tzinfo=UTC).timestamp()
 NOW = datetime.fromtimestamp(START, UTC).isoformat()
@@ -2466,6 +2467,105 @@ def test_try_again_on_a_disk_that_is_away_changes_nothing_and_imports_at_once_wh
     films.watcher.poll()
     assert woken and _state(conn, films.gid) == "imported" and films.placed()
     assert films.blocked() == 0 and searched == []
+
+
+def _title_recorded(conn, root):
+    insert_media_item(conn, id="t", file_path=f"{root}/Other Film (2001)/film.mkv")
+
+
+@pytest.mark.parametrize("left_there", [".mediaman-root", ".DS_Store"])
+def test_nothing_is_imported_onto_a_bare_mount_point_where_titles_are_recorded(
+    conn, tmp_path, client, left_there
+):
+    films = _Films(conn, tmp_path, client)
+    _title_recorded(conn, films.root)
+    films.unplug()
+    films.root.mkdir()
+    (films.root / left_there).touch()
+    films.download()  # the download client writes onto the disk below
+
+    films.rounds(4)
+
+    assert _state(conn, films.gid) == "held" and not films.placed()
+    assert films.imports == 1 and "connected" in films.why()
+
+
+def test_a_download_held_for_room_is_not_taken_for_deleted_under_an_old_marker(
+    conn, lib, client, imports, make, monkeypatch
+):
+    root = lib[0]
+    gid, folder, _ = _held_film_for_room(conn, root, monkeypatch)
+    _title_recorded(conn, root)
+    # What an empty mount point looks like once an older start marked it and the client made
+    # its folders again.
+    (folder / "film.mkv").unlink()
+    folder.rmdir()
+    (root / "Another Film").rmdir()
+    (root / ".mediaman-root").touch()
+    asked = []
+
+    make(next_release=asked.append).poll()
+
+    assert _state(conn, gid) == "held" and asked == []
+    assert conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0] == 0
+
+
+def _away_over_a_restart(conn, films):
+    """A download held for its disk, then a restart with a client that lists nothing."""
+    folder = films.download()
+    films.unplug()
+    films.rounds()
+    films.client.finished = []
+    films.watcher = films.restart()
+    films.rounds()
+    return folder
+
+
+@pytest.mark.parametrize("files", ["there", "gone"])
+def test_a_download_the_client_forgot_is_settled_once_its_disk_is_back(
+    conn, tmp_path, client, files
+):
+    films = _Films(conn, tmp_path, client)
+    folder = _away_over_a_restart(conn, films)
+    films.plug()
+    if files == "gone":
+        shutil.rmtree(folder)
+
+    films.rounds(3)
+
+    if files == "there":
+        assert _state(conn, films.gid) == "imported" and films.placed()
+    else:
+        assert films.why() == plain_reason(watcher.MISSING) and films.blocked() == 0
+
+
+@pytest.mark.parametrize("files", ["there", "gone"])
+def test_try_again_on_a_download_the_client_forgot_is_answered_from_its_disk(
+    conn, tmp_path, client, files
+):
+    films = _Films(conn, tmp_path, client)
+    folder = _away_over_a_restart(conn, films)
+    films.plug()
+    if files == "gone":
+        shutil.rmtree(folder)
+
+    missing = films.watcher.disk_missing(conn, "trk-f")
+
+    assert missing == ("" if files == "there" else watcher.MISSING)
+
+
+def test_a_send_the_client_never_took_is_searched_again_after_a_restart(conn, client, make):
+    gid = _grab(conn, at=EARLIER)
+    restart.note_unsent(conn, gid, now=EARLIER)
+    asked = []
+    w = make(next_release=asked.append)  # a client back with nothing listed
+    w.poll()
+    w.clock[0] += watcher.VANISHED_SECONDS
+    w.poll()
+
+    row = state.get_grab(conn, gid)
+    assert (row["state"], row["our_fault"]) == ("failed", 1) and len(asked) == 1
+    assert conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0] == 0
 
 
 # --- one bad folder or download ----------------------------------------------------

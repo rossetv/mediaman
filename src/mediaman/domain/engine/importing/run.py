@@ -101,7 +101,7 @@ from mediaman.domain.engine.importing.transfer import (
     sync_placed,
     transfer,
 )
-from mediaman.domain.engine.library import namesakes, store
+from mediaman.domain.engine.library import namesakes, presence, store
 from mediaman.domain.engine.release.parsed import ParsedRelease, parse_release
 from mediaman.domain.engine.release.quality import UNKNOWN, Kind, Revision, rank
 from mediaman.domain.library.scanner._sync_library import mark_replaced
@@ -292,74 +292,115 @@ class _Title:
     root: str
 
 
-def _mounted(root: str) -> bool:
-    """A media mount that dropped leaves its mount point missing or empty. What mediaman
-    makes itself (all named ``.mediaman-...``) does not count, but for the marker mediaman
-    writes into a root it has seen mounted: the download client can recreate the incoming
-    folder on the boot disk under a mount point left empty."""
+def shows_library(root: str, seen: presence.Look | None = None) -> bool:
+    """What the disk alone says of a library folder: it holds something that is neither
+    mediaman's own nor hidden, or the marker mediaman writes into a root it has seen mounted
+    (the download client can recreate the incoming folder on the boot disk under a mount point
+    left empty). A bare mount point may keep the marker, so this never says it is there."""
     try:
-        if os.path.isfile(posixpath.join(root, ROOT_MARKER)):
-            return True
-        return _has_content(root)
+        seen = presence.look(root) if seen is None else seen
+    except OSError:
+        return False
+    return seen.holds or seen.marked
+
+
+def there(conn: sqlite3.Connection, root: str, seen: presence.Look) -> bool:
+    """Whether what a look at the library folder *root* found is the library: it shows one, and
+    presence does not take it for what an absent disk left behind."""
+    return shows_library(root, seen) and not presence.is_away(conn, root, seen)
+
+
+def _mounted(conn: sqlite3.Connection, root: str) -> bool:
+    try:
+        return there(conn, root, presence.look(root))
     except OSError:
         return False
 
 
-def _has_content(root: str) -> bool:
-    with os.scandir(root) as entries:
-        return any(not entry.name.startswith(".mediaman-") for entry in entries)
-
-
-def disk_away(path: str) -> bool:
+def disk_away(conn: sqlite3.Connection, path: str) -> bool:
     """Whether the disk of the download's folder or file at *path* cannot be seen, so that what
     is not found there may be again. In a library's incoming folder that is a library that is
     not mounted; elsewhere a folder around it that cannot be read."""
+    library = _library_of(path)
+    return not (_listable(path) if library is None else _mounted(conn, library))
+
+
+def _library_of(path: str) -> str | None:
+    """The library folder whose incoming folder *path* is in; None outside one."""
     parts = Path(path).parts
-    if cleanup.INCOMING in parts:
-        return not _mounted(str(Path(*parts[: parts.index(cleanup.INCOMING)])))
+    if cleanup.INCOMING not in parts:
+        return None
+    return str(Path(*parts[: parts.index(cleanup.INCOMING)]))
+
+
+def _listable(path: str) -> bool:
     try:
         with os.scandir(os.path.dirname(path)):
-            return False
+            return True
     except OSError:
-        return True
+        return False
 
 
-def unreadable_reason(path: str, exc: Exception) -> str:
+def unreadable_reason(conn: sqlite3.Connection, path: str, exc: Exception) -> str:
     """Why a grab is held whose download at *path* could not be read, failing with *exc*."""
     if isinstance(exc, TimeoutError):
         return DISK_AWAY  # it gave no answer in time: asked again here, it could hang for ever
-    return DISK_AWAY if disk_away(path) else f"{CANNOT_READ}: {exc}"
+    return DISK_AWAY if disk_away(conn, path) else f"{CANNOT_READ}: {exc}"
 
 
-def disk_look(conn: sqlite3.Connection, tracking_id: str) -> Callable[[str], str]:
-    """A look at the disks of a download held for one of them, given its folder: "" when all
-    its import needs is there, else the reason it is not. The database is read now; the look
-    reads only the disks, so it may run on another thread. Raises OSError."""
+#: What a look at a held download's disks found, to be judged by what the database knows.
+Judge = Callable[[sqlite3.Connection], str]
+
+
+def disk_look(conn: sqlite3.Connection, tracking_id: str) -> Callable[[str], Judge]:
+    """A look at the disks of a download held for one of them, given its folder. The look reads
+    only the disks, so it may run on another thread, and raises OSError; what it returns says,
+    on the caller's thread, "" when all the import needs is there, else the reason it is not."""
     grab = find_grab(conn, _tracking(tracking_id))
     title = None if grab is None else _title(conn, grab)
+    root = None if title is None else title.root
     steps = [] if grab is None else _steps(conn, grab.grab_id)
     latest = {s["source_path"]: s for s in steps if s["target_path"]}
     left = [s for s in latest.values() if s["step"] not in _RECORDED]
 
-    def look(folder: str) -> str:
-        if disk_away(folder):
-            return DISK_AWAY
-        if title is not None and not _mounted(title.root):
-            return f"the root folder {title.root} is not mounted"
+    def look(folder: str) -> Judge:
+        library = _library_of(folder)
+        seen: dict[str, presence.Look | None] = {}
+        for at in filter(None, (library, root)):
+            try:
+                seen[at] = presence.look(at)
+            except OSError:
+                seen[at] = None
+        around = library is not None or _listable(folder)
+        gone = None
         for step in left:
             # A step a crash cut short may have its file at the target already.
             moved = step["step"] != state.IMPORT_FAILED and _plain_file(step["target_path"])
             if not (moved or os.path.lexists(step["source_path"])):
-                return f"{Failure.SOURCE_VANISHED}: {step['source_path']}"
-        if left:
-            return ""
+                gone = step["source_path"]
+                break
         try:
             with os.scandir(folder) as entries:
-                return "" if any(entries) else f"{NOT_AT}{folder}"
+                holds = any(entries)
         except FileNotFoundError:
-            return f"{NOT_AT}{folder}"
+            holds = False
         except NotADirectoryError:
-            return ""  # the download is one file
+            holds = True  # the download is one file
+
+        def judge(conn: sqlite3.Connection) -> str:
+            def present(at: str) -> bool:
+                found = seen[at]
+                return found is not None and there(conn, at, found)
+
+            if not (around if library is None else present(library)):
+                return DISK_AWAY
+            if root is not None and not present(root):
+                return f"the root folder {root} is not mounted"
+            if gone is not None:
+                return f"{Failure.SOURCE_VANISHED}: {gone}"
+            return "" if left or holds else f"{NOT_AT}{folder}"
+
+        return judge
 
     return look
 
@@ -367,14 +408,14 @@ def disk_look(conn: sqlite3.Connection, tracking_id: str) -> Callable[[str], str
 def mark_root(root: str) -> bool:
     """Write the marker into a root folder a person has just added, so that it counts as
     mounted while it is still empty. A root that holds real content is marked. One that
-    holds nothing, or only mediaman's own folders (what an unmounted mount point looks like
+    holds nothing, or only hidden files and folders (what an unmounted mount point looks like
     once the download client recreates its incoming folder), is marked only when the mount
     table shows it is a mount itself. A missing root is never marked. Returns whether the
     root is marked."""
     try:
         with os.scandir(root) as entries:
             names = [entry.name for entry in entries]
-        real = any(not name.startswith(".mediaman-") for name in names)
+        real = any(not name.startswith(".") for name in names)
         if not real and ROOT_MARKER not in names and not disks.is_own_mount(root):
             return False
     except OSError:
@@ -404,7 +445,7 @@ def _mark_seen(root: str) -> None:
     """Mark a root seen holding real content, so it still counts as mounted if emptied."""
     try:
         marked = os.path.isfile(posixpath.join(root, ROOT_MARKER))
-        if not marked and _has_content(root):
+        if not marked and presence.look(root).holds:
             _write_marker(root)
     except OSError as exc:
         logger.warning("the root folder %s was not marked: %s", root, exc)
@@ -634,7 +675,7 @@ class Importer:
         sample or an extra (Videos.aside) or beside a main file that is bad, or in the library.
         Raises _Unjudged when that cannot be told now."""
         title = _title(conn, grab)
-        if title is not None and not _mounted(title.root):
+        if title is not None and not _mounted(conn, title.root):
             raise _Unjudged("the library is not mounted")
         steps = [s for s in _steps(conn, grab.grab_id) if s["target_path"] is not None]
         taken = {s["source_path"]: s["target_path"] for s in steps if s["step"] in _RECORDED}
@@ -806,7 +847,7 @@ class Importer:
         step = steps[0]
         grab = find_grab(conn, _tracking(step["tracking_id"]))
         title = None if grab is None else _title(conn, grab)
-        if grab is None or title is None or not _mounted(title.root):
+        if grab is None or title is None or not _mounted(conn, title.root):
             return
         old_id, target = step["old_file_id"], step["target_path"]
         if old_id is None or not _still_current(conn, grab.kind, old_id):
@@ -857,7 +898,7 @@ class Importer:
         ):
             return None  # another show's, or it may be: it says nothing of this one's length
         title = _title(conn, grab)
-        if files and title is not None and not _mounted(title.root):
+        if files and title is not None and not _mounted(conn, title.root):
             raise _Hold(f"the root folder {title.root} is not mounted")
         if grab.kind == "tv":
             marks = ", ".join("?" for _ in files)
@@ -924,13 +965,13 @@ class Importer:
             if planned:
                 return ()
             gone = f"{NOT_AT}{local_path}"
-            raise _Hold(DISK_AWAY if disk_away(local_path) else gone) from None
+            raise _Hold(DISK_AWAY if disk_away(conn, local_path) else gone) from None
         except UnsafeJobPath as exc:
             raise _NothingToImport(str(exc), ()) from None
         except (JobTooLarge, OSError) as exc:
-            raise _Hold(unreadable_reason(local_path, exc)) from None
+            raise _Hold(unreadable_reason(conn, local_path, exc)) from None
         # Under an empty mount point the client may have made the folder again, with nothing.
-        if not (files or discs or planned) and disk_away(local_path):
+        if not (files or discs or planned) and disk_away(conn, local_path):
             raise _Hold(DISK_AWAY)
         selection = select_files(
             files, grab, read=self._read, elsewhere=self._elsewhere(conn, grab)
@@ -996,7 +1037,7 @@ class Importer:
         title = _title(conn, grab)
         if title is None:
             raise _Hold("the title has no root folder to import into")
-        if not _mounted(title.root):
+        if not _mounted(conn, title.root):
             raise _Hold(f"the root folder {title.root} is not mounted")
         _mark_seen(title.root)
         ids = [c.episode_ids for c in chosen] if grab.kind == "tv" else []
@@ -1225,7 +1266,7 @@ class Importer:
         episode_ids = items.get(src, ())
         if current == "planned":
             self._check_live(conn, grab, episode_ids, cancelled)
-            if not _mounted(title.root):
+            if not _mounted(conn, title.root):
                 raise _Hold(f"the root folder {title.root} is not mounted")
             if (
                 os.path.lexists(target)
@@ -1249,7 +1290,7 @@ class Importer:
                 # A rename a crash cut short of its step: the file is at the target already.
                 vanished = outcome.failure is Failure.SOURCE_VANISHED
                 if not (vanished and _plain_file(target) and not _old_file_at(target, aside)):
-                    away = not os.path.lexists(src) and disk_away(src)
+                    away = not os.path.lexists(src) and disk_away(conn, src)
                     fault = DISK_AWAY if away else f"{outcome.failure}: {outcome.detail}"
                     raise _Hold(fault, fail=True)
             current = self._advance(conn, step_id, "verified")
@@ -1360,7 +1401,7 @@ class Importer:
         if path is None:
             logger.warning("old file %s kept: its title has no folder", old_id)
             return False
-        if not _mounted(title.root) or unavailable_folder(path, [title.root]) is not None:
+        if not _mounted(conn, title.root) or unavailable_folder(path, [title.root]) is not None:
             logger.warning("old file %s kept for now: its root folder is not mounted", path)
             return False
         protected = _current_paths(conn, grab, path)
@@ -1507,7 +1548,7 @@ class Importer:
         if target and _is_at(path, target) and not _old_file_at(target, step["temp_path"]):
             # What is at the old name may be the new file that could not be put back.
             return
-        if not _mounted(title.root) or unavailable_folder(path, [title.root]) is not None:
+        if not _mounted(conn, title.root) or unavailable_folder(path, [title.root]) is not None:
             return
         try:
             done = self._delete(
