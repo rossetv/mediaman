@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import date
 from typing import Literal
@@ -14,7 +13,6 @@ Status = Literal[
     "partly_held",
     "downloading",
     "needs_attention",
-    "finding_copy",
     "queued",
     "asked",
     "not_asked",
@@ -32,17 +30,8 @@ class SeasonState:
 @dataclass(frozen=True, slots=True)
 class ShowSeasons:
     states: dict[int, SeasonState]
-    #: Whether every season of the show could be read, so that one not in ``states`` is not listed.
-    whole: bool
-    #: The numbers of the seasons something is fetched of once the show is monitored, and
-    #: whether it is.
+    #: The numbers of the seasons that are wanted.
     wanted: frozenset[int]
-    monitored: bool
-
-    def started_with(self, number: int) -> set[int]:
-        """The other seasons that start being fetched when season *number* is added: nothing is
-        of an unmonitored show, and adding one monitors the show."""
-        return set() if self.monitored else set(self.wanted - {number})
 
 
 def is_still_to_air(air_date: str | None) -> bool | None:
@@ -51,11 +40,3 @@ def is_still_to_air(air_date: str | None) -> bool | None:
         return date.fromisoformat(air_date or "") > now_utc().date()
     except ValueError:
         return None
-
-
-def is_refused_start(
-    started: Collection[int], refused: Collection[int], named: Collection[int], *, is_admin: bool
-) -> bool:
-    """Whether adding a season to an unmonitored show is refused for the other seasons *started*
-    with it: for any in *refused*, and for any not *named* unless an admin asks."""
-    return any(n in refused or (n not in named and not is_admin) for n in started)

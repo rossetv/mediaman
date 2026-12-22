@@ -163,7 +163,7 @@ class EngineView(DownloadView):
             for s in found.seasons
         }
         wanted = frozenset(s.number for s in found.seasons if s.wanted)
-        return ShowSeasons(states, True, wanted, bool(wanted))
+        return ShowSeasons(states, wanted)
 
     def _season_queue(self, tmdb_id: int) -> dict[int, Status]:
         """What the queue brings of each season of the show."""
