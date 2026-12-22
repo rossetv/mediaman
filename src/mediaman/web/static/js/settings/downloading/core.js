@@ -206,6 +206,17 @@
       var heading = frame.top().body.querySelector('h2');
       if (heading) heading.focus({ preventScroll: true });
     });
+    // Enter in a field of the draft's view is the bar's Save. A form has an Enter of its own.
+    document.addEventListener('keydown', function (e) {
+      var input = e.target;
+      if (e.key !== 'Enter' || e.repeat || e.isComposing || !draft || draft.saving) return;
+      if (input.tagName !== 'INPUT' || input.closest('form') || !draft.v.body.contains(input)) return;
+      e.preventDefault();
+      // Leaving the field, as a press on Save does, is what puts a typed address right.
+      input.blur();
+      input.focus({ preventScroll: true });
+      if (isDirty()) save(true);
+    });
     // After the frame's own listener: a view that was stepped from takes its draft with it.
     document.addEventListener('mm:you-shown', function (e) {
       var d = e.detail || {};

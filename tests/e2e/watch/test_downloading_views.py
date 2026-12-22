@@ -194,6 +194,29 @@ def test_save_takes_the_first_click_while_a_field_still_has_the_focus(
         assert writes[0] == ("PUT", "indexers/1")
 
 
+@pytest.mark.parametrize(
+    ("view", "field", "typed", "sent"),
+    [
+        ("indexer-1", "name", "Renamed", ("name", "Renamed")),
+        # Leaving the field is what gives a typed address its scheme.
+        ("nzbget", "url", "other.example:6789", ("url", "http://other.example:6789")),
+    ],
+)
+def test_enter_in_a_field_saves_once_as_the_save_button_does(
+    browser: Any, watch_state: WatchApp, view: str, field: str, typed: str, sent: tuple[str, str]
+) -> None:
+    with _opened(browser, watch_state, "laptop", f"{HOME}/{view}", "usual") as (page, writes):
+        box = page.locator(f"{VIEW} [data-f={field}]")
+        box.fill(typed)
+        with page.expect_request(lambda r: r.method == "PUT") as request:
+            box.press("Enter")
+            box.press("Enter")
+        key, value = sent
+        assert request.value.post_data_json[key] == value
+        expect(page.locator("#setg-downloading-bar")).to_contain_text("Saved")
+        assert [method for method, _ in writes if method == "PUT"] == ["PUT"]
+
+
 @pytest.mark.parametrize("size", list(SIZES))
 def test_what_is_wrong_with_an_empty_name_is_told_in_sight(
     browser: Any, watch_state: WatchApp, size: str
