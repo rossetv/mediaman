@@ -98,3 +98,14 @@ def test_a_download_passing_through_another_librarys_disk_counts_there_too():
         4 * GB, True, 6 * GB,
     )  # fmt: skip
     assert not report.by_disk["/media/movies"].landings[0].passing
+
+
+def test_what_a_silent_client_has_on_a_disk_counts_though_the_disk_goes_by_another_folder_now():
+    disk = LibraryDisk(
+        "/media/anime", ("1", "2"), ("/media/anime", "/media/movies"), 8000 * GB, 900 * GB, True
+    )
+    known = {"a": {"/media/movies": (4 * GB, 0)}}
+
+    report = foresee_engine({"/movies": [_landing()]}, [disk], {"a": None}, (), known)
+
+    assert report.by_disk["/media/anime"].leaving == 4 * GB

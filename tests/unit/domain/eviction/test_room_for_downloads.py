@@ -45,6 +45,7 @@ from mediaman.domain.eviction.config import EvictionConfig
 from mediaman.domain.eviction.copies import CopyResult
 from mediaman.domain.eviction.disks import NO_ANSWER, LibraryDisk
 from mediaman.domain.eviction.playing import PlayingNow
+from mediaman.domain.eviction.removed import WAITS_FOR
 from mediaman.domain.library.scanner import deletions, removal
 from mediaman.domain.library.scanner.repository.scheduled_actions import schedule_eviction
 from mediaman.platform.storage import disk_reads
@@ -89,10 +90,11 @@ class _Engine(FakeEngine):
         return allowance.take_back(self.world.conn, ref, self.world.now)
 
     def taken_out(self, ref):
-        cancelled = self.world.conn.execute(
-            "SELECT 1 FROM engine_grabs WHERE tracking_id = ? AND state = 'cancelled'", (ref,)
+        stopped = self.world.conn.execute(
+            "SELECT 1 FROM engine_grabs WHERE tracking_id = ? AND state IN ('cancelled', 'failed')",
+            (ref,),
         ).fetchone()
-        return self.world.taken_out.get(ref, "not yet") if cancelled else "gone"
+        return self.world.taken_out.get(ref, "not yet" if stopped else "gone")
 
     def wishes(self):
         return wishes.claims(self.world.conn, self.world.now)
@@ -156,7 +158,7 @@ class World:
         self.plex = {"1": "movie", "2": "movie"}
         self.now = NOW
         self.downloads: dict[str, int] = {}
-        #: What became of the client's job of each cancelled download, where that is known.
+        #: What became of the client's job of each download that is over, where that is known.
         self.taken_out: dict[str, str] = {}
 
     def disk_of(self, path) -> Path:
@@ -983,6 +985,8 @@ def test_a_better_copy_that_fails_gives_nothing_back(world):
     # 4 more are to come and one is spare, for which 0 are free.
     assert world.evicts() == 5
     world.to("Amber", "failed")
+    # What it had written stays too.
+    world.taken_out["Amber"] = "refused"
     write(world.library / "other.bin", 4)
     world.now += timedelta(minutes=10)
     assert world.evicts() == 1
@@ -1552,6 +1556,7 @@ def _states(world) -> dict[str, str]:
         ("queued", False),
         ("begun", False),
         ("begun here", False),
+        ("of files that are another show's", False),
         ("being unpacked", True),
         ("asked for", True),
     ],
@@ -1572,6 +1577,10 @@ def test_no_title_goes_while_a_better_copy_nobody_asked_for_can_give_up_its_room
         write(world.folder("Better") / "film.mkv", 3)
     elif how == "asked for":
         world.conn.execute("UPDATE engine_grabs SET asked = 1")
+        world.conn.commit()
+    elif "another show" in how:
+        # Such a file counts as none for the search, so the right copy is no upgrade to it.
+        world.conn.execute("UPDATE engine_grabs SET origin = 'backlog'")
         world.conn.commit()
     world.set_free(KEEP + 8)
     world.run_pass()
@@ -1711,8 +1720,8 @@ def test_what_a_download_a_person_cancelled_has_is_waited_for_too(world):
 
 
 @pytest.mark.parametrize("client", ["removes it at once", "removes it later", "is down"])
-@pytest.mark.parametrize("by", ["a person", "its title being evicted"])
-def test_a_restart_just_after_a_download_is_cancelled_still_waits_for_what_it_has(
+@pytest.mark.parametrize("by", ["a person", "its title being evicted", "failing"])
+def test_a_restart_just_after_a_download_is_stopped_still_waits_for_what_it_has(
     world, search, client, by
 ):
     for _ in range(14):
@@ -1734,6 +1743,8 @@ def test_a_restart_just_after_a_download_is_cancelled_still_waits_for_what_it_ha
 
     if by == "a person":
         state.cancel_grab(world.conn, world.downloads["Mine"], ISO, error="stopped")
+    elif by == "failing":
+        state.fail_release(world.conn, world.downloads["Mine"], ISO, error="unpack FAILURE")
     else:
         state.set_grab_state(world.conn, world.downloads["Mine"], "cancelled", ISO)
     world.jobs.pop("Mine")
@@ -1748,8 +1759,169 @@ def test_a_restart_just_after_a_download_is_cancelled_still_waits_for_what_it_ha
         assert world.evicts() == 0
 
 
+def _being_fetched(world, ref: str, units: int, got: int) -> Path:
+    """A download of *units* whose archives, *got* of them so far, lie on the library's disk."""
+    inter = world.library / ".inter"
+    inter.mkdir(exist_ok=True)
+    world.client.inter = str(inter)
+    number = world.download(ref, units, got=got)
+    archives = inter / f"{ref}.1080p-GRP.#{number}" / "film.rar"
+    write(archives, got)
+    return archives
+
+
+@pytest.mark.parametrize("seen", ["before", "never"])
+def test_what_a_download_wrote_since_the_last_pass_is_waited_for_once_it_is_stopped(
+    world, search, seen
+):
+    for _ in range(14):
+        world.title()
+    world.set_free(KEEP + 12)
+    if seen == "never":
+        assert world.evicts() == 0
+    archives = _being_fetched(world, "Mine", 8, got=1)
+    if seen == "before":
+        assert world.evicts() == 0
+    write(archives, 4)
+    world.jobs["Mine"] = replace(world.jobs["Mine"], remaining_bytes=3 * UNIT)
+    state.cancel_grab(world.conn, world.downloads["Mine"], ISO, error="stopped")
+    world.jobs.pop("Mine")
+
+    # Beside its archives 7 need 14 at once, for which what is free and the 5 are enough.
+    world.set_free(9)
+    assert search(7) == "no_space"
+    assert world.evicts() == 0
+
+
+def test_the_source_of_a_copy_just_imported_is_waited_for_until_it_is_removed(world):
+    for _ in range(3):
+        world.title()
+    world.set_free(1000, world.second)
+    world.download("Film", 5, library=world.second)
+    (target,) = world.imports("Film", [5], into=world.second / "Film", came=world.inside)
+    write(target, 5)
+    world.set_free(0)
+    assert world.evicts() == 0
+    world.conn.execute("UPDATE engine_import_steps SET step = 'done'")
+    world.conn.commit()
+
+    world.taken_out["Film"] = "not yet"
+    state.set_grab_state(world.conn, world.downloads["Film"], "imported", ISO)
+    assert [one.held_for for one in removed.removals(world.conn)] == ["Film"]
+    assert world.evicts() == 0
+    world.taken_out["Film"] = "refused"
+    assert world.evicts() == KEEP
+
+
+def test_what_an_import_put_in_the_library_is_not_waited_for(world):
+    for _ in range(3):
+        world.title()
+    world.download("Film", 5, copied=True)
+    (target,) = world.imports("Film", [5])
+    write(target.parent / PART, 4)
+    world.set_free(KEEP + 1)
+    assert world.evicts() == 0
+    (target.parent / PART).rename(target)
+    write(target, 1)
+
+    world.taken_out["Film"] = "not yet"
+    state.set_grab_state(world.conn, world.downloads["Film"], "imported", ISO)
+    world.set_free(0)
+    assert world.evicts() == KEEP
+
+
+@pytest.mark.parametrize("client", ["answers", "is down"])
+def test_a_finished_download_that_turns_out_bad_is_waited_for(world, client):
+    for _ in range(3):
+        world.title()
+    world.download("Film", 5, got=5)
+    write(world.folder("Film") / "film.mkv", 5)
+    world.set_free(KEEP)
+    assert world.evicts() == 0
+    world.to("Film", "importing")
+    if client == "is down":
+        world.run_pass()
+        world.client = None
+
+    state.fail_release(world.conn, world.downloads["Film"], ISO, error="no video")
+    world.set_free(0)
+    assert world.evicts() == 0
+    world.taken_out["Film"] = "refused"
+    assert world.evicts() == KEEP
+
+
+def _waits(world) -> set[str]:
+    """What the notices say making room waits for."""
+    rows = world.conn.execute("SELECT detail FROM eviction_notices")
+    return {WAITS_FOR[detail] for (detail,) in rows if detail in WAITS_FOR}
+
+
+def test_that_nothing_goes_until_the_client_first_answers_is_told_until_it_does(world, monkeypatch):
+    world.title(3)
+    world.set_free(0)
+    client, world.client = world.client, None
+    monkeypatch.setattr(world.engine, "client_known", lambda: world.client is not None)
+    for _ in range(2):
+        assert world.evicts() == 0
+        assert _waits(world) == {"Making room waits for NZBGet to answer."}
+
+    world.client = client
+    assert world.evicts() == 3
+    assert not _waits(world)
+
+
+@pytest.mark.parametrize("asked", ["each minute", "in between"])
+def test_that_a_disk_counts_on_what_a_silent_client_has_there_is_told_until_it_answers(
+    world, monkeypatch, asked
+):
+    world.title(3)
+    archives = _being_fetched(world, "Film", 6, got=6)
+    write(world.folder("Film") / "_unpack" / "film.mkv", 6)
+    world.set_free(0)
+    assert world.evicts() == 0 and not _waits(world)
+    client, world.client = world.client, None
+    if asked == "in between":
+        # A pass that has nothing to do is cut short.
+        monkeypatch.setattr(run, "_last_in_full", world.now)
+        run.run_eviction(world.conn, "secret", now=world.now)
+    else:
+        assert world.evicts() == 0
+    assert _waits(world) == {"Making room waits for NZBGet to answer."}
+
+    world.client = client
+    archives.unlink()
+    assert world.evicts() == 0
+    assert not _waits(world)
+
+
+def test_that_a_disk_waits_for_a_stopped_downloads_files_is_told_until_they_are_gone(world):
+    world.title(3)
+    archives = _being_fetched(world, "Film", 8, got=5)
+    world.set_free(9)
+    assert world.evicts() == 0
+    world.set_free(0)
+    state.cancel_grab(world.conn, world.downloads["Film"], ISO, error="stopped")
+    world.jobs.pop("Film")
+    assert world.evicts() == 0
+    assert _waits(world) == {
+        "Making room waits for NZBGet to remove the files of a download that is over."
+    }
+
+    archives.unlink()
+    world.taken_out["Film"] = "gone"
+    assert world.evicts() == 0
+    assert not _waits(world)
+
+
 @pytest.mark.parametrize(
-    "kept", ["as it was", "nothing", "something unreadable", "of before eviction was off"]
+    "kept",
+    [
+        "as it was",
+        "nothing",
+        "something unreadable",
+        "an infinite number",
+        "of before eviction was off",
+    ],
 )
 def test_a_restart_while_the_client_is_down_takes_no_title_for_what_archives_give_back(
     world, monkeypatch, kept
@@ -1774,6 +1946,9 @@ def test_a_restart_while_the_client_is_down_takes_no_title_for_what_archives_giv
         world.conn.execute("DELETE FROM eviction_meta WHERE key = 'there'")
     elif kept == "something unreadable":
         world.conn.execute("UPDATE eviction_meta SET value = '{\"Film\": 3' WHERE key = 'there'")
+    elif kept == "an infinite number":
+        endless = json.dumps({"Film": {str(world.library): [float("inf"), 0]}})
+        world.conn.execute("UPDATE eviction_meta SET value = ? WHERE key = 'there'", (endless,))
     world.conn.commit()
 
     forget_the_process()
@@ -2217,7 +2392,7 @@ class Simulation:
     def cancel(self) -> None:
         if self.on:
             going = self.dice.choice(list(self.on.values()))
-            self.world.to(going.ref, "cancelled")
+            self.world.to(going.ref, self.dice.choice(["cancelled", "failed"]))
             self._stop(going)
 
     def take_back(self, ref: str) -> bool:

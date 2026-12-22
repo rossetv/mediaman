@@ -4,7 +4,8 @@ A disk can give a file's space back late: a snapshot or a program that has the f
 it. Whatever deletes a library file, be it the evictor, a person or an import that replaces it,
 passes ``note_removal`` to ``delete_tracked_files``, which notes the file just before it goes.
 For ``COMES_WITHIN`` the evictor then counts its bytes as on their way. So it does for what a
-stopped download has on a disk, from when the download client has removed that, and until then.
+download that is over, stopped, failed or imported, has on a disk and leaves to the download
+client to remove, from when that is done, and until then.
 """
 
 from __future__ import annotations
@@ -31,6 +32,14 @@ _KEY = "removed:"
 _WATCH = "space:"
 # The key of what each download has on each disk.
 _THERE = "there"
+
+#: What making room may wait for the download client to do, as the detail of a notice, and how an
+#: admin is told, the one that holds up the most first.
+CLIENT_SILENT, FILES_STAY = "waits:answer", "waits:files"
+WAITS_FOR = {
+    CLIENT_SILENT: "Making room waits for NZBGet to answer.",
+    FILES_STAY: "Making room waits for NZBGet to remove the files of a download that is over.",
+}
 
 #: By download, what of it is on each disk, by the disk's key: what goes by itself, and what stays.
 There = dict[str, dict[str, tuple[int, int]]]
@@ -85,7 +94,7 @@ def read_there(conn: sqlite3.Connection) -> There | None:
             ref: {key: (int(goes), int(stays)) for key, (goes, stays) in held.items()}
             for ref, held in json.loads(row[0]).items()
         }
-    except (AttributeError, TypeError, ValueError):
+    except (AttributeError, OverflowError, TypeError, ValueError):
         return None
 
 
@@ -101,14 +110,18 @@ def save_there(conn: sqlite3.Connection, there: There | None) -> None:
 
 
 def await_stopped(conn: sqlite3.Connection, ref: str) -> None:
-    """Count what the download *ref*, just stopped, has on each disk as on its way, until the
-    download client has removed it. It does not commit: it goes with what stops the download."""
+    """Count what the download *ref*, now over, has on each disk as on its way, until the
+    download client has removed it. It does not commit: it goes with what ends the download."""
     there = read_there(conn) or {}
     if ref not in there:
         return
-    for key, held in there.pop(ref).items():
-        if any(held):
-            _note(conn, os.path.join(key, f".stopped-{ref}"), sum(held), now_utc(), held_for=ref)
+    imported = conn.execute(
+        "SELECT 1 FROM engine_grabs WHERE tracking_id = ? AND state = 'imported'", (ref,)
+    ).fetchone()
+    for key, (goes, stays) in there.pop(ref).items():
+        # What an import put in the library is there for good.
+        if comes := goes if imported else goes + stays:
+            _note(conn, os.path.join(key, f".stopped-{ref}"), comes, now_utc(), held_for=ref)
     save_there(conn, there)
 
 
@@ -121,7 +134,7 @@ def _read(key: str, value: str) -> Removal | None:
             return None
         path, ref = key.removeprefix(_KEY), str(held.get("held_for", ""))
         return Removal(path, int(held["bytes"]), at, ref)
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, OverflowError, TypeError, ValueError):
         return None
 
 
@@ -216,15 +229,22 @@ class Watch(NamedTuple):
 
 
 def read_watch(conn: sqlite3.Connection, disk_key: str) -> Watch | None:
+    """The disk's watch; None where there is none, or it cannot be read."""
     row = conn.execute(
         "SELECT value FROM eviction_meta WHERE key = ?", (_WATCH + disk_key,)
     ).fetchone()
     if row is None:
         return None
-    kept: dict[str, Any] = json.loads(row[0])
-    for name in ("since", "held"):
-        kept[name] = parse_iso_utc(kept[name])
-    return Watch(**kept)
+    try:
+        kept: dict[str, Any] = json.loads(row[0])
+        for name in ("since", "held"):
+            kept[name] = parse_iso_utc(kept[name])
+        for name in ("free", "gone", "back"):
+            kept[name] = int(kept[name])
+        kept["to_come"] = {ref: int(left) for ref, left in kept["to_come"].items()}
+        return Watch(**kept) if kept["since"] else None
+    except (AttributeError, KeyError, OverflowError, TypeError, ValueError):
+        return None
 
 
 def save_watch(conn: sqlite3.Connection, disk_key: str, watch: Watch | None) -> None:

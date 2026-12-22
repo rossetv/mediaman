@@ -366,6 +366,8 @@ def set_grab_state(
     """Move a grab along an allowed transition; leaving the active states frees its items.
     Reaching ``imported`` forgets the failures of each season or movie it was for."""
     _check(new_state, GRAB_STATES, "grab state")
+    if new_state in _FINISHED:
+        _measure_its_files(conn, grab_id)
     with own_transaction(conn):
         row = _one(conn, "SELECT state FROM engine_grabs WHERE id = ?", grab_id)
         if row is None:
@@ -388,7 +390,6 @@ def set_grab_state(
         )
         if new_state in _FINISHED:
             conn.execute("UPDATE engine_grab_items SET active = 0 WHERE grab_id = ?", (grab_id,))
-        if new_state == "cancelled":
             _await_its_files(conn, grab_id)
         if new_state == "imported":
             for kind, title_id, season in grab_units(conn, grab_id):
@@ -465,6 +466,7 @@ def release_kept(conn: sqlite3.Connection, grab_id: int, now: str) -> None:
             f" updated_at = ? WHERE g.id = ? AND {KEPT_SQL}",
             (NOTHING_TO_IMPORT, now, grab_id),
         )
+        _await_its_files(conn, grab_id)
 
 
 def replaced_by(conn: sqlite3.Connection, grab_id: int) -> str | None:
@@ -522,6 +524,7 @@ def fail_release(
     the cap on this call; None, with nothing written, when the grab cannot fail from where it
     is (it finished, or waits to be imported), so a second report is never counted twice.
     """
+    _measure_its_files(conn, grab_id)
     with own_transaction(conn):
         row = _one(conn, "SELECT * FROM engine_grabs WHERE id = ?", grab_id)
         if row is None or "failed" not in GRAB_TRANSITIONS[row["state"]]:
@@ -531,6 +534,8 @@ def fail_release(
             " our_fault = ?, size_bytes = CASE WHEN ? THEN NULL ELSE size_bytes END WHERE id = ?",
             ("held" if keep else "failed", now, now, error, int(ours or keep), keep, grab_id),
         )
+        if not keep:
+            _await_its_files(conn, grab_id)
         units = grab_units(conn, grab_id)
         conn.execute("UPDATE engine_grab_items SET active = 0 WHERE grab_id = ?", (grab_id,))
         _grab_event(conn, "failed", grab_id, now)
@@ -570,9 +575,20 @@ def fail_release(
         ]
 
 
+def _measure_its_files(conn: sqlite3.Connection, grab_id: int) -> None:
+    """See what a grab about to be over has on the disks, before the database is held for
+    writing."""
+    # Imported here: the evictor reads the engine.
+    from mediaman.domain.eviction.run import measure_again
+
+    ref = _one(conn, "SELECT tracking_id FROM engine_grabs WHERE id = ?", grab_id)
+    if ref is not None and not conn.in_transaction:
+        measure_again(conn, ref[0])
+
+
 def _await_its_files(conn: sqlite3.Connection, grab_id: int) -> None:
-    """What a cancelled grab has on the disks is waited for from that moment, so that no restart
-    comes between."""
+    """What a grab that is over has on the disks is waited for from that moment, so that no
+    restart comes between."""
     ref = _one(conn, "SELECT tracking_id FROM engine_grabs WHERE id = ?", grab_id)
     if ref is not None:
         await_stopped(conn, ref[0])
@@ -582,6 +598,7 @@ def cancel_grab(conn: sqlite3.Connection, grab_id: int, now: str, *, error: str)
     """Cancel a grab not yet downloaded (``sending``, ``queued`` or ``downloading``) and free its
     items, with no blocklist entry and no failure counted; False, with nothing written, from
     any other state."""
+    _measure_its_files(conn, grab_id)
     with own_transaction(conn):
         moved = conn.execute(
             "UPDATE engine_grabs SET state = 'cancelled', state_since = ?, updated_at = ?,"
