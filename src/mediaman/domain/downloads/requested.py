@@ -2,7 +2,7 @@
 
 A request stays open while its title downloads or is looked for. Once the strip no longer lists
 the title as on its way, the request is done: what downloads of it after that, such as an upgrade
-Radarr makes by itself, is nobody's. What only mediaman's own care searches for is never asked
+the engine makes by itself, is nobody's. What only mediaman's own care searches for is never asked
 for by anybody, so it is nobody's either.
 """
 
@@ -19,7 +19,7 @@ from mediaman.shared.time import parse_iso_utc
 
 logger = logging.getLogger(__name__)
 
-# Radarr and Sonarr take a while to list what was just asked for: a request is not done before.
+# The engine takes a while to list what was just asked for: a request is not done before.
 LISTED_WITHIN = timedelta(minutes=15)
 
 
@@ -91,7 +91,7 @@ def settle(
     upcoming: Iterable[Mapping[str, object]] = (),
 ) -> None:
     """Mark done each open request whose title *items*, everything the services list, no longer
-    has on its way, nor *upcoming*, what Radarr and Sonarr wait for until it comes out; and
+    has on its way, nor *upcoming*, what waits until it comes out; and
     forget those done longer ago than a finished download is shown."""
     coming = {(_type_of(i), i.tmdb_id) for i in items if i.state != "ready" and i.tmdb_id}
     for title in upcoming:

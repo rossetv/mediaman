@@ -1,5 +1,5 @@
 /* What the download pill opens (nav.js): the downloads, grouped as Ready, Downloading, Importing,
- * Needs attention and Waiting to download, then Coming up from Radarr's and Sonarr's calendars. An admin
+ * Needs attention and Waiting to download, then Coming up from the calendar. An admin
  * sees everybody's, with who asked; a viewer only their own. While open it reads /api/downloads
  * every few seconds and Coming up once. While shut it reads both ahead, and /api/downloads again
  * whenever the pill's downloads change, so that it opens drawn in its final shape at once.
@@ -140,7 +140,7 @@
     return null;
   }
 
-  function searchingSoon(item) { return item.retry_pending === true || !!again[item.id]; }
+  function searchingSoon(item) { return !!again[item.id]; }
   function canTryAgain(item) { return admin && item.state === 'needs_attention' && !!item.stopped && !!item.id && !searchingSoon(item); }
   // Abandon stops a search, so it is offered only on what is searched for.
   function canAbandon(item) {
@@ -224,18 +224,6 @@
       go.setAttribute('title', 'Play');
       go.appendChild(icon('i-play'));
     }
-    // An admin's way to the title in Radarr or Sonarr, from the address the server built; only a web address is followed.
-    if (admin && /^https?:\/\//i.test(item.arr_link || '')) {
-      var service = item.arr_source || 'Radarr/Sonarr';
-      acts = acts || row.appendChild(el('div', 'dl-pop__acts'));
-      var open = acts.appendChild(el('a', 'dl-pop__act is-arr'));
-      open.setAttribute('href', item.arr_link);
-      open.setAttribute('target', '_blank');
-      open.setAttribute('rel', 'noopener noreferrer');
-      open.setAttribute('aria-label', 'View ' + title + ' in ' + service);
-      open.setAttribute('title', 'View in ' + service);
-      open.appendChild(icon('i-globe'));
-    }
     if (canTryAgain(item)) {
       var redo = act('again', 'i-rotate-right', 'Try ' + title + ' again', 'Try again');
       redo.setAttribute('data-title', title);
@@ -257,7 +245,6 @@
     if (canAbandon(item)) {
       var stop = act('abandon', 'i-xmark', 'Abandon ' + title, 'Abandon');
       stop.setAttribute('data-dl-id', String(item.id));
-      stop.setAttribute('data-arr-id', String(item.arr_id || 0));
       stop.setAttribute('data-kind', item.media_type === 'movie' ? 'movie' : 'series');
       stop.setAttribute('data-title', item.title || '');
       stop.setAttribute('data-stuck-seasons', JSON.stringify(item.stuck_seasons || []));
@@ -289,7 +276,7 @@
 
   function tryAgain(item) {
     var title = item.title || 'this download';
-    window.MM.api.post('/api/downloads/' + encodeURIComponent(String(item.id)) + '/try-again', { arr_id: item.arr_id || null }).then(function () {
+    window.MM.api.post('/api/downloads/' + encodeURIComponent(String(item.id)) + '/try-again', {}).then(function () {
       again[item.id] = true;
       drawn = '';
       draw();

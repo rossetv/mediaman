@@ -35,7 +35,6 @@ from mediaman.domain.downloads.format._render import (
     build_item,
     select_hero,
 )
-from mediaman.domain.downloads.format._space import mark_space
 from mediaman.domain.downloads.format._types import DownloadItem
 
 __all__ = [
@@ -60,7 +59,6 @@ __all__ = [
     "map_episode_state",
     "map_queue_state",
     "map_state",
-    "mark_space",
     "next_movie_release",
     "normalise_for_match",
     # Parsing

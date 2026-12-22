@@ -19,7 +19,7 @@
   var who = document.getElementById('abandon-modal-who');
 
   var inflight = {};   // dlId -> true while its abandon request runs
-  var current = null;  // { dlId, arrId, kind, title, stuckSeasons, trigger, and gone once done }
+  var current = null;  // { dlId, kind, title, stuckSeasons, trigger, and gone once done }
   var letGo = null;    // gives the page back once the dialog has closed
 
   /* setupDetail owns the display/aria-hidden lifecycle and registers with
@@ -59,7 +59,6 @@
 
   function open(trigger) {
     var dlId = trigger.dataset.dlId;
-    var arrId = Number(trigger.dataset.arrId) || null;
     var kind = trigger.dataset.kind || 'movie';
     var title = trigger.dataset.title || '';
     var stuck = [];
@@ -67,7 +66,7 @@
       stuck = JSON.parse(trigger.dataset.stuckSeasons || '[]');
     } catch (e) { stuck = []; }
 
-    current = { dlId: dlId, arrId: arrId, kind: kind, title: title, stuckSeasons: stuck, trigger: trigger };
+    current = { dlId: dlId, kind: kind, title: title, stuckSeasons: stuck, trigger: trigger };
 
     // Where the dialog names it above, its heading need not.
     var named = !!who && !!title;
@@ -97,14 +96,13 @@
     listEl.replaceChildren();
 
     if (!isPicker()) {
-      var arr = kind === 'series' ? 'Sonarr' : 'Radarr';
-      copyEl.textContent = 'mediaman stops searching and unmonitors it in ' + arr + '. ' +
-        'Nothing is deleted from disk. Monitor it there again any time.';
+      copyEl.textContent = 'mediaman stops searching for it. ' +
+        'Nothing is deleted from disk. Ask for it again any time.';
       listEl.hidden = true;
     } else {
       copyEl.textContent =
         'Pick which seasons to stop chasing. Already-downloaded seasons ' +
-        'stay put — only the seasons you tick will be unmonitored in Sonarr.';
+        'stay put — only the seasons you tick are no longer searched for.';
       listEl.hidden = false;
       stuck.forEach(function (s) { listEl.appendChild(buildSeasonRow(s)); });
     }
@@ -241,7 +239,7 @@
       document.dispatchEvent(new CustomEvent('mediaman:downloads:refresh'));
       window.UIFeedback.toast(text, { variant: variant });
     }
-    MM.api.post(endpoint, { seasons: seasons, arr_id: current.arrId })
+    MM.api.post(endpoint, { seasons: seasons })
       .then(function () {
         delete inflight[dlId];
         finish(message, 'success');

@@ -1,29 +1,23 @@
 """What is downloading, short enough for every page to ask for: the Watch page's row and the
 header's download chip.
 
-One answer is shared by everybody and held for a few seconds, since making one asks Radarr,
-Sonarr and NZBGet. What a service that does not answer had in hand stays as it last was, as
-far as the Downloads page lists it too.
+One answer is shared by everybody and held for a few seconds, since making one asks the
+engine for its whole queue.
 """
 
 from __future__ import annotations
 
 import logging
 import math
-import re
-import secrets
 import threading
 import time
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
-from hashlib import blake2b
 from typing import Any, Literal
 
 from mediaman.domain.downloads.format._types import WAITING_TO_IMPORT
-from mediaman.domain.downloads.queue import VIEWER_OUTAGE
-from mediaman.domain.downloads.queue.items import DownloadsResponse
-from mediaman.shared.media_ids import film_tmdb_id
+from mediaman.domain.downloads.queue import VIEWER_OUTAGE, DownloadsResponse
 from mediaman.shared.time import parse_iso_utc
 
 logger = logging.getLogger(__name__)
@@ -42,8 +36,6 @@ MAX_ITEMS = 20
 STUCK_AFTER_SEARCHES = 9
 
 STALE_LINE = "Can’t check downloads"
-# For a release whose name says nothing that a person could read.
-UNNAMED = "A download"
 
 State = Literal[
     "downloading",
@@ -67,9 +59,6 @@ _RANK: dict[State, int] = {
     "searching": 2,
     "stuck": 2,
 }
-_KEY_SALT = secrets.token_bytes(16)
-# What is left of "[GROUP] Title - 01 [1080p]" once its quality is cut off.
-_FANSUB = re.compile(r"\[[^\]]*\] (.+) \[")
 
 
 class Unavailable(Exception):
@@ -94,14 +83,12 @@ class StripItem:
     year: int | None = None
     #: Of one that is done: whether the library holds it, to be played.
     playable: bool = True
-    #: What the queue knows it by: for what only NZBGet holds, the release's own name, which
-    #: is told to nobody.
+    #: What the queue knows it by.
     dl_id: str = ""
     #: The title it opens, None when not known.
     ref: str | None = None
     href: str = "/downloads"
-    #: Of one that needs attention: what Radarr or Sonarr says is wrong, and where to deal with
-    #: it, which only an admin is told.
+    #: Of one that needs attention: what is wrong, and where to deal with it, which only an admin is told.
     attention: str = ""
     attention_hint: str = ""
     #: Of one that waits for room on its disk, or has room made for it: which; else "".
@@ -174,11 +161,8 @@ def _state_of(item: Mapping[str, object]) -> State:
         return "needs_attention"
     if state == "finding_copy":
         return "finding_copy"
-    # Only an item NZBGet does not hold names where it comes from. One paused waits as one
-    # queued does, and its line says why.
+    # One paused waits as one queued does, and its line says why.
     if state in ("queued", "paused"):
-        return "queued"
-    if not item.get("arr_source") and not _text(item.get("id")).startswith(_ENGINE):
         return "queued"
     return "stuck" if _int(item.get("search_count")) >= STUCK_AFTER_SEARCHES else "searching"
 
@@ -187,50 +171,16 @@ def _kind_of(item: Mapping[str, object]) -> Literal["movie", "show"]:
     return "movie" if item.get("media_type") == "movie" else "show"
 
 
-# What the id of a download the engine lists begins with.
-_ENGINE = "engine:"
-
-
-def _is_arr(dl_id: str) -> bool:
-    """Whether *dl_id* is of a title Radarr, Sonarr or the engine tracks, not a bare release."""
-    return dl_id.startswith(("radarr:", "sonarr:", _ENGINE))
-
-
 def _key_of(dl_id: str, tmdb_id: int | None) -> str:
-    """What a page tells the item by. By its TMDB id where that is known, since two films may
-    share the title an id is made of."""
-    if not _is_arr(dl_id):
-        name = dl_id.encode(errors="replace")
-        return "nzb-" + blake2b(name, key=_KEY_SALT, digest_size=12).hexdigest()
+    """What a page tells the item by. By its TMDB id where that is known, since two titles may
+    share the words an id is made of."""
     return f"{dl_id.partition(':')[0]}::{tmdb_id}" if tmdb_id else dl_id
-
-
-def _title_of(item: Mapping[str, object]) -> str:
-    """Its title; of a release whose name has nothing to strip, which may be no title at all,
-    a plain word."""
-    dl_id, title = _text(item.get("id")), _text(item.get("title"))
-    if _is_arr(dl_id):
-        return title
-    if fansub := _FANSUB.fullmatch(title):
-        title = fansub[1]
-    whole = dl_id.replace(".", " ").replace("_", " ").strip().rstrip("- ")
-    return UNNAMED if title in ("", whole) or title.startswith("-") else title
-
-
-def for_viewer(item: Mapping[str, object]) -> dict[str, object]:
-    """The id and title a viewer is told of *item*: for what only NZBGet holds they are made of
-    the release's name, which is told to nobody but an admin."""
-    dl_id = _text(item.get("id"))
-    if _is_arr(dl_id):
-        return {}
-    return {"id": _key_of(dl_id, None), "title": _title_of(item)}
 
 
 def _current(item: Mapping[str, object]) -> StripItem:
     state = _state_of(item)
     dl_id = _text(item.get("id"))
-    # A second copy of a film may come without its TMDB id, which its id still carries.
-    tmdb_id = _int(item.get("tmdb_id")) or film_tmdb_id(dl_id, _text(item.get("title")))
+    tmdb_id = _int(item.get("tmdb_id")) or None
     # "Searched 12x · next attempt in ~4h"
     hint = _text(item.get("search_hint")).partition(" · ")[2] if state == "stuck" else ""
     waits = item.get("state_label") == WAITING_TO_IMPORT
@@ -242,7 +192,7 @@ def _current(item: Mapping[str, object]) -> StripItem:
     return StripItem(
         key=_key_of(dl_id, tmdb_id),
         dl_id=dl_id,
-        title=_title_of(item),
+        title=_text(item.get("title")),
         kind=_kind_of(item),
         state=state,
         space=space,
@@ -286,15 +236,11 @@ def _ready(item: Mapping[str, object], before: StripItem | None, now: datetime) 
     if left <= 0:
         return None
     dl_id, readiness = _text(item.get("id")), _text(item.get("readiness"))
-    tmdb_id = (
-        (before.tmdb_id if before else None)
-        or _int(item.get("tmdb_id"))
-        or film_tmdb_id(dl_id, _text(item.get("title")))
-    )
+    tmdb_id = (before.tmdb_id if before else None) or _int(item.get("tmdb_id")) or None
     return StripItem(
         key=_key_of(dl_id, tmdb_id),
         dl_id=dl_id,
-        title=_title_of(item),
+        title=_text(item.get("title")),
         kind=_kind_of(item),
         state="ready",
         percent=100,
@@ -320,19 +266,14 @@ def _was(
 def collect(data: DownloadsResponse, before: Sequence[StripItem], now: datetime) -> list[StripItem]:
     """The items of *data*, in an order that moves nothing while its state stands: what is done
     or coming in, then what waits its turn, then what is looked for. *before* is the last
-    answer's, for how far along what NZBGet held was while it does not answer. What *data* does
-    not list is not held: the Downloads page cannot show it."""
+    answer's, for the places and pictures of what it listed. What *data* does not list is not
+    held: the Downloads page cannot show it."""
     known = {item.key: item for item in before}
-    down = data["unreachable"]
     found: dict[str, StripItem] = {}
     for raw in [*([data["hero"]] if data["hero"] else []), *data["queue"]]:
         item = _current(raw)
         if item.key in found:
             item = replace(item, key=f"{item.key}#{len(found)}")
-        was = known.get(item.key)
-        lost = "NZBGet" in down and item.state in ("searching", "stuck")
-        if lost and was and was.state in ("downloading", "almost_ready", "queued"):
-            item = replace(was, held=True)
         found[item.key] = item
     for raw in data["recent"]:
         ready = _ready(raw, _was(_text(raw.get("id")), before, found), now)
@@ -416,8 +357,8 @@ def payload(
     soon: int | None = None,
 ) -> dict[str, Any]:
     """What a page is told: the same for an admin and a viewer, but that a viewer, as anyone
-    not said to be an admin, is told of a service that does not answer only that downloads are
-    not available, and of one that needs attention not what Radarr or Sonarr says of it. The
+    not said to be an admin, is told of an outage only that downloads are not available, and of
+    one that needs attention not what is wrong with it. The
     items of *keep*'s keys are told past the first MAX_ITEMS too. With *only*, of those keys
     alone, counted as if there were no others. *soon* is how many titles are coming soon, when
     not all of them."""

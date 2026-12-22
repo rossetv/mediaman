@@ -1,5 +1,4 @@
-"""The download queue as the engine tells it, in the shape the Radarr/Sonarr queue is given, for
-while ``MEDIAMAN_ENGINE`` is on. Temporary: it goes with the arr code.
+"""The download queue as the engine tells it, in the shape of the pages' download cards.
 
 Each download is a card of its own, by the engine's ref. What is still searched for of a title
 is one card, by the title, whose stuck seasons are those searched for. A title nothing of which
@@ -51,11 +50,6 @@ _STATES = {
     QueueStatus.IMPORTING: "almost_ready",
     QueueStatus.NEEDS_ATTENTION: "needs_attention",
 }
-
-
-def is_engine_id(dl_id: str) -> bool:
-    """Whether *dl_id* is the id of a card the engine gave."""
-    return dl_id.startswith(ID_PREFIX)
 
 
 def ref_of(item: Mapping[str, object]) -> str:
@@ -135,7 +129,7 @@ def _download_card(q: QueueItem) -> DownloadItem:
         attention=q.attention,
     )
     if state == "needs_attention":
-        # The hint build_item gives sends an admin to Radarr or Sonarr; the engine's is a retry.
+        # What an admin does about it is try another copy.
         item["attention_hint"] = ""
         item["stopped"] = TRY_ANOTHER
     return _with_id(item, q.key)

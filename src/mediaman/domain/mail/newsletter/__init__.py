@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from mediaman.domain import arr_or_engine
+from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineUnavailable
 from mediaman.domain.mail.provider import (
     REQUIRED_SETTINGS,
@@ -42,7 +42,6 @@ from .enrich import _annotate_rec_download_states
 from .personal import (
     Calendar,
     people,
-    read_calendar,
     read_engine_calendar,
     read_library,
     read_trending,
@@ -141,17 +140,12 @@ def _template() -> _JinjaTemplate:
 def _calendar(
     conn: sqlite3.Connection, secret_key: str, since: datetime, now: datetime
 ) -> Calendar:
-    """The episodes that came out from *since* to *now*: the engine's while it is on, none while
-    it is starting, else Sonarr's."""
-    from mediaman.domain.acquisition.build import build_sonarr_from_db
-
+    """The episodes that came out from *since* to *now*; none while the engine cannot be asked."""
     try:
-        engine = arr_or_engine.engine_or_none()
+        engine = current.engine()
     except EngineUnavailable:
         return {}
-    if engine is not None:
-        return read_engine_calendar(engine, since, now)
-    return read_calendar(build_sonarr_from_db(conn, secret_key), since, now)
+    return read_engine_calendar(engine, since, now)
 
 
 def send_newsletter(

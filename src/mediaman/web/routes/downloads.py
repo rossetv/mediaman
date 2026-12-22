@@ -1,6 +1,5 @@
-"""Downloads: unified NZBGet + Radarr/Sonarr queue. Merging, matching and state mapping
-live under mediaman.domain; the routes only authenticate and hand the result over as JSON.
-The /downloads address leads to Downloading on Watch.
+"""Downloads: the engine's download queue. The routes only authenticate and hand the result
+over as JSON. The /downloads address leads to Downloading on Watch.
 """
 
 from __future__ import annotations
@@ -11,7 +10,6 @@ import sqlite3
 import time
 from typing import Annotated, Any
 
-import requests
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
@@ -24,19 +22,17 @@ from mediaman.domain.auth.middleware import (
 )
 from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.downloads import requested, strip
-from mediaman.domain.downloads.build import build_nzbget_from_db
-from mediaman.domain.downloads.nzbget import NzbgetError
-from mediaman.domain.downloads.queue import VIEWER_OUTAGE, build_downloads_response
-from mediaman.domain.downloads.queue.from_engine import is_engine_id
-from mediaman.domain.downloads.queue.items import DownloadsResponse
+from mediaman.domain.downloads.queue import (
+    VIEWER_OUTAGE,
+    DownloadsResponse,
+    build_downloads_response,
+)
 from mediaman.domain.library import catalog
 from mediaman.domain.library.catalog import tmdb_image_url
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.domain.media_actions import jobs
 from mediaman.platform.db import get_db
-from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.rate_limit import RateLimiter
-from mediaman.shared.deadline import answer_within
 from mediaman.shared.time import now_utc, parse_iso_utc
 from mediaman.shared.title_path import title_path
 from mediaman.web.middleware.rate_limit import rate_limit
@@ -57,7 +53,6 @@ from mediaman.web.routes.downloads_strip import (
     small_poster,
     title_ref,
     tmdb_id_of,
-    with_retrying,
 )
 from mediaman.web.routes.poster.title_art import title_art
 from mediaman.web.routes.watch.card_marks import scored
@@ -71,17 +66,12 @@ router = APIRouter()
 _TMDB_TIMEOUT_S = 3.0
 
 
-# One bucket per admin across abandon, resume and try-again, which each call Radarr, Sonarr or NZBGet.
+# One bucket per admin across abandon, resume and try-again, which each act on the download engine.
 _ITEM_ACTION_LIMITER = RateLimiter(max_attempts=30, window_seconds=60, max_per_day=300, key="actor")
 
 
 class AbandonRequest(BaseModel):
     seasons: list[int] = Field(default_factory=list)
-    arr_id: int | None = None
-
-
-class ItemRequest(BaseModel):
-    arr_id: int | None = None
 
 
 def _ring(
@@ -132,15 +122,15 @@ def _poster(item: dict[str, object], index: catalog.LibraryIndex) -> str:
     return sized_poster(poster, STRIP_DRAWN_WIDTH)
 
 
-def _hold_engine_posters(
+def _hold_posters(
     conn: sqlite3.Connection, secret_key: str, items: list[dict[str, object]]
 ) -> None:
-    """Has TMDB asked for the details of the engine's titles that come with no poster and of
-    which none are held, so ``_poster`` finds their posters: the engine keeps no pictures.
+    """Has TMDB asked for the details of the titles that come with no poster and of which none
+    are held, so ``_poster`` finds their posters: the engine keeps no pictures.
     The page waits for that no longer than ``catalog.hold_posters`` lets it."""
     wanted: dict[tuple[str, int], dict[str, object]] = {}
     for item in items:
-        if not is_engine_id(str(item.get("id") or "")) or item.get("poster_url"):
+        if item.get("poster_url"):
             continue
         tmdb_id, kind = tmdb_id_of(item), kind_of(item)
         if tmdb_id and not held_poster(kind, tmdb_id):
@@ -153,11 +143,11 @@ def _hold_engine_posters(
 
 
 def _scores(
-    conn: sqlite3.Connection, items: list[dict[str, object]], arr: catalog.ArrView
+    conn: sqlite3.Connection, items: list[dict[str, object]]
 ) -> dict[tuple[str, int], dict[str, object]]:
     """What critics scored each of *items* that has a TMDB id, by its kind and id, as the ratings
     cache holds it: {"rt", "imdb"}, either None where only the other is held. Each is noted by
-    its title and year, where *arr* or TMDB told that, for the background job to ask OMDb of."""
+    its title and year, where the engine or TMDB told that, for the background job to ask OMDb of."""
     cards: list[dict[str, Any]] = []
     for item in items:
         tmdb_id, kind = tmdb_id_of(item), kind_of(item)
@@ -168,7 +158,7 @@ def _scores(
                 "tmdb_ref": f"tmdb-{kind}-{tmdb_id}",
                 "key": (kind, tmdb_id),
                 "title": str(item["title"]),
-                "year": known_year(kind, tmdb_id, arr),
+                "year": known_year(kind, tmdb_id),
             }
         )
     scored(conn, cards)
@@ -185,7 +175,7 @@ _BUILT_HOLD_S = strip.HOLD_S
 
 def _built(request: Request, conn: sqlite3.Connection, secret_key: str) -> DownloadsResponse:
     """The queue as built within the last few seconds, for every caller of the app, else built
-    anew: each build asks Radarr, Sonarr and NZBGet. A copy, as the callers reshape it. A build
+    anew: each build asks the engine. A copy, as the callers reshape it. A build
     that began before an item was acted on is answered to its own caller and not held."""
     started = time.monotonic()
     generation = jobs.built_generation()
@@ -225,22 +215,18 @@ def _page_payload(
     """The downloads with posters at mediaman's own address, so a browser here never calls
     TMDB or another service, and films of one title by their labels; and what the header's
     ring is told of them. A recent download the library does not hold yet was only added. A
-    viewer is told of a service that does not answer only that downloads are not available.
-    One that needs attention says whether mediaman will look for another copy; the key that is
-    read by is the server's alone. Copies: completion detection keeps the items as they came.
+    viewer is told of an outage only that downloads are not available. Copies: the ring keeps
+    the items as they came.
     """
     asked_at = strip.on_page.now()
-    data = with_retrying(conn, built)
+    data = built
     index = library_of(conn, secret_key)
-    jobs.mark_retry_pending(
-        [*([data["hero"]] if data["hero"] else []), *data["queue"]], complete=not data["outage"]
-    )
     every = [*([data["hero"]] if data["hero"] else []), *data["queue"], *data["upcoming"]]
     every += data["recent"]
-    _hold_engine_posters(conn, secret_key, every)
-    # The row's own view, as it was last read: the page's poll asks Radarr and Sonarr no more.
+    _hold_posters(conn, secret_key, every)
+    # The library's own view, as it was last read.
     held = catalog.held_arr_view()
-    scores = _scores(conn, every, held)
+    scores = _scores(conn, every)
 
     def shown(item: dict[str, object]) -> dict[str, object]:
         title = item.get("label") or item["title"]
@@ -254,8 +240,6 @@ def _page_payload(
             "title_ref": title_ref(index, held, kind_of(item), tmdb_id, str(item["title"])),
             "scores": scores.get((kind_of(item), tmdb_id)) if tmdb_id else None,
         }
-        page_item.pop("retry_key", None)
-        page_item.pop("attention_reasons", None)
         return page_item
 
     page: DownloadsResponse = {
@@ -265,15 +249,14 @@ def _page_payload(
         "upcoming": [shown(item) for item in data["upcoming"]],
         "recent": [shown(item) for item in data["recent"]],
     }
-    # Radarr's years are asked for only when a film is among them.
+    # Films' years are asked for only when one is among them.
     films = any(kind_of(item) == "movie" for item in page["recent"])
-    with answer_within():
-        arr = catalog.arr_view(conn, secret_key) if films else None
+    arr = catalog.arr_view(conn, secret_key) if films else None
     for item in page["recent"]:
         if not _in_library(conn, item, index, arr):
             item["readiness"] = "unknown"
     if not admin and data["outage"]:
-        page["outage"], page["unreachable"], page["refused"] = VIEWER_OUTAGE, [], []
+        page["outage"], page["unreachable"] = VIEWER_OUTAGE, []
     return page, _ring(conn, data, asked_at, index, username, admin=admin)
 
 
@@ -282,7 +265,6 @@ _for_viewer = jobs.for_viewer
 _STATUS = {
     "not_allowed": 403,
     "gone": 404,
-    "ambiguous": 409,
     "unavailable": 503,
     "invalid": 400,
     "changed": 409,
@@ -297,15 +279,13 @@ def _http(exc: jobs.JobError) -> HTTPException:
 
 
 def _lookup_dl_item(
-    conn: sqlite3.Connection, secret_key: str, dl_id: str, arr_id: int | None = None
+    conn: sqlite3.Connection, secret_key: str, dl_id: str
 ) -> dict[str, object] | None:
     """Find the queue item a page showed as *dl_id* in a freshly built response, never trusting
-    stale client-side state. Raises 409 when that is more than one title, and 503 when none
-    is while a service is unreachable.
+    stale client-side state. Raises 503 when the queue cannot be read.
     """
-    payload = build_downloads_response(conn, secret_key, steady=False)
     try:
-        return jobs.find_item(payload, dl_id, arr_id)
+        return jobs.find_item(build_downloads_response(conn, secret_key), dl_id)
     except jobs.JobError as exc:
         raise _http(exc) from exc
 
@@ -349,11 +329,10 @@ def _waiting_titles(conn: sqlite3.Connection, secret_key: str) -> set[tuple[str,
 
 
 @router.get("/api/downloads/coming-up")
-@answer_within()
 def downloads_coming_up(
     request: Request, username: str = Depends(get_current_user)
 ) -> JSONResponse:
-    """What Radarr and Sonarr expect out soon, soonest first: an admin is told of all of it and
+    """What is expected out soon, soonest first: an admin is told of all of it and
     who asked, a viewer only of what they asked for."""
     conn = get_db()
     secret_key = request.app.state.config.secret_key
@@ -370,7 +349,7 @@ def downloads_coming_up(
         waiting=_waiting_titles(conn, secret_key),
     ):
         ref = title_ref(index, held, coming.kind, coming.tmdb_id, coming.title)
-        year = known_year(coming.kind, coming.tmdb_id, held)
+        year = known_year(coming.kind, coming.tmdb_id)
         item: dict[str, object] = {
             "title": coming.title,
             "kind": coming.kind,
@@ -378,8 +357,7 @@ def downloads_coming_up(
             "season": coming.season,
             "episode": coming.episode,
             "poster_url": sized_poster(
-                tmdb_image_url(coming.poster, "w342")
-                or held_poster(coming.kind, coming.tmdb_id)
+                held_poster(coming.kind, coming.tmdb_id)
                 or (
                     title_art(ref.partition("-")[2])["poster_url"]
                     if ref and catalog.library_href(ref)
@@ -404,40 +382,25 @@ def downloads_abandon(
     dl_id: str = Path(..., description="dl_id of the item to abandon"),
     admin: str = Depends(get_current_admin),
 ) -> JSONResponse:
-    """Unmonitor a stuck searching item and clear its throttle row. A page sends the arr_id of
-    the item it showed; one opened before it did sends none.
+    """Stop wanting a title stuck searching, or not out yet.
 
     Movies ignore seasons; a series needs at least one season number. Returns 404 if the
-    item is no longer in the queue (another tab abandoned it, or Radarr just grabbed a
-    release), 409 if it names more than one title or no longer offers Abandon (it started
-    downloading, or has not searched long enough) and 400 for a malformed request (empty
-    seasons on a series).
+    item is no longer in the queue (another tab abandoned it, or a release was just
+    grabbed), 409 if it no longer offers Abandon (it started downloading, or has not searched
+    long enough) and 400 for a malformed request (empty seasons on a series).
     """
+    conn = get_db()
     try:
-        return _abandon(request, body, dl_id, admin)
+        item = _lookup_dl_item(conn, request.app.state.config.secret_key, dl_id)
+        if item is None:
+            raise HTTPException(status_code=404, detail="It’s no longer in the queue.")
+        try:
+            done = jobs.cancel_item(conn, item, user=admin, via="web", seasons=body.seasons)
+        except jobs.JobError as exc:
+            raise _http(exc) from exc
     except HTTPException as exc:
         words = str(exc.detail)
         return respond_failure(words, status=exc.status_code, detail=words)
-
-
-def _abandon(request: Request, body: AbandonRequest, dl_id: str, admin: str) -> JSONResponse:
-    conn = get_db()
-    secret_key = request.app.state.config.secret_key
-
-    item = _lookup_dl_item(conn, secret_key, dl_id, body.arr_id)
-    if item is None:
-        raise HTTPException(status_code=404, detail="It’s no longer in the queue.")
-
-    # What it is known by now, which a page that sent its arr_id may not have had.
-    item = {**item, "id": item.get("id") or dl_id}
-    try:
-        done = jobs.cancel_item(conn, secret_key, item, user=admin, via="web", seasons=body.seasons)
-    except jobs.JobError as exc:
-        if exc.code != "failed" or exc.result is None:
-            raise _http(exc) from exc
-        result = exc.result
-        failed = {"kind": result.kind, "succeeded": result.succeeded, "failed": result.failed}
-        return respond_failure(exc.message, status=502, abandoned=failed)
     return JSONResponse({"ok": True, "abandoned": done})
 
 
@@ -445,45 +408,25 @@ def _abandon(request: Request, body: AbandonRequest, dl_id: str, admin: str) -> 
 @rate_limit(_ITEM_ACTION_LIMITER, key="actor")
 def downloads_resume(
     request: Request,
-    body: ItemRequest,
     dl_id: str = Path(..., description="dl_id of the item to resume"),
     admin: str = Depends(get_current_admin),
 ) -> JSONResponse:
-    """Resume the downloads of one item NZBGet holds paused by themselves, as the queue now
-    lists them, or the engine's download of it; never NZBGet's whole queue. 404 when it is no longer listed, 409 when it is not
-    paused by itself (or all of NZBGet is), 502 when NZBGet does not take it."""
+    """Resume a download paused by itself. 404 when it is no longer listed, 409 when it is not
+    paused by itself."""
     conn = get_db()
-    secret_key = request.app.state.config.secret_key
     try:
-        item = _lookup_dl_item(conn, secret_key, dl_id, body.arr_id)
+        item = _lookup_dl_item(conn, request.app.state.config.secret_key, dl_id)
         if item is None:
             raise HTTPException(status_code=404, detail="It’s no longer in the queue.")
-        if is_engine_id(dl_id):
-            try:
-                jobs.resume_item(item)
-            except jobs.JobError as exc:
-                raise _http(exc) from exc
-            logger.info("downloads.resumed dl_id=%s by=%s", dl_id, admin)
-            return JSONResponse({"ok": True})
-        ids = item.get("paused_ids")
-        if item.get("state") != "paused" or not isinstance(ids, list) or not ids:
-            raise HTTPException(status_code=409, detail="It’s not paused by itself. Reload.")
-        client = build_nzbget_from_db(conn, secret_key)
-        if client is None:
-            raise HTTPException(status_code=409, detail="NZBGet isn’t set up.")
         try:
-            client.resume_groups([int(i) for i in ids])
-        except (SafeHTTPError, requests.RequestException, NzbgetError) as exc:
-            raise HTTPException(
-                status_code=502, detail="NZBGet didn’t resume it. Try again."
-            ) from exc
+            jobs.resume_item(item)
+        except jobs.JobError as exc:
+            raise _http(exc) from exc
     except HTTPException as exc:
-        # NZBGet may have taken it before it failed to say so.
         jobs.forget_built()
         words = str(exc.detail)
         return respond_failure(words, status=exc.status_code, detail=words)
-    jobs.forget_built()
-    logger.info("downloads.resumed dl_id=%s nzb_ids=%s by=%s", dl_id, ids, admin)
+    logger.info("downloads.resumed dl_id=%s by=%s", dl_id, admin)
     return JSONResponse({"ok": True})
 
 
@@ -491,25 +434,23 @@ def downloads_resume(
 @rate_limit(_ITEM_ACTION_LIMITER, key="actor")
 def downloads_try_again(
     request: Request,
-    body: ItemRequest,
     dl_id: str = Path(..., description="dl_id of the item to try again"),
     admin: str = Depends(get_current_admin),
 ) -> JSONResponse:
-    """Have mediaman replace an item's stuck download again, as it stopped doing when the same
-    fault kept coming back. 404 when it is no longer listed, 409 when mediaman had not stopped."""
+    """Drop the download of an item that needs a person and fetch another copy. 404 when it is
+    no longer listed, 409 when it needs none."""
     conn = get_db()
-    secret_key = request.app.state.config.secret_key
     try:
-        item = _lookup_dl_item(conn, secret_key, dl_id, body.arr_id)
+        item = _lookup_dl_item(conn, request.app.state.config.secret_key, dl_id)
         if item is None:
             raise HTTPException(status_code=404, detail="It’s no longer in the queue.")
         try:
-            key = jobs.retry_item(conn, item)
+            ref = jobs.retry_item(item)
         except jobs.JobError as exc:
             raise _http(exc) from exc
     except HTTPException as exc:
         jobs.forget_built()
         words = str(exc.detail)
         return respond_failure(words, status=exc.status_code, detail=words)
-    logger.info("downloads.try_again key=%s by=%s", key, admin)
+    logger.info("downloads.try_again ref=%s by=%s", ref, admin)
     return JSONResponse({"ok": True})

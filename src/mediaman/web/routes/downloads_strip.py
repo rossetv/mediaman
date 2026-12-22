@@ -6,26 +6,21 @@ import logging
 import sqlite3
 from dataclasses import replace
 from datetime import datetime, timedelta
-from typing import Any, cast
+from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
-from mediaman.domain import arr_or_engine
-from mediaman.domain.acquisition.finding_copy import fixing_words
-from mediaman.domain.acquisition.import_retry import stopped_words
 from mediaman.domain.auth.middleware import get_current_user
 from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.downloads import requested, strip
 from mediaman.domain.downloads.queue import build_downloads_response
-from mediaman.domain.downloads.queue.items import DownloadsResponse
 from mediaman.domain.downloads.strip import Answer, Strip, StripItem
+from mediaman.domain.engine import current as engine_current
 from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable, TitleKey
 from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.platform.db import get_db
-from mediaman.shared.deadline import answer_within
-from mediaman.shared.media_ids import is_film_id
 from mediaman.shared.time import now_utc, parse_iso_utc
 from mediaman.shared.title_path import title_path
 from mediaman.web.repository import watch_library as lib
@@ -107,47 +102,12 @@ def payload_for(
     return shown
 
 
-def with_retrying(conn: sqlite3.Connection, data: DownloadsResponse) -> DownloadsResponse:
-    """*data* with each download that needs attention saying what mediaman does about it
-    unasked, and whether it does anything: not while another copy of its title still downloads;
-    or that it stopped, as the same fault kept coming back."""
-    items = [data["hero"], *data["queue"]] if data["hero"] else data["queue"]
-    downloading = {i.get("retry_key") for i in items if i.get("state") == "downloading"}
-
-    def marked(item: dict[str, object]) -> dict[str, object]:
-        key = item.get("retry_key")
-        if item.get("state") != "needs_attention" or not isinstance(key, str) or not key:
-            return item
-        reasons = item.get("attention_reasons")
-        if not isinstance(reasons, list):
-            reasons = [item.get("attention") or ""]
-        fixing = "" if key in downloading else fixing_words(conn, key, [str(r) for r in reasons])
-        stopped = "" if fixing else stopped_words(conn, key)
-        label = fixing or stopped or item.get("state_label")
-        return {
-            **item,
-            "retrying": bool(fixing),
-            "fixing": fixing,
-            "stopped": stopped,
-            "state_label": label,
-        }
-
-    return cast(
-        DownloadsResponse,
-        {
-            **data,
-            "hero": marked(data["hero"]) if data["hero"] else None,
-            "queue": [marked(item) for item in data["queue"]],
-        },
-    )
-
-
 def _make(conn: sqlite3.Connection, secret_key: str, before: Strip) -> Strip:
-    data = with_retrying(conn, build_downloads_response(conn, secret_key))
+    data = build_downloads_response(conn, secret_key)
     now = now_utc()
     items = strip.collect(data, before.items, now)
     titled = tuple(_with_titles(conn, secret_key, items))
-    # A service that does not answer lists nothing: what it holds is not done.
+    # An engine that cannot be asked lists nothing: what it holds is not done.
     if not data["unreachable"]:
         requested.settle(conn, titled, now, data["upcoming"])
     upcoming = data["upcoming"]
@@ -160,11 +120,9 @@ def coming_of(upcoming: list[dict[str, object]]) -> tuple[tuple[str, int], ...]:
 
 
 def tmdb_id_of(item: dict[str, object]) -> int | None:
-    """The TMDB id of a download: its own, or the one in a film's id."""
-    dl_id, title, tmdb_id = str(item["id"]), str(item["title"]), item.get("tmdb_id")
-    if isinstance(tmdb_id, int) and tmdb_id:
-        return tmdb_id
-    return int(dl_id.rpartition("#")[2]) if is_film_id(dl_id, title) else None
+    """The TMDB id of a download, None when it has none."""
+    tmdb_id = item.get("tmdb_id")
+    return tmdb_id if isinstance(tmdb_id, int) and tmdb_id else None
 
 
 def kind_of(item: dict[str, object]) -> str:
@@ -178,8 +136,7 @@ def _with_titles(
     if not items:
         return []
     index = library_of(conn, secret_key)
-    with answer_within():
-        arr = catalog.arr_view(conn, secret_key)
+    arr = catalog.arr_view(conn, secret_key)
     titled = [
         _with_title(item, index, arr, shown=n < strip.MAX_ITEMS) for n, item in enumerate(items)
     ]
@@ -326,9 +283,9 @@ def _with_title(
         return replace(item, poster_url=sized_poster(poster, STRIP_DRAWN_WIDTH))
     held = held_ref(index, arr, kind, item.tmdb_id, item.title)
     ref = held or f"tmdb-{kind}-{item.tmdb_id}"
-    art = _fanart(item, arr)
-    year = _arr_year(kind, item.tmdb_id, arr)
-    if shown and not (poster and art):
+    art = ""
+    year = _engine_year(kind, item.tmdb_id)
+    if shown:
         known = _held(kind, item.tmdb_id)
         poster = poster or known.get("poster_url") or ""
         art = art or known.get("backdrop_url") or ""
@@ -349,7 +306,7 @@ def _with_title(
         poster_url=sized_poster(poster, STRIP_DRAWN_WIDTH),
         art_url=art,
         year=year,
-        size_bytes=_file_size(item, arr) if item.state == "ready" else None,
+        size_bytes=_file_size(item) if item.state == "ready" else None,
     )
 
 
@@ -358,7 +315,7 @@ def held_ref(
 ) -> str | None:
     """The library title ("movie" or a show's) a download of TMDB's *tmdb_id* ("movie" or
     "tv") opens; None when the library does not hold it."""
-    held = index.library_ref(kind, tmdb_id, title, arr, year=_radarr_year(kind, tmdb_id, arr))
+    held = index.library_ref(kind, tmdb_id, title, arr, year=_film_year(kind, tmdb_id, arr))
     if kind == "movie" and index.tmdb_of.get(held or "", tmdb_id) != tmdb_id:
         held = None  # a film is held under its own TMDB id; library_ref checks a show's
     return held or library_title(index, kind, tmdb_id, title, arr=arr)
@@ -384,7 +341,7 @@ def library_title(
 ) -> str | None:
     """The library title ("movie" or a show's) by its TMDB id where that is known; else the
     one of its title, with no TMDB id of its own where the title's is known, and of its year
-    where both are known: *year*, else the one TMDB told before, else Radarr's of a film
+    where both are known: *year*, else the one TMDB told before, else the engine's of a film
     (when *arr* is given). None when it is not held."""
     movie = kind == "movie"
     found = (index.movies_by_tmdb if movie else index.shows_by_tmdb).get(tmdb_id or 0)
@@ -402,32 +359,31 @@ def library_title(
 
 
 def _year_told(kind: str, tmdb_id: int, arr: catalog.ArrView | None) -> int | None:
-    """The year TMDB told of a title before; of a film it told none of, Radarr's."""
+    """The year TMDB told of a title before; of a film it told none of, the engine's."""
     told = _held("movie" if kind == "movie" else "tv", tmdb_id).get("year")
     if isinstance(told, int):
         return told
-    return _radarr_year(kind, tmdb_id, arr)
+    return _film_year(kind, tmdb_id, arr)
 
 
-def _radarr_year(kind: str, tmdb_id: int, arr: catalog.ArrView | None) -> int | None:
+def _film_year(kind: str, tmdb_id: int, arr: catalog.ArrView | None) -> int | None:
     if kind != "movie" or arr is None:
         return None
-    if (engine := _engine()) is not None:
-        return _engine_year(engine, kind, tmdb_id)
-    year = arr.caches["radarr_movies"].get(tmdb_id, {}).get("year")
-    return year if isinstance(year, int) else None
+    return _engine_year(kind, tmdb_id)
 
 
 def _engine() -> Engine | None:
-    """The engine while it is on and running; None while the arr code answers, or while the
-    engine is starting, when nothing is known of a title's year or files."""
+    """The engine while it can be asked, else None, when nothing is known of a title's year or
+    files."""
     try:
-        return arr_or_engine.engine_or_none()
+        return engine_current.engine()
     except EngineUnavailable:
         return None
 
 
-def _engine_year(engine: Engine, kind: str, tmdb_id: int) -> int | None:
+def _engine_year(kind: str, tmdb_id: int) -> int | None:
+    if (engine := _engine()) is None:
+        return None
     try:
         title = engine.title_for("movie" if kind == "movie" else "tv", tmdb_id=tmdb_id)
     except EngineError:
@@ -436,22 +392,13 @@ def _engine_year(engine: Engine, kind: str, tmdb_id: int) -> int | None:
     return year if isinstance(year, int) and year > 0 else None
 
 
-def known_year(kind: str, tmdb_id: int, arr: catalog.ArrView) -> int | None:
-    """The year Radarr gives of a film ("movie"), Sonarr of a show ("tv"), else the one TMDB
-    told before; None when neither is known. Nobody is asked."""
-    if year := _arr_year(kind, tmdb_id, arr):
+def known_year(kind: str, tmdb_id: int) -> int | None:
+    """The year the engine gives of a film ("movie") or show ("tv"), else the one TMDB told
+    before; None when neither is known. Nobody is asked."""
+    if year := _engine_year(kind, tmdb_id):
         return year
     told = _held(kind, tmdb_id).get("year")
     return told if isinstance(told, int) and told > 0 else None
-
-
-def _arr_year(kind: str, tmdb_id: int, arr: catalog.ArrView) -> int | None:
-    """The year Radarr gives of a film, Sonarr of a show; the engine, while it is on."""
-    if (engine := _engine()) is not None:
-        return _engine_year(engine, kind, tmdb_id)
-    found = arr.caches["radarr_movies" if kind == "movie" else "sonarr_series"].get(tmdb_id)
-    year = found.get("year") if found else None
-    return year if isinstance(year, int) and year > 0 else None
 
 
 def _library_poster(index: catalog.LibraryIndex, kind: str, tmdb_id: int | None, title: str) -> str:
@@ -473,29 +420,12 @@ def _held(kind: str, tmdb_id: int) -> dict[str, Any]:
         return {}
 
 
-def _fanart(item: StripItem, arr: catalog.ArrView) -> str:
-    """Radarr's wide picture of a film, which is TMDB's; Sonarr's are not, and the engine has
-    none."""
-    if item.kind != "movie" or item.tmdb_id is None or arr_or_engine.engine_on():
-        return ""
-    for image in arr.caches["radarr_movies"].get(item.tmdb_id, {}).get("images") or []:
-        if image.get("coverType") == "fanart":
-            return catalog.tmdb_image_url(image.get("remoteUrl"), "w1280") or ""
-    return ""
-
-
-def _file_size(item: StripItem, arr: catalog.ArrView) -> int | None:
-    """How many bytes the file Radarr imported of a film holds, or the engine's files of it
-    while it is on; None of a show, as Sonarr tells only the whole show's."""
-    if item.kind != "movie" or item.tmdb_id is None:
+def _file_size(item: StripItem) -> int | None:
+    """How many bytes the engine's files of a film hold; None of a show."""
+    if item.kind != "movie" or item.tmdb_id is None or (engine := _engine()) is None:
         return None
-    if arr_or_engine.engine_on():
-        engine = _engine()
-        try:
-            files = engine.files_of(TitleKey("movie", item.tmdb_id)) if engine else ()
-        except EngineError:
-            files = ()
-        return sum(f.size_bytes for f in files) or None
-    file = arr.caches["radarr_movies"].get(item.tmdb_id, {}).get("movieFile") or {}
-    size = file.get("size")
-    return size if isinstance(size, int) and size > 0 else None
+    try:
+        files = engine.files_of(TitleKey("movie", item.tmdb_id))
+    except EngineError:
+        return None
+    return sum(f.size_bytes for f in files) or None

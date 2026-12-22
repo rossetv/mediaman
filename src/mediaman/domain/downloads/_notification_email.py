@@ -1,9 +1,9 @@
 """Email rendering helpers for download-ready notifications.
 
-Owns the "build the Jinja template, gather TMDB/Sonarr/Radarr metadata,
+Owns the "build the Jinja template, gather TMDB metadata,
 and render the email payload" concern, kept apart from
 mediaman.domain.downloads.notifications so the orchestration
-file stays scannable; the orchestrator drives DB claims, *arr probes,
+file stays scannable; the orchestrator drives DB claims, engine lookups,
 and the mail provider's dispatch only.
 
 Threat model
@@ -18,7 +18,6 @@ the template.
 from __future__ import annotations
 
 import logging
-import re
 import sqlite3
 import threading
 from collections.abc import Sequence
@@ -27,9 +26,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import quote
 
-from mediaman.domain.acquisition._types import ArrImage, RadarrMovie, SonarrSeries
 from mediaman.domain.downloads._notification_claims import ClaimedNotificationRow
-from mediaman.domain.downloads.format import extract_poster_url
 from mediaman.domain.library.metadata.item_enrichment import safe_backdrop
 from mediaman.domain.mail.sending import one_line
 from mediaman.platform.crypto import mail_tmdb_image_url
@@ -39,12 +36,6 @@ if TYPE_CHECKING:
     from jinja2 import Template
 
 logger = logging.getLogger(__name__)
-
-# A picture Sonarr names, which is TheTVDB's: put in the mail as it is, as only TMDB's are
-# served from this site.
-_TVDB_IMAGE_RE = re.compile(
-    r"https://artworks\.thetvdb\.com/[A-Za-z0-9_./-]{1,256}\.(?:jpg|jpeg|png|webp)"
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,45 +153,17 @@ def _tmdb_meta(
     }
 
 
-def _remote_image(images: object, cover_type: str) -> str:
-    """The first *cover_type* remoteUrl of an *arr images list, without its query; "" for none."""
-    found: Sequence[ArrImage] = images if isinstance(images, list) else []
-    for img in found:
-        if not isinstance(img, dict):
-            continue
-        url = img.get("remoteUrl")
-        if img.get("coverType") == cover_type and isinstance(url, str) and url:
-            return url.partition("?")[0]
-    return ""
-
-
-def _sonarr_meta(series: SonarrSeries) -> dict[str, str]:
-    year = series.get("year")
-    runtime = series.get("runtime")
-    return {
-        "year": str(year) if isinstance(year, int) and year > 0 else "",
-        "runtime": str(runtime) if isinstance(runtime, int) and runtime > 0 else "",
-        "description": str(series.get("overview") or ""),
-        "poster_url": _remote_image(series.get("images"), "poster"),
-        "backdrop_url": _remote_image(series.get("images"), "fanart"),
-    }
-
-
 def gather_email_meta(
     row: ClaimedNotificationRow,
-    movie: RadarrMovie | None,
     suggestions_by_tmdb: dict[int, SuggestionsMeta],
     *,
     conn: sqlite3.Connection | None = None,
     secret_key: str = "",
-    series: SonarrSeries | None = None,
 ) -> dict[str, str]:
     """A flat dict of strings for the template: the batch-fetched suggestions row, else the
-    title's TMDB details (asked once, with *conn*) and Sonarr's *series* for what they lack;
-    then Radarr's poster when there is still none.
+    title's TMDB details (asked once, with *conn*).
     """
-    tmdb_id = row.tmdb_id or (series.get("tmdbId") if series else None)
-    service = row.service
+    tmdb_id = row.tmdb_id
 
     # Gather rich metadata for the email
     meta: dict[str, str] = {
@@ -223,24 +186,9 @@ def gather_email_meta(
             val = getattr(rec, k, "")
             if val:
                 meta[k] = val
-    else:
-        if tmdb_id and conn is not None:
-            kind = "movie" if row.media_type == "movie" else "tv"
-            meta.update(_tmdb_meta(conn, secret_key, kind, int(tmdb_id)))
-        if service == "sonarr" and series:
-            for k, val in _sonarr_meta(series).items():
-                meta[k] = meta[k] or val
-
-    # Fall back to Radarr for poster if missing
-    if not meta["poster_url"]:
-        try:
-            if service == "radarr" and movie:
-                images = movie.get("images")
-                url = extract_poster_url(images if isinstance(images, list) else None)
-                if url:
-                    meta["poster_url"] = url
-        except (TypeError, KeyError):
-            logger.warning("Failed to extract Radarr poster for notification", exc_info=True)
+    elif tmdb_id and conn is not None:
+        kind = "movie" if row.media_type == "movie" else "tv"
+        meta.update(_tmdb_meta(conn, secret_key, kind, int(tmdb_id)))
 
     return meta
 
@@ -275,32 +223,20 @@ def _watch_url(row: ClaimedNotificationRow, base_url: str, year: str = "") -> st
     return site + path
 
 
-def _mail_picture(image: str, size: str, secret_key: str, base_url: str) -> str:
-    """The address a mail shows *image* at: TMDB's as mail_tmdb_image_url gives it, TheTVDB's
-    (the pictures Sonarr names) as it is; "" for any other."""
-    if _TVDB_IMAGE_RE.fullmatch(image):
-        return image
-    return mail_tmdb_image_url(image, size, secret_key, base_url) or ""
-
-
 def build_email_payload(
     row: ClaimedNotificationRow,
-    movie: RadarrMovie | None,
     suggestions_by_tmdb: dict[int, SuggestionsMeta],
     template: Template,
     base_url: str = "",
     secret_key: str = "",
     conn: sqlite3.Connection | None = None,
-    series: SonarrSeries | None = None,
 ) -> tuple[str, str]:
-    """The subject and HTML of *row*'s ready mail. Its pictures are TMDB's, else Sonarr's or
-    Radarr's; a show's mail is text only when there is neither a TMDB key nor Sonarr's entry."""
+    """The subject and HTML of *row*'s ready mail. Its pictures are TMDB's; the mail is text only
+    when TMDB tells nothing of the title."""
     title = row.title
     media_type = row.media_type
 
-    meta = gather_email_meta(
-        row, movie, suggestions_by_tmdb, conn=conn, secret_key=secret_key, series=series
-    )
+    meta = gather_email_meta(row, suggestions_by_tmdb, conn=conn, secret_key=secret_key)
     media_label = "Movie" if media_type == "movie" else "TV"
 
     # Pass structured data to the template so Jinja's autoescape can
@@ -321,11 +257,11 @@ def build_email_payload(
 
     # The wide backdrop heads the email; a title with none shows its poster as a poster.
     # Upgrade small TMDB posters to w500 for better-looking emails. TMDB's pictures are shown
-    # from this site where its address is known; Radarr's host never learns who reads.
+    # from this site where its address is known.
     backdrop = safe_backdrop(meta["backdrop_url"]) or meta["backdrop_url"]
-    backdrop_src = _mail_picture(backdrop, "w1280", secret_key, base_url)
+    backdrop_src = mail_tmdb_image_url(backdrop, "w1280", secret_key, base_url) or ""
     poster = meta["poster_url"].replace("/w300", "/w500").replace("/w200", "/w500")
-    poster_src = _mail_picture(poster, "w500", secret_key, base_url)
+    poster_src = mail_tmdb_image_url(poster, "w500", secret_key, base_url) or ""
 
     # A season row names its season so two seasons of one show do not send the same text.
     season_label = f"Season {row.season_number}" if row.season_number is not None else ""
@@ -385,14 +321,14 @@ def build_update_payload(
     """The subject and HTML of *row*'s "still looking" or "couldn't find it" mail, as
     *template_name* says; *label* names the seasons it is about, "" for a film or a whole show.
     """
-    meta = gather_email_meta(row, None, suggestions_by_tmdb, conn=conn, secret_key=secret_key)
+    meta = gather_email_meta(row, suggestions_by_tmdb, conn=conn, secret_key=secret_key)
     poster = meta["poster_url"].replace("/w300", "/w500").replace("/w200", "/w500")
     subject_title = one_line(row.title)
     what = f"{subject_title} {label.lower()}" if label else subject_title
     html = get_notification_template(template_name).render(
         title=row.title,
         season_label=label,
-        poster_src=_mail_picture(poster, "w500", secret_key, base_url),
+        poster_src=mail_tmdb_image_url(poster, "w500", secret_key, base_url) or "",
         site=_site(base_url),
         account_site=_account_site(row, base_url),
     )

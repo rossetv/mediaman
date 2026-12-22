@@ -5,7 +5,7 @@ Sub-modules: ``nzbget`` (queue fetch and history), ``notifications``
 format helpers shared with the download-status and submit routes).
 
 Allowed dependencies: ``mediaman.platform.http``, ``mediaman.platform.crypto``,
-``mediaman.platform.db``, and ``mediaman.domain.acquisition``.
+``mediaman.platform.db`` and ``mediaman.domain.engine``.
 
 Forbidden patterns: do not import from ``mediaman.web`` — this package is
 consumed by background jobs and must remain independent of the HTTP layer.
