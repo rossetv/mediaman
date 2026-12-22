@@ -25,7 +25,7 @@ It prints the address and two logins (amy, an admin; bob, a viewer) and serves u
 | `upgrade` | The notice about the scheduled deletions called off |
 | `ai_anthropic` | Made-up OpenAI and Claude keys, Claude in use with Opus for picks, and this month's calls of both |
 | `ai_budget_near` | This month's AI spending at $170 of its $200 cap (85%): amy gets the red dot into Settings and the pop-up once |
-| `setup_partial` | Setup half done: Plex and libraries saved, apps and email skipped, so Overview reads "3 of 6 done" |
+| `setup_partial` | Setup half done: Plex and libraries saved, apps and email skipped, so Overview reads "3 of 7 done" (no indexer either) |
 | `fresh` | New install: no account, no settings; open `/setup` and type `K7QM-3XB9` |
 | `fresh_closed`, `fresh_spent` | The same, once its 30 minutes ran out; once ten wrong codes were typed |
 | `mail` | Mail set up with the stand-in's own address (mails go to `mail.jsonl`). amy (admin) has weekly and ready, not updates; bob (viewer) ready and updates, not weekly; a request notification of bob's is waiting |

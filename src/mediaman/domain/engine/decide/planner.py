@@ -24,10 +24,12 @@ import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from itertools import islice
 
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.profiles import below_cutoff
 from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.library import wanted
 from mediaman.shared.time import parse_iso_utc
 
@@ -221,7 +223,9 @@ def _cutoff_due(
         if last is None or last <= now - CUTOFF_AGAIN_AFTER:
             ready.append((last, item.unit))
     ready.sort(key=_oldest_first)
-    return [DueSearch(unit, "cutoff") for _, unit in ready[:room]]
+    passes_over = allowance.sweep_passes_over(conn, now)
+    due = (DueSearch(unit, "cutoff") for _, unit in ready if not passes_over(unit))
+    return list(islice(due, room))
 
 
 def _oldest_first(entry: tuple[datetime | None, Unit]) -> tuple[datetime, int, int]:

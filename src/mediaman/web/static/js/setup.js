@@ -17,6 +17,7 @@
  * Exposes MM.setup.checkWords(svc, answer, typed), MM.setup.baseUrl(text),
  * MM.setup.testBody(svc, read), MM.setup.clientBody(read, client, anime),
  * MM.setup.clientWords(results), MM.setup.parse(text), MM.setup.importBody(read),
+ * MM.setup.doneLede(missing, done, left),
  * MM.setup.importWords(code, paths) and MM.setup.importPhase(phase, done, total): what a
  * check's answer, a web address, the typed fields and an import's words come to,
  * without the page. MM.setup.watcher(ask) is the polling both the Plex sign-in and an import use.
@@ -319,7 +320,18 @@
     return w;
   }
 
+  /* The last page's line. *missing* is what the server says downloading lacks, *done* the steps
+     done since, and *left* how many of the listed ones are not. */
+  function doneLede(missing, done, left) {
+    var lacking = { indexer: 'no indexer is set up (Settings, Indexers)', client: 'no download client is set up (Settings, Download clients)', indexer_off: 'no indexer is switched on (Settings, Indexers)', client_off: 'the download client is switched off (Settings, Download clients)', tmdb: 'no TMDB key is saved (Settings, Integrations)' };
+    var gaps = (missing || []).filter(function (g) { return g.indexOf('client') !== 0 || !done.apps; }).map(function (g) { return lacking[g]; });
+    if (gaps.length) return { gaps: true, text: 'Downloads aren’t ready: ' + gaps.join(', ') + '.' };
+    if (!left) return { gaps: false, text: 'Everything is connected.' };
+    return { gaps: false, text: (left === 1 ? 'One thing is' : ['', '', 'Two', 'Three', 'Four', 'Five'][left] + ' things are') + ' waiting for you in Settings. mediaman works without them.' };
+  }
+
   MM.setup = {
+    doneLede: doneLede,
     checkWords: checkWords, baseUrl: baseUrl, testBody: testBody, clientBody: clientBody, clientWords: clientWords, parse: parse,
     importBody: importBody, importWords: importWords, importError: importError, importPhase: importPhase, missingRoots: missingRoots,
     watcher: watcher
@@ -438,6 +450,10 @@
     if (name === 'done') {
       renderDone();
       MM.api.get('/api/settings').then(function (saved) { S.saved = saved || S.saved; renderDone(); }, function () {});
+      MM.api.get('/api/setup/state').then(function (state) {
+        S.missing = (state.progress && state.progress.missing) || S.missing;
+        renderDone();
+      }, function () {});
       if (S.done.plex && (!S.server || !S.libs.length)) plexInfo().then(renderDone);
     }
   }
@@ -1755,10 +1771,9 @@
       return '<li>' + tile + '<span><b>' + r.name + '</b><small>' + esc(ok ? r.on : r.why) + '</small></span>' +
         (ok ? '<span class="su-tag is-ok">' + TICK + esc(r.tag) + '</span>' : '<span class="su-tag is-skip">' + (S.skipped.indexOf(r.id) >= 0 ? 'Skipped' : 'Not set up') + '</span>') + '</li>';
     }).join('');
-    $('#done-lede').textContent = left
-      ? (left === 1 ? 'One thing is' : ['', '', 'Two', 'Three', 'Four', 'Five'][left] + ' things are') + ' waiting for you in Settings. mediaman works without them.'
-      : 'Everything is connected.';
-    $('#done-rest').hidden = !left;
+    var lede = doneLede(S.missing, S.done, left);
+    $('#done-lede').textContent = lede.text;
+    $('#done-rest').hidden = !left && !lede.gaps;
   }
 
   function finish(form) {
@@ -1785,6 +1800,7 @@
         if (s.state === 'skipped') S.skipped.push(s.name);
       });
       S.next = state.progress ? state.progress.next : null;
+      S.missing = (state.progress && state.progress.missing) || [];
       S.sourceMarker = Boolean(state.source || state.progress && state.progress.finished);
       prefill(saved);
     });

@@ -72,6 +72,12 @@ const out = {
   ].map(S.clientWords),
   base: ['', 'mediaman.example.com', 'ftp://mediaman.example.com', 'https://amy:pw@mediaman.example.com', 'https://mediaman.example.com']
     .map((t) => S.baseUrl(t)),
+  doneLede: {
+    gaps: S.doneLede(['indexer', 'tmdb'], { apps: true }, 0),
+    clientSetUpSince: S.doneLede(['client'], { apps: true }, 0),
+    switchedOff: S.doneLede(['client_off'], {}, 1),
+    fine: S.doneLede([], { apps: true }, 0),
+  },
   words: Object.fromEntries(
     ['unreachable', 'bad_url', 'missing_roots', 'no_room', 'schema', 'busy', 'setup_done', 'expired', 'no_app', 'no_plex', 'failed', 'paused', 'limit', 'nonsense']
       .map((code) => [code, S.importWords(code, ['/media/films', '/media/tv'])]),

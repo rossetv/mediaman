@@ -29,8 +29,16 @@ def media(tmp_path):
     return root
 
 
-def test_with_nothing_set_up_there_is_no_problem(conn, secret_key):
-    assert engine_problems(conn, secret_key, []) == []
+def test_an_unfinished_setup_names_each_thing_lacking_and_where_to_add_it(
+    conn, secret_key, monkeypatch
+):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    problems = engine_problems(conn, secret_key, [])
+    assert [p.split(" in Settings, under ")[1] for p in problems] == [
+        "Indexers.",
+        "Download clients.",
+        "Integrations.",
+    ]
 
 
 def test_a_root_folder_outside_the_delete_roots_is_named(conn, secret_key, media):
@@ -221,3 +229,10 @@ def test_a_history_setting_that_hangs_is_a_problem_within_the_bound(conn, secret
     finally:
         release.set()
         _wait_for_probes(health_check)
+
+
+def test_something_saved_but_switched_off_is_not_said_to_be_missing(conn, secret_key, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    _nzbget(conn, secret_key, enabled=False)
+    said = " ".join(engine_problems(conn, secret_key, []))
+    assert "download client is switched off" in said and "No download client" not in said

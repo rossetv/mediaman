@@ -1,0 +1,275 @@
+"""When an upgrade nobody asked for is not sent: it would leave its disk too little free space,
+too many copies have failed lately, or too little is known to tell. The sweep leaves such
+titles be until that changes."""
+
+from __future__ import annotations
+
+import contextlib
+import threading
+from dataclasses import replace
+from datetime import timedelta
+
+import pytest
+
+from mediaman.domain.engine import state
+from mediaman.domain.engine.api import GrabRefused
+from mediaman.domain.engine.decide import planner, search_state
+from mediaman.domain.engine.decide.planner import DueSearch
+from mediaman.domain.engine.decide.types import Unit, Verdict
+from mediaman.domain.engine.grab import allowance
+from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
+from mediaman.domain.engine.library import store
+from mediaman.domain.engine.release import quality as q
+from mediaman.domain.engine.release.upgrade import Standing
+from mediaman.domain.eviction.disks import LibraryDisk
+from mediaman.platform.db import get_db
+from tests.unit.domain.engine.grab.test_grabber import ISO, NOW, World
+
+GB = 1024**3
+ON_DISK = Standing(q.HDTV_720P)
+KEEP_GB = 50
+
+
+class Disks(World):
+    """The grabber's world on real disks: films and shows share one with eviction on, and a
+    second holds more films."""
+
+    def __init__(self, conn, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+        super().__init__(conn)
+        self.films = store.add_root_folder(conn, "movie", "/media/movies", ISO)
+        shows = store.add_root_folder(conn, "tv", "/media/tv", ISO)
+        self.more_films = store.add_root_folder(conn, "movie", "/media/more", ISO)
+        conn.execute("UPDATE engine_movies SET root_folder_id = ?, path = 'film'", (self.films,))
+        conn.execute("UPDATE engine_series SET root_folder_id = ?, path = 'show'", (shows,))
+        conn.executemany(
+            "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+            [("eviction_mode", "on", ISO), ("keep_free_gb", str(KEEP_GB), ISO)],
+        )
+        conn.commit()
+        self.free = {"/media/movies": 1000 * GB, "/media/more": 1000 * GB}
+        self.trusted = True
+        monkeypatch.setattr(allowance, "library_disks", self.disks)
+
+    def disks(self, _conn) -> list[LibraryDisk]:  # type: ignore[no-untyped-def]
+        folders = {
+            "/media/movies": ("/media/movies", "/media/tv"),
+            "/media/more": ("/media/more",),
+        }
+        return [
+            LibraryDisk(key, ("1",), held, 2000 * GB, self.free[key], self.trusted)
+            for key, held in folders.items()
+        ]
+
+    def add_film(self, n: int, root: int, **fields) -> int:  # type: ignore[no-untyped-def]
+        return store.add_movie(
+            self.conn,
+            tmdb_id=500 + n,
+            title=f"Example Film {n}",
+            now=ISO,
+            root_folder_id=root,
+            path=f"film-{n}",
+            **fields,
+        )
+
+    def film_below_cutoff(self, n: int, root: int) -> Unit:
+        profile = self.conn.execute(
+            "INSERT INTO engine_quality_profiles (name, kind, min_quality, cutoff_quality,"
+            " max_quality) VALUES (?, 'movie', 'SDTV', 'Bluray-1080p', 'Remux-2160p')",
+            (f"Example films {n}",),
+        ).lastrowid
+        self.conn.commit()
+        movie = self.add_film(n, root, profile_id=profile)
+        store.add_movie_file(self.conn, movie, "old.mkv", ISO, quality_name="HDTV-720p")
+        return Unit("movie", movie)
+
+
+@pytest.fixture
+def world(conn, monkeypatch) -> Disks:  # type: ignore[no-untyped-def]
+    return Disks(conn, monkeypatch)
+
+
+def _sized(release, size_gb: int):  # type: ignore[no-untyped-def]
+    return replace(release, item=replace(release.item, size=size_gb * GB))
+
+
+def _film(world: Disks, n: int, size_gb: int, *, unit: Unit | None = None):  # type: ignore[no-untyped-def]
+    movie = world.add_film(n, world.films) if unit is None else unit.title_id
+    ctx = replace(
+        world.movie_ctx(),
+        unit=Unit("movie", movie),
+        names=(f"Example Film {n}",),
+        wanted=frozenset({movie}),
+        standings={movie: ON_DISK},
+    )
+    release = world.release(ctx, name=f"Example.Film.{n}.2014.1080p.BluRay-GRP")
+    return ctx, _sized(release, size_gb)
+
+
+def _episode(world: Disks, number: int, size_gb: int, *, on_disk: bool = True):  # type: ignore[no-untyped-def]
+    episode = world.episodes[number - 1]
+    ctx = world.tv(standings={episode: ON_DISK} if on_disk else {})
+    release = world.release(ctx, name=f"Example.Show.S01E0{number}.1080p.WEB-DL-GRP")
+    return ctx, _sized(release, size_gb)
+
+
+def _take(world: Disks, grab, *, origin: str = "backlog", **options) -> str:  # type: ignore[no-untyped-def]
+    ctx, release = grab
+    # Each grab starts inside the indexer's daily limit.
+    world.status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: NOW)
+    options.setdefault("replace_existing", bool(ctx.standings))
+    return world.grabber().grab(Verdict(release), ctx, origin=origin, **options)
+
+
+def _fails(world: Disks, ref: str) -> None:
+    state.set_grab_state(world.conn, world.grab_row(ref)["id"], "failed", world.now.isoformat())
+
+
+def test_an_upgrade_is_not_sent_into_the_free_space_eviction_keeps(world):
+    film, fits, small = _film(world, 1, 31), _film(world, 2, 30), _film(world, 3, 1)
+    world.free["/media/movies"] = 100 * GB
+    # A person's download of a show is under way to the same disk.
+    _take(world, _episode(world, 1, 20, on_disk=False), origin="press")
+
+    with pytest.raises(GrabRefused):
+        _take(world, film)
+    _take(world, fits)
+    with pytest.raises(GrabRefused):
+        _take(world, small)
+
+
+def test_what_a_person_asks_for_and_what_is_missing_go_to_a_full_disk(world):
+    films = [_film(world, n, 30) for n in range(1, 4)]
+    world.free["/media/movies"] = 10 * GB
+
+    _take(world, films[0], origin="press")
+    _take(world, films[1], origin="retry", asked=True)
+    _take(world, _episode(world, 1, 30, on_disk=False))
+    with pytest.raises(GrabRefused):
+        _take(world, films[2])
+
+    assert world.grabs() == 3
+
+
+def test_an_upgrade_waits_while_its_size_or_the_free_space_is_not_known(world):
+    film = _film(world, 1, 1)
+    with pytest.raises(GrabRefused):
+        _take(world, (film[0], _sized(film[1], 0)))
+    world.trusted = False
+    with pytest.raises(GrabRefused):
+        _take(world, film)
+    # With eviction off the root folder itself is read, and this one is not there.
+    world.conn.execute("DELETE FROM settings WHERE key = 'eviction_mode'")
+    world.conn.commit()
+    with pytest.raises(GrabRefused):
+        _take(world, film)
+
+    assert world.grabs() == 0
+
+
+def test_two_upgrades_at_the_same_moment_cannot_both_take_the_room(world, monkeypatch):
+    first, second = _film(world, 1, 60), _film(world, 2, 60)
+    world.free["/media/movies"] = (KEEP_GB + 100) * GB
+    both_checked = threading.Barrier(2)
+    record = state.begin_grab
+
+    def record_once_both_checked(*args, **kwargs):  # type: ignore[no-untyped-def]
+        # It breaks when the other cannot check until this one is recorded.
+        with contextlib.suppress(threading.BrokenBarrierError):
+            both_checked.wait(0.5)
+        return record(*args, **kwargs)
+
+    monkeypatch.setattr(state, "begin_grab", record_once_both_checked)
+    grabber = world.grabber(connect=get_db)
+    refused: list[Exception] = []
+
+    def take(ctx, release):  # type: ignore[no-untyped-def]
+        try:
+            grabber.grab(Verdict(release), ctx, origin="backlog", replace_existing=True)
+        except GrabRefused as exc:
+            refused.append(exc)
+
+    threads = [threading.Thread(target=take, args=grab) for grab in (first, second)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+
+    assert (world.grabs(), len(refused)) == (1, 1)
+
+
+def test_a_press_does_not_wait_for_a_disk_that_hangs_an_upgrade(world, monkeypatch):
+    upgrade, pressed = _film(world, 1, 1), _film(world, 2, 1)
+    reading, answers = threading.Event(), threading.Event()
+
+    def hangs(conn):  # type: ignore[no-untyped-def]
+        reading.set()
+        answers.wait(10)
+        return world.disks(conn)
+
+    monkeypatch.setattr(allowance, "library_disks", hangs)
+    grabber = world.grabber(connect=get_db)
+
+    def take(grab, origin):  # type: ignore[no-untyped-def]
+        grabber.grab(Verdict(grab[1]), grab[0], origin=origin, replace_existing=True)
+
+    slow = threading.Thread(target=take, args=(upgrade, "backlog"))
+    press = threading.Thread(target=take, args=(pressed, "press"))
+    slow.start()
+    try:
+        assert reading.wait(5)
+        press.start()
+        press.join(5)
+        assert not press.is_alive()
+    finally:
+        answers.set()
+        slow.join(10)
+        if press.ident is not None:
+            press.join(10)
+
+
+def test_after_three_failed_copies_an_upgrade_waits_a_few_days(world):
+    unit = world.film_below_cutoff(1, world.films)
+    film = _film(world, 1, 1, unit=unit)
+    for _ in range(3):
+        _fails(world, _take(world, film))
+
+    with pytest.raises(GrabRefused):
+        _take(world, film)
+    assert DueSearch(unit, "cutoff") not in planner.due_searches(world.conn, NOW)
+    # A person may still have one.
+    _fails(world, _take(world, film, origin="press"))
+
+    world.now = NOW + timedelta(days=3, minutes=1)
+    assert DueSearch(unit, "cutoff") in planner.due_searches(world.conn, world.now)
+    _take(world, film)
+
+
+def test_copies_a_person_asked_for_or_that_failed_before_an_import_do_not_count(world):
+    film, show = _film(world, 1, 1), _episode(world, 1, 1)
+    for _ in range(3):
+        _fails(world, _take(world, film, origin="press"))
+    _take(world, film)
+
+    for _ in range(2):
+        _fails(world, _take(world, show))
+    state.reset_attempts(world.conn, "tv", world.series, ISO, season_number=1)
+    world.now = NOW + timedelta(minutes=1)
+    _fails(world, _take(world, show))
+
+    _take(world, show)
+
+
+def test_the_sweep_leaves_a_full_disks_titles_be_and_carries_on_elsewhere(world):
+    full = world.film_below_cutoff(1, world.films)
+    roomy = world.film_below_cutoff(2, world.more_films)
+    # Queued before the disk filled, and not yet started.
+    search_state.enqueue(world.conn, full, "cutoff", ISO)
+    world.free["/media/movies"] = KEEP_GB * GB
+
+    assert search_state.claim_next(world.conn, ISO) is None
+    due = planner.due_searches(world.conn, NOW)
+    assert [d for d in due if d.reason == "cutoff"] == [DueSearch(roomy, "cutoff")]
+
+    world.free["/media/movies"] = (KEEP_GB + 1) * GB
+    assert DueSearch(full, "cutoff") in planner.due_searches(world.conn, NOW)
+    assert search_state.search_progress(world.conn, full).last_searched_at is None

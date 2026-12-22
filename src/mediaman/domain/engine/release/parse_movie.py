@@ -15,6 +15,7 @@ import unicodedata
 from dataclasses import dataclass
 
 from mediaman.domain.engine.release.entities import unescape_entities
+from mediaman.domain.engine.release.quality_parse import join_tags
 
 _I = re.IGNORECASE
 
@@ -32,7 +33,9 @@ _EDITION_RE = re.compile(_EDITION, _I)
 _REPORT_EDITION_RE = re.compile(r"^.+?" + _EDITION, _I)
 
 _YEAR = r"(?P<year>(1(8|9)|20)\d{2}"
-_SUBGROUP = r"^(?:\[(?P<subgroup>.+?)\][-_. ]?)"
+# The bracketed groups a name opens with, the first of them the release's own. They are taken for
+# good: giving them back one by one costs a long name of brackets seconds of backtracking.
+_SUBGROUP = r"^(?>\[(?P<subgroup>[^\]]+)\](?:[-_. ]?\[[^\]]*\])*[-_. ]?)"
 _HASH = r"(?P<hash>\[\w{8}\])"
 
 _TITLE_RES = [
@@ -54,13 +57,10 @@ _TITLE_RES = [
         _I,
     ),
     re.compile(
-        _SUBGROUP
-        + r"(?P<title>(?![(\[]).+?)((v)(?:\d{1,2})(?:([-_. ])))(\[.*)?(?:[\[(][^])])?.*?"
-        + _HASH
-        + r"(?:$|\.)",
+        _SUBGROUP + r"(?P<title>(?![(\[]).+?)((v)(?:\d{1,2})(?:([-_. ]))).*?" + _HASH + r"(?:$|\.)",
         _I,
     ),
-    re.compile(_SUBGROUP + r"(?P<title>(?![(\[]).+?)(\[.*).*?" + _HASH + r"(?:$|\.)", _I),
+    re.compile(_SUBGROUP + r"(?P<title>(?![(\[]).+?)\[.*?" + _HASH + r"(?:$|\.)", _I),
     re.compile(_SUBGROUP + r"(?P<title>(?![(\[]).+)(?:[\[(][^])]).*?" + _HASH + r"(?:$|\.)", _I),
     # Title, edition, year.
     re.compile(
@@ -155,7 +155,8 @@ _NOT_A_GROUP_RE = re.compile(
     _I,
 )
 _INVALID_GROUP_RE = re.compile(r"^([se]\d+|[0-9a-f]{8})$", _I)
-_CLEAN_GROUP_RE = re.compile(
+#: What indexers and reposts add after a release group.
+GROUP_NOISE_RE = re.compile(
     r"(-(RP|1|NZBGeek|Obfuscated|Obfuscation|Scrambled|sample|Pre|postbot|xpost|Rakuv[a-z0-9]*"
     r"|WhiteRev|BUYMORE|AsRequested|AlternativeToRequested|GEROV|Z0iDS3N|Chamele0n|4P|4Planet"
     r"|AlteZachen|RePACKPOST))+$",
@@ -214,7 +215,7 @@ def _parse_group(title: str) -> str:
     anime = re.match(r"^(?:\[(?P<g>(?!\s).+?(?<!\s))\](?:_|-|\s|\.)?)", title)
     if anime:
         return anime.group("g")
-    title = _CLEAN_GROUP_RE.sub("", title)
+    title = GROUP_NOISE_RE.sub("", title)
     exact = list(_EXCEPTION_GROUP_RE.finditer(title))
     if exact:
         return exact[-1].group("g")
@@ -310,7 +311,7 @@ def parse_movie(name: str, *, is_dir: bool = False) -> ParsedMovie:
             continue
         try:
             year = int(match.group("year") or 0)
-        except ValueError:
+        except (IndexError, ValueError):  # a pattern with no year group, or a placeholder
             year = 0
         edition = ""
         if "edition" in rx.groupindex and match.group("edition"):
@@ -320,7 +321,7 @@ def parse_movie(name: str, *, is_dir: bool = False) -> ParsedMovie:
         span = match.span("title")
         placeholder = "A.Movie" if "." in match.group("title") else "A Movie"
         group_source = clean_release[: span[0]] + placeholder + clean_release[span[1] :]
-        group = _parse_group(group_source)
+        group = _parse_group(join_tags(group_source))
         if "subgroup" in rx.groupindex and match.group("subgroup"):
             group = match.group("subgroup")
         if not edition:

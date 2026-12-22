@@ -129,7 +129,7 @@ function load(opts = {}) {
     },
     post(url, body) {
       posts.push([url, body]);
-      return opts.post ? Promise.reject(Object.assign(new Error('http'), { status: opts.post, says: opts.says })) : Promise.resolve({ ok: true });
+      return opts.post ? Promise.reject(Object.assign(new Error('http'), { status: opts.post, says: opts.says, data: opts.setup && { setup: opts.setup } })) : Promise.resolve({ ok: true });
     },
     messageOf: (e, fallback) => (e && e.says) || fallback,
   };
@@ -806,6 +806,13 @@ const scenarios = {
     go.click();
     await h.pass(50);
     return { posts: h.posts, said, now: h.text('.pv__first') };
+  },
+  async downloadKept() {
+    const h = load({ post: 409, setup: 'It can’t be searched for yet.' });
+    await h.rest('outside');
+    h.pv().querySelector('.pv__first').click();
+    await h.pass(50);
+    return h.toasts;
   },
   async downloadFails() {
     const out = {};
