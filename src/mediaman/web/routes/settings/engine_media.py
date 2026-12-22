@@ -63,7 +63,7 @@ def delete_profile(
         else:
             config_store.delete_profile(conn, profile_id)
     except KeyError:
-        return respond_err("not_found", status=404, message="No such profile.")
+        return respond_err("not_found", status=404, message="These rules are gone.")
     except config_store.ProfileInUse as exc:
         return respond_err("in_use", status=409, message=str(exc))
     except quality_files.Refused as exc:
@@ -294,6 +294,16 @@ def list_numbering_review() -> JSONResponse:
     from mediaman.domain.engine.library import namesakes, store
 
     conn = get_db()
+    # The episode that holds each number in doubt besides the one asked about.
+    holders: dict[int, str] = dict(
+        conn.execute(
+            "SELECT k.id, o.title FROM engine_episodes k JOIN engine_episodes o"
+            " ON o.series_id = k.series_id AND o.season_number = k.season_number"
+            " AND o.episode_number = k.episode_number AND o.id != k.id"
+            " AND (o.gone_from_source_at IS NULL OR o.file_id IS NOT NULL)"
+            " WHERE k.numbering_review = 1 AND o.title IS NOT NULL"
+        ).fetchall()
+    )
     titles: dict[int, str] = {}
     items = []
     for row in store.episodes_for_review(conn):
@@ -312,6 +322,7 @@ def list_numbering_review() -> JSONResponse:
                 "source_episode": row["source_episode"],
                 "has_file": row["file_id"] is not None,
                 "reason": row["review_reason"] or "Flagged for you to check.",
+                "taken_by": holders.get(row["id"]),
             }
         )
     others = [

@@ -88,7 +88,14 @@
     return root.deletable && root.deletable !== 'yes' ? { warn: 'Old copies can’t be deleted' } : null;
   }
 
+  /* What is unsaved besides setting up the libraries *set*, by name: a save carries it too. */
+  function besides(set) {
+    var these = set.map(F.libraryName);
+    return F.pending().filter(function (name) { return these.indexOf(name) === -1; });
+  }
+
   F.libs = {
+    besides: besides,
     has: function (id) { return !!(listed(id) || F.library(id)); },
     listed: listed,
     ids: ids,
@@ -148,15 +155,22 @@
     return '<h3 class="yo-group__head' + (first ? ' stxf-h1' : '') + '">' + title + '</h3><div class="yo-group">' + body + '</div>';
   }
 
+  function askRow(title, sub) {
+    return row(to('doubts'), '<span class="yo-row__ico stxf-ico--ask">' + F.ico('i-circle-exclamation') + '</span>',
+      '<span class="stxf-name">' + title + '</span>', '<span class="stxf-name">' + sub + '</span>', chev());
+  }
+
   function doubtsRow() {
     var doubts = F.data.doubts;
-    if (!doubts.episodes) return '';
-    var shows = doubts.shows;
-    var names = doubts.show_count > shows.length || doubts.show_count > 3
-      ? shows.slice(0, 2).join(', ') + ' and ' + (doubts.show_count - 2) + ' others' : F.join(shows);
-    return '<div class="yo-group stxf-top">' + row(to('doubts'), '<span class="yo-row__ico stxf-ico--ask">' + F.ico('i-circle-exclamation') + '</span>',
-      '<span class="stxf-name">' + F.plural(doubts.episodes, 'episode') + ' to check</span>',
-      '<span class="stxf-name">' + F.esc(names) + '</span>', chev()) + '</div>';
+    var out = '';
+    if (doubts.episodes) {
+      var shows = doubts.shows;
+      var names = doubts.show_count > shows.length || doubts.show_count > 3
+        ? shows.slice(0, 2).join(', ') + ' and ' + (doubts.show_count - 2) + ' others' : F.join(shows);
+      out += askRow(F.plural(doubts.episodes, 'episode') + ' to check', F.esc(names));
+    }
+    if (doubts.other_files) out += askRow(F.plural(doubts.other_files, 'file') + ' of another show', 'Two shows share a name');
+    return out ? '<div class="yo-group stxf-top">' + out + '</div>' : '';
   }
 
   function libraries(first) {
@@ -169,7 +183,9 @@
     if (guesses.length) {
       var what = guesses.length === 1 ? F.esc(F.libraryName(guesses[0]))
         : (guesses.length === all.length ? 'all ' : 'these ') + (COUNTS[guesses.length] || guesses.length);
-      accept = '<div class="stxf-accept"><p>Worked out from Plex. Open one to change it.</p>' +
+      var also = besides(guesses);
+      accept = '<div class="stxf-accept"><p>Worked out from Plex. Open one to change it.' +
+        (also.length ? ' This also saves your unsaved changes to ' + F.esc(F.join(also)) + '.' : '') + '</p>' +
         '<button type="button" class="btn btn--primary" data-accept>Use ' + what + '</button></div>';
     }
     var away = !F.plex.plex_available && all.length
@@ -198,7 +214,8 @@
     var found = lost ? '<span class="stxf-bad">' + F.esc(lost.local_prefix) + ' can’t be found</span>'
       : F.esc(data.mappings.length ? 'Found in ' + data.mappings[0].local_prefix : 'Found where the download client puts them');
     var rows = (data.turned_down ? row(to('turned'), tile('grey', 'i-link-slash'), 'Turned down lately', 'Copies mediaman didn’t take, and why', chev()) : '') +
-      row(to('paths'), tile('grey', 'i-download'), 'Finished downloads', found, chev(), true) +
+      // Only a path is cut short: the other two are sentences, read whole.
+      row(to('paths'), tile('grey', 'i-download'), 'Finished downloads', found, chev(), !lost && data.mappings.length > 0) +
       '<button type="button" class="yo-row stxf-row" aria-expanded="' + view.names + '" data-names>' + tile('grey', 'i-pencil') +
       '<span class="yo-row__label">How files are named</span>' + chev('i-chevron-down') + '</button>' +
       F.foldHtml('<div class="stxf-names">' + tree('i-tv', 'Harbour Lights', 'Season 2', 'Harbour Lights - S02E05 - The Ferry WEBDL-1080p.mkv') +

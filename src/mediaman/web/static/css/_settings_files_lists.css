@@ -32,6 +32,13 @@
 .setg-pg .tv-empty.stxl-done { display: grid; justify-items: center; gap: 2px; padding-block: 40px; }
 .stxl-done > .ico { margin-bottom: 10px; font-size: 32px; color: var(--success); }
 
+/* files of another show */
+.setg-pg .stxf-foot.stxl-files__sub { margin: 0 0 10px; }
+.setg-pg .setg-card.stxl-files { padding: 0 16px; }
+.stxl-file:first-child { border-top: 0; }
+.stxl-file__acts { display: flex; justify-content: flex-end; gap: 8px; }
+.stxl-file__acts .btn { min-width: 92px; }
+
 /* turned down: hundreds of rows, laid out as they come into view */
 .setg-pg .stxl-day { margin-top: 4px; }
 .setg-pg .stxl-group + .stxl-day { margin-top: 22px; }
@@ -61,6 +68,7 @@
 @media (max-width: 699.98px), (pointer: coarse) {
   .setg-pg .stxl-show .aio-seg.stx-seg { height: 46px; }
   .setg-pg .stxl-own .inp, .setg-pg .stxl-mapf .inp { min-height: 44px; font-size: 16px; }
+  .setg-pg .stxl-file__acts .btn { min-height: 44px; }
 }
 @media (max-width: 699.98px) {
   .stxl-ep { grid-template-columns: minmax(0, 1fr); row-gap: 8px; padding: 12px 0; }

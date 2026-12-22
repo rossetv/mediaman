@@ -14,7 +14,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from mediaman.domain.engine import config_store
-from mediaman.domain.engine.library import store, wanted
+from mediaman.domain.engine.library import namesakes, store, wanted
 from mediaman.domain.engine.live.config import media_roots
 from mediaman.domain.engine.release import quality as q
 from mediaman.domain.engine.search import turned_down
@@ -142,6 +142,15 @@ def _look(conn: sqlite3.Connection, keys: Iterable[str]) -> dict[str, Any]:
     return _disk_reads.read_all(dict.fromkeys(keys), lambda key: _read_folder(key, delete_roots))
 
 
+def typed_folder(conn: sqlite3.Connection, path: str) -> bool | None:
+    """Whether a save would find a folder at a typed *path*; None when its disk does not answer."""
+    if not path.startswith("/") or ".." in path.split("/") or any(ord(c) < 32 for c in path):
+        return False
+    path = os.path.normpath(path)
+    facts = _look(conn, [path])[path]
+    return None if facts is None else bool(facts["exists"])
+
+
 def is_folder(conn: sqlite3.Connection, path: str) -> bool:
     """Whether *path* is a folder here; no for one whose disk does not answer."""
     facts = _look(conn, [path])[path]
@@ -232,6 +241,7 @@ def _profiles(conn: sqlite3.Connection, settings: list[dict[str, Any]]) -> list[
         libraries = [s["plex_library_id"] for s in settings if s["profile_id"] == profile["id"]]
         titles = used_by.get(profile["id"], [])
         own = len(libraries) == 1 and not titles and not profile["for_titles"]
+        del profile["page_made"]  # the save's own business
         out.append(
             {
                 **profile,
@@ -270,16 +280,35 @@ def _stock(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
 
+# The episodes ``store.episodes_for_review`` lists.
+_IN_DOUBT = "numbering_review = 1 AND (file_id IS NOT NULL OR monitored = 1)"
+
+
+def episodes_to_check(conn: sqlite3.Connection) -> int:
+    """How many episodes wait for a person to settle their number."""
+    # rationale: the condition is a constant of this module.
+    query = f"SELECT COUNT(*) FROM engine_episodes WHERE {_IN_DOUBT}"  # nosec B608
+    return int(conn.execute(query).fetchone()[0])
+
+
 def _doubts(conn: sqlite3.Connection) -> dict[str, Any]:
+    # rationale: as above.
     rows = conn.execute(
-        "SELECT s.title, COUNT(*) FROM engine_episodes e JOIN engine_series s"
-        " ON s.id = e.series_id WHERE e.numbering_review = 1"
-        " AND (e.file_id IS NOT NULL OR e.monitored = 1) GROUP BY s.id ORDER BY s.id"
+        "SELECT s.title, d.episodes FROM (SELECT series_id, COUNT(*) AS episodes"  # nosec B608
+        f" FROM engine_episodes WHERE {_IN_DOUBT} GROUP BY series_id) d"
+        " JOIN engine_series s ON s.id = d.series_id ORDER BY s.id"
     ).fetchall()
+    # by file: one of several episodes has a row for each
+    files = {
+        f["file_id"]: f["other_show_state"] in namesakes.IN_DOUBT
+        for f in namesakes.files_of_others(conn)
+    }
     return {
         "episodes": sum(r[1] for r in rows),
         "shows": [r[0] for r in rows[:3]],
         "show_count": len(rows),
+        "other_files": len(files),
+        "files_to_check": sum(files.values()),
     }
 
 
@@ -339,7 +368,7 @@ def read(conn: sqlite3.Connection) -> dict[str, Any]:
         ],
         "client": next(({"id": c["id"], "name": c["name"]} for c in clients if c["enabled"]), None),
         "doubts": _doubts(conn),
-        "turned_down": len(turned_down.recent(conn, now_utc())),
+        "turned_down": turned_down.count(conn, now_utc()),
     }
 
 
@@ -369,7 +398,8 @@ def _free_name(conn: sqlite3.Connection, wanted_name: str) -> str:
 
 def _copy(profile: Mapping[str, Any]) -> dict[str, Any]:
     """The rules of *profile*, without its name."""
-    return {k: v for k, v in profile.items() if k not in ("id", "name", "kind", "for_titles")}
+    own = ("id", "name", "kind", "for_titles", "page_made")
+    return {k: v for k, v in profile.items() if k not in own}
 
 
 class _Save:
@@ -419,19 +449,24 @@ class _Save:
             self.update(default, fields, key)
             return default
         base = _NEW_RULES if default is None else _copy(self.rules_before[default])
-        return self.add(kind, {**base, **fields}, library_id, key)
+        return self.add(kind, base, fields, library_id, key)
 
     def add(
         self,
         kind: q.Kind,
-        fields: dict[str, Any],
+        base: Mapping[str, Any],
+        changes: dict[str, Any],
         library_id: str | None,
         key: str | None,
     ) -> int:
+        """New rules: *base* with *changes* laid over it."""
+        fields = {**base, **changes}
         name = fields.pop("name", None)
         if name is None and library_id is not None:
             library_kind = self._kind_of(library_id) or kind
             name = _free_name(self.conn, self.names.get(library_id) or _UNNAMED[library_kind])
+            # A copy nobody named or changed is the page's to delete once it is left.
+            fields["page_made"] = all(base.get(k) == v for k, v in changes.items())
         if name is None:
             raise Refused("invalid_profile", "Give the rules a name.", profile=key)
         try:
@@ -476,8 +511,8 @@ class _Save:
         if library_id is None:
             if kind is None:
                 raise Refused("invalid_profile", "Say whether these are for films.", profile=key)
-            fields = {**_NEW_RULES, **fields, "for_titles": True}
-            self.made[key] = self.add(kind, fields, None, key)
+            fields = {**fields, "for_titles": True}
+            self.made[key] = self.add(kind, _NEW_RULES, fields, None, key)
             return
         library_kind = self._kind_of(library_id)
         kind = kind or (None if library_kind is None else _titles_kind(library_kind))
@@ -487,7 +522,7 @@ class _Save:
         if current is None:
             self.made[key] = self.first_rules(library_id, kind, fields, key)
         else:
-            self.made[key] = self.add(kind, {**_copy(current), **fields}, library_id, key)
+            self.made[key] = self.add(kind, _copy(current), fields, library_id, key)
         self.own[library_id] = key
 
     def library(self, entry: dict[str, Any], root_id: int | None) -> None:
@@ -542,6 +577,14 @@ class _Save:
             or ("anime" if kind == "anime" else "standard"),
             monitor_new=entry.get("monitor_new") or current.get("monitor_new", "all"),
         )
+
+    def delete_left_rules(self) -> None:
+        """Delete the rules libraries moved off that the page made for one and nobody has named
+        or changed since, unless a library or a title still uses them."""
+        for left in {s["profile_id"] for s in self.before.values()} - {None}:
+            profile = config_store.get_profile(self.conn, left)
+            if profile and profile["page_made"] and not config_store.profile_used(self.conn, left):
+                config_store.delete_profile(self.conn, left)
 
     def _root(self, entry: dict[str, Any]) -> int | None:
         """The root folder the entry names; the library's own when it names none."""
@@ -600,11 +643,14 @@ def save(
         path = entry.get("new_folder")
         if path is None:
             continue
-        if (
-            not path.startswith("/")
-            or any(ord(c) < 32 for c in path)
-            or not is_folder(conn, os.path.normpath(path))
-        ):
+        # The words add_root_folder refuses it with; normpath below would resolve it first.
+        if ".." in path.split("/"):
+            raise Refused(
+                "invalid_root",
+                f"root folder must be an absolute path: {path!r}",
+                library=entry["plex_library_id"],
+            )
+        if not typed_folder(conn, path):
             raise Refused(
                 "not_a_folder",
                 "mediaman can’t find that folder.",
@@ -624,6 +670,7 @@ def save(
                 if new:
                     added.append(os.path.normpath(entry["new_folder"]))
             run.library(entry, root_id)
+        run.delete_left_rules()
     return added
 
 
@@ -671,6 +718,7 @@ def let_go(conn: sqlite3.Connection, profile_id: int, names: Mapping[str, str]) 
                 name=_free_name(conn, names.get(s["plex_library_id"]) or _UNNAMED[s["kind"]]),
                 kind=kind,
                 rank=_ranks(kind),
+                page_made=True,
                 **_NEW_RULES,
             )
             conn.execute(

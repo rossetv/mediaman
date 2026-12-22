@@ -83,6 +83,33 @@ def test_a_fresh_read_keeps_the_unsaved_change_and_takes_what_else_changed() -> 
     assert _run("readAgain") == {"min": "DVD", "max": "Bluray-1080p", "unsaved": True}
 
 
+def test_a_save_puts_back_nothing_that_someone_else_changed_in_a_library() -> None:
+    got = _run("changedElsewhere")
+
+    assert got["shown"] == [9, 7, "future"]
+    assert got["sent"] == {
+        "profiles": [],
+        "libraries": [{"plex_library_id": "1", "monitor_new": "future"}],
+    }
+
+
+def test_a_save_of_what_someone_else_removed_reads_again_and_keeps_the_rest() -> None:
+    got = _run("goneMeanwhile")
+
+    assert got["bar"][0] == "Not saved" and "meanwhile" in got["bar"][1]
+    assert got["sent"] == {
+        "profiles": [],
+        "libraries": [{"plex_library_id": "2", "monitor_new": "future"}],
+    }
+
+
+def test_the_bar_goes_when_all_that_was_changed_is_gone_and_the_page_says_why() -> None:
+    got = _run("goneWithAllThatWasChanged")
+
+    assert (got["up"], got["unsaved"]) == (False, False)
+    assert len(got["said"]) == 1 and "meanwhile" in got["said"][0]
+
+
 def test_what_is_sent_late_goes_when_its_toast_does_or_the_page_does_and_never_after_undo() -> None:
     got = _run("late")
 

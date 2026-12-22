@@ -17,23 +17,30 @@
 
   var view = null;
   var removing = new Set(); // taken off the page, and not yet gone from the server
-  var confirmedUntil = 0;
 
   function wordsOf(err) {
     return err && err.status && err.status < 500 ? MM.api.messageOf(err, NO_ANSWER) : NO_ANSWER;
   }
 
-  /* Resolves true once the password was given lately enough, false where the person backed out. */
+  /* Resolves true once the server will take the change, false where the person backed out. It is
+     asked each time: it may stop taking a password before the time it gave for it is up. */
   function confirmed() {
-    if (Date.now() < confirmedUntil) return Promise.resolve(true);
+    return MM.api.get('/api/account/plex').then(function (account) {
+      return account.password_good_for * 1000 > SPARE_MS || askPassword();
+    }, function (err) {
+      window.UIFeedback.error(wordsOf(err));
+      return false;
+    });
+  }
+
+  function askPassword() {
     return new Promise(function (resolve) {
       MM.reauth.openModal({
         title: 'Confirm it’s you',
         descText: ASK,
         confirmLabel: 'Confirm',
         onSubmit: function (password) {
-          return MM.api.post('/api/auth/reauth', { password: password }).then(function (got) {
-            confirmedUntil = Date.now() + got.expires_in_seconds * 1000 - SPARE_MS;
+          return MM.reauth.submit(password).then(function () {
             resolve(true);
             return { ok: true };
           }, function (err) {
@@ -95,6 +102,15 @@
         restore(mapping);
         window.UIFeedback.error(wordsOf(err));
       });
+    });
+  }
+
+  function checkAgain(id) {
+    var before = F.data;
+    F.reload().then(function () {
+      var mapping = F.data.mappings.filter(function (m) { return m.id === id; })[0];
+      if (mapping) F.checked(F.data !== before, mapping.local_prefix, mapping.exists);
+      list();
     });
   }
 
@@ -179,7 +195,7 @@
         else if (again && again.getAttribute('aria-disabled') !== 'true') {
           again.setAttribute('aria-disabled', 'true');
           again.textContent = 'Checking…';
-          F.reload().then(function () { list(); });
+          checkAgain(Number(again.closest('.stxl-map').querySelector('[data-x]').getAttribute('data-x')));
         }
       });
       list();

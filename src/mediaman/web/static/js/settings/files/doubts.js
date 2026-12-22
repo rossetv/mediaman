@@ -1,5 +1,6 @@
 /**
- * settings/files/doubts.js — Episodes to check: the numbers in doubt, answered a show at a time.
+ * settings/files/doubts.js — Episodes to check: the numbers in doubt, answered a show at a time,
+ * and the files that are another show's of the same name, or may be.
  *
  * An answer is checked with the server first and then sent late (F.later), so that Undo takes it
  * back by never sending it. A show's rows are built as they come into view: a library can have
@@ -39,6 +40,9 @@
   var NUMBERED = [WHY[0][1], WHY[7][1]];
 
   var list = null; // as the server gave it
+  var others = []; // files of another show, as the server gave them
+  var filesShown = PAGE;
+  var settling = new Map(); // whether each file being saved is to be replaced, by its id
   var failed = false;
   var taken = new Set(); // answered, so not asked again
   var sent = []; // answered and heard back: a read begun from now on no longer holds them
@@ -66,7 +70,12 @@
 
   function nameOf(x) { return x.title || 'Episode ' + x.episode_number; }
 
+  /* Another episode has its number, and the guide offers no other to go by. */
+  function held(x) { return !!x.taken_by && !offered(x); }
+
+  /* Why the number is in doubt, as markup. */
   function whyOf(x) {
+    if (held(x)) return '“' + F.esc(x.taken_by) + '” has the same number.';
     var reason = x.reason || '';
     for (var i = 0; i < WHY.length; i++) {
       if (WHY[i][0].test(reason)) return WHY[i][1];
@@ -92,13 +101,18 @@
 
   function total(of) { return of.reduce(function (n, show) { return n + show.eps.length; }, 0); }
 
+  /* How many files these rows are of: a file of several episodes has a row for each. */
+  function count(rows) { return new Set(rows.map(function (x) { return x.file_id; })).size; }
+
   /* The count on the home view and in the section list is of what is left here. */
   function recount() {
     var left = shows();
     F.data.doubts = {
       episodes: total(left),
       shows: left.slice(0, 3).map(function (show) { return show.title; }),
-      show_count: left.length
+      show_count: left.length,
+      other_files: count(others),
+      files_to_check: count(others.filter(function (x) { return x.asks; }))
     };
     F.nav();
   }
@@ -108,6 +122,12 @@
   function chosen(x) {
     var pick = choice.get(x.episode_id) || 'keep';
     return pick === 'src' && !offered(x) ? 'keep' : pick;
+  }
+
+  /* The choice all of a show's episodes are held to, or '' where they differ. */
+  function chosenForAll(show) {
+    var first = chosen(show.eps[0]);
+    return show.eps.every(function (x) { return chosen(x) === first; }) ? first : '';
   }
 
   function placeOf(x) {
@@ -171,12 +191,12 @@
       back(ids);
     }).then(function (got) {
       if (!got) return;
-      var refused = got.left.map(function (left) { return left.episode_id; });
-      sent = sent.concat(ids.filter(function (id) { return refused.indexOf(id) === -1; }));
-      if (!refused.length) return;
+      sent = sent.concat(ids);
+      if (!got.left.length) return;
       got.left.forEach(function (left) { errors.set(left.episode_id, taking(left)); });
-      back(refused);
       window.UIFeedback.error(title[got.left[0].series_id] + ': ' + taking(got.left[0]));
+      // A show a move clashed in was not changed at all: only the server knows what is settled.
+      read();
     }, function (err) {
       var words = wordsOf(err);
       payload.forEach(function (show) { errors.set('show-' + show.series_id, words); });
@@ -246,7 +266,9 @@
   function aboutShow(show, bulk) {
     var eps = show.eps;
     var why = whyOf(eps[0]);
-    if (eps.some(function (x) { return whyOf(x) !== why; })) why = 'The numbers are in doubt for different reasons.';
+    if (eps.some(function (x) { return whyOf(x) !== why; })) {
+      why = eps.every(held) ? 'Other episodes have the same numbers.' : 'The numbers are in doubt for different reasons.';
+    }
     var by = eps.every(offered) && eps.every(function (x) {
       return x.source_season === x.season_number && x.source_episode - x.episode_number === eps[0].source_episode - eps[0].episode_number;
     }) ? eps[0].source_episode - eps[0].episode_number : 0;
@@ -289,7 +311,7 @@
       '</b><small>' + (many ? F.plural(n, 'episode') : about) + '</small></span>' +
       (many ? F.ico('i-chevron-down') + '</button>' : '</div>');
     var all = bulk ? '<div class="stxl-ep stxl-ep--all"><span class="stxl-ep__n">All ' + n + '</span>' +
-      F.seg('all', [['keep', 'Keep yours'], ['src', 'Use the guide’s']], 'keep', 'All ' + n + ' episodes') + '</div>' : '';
+      F.seg('all', [['keep', 'Keep yours'], ['src', 'Use the guide’s']], chosenForAll(show), 'All ' + n + ' episodes') + '</div>' : '';
     return '<div class="setg-card stxl-show" data-show="' + show.id + '">' + hd + F.foldHtml(
       (many ? '<p class="stxl-facts">' + about + '</p>' : '') + all +
       F.foldHtml('<ul class="stxl-eps"></ul>', !bulk || unfolded.has(show.id), 'data-each') +
@@ -312,9 +334,7 @@
     function shut() { return each.classList.contains('is-shut'); }
 
     function together() {
-      if (!all) return;
-      var first = chosen(show.eps[0]);
-      F.setSeg(all, show.eps.every(function (x) { return chosen(x) === first; }) ? first : '');
+      if (all) F.setSeg(all, chosenForAll(show));
     }
 
     function fill() {
@@ -453,6 +473,70 @@
     };
   }
 
+  /* ── Files of another show ── */
+
+  function fileButton(x, replace, name) {
+    var busy = settling.get(x.file_id) === replace;
+    return '<button type="button" class="btn btn--' + (replace ? 'secondary' : 'ghost') + '" data-settle="' + (replace ? 'replace' : 'keep') +
+      '" aria-label="' + F.esc(replace ? 'Replace the file of ' + name + ' once the right one is in' : 'Keep the file of ' + name) + '"' +
+      (settling.has(x.file_id) ? ' aria-disabled="true"' : '') + '>' +
+      (busy ? '<span class="btn-spinner"></span>Saving…' : replace ? 'Replace' : 'Keep') + '</button>';
+  }
+
+  function fileName(x) { return x.series_title + ' ' + code(x.season_number, x.episode_number); }
+
+  function fileHtml(x) {
+    var name = fileName(x);
+    var err = errors.get('file-' + x.file_id);
+    return '<li class="stxl-ep stxl-file" data-file="' + x.file_id + '"><div class="stxl-ep__t"><span class="stxl-ep__n">' +
+      F.esc(name + (x.title ? ' · ' + x.title : '')) + '</span><small class="stxl-ep__why">' + F.esc(x.reason) + '</small></div>' +
+      '<div class="stxl-file__acts">' + fileButton(x, false, name) + (x.asks ? fileButton(x, true, name) : '') + '</div>' +
+      (err ? '<p class="stxl-err" role="alert">' + F.esc(err) + '</p>' : '') + '</li>';
+  }
+
+  function paintFiles() {
+    var box = view && view.body.querySelector('[data-others]');
+    if (!box) return;
+    var held = box.contains(document.activeElement);
+    var rest = others.length - filesShown;
+    box.innerHTML = others.length ? '<h3 class="yo-group__head">Files of another show</h3>' +
+      '<p class="stxf-foot stxl-files__sub">Two shows share a name, and these files are the other one’s, or may be. Each stays until the right one is in.</p>' +
+      '<div class="setg-card stxl-files"><ul class="stxl-eps">' + others.slice(0, filesShown).map(fileHtml).join('') + '</ul>' +
+      (rest > 0 ? '<div class="stxl-ft"><button type="button" class="btn btn--ghost" data-morefiles>Show ' + Math.min(PAGE, rest) + ' more</button></div>' : '') +
+      '</div>' : '';
+    var to = held && box.querySelector('button');
+    if (to) to.focus({ preventScroll: true });
+  }
+
+  /* The right copy takes the file's place once it is in, or the file stays and is not asked about. */
+  function settleFile(id, replace) {
+    var file = others.filter(function (x) { return x.file_id === id; })[0];
+    if (!file || settling.has(id)) return;
+    settling.set(id, replace);
+    errors.delete('file-' + id);
+    paintFiles();
+    MM.api.post('/api/engine/other-shows/' + id, { replace: replace }).catch(function (err) {
+      // Dealt with already is what was asked for.
+      if (err.error !== 'not_found') throw err;
+    }).then(function () {
+      settling.delete(id);
+      if (!replace) others = others.filter(function (x) { return x.file_id !== id; });
+      others.forEach(function (x) {
+        if (x.file_id !== id) return;
+        x.asks = false;
+        x.reason = 'The right one replaces it once it is in.';
+      });
+      recount();
+      window.UIFeedback.success(fileName(file) + (replace ? ' will be replaced once the right one is in.' : ' is kept.'));
+      if (others.length) paintFiles();
+      else paint();
+    }, function (err) {
+      settling.delete(id);
+      errors.set('file-' + id, wordsOf(err));
+      paintFiles();
+    });
+  }
+
   /* ── The view ── */
 
   function intro(left) {
@@ -525,11 +609,12 @@
     var left = shows();
     var keep = many && left.length
       ? '<div class="stxl-all"><button type="button" class="btn btn--ghost" data-all>Keep every number as it is</button></div>' : '';
-    v.body.innerHTML = '<div class="setg-block">' + F.head(v, intro(left)) + (left.length ? '' :
+    v.body.innerHTML = '<div class="setg-block">' + F.head(v, intro(left)) + (left.length || others.length ? '' :
       '<div class="setg-card"><div class="tv-empty stxl-done">' + F.ico('i-circle-check') +
-      '<b>All settled</b>mediaman carries on with these shows.</div></div>') + '<div data-shows></div>' + keep + '</div>';
+      '<b>All settled</b>mediaman carries on with these shows.</div></div>') + '<div data-shows></div>' + keep + '<div data-others></div></div>';
     var into = v.body.querySelector('[data-shows]');
     left.forEach(function (show) { into.appendChild(card(show)); });
+    paintFiles();
     v.el.scrollTop = at;
   }
 
@@ -541,6 +626,7 @@
       had.forEach(function (id) { taken.delete(id); });
       sent = sent.filter(function (id) { return had.indexOf(id) === -1; });
       list = got.episodes;
+      others = got.others || [];
       many = total(shows()) > MANY;
       recount();
       paint();
@@ -555,10 +641,16 @@
     draw: function (v) {
       view = v;
       list = null;
+      filesShown = PAGE;
       v.body.addEventListener('click', function (e) {
         var keep = e.target.closest('[data-all]');
+        var one = e.target.closest('[data-settle]');
         if (keep && keep.getAttribute('aria-disabled') !== 'true') keepAll(keep);
-        else if (e.target.closest('[data-again]')) read();
+        else if (one) settleFile(Number(one.closest('[data-file]').getAttribute('data-file')), one.getAttribute('data-settle') === 'replace');
+        else if (e.target.closest('[data-morefiles]')) {
+          filesShown += PAGE;
+          paintFiles();
+        } else if (e.target.closest('[data-again]')) read();
       });
       read();
     },

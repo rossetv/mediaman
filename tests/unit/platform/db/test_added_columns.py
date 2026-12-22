@@ -617,6 +617,27 @@ def test_an_older_database_gains_the_indexers_expiry_date_and_keeps_its_indexers
     conn.close()
 
 
+def test_only_a_press_of_an_older_database_reads_as_asked_for(tmp_path):
+    path = str(tmp_path / "old.db")
+    conn = init_db(path)
+    conn.execute("ALTER TABLE engine_grabs DROP COLUMN asked")
+    # A press was the only download at priority 100.
+    conn.executemany(
+        "INSERT INTO engine_grabs (tracking_id, kind, title_id, release_title, origin, priority,"
+        " state_since, created_at, updated_at)"
+        " VALUES (?, 'movie', 1, 'Example', 'upgrade', ?, '2026', '2026', '2026')",
+        [("pressed", 100), ("swept", -50)],
+    )
+    conn.commit()
+    conn.close()
+
+    conn = init_db(path)
+
+    rows = conn.execute("SELECT asked FROM engine_grabs ORDER BY id").fetchall()
+    assert [r[0] for r in rows] == [1, 0]
+    conn.close()
+
+
 def test_an_older_database_gains_the_mark_of_rules_made_for_titles_and_keeps_its_rules(tmp_path):
     path = str(tmp_path / "old.db")
     conn = init_db(path)
@@ -636,22 +657,15 @@ def test_an_older_database_gains_the_mark_of_rules_made_for_titles_and_keeps_its
     conn.close()
 
 
-def test_only_a_press_of_an_older_database_reads_as_asked_for(tmp_path):
+def test_rules_of_an_older_database_are_not_taken_for_ones_the_page_made(tmp_path):
     path = str(tmp_path / "old.db")
     conn = init_db(path)
-    conn.execute("ALTER TABLE engine_grabs DROP COLUMN asked")
-    # A press was the only download at priority 100.
-    conn.executemany(
-        "INSERT INTO engine_grabs (tracking_id, kind, title_id, release_title, origin, priority,"
-        " state_since, created_at, updated_at)"
-        " VALUES (?, 'movie', 1, 'Example', 'upgrade', ?, '2026', '2026', '2026')",
-        [("pressed", 100), ("swept", -50)],
-    )
+    conn.execute("ALTER TABLE engine_quality_profiles DROP COLUMN page_made")
     conn.commit()
     conn.close()
 
     conn = init_db(path)
 
-    rows = conn.execute("SELECT asked FROM engine_grabs ORDER BY id").fetchall()
-    assert [r[0] for r in rows] == [1, 0]
+    marks = conn.execute("SELECT page_made FROM engine_quality_profiles").fetchall()
+    assert [m[0] for m in marks] == [0, 0]
     conn.close()

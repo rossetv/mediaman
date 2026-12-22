@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -125,32 +125,8 @@ def _place(candidate: Candidate, ctx: TitleContext) -> tuple[int, int]:
 
 def recent(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]]:
     """What is still turned down by the rules of now, newest first."""
-    rows = conn.execute(
-        "SELECT * FROM turned_down WHERE at >= ? ORDER BY at DESC, rowid DESC",
-        ((now - KEPT_FOR).isoformat(),),
-    ).fetchall()
-    titles: dict[tuple[str, int], tuple[sqlite3.Row, QualityProfile] | None] = {}
     items = []
-    for row in rows:
-        key = row["kind"], row["title_id"]
-        if key not in titles:
-            titles[key] = _title(conn, *key)
-        found = titles[key]
-        if found is None:
-            continue
-        title, profile = found
-        release: dict[str, Any] = {
-            "name": row["release_title"],
-            "quality": quality_named(row["quality"]),
-            "languages": json.loads(row["languages"]),
-            "dolby_vision": bool(row["dolby_vision"]),
-            "original_language": title["original_language"],
-            "size_mb": row["size_bytes"] / _MB if row["size_bytes"] else None,
-            "runtime_minutes": row["minutes"],
-        }
-        refused = profile.refusal(**release)
-        if refused is None or refused[0] == _NO_SETTING:
-            continue
+    for row, title, profile, release, rule in _still_refused(conn, now):
         own = title["profile_id"]
         items.append(
             {
@@ -165,39 +141,73 @@ def recent(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]]:
                 "release": row["release_title"],
                 "library": None if own is not None else title["plex_library_id"],
                 "profile_id": own,
-                "rule": refused[0],
-                "word": _word(profile, release) if refused[0] == "terms" else None,
+                "rule": rule,
+                "word": _word(profile, release) if rule == "terms" else None,
             }
         )
     return items
 
 
-def _title(
-    conn: sqlite3.Connection, kind: str, title_id: int
-) -> tuple[sqlite3.Row, QualityProfile] | None:
-    """A title and the rules it is judged by now; None when it is gone or has none."""
-    table = "engine_movies" if kind == "movie" else "engine_series"
-    # rationale: the table name is one of the two literals above.
-    title = conn.execute(f"SELECT * FROM {table} WHERE id = ?", (title_id,)).fetchone()
-    if title is None:
-        return None
-    library = None
-    if title["plex_library_id"] is not None:
-        library = config_store.get_library_settings(conn, title["plex_library_id"])
+def count(conn: sqlite3.Connection, now: datetime) -> int:
+    """How many ``recent`` lists, without working out what it says of each."""
+    return sum(1 for _ in _still_refused(conn, now))
 
-    def profile(profile_id: int | None) -> dict[str, Any] | None:
-        return None if profile_id is None else config_store.get_profile(conn, profile_id)
 
-    try:
-        profiles = base_and_merged(
-            profile(library["profile_id"] if library else None),
-            profile(title["profile_id"]),
-            title["profile_overrides"],
-        )
-    except ValueError as exc:
-        logger.warning("the rules of %s %s cannot be read: %s", kind, title_id, exc)
-        return None
-    return None if profiles is None else (title, profiles[1])
+def _still_refused(
+    conn: sqlite3.Connection, now: datetime
+) -> Iterator[tuple[sqlite3.Row, sqlite3.Row, QualityProfile, dict[str, Any], str]]:
+    """Each kept release the rules of now still refuse: its row, title, rules, itself as
+    ``refusal`` takes it and the rule that refuses it."""
+    rows = conn.execute(
+        "SELECT * FROM turned_down WHERE at >= ? ORDER BY at DESC, rowid DESC",
+        ((now - KEPT_FOR).isoformat(),),
+    ).fetchall()
+    titles = _titles(conn) if rows else {}
+    for row in rows:
+        found = titles.get((row["kind"], row["title_id"]))
+        if found is None:
+            continue
+        title, profile = found
+        release: dict[str, Any] = {
+            "name": row["release_title"],
+            "quality": quality_named(row["quality"]),
+            "languages": json.loads(row["languages"]),
+            "dolby_vision": bool(row["dolby_vision"]),
+            "original_language": title["original_language"],
+            "size_mb": row["size_bytes"] / _MB if row["size_bytes"] else None,
+            "runtime_minutes": row["minutes"],
+        }
+        refused = profile.refusal(**release)
+        if refused is not None and refused[0] != _NO_SETTING:
+            yield row, title, profile, release, refused[0]
+
+
+def _titles(conn: sqlite3.Connection) -> dict[tuple[str, int], tuple[sqlite3.Row, QualityProfile]]:
+    """Each title with something kept and the rules it is judged by now, read all at once;
+    one with no rules, or rules that cannot be read, is left out."""
+    libraries = {s["plex_library_id"]: s for s in config_store.list_library_settings(conn)}
+    profiles = {p["id"]: p for p in config_store.list_profiles(conn)}
+    found = {}
+    for kind, table in (("tv", "engine_series"), ("movie", "engine_movies")):
+        # rationale: the table name is one of the two literals above.
+        for title in conn.execute(
+            f"SELECT * FROM {table} WHERE id IN"  # nosec B608
+            " (SELECT title_id FROM turned_down WHERE kind = ?)",
+            (kind,),
+        ):
+            library = libraries.get(title["plex_library_id"])
+            try:
+                judged = base_and_merged(
+                    profiles.get(library["profile_id"]) if library else None,
+                    profiles.get(title["profile_id"]),
+                    title["profile_overrides"],
+                )
+            except ValueError as exc:
+                logger.warning("the rules of %s %s cannot be read: %s", kind, title["id"], exc)
+                continue
+            if judged is not None:
+                found[kind, title["id"]] = (title, judged[1])
+    return found
 
 
 def _word(profile: QualityProfile, release: dict[str, Any]) -> str | None:

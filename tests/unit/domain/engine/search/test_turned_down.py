@@ -14,6 +14,7 @@ from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.search import turned_down
 from mediaman.domain.engine.search.context import load_context
+from tests.unit.domain.engine.search import test_rss, test_runner
 
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 ISO = NOW.isoformat()
@@ -51,8 +52,8 @@ def show(conn):
 
 @pytest.fixture
 def film(conn):
-    """A film with rules of its own, which refuse the word "hardsub"."""
-    profile = _profile(conn, "Example film", "movie", '["cam", "hardsub"]')
+    """A film with rules of its own, which refuse the word "x265"."""
+    profile = _profile(conn, "Example film", "movie", '["cam", "x265"]')
     movie = store.add_movie(
         conn, tmdb_id=902, title="Example Film", now=ISO, year=2014, profile_id=profile,
         runtime_minutes=100,
@@ -90,14 +91,14 @@ def test_a_release_the_rules_refuse_is_listed_with_the_rule_and_where_to_change_
 
 
 def test_a_film_with_rules_of_its_own_names_them_and_the_word_that_refused(conn, film):
-    name = "Example.Film.2014.1080p.BluRay.HardSub.x264-GRP"
+    name = "Example.Film.2014.1080p.BluRay.X265-GRP"
     _note(conn, film, name)
 
     [item] = turned_down.recent(conn, NOW)
 
     assert (item["season"], item["episode"], item["library"]) == (None, None, None)
     assert item["profile_id"] == store.get_movie(conn, film.title_id)["profile_id"]
-    assert (item["rule"], item["word"]) == ("terms", "hardsub")
+    assert (item["rule"], item["word"]) == ("terms", "x265")
 
 
 def test_a_whole_season_is_listed_under_the_season_alone(conn, show):
@@ -181,3 +182,24 @@ def test_a_title_no_longer_tracked_is_not_listed(conn, show):
     conn.commit()
 
     assert turned_down.recent(conn, NOW) == []
+
+
+def test_a_feed_post_the_rules_refuse_is_kept_and_the_rest_still_grabbed(conn, monkeypatch):
+    world = test_rss.World(conn, monkeypatch)
+    feed = test_rss._Indexer(test_rss._item(SD, 0), test_rss._item(test_rss.E02, 0))
+
+    assert world.loop(world.indexers(feed)).poll() == 1
+    assert [i["release"] for i in turned_down.recent(conn, test_rss.NOW)] == [SD]
+
+
+def test_what_a_search_finds_and_the_rules_refuse_is_kept(conn, monkeypatch):
+    world = test_runner.World(conn, monkeypatch)
+    runner = world.runner(world.slots(test_runner._Indexer(SD)), test_runner._Grabber())
+    try:
+        world.queue()
+
+        assert runner.run_next() == "none_taken"
+    finally:
+        runner.stop()
+
+    assert [i["release"] for i in turned_down.recent(conn, test_runner.NOW)] == [SD]

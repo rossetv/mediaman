@@ -1,7 +1,7 @@
 /**
  * settings/files/folders.js — the folder a library's new titles go to: the one in use with its
- * room and what is wrong with it, the others to choose from and a path typed by hand. A folder
- * chosen here is only added by the save, which is also when the server looks for it.
+ * room and what is wrong with it, the others to choose from and a path typed by hand. A typed
+ * folder is looked for before it is taken; the save adds it.
  *
  *   F.folderBlock(libraryId, open) → {el, sync(), refused(message)}
  */
@@ -31,6 +31,7 @@
   function typed(text, kind) {
     var path = text.trim().replace(/(.)\/+$/, '$1');
     if (path.charAt(0) !== '/') return { error: 'Type the whole path, starting with a slash.' };
+    if (/\/\.\.(\/|$)/.test(path)) return { error: 'Type the path without “..” in it.' };
     var roots = kept().map(function (r) { return { path: r.path, kind: r.kind, id: r.id }; }).concat(
       F.draft.libraries.filter(function (l) { return l.new_folder; }).map(function (l) {
         return { path: l.new_folder, kind: l.kind, id: null };
@@ -77,6 +78,14 @@
       ? F.effect.size(root.free_bytes) + ' free of ' + F.effect.size(root.total_bytes) : 'Full, ' + F.effect.size(root.total_bytes) + ' used');
   }
 
+  /* Says what a second look at a folder found; *read* is false where nothing answered. The
+     finished-download folders are checked the same way. */
+  F.checked = function (read, path, exists) {
+    if (!read) window.UIFeedback.error('mediaman didn’t answer. Try again.');
+    else if (exists) window.UIFeedback.success(path + ' is back');
+    else window.UIFeedback.error(exists === null ? 'The disk of ' + path + ' still didn’t answer' : path + ' still can’t be found');
+  };
+
   function folderRow(checked, attr, path, sub, bin) {
     return '<div class="stxf-fr"><button type="button" class="yo-pick-row" role="radio" aria-checked="' + checked + '" ' + attr + '>' +
       '<span class="yo-pick-row__text">' + F.esc(path) + (sub ? '<small>' + F.esc(sub) + '</small>' : '') + '</span>' +
@@ -119,9 +128,12 @@
       delete forgotten[rootId];
       redraw();
     }
+    function gone() { F.reload().then(function () { delete forgotten[rootId]; }); }
     F.later(root.path + ' forgotten. Its files are still there.', { method: 'DELETE', url: '/api/engine/roots/' + rootId }, back).then(function (answer) {
-      if (answer) F.reload().then(function () { delete forgotten[rootId]; });
+      if (answer) gone();
     }, function (err) {
+      // Forgotten by someone else meanwhile.
+      if (err && err.status === 404) { gone(); return; }
       back();
       window.UIFeedback.error(MM.api.messageOf(err, 'The folder couldn’t be forgotten.'));
     });
@@ -140,6 +152,8 @@
     var list = el.querySelector('.stxf-folders');
     var form = el.querySelector('form');
     var input = form.querySelector('input');
+    var addButton = form.querySelector('button');
+    var looking = false;
     var error = el.querySelector('.stxf-err');
     var drawn = {};
 
@@ -158,6 +172,8 @@
       error.textContent = message;
       error.hidden = !message;
       input.setAttribute('aria-invalid', String(!!message));
+      // On a short screen it can fall below the fold.
+      if (message) error.scrollIntoView({ block: 'nearest' });
     }
 
     function sync() {
@@ -212,13 +228,45 @@
       var next = all[(all.indexOf(document.activeElement) + by + all.length) % all.length];
       if (next) next.focus();
     });
+    function refuse(message) {
+      input.focus({ preventScroll: true });
+      say(message);
+    }
+
+    /* The server looks for a folder that is new to the page, so a wrong one is said here and not
+       at the save. */
+    function look(path) {
+      var text = input.value;
+      function done() {
+        looking = false;
+        addButton.disabled = false;
+        addButton.textContent = 'Add';
+      }
+      looking = true;
+      addButton.disabled = true;
+      addButton.innerHTML = '<span class="btn-spinner"></span>Add';
+      MM.api.get('/api/engine/folder?path=' + encodeURIComponent(path)).then(function (got) {
+        done();
+        // Left, or typed over, while it was looked for.
+        if (!el.isConnected || !F.library(id) || input.value !== text) return;
+        if (got.found) choose({ path: path });
+        else {
+          refuse(got.found === null ? 'That disk didn’t answer, so mediaman can’t look for the folder. Try again.'
+            : 'mediaman can’t find that folder. Check the path, and that it is there on the server.');
+        }
+      }, function () {
+        done();
+        refuse('mediaman didn’t answer. Try again.');
+      });
+    }
+
     form.addEventListener('submit', function (e) {
       e.preventDefault();
+      if (looking) return;
       var read = typed(input.value, F.libs.rulesKind(F.library(id).kind));
-      if (read.error) {
-        say(read.error);
-        input.focus();
-      } else choose(read);
+      if (read.error) refuse(read.error);
+      else if (read.root !== undefined) choose(read);
+      else look(read.path);
     });
     input.addEventListener('input', function () { say(''); });
     el.querySelector('[data-state]').addEventListener('click', function (e) {
@@ -226,9 +274,12 @@
       if (!again) return;
       again.disabled = true;
       again.innerHTML = '<span class="btn-spinner"></span>Checking…';
+      var before = F.data;
       F.reload().then(function () {
-        var at = F.libs.folder(F.library(id));
-        if (at && at.root && at.root.exists) window.UIFeedback.success(at.path + ' is back');
+        var entry = F.library(id);
+        if (!entry) return;
+        var at = F.libs.folder(entry);
+        if (at && at.root) F.checked(F.data !== before, at.path, at.root.exists);
         drawn.state = null;
         sync();
       });
@@ -240,7 +291,7 @@
       el: el,
       sync: sync,
       refused: function (message) {
-        set(true);
+        set(true, true); // whole at once, so that the message has its place
         say(message);
       }
     };
@@ -254,6 +305,6 @@
     return lost ? { message: 'Choose a folder for ' + F.libraryName(lost.plex_library_id) + ' first.', at: { library: String(lost.plex_library_id) } } : null;
   });
 
-  F.folders = { typed: typed };
+  F.folders = { typed: typed, forget: forget };
   F.folderBlock = folderBlock;
 })();
