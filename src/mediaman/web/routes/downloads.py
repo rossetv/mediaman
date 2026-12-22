@@ -236,7 +236,8 @@ def _page_payload(
     active = [*([data["hero"]] if data["hero"] else []), *data["queue"]]
     jobs.mark_other_copy(conn, active)
     replacing = jobs.other_copy_rows(conn, active)
-    every = [*active, *replacing, *data["upcoming"], *data["recent"]]
+    kept = jobs.kept_rows() if admin else []
+    every = [*active, *replacing, *kept, *data["upcoming"], *data["recent"]]
     _hold_posters(conn, secret_key, every)
     # The library's own view, as it was last read.
     held = catalog.download_view()
@@ -263,6 +264,8 @@ def _page_payload(
         "upcoming": [shown(item) for item in data["upcoming"]],
         "recent": [shown(item) for item in data["recent"]],
     }
+    if kept:
+        page["kept"] = [shown(item) for item in kept]
     # Films' years are asked for only when one is among them.
     films = any(kind_of(item) == "movie" for item in page["recent"])
     view = catalog.download_view() if films else None
@@ -441,6 +444,21 @@ def downloads_resume(
     return JSONResponse({"ok": True})
 
 
+@router.post("/api/downloads/{dl_id:path}/clear")
+@rate_limit(_ITEM_ACTION_LIMITER, key="actor")
+def downloads_clear(
+    request: Request,
+    dl_id: str = Path(..., description="dl_id of the finished row to clear"),
+    admin: str = Depends(get_current_admin),
+) -> JSONResponse:
+    """Clear the row of a try for another copy that is over. 404 when it is no longer listed."""
+    if not jobs.clear_other_copy(get_db(), dl_id):
+        words = "It\u2019s no longer listed."
+        return respond_failure(words, status=404, detail=words)
+    logger.info("downloads.cleared dl_id=%s by=%s", dl_id, admin)
+    return JSONResponse({"ok": True})
+
+
 @router.post("/api/downloads/{dl_id:path}/try-again")
 @rate_limit(_ITEM_ACTION_LIMITER, key="actor")
 def downloads_try_again(
@@ -464,4 +482,21 @@ def downloads_try_again(
         words = str(exc.detail)
         return respond_failure(words, status=exc.status_code, detail=words)
     logger.info("downloads.try_again ref=%s by=%s", ref, admin)
+    return JSONResponse({"ok": True})
+
+
+@router.post("/api/downloads/{dl_id:path}/remove")
+@rate_limit(_ITEM_ACTION_LIMITER, key="actor")
+def downloads_remove(
+    request: Request,
+    dl_id: str = Path(..., description="dl_id of the kept download to remove"),
+    admin: str = Depends(get_current_admin),
+) -> JSONResponse:
+    """Remove a failed download kept for a video nobody could place, with its folder, and
+    nothing else. 404 when it is no longer listed."""
+    try:
+        jobs.remove_kept(dl_id)
+    except jobs.JobError as exc:
+        return respond_failure(exc.message, status=_STATUS[exc.code], detail=exc.message)
+    logger.info("downloads.kept_removed dl_id=%s by=%s", dl_id, admin)
     return JSONResponse({"ok": True})

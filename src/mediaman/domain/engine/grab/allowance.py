@@ -14,8 +14,6 @@ from datetime import datetime, timedelta
 
 from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES
 from mediaman.domain.engine.decide.types import Unit
-from mediaman.domain.engine.live.reads import landing_by_disk
-from mediaman.domain.engine.search.space import free_bytes_for
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.disks import library_disks
 from mediaman.domain.eviction.incoming import _by_path
@@ -101,6 +99,10 @@ def _spare_space(conn: sqlite3.Connection) -> Callable[[Unit], int | None]:
     the downloads under way to it and what must stay free there (what eviction keeps, so that
     an upgrade never has a title evicted for it); None when that cannot be read. Each disk is
     read once, however many units are asked about."""
+    # Imported here: what these read through leads back to the search queue, which imports this.
+    from mediaman.domain.engine.live.reads import landing_by_disk
+    from mediaman.domain.engine.search.space import free_bytes_for
+
     cfg = read_eviction_config(conn)
     evicts = cfg.mode == "on"
     keep = cfg.keep_free_gb * GB if evicts else MIN_FREE_AFTER_BYTES

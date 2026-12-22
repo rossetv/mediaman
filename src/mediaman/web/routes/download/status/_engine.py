@@ -18,15 +18,16 @@ from mediaman.domain.engine.api import (
 )
 from mediaman.domain.library import catalog
 from mediaman.shared.format import format_bytes, minutes_left, time_left
+from mediaman.shared.title_states import most_telling
 
-# What the poll calls each status, best first: what is still coming in says more than what is stuck.
-_STATES = (
-    (QueueStatus.DOWNLOADING, "downloading"),
-    (QueueStatus.IMPORTING, "almost_ready"),
-    (QueueStatus.QUEUED, "queued"),
-    (QueueStatus.PAUSED, "paused"),
-    (QueueStatus.NEEDS_ATTENTION, "needs_attention"),
-)
+# What the poll calls each status.
+_STATES = {
+    QueueStatus.DOWNLOADING: "downloading",
+    QueueStatus.IMPORTING: "almost_ready",
+    QueueStatus.QUEUED: "queued",
+    QueueStatus.PAUSED: "paused",
+    QueueStatus.NEEDS_ATTENTION: "needs_attention",
+}
 
 
 def engine_status(
@@ -49,7 +50,10 @@ def engine_status(
     dl_id = f"{'radarr' if key.kind == 'movie' else 'sonarr'}:{name}" if name else ""
     if items:
         status = _downloading(dl_id, name, media_type, items)
-        Space(conn, engine).mark(status, key, [item.ref for item in items])
+        moving = status["state"] in ("downloading", "almost_ready")
+        # One held for room beside one that moves is not how the title stands.
+        if not (moving and any(item.attention == NO_ROOM for item in items)):
+            Space(conn, engine).mark(status, key, [item.ref for item in items])
         return status
     found = engine.states([key]).get(key)
     note = None if found is None else catalog.ready_note(found, season_number)
@@ -88,8 +92,7 @@ def _is_stopped(found: TitleState | None, season_number: int | None) -> bool:
 
 
 def _downloading(dl_id: str, name: str, media_type: str, items: list[QueueItem]) -> DownloadItem:
-    statuses = {item.status for item in items}
-    state = next(word for status, word in _STATES if status in statuses)
+    state = most_telling(_STATES[item.status] for item in items)
     size = sum(item.size_bytes for item in items)
     left = sum(min(max(item.remaining_bytes, 0), item.size_bytes) for item in items)
     seconds = [s for item in items if (s := item.seconds_left) is not None]

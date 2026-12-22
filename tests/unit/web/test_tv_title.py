@@ -1108,3 +1108,24 @@ def test_a_season_back_before_its_place_is_restored_resumes_its_episode_where_it
 def test_down_from_a_lone_button_lands_on_the_first_face_of_the_cast(evicted) -> None:
     out = evicted("castUnderAButton")
     assert "Petra Lund" in out["focused"] and out["errors"] == []
+
+
+@pytest.mark.parametrize(
+    ("step", "state", "said"),
+    [
+        ("waiting_for_space", "Waiting for space", "carries on by itself once there is room"),
+        ("needs_attention", "Needs attention", "An admin has to sort it out"),
+        ("searching", "Looking for a copy", "Looking for a copy of Glass Orchard"),
+    ],
+)
+def test_an_evicted_film_held_on_its_way_back_says_what_holds_it(
+    step: str, state: str, said: str
+) -> None:
+    out = _title("evicted", step)
+    assert (out["state"], out["errors"]) == ([state], [])
+    assert said in out["said"]
+
+
+def test_a_show_on_its_way_back_says_its_state_once() -> None:
+    out = _title("evictedShow")
+    assert (out["state"], out["errors"]) == (["Looking for a copy"], [])

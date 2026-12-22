@@ -202,3 +202,11 @@ def test_a_show_has_its_average_runtime_else_its_runtime() -> None:
     assert client.lookup(tvdb_id=7001).runtime_minutes == 60
     client, _ = _client(SHOW)
     assert client.lookup(tvdb_id=7001).runtime_minutes is None
+
+
+def test_no_answer_is_not_told_as_a_refusal_by_the_guard() -> None:
+    silent = SafeHTTPError(0, "transport error: ConnectTimeout", "https://api.tvmaze.com/x")
+    client, _ = _client(silent)
+    with pytest.raises(TvmazeError, match="did not answer") as caught:
+        client.lookup(tvdb_id=1)
+    assert not isinstance(caught.value, TvmazeResponseError)

@@ -288,7 +288,7 @@ def _check(conn: sqlite3.Connection, row: dict[str, Any], client_id: int) -> lis
                 CheckResult(
                     Level.PROBLEM,
                     f"No library folder is set for {label}, so category '{category}' "
-                    "cannot be checked. Add one under media management.",
+                    "cannot be checked. Add one under Quality & Files.",
                 )
             )
         else:
@@ -299,7 +299,7 @@ def _check(conn: sqlite3.Connection, row: dict[str, Any], client_id: int) -> lis
             CheckResult(
                 Level.PROBLEM,
                 "No library folder is set, so no category can be checked. Add one under "
-                "media management.",
+                "Quality & Files.",
             )
         )
     mappings = [

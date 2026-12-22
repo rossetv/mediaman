@@ -516,7 +516,7 @@
       again = button(row, asks, '', function () { pickSeasons(s); }, s.go ? 'tvt-main' : 'is-pri tvt-main');
       again.mmKey = 'again';
     }
-    var flight = !film && !d.in_library && d.download && d.download.state;
+    var flight = !film && !going && !d.in_library && d.download && d.download.state;
     // A show whose seasons are all on their way has nothing to press: its state stands in the row,
     // so that the focus starts on the buttons and not on a face of the cast.
     var coming = !s.go && !flight && !going && !picks.length ? seasonsComing(d, gone) : '';
@@ -599,8 +599,14 @@
 
   /* ── what was evicted, and its way back ── */
 
-  // arriving: the file is downloaded and Plex is yet to list it.
-  var BACK_SAYS = { evicted: '', queued: 'Queued', downloading: 'Downloading', arriving: 'Almost ready', ready: '' };
+  // arriving: the file is downloaded and Plex is yet to list it. HELD_BACK: nothing comes in yet,
+  // the one a person most needs to hear of first.
+  var HELD_BACK = ['needs_attention', 'waiting_for_space', 'queued', 'searching'];
+  var ON_WAY_BACK = HELD_BACK.concat('downloading', 'arriving');
+  var BACK_SAYS = {
+    evicted: '', needs_attention: STATES.needs_attention, waiting_for_space: STATES.waiting_for_space, searching: STATES.searching,
+    queued: 'Queued', downloading: 'Downloading', arriving: 'Almost ready', ready: '',
+  };
 
   /* How much of it is back, from 0 to 1. */
   function gotOf(back) {
@@ -638,7 +644,7 @@
   /* The seasons on their way back in `was` that `now` lists as evicted no more: the library holds
      them again. */
   function cameBack(s, was, now) {
-    var going = numbersAt(seasonsBack(s, was), ['queued', 'downloading', 'arriving']), listed = {}, out = [];
+    var going = numbersAt(seasonsBack(s, was), ON_WAY_BACK), listed = {}, out = [];
     var list = now.kind === 'show' ? now.evicted_seasons || [] : [];
     for (var i = 0; i < list.length; i++) if (list[i]) listed[list[i].season] = true;
     for (var j = 0; j < going.length; j++) if (!listed[going[j]]) out.push(going[j]);
@@ -652,12 +658,13 @@
     return out.sort(function (a, b) { return a - b; });
   }
 
-  /* Where the seasons on their way back are, together: downloading, at the most of any, or queued. */
+  /* Where the seasons on their way back are, together: downloading, at the most of any, else as
+     the first of HELD_BACK any of them is at, else arriving. */
   function showGoing(gone) {
     var down = numbersAt(gone, ['downloading']), most = 0;
     for (var i = 0; i < down.length; i++) most = Math.max(most, pctOf(gone[down[i]]));
     if (down.length) return { step: 'downloading', pct: most };
-    if (numbersAt(gone, ['queued']).length) return { step: 'queued', pct: null };
+    for (var h = 0; h < HELD_BACK.length; h++) if (numbersAt(gone, [HELD_BACK[h]]).length) return { step: HELD_BACK[h], pct: null };
     return numbersAt(gone, ['arriving']).length ? { step: 'arriving', pct: null } : null;
   }
 
@@ -679,7 +686,7 @@
     if (film && film.step === 'evicted') return evicted;
     if (film) return { kick: kick, note: (keptPlace(d) ? 'Your place is kept. ' : '') + 'It also shows in Downloads on Home.', tone: 'is-dl' };
     if (s.back && d.kind === 'movie') return { kick: 'Film', note: placeOf(s), tone: 'is-ok' };
-    var gone = seasonsBack(s, d), out = numbersAt(gone, ['evicted']), going = numbersAt(gone, ['queued', 'downloading', 'arriving']);
+    var gone = seasonsBack(s, d), out = numbersAt(gone, ['evicted']), going = numbersAt(gone, ON_WAY_BACK);
     var ready = numbersAt(gone, ['ready']);
     if (going.length) return { kick: kick, note: who(going) + (going.length === 1 ? ' also shows' : ' also show') + ' in Downloads on Home.', tone: 'is-dl' };
     if (ready.length) return { kick: kick, note: who(ready) + isAre(ready) + ' ready.', tone: 'is-ok' };
@@ -746,7 +753,7 @@
   }
 
   function setState(el, back) {
-    var words = back.step === 'downloading' ? 'Downloading ' + pctOf(back) + '%' : back.step === 'arriving' ? 'Almost ready' : back.step === 'ready' ? 'Ready' : 'Queued';
+    var words = back.step === 'downloading' ? 'Downloading ' + pctOf(back) + '%' : back.step === 'ready' ? 'Ready' : BACK_SAYS[back.step];
     var said = el.mmSay;
     // The words rise in as the step changes, not as the count goes up.
     if (said.mmStep !== undefined && said.mmStep !== back.step) {
@@ -759,15 +766,20 @@
     move(el.mmFill, 'scaleX(' + gotOf(back) + ')');
   }
 
-  /* OK on the state: where else to follow it. */
+  /* OK on the state: what it stands at, and when it can be watched. */
   function onItsWaySaid(s) {
-    var d = s.data, title = d.title || s.args.title;
-    if (d.kind === 'movie') { TV.toast(title + ' is downloading again. You can watch it here as soon as it’s ready.'); return; }
-    var going = numbersAt(seasonsBack(s, d), ['queued', 'downloading', 'arriving']);
-    if (!going.length) return;
-    var one = going.length === 1;
-    TV.toast(title + ' · ' + who(going) + (one ? ' is' : ' are') + ' downloading again. You can watch ' + (one ? 'it' : 'them')
-      + ' here as soon as ' + (one ? 'it’s' : 'they’re') + ' ready.');
+    var d = s.data, title = d.title || s.args.title, film = d.kind === 'movie';
+    var going = film ? [] : numbersAt(seasonsBack(s, d), ON_WAY_BACK);
+    var back = film ? filmBack(s, d) : showGoing(seasonsBack(s, d));
+    if (!back) return;
+    var one = film || going.length === 1, it = one ? 'it' : 'them';
+    var named = film ? title : title + ' · ' + who(going);
+    var said = {
+      needs_attention: named + (one ? ' needs' : ' need') + ' attention. An admin has to sort it out.',
+      waiting_for_space: named + (one ? ' is' : ' are') + ' waiting for space. It carries on by itself once there is room.',
+      searching: 'Looking for a copy of ' + named + '. You can watch ' + it + ' here as soon as ' + (one ? 'it’s' : 'they’re') + ' ready.',
+    }[back.step];
+    TV.toast(said || named + (one ? ' is' : ' are') + ' downloading again. You can watch ' + it + ' here as soon as ' + (one ? 'it’s' : 'they’re') + ' ready.');
   }
 
   /* Whether anything is on its way back, so that the screen reads it again soon. */
@@ -778,7 +790,7 @@
     var dl = s.data.download;
     if (dl && dl.state === 'in_library' && !s.data.library_ref) return true;
     var gone = seasonsBack(s, s.data);
-    return numbersAt(gone, ['queued', 'downloading', 'arriving']).length > 0;
+    return numbersAt(gone, ON_WAY_BACK).length > 0;
   }
 
   function soon(s) {
@@ -795,7 +807,7 @@
   /* What the screen holds besides the way back: while it is the same, an answer read again
      changes only that, in place; '' where nothing was evicted. */
   function shapeOf(s, d) {
-    var film = filmBack(s, d), gone = seasonsBack(s, d), numbers = numbersAt(gone, ['evicted', 'queued', 'downloading', 'arriving', 'ready']);
+    var film = filmBack(s, d), gone = seasonsBack(s, d), numbers = numbersAt(gone, ON_WAY_BACK.concat('evicted', 'ready'));
     if (!film && !numbers.length) return '';
     var go = playOf(d), keys = [];
     for (var i = 0; i < (d.seasons || []).length; i++) if (d.seasons[i].key) keys.push(d.seasons[i].key);
@@ -886,7 +898,7 @@
 
   /* The seasons Plex has, and those evicted that it has no more, in order: each has its tab. */
   function withGone(s, d, shown) {
-    var gone = numbersAt(seasonsBack(s, d), ['evicted', 'queued', 'downloading', 'arriving', 'ready']), all = shown.slice(), held = {};
+    var gone = numbersAt(seasonsBack(s, d), ON_WAY_BACK.concat('evicted', 'ready')), all = shown.slice(), held = {};
     for (var i = 0; i < shown.length; i++) held[shown[i].number] = true;
     var listed = (d.seasons || []).concat(d.more_seasons || []);
     for (var j = 0; j < gone.length; j++) {

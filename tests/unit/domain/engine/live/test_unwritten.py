@@ -1,0 +1,166 @@
+"""What a running download has still to write on its library's disk, read from real files."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import pytest
+
+from mediaman.domain.engine import state
+from mediaman.domain.engine.clients.base import ClientCategory, DownloadJob, JobStatus
+from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.library import store
+from mediaman.domain.engine.live.unwritten import ClientFolders, still_to_write
+from tests.helpers.mountinfo import container_mounts
+
+NOW = "2026-03-01T12:00:00+00:00"
+K = 64 * 1024
+NAME = "Glass.Harbour.2020.1080p-GRP"
+
+
+class _Film:
+    """One download of 10 K, and the two folders the client may finish it in."""
+
+    def __init__(self, conn, base: Path) -> None:
+        self.conn = conn
+        self.library = base / "media"
+        self.inside = self.library / ".mediaman-incoming" / "mm-movies"
+        self.outside = base / "fast" / "mm-movies"
+        self.library.mkdir()
+        root = store.add_root_folder(conn, "movie", str(self.library), NOW)
+        film = store.add_movie(conn, tmdb_id=1, title="Glass Harbour", now=NOW)
+        store.set_title_path(conn, "movie", film, root, "Glass Harbour")
+        self.grab = state.begin_grab(
+            conn, tracking_id="ref", kind="movie", title_id=film, movie_id=film,
+            release_title=NAME, origin="press", now=NOW, size_bytes=10 * K,
+        )  # fmt: skip
+        self.target = self.library / "Glass Harbour" / "film.mkv"
+        self.dest = self.inside
+
+    def left(self, where: str, error: str | None = None, *, listed: bool = True) -> int | None:
+        self.conn.execute("UPDATE engine_grabs SET state = ?, last_error = ?", (where, error))
+        job = DownloadJob(
+            "1", "ref", NAME, JobStatus.DOWNLOADING, "mm-movies", 10 * K, 10 * K, False
+        )
+        found = still_to_write(
+            self.conn,
+            {"ref": job} if listed else {},
+            lambda: ClientFolders([ClientCategory("mm-movies", str(self.dest))], "", {}),
+            PathMapper([]),
+        )
+        uses = found["ref"]
+        return uses and uses[0].left
+
+    def step(self, *, aside: Path | None = None, step: str = "transferring") -> None:
+        self.conn.execute(
+            "INSERT INTO engine_import_steps (grab_id, source_path, target_path, temp_path, step,"
+            " updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (self.grab, str(self.dest / NAME / "film.mkv"), str(self.target),
+             str(aside) if aside else None, step, NOW),
+        )  # fmt: skip
+
+
+def _write(path: Path, units: int) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"x" * (units * K))
+
+
+@pytest.fixture
+def film(conn, tmp_path, monkeypatch):
+    base = container_mounts(
+        monkeypatch,
+        tmp_path,
+        "31 20 0:52 /media {base}/media rw - ext4 /dev/one rw",
+        "32 20 0:52 /fast {base}/fast rw - ext4 /dev/one rw",
+    )
+    return _Film(conn, Path(base))
+
+
+def test_inside_the_library_what_the_client_wrote_is_taken_off_even_while_it_unpacks(film):
+    assert film.left("downloading") == 10 * K  # its folder is not made yet
+    _write(film.inside / NAME / "extras" / "a.mkv", 2)
+    _write(film.inside / NAME / "_unpack" / "film.mkv", 5)
+
+    assert film.left("downloading") == 3 * K
+    assert film.left("completed", listed=False) == 0
+
+
+def test_a_file_the_client_has_only_set_aside_room_for_is_not_taken_for_written(film):
+    (film.inside / NAME).mkdir(parents=True)
+    with open(film.inside / NAME / "film.mkv", "wb") as out:
+        out.truncate(10 * K)
+
+    assert film.left("downloading") == 10 * K
+
+
+def test_on_another_mount_the_whole_download_is_still_to_be_copied(film):
+    film.dest = film.outside
+    _write(film.outside / NAME / "film.mkv", 8)
+
+    assert film.left("downloading") == 10 * K
+    assert film.left("completed", listed=False) == 8 * K
+
+
+def test_a_planned_copy_needs_its_file_less_the_part_copied_until_it_is_at_its_place(film):
+    film.dest = film.outside
+    _write(film.outside / NAME / "film.mkv", 8)
+    film.step()
+    assert film.left("importing") == 8 * K
+    _write(film.target.parent / ".mediaman-part-abcd1234", 3)
+    assert film.left("importing") == 5 * K
+    os.rename(film.target.parent / ".mediaman-part-abcd1234", film.target)
+    _write(film.target, 8)
+    assert film.left("importing") == 0
+
+
+def test_an_old_file_of_the_same_size_at_the_place_is_not_taken_for_the_new_one(film):
+    film.dest = film.outside
+    _write(film.outside / NAME / "film.mkv", 8)
+    _write(film.target, 8)
+    aside = film.target.parent / "aside"
+    film.step(aside=aside)
+
+    assert film.left("importing") == 8 * K
+    os.rename(film.target, aside)
+    _write(film.target, 8)
+    assert film.left("importing") == 0
+
+
+def test_an_import_on_one_mount_moves_its_file_and_writes_nothing(film):
+    _write(film.inside / NAME / "film.mkv", 8)
+    film.step(step="planned")
+
+    assert film.left("importing") == 0
+
+
+def test_a_held_download_claims_what_the_client_left_of_it_to_copy(film):
+    film.inside.mkdir(parents=True)
+    assert not film.left("held", "warned", listed=False)
+    _write(film.inside / NAME / "film.mkv", 9)
+    assert film.left("held", "warned", listed=False) == 0
+
+    film.dest = film.outside
+    _write(film.outside / NAME / "film.mkv", 7)
+    assert film.left("held", "warned", listed=False) == 7 * K
+
+
+@pytest.mark.parametrize("fault", ["no folder in sight", "not listed", "unreadable"])
+def test_what_is_left_is_not_guessed_when_the_files_cannot_be_seen(film, fault):
+    film.inside.mkdir(parents=True)
+    if fault == "no folder in sight":
+        film.dest = Path("/nowhere/mm-movies")
+    elif fault == "unreadable":
+        (film.inside / NAME).write_bytes(b"not a folder")
+
+    assert film.left("downloading", listed=fault != "not listed") is None
+
+
+def test_a_download_that_moves_on_while_it_is_looked_at_is_left_out(film):
+    film.conn.execute("UPDATE engine_grabs SET state = 'downloading'")
+
+    def folders():
+        film.conn.execute("UPDATE engine_grabs SET state = 'importing'")
+        return ClientFolders([ClientCategory("mm-movies", str(film.inside))], "", {})
+
+    assert still_to_write(film.conn, {}, folders, PathMapper([])) == {}

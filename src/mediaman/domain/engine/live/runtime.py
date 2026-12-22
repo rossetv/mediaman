@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import cast
 
-from mediaman.domain.engine import given_up_mail
+from mediaman.domain.engine import given_up_mail, test_run
 from mediaman.domain.engine.api import EngineUnavailable
 from mediaman.domain.engine.clients.base import DownloadClient
 from mediaman.domain.engine.clients.path_mapping import PathMapper
@@ -40,7 +40,6 @@ from mediaman.domain.engine.gate import EngineMode, engine_mode
 from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.importing.plex_scan import PlexScanner
 from mediaman.domain.engine.importing.run import Importer, mark_root
-from mediaman.domain.engine.importing.select import GrabMatch
 from mediaman.domain.engine.importing.watcher import Watcher
 from mediaman.domain.engine.importing.workers import ImportWorkers
 from mediaman.domain.engine.indexers.search import IndexerSlot
@@ -53,6 +52,7 @@ from mediaman.domain.engine.live.config import (
     SavedClient,
     SavedPaths,
     build_slots,
+    media_roots,
 )
 from mediaman.domain.engine.metadata.anime_lists import AnimeLists
 from mediaman.domain.engine.metadata.refresh import RefreshSources, run_due_refreshes
@@ -226,7 +226,6 @@ class Runtime:
             importer = Importer(
                 self._connect,
                 request_scan=scanner.request,
-                runtime_for=_runtime_for,
                 next_release=self._retry_soon,
             )
             workers = ImportWorkers(importer)
@@ -250,6 +249,7 @@ class Runtime:
             )
             resumed = workers.resume_all()
             watcher.adopt(resumed)
+            importer.sweep_copies()
             self._launch(workers.start, workers.stop)
             self._launch(watcher.start, watcher.stop)
             self._launch(scanner.start, scanner.stop)
@@ -276,6 +276,20 @@ class Runtime:
                 build_slots(self._connect(), self._secret_key, slots)
                 runner.set_indexers(list(slots.values()))
 
+        # What an engine test cut short by a restart left. On its own thread, as the download
+        # client may be slow to answer; in shadow it is not asked, so only folders go.
+        leftovers = threading.Thread(
+            target=test_run.clear_leftovers,
+            args=(
+                self._data_dir,
+                None if setup is None else setup.client,
+                PathMapper([]) if setup is None else setup.mapper,
+                media_roots(conn),
+            ),
+            name="engine-test-leftovers",
+            daemon=True,
+        )
+        self._launch(leftovers.start, lambda: None)
         self._register_jobs(runner, reload_indexers)
         self._launch(self.ticker.start, lambda: self.ticker.stop(timeout=2))
         return RuntimeParts(
@@ -421,11 +435,6 @@ def _stop_one(stop: Callable[[], object], unstopped: list[bool]) -> None:
             unstopped.append(True)
     except Exception:
         logger.exception("an engine part failed to stop")
-
-
-def _runtime_for(conn: sqlite3.Connection, grab: GrabMatch) -> int | None:
-    episode_id = grab.episodes[0].id if grab.episodes else None
-    return store.runtime_minutes(conn, grab.kind, grab.title_id, episode_id)
 
 
 def _has_anime(conn: sqlite3.Connection) -> bool:
