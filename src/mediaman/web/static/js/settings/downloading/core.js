@@ -6,11 +6,12 @@
  *   home `settings/downloading`, indexer `…/indexer-<id>` (or `indexer-new`), nzbget,
  *   library `…/library-<kind>`.
  *
- *   D.register(name, {title(v), draw(v), exists(v), redraw(v, why), shown(v), gone(v)})
+ *   D.register(name, {title(v), draw(v), exists(v), redraw(v, why), shown(v), gone(v), waiting(v)})
  *
- * The last four are optional. Draw only from D.data (the body of GET /api/engine/downloading),
- * read afresh each time, and start with D.head(v, sub). D.open(path) opens a view, as a button
- * with data-you-go="settings/downloading/…" does; D.up() goes back. D.reload() reads again.
+ * All but title and draw are optional; waiting(v) is the markup that shows until the first read.
+ * Draw only from D.data (the body of GET /api/engine/downloading), read afresh each time, and start
+ * with D.head(v, sub). D.open(path) opens a view, as a button with
+ * data-you-go="settings/downloading/…" does; D.up() goes back. D.reload() reads again.
  *
  * D.act(request, {title, descText}) runs a request, asking for the password where the server
  * wants it, and draws what came of it. It resolves with the answer, and rejects as MM.api does or

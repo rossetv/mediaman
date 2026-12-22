@@ -13,6 +13,7 @@ const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 Object.defineProperty(Node.prototype, 'innerHTML', {
   set(html) {
     this.textContent = '';
+    this.written = html;
     if (!/data-own-bar/.test(html)) return;
     this.appendChild(build(this.ownerDocument, ['section', { class: 'stx-sec' }, ['div', { 'data-downloading': '' }]]));
   },
@@ -78,7 +79,7 @@ async function page(answers = {}) {
     },
     redraw(v) { if (!D.isDirty()) view.draw(v); },
   };
-  D.register('home', { title: () => 'Downloading', draw() {} });
+  D.register('home', { title: () => 'Downloading', draw() {}, waiting: () => 'the card, asking' });
   D.register('nzbget', view);
   D.init();
   const bar = doc.getElementById('setg-downloading-bar');
@@ -192,6 +193,17 @@ const scenarios = {
     slow.answer(read('http://old.example'));
     await settle();
     return p.D.data.url;
+  },
+
+  async beforeTheFirstRead() {
+    const slow = later();
+    const p = await page({ [READ]: () => slow.promise });
+    await p.shown('settings/downloading');
+    const body = p.ctx.document.querySelector('[data-downloading]');
+    const asking = body.written;
+    slow.answer(Promise.reject({ status: 500 }));
+    await settle();
+    return { asking, failed: /load/.test(body.written) };
   },
 
   async guard() {

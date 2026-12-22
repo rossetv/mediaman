@@ -13,7 +13,8 @@
  *
  * gives {page, bar, init(), renderAll(why, ids), top(), refused(at, message), lost}. `page` is what
  * the views are registered on and drawn with; nothing is drawn until page.data is set, and `lost`
- * set says the read failed. A view's contract is at the top of files/core.js.
+ * set says the read failed. A view's contract is at the top of files/core.js; one may also have
+ * waiting(v), the markup that shows in place of the frame's own until the first read.
  */
 (function () {
   'use strict';
@@ -207,7 +208,7 @@
     function render(v, why, ids) {
       var view = views[v.name];
       if (!page.data) {
-        v.body.innerHTML = waiting(v);
+        v.body.innerHTML = view.waiting && !frame.lost ? view.waiting(v) : waiting(v);
         v.drawn = false;
         return;
       }

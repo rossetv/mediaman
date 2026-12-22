@@ -66,6 +66,10 @@ def test_a_read_that_comes_late_does_not_take_the_place_of_a_newer_answer() -> N
     assert _run("lateRead") == "http://new.example"
 
 
+def test_a_view_s_own_waiting_shows_until_the_first_read_and_gives_way_when_it_fails() -> None:
+    assert _run("beforeTheFirstRead") == {"asking": "the card, asking", "failed": True}
+
+
 def test_a_step_within_settings_throws_away_only_downloading_s_edits_and_leaving_all() -> None:
     got = _run("guard")
 
