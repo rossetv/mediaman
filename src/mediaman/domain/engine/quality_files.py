@@ -23,10 +23,17 @@ from mediaman.platform.db import write_transaction
 from mediaman.platform.db.engine_schema import DEFAULT_PROFILE_NAMES
 from mediaman.platform.storage import delete_state
 from mediaman.platform.storage.disk_reads import DiskReads
+from mediaman.platform.storage.mounts import MountTable
 from mediaman.shared.settings_reader import get_setting
 from mediaman.shared.time import now_utc
 
-_disk_reads: DiskReads[Any] = DiskReads(4)
+
+def _disk_of(key: str) -> str | None:
+    """The mount the folder of a look is on, told by the mount table alone."""
+    return MountTable().point_of(os.path.normpath(key.removeprefix("\0")))
+
+
+_disk_reads: DiskReads[Any] = DiskReads(4, _disk_of)
 
 _MAX_FOUND = 20
 
@@ -142,10 +149,15 @@ def _look(conn: sqlite3.Connection, keys: Iterable[str]) -> dict[str, Any]:
     return _disk_reads.read_all(dict.fromkeys(keys), lambda key: _read_folder(key, delete_roots))
 
 
-def is_folder(conn: sqlite3.Connection, path: str) -> bool:
-    """Whether *path* is a folder here; no for one whose disk does not answer."""
+#: What a person is told of a folder whose disk did not answer.
+SILENT_DISK = "This folder’s disk doesn’t answer."
+
+
+def is_folder(conn: sqlite3.Connection, path: str) -> bool | None:
+    """Whether *path* is a folder here; None where its disk does not answer, so nothing is
+    known of it."""
     facts = _look(conn, [path])[path]
-    return bool(facts and facts["exists"])
+    return None if facts is None else bool(facts["exists"])
 
 
 def _media_folders(conn: sqlite3.Connection) -> tuple[list[str], list[str]]:
@@ -600,11 +612,14 @@ def save(
         path = entry.get("new_folder")
         if path is None:
             continue
-        if (
-            not path.startswith("/")
-            or any(ord(c) < 32 for c in path)
-            or not is_folder(conn, os.path.normpath(path))
-        ):
+        here = (
+            path.startswith("/")
+            and not any(ord(c) < 32 for c in path)
+            and is_folder(conn, os.path.normpath(path))
+        )
+        if here is None:
+            raise Refused("disk_silent", SILENT_DISK, library=entry["plex_library_id"])
+        if not here:
             raise Refused(
                 "not_a_folder",
                 "mediaman can’t find that folder.",

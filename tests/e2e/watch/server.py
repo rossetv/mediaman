@@ -596,6 +596,7 @@ def _plex_tv(method: str, path: str) -> requests.Response:
             return base._answer(200, "[]", js)
         server = {
             "name": "Plex",
+            "clientIdentifier": "e2e",
             "provides": "server",
             "productVersion": "1.41.0.0",
             "owned": True,

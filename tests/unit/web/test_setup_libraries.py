@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -15,7 +16,7 @@ from mediaman.domain.auth.password_hash import create_user
 from mediaman.domain.auth.reauth import grant_recent_reauth
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.engine import config_store, quality_files
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import on_disk, store
 from mediaman.domain.setup import adopt_run
 from mediaman.platform.storage import disk_reads
 from mediaman.web.cookies import HOST_SESSION_COOKIE
@@ -32,8 +33,9 @@ NOW = "2026-01-01T00:00:00+00:00"
 class _Plex:
     """Plex with a film library, a show library and music, whose folders are *folders*."""
 
-    def __init__(self, folders):
-        self.server = type("Server", (), {"friendlyName": "Attic Box"})()
+    def __init__(self, folders, machine="attic-id"):
+        names = {"friendlyName": "Attic Box", "machineIdentifier": machine}
+        self.server = type("Server", (), names)()
         self.folders = folders
 
     def get_libraries(self, *, counts=False):
@@ -48,6 +50,10 @@ class _Plex:
         return listed
 
 
+def _serves(monkeypatch, plex):
+    monkeypatch.setattr(setup_libraries, "plex_connector", lambda *_: lambda: plex)
+
+
 @pytest.fixture
 def folders(tmp_path):
     made = {name: tmp_path / name for name in ("films", "telly")}
@@ -60,7 +66,7 @@ def folders(tmp_path):
 def scans(monkeypatch, folders):
     """Stand in for Plex; the list holds the sessions a reading of it was started for."""
     started: list[str] = []
-    monkeypatch.setattr(setup_libraries, "build_plex_from_db", lambda *_: _Plex(folders))
+    _serves(monkeypatch, _Plex(folders))
 
     def start_scan(_app, admin, _session):
         started.append(admin)
@@ -202,7 +208,7 @@ def test_an_import_that_starts_while_plex_is_asked_keeps_the_libraries_as_they_a
             return super().get_libraries(counts=counts)
 
     monkeypatch.setattr(setup_import, "_jobs", {})
-    monkeypatch.setattr(setup_libraries, "build_plex_from_db", lambda *_: Meanwhile(folders))
+    _serves(monkeypatch, Meanwhile(folders))
 
     answer = _save(client, ("1", "movie", folders["films"]))
 
@@ -242,7 +248,7 @@ def test_a_plex_that_cannot_be_read_is_said_without_its_token(client, monkeypatc
     def off(*_):
         raise ConnectionError("http://plex.example/?X-Plex-Token=token-9f3a")
 
-    monkeypatch.setattr(setup_libraries, "build_plex_from_db", off)
+    monkeypatch.setattr(setup_libraries, "plex_connector", lambda *_: off)
 
     answer = client.get("/api/setup/libraries")
 
@@ -255,7 +261,7 @@ def test_a_show_library_named_for_anime_is_offered_as_anime(client, scans, monke
         def get_libraries(self, *, counts=False):
             return [{"id": "4", "type": "show", "title": "Anime", "folders": [folders["telly"]]}]
 
-    monkeypatch.setattr(setup_libraries, "build_plex_from_db", lambda *_: Anime(folders))
+    _serves(monkeypatch, Anime(folders))
 
     (offered,) = client.get("/api/setup/libraries").json()["libraries"]
 
@@ -292,7 +298,7 @@ def test_a_disk_that_does_not_answer_holds_up_neither_the_list_nor_the_save(
     refused = _save(client, ("1", "movie", folders["films"])).json()
 
     assert offered[0]["seen"] is False
-    assert (refused["error"], refused["at"]) == ("not_a_folder", "1")
+    assert (refused["error"], refused["at"]) == ("disk_silent", "1")
     assert _stored(conn) == (None, {})
 
 
@@ -300,3 +306,82 @@ def test_libraries_are_refused_before_plex_is_connected(client):
     answer = client.get("/api/setup/libraries")
 
     assert (answer.status_code, answer.json()["error"]) == (409, "no_plex")
+
+
+def test_nothing_kept_of_one_plex_server_is_offered_or_called_read_for_another(
+    client, conn, scans, folders, monkeypatch
+):
+    _save(client, ("1", "movie", folders["films"]), ("2", "anime", folders["telly"]))
+    insert_settings(
+        conn,
+        setup_synced_plex_libraries='["1", "2"]',
+        setup_source="plex",
+        disk_thresholds=json.dumps({"1": {"path": folders["films"], "threshold": 90}}),
+    )
+    conn.execute(
+        "INSERT INTO media_items (id, title, media_type, plex_library_id, plex_rating_key,"
+        " added_at, file_path, file_size_bytes) VALUES ('m', 'x', 'movie', 1, 'm', ?, '/x', 1)",
+        (NOW,),
+    )
+    conn.commit()
+    client.get("/api/setup/libraries")
+    assert _stored(conn)[0] == ["1", "2"]  # the same server: all of it stands
+
+    _serves(monkeypatch, _Plex({"films": "/srv/films"}, machine="shed-id"))
+    offered = client.get("/api/setup/libraries").json()["libraries"]
+
+    assert [(x["kind"], x["folder"]) for x in offered] == [
+        ("movie", "/srv/films"),
+        ("tv", "/data/telly"),
+    ]
+    assert _stored(conn) == (None, {})
+    assert store.list_root_folders(conn) == []
+    left = dict(conn.execute("SELECT key, value FROM settings").fetchall())
+    assert "disk_thresholds" not in left and left["setup_source"] == "plex_pending"
+    insert_settings(conn, plex_libraries='["1"]', setup_plex_locations='{"1": ["/srv/films"]}')
+    assert adopt_run.needs_scan(conn)  # what was stored of the other server is not this one's
+
+
+def test_a_folder_on_a_disk_that_cannot_be_listed_does_not_hold_up_the_save(
+    client, conn, scans, folders, monkeypatch
+):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    release = threading.Event()
+    real = os.scandir
+
+    def scandir(path="."):
+        if str(path) == folders["films"]:
+            release.wait(5)
+        return real(path)
+
+    monkeypatch.setattr(on_disk, "LOOK_SECONDS", 0.2)
+    monkeypatch.setattr(os, "scandir", scandir)
+    Path(folders["telly"], "A Show").mkdir()  # an empty folder is marked only as a mount
+    started = time.monotonic()
+
+    answer = _save(client, ("1", "movie", folders["films"]), ("2", "tv", folders["telly"]))
+
+    took = time.monotonic() - started
+    release.set()
+    assert answer.status_code == 200 and took < 3
+    assert Path(folders["telly"], ".mediaman-root").exists()  # the healthy one is still marked
+
+
+def test_a_plex_that_never_answers_holds_the_page_for_one_deadline(client, conn, monkeypatch):
+    release = threading.Event()
+
+    class Silent:
+        def __init__(self, *_):
+            release.wait(5)
+
+    insert_settings(conn, plex_url="http://plex.example", plex_token="t")
+    monkeypatch.setattr("mediaman.domain.library.metadata.plex.PlexClient", Silent)
+    monkeypatch.setattr(setup_libraries, "_PLEX_SECONDS", 0.1, raising=False)
+    started = time.monotonic()
+
+    answer = client.get("/api/setup/libraries?counts=1")
+
+    took = time.monotonic() - started
+    release.set()
+    assert (answer.status_code, answer.json()["error"]) == (502, "plex_unread")
+    assert took < 3

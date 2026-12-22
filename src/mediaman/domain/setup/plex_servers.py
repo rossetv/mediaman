@@ -36,6 +36,8 @@ class Server:
     uris: tuple[str, ...]
     #: The Plex Media Server version plex.tv lists for it, or empty.
     version: str = ""
+    #: Its machine identifier, which each of its addresses must answer with.
+    machine_id: str = ""
 
 
 def client_id(conn: sqlite3.Connection) -> str:
@@ -79,6 +81,9 @@ def owned_servers(resources: list[object]) -> list[Server]:
         if "server" not in str(res.get("provides") or "").split(","):
             continue
         token = res.get("accessToken")
+        machine_id = res.get("clientIdentifier")
+        if not isinstance(machine_id, str) or not machine_id:
+            continue
         if not _flag(res.get("owned")) or not isinstance(token, str):
             continue
         if not _TOKEN_RE.fullmatch(token):
@@ -94,6 +99,7 @@ def owned_servers(resources: list[object]) -> list[Server]:
                 token=token,
                 uris=uris,
                 version=version.strip()[:_VERSION_MAX],
+                machine_id=machine_id,
             )
         )
     return servers

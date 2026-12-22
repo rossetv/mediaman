@@ -12,7 +12,8 @@ from mediaman.domain.auth.reauth import grant_recent_reauth
 from mediaman.domain.auth.session_store import create_session
 from mediaman.platform.crypto import decrypt_value
 from mediaman.web.cookies import HOST_SESSION_COOKIE
-from mediaman.web.routes import setup_plex
+from mediaman.web.routes import setup_import, setup_plex
+from tests.helpers.factories import insert_settings
 from tests.helpers.fake_plex import TOKEN, FakePlex
 
 TV = "https://plex.tv/api/v2"
@@ -21,6 +22,11 @@ REMOTE = "http://203.0.113.5:32400"
 RELAY = "http://203.0.113.99:8443"
 SHED = "http://192.168.1.11:32400"
 SHED_TOKEN = "shed-server-token"
+HOME_ID, SHED_ID = "living-room-id", "shed-id"
+
+
+def _identity(machine):
+    return 200, f'<MediaContainer machineIdentifier="{machine}"/>'
 
 
 @pytest.fixture
@@ -39,6 +45,7 @@ def plex(monkeypatch):
             },
             {
                 "name": "Living room",
+                "clientIdentifier": HOME_ID,
                 "provides": "server",
                 "productVersion": "1.41.0.8992-8463ad060",
                 "owned": True,
@@ -51,6 +58,8 @@ def plex(monkeypatch):
             },
         ],
     )
+    for uri in (LOCAL, REMOTE, RELAY):
+        fake.answers[("GET", f"{uri}/identity")] = _identity(HOME_ID)
     return fake
 
 
@@ -152,6 +161,7 @@ def shed(plex):
     plex.answers[("GET", f"{TV}/resources")][1].append(
         {
             "name": "Shed Server",
+            "clientIdentifier": SHED_ID,
             "provides": "server",
             "productVersion": "1.40.8",
             "owned": True,
@@ -159,6 +169,7 @@ def shed(plex):
             "connections": [{"uri": SHED, "local": True}],
         }
     )
+    plex.answers[("GET", f"{SHED}/identity")] = _identity(SHED_ID)
 
 
 @pytest.fixture
@@ -421,3 +432,59 @@ def test_addresses_that_never_answer_share_one_time_limit(client_for, plex, cloc
     assert _poll(client, started["id"], clock)["reason"] == "unreachable"
     assert len(waited) > 1
     assert sum(waited) <= setup_plex._ASK_SECONDS
+
+
+def _sign_in(client, plex, clock) -> dict:
+    started = _start(client)
+    plex.approved = True
+    _poll(client, started["id"], clock)
+    return _poll(client, started["id"], clock) | {"id": started["id"]}
+
+
+def _ticked(conn):
+    return conn.execute("SELECT value FROM settings WHERE key = 'plex_libraries'").fetchone()
+
+
+def test_an_address_that_is_another_plex_server_is_not_used_nor_given_the_token(
+    client_for, conn, plex, tried, clock
+):
+    plex.answers[("GET", f"{LOCAL}/identity")] = _identity("someone-elses")
+
+    done = _sign_in(client_for(), plex, clock)
+
+    assert done["state"] == "ok" and tried[0] == [REMOTE]
+    assert _saved(conn)["plex_url"][0] == REMOTE
+
+
+@pytest.mark.parametrize(
+    ("before", "kept"),
+    [
+        ({"setup_plex_server": "old-server"}, False),
+        ({"plex_url": "http://192.168.1.50:32400"}, False),  # saved before servers were told apart
+        ({"setup_plex_server": HOME_ID}, True),
+    ],
+)
+def test_signing_in_to_another_server_lets_go_of_the_libraries_of_the_one_before(
+    client_for, conn, plex, clock, before, kept
+):
+    plex.answers[("GET", "http://192.168.1.50:32400/identity")] = _identity("old-server")
+    insert_settings(conn, plex_libraries='["1"]', **before)
+
+    assert _sign_in(client_for(), plex, clock)["state"] == "ok"
+
+    assert (_ticked(conn) is not None) is kept
+
+
+def test_another_server_is_saved_only_once_the_one_before_is_no_longer_being_read(
+    client_for, conn, plex, clock, monkeypatch
+):
+    insert_settings(conn, plex_libraries='["1"]', setup_plex_server="old-server")
+    monkeypatch.setattr(setup_import, "_jobs", {"s": setup_import._Job("bea", "plex")})
+    client = client_for()
+
+    waiting = _sign_in(client, plex, clock)
+
+    assert waiting["state"] == "testing" and _saved(conn) == {} and _ticked(conn) is not None
+    setup_import._jobs.clear()
+    assert _poll(client, waiting["id"], clock)["state"] == "ok"
+    assert _ticked(conn) is None

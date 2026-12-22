@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field
@@ -17,8 +17,8 @@ from starlette.responses import Response
 
 from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.auth.reauth import has_recent_reauth
-from mediaman.domain.engine.gate import engine_mode
-from mediaman.domain.library.metadata.build import build_plex_from_db
+from mediaman.domain.library.metadata.build import plex_connector
+from mediaman.domain.library.plex_link.bounded import PLEX_LIBRARIES
 from mediaman.domain.setup.progress import read_progress
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import get_client_ip
@@ -28,11 +28,14 @@ from mediaman.web.routes import setup_import
 from mediaman.web.routes.setup_plex import _reauth_required
 
 if TYPE_CHECKING:
-    from mediaman.domain.library.metadata.plex import PlexLibrarySection
+    from mediaman.domain.library.metadata._plex_types import PlexLibrarySection
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+#: How long one request waits for Plex, all it asks of it together.
+_PLEX_SECONDS = 15.0
 
 #: What a person is told for each refusal of their choice.
 _REFUSALS = {
@@ -42,6 +45,7 @@ _REFUSALS = {
     "other_kind": "This folder is already set up for another kind of library.",
     "overlap": "This folder is inside another library’s folder, or holds it.",
     "bad_choice": "Plex no longer has this library as it was. Look again.",
+    "disk_silent": "This folder’s disk doesn’t answer.",
 }
 #: The kinds each type of Plex library may be.
 _SUITS = {"movie": ("movie",), "show": ("tv", "anime")}
@@ -66,20 +70,28 @@ def _busy() -> Response:
 
 
 def _refused(code: str, library: str | None) -> Response:
-    extra = {} if library is None else {"at": library}
+    extra: dict[str, Any] = {} if library is None else {"at": library}
     return respond_err(code, message=_REFUSALS[code], **extra)
 
 
 def _read_plex(
-    conn: sqlite3.Connection, secret_key: str, *, counts: bool
+    conn: sqlite3.Connection, secret_key: str, *, counts: bool, admin: str, ip: str
 ) -> tuple[str, list[PlexLibrarySection]] | Response:
-    """The Plex server's name and its libraries, or the answer that says why not."""
+    """The Plex server's name and its libraries, or the answer that says why not. A server other
+    than before is noted, so nothing kept of that one is offered."""
+    from mediaman.domain.setup import adopt_run
+
     try:
-        plex = build_plex_from_db(conn, secret_key)
-        if plex is None:
+        connect = plex_connector(conn, secret_key)
+        if connect is None:
             return respond_err("no_plex", status=409, message="Connect Plex first.")
-        name = str(getattr(plex.server, "friendlyName", "") or "")
-        return name, plex.get_libraries(counts=counts)
+
+        def ask() -> tuple[str, str, list[PlexLibrarySection]]:
+            plex = connect()
+            name = str(getattr(plex.server, "friendlyName", "") or "")
+            return adopt_run.server_of(plex), name, plex.get_libraries(counts=counts)
+
+        server_id, name, sections = PLEX_LIBRARIES.within(_PLEX_SECONDS, ask)
     # rationale: Plex's client raises many types, and their text can hold the token.
     except Exception as exc:
         logger.warning("setup_libraries.plex_unread error=%s", type(exc).__name__)
@@ -88,15 +100,26 @@ def _read_plex(
             status=502,
             message="Plex could not be read. Check that it is running, then try again.",
         )
+    if adopt_run.note_server(conn, server_id, actor=admin, ip=ip):
+        setup_import.forget_readings()
+    return name, sections
 
 
-@router.get("/api/setup/libraries", dependencies=[Depends(get_current_admin)])
-def list_libraries(request: Request, counts: bool = False) -> Response:
+@router.get("/api/setup/libraries")
+def list_libraries(
+    request: Request, counts: bool = False, admin: str = Depends(get_current_admin)
+) -> Response:
     """Each film and show library Plex lists. *counts* asks Plex once more for each library."""
     from mediaman.domain.setup import adopt_run
 
     conn = get_db()
-    read = _read_plex(conn, request.app.state.config.secret_key, counts=counts)
+    read = _read_plex(
+        conn,
+        request.app.state.config.secret_key,
+        counts=counts,
+        admin=admin,
+        ip=get_client_ip(request),
+    )
     if isinstance(read, Response):
         return read
     server, sections = read
@@ -122,7 +145,8 @@ def save_libraries(
         return _reauth_required()
     if setup_import.bringing_in():
         return _busy()
-    read = _read_plex(conn, request.app.state.config.secret_key, counts=False)
+    ip = get_client_ip(request)
+    read = _read_plex(conn, request.app.state.config.secret_key, counts=False, admin=admin, ip=ip)
     if isinstance(read, Response):
         return read
     server, sections = read
@@ -142,15 +166,10 @@ def save_libraries(
         if not free:
             return _busy()
         try:
-            adopt_run.save_libraries(conn, choices, actor=admin, ip=get_client_ip(request))
+            adopt_run.save_libraries(conn, choices, actor=admin, ip=ip)
         except adopt_run.Refused as exc:
             return _refused(exc.code, exc.library)
-    if engine_mode() == "on":
-        from mediaman.domain.engine.importing.run import mark_root
-
-        # As adding a folder under Settings does, so an empty disk of its own counts as mounted.
-        for library in body.libraries:
-            mark_root(library.folder)
+    setup_import.mark_roots(conn)
     scan = None
     if not read_progress(conn)["finished"] and adopt_run.needs_scan(conn):
         scan, _ = setup_import.start_scan(request.app, admin, session_token)

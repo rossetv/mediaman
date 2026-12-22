@@ -13,7 +13,7 @@ from mediaman.domain.engine import config_store, quality_files
 from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.release import quality as q
 from mediaman.domain.engine.search import turned_down
-from mediaman.platform.storage import disk_reads
+from mediaman.platform.storage import disk_reads, mounts
 from mediaman.shared.time import now_utc
 
 NOW = "2026-01-01T12:00:00+00:00"
@@ -194,3 +194,38 @@ def test_the_turned_down_count_is_what_the_list_shows(conn):
     assert counted_and_listed() == (1, 1)  # the old one is in neither
     config_store.update_profile(conn, default, lambda _: 0, min_quality="SDTV")
     assert counted_and_listed() == (0, 0)
+
+
+def test_a_dead_disk_stops_no_other_disk_being_seen(conn, tmp_path, monkeypatch):
+    dead = [str(tmp_path / "dead" / str(n)) for n in range(4)]
+    alive = tmp_path / "alive"
+    alive.mkdir()
+    mounted = [mounts._Mount(point, "0:1", "disk", "/") for point in ("/", str(tmp_path / "dead"))]
+    monkeypatch.setattr(mounts, "_mounts", lambda: mounted)
+    monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.1)
+    release = threading.Event()
+    real = os.path.isdir
+
+    def isdir(path):
+        if str(path) in dead:
+            release.wait(5)
+        return real(path)
+
+    monkeypatch.setattr(os.path, "isdir", isdir)
+    for path in dead:
+        assert quality_files.is_folder(conn, path) is None  # no answer, not "no such folder"
+
+    seen = quality_files.is_folder(conn, str(alive))
+
+    release.set()
+    assert seen is True
+
+
+def test_a_save_says_a_silent_disk_does_not_answer(conn, tmp_path, monkeypatch):
+    monkeypatch.setattr(quality_files, "is_folder", lambda *_: None)
+    entry = {"plex_library_id": "1", "kind": "movie", "new_folder": str(tmp_path)}
+
+    with pytest.raises(quality_files.Refused) as refused:
+        quality_files.save(conn, [], [entry], names={}, now=NOW)
+
+    assert refused.value.code == "disk_silent"

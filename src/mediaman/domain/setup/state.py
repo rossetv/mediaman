@@ -88,14 +88,20 @@ def _library(conn: sqlite3.Connection, source: str | None, finished: bool) -> di
 
 def reading_due(conn: sqlite3.Connection, source: str | None) -> bool:
     """Whether finishing setup must have Plex read into the library: nothing says what it holds,
-    a reading is still owed, or only one of the two apps' libraries came over.
+    a reading is still owed, only one of the two apps' libraries came over, or a library was
+    turned on since the last reading.
     """
+    from mediaman.domain.setup import adopt_run
+
     if _plex(conn)["state"] != "ok":
         return False
     library = _library(conn, source, finished=False)
-    if library["state"] == "arr":
-        return len(library["apps"]) == 1
-    return library["state"] in ("ask", "partly", "reading")
+    if library["state"] in ("ask", "partly", "reading"):
+        return True
+    if library["state"] == "empty":
+        return False
+    one_app = library["state"] == "arr" and len(library["apps"]) == 1
+    return one_app or bool(adopt_run.unread_libraries(conn))
 
 
 def _first(conn: sqlite3.Connection, username: str) -> dict[str, Any] | None:

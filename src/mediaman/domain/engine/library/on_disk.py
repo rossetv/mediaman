@@ -6,6 +6,7 @@ its own and waited for only so long. Look before taking the database's write loc
 
 from __future__ import annotations
 
+import contextlib
 import os
 import stat
 import threading
@@ -68,22 +69,24 @@ def look[T](folder: str, read: Callable[[str], T]) -> T | None:
     return _Look(folder, read).wait(LOOK_SECONDS)
 
 
-def folders(paths: Iterable[str]) -> dict[str, bool]:
-    """Those of *paths* that are folders here, each with whether it can be written. All are
-    looked at together, so several on one silent disk are waited for once."""
+def look_at_all[T](paths: Iterable[str], read: Callable[[str], T]) -> dict[str, T | None]:
+    """``look`` at each of *paths* together, so several on one silent disk are waited for once;
+    a path whose disk does not answer is left out."""
     until = time.monotonic() + LOOK_SECONDS
     with _lock:
         asked = [path for path in dict.fromkeys(paths) if path not in _silent]
-    looks = {path: _Look(path, _folder) for path in asked}
+    looks = {path: _Look(path, read) for path in asked}
     found = {}
     for path, looking in looks.items():
-        try:
-            here, writable = looking.wait(max(0.0, until - time.monotonic())) or (False, False)
-        except DiskSilent:
-            continue
-        if here:
-            found[path] = writable
+        with contextlib.suppress(DiskSilent):
+            found[path] = looking.wait(max(0.0, until - time.monotonic()))
     return found
+
+
+def folders(paths: Iterable[str]) -> dict[str, bool]:
+    """Those of *paths* that are folders here, each with whether it can be written."""
+    found = look_at_all(paths, _folder)
+    return {path: looked[1] for path, looked in found.items() if looked and looked[0]}
 
 
 def _folder(path: str) -> tuple[bool, bool]:

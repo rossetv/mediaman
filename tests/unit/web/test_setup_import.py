@@ -398,7 +398,8 @@ def test_an_import_syncs_plex_first_and_goes_on_when_plex_cannot_be_read(client_
 
 
 @pytest.fixture
-def plex_set_up(monkeypatch):
+def plex_set_up(monkeypatch, conn):
+    insert_settings(conn, plex_url="http://plex.example", plex_token="t")
     monkeypatch.setattr(setup_import, "build_plex_from_db", lambda conn, key: object())
     monkeypatch.setattr(service, "tmdb_client", lambda conn, key: None)
 
@@ -1478,6 +1479,7 @@ def test_a_reading_that_plex_cut_short_can_be_done_again_after_setup_finished(
     app, client_for, conn, tmp_path, monkeypatch
 ):
     plex = _two_film_libraries(conn, tmp_path)
+    insert_settings(conn, plex_url="http://plex.example", plex_token="t")
     second = plex.movies.pop("2")  # listing it fails
     monkeypatch.setattr(setup_import, "build_plex_from_db", lambda *_: plex)
     monkeypatch.setattr(service, "tmdb_client", lambda *_: plex_fakes.FakeTmdb({}))
@@ -1515,3 +1517,51 @@ def test_a_disk_that_does_not_answer_ends_the_reading_and_frees_the_next(
     assert "does not answer" in done["owed"][0]["reason"]
     assert _setting(conn, "setup_source") == "plex_pending" and not setup_import.bringing_in()
     back.set()
+
+
+@pytest.mark.parametrize("path", ["/api/setup/import/plex", "/api/setup/import/plex/scan"])
+def test_starting_a_reading_does_not_wait_for_a_plex_that_never_answers(
+    client_for, conn, monkeypatch, path
+):
+    release = threading.Event()
+
+    class Silent:
+        def __init__(self, *_):
+            release.wait(5)
+            raise ConnectionError("gone")
+
+    insert_settings(conn, plex_url="http://plex.example", plex_token="t")
+    monkeypatch.setattr("mediaman.domain.library.metadata.plex.PlexClient", Silent)
+    client = client_for()
+    started = time.monotonic()
+
+    answer = client.post(path, json={})
+
+    took = time.monotonic() - started
+    release.set()
+    assert answer.status_code == 202, answer.text
+    assert took < 3
+
+
+def test_a_server_changed_while_plex_was_read_leaves_the_reading_owed(
+    client_for, conn, plex_set_up, monkeypatch
+):
+    plex = plex_fakes.FakePlex()
+    plex.server = type("Server", (), {"machineIdentifier": "attic-id"})()
+    summary = {"series": 0, "movies": 0, "skipped_total": 0, "owed_total": 0}
+
+    def run(mine, *_):
+        mine.execute("UPDATE settings SET value = 'shed-id' WHERE key = 'setup_plex_server'")
+        mine.commit()
+        return summary
+
+    monkeypatch.setattr(setup_import, "build_plex_from_db", lambda *_: plex)
+    monkeypatch.setattr(service, "tmdb_client", lambda *_: object())
+    monkeypatch.setattr(adopt_run, "prepare", lambda *_: None)
+    monkeypatch.setattr(adopt_run, "run", run)
+    client = client_for()
+
+    started = client.post("/api/setup/import/plex", json={"choices": []}).json()
+    _until(_job(started["id"]), "done")
+
+    assert _setting(conn, "setup_source") == "plex_pending"

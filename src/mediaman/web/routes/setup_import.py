@@ -38,8 +38,8 @@ from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.auth.reauth import has_recent_reauth
 from mediaman.domain.engine import current
 from mediaman.domain.engine.gate import engine_mode
-from mediaman.domain.library.metadata.build import build_plex_from_db
-from mediaman.domain.setup.progress import read_progress
+from mediaman.domain.library.metadata.build import build_plex_from_db, plex_connector
+from mediaman.domain.setup.progress import PENDING, SOURCE_KEY, read_progress
 from mediaman.platform.db import get_db, open_thread_connection
 from mediaman.platform.rate_limit import RateLimiter, get_client_ip
 from mediaman.shared import arr_move
@@ -68,11 +68,6 @@ _READY_SECONDS = 1800.0
 #: How long an ended job can still be polled, so a page opened again finds how it went.
 _KEEP_SECONDS = 3600.0
 _MAX_JOBS = 50
-#: The setting that says how setup's library step was answered: ``arr``, ``plex`` or ``empty``;
-#: ``plex_pending`` while reading Plex is asked for and has not ended whole.
-SOURCE_KEY = "setup_source"
-PENDING = "plex_pending"
-
 _START_LIMITER = RateLimiter(max_attempts=30, window_seconds=3600, key="actor")
 _POLL_LIMITER = RateLimiter(max_attempts=60, window_seconds=60, key="actor")
 
@@ -351,6 +346,8 @@ def _sync_first(job: _Job, db_path: str, secret_key: str) -> None:
     try:
         plex = build_plex_from_db(conn, secret_key)
         if plex is not None:
+            # A move files titles under library ids, which must be this server's.
+            adopt_run.note_server(conn, adopt_run.server_of(plex), actor=job.username, ip="")
             adopt_run.ensure_scanned(conn, plex, job.note)
     except _Stopped:
         raise
@@ -428,6 +425,8 @@ def _run_plex(
             if plex is None:
                 _fail(job, _NO_PLEX)
                 return
+            server_id = adopt_run.server_of(plex)
+            adopt_run.note_server(conn, server_id, actor=job.username, ip=ip)
             try:
                 if choices is not None:
                     adopt_run.prepare(conn, choices)
@@ -439,7 +438,7 @@ def _run_plex(
             ):
                 _fail(job, _NO_FOLDERS)
                 return
-            _mark_roots(conn)
+            mark_roots(conn)
             tmdb = tmdb_client(conn, secret_key)
             summary = adopt_run.run(
                 conn,
@@ -447,10 +446,12 @@ def _run_plex(
                 _StoppableTmdb(tmdb, job) if tmdb else None,  # type: ignore[arg-type]  # forwards
                 job.note,
             )
+            # Another server connected meanwhile has not been read.
+            whole = tmdb and not summary["owed_total"]
             _mark(
                 conn,
                 secret_key,
-                "plex" if tmdb and not summary["owed_total"] else PENDING,
+                "plex" if whole and not adopt_run.is_other_server(conn, server_id) else PENDING,
                 {
                     "event": "setup.plex_adopted",
                     "actor": job.username,
@@ -473,17 +474,16 @@ def _run_plex(
         _end(job)
 
 
-def _mark_roots(conn: sqlite3.Connection) -> None:
+def mark_roots(conn: sqlite3.Connection) -> None:
     """Mark the folders just set up, as adding one under Settings does, so that an empty disk
-    of its own counts as mounted without waiting for a restart."""
+    of its own counts as mounted without waiting for a restart. One whose disk does not answer
+    is waited for no longer than the rest."""
     if engine_mode() != "on":
         return
     from mediaman.domain.engine.importing.run import mark_root
     from mediaman.domain.engine.library import on_disk, store
 
-    for root in store.list_root_folders(conn):
-        with contextlib.suppress(on_disk.DiskSilent):
-            on_disk.look(root["path"], mark_root)
+    on_disk.look_at_all([root["path"] for root in store.list_root_folders(conn)], mark_root)
 
 
 def _start(work: Any, *args: Any) -> None:
@@ -526,6 +526,14 @@ def start_reading(app: FastAPI, admin: str, session: str | None, ip: str) -> str
             return None
     _start(_run_plex, job, app.state.db_path, secret_key, ip, None)
     return job.id
+
+
+def forget_readings() -> None:
+    """Drop the ended readings of Plex, whose counts are of a server no longer connected."""
+    with _jobs_lock:
+        for key, job in list(_jobs.items()):
+            if job.kind != "arr" and job.state in ("done", "failed"):
+                del _jobs[key]
 
 
 def bringing_in() -> bool:
@@ -797,7 +805,8 @@ def start_plex_adoption(
     if refused is not None:
         return refused
     secret_key = request.app.state.config.secret_key
-    if build_plex_from_db(get_db(), secret_key) is None:
+    # Plex is asked in the job alone: one that never answers must not hold the request.
+    if plex_connector(get_db(), secret_key) is None:
         return respond_err("no_plex", status=409, message=_NO_PLEX["message"])
     job = _Job(username=admin, kind="plex")
     code = _keep(_session(session_token), job)
@@ -823,7 +832,7 @@ def start_plex_scan(
     if refused is not None:
         return refused
     secret_key = request.app.state.config.secret_key
-    if build_plex_from_db(get_db(), secret_key) is None:
+    if plex_connector(get_db(), secret_key) is None:
         return respond_err("no_plex", status=409, message=_NO_PLEX["message"])
     job_id, code = start_scan(request.app, admin, session_token)
     if code is not None:
@@ -845,7 +854,7 @@ def plex_library_suggestions(
     if refused is not None:
         return refused
     conn = get_db()
-    if build_plex_from_db(conn, request.app.state.config.secret_key) is None:
+    if plex_connector(conn, request.app.state.config.secret_key) is None:
         return respond_err("no_plex", status=409, message=_NO_PLEX["message"])
     from mediaman.domain.setup import adopt_run
 
@@ -894,7 +903,7 @@ def start_empty(
                 adopt_run.prepare(get_db(), [c.model_dump() for c in body.choices or []])
             except ValueError as exc:
                 return respond_err("bad_choice", message=str(exc))
-            _mark_roots(get_db())
+            mark_roots(get_db())
         _mark(
             get_db(),
             request.app.state.config.secret_key,

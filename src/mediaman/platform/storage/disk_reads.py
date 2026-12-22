@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Hashable, Iterable
 
 logger = logging.getLogger(__name__)
 
@@ -20,14 +20,16 @@ _LATE_FRESH_SECONDS = 3.0
 
 
 class _Read[T]:
-    def __init__(self, started: float) -> None:
-        self.started = started
+    def __init__(self, started: float, disk: Hashable = None) -> None:
+        self.started, self.disk = started, disk
         self.done = False
         self.value: T | None = None
 
 
 class DiskReads[T]:
-    """At most one read in flight per path, and *slots* in all, each waited for 2 s at most.
+    """At most one read in flight per path, and *slots* for each disk, each waited for 2 s at
+    most. *disk_of* tells which disk a path is on without looking at it, so that one that hangs
+    blocks no other; without it all paths share the slots.
 
     A path whose read failed is not read again for 3 s, and one whose read hangs is not
     read again, nor waited for, until it ends. What it then found answers for 30 s: a disk
@@ -35,8 +37,8 @@ class DiskReads[T]:
     and what was found stays the answer until the new read ends.
     """
 
-    def __init__(self, slots: int) -> None:
-        self._slots = slots
+    def __init__(self, slots: int, disk_of: Callable[[str], Hashable] = lambda _path: None):
+        self._slots, self._disk_of = slots, disk_of
         self._changed = threading.Condition()
         self._running: dict[str, _Read[T]] = {}
         self._failed_until: dict[str, float] = {}
@@ -67,6 +69,7 @@ class DiskReads[T]:
 
     def _start(self, path: str, reader: Callable[[str], T], deadline: float) -> _Read[T] | None:
         """Return the read in flight for *path*, a new one, or None when none may start."""
+        disk = self._disk_of(path)
         with self._changed:
             while True:
                 now = time.monotonic()
@@ -78,17 +81,17 @@ class DiskReads[T]:
                     return kept
                 if running := self._running.get(path):
                     return kept or running
-                if len(self._running) < self._slots:
+                busy = [read.started for read in self._running.values() if read.disk == disk]
+                if len(busy) < self._slots:
                     break
                 if kept:
                     return kept
                 # A slot can only come free soon from a read that is not overdue.
-                newest = max(read.started for read in self._running.values())
-                left = min(deadline, newest + _DEADLINE_SECONDS) - now
+                left = min(deadline, max(busy) + _DEADLINE_SECONDS) - now
                 if left <= 0:
                     return None
                 self._changed.wait(left)
-            read: _Read[T] = _Read(now)
+            read: _Read[T] = _Read(now, disk)
             self._running[path] = read
             # A daemon thread: the interpreter waits for a pool's threads when it exits.
             thread = threading.Thread(

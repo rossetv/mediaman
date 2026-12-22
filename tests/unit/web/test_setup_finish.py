@@ -13,7 +13,7 @@ from mediaman.domain.auth.reauth import grant_recent_reauth
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.engine import config_store
 from mediaman.domain.engine.library import store
-from mediaman.domain.setup import code, guard
+from mediaman.domain.setup import adopt_run, code, guard
 from mediaman.platform.db import init_db
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes import setup as setup_routes
@@ -21,6 +21,7 @@ from mediaman.web.routes import setup_import
 from mediaman.web.routes.auth import _limiter
 from mediaman.web.routes.auth import router as auth_router
 from tests.helpers.factories import insert_settings
+from tests.unit.domain.setup import test_adopt_run as plex_fakes
 
 FIXTURES = json.loads(
     (Path(__file__).parent / "js" / "setup_fixtures.json").read_text(encoding="utf-8")
@@ -243,3 +244,34 @@ def test_finishing_asks_for_the_password_again(client_for, conn, jobs):
 
     assert (refused.status_code, refused.json()["error"]) == (403, "reauth_required")
     assert (jobs, _setting(conn, "setup_finished")) == ([], None)
+
+
+@pytest.mark.parametrize(("turned_on", "read_again"), [(["1", "2"], True), (["1"], False)])
+def test_finishing_reads_a_library_turned_on_since_plex_was_read(
+    client_for, conn, jobs, tmp_path, turned_on, read_again
+):
+    films, more = tmp_path / "films", tmp_path / "more"
+    films.mkdir()
+    more.mkdir()
+    insert_settings(
+        conn, plex_url="http://plex.example", plex_token="sealed", plex_libraries='["1"]'
+    )
+    adopt_run.prepare(conn, [{"plex_library": "1", "kind": "movie", "folder": str(films)}])
+    plex = plex_fakes.FakePlex(movies={"1": []}, locations={"1": [str(films)]})
+    conn.execute(
+        "INSERT INTO settings (key, value, encrypted, updated_at)"
+        " VALUES ('setup_synced_plex_libraries', '[\"1\"]', 0, '2026')"
+    )
+    conn.commit()
+    adopt_run.run(conn, plex, None, lambda *_: None)
+    insert_settings(conn, setup_source="plex")
+    conn.execute(
+        "UPDATE settings SET value = ? WHERE key = 'plex_libraries'", (json.dumps(turned_on),)
+    )
+    conn.commit()
+    if "2" in turned_on:
+        adopt_run.prepare(conn, [{"plex_library": "2", "kind": "movie", "folder": str(more)}])
+
+    _finish(client_for())
+
+    assert jobs == (["_run_plex"] if read_again else [])
