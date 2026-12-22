@@ -32,8 +32,9 @@
 
   function clientState(c) {
     if (!c.enabled) return records.state('off', 'Turned off');
-    var missing = KINDS.filter(function (k) { return !c[k[0]]; }).map(function (k) { return k[1].toLowerCase(); });
-    if (missing.length === KINDS.length) return records.state('warn', 'No category set');
+    if (!KINDS.some(function (k) { return c[k[0]]; })) return records.state('warn', 'No category set');
+    // A server with no anime needs no category for it.
+    var missing = KINDS.filter(function (k) { return !c[k[0]] && k[0] !== 'category_anime'; }).map(function (k) { return k[1].toLowerCase(); });
     if (missing.length) return records.state('warn', 'No category for ' + missing.join(' or '));
     return records.state('ok', 'On');
   }
