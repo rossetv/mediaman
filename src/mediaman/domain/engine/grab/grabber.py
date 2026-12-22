@@ -31,7 +31,7 @@ import logging
 import sqlite3
 import threading
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import NamedTuple, Protocol
@@ -56,7 +56,12 @@ from mediaman.domain.engine.clients.base import (
 )
 from mediaman.domain.engine.decide.types import Candidate, TitleContext, Unit, Verdict
 from mediaman.domain.engine.grab import allowance
-from mediaman.domain.engine.grab.nzb_fetch import HostPacer, blocked_everywhere, fetch_first
+from mediaman.domain.engine.grab.nzb_fetch import (
+    HostPacer,
+    blocked_everywhere,
+    fetch_first,
+    none_may_serve,
+)
 from mediaman.domain.engine.grab.nzb_names import names_no_episode
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService
@@ -299,7 +304,8 @@ class Grabber:
                 f"{candidate.name}: every indexer that offers it is backing off or over its"
                 " daily grab limit"
             )
-        if not picked and self._asked_enough(unit, candidate):
+        offered = [c.indexer_id for c in (candidate, *candidate.fallbacks)]
+        if not picked and self._asked_enough(unit, offered):
             raise TooManyGone(
                 f"{candidate.name}: too many releases of the title are gone from its indexers;"
                 " tried again later"
@@ -680,15 +686,21 @@ class Grabber:
         self._gone_in_a_row[indexer_id] = lately
         return lately
 
-    def _asked_enough(self, unit: Unit, candidate: Candidate) -> bool:
-        """Whether every indexer that offers the release has lately said ``GONE_PER_TITLE`` of
+    def may_fetch(self, unit: Unit, offered: Collection[int]) -> bool:
+        """Whether any of the indexers *offered*, which have a release of the title, would be asked
+        for it now."""
+        blocked = none_may_serve(offered, self._indexers, self._status)
+        return not blocked and not self._asked_enough(unit, offered)
+
+    def _asked_enough(self, unit: Unit, offered: Collection[int]) -> bool:
+        """Whether every indexer *offered*, those with the release, has lately said ``GONE_PER_TITLE`` of
         the title's releases are gone."""
         title = (unit.kind, unit.title_id)
         with self._lock:
             return all(
-                [t for t, _ in self._lately_gone(c.indexer_id).values()].count(title)
+                [t for t, _ in self._lately_gone(indexer_id).values()].count(title)
                 >= GONE_PER_TITLE
-                for c in (candidate, *candidate.fallbacks)
+                for indexer_id in offered
             )
 
     def _rest_broken(

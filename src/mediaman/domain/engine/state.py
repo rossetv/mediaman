@@ -340,6 +340,23 @@ def another_copy_of(
     return frozenset(item for item in chosen if decided.get(item))
 
 
+def given_up_items(conn: sqlite3.Connection, kind: str, title_id: int) -> frozenset[int]:
+    """The episodes (or the movie) of the title's seasons that gave up: no other copy a person
+    asked for is grabbed in their place, not even as part of a pack that also holds a season still
+    being tried."""
+    if kind == "movie":
+        what = "SELECT title_id FROM engine_wanted_attempts a WHERE"
+    else:
+        what = (
+            "SELECT e.id FROM engine_wanted_attempts a JOIN engine_episodes e"
+            " ON e.series_id = a.title_id AND e.season_number = a.season_number WHERE"
+        )
+    rows = conn.execute(
+        f"{what} a.kind = ? AND a.title_id = ? AND a.gave_up_at IS NOT NULL", (kind, title_id)
+    )
+    return frozenset(row[0] for row in rows)
+
+
 def imported_since(
     conn: sqlite3.Connection, kind: str, title_id: int, since: str
 ) -> frozenset[int]:

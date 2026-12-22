@@ -309,7 +309,9 @@ class LiveEngine:
         )
 
     def wishes(self) -> tuple[tuple[api.Landing, tuple[api.DiskUse, ...]], ...]:
-        return wishes.claims(self._conn(), self._clock())
+        grabber = self._parts.grabber
+        may_fetch = None if grabber is None else grabber.may_fetch
+        return wishes.claims(self._conn(), self._clock(), may_fetch)
 
     def health(self) -> api.Health:
         from mediaman.domain.engine.health_check import engine_problems

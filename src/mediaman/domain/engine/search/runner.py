@@ -305,8 +305,8 @@ class SearchRunner:
             if spare & search_state.owes_turns(conn):
                 missing = {w.unit for w in planner.wanted_lists(conn, now).missing}
                 first = search_state.queue_owed(conn, spare, missing)
-            open_ = bool(spare) or not self._searching()
-            job = search_state.claim_next(conn, now.isoformat(), backlog=open_, first=first)
+            tried = bool(spare) or not self._searching()
+            job = search_state.claim_next(conn, now.isoformat(), backlog=tried, first=first)
             if first and job and first == Unit(job["kind"], job["title_id"], job["season_number"]):
                 # Before it runs: however it ends, it is not to come first again.
                 search_state.note_turns(conn, first, now.isoformat(), asked=spare, missed=())
@@ -485,23 +485,20 @@ class SearchRunner:
             # A replacement is never the release the files there came from.
             there = _file_sources(conn, unit)
             hits = [h for h in hits if _hit_key(h) not in there]
-            stopped = _given_up_slots(conn, ctx)
+            stopped = state.given_up_items(conn, unit.kind, unit.title_id)
         follows = follows and asked and job["reason"] == "retry"
         enough = allowance.kept_enough(conn, unit) if follows else frozenset()
         verdicts = self._judge(conn, hits, ctx, aired)
+        tried = _still_tried(verdicts, ctx, stopped, enough)
         ranked = rank(
-            (
-                v.candidate
-                for v in verdicts
-                if self._may_take(conn, v, ctx, aired, replacing)
-                and not stopped & set(_slots(v.candidate, ctx))
-                and not _replaces(v.candidate, ctx, enough)
-            ),
+            (v.candidate for v in tried if self._may_take(conn, v, ctx, aired, replacing)),
             ctx,
             now=now,
         )
+        if job["reason"] != "press":
+            tried = [v for v in tried if not self._deleted(conn, v.candidate, ctx)]
         # What only want of room kept out is kept for longer: room is made for it.
-        short = [] if ranked else _short_of_room(verdicts, ctx, aired, now)
+        short = [] if ranked else _short_of_room(tried, ctx, aired, now)
         self._record(
             conn,
             job["id"],
@@ -514,7 +511,7 @@ class SearchRunner:
         if not verdicts:
             return "none_found"
         if not ranked:
-            return _none_taken(conn, ctx, verdicts)
+            return _none_taken(conn, ctx, verdicts, tried)
         if engine_mode() != "on":
             picks = best_set(ranked, ctx)
             logger.info("shadow: would grab %s", ", ".join(c.name for c in picks))
@@ -753,21 +750,16 @@ class SearchRunner:
             hits = [h for h in hits if _hit_key(h) not in there]
         aired = aired_ids(conn, unit, now)
         verdicts = self._judge(conn, hits, ctx, aired)
-        stopped = _given_up_slots(conn, ctx)
+        stopped = state.given_up_items(conn, unit.kind, unit.title_id)
         enough = allowance.kept_enough(conn, unit) if asked else frozenset()
+        tried = _still_tried(verdicts, ctx, stopped, enough)
         ranked = rank(
-            (
-                v.candidate
-                for v in verdicts
-                if self._may_take(conn, v, ctx, aired, replacing)
-                and not stopped & set(_slots(v.candidate, ctx))
-                and not _replaces(v.candidate, ctx, enough)
-            ),
+            (v.candidate for v in tried if self._may_take(conn, v, ctx, aired, replacing)),
             ctx,
             now=now,
         )
         if not ranked:
-            return _none_taken(conn, ctx, verdicts)
+            return _none_taken(conn, ctx, verdicts, tried)
         if engine_mode() != "on":
             picks = best_set(ranked, ctx)
             logger.info("shadow: would grab %s", ", ".join(c.name for c in picks))
@@ -1414,11 +1406,25 @@ def _hit_key(hit: SearchHit) -> tuple[int, str]:
     return hit.indexer_id, hit.item.guid
 
 
-def _none_taken(conn: sqlite3.Connection, ctx: TitleContext, verdicts: list[Verdict]) -> str:
+def _still_tried(
+    verdicts: Iterable[Verdict], ctx: TitleContext, stopped: frozenset[int], enough: frozenset[int]
+) -> list[Verdict]:
+    """Those of *verdicts* whose release holds nothing of *stopped* and takes the place of no file
+    of *enough*, which are tried no more."""
+    return [
+        v
+        for v in verdicts
+        if stopped.isdisjoint(_slots(v.candidate, ctx)) and not _replaces(v.candidate, ctx, enough)
+    ]
+
+
+def _none_taken(
+    conn: sqlite3.Connection, ctx: TitleContext, verdicts: list[Verdict], tried: Iterable[Verdict]
+) -> str:
     """How a search that took none of *verdicts* ended: ``NO_SPACE`` when only want of room kept
-    one out, ``UNNAMED_PACKS`` when there was nothing else."""
+    one out of those still *tried*, ``UNNAMED_PACKS`` when there was nothing else."""
     full = any(
-        v.rejections and all(r.reason is Reason.NO_SPACE for r in v.rejections) for v in verdicts
+        v.rejections and all(r.reason is Reason.NO_SPACE for r in v.rejections) for v in tried
     )
     if full:
         return search_state.NO_SPACE
@@ -1493,23 +1499,6 @@ def _replaces(c: Candidate, ctx: TitleContext, slots: frozenset[int]) -> bool:
     """Whether the release holds any of *slots* and takes the place of a file."""
     held = _slots(c, ctx)
     return not slots.isdisjoint(held) and any(s in ctx.standings for s in held)
-
-
-def _given_up_slots(conn: sqlite3.Connection, ctx: TitleContext) -> frozenset[int]:
-    """The episodes (or the movie) of seasons that gave up: nothing is grabbed in their place,
-    not even as part of a pack that also holds a season still being tried."""
-    unit = ctx.unit
-    seasons = {
-        r[0]
-        for r in conn.execute(
-            "SELECT season_number FROM engine_wanted_attempts WHERE kind = ? AND title_id = ?"
-            " AND gave_up_at IS NOT NULL",
-            (unit.kind, unit.title_id),
-        )
-    }
-    if unit.kind == "movie":
-        return frozenset({unit.title_id}) if seasons else frozenset()
-    return frozenset(e.id for e in ctx.episodes if e.season in seasons)
 
 
 def _file_sources(conn: sqlite3.Connection, unit: Unit) -> set[tuple[int, str]]:

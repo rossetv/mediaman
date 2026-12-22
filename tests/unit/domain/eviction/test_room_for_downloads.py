@@ -23,7 +23,7 @@ from mediaman.domain.engine.clients.base import ClientCategory, DownloadJob, Job
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import planner, search_state, specs
 from mediaman.domain.engine.decide.types import Unit
-from mediaman.domain.engine.failures import UNREAD_RUNTIME
+from mediaman.domain.engine.failures import DELETED_BY_HAND, UNREAD_RUNTIME
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.grabber import Grabber
@@ -100,7 +100,7 @@ class _Engine(FakeEngine):
         return self.world.taken_out.get(ref, "not yet" if stopped else "gone")
 
     def wishes(self):
-        return wishes.claims(self.world.conn, self.world.now)
+        return wishes.claims(self.world.conn, self.world.now, self.world.may_fetch)
 
 
 class _Client:
@@ -163,6 +163,8 @@ class World:
         self.downloads: dict[str, int] = {}
         #: What became of the client's job of each download that is over, where that is known.
         self.taken_out: dict[str, str] = {}
+        #: Whether the grabber would ask any of these indexers for a release of a title now.
+        self.may_fetch = lambda unit, indexers: True
 
     def disk_of(self, path) -> Path:
         path = str(path)
@@ -1484,20 +1486,22 @@ def test_no_title_goes_for_a_film_that_room_would_not_bring(world, search, why):
 
 
 @pytest.mark.parametrize(
-    ("reason", "third_airs", "others"),
+    ("reason", "third_airs", "others", "failed"),
     [
-        ("cutoff", ISO, False),
-        ("retry", (NOW + timedelta(days=9)).isoformat(), False),
-        ("backlog", (NOW + timedelta(days=9)).isoformat(), True),
+        ("cutoff", ISO, False, 0),
+        ("retry", (NOW + timedelta(days=9)).isoformat(), False, 0),
+        ("backlog", (NOW + timedelta(days=9)).isoformat(), True, 0),
+        ("backlog", ISO, False, 3),
     ],
     ids=[
         "a sweep for better copies",
         "a pack whose missing episode has not aired",
         "the right copies of files that are another show's",
+        "a pack held back as better copies of the season failed lately",
     ],
 )
-def test_no_title_goes_for_what_only_takes_the_place_of_files(
-    world, search, reason, third_airs, others
+def test_no_title_goes_for_what_only_takes_the_place_of_files_or_is_held_back(
+    world, search, reason, third_airs, others, failed
 ):
     for _ in range(12):
         world.title()
@@ -1522,6 +1526,13 @@ def test_no_title_goes_for_what_only_takes_the_place_of_files(
     if others:
         conn.execute("UPDATE engine_episode_files SET other_show_state = 'replace'")
         conn.commit()
+    for n in range(failed):
+        grab = state.begin_grab(
+            conn, tracking_id=f"bad {n}", kind="tv", title_id=show, release_title=f"Bad.{n}",
+            origin="upgrade", now=ISO, episode_ids=episodes[:1], size_bytes=UNIT,
+        )  # fmt: skip
+        state.set_grab_state(conn, grab, "queued", ISO, client_job_id="1")
+        state.set_grab_state(conn, grab, "failed", ISO, our_fault=False)
     job = search_state.enqueue(conn, Unit("tv", show, 1), reason, ISO)
     conn.execute(
         "UPDATE engine_search_jobs SET started_at = ?, finished_at = ?, outcome = 'no_space'",
@@ -1629,6 +1640,95 @@ class _Sent:
             category=category, total_bytes=size, remaining_bytes=size, in_history=False,
         )  # fmt: skip
         return "1"
+
+
+class _Film(_Indexer):
+    """Offers a 5-unit release of the film, and says how often it was fetched."""
+
+    fetched = 0
+
+    def fetch_nzb(self, url):
+        self.fetched += 1
+        return b"<nzb/>"
+
+
+@pytest.mark.parametrize(
+    ("why", "since"),
+    [
+        ("nothing", ""),
+        ("given up on, and another copy asked for", ""),
+        ("given up on, and another copy asked for", "since it was found"),
+        ("deleted by hand", ""),
+        ("deleted by hand", "since it was found"),
+        ("blocklisted", "since it was found"),
+        ("its indexer is at its daily limit", "since it was found"),
+    ],
+)
+def test_no_title_goes_for_a_release_that_would_not_be_taken_once_there_is_room(
+    world, search, why, since
+):
+    for _ in range(12):
+        world.title()
+    conn = world.conn
+    ((film,),) = conn.execute(
+        "SELECT id FROM engine_movies WHERE title = 'Glass Harbour'"
+    ).fetchall()
+    status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: world.now)
+    indexer = _Film(5)
+    slots = [IndexerSlot(id=1, name="one", client=indexer, daily_grab_limit=1)]
+    grabber = Grabber(
+        _Sent(world), {1: slots[0]}, status, clock=lambda: world.now,
+        categories={"movie": "mm-movies"}, pacer=HostPacer(clock=lambda: 0.0, sleep=lambda _: None),
+    )  # fmt: skip
+    world.may_fetch = grabber.may_fetch
+    runner = SearchRunner(slots, status, grabber, clock=lambda: world.now)
+
+    def happens() -> None:
+        if why == "blocklisted":
+            state.add_blocklist(conn, "movie", film, OFFERED, ISO, guid="g", indexer_id=1)
+        elif why.startswith("its indexer"):
+            status.record_grab(1)
+        elif why != "nothing":
+            error = DELETED_BY_HAND if "hand" in why else state.TRIED_ANOTHER
+            name = OFFERED if "hand" in why else "Glass.Harbour.2020.720p.WEB-DL.x264-OLD"
+            grab = state.begin_grab(
+                conn, tracking_id="first", kind="movie", title_id=film, movie_id=film,
+                release_title=name, origin="backlog", now=ISO, size_bytes=UNIT,
+            )  # fmt: skip
+            world.taken_out["first"] = "gone"
+            state.cancel_grab(conn, grab, ISO, error=error)
+        if why.startswith("given up"):
+            conn.execute(
+                "INSERT INTO engine_wanted_attempts (kind, title_id, failures, gave_up_at)"
+                " VALUES ('movie', ?, ?, ?)",
+                (film, state.FAILURE_CAP, ISO),
+            )
+            conn.commit()
+
+    def go(reason: str) -> str | None:
+        return runner.run_job(
+            search_state.enqueue(conn, Unit("movie", film), reason, world.now.isoformat())
+        )
+
+    reason = "retry" if why.startswith("given up") else "backlog"
+    world.set_free(KEEP + 1)
+    runner.start()
+    try:
+        if not since:
+            happens()
+        found = go(reason)
+        if since:
+            happens()
+        went = world.evicts()
+        world.now += timedelta(minutes=1)
+        if wishes.search_again(conn, world.now):
+            go(reason)
+    finally:
+        runner.stop()
+    taken = why == "nothing"
+    assert (went, indexer.fetched) == ((4, 1) if taken else (0, 0))
+    # Its row says that it waits for room only where room gets it fetched.
+    assert found == ("no_space" if taken or since else "none_taken")
 
 
 @pytest.mark.parametrize("spare", [0, 3, 8])
