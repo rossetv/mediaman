@@ -213,16 +213,22 @@ _ONE_SEASON_ANIME = tuple(Episode(100 + n, 1, n, absolute=n) for n in range(1, 1
         ("[Grp] Example Show Season 2 Part 2 - 05 [1080p]", ()),
         ("[Grp] Example Show S2 Part 2 - 17 [1080p]", (205,)),
         ("Example Show S2 Part 2 - 17 [1080p]", (205,)),
-        ("[Grp] Example Show S2 - Subtitle Arc - 05 [1080p]", (205,)),
-        ("Example Show S02 Subtitle Arc - 05 [1080p]", (205,)),
-        ("[Grp] Example Show S2 - Subtitle Arc 05 [1080p]", (205,)),
-        ("[Grp] Example Show S2 - Subtitle Arc - 05 1080p WEB", (205,)),
+        # So is one beside an arc, which may start its numbers again, and a batch of one.
+        ("[Grp] Example Show S2 - Subtitle Arc - 05 [1080p]", ()),
+        ("Example Show S02 Subtitle Arc - 05 [1080p]", ()),
+        ("[Grp] Example Show S2 - Subtitle Arc 05 [1080p]", ()),
+        ("[Grp] Example Show S2 - Subtitle Arc - 05 1080p WEB", ()),
+        ("[Grp] Example Show 2nd Season Subtitle Arc - 05 [1080p]", ()),
+        ("[Grp] Example Show S2 - Subtitle Arc - 17 [1080p]", (205,)),
+        ("[Grp] Example Show S2 - Subtitle Arc [1080p]", ()),
+        ("[Grp] Example Show S2 Subtitle Arc (01-12) [1080p]", ()),
+        ("Example.Show.S2.Subtitle.Arc.1080p.WEB-GRP", ()),
         ("Example Show S3 Subtitle Arc - 05 [1080p]", ()),
         # No number of an episode follows these: the season's pack still.
         ("[Grp] Example Show S2 (01-12) [1080p]", _SECOND),
         ("[Grp] Example Show S2 [BD 1080p FLAC 2.0]", _SECOND),
-        ("[Grp] Example Show S2 - Subtitle Arc [1080p]", _SECOND),
         ("[Grp] Example Show S2 1080p WEB H.264", _SECOND),
+        ("Example.Show.S2.1080p.WEB.H.264-ARC", _SECOND),
         ("[Grp] Example Show S2 Vol. 02 [BD]", _SECOND),
     ],
 )
@@ -232,9 +238,12 @@ def test_a_short_season_before_more_words_is_that_season(name, ids) -> None:
 
 @pytest.mark.parametrize(
     "words",
-    "OVA,The Movie,OAD,SP,PV,Recap,Mini Anime,Specials,NCOP,NCED,Trailer,Preview".split(",")
-    # Nor any word that is not known to leave the number the season's.
-    + ["Petit"],
+    [
+        *("OVA", "The Movie", "OAD", "SP", "PV", "Recap", "Mini Anime", "Specials"),
+        *("NCOP", "NCED", "Trailer", "Preview"),
+        # Nor any word that is not known to leave the number the season's.
+        "Petit",
+    ],
 )
 @pytest.mark.parametrize("name", ["[Grp] Example Show S2 {} - 01", "Example Show II {} - 01"])
 def test_a_number_after_words_that_name_no_episode_is_no_episode(words, name) -> None:
@@ -261,6 +270,25 @@ def test_every_way_of_saying_a_part_is_one(part, name) -> None:
 )
 def test_a_part_written_onto_the_season_and_an_episode_named_in_full_are_read(name, ids) -> None:
     assert build_candidate(_item(name), _ctx(_TWO_SEASONS, "anime")).episode_ids == ids
+
+
+@pytest.mark.parametrize(
+    ("episodes", "name"),
+    [
+        (_ONE_SEASON_ANIME, "[Grp] Kaze Stories II - 05 [1080p]"),
+        (_ONE_SEASON_ANIME, "[Grp] Kaze Stories II (01-12) [1080p]"),
+        (_TWO_SEASONS, "[Grp] Kaze Stories III - 17 [1080p]"),
+    ],
+)
+@pytest.mark.parametrize("known_as", ["name", "alias"])
+def test_a_numeral_after_a_name_of_the_show_is_a_season_whatever_its_aliases_say(
+    episodes, name, known_as
+) -> None:
+    sequels = ("Kaze Stories II", "Kaze Stories III")
+    ctx = replace(_ctx(episodes, "anime"), names=("Kaze Stories",), aliases=sequels)
+    if known_as == "alias":
+        ctx = replace(ctx, names=("Wind Tales",), aliases=("Kaze Stories", *sequels))
+    assert build_candidate(_item(name), ctx).episode_ids == ()
 
 
 def test_a_numeral_an_alias_holds_is_no_season_the_show_lacks() -> None:
