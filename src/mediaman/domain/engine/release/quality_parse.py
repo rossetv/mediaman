@@ -158,6 +158,22 @@ def join_tags(name: str) -> str:
     return _HYPHENATED.sub(lambda tag: tag[0].replace("-", "."), name)
 
 
+def names_release_tag(text: str) -> bool:
+    """Whether *text* tags a resolution, a source, a codec, a picture or a revision."""
+    patterns = (
+        _RESOLUTION,
+        _RESOLUTION_ALT,
+        _SOURCE["tv"],
+        _ANIME_BLURAY,
+        _CODEC,
+        _HD_CODEC,
+        _REMUX,
+        _PROPER,
+        _REPACK,
+    )
+    return any(rx.search(text) for rx in patterns) or any(picture_flags(text))
+
+
 def picture_flags(text: str) -> tuple[bool, bool]:
     """Whether *text* tags HDR, and Dolby Vision."""
     return bool(_HDR.search(text)), bool(_DOLBY_VISION.search(text))

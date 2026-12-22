@@ -637,6 +637,40 @@ def test_a_season_or_episode_by_its_whole_name(title, name, outcome):
         ("Night Harbor", "Night.Harbor.S02.EP01-EP10.1080p", False, "101-110"),
         ("Night Harbor", "Night.Harbor.S02.EP01-10.1080p", False, "101-110"),
         ("Moon Tide", "[Group] Moon Tide EP01-EP10 [1080p]", True, "1-10"),
+        # two numbers as long as each other are a range, whatever tags follow
+        *(
+            ("Moon Tide", f"[Group] Moon Tide - 01 - 12 {tags}", True, "1-12")
+            for tags in (
+                "BDRip 1080p",
+                "WEBRip 1080p",
+                "BDRemux 1080p",
+                "v2 [1080p]",
+                "REPACK [1080p]",
+                "Uncensored [1080p]",
+                "+ OVA [1080p]",
+                "AV1 1080p",
+                "NF 1080p",
+                "{1080p}",
+                "(1080p)",
+                "END [1080p]",
+                "BD [1080p]",
+                "Dual Audio [1080p]",
+            )
+        ),
+        ("Moon Tide", "[Group] Moon Tide S2 - 01 - 12 1080p WEBRip", True, "101-112"),
+        ("Moon Tide", "[Group]_Moon_Tide_-_01_-_12_HEVC", True, "1-12"),
+        ("Moon Tide", "[Group] Moon Tide - 01 - 12-GRP", True, "1-12"),
+        ("Moon Tide", "[Group] Moon Tide - 001 - 024 BDRip", True, "1-24"),
+        ("Moon Tide", "[Group] Moon Tide - 13 - 24 WEBRip", True, "13-24"),
+        ("Moon Tide", "[Group] Moon Tide - 99 - 100 [1080p]", True, "99-100"),
+        # a title, or a title's number
+        ("Moon Tide", "[Group] Moon Tide - 11 - 511 Kinderheim [1080p]", True, "11"),
+        ("Moon Tide", "[Group] Moon Tide - 05 - 12 Angry Days [1080p]", True, "5"),
+        ("Moon Tide", "[Group] Moon Tide - 05 - 04 [1080p]", True, "5"),
+        # a bracketed resolution is not an episode
+        ("Night Harbor", "Night.Harbor.S01.[720].WEB-DL", False, "1-100"),
+        ("Night Harbor", "Night.Harbor.S01.[576].WEB-DL", True, "1-100"),
+        ("Moon Tide", "[Group] Moon Tide S2 [720]", True, "101-200"),
     ],
 )
 def test_how_many_episodes_a_name_holds(title, name, anime, held):
@@ -645,6 +679,14 @@ def test_how_many_episodes_a_name_holds(title, name, anime, held):
     ids = _candidate(name, _show(title, episodes, anime=anime)).episode_ids
     first, _, last = held.partition("-")
     assert ids == tuple(range(int(first), int(last or first) + 1))
+
+
+@pytest.mark.parametrize("tag", ["[480]", "[576]", "[720]", "(720)", "[1080]", "(2160)"])
+def test_a_bracketed_resolution_is_no_episode_number(tag):
+    name = f"[Group] Moon Tide {tag}"
+    series = _candidate(name, _show("Moon Tide", _seasons(8), anime=True)).parsed.series
+    assert series is not None
+    assert (series.episodes, series.absolute_episodes) == ((), ())
 
 
 # --- The indexer's id stands for the name -------------------------------------

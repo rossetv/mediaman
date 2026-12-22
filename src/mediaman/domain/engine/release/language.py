@@ -125,7 +125,7 @@ _TECHNICAL_WORDS = frozenset(
     {
         # audio
         "ac3", "ac3d", "aac", "dts", "dd", "ddp", "eac3", "truehd", "atmos", "flac", "opus",
-        "mp3", "ws", "dubbed", "dub", "dubbing", "dual", "audio", "dl", "multi",
+        "mp3", "av1", "ws", "dubbed", "dub", "dubbing", "dual", "audio", "dl", "multi",
         # picture
         "hdr", "hdr10", "hdr10plus", "hlg", "dv", "dovi", "sdr", "uhd", "fhd", "hd", "sd",
         "10bit", "8bit", "hq", "hybrid", "imax", "ntsc", "pal",
@@ -159,6 +159,11 @@ def _is_plain_word(token: str) -> bool:
         and token not in _TECHNICAL_WORDS
         and not token.endswith(_TECHNICAL_SUFFIXES)
     )
+
+
+def is_release_word(token: str) -> bool:
+    """Whether a word, lower case, tags a release (its audio, picture, service or source)."""
+    return token in _TECHNICAL_WORDS or token.endswith(_TECHNICAL_SUFFIXES)
 
 
 def names_a_language(token: str) -> bool:
