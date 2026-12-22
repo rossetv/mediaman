@@ -505,9 +505,7 @@ def test_a_viewer_s_lone_history_is_a_row_and_an_admin_s_sits_beside_settings_as
 
 
 @pytest.mark.parametrize("role", ["admin", "viewer"])
-def test_everyone_reaches_downloads_from_their_profile(
-    app_factory, authed_client, conn, role
-):
+def test_everyone_reaches_downloads_from_their_profile(app_factory, authed_client, conn, role):
     app = app_factory(account_router, conn=conn, state_extras={"templates": _TEMPLATES})
 
     @app.middleware("http")
