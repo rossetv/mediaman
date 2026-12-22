@@ -588,13 +588,15 @@ def test_setup_not_done_is_said_at_every_read(client, fake, monkeypatch):
 @pytest.mark.parametrize(
     ("break_", "admins", "viewers"),
     [
-        (lambda fake, mp: mp.setenv("MEDIAMAN_ENGINE", "off"), "off", "unavailable"),
+        (lambda fake, mp: mp.setenv("MEDIAMAN_ENGINE", "off"), "off", "off"),
         (lambda fake, mp: mp.setattr(current, "_published", [None]), "starting", "unavailable"),
         (lambda fake, mp: fake.pause_client(), "paused", "unavailable"),
         (lambda fake, mp: None, None, None),
     ],
 )
-def test_an_outage_is_named_to_an_admin_alone(client, fake, monkeypatch, break_, admins, viewers):
+def test_a_viewer_is_told_only_that_downloads_are_off_or_unavailable(
+    client, fake, monkeypatch, break_, admins, viewers
+):
     break_(fake, monkeypatch)
 
     assert (_film(client)["outage"], _film(client, "mia")["outage"]) == (admins, viewers)

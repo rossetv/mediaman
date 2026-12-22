@@ -169,7 +169,9 @@ def build(
     email = get_user_email(conn, username)
     # A season asked for by itself has a notice of its own.
     asked_seasons = (s["number"] for s in seasons if s["part"])
-    outage = found.outage if admin or not found.outage else "unavailable"
+    # A viewer is told that downloads are switched off, as the page says so; any other outage
+    # only as their being unavailable.
+    outage = found.outage if admin or found.outage in ("", "off") else "unavailable"
     evicted = airs = None
     if title.kind == "movie" and library_ref is None:
         evicted = _evicted_film(conn, username, title.tmdb_id, admin=admin)
