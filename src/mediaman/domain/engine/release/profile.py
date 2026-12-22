@@ -124,6 +124,49 @@ class QualityProfile:
         dv = DOLBY_VISION_SCORE if dolby_vision and self.dolby_vision_allowed else 0
         return self.language_score(languages, original_language) + dv
 
+    def refusal(
+        self,
+        name: str,
+        quality: q.Quality,
+        *,
+        languages: list[str],
+        dolby_vision: bool,
+        original_language: str | None = None,
+        size_mb: float | None = None,
+        runtime_minutes: float | None = None,
+    ) -> tuple[str, str] | None:
+        """The rule that will not take a release and why in words, or None when it will.
+
+        The rule is ``lo``, ``hi``, ``dv``, ``terms``, ``language``, ``small`` or ``big``; it is
+        ``never`` for a quality no setting of a profile can allow.
+        """
+        if quality.always_rejected:
+            return "never", f"{quality} is never taken"
+        if not self.allows(quality):
+            rank = self.rank(quality)
+            side = "hi" if rank is not None and rank > self._ladder_rank(self.max_quality) else "lo"
+            return side, f"{quality} is outside the allowed qualities"
+        if dolby_vision and not self.dolby_vision_allowed:
+            return "dv", "Dolby Vision is not allowed"
+        for term in self.refused_terms:
+            if _term_regex(term).search(name):
+                return "terms", f"contains the refused term {term!r}"
+        if self.refuse_without_preferred_language:
+            wanted = self.preferred_language
+            if wanted is None and self.prefer_original_language and original_language is not None:
+                # TMDB writes Cantonese as "cn"; release names give "yue".
+                wanted = "yue" if original_language == "cn" else original_language
+                original_language = wanted
+            if wanted is not None and _has_language(languages, wanted, original_language) is False:
+                return "language", f"not in {wanted}"
+        if size_mb is not None and runtime_minutes:
+            per_minute = size_mb / runtime_minutes
+            if self.min_mb_per_minute is not None and per_minute < self.min_mb_per_minute:
+                return "small", "smaller than the minimum size"
+            if self.max_mb_per_minute is not None and per_minute > self.max_mb_per_minute:
+                return "big", "larger than the maximum size"
+        return None
+
     def rejection(
         self,
         name: str,
@@ -136,26 +179,16 @@ class QualityProfile:
         runtime_minutes: float | None = None,
     ) -> str | None:
         """Why this profile will not take a release, or None when it will."""
-        if quality.always_rejected:
-            return f"{quality} is never taken"
-        if not self.allows(quality):
-            return f"{quality} is outside the allowed qualities"
-        if dolby_vision and not self.dolby_vision_allowed:
-            return "Dolby Vision is not allowed"
-        for term in self.refused_terms:
-            if _term_regex(term).search(name):
-                return f"contains the refused term {term!r}"
-        if self.refuse_without_preferred_language and self.preferred_language is not None:
-            has = _has_language(languages, self.preferred_language, original_language)
-            if has is False:
-                return f"not in {self.preferred_language}"
-        if size_mb is not None and runtime_minutes:
-            per_minute = size_mb / runtime_minutes
-            if self.min_mb_per_minute is not None and per_minute < self.min_mb_per_minute:
-                return "smaller than the minimum size"
-            if self.max_mb_per_minute is not None and per_minute > self.max_mb_per_minute:
-                return "larger than the maximum size"
-        return None
+        refused = self.refusal(
+            name,
+            quality,
+            languages=languages,
+            dolby_vision=dolby_vision,
+            original_language=original_language,
+            size_mb=size_mb,
+            runtime_minutes=runtime_minutes,
+        )
+        return None if refused is None else refused[1]
 
 
 #: Fields an override may clear with None.

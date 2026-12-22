@@ -132,11 +132,9 @@ def test_every_path_field_is_drawn_in_one_style(
         page.wait_for_selector("#disk-threshold-rows input[data-field='path']")
         library = page.evaluate(_FIELD, "#disk-threshold-rows input[data-field='path']")
         assert "monospace" in library[0]
-        page.goto(f"{watch_state.url}/?you=settings/media")
+        page.goto(f"{watch_state.url}/?you=settings/files/paths")
+        page.wait_for_selector("[data-files] input.inp--mono")
         capture.settle(page)
-        page.click("#engm-add-root")
-        page.wait_for_selector("#engm-root-new input")
-        capture.settle(page)
-        assert page.evaluate(_FIELD, "#engm-root-new input") == library
+        assert page.evaluate(_FIELD, "[data-files] input.inp--mono") == library
     finally:
         capture.close(page)

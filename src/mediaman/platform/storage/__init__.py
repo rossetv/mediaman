@@ -56,6 +56,7 @@ from mediaman.platform.storage._delete_roots import (
 )
 from mediaman.platform.storage.deletion import (
     TrackedFilesResult,
+    delete_state,
     delete_tracked_files,
     path_on_delete_root_device,
     path_within_delete_roots,
@@ -86,6 +87,7 @@ __all__ = [
     "_resolve_root_candidate",
     "_validate_delete_roots",
     "_validate_single_root",
+    "delete_state",
     "delete_tracked_files",
     "disk_usage_allowed_roots",
     "get_aggregate_disk_usage",
