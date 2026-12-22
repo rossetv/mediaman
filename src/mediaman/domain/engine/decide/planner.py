@@ -34,7 +34,7 @@ from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.profiles import below_cutoff
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
-from mediaman.domain.engine.library import wanted
+from mediaman.domain.engine.library import namesakes, wanted
 from mediaman.shared.time import parse_iso_utc
 
 # Past the first day too: an evening show airs after its date has ended in UTC.
@@ -112,6 +112,7 @@ def may_air_at(value: str | None) -> datetime | None:
 def wanted_lists(conn: sqlite3.Connection, now: datetime) -> WantedLists:
     """The missing and cutoff-unmet units, a unit with anything missing in the first only.
 
+    An episode whose file is another show's is missing.
     An episode that has not aired by ``now``, or has no air date, is not missing yet.
     """
     episodes_active, movies_active = _active_slots(conn)
@@ -119,11 +120,12 @@ def wanted_lists(conn: sqlite3.Connection, now: datetime) -> WantedLists:
     aired: dict[Unit, datetime] = {}
     out: dict[Unit, datetime | None] = {}
     cutoff: dict[Unit, list[int]] = {}
+    others = namesakes.not_there(conn)
     for row in wanted.wanted_episodes(conn, below_cutoff):
         if row["id"] in episodes_active:
             continue
         unit = Unit("tv", row["series_id"], row["season_number"])
-        if row["file_id"] is not None:
+        if row["file_id"] is not None and row["file_id"] not in others:
             cutoff.setdefault(unit, []).append(row["id"])
             continue
         air = may_air_at(row["air_date_utc"])
