@@ -1638,7 +1638,12 @@ def _look_engine(
         if _mark(r.guid) not in swap.grabbed
         and (key.kind == "movie" or (not r.season_pack and frozenset(r.episodes) == covers))
     ]
-    for release in engine_in_place_of(left, swap.height, refuse_dolby_vision=swap.dolby_vision):
+    chosen = engine_in_place_of(left, swap.height, refuse_dolby_vision=swap.dolby_vision)
+    if chosen and swap.dolby_vision:
+        # Marked first, so that no pick of the engine's own takes Dolby Vision meanwhile, as one
+        # after a failed download would; ``_finish_engine`` marks it again where this failed.
+        _mark_engine(conn, engine, key)
+    for release in chosen:
         conn.commit()
         try:
             ref = engine.grab(release, replace_existing=True)

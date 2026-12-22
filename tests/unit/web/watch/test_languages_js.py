@@ -45,3 +45,10 @@ def test_a_stuck_copy_names_the_engine_where_the_server_says_it_fetches_copies()
     out = _run("stuck")
     assert "Radarr" in out["plain"]
     assert "mediaman" in out["engine"] and "Radarr" not in out["engine"]
+
+
+def test_a_failed_copy_search_names_who_did_not_answer_or_says_the_servers_words() -> None:
+    out = _run("searchFails")
+    assert "Radarr" in out["plain"][0]
+    assert "mediaman" in out["engine"][0] and "Radarr" not in " ".join(out["engine"])
+    assert out["told"][1] == "Not ready yet."

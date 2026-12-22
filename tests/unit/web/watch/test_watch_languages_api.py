@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from datetime import timedelta
 
 import defusedxml.ElementTree as ET
 import pytest
@@ -666,8 +667,9 @@ def _engine_on(monkeypatch, conn, engine, *, ready=True):
     conn.commit()
     switch_on(monkeypatch, conn, engine, ready=ready)
     monkeypatch.setattr(languages_api, "build_sonarr_from_db", _no_arr)
-    # Asked at the engine's own time, as its events are dated by it.
-    monkeypatch.setattr(language_copies, "now_iso", lambda: ENGINE_NOW.isoformat())
+    # Asked by the engine's own clock, which dates its events: after the show's first files.
+    asked = ENGINE_NOW + timedelta(seconds=30)
+    monkeypatch.setattr(language_copies, "now_iso", lambda: asked.isoformat())
 
 
 def _offering_audio() -> FakeEngine:
@@ -679,6 +681,7 @@ def _offering_audio() -> FakeEngine:
         ("Show.S01E07.ENG.720p", ("en",)),
     ):
         fake.offer(release(SHOW, name, quality="Bluray-1080p", episodes=seven, languages=languages))
+    fake.advance(timedelta(minutes=1))
     return fake
 
 
@@ -757,3 +760,19 @@ def test_in_shadow_copies_still_come_from_sonarr(alice, sonarr, monkeypatch):
 
     assert _search(alice).json()["service"] == "Sonarr"
     assert sonarr.searched == [{"episodeId": 9001}]
+
+
+def test_with_the_engine_on_a_copy_put_in_is_not_called_failed_for_a_later_failure(
+    alice, conn, monkeypatch
+):
+    fake = _offering_audio()
+    _engine_on(monkeypatch, conn, fake)
+    _search(alice)
+    alice.post(
+        "/api/watch/languages/201/audio", json={"language": "en", "scope": "episode", "index": 0}
+    )
+    fake.finish(next(q.ref for q in fake.queue() if q.replaces_existing))
+    later = next(r for r in fake.search_releases(SHOW, 1, 7) if "JAPANESE" in r.name)
+    fake.fail(fake.grab(later, replace_existing=True), "broken")
+
+    assert "failed" not in [c["status"] for c in _copies(alice)]

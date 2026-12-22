@@ -162,6 +162,8 @@ def test_a_copy_of_an_episode_takes_only_a_release_of_just_the_episodes_its_file
     assert coming.release == "Show.S01E07.2160p.HDR10"
     assert coming.episode_ids == (ids.episodes[EpisodeRef(1, 7)],)
     assert [q.release_name for q in fake.queue() if q.ref == coming.download_id] == [coming.release]
+    # Refused before the copy lands, so that no pick of the engine's own takes it meanwhile.
+    assert fake.title_for("tv", tmdb_id=700).overrides.dolby_vision_allowed is False
 
 
 def test_a_failed_download_is_tried_again_with_the_old_file_left_alone(monkeypatch, conn, plex):

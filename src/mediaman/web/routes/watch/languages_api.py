@@ -392,7 +392,8 @@ def _engine_reader(
 ) -> _Read:
     """How each copy of *asked* is getting on, by the engine's downloads of its title and
     episodes. One whose downloads have all left the queue, the last of them failed or stopped,
-    is failed: the engine keeps no failed download in its queue."""
+    is failed where nothing was put in since the ask: the engine keeps no failed download in
+    its queue."""
     target = _engine_target(conn, engine, item)
     if target is None or target.key is None:
         return _nothing_read
@@ -435,10 +436,9 @@ def _engine_reader(
             left = [q.seconds_left for q in entries if q.seconds_left]
             return "downloading", _engine_progress(entries), round(max(left) / 60) if left else None
         asked = _asked_at(copy)
-        last = next(
-            (e for e in reversed(ended) if ours(e.episodes) and asked and e.at >= asked), None
-        )
-        if last is not None and last.kind is not EventKind.IMPORTED:
+        since = [e for e in ended if ours(e.episodes) and asked and e.at >= asked]
+        # Anything put in since the ask is for Plex's tracks to judge, whatever failed besides.
+        if since and all(e.kind is not EventKind.IMPORTED for e in since):
             return "failed", None, None
         return None
 

@@ -949,15 +949,15 @@
       function failed(err) {
         v.classList.add('lp-short');
         body.textContent = '';
-        var service = episode() ? 'Sonarr' : 'Radarr';
+        var who = service();
         var code2 = err && err.error;
-        var title = service + ' didn’t answer';
+        var title = who + ' didn’t answer';
         var line = 'Nothing was asked for and nothing changed. It may be busy; try again in a moment.';
         // The server's own words, where it gives them, say what went wrong in its terms.
         var told = err && err.status !== 429 && err.data && err.data.message;
         if (told) { title = 'Can’t look for a copy'; line = told; }
-        else if (code2 === 'not_in_arr') { title = 'This ' + thing() + ' isn’t in ' + service; line = 'A copy can only be found for what ' + service + ' has.'; }
-        else if (code2 === 'not_set_up') { title = service + ' isn’t set up'; line = 'Ask whoever runs mediaman to connect it in Settings.'; }
+        else if (code2 === 'not_in_arr') { title = 'This ' + thing() + ' isn’t in ' + who; line = 'A copy can only be found for what ' + who + ' has.'; }
+        else if (code2 === 'not_set_up') { title = who + ' isn’t set up'; line = 'Ask whoever runs mediaman to connect it in Settings.'; }
         else if (err && err.status === 429) { title = 'Too many searches just now'; line = MM.api.messageOf(err, 'Each one asks every indexer. Wait a minute, then look again.'); }
         var e = emptyBox('i-triangle-exclamation', title, line,
           [['Try again', function () { ctx.settle(search); }, true], ['Back', function () { ctx.back(); }]], 'lp-empty--error');
