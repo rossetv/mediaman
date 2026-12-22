@@ -82,16 +82,16 @@ const scenarios = {
 
   // The Test buttons' names, as drawn when a card holds no edits and when it does.
   async testNames() {
-    const p = load(['integrations.js'], { edited: ['radarr_api_key'] });
+    const p = load(['integrations.js'], { edited: ['tmdb_api_key'] });
     const page = p.doc.body.appendChild(build(p.doc, ['div', { class: 'setg-pg' }]));
-    card(p.doc, page, 'sonarr', 'Sonarr');
-    card(p.doc, page, 'radarr', 'Radarr');
+    card(p.doc, page, 'plex', 'Plex');
+    card(p.doc, page, 'tmdb', 'TMDB');
     p.ctx.MM.settings.integrations.paintTests();
     const look = () => p.doc.querySelectorAll('[data-test-service]').map((b) => [b.textContent, b.getAttribute('aria-label')]);
     const painted = look();
     p.post = () => new Promise(() => {});
     p.ctx.MM.settings.integrations.init();
-    click(p.doc, p.doc.querySelector('[data-test-service="sonarr"]'));
+    click(p.doc, p.doc.querySelector('[data-test-service="plex"]'));
     const testing = look()[0];
     // An edit or a save while it works repaints every Test button.
     p.ctx.MM.settings.integrations.paintTests();
@@ -162,9 +162,9 @@ const scenarios = {
   // answered as `arg.tones` says, or as the page's own checks answer for the saved `arg.settings`.
   async overview(arg) {
     const p = load(['overview.js', 'integrations.js']);
-    const services = ['plex', 'sonarr', 'radarr', 'nzbget', 'docker', 'email', 'ai', 'tmdb', 'omdb'];
+    const services = ['plex', 'docker', 'email', 'ai', 'tmdb', 'omdb'];
     const grid = p.doc.body.appendChild(build(p.doc, ['div', { class: 'setg-pg' },
-      ['a', { class: 'stx-link', 'data-sec': 'integrations' }, ['span', { class: 'stx-link__sub' }, 'Plex, the *arrs, mail, AI']],
+      ['a', { class: 'stx-link', 'data-sec': 'integrations' }, ['span', { class: 'stx-link__sub' }, 'Plex, email, AI']],
       ['p', { id: 'ov-services-sum' }, 'Checking services…'],
       ['ul', {}, ...services.map((s) => ['li', { 'data-ov-service': s },
         ['a', { class: 'ov-svc', href: '#intg-' + s },
@@ -199,39 +199,12 @@ const scenarios = {
     };
   },
 
-  // With the engine on the page marks Sonarr and Radarr unused: they are not asked, counted or shown.
-  async unusedServices() {
-    const p = load(['overview.js', 'integrations.js']);
-    const services = ['plex', 'sonarr', 'radarr', 'nzbget', 'docker', 'email', 'ai', 'tmdb', 'omdb'];
-    const unused = ['sonarr', 'radarr'];
-    const page = p.doc.body.appendChild(build(p.doc, ['div', { class: 'setg-pg' },
-      ['p', { id: 'ov-services-sum' }, 'Checking services…'],
-      ['ul', {}, ...services.map((s) => ['li', { 'data-ov-service': s, ...(unused.includes(s) ? { 'data-unused': '' } : {}) },
-        ['a', { class: 'ov-svc', href: '#intg-' + s }, ['span', { 'data-ov-word': '' }], ['span', { class: 'conn-dot' }]]])],
-      ...services.map((s) => ['span', { class: 'conn untested', 'data-conn': s }])]));
-    const cards = {};
-    unused.forEach((s) => { cards[s] = card(p.doc, page, s, s); });
-    ['plex_url', 'plex_token', 'sonarr_url', 'sonarr_api_key', 'radarr_url', 'radarr_api_key', 'nzbget_url'].forEach((id) => {
-      p.doc.body.appendChild(build(p.doc, ['input', { id }])).value = 'v';
-    });
-    const asked = [];
-    p.post = (u) => { asked.push(u); return Promise.resolve({}); };
-    p.ctx.MM.settings.integrations.init();
-    p.timers.splice(0).forEach((fn) => fn());
-    await settle();
-    return {
-      asked: asked.map((u) => u.split('/').pop().split('?')[0]).sort(),
-      summary: p.doc.getElementById('ov-services-sum').textContent,
-      hidden: unused.map((s) => cards[s].hidden === true),
-    };
-  },
-
   // The open card's Save, as drawn for a card with edits and one without, and what pressing it does.
   async saveInCard() {
-    const p = load(['toggles.js', 'integrations.js'], { edited: ['radarr_api_key'] });
+    const p = load(['toggles.js', 'integrations.js'], { edited: ['tmdb_api_key'] });
     const page = p.doc.body.appendChild(build(p.doc, ['div', { class: 'setg-pg' }]));
-    card(p.doc, page, 'sonarr', 'Sonarr');
-    const radarr = card(p.doc, page, 'radarr', 'Radarr');
+    card(p.doc, page, 'plex', 'Plex');
+    const tmdb = card(p.doc, page, 'tmdb', 'TMDB');
     const bar = p.doc.body.appendChild(build(p.doc, ['button', { id: 'btn-save' }, 'Save']));
     const saved = [];
     p.ctx.MM.settings.savebar.save = (fromKeyboard) => { saved.push(fromKeyboard); };
@@ -242,8 +215,8 @@ const scenarios = {
       const b = p.doc.querySelector('#intg-' + svc + ' .intg-save');
       return b && !b.hidden ? [b.textContent, b.parentNode.className, b.nextElementSibling && b.nextElementSibling.getAttribute('data-test-service')] : null;
     };
-    const out = { sonarr: shown('sonarr'), radarr: shown('radarr') };
-    const btn = radarr.querySelector('.intg-save');
+    const out = { plex: shown('plex'), tmdb: shown('tmdb') };
+    const btn = tmdb.querySelector('.intg-save');
     btn.focus();
     click(p.doc, btn, { detail: 1 });
     click(p.doc, btn, { detail: 0 });
@@ -251,7 +224,7 @@ const scenarios = {
     // The save stored the edits: the card is clean, and the focus moves on to Test.
     p.ctx.MM.settings.savebar.isEdited = () => false;
     p.ctx.MM.settings.integrations.paintTests();
-    out.after = shown('radarr');
+    out.after = shown('tmdb');
     out.focus = p.doc.activeElement.getAttribute('data-test-service');
     return out;
   },
@@ -276,7 +249,7 @@ const scenarios = {
   async fold() {
     const p = load(['toggles.js']);
     const page = p.doc.body.appendChild(build(p.doc, ['div', { class: 'setg-pg' }]));
-    const c = card(p.doc, page, 'sonarr', 'Sonarr');
+    const c = card(p.doc, page, 'plex', 'Plex');
     p.ctx.MM.settings.toggles.init();
     const fold = c.querySelector('.intg-fold');
     const state = () => [!c.classList.contains('is-collapsed'), fold.getAttribute('aria-expanded')];

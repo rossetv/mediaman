@@ -4,7 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
-const { makeDocument, build, settle } = require('./fake_dom.js');
+const { makeDocument, build, fire, settle } = require('./fake_dom.js');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 
@@ -15,27 +15,29 @@ const PLEX = {
   libraries: [{ id: '1', type: 'movie', title: 'Films' }, { id: '2', type: 'show', title: 'TV' }, { id: '3', type: 'show', title: 'Anime' }],
 };
 
-async function run(answer, seen, plex, engine) {
+// `later` is what the server answers once something was set up, and `event` what the page tells then.
+async function run(answer, seen, plex, clients, later, event) {
   const doc = makeDocument();
   doc.body.appendChild(build(doc, ['a', { class: 'stx-link', 'data-sec': 'overview' },
     ['span', { class: 'stx-link__text' }, 'Overview'], ['svg', { class: 'stx-link__chev' }]]));
   doc.body.appendChild(build(doc, ['section', {
     'data-setup-checklist': '', hidden: '', 'data-on-user': 'amy', 'data-on-plex-url': 'http://192.168.1.10:32400',
-    ...(engine ? { 'data-engine': '' } : {}),
-    'data-on-libraries': '["1", "2"]', 'data-on-apps': engine ? 'NZBGet' : 'Radarr and Sonarr', 'data-on-email': 'Mailgun', 'data-on-address': '' },
+    ...(clients ? { 'data-clients': '' } : {}),
+    'data-on-libraries': '["1", "2"]', 'data-on-email': 'Mailgun', 'data-on-address': '' },
     ['h3', { 'data-setup-title': '' }, 'Finish setting up'], ['p', { 'data-setup-count': '' }],
     ['progress', { 'data-setup-bar': '' }], ['ul', { 'data-setup-steps': '' }],
     ['div', { 'data-setup-tiles': '', hidden: '' },
       ...TILES.map((name) => ['span', { 'data-tile': name }, ['span', { class: 'glyph', 'data-mark': name }]])]]));
   const card = doc.querySelector('[data-setup-checklist]');
   const asked = [];
+  let now = answer;
   const store = new Map(seen ? [['mm.setup.allSetSeen', '1']] : []);
   const ctx = vm.createContext({
     document: doc, URL,
     localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) },
     MM: { api: { get: (url) => {
       asked.push(url);
-      const reply = url === '/api/plex/libraries' ? (plex || { libraries: [] }) : answer;
+      const reply = url === '/api/plex/libraries' ? (plex || { libraries: [] }) : now;
       return reply.error ? Promise.reject(reply) : Promise.resolve(reply);
     } } },
   });
@@ -43,6 +45,11 @@ async function run(answer, seen, plex, engine) {
   vm.runInContext(fs.readFileSync(path.join(JS, 'core/dom.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(JS, 'settings/setup-checklist.js'), 'utf8'), ctx);
   await settle();
+  if (event) {
+    now = later;
+    fire(doc, doc.body, event.type, { detail: event.detail });
+    await settle();
+  }
   const bar = card.querySelector('[data-setup-bar]');
   const list = card.querySelector('[data-setup-steps]');
   const rows = list.children.map((li) => ({
@@ -68,6 +75,9 @@ async function run(answer, seen, plex, engine) {
 const steps = (...states) => ['account', 'plex', 'libraries', 'apps', 'email', 'address']
   .map((name, i) => ({ name, state: states[i] || 'done' }));
 
+const todo = () => ({ ok: true, progress: { steps: steps('done', 'done', 'done', 'todo'), next: 'apps', finished: true } });
+const finished = () => ({ ok: true, progress: { steps: steps(), next: null, finished: true } });
+
 const scenarios = {
   partly: () => run({ ok: true, progress: { steps: steps('done', 'done', 'done', 'skipped', 'todo', 'todo'), next: 'email', finished: false } }, false, PLEX),
   plexDown: () => run({ ok: true, progress: { steps: steps('done', 'done', 'done', 'skipped', 'todo', 'todo'), next: 'email', finished: false } }, false, { error: true }),
@@ -75,7 +85,11 @@ const scenarios = {
   finished: () => run({ ok: true, progress: { steps: steps(), next: null, finished: true } }),
   finishedSeen: () => run({ ok: true, progress: { steps: steps(), next: null, finished: true } }, true),
   undoneSeen: () => run({ ok: true, progress: { steps: steps('done', 'done', 'done', 'done', 'todo'), next: 'email', finished: true } }, true),
-  engineTodo: () => run({ ok: true, progress: { steps: steps('done', 'done', 'done', 'todo'), next: 'apps', finished: false } }, false, PLEX, true),
+  clientsTodo: () => run({ ok: true, progress: { steps: steps('done', 'done', 'done', 'todo'), next: 'apps', finished: false } }, false, PLEX, true),
+  clientSaved: () => run(todo(), false, PLEX, true, finished(), { type: 'mm:records-changed' }),
+  overviewShown: () => run(todo(), false, PLEX, true, finished(), { type: 'mm:you-shown', detail: { group: 'settings', view: 'settings/overview' } }),
+  otherShown: () => run(todo(), false, PLEX, true, finished(), { type: 'mm:you-shown', detail: { group: 'settings', view: 'settings/users' } }),
+  allSetShownAgain: () => run(finished(), false, PLEX, true, finished(), { type: 'mm:you-shown', detail: { group: 'settings', view: 'settings' } }),
   viewer: () => run({ ok: true, has_users: true }),
   failed: () => run({ error: true }),
 };

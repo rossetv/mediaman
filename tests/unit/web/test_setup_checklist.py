@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 
 import jinja2
+import pytest
 
 from mediaman.app import _TEMPLATE_DIR
 from tests.helpers.node_batch import run_node
@@ -28,12 +29,12 @@ def test_the_card_counts_the_steps_done_and_links_each_one_still_open() -> None:
     assert out["count"] == "3 of 6 done"
     assert out["bar"] == [3, 6]
     links = {r["text"]: r["link"] for r in out["rows"]}
-    assert links["Download apps"] == "/setup/apps?single=1"
+    assert links["Download client"] == "/setup/apps?single=1"
     assert links["Email"] == "/setup/email?single=1"
     assert links["Web address"] == "/setup/address?single=1"
     assert links["Plex"] is None
     assert [r["done"] for r in out["rows"]] == [True, True, True, False, False, False]
-    assert next(r for r in out["rows"] if r["text"] == "Download apps")["why"].startswith(
+    assert next(r for r in out["rows"] if r["text"] == "Download client")["why"].startswith(
         "Skipped."
     )
 
@@ -60,14 +61,31 @@ def test_with_plex_not_answering_a_done_step_still_says_what_mediaman_knows() ->
 def test_plex_is_not_asked_while_neither_plex_step_is_done() -> None:
     out = _run("appsDone")
     assert out["asked"] == ["/api/setup/state"]
-    assert {r["text"]: r["why"] for r in out["rows"]}["Download apps"] == "Radarr and Sonarr"
+    assert {r["text"]: r["why"] for r in out["rows"]}["Download client"] == "NZBGet"
 
 
-def test_with_the_engine_on_the_download_step_names_its_client_and_opens_its_settings() -> None:
-    row = _run("engineTodo")["rows"][3]
+def test_where_settings_has_download_clients_the_download_step_opens_it() -> None:
+    row = _run("clientsTodo")["rows"][3]
     assert (row["text"], row["link"]) == ("Download client", "#setg-clients")
     assert "NZBGet" in row["why"]
-    assert "Radarr" not in row["why"] and "Sonarr" not in row["why"]
+
+
+@pytest.mark.parametrize("scenario", ["clientSaved", "overviewShown"])
+def test_the_card_reads_again_once_a_client_is_saved_or_overview_is_shown(scenario: str) -> None:
+    out = _run(scenario)
+    assert out["asked"].count("/api/setup/state") == 2
+    assert (out["title"], out["badge"]) == ("All set", None)
+
+
+def test_the_card_is_not_read_again_for_another_section() -> None:
+    out = _run("otherShown")
+    assert out["asked"].count("/api/setup/state") == 1
+    assert out["badge"] == "1"
+
+
+def test_all_set_stays_shown_when_the_card_is_read_again() -> None:
+    out = _run("allSetShownAgain")
+    assert (out["hidden"], out["title"]) == (False, "All set")
 
 
 def test_overview_in_the_section_list_counts_the_steps_still_open() -> None:
@@ -131,24 +149,16 @@ def test_extras_list_only_what_is_not_set_up_yet() -> None:
 
 
 def test_extras_go_once_everything_in_them_is_set_up() -> None:
+    # An unset eviction mode is on, so Cleanup is offered only once it is turned off.
     paths = {"disk_thresholds": {"1": {"path": "/media/films"}}}
-    # Without Radarr or Sonarr, an unset mode is off, so Cleanup is still offered.
-    assert "Turn on Cleanup" in _overview(paths)
-    # With Radarr or Sonarr it is on by default; turning it off brings it back.
-    arr = {"radarr_url": "http://radarr", "radarr_api_key": "k"}
-    assert "ov-extras" not in _overview({**paths, **arr})
-    assert "Turn on Cleanup" in _overview({**paths, **arr, "eviction_mode": "off"})
+    assert "ov-extras" not in _overview(paths)
+    assert "Turn on Cleanup" in _overview({**paths, "eviction_mode": "off"})
 
 
-def test_with_the_engine_on_the_card_is_given_no_stopped_app_to_name() -> None:
+def test_the_card_links_to_download_clients_only_where_settings_has_them() -> None:
     env = with_app_globals(
         jinja2.Environment(loader=jinja2.FileSystemLoader(_TEMPLATE_DIR), autoescape=True)
     )
-    saved = {"radarr_url": "http://radarr.test", "sonarr_url": "http://sonarr.test"}
     template = env.get_template("settings/_sec_overview.html")
-    on = template.render(settings=saved, engine_on=True)
-    assert 'data-on-apps="NZBGet"' in on
-    assert "data-engine" in on
-    off = template.render(settings=saved, engine_on=False)
-    assert 'data-on-apps="Radarr and Sonarr"' in off
-    assert "data-engine" not in off
+    assert "data-clients" in template.render(settings={}, engine_settings=True)
+    assert "data-clients" not in template.render(settings={}, engine_settings=False)

@@ -26,29 +26,30 @@ ctx.window = ctx;
 vm.runInContext(fs.readFileSync(path.join(JS, 'setup.js'), 'utf8'), ctx);
 const S = ctx.MM.setup;
 
-const radarr = { radarr_url: 'http://192.168.1.20:7879', radarr_api_key: 'k' };
-const local = { radarr_url: 'http://localhost:7878', radarr_api_key: 'k' };
+const plex = { plex_url: 'http://192.168.1.20:32401', plex_token: 'k' };
+const local = { plex_url: 'http://localhost:32400', plex_token: 'k' };
+const keptClient = { client_url: 'http://10.0.0.4:6789', client_username: 'control' };
+const typedClient = { client_url: ' http://10.0.0.4:6789 ', client_username: 'control', client_password: 's3cret' };
+const savedClient = { id: 1, url: 'http://10.0.0.4:6789', username: 'control', enabled: true };
 const smtp = { mail_provider: 'smtp', smtp_host: 'smtp.example.com', smtp_port: '', smtp_security: 'tls' };
 const words = (svc, answer, typed) => S.checkWords(svc, answer, typed);
 const values = (map) => (key) => map[key] || '';
 
 const out = {
-  ok: words('radarr', { ok: true }, radarr),
-  refused: words('radarr', { error: 'connection_refused' }, radarr),
-  localhost: words('radarr', { error: 'ssrf_blocked' }, local),
-  timeout: words('sonarr', { error: 'timeout' }, { sonarr_url: 'http://10.0.0.99:8989' }),
-  authPlex: words('plex', { error: 'auth_failed' }, { plex_url: 'http://plex.test:32400' }),
+  refused: words('plex', { error: 'connection_refused' }, plex),
+  localhost: words('plex', { error: 'ssrf_blocked' }, local),
+  timeout: words('plex', { error: 'timeout' }, plex),
+  authPlex: words('plex', { error: 'auth_failed' }, plex),
   plexOk: words('plex', { ok: true, name: 'Living room', version: '1.41.0.8992-8463ad060' }, { plex_url: 'http://plex.test:32400' }),
   plexOkUnnamed: words('plex', { ok: true }, { plex_url: 'http://plex.test:32400' }),
   notFound: words('plex', { error: 'ssrf_blocked', data: { detail: [{ loc: ['body', 'plex_url'], why: 'not_found' }] } }, { plex_url: 'http://plexx.lan:32400' }),
   notPlex: words('plex', { error: 'not_plex' }, { plex_url: 'http://plex.test:80' }),
-  badReply: words('nzbget', { error: 'bad_reply' }, { nzbget_url: 'http://10.0.0.4:6789' }),
-  urls: ['invalid_url', 'ssrf_blocked', 'url_too_long', 'ssrf_refused'].map((e) => words('sonarr', { error: e }, { sonarr_url: 'ftp://x' })),
-  http: words('radarr', { error: 'other: HTTP 502' }, radarr),
-  limit: words('radarr', { status: 429, error: 'too_many_requests' }, radarr),
-  offline: words('radarr', { status: 0, error: 'network_error' }, radarr),
-  cancelled: words('radarr', { error: 'reauth_cancelled' }, radarr),
-  unknown: words('radarr', { error: 'Radarr URL and API key are required' }, radarr),
+  urls: ['invalid_url', 'ssrf_blocked', 'url_too_long', 'ssrf_refused'].map((e) => words('plex', { error: e }, { plex_url: 'ftp://x' })),
+  http: words('plex', { error: 'other: HTTP 502' }, plex),
+  limit: words('plex', { status: 429, error: 'too_many_requests' }, plex),
+  offline: words('plex', { status: 0, error: 'network_error' }, plex),
+  cancelled: words('plex', { error: 'reauth_cancelled' }, plex),
+  unknown: words('plex', { error: 'Plex URL and token are required' }, plex),
   smtpOk: words('email', { ok: true }, smtp),
   smtpRefused: words('email', { error: 'connection_refused' }, smtp),
   smtpAuth: words('email', { error: 'auth_failed' }, smtp),
@@ -56,7 +57,19 @@ const out = {
   mailgunAuth: words('email', { error: 'auth_failed' }, { mail_provider: 'mailgun' }),
   sesOk: words('email', { ok: true }, { mail_provider: 'ses', ses_from_address: 'a@b.c' }),
   bodyMail: S.testBody('email', values({ mail_provider: 'ses', ses_region: 'eu-west-1', mailgun_domain: 'mg.example.com', ses_secret_access_key: '' })),
-  bodyNzbget: S.testBody('nzbget', values({ nzbget_url: ' http://10.0.0.4:6789 ', nzbget_password: '****', radarr_url: 'x' })),
+  bodyPlex: S.testBody('plex', values({ plex_url: ' http://10.0.0.4:32400 ', plex_token: '****', client_url: 'x' })),
+  client: {
+    added: S.clientBody(values(typedClient), null, false),
+    anime: S.clientBody(values(typedClient), null, true).category_anime,
+    same: S.clientBody(values(keptClient), savedClient, false),
+    off: S.clientBody(values(keptClient), { ...savedClient, enabled: false }, false),
+    moved: S.clientBody(values({ ...keptClient, client_url: 'http://10.0.0.9:6789' }), savedClient, false),
+  },
+  clientWords: [
+    [{ level: 'ok', text: 'The login can add downloads.' }],
+    [{ level: 'ok', text: 'fine' }, { level: 'problem', text: 'No category.' }, { level: 'slower', text: 'Copied.' }],
+    [{ level: 'slower', text: 'Copied.' }],
+  ].map(S.clientWords),
   base: ['', 'mediaman.example.com', 'ftp://mediaman.example.com', 'https://amy:pw@mediaman.example.com', 'https://mediaman.example.com']
     .map((t) => S.baseUrl(t)),
   words: Object.fromEntries(

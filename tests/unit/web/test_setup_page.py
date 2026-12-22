@@ -88,6 +88,6 @@ def test_the_page_runs_no_inline_script_and_loads_the_settings_styles(page: _Pag
 
 
 def test_each_check_on_the_page_can_send_every_key_its_tester_reads(page: _Page) -> None:
-    for service in ("plex", "radarr", "sonarr", "nzbget", "email"):
+    for service in ("plex", "email"):
         missing = SERVICE_TESTER_KEYS[service] - page.keys
         assert not missing, (service, missing)
