@@ -445,8 +445,14 @@ def _notices(
                 out.append(_notice_dict("cannot_tell", title=n.for_title, detail=n.detail))
         if cfg.mode == "off":
             out.append(_notice_dict("off"))
-    if held := held_apart(conn):
-        out.append(_notice_dict("held_file", files=[{"title": t, "path": p} for t, p in held]))
+    held = held_apart(conn)
+    for why, kind in (
+        ("failed", "held_file"),
+        ("waiting", "held_waiting"),
+        ("newer", "held_newer"),
+    ):
+        if files := [{"title": t, "path": p} for t, p, said in held if said == why]:
+            out.append(_notice_dict(kind, files=files))
     if read_meta(conn, "upgrade_notice") == "pending":
         out.append(_notice_dict("upgrade", called_off=fetch_deletions_called_off(conn)))
     return out

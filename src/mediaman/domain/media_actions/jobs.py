@@ -10,6 +10,7 @@ import base64
 import hashlib
 import json
 import logging
+import re
 import sqlite3
 import threading
 from collections.abc import Callable
@@ -103,7 +104,8 @@ def other_copy_rows(
     conn: sqlite3.Connection, items: list[dict[str, object]]
 ) -> list[dict[str, object]]:
     """A row for each title whose replacement a person asked another copy of, while *items*
-    has none for it: with no file missing, the queue lists nothing of it."""
+    has none for it: with no file missing, the queue lists nothing of it. ``finished`` once
+    the search is over: nothing more is done, and the row stays until it is cleared."""
     if engine_mode() != "on":
         return []
     from mediaman.domain.engine import state
@@ -136,9 +138,20 @@ def other_copy_rows(
                 "tmdb_id": key.tmdb_id,
                 "other_copy": said,
                 "other_copy_hint": "The file you have stays",
+                "finished": said != "looking",
             }
         )
     return rows
+
+
+def clear_other_copy(conn: sqlite3.Connection, dl_id: str) -> bool:
+    """Clear the row *dl_id* of ``other_copy_rows``; False where there is no such row to clear."""
+    found = re.fullmatch(r"engine:replace-(movie|tv)-([0-9]{1,10})", dl_id)
+    if found is None or engine_mode() != "on":
+        return False
+    from mediaman.domain.engine import state
+
+    return state.clear_replacements_asked_again(conn, found[1], int(found[2]))
 
 
 def mark_other_copy(conn: sqlite3.Connection, items: list[dict[str, object]]) -> None:
@@ -565,17 +578,17 @@ def resume_item(item: dict[str, object]) -> None:
 
 def retry_item(item: dict[str, object]) -> str:
     """Have the engine drop the download of *item*, which needs a person or is held for want of
-    room, and fetch another copy; returns its ref. Raises not_retryable otherwise."""
+    room, and fetch another copy: "retried", or "removed" where that only removed it. Raises
+    not_retryable otherwise."""
     if item.get("state") != "needs_attention" and not item.get("held_for_room"):
         raise JobError("not_retryable", "It isn’t stuck. Reload.")
-    ref = ref_of(item)
     try:
-        _engine().retry(ref)
+        fetched = _engine().retry(ref_of(item))
     except EngineError as exc:
         raise _engine_error(exc) from exc
     finally:
         forget_built()
-    return ref
+    return "removed" if item.get("removes") and fetched is None else "retried"
 
 
 def retry(
@@ -594,6 +607,6 @@ def retry(
         resume_item(item)
         logger.info("downloads.resumed dl_id=%s by=%s via=%s", item["id"], user, via)
         return {"action": "resumed"}
-    ref = retry_item(item)
-    logger.info("downloads.try_again ref=%s by=%s via=%s", ref, user, via)
-    return {"action": "retried"}
+    done = retry_item(item)
+    logger.info("downloads.try_again dl_id=%s by=%s via=%s", item["id"], user, via)
+    return {"action": done}

@@ -44,6 +44,9 @@ RECENT = timedelta(days=7)
 
 #: What a download that needs a person says an admin can do about it.
 TRY_ANOTHER = "Waits for you to try another copy"
+#: The same of one kept only for its video, where another copy is coming and where none is.
+TRYING_DELETES = "Trying again deletes the video"
+REMOVING_DELETES = "Removing it deletes the video"
 
 _STATES = {
     QueueStatus.SEARCHING: "searching",
@@ -302,7 +305,16 @@ def engine_queue(
     upcoming = {key: _upcoming_card(entry) for key, entry in coming.items()}
 
     stamp = now.timestamp()
+    others = [q for q in queue if not q.kept_only]
     items = [_download_card(q) for q in downloads]
+    for q, item in zip(downloads, items, strict=True):
+        if q.kept_only:
+            removes = not any(
+                o.key == q.key and (not q.episodes or set(o.episodes) & set(q.episodes))
+                for o in others
+            )
+            item["removes"] = removes
+            item["stopped"] = REMOVING_DELETES if removes else TRYING_DELETES
     items += [_searching_card(k, s, stamp) for k, s in searching.items() if k not in upcoming]
     recent_items = [{**item, "readiness": _readiness(k, states.get(k))} for k, item in recent]
     rate = sum(q.bytes_per_second for q in downloads)

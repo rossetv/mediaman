@@ -240,6 +240,9 @@ class QueueItem:
     replaces_existing: bool = False
     #: What is wrong, in plain words, when it needs attention.
     attention: str = ""
+    #: A failed download held only so a person sees the video it keeps: nothing more comes of
+    #: it, and it holds its title up in nothing.
+    kept_only: bool = False
     #: While searching: since when, how many searches found nothing, and the last one.
     searching_since: datetime | None = None
     searches: int = 0

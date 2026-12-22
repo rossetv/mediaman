@@ -441,6 +441,21 @@ def downloads_resume(
     return JSONResponse({"ok": True})
 
 
+@router.post("/api/downloads/{dl_id:path}/clear")
+@rate_limit(_ITEM_ACTION_LIMITER, key="actor")
+def downloads_clear(
+    request: Request,
+    dl_id: str = Path(..., description="dl_id of the finished row to clear"),
+    admin: str = Depends(get_current_admin),
+) -> JSONResponse:
+    """Clear the row of a try for another copy that is over. 404 when it is no longer listed."""
+    if not jobs.clear_other_copy(get_db(), dl_id):
+        words = "It\u2019s no longer listed."
+        return respond_failure(words, status=404, detail=words)
+    logger.info("downloads.cleared dl_id=%s by=%s", dl_id, admin)
+    return JSONResponse({"ok": True})
+
+
 @router.post("/api/downloads/{dl_id:path}/try-again")
 @rate_limit(_ITEM_ACTION_LIMITER, key="actor")
 def downloads_try_again(
@@ -449,19 +464,20 @@ def downloads_try_again(
     admin: str = Depends(get_current_admin),
 ) -> JSONResponse:
     """Drop the download of an item that needs a person, or is held for want of room, and fetch
-    another copy. 404 when it is no longer listed, 409 when it is neither."""
+    another copy; ``removed`` where that only removed it. 404 when it is no longer listed, 409
+    when it is neither."""
     conn = get_db()
     try:
         item = _lookup_dl_item(conn, dl_id)
         if item is None:
             raise HTTPException(status_code=404, detail="It’s no longer in the queue.")
         try:
-            ref = jobs.retry_item(item)
+            done = jobs.retry_item(item)
         except jobs.JobError as exc:
             raise _http(exc) from exc
     except HTTPException as exc:
         jobs.forget_built()
         words = str(exc.detail)
         return respond_failure(words, status=exc.status_code, detail=words)
-    logger.info("downloads.try_again ref=%s by=%s", ref, admin)
-    return JSONResponse({"ok": True})
+    logger.info("downloads.try_again dl_id=%s by=%s", dl_id, admin)
+    return JSONResponse({"ok": True, "removed": done == "removed"})

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,15 +11,19 @@ from fastapi.testclient import TestClient
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.downloads import coming_up, requested, strip
 from mediaman.domain.downloads.queue import _reset_previous_queue
+from mediaman.domain.downloads.queue.from_engine import engine_queue
 from mediaman.domain.engine import current, state
-from mediaman.domain.engine.api import QueueStatus, Release, TitleKey
+from mediaman.domain.engine.api import QueueStatus, Release, TitleKey, TitleStatus
 from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.engine.importing.run import not_placed_reason
 from mediaman.domain.engine.library import store
-from mediaman.domain.library.catalog import clear_library_index
+from mediaman.domain.library.catalog import EngineView, clear_library_index
+from mediaman.domain.media_actions import jobs
 from mediaman.domain.media_actions.jobs import forget_built
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.downloads import router as downloads_router
 from mediaman.web.routes.downloads_strip import router as strip_router
+from tests.unit.domain.engine.live.test_engine import _on_engine
 
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 FILM, DONE = TitleKey("movie", 601), TitleKey("movie", 602)
@@ -204,6 +209,32 @@ def test_on_a_replacement_asked_for_again_has_a_row_though_nothing_is_missing(
     assert [(c["title"], c["other_copy"], c["other_copy_hint"]) for c in cards] == [
         ("Ember Coast", said, "The file you have stays")
     ]
+    assert cards[0].get("finished", False) is (outcome is not None)
+
+
+def test_on_a_finished_try_for_another_copy_is_cleared_by_an_admin(fake, admin, conn, monkeypatch):
+    monkeypatch.setattr("mediaman.domain.media_actions.jobs.now_utc", lambda: NOW)
+    stamp = NOW.isoformat()
+    movie = store.add_movie(conn, tmdb_id=FILM.tmdb_id, title="Ember Coast", now=stamp)
+    store.add_movie_file(conn, movie, "Ember Coast.mkv", stamp)
+    grab = state.begin_grab(
+        conn, tracking_id="t1", kind="movie", title_id=movie, release_title="Release.601",
+        origin="upgrade", now=stamp, movie_id=movie,
+    )  # fmt: skip
+    state.set_grab_state(conn, grab, "cancelled", stamp, error=state.TRIED_ANOTHER)
+    conn.execute(
+        "INSERT INTO engine_search_jobs (kind, title_id, reason, priority, created_at,"
+        " finished_at, outcome) VALUES ('movie', ?, 'retry', 1, ?, ?, 'none_taken')",
+        (movie, stamp, stamp),
+    )
+    conn.commit()
+    (card,) = admin.get("/api/downloads").json()["queue"]
+
+    cleared = admin.post(f"/api/downloads/{card['id']}/clear", json={})
+    again = admin.post(f"/api/downloads/{card['id']}/clear", json={})
+
+    assert (cleared.status_code, again.status_code) == (200, 404)
+    assert admin.get("/api/downloads").json()["queue"] == []
 
 
 def test_on_a_replacements_row_lasts_as_long_as_the_episode_it_was_for_has_a_file(
@@ -318,3 +349,33 @@ def test_on_a_tmdb_that_fails_leaves_the_page_without_a_poster_and_is_not_asked_
     assert first.status_code == again.status_code == 200
     assert again.json()["hero"]["poster_url"] == ""
     assert asked.count(("movie", FILM.tmdb_id)) == 1
+
+
+@pytest.mark.parametrize("filed", [False, True], ids=["missing", "has-its-file"])
+def test_a_download_kept_only_for_a_video_nobody_placed_holds_no_title_up(conn, monkeypatch, filed):
+    stamp = NOW.isoformat()
+    movie = store.add_movie(conn, tmdb_id=FILM.tmdb_id, title="Ember Coast", now=stamp)
+    if filed:
+        store.add_movie_file(conn, movie, "Ember Coast.mkv", stamp)
+    grab = state.begin_grab(
+        conn, tracking_id="t1", kind="movie", title_id=movie, release_title="Release.601",
+        origin="press", now=stamp, movie_id=movie,
+    )  # fmt: skip
+    conn.execute("UPDATE engine_grabs SET state = 'failed' WHERE id = ?", (grab,))
+    conn.execute("UPDATE engine_grab_items SET active = 0 WHERE grab_id = ?", (grab,))
+    conn.commit()
+    state.hold_failed_grab(conn, grab, stamp, error=not_placed_reason(5_000_000_000))
+    engine = _on_engine(conn)
+
+    items, *_ = engine_queue(engine, NOW)
+
+    # Missing, it is searched for and reads so; with its file it reads as in the library.
+    stands = engine.states([FILM])[FILM].status
+    assert stands is (TitleStatus.IN_LIBRARY if filed else TitleStatus.QUEUED)
+    assert EngineView(engine=engine).only_looked_for("movie", FILM.tmdb_id) is not filed
+    (held,) = [i for i in items if i["state"] == "needs_attention"]
+    assert held.get("removes", False) is filed
+    assert ("Removing" if filed else "Trying again") in held["stopped"]
+    # Trying again on it says what that did.
+    monkeypatch.setattr(jobs, "_engine", lambda: SimpleNamespace(retry=lambda ref: None))
+    assert jobs.retry_item(held) == ("removed" if filed else "retried")

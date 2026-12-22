@@ -161,7 +161,8 @@ def cancel_download(job_ref: str | None = None, code: str | None = None) -> Call
 @tool(role="admin", twin="POST /api/downloads/{dl_id}/try-again")
 def retry_download(job_ref: str) -> CallToolResult:
     """Try a stuck download again, or resume a paused one (admin). One with no_room is replaced
-    by another copy, which may be smaller. Use the job_ref from the queue."""
+    by another copy, which may be smaller; one kept only for a video nobody could place, with
+    nothing missing, is removed with the video. Use the job_ref from the queue."""
     caller = current_caller()
     if (limited := _shared.over_limit(_ITEM_ACTION_LIMITER)) is not None:
         return limited

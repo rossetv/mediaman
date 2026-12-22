@@ -133,7 +133,7 @@ class EngineView(DownloadView):
 
     def _items(self, kind: str, tmdb_id: int) -> list[QueueItem]:
         key = _key(kind, tmdb_id)
-        return [item for item in self.queue() if item.key == key]
+        return [item for item in self.queue() if item.key == key and not item.kept_only]
 
     def state(self, kind: str, tmdb_id: int) -> tuple[str | None, int | None]:
         found = self.title_state(kind, tmdb_id)
@@ -164,6 +164,15 @@ class EngineView(DownloadView):
     def waits_its_turn(self, kind: str, tmdb_id: int) -> bool:
         items = [i for i in self._items(kind, tmdb_id) if i.status is not QueueStatus.SEARCHING]
         return bool(items) and all(i.status is QueueStatus.QUEUED for i in items)
+
+    def only_looked_for(self, kind: str, tmdb_id: int, season: int | None = None) -> bool:
+        """Whether all the queue has of the title, or of its season, is a search for a copy."""
+        items = [
+            i
+            for i in self._items(kind, tmdb_id)
+            if season is None or any(e.season == season for e in i.episodes)
+        ]
+        return bool(items) and all(i.status is QueueStatus.SEARCHING for i in items)
 
     def queue_progress(self, kind: str, tmdb_id: int) -> int | None:
         found = self.title_state(kind, tmdb_id)

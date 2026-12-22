@@ -265,6 +265,33 @@ const scenarios = {
     const waiting = p.groups().find((g) => g.head.startsWith('Waiting')).rows.map((r) => [r.line, r.hint]);
     return { sent, refused: row(), toasts: p.toasts, waiting };
   },
+  // A try for another copy that is over stands apart from what waits, until it is cleared.
+  async finished() {
+    const waits = item('6', 'queued', { mine: false, asked_by: [] });
+    const over = item('engine:replace-movie-4', 'searching', { asked_by: [], finished: true, other_copy: 'No better copy was found', other_copy_hint: 'The file you have stays' });
+    let queue = [waits, over];
+    const p = page({ answers: { '/api/downloads': () => ({ hero: null, queue, upcoming: [], outage: '' }), '/api/downloads/coming-up': { items: [] } } });
+    p.win.MM.api.post = (url, body) => { p.posted.push([url, body]); queue = [waits]; return Promise.resolve({}); };
+    p.open(true);
+    await settle();
+    const groups = p.groups();
+    click(p.doc, p.list.querySelector('[data-act="clear"]'));
+    await settle();
+    return { groups, posted: p.posted, after: p.groups().map((g) => g.head) };
+  },
+  // A download that trying again only removes says so on its button and in what it answers.
+  async removes() {
+    const kept = item('engine:t1', 'needs_attention', { asked_by: [], stopped: 'Removing it deletes the video', removes: true });
+    const p = page({ answers: { '/api/downloads': { hero: null, queue: [kept], upcoming: [], outage: '' }, '/api/downloads/coming-up': { items: [] } } });
+    p.win.MM.api.post = (url, body) => { p.posted.push([url, body]); return Promise.resolve({ ok: true, removed: true }); };
+    p.open(true);
+    await settle();
+    const acts = p.groups()[0].rows[0].acts;
+    click(p.doc, p.list.querySelector('[data-act="again"]'));
+    click(p.doc, p.list.querySelector('[data-act="again"]'));
+    await settle();
+    return { acts, posted: p.posted, toasts: p.toasts };
+  },
   // The page's own mark outlasts an answer asked for before the press, but not the next one.
   async tryAgainNotTaken() {
     let held = null;

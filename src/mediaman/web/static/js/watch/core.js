@@ -50,6 +50,10 @@
       look = 'i-clock';
       kind = 'queued';
       text = window.MM.downloading.label.queued;
+    } else if (state === 'searching') {
+      look = 'i-magnifying-glass';
+      kind = 'queued';
+      text = window.MM.downloading.label.searching;
     } else if (state === 'waiting_for_space') {
       look = 'i-clock';
       kind = 'queued';

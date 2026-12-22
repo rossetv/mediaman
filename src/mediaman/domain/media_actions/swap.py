@@ -54,6 +54,8 @@ from mediaman.domain.engine.api import (
     UnknownDownload,
     UnknownTitle,
 )
+from mediaman.domain.engine.importing.select import VIDEO_EXTENSIONS
+from mediaman.domain.engine.release.parsed import parse_release
 from mediaman.domain.library.metadata.build import build_plex_from_db
 from mediaman.domain.media_actions.releases import engine_in_place_of
 from mediaman.platform.db import get_db, write_transaction
@@ -349,19 +351,7 @@ def _stop(conn: sqlite3.Connection, swap: Swap, drop: Callable[[Swap], None]) ->
     others = _others(conn, swap)
     if any(o.step == "done" and o.updated_at > swap.pressed_at for o in others):
         drop(swap)
-        # The file was replaced: the old one is not put back beside it.
-        _let_go(swap.safety_link)
-        return _save(
-            conn,
-            swap,
-            step="done",
-            reason=_SAYS["done"],
-            release=None,
-            download_id=None,
-            command_id=None,
-            safety_link=None,
-            sent=None,
-        )
+        return _close(conn, swap, "done", _SAYS["done"])
     if swap.done_count + sum(o.done_count for o in others) >= MOST_REPLACEMENTS:
         drop(swap)
         return _save(
@@ -617,15 +607,50 @@ def _let_go(link: str | None) -> None:
         logger.warning("swap: the safety link %s could not be removed", link, exc_info=True)
 
 
-def _put_back(conn: sqlite3.Connection, link: str | None, path: str | None) -> bool:
-    """Put the old file back from its safety link, inside the folders mediaman may delete from;
-    whether it is there now."""
+def _named(name: str, kind: Kind) -> set[tuple[str, int]] | set[tuple[int, int]] | None:
+    """What a file's name says it holds: a film's title and year, or a file's episodes; None
+    where it does not say."""
+    parsed = parse_release(name, kind)
+    if parsed.unparsed:
+        return None
+    if parsed.movie:
+        return {(parsed.movie.normalised_title, parsed.movie.year)}
+    series = parsed.series
+    return {(s, e) for s in series.seasons for e in series.episodes} if series else None
+
+
+def _newer_copy(path: str, kind: Kind) -> str | None:
+    """A video beside the empty name *path* that is the same film, or holds an episode of it:
+    another copy that came in its place under another name."""
+    old = _named(os.path.basename(path), kind)
+    if not old:
+        return None
+    try:
+        with os.scandir(os.path.dirname(path)) as entries:
+            videos = [
+                e
+                for e in entries
+                if e.is_file(follow_symlinks=False)
+                and os.path.splitext(e.name)[1].lower() in VIDEO_EXTENSIONS
+                and not _NOT_THE_TITLE.search(e.name)
+            ]
+    except OSError:
+        return None
+    return next((e.path for e in videos if old & (_named(e.name, kind) or set())), None)
+
+
+def _put_back(conn: sqlite3.Connection, link: str | None, path: str | None, kind: Kind) -> bool:
+    """Put the old file back from its safety link, inside the folders mediaman may delete from
+    and never beside a newer copy of it; whether it is there now."""
     if not path:
         return False
     if os.path.exists(path):
         _let_go(link)
         return True
     if not link or not os.path.exists(link):
+        return False
+    if newer := _newer_copy(path, kind):
+        logger.warning("swap: %s is not put back from %s: %s is there", path, link, newer)
         return False
     roots = _delete_roots(conn)
     if not (path_within_delete_roots(link, roots) and path_within_delete_roots(path, roots)):
@@ -651,7 +676,7 @@ def _hand_back(conn: sqlite3.Connection, swap: Swap) -> dict[str, Any]:
     if swap.safety_link:
         if _deleted(conn, swap):
             _let_go(swap.safety_link)
-        elif not _put_back(conn, swap.safety_link, swap.old_path):
+        elif not _put_back(conn, swap.safety_link, swap.old_path, _kind(swap)):
             return {}
         return {"safety_link": None, "sent": None}
     return {"sent": "lost" if swap.sent == "lost" else None}
@@ -709,6 +734,12 @@ _NO_SEARCH = "mediaman couldn’t search for a copy just now."
 _STOPPED = "The download was stopped."
 _ENDS = (EventKind.IMPORTED, EventKind.FAILED, EventKind.CANCELLED)
 _NOT_ALNUM = re.compile(r"[^a-z0-9]+")
+# A sample or an extra is named for its title and is no copy of it.
+_NOT_THE_TITLE = re.compile(
+    r"(?:^|[-.])(?:sample|trailer|other|behindthescenes|deleted|featurette|interview|scene|short)"
+    r"\.[^.]+$",
+    re.IGNORECASE,
+)
 
 
 def engine_ready(conn: sqlite3.Connection) -> bool:
@@ -1241,18 +1272,24 @@ def scan_folders(
         _scan(conn, secret_key, section_id, folder)
 
 
-def held_apart(conn: sqlite3.Connection) -> list[tuple[str, str]]:
+HeldWhy = Literal["newer", "waiting", "failed"]
+
+
+def held_apart(conn: sqlite3.Connection) -> list[tuple[str, str, HeldWhy]]:
     """The name and safety link of each swap whose old file is only in the safety folder, its
-    library name empty: what a person has to put back."""
-    rows = conn.execute(
-        "SELECT name, old_path, safety_link FROM title_swaps WHERE safety_link IS NOT NULL"
-        " ORDER BY name"
-    ).fetchall()
-    return [
-        (r["name"], r["safety_link"])
-        for r in rows
-        if _there(r["safety_link"]) and not _there(r["old_path"])
-    ]
+    library name empty, and why it is there: a newer copy took its place; no one has tried to
+    put it back, as its swap is unfinished; or putting it back failed."""
+    held = []
+    tried_all = engine_ready(conn)
+    for row in conn.execute(_SELECT + " WHERE s.safety_link IS NOT NULL ORDER BY s.name"):
+        swap = _from_row(row)
+        if not swap.safety_link or not _there(swap.safety_link) or _there(swap.old_path):
+            continue
+        why: HeldWhy = "failed" if tried_all or swap.step not in _NOT_OVER else "waiting"
+        if swap.old_path and _newer_copy(swap.old_path, _kind(swap)):
+            why = "newer"
+        held.append((swap.name, swap.safety_link, why))
+    return held
 
 
 def _let_go_of_spare_links(
@@ -1349,7 +1386,7 @@ def _settle_spare_of_gone(
     if owner.step == "done" or _deleted(conn, owner):
         if path_within_delete_roots(link, roots):
             _let_go(link)
-    elif _put_back(conn, link, original):
+    elif _put_back(conn, link, original, _kind(owner)):
         logger.warning("swap: %s was put back from %s, which no swap held", original, link)
         return owner.section_id, os.path.dirname(original)
     return None

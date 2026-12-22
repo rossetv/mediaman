@@ -335,6 +335,7 @@ _WRITES = {
     "plan_scan": lambda c: state.plan_scan(c, "1", "/tv", NOW),
     "claim_scan": lambda c: state.claim_scan(c, 1),
     "set_scan_state": lambda c: state.set_scan_state(c, 1, "failed", NOW),
+    "clear_replacements_asked_again": lambda c: state.clear_replacements_asked_again(c, "tv", 1),
 }
 
 

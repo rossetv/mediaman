@@ -54,6 +54,7 @@ from mediaman.domain.engine.api import (
     UnknownDownload,
     UnknownTitle,
 )
+from mediaman.domain.engine.importing.run import is_not_placed
 from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.engine.state import FAILURE_CAP
 
@@ -376,6 +377,7 @@ class FakeEngine:
                 replaces_existing=grab.replace_existing
                 and any(s in self._titles[grab.release.key].files for s in grab.slots),
                 attention=grab.attention,
+                kept_only=is_not_placed("held", grab.attention),
             )
             for grab in self._grabs.values()
         ]

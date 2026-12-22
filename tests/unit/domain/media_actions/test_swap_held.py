@@ -99,7 +99,7 @@ def test_a_file_that_cannot_be_put_back_stays_held_and_is_told_to_an_admin(
 
     assert link.read_bytes() == b"only copy" and not original.exists()
     assert _row(conn) == ("not_in_arr", str(link))
-    assert swap.held_apart(conn) == [("Film", str(link))]
+    assert swap.held_apart(conn) == [("Film", str(link), "failed")]
     assert scanned == []
 
 
@@ -169,3 +169,69 @@ def test_the_daily_look_puts_back_a_link_no_row_holds_of_a_swap_that_was_ended(
 
     assert original.read_bytes() == b"only copy" and not link.exists()
     assert scanned == [("1", str(original.parent))]
+
+
+def _replaced_by_another_swap(conn):
+    """A second swap of the same file, done since the first was pressed."""
+    conn.execute(
+        "INSERT INTO title_swaps (rating_key, username, name, media_id, section_id, service,"
+        " arr_id, step, pressed_at, updated_at) VALUES ('102', 'u', 'Film', '101', '1',"
+        " 'radarr', 5, 'done', ?, ?)",
+        (PRESSED, NOW.isoformat()),
+    )
+    conn.commit()
+
+
+@pytest.mark.parametrize("newer", [False, True], ids=["nothing-there", "newer-copy-there"])
+def test_a_swap_another_one_finished_never_lets_go_of_the_only_copy_of_its_file(
+    conn, film, scanned, monkeypatch, newer
+):
+    original, link = film
+    original = original.with_name("Ember Coast (2019) 1080p.mkv")
+    if newer:
+        original.with_name("Ember Coast (2019) 2160p.mkv").write_bytes(b"new copy")
+    _holding(conn, (original, link))
+    _replaced_by_another_swap(conn)
+
+    _run(conn, monkeypatch, plex_has_it=True)
+
+    kept = link if newer else original
+    assert kept.read_bytes() == b"only copy"
+    assert original.exists() is not newer
+    step, held = conn.execute(
+        "SELECT step, safety_link FROM title_swaps WHERE rating_key = '101'"
+    ).fetchone()
+    assert (step, held) == ("done", str(link) if newer else None)
+
+
+@pytest.mark.parametrize(
+    ("service", "old", "beside", "put_back"),
+    [
+        ("radarr", "Ember Coast (2019).mkv", "Ember Coast (2019) WEBDL-2160p.mkv", False),
+        ("radarr", "Ember Coast (2019).mkv", "Ember Coast (2019)-trailer.mkv", True),
+        ("radarr", "Ember Coast (2019).mkv", "Harbour Lights (2019).mkv", True),
+        ("sonarr", "Show - S01E02 - Pilot.mkv", "Show - S01E02 2160p.mkv", False),
+        ("sonarr", "Show - S01E02 - Pilot.mkv", "Show - S01E03 - Next.mkv", True),
+    ],
+)
+def test_an_old_file_is_not_put_back_beside_a_newer_copy_of_its_title(
+    conn, film, scanned, service, old, beside, put_back
+):
+    original, link = film
+    original = original.with_name(old)
+    original.with_name(beside).write_bytes(b"new copy")
+    _holding(conn, (original, link), step="retry")
+    conn.execute("UPDATE title_swaps SET service = ?", (service,))
+    conn.execute("INSERT INTO engine_meta (key, value) VALUES (?, 'x')", (rekey.REKEYED_KEY,))
+    conn.commit()
+
+    swap.give_back_held(conn)
+
+    assert original.exists() is put_back and link.exists() is not put_back
+    assert swap.held_apart(conn) == ([] if put_back else [("Film", str(link), "newer")])
+
+
+def test_an_old_file_no_one_has_tried_to_put_back_is_told_as_waiting(conn, film):
+    _holding(conn, film)
+
+    assert swap.held_apart(conn) == [("Film", str(film[1]), "waiting")]

@@ -33,6 +33,7 @@ from mediaman.domain.engine.api import (
     TitleStatus,
     UnknownTitle,
 )
+from mediaman.domain.engine.importing.run import is_not_placed
 from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.engine.state import GRAB_STATES
 
@@ -226,17 +227,20 @@ def states(
 def _grabs_of(
     conn: sqlite3.Connection, kind: Kind, title_ids: list[int], remaining: Mapping[str, int]
 ) -> dict[int, list[tuple[str, int, int]]]:
-    """Per title, its active downloads as (state, size, bytes left)."""
+    """Per title, its active downloads as (state, size, bytes left); one kept only for a video
+    nobody could place says nothing of how the title stands."""
     out: dict[int, list[tuple[str, int, int]]] = defaultdict(list)
     for chunk in chunks(title_ids):
         marks = ", ".join("?" for _ in chunk)
         rows = conn.execute(
-            "SELECT title_id, tracking_id, state, COALESCE(size_bytes, 0) AS size "
+            "SELECT title_id, tracking_id, state, last_error, COALESCE(size_bytes, 0) AS size "
             f"FROM engine_grabs WHERE kind = ? AND title_id IN ({marks}) "
             f"AND state IN ({_ACTIVE_MARKS})",
             (kind, *chunk, *_ACTIVE),
         ).fetchall()
         for r in rows:
+            if is_not_placed(r["state"], r["last_error"]):
+                continue
             left = min(max(remaining.get(r["tracking_id"], r["size"]), 0), r["size"])
             out[r["title_id"]].append((r["state"], r["size"], left))
     return defaultdict(list, out)

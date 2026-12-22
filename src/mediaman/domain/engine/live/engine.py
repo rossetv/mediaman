@@ -39,6 +39,7 @@ from mediaman.domain.engine.clients.base import (
 )
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.importing.run import is_not_placed
 from mediaman.domain.engine.library.wanted import (
     _EPISODES_FROM,
     _EPISODES_WHERE,
@@ -511,6 +512,7 @@ class LiveEngine:
                     added_at=parse_iso_utc(g["created_at"]),
                     replaces_existing=g["origin"] == "upgrade",
                     attention=plain_reason(g["last_error"] or "") if g["state"] == "held" else "",
+                    kept_only=is_not_placed(g["state"], g["last_error"]),
                 )
             )
         return items
