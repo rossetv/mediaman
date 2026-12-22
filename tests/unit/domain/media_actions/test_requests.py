@@ -328,7 +328,22 @@ def test_a_whole_show_of_which_only_deleted_seasons_are_missing_is_refused(conn,
     _deleted_by_hand(conn, 3)
     result = _show(conn, user="guest")
     assert (result.ok, result.status) == (False, 403)
+    fake.add_episodes(SHOW.tmdb_id, 4, [PAST])
     assert _wanted(fake) == {1}
+
+
+def test_a_show_all_here_that_an_ask_begins_to_follow_can_have_that_ask_cancelled(
+    conn, users, fake
+):
+    fake.add_title(SHOW, frozenset({1, 2, 3}))
+    for season in (1, 2, 3):
+        _arrive(fake, SHOW, EpisodeRef(season, 1))
+    result = _add(
+        conn, kind="tv", tmdb_id=SHOW.tmdb_id, title="Salt Road", user="guest", ask_held=False
+    )
+    assert result.outcome == "already_there"
+    row = conn.execute("SELECT started, started_seasons FROM user_download_requests").fetchone()
+    assert row is not None and row["started"] and "-1" in row["started_seasons"]
 
 
 @pytest.mark.parametrize("evicted", [False, True])

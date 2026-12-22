@@ -893,7 +893,9 @@ def add_title(
         _release_download(user, tmdb_id, kind, token)
     there = not result.ok and result.outcome == "already_there"
     again = there and requested.took_back(conn, user, kind, tmdb_id) is not None
-    if result.ok or again or (ask_held and result.status == 409):
+    # One of what is here may still be what has the later seasons fetched: only its request can
+    # end that.
+    if result.ok or again or result.started or (ask_held and result.status == 409):
         try:
             requested.record_ask(
                 conn,

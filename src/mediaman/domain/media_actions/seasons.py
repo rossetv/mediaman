@@ -19,6 +19,7 @@ from mediaman.domain.engine.api import (
     SeasonState,
     Title,
     TitleKey,
+    TitleStatus,
     UnknownTitle,
 )
 from mediaman.domain.library import catalog as watch_catalog
@@ -127,9 +128,12 @@ def want_whole_show(
         for n, s in asked.items()
         if (s.evicted or not s.wanted) and not watch_catalog.season_held(s)
     )
+    # Refused by the caller: all but what stays out is here, and nothing is on its way.
+    moving = found.status not in (TitleStatus.IN_LIBRARY, TitleStatus.NOT_WANTED)
+    refused_whole = bool(out) and not added and not moving
     # Season by season, so that what stays out is never wanted; where all of it does, the
     # later seasons are not followed either.
-    if asked or not seasons:
+    if not refused_whole and (asked or not seasons):
         taken = engine.add_title(key, frozenset(asked) - evicted, follow=True)
         if taken.began_following:
             started = requested.whole_but(n for n in seasons if n not in started)
