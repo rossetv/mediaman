@@ -1,0 +1,506 @@
+"""Settings, Downloading: the read, the check, putting a notice away and switching NZBGet.
+
+NZBGet and the indexers are stand-ins at the HTTP layer; every name, address and secret here
+is made up.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import threading
+
+import pytest
+import requests
+from fastapi.testclient import TestClient
+
+from mediaman.domain.engine import config_store, health_check, read_cache, state
+from mediaman.domain.engine.indexers.status import IndexerStatusService
+from mediaman.domain.engine.library import store
+from mediaman.domain.engine.live.config import DbStatusStore
+from mediaman.web.routes.settings import engine_downloading
+from mediaman.web.routes.settings import router as settings_router
+
+KEY = "indexer-secret-0123"
+PASSWORD = "client-secret-0123"
+NEWS_PASSWORD = "news-secret-0123"
+NOW = "2026-01-01T12:00:00+00:00"
+
+CAPS = (
+    '<caps><searching><search available="yes" supportedParams="q"/>'
+    '<tv-search available="yes" supportedParams="q"/>'
+    '<movie-search available="yes" supportedParams="q"/></searching></caps>'
+)
+EMPTY = "<rss><channel></channel></rss>"
+
+
+class StandIns:
+    """What answers on the network: one NZBGet, and indexers by host."""
+
+    def __init__(self, fake_response, downloads):
+        self._response = fake_response
+        self.asked: list[str] = []
+        self.status: dict[str, object] = {"DownloadPaused": False}
+        self.config = {
+            "ControlPassword": PASSWORD,
+            "Server1.Password": NEWS_PASSWORD,
+            "KeepHistory": "30",
+            "Category1.Name": "mm-movies",
+            "Category1.DestDir": f"{downloads}/films",
+            "Category2.Name": "mm-tv",
+            "Category2.DestDir": f"{downloads}/tv",
+        }
+        #: Set to make every NZBGet call raise it.
+        self.broken: BaseException | None = None
+        #: Set to make NZBGet's settings come back as this text.
+        self.garbled: str | None = None
+        #: Hosts of indexers that refuse their key, and of those that never answer.
+        self.refusing: set[str] = set()
+        self.hanging: set[str] = set()
+        self.release = threading.Event()
+
+    def __call__(self, method, url, **kwargs):
+        if url.endswith("/jsonrpc"):
+            return self._nzbget(kwargs["json"]["method"])
+        host = url.split("/")[2]
+        self.asked.append(host)
+        if host in self.hanging:
+            self.release.wait(5)
+        if host in self.refusing:
+            said = f'<error code="100" description="bad key {kwargs["params"]["apikey"]}"/>'
+        else:
+            said = CAPS if kwargs["params"]["t"] == "caps" else EMPTY
+        response = self._response(content=said.encode())
+        # A request with a deadline reads the socket itself.
+        response.raw.read1.side_effect = [said.encode(), b""]
+        return response
+
+    def _nzbget(self, method):
+        self.asked.append(method)
+        if self.broken is not None:
+            raise self.broken
+        if method == "config" and self.garbled is not None:
+            return self._response(content=self.garbled.encode(), text=self.garbled)
+        result = (
+            self.status
+            if method == "status"
+            else [{"Name": name, "Value": value} for name, value in self.config.items()]
+        )
+        return self._response(json_data={"result": result})
+
+
+@pytest.fixture(autouse=True)
+def _engine_on(monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    read_cache.forget_all()
+
+
+@pytest.fixture
+def folders(tmp_path, monkeypatch):
+    """The library folders and the folders NZBGet puts finished downloads in."""
+    for name in ("films", "tv", "downloads/films", "downloads/tv"):
+        (tmp_path / name).mkdir(parents=True)
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path))
+    return tmp_path
+
+
+@pytest.fixture
+def net(fake_http, fake_response, folders):
+    stand_ins = StandIns(fake_response, folders / "downloads")
+    fake_http.handler(stand_ins)
+    yield stand_ins
+    stand_ins.release.set()
+
+
+@pytest.fixture
+def api(app_factory, authed_client, conn, net):
+    app = app_factory(settings_router, conn=conn, state_extras={"engine": object()})
+    return authed_client(app, conn, with_reauth=True)
+
+
+def _indexer(conn, secret_key, host="one.example", **kw):
+    return config_store.add_indexer(
+        conn,
+        secret_key,
+        name=host,
+        base_url=f"https://{host}",
+        api_key=KEY,
+        now=NOW,
+        **kw,
+    )
+
+
+def _client(conn, secret_key, **kw):
+    fields = {"name": "NZBGet", "url": "http://nzbget.example:6789", "username": "mediaman"} | kw
+    return config_store.add_client(conn, secret_key, kind="nzbget", password=PASSWORD, **fields)
+
+
+def _library(conn, folders, kind, name):
+    root = store.add_root_folder(conn, kind, str(folders / name), NOW)
+    config_store.set_library_settings(conn, name, kind=kind, root_folder_id=root)
+
+
+@pytest.fixture
+def working(conn, secret_key, folders):
+    """One indexer, NZBGet and a library of films and of TV."""
+    ids = {"indexer": _indexer(conn, secret_key), "client": _client(conn, secret_key)}
+    _library(conn, folders, "movie", "films")
+    _library(conn, folders, "tv", "tv")
+    return ids
+
+
+def _read(api):
+    response = api.get("/api/engine/downloading")
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _check(api, **body):
+    response = api.post("/api/engine/downloading/check", json=body or {"what": "all"})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _codes(body):
+    return [p["code"] for p in body["problems"]]
+
+
+def _libraries(body):
+    return {lib["kind"]: lib for lib in body["libraries"]}
+
+
+def _fail(conn, indexer_id, reason):
+    IndexerStatusService(DbStatusStore(lambda: conn)).record_failure(indexer_id, reason)
+
+
+def _grab(conn, client_id, tracking_id="t1", held=None):
+    show = store.add_series(conn, tmdb_id=9, title="Harbour Lights", now=NOW)
+    episode = store.add_episode(conn, show, 1, 3)
+    conn.commit()
+    state.begin_grab(
+        conn, tracking_id=tracking_id, kind="tv", title_id=show,
+        release_title="Harbour.Lights.S01E03-GRP", origin="press", now=NOW,
+        episode_ids=[episode], client_id=client_id, client_job_id="7",
+    )  # fmt: skip
+    if held:
+        conn.execute(
+            "UPDATE engine_grabs SET state = 'held', our_fault = 1, last_error = ?", (held,)
+        )
+        conn.commit()
+
+
+# --- the door ---
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("get", "/api/engine/downloading"),
+        ("post", "/api/engine/downloading/check"),
+        ("post", "/api/engine/downloading/put-away"),
+        ("post", "/api/engine/clients/1/use"),
+    ],
+)
+def test_the_routes_refuse_a_stranger_and_are_absent_with_the_engine_off(
+    api, app_factory, conn, monkeypatch, method, path
+):
+    stranger = TestClient(app_factory(settings_router, conn=conn))
+    assert getattr(stranger, method)(path).status_code == 401
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
+    assert getattr(api, method)(path).status_code == 404
+
+
+# --- the read ---
+
+
+def test_a_working_setup_has_no_problems(api, working, folders):
+    body = _read(api)
+    assert body["problems"] == []
+    assert (body["nzbget"]["state"], body["indexers"][0]["state"]) == ("ok", "new")
+    assert {kind: lib["state"] for kind, lib in _libraries(body).items()} == {
+        "movie": "ok",
+        "tv": "ok",
+        "anime": "with_tv",
+    }
+    assert _libraries(body)["tv"]["dest_dir"] == f"{folders}/tv/.mediaman-incoming/mm-tv"
+
+
+def test_the_read_writes_nothing_asks_no_indexer_and_reads_nzbgets_settings_once(
+    api, working, conn, net, folders
+):
+    (folders / "downloads" / "tv").rmdir()
+    written = conn.total_changes
+    _read(api)
+    _read(api)
+    assert net.asked == ["status", "config", "status"]
+    assert conn.total_changes == written
+    assert not (folders / "downloads" / "tv").exists()
+
+
+def test_nothing_is_said_fine_while_there_is_no_nzbget(api, conn, secret_key):
+    body = _read(api)
+    assert body["nzbget"] is None and body["state"] != "ready"
+    assert _libraries(body)["movie"]["state"] == "no_folder"
+    assert "no_folders" in _codes(body)
+
+
+def test_an_nzbget_that_never_answered_is_told_apart_from_one_that_stopped(api, working, conn, net):
+    net.broken = requests.ConnectionError("refused")
+    assert _codes(_read(api)) == ["nzbget_never"]
+    _grab(conn, working["client"])
+    body = _read(api)
+    assert (body["state"], _codes(body)) == ("stop", ["nzbget_down"])
+    assert _libraries(body)["tv"]["state"] == "unknown"
+
+
+def test_an_nzbget_that_hangs_holds_no_page_and_is_asked_once(
+    api, working, net, monkeypatch, fake_http
+):
+    monkeypatch.setattr(health_check, "PROBE_SECONDS", 0.05)
+    calls = []
+
+    def hang(method, url, **kwargs):
+        calls.append(url)
+        net.release.wait(5)
+        raise requests.ConnectionError("gone")
+
+    fake_http.handler(hang)
+    assert _codes(_read(api)) == ["nzbget_never"]
+    assert _codes(_read(api)) == ["nzbget_never"]
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        (lambda net: net.status.update(DownloadPaused=True), "nzbget_paused"),
+        (lambda net: net.config.update(KeepHistory="0"), "nzbget_no_history"),
+    ],
+)
+def test_an_nzbget_that_answers_and_still_cannot_download_is_told(api, working, net, change, code):
+    change(net)
+    body = _read(api)
+    assert (body["state"], _codes(body), body["nzbget"]["state"]) == ("stop", [code], code)
+
+
+def test_a_password_that_cannot_be_opened_is_told_and_nzbget_is_not_asked(api, working, conn, net):
+    conn.execute("UPDATE engine_download_clients SET password = 'damaged'")
+    conn.commit()
+    body = _read(api)
+    assert _codes(body) == ["nzbget_password_unreadable"]
+    assert net.asked == []
+
+
+def test_a_library_is_told_by_what_is_wrong_with_it(api, working, conn, net, folders):
+    net.config["Category1.Name"] = "something-else"
+    net.config["Category2.DestDir"] = "/elsewhere/tv"
+    body = _read(api)
+    libraries = _libraries(body)
+    assert libraries["movie"]["state"] == "category_missing"
+    assert libraries["tv"]["state"] == "folder_unseen"
+    unseen = next(p for p in body["problems"] if p["code"] == "folder_unseen")
+    assert unseen["path"] == "/elsewhere/tv"
+    assert body["state"] == "stop"
+
+
+def test_folder_names_turn_nzbgets_folder_into_ours_and_ours_into_nzbgets(
+    api, working, conn, net, folders
+):
+    net.config["Category2.DestDir"] = "/theirs/downloads/tv"
+    config_store.add_path_mapping(conn, working["client"], "/theirs", str(folders))
+    body = _read(api)
+    assert body["problems"] == []
+    assert _libraries(body)["tv"]["dest_dir"] == "/theirs/tv/.mediaman-incoming/mm-tv"
+
+
+def test_a_library_folder_that_is_gone_or_may_not_be_deleted_from_is_told(
+    api, working, folders, monkeypatch
+):
+    (folders / "films").rmdir()
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(folders / "downloads"))
+    body = _read(api)
+    assert _libraries(body)["movie"]["state"] == "folder_missing"
+    refused = next(p for p in body["problems"] if p["code"] == "may_not_delete")
+    assert refused["kinds"] == ["movie", "tv"]
+
+
+def test_an_indexer_row_says_what_it_used_and_what_stops_it(api, working, conn, secret_key):
+    full = _indexer(conn, secret_key, "two.example", daily_query_limit=1, priority=1)
+    IndexerStatusService(DbStatusStore(lambda: conn)).record_query(full)
+    _fail(conn, working["indexer"], "NewznabIndexerError: it broke")
+    body = _read(api)
+    rows = {row["id"]: row for row in body["indexers"]}
+    assert [row["id"] for row in body["indexers"]] == [full, working["indexer"]]
+    assert rows[full]["state"] == "indexer_used_up"
+    assert rows[full]["used"] == {"searches": 1, "downloads": 0}
+    assert rows[working["indexer"]]["state"] == "indexer_fault"
+    assert rows[working["indexer"]]["since"] is not None
+
+
+def test_an_indexer_whose_key_cannot_be_opened_is_told(api, working, conn):
+    conn.execute("UPDATE engine_indexers SET api_key = 'damaged'")
+    conn.commit()
+    assert _read(api)["indexers"][0]["state"] == "indexer_key_unreadable"
+
+
+def test_held_downloads_say_their_kind(api, working, conn):
+    _grab(conn, working["client"], held="no room")
+    assert _read(api)["held"] == [
+        {"kind": "tv", "title": "Harbour Lights", "episodes": ["S01E03"], "reason": "no room"}
+    ]
+
+
+def test_an_engine_that_did_not_start_is_told(app_factory, authed_client, conn, working, net):
+    app = app_factory(settings_router, conn=conn, state_extras={"engine": None})
+    body = _read(authed_client(app, conn))
+    assert (body["state"], _codes(body)) == ("stop", ["not_started"])
+
+
+# --- secrets ---
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        None,
+        "garbled",
+        "broken",
+    ],
+)
+def test_no_key_and_nothing_of_nzbgets_settings_reaches_an_answer_a_log_or_the_memory(
+    api, working, net, conn, caplog, fault
+):
+    caplog.set_level(logging.DEBUG)
+    net.refusing.add("one.example")
+    if fault == "garbled":
+        net.garbled = f"not json: {PASSWORD} {NEWS_PASSWORD}"
+    elif fault == "broken":
+        net.broken = requests.ConnectionError(f"{PASSWORD} {NEWS_PASSWORD}")
+    said = json.dumps([_check(api), _read(api)])
+    kept = "".join(str(row[0]) for row in conn.execute("SELECT value FROM engine_meta"))
+    everywhere = said + caplog.text + repr(read_cache._kept) + kept
+    for secret in (KEY, PASSWORD, NEWS_PASSWORD):
+        assert secret not in everywhere
+
+
+# --- the check ---
+
+
+def test_a_check_keeps_a_refusal_as_a_search_would(api, working, net, conn):
+    net.refusing.add("one.example")
+    body = _check(api)
+    assert body["checked"] == ["nzbget", f"indexer-{working['indexer']}"]
+    assert body["indexers"][0]["state"] == "indexer_fault"
+    kept = config_store.get_indexer_status(conn, working["indexer"])
+    assert (kept["last_failure_reason"], kept["query_count"]) == ("credentials refused", 1)
+
+
+def test_a_passed_check_ends_the_rest_and_keeps_the_days_counts(api, working, conn):
+    status = IndexerStatusService(DbStatusStore(lambda: conn))
+    status.record_query(working["indexer"])
+    _fail(conn, working["indexer"], "timeout")
+    body = _check(api, what="indexer", id=working["indexer"])
+    assert body["problems"] == []
+    assert body["indexers"][0]["used"]["searches"] == 2
+    kept = status.get(working["indexer"])
+    assert (kept.failure_count, kept.disabled_until, kept.initial_failure) == (0, None, None)
+
+
+def test_a_passed_check_of_nzbget_is_remembered_as_having_worked(api, working, net):
+    body = _check(api, what="nzbget")
+    assert body["checked"] == ["nzbget"]
+    assert body["nzbget"]["worked"] and body["nzbget"]["answered_at"]
+    net.broken = requests.ConnectionError("refused")
+    assert _codes(_read(api)) == ["nzbget_down"]
+
+
+def test_a_check_leaves_out_an_indexer_that_is_used_up_or_switched_off(
+    api, working, conn, secret_key, net
+):
+    full = _indexer(conn, secret_key, "full.example", daily_query_limit=1)
+    IndexerStatusService(DbStatusStore(lambda: conn)).record_query(full)
+    _indexer(conn, secret_key, "off.example", enabled=False)
+    _check(api)
+    assert set(net.asked) == {"status", "config", "one.example"}
+
+
+def test_one_indexer_that_hangs_does_not_hold_the_others(
+    api, working, conn, secret_key, net, monkeypatch
+):
+    monkeypatch.setattr(engine_downloading, "_INDEXER_S", 0.05)
+    slow = _indexer(conn, secret_key, "slow.example")
+    net.hanging.add("slow.example")
+    body = _check(api)
+    rows = {row["id"]: row for row in body["indexers"]}
+    assert rows[working["indexer"]]["state"] == "ok"
+    assert config_store.get_indexer_status(conn, slow)["last_failure_reason"] == "timeout"
+
+
+def test_many_indexers_cost_one_try_of_the_limit(api, working, conn, secret_key):
+    for n in range(11):
+        _indexer(conn, secret_key, f"n{n}.example")
+    assert len(_check(api)["checked"]) == 13
+    for _ in range(9):
+        _check(api, what="nzbget")
+    assert api.post("/api/engine/downloading/check", json={"what": "all"}).status_code == 429
+
+
+@pytest.mark.parametrize(
+    ("body", "status"),
+    [({"what": "indexer", "id": 99}, 404), ({"what": "indexer"}, 422), ({"what": "x"}, 422)],
+)
+def test_a_check_of_what_is_not_there_is_refused(api, working, body, status):
+    assert api.post("/api/engine/downloading/check", json=body).status_code == status
+
+
+# --- putting a notice away ---
+
+
+def test_a_notice_put_away_comes_back_only_when_it_says_something_else(api, working, monkeypatch):
+    said = ["Rows are not moved over: one."]
+    monkeypatch.setattr("mediaman.domain.engine.live.engine._not_rekeyed", lambda conn: said)
+    assert _codes(_read(api)) == ["not_moved_over"]
+    put = api.post("/api/engine/downloading/put-away", json={"code": "not_moved_over"})
+    assert _codes(put.json()) == []
+    assert _codes(_read(api)) == []
+    said[0] = "Rows are not moved over: two."
+    assert _codes(_read(api)) == ["not_moved_over"]
+
+
+# --- switching NZBGet ---
+
+
+def _enabled(conn):
+    rows = conn.execute("SELECT id FROM engine_download_clients WHERE enabled ORDER BY id")
+    return [row[0] for row in rows]
+
+
+def test_using_the_other_nzbget_switches_the_one_in_use_off(api, working, conn, secret_key):
+    other = _client(conn, secret_key, name="Old", url="http://old.example:6789", enabled=False)
+    assert _read(api)["second"] == {"id": other, "url": "http://old.example:6789"}
+    body = api.post(f"/api/engine/clients/{other}/use").json()
+    assert _enabled(conn) == [other]
+    assert body["nzbget"]["id"] == other
+
+
+def test_nzbget_is_not_switched_while_downloads_are_under_way(api, working, conn, secret_key):
+    other = _client(conn, secret_key, name="Old", enabled=False)
+    _grab(conn, working["client"])
+    refused = api.post(f"/api/engine/clients/{other}/use")
+    assert (refused.status_code, refused.json()["error"], refused.json()["count"]) == (
+        409,
+        "under_way",
+        1,
+    )
+    assert _enabled(conn) == [working["client"]]
+
+
+def test_switching_nzbget_needs_a_recent_password_check_and_a_client_that_is_there(
+    api, app_factory, authed_client, conn, secret_key, working
+):
+    other = _client(conn, secret_key, name="Old", enabled=False)
+    app = app_factory(settings_router, conn=conn)
+    unproven = authed_client(app, conn, username="second")
+    assert unproven.post(f"/api/engine/clients/{other}/use").status_code == 403
+    assert api.post("/api/engine/clients/999/use").status_code == 404
+    assert _enabled(conn) == [working["client"]]
