@@ -211,3 +211,35 @@ def test_on_a_title_with_no_held_tmdb_details_gets_its_poster_from_tmdb(
     assert ("movie", FILM.tmdb_id) in asked
     admin.get("/api/downloads")
     assert asked.count(("movie", FILM.tmdb_id)) == 1
+
+
+def test_on_a_tmdb_that_fails_leaves_the_page_without_a_poster_and_is_not_asked_each_view(
+    fake, admin, monkeypatch, tmp_path
+):
+    from types import SimpleNamespace
+
+    from mediaman.domain.library.catalog import _discover
+    from mediaman.platform.http import SafeHTTPError
+    from mediaman.platform.rate_limit import RateLimiter
+    from mediaman.platform.storage import disk_cache
+    from mediaman.web.routes import downloads
+
+    disk_cache.init(tmp_path)
+    asked = []
+
+    def details(media_type, tmdb_id):
+        asked.append((media_type, tmdb_id))
+        raise SafeHTTPError(status_code=500, body_snippet="", url="https://tmdb.invalid")
+
+    tmdb = SimpleNamespace(token="t", details_or_raise=details)
+    monkeypatch.setattr(downloads.TmdbClient, "from_db", lambda *_a, **_k: tmdb)
+    monkeypatch.setattr(_discover, "_POSTER_READS", _InlinePool())
+    monkeypatch.setattr(_discover, "_POSTER_LIMITER", RateLimiter(100, 60, key="actor"))
+    _fill(fake)
+
+    first = admin.get("/api/downloads")
+    again = admin.get("/api/downloads")
+
+    assert first.status_code == again.status_code == 200
+    assert again.json()["hero"]["poster_url"] == ""
+    assert asked.count(("movie", FILM.tmdb_id)) == 1
