@@ -14,21 +14,25 @@ from __future__ import annotations
 
 import json
 import logging
+import posixpath
 import sqlite3
+from collections import defaultdict
 from datetime import datetime
 from time import monotonic
 from typing import TYPE_CHECKING, cast
 
 import requests
 
+from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition.base import ArrError
 from mediaman.domain.acquisition.match import ArrIndex, build_arr_index
+from mediaman.domain.engine.api import EngineError
 from mediaman.domain.library.scanner.deletions import ArrTurn
 from mediaman.platform.http import SafeHTTPError
 from mediaman.shared.time import now_iso, parse_iso_utc
 
 if TYPE_CHECKING:
-    from collections.abc import Collection
+    from collections.abc import Collection, Mapping
 
     from mediaman.domain.acquisition._types import RadarrMovie, SonarrSeries
     from mediaman.domain.acquisition.base import ArrClient
@@ -180,6 +184,19 @@ def _within(path: str, folders: set[str]) -> bool:
     return any("/" + folder + "/" in joined for folder in folders)
 
 
+def _without_shared_stamps(imported: Mapping[str, datetime]) -> dict[str, datetime]:
+    """*imported* without the files stamped with an instant that files of other folders carry.
+
+    The engine's first-run import from Plex stamps every file with the one moment it ran, which
+    says nothing of when the file arrived: kept, it would make a whole library look new and
+    stop its deletions for the inactivity window. Plex's own date stands for those files.
+    """
+    folders: dict[datetime, set[str]] = defaultdict(set)
+    for path, at in imported.items():
+        folders[at].add(posixpath.dirname(path))
+    return {path: at for path, at in imported.items() if len(folders[at]) < 2}
+
+
 class ArrDateCache:
     """Lazily-built lookup of file and folder paths to Arr download dates.
 
@@ -197,6 +214,9 @@ class ArrDateCache:
     date_unknown: the Plex date that stands in for it may be far older.
     So is every date of a service of *unusable*, set up but with no client
     to ask (its saved key cannot be read): it counts as one that is down.
+
+    With the engine on the dates are the ones it holds for its files instead, and the clients
+    are not asked: no list is loaded, so stored Radarr/Sonarr ids stay as they were.
     """
 
     def __init__(
@@ -217,6 +237,9 @@ class ArrDateCache:
         self.radarr_loaded = False
         self.sonarr_loaded = False
         self._sonarr_files_missed = False
+        # With the engine on, its dates stand in for the services', and it may not be readable.
+        self._engine_on = False
+        self._engine_down = False
         # A series with no folder of its own failed: any season may be its, so all are held.
         self._sonarr_unplaced = False
         # The keyed folders of the series whose files Sonarr did not list.
@@ -251,6 +274,8 @@ class ArrDateCache:
         a file it dates: Plex's date for it may be that of an older file.
         """
         self.ensure_loaded()
+        if self._engine_on:
+            return self._engine_down
         if ("Radarr" if movie else "Sonarr") in self._unusable:
             return True
         if movie:
@@ -277,6 +302,8 @@ class ArrDateCache:
     def unreachable(self) -> list[str]:
         """Return the services whose lists this pass could not read: their deletions wait."""
         self.ensure_loaded()
+        if self._engine_on:
+            return ["engine"] if self._engine_down else []
         down = []
         if "Radarr" in self._unusable or (self._radarr is not None and not self.radarr_loaded):
             down.append("Radarr")
@@ -288,7 +315,7 @@ class ArrDateCache:
 
     def unreadable(self) -> list[str]:
         """Return the services set up whose saved key cannot be read."""
-        return [s for s in _SERVICES if s in self._unusable]
+        return [] if self._engine_on else [s for s in _SERVICES if s in self._unusable]
 
     def unplaced(self) -> bool:
         """Return True when a series Sonarr has no folder for failed, so every season waits."""
@@ -308,7 +335,30 @@ class ArrDateCache:
             if existing_dt is None or new_dt > existing_dt:
                 dates[key] = date_added
 
+    def _build_from_engine(self) -> None:
+        """Key the date each file the engine tracks was imported, by the file and by its folder
+        (a season is dated by its newest episode, as Sonarr's are)."""
+        try:
+            engine = arr_or_engine.engine_or_none()
+            imported = engine.imported_at() if engine is not None else {}
+        except (EngineError, sqlite3.Error):
+            logger.warning(
+                "Could not read the engine's file dates — no title is scheduled for deletion "
+                "in this scan",
+                exc_info=True,
+            )
+            self._engine_down = True
+            return
+        for path, at in _without_shared_stamps(imported).items():
+            self._keep_newest(path, "", at.isoformat())
+            self._keep_newest(posixpath.dirname(path), "", at.isoformat())
+
     def _build(self) -> None:
+        self._engine_down = False
+        self._engine_on = arr_or_engine.engine_on()
+        if self._engine_on:
+            self._build_from_engine()
+            return
         movies: list[RadarrMovie] = []
         series_list: list[SonarrSeries] = []
         self.radarr_loaded = False
