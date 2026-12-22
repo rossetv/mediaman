@@ -35,7 +35,7 @@
     a.title = 'NZBGet has no place for ' + word;
     a.text = ['It needs a category, so it knows where to put the files. ' +
       (can ? 'mediaman can add it' + (several ? ', with the others that are missing' : '') + ', or you can, as below.' : 'Add it in NZBGet, as below.'),
-      can ? (several ? 'Adding them' : 'Adding it') + ' writes NZBGet’s settings and restarts NZBGet.' : ''];
+      can ? S.restarts(several) : ''];
     a.acts = can && add ? [add, ['check:nzbget', 'Check again', 'ghost']] : [['check:nzbget', 'Check again', 'primary']];
   }
 
@@ -50,9 +50,12 @@
     if (lib.state === 'with_tv') {
       return { key: 'with_tv', tone: 'off', title: 'Anime goes with TV', text: ['With no folder of its own, anime is filed with TV.'] };
     }
+    if (v.refused) return S.refusedAnswer(v, ', as below.');
     var p = troubleOf(v.arg);
     if (p) {
       var a = S.fromProblem(v, p);
+      // Its dot says what its row in the list says.
+      a.tone = W.libraryLine(lib, D.data)[0] === 'bad' ? 'bad' : 'care';
       // The way there is this page.
       a.acts = a.acts.filter(function (act) { return act[0].indexOf('go:' + BASE + '/library-') !== 0; });
       if (p.code === 'category_missing') missing(a, p, word);
@@ -78,13 +81,13 @@
       label + '">Copy</button></div></div>';
   }
 
-  function cardsHtml(lib) {
+  function cardsHtml(v, lib) {
     var folder = lib.folder ? '<span class="dlgf-any">' + esc(lib.folder) + (lib.more ? ' and ' + lib.more + ' more' : '') + '</span>'
       : 'Not chosen yet.';
     var html = S.card('', '', S.row('Library folder', folder,
       '<button type="button" class="btn-test" data-you-go="settings/files">' + (lib.folder ? 'Change' : 'Choose') + '</button>'));
     if (!lib.folder) return html;
-    html += S.card('In NZBGet', lib.state === 'category_missing'
+    html += S.card('In NZBGet', lib.state === 'category_missing' || v.refused
       ? 'Under Settings, Categories, add one with this name and DestDir. Then save there, and reload NZBGet.'
       : lib.state === 'unknown' ? 'What mediaman looks for there.' : 'How NZBGet is set up for it.',
     copyRow('Name', lib.category) + copyRow('DestDir', lib.dest_dir));
@@ -95,8 +98,8 @@
       S.field(id, 'Category', S.input(id, 'cat', lib.category, ' maxlength="200"'), 'Empty means mediaman’s own.') + '</div></details>';
   }
 
-  function shownOf(lib) {
-    return JSON.stringify([lib.folder, lib.more, lib.category, lib.dest_dir, lib.state, D.data.nzbget && D.data.nzbget.id]);
+  function shownOf(v, lib) {
+    return JSON.stringify([lib.folder, lib.more, lib.category, lib.dest_dir, lib.state, D.data.nzbget && D.data.nzbget.id, !!v.refused]);
   }
 
   function refusal(message) { return new MM.api.APIError('invalid', message, 422, null, { message: message }); }
@@ -123,8 +126,8 @@
     var open = box.querySelector('details');
     var unfolded = open && open.open;
     var had = box.contains(document.activeElement) && document.activeElement.getAttribute('data-f');
-    box.innerHTML = cardsHtml(lib);
-    v.shownOf = shownOf(lib);
+    box.innerHTML = cardsHtml(v, lib);
+    v.shownOf = shownOf(v, lib);
     if (unfolded) box.querySelector('details').open = true;
     var input = box.querySelector('[data-f="cat"]');
     if (!input) {
@@ -184,7 +187,7 @@
       S.paint(v);
     },
     redraw: function (v, why) {
-      if (why === 'saved' || why === 'discard' || !D.isDirty() && v.shownOf !== shownOf(libraryOf(v.arg))) cards(v);
+      if (why === 'saved' || why === 'discard' || !D.isDirty() && v.shownOf !== shownOf(v, libraryOf(v.arg))) cards(v);
       S.paint(v);
     }
   });

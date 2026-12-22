@@ -577,7 +577,48 @@
     return (Object.prototype.hasOwnProperty.call(RUNS, code) ? RUNS[code] : RUNS.other)(run);
   }
 
+  /* ── Adding NZBGet's categories ── */
+
+  // Why they were not added, or what is left to do: title, text, and what can be pressed next.
+  // `byHand` says that pressing again cannot help, so the names and folders are to be copied.
+  var REFUSALS = {
+    nzbget_old: ['This NZBGet is too old for that',
+      'NZBGet older than 25.4 can lose settings when another program saves them.', ['check', 'visit'], true],
+    nzbget_refused: ['mediaman left NZBGet’s settings alone',
+      'It could not save them back unchanged, so nothing was changed.', ['check', 'visit'], true],
+    nzbget_login: ['This login may not change NZBGet’s settings',
+      'NZBGet keeps that to its main login.', ['check', 'visit'], true],
+    nzbget_busy: ['NZBGet is downloading',
+      'Adding restarts NZBGet. Try again when nothing is downloading or being unpacked.', ['again']],
+    nzbget_paused: ['NZBGet is paused',
+      'Adding restarts NZBGet, which would end the pause. Resume it, then try again.', ['resume', 'again']],
+    nzbget_unloaded: ['NZBGet has settings it has not loaded',
+      'Nothing was changed. Reload it in NZBGet, then try again.', ['again', 'visit']],
+    nzbget_changed: ['Someone saved NZBGet’s settings just now',
+      'mediaman left theirs as they are. Look at them in NZBGet, then try again.', ['again', 'visit']],
+    nzbget_unsure: ['Check NZBGet’s settings before you restart it',
+      'They may not have been saved properly. Open its Settings and look them over, the news servers first. ' +
+      'Do not restart NZBGet until they are right.', ['visit'], false, 'bad'],
+    nzbget_restart: ['Saved. NZBGet needs a restart',
+      'Restart NZBGet when nothing is downloading, then check again.', ['check', 'visit']],
+    nzbget_not_back: ['Saved, but NZBGet hasn’t come back',
+      'Restart NZBGet, then check again.', ['check', 'visit'], false, 'bad'],
+    nzbget_left_paused: ['Added, but NZBGet is paused',
+      'It stayed paused after its restart. Resume it; its settings may hold an error.', ['resume', 'visit']]
+  };
+
+  /* A refusal of adding categories. The server's words stand where a code is not known here, and
+     where they say which setting is in the way. */
+  function categories(code, message) {
+    var known = Object.prototype.hasOwnProperty.call(REFUSALS, code) ? REFUSALS[code]
+      : ['The categories weren’t added', '', ['again']];
+    var text = code === 'nzbget_refused' && message ? message.replace(/ ?(Add|or add) (it|the category) by hand\./, '') : known[1];
+    return { title: known[0], text: text || message || '', next: known[2], byHand: !!known[3], tone: known[4] || 'care' };
+  }
+
   MM.settings.downloadingWords = {
+    categories: categories,
+    refusalCodes: Object.keys(REFUSALS),
     KINDS: KINDS,
     codes: Object.keys(PROBLEMS),
     runCodes: Object.keys(RUNS),

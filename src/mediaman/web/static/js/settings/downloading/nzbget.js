@@ -30,12 +30,15 @@
     v.lead = null;
     if (!client) return null;
     if (!client.enabled) return { key: 'off', tone: 'off', title: 'Switched off', text: ['Nothing is sent to it.'] };
+    if (v.refused) return refused(v);
     var p = ofNzbget(D.data);
     if (p) {
       var a = S.fromProblem(v, p);
       a.acts = a.acts.filter(function (act) { return act[0] !== 'go:' + BASE + '/nzbget'; });
       return a;
     }
+    var missing = (D.data.problems || []).filter(function (q) { return q.code === 'category_missing'; })[0];
+    if (missing) return place(v, missing);
     var days = client.history_days;
     var kept = days ? 'it keeps its history for ' + D.plural(days, 'day') : '';
     return {
@@ -43,6 +46,23 @@
       text: [v.fresh ? 'Checked just now. The login is good' + (kept ? ' and ' + kept : '') + '.'
         : kept ? kept.charAt(0).toUpperCase() + kept.slice(1) + ', which mediaman needs.' : 'mediaman can reach it.']
     };
+  }
+
+  /* NZBGet has no category for a library: it is not "Working" until it has. */
+  function place(v, p) {
+    var a = S.fromProblem(v, p);
+    if (D.data.nzbget.can_add_categories) a.text.push(S.restarts((p.kinds || []).length > 1));
+    return a;
+  }
+
+  function refused(v) {
+    var a = S.refusedAnswer(v, ': each library’s page has the name and folder to copy.');
+    if (W.categories(v.refused.code).byHand) {
+      a.acts = a.acts.concat(v.refused.kinds.map(function (kind) {
+        return ['go:' + BASE + '/library-' + kind, 'Show ' + W.KINDS[kind], 'ghost'];
+      }));
+    }
+    return a;
   }
 
   function field(v, f) { return v.body.querySelector('[data-f="' + f + '"]'); }

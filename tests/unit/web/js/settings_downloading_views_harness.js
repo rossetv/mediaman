@@ -326,6 +326,30 @@ const scenarios = {
     return { same, writes: p.writes() };
   },
 
+  async refusals() {
+    const gone = body({
+      problems: [problem('category_missing', { level: 'warn', kinds: ['tv'] })],
+      libraries: [Object.assign({}, LIBRARY, { state: 'category_missing' })],
+    });
+    const run = async (view, code, status) => {
+      const p = await page(view, gone, (method, url) => (/\/categories$/.test(url)
+        ? { ok: false, error: code, message: 'Server words for it. Add the category by hand.', status } : undefined));
+      const before = p.own();
+      await p.press('[data-act="cats:tv"]');
+      return { before, title: p.title(), own: p.own(), acts: Array.from(p.top().querySelectorAll('[data-own] .btn')).map((b) => b.textContent), p };
+    };
+    const out = {};
+    for (const code of ['nzbget_old', 'nzbget_refused', 'nzbget_busy', 'nzbget_unsure', 'nzbget_left_paused', 'nzbget_new_code']) {
+      const got = await run(TV, code, 409);
+      out[code] = { title: got.title, own: got.own, acts: got.acts };
+    }
+    const nz = await run(NZBGET, 'nzbget_login', 409);
+    out.onNzbget = { before: nz.before, own: nz.own, acts: nz.acts };
+    await nz.p.press('[data-act="check:nzbget"]');
+    out.onNzbget.after = nz.p.title();
+    return out;
+  },
+
   async unfiled() {
     const films = Object.assign({}, LIBRARY, { kind: 'movie', folder: null, category: 'mm-movies', dest_dir: null, state: 'no_folder' });
     const anime = Object.assign({}, films, { kind: 'anime', state: 'with_tv' });

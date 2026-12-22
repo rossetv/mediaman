@@ -376,6 +376,54 @@
     });
   };
 
+  /* What adding categories does, said before it is pressed. */
+  S.restarts = function (several) {
+    return (several ? 'Adding them' : 'Adding it') + ' writes NZBGet’s settings and restarts NZBGet.';
+  };
+
+  /* Adds them. A refusal stays as the view's answer until something else is pressed. */
+  S.cats = function (v, act, kinds) {
+    v.busy = { act: act, label: 'Adding…' };
+    v.said = null;
+    v.refused = null;
+    S.paint(v);
+    D.act(function () { return MM.api.post(API + '/categories', { kinds: kinds }); }, { title: 'Add the categories?', descText: WHY })
+      .then(function () {
+        v.busy = null;
+        v.fresh = true;
+        S.paint(v);
+        say(v);
+      }, function (err) {
+        v.busy = null;
+        if (err && String(err.error).indexOf('nzbget_') === 0) {
+          v.refused = { code: err.error, message: err.data.message, kinds: kinds };
+          S.paint(v);
+          say(v);
+          // Some are refused with the categories saved: the page is read again.
+          D.reload();
+          return;
+        }
+        S.failed(err);
+        S.paint(v);
+      });
+  };
+
+  /* The answer for such a refusal. *byHand* says where the names and folders to copy are. */
+  S.refusedAnswer = function (v, byHand) {
+    var words = W.categories(v.refused.code, v.refused.message);
+    var kinds = v.refused.kinds;
+    var buttons = {
+      again: ['cats:' + kinds.join(','), 'Try again'], resume: ['resume', 'Resume'],
+      check: ['check:nzbget', 'Check again'], visit: ['visit', 'Open NZBGet']
+    };
+    v.lead = null;
+    return {
+      key: 'refused ' + v.refused.code, tone: words.tone, title: words.title,
+      text: [words.text, words.byHand ? 'Add ' + (kinds.length > 1 ? 'them' : 'it') + ' in NZBGet by hand' + byHand : ''],
+      acts: words.next.map(function (next, i) { return buttons[next].concat(i ? 'ghost' : 'primary'); })
+    };
+  };
+
   /* A press that changes something, with its button spinning. Resolves true once done. */
   S.work = function (v, act, label, request, title) {
     var lead = v.lead;
@@ -403,13 +451,15 @@
     var verb = colon < 0 ? act : act.slice(0, colon);
     var arg = colon < 0 ? '' : act.slice(colon + 1);
     if (v.busy || v.checking) return;
+    // The next step taken, the refusal has been read.
+    if (verb === 'check' || verb === 'resume') v.refused = null;
     if (verb === 'check') {
       var at = arg.split(':');
       S.check(v, at[1] ? { what: at[0], id: Number(at[1]) } : { what: at[0] });
     } else if (verb === 'resume') {
       S.work(v, act, 'Resuming…', function () { return MM.api.post(API + '/resume', {}); }, 'Resume NZBGet?');
     } else if (verb === 'cats') {
-      S.work(v, act, 'Adding…', function () { return MM.api.post(API + '/categories', { kinds: arg.split(',') }); }, 'Add the categories?');
+      S.cats(v, act, arg.split(','));
     } else if (verb === 'switch-nzb') {
       S.work(v, act, 'Switching on…', function () { return MM.api.put('/api/engine/clients/' + D.data.nzbget.id, { enabled: true }); }, 'Switch NZBGet on?');
     } else {
@@ -472,6 +522,8 @@
     }).sort(function (a, b) { return expiry(a) - expiry(b); });
     if (mine.length) {
       var a = S.fromProblem(v, mine[0]);
+      // Its dot says what its row in the list says.
+      a.tone = W.indexerLine(row, D.data)[0];
       a.title = unnamed(a.title, row.name);
       a.acts = a.acts.filter(function (act) { return act[0] !== 'go:' + BASE + '/indexer-new'; });
       return a;

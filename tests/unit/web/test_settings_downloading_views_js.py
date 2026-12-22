@@ -158,7 +158,7 @@ def test_adding_a_category_says_what_it_does_first_and_shows_a_refusal_in_place(
     assert missing["title"] == "NZBGet has no place for TV"
     assert "writes NZBGet’s settings and restarts NZBGet" in missing["before"]
     assert missing["sent"] == [["POST", "/api/engine/downloading/categories", {"kinds": ["tv"]}]]
-    assert "NZBGet is downloading." in missing["after"]
+    assert "Try again when nothing is downloading" in missing["after"]
     assert "/media/tv/.mediaman-incoming/mm-tv" in missing["rows"]
 
 
@@ -178,3 +178,28 @@ def test_a_library_with_no_folder_says_where_its_titles_go(seen) -> None:
 
 def test_the_page_of_an_indexer_that_is_gone_goes_back(seen) -> None:
     assert seen["gone"] == [f"replace {HOME}"]
+
+
+def test_a_refusal_no_retry_can_mend_points_to_adding_by_hand(seen) -> None:
+    for code in ("nzbget_old", "nzbget_refused"):
+        refused = seen["refusals"][code]
+        assert "by hand, as below" in refused["own"]
+        assert refused["acts"] == ["Check again", "Open NZBGet"]
+    assert "Server words for it." in seen["refusals"]["nzbget_refused"]["own"]
+
+
+def test_each_other_refusal_offers_its_own_next_step(seen) -> None:
+    refusals = seen["refusals"]
+    assert refusals["nzbget_busy"]["acts"] == ["Try again"]
+    assert refusals["nzbget_left_paused"]["acts"] == ["Resume", "Open NZBGet"]
+    assert refusals["nzbget_unsure"]["acts"] == ["Open NZBGet"]
+    assert "Do not restart NZBGet" in refusals["nzbget_unsure"]["own"]
+    assert "Server words for it." in refusals["nzbget_new_code"]["own"]
+
+
+def test_nzbgets_page_shows_a_missing_category_and_where_to_copy_it_from(seen) -> None:
+    there = seen["refusals"]["onNzbget"]
+    assert "NZBGet has no place for TV" in there["before"]
+    assert "writes NZBGet’s settings and restarts NZBGet" in there["before"]
+    assert there["acts"] == ["Check again", "Open NZBGet", "Show TV"]
+    assert there["after"] == "NZBGet has no place for TV"
