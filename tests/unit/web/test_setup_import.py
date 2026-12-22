@@ -142,7 +142,7 @@ def test_an_import_brings_the_library_in_and_its_keys_are_never_answered_logged_
 
 
 def test_another_session_is_told_the_job_expired_just_as_for_an_unknown_id(client_for, monkeypatch):
-    monkeypatch.setattr(service, "dry_run", lambda *a: {"series": 0})
+    monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 0})
     job_id = _start_arr(client_for())
     _until(_job(job_id), "ready")
     other = client_for()  # the same admin, signed in elsewhere
@@ -160,7 +160,7 @@ def test_another_session_is_told_the_job_expired_just_as_for_an_unknown_id(clien
 
 
 def test_a_dry_run_left_unapplied_lets_go_of_its_keys(client_for, monkeypatch):
-    monkeypatch.setattr(service, "dry_run", lambda *a: {"series": 0})
+    monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 0})
     monkeypatch.setattr(setup_import, "_READY_SECONDS", 0.05)
     client = client_for()
     job_id = _start_arr(client)
@@ -176,7 +176,7 @@ def _held_dry_run(monkeypatch) -> tuple[threading.Event, threading.Event]:
     """A dry run that waits to be let go, then reports progress once."""
     started, release = threading.Event(), threading.Event()
 
-    def dry_run(db_path, secret_key, sonarr, radarr, progress):
+    def dry_run(db_path, secret_key, sonarr, radarr, progress, **_):
         started.set()
         release.wait(10)
         progress(service.ADDING_TITLES, 1, 2)
@@ -202,11 +202,11 @@ def test_a_second_import_while_one_runs_is_refused_as_busy(client_for, monkeypat
 
 
 def test_a_poll_is_answered_while_the_apply_holds_the_write_lock(client_for, monkeypatch):
-    monkeypatch.setattr(service, "dry_run", lambda *a: {"series": 1})
+    monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 1})
     holding, release = threading.Event(), threading.Event()
     released_by_poller: list[bool] = []
 
-    def apply(conn, secret_key, sonarr, radarr, progress, *, actor):
+    def apply(conn, secret_key, sonarr, radarr, progress, *, actor, **_):
         with write_transaction(conn):
             conn.execute("DELETE FROM settings WHERE key = 'no-such-key'")
             progress(service.ADDING_TITLES, 1, 2)
@@ -320,7 +320,7 @@ def test_an_unexpected_error_ends_the_job_with_a_fixed_message_and_no_key(
 ):
     caplog.set_level(logging.DEBUG)
 
-    def dry_run(db_path, secret_key, sonarr, radarr, progress):
+    def dry_run(db_path, secret_key, sonarr, radarr, progress, **_):
         raise sqlite3.OperationalError(f"disk I/O error near {sonarr.key}")
 
     monkeypatch.setattr(service, "dry_run", dry_run)
@@ -378,7 +378,7 @@ def test_an_import_syncs_plex_first_and_goes_on_when_plex_cannot_be_read(client_
         progress("sync", 0, 1)
         raise ConnectionError("Plex went away")
 
-    def dry_run(*args):
+    def dry_run(*args, **_):
         calls.append("dry run")
         return {"series": 0}
 
@@ -713,7 +713,7 @@ def test_a_session_without_a_recent_password_starts_nothing_and_writes_nothing(
 def test_apply_without_a_recent_password_is_refused_and_the_dry_run_keeps_waiting(
     client_for, conn, monkeypatch
 ):
-    monkeypatch.setattr(service, "dry_run", lambda *a: {"series": 1})
+    monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 1})
     applied: list[bool] = []
     monkeypatch.setattr(service, "apply", lambda *a, **k: applied.append(True) or {})
     client = client_for()
@@ -728,7 +728,7 @@ def test_apply_without_a_recent_password_is_refused_and_the_dry_run_keeps_waitin
 
 
 def test_starts_past_thirty_an_hour_are_refused_on_every_start_route(client_for, conn, monkeypatch):
-    monkeypatch.setattr(service, "dry_run", lambda *a: {"series": 1})
+    monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 1})
     client = client_for()
     for _ in range(30):
         _until(_job(_start_arr(client)), "ready")
@@ -778,7 +778,7 @@ def test_an_install_set_up_before_setup_was_saved_as_finished_starts_no_import(
 
 
 def test_once_setup_has_finished_a_waiting_dry_run_cannot_be_applied(client_for, conn, monkeypatch):
-    monkeypatch.setattr(service, "dry_run", lambda *a: {"series": 1})
+    monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 1})
     client = client_for()
     job = _until(_job(_start_arr(client)), "ready")
     _finish_setup(conn)
@@ -997,3 +997,40 @@ def test_cancel_is_not_held_back_by_the_polling_limit(client_for, monkeypatch):
 
     assert cancelled.status_code == 204
     assert _until(_job(job_id), "failed").error["code"] == "cancelled"
+
+
+def test_a_folder_map_reaches_the_dry_run_and_the_apply_alike(client_for, monkeypatch):
+    given: list = []
+    monkeypatch.setattr(service, "dry_run", lambda *a, root_map: given.append(root_map) or {})
+    monkeypatch.setattr(service, "apply", lambda *a, root_map, **_: given.append(root_map) or {})
+    client = client_for()
+
+    job_id = _start_arr(client, {**BODY, "root_map": "/tv=/media/tv\n\n /films=/media/films \n"})
+    _until(_job(job_id), "ready")
+    client.post(f"/api/setup/import/{job_id}/apply")
+    _until(_job(job_id), "done")
+
+    pairs = [("/films", "/media/films"), ("/tv", "/media/tv")]
+    assert [sorted(m) for m in given] == [pairs, pairs]
+
+
+def test_a_folder_map_that_is_not_two_folders_starts_nothing(client_for):
+    resp = client_for().post(
+        "/api/setup/import/arr/dry-run", json={**BODY, "root_map": "/tv media/tv"}
+    )
+
+    assert resp.status_code == 400 and resp.json()["error"] == "bad_root_map"
+    assert setup_import._jobs == {}
+
+
+def test_a_folder_map_the_library_refuses_ends_the_job_in_its_words(client_for, monkeypatch):
+    from mediaman.domain.engine.migrate.reroot import RootMapRefused
+
+    def dry_run(*a, **_):
+        raise RootMapRefused("Nothing is under /tv.")
+
+    monkeypatch.setattr(service, "dry_run", dry_run)
+
+    job = _until(_job(_start_arr(client_for(), {**BODY, "root_map": "/tv=/media/tv"})), "failed")
+
+    assert job.error == {"code": "bad_root_map", "message": "Nothing is under /tv."}

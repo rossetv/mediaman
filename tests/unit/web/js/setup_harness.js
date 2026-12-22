@@ -85,6 +85,7 @@ const out = {
     both: S.importBody(values({ 'src-sonarr-url': 'http://s', 'src-sonarr-key': 'a', 'src-radarr-url': 'http://r', 'src-radarr-key': 'b' })),
     noKey: S.importBody(values({ 'src-radarr-url': 'http://r' })),
     noUrl: S.importBody(values({ 'src-sonarr-key': 'a' })),
+    mapped: S.importBody(values({ 'src-sonarr-url': 'http://s', 'src-sonarr-key': 'a', 'src-root-map': ' /tv=/media/tv\n/films=/media/films\n ' })),
   },
   missing: S.missingRoots({ roots: [{ path: '/a', present: true }, { path: '/b', present: false }, { path: '/c', present: false }] }),
 };
