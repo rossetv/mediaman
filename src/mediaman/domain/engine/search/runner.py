@@ -757,19 +757,11 @@ class SearchRunner:
 
     def _someone_waits(self, conn: sqlite3.Connection) -> bool:
         """Whether a download a person asked for is under way."""
-        rows = conn.execute(
-            "SELECT g.kind, g.title_id, g.origin, e.season_number FROM engine_grabs g"
-            " JOIN engine_grab_items i ON i.grab_id = g.id AND i.active = 1"
-            " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
-        ).fetchall()
-        with self._asked_lock:
-            # A replacement is stored as an upgrade whoever asked, so those are remembered.
-            return any(
-                r["origin"] == "press"
-                or Unit(r["kind"], r["title_id"], r["season_number"]) in self._asked
-                or Unit(r["kind"], r["title_id"], None) in self._asked
-                for r in rows
-            )
+        row = conn.execute(
+            "SELECT 1 FROM engine_grabs g JOIN engine_grab_items i ON i.grab_id = g.id"
+            " AND i.active = 1 WHERE g.origin = 'press' OR g.asked = 1 LIMIT 1"
+        ).fetchone()
+        return row is not None
 
     def _looking(
         self, key: TitleKey, season: int | None
