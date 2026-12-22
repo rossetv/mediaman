@@ -1365,7 +1365,7 @@ class TestShowTitle:
         body = title("/api/watch/title/show-500").json()
 
         assert "leaving" not in body and "leaving_seasons" not in body
-        assert body["evicted_seasons"] == []
+        assert not any(s["evicted"] for s in body["now"]["seasons"])
 
     @pytest.mark.parametrize("key", ["700", "999"])
     def test_show_outside_scanned_libraries_is_refused(self, title, key):

@@ -205,13 +205,11 @@
     return (now && now.setup) || '';
   }
 
-  /* A film only asked for says so on its card, and while setup lacks something that it is not
-     looked for. */
+  /* While setup lacks something, a film asked for says on its card that it is not looked for. */
   function relabel(card, film, setup) {
-    var state = film.download_state;
-    if (state !== 'queued' && !(setup && state === 'searching')) return;
+    if (!setup || !/^(queued|searching)$/.test(film.download_state)) return;
     var badge = card.querySelector('.watch-badge--queued');
-    if (badge) badge.childNodes[badge.childNodes.length - 1].textContent = setup ? 'Not looking yet' : 'Asked for';
+    if (badge) badge.childNodes[badge.childNodes.length - 1].textContent = 'Not looking yet';
   }
 
   /* The row of the view, in its place and scrolled to where it was. */
@@ -237,8 +235,6 @@
     words.appendChild(v.title);
     v.name = el('p', 'coll__name');
     words.appendChild(v.name);
-    v.setup = el('p', 'coll__name coll__setup');
-    words.appendChild(v.setup);
     head.appendChild(words);
     v.button = el('button', 'btn watch-btn--grey coll__get');
     v.button.type = 'button';
@@ -379,12 +375,15 @@
       (held ? ' · ' + (held === films.length ? 'all' : held) + ' in the library' : '');
     var setup = setupNote();
     v.cards.forEach(function (card, i) { relabel(card, films[i], setup); });
-    v.setup.textContent = setup;
-    v.setup.hidden = !setup || !films.some(function (f) { return f.why_not === 'requested'; });
+    // Under the name, in its box: a phone places the box's first and last child by themselves.
+    if (setup && films.some(function (f) { return f.why_not === 'requested'; })) {
+      v.name.appendChild(el('br'));
+      v.name.appendChild(el('span', 'coll__setup', setup));
+    }
     var n = missing(v.coll).length;
     var busy = job && job.busy && job.coll.name === v.coll.name;
     var text = busy ? 'Adding ' + Math.min(job.count, job.at + 1) + ' of ' + job.count + '…'
-      : n === 1 ? 'Download the missing film' : 'Download the missing ' + n;
+      : window.MM.title.words.missing(n);
     var gone = !n && !busy;
     if (gone && v.button === document.activeElement) v.title.focus({ preventScroll: true });
     v.button.hidden = gone;
@@ -533,11 +532,11 @@
 
   function fill() {
     var d = dialog;
-    d.title.textContent = job.items.length === 1 ? 'Download the missing film' : 'Download the missing films';
+    d.title.textContent = job.items.length === 1 ? window.MM.title.words.missing(1) : 'Get the missing films';
     d.lead.textContent = job.coll.name;
     d.said.textContent = job.text || '';
     d.list.textContent = '';
-    d.list.setAttribute('aria-label', 'Films to download');
+    d.list.setAttribute('aria-label', 'Films to get');
     job.items.forEach(function (item) { d.list.appendChild(rowOf(item)); });
     d.out.textContent = '';
     var wanted = job.items.map(function (i) { return i.film.ref; });
@@ -625,7 +624,7 @@
     var tried = job.items.some(function (i) { return i.state; });
     d.go.textContent = job.busy ? 'Adding ' + Math.min(job.count, job.at + 1) + ' of ' + job.count + '…'
       : !rest ? 'Done'
-      : !n ? 'Pick films' : (tried ? 'Try again with ' : 'Download ') + n;
+      : !n ? 'Pick films' : (tried ? 'Try again with ' : 'Get ') + n;
     if (job.busy || (rest && !n)) d.go.setAttribute('aria-disabled', 'true');
     else d.go.removeAttribute('aria-disabled');
     d.all.textContent = n < rest ? 'Select all' : 'Select none';

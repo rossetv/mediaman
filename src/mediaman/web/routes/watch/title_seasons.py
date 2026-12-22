@@ -1,4 +1,4 @@
-"""What each season of a show's page is, and whether the person may ask for it."""
+"""What each season of a show is, whether the person may ask for it, and what asks."""
 
 from __future__ import annotations
 
@@ -47,10 +47,10 @@ def season_standings(
     title: str,
     seasons: Sequence[Mapping[str, Any]],
     air_dates: Mapping[int, str | None],
-) -> tuple[dict[int, dict[str, Any]], bool, set[int]]:
+) -> dict[int, dict[str, Any]]:
     """By number, the ``status``, ``asked``, ``askable`` and ``refusal`` of each season of
     *seasons* (its ``number``, ``episode_count`` and, where Plex has it, ``key``) of the show
-    *title*; whether the engine tracks the show; and which of them were evicted."""
+    *title*."""
     tracked = view.show_seasons(tmdb_id, tvdb_id, air_dates)
     engine_title = view.tracked_show(tmdb_id) if tmdb_id else None
     show = show_ids(conn, tmdb_id, tvdb_id, engine_title, title)
@@ -87,41 +87,19 @@ def season_standings(
             "askable": wanted and refusal is None,
             "refusal": refusal,
         }
-    return said, tracked is not None, evicted
+    return said
 
 
-def fill_season_status(
+def fill_seasons_request(
     out: dict[str, Any],
-    conn: sqlite3.Connection,
     view: catalog.DownloadView,
-    username: str,
     *,
     tmdb_id: int | None,
     tvdb_id: int | None,
-    tmdb_seasons: Sequence[Mapping[str, Any]] = (),
     download_url: str | None = None,
 ) -> None:
-    """Give each season of the show *out* its status, and *out* what asks for more of them."""
-    seasons: list[dict[str, Any]] = [*out["seasons"], *out["more_seasons"]]
+    """Give the show *out* what asks for more of its seasons."""
     tmdb_id = tmdb_id or (view.tmdb_id_for_tvdb(tvdb_id) if tvdb_id else None)
-    tvdb_id = tvdb_id or (view.tvdb_id(tmdb_id) if tmdb_id else None)
-    said, tracked, evicted = season_standings(
-        conn,
-        view,
-        username,
-        tmdb_id=tmdb_id,
-        tvdb_id=tvdb_id,
-        title=out["title"],
-        seasons=seasons,
-        air_dates={s["number"]: s.get("air_date") for s in tmdb_seasons},
-    )
-    for season in seasons:
-        season.update(said[season["number"]])
-    # Every season of a show still tracked was evicted: it reads Download again, not
-    # Already added.
-    out["download_again"] = _all_evicted(tracked, seasons, evicted)
-    # An engine still starting will have the states when asked for again.
-    out["seasons_pending"] = view.starting
     if tmdb_id is None or engine_mode() != "on":
         return
     body = {"media_type": "tv", "tmdb_id": tmdb_id, "title": out["title"]}
@@ -150,9 +128,3 @@ def _refusal(
     if refusal == "leaving" or (refusal == "removed" and not is_admin):
         return refusal
     return None
-
-
-def _all_evicted(tracked: bool, seasons: Sequence[Mapping[str, Any]], evicted: set[int]) -> bool:
-    """Whether the show is tracked and every season out, that is not specials, was evicted."""
-    out = [s for s in seasons if s["number"] and s["status"] != "not_out"]
-    return tracked and bool(evicted) and all(s["number"] in evicted for s in out)

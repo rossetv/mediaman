@@ -133,19 +133,20 @@ def test_smoke_an_evicted_film_s_page_follows_its_way_back(watch_app: WatchApp) 
 
     def seen() -> tuple[object, object, object]:
         page = _api(watch_app, "/api/watch/title/tmdb-movie-6000")
-        download = page["download"] or {}
-        return download.get("state"), (page["evicted"] or {}).get("step"), page["in_library"]
+        now = page["now"]
+        item = now.get("item") or {}
+        return item.get("state"), bool(now.get("evicted")), page["in_library"]
 
     steps = [seen()]
     for stage, percent in (("queued", 0), ("downloading", 40), ("ready", 0)):
         watch_app.download("Windward", stage, percent)
         steps.append(seen())
     assert steps == [
-        (None, "evicted", False),
-        ("queued", "queued", False),
-        ("downloading", "downloading", False),
+        (None, True, False),
+        ("queued", True, False),
+        ("downloading", True, False),
         # Back, the film is in the library: its page plays it, with no download left to follow.
-        (None, None, True),
+        (None, False, True),
     ]
 
 
@@ -155,7 +156,7 @@ def test_smoke_a_show_s_page_has_its_seasons_and_the_one_evicted(watch_app: Watc
     held = [s["number"] for s in page["seasons"]]
     gone = [s["number"] for s in page["more_seasons"]]
     assert (held, gone) == ([1, 3], [2])
-    assert [s["season"] for s in page["evicted_seasons"]] == [2]
+    assert [s["number"] for s in page["now"]["seasons"] if s["evicted"]] == [2]
 
 
 def test_smoke_a_download_goes_queued_downloading_ready(watch_app: WatchApp) -> None:
@@ -368,8 +369,11 @@ def test_smoke_a_download_of_one_of_two_evicted_seasons_leaves_the_other_evicted
     ref = next(c["ref"] for c in row if c["title"] == "Northern Line")
 
     def steps() -> dict[int, str | None]:
-        page = _api(watch_app, f"/api/watch/title/{ref}")
-        return {s["season"]: s["step"] for s in page["evicted_seasons"]}
+        seasons = _api(watch_app, f"/api/watch/title/{ref}")["now"]["seasons"]
+        return {
+            s["number"]: "evicted" if s["evicted"] else s["part"] and s["part"]["state"]
+            for s in seasons
+        }
 
     seen = []
     for stage, percent in (("queued", 0), ("downloading", 40), ("ready", 0)):
@@ -380,7 +384,7 @@ def test_smoke_a_download_of_one_of_two_evicted_seasons_leaves_the_other_evicted
     held = _api(watch_app, f"/api/watch/title/{ref}")["library_ref"]
     page = _api(watch_app, f"/api/watch/title/{held}")
     assert [s["number"] for s in page["seasons"]] == [1]
-    assert [(s["season"], s["step"]) for s in page["evicted_seasons"]] == [(2, "evicted")]
+    assert [s["number"] for s in page["now"]["seasons"] if s["evicted"]] == [2]
 
 
 def test_smoke_a_show_can_have_three_evicted_seasons_and_still_be_one_title(
@@ -391,14 +395,14 @@ def test_smoke_a_show_can_have_three_evicted_seasons_and_still_be_one_title(
     assert len(row) == 14
     ref = next(c["ref"] for c in row if c["title"] == "Low Tide Radio")
     page = _api(watch_app, f"/api/watch/title/{ref}")
-    assert [s["season"] for s in page["evicted_seasons"]] == [1, 2, 3]
+    assert [s["number"] for s in page["now"]["seasons"] if s["evicted"]] == [1, 2, 3]
 
 
-def test_smoke_a_film_waiting_in_the_queue_reads_queued_on_its_page(watch_app: WatchApp) -> None:
+def test_smoke_a_film_waiting_in_the_queue_is_up_next_on_its_page(watch_app: WatchApp) -> None:
     watch_app.state("usual")
     watch_app.download("Windward", "queued")
     page = _api(watch_app, "/api/watch/title/tmdb-movie-6000")
-    assert (page["evicted"]["step"], page["download"]["state"]) == ("queued", "queued")
+    assert page["now"]["item"]["state"] == "queued"
 
 
 def test_smoke_a_returned_film_keeps_its_last_watch_and_one_year(watch_app: WatchApp) -> None:

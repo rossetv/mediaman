@@ -29,7 +29,7 @@ def test_each_state_is_told_in_words(out) -> None:
         "Almost": "Importing",
         "All": "Importing",
         "Waits": "Waiting to import",
-        "Queued": "Queued",
+        "Queued": "Up next",
         "Paused": "Paused",
         "Looking": "Looking for a copy",
         "Stuck": "Looking for a copy · next attempt in ~4h",

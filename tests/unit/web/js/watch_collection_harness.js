@@ -70,6 +70,7 @@ function load(reply) {
     ['a', { class: 'watch-card__link', href: f.href || '#' }, ['span', { class: 'watch-card__poster' }, ['span', { class: 'watch-card__title' }, f.title], ...(f.download_state ? [['span', { class: 'watch-badge--state watch-badge--' + f.download_state }, ['span', {}, f.download_state]]] : [])]],
     ['div', { class: 'card-tools' }, ['button', { class: 'card-tool card-tool--eye', tabindex: '-1' }], ['button', { class: 'card-tool card-tool--thumb' }]]]) };
   ctx.MMWatch.detail = { open: (ref, o) => opened.push([ref, o && o.title]) };
+  run('title/words.js');
   run('watch/collection.js');
   const body = doc.getElementById('body');
   const into = async (ref, kind) => { ctx.MMWatch.collection.into(body, ref, kind || 'movie'); await settle(); };
@@ -259,10 +260,10 @@ const scenarios = {
   async askedBefore() {
     const say = async (setup) => {
       const p = load(SAGA());
-      p.ctx.MM.title = { page: { now: () => ({ setup }) } };
+      p.ctx.MM.title.page = { now: () => ({ setup }) };
       await p.into('tmdb-movie-2');
       const line = p.q('.coll__setup');
-      return [p.q('.coll .watch-badge--queued').textContent, line.hasAttribute('hidden') ? null : line.textContent];
+      return [p.q('.coll .watch-badge--queued').textContent, line && line.textContent];
     };
     return { setup: await say('An admin has to finish.'), ready: await say('') };
   },

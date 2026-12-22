@@ -168,26 +168,10 @@
     return p;
   }
 
-  /* What asks for the film, or for the seasons *numbers* of the show (null for all of it). A
-     show nobody follows yet is asked for whole with no season lists, so that later seasons come
-     too. */
-  function requestOf(d, numbers) {
-    var whole = d.download && d.download.request;
-    if (d.kind === 'movie') return (d.now.evicted && d.now.evicted.request) || whole;
-    if (!numbers || !whole) return whole;
-    var lists = { search_seasons: numbers };
-    if (!d.now.tracked) {
-      lists.monitored_seasons = numbers.concat((d.seasons || []).filter(function (s) {
-        return s.in_library && numbers.indexOf(s.number) < 0;
-      }).map(function (s) { return s.number; }));
-    }
-    return { url: whole.url, body: Object.assign({}, whole.body, lists) };
-  }
-
   /* Ask for it. Answers {asked, setup}: whether the title is now to be read again, and whether
      setup keeps it from being looked for; what there is to tell of it is told here. */
   function send(d, numbers) {
-    var req = requestOf(d, numbers);
+    var req = core.askRequest(d, numbers);
     var url = req && safePath(req.url);
     if (!url) {
       core.toast('It can’t be asked for just now.', { variant: 'error' });

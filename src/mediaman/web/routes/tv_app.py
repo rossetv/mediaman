@@ -302,36 +302,6 @@ def _strip_held(request: Request) -> Held:
     return held
 
 
-def _strip_seasons(request: Request) -> dict[str, dict[int, tuple[str, int]]]:
-    """The seasons the downloads strip holds of each show, with the state and percent it says of
-    them."""
-    try:
-        answer = downloads_strip.current(get_db(), request.app.state.config.secret_key)
-    except strip.Unavailable:
-        return {}
-    held: dict[str, dict[int, tuple[str, int]]] = {}
-    for item in _telling_last(answer.strip.items):
-        said = (_strip_state(item.state, item.space), item.percent)
-        for ref in (f"tmdb-tv-{item.tmdb_id}" if item.tmdb_id else "", item.ref):
-            if ref and item.seasons:
-                held.setdefault(ref, {}).update(dict.fromkeys(item.seasons, said))
-    return held
-
-
-def _seasons_said(
-    body: dict[str, Any], ref: str, held: dict[str, dict[int, tuple[str, int]]]
-) -> None:
-    """Each season of a show said as the strip says it where it holds that season."""
-    found = next((held[r] for r in (body.get("tmdb_ref"), ref) if r in held), None)
-    if found is None:
-        return
-    for season in [*(body.get("seasons") or []), *(body.get("more_seasons") or [])]:
-        # Plex may give a season no number.
-        number = season.get("number") if isinstance(season, dict) else None
-        if number is not None and (said := found.get(number)):
-            season["status"] = _coming(*said) or season.get("status")
-
-
 def _held_as(
     state: object, done: object, refs: tuple[object, ...], held: Held
 ) -> tuple[object, object]:
@@ -664,18 +634,6 @@ def app_title(request: Request, ref: str, viewer: _ReadsViewer) -> Response:
     if kind in ("movie", "show") and not body.get("backdrop_url"):
         # With no TMDB backdrop, Plex's own: the Watch page's banner shows it too.
         extra["backdrop_url"] = _art(request, viewer.tv, key, _scale(request))
-    download = body.get("download")
-    if isinstance(download, dict) and download.get("state"):
-        # Said as Home's cards say it.
-        kind_of = "movie" if download.get("service") == "radarr" else "tv"
-        refs = (f"tmdb-{kind_of}-{download.get('tmdb_id')}", ref)
-        state, done = _held_as(download["state"], download.get("pct"), refs, _strip_held(request))
-        if state == "ready":
-            state = "in_library"
-        extra["download"] = {**download, "state": _coming(state, done) or state, "pct": done}
-    if body.get("kind") == "show":
-        _seasons_said(body, ref, _strip_seasons(request))
-        extra["seasons"], extra["more_seasons"] = body.get("seasons"), body.get("more_seasons")
     return _relay(request, viewer, answer, **extra)
 
 

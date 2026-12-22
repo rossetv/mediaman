@@ -760,6 +760,7 @@ def _routes(app: FastAPI, db_path: str, secret_key: str) -> None:
         return run(lambda conn: {"did": states.step(conn, world), "left": len(world.steps)})
 
     def download(title: str, stage: str, percent: int = 0, seasons: str = "") -> JSONResponse:
+        from mediaman.domain.downloads import titles
         from mediaman.domain.library.catalog import clear_library_index
 
         def go(conn: sqlite3.Connection) -> dict[str, Any]:
@@ -777,6 +778,8 @@ def _routes(app: FastAPI, db_path: str, secret_key: str) -> None:
                     )
             # The library is read from the database directly here, as no scan has run.
             clear_library_index()
+            # A title's `now` goes by the queue as built a moment ago, which this has moved.
+            titles.forget_built()
             return {}
 
         return run(go)

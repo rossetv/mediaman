@@ -315,7 +315,7 @@ def _seasons(
     numbers = {*tmdb, *parts, *evicted, *library_seasons(conn, show)}
     # Specials nobody has or wants are no season of the list.
     numbers |= {n for n, s in engine.items() if n or s.with_file or s.wanted}
-    standings, _, _ = season_standings(
+    standings = season_standings(
         conn,
         view,
         username,

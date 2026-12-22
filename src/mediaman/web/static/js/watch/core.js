@@ -191,6 +191,25 @@
     return err.data && err.data.retry === false ? 'It can’t be added right now.' : 'Try again later.';
   }
 
+  /* What asks for the film, or for the seasons *numbers* of the show (null for all of it):
+     {url, body} out of the title's answer *d* and its `now`, or null where nothing can be
+     asked. A show nobody follows yet is asked for whole with no season lists, so that later
+     seasons come too. */
+  function askRequest(d, numbers) {
+    var whole = d.download && d.download.request;
+    if (d.kind === 'movie') return (d.now.evicted && d.now.evicted.request) || whole;
+    if (!numbers) return whole || d.seasons_request;
+    var req = d.seasons_request || whole;
+    if (!req) return null;
+    var lists = { search_seasons: numbers };
+    if (!d.now.tracked) {
+      lists.monitored_seasons = numbers.concat((d.seasons || []).filter(function (s) {
+        return s.in_library && numbers.indexOf(s.number) < 0;
+      }).map(function (s) { return s.number; }));
+    }
+    return { url: req.url, body: Object.assign({}, req.body, lists) };
+  }
+
   function reduceMotion() {
     return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   }
@@ -844,6 +863,7 @@
     toastQueuedAgainAsking: toastQueuedAgainAsking,
     queuedAgainOpts: queuedAgainOpts,
     viewerRefusal: viewerRefusal,
+    askRequest: askRequest,
     reduceMotion: reduceMotion,
     coarsePointer: coarsePointer,
     token: token,

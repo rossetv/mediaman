@@ -247,19 +247,6 @@ def pages(app_factory, conn, home, amy):
     return client
 
 
-def _of_title(body: dict, kind: str) -> str | None:
-    """What a title page's data says of the film, or of the show's one season."""
-    if kind == "movie":
-        evicted = body.get("evicted")
-        return evicted["step"] if evicted else (body.get("download") or {}).get("state")
-    for gone in body.get("evicted_seasons") or []:
-        return gone["step"]
-    (season,) = [s for s in [*body["seasons"], *body["more_seasons"]] if s["number"] == 1]
-    if season["status"] == "partly_held":
-        return "asked" if season["asked"] else "held"
-    return season["status"]
-
-
 def _of_now(now: dict, kind: str) -> str | None:
     """What `now` says of the film, or of the show's one season."""
     if kind == "movie":
@@ -292,14 +279,15 @@ def _said(conn, fake, pages, tv, key: TitleKey, season: int | None) -> dict[str,
     asked = pages("amy").get("/api/watch/asked").json()["items"]
     view = catalog.download_view()
     said: dict[str, str | None] = {
-        "title page": _of_title(page, key.kind),
-        "TV": _of_title(tv_title, key.kind),
+        "title page": _of_now(page["now"], key.kind),
+        "TV": _of_now(tv_title["now"], key.kind),
         "status page": engine_status(conn, fake, key, season)["state"],
         "asked row": (asked[0]["download_state"] or asked[0]["state"]) if asked else None,
         **{place: _of_now(now, key.kind) for place, now in nows.items()},
     }
-    if not (page.get("evicted") or page.get("evicted_seasons")):
-        # An evicted title's card goes by its step, which is the title page's.
+    now = page["now"]
+    if not (now["evicted"] or any(season["evicted"] for season in now["seasons"])):
+        # An evicted title's card goes by its step, not by the queue.
         said["card"] = view.state(key.kind, key.tmdb_id)[0]
     if status := said["status page"]:
         said["status page"] = {"almost_ready": "waiting_for_space"}.get(status, status)

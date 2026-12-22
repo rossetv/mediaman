@@ -19,6 +19,7 @@
  *   episode(m, s, now)       what is said of an episode of season *s* that is not here
  *   told(x, admin, outage)   why now.item or a season's part has nothing yet, and when it looks
  *   room(size)               what it takes and what is free, of an admin's {low, high, free}
+ *   missing(n)               the press for the n films of a collection that are not here
  *
  * The page marks *now* `lost` when mediaman has not answered for a minute, and `stalled` when
  * the downloader is still starting after it stopped asking.
@@ -222,6 +223,8 @@
     var looked = admin && x.last_look ? 'Looked ' + ago(x.last_look) + '.' : '';
     return [looked, text, next].filter(Boolean).join(' ');
   };
+
+  W.missing = function (n) { return n === 1 ? 'Get the missing film' : 'Get the missing ' + n; };
 
   W.room = function (size) {
     if (!size) return '';
