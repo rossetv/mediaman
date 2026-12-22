@@ -25,10 +25,14 @@ from mediaman.domain.engine.api import (
     Release,
     TitleKey,
 )
+from mediaman.domain.engine.decide.types import Verdict
 from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.engine.indexers.newznab import NewznabIndexerError
+from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.migrate.rekey import REKEYED_KEY
 from mediaman.domain.media_actions import jobs, swap
 from mediaman.shared.audit import log_audit
+from tests.unit.domain.engine.grab.test_grabber import World
 
 NOW = datetime(2026, 3, 2, 12, 0, tzinfo=UTC)
 FILM = TitleKey("movie", 603)
@@ -325,6 +329,30 @@ def test_a_release_the_engine_refuses_is_passed_over_for_the_next(monkeypatch, c
     pressed_film(monkeypatch, conn, plex, fake, dolby_vision=False)
 
     assert run(conn, follow=False).release == "Film.2020.2160p.WEB-B"
+
+
+def test_the_walk_asks_an_indexer_for_a_few_gone_copies_and_is_taken_up_again(
+    monkeypatch, conn, plex
+):
+    fake = plain_film_engine()
+    for letter in "ABCDEFG":
+        fake.offer(release(FILM, f"Film.2020.2160p.WEB-{letter}"))
+    # The engine's own way of taking a release, against an indexer whose links are all gone.
+    world = World(conn)
+    source = world.sources[world.indexer_ids[0]]
+    source.answers = [NewznabIndexerError("gone", 404)] * 7
+    ctx = world.movie_ctx()
+    runner = SimpleNamespace(
+        verdict_for=lambda found, **_: (Verdict(world.release(ctx, name=found.name)), ctx)
+    )
+    live = LiveEngine(SimpleNamespace(mode="on", grabber=world.grabber(), runner=runner))
+    monkeypatch.setattr(fake, "grab", live.grab)
+    pressed_film(monkeypatch, conn, plex, fake, dolby_vision=False)
+
+    stopped = run(conn, follow=False)
+
+    assert len(source.links) == 5
+    assert stopped.step == "retry" and "tries again" in stopped.reason
 
 
 def test_a_row_that_names_another_engine_title_is_closed_and_nothing_is_grabbed(

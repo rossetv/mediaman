@@ -661,7 +661,7 @@ def get_copy(
         return respond_err("unreachable", status=502)
     conn.commit()
     try:
-        engine.grab(found, replace_existing=True)
+        engine.grab(found, replace_existing=True, picked=True)
     except ReleaseGone:
         return respond_err(
             "gone",
