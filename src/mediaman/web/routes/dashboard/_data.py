@@ -16,6 +16,8 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from fastapi import HTTPException
+
 from mediaman.domain.eviction.config import (
     EvictionConfig,
     can_fetch_again,
@@ -45,6 +47,7 @@ from mediaman.web.repository.dashboard import (
     read_meta,
     sum_reclaimed_bytes,
 )
+from mediaman.web.routes.dashboard._one_read import OneRead
 
 logger = logging.getLogger(__name__)
 
@@ -85,11 +88,22 @@ def _sessions(conn: sqlite3.Connection, secret_key: str) -> Callable[[], Sequenc
     return read
 
 
+_storage_reads: OneRead[Storage] = OneRead()
+
+
 def read_storage(conn: sqlite3.Connection, secret_key: str, cfg: EvictionConfig) -> Storage:
-    """Every library disk's figures and line, read now."""
-    # Downloads under way are not read from Radarr and Sonarr: this estimates, and they are
-    # read fresh at the moment anything is evicted.
-    return available(conn, playing=playing_now(conn, _sessions(conn, secret_key)), cfg=cfg)
+    """Every library disk's figures and line, read now; answers 503 when a read before it holds
+    the disks for too long."""
+
+    def read() -> Storage:
+        # Downloads under way are not read from Radarr and Sonarr: this estimates, and they are
+        # read fresh at the moment anything is evicted.
+        return available(conn, playing=playing_now(conn, _sessions(conn, secret_key)), cfg=cfg)
+
+    try:
+        return _storage_reads.get(cfg, read)
+    except TimeoutError as exc:
+        raise HTTPException(503, "The disks are not answering. Try again in a moment.") from exc
 
 
 def _disk_state(figures: DiskFigures, notice: NoticeRow | None) -> str:
