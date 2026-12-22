@@ -155,8 +155,8 @@ def test_a_file_of_another_show_can_be_kept_and_one_in_doubt_replaced() -> None:
     # one dealt with meanwhile is what was asked for
     assert got["left"] == 1 and got["errors"] == []
     assert got["posted"] == [
-        ["POST", "/api/engine/other-shows/2", {"replace": True, "episodes": 1}],
-        ["POST", "/api/engine/other-shows/1", {"replace": False, "episodes": 1}],
+        ["POST", "/api/engine/other-shows/2", {"replace": True, "shown": "digest-2"}],
+        ["POST", "/api/engine/other-shows/1", {"replace": False, "shown": "digest-1"}],
     ]
 
 
@@ -166,13 +166,38 @@ def test_a_film_that_may_be_another_is_kept_apart_from_a_show_of_the_same_file_n
     assert got["nav"] == "2 titles to check"
     # How many episodes go is on the button, before it is pressed.
     assert got["buttons"] == ["Keep", "Replace all 12"]
-    assert got["kept"] == 1 and got["errors"] == []
+    assert got["kept"] == 1
     assert got["posted"] == [
-        ["POST", "/api/engine/other-films/1", {"replace": False, "episodes": None}],
-        ["POST", "/api/engine/other-shows/1", {"replace": True, "episodes": 12}],
+        ["POST", "/api/engine/other-films/1", {"replace": False, "shown": "one"}],
+        ["POST", "/api/engine/other-shows/1", {"replace": True, "shown": "twelve"}],
     ]
-    # Refused as more came in, the list is read again and says why.
-    assert "More episodes came in since." in got["said"] and len(got["left"]) == 2
+    # Refused as the list had changed, it is read again and the person told.
+    assert got["errors"] == ["The list had changed."] and len(got["left"]) == 2
+
+
+def test_after_an_answer_the_focus_is_on_the_next_file_and_on_no_button_that_would_answer_it() -> (
+    None
+):
+    got = _run("otherFocus")
+    assert got["heading"] == ["Files to check"]
+    assert got["kept"] == ["li", "other-films/2"]
+    # What failed keeps it, to be pressed again.
+    assert got["failed"] == ["button", "other-films/2"]
+    assert got["replaced"] == ["li", "other-films/3"]
+    # The page says what the server does about it, not what it might have.
+    assert got["said"] == ["This film isn’t wanted, so the right one isn’t looked for."] * 2
+    assert got["more"][0] == "li"
+    assert got["last"] == ["h2", "Files to check"]
+
+
+def test_episodes_and_files_that_both_wait_are_both_named_and_the_heading_stays() -> None:
+    got = _run("bothKinds")
+    assert got["before"] == {
+        "heading": ["To check"],
+        "nav": "1 episode and 1 title to check",
+        "files": ["Files that may be another title’s"],
+    }
+    assert got["after"] == {"heading": ["To check"], "nav": "1 episode to check"}
 
 
 def test_a_folder_is_added_only_as_whole_paths_the_server_can_find() -> None:

@@ -158,6 +158,8 @@
 }
 .you__back > .ico { font-size: 15px; }
 .you__back-label { overflow: hidden; text-overflow: ellipsis; }
+/* With its words drawn larger the way back gives way before the title does. */
+@media (max-width: 699.98px) { .you__back { max-width: 42vw; } }
 .you__close {
   grid-column: 3;
   justify-self: end;

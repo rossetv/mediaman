@@ -16,6 +16,7 @@ not settle is left as it is, neither searched for nor replaced, until a person s
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -92,6 +93,8 @@ NOT_THERE_SQL = (
     "SELECT id FROM engine_episode_files WHERE other_show_state IN ('replace', 'asked', 'again')"
 )
 FILMS_NOT_THERE_SQL = "SELECT id FROM engine_movie_files WHERE other_show_state = 'again'"
+#: Those with something against them, each a question of its own. The others nothing tells apart.
+AGAINST = (LACKS, OUTSIDE, LENGTH, RUNS, UNSURE)
 #: Those a person decides on.
 IN_DOUBT = (LACKS, OUTSIDE, LENGTH, RUNS, UNSURE, DOUBLE, TAKEN)
 _SHOWN_SQL = "other_show_state IN ('replace', 'asked', 'lacks', 'outside', 'length', 'runs', 'unsure', 'double', 'taken', 'again')"
@@ -362,8 +365,11 @@ def look_over(
             continue
         other, now = _judge(conn, file, length)
         label = None if other is None else other.label
-        if label in settled(conn, file.row["series_id"]) and now not in (REPLACE, LACKS, OUTSIDE):
-            label = now = None
+        if now not in (REPLACE, *AGAINST):
+            if was == TAKEN:
+                continue  # as little tells of it as when it came
+            if label in settled(conn, file.row["series_id"]):
+                label = now = None
         if (now, label) != (was, file.row["other_show"]):
             _note(conn, file.row["id"], label, now)
             if was is None:
@@ -391,7 +397,7 @@ def _files_in_question(conn: sqlite3.Connection, series_id: int) -> list[_File]:
         )
     found = []
     for file_id, (row, at) in held.items():
-        if row["other_show_state"] in (ASKED, AGAIN, KEPT, TAKEN):
+        if row["other_show_state"] in (ASKED, AGAIN, KEPT):
             continue
         places = frozenset(at)
         named, proved = None, False
@@ -413,7 +419,7 @@ def _files_in_question(conn: sqlite3.Connection, series_id: int) -> list[_File]:
         file = _File(row, path, ours, places, _numbers(release, own, places), named, among, proved)
         if named is not None or any(_differ(file, other) for other in among):
             found.append(file)
-        elif row["other_show_state"] is not None:
+        elif row["other_show_state"] not in (None, TAKEN):
             _note(conn, file_id, None, None)
     return found
 
@@ -664,12 +670,13 @@ def _block(conn: sqlite3.Connection, grab_id: int | None) -> None:
 
 
 class Changed(Exception):
-    """More is in doubt than the person who answers was shown."""
+    """The question is not of the very files that the person who answers was shown."""
 
 
 @dataclass(frozen=True)
 class Line:
-    """One question: the file of a film, or those of a show that may be of one other show."""
+    """One question: the file of a film, or those of a show that may be of one other show, where
+    nothing tells them apart, or where the same thing speaks for the other."""
 
     #: The first of its files, by which it is answered.
     file_id: int
@@ -680,20 +687,47 @@ class Line:
     asks: bool
     rows: tuple[sqlite3.Row, ...]
 
+    #: What speaks for the other show (``AGAINST``); None where nothing tells.
+    against: str | None = None
+
     @property
-    def files(self) -> dict[int, sqlite3.Row]:
-        return {row["file_id"]: row for row in self.rows}
+    def title_id(self) -> int:
+        return int(self.rows[0]["movie_id" if self.film else "series_id"])
+
+    @property
+    def files(self) -> list[int]:
+        return sorted({row["file_id"] for row in self.rows})
+
+    @property
+    def shown(self) -> str:
+        """What stands for its files in the answer of a person who was shown them."""
+        return _digest(self.files)
+
+
+def _digest(files: Collection[int]) -> str:
+    return hashlib.sha256(",".join(map(str, sorted(files))).encode()).hexdigest()[:16]
 
 
 def lines(conn: sqlite3.Connection) -> list[Line]:
-    """What an admin is shown and asked: the shows' first, each once for each other show."""
+    """What an admin is shown and asked: the shows' first, once for each other show and each thing
+    that speaks for it."""
     found: dict[tuple[object, ...], list[sqlite3.Row]] = {}
     for row in files_of_others(conn):
-        asks = row["other_show_state"] in IN_DOUBT
-        found.setdefault((row["series_id"], row["other_show"], asks), []).append(row)
+        how = row["other_show_state"]
+        against = how if how in AGAINST else None
+        key = (row["series_id"], row["other_show"], how in IN_DOUBT, against)
+        found.setdefault(key, []).append(row)
     shows = [
-        Line(rows[0]["file_id"], False, rows[0]["series_title"], other, bool(asks), tuple(rows))  # type: ignore[arg-type]
-        for (_series, other, asks), rows in found.items()
+        Line(
+            file_id=min(row["file_id"] for row in rows),
+            film=False,
+            title=rows[0]["series_title"],
+            other=rows[0]["other_show"],
+            asks=rows[0]["other_show_state"] in IN_DOUBT,
+            rows=tuple(rows),
+            against=against,  # type: ignore[arg-type]
+        )
+        for (*_, against), rows in found.items()
     ]
     films = [
         Line(
@@ -711,28 +745,29 @@ def settle(
     *,
     replace: bool,
     film: bool = False,
-    episodes: int | None = None,
+    shown: str | None = None,
 ) -> None:
     """A person answers the ``Line`` a file is in, of a *film* or of episodes: the right copies
-    replace its files, or they stay and are not asked about again, nor are the show's later ones
-    that may be of the same other show. A file taken in doubt that stays is one like any other. Raises
-    LookupError when there is no such line, and ``Changed`` when it is not of so many *episodes*."""
+    replace its files, or they stay and are not asked about again. Where nothing told the files
+    apart, one that stays is a file like any other, and nor are the show's later ones asked about
+    that nothing tells from the same other show. Raises LookupError when there is no such line, and
+    ``Changed``, with nothing done, when it is not of the files *shown* stands for."""
     table, owner, kind, slots_of = (
         ("engine_movie_files", "movie_id", "movie", "engine_movies")
         if film
         else ("engine_episode_files", "series_id", "tv", "engine_episodes")
     )
     line = next((x for x in lines(conn) if x.film == film and file_id in x.files), None)
-    if line is not None and episodes is not None and episodes != len(line.rows):
-        raise Changed(f"{len(line.rows)} episodes are in doubt, not {episodes}")
     # A file just replaced is in no line, and is still to be deleted.
-    ids = [file_id] if line is None else list(line.files)
+    ids = [file_id] if line is None else line.files
     marks = ", ".join("?" for _ in ids)
     files = conn.execute(
         f"SELECT * FROM {table} WHERE id IN ({marks}) AND {_SHOWN_SQL}", ids
     ).fetchall()
     if not files:
         raise LookupError(f"file {file_id} is not known to be another title's")
+    if shown is not None and shown != _digest(ids):
+        raise Changed(f"other files are asked about now than were shown with file {file_id}")
     title_id, other = files[0][owner], files[0]["other_show"]
     states = []
     for row in files:
@@ -746,7 +781,7 @@ def settle(
         conn.executemany(
             f"UPDATE {table} SET other_show_state = ?, other_show = ? WHERE id = ?", states
         )
-        if not (replace or film):
+        if not (replace or film or files[0]["other_show_state"] in AGAINST):
             _settle_show(conn, title_id, other, files)
     if not replace:
         slots = [slot for (slot,) in conn.execute(

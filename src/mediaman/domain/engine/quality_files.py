@@ -303,8 +303,8 @@ def _doubts(conn: sqlite3.Connection) -> dict[str, Any]:
         "episodes": sum(r[1] for r in rows),
         "shows": [r[0] for r in rows[:3]],
         "show_count": len(rows),
-        "other_files": len(lines),
-        "files_to_check": sum(line.asks for line in lines),
+        "other_files": len({(line.film, line.title_id) for line in lines}),
+        "files_to_check": len({(line.film, line.title_id) for line in lines if line.asks}),
     }
 
 

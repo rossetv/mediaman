@@ -340,7 +340,9 @@ def _line_shown(line: Line) -> dict[str, object]:
     one = not line.film and count == 1
     return {
         "file_id": line.file_id,
+        "shown": line.shown,
         "film": line.film,
+        "title_id": line.title_id,
         "series_title": f"{line.title} ({year})" if year else line.title,
         "season_number": first["season_number"] if one else None,
         "episode_number": first["episode_number"] if one else None,
@@ -379,16 +381,34 @@ def _whose(line: Line) -> str:
         return _put_right(line)
     if count == 1:
         ask = "Replace it, or keep it?"
-        if not line.film:
+        if not (line.film or line.against):
             ask += " Keep also settles it for later episodes."
         return f"{_one_file(line.rows[0], kind)} {ask}"
-    ask = "Replace them all, or keep them? Keep also settles it for later episodes."
+    ask = "Replace them all, or keep them?"
+    if line.against:
+        return f"{_all_say(line)} {ask}"
+    ask += " Keep also settles it for later episodes."
     if other is None:
         return (
             f"{count} episodes may be from another show: they were posted under a name this one"
             f" isn’t known by. {ask}"
         )
     return f"{count} episodes may be from another show of the same name, {other}. {ask}"
+
+
+def _all_say(line: Line) -> str:
+    """Why a person is asked about several episodes that the same thing speaks against."""
+    from mediaman.domain.engine.decide.whose import plain_name
+    from mediaman.domain.engine.library import namesakes
+
+    count, other, show = len(line.rows), line.other, plain_name(line.title)
+    return {
+        namesakes.LENGTH: f"The names of {count} episodes say {other}, but they run as long as this show’s do.",
+        namesakes.OUTSIDE: f"{count} episodes seem to be {other}, which isn’t in the library.",
+        namesakes.RUNS: f"The names of {count} episodes say {show}, but they run as long as those of {other} do.",
+        namesakes.UNSURE: f"The names of {count} episodes say {other}, and their lengths don’t tell.",
+        namesakes.LACKS: f"{count} episodes are {other}, not {show}. {other} has no files of them.",
+    }[line.against or ""]
 
 
 def _put_right(line: Line) -> str:
@@ -435,8 +455,8 @@ def _one_file(row: sqlite3.Row, kind: str) -> str:
 class _Settle(BaseModel):
     #: The right copy takes the file's place once it is in; else the file stays as it is.
     replace: bool
-    #: How many episodes the person was shown that this is for.
-    episodes: int | None = None
+    #: The files the person was shown that this is for, as their row's ``shown``.
+    shown: str
 
 
 @router.post("/other-shows/{file_id}")
@@ -460,11 +480,18 @@ def _settled(file_id: int, body: _Settle, admin: str, *, film: bool) -> JSONResp
     if refused is not None:
         return refused
     try:
-        namesakes.settle(get_db(), file_id, replace=body.replace, film=film, episodes=body.episodes)
+        conn = get_db()
+        namesakes.settle(conn, file_id, replace=body.replace, film=film, shown=body.shown)
     except LookupError:
         return respond_err("not_found", status=404, message="This file was dealt with already.")
     except namesakes.Changed:
         return respond_err(
-            "changed", status=409, message="More episodes came in since. Look at the list again."
+            "changed",
+            status=409,
+            message="The list had changed, so nothing was done. This is it now.",
         )
-    return respond_ok()
+    # In words for the page, as a read of the list would now give them.
+    line = next((x for x in namesakes.lines(conn) if x.film == film and file_id in x.files), None)
+    looked_for = line is not None and any(row["wanted"] for row in line.rows)
+    said = "" if line is None else _whose(line)
+    return respond_ok({"reason": said, "looked_for": looked_for})

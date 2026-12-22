@@ -1159,7 +1159,7 @@ def test_the_files_of_a_show_in_doubt_over_one_other_are_one_question_kept_for_g
     [line] = namesakes.lines(world.conn)
     assert (line.asks, len(line.rows), line.other) == (True, 3, "Harbour Lights (2024)")
 
-    namesakes.settle(world.conn, line.file_id, replace=False, episodes=3)
+    namesakes.settle(world.conn, line.file_id, replace=False, shown=line.shown)
     # A later one is asked about no more, and all are files like any other.
     _doubted(world, 4)
     world.look(minutes=45)
@@ -1168,20 +1168,71 @@ def test_the_files_of_a_show_in_doubt_over_one_other_are_one_question_kept_for_g
     assert world.search(better, reason="cutoff") == [better]
 
 
+def _library_file(world, n, release):
+    return world.file(
+        world.old, [world.eps[n - 1]], release, name=f"{n}.mkv", quality="WEBDL-1080p"
+    )
+
+
+def test_a_file_with_something_against_it_is_a_question_of_its_own_a_keep_does_not_settle(world):
+    world.add_newer()
+    world.lengths(45, 45)
+    _doubted(world, 1, 2)
+    plain = _library_file(world, 4, OTHER_TITLE)
+    world.look(minutes=45)
+    ordinary, against = sorted(namesakes.lines(world.conn), key=lambda line: -len(line.rows))
+    assert (len(ordinary.rows), ordinary.against) == (2, None)
+    assert (against.files, against.against) == ([plain], namesakes.UNSURE)
+
+    namesakes.settle(world.conn, ordinary.file_id, replace=False, shown=ordinary.shown)
+    assert world.state_of(plain) == namesakes.UNSURE
+    # A later file that the other show's year speaks against is asked about all the same.
+    later = _library_file(world, 3, "Harbour.Lights.S01E03.2024.1080p.WEB-GRP")
+    world.look(minutes=45)
+    [line] = namesakes.lines(world.conn)
+    assert line.files == sorted([plain, later])
+
+    namesakes.settle(world.conn, line.file_id, replace=False, shown=line.shown)
+    assert [world.state_of(f) for f in line.files] == [namesakes.KEPT] * 2
+    another = _library_file(world, 1, YEAR_AFTER)
+    world.look(minutes=45)
+    assert [x.files for x in namesakes.lines(world.conn)] == [[another]]
+
+
+def test_a_later_file_as_long_as_the_other_shows_is_asked_about_after_a_keep(world):
+    world.add_newer()
+    world.lengths(45, 45)
+    _doubted(world, 1)
+    [line] = namesakes.lines(world.conn)
+    namesakes.settle(world.conn, line.file_id, replace=False, shown=line.shown)
+    # The other show is listed longer now, and a file of this one runs so.
+    world.lengths(23, 55)
+    file = _library_file(world, 2, "Harbour.Lights.S01E02.1080p.WEB-GRP")
+    world.look(minutes=55)
+    assert world.state_of(file) == namesakes.LACKS
+
+
 def test_a_whole_line_is_replaced_but_not_more_than_the_person_was_shown(world):
     world.add_newer()
     world.lengths(45, 45)
     _doubted(world, 1, 2)
     [line] = namesakes.lines(world.conn)
+    # As many episodes as were shown, and one of them another.
+    world.conn.execute(
+        "UPDATE engine_episode_files SET other_show_state = NULL WHERE id = ?", (line.files[1],)
+    )
+    world.conn.commit()
     _doubted(world, 3)
-    with pytest.raises(namesakes.Changed):
-        namesakes.settle(world.conn, line.file_id, replace=True, episodes=2)
-    assert namesakes.lines(world.conn)[0].asks
+    for replace_them in (True, False):
+        with pytest.raises(namesakes.Changed):
+            namesakes.settle(world.conn, line.file_id, replace=replace_them, shown=line.shown)
+    [now] = namesakes.lines(world.conn)
+    assert now.asks and len(now.rows) == len(line.rows) and now.files != line.files
 
-    namesakes.settle(world.conn, line.file_id, replace=True, episodes=3)
+    namesakes.settle(world.conn, now.file_id, replace=True, shown=now.shown)
     [line] = namesakes.lines(world.conn)
-    assert not line.asks and len(line.rows) == 3
-    assert world.missing() >= set(world.eps[:3])
+    assert not line.asks and line.files == now.files
+    assert world.missing() >= {world.eps[0], world.eps[2]}
 
 
 def test_downloads_in_doubt_of_one_episode_push_out_none_of_another(world):
