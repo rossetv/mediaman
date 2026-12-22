@@ -96,8 +96,9 @@
       } else if (old && !next) {
         out.done += row.wanted;
       }
+      // With upgrades on, a copy in another language than the preferred one is replaced even when good enough.
       if (now && row.wanted && now.upgrades_allowed && now.preferred_language &&
-          (!was || was.preferred_language !== now.preferred_language)) out.language = true;
+          (!was || !was.upgrades_allowed || was.preferred_language !== now.preferred_language)) out.language = true;
       if (!add || !row.wanted) return;
       out.low += add[0];
       out.high += add[1];
@@ -182,7 +183,7 @@
     }
     if (result.done) lines.push(b(F.plural(result.done, unit)) + ' now count' + (result.done === 1 ? 's' : '') + ' as good enough.');
     if (!result.newly && !result.waiting && !result.done) lines.push('New copies follow this.');
-    lines.push(result.below ? 'A copy goes only when a better one is in place.' : 'Nothing you have is deleted.');
+    lines.push(result.below || result.language ? 'A copy goes only when a better one is in place.' : 'Nothing you have is deleted.');
     if (result.language) lines.push('Copies in another language can also be replaced, and aren’t counted here.');
     return lines.join(' ');
   }

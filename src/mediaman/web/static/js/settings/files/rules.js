@@ -347,12 +347,13 @@
       return F.effect.say(result, unit, short);
     }
 
+    /* The size limit keeps out the highest quality the words still let through. */
     function tightLimit(profile) {
-      var top = list.filter(function (x) { return x.name === profile.max_quality; })[0];
+      var taken = F.effect.reach(profile, list);
+      var top = taken && taken.open[taken.open.length - 1];
       if (profile.max_mb_per_min === null || !top || profile.max_mb_per_min >= top.mb_min[0]) return '';
-      if (F.effect.refusesUntouched(profile) && F.effect.untouched(profile.max_quality)) return '';
       return 'Files over ' + shownGb(profile.max_mb_per_min, kind) + ' GB for ' + (kind === 'movie' ? 'two hours' : 'a 45-minute episode') +
-        ' are refused, so ' + F.qualityName(profile.max_quality) + ' won’t come.';
+        ' are refused, so ' + F.qualityName(top.name) + ' won’t come.';
     }
 
     function untouchedNote(profile) {
@@ -472,6 +473,20 @@
     return { el: el, sync: sync, openMore: openMore };
   }
 
+  /* Shows the rule that was asked for by name (lo, hi, dv, terms, language, small, big). */
+  function flash(v) {
+    var rule = v.state.rule;
+    if (!rule) return;
+    if (rule === 'terms' || rule === 'big' || rule === 'small') v.card.openMore(true, true);
+    var target = v.body.querySelector('[data-rule~="' + rule + '"]');
+    if (!target) return;
+    var box = target.getBoundingClientRect();
+    var view = v.el.getBoundingClientRect();
+    v.el.scrollTop += box.top - view.top - Math.max(24, (view.height - box.height) / 2);
+    target.classList.add('stxf-flashed');
+    setTimeout(function () { target.classList.remove('stxf-flashed'); }, 1900);
+  }
+
   /* ── A library's page ── */
 
   function saved(id) { return savedIn(F.saved.libraries, 'plex_library_id', id); }
@@ -570,18 +585,7 @@
       v.folder.sync();
       drawWhere(v);
     },
-    shown: function (v) {
-      var rule = v.state.rule;
-      if (!rule) return;
-      if (rule === 'terms' || rule === 'big' || rule === 'small') v.card.openMore(true, true);
-      var target = v.body.querySelector('[data-rule~="' + rule + '"]');
-      if (!target) return;
-      var box = target.getBoundingClientRect();
-      var view = v.el.getBoundingClientRect();
-      v.el.scrollTop += box.top - view.top - Math.max(24, (view.height - box.height) / 2);
-      target.classList.add('stxf-flashed');
-      setTimeout(function () { target.classList.remove('stxf-flashed'); }, 1900);
-    },
+    shown: flash,
     refused: function (v, at, message) {
       if (at.library !== undefined && String(at.library) === v.arg) v.folder.refused(message);
     },
@@ -722,6 +726,7 @@
     exists: function (v) { return !!F.profile(v.arg) && !deleted[v.arg]; },
     draw: function (v) { v.pid = F.profile(v.arg).id; drawRules(v); },
     redraw: syncRules,
+    shown: flash,
     refused: refusedName
   });
 

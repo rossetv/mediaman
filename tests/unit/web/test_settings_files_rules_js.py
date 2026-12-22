@@ -62,11 +62,11 @@ def test_a_size_limit_bounds_what_a_better_copy_can_take() -> None:
     assert got["high"] == 100 * 45 * 40 * 1024**2 - 100 * 1024**3
 
 
-def test_a_newly_preferred_language_is_said_to_replace_copies_that_are_not_counted() -> None:
-    got = _run("languageSwap")
-
-    assert got["language"] is True
-    assert "another language" in got["words"]
+def test_copies_in_another_language_that_may_now_be_replaced_are_never_said_to_stay() -> None:
+    for got in _run("languageSwap").values():
+        assert got["language"] is True
+        assert "another language" in got["words"]
+        assert "Nothing you have is deleted" not in got["words"]
 
 
 def test_a_change_that_cannot_be_worked_out_never_reads_as_harmless() -> None:

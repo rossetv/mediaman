@@ -99,7 +99,13 @@ const scenarios = {
     return { refused: change({}, { ...untouched, refused_terms: ['ReMux'] }, rows), allowed: change({}, untouched, rows) };
   },
   sizeLimit: () => change(HD720, { max_mb_per_min: 40 }, [stock('WEBDL-720p', 100, 1)]),
-  languageSwap: () => change({}, { preferred_language: 'fr' }, [stock('Bluray-1080p', 10, 3)]),
+  languageSwap: () => {
+    const rows = [stock('Bluray-1080p', 10, 3)];
+    return {
+      newly: change({}, { preferred_language: 'fr' }, rows),
+      upgradesOn: change({ preferred_language: 'fr', upgrades_allowed: false }, { preferred_language: 'fr' }, rows),
+    };
+  },
   unknownBound: () => change({}, { cutoff_quality: 'Holo-8K' }, [stock('HDTV-720p', 10, 1)]),
   disks: () => {
     const root = (free, total) => ({ free_bytes: free, total_bytes: total });
