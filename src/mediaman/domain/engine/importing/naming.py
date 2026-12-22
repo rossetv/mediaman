@@ -3,14 +3,14 @@
 Adapted from Sonarr (https://github.com/Sonarr/Sonarr) and Radarr (https://github.com/Radarr/Radarr),
 src/NzbDrone.Core/Organizer/FileNameBuilder.cs, Copyright (c) Team Sonarr and Team Radarr, GPL-3.0.
 
-The names follow the formats the arrs were set up with here:
+The names follow these formats:
 
 * episode ``{Series Title}/Season {season}/{Series Title} - S{season:00}E{episode:00} -
   {Episode Title} {Quality Full}``, with a multi-episode file as ``S01E01-E03`` and a season 0 folder
   called ``Specials``; the year is in no episode name;
 * movie ``{Movie Title} ({Release Year})/{Movie Title} {Release Year}``.
 
-Characters a file system or a share refuses are replaced as the arrs do, a colon as ``-`` or
+Characters a file system or a share refuses are replaced as Sonarr and Radarr replace them, a colon as ``-`` or
 `` - ``, and every path component is cut to 255 bytes without splitting a UTF-8 character. The
 part that gives way first is the title, so an episode's quality stays in its name.
 
@@ -67,7 +67,8 @@ class Target:
 
 
 def clean(name: str) -> str:
-    """Replace what a path cannot hold, as the arrs do (a colon followed by a space is " - ")."""
+    """Replace what a path cannot hold, as Sonarr and Radarr do (a colon followed by a space is
+    " - ")."""
     name = name.replace(": ", " - ").replace(":", "-").translate(_ILLEGAL)
     name = _SPACES.sub(" ", _CONTROL.sub("", name))
     return name.strip(" .")

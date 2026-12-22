@@ -36,8 +36,8 @@
   var DOWNLOAD_GRACE_MS = 30000;
   var PENDING_MS = 2000;  // between readings of a title whose seasons' states are still to come
   var PENDING_ASKS = 5;
-  var ARR_LATE_ASKS = 3;
-  var ARR_LATE_MS = 2000; // till a title the server had not answered for is asked again, and then twice as long, ARR_LATE_ASKS times
+  var ASK_LATE_ASKS = 3;
+  var ASK_LATE_MS = 2000; // till a title the server had not answered for is asked again, and then twice as long, ASK_LATE_ASKS times
   var PLAY_MS = 1300;     // Ready stands this long before the button becomes Play, as on a card
   var LATER_MS = 5000;    // till what another request is said to ask for is looked for again
   var CHECK_MS = 600;     // how long a check that was asked for shows at least
@@ -751,7 +751,7 @@
     else titleEl.focus({ preventScroll: true });
     refresh(true);
     if (pollable()) schedulePoll(0);
-    if (c.data && c.data.download && c.data.download.answered === false && !c.arrQuiet) askLate(c);
+    if (c.data && c.data.download && c.data.download.answered === false && !c.lateGivenUp) askLate(c);
     cameBack = c;
     Promise.resolve().then(function () { cameBack = null; });
   }
@@ -2817,7 +2817,7 @@
     var k = stateOf(cur.ref);
     if (d.in_library || cur.justAdded || !d.download || k.state || k.tracked) return false;
     // Until the server has said whether it holds the title, Download could ask for what it already has.
-    if (d.download.answered === false && !cur.arrQuiet) return false;
+    if (d.download.answered === false && !cur.lateGivenUp) return false;
     if (d.kind === 'movie') return true;
     return (!d.show_tracked || !!d.download_again) && !allHeld(d);
   }
@@ -3047,7 +3047,7 @@
       actions.appendChild(statePill('dl-state--done', 'All seasons ready to watch', 'i-circle-check'));
       return;
     }
-    if (d.download.answered === false && !cur.arrQuiet) {
+    if (d.download.answered === false && !cur.lateGivenUp) {
       // Asked again meanwhile (askLate): Download waits for what the server says.
       var wait = statusLine('Checking if it is asked for', 'i-clock');
       wait.setAttribute('role', 'status');
@@ -4080,16 +4080,16 @@
     var unpressed = function () { return k.sentAt === sent; };
     var next = function (data) {
       if (run !== c.askedLate || (data && !(data.download && data.download.answered === false))) return;
-      if (n + 1 < ARR_LATE_ASKS) return askLate(c, n + 1, run);
+      if (n + 1 < ASK_LATE_ASKS) return askLate(c, n + 1, run);
       // Given up on: Download is offered, and pressing it says what fails.
       if (c !== cur || !isOpen || c.ref !== ref || !unpressed()) return;
-      c.arrQuiet = true;
+      c.lateGivenUp = true;
       redrawActions(ref);
     };
     setTimeout(function () {
       if (run !== c.askedLate || c !== cur || !isOpen || c.ref !== ref || !unpressed()) return;
       askAgain(c, unpressed).then(next, function () { next(); });
-    }, ARR_LATE_MS * Math.pow(2, n));
+    }, ASK_LATE_MS * Math.pow(2, n));
   }
 
   /* Ask the open title again and show what its reply says, if *still* (when given) holds. */

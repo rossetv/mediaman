@@ -483,4 +483,4 @@ def test_title_detail_says_whether_a_show_is_tracked(conn, tmdb, as_user, monkey
         },
     )
     as_user("bob")
-    assert _data(discover.title_detail("tv", 100))["sonarr_tracked"] is False
+    assert _data(discover.title_detail("tv", 100))["show_tracked"] is False
