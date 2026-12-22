@@ -1398,7 +1398,8 @@ def _client(conn: sqlite3.Connection, secret_key: str, service: str) -> ArrClien
 def run(conn: sqlite3.Connection, secret_key: str, rating_key: str, *, follow: bool = True) -> None:
     """Carry the title's swap on as far as it goes now: from a look again, or from where it is;
     and mark the title where its mark is pending. Not *follow*: it stops at its download. With
-    the download engine on, through it alone."""
+    the download engine on, through it alone; with it off while the rows still hold its ids
+    (a rollback before ``--undo-rekey``), not at all."""
     swap = load(conn, rating_key)
     if swap is None:
         return
@@ -1407,6 +1408,8 @@ def run(conn: sqlite3.Connection, secret_key: str, rating_key: str, *, follow: b
         return
     if arr_or_engine.engine_on():
         _run_engine(conn, secret_key, swap, follow=follow)
+        return
+    if engine_ready(conn):  # rolled back, not yet turned back: its ids are the engine's
         return
     client = _client(conn, secret_key, swap.service)
     if not over and _stop(conn, swap, partial(_drop_download, client)) is not None:
@@ -1976,6 +1979,12 @@ def look_again(conn: sqlite3.Connection, secret_key: str) -> None:
         if not engine_ready(conn):
             logger.info("swap: the daily look waits until the swaps are moved over to the engine")
             return
+    elif engine_ready(conn):
+        logger.warning(
+            "swap: the daily look waits: the swaps still name titles by the engine's ids;"
+            " run mediaman-migrate-arr --undo-rekey --apply"
+        )
+        return
     with _running_lock:
         _let_go_of_spare_links(conn, set(_running))
     rows = conn.execute(
