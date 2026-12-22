@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from mediaman.domain.engine.release.parsed import parse_release
@@ -70,3 +72,24 @@ def test_a_name_of_exactly_512_characters_is_decoded_and_one_longer_is_not():
     over = at_limit + "x"
     assert parse_release(at_limit, "tv").name == at_limit.replace("&amp;", "&")
     assert parse_release(over, "tv").name == over
+
+
+@pytest.mark.parametrize(
+    ("piece", "kind"),
+    [
+        (".[a]", "movie"),
+        ("[a]1x", "movie"),
+        ("x[12345678].[a].", "movie"),
+        ("2020.german ", "movie"),
+    ],
+)
+def test_a_hostile_name_is_read_fast(piece, kind):
+    name = ("[g] " + piece * 512)[:511] + "!"
+    start = time.perf_counter()
+    parse_release(name, kind)
+    assert time.perf_counter() - start < 0.3
+
+
+def test_a_film_name_with_a_group_and_hash_and_no_year_is_read():
+    parsed = parse_release("[Grp] Quiet Orchard [1080p][ABCD1234].mkv", "movie")
+    assert (parsed.title, parsed.movie.year) == ("Quiet Orchard", 0)  # type: ignore[union-attr]

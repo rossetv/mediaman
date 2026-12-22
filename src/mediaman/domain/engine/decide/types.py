@@ -138,6 +138,8 @@ class Reason(StrEnum):
     #: The quality profile (``kind`` PROFILE) or the title's overrides (OVERRIDE) refuse it.
     PROFILE = "profile"
     UNPARSED = "unparsed"
+    #: Hardcoded subtitles, 3D, extras, a subtitle pack or part of a season.
+    UNFIT = "unfit"
     WRONG_TITLE = "wrong_title"
     NO_EPISODE = "no_episode"
     WRONG_SEASON = "wrong_season"

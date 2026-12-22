@@ -56,11 +56,17 @@ _TITLE = r"(?P<title>.+?)"
 _SEP = r"(?:[-_\W](?<![()\[!]))+"
 _BR = r"^\[(?P<subgroup>[^\]]+?)\][-_. ]?"
 _NUM = r"\d{2,4}(?:\.\d{1,2})?"
+_NUM_OR_RANGE = _NUM + r"(?:[-_. ]*-[-_. ]*\d{2,3}(?:\.\d{1,2})?)?"
 # One episode number, then any more joined by "E", "-E", "-" (a range) or "x".
 # A "-NN" continuation is not an episode when a letter follows ("-2HD", "-1x06").
 _EP_TAIL = r"(?:(?:-?[ex]\d{1,3}(?!\d)|[-_. ]e\d{1,3}(?!\d)|-\d{1,3}(?![\da-z])))*"
 _SEASON_WORD = r"(?:S|Seasons?|Series|Saison|Stagione|Temporada)"
-_SEASON_CHAIN = r"\d{1,2}(?!\d)(?:(?:-S?|[-_. ]{1,3}S)\d{1,2}(?!\d))+"
+# Two or more seasons: "01-03", "S01.S02", "1.to.3", "1 and 2".
+_SEASON_CHAIN = (
+    r"\d{1,2}(?!\d)(?:(?:-S?|[-_. ]{1,3}S"
+    r"|[-_. ]{0,3}(?:to|thru|through|and|&|\+)[-_. ]{0,3}(?:(?:S|Seasons?)[-_. ]?)?(?=\d{1,2}(?![a-z\d])))"
+    r"\d{1,2}(?!\d))+"
+)
 
 
 def _rx(pattern: str) -> re.Pattern[str]:
@@ -233,7 +239,7 @@ _BRACKET = (
             _BR
             + _TITLE
             + r"[_. ]+\(Season[_. ](?P<season>\d+)\)[-_. ]+(?P<abs>"
-            + _NUM
+            + _NUM_OR_RANGE
             + r")(?!\d)"
         ),
         True,
@@ -243,7 +249,7 @@ _BRACKET = (
             _BR
             + _TITLE
             + r"[-_. ]+(?:S|Season[-_. ]?)(?P<season>\d{1,2})[-_. ]+-[-_. ]+(?P<abs>"
-            + _NUM
+            + _NUM_OR_RANGE
             + r")(?!\d)"
         ),
         True,
@@ -262,11 +268,7 @@ _BRACKET = (
     ),
     _Pattern(
         _rx(  # [G] Title - 05, 05v2, 05-06, 01 - 12
-            _BR
-            + _TITLE
-            + r"[-_. ]-[-_. ]+(?P<abs>"
-            + _NUM
-            + r"(?:[-_. ]*-[-_. ]*\d{2,3}(?:\.\d{1,2})?)?)(?:v\d+)?(?![\dip])"
+            _BR + _TITLE + r"[-_. ]-[-_. ]+(?P<abs>" + _NUM_OR_RANGE + r")(?:v\d+)?(?![\dip])"
         ),
         True,
     ),
@@ -307,10 +309,10 @@ _BRACKET = (
 # ---- anime without a bracketed group ---------------------------------------
 _ABSOLUTE_DASH = (
     _Pattern(
-        _rx(  # Title Season 2 - 05
+        _rx(  # Title S2 - 05, Title Season 2 - 05
             r"^"
             + _TITLE
-            + r"[-_. ]+Season[-_. ]?(?P<season>\d{1,2})[-_. ]+-[-_. ]+(?P<abs>"
+            + r"[-_. ]+(?:S|Season[-_. ]?)(?P<season>\d{1,2})[-_. ]+-[-_. ]+(?P<abs>"
             + _NUM
             + r")(?:v\d+)?(?![\dip])"
         ),
@@ -412,6 +414,7 @@ _SPECIAL_WORD = re.compile(r"\bspecials?\b", _I)
 _REPEATED_EPISODE = re.compile(r"[ex](\d{1,3})(?!\d)", _I)
 _REPEATED_SEASON = re.compile(r"(?<![a-z\d])s?(\d{1,4})(?=[ex]\d)", _I)
 _NUMBER = re.compile(r"([^\d]*)(\d+)(\.\d+)?")
+_RANGE = re.compile(r"[-~]|to|thr", _I)
 
 _NORMALIZE = re.compile(r"((?:\b|_)(?<!^)([aà](?!$)|an|the|and|or|of)(?!$)(?:\b|_))|\W|_", _I)
 _PERCENT = re.compile(r"(?<=\d)%")
@@ -458,13 +461,13 @@ def normalize_title(title: str) -> str:
 
 
 def _numbers(chain: str) -> tuple[list[int], bool]:
-    """Numbers in a chain; "-" or "~" between two means every number in between."""
+    """Numbers in a chain; "-", "~" or "to" between two means every number in between."""
     out: list[int] = []
     decimal = False
     for i, m in enumerate(_NUMBER.finditer(chain)):
         n = int(m.group(2))
         decimal = decimal or m.group(3) is not None
-        if i and ("-" in m.group(1) or "~" in m.group(1)) and out and 0 < n - out[-1] < 100:
+        if i and _RANGE.search(m.group(1)) and out and 0 < n - out[-1] < 100:
             out.extend(range(out[-1] + 1, n + 1))
         else:
             out.append(n)
@@ -555,12 +558,18 @@ def parse_series(name: str, series_type: str = "standard") -> ParsedSeries:
         if episodes and episodes[0] > episodes[-1]:
             return _unparsed()
         absolute, decimal = _numbers(groups["abs"]) if groups.get("abs") else ([], False)
+        # A half number ("05.5") is a recap between two episodes, not either of them.
+        if decimal and len(absolute) == 1:
+            absolute = []
+        # "S2 - 05" may count within the season or through the whole show: give both.
+        if groups.get("season") and not episodes:
+            episodes = list(absolute)
 
         rest = simple[m.end("title") :]
         special = bool(groups.get("special")) or decimal or 0 in seasons
         if pattern.anime and _SPECIAL_MARKER.search(rest):
             special = True
-        full = bool(seasons) and not episodes and not absolute and not groups.get("special")
+        full = bool(seasons) and not (episodes or groups.get("abs") or groups.get("special"))
         if full and _SPECIAL_WORD.search(rest):
             full, special = False, True
 

@@ -7,7 +7,8 @@ Copyright (c) Team Sonarr and Team Radarr, GPL-3.0.
 A wrong answer here loses or churns a good file, so the rules are narrow: a replacement is only
 ever a strictly better quality below the cutoff, a higher revision (of the same quality once the
 cutoff is met), or at equal quality and revision a better language score while the file is below
-the cutoff or scores below zero.
+the cutoff or scores below zero. And a file in the preferred language is never traded for one
+that is not, however good its picture.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from mediaman.domain.engine.release import quality as q
-from mediaman.domain.engine.release.profile import QualityProfile
+from mediaman.domain.engine.release.profile import PREFERRED_LANGUAGE_SCORE, QualityProfile
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,9 @@ def is_upgrade(
     current_rank = profile.rank(current.quality)
     candidate_rank = profile.rank(candidate.quality)
     if current_rank is None or current.quality == q.UNKNOWN or candidate_rank is None:
+        return False
+    # Only a release known to hold the preferred language scores this high.
+    if current.score >= PREFERRED_LANGUAGE_SCORE > candidate.score:
         return False
     # With upgrades off the profile's minimum is the cutoff: a file below it still climbs to it.
     cutoff_rank = profile.cutoff_rank if profile.upgrades_allowed else profile.min_rank

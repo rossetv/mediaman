@@ -34,6 +34,9 @@ _REPORT_EDITION_RE = re.compile(r"^.+?" + _EDITION, _I)
 _YEAR = r"(?P<year>(1(8|9)|20)\d{2}"
 _SUBGROUP = r"^(?:\[(?P<subgroup>.+?)\][-_. ]?)"
 _HASH = r"(?P<hash>\[\w{8}\])"
+# For the patterns that cannot do without the hash: the group ends at its first "]", for good,
+# or a long name of brackets with no title costs seconds of backtracking.
+_ONE_SUBGROUP = r"^(?>\[(?P<subgroup>.+?)\][-_. ]?)"
 
 _TITLE_RES = [
     # Anime-style: [group] title (year) ... [hash]
@@ -54,14 +57,16 @@ _TITLE_RES = [
         _I,
     ),
     re.compile(
-        _SUBGROUP
-        + r"(?P<title>(?![(\[]).+?)((v)(?:\d{1,2})(?:([-_. ])))(\[.*)?(?:[\[(][^])])?.*?"
+        _ONE_SUBGROUP
+        + r"(?P<title>(?![(\[]).+?)((v)(?:\d{1,2})(?:([-_. ]))).*?"
         + _HASH
         + r"(?:$|\.)",
         _I,
     ),
-    re.compile(_SUBGROUP + r"(?P<title>(?![(\[]).+?)(\[.*).*?" + _HASH + r"(?:$|\.)", _I),
-    re.compile(_SUBGROUP + r"(?P<title>(?![(\[]).+)(?:[\[(][^])]).*?" + _HASH + r"(?:$|\.)", _I),
+    re.compile(_ONE_SUBGROUP + r"(?P<title>(?![(\[]).+?)\[.*?" + _HASH + r"(?:$|\.)", _I),
+    re.compile(
+        _ONE_SUBGROUP + r"(?P<title>(?![(\[]).+)(?:[\[(][^])]).*?" + _HASH + r"(?:$|\.)", _I
+    ),
     # Title, edition, year.
     re.compile(
         r"^(?P<title>(?![(\[]).+?)?(?:(?:[-_\W](?<![)\[!]))*"
@@ -310,7 +315,7 @@ def parse_movie(name: str, *, is_dir: bool = False) -> ParsedMovie:
             continue
         try:
             year = int(match.group("year") or 0)
-        except ValueError:
+        except (IndexError, ValueError):  # a pattern with no year group, or a placeholder
             year = 0
         edition = ""
         if "edition" in rx.groupindex and match.group("edition"):
