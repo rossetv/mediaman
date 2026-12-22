@@ -19,6 +19,7 @@ from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.auth.reauth import has_recent_reauth
 from mediaman.domain.library.metadata.build import plex_connector
 from mediaman.domain.library.plex_link.bounded import PLEX_LIBRARIES
+from mediaman.domain.setup import plex_server
 from mediaman.domain.setup.progress import read_progress
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import get_client_ip
@@ -47,6 +48,10 @@ _REFUSALS = {
     "bad_choice": "Plex no longer has this library as it was. Look again.",
     "disk_silent": "This folder’s disk doesn’t answer.",
 }
+_OTHER_SERVER = (
+    "Plex is another server than before. Saving again chooses its libraries anew: the ticks,"
+    " folders and cleanup limits of the old one are forgotten."
+)
 #: The kinds each type of Plex library may be.
 _SUITS = {"movie": ("movie",), "show": ("tv", "anime")}
 
@@ -75,12 +80,10 @@ def _refused(code: str, library: str | None) -> Response:
 
 
 def _read_plex(
-    conn: sqlite3.Connection, secret_key: str, *, counts: bool, admin: str, ip: str
-) -> tuple[str, list[PlexLibrarySection]] | Response:
-    """The Plex server's name and its libraries, or the answer that says why not. A server other
-    than before is noted, so nothing kept of that one is offered."""
-    from mediaman.domain.setup import adopt_run
-
+    conn: sqlite3.Connection, secret_key: str, *, counts: bool
+) -> tuple[str, str, list[PlexLibrarySection]] | Response:
+    """The Plex server's id, name and libraries, or the answer that says why not. Whether it is
+    the server the kept libraries are of is noted."""
     try:
         connect = plex_connector(conn, secret_key)
         if connect is None:
@@ -89,41 +92,43 @@ def _read_plex(
         def ask() -> tuple[str, str, list[PlexLibrarySection]]:
             plex = connect()
             name = str(getattr(plex.server, "friendlyName", "") or "")
-            return adopt_run.server_of(plex), name, plex.get_libraries(counts=counts)
+            return plex_server.server_of(plex), name, plex.get_libraries(counts=counts)
 
         server_id, name, sections = PLEX_LIBRARIES.within(_PLEX_SECONDS, ask)
     # rationale: Plex's client raises many types, and their text can hold the token.
     except Exception as exc:
         logger.warning("setup_libraries.plex_unread error=%s", type(exc).__name__)
-        return respond_err(
-            "plex_unread",
-            status=502,
-            message="Plex could not be read. Check that it is running, then try again.",
-        )
-    if adopt_run.note_server(conn, server_id, actor=admin, ip=ip):
-        setup_import.forget_readings()
-    return name, sections
+        return _unread()
+    plex_server.is_known_server(conn, server_id)
+    return server_id, name, sections
 
 
-@router.get("/api/setup/libraries")
-def list_libraries(
-    request: Request, counts: bool = False, admin: str = Depends(get_current_admin)
-) -> Response:
-    """Each film and show library Plex lists. *counts* asks Plex once more for each library."""
+def _unread() -> Response:
+    return respond_err(
+        "plex_unread",
+        status=502,
+        message="Plex could not be read. Check that it is running, then try again.",
+    )
+
+
+@router.get("/api/setup/libraries", dependencies=[Depends(get_current_admin)])
+def list_libraries(request: Request, counts: bool = False) -> Response:
+    """Each film and show library Plex lists. *counts* asks Plex once more for each library.
+
+    ``other_server`` says these are another server's than what is saved, which stays as it is
+    until the person saves.
+    """
     from mediaman.domain.setup import adopt_run
 
     conn = get_db()
-    read = _read_plex(
-        conn,
-        request.app.state.config.secret_key,
-        counts=counts,
-        admin=admin,
-        ip=get_client_ip(request),
-    )
+    read = _read_plex(conn, request.app.state.config.secret_key, counts=counts)
     if isinstance(read, Response):
         return read
-    server, sections = read
-    return respond_ok({"server": server, "libraries": adopt_run.library_choices(conn, sections)})
+    _, server, sections = read
+    other = plex_server.is_another(conn)
+    answer = {"other_server": True} if other else {}
+    libraries = adopt_run.library_choices(conn, sections, kept=not other)
+    return respond_ok({"server": server, "libraries": libraries, **answer})
 
 
 @router.post("/api/setup/libraries")
@@ -134,6 +139,9 @@ def save_libraries(
     session_token: str | None = Depends(read_session_token),
 ) -> Response:
     """Keep the libraries that are on, with each one's folder and kind, all or none.
+
+    Where Plex is another server than what is saved, the first press is refused and says what
+    saving forgets; the next does it.
 
     Until setup ends, Plex is then read so that titles it holds are known; ``scan`` is that
     job's id for the page to poll, or null where none was started.
@@ -146,10 +154,15 @@ def save_libraries(
     if setup_import.bringing_in():
         return _busy()
     ip = get_client_ip(request)
-    read = _read_plex(conn, request.app.state.config.secret_key, counts=False, admin=admin, ip=ip)
+    read = _read_plex(conn, request.app.state.config.secret_key, counts=False)
     if isinstance(read, Response):
         return read
-    server, sections = read
+    server_id, server, sections = read
+    other = plex_server.is_another(conn)
+    if not server_id and (other or plex_server.knows_server(conn)):
+        return _unread()
+    if other and plex_server.tell_once(conn, server_id):
+        return respond_err("other_server", status=409, message=_OTHER_SERVER)
     types = {str(section["id"]): section["type"] for section in sections}
     for library in body.libraries:
         suits = _SUITS.get(types.get(library.id, ""))
@@ -166,9 +179,13 @@ def save_libraries(
         if not free:
             return _busy()
         try:
-            adopt_run.save_libraries(conn, choices, actor=admin, ip=ip)
+            adopt_run.save_libraries(
+                conn, choices, actor=admin, ip=ip, another_server=server_id if other else ""
+            )
         except adopt_run.Refused as exc:
             return _refused(exc.code, exc.library)
+    if other:
+        setup_import.forget_readings()
     setup_import.mark_roots(conn)
     scan = None
     if not read_progress(conn)["finished"] and adopt_run.needs_scan(conn):

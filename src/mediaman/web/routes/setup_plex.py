@@ -17,7 +17,6 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Annotated, Literal
 
-import defusedxml.ElementTree as ET
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -35,10 +34,10 @@ from mediaman.domain.library.plex_link.plex_tv import (
     PlexTvUnavailable,
     SignInToken,
 )
-from mediaman.domain.setup import plex_servers
+from mediaman.domain.setup import plex_server, plex_servers
 from mediaman.domain.setup.plex_servers import Server
 from mediaman.platform.db import get_db
-from mediaman.platform.http import SafeHTTPClient, SafeHTTPError
+from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.rate_limit import RateLimiter, get_client_ip
 from mediaman.shared.settings_reader import get_string_setting
 from mediaman.shared.time import now_iso
@@ -133,13 +132,6 @@ def _reauth_required() -> JSONResponse:
     )
 
 
-def _identity(uri: str) -> str | None:
-    """The machine identifier of the Plex server at *uri*, asked without a token."""
-    answer = SafeHTTPClient().get(f"{uri.rstrip('/')}/identity", retry=False, max_bytes=64 * 1024)
-    found: str | None = ET.fromstring(answer.content).get("machineIdentifier")
-    return found
-
-
 def _answers(uri: str, server: Server, seconds: float) -> bool:
     """Whether *server* itself answers at *uri* with its token within *seconds*."""
     if seconds <= 0:
@@ -150,7 +142,7 @@ def _answers(uri: str, server: Server, seconds: float) -> bool:
         if validate_url_fields({"plex_url": uri}) is not None:
             return None
         # Before the token is sent: an address may by now be another server's.
-        if _identity(uri) != server.machine_id:
+        if plex_server.server_at(uri) != server.machine_id:
             return None
         return test_plex({"plex_url": uri, "plex_token": server.token})
 
@@ -238,52 +230,48 @@ def _find_servers(sign_in: _SignIn, token: SignInToken) -> None:
         _try(sign_in, servers[0])
 
 
-def _note_saved_server(conn: sqlite3.Connection, admin: str, ip: str) -> None:
-    """Learn which server the saved address is, where that was not yet noted, so that signing
-    in to another is told apart. One that does not answer stays unknown."""
-    from mediaman.domain.setup import adopt_run
-
+def _note_saved_server(conn: sqlite3.Connection) -> None:
+    """Learn which server the saved address is, where that was not yet noted, before another
+    address takes its place. Where it does not answer, which it was cannot be told."""
     url = get_string_setting(conn, "plex_url")
-    if not url or adopt_run.knows_server(conn):
+    if not url or plex_server.knows_server(conn):
         return
     try:
-        found = PLEX_SERVER.within(_TRY_SECONDS, lambda: _identity(url))
-    except Exception as exc:  # rationale: an old server that is gone must not stop the new one.
-        logger.info("setup_plex.old_server_unread error=%s", type(exc).__name__)
-        return
-    adopt_run.note_server(conn, found or "", actor=admin, ip=ip)
+        found = PLEX_SERVER.within(_TRY_SECONDS, lambda: plex_server.server_at(url))
+    except (TookTooLong, TooBusy):
+        found = ""
+    if found:
+        plex_server.is_known_server(conn, found)
+    else:
+        plex_server.lose_track(conn)
 
 
 def _save(request: Request, sign_in: _SignIn) -> None:
-    """Save the server picked. Another than before waits while the one before is being read."""
-    from mediaman.domain.setup import adopt_run
+    """Save the server picked. Another than before erases nothing: it is flagged, and what was
+    kept by library id waits for the person to choose its libraries."""
     from mediaman.web.routes import setup_import
 
     assert sign_in.picked is not None
     server, uri = sign_in.picked
     keys = ["plex_token", "plex_url"]
-    ip = get_client_ip(request)
     try:
         conn = get_db()
-        _note_saved_server(conn, sign_in.username, ip)
-        with setup_import.held_off() as free:
-            if not free and adopt_run.is_other_server(conn, server.machine_id):
-                return  # picked still, so a later poll saves it
-            write_settings(
-                conn,
-                body_dict={"plex_url": uri, "plex_token": server.token},
-                allowed_keys=ALL_KEYS,
-                secret_key=request.app.state.config.secret_key,
-                now=now_iso(),
-                audit={
-                    "event": "settings.write",
-                    "actor": sign_in.username,
-                    "ip": ip,
-                    "detail": {"keys": keys, "sensitive_keys": keys, "via": "plex_sign_in"},
-                },
-            )
-            if adopt_run.note_server(conn, server.machine_id, actor=sign_in.username, ip=ip):
-                setup_import.forget_readings()
+        _note_saved_server(conn)
+        write_settings(
+            conn,
+            body_dict={"plex_url": uri, "plex_token": server.token},
+            allowed_keys=ALL_KEYS,
+            secret_key=request.app.state.config.secret_key,
+            now=now_iso(),
+            audit={
+                "event": "settings.write",
+                "actor": sign_in.username,
+                "ip": get_client_ip(request),
+                "detail": {"keys": keys, "sensitive_keys": keys, "via": "plex_sign_in"},
+            },
+        )
+        if not plex_server.is_known_server(conn, server.machine_id):
+            setup_import.forget_readings()
     except Exception as exc:  # rationale: the page must hear that the save failed.
         logger.error("setup_plex.save_failed error=%s", type(exc).__name__)
         sign_in.fail("save_failed")

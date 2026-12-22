@@ -336,6 +336,10 @@ _IN_USE = (
     " OR EXISTS (SELECT 1 FROM deleted_media) OR EXISTS (SELECT 1 FROM download_notifications)"
     # Cleanup switched on deletes by itself, so such an install must not be held back.
     " OR EXISTS (SELECT 1 FROM settings WHERE key = 'eviction_mode' AND value = 'on')"
+    # So do a setup that can download, a library in the engine and a scan that ran.
+    " OR (EXISTS (SELECT 1 FROM engine_indexers) AND EXISTS (SELECT 1 FROM engine_download_clients))"
+    " OR EXISTS (SELECT 1 FROM engine_series) OR EXISTS (SELECT 1 FROM engine_movies)"
+    " OR EXISTS (SELECT 1 FROM scan_runs WHERE status = 'done')"
 )
 
 
@@ -365,6 +369,18 @@ def _finish_setup_once(conn: sqlite3.Connection) -> None:
         "INSERT INTO eviction_meta (key, value) VALUES (?, ?)"
         " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
         (_SETUP_CHECKED_KEY, _SETUP_CHECK_RULE + now),
+    )
+
+
+def _note_unnoted_plex_address(conn: sqlite3.Connection) -> None:
+    """While no Plex server is noted, keep the address it was first at: a server at another
+    address may not be the one the libraries were chosen on."""
+    conn.execute(
+        "INSERT OR IGNORE INTO settings (key, value, encrypted, updated_at)"
+        " SELECT 'setup_plex_address', value, 0, ? FROM settings"
+        " WHERE key = 'plex_url' AND value != ''"
+        " AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'setup_plex_server')",
+        (now_iso(),),
     )
 
 
@@ -417,6 +433,7 @@ def init_db(db_path: str) -> sqlite3.Connection:
         _drop_guest_list(conn)
         _drop_arr_tables(conn)
         _finish_setup_once(conn)
+        _note_unnoted_plex_address(conn)
         conn.commit()
     except Exception:
         conn.close()

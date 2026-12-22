@@ -39,6 +39,7 @@ from mediaman.domain.auth.reauth import has_recent_reauth
 from mediaman.domain.engine import current
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library.metadata.build import build_plex_from_db, plex_connector
+from mediaman.domain.setup import plex_server
 from mediaman.domain.setup.progress import PENDING, SOURCE_KEY, read_progress
 from mediaman.platform.db import get_db, open_thread_connection
 from mediaman.platform.rate_limit import RateLimiter, get_client_ip
@@ -346,8 +347,6 @@ def _sync_first(job: _Job, db_path: str, secret_key: str) -> None:
     try:
         plex = build_plex_from_db(conn, secret_key)
         if plex is not None:
-            # A move files titles under library ids, which must be this server's.
-            adopt_run.note_server(conn, adopt_run.server_of(plex), actor=job.username, ip="")
             adopt_run.ensure_scanned(conn, plex, job.note)
     except _Stopped:
         raise
@@ -425,8 +424,10 @@ def _run_plex(
             if plex is None:
                 _fail(job, _NO_PLEX)
                 return
-            server_id = adopt_run.server_of(plex)
-            adopt_run.note_server(conn, server_id, actor=job.username, ip=ip)
+            if not plex_server.is_known_server(conn, plex_server.server_of(plex)):
+                error = {"code": "other_server", "message": plex_server.trouble(conn)}
+                _fail(job, error)
+                return
             try:
                 if choices is not None:
                     adopt_run.prepare(conn, choices)
@@ -446,12 +447,10 @@ def _run_plex(
                 _StoppableTmdb(tmdb, job) if tmdb else None,  # type: ignore[arg-type]  # forwards
                 job.note,
             )
-            # Another server connected meanwhile has not been read.
-            whole = tmdb and not summary["owed_total"]
             _mark(
                 conn,
                 secret_key,
-                "plex" if whole and not adopt_run.is_other_server(conn, server_id) else PENDING,
+                "plex" if tmdb and not summary["owed_total"] else PENDING,
                 {
                     "event": "setup.plex_adopted",
                     "actor": job.username,
@@ -483,7 +482,8 @@ def mark_roots(conn: sqlite3.Connection) -> None:
     from mediaman.domain.engine.importing.run import mark_root
     from mediaman.domain.engine.library import on_disk, store
 
-    on_disk.look_at_all([root["path"] for root in store.list_root_folders(conn)], mark_root)
+    roots = [root["path"] for root in store.list_root_folders(conn)]
+    on_disk.look_at_all(roots, mark_root, on_disk.SAVE_SECONDS)
 
 
 def _start(work: Any, *args: Any) -> None:

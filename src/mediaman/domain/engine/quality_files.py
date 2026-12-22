@@ -30,7 +30,7 @@ from mediaman.shared.time import now_utc
 
 def _disk_of(key: str) -> str | None:
     """The mount the folder of a look is on, told by the mount table alone."""
-    return MountTable().point_of(os.path.normpath(key.removeprefix("\0")))
+    return MountTable().point_led_to(os.path.normpath(key.removeprefix("\0")))
 
 
 _disk_reads: DiskReads[Any] = DiskReads(4, _disk_of)
@@ -186,14 +186,18 @@ def _found(
 
 
 def guesses(
-    conn: sqlite3.Connection, libraries: Sequence[tuple[str, str | None, str | None, list[str]]]
+    conn: sqlite3.Connection,
+    libraries: Sequence[tuple[str, str | None, str | None, list[str]]],
+    *,
+    kept: bool = True,
 ) -> dict[str, tuple[str | None, str | None]]:
     """For each ``(id, type, title, folders)`` Plex lists: the kind and the folder to offer.
 
-    A folder is offered only to a library that has none saved.
+    A folder is offered only to a library that has none saved. With *kept* off, nothing saved
+    by library id is looked at: it is another server's.
     """
-    saved = {s["plex_library_id"]: s for s in config_store.list_library_settings(conn)}
-    thresholds = get_setting(conn, "disk_thresholds", default={})
+    saved = {s["plex_library_id"]: s for s in config_store.list_library_settings(conn) if kept}
+    thresholds = get_setting(conn, "disk_thresholds", default={}) if kept else {}
     thresholds = thresholds if isinstance(thresholds, dict) else {}
     wanted_paths: dict[str, list[str]] = {}
     for library_id, _type, _title, folders in libraries:

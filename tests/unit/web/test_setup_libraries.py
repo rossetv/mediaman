@@ -35,6 +35,7 @@ class _Plex:
 
     def __init__(self, folders, machine="attic-id"):
         names = {"friendlyName": "Attic Box", "machineIdentifier": machine}
+        names["identity"] = lambda _: type("Identity", (), {"machineIdentifier": machine})()
         self.server = type("Server", (), names)()
         self.folders = folders
 
@@ -308,38 +309,80 @@ def test_libraries_are_refused_before_plex_is_connected(client):
     assert (answer.status_code, answer.json()["error"]) == (409, "no_plex")
 
 
-def test_nothing_kept_of_one_plex_server_is_offered_or_called_read_for_another(
+def _switch(monkeypatch, films):
+    _serves(monkeypatch, _Plex({"films": films}, machine="shed-id"))
+
+
+def test_looking_at_another_servers_libraries_offers_nothing_of_the_old_and_erases_nothing(
     client, conn, scans, folders, monkeypatch
 ):
     _save(client, ("1", "movie", folders["films"]), ("2", "anime", folders["telly"]))
+    thresholds = json.dumps({"1": {"path": folders["films"], "threshold": 90}})
     insert_settings(
-        conn,
-        setup_synced_plex_libraries='["1", "2"]',
-        setup_source="plex",
-        disk_thresholds=json.dumps({"1": {"path": folders["films"], "threshold": 90}}),
+        conn, disk_thresholds=thresholds, plex_url="http://plex.example", plex_token="t"
     )
-    conn.execute(
-        "INSERT INTO media_items (id, title, media_type, plex_library_id, plex_rating_key,"
-        " added_at, file_path, file_size_bytes) VALUES ('m', 'x', 'movie', 1, 'm', ?, '/x', 1)",
-        (NOW,),
-    )
-    conn.commit()
-    client.get("/api/setup/libraries")
-    assert _stored(conn)[0] == ["1", "2"]  # the same server: all of it stands
+    before = _stored(conn)
+    _switch(monkeypatch, "/srv/films")
 
-    _serves(monkeypatch, _Plex({"films": "/srv/films"}, machine="shed-id"))
-    offered = client.get("/api/setup/libraries").json()["libraries"]
+    got = client.get("/api/setup/libraries").json()
 
-    assert [(x["kind"], x["folder"]) for x in offered] == [
-        ("movie", "/srv/films"),
-        ("tv", "/data/telly"),
+    assert got["other_server"] is True
+    assert [(x["kind"], x["folder"], x["on"]) for x in got["libraries"]] == [
+        ("movie", "/srv/films", True),
+        ("tv", "/data/telly", True),
     ]
-    assert _stored(conn) == (None, {})
-    assert store.list_root_folders(conn) == []
+    assert _stored(conn) == before
+    assert conn.execute("SELECT 1 FROM settings WHERE key = 'disk_thresholds'").fetchone()
+    assert client.get("/api/setup/state").json()["plex"]["state"] == "no_libraries"
+
+
+def test_the_old_servers_choices_go_only_when_the_person_saves_after_being_told(
+    client, conn, scans, folders, monkeypatch
+):
+    _save(client, ("1", "movie", folders["films"]), ("2", "tv", folders["telly"]))
+    thresholds = json.dumps({"1": {"path": folders["films"], "threshold": 90}})
+    insert_settings(conn, disk_thresholds=thresholds, setup_source="plex")
+    before = _stored(conn)
+    _switch(monkeypatch, folders["films"])
+
+    told = _save(client, ("1", "movie", folders["films"]))
+
+    assert (told.status_code, told.json()["error"]) == (409, "other_server")
+    assert _stored(conn) == before
+    assert _save(client, ("1", "movie", folders["films"])).status_code == 200
+    assert _stored(conn) == (["1"], {"1": folders["films"]})
     left = dict(conn.execute("SELECT key, value FROM settings").fetchall())
-    assert "disk_thresholds" not in left and left["setup_source"] == "plex_pending"
-    insert_settings(conn, plex_libraries='["1"]', setup_plex_locations='{"1": ["/srv/films"]}')
-    assert adopt_run.needs_scan(conn)  # what was stored of the other server is not this one's
+    assert "disk_thresholds" not in left
+    assert (left["setup_source"], left["setup_plex_server"]) == ("plex_pending", "shed-id")
+    assert "other_server" not in client.get("/api/setup/libraries").json()
+
+
+def test_titles_are_linked_to_the_new_servers_libraries_by_folder_or_keep_their_own_rules(
+    client, conn, scans, folders, monkeypatch
+):
+    _save(client, ("1", "movie", folders["films"]), ("2", "tv", folders["telly"]))
+    rules = {s["plex_library_id"]: s for s in config_store.list_library_settings(conn)}
+    film = store.add_movie(
+        conn, tmdb_id=1, title="Harbour Lights", now=NOW, plex_library_id="1",
+        root_folder_id=rules["1"]["root_folder_id"], path="Harbour Lights",
+    )  # fmt: skip
+    show = store.add_series(
+        conn, tmdb_id=2, title="Dockside", now=NOW, plex_library_id="2",
+        root_folder_id=rules["2"]["root_folder_id"], path="Dockside",
+    )  # fmt: skip
+    # The new server numbers its film library 2, and has no TV library here.
+    plex = _Plex(folders, machine="shed-id")
+    listed = [{"id": "2", "type": "movie", "title": "Films", "folders": [folders["films"]]}]
+    plex.get_libraries = lambda *, counts=False: listed
+    _serves(monkeypatch, plex)
+
+    _save(client, ("2", "movie", folders["films"]))
+    assert _save(client, ("2", "movie", folders["films"])).status_code == 200
+
+    movie, series = store.get_movie(conn, film), store.get_series(conn, show)
+    assert (movie["plex_library_id"], movie["profile_id"]) == ("2", None)
+    assert series["plex_library_id"] is None
+    assert series["profile_id"] == rules["2"]["profile_id"]
 
 
 def test_a_folder_on_a_disk_that_cannot_be_listed_does_not_hold_up_the_save(
@@ -354,17 +397,16 @@ def test_a_folder_on_a_disk_that_cannot_be_listed_does_not_hold_up_the_save(
             release.wait(5)
         return real(path)
 
-    monkeypatch.setattr(on_disk, "LOOK_SECONDS", 0.2)
+    monkeypatch.setattr(on_disk, "SAVE_SECONDS", 0.2, raising=False)
     monkeypatch.setattr(os, "scandir", scandir)
-    Path(folders["telly"], "A Show").mkdir()  # an empty folder is marked only as a mount
     started = time.monotonic()
 
     answer = _save(client, ("1", "movie", folders["films"]), ("2", "tv", folders["telly"]))
 
     took = time.monotonic() - started
     release.set()
-    assert answer.status_code == 200 and took < 3
-    assert Path(folders["telly"], ".mediaman-root").exists()  # the healthy one is still marked
+    assert (answer.json()["error"], answer.json()["at"]) == ("disk_silent", "1") and took < 3
+    assert _stored(conn) == (None, {})
 
 
 def test_a_plex_that_never_answers_holds_the_page_for_one_deadline(client, conn, monkeypatch):

@@ -491,6 +491,12 @@ const scenarios = {
     };
   },
 
+  async otherServer() {
+    const p = await page((s) => { s.stats.notices = [{ kind: 'plex_server', tabs: ['storage'], reason: 'Plex is another server.' }]; });
+    await p.open();
+    return p.notices('storage');
+  },
+
   async held() { return stoppedDisk(null); },
 
   async heldThenRose() { return stoppedDisk(11 * GB); },

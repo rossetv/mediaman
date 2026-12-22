@@ -30,6 +30,7 @@ from mediaman.domain.eviction.playing import playing_now
 from mediaman.domain.library.activity import SAMPLER
 from mediaman.domain.library.activity.sources import PlexSession
 from mediaman.domain.media_actions.swap import held_apart
+from mediaman.domain.setup import plex_server
 from mediaman.platform.storage import get_aggregate_disk_usage
 from mediaman.platform.storage.disk_reads import media_root_reads
 from mediaman.shared.arr_move import library_still_in_arr
@@ -447,6 +448,8 @@ def _notices(
                 out.append(_notice_dict("cannot_tell", title=n.for_title, detail=n.detail))
         if cfg.mode == "off":
             out.append(_notice_dict("off"))
+    if reason := plex_server.trouble(conn):
+        out.append(_notice_dict("plex_server", reason=reason))
     held = held_apart(conn)
     for why, kind in (
         ("failed", "held_file"),

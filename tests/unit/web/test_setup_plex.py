@@ -12,7 +12,7 @@ from mediaman.domain.auth.reauth import grant_recent_reauth
 from mediaman.domain.auth.session_store import create_session
 from mediaman.platform.crypto import decrypt_value
 from mediaman.web.cookies import HOST_SESSION_COOKIE
-from mediaman.web.routes import setup_import, setup_plex
+from mediaman.web.routes import setup_plex
 from tests.helpers.factories import insert_settings
 from tests.helpers.fake_plex import TOKEN, FakePlex
 
@@ -456,35 +456,30 @@ def test_an_address_that_is_another_plex_server_is_not_used_nor_given_the_token(
     assert _saved(conn)["plex_url"][0] == REMOTE
 
 
+def _noted(conn):
+    row = conn.execute("SELECT value FROM settings WHERE key = 'setup_plex_server'").fetchone()
+    return None if row is None else row[0]
+
+
 @pytest.mark.parametrize(
-    ("before", "kept"),
+    ("before", "noted", "flagged"),
     [
-        ({"setup_plex_server": "old-server"}, False),
-        ({"plex_url": "http://192.168.1.50:32400"}, False),  # saved before servers were told apart
-        ({"setup_plex_server": HOME_ID}, True),
+        ({"setup_plex_server": "old-server"}, "old-server", True),
+        ({"setup_plex_server": HOME_ID}, HOME_ID, False),
+        ({"plex_url": "http://192.168.1.50:32400"}, "old-server", True),  # it still answers
+        ({"plex_url": "http://192.168.1.51:32400"}, None, True),  # it is gone
     ],
 )
-def test_signing_in_to_another_server_lets_go_of_the_libraries_of_the_one_before(
-    client_for, conn, plex, clock, before, kept
+def test_signing_in_to_another_server_erases_nothing_and_is_flagged(
+    client_for, conn, plex, clock, before, noted, flagged
 ):
     plex.answers[("GET", "http://192.168.1.50:32400/identity")] = _identity("old-server")
+    plex.answers[("GET", "http://192.168.1.51:32400/identity")] = (500, "")
     insert_settings(conn, plex_libraries='["1"]', **before)
 
     assert _sign_in(client_for(), plex, clock)["state"] == "ok"
 
-    assert (_ticked(conn) is not None) is kept
-
-
-def test_another_server_is_saved_only_once_the_one_before_is_no_longer_being_read(
-    client_for, conn, plex, clock, monkeypatch
-):
-    insert_settings(conn, plex_libraries='["1"]', setup_plex_server="old-server")
-    monkeypatch.setattr(setup_import, "_jobs", {"s": setup_import._Job("bea", "plex")})
-    client = client_for()
-
-    waiting = _sign_in(client, plex, clock)
-
-    assert waiting["state"] == "testing" and _saved(conn) == {} and _ticked(conn) is not None
-    setup_import._jobs.clear()
-    assert _poll(client, waiting["id"], clock)["state"] == "ok"
-    assert _ticked(conn) is None
+    assert _ticked(conn) is not None
+    assert _noted(conn) == noted
+    flag = conn.execute("SELECT 1 FROM settings WHERE key = 'setup_plex_other'").fetchone()
+    assert (flag is not None) is flagged

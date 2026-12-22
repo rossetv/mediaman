@@ -1356,6 +1356,9 @@
         return { look: 'warn', icon: 'i-triangle-exclamation', head: noFolderWords(n.libraries || []),
           rest: ' mediaman can’t tell which disk ' + (lone ? 'it is' : 'they are') + ' on, so nothing in ' + (lone ? 'it' : 'them') + ' is ever evicted to make room.',
           link: ['Set a folder in Settings', '/settings#setg-libraries'] };
+      case 'plex_server':
+        return { look: 'warn', icon: 'i-triangle-exclamation', head: 'mediaman is deleting nothing.', rest: ' ' + n.reason,
+          link: ['Open Overview', '/settings/overview'] };
       case 'cannot_tell':
         return { look: 'warn', icon: 'i-triangle-exclamation', head: 'mediaman can’t tell if ' + (title || 'a download') + ' fits.',
           rest: n.detail ? ' ' + n.detail : '' };

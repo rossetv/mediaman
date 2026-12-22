@@ -66,8 +66,20 @@ def test_the_step_writes_no_setting_on_a_new_install(tmp_path):
         " VALUES ('amy@example.com', 'A Film', 'movie', 'engine', '2026')",
         "INSERT INTO settings (key, value, encrypted, updated_at)"
         " VALUES ('eviction_mode', 'on', 0, '2026')",
+        "INSERT INTO engine_indexers (name, base_url, api_key, added_at)"
+        " VALUES ('one', 'https://indexer.example.invalid', 'x', '2026');"
+        "INSERT INTO engine_download_clients (name, kind, url)"
+        " VALUES ('NZBGet', 'nzbget', 'http://nzbget.example.invalid')",
+        "INSERT INTO engine_movies (tmdb_id, title, added_at) VALUES (1, 'A Film', '2026')",
+        "INSERT INTO scan_runs (started_at, finished_at, status) VALUES ('2026', '2026', 'done')",
     ],
-    ids=["someone waits to hear of a download", "cleanup is switched on"],
+    ids=[
+        "someone waits to hear of a download",
+        "cleanup is switched on",
+        "an indexer and a download client",
+        "a title",
+        "a past scan",
+    ],
 )
 def test_an_install_in_use_before_this_version_is_held_back_by_nothing(tmp_path, used):
     path = str(tmp_path / "mediaman.db")
@@ -77,7 +89,7 @@ def test_an_install_in_use_before_this_version_is_held_back_by_nothing(tmp_path,
         "UPDATE eviction_meta SET value = '2026-01-01T00:00:00+00:00'"
         " WHERE key = 'setup_finished_checked'"
     )
-    conn.execute(used)
+    conn.executescript(used)
     conn.commit()
     conn.close()
     _add_user(path)

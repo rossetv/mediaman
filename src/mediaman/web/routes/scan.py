@@ -204,6 +204,8 @@ def api_library_sync(request: Request, admin: str = Depends(get_current_admin)) 
                 status=400,
                 message="Plex is not set up or its URL was refused — check the Plex URL and token in Settings",
             )
+        if reason := result.get("skipped_reason"):
+            return respond_err("other_server", status=409, message=reason)
         counts = {key: result.get(key, 0) for key in ("synced", "errors", "removed")}
         security_event(
             conn,

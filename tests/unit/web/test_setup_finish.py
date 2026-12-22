@@ -123,14 +123,15 @@ def _sign_in(client, username):
     ).headers["location"]
 
 
-@pytest.mark.parametrize("used", ["a second person", "a title asked for", None])
+@pytest.mark.parametrize("used", ["a second person", "a title asked for", "a title", None])
 def test_an_install_in_use_is_never_sent_to_setup(app_factory, conn, db_path, templates_stub, used):
     app = app_factory(
         auth_router, setup_routes.router, conn=conn, state_extras={"templates": templates_stub}
     )
     create_user(conn, "amy", "password1234", enforce_policy=False)
     _plex_is_connected(conn)
-    store.add_movie(conn, tmdb_id=1, title="Film", now="2026-01-01T00:00:00+00:00")
+    if used == "a title":
+        store.add_movie(conn, tmdb_id=1, title="Film", now="2026-01-01T00:00:00+00:00")
     if used == "a second person":
         create_user(conn, "bob", "password1234", enforce_policy=False, role="viewer")
     if used == "a title asked for":
@@ -143,7 +144,6 @@ def test_an_install_in_use_is_never_sent_to_setup(app_factory, conn, db_path, te
 
     landed = _sign_in(client, "amy")
 
-    # Titles brought in and nothing else is a setup left halfway, which goes on.
     assert landed == ("/" if used else "/setup")
     assert client.get("/api/setup/state").json()["finished"] is bool(used)
     if used == "a second person":

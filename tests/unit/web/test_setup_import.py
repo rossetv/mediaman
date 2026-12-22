@@ -1543,25 +1543,22 @@ def test_starting_a_reading_does_not_wait_for_a_plex_that_never_answers(
     assert took < 3
 
 
-def test_a_server_changed_while_plex_was_read_leaves_the_reading_owed(
+def test_a_reading_takes_nothing_from_a_server_the_libraries_were_not_chosen_on(
     client_for, conn, plex_set_up, monkeypatch
 ):
     plex = plex_fakes.FakePlex()
-    plex.server = type("Server", (), {"machineIdentifier": "attic-id"})()
-    summary = {"series": 0, "movies": 0, "skipped_total": 0, "owed_total": 0}
-
-    def run(mine, *_):
-        mine.execute("UPDATE settings SET value = 'shed-id' WHERE key = 'setup_plex_server'")
-        mine.commit()
-        return summary
-
+    identity = type("Identity", (), {"machineIdentifier": "shed-id"})()
+    plex.server = type("Server", (), {"identity": lambda _: identity})()
+    insert_settings(conn, plex_libraries='["1"]', setup_plex_server="attic-id")
+    ran: list = []
     monkeypatch.setattr(setup_import, "build_plex_from_db", lambda *_: plex)
     monkeypatch.setattr(service, "tmdb_client", lambda *_: object())
     monkeypatch.setattr(adopt_run, "prepare", lambda *_: None)
-    monkeypatch.setattr(adopt_run, "run", run)
+    monkeypatch.setattr(adopt_run, "run", lambda *a: ran.append(a))
     client = client_for()
 
     started = client.post("/api/setup/import/plex", json={"choices": []}).json()
-    _until(_job(started["id"]), "done")
+    job = _until(_job(started["id"]), "done", "failed")
 
-    assert _setting(conn, "setup_source") == "plex_pending"
+    assert (job.state, ran) == ("failed", [])
+    assert job.error["code"] == "other_server"

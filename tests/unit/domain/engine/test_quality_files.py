@@ -229,3 +229,33 @@ def test_a_save_says_a_silent_disk_does_not_answer(conn, tmp_path, monkeypatch):
         quality_files.save(conn, [], [entry], names={}, now=NOW)
 
     assert refused.value.code == "disk_silent"
+
+
+def test_links_to_a_dead_disk_take_none_of_the_slots_of_the_disk_they_are_on(
+    conn, tmp_path, monkeypatch
+):
+    real_root = tmp_path.resolve()
+    dead, alive = real_root / "dead", real_root / "alive"
+    alive.mkdir()
+    links = [real_root / f"link{n}" for n in range(4)]
+    for n, link in enumerate(links):
+        link.symlink_to(dead / str(n))
+    mounted = [mounts._Mount(point, "0:1", "disk", "/") for point in ("/", str(dead))]
+    monkeypatch.setattr(mounts, "_mounts", lambda: mounted)
+    monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.1)
+    release = threading.Event()
+    real = os.path.isdir
+
+    def isdir(path):
+        if str(path) in {str(link) for link in links}:
+            release.wait(5)
+        return real(path)
+
+    monkeypatch.setattr(os.path, "isdir", isdir)
+    for link in links:
+        quality_files.is_folder(conn, str(link))
+
+    seen = quality_files.is_folder(conn, str(alive))
+
+    release.set()
+    assert seen is True

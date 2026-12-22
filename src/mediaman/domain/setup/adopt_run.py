@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import contextlib
 import json
-import logging
+import os
 import posixpath
 import sqlite3
 from collections.abc import Callable, Iterable
@@ -27,11 +27,12 @@ from mediaman.domain.engine import config_store, quality_files
 from mediaman.domain.engine.adopt_plex import ALREADY, AdoptSummary, Skipped, adopt_from_plex
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.library import on_disk, store
-from mediaman.domain.setup.progress import PENDING, SOURCE_KEY
+from mediaman.domain.setup import plex_server
+from mediaman.domain.setup.plex_server import store_setting
 from mediaman.platform.db import write_transaction
 from mediaman.platform.db.engine_schema import DEFAULT_PROFILE_NAMES
 from mediaman.shared.audit import security_event_or_raise
-from mediaman.shared.settings_reader import get_setting, get_string_setting
+from mediaman.shared.settings_reader import get_setting
 from mediaman.shared.time import now_iso
 
 if TYPE_CHECKING:
@@ -55,10 +56,7 @@ _SYNCED_KEY = "setup_synced_plex_libraries"
 _LOCATIONS_KEY = "setup_plex_locations"
 #: The libraries the last reading into the engine held.
 _READ_KEY = "setup_read_libraries"
-#: The machine identifier of the Plex server whose library ids are kept.
-_SERVER_KEY = "setup_plex_server"
-
-logger = logging.getLogger(__name__)
+_TITLE_TABLES = ("engine_series", "engine_movies")
 
 
 def chosen_libraries(conn: sqlite3.Connection) -> list[str]:
@@ -84,22 +82,12 @@ def _is_scanned(conn: sqlite3.Connection, library: str, synced: set[str] | None)
     return row is not None
 
 
-def _store(conn: sqlite3.Connection, key: str, value: str) -> None:
-    """Save one unsealed setting; joins the caller's transaction."""
-    conn.execute(
-        "INSERT INTO settings (key, value, encrypted, updated_at) VALUES (?, ?, 0, ?)"
-        " ON CONFLICT(key) DO UPDATE SET value = excluded.value,"
-        " updated_at = excluded.updated_at",
-        (key, value, now_iso()),
-    )
-
-
 def _remember_synced(conn: sqlite3.Connection, libraries: list[str]) -> None:
     """Note that a sync read these libraries, so one that Plex holds nothing in is not read
     again on every run."""
     both = json.dumps(sorted((_synced(conn) or set()) | set(libraries)))
     with write_transaction(conn):
-        _store(conn, _SYNCED_KEY, both)
+        store_setting(conn, _SYNCED_KEY, both)
 
 
 def _locations(conn: sqlite3.Connection) -> dict[str, list[str]]:
@@ -119,60 +107,7 @@ def _remember_locations(conn: sqlite3.Connection, sections: list[Any]) -> None:
     listed = {str(s["id"]): list(s.get("folders") or []) for s in sections}
     folders = {lib: listed.get(lib, []) for lib in chosen_libraries(conn)}
     with write_transaction(conn):
-        _store(conn, _LOCATIONS_KEY, json.dumps(folders))
-
-
-def server_of(plex: object) -> str:
-    """The machine identifier of the server *plex* is connected to; empty where it says none."""
-    found = getattr(getattr(plex, "server", None), "machineIdentifier", None)
-    return found if isinstance(found, str) else ""
-
-
-def knows_server(conn: sqlite3.Connection) -> bool:
-    return bool(get_string_setting(conn, _SERVER_KEY))
-
-
-def is_other_server(conn: sqlite3.Connection, server_id: str) -> bool:
-    """Whether what is kept by library id is of another server than *server_id*."""
-    before = get_string_setting(conn, _SERVER_KEY)
-    return bool(before and server_id and before != server_id)
-
-
-def note_server(conn: sqlite3.Connection, server_id: str, *, actor: str, ip: str) -> bool:
-    """Remember which Plex server is connected; whether it replaced another.
-
-    A library's id means nothing on another server, so all that was kept by one goes: the
-    ticks, kinds, folders and cleanup limits, and what was read. A reading of the old server
-    is owed for the new one. Titles and files stay.
-    """
-    if not server_id or get_string_setting(conn, _SERVER_KEY) == server_id:
-        return False
-    with write_transaction(conn):
-        other = is_other_server(conn, server_id)
-        if other:
-            _take_folders_away(conn, set())
-            conn.execute("DELETE FROM engine_library_settings")
-            conn.execute(
-                "DELETE FROM settings WHERE key IN ('plex_libraries', 'disk_thresholds', ?, ?)",
-                (_LOCATIONS_KEY, _READ_KEY),
-            )
-            _store(conn, _SYNCED_KEY, "[]")
-            if get_string_setting(conn, SOURCE_KEY) == "plex":
-                _store(conn, SOURCE_KEY, PENDING)
-            security_event_or_raise(
-                conn,
-                event="settings.write",
-                actor=actor,
-                ip=ip,
-                detail={
-                    "keys": ["plex_libraries", "disk_thresholds"],
-                    "via": "another_plex_server",
-                },
-            )
-        _store(conn, _SERVER_KEY, server_id)
-    if other:
-        logger.warning("setup.plex_server_changed: its libraries are to be chosen again")
-    return other
+        store_setting(conn, _LOCATIONS_KEY, json.dumps(folders))
 
 
 def unread_libraries(conn: sqlite3.Connection) -> set[str]:
@@ -262,6 +197,11 @@ def _storable(folder: object) -> bool:
     )
 
 
+def _has_entry(folder: str) -> bool:
+    with os.scandir(folder) as entries:
+        return next(entries, None) is not None
+
+
 def _check_choice(
     choice: dict[str, Any], seen: set[str], here: dict[str, bool | None]
 ) -> tuple[str, str, str]:
@@ -297,6 +237,10 @@ def _checked(
     given = list(choices)
     folders = [c.get("folder") for c in given if isinstance(c, dict)]
     here = _folders_here(conn, [f for f in folders if isinstance(f, str) and _storable(f)])
+    # A disk can say a folder is there and then never list it.
+    there = [folder for folder, found in here.items() if found]
+    listed = on_disk.look_at_all(there, _has_entry, on_disk.SAVE_SECONDS)
+    here |= dict.fromkeys(set(there) - listed.keys())
     seen: set[str] = set()
     checked = [_check_choice(c, seen, here) for c in given]
     if not checked:
@@ -406,44 +350,103 @@ def _take_folders_away(conn: sqlite3.Connection, keep: set[str]) -> None:
                 store.remove_root_folder(conn, root["id"])
 
 
+def _forget_other_server(conn: sqlite3.Connection) -> list[tuple[str, int, int]]:
+    """Let go of all that was kept by another server's library ids; inside the caller's
+    transaction. Titles and files stay, each title with no library. Returns (table, title id,
+    profile) for the titles that followed their library's rules.
+    """
+    followed = []
+    for table in _TITLE_TABLES:
+        # rationale: the table name is one of the constants above, never a caller value.
+        followed += [
+            (table, row[0], row[1])
+            for row in conn.execute(
+                f"SELECT t.id, l.profile_id FROM {table} t JOIN engine_library_settings l"  # nosec B608
+                " ON l.plex_library_id = t.plex_library_id"
+                " WHERE t.profile_id IS NULL AND l.profile_id IS NOT NULL"
+            )
+        ]
+        conn.execute(f"UPDATE {table} SET plex_library_id = NULL")  # nosec B608
+    _take_folders_away(conn, set())
+    conn.execute("DELETE FROM engine_library_settings")
+    conn.execute("DELETE FROM settings WHERE key IN ('plex_libraries', 'disk_thresholds')")
+    return followed
+
+
+def _link_titles(conn: sqlite3.Connection, followed: list[tuple[str, int, int]]) -> None:
+    """Give each title with no library the one now set to its folder, where just one is. A title
+    that gets none keeps the rules its old library had, as its own: no other library's apply to
+    it, and it is still searched for.
+    """
+    for table in _TITLE_TABLES:
+        conn.execute(
+            f"UPDATE {table} AS t SET plex_library_id = (SELECT plex_library_id"  # nosec B608
+            " FROM engine_library_settings l WHERE l.root_folder_id = t.root_folder_id)"
+            " WHERE t.plex_library_id IS NULL AND (SELECT COUNT(*)"
+            " FROM engine_library_settings l WHERE l.root_folder_id = t.root_folder_id) = 1"
+        )
+    for table, title, profile in followed:
+        conn.execute(
+            f"UPDATE {table} SET profile_id = ? WHERE id = ? AND plex_library_id IS NULL",  # nosec B608
+            (profile, title),
+        )
+
+
 def save_libraries(
-    conn: sqlite3.Connection, choices: Iterable[dict[str, Any]], *, actor: str, ip: str
+    conn: sqlite3.Connection,
+    choices: Iterable[dict[str, Any]],
+    *,
+    actor: str,
+    ip: str,
+    another_server: str = "",
 ) -> None:
     """Keep the person's libraries, or change nothing: the *choices*, as ``prepare`` takes them,
     are the ones that are on, and are ticked to be scanned. Every other library is left with no
     folder, so nothing new goes there; its titles stay.
+
+    *another_server* is the id of the server now connected, where what is kept is not its own:
+    all of that goes in the same write, the cleanup limits too.
     """
     checked = _checked(conn, choices)  # the disks are looked at before the write lock is taken
     ticked = [library for library, _, _ in checked]
+    keys = ["plex_libraries"]
     with write_transaction(conn):
+        followed = []
+        if another_server:
+            followed = _forget_other_server(conn)
+            plex_server.note_server(conn, another_server)
+            keys.append("disk_thresholds")
         _take_folders_away(conn, {_clean_folder(folder) for _, _, folder in checked})
         _set_up(conn, checked)
-        _store(conn, "plex_libraries", json.dumps(ticked))
+        store_setting(conn, "plex_libraries", json.dumps(ticked))
+        _link_titles(conn, followed)
         security_event_or_raise(
             conn,
             event="settings.write",
             actor=actor,
             ip=ip,
-            detail={"keys": ["plex_libraries"], "via": "setup", "libraries": ticked},
+            detail={"keys": keys, "via": "setup", "libraries": ticked},
         )
 
 
 def library_choices(
-    conn: sqlite3.Connection, sections: Iterable[PlexLibrarySection]
+    conn: sqlite3.Connection, sections: Iterable[PlexLibrarySection], *, kept: bool = True
 ) -> list[dict[str, Any]]:
     """Each film and show library of *sections*, as Plex lists them: what is saved of it, else
     the kind and folder that can be told from Plex and the disks, else Plex's own folder.
 
     ``seen`` says mediaman sees ``folder``; ``on`` that the library is ticked, all of them while
-    none is; ``takes`` that new titles of its kind go into it.
+    none is; ``takes`` that new titles of its kind go into it. With *kept* off, the sections
+    are another server's than what is saved, so nothing saved is offered of them.
     """
-    ticked = set(chosen_libraries(conn))
-    saved = {s["plex_library_id"]: s for s in config_store.list_library_settings(conn)}
+    ticked = set(chosen_libraries(conn)) if kept else set()
+    saved = {s["plex_library_id"]: s for s in config_store.list_library_settings(conn) if kept}
     roots = {r["id"]: r["path"] for r in store.list_root_folders(conn)}
     offered = [s for s in sections if s["type"] in _KIND_OF_PLEX_TYPE]
     guesses = quality_files.guesses(
         conn,
         [(str(s["id"]), s["type"], s["title"], s.get("folders") or []) for s in offered],
+        kept=kept,
     )
     choices: list[dict[str, Any]] = []
     for section in offered:
@@ -498,7 +501,7 @@ def ensure_scanned(
     Raises what Plex raises when it cannot be read.
     """
     chosen = chosen_libraries(conn)
-    if not needs_scan(conn):
+    if not needs_scan(conn) or not plex_server.is_known_server(conn, plex_server.server_of(plex)):
         return
     if progress:
         progress("sync", 0, 1)
@@ -658,10 +661,8 @@ def run(
         from_plex=_path_mapper(conn, _locations(conn)),
         names={str(section["id"]): section["title"] for section in sections},
     )
-    # Not where another server was connected meanwhile: these ids are the old one's.
-    if not is_other_server(conn, server_of(plex)):
-        read = [lib["plex_library_id"] for lib in libraries if lib["root_folder_id"] is not None]
-        with write_transaction(conn):
-            _store(conn, _READ_KEY, json.dumps(read))
+    read = [lib["plex_library_id"] for lib in libraries if lib["root_folder_id"] is not None]
+    with write_transaction(conn):
+        store_setting(conn, _READ_KEY, json.dumps(read))
     progress("adopt", total, total)
     return _summary(conn, adopted)

@@ -19,6 +19,7 @@ from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library import catalog
 from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
 from mediaman.domain.mail.provider import REQUIRED_SETTINGS, chosen_provider
+from mediaman.domain.setup import plex_server
 from mediaman.domain.setup.progress import read_progress
 from mediaman.platform.storage import _FORBIDDEN_ROOTS
 from mediaman.shared import arr_move
@@ -56,7 +57,8 @@ def _plex(conn: sqlite3.Connection) -> dict[str, Any]:
     if not url or not _is_saved(conn, "plex_token"):
         return {"state": "none", "url": None}
     ticked = adopt_run.chosen_libraries(conn)
-    if not ticked:
+    # Libraries chosen on another server are still to be chosen on this one.
+    if not ticked or plex_server.is_another(conn):
         state = "no_libraries"
     else:
         state = "ok" if _folders(conn).keys() & set(ticked) else "no_folders"

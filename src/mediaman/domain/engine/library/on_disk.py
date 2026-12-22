@@ -21,6 +21,8 @@ from typing import Any
 #: How long a disk may say nothing before it is looked at again: one asleep takes several
 #: seconds to wake, some half a minute.
 LOOK_SECONDS = 20.0
+#: How long a save a person waits for gives a disk.
+SAVE_SECONDS = 5.0
 _FILES_A_LOOK = 500
 
 
@@ -98,10 +100,12 @@ def _await_earlier(folders: Iterable[str]) -> None:
         earlier.is_back(max(0.0, until - time.monotonic()))
 
 
-def look_at_all[T](paths: Iterable[str], read: Callable[[str], T]) -> dict[str, T | None]:
-    """``look`` at each of *paths* together, so several on one silent disk are waited for once;
-    a path whose disk does not answer is left out."""
-    until = time.monotonic() + LOOK_SECONDS
+def look_at_all[T](
+    paths: Iterable[str], read: Callable[[str], T], seconds: float | None = None
+) -> dict[str, T | None]:
+    """``look`` at each of *paths* together, so several on one silent disk are waited for once,
+    ``LOOK_SECONDS`` unless *seconds* says; a path whose disk does not answer is left out."""
+    until = time.monotonic() + (LOOK_SECONDS if seconds is None else seconds)
     with _lock:
         asked = [path for path in dict.fromkeys(paths) if path not in _silent]
     looks = {path: _Look(path, read) for path in asked}

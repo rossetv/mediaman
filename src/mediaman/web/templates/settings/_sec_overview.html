@@ -27,6 +27,29 @@
   </section>
   {% endif %}
 
+  {% if plex_trouble %}
+  <section class="setup-card" aria-labelledby="plex-card-title">
+    <div class="setup-card-hd">
+      <div>
+        <h3 id="plex-card-title">Nothing is deleted from Plex’s libraries</h3>
+        <p class="setup-card-count">{{ plex_trouble }}</p>
+      </div>
+    </div>
+  </section>
+  {% endif %}
+
+  {% if setup_waiting %}
+  <section class="setup-card" aria-labelledby="waiting-card-title">
+    <div class="setup-card-hd">
+      <div>
+        <h3 id="waiting-card-title">Nothing is searched for yet</h3>
+        <p class="setup-card-count">Setup isn’t finished, so mediaman looks for nothing and deletes nothing by itself. A download you ask for still starts.</p>
+      </div>
+      <p class="setup-card-acts"><a class="btn btn--primary btn--sm" href="/setup">Finish setup</a></p>
+    </div>
+  </section>
+  {% endif %}
+
   {# Finish setting up: painted by setup-checklist.js from /api/setup/state; hidden until it has progress to show.
      Each step's row takes its tile from data-setup-tiles, and a done step says what is connected from
      the data-on-* values; Plex's name and the libraries' names come from Plex. #}

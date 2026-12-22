@@ -33,6 +33,8 @@ from mediaman.domain.ai.usage import month_usage
 from mediaman.domain.auth.middleware import resolve_admin_page_session
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library.activity.last_active import active_people
+from mediaman.domain.setup import plex_server
+from mediaman.domain.setup.progress import setup_under_way
 from mediaman.shared.arr_move import MOVE_IN_PATH, arr_is_configured, library_still_in_arr
 from mediaman.shared.settings_reader import ConfigDecryptError
 from mediaman.shared.time import now_utc
@@ -195,6 +197,8 @@ def settings_page(request: Request) -> Response:
             "move_in_path": MOVE_IN_PATH if library_still_in_arr(conn) else None,
             "arr_saved": arr_is_configured(conn),
             "arr_held": _swaps_held_by_arr(conn),
+            "setup_waiting": setup_under_way(conn),
+            "plex_trouble": plex_server.trouble(conn),
         },
     )
     response.headers["Cache-Control"] = "no-store, private"

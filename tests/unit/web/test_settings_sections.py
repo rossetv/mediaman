@@ -406,6 +406,28 @@ def test_cleanup_says_nothing_is_evicted_until_the_library_is_brought_in() -> No
     assert "until your library is brought in" not in page.render(settings={}, engine_on=True)
 
 
+@pytest.mark.parametrize(
+    ("given", "says"),
+    [
+        ({"setup_waiting": True}, "Nothing is searched for yet"),
+        ({"plex_trouble": "Plex is another server."}, "Plex is another server."),
+    ],
+)
+def test_overview_says_why_nothing_happens(given, says) -> None:
+    env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
+    page = env.get_template("settings/_sec_overview.html")
+
+    assert says in page.render(settings={}, **given)
+    assert says not in page.render(settings={})
+
+
+def test_the_page_is_told_that_searching_waits_for_setup(client, templates_stub) -> None:
+    client.get("/settings?pane=1", headers={"sec-fetch-mode": "cors"})
+
+    given = templates_stub.TemplateResponse.call_args.args[2]
+    assert given["setup_waiting"] is True and given["plex_trouble"] is None
+
+
 def _extras(**context: object) -> str:
     env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
     html = env.get_template("settings/_sec_overview.html").render(**context)
