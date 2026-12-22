@@ -27,7 +27,9 @@
       var input = form.querySelector('[name="tok"]');
       var box = form.querySelector('[data-field="tok"]');
       var help = box.querySelector('.fs-help');
-      var length = 0, tried = '', busy = false;
+      var forget = ui.draft(form, 'tmdb');
+      /* What was typed before is back in the field, and is no new paste. */
+      var length = input.value.length, tried = '', busy = false;
 
       check = function (asked) {
         var token = input.value.trim();
@@ -54,6 +56,7 @@
         MM.reauth.run(function () { return MM.api.post('/api/settings/test/tmdb', typed); })
           .then(function () { return MM.reauth.run(function () { return MM.api.put('/api/settings', typed); }); })
           .then(function () {
+            forget();
             input.value = '';
             input.setAttribute('placeholder', 'Saved');
             box.classList.remove('is-busy');

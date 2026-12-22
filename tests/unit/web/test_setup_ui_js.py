@@ -38,3 +38,7 @@ def test_a_stage_left_behind_hears_of_nothing_more():
 def test_a_part_that_is_connected_tells_the_page_and_its_row_shuts():
     assert _out()["seen"]["done"] == [["plex", "Connected"]]
     assert _out()["shut"] == {"open": False, "expanded": "false"}
+
+
+def test_a_button_held_off_at_work_gets_the_keyboard_back_unless_the_person_moved_on():
+    assert _out()["focus"] == {"lost": True, "movedOn": False}

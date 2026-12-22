@@ -151,6 +151,7 @@ def test_a_folder_of_theirs_that_is_not_found_holds_the_move_until_it_is_named()
 
 def test_folders_the_check_refuses_come_back_as_typed_with_the_reason_under_the_one_it_names():
     assert _out()["refusedFolder"] == {
+        "example": "/media/movies",
         "stage": "ready",
         "typed": ["/media/films", "/media/telly"],
         "under": [False, True],
@@ -274,3 +275,22 @@ def test_a_move_names_the_titles_that_came_without_some_files():
 
 def test_the_focus_of_a_result_goes_to_its_way_on_not_into_a_folded_list():
     assert _out()["focusOfALongResult"] == {"on": "Bring over from Sonarr too"}
+
+
+def test_what_was_typed_for_plex_tmdb_or_the_apps_is_still_there_after_another_row():
+    assert _out()["typedAndLeft"] == {
+        "plex": ["192.168.1.20:32400", "made-up"],
+        "tmdb": "eyJshort",
+        "library": ["192.168.1.20:8989", "made-up"],
+    }
+
+
+def test_files_a_reading_did_not_find_are_said_with_where_to_put_it_right():
+    seen = _out()["filesNotFound"]
+    for words in (seen["later"], seen["now"]):
+        assert "3 files weren’t found" in words
+        assert "disk" in words and "folders" in words
+
+
+def test_the_example_under_a_lost_folder_is_named_like_that_folder():
+    assert _out()["lostRoot"]["lost"]["example"] == "/media/tv"

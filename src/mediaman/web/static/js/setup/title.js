@@ -160,7 +160,11 @@
         bad.textContent = '';
         draw(cards.slice(0, SHOWN), 'Nothing called “' + term + '”.', term);
       }, function (err) {
-        if (live() && turn === asked) bad.textContent = MM.api.messageOf(err, NO_ANSWER);
+        if (!live() || turn !== asked) return;
+        /* What the last search found, or did not, says nothing of this one. */
+        grid.style.minHeight = '';
+        draw([], '');
+        bad.textContent = MM.api.messageOf(err, NO_ANSWER);
       });
     }
 
@@ -229,11 +233,14 @@
     if (waiting.length) {
       return { at: 'waits', say: 'Starts once you’ve connected ' + waiting.map(function (m) { return NEEDED[m]; }).join(' and ') + '.' };
     }
-    var down = outage && D.outage(outage, true).title;
-    if (!item) return { at: 'search', say: down || (outage === undefined ? '' : 'Looking for a copy.') };
+    var told = outage && D.outage(outage, true);
+    var down = told && (told.line ? told.title + '. ' + told.line : told.title);
+    /* The Downloads row is where NZBGet is put right. */
+    var fix = outage === 'client' || outage === 'paused' ? 'nzbget' : null;
+    if (!item) return { at: 'search', say: down || (outage === undefined ? '' : 'Looking for a copy.'), fix: fix };
     if (item.state === 'ready' && !item.arriving) return { at: 'ready', say: 'Ready to watch' };
     if (item.group === 'needs') return { at: 'stuck', say: D.why(item) };
-    if (down) return { at: item.state === 'downloading' ? 'download' : 'search', say: down };
+    if (down) return { at: item.state === 'downloading' ? 'download' : 'search', say: down, fix: fix };
     if (item.state === 'downloading') return { at: 'download', say: D.pill(item, null, { percent: true }).text };
     var say = D.facts(item, outage, note) || D.say(item, outage, note).sub;
     if (item.state === 'almost_ready' || item.state === 'ready') return { at: 'file', say: say };
@@ -316,26 +323,29 @@
         more.innerHTML = late ? '<div class="fs-tell fs-tell--in" role="status"><p>Nothing has arrived yet. In NZBGet, open Settings, ' +
           'News-servers, and test the server there.</p></div>' : '';
       }
-      buttons(now.at);
+      buttons(now.at, now.fix);
       return now.at;
     }
 
-    function buttons(at) {
+    function buttons(at, fix) {
       var again = item && item.group === 'needs' && item.can.indexOf('another') > -1;
       var play = at === 'ready' && item.play;
-      var key = play ? 'watch' : again ? 'again' : 'other';
+      var key = play ? 'watch' : again ? 'again' : fix ? 'fix' : 'other';
       if (key === shownActs) return;
       shownActs = key;
       var held = acts.contains(document.activeElement);
       acts.innerHTML = play
         ? '<button type="button" class="btn btn--primary btn--lg" data-watch>' + ui.icon('i-play') + 'Watch it</button>'
         : (again ? '<button type="button" class="btn btn--primary btn--lg" data-again>Try again</button>' : '') +
+          (key === 'fix' ? '<button type="button" class="btn btn--primary btn--lg" data-fix>Check NZBGet</button>' : '') +
           '<button type="button" class="btn btn--ghost btn--lg" data-other>Choose another</button>';
       var watch = acts.querySelector('[data-watch]');
       if (watch) watch.addEventListener('click', function () {
         if (ctx.place === 'setup') ctx.finish(item.play);
         else window.location.assign(item.play);
       });
+      var row = acts.querySelector('[data-fix]');
+      if (row) row.addEventListener('click', function () { ctx.show('nzbget'); });
       var retry = acts.querySelector('[data-again]');
       if (retry) retry.addEventListener('click', function () { tryAgain(retry); });
       var other = acts.querySelector('[data-other]');

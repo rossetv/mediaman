@@ -181,6 +181,41 @@ async function removal() {
   return { kept, deleted: t.sent('DELETE'), left: t.all('.fs-line').length, toasts: t.toasts };
 }
 
+const reopen = async (t) => { t.row.shut(); t.row.open(t.ctx, {}); await t.settle(); };
+
+async function typedAndLeft() {
+  const after = downloading([], { indexers: [saved()] });
+  const asked = [];
+  const n = await open('nzbget', downloading([], { nzbget: null }), {}, {
+    nzbget: () => Promise.resolve({ data: downloading([]), id: 7, field: null, text: '', checked: true }),
+  });
+  const type = (t, name, value) => { t.field(name).value = value; t.fire(t.doc, t.field(name), 'input'); };
+  type(n, 'url', 'http://nas.example:6789');
+  type(n, 'password', 'made-up');
+  await reopen(n);
+  const client = [n.field('url').value, n.field('username').value, n.field('password').value];
+
+  const i = await open('indexer', downloading([]), {}, {
+    indexer: (typed) => { asked.push(typed); return Promise.resolve({ data: after, id: 3, field: null, text: '', checked: true }); },
+  });
+  i.field('address').value = 'https://indexer.example/newznab?apikey=abc123';
+  i.fire(i.doc, i.field('address'), 'input', { inputType: 'insertFromPaste' });
+  await reopen(i);
+  const indexer = [i.field('address').value, i.field('key').value];
+  i.world.data = after;
+  await i.submit();
+  // Saved now, so the form to add another starts empty.
+  await reopen(i);
+  await i.press('[data-go="ask"]');
+  const next = [i.field('address').value, i.field('key').value];
+  // Cancel throws away what was typed.
+  i.field('address').value = 'https://other.example';
+  i.fire(i.doc, i.field('address'), 'input');
+  await i.press('[data-go="done"]');
+  await i.press('[data-go="ask"]');
+  return { client, indexer, asked, next, cancelled: i.field('address').value };
+}
+
 // What the part's row says while its check is out, and once it has ended badly.
 async function checking() {
   let end;
@@ -215,7 +250,7 @@ async function checking() {
 
 (async () => {
   const out = {};
-  for (const run of [fourChecks, setItUp, refusedLogin, saveThatFails, otherNames, pasted, refusedKey, removal, checking]) {
+  for (const run of [fourChecks, setItUp, refusedLogin, saveThatFails, otherNames, pasted, refusedKey, removal, typedAndLeft, checking]) {
     out[run.name] = await run();
   }
   process.stdout.write(JSON.stringify(out));

@@ -58,5 +58,18 @@ const { load } = require('./setup_dom');
   fire(doc, q('form'), 'submit');
   row.shut();
   out.shut = { open: row.isOpen(), expanded: row.hd.getAttribute('aria-expanded') };
+
+  // Held off, a button loses the keyboard, and the question asked meanwhile cannot give it back.
+  const back = (moveTo) => {
+    const button = doc.createElement('button');
+    const elsewhere = doc.createElement('input');
+    doc.body.append(button, elsewhere);
+    button.focus();
+    const undo = MM.setup.ui.busy(button, 'Saving');
+    (moveTo === 'elsewhere' ? elsewhere : doc.body).focus();
+    undo();
+    return doc.activeElement === button;
+  };
+  out.focus = { lost: back('body'), movedOn: back('elsewhere') };
   process.stdout.write(JSON.stringify(out));
 })();

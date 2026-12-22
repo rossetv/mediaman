@@ -63,7 +63,9 @@ def test_a_title_on_its_way_is_shown_at_the_point_it_has_reached():
     assert out["none"]["points"] == ["warn", "", "", ""]
     assert out["none"]["acts"] == ["Choose another"]
     # With the downloader away the list comes empty: the title stays where it was.
-    assert (out["away"]["say"], out["away"]["points"]) == ("outage engine", ["ok", "now", "", ""])
+    assert out["away"]["say"] == "outage engine. because engine"
+    assert out["away"]["points"] == ["ok", "now", "", ""]
+    assert out["away"]["acts"] == ["Choose another"]
     assert out["ready"]["points"] == ["ok", "ok", "ok", "ok"]
     assert (out["ready"]["say"], out["ready"]["acts"]) == ("Ready to watch", ["Watch it"])
     assert out["finished"] == ["/watch/play/9"]
@@ -91,3 +93,16 @@ def test_no_title_is_offered_on_trial_or_before_the_library_is_read():
     out = _out()["notYet"]
     assert (out["trial"], out["trialCards"], out["trialCalls"]) == ("none", [], [])
     assert (out["unread"], out["read"]) == ("wait", "pick")
+
+
+def test_a_downloader_that_is_off_is_named_with_the_way_to_the_row_that_puts_it_right():
+    out = _out()["watched"]
+    assert out["off"]["say"] == "outage client. because client"
+    assert out["off"]["acts"] == ["Check NZBGet", "Choose another"]
+    assert out["shownRows"] == ["nzbget"]
+
+
+def test_a_search_that_is_not_answered_takes_the_last_searchs_words_away():
+    out = _out()["searchUnanswered"]
+    assert "zzz" in out["first"]["found"]
+    assert out["then"] == {"found": "", "said": "mediaman didn’t answer. Try again."}

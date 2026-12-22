@@ -24,7 +24,7 @@
   var BRING = { descText: 'Enter your password to bring your library over into mediaman. Your files aren’t moved.', confirmLabel: 'Confirm & bring over' };
   var READ = { descText: 'Enter your password to read your Plex library into mediaman. Your files stay as they are.', confirmLabel: 'Confirm & read' };
 
-  /* The addresses typed, to fill the fields with again. Keys are never kept. */
+  /* The addresses sent, to fill the fields with again. A key is not kept once the server has it. */
   var addresses = { radarr: '', sonarr: '' };
   /* Whether the last check used the addresses and keys the server has saved. */
   var usedSaved = false;
@@ -183,6 +183,7 @@
   /* A button or a choice at work. Returns what puts it back. */
   function working(btn, words) {
     if (!btn.classList.contains('fs-pick')) return ui.busy(btn, words);
+    var back = ui.keeper(btn);
     var chevron = btn.querySelector('.fs-pick__c');
     var spinner = MM.dom.el('span', 'btn-spinner fs-pick__c', null, { 'aria-hidden': 'true' });
     var picks = btn.parentNode.querySelectorAll('.fs-pick');
@@ -192,6 +193,7 @@
     return function () {
       picks.forEach(function (p, i) { p.disabled = were[i]; });
       spinner.replaceWith(chevron);
+      back();
     };
   }
 
@@ -305,7 +307,7 @@
       '</div>';
   }
 
-  function connect(body, form, btn) {
+  function connect(body, form, btn, forget) {
     var given = [], typed = {};
     ['radarr', 'sonarr'].forEach(function (key) {
       var url = ui.val(form, key + 'A'), secret = ui.val(form, key + 'K');
@@ -322,7 +324,10 @@
     send(body, form, btn, {
       url: JOBS + '/arr/dry-run', body: typed, words: 'Connecting…', ask: LOOK,
       /* The server has the keys now: they leave the page. */
-      taken: function () { given.forEach(function (g) { form.querySelector('[name="' + g.key + 'K"]').value = ''; }); },
+      taken: function () {
+        forget();
+        given.forEach(function (g) { form.querySelector('[name="' + g.key + 'K"]').value = ''; });
+      },
       then: function () { usedSaved = false; typedFolders = {}; move(body, 'checking', {}, 1); },
       refused: function (err) {
         var app = err.error === 'bad_url' && err.data && err.data.app;
@@ -334,11 +339,13 @@
   }
 
   function form(body, d) {
+    var forget;
     return {
       lead: 'This only reads from them. Leave one empty if you don’t use it. Each key is in that app, under Settings, General.',
       html: '<div class="fs-apps">' + appFields('radarr', d) + appFields('sonarr', d) + '</div>' + tmdbWarning(body.ctx) + LINE,
       acts: main('See what comes over') + other('Back', 'data-go="' + resting(body.ctx.state.library) + '" data-dir="-1"'),
       wire: function (el) {
+        forget = ui.draft(el, 'arr');
         ['radarr', 'sonarr'].forEach(function (key) {
           var input = el.querySelector('[name="' + key + 'A"]');
           input.addEventListener('input', function () {
@@ -352,7 +359,7 @@
         /* To the field that was refused, rather than the first empty one. */
         if (d.bad) body.after(0, function () { el.querySelector('[name="' + d.bad.field + '"]').focus(); });
       },
-      submit: function (el, btn) { connect(body, el, btn); },
+      submit: function (el, btn) { connect(body, el, btn, forget); },
     };
   }
 
@@ -376,6 +383,11 @@
 
   /* ── What comes over ── */
 
+  /* A folder where mediaman runs, named as theirs is. */
+  function example(root) {
+    return '/media/' + root.path.replace(/[\\/]+$/, '').split(/[\\/]/).pop();
+  }
+
   function folders(roots, refused) {
     if (!roots.length) return '';
     /* Why the folders typed did not do goes under the one it names, else the first. */
@@ -391,7 +403,7 @@
       var typed = typedFolders[r.was || r.path];
       var error = r === blamed ? retold(refused.message) : r.was ? 'mediaman can’t find your files there either.' : '';
       return line + '<div class="fs-line fs-line--f">' +
-        ui.field({ name: 'map' + i, label: 'Where is it here?', value: typed || (r.was ? r.path : ''), placeholder: '/media/tv', mono: true, help: 'The same folder, as set where mediaman runs.', error: error }) +
+        ui.field({ name: 'map' + i, label: 'Where is it here?', value: typed || (r.was ? r.path : ''), placeholder: example(r), mono: true, help: 'The same folder, as set where mediaman runs.', error: error }) +
         '<button type="button" class="btn btn--secondary" data-map="' + i + '">Look again</button></div>';
     }).join('') + '</div>';
   }
@@ -402,7 +414,7 @@
     if (!ui.val(el, 'map' + at)) { ui.refuse(el, 'map' + at, 'Enter the folder.'); return; }
     for (var i = 0; i < roots.length; i++) {
       var r = roots[i], typed = r.present ? '' : ui.val(el, 'map' + i);
-      if (typed && typed.charAt(0) !== '/') { ui.refuse(el, 'map' + i, 'Start it with a slash, such as /media/tv.'); return; }
+      if (typed && typed.charAt(0) !== '/') { ui.refuse(el, 'map' + i, 'Start it with a slash, such as ' + example(r) + '.'); return; }
       /* What was mapped already stays mapped. */
       if (typed) {
         typedFolders[r.was || r.path] = typed;
@@ -521,6 +533,13 @@
     return ui.msg('Not everything could be read yet.', num(sum.owed_total) + ' still to read:', 'warn') + lines(sum.owed_total, sum.owed);
   }
 
+  /* A reading leaves a file out where it is not at the path Plex gives for it. */
+  function notFound(library) {
+    if (!unfound(library)) return '';
+    return ui.msg(plural(library.unfound, 'file wasn’t', 'files weren’t') + ' found',
+      'Check that the disk they’re on is there, and that Plex and mediaman see the same folders. Then read your library again.', 'warn');
+  }
+
   function appNames(library) {
     return library.apps.filter(function (a) { return APPS[a]; }).map(function (a) { return APPS[a].name; });
   }
@@ -577,7 +596,7 @@
       lead: !knows && sum.owed_total ? kept
         : (knows ? 'mediaman knows your ' + knows + '.' : 'mediaman has read your Plex library.') + ' ' + kept + ' New episodes come by themselves.',
       html: titles(sum.skipped_total, 'title couldn’t be matched', 'titles couldn’t be matched', sum.skipped) +
-        partly(sum) + specials(sum.specials) + stillToRead(sum) + (owed ? readWarning(body.ctx) : '') + LINE,
+        partly(sum) + specials(sum.specials) + stillToRead(sum) + (owed ? notFound(library) + readWarning(body.ctx) : '') + LINE,
       acts: (owed || unfound(library) ? main('Read it again') : '') +
         (library.open ? other(more(library) ? 'Bring in the rest' : 'Bring over from Sonarr or Radarr', 'data-bring', 'secondary') : ''),
       wire: function (el) { wireBring(body, el); },
@@ -598,9 +617,12 @@
   }
 
   function unread(body) {
+    var library = body.ctx.state.library;
     /* Still owed may mean that part of it is in. */
-    var all = body.ctx.state.library.state === 'reading' ? 'all of ' : '';
-    return unreadView(body, 'mediaman hasn’t read ' + all + 'your Plex library yet. Reading it changes nothing in your files, and nothing you have is fetched again.', true);
+    var owed = library.state === 'reading', all = owed ? 'all of ' : '';
+    var view = unreadView(body, 'mediaman hasn’t read ' + all + 'your Plex library yet. Reading it changes nothing in your files, and nothing you have is fetched again.', true);
+    if (owed) view.html = notFound(library) + view.html;
+    return view;
   }
 
   function empty(body) {

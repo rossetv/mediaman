@@ -279,7 +279,8 @@ const scenarios = {
       job: { job: { id: 'j1', kind: 'arr', state: 'ready', phase: '', done: 0, total: 0, summary, error: null }, elsewhere: null },
       answers: { 'POST /api/setup/import/j1/map': { id: 'j1' } },
     });
-    const lost = { blocked: t.q('[type="submit"]').disabled, asked: t.all('input').length, words: t.words() };
+    const example = t.q('[name="map1"]').getAttribute('placeholder');
+    const lost = { example, blocked: t.q('[type="submit"]').disabled, asked: t.all('input').length, words: t.words() };
     await t.type('map1', 'media/telly');
     await t.press('[data-map="1"]');
     const relative = { invalid: t.invalid('map1'), sent: t.sent('POST', '/api/setup/import/j1/map').length };
@@ -302,13 +303,14 @@ const scenarios = {
         },
       },
     });
+    const example = t.q('[name="map0"]').getAttribute('placeholder');
     await t.type('map0', '/media/films');
     await t.type('map1', '/media/telly');
     await t.press('[data-map="0"]');
     Object.assign(job.job, { state: 'ready', error: { code: 'bad_root_map', message: '/media/telly is not a folder.' } });
     await t.tick();
     await t.tick();
-    return { stage: t.stage(), typed: [t.value('map0'), t.value('map1')], under: [t.invalid('map0'), t.invalid('map1')], why: t.help('map1') };
+    return { example, stage: t.stage(), typed: [t.value('map0'), t.value('map1')], under: [t.invalid('map0'), t.invalid('map1')], why: t.help('map1') };
   },
 
   async stopped() {
@@ -472,6 +474,44 @@ const scenarios = {
     const t = await cameTo('arr', 'library_one_app', { partial, partial_total: 8 });
     t.row.body.focus();
     return { on: t.page.doc.activeElement.textContent };
+  },
+
+  async typedAndLeft() {
+    const reopen = async (t) => { t.row.shut(); t.row.open(t.ctx, {}); await t.page.settle(); };
+    const p = await open('plex', { state: 'nothing_connected' });
+    await p.press('[data-go="hand"]');
+    await p.type('addr', '192.168.1.20:32400');
+    await p.type('tok', 'made-up');
+    await reopen(p);
+    await p.press('[data-go="hand"]');
+
+    const m = await open('tmdb', {});
+    await m.type('tok', 'eyJshort');
+    await reopen(m);
+
+    const l = await open('library', { state: 'tmdb_connected' });
+    await l.press('[data-bring]');
+    await l.type('sonarrA', '192.168.1.20:8989');
+    await l.type('sonarrK', 'made-up');
+    await reopen(l);
+    await l.press('[data-bring]');
+    return {
+      plex: [p.value('addr'), p.value('tok')],
+      tmdb: m.value('tok'),
+      library: [l.value('sonarrA'), l.value('sonarrK')],
+    };
+  },
+
+  async filesNotFound() {
+    const over = { library: { state: 'reading', open: true, apps: [], came: 0, unfound: 3, read: true, more: [] } };
+    const later = await open('library', { state: 'library_reading', over });
+    const owed = [{ title: 'Films', reason: 'none of its 3 files is in /media/films as Plex says' }];
+    const now = await open('library', {
+      state: 'library_reading',
+      over,
+      job: { job: { id: 'j1', kind: 'plex', state: 'done', phase: '', done: 1, total: 1, summary: { owed, owed_total: 1, skipped: [], skipped_total: 0 }, error: null }, elsewhere: null },
+    });
+    return { later: later.words(), now: now.words() };
   },
 
   async plexNotReady() {

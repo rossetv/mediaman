@@ -49,6 +49,25 @@ function state() {
     saved: MM.setup.losses(of(STATE.library_old_apps_saved, null), STATE.library_old_apps_saved, null),
     moved: MM.setup.losses(of(STATE.ready_for_a_title, null), STATE.ready_for_a_title, null),
   };
+  // A reading that found none of the files is still owed.
+  const lost = { ...ready, library: { ...ready.library, state: 'reading', apps: [], came: 0, unfound: 12 } };
+  const lostParts = of(lost, null);
+  out.lostFiles = { row: [lostParts.library.state, lostParts.library.line], heading: MM.setup.heading(lostParts, lost), next: MM.setup.next(lostParts, lost) };
+  const stopped = of(ready, null, { job: { kind: 'plex', state: 'failed', error: { code: 'plex_unread' } }, elsewhere: null });
+  out.stoppedHeading = MM.setup.heading(stopped, ready)[0];
+  // What finishing says of Sonarr and Radarr, by how the library question stands.
+  const move = (library, job) => {
+    const s = { ...STATE.tmdb_connected, old: null, library: { open: true, apps: [], came: 0, unfound: 0, ...library } };
+    return MM.setup.losses(of(s, null, job), s, job || null).filter((line) => line.includes('Sonarr')).length;
+  };
+  out.moveLost = {
+    unanswered: move({ state: 'ask' }),
+    stoppedHalfway: move({ state: 'partly', came: 40 }),
+    readFromPlex: move({ state: 'plex' }),
+    readStillOwed: move({ state: 'reading' }),
+    nothingBroughtIn: move({ state: 'empty' }),
+    beingRead: move({ state: 'ask' }, { job: { kind: 'plex', state: 'running' }, elsewhere: null }),
+  };
   return out;
 }
 
@@ -106,7 +125,8 @@ async function list(hash) {
         replaceState: (s, _t, url) => { history[at] = { state: s, hash: hashOf(url) }; },
         back: () => { at -= 1; win.emit('popstate'); },
       };
-      win.UIFeedback = { confirm: (o) => { asked.push(o.body); return Promise.resolve(sure); }, error: () => {} };
+      // The question takes the keyboard, and a button that was held off cannot be given it back.
+      win.UIFeedback = { confirm: (o) => { asked.push(o.body); win.document.activeElement = win.document.body; return Promise.resolve(sure); }, error: () => {} };
       for (const name of ['plex', 'tmdb', 'library', 'nzbget', 'indexer', 'title']) {
         win.MM.setup.part(name, { start: () => 'ask', stages: { ask: (body) => { bodies[name] = body; return { html: '<input class="inp" name="x">' }; } } });
       }
@@ -153,13 +173,20 @@ async function page() {
   out.after = heading();
 
   const leave = p.doc.querySelector('.fs-end button');
+  leave.focus();
   p.click(leave);
   await p.page.settle();
-  out.kept = { asked: p.asked[0], posted: p.page.calls.filter((c) => c[1] === '/api/setup/finish').length, went: p.went.slice() };
+  out.kept = { asked: p.asked[0], posted: p.page.calls.filter((c) => c[1] === '/api/setup/finish').length, went: p.went.slice(), focusBack: p.doc.activeElement === leave };
   p.yes();
   p.click(leave);
   await p.page.settle();
   out.left = { posted: p.page.calls.filter((c) => c[1] === '/api/setup/finish').length, went: p.went.slice() };
+
+  // What the first title asks for when something of its own row's needs putting right.
+  const shown = await list('');
+  shown.bodies.plex.ctx.show('indexer');
+  await shown.page.settle();
+  out.shown = { ...shown.where(), focus: shown.doc.activeElement.getAttribute('aria-controls') };
 
   const linked = await list('#indexer');
   out.linked = linked.where();

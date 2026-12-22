@@ -34,12 +34,14 @@ async function open(state, answers = {}) {
     why: () => 'why it stopped',
     facts: (i) => 'facts of ' + i.state,
     pill: (i) => ({ text: i.percent + '% · 9 min left' }),
-    outage: (code) => ({ title: 'outage ' + code }),
+    outage: (code) => ({ title: 'outage ' + code, line: 'because ' + code }),
   };
   const ctx = MM.setup.context('setup');
   ctx.state = world.state;
   const finished = [];
   ctx.finish = (to) => finished.push(to);
+  const shownRows = [];
+  ctx.show = (name) => shownRows.push(name);
   const row = new MM.setup.Row({ name: 'title', onPress() {} });
   doc.body.appendChild(row.el);
   row.open(ctx, {});
@@ -48,7 +50,7 @@ async function open(state, answers = {}) {
   const q = (s) => row.el.querySelector(s);
   const all = (s) => row.el.querySelectorAll(s);
   const t = {
-    ...page, world, ctx, row, finished, q, all,
+    ...page, world, ctx, row, finished, shownRows, q, all,
     stage: () => row.body.stage,
     press: async (s) => { page.click(doc, q(s)); await page.settle(); },
     reload: async () => { await ctx.reload(); await page.settle(); },
@@ -80,6 +82,21 @@ async function searched() {
   return { cards: t.cards(), disabled: t.all('[data-i]').map((b) => b.disabled) };
 }
 
+// TMDB goes away between one search and the next.
+async function searchUnanswered() {
+  const t = await open({}, {
+    'GET /api/watch/search/tmdb?q=zzz': { items: [], held: [] },
+    'GET /api/watch/search/tmdb?q=light': { fail: { message: 'mediaman didn’t answer. Try again.' } },
+  });
+  const search = async (term) => {
+    t.q('[name="q"]').value = term;
+    t.fire(t.doc, t.q('[name="q"]'), 'input');
+    await t.tick();
+    return { found: t.q('.fs-titles').textContent, said: t.q('.fs-bad').textContent };
+  };
+  return { first: await search('zzz'), then: await search('light') };
+}
+
 async function pickedEarly() {
   const t = await open({ progress: { missing: ['indexer', 'client'] } }, { 'POST /api/search/download': { ok: true } });
   await t.press('[data-i="1"]');
@@ -104,6 +121,9 @@ async function watched() {
   out.none = await at(listed([item({ told: 'none_found' })]));
   await at(listed([item({ state: 'downloading', percent: 38 })]));
   out.away = await at(listed([], { outage: 'engine' }));
+  out.off = await at(listed([], { outage: 'client' }));
+  await t.press('[data-fix]');
+  out.shownRows = t.shownRows;
   out.ready = await at(listed([item({ state: 'ready', play: '/watch/play/9' })]));
   await t.press('[data-watch]');
   out.finished = t.finished;
@@ -153,7 +173,7 @@ async function notYet() {
 
 (async () => {
   const out = {};
-  for (const run of [suggestions, searched, pickedEarly, watched, failed, nothingArrives, notYet]) {
+  for (const run of [suggestions, searched, searchUnanswered, pickedEarly, watched, failed, nothingArrives, notYet]) {
     out[run.name] = await run();
   }
   process.stdout.write(JSON.stringify(out));

@@ -70,6 +70,7 @@
       o.error = o.name === field ? why : '';
       return ui.field(o);
     }
+    var forget;
     return {
       lead: 'NZBGet does the downloading. mediaman tells it what to fetch, then files what arrives.',
       html: box({ name: 'url', label: 'NZBGet’s address', value: url, placeholder: 'http://192.168.1.20:6789', inputmode: 'url',
@@ -90,17 +91,22 @@
         var input = form.querySelector('[name="url"]');
         var help = form.querySelector('[data-field="url"] .fs-help');
         var usual = help.getAttribute('data-help');
-        input.addEventListener('input', function () {
-          var hint = local(input.value) ? LOCAL : usual;
-          help.setAttribute('data-help', hint);
-          if (!input.hasAttribute('aria-invalid')) help.textContent = hint;
-        });
+        function hint() {
+          var words = local(input.value) ? LOCAL : usual;
+          help.setAttribute('data-help', words);
+          if (!input.hasAttribute('aria-invalid')) help.textContent = words;
+        }
+        forget = ui.draft(form, 'nzbget');
+        hint();
+        input.addEventListener('input', hint);
+        var cancel = form.querySelector('[data-go]');
+        if (cancel) cancel.addEventListener('click', forget);
       },
-      submit: function (form, btn) { connect(body, form, btn); },
+      submit: function (form, btn) { connect(body, form, btn, forget); },
     };
   }
 
-  function connect(body, form, btn) {
+  function connect(body, form, btn, forget) {
     if (btn.disabled) return;
     var ctx = body.ctx, data = ctx.downloading;
     var secret = form.querySelector('[name="password"]');
@@ -111,6 +117,7 @@
     say(form, '');
     ctx.checking('nzbget', MM.settings.downloadingConnect.nzbget(typed, data).then(function (result) {
       if (result.id !== null) {
+        forget();
         secret.value = '';
         ctx.downloading = result.data;
       }

@@ -220,6 +220,7 @@
   /* ── By address and token ── */
 
   function hand(body) {
+    var forget;
     function connect(form, btn) {
       var url = ui.val(form, 'addr'), token = ui.val(form, 'tok');
       if (!url) { ui.refuse(form, 'addr', 'Enter the address of your Plex server.'); return; }
@@ -231,6 +232,7 @@
       reauth(function () { return MM.api.post('/api/settings/test/plex', typed); })
         .then(function () { return reauth(function () { return MM.api.put('/api/settings', typed); }); })
         .then(function () {
+          forget();
           form.querySelector('[name="tok"]').value = '';
           return reread(body.ctx).then(function () { if (live()) move(body, 'libs', {}, 1); });
         }, function (err) {
@@ -260,12 +262,15 @@
       acts: button('Connect', 'primary') + button('Sign in instead', 'ghost', ' data-go="ask" data-dir="-1"'),
       wire: function (form) {
         var addr = form.querySelector('[name="addr"]');
-        addr.addEventListener('input', function () {
+        function hint() {
           var help = form.querySelector('[data-field="addr"] .fs-help');
-          var hint = LOCAL.test(addr.value.trim()) ? LOCAL_HINT : '';
-          help.setAttribute('data-help', hint);
-          help.textContent = hint;
-        });
+          var words = LOCAL.test(addr.value.trim()) ? LOCAL_HINT : '';
+          help.setAttribute('data-help', words);
+          help.textContent = words;
+        }
+        forget = ui.draft(form, 'plex');
+        hint();
+        addr.addEventListener('input', hint);
       },
       submit: connect,
     };

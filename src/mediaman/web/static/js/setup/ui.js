@@ -35,10 +35,12 @@
  *                   ends, however it ends. busy holds what is
  *     done(name, note), finish(to)   what the page does when a part is connected, or is left for
  *                   the address `to` (the app by default)
+ *     show(name)    opens that part's row, for what is said of it elsewhere on the page
  *
  *   MM.setup.ui: esc, num, say(err, words), icon(id), tile(name), mark(state), msg, field, copy,
- *     val(form, name), refuse(form, name, why), busy(button, words) → undo, text(el, words),
- *     swap(box, node, dir, quick), still(), fine()
+ *     val(form, name), refuse(form, name, why), draft(form, key) → forget, keeper(button) → back,
+ *     busy(button, words) → undo,
+ *     text(el, words), swap(box, node, dir, quick), still(), fine()
  *
  * Requires: core/api.js, core/dom.js.
  */
@@ -159,6 +161,28 @@
     help.textContent = help.getAttribute('data-help');
   }
 
+  var drafts = {};
+
+  /* Keeps what is typed into *form*, in the page's memory alone, so that opening another row does
+     not lose it. Returns what forgets it, for when the server has taken it. */
+  function draft(form, key) {
+    var inputs = Array.prototype.slice.call(form.querySelectorAll('.inp'));
+    var drawn = inputs.map(function (i) { return i.value; });
+    var kept = drafts[key] || {};
+    inputs.forEach(function (i) {
+      var was = kept[i.getAttribute('name')];
+      if (was !== undefined) i.value = was;
+    });
+    function keep() {
+      var now = drafts[key] = {};
+      inputs.forEach(function (i, n) { if (i.value !== drawn[n]) now[i.getAttribute('name')] = i.value; });
+    }
+    /* A pasted address is split into other fields as it changes, after its own last input. */
+    form.addEventListener('input', keep);
+    form.addEventListener('change', keep);
+    return function () { delete drafts[key]; };
+  }
+
   document.addEventListener('input', function (e) {
     var box = e.target.closest && e.target.closest('.fs-fld');
     if (box) clear(box);
@@ -187,8 +211,19 @@
     btn.focus();
   });
 
+  /* A button held off loses the keyboard, and a question asked meanwhile cannot give it back.
+     Returns what does, unless the person has moved on: call it once the button is on again. */
+  function keeper(btn) {
+    var held = btn === document.activeElement;
+    return function () {
+      var at = document.activeElement;
+      if (held && (!at || at === document.body || at.closest('[role="dialog"]'))) btn.focus({ preventScroll: true });
+    };
+  }
+
   /* A button at work keeps its width. Returns what puts it back. */
   function busy(btn, words) {
+    var back = keeper(btn);
     var was = Array.prototype.slice.call(btn.childNodes);
     btn.style.minWidth = btn.offsetWidth + 'px';
     btn.disabled = true;
@@ -199,6 +234,7 @@
       was.forEach(function (n) { btn.appendChild(n); });
       btn.disabled = false;
       btn.style.minWidth = '';
+      back();
     };
   }
 
@@ -240,7 +276,7 @@
 
   setup.ui = {
     esc: esc, num: num, say: say, icon: icon, tile: tile, mark: mark, msg: msg, field: field, copy: copy,
-    val: val, refuse: refuse, busy: busy, text: text, swap: swap, still: still, fine: fine,
+    val: val, refuse: refuse, draft: draft, keeper: keeper, busy: busy, text: text, swap: swap, still: still, fine: fine,
   };
 
   /* ── What the parts know ── */
@@ -256,6 +292,7 @@
       place: place, state: null, downloading: null, job: null, libraries: null, tmdb: null, first: null, busy: {},
       done: function () {},
       finish: function () {},
+      show: function () {},
       on: function (fn) {
         watchers.push(fn);
         return function () { var i = watchers.indexOf(fn); if (i > -1) watchers.splice(i, 1); };

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from functools import cache
 from pathlib import Path
 
@@ -31,8 +32,12 @@ def test_each_state_the_server_answers_names_what_is_still_missing_and_the_part_
 
 
 def test_a_problem_unconnects_the_part_it_is_about_and_one_that_passes_does_not():
-    nzbget_down = {(code, level) for code, level, nzbget, _ in _out("state")["problems"] if not nzbget}
-    indexer_down = {(code, level) for code, level, _, indexer in _out("state")["problems"] if not indexer}
+    nzbget_down = {
+        (code, level) for code, level, nzbget, _ in _out("state")["problems"] if not nzbget
+    }
+    indexer_down = {
+        (code, level) for code, level, _, indexer in _out("state")["problems"] if not indexer
+    }
     assert nzbget_down == {
         ("nzbget_down", "stop"),
         ("category_missing", "stop"),
@@ -125,3 +130,48 @@ def test_a_link_to_a_row_opens_it_and_shutting_it_stays_on_the_page():
     page = _out("page")
     assert page["linked"] == {"open": ["indexer"], "hash": "#indexer", "entries": 2, "at": 1}
     assert page["back"] == {"open": [], "hash": "", "entries": 2, "at": 0}
+
+
+def test_a_reading_that_found_no_files_says_so_on_its_row_and_over_the_page():
+    lost = _out("state")["lostFiles"]
+    assert lost["row"][0] == "bad"
+    assert "12 files weren’t found" in lost["row"][1]
+    assert lost["heading"][0] == "One thing to fix"
+    assert "12 files" in lost["heading"][1]
+    assert lost["next"] == "library"
+    assert _out("state")["stoppedHeading"] == "One thing to fix"
+
+
+def test_the_move_is_named_as_lost_only_while_there_is_one_to_lose():
+    assert _out("state")["moveLost"] == {
+        "unanswered": 1,
+        "stoppedHalfway": 1,
+        "readFromPlex": 0,
+        "readStillOwed": 0,
+        "nothingBroughtIn": 0,
+        "beingRead": 0,
+    }
+
+
+def test_keeping_going_gives_the_keyboard_back_to_the_button_that_asked():
+    assert _out("page")["kept"]["focusBack"] is True
+
+
+def test_a_row_asked_for_from_outside_the_list_opens_with_the_keyboard_on_it():
+    shown = _out("page")["shown"]
+    assert (shown["open"], shown["hash"], shown["focus"]) == (
+        ["indexer"],
+        "#indexer",
+        "fs-row-indexer",
+    )
+
+
+def test_the_setup_page_sizes_its_words_by_the_browsers_text_size():
+    css = Path(__file__).parents[3] / "src/mediaman/web/static/css"
+    for name in ("_setup_list.css", "_setup_parts.css"):
+        # A field under 16px makes a phone zoom in, so those alone have a floor in pixels.
+        text = (css / name).read_text().replace("max(16px, calc(16rem / 17))", "")
+        fixed = re.findall(r"(?<![-\w])(?:font(?:-size)?|line-height):[^;{}]*?\dpx", text)
+        assert fixed == [], name
+    # Without this the product's own 17px stands at the root, and every rem with it.
+    assert re.search(r"(?m)^html \{ font-size: [\d.]+%; \}", (css / "_setup_list.css").read_text())

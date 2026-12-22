@@ -109,3 +109,13 @@ def test_a_part_s_row_says_it_is_being_checked_until_the_check_ends_however_it_e
     assert out["nzb"] == [["now", "Checking NZBGet"], ["bad", "NZBGet has no news server yet"]]
     idle = ["", "An indexer finds the files"]
     assert out["search"] == [["now", "Trying a search"], idle, idle]
+
+
+def test_what_was_typed_for_nzbget_or_an_indexer_is_still_there_after_another_row():
+    out = _out()["typedAndLeft"]
+    assert out["client"] == ["http://nas.example:6789", "nzbget", "made-up"]
+    assert out["indexer"] == ["https://indexer.example", "abc123"]
+    # The path pasted with the address goes with it, and what was taken is not offered again.
+    assert [(a["key"], a["path"]) for a in out["asked"]] == [("abc123", "/newznab")]
+    assert out["next"] == ["", ""]
+    assert out["cancelled"] == ""

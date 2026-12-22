@@ -160,9 +160,21 @@
     if (off) panel.appendChild(offRow());
 
     ctx.done = connected;
+    /* Read again first, so that the row opens on what is wrong now. */
+    ctx.show = function (name) {
+      ctx.reload().catch(function () {}).then(function () {
+        if (open !== name) press(name, false);
+        else rows[name].look();
+        rows[name].hd.focus({ preventScroll: true });
+      });
+    };
     ctx.finish = function (to) {
+      var back = ui.keeper(leave);
       leave.disabled = true;
-      setup.leave(ctx, parts, to).then(function () { leave.disabled = false; });
+      setup.leave(ctx, parts, to).then(function () {
+        leave.disabled = false;
+        back();
+      });
     };
     leave.addEventListener('click', function () { ctx.finish(); });
 

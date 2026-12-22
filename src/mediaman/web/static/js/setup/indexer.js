@@ -54,7 +54,7 @@
       o.error = o.name === field ? why : '';
       return ui.field(o);
     }
-    var pasted;
+    var pasted, forget, key = 'indexer ' + (row ? row.id : 'new');
     return {
       lead: row ? '' : 'An indexer is a search engine for downloads. You need an account with at least one. Some are free, most ask for a small fee.',
       html: box({ name: 'address', label: 'Its address', value: row ? row.base_url : '', placeholder: 'https://indexer.example',
@@ -66,38 +66,47 @@
         '<p class="fs-bad" role="alert"></p>',
       acts: '<button type="submit" class="btn btn--primary btn--lg">' + (row ? 'Save and check' : 'Add') + '</button>' +
         (data.indexers.length ? '<button type="button" class="btn btn--ghost btn--lg" data-go="done" data-dir="-1">Cancel</button>' : ''),
-      wire: function (el) { pasted = splits(el); },
-      submit: function (el, btn) { send(body, el, btn, row, pasted); },
+      wire: function (el) {
+        var drop = ui.draft(el, key);
+        forget = function () { drop(); delete paths[key]; };
+        pasted = splits(el, key);
+        var cancel = el.querySelector('[data-go]');
+        if (cancel) cancel.addEventListener('click', forget);
+      },
+      submit: function (el, btn) { send(body, el, btn, row, pasted, forget); },
     };
   }
 
+  /* The API path a pasted address had, by form: it may have no field to be kept in. */
+  var paths = {};
+
   /* An API address pasted whole goes into its fields, so that its key is not left in plain sight.
      → a function giving the API path it had. */
-  function splits(el) {
+  function splits(el, key) {
     var address = el.querySelector('[name="address"]');
-    var path = '';
+    var path = paths[key] || '';
     function split(e) {
       var typed = address.value.trim();
       var parts = MM.settings.downloadingConnect.split(/^[a-z]+:\/\//i.test(typed) ? typed : 'https://' + typed);
       if (!parts) {
-        if (e.type === 'input') path = '';
+        if (e.type === 'input') path = paths[key] = '';
         return;
       }
       address.value = parts.base_url;
       el.querySelector('[name="key"]').value = parts.api_key;
-      path = parts.api_path;
+      path = paths[key] = parts.api_path;
       var shown = el.querySelector('[name="path"]');
       if (shown && path) shown.value = path;
     }
     address.addEventListener('change', split);
     address.addEventListener('input', function (e) {
       if (e.inputType === 'insertFromPaste') split(e);
-      else path = '';
+      else path = paths[key] = '';
     });
     return function () { return path; };
   }
 
-  function send(body, el, btn, row, pasted) {
+  function send(body, el, btn, row, pasted, forget) {
     if (btn.disabled) return;
     var ctx = body.ctx, data = ctx.downloading;
     var secret = el.querySelector('[name="key"]');
@@ -111,6 +120,7 @@
     ctx.checking('indexer', MM.settings.downloadingConnect.indexer(typed, data).then(function (result) {
       var saved = result.id !== null;
       if (saved) {
+        forget();
         secret.value = '';
         ctx.downloading = result.data;
       }
@@ -157,7 +167,7 @@
     /* Draws the list again, or the empty form, once the read has the change. The pressed button is
        off meanwhile and loses the keyboard, so *held* says whether to put it back. */
     function changed(request, btn, held) {
-      var live = body.live();
+      var live = body.live(), back = ui.keeper(btn);
       btn.disabled = true;
       return request.then(function () {
         return ctx.reload().catch(function () {}).then(function () {
@@ -167,6 +177,7 @@
         });
       }, function (err) {
         btn.disabled = false;
+        back();
         if (!err || err.error !== 'reauth_cancelled') window.UIFeedback.error(MM.api.messageOf(err, NO_ANSWER));
       });
     }

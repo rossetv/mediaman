@@ -30,6 +30,13 @@
 
   function part(title, line, state, ok) { return { title: title, line: line, state: state, ok: ok }; }
 
+  /* A part with a fault no connecting puts right: `fix` is what the page's heading says of it. */
+  function faulty(title, line, ok, fix) {
+    var p = part(title, line, 'bad', ok);
+    p.fix = fix;
+    return p;
+  }
+
   function plex(s, more) {
     var saved = s.plex.state, read = more.libraries;
     var title = (read && read.server) || 'Plex';
@@ -75,7 +82,9 @@
       if (j.state === 'ready') return part('Your library', 'Ready to bring over', 'bad', ok);
       /* One the person stopped, or whose keys ran out, is no fault: what is saved speaks for itself. */
       var code = j.error && j.error.code;
-      if (j.state === 'failed' && code !== 'cancelled' && code !== 'expired') return part('Your library', 'It stopped. Open it to carry on', 'bad', ok);
+      if (j.state === 'failed' && code !== 'cancelled' && code !== 'expired') {
+        return faulty('Your library', 'It stopped. Open it to carry on', ok, 'Your library stopped partway. Open it to carry on.');
+      }
     }
     if (lib.state === 'ask') {
       return lib.open ? part('Coming from Sonarr or Radarr?', 'Bring your library over', '', false)
@@ -83,7 +92,11 @@
     }
     if (lib.state === 'partly') return part('Your library', many(lib.came, 'title', 'titles') + ' came over', '', false);
     if (lib.state === 'reading') {
-      return part('Your library', s.tmdb ? 'Still to be read from Plex' : 'Read from Plex once TMDB is connected', '', false);
+      if (!s.tmdb) return part('Your library', 'Read from Plex once TMDB is connected', '', false);
+      if (!lib.unfound) return part('Your library', 'Still to be read from Plex', '', false);
+      var files = many(lib.unfound, 'file', 'files');
+      return faulty('Your library', files + (lib.unfound === 1 ? ' wasn’t found' : ' weren’t found'), false,
+        'mediaman can’t find ' + files + ' Plex lists. Open Your library to put it right.');
     }
     if (lib.state === 'plex') return part('Your library', 'Read from Plex', 'ok', true);
     if (lib.state === 'empty') return part('Your library', 'Nothing brought in', 'ok', true);
@@ -163,6 +176,7 @@
   setup.heading = function (parts, s, first) {
     var n = parts.missing.length, phase = first && first.phase;
     if (n) return [(COUNTS[n] || n) + (n === 1 ? ' thing' : ' things') + ' to connect', 'Then you can ask for any film or show.'];
+    if (parts.library.fix) return ['One thing to fix', parts.library.fix];
     if (s.mode === 'off') return ['You can watch what you have', 'Downloading is switched off.'];
     if (s.mode === 'shadow') return ['Everything is connected', 'On trial: mediaman searches but downloads nothing.'];
     if (phase === 'ready') return ['Everything works', first.title + ' is in your library.'];
@@ -189,8 +203,11 @@
       lines.push('Nothing can be downloaded until ' + downloads.map(function (x) { return x[1]; }).join(' and ') +
         (downloads.length > 1 ? ' are' : ' is') + ' connected. Settings keeps the list.');
     }
-    /* Their saved settings keep the move open afterwards, and an app already brought in is in. */
-    if (s.library.open && !(s.library.apps || []).length && !s.old) {
+    /* Their saved settings keep the move open afterwards, and an app already brought in is in.
+       Reading Plex instead answers the question, unless a move had already brought titles. */
+    var j = job && job.job;
+    var unanswered = s.library.came || (s.library.state === 'ask' && !(j && j.kind === 'plex' && j.state === 'running'));
+    if (s.library.open && unanswered && !(s.library.apps || []).length && !s.old) {
       lines.push('Bringing your library over from Sonarr and Radarr is only possible before you finish.');
     }
     if (job && job.job && job.job.state === 'ready') lines.push('What you looked at to bring over is dropped.');
