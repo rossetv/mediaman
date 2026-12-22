@@ -2,13 +2,16 @@
  * GET /api/downloads only while it is open (and once as the pointer or the keyboard comes to the
  * chip), more often while something moves. On MM.downloads.panel:
  *
- *   open(chip, admin)    *chip* gets aria-expanded and the keyboard back; *admin* titles it before
- *                        the first answer is in
+ *   open(chip, admin, from)
+ *                        it grows out of *chip*, which gets aria-expanded; *admin* titles it before
+ *                        the first answer is in; shut by the keyboard, the focus goes back to *from*
+ *                        (the link that was pressed), else to the chip
  *   close(returnFocus)
  *   isOpen()
  *   prefetch()           read once while shut, so that it opens drawn
  *
- * Needs core/api.js and dom.js, modal-a11y.js, and say.js, list.js and act.js beside it.
+ * Needs core/api.js and dom.js, modal-a11y.js, nav.js for the drag, and say.js, list.js and act.js
+ * beside it.
  */
 (function () {
   'use strict';
@@ -33,6 +36,8 @@
   var parts = {};
   var list = null;
   var chip = null;
+  var opener = null;
+  var drops = []; // what lets go of a drag of the sheet under way
   var admin = false;
   var data = null; // the last answer: {admin, outage, setup, rate, items}
   var readAt = 0;
@@ -237,24 +242,38 @@
     root.inert = true;
     document.body.appendChild(root);
     list = D.list(ul, parts.title);
+    // Pulled down by its bar or its title, the sheet shuts, as the Profile sheet does (nav.js).
+    if (window.MM.dragShut) {
+      drops = [parts.grab, parts.title].map(function (handle) {
+        return window.MM.dragShut(handle, parts.panel, isOpen, function () { close(true); });
+      });
+    }
     root.addEventListener('click', onClick);
     parts.body.addEventListener('scroll', function () { root.classList.toggle('is-scrolled', parts.body.scrollTop > 2); });
   }
 
   var held = false;
 
-  function open(opener, asAdmin) {
+  function open(fromChip, asAdmin, from) {
     if (!root) build();
     if (isOpen()) return;
-    chip = opener || null;
+    chip = fromChip || null;
+    opener = from || null;
     if (!data && asAdmin !== undefined) admin = !!asAdmin;
     all = {};
     state.open = null;
     state.errors = {};
     state.plans = {};
     root.inert = false;
+    // Dragged shut, it was left far below: put back unseen, so that every opening rises alike.
+    parts.panel.style.transition = 'none';
+    parts.panel.style.transform = '';
+    void parts.panel.offsetWidth;
+    parts.panel.style.transition = '';
     root.classList.add('is-open');
     draw(true);
+    // From the top each time: it keeps its place only while it is read again.
+    parts.body.scrollTop = 0;
     if (chip) {
       chip.setAttribute('aria-expanded', 'true');
       // It grows out of the chip.
@@ -280,6 +299,7 @@
 
   function close(returnFocus) {
     if (!isOpen()) return;
+    drops.forEach(function (letGo) { letGo(); });
     root.classList.remove('is-open');
     root.inert = true;
     window.clearTimeout(timer);
@@ -292,10 +312,9 @@
       document.body.style.overflow = '';
       page.classList.remove('has-nav-sheet');
     }
-    if (chip) {
-      chip.setAttribute('aria-expanded', 'false');
-      if (returnFocus && chip.isConnected) chip.focus({ preventScroll: true });
-    }
+    if (chip) chip.setAttribute('aria-expanded', 'false');
+    var back = opener && opener.isConnected ? opener : chip;
+    if (returnFocus && back && back.isConnected) back.focus({ preventScroll: true });
   }
 
   function prefetch() {

@@ -8,7 +8,7 @@ import logging
 import math
 import sqlite3
 from datetime import timedelta
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 import requests
 from fastapi import APIRouter, Request
@@ -22,6 +22,7 @@ from mediaman.domain.downloads.notifications import (
     record_download_notification,
     remember_tvdb_id,
 )
+from mediaman.domain.downloads.titles import forget_built
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     AddOutcome,
@@ -94,6 +95,8 @@ class DownloadPayload(TypedDict):
     actor: str | None
     secret_key: str
     season: DeletedMedia | None
+    #: Set once the engine took it: this press is what made the title wanted.
+    started: NotRequired[bool]
 
 
 def _record_and_respond(
@@ -327,6 +330,7 @@ def _submit_to_engine(
         else:
             added = add_show_to_engine(conn, payload["secret_key"], engine, key, seasons)
         tvdb_id = tvdb_id or added.title.tvdb_id
+    payload["started"] = tracked is None or (movie and season_number is None)
     logger.info(
         "Download token: asked the engine for '%s' (tmdb:%s season:%s) for %s",
         payload["title"],
@@ -499,7 +503,10 @@ def _note_asker(
     tmdb_id = dl_payload["tmdb_id"]
     if asker and tmdb_id:
         kind = "movie" if media_type == "movie" else "tv"
-        requested.record_ask(conn, asker, kind, tmdb_id, now_utc())
+        requested.record_ask(
+            conn, asker, kind, tmdb_id, now_utc(), started=dl_payload.get("started", False)
+        )
+    forget_built()
 
 
 @router.post("/download/{token}")

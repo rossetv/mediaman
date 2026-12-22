@@ -63,7 +63,8 @@ class _Notice:
 
 
 def requests_of(conn: sqlite3.Connection, username: str) -> list[Request]:
-    """What *username* asked for, newest first, a title as often as it was asked for.
+    """What *username* asked for and has not taken back, newest first, a title as often as it
+    was asked for.
 
     The audit log names who was signed in, the notification what was asked for. A request made
     from an emailed link has no account in either: it is that of the one account with the
@@ -121,24 +122,97 @@ def requests_of(conn: sqlite3.Connection, username: str) -> list[Request]:
         # One an audit row was written with is that row's person's.
         if place not in taken and notice.mine:
             found.append(notice.request)
-    return sorted(found, key=lambda r: r.asked_at, reverse=True)
+    cancelled = _cancelled(conn, user["id"])
+    kept = [
+        r for r in found if (at := cancelled.get((r.kind, r.tmdb_id))) is None or r.asked_at > at
+    ]
+    return sorted(kept, key=lambda r: r.asked_at, reverse=True)
+
+
+def _cancelled(
+    conn: sqlite3.Connection, user_id: int
+) -> dict[tuple[str | None, int | None], datetime]:
+    """When the person last took back their request of each title they did."""
+    rows = conn.execute(
+        "SELECT media_type, tmdb_id, cancelled_at FROM cancelled_requests WHERE user_id = ?",
+        (user_id,),
+    )
+    return {
+        (r["media_type"], r["tmdb_id"]): at
+        for r in rows
+        if (at := parse_iso_utc(r["cancelled_at"])) is not None
+    }
+
+
+# True of a mail sent to the account's address since it has had it, and no other account has.
+_BY_ADDRESS = (
+    ":email IS NOT NULL AND email = :email COLLATE NOCASE"
+    " AND julianday(created_at) >= julianday(:since)"
+    " AND NOT EXISTS (SELECT 1 FROM admin_users u WHERE u.email = :email COLLATE NOCASE"
+    " AND u.id != :id)"
+)
+
+
+def _account(conn: sqlite3.Connection, user: sqlite3.Row) -> dict[str, object]:
+    """What _BY_ADDRESS and a row's own account name are matched with."""
+    return {
+        "email": user["email"] or None,
+        "since": _address_since(conn, user),
+        "id": user["id"],
+        "name": user["username"],
+    }
+
+
+def close_notices(
+    conn: sqlite3.Connection,
+    username: str,
+    kind: str,
+    tmdb_id: int,
+    tvdb_id: int | None,
+    now: datetime,
+) -> None:
+    """Close each mail of the title still owed to *username*, by their account or their
+    address: none follows. Does not commit."""
+    user = conn.execute(
+        "SELECT id, username, email, created_at FROM admin_users WHERE username = ?", (username,)
+    ).fetchone()
+    if user is None:
+        return
+    # The TMDB id is written where only the TVDB one was, for _cancelled to know the row by.
+    conn.execute(
+        "UPDATE download_notifications SET notified = 1, claimed_at = NULL,"
+        " gave_up_sent_at = COALESCE(gave_up_sent_at, :now), tmdb_id = COALESCE(tmdb_id, :tmdb)"
+        " WHERE (media_type = 'movie') = (:kind = 'movie')"
+        " AND (tmdb_id = :tmdb OR tvdb_id = :tvdb)"
+        " AND (notified != 1 OR (gave_up_at IS NOT NULL AND gave_up_sent_at IS NULL))"
+        f" AND (username = :name OR (username IS NULL AND {_BY_ADDRESS}))",
+        {
+            **_account(conn, user),
+            "kind": kind,
+            "tmdb": tmdb_id,
+            "tvdb": tvdb_id,
+            "now": now.isoformat(),
+        },
+    )
+
+
+def mail_owed(conn: sqlite3.Connection, kind: str, tmdb_id: int, tvdb_id: int | None) -> bool:
+    """Whether anybody is still owed a mail of the title."""
+    row = conn.execute(
+        "SELECT 1 FROM download_notifications WHERE notified != 1"
+        " AND (media_type = 'movie') = (? = 'movie') AND (tmdb_id = ? OR tvdb_id = ?) LIMIT 1",
+        (kind, tmdb_id, tvdb_id),
+    ).fetchone()
+    return row is not None
 
 
 def _notices(conn: sqlite3.Connection, user: sqlite3.Row) -> list[_Notice]:
     rows = conn.execute(
         "SELECT title, media_type, tmdb_id, tvdb_id, season_number, notified, created_at,"
-        " username, :email IS NOT NULL AND email = :email COLLATE NOCASE"
-        " AND julianday(created_at) >= julianday(:since)"
-        " AND NOT EXISTS (SELECT 1 FROM admin_users u WHERE u.email = :email COLLATE NOCASE"
-        " AND u.id != :id) AS by_address"
+        f" username, {_BY_ADDRESS} AS by_address"
         " FROM download_notifications WHERE title != '' AND (email != '' OR username = :name)"
         " AND (username IS NULL OR username = :name) ORDER BY id",
-        {
-            "email": user["email"] or None,
-            "since": _address_since(conn, user),
-            "id": user["id"],
-            "name": user["username"],
-        },
+        _account(conn, user),
     ).fetchall()
     found = []
     for r in rows:

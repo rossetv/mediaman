@@ -76,7 +76,6 @@ def test_a_mark_s_check_is_drawn_only_once_watched_and_its_tip_says_what_a_press
 FORCED_CHOICES = [
     (SHEET, ".watch-pill.on"),
     (SHEET.with_name("_buttons.css"), ".fpill.on"),
-    (SHEET.with_name("_dl.css"), ".dl-ep-mini-fill"),
 ]
 
 
@@ -757,16 +756,6 @@ def test_a_sheet_closed_by_its_button_eases_out_like_any_exit_and_one_pulled_fol
     assert "animation-timing-function: var(--pull-ease, var(--ease-exit))" in phone
 
 
-def test_waiting_for_space_is_the_same_amber_on_the_home_strip_and_the_downloads_card() -> None:
-    css = Path(SHEET.parent / "_watch_downloading.css").read_text()
-    nav = (SHEET.parent / "_nav.css").read_text()
-    strip = re.search(r"\.dw\.is-looking \.dw__line \{([^}]*)\}", css)
-    card = re.search(r"\.dl-pop__line\.is-looking \{([^}]*)\}", nav)
-    assert strip and card
-    assert "color: var(--g-warning-text)" in strip[1]
-    assert "color: var(--g-warning-text)" in card[1]
-
-
 def test_the_check_in_invitation_s_buttons_stack_full_width_on_a_phone() -> None:
     phone = style(".rec-ci__acts > .btn", "_watch_browse.css", "(max-width: 759.98px)")
     assert phone["flex"] == "1 1 100%"
@@ -779,21 +768,3 @@ def test_a_card_s_preview_and_its_picture_s_fade_hide_the_card_under_them() -> N
     assert opaque and "/" not in token(opaque[1])
     fade = style(".rec-peek__pic::after", "_watch_browse.css")["background"]
     assert fade.startswith(f"linear-gradient(0deg, var({opaque[1]}) 0%")
-
-
-def test_on_a_phone_the_line_of_what_is_on_its_way_follows_the_subtitle() -> None:
-    phone = "(max-width: 599.98px)"
-    assert (
-        style(".asked-row > .watch-row__head", "_watch_asked.css", phone)["display"] == "contents"
-    )
-    assert style(".asked-row", "_watch_asked.css", phone)["flex-direction"] == "column"
-    way = style(".asked-row > .watch-row__head > .asked-way", "_watch_asked.css", phone)
-    viewport = style(".asked-row > .watch-row__viewport", "_watch_asked.css", phone)
-    assert 0 < int(way["order"]) < int(viewport["order"])
-
-
-def test_on_a_phone_the_line_of_what_is_on_its_way_wraps_and_cuts_no_title() -> None:
-    phone = "(max-width: 599.98px)"
-    way = style(".asked-way", "_watch_asked.css", phone)
-    assert way["white-space"] == "normal"
-    assert style(".asked-way__words", "_watch_asked.css", phone)["overflow"] == "visible"

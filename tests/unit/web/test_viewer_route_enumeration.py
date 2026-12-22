@@ -195,7 +195,7 @@ _VIEWER_MAY_REACH = {
     ("GET", "/downloads"),
     ("GET", "/api/downloads"),
     ("GET", "/api/downloads/strip"),
-    ("GET", "/api/downloads/coming-up"),
+    ("POST", "/api/downloads/{key}/forget"),
     ("GET", "/api/download/status"),
     ("GET", "/recommended"),
     ("POST", "/api/recommended/{recommendation_id}/download"),
@@ -269,7 +269,7 @@ def test_every_route_refuses_a_viewer_unless_it_is_meant_for_one(guarded_app, co
     client = viewer_client(app, conn)
     routes = _routes(app)
     assert ("GET", "/settings") in routes
-    assert ("POST", "/api/downloads/{dl_id}/abandon") in routes
+    assert ("POST", "/api/downloads/{key}/stop") in routes
 
     wrong = []
     for method, template in routes:

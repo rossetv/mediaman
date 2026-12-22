@@ -32,7 +32,13 @@ def test_one_list_by_when_it_can_be_watched_with_the_stuck_ones_first() -> None:
         "In the background · 1 leftover",
     ]
     assert out["keys"][:7] == [
-        "head-needs", "movie-501", "movie-502", "tv-602", "tv-603", "movie-506", "head-ready",
+        "head-needs",
+        "movie-501",
+        "movie-502",
+        "tv-602",
+        "tv-603",
+        "movie-506",
+        "head-ready",
     ]
     assert len(out["allWay"]) > 8 and "movie-505" in out["allWay"]
     assert out["back"] == ["movie-508:better", "kept:ab12", "movie-507:tried"]
@@ -50,7 +56,10 @@ def test_a_stuck_row_shows_its_reason_and_the_one_button_that_fixes_it() -> None
 def test_play_stands_where_the_time_would_and_only_where_it_can_be_played() -> None:
     rows = _run("admin")["rows"]
     assert (rows["tv-601"]["play"], rows["tv-601"]["when"]) == ("/watch/play/5511?resume=1", "")
-    assert (rows["movie-510"]["play"], rows["movie-510"]["when"]) == ("/watch/play/7001?resume=1", "")
+    assert (rows["movie-510"]["play"], rows["movie-510"]["when"]) == (
+        "/watch/play/7001?resume=1",
+        "",
+    )
     assert rows["movie-501"]["play"] is None
 
 
@@ -151,7 +160,9 @@ def test_stopping_a_show_of_several_seasons_asks_which_and_names_them() -> None:
 
 def test_removing_a_leftover_asks_first() -> None:
     out = _run("remove")
-    assert out["asked"]["body"] == "It deletes the 3.1 GB video that was kept. You can’t get it back."
+    assert (
+        out["asked"]["body"] == "It deletes the 3.1 GB video that was kept. You can’t get it back."
+    )
     assert out["asked"]["confirmVariant"] == "danger"
     assert (out["before"], out["no"]) == (0, 0)
     assert out["posted"] == [["/api/downloads/kept%3Aab12/remove", {}]]
@@ -206,6 +217,10 @@ def test_a_viewer_keeps_their_rows_through_an_outage_that_lists_nothing() -> Non
     assert "Try again" not in out["said"]
 
 
+def test_it_opens_at_its_top_each_time() -> None:
+    assert _run("again") == {"top": 0}
+
+
 def test_before_the_first_answer_it_is_loading_and_with_nothing_it_says_so() -> None:
     out = _run("first")
     assert out["loading"] == 3
@@ -221,6 +236,7 @@ def test_escape_an_outside_press_and_a_followed_link_shut_it() -> None:
         # A press in the panel, or on the chip that opened it, is the panel's or the chip's.
         assert (ways["inside"], ways["onChip"]) == (True, True), size
         assert ways["outside"] == {"open": False, "focus": False}, size
+        assert ways["covered"] is True, size
         assert ways["played"] is False, size
     # A sheet holds the page under it; a menu does not.
     assert (out["desk"]["body"], out["phone"]["body"]) == ("", "hidden")

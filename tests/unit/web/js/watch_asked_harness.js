@@ -27,8 +27,14 @@ Node.prototype.scrollTo = function (o) { this.scrollLeft = o.left; };
 
 function item(n, state, over) {
   return Object.assign({ key: 'movie-' + n, ref: (state === 'ready' ? 'movie-' : 'tmdb-movie-') + n,
-    held_ref: state === 'ready' ? 'movie-' + n : null, kind: 'movie', title: 'Film ' + n,
+    held_ref: state === 'ready' ? 'movie-' + n : null, kind: 'movie', title: 'Film ' + n, poster_url: '/api/poster/' + n,
     subtitle: null, state, arrived_at: null, release_date: null, leaving_days: null, download_state: null }, over);
+}
+
+// One of the header strip's own titles.
+function own(n, state, over) {
+  return Object.assign({ key: 'movie-' + n, state, percent: null, minutes: null, fill: state === 'ready' ? 100 : 0,
+    ready: 0, of: 0, day: null, looking: false, play: state === 'ready' ? '/watch/play/' + n + '?resume=1' : null }, over);
 }
 
 const ready = (n, days, over) => item(n, 'ready', Object.assign({ arrived_at: new Date(NOON - days * 86400000).toISOString() }, over));
@@ -60,14 +66,17 @@ function load(answer, opts = {}) {
     MMWatch: {},
   };
   ctx.window = ctx;
-  ctx.MM.downloading = { importing, label, left };
+  // The header's strip: what it last said reaches whoever subscribes, and each answer after.
+  const strip = { readers: [], last: null };
+  ctx.MM.downloading = { importing, label, left, subscribe: (fn) => { strip.readers.push(fn); if (strip.last) fn(strip.last); return () => {}; } };
   vm.createContext(ctx);
   const run = (f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx);
-  ['core/dom.js', 'watch/core.js'].forEach(run);
+  ['core/dom.js', 'downloads/say.js', 'watch/core.js'].forEach(run);
   const watch = ctx.MMWatch;
   let source = null;
   watch.browse = { card: (i) => build(doc, ['article', { class: 'watch-card' }, ['a', { class: 'watch-card__link' },
-    ['span', { class: 'watch-card__poster' }, ['span', { class: 'watch-card__title' }, i.title]], ['span', { class: 'watch-card__sub' }, 'Movie']]]) };
+    ['span', { class: 'watch-card__poster' }, ...(i.poster_url ? [['img', { src: i.poster_url }]] : []),
+      ['span', { class: 'watch-card__title' }, i.title]], ['span', { class: 'watch-card__sub' }, 'Movie']]]) };
   watch.expand = {
     head: (id, title) => build(doc, ['div', { class: 'watch-row__head' }, ['h2', {}, title]]),
     row() {}, source: (id, make) => { source = () => make({ id }); },
@@ -89,6 +98,15 @@ function load(answer, opts = {}) {
   const cards = () => doc.querySelectorAll('.asked-row .watch-card').filter((c) => !c.closest('[data-going]'));
   return {
     doc, api, left, standing, win, source: () => source(),
+    async strip(titles, over) {
+      strip.last = Object.assign({ summary: {}, items: [], outage: '', lost: false, own: titles }, over);
+      strip.readers.forEach((fn) => fn(strip.last));
+      await settle();
+    },
+    card: (n) => cards().filter((c) => c.getAttribute('data-asked') === 'movie-' + n)[0],
+    fills: () => cards().map((c) => c.style['--fill']),
+    greys: () => cards().map((c) => !!c.querySelector('.asked-grey')),
+    plays: () => cards().map((c) => { const a = c.querySelector('.asked-play'); return a && a.getAttribute('href'); }),
     fire: (type, ref, refs) => doc.dispatchEvent({ type, detail: { ref, refs: refs || [ref] } }),
     async pass(ms) {
       clock.now += ms;
@@ -109,19 +127,63 @@ const KINDS = [
   ready(1, 0), ready(2, 1), ready(3, 3), ready(4, 14), ready(5, 2), ready(12, 1, { started: true }),
   item(6, 'arriving'), item(7, 'downloading', { download_state: 'downloading' }), item(8, 'queued'),
   item(9, 'coming', { release_date: '2026-12-14' }), item(10, 'coming', { release_date: '2027-03-01' }), item(11, 'coming'),
+  item(13, 'downloading', { download_state: 'needs_attention' }),
 ];
 
 const scenarios = {
   async drawn() {
     const t = load({ items: KINDS }, { skeleton: true });
     await settle();
+    const before = t.lines();
+    await t.strip([
+      own(6, 'almost_ready', { percent: 100, fill: 100 }),
+      own(7, 'downloading', { percent: 38, minutes: 9, fill: 38 }),
+      own(8, 'searching', { looking: true }),
+      own(9, 'coming', { day: '2026-12-14' }),
+      own(10, 'coming', { day: '2027-03-01' }),
+      own(13, 'needs_attention', { percent: 12, fill: 12 }),
+    ]);
     const row = t.row();
-    return { lines: t.lines(), states: t.states(), news: t.has('.asked-new'),
-      skeleton: !!t.q('.asked-skel'), before: row.nextElementSibling.id, title: row.querySelector('.watch-row__head').children[0].textContent, line: t.q('.asked-line').textContent,
-      way: t.q('.asked-way').getAttribute('aria-label'), wayTo: t.q('.asked-way').getAttribute('href'),
-      wayOpens: t.q('.asked-way').hasAttribute('data-dl-open'),
-      // The parts of the line the row's flex gap falls between.
-      wayParts: t.q('.asked-way').children.map((c) => c.textContent) };
+    return { before: before.slice(6), lines: t.lines(), news: t.has('.asked-new'), fills: t.fills(), greys: t.greys(), plays: t.plays(),
+      skeleton: !!t.q('.asked-skel'), after: row.nextElementSibling.id, title: row.querySelector('.watch-row__head').children[0].textContent,
+      above: row.querySelectorAll('.asked-way, .asked-line').length, playName: t.card(1).querySelector('.asked-play').getAttribute('aria-label') };
+  },
+  async filling() {
+    const t = load({ items: [item(2, 'downloading', { download_state: 'downloading', download_pct: 10 })] });
+    await settle();
+    await t.strip([own(2, 'downloading', { percent: 38, minutes: 9, fill: 38 })]);
+    const first = t.card(2);
+    first.querySelector('.watch-card__link').focus();
+    await t.strip([own(2, 'downloading', { percent: 80, minutes: 3, fill: 80 })]);
+    // The row's own answer comes round with a newer figure of its own.
+    await t.answer({ items: [item(2, 'downloading', { download_state: 'downloading', download_pct: 79 })] });
+    t.fire('mm:title-changed');
+    await t.pass(6000);
+    const gets = t.api.gets;
+    await t.pass(3600000);
+    return { same: t.card(2) === first, focused: first.contains(t.doc.activeElement), lines: t.lines(), fills: t.fills(),
+      greys: t.greys(), polls: t.api.gets - gets, gets };
+  },
+  async partly() {
+    const t = load({ items: [item(2, 'downloading', { kind: 'show', download_state: 'downloading' })] });
+    await settle();
+    await t.strip([own(2, 'downloading', { percent: 50, minutes: 9, fill: 44, ready: 3, of: 8, play: '/watch/play/5511?resume=1' })]);
+    return { lines: t.lines(), fills: t.fills(), greys: t.greys(), plays: t.plays() };
+  },
+  async outage() {
+    const t = load({ items: [item(2, 'downloading', { download_state: 'downloading' })] });
+    await settle();
+    const moving = [own(2, 'downloading', { percent: 38, minutes: 9, fill: 38 })];
+    await t.strip(moving, { outage: 'The download program is not answering' });
+    const held = t.lines();
+    await t.strip([], { lost: true });
+    return { held, lost: t.lines() };
+  },
+  async setup() {
+    const t = load({ items: [item(8, 'queued')], setup: 'An admin has to finish setting up downloads.' });
+    await settle();
+    await t.strip([own(8, 'searching')]);
+    return { lines: t.lines() };
   },
   async late_evening() {
     // Came at 23:30 yesterday, by the person's own clock; it is 9 in the morning.
@@ -130,9 +192,10 @@ const scenarios = {
     return { lines: t.lines() };
   },
   async text() {
-    const t = load({ items: [ready(1, 0, { title: '<img src=x onerror=alert(1)>', release_date: '2026-13-01"><b>' }), item(2, 'coming', { release_date: '2026-99-01' })] });
+    const t = load({ items: [ready(1, 0, { title: '<img src=x onerror=alert(1)>', poster_url: null, release_date: '2026-13-01"><b>' }), item(2, 'coming', { release_date: '2026-99-01', poster_url: null })] });
     await settle();
-    return { tags: t.row().querySelectorAll('img, .watch-card b').length, way: t.q('.asked-way').textContent, title: t.q('.watch-card__title').textContent, lines: t.lines() };
+    await t.strip([own(2, 'coming', { day: '"><b>' })]);
+    return { tags: t.row().querySelectorAll('img, .watch-card b').length, title: t.q('.watch-card__title').textContent, lines: t.lines() };
   },
   async nothing() {
     const t = load({ items: [] }, { skeleton: true });
@@ -166,40 +229,49 @@ const scenarios = {
     return { ...one, none, back: t.keys() };
   },
   async arrives() {
-    const t = load({ items: [ready(1, 3), item(2, 'downloading')] });
+    const t = load({ items: [ready(1, 3), item(2, 'downloading', { download_state: 'downloading' })] });
     await settle();
+    await t.strip([own(2, 'downloading', { percent: 90, minutes: 1, fill: 90 })]);
+    t.card(2).querySelector('.watch-card__link').focus();
     await t.answer({ items: [ready(2, 0), ready(1, 3)] });
-    await t.pass(60000);
-    const out = { gets: t.api.gets, keys: t.keys(), lit: t.doc.querySelectorAll('.asked-arriving').map((c) => c.getAttribute('data-asked')),
-      said: t.q('[role="status"]').textContent };
+    const at = t.api.gets;
+    // The strip says so first; the card stays where it is.
+    await t.strip([own(2, 'ready')]);
+    const out = { keys: t.keys(), lines: t.lines(), fills: t.fills(), plays: t.plays(), greys: t.greys(),
+      lit: t.doc.querySelectorAll('.asked-arriving').map((c) => c.getAttribute('data-asked')), said: t.q('[role="status"]').textContent };
+    await t.pass(800);
+    out.filled = t.greys();
+    await t.pass(6000);
+    // The row's own answer: the card takes its new place, and is not celebrated twice.
+    out.asked = t.api.gets - at;
+    out.then = { keys: t.keys(), greys: t.greys(), lines: t.lines(), focused: t.card(2).contains(t.doc.activeElement) };
     await t.pass(2000);
-    out.after = [t.doc.querySelectorAll('.asked-arriving').length, t.doc.querySelectorAll('.asked-sweep').length];
-    await t.pass(600000);
-    out.later = t.api.gets;
+    await t.strip([own(2, 'ready')]);
+    await t.pass(6000);
+    out.after = [t.api.gets - at, t.doc.querySelectorAll('.asked-arriving').length, t.doc.querySelectorAll('.asked-sweep').length];
     return out;
   },
   async calm() {
-    const t = load({ items: [item(2, 'downloading')] }, { reduced: true });
+    const t = load({ items: [item(2, 'downloading', { download_state: 'downloading' })] }, { reduced: true });
     await settle();
-    await t.answer({ items: [ready(2, 0)] });
-    await t.pass(60000);
-    return { lines: t.lines(), lit: t.doc.querySelectorAll('.asked-arriving, .asked-sweep').length };
+    await t.strip([own(2, 'downloading', { percent: 90, minutes: 1, fill: 90 })]);
+    await t.strip([own(2, 'ready')]);
+    return { lines: t.lines(), greys: t.greys(), lit: t.doc.querySelectorAll('.asked-arriving, .asked-sweep').length };
   },
   async hidden() {
-    const t = load({ items: [item(2, 'downloading')] });
+    const t = load({ items: [item(2, 'downloading', { download_state: 'downloading' })] });
     await settle();
-    t.doc.hidden = true;
     await t.pass(60000);
-    await t.pass(60000);
+    await t.pass(600000);
     return { gets: t.api.gets };
   },
   async unanswered() {
-    const t = load({ items: [ready(1, 3), ready(3, 4), item(2, 'downloading')] });
+    const t = load({ items: [ready(1, 3), ready(3, 4), item(2, 'downloading', { download_state: 'downloading' })] });
     await settle();
     await t.answer({ items: [ready(1, 3)], complete: false });
     t.fire('mm:title-changed');
     await t.pass(6000);
-    return { keys: t.keys(), way: t.q('.asked-way').getAttribute('aria-label') };
+    return { keys: t.keys() };
   },
   async unchanged() {
     const t = load({ items: [ready(1, 3), ready(2, 4)] });
@@ -212,7 +284,7 @@ const scenarios = {
     await t.pass(1000);
     const early = t.api.gets;
     await t.pass(5000);
-    return { same: t.q('.asked-row .watch-card') === first, focused: first.contains(t.doc.activeElement), keys: t.keys(), way: t.q('.asked-way').getAttribute('aria-label'), gets: [early, t.api.gets], lit: t.doc.querySelectorAll('.asked-arriving').length };
+    return { same: t.q('.asked-row .watch-card') === first, focused: first.contains(t.doc.activeElement), keys: t.keys(), gets: [early, t.api.gets], lit: t.doc.querySelectorAll('.asked-arriving').length };
   },
   async marked() {
     const t = load({ items: [ready(1, 3)] });

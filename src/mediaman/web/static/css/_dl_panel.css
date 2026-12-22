@@ -3,12 +3,10 @@
    the grab bar the sheets' (.profile-handle, _nav.css), the season picks the Keep dialog's. */
 
 .dlp { position: fixed; z-index: calc(var(--z-nav) + 2); inset: 0; visibility: hidden; pointer-events: none; transition: visibility 0s linear var(--dur-slow); }
-.dlp.is-open { visibility: visible; transition: visibility 0s; }
+.dlp.is-open { visibility: visible; transition: none; } /* any transition of it, however short, would leave it unfocusable as it opens */
 .dlp__veil { position: absolute; inset: 0; display: none; background: var(--g-dim); opacity: 0; transition: opacity var(--dur) var(--ease-out); }
+/* What sits on it takes the glass's veils and lifted words, as the bar's islands do (_nav.css). */
 .dlp__panel {
-  --s1: var(--g-s1); --s2: var(--g-s2); --s3: var(--g-s3); --s4: var(--g-s4); --s5: var(--g-s5);
-  --t2: var(--g-t2); --t3: var(--g-t3); --t4: var(--g-t3);
-  --accent-hi: var(--g-accent-text); --accent-text: var(--g-accent-text); --danger-text: var(--g-danger-text);
   position: absolute;
   top: calc(var(--nav-h) + 4px);
   right: var(--pad);
@@ -34,7 +32,7 @@
 .dlp__head { position: relative; flex: none; display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 6px 8px 2px 20px; }
 .dlp__head::after { content: ""; position: absolute; right: 0; bottom: 0; left: 0; border-top: 1px solid var(--hair); opacity: 0; transition: opacity var(--dur) var(--ease-out); }
 .dlp.is-scrolled .dlp__head::after { opacity: 1; }
-.dlp__title { flex: 1; font-size: 17px; font-weight: 600; }
+.dlp__title { flex: 1; font-size: 17px; font-weight: 600; touch-action: none; }
 .dlp__title:focus { outline: none; }
 .dlp__rate { font-size: 13px; color: var(--t3); font-variant-numeric: tabular-nums; }
 .dlp__x { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; font-size: 16px; color: var(--t2); transition: background-color var(--dur-fast) var(--ease-out); }
@@ -196,6 +194,9 @@
 @media (prefers-reduced-motion: reduce) {
   .dlp__panel, .dlp.is-open .dlp__panel { transform: none; transition-property: opacity; }
   .dlp:not(.is-open) .dlp__panel { opacity: 0; }
+  /* Shut, it is gone at once, not drawn on over the page until a fade that does not play ends. */
+  .dlp:not(.is-open),
+  .dlp:not(.is-open) * { transition: none; }
   .dlp-row__when.is-live { animation: none; }
   .dlp-row__bar.is-live::after { display: none; }
 }

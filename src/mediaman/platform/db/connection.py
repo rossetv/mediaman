@@ -183,6 +183,7 @@ _ADDED_COLUMNS = (
     ("download_notifications", "gave_up_at", "TEXT"),
     ("download_notifications", "gave_up_seasons", "TEXT"),
     ("download_notifications", "gave_up_sent_at", "TEXT"),
+    ("user_download_requests", "started", "INTEGER NOT NULL DEFAULT 0"),
     ("admin_users", "notify_weekly", "INTEGER"),
     ("admin_users", "notify_ready", "INTEGER NOT NULL DEFAULT 1"),
     ("admin_users", "notify_updates", "INTEGER NOT NULL DEFAULT 1"),

@@ -125,7 +125,6 @@ def test_nav_surfaces_present():
         ".nav-end",
         ".profile-btn",
         ".dl-chip",
-        ".dl-pop",
         ".profile-menu",
         ".profile-panel",
         ".profile-item",
@@ -282,7 +281,6 @@ def test_nav_template_emits_all_surfaces():
         "nav-end",
         "profile-btn",
         "dl-chip",
-        "dl-pop",
         "profile-menu",
         "profile-item",
     ):

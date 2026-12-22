@@ -145,7 +145,11 @@ def test_the_facts_say_when_the_download_ends_and_how_big_it_is() -> None:
 def test_the_episodes_say_what_is_next_only_as_far_as_it_is_known() -> None:
     eps = _run("admin")["tv-601"]["episodes"]
     assert [(e["n"], e["state"]) for e in eps["list"][:5]] == [
-        (1, "ready"), (2, "ready"), (3, "ready"), (4, "moving"), (5, "waits"),
+        (1, "ready"),
+        (2, "ready"),
+        (3, "ready"),
+        (4, "moving"),
+        (5, "waits"),
     ]
     assert eps["list"][0]["play"] == "/watch/play/5511?resume=1"
     assert eps["list"][3]["play"] is None
@@ -160,7 +164,10 @@ def test_the_pill_goes_from_get_it_to_play() -> None:
     pills = {key: told["pill"] for key, told in _run("admin").items()}
     assert _run("made")["nothing"]["text"] == "Get it"
     assert (pills["movie-512"]["text"], pills["movie-512"]["pct"]) == ("12 min left", 63)
-    assert (pills["tv-601"]["text"], pills["tv-601"]["play"]) == ("Play", "/watch/play/5511?resume=1")
+    assert (pills["tv-601"]["text"], pills["tv-601"]["play"]) == (
+        "Play",
+        "/watch/play/5511?resume=1",
+    )
     assert pills["movie-505"]["text"] == "Looking for a copy"
     assert pills["movie-503"]["text"] == "Not found yet"
     assert pills["tv-604"]["text"] == "Out 10\u00a0Mar"
@@ -180,7 +187,11 @@ def test_rows_only_searched_for_say_so_while_setup_is_not_done() -> None:
 def test_an_outage_is_named_and_offers_try_again_only_where_that_can_help() -> None:
     made = _run("made")
     assert {code: words["retry"] for code, words in made["outage"].items()} == {
-        "off": False, "starting": False, "engine": True, "client": True, "paused": False,
+        "off": False,
+        "starting": False,
+        "engine": True,
+        "client": True,
+        "paused": False,
         "unreached": True,
     }
     assert made["outage"]["unreached"]["line"] == "As it was 2 min ago."
