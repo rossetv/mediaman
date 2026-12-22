@@ -14,8 +14,8 @@ from mediaman.domain.engine.decide.types import Candidate, Episode, TitleContext
 from mediaman.domain.engine.release.series_type import SeriesType
 from mediaman.domain.engine.release.upgrade import Standing
 
-#: A season pack is taken once every episode in it may have aired, or airs within this. Only
-#: the pack rule has this allowance: a search asks for and grabs only what ``aired_ids`` gives.
+#: A season pack is taken once every episode in it has aired, or airs within this. Only the
+#: pack rule has this allowance: a search asks for and grabs only what ``aired_ids`` gives.
 AIRS_SOON = timedelta(days=1)
 
 
@@ -67,14 +67,6 @@ def aired_ids(conn: sqlite3.Connection, unit: Unit, now: datetime) -> frozenset[
     return frozenset(
         r["id"] for r in rows if (at := may_air_at(r["air_date_utc"])) is not None and at <= now
     )
-
-
-def _aired_for_a_pack(value: str | None, now: datetime, *, unlisted: bool) -> bool:
-    begins, aired = may_air_at(value), aired_at(value)
-    if begins is None or aired is None:
-        # One the source lacks and never dated holds no pack back: it may never be dated.
-        return unlisted
-    return begins <= now or aired <= now + AIRS_SOON
 
 
 def holds_unaired(unit: Unit, candidate: Candidate, aired: frozenset[int]) -> bool:
@@ -214,6 +206,7 @@ def _series(conn: sqlite3.Connection, unit: Unit, now: datetime) -> TitleContext
             or (row["file_id"] is None and not asked and not evicted_season)
         ):
             continue
+        aired = aired_at(row["air_date_utc"])
         episodes.append(
             Episode(
                 id=row["id"],
@@ -223,9 +216,11 @@ def _series(conn: sqlite3.Connection, unit: Unit, now: datetime) -> TitleContext
                 scene_season=row["scene_season"],
                 scene_number=row["scene_episode"],
                 scene_absolute=row["scene_absolute"],
-                aired=_aired_for_a_pack(
-                    row["air_date_utc"], now, unlisted=row["gone_from_source_at"] is not None
-                ),
+                # One the source lacks and never dated holds no pack back: it may never
+                # be dated.
+                aired=row["gone_from_source_at"] is not None
+                if aired is None
+                else aired <= now + AIRS_SOON,
             )
         )
         if evicted_season:

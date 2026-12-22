@@ -14,7 +14,9 @@ Like the other automatic searches, a poll leaves ``1 - AUTOMATIC_SHARE`` of an i
 queries and grabs to the ones a person presses for; every page read is a query. A feed with a
 daily query limit is also read no oftener than ``RSS_SHARE`` of that limit lasts a day, so the
 polls never use it up and leave the feed unread until midnight: a read that took several pages,
-each of them a query, rests it that many times as long. The thread is built with the
+each of them a query, rests it that many times as long. Such a read also takes no more pages
+than an hour's share covers, so the rest is never over an hour (longer only where that share of
+the limit is under one query an hour) and a long one cannot bring a backlog that keeps it long. The thread is built with the
 loop and started only by ``start``. In shadow mode nothing is grabbed.
 """
 
@@ -415,6 +417,13 @@ class RssLoop:
         # A settings reload changes the dict in place, so walk a copy taken in one step.
         return [s for s in tuple(self._indexers.values()) if s.enabled and s.rss_enabled]
 
+    def _most_pages(self, slot: IndexerSlot) -> int:
+        """The most pages one read of the feed takes: with a daily query limit, what an hour's
+        share of it covers."""
+        if not slot.daily_query_limit:
+            return MAX_PAGES
+        return min(MAX_PAGES, max(1, int(slot.daily_query_limit * RSS_SHARE / 24)))
+
     def _rested(self, conn: sqlite3.Connection, slot: IndexerSlot, now: datetime) -> bool:
         """Whether the feed was last read long enough ago for its daily query limit: over
         time the polls take no more than ``RSS_SHARE`` of it."""
@@ -424,7 +433,7 @@ class RssLoop:
         if last is None:
             return True
         cursor = _load_cursor(conn, slot.id)
-        pages = 1 if cursor is None else cursor.pages
+        pages = 1 if cursor is None else min(cursor.pages, self._most_pages(slot))
         return now - last >= timedelta(days=1) * pages / (slot.daily_query_limit * RSS_SHARE)
 
     def _fetch(self, conn: sqlite3.Connection, slot: IndexerSlot, now: datetime) -> _Fetched | None:
@@ -437,7 +446,7 @@ class RssLoop:
         items: dict[str, NewznabItem] = {}
         reached = failed = False
         offset = queries = 0
-        for page in range(MAX_PAGES):
+        for page in range(self._most_pages(slot)):
             if not self._status.begin_query(
                 slot.id, query_limit=query_limit, grab_limit=slot.daily_grab_limit
             ):

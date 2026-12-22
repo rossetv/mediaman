@@ -102,11 +102,11 @@ def test_a_cutoff_override_moves_a_movie_on_or_off_the_cutoff_unmet_list(conn):
 def test_a_new_episode_is_searched_at_its_steps_after_airing_then_with_backoff():
     aired = NOW
     seen, last, searches = [], None, 0
-    for _ in range(12):
+    for _ in range(15):
         due = next_search_at(aired, last_aired=aired, last_searched_at=last, searches=searches)
         seen.append((due - aired) / timedelta(hours=1))
         last, searches = due, searches + 1
-    assert seen == [0.25, 0.5, 1, 2, 4, 6, 9, 12, 18, 24, 48, 72]
+    assert seen == [0.25, 0.5, 1, 2, 4, 6, 9, 12, 18, 24, 27, 30, 36, 60, 84]
 
 
 @pytest.mark.parametrize(("searches", "wait"), [(1, 15), (2, 30), (3, 60), (20, 24 * 60)])
@@ -190,7 +190,7 @@ def test_a_cutoff_unmet_unit_is_swept_again_only_a_week_after_its_last_search(co
     assert planner.due_searches(conn, NOW + timedelta(days=7)) == [DueSearch(unit, "cutoff")]
 
 
-def test_an_episode_with_only_an_air_date_counts_as_airing_when_that_day_ends(conn):
+def test_an_episode_with_only_an_air_date_is_searched_from_the_start_of_that_day(conn):
     sid = store.add_series(conn, tmdb_id=810, title="Example Dated Show", now=_iso(NOW))
     store.refresh_episodes(
         conn,
@@ -199,10 +199,10 @@ def test_an_episode_with_only_an_air_date_counts_as_airing_when_that_day_ends(co
           "air_date_utc": NOW.date().isoformat()}],
         _iso(NOW),
     )  # fmt: skip
-    unit, day_end = Unit("tv", sid, 1), datetime(2026, 3, 2, tzinfo=UTC)
-    assert planner.wanted_lists(conn, NOW).missing == ()
-    assert planner.wanted_lists(conn, day_end).missing[0].last_aired == day_end
-    assert planner.due_searches(conn, day_end + 15 * MINUTE) == [DueSearch(unit, "new_episode")]
+    unit, start = Unit("tv", sid, 1), datetime(2026, 3, 1, tzinfo=UTC)
+    assert planner.wanted_lists(conn, start - MINUTE).missing == ()
+    assert planner.wanted_lists(conn, start).missing[0].last_aired == start
+    assert planner.due_searches(conn, start + 15 * MINUTE) == [DueSearch(unit, "new_episode")]
 
 
 def test_a_tick_deletes_old_finished_searches_and_keeps_the_rest(conn):

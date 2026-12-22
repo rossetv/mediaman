@@ -8,7 +8,8 @@ aired within the last day ranks as a new episode's, any other as the backlog's.
 
 When a missing unit is searched:
 
-- a new episode at 15 and 30 minutes and 1, 2, 4, 6, 9, 12, 18 and 24 hours after it airs;
+- a new episode at 15 and 30 minutes and 1, 2, 4, 6, 9, 12, 18, 24, 27, 30 and 36 hours after
+  it airs, which for an air date with no time is from the start of that day in UTC;
 - otherwise after each search that found nothing, waiting twice as long each time, from 15
   minutes up to a day (a movie with no release date is searched this way from when it is
   wanted);
@@ -34,7 +35,10 @@ from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.library import wanted
 from mediaman.shared.time import parse_iso_utc
 
-NEW_EPISODE_STEPS = tuple(timedelta(hours=h) for h in (0.25, 0.5, 1, 2, 4, 6, 9, 12, 18, 24))
+# Past the first day too: an evening show airs after its date has ended in UTC.
+NEW_EPISODE_STEPS = tuple(
+    timedelta(hours=h) for h in (0.25, 0.5, 1, 2, 4, 6, 9, 12, 18, 24, 27, 30, 36)
+)
 #: How long after airing a search for an episode ranks as a new episode's, not the backlog's.
 NEW_EPISODE_FOR = timedelta(days=1)
 BACKOFF_FIRST = timedelta(minutes=15)
@@ -83,8 +87,8 @@ def _active_slots(conn: sqlite3.Connection) -> tuple[set[int], set[int]]:
 
 
 def aired_at(value: str | None) -> datetime | None:
-    """When an episode airs. A bare date gives no hour, so it counts from the end of that day
-    in UTC: searching earlier would spend the new-episode steps before it can be posted."""
+    """When an episode has aired, as the pages count it. A bare date gives no hour, so it
+    counts from the end of that day in UTC."""
     if value and len(value.strip()) == len("YYYY-MM-DD"):
         try:
             day = date.fromisoformat(value.strip())
@@ -95,11 +99,11 @@ def aired_at(value: str | None) -> datetime | None:
 
 
 def may_air_at(value: str | None) -> datetime | None:
-    """The earliest an episode can have aired, from when a release of it is taken. A bare date
-    is the date in some place, and it begins first 14 hours ahead of UTC."""
+    """From when an episode is searched for and a release of it taken: its air time, or the
+    start of a bare date in UTC, as it may be posted at any hour of that day."""
     at = aired_at(value)
     if at is not None and value and len(value.strip()) == len("YYYY-MM-DD"):
-        at -= timedelta(days=1, hours=14)
+        at -= timedelta(days=1)
     return at
 
 
@@ -120,7 +124,7 @@ def wanted_lists(conn: sqlite3.Connection, now: datetime) -> WantedLists:
         if row["file_id"] is not None:
             cutoff.setdefault(unit, []).append(row["id"])
             continue
-        air = aired_at(row["air_date_utc"])
+        air = may_air_at(row["air_date_utc"])
         if air is None or air > now:
             continue
         missing.setdefault(unit, []).append(row["id"])

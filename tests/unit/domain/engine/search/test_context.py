@@ -189,7 +189,7 @@ def test_an_episode_has_aired_from_its_air_time_not_the_end_of_its_day(conn):
     aired = aired_ids(conn, Unit("tv", sid, 1), NOW)
 
     assert ep[1, 2] in aired and ep[1, 1] not in aired
-    assert ep[2, 1] in aired  # a bare date counts from when it begins anywhere
+    assert ep[2, 1] in aired  # a bare date counts from the start of its day
 
 
 def test_an_unlisted_episode_nobody_has_or_wants_holds_no_season_pack_back(conn):
@@ -226,11 +226,9 @@ def test_an_unlisted_episode_with_no_air_date_does_not_count_a_season_as_unaired
 
 
 @pytest.mark.parametrize(
-    ("day", "has_aired"),
-    [("2026-03-02", True), ("2026-03-03", False)],
-    ids=["begun-somewhere", "nowhere-yet"],
+    ("day", "has_aired"), [("2026-03-01", True), ("2026-03-02", False)], ids=["today", "tomorrow"]
 )
-def test_a_bare_air_date_has_aired_once_that_day_has_begun_somewhere(conn, day, has_aired):
+def test_a_bare_air_date_has_aired_once_that_day_has_begun_in_utc(conn, day, has_aired):
     sid, ep = _show(conn, profile_id=_profile(conn))
     conn.execute("UPDATE engine_episodes SET air_date_utc = ? WHERE id = ?", (day, ep[1, 3]))
     conn.commit()
