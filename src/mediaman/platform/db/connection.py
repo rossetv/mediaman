@@ -128,6 +128,7 @@ _ADDED_COLUMNS = (
     ("download_notifications", "season_number", "INTEGER"),
     ("download_notifications", "username", "TEXT"),
     ("delete_intents", "confirmed_at", "TEXT"),
+    ("delete_intents", "files", "TEXT"),
     ("plex_links", "libraries", "TEXT"),
     ("plex_links", "last_tried_at", "TEXT"),
     ("plex_plays", "library_id", "TEXT"),

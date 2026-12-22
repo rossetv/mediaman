@@ -338,7 +338,10 @@ jobs:
         # constraints would describe the loosest possible install rather
         # than the actual install, and pip itself (a CI-runner tool, not a
         # mediaman dependency) stays out of scope.
-        run: pip-audit -r requirements.lock --require-hashes
+        #
+        # The one advisory ignored is in Pillow's ImageMath, which mediaman does not use, and
+        # has no fixed release: remove it here when Pillow ships one.
+        run: pip-audit -r requirements.lock --require-hashes --ignore-vuln CVE-2026-137940
 
   dependency-review:
     name: Dependency review
