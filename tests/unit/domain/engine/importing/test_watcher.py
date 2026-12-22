@@ -346,6 +346,7 @@ def test_the_first_round_removes_the_failed_downloads_an_earlier_process_left_an
     _ended_grab(conn, "trk-retried", 12, "queued", "failed")
     _ended_grab(conn, "trk-held", 13, "downloading", "held", error="disk full", our_fault=True)
     _ended_grab(conn, "trk-imported", 14, "completed", "importing", "imported")
+    client.disk = (10**12, 0)  # still full
     failed = _left_in_intermediate("trk-failed", "1")
     client.finished = [
         failed,
@@ -650,6 +651,7 @@ def test_a_warning_from_our_own_disk_holds_the_grab_without_blaming_the_release(
     client.finished = [
         _job(status=JobStatus.WARNING, in_history=True, message="disk full", our_fault=True)
     ]
+    client.disk = (10**12, 0)
     make().poll()
     row = state.get_grab(conn, gid)
     assert row["state"] == "held" and row["our_fault"] == 1 and imports.calls == []
@@ -1767,87 +1769,106 @@ def test_a_disk_that_hangs_holds_up_no_round(conn, lib, client, imports, make, m
         answers.set()
 
 
-@pytest.mark.parametrize("said", ["disk full", "move FAILURE"])
-def test_a_download_the_client_had_no_room_to_finish_is_finished_there_once_there_is(
-    conn, lib, client, make, monkeypatch, said
-):
-    root, _ = lib
-    free = [5]
-    monkeypatch.setattr(
-        watcher.os, "statvfs", lambda _p: SimpleNamespace(f_bavail=free[0], f_frsize=1)
-    )
-    gid = _grab(conn)
-    _at(conn, gid, "downloading")
-    folder = store.add_root_folder(conn, "movie", str(root), NOW)
-    conn.execute("UPDATE engine_movies SET root_folder_id = ?, path = 'film'", (folder,))
-    conn.execute("UPDATE engine_grabs SET size_bytes = 100")
-    conn.commit()
-    client.finished = [replace(_done(), status=JobStatus.WARNING, message=said)]
-    w = make()
-    for _ in range(3):
-        w.poll()
-        w.clock[0] += watcher.HISTORY_SECONDS
-    assert _state(conn, gid) == "held" and client.finished_again == []
-    assert plain_reason(state.get_grab(conn, gid)["last_error"]) == NO_ROOM
+class _Finishing:
+    """A film the client could not finish, saying *said*, by the size of 100 it was listed at;
+    the free space of its category's folder, of the library and of the client's own disk."""
 
-    free[0] = watcher.ROOM_MARGIN + 100
-    w.poll()
-    assert [j.tracking_id for j in client.finished_again] == [client.finished[0].tracking_id]
-    assert _state(conn, gid) == "downloading"
-    # It fails again: not tried once more with no more free than before.
-    for _ in range(3):
-        w.clock[0] += watcher.HISTORY_SECONDS
-        w.poll()
-    assert _state(conn, gid) == "held" and len(client.finished_again) == 1
+    def __init__(self, conn, lib, client, make, monkeypatch, status, said) -> None:
+        self.conn, self.client = conn, client
+        library, other = lib[0], lib[0].parent / "other" / "mm-tv"
+        other.mkdir(parents=True)
+        client.dest = str(other)
+        self.free = {"folder": 10**12, "library": 10**12}
 
+        def statvfs(path):
+            free = self.free["folder" if str(path).startswith(str(other)) else "library"]
+            return SimpleNamespace(f_bavail=free, f_frsize=1)
 
-def test_a_download_is_finished_again_only_once_the_clients_own_disk_has_room_too(
-    conn, lib, client, make, monkeypatch
-):
-    monkeypatch.setattr(
-        watcher.os, "statvfs", lambda _p: SimpleNamespace(f_bavail=10**12, f_frsize=1)
-    )
-    gid = _grab(conn)
-    _at(conn, gid, "downloading")
-    folder = store.add_root_folder(conn, "movie", str(lib[0]), NOW)
-    conn.execute("UPDATE engine_movies SET root_folder_id = ?, path = 'film'", (folder,))
-    conn.execute("UPDATE engine_grabs SET size_bytes = 100")
-    conn.commit()
-    client.finished = [replace(_done(), status=JobStatus.WARNING, message="disk full")]
-    client.disk = (10**13, 5)
-    w = make()
+        monkeypatch.setattr(watcher.os, "statvfs", statvfs)
+        self.gid = _grab(conn)
+        _at(conn, self.gid, "downloading")
+        root = store.add_root_folder(conn, "movie", str(library), NOW)
+        conn.execute("UPDATE engine_movies SET root_folder_id = ?, path = 'film'", (root,))
+        conn.execute("UPDATE engine_grabs SET size_bytes = 90")
+        conn.commit()
+        client.finished = [replace(_done(), status=status, message=said)]
+        self.watcher = make()
 
-    def rounds(count):
+    def rounds(self, count: int) -> int:
+        """How often the client has been told to finish it again, *count* rounds on."""
         for _ in range(count):
-            w.poll()
-            w.clock[0] += watcher.HISTORY_SECONDS
-        return len(client.finished_again)
+            self.watcher.poll()
+            self.watcher.clock[0] += watcher.HISTORY_SECONDS
+        return len(self.client.finished_again)
 
-    assert rounds(100) == 0
-    client.disk = (10**13, watcher.ROOM_MARGIN + 100)
-    assert rounds(4) == 1
-    # It fails again for a reason of its own: tried now and then, not at every round.
-    in_an_hour = int(3600 / watcher.HISTORY_SECONDS)
-    assert rounds(in_an_hour * 3) == 4
+    @property
+    def held_for(self) -> str:
+        grab = state.get_grab(self.conn, self.gid)
+        return plain_reason(grab["last_error"] or "") if grab["state"] == "held" else ""
 
 
-def test_a_download_the_client_cannot_move_though_there_is_room_stays_with_the_person(
-    conn, lib, client, make, monkeypatch
+ENOUGH = watcher.ROOM_MARGIN + 100
+
+
+@pytest.fixture
+def finishing(conn, lib, client, make, monkeypatch):
+    return lambda status, said: _Finishing(conn, lib, client, make, monkeypatch, status, said)
+
+
+@pytest.mark.parametrize("full", ["folder", "its own"])
+@pytest.mark.parametrize(
+    ("status", "said"),
+    [
+        (JobStatus.WARNING, "disk full"),
+        (JobStatus.WARNING, "move FAILURE"),
+        # What NZBGet says of a 7z it had no room to unpack.
+        (JobStatus.FAILED, "unpack FAILURE"),
+    ],
+)
+def test_a_download_the_client_had_no_room_to_finish_is_finished_there_once_there_is(
+    conn, client, finishing, status, said, full
 ):
-    monkeypatch.setattr(
-        watcher.os, "statvfs", lambda _p: SimpleNamespace(f_bavail=10**12, f_frsize=1)
-    )
-    gid = _grab(conn)
-    _at(conn, gid, "downloading")
-    folder = store.add_root_folder(conn, "movie", str(lib[0]), NOW)
-    conn.execute("UPDATE engine_movies SET root_folder_id = ?, path = 'film'", (folder,))
-    conn.commit()
-    client.finished = [replace(_done(), status=JobStatus.WARNING, message="move FAILURE")]
+    film = finishing(status, said)
 
-    make().poll()
+    def leave(free: int) -> None:
+        film.free["folder"] = free if full == "folder" else 10**12
+        client.disk = (10**13, free if full == "its own" else 10**12)
 
-    assert state.get_grab(conn, gid)["last_error"] == "move FAILURE"
-    assert client.finished_again == []
+    # The client cuts what it moves to a full disk short, so nearly enough is not enough.
+    leave(ENOUGH - 1)
+    assert film.rounds(100) == 0
+    assert film.held_for == NO_ROOM
+    assert conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0] == 0
+
+    leave(ENOUGH)
+    assert film.rounds(1) == 1
+    assert _state(conn, film.gid) == "downloading"
+    in_an_hour = int(3600 / watcher.HISTORY_SECONDS)
+    film.rounds(in_an_hour // 2)
+    assert len(client.finished_again) == 1, "it fails again for a reason of its own"
+
+
+def test_a_download_is_not_finished_again_where_its_folder_cannot_be_seen(client, finishing):
+    film = finishing(JobStatus.WARNING, "disk full")
+    client.dest = "/not/seen/mm-tv"
+
+    assert film.rounds(5) == 0
+    assert film.held_for == NO_ROOM
+
+
+@pytest.mark.parametrize(
+    ("status", "said", "after"),
+    [(JobStatus.WARNING, "move FAILURE", "held"), (JobStatus.FAILED, "unpack FAILURE", "failed")],
+)
+def test_a_download_that_failed_though_there_was_room_is_judged_as_the_client_says(
+    conn, client, finishing, status, said, after
+):
+    film = finishing(status, said)
+    client.disk = (10**13, 10**12)
+
+    assert film.rounds(3) == 0
+    grab = state.get_grab(conn, film.gid)
+    assert (grab["state"], grab["last_error"]) == (after, said)
 
 
 def test_a_download_held_for_anything_else_as_well_stays_with_the_person(

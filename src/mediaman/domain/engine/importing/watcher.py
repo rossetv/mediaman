@@ -82,6 +82,7 @@ from mediaman.domain.engine.clients.base import (
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.failures import (
+    CUT_SHORT,
     NO_VIDEO,
     NOT_A_VIDEO,
     NOTHING_TO_IMPORT,
@@ -158,10 +159,15 @@ _BUSY = frozenset({"sending", "queued", "downloading", "completed"})
 _OPEN_STEPS = tuple(state.IMPORT_STEPS[:-1])
 _PAST_TRANSFER = frozenset(state.IMPORT_STEPS[state.IMPORT_STEPS.index("recorded") :])
 _NO_ROOM = f"{Failure.NO_ROOM}:%"
-# What the client says of a download it had no room to unpack, or may have had none to move.
-_UNPACK_FULL, _NOT_MOVED = "disk full", "move FAILURE"
+# Why a grab failed whose folder holds nothing of worth.
+_NO_WHOLE_VIDEO = (NO_VIDEO, NOT_A_VIDEO, CUT_SHORT)
+# What the client says of a download it had no room to unpack, and of one it may have had none
+# to move or, a 7z, to unpack: of those only the free space tells.
+_UNPACK_FULL = "disk full"
+_MAY_BE_FULL = frozenset({_UNPACK_FULL, "move FAILURE", "unpack FAILURE"})
 # So that a disk that hangs never holds the rounds up, and keeps one thread for each grab on it.
 _room_reads: DiskReads[tuple[int, int] | None] = DiskReads(16, keeps=False)
+_free_reads: DiskReads[int] = DiskReads(16, keeps=False)
 
 HandOver = Callable[[DownloadJob, str], "Future[ImportResult]"]
 
@@ -240,8 +246,8 @@ class Watcher:
         self._run_tidy(conn)
         marks = ", ".join("?" for _ in _WATCHED)
         grabs = conn.execute(
-            "SELECT id, tracking_id, state, state_since, kind, release_title FROM engine_grabs"
-            f" WHERE state IN ({marks}) OR (state = 'held' AND last_error = ?) ORDER BY id",
+            "SELECT id, tracking_id, state, state_since, kind, release_title, size_bytes"
+            f" FROM engine_grabs WHERE state IN ({marks}) OR (state = 'held' AND last_error = ?) ORDER BY id",
             (*_WATCHED, MISSING),
         ).fetchall()
         stray = self._stray(conn)
@@ -647,6 +653,8 @@ class Watcher:
         return after
 
     def _finished(self, conn: sqlite3.Connection, grab: sqlite3.Row, job: DownloadJob) -> str:
+        if job.status in (JobStatus.FAILED, JobStatus.WARNING) and self._lacked_room(grab, job):
+            return self._hold(conn, grab, f"{Failure.NO_ROOM}: NZBGet says {job.message}")
         if job.status is JobStatus.FAILED:
             reason = job.message or "the download failed"
             failed = failures.release_failed(
@@ -656,10 +664,7 @@ class Watcher:
                 self._remove(job, "a failed download")
             return self._state_of(conn, grab)
         if job.status is JobStatus.WARNING:
-            reason = job.message or "the download finished with a warning"
-            if _lacked_room(conn, grab["id"], job.message):
-                reason = f"{Failure.NO_ROOM}: NZBGet says {job.message}"
-            return self._hold(conn, grab, reason)
+            return self._hold(conn, grab, job.message or "the download finished with a warning")
         if job.status is JobStatus.DELETED:
             if failures.job_deleted(conn, grab["id"], now=_iso(self._clock())):
                 return "cancelled"
@@ -754,8 +759,8 @@ class Watcher:
         unfinished: list[sqlite3.Row] = []
         due: list[tuple[sqlite3.Row, list[sqlite3.Row], int, bool]] = []
         for grab in conn.execute(
-            "SELECT id, tracking_id, state, kind, release_title, last_error FROM engine_grabs"
-            " WHERE state = 'held' AND our_fault = 1"
+            "SELECT id, tracking_id, state, kind, release_title, size_bytes, last_error"
+            " FROM engine_grabs WHERE state = 'held' AND our_fault = 1"
             # The bare word of the client is how an earlier version held one.
             " AND (last_error LIKE ? OR last_error LIKE ? OR last_error = ?)",
             (_NO_ROOM, f"{NOT_FINISHED}%", _UNPACK_FULL),
@@ -828,23 +833,19 @@ class Watcher:
         grab: sqlite3.Row,
         job: DownloadJob | None,
     ) -> None:
-        """Have the client finish the *job* it had no room to, once the library's disk and its own
-        have it: it does not say which was full."""
+        """Have the client finish the *job* it had no room to, once there is room."""
         if job is None:
             self._say(conn, grab, MISSING)
             return
-        if job.status is JobStatus.FAILED:
-            return
-        if job.status is JobStatus.WARNING:
+        if job.status in (JobStatus.WARNING, JobStatus.FAILED):
             now = self._clock()
             if now - self._finished_again.get(grab["id"], -math.inf) < FINISH_AGAIN_SECONDS:
                 return
-            room = _room_to_finish(conn, grab["id"])
-            if room is None or room[0] < room[1]:
+            if not set(job.message.split("; ")) <= _MAY_BE_FULL:
                 return
             try:
-                own = client.inter_disk()
-                if own is not None and own[1] < room[1]:
+                # Asked just before: what is moved to a full disk is cut short, and lost.
+                if not self._room_to_finish(client, grab, job):
                     return
                 client.finish_again(job)
             except DownloadClientError as exc:
@@ -853,6 +854,49 @@ class Watcher:
             self._finished_again[grab["id"]] = now
         # The client is at it again, or done: the grab follows it there.
         self._move(conn, grab, "downloading")
+
+    def _lacked_room(self, grab: sqlite3.Row, job: DownloadJob) -> bool:
+        """Whether what the client says of the *job* it did not finish comes of a full disk."""
+        said, client = set(job.message.split("; ")), self._client_for()
+        if not said <= _MAY_BE_FULL or _UNPACK_FULL in said or client is None:
+            return said <= _MAY_BE_FULL and _UNPACK_FULL in said
+        try:
+            return self._room_to_finish(client, grab, job) is False
+        except DownloadClientError as exc:
+            logger.warning("download client not read: %s", exc)
+            return False
+
+    def _room_to_finish(
+        self, client: DownloadClient, grab: sqlite3.Row, job: DownloadJob
+    ) -> bool | None:
+        """Whether the folder the client finishes *job* in has room for all of it, and the disk it
+        downloads to, by its own word, as much; None when the folder cannot be read. Raises
+        DownloadClientError."""
+        needed = max(job.total_bytes, grab["size_bytes"] or 0) + ROOM_MARGIN
+        try:
+            dest = next(
+                Path(self._mapper.map(c.dest_dir))
+                for c in client.categories()
+                if c.name == job.category
+            )
+        except (StopIteration, ValueError):
+            return None
+
+        def read(_: str) -> int:
+            folder = dest
+            if cleanup.INCOMING in dest.parts and not dest.is_dir():
+                # Made as the first download is finished there.
+                folder = Path(*dest.parts[: dest.parts.index(cleanup.INCOMING)])
+            if not folder.is_dir():
+                raise FileNotFoundError(folder)
+            room = os.statvfs(folder)
+            return room.f_bavail * room.f_frsize
+
+        free = _free_reads.read(str(grab["id"]), read)
+        if free is None:
+            return None
+        own = client.inter_disk()
+        return free >= needed and (own is None or own[1] >= needed)
 
     def _say(self, conn: sqlite3.Connection, grab: sqlite3.Row, reason: str) -> None:
         """Give a held grab another *reason*, which it takes only by way of an import."""
@@ -1443,7 +1487,7 @@ def _failed_jobs(conn: sqlite3.Connection, history: Mapping[str, DownloadJob]) -
         history[tracking]
         for tracking, error in rows
         if tracking in history
-        and (history[tracking].status is JobStatus.FAILED or error in (NO_VIDEO, NOT_A_VIDEO))
+        and (history[tracking].status is JobStatus.FAILED or error in _NO_WHOLE_VIDEO)
     ]
 
 
@@ -1460,38 +1504,6 @@ def _held_to_retry(
     ).fetchall()
     jobs = [history[t] for (t,) in rows if t in history]
     return [job for job in jobs if job.status is JobStatus.COMPLETED]
-
-
-def _lacked_room(conn: sqlite3.Connection, grab_id: int, message: str) -> bool:
-    """Whether what the client says of a download, *message*, comes of a full disk: it says so of
-    one it could not unpack, and of one it could not move only the disk's free space tells."""
-    said = set(message.split("; "))
-    if not said or not said <= {_UNPACK_FULL, _NOT_MOVED}:
-        return False
-    room = _room_to_finish(conn, grab_id)
-    return _UNPACK_FULL in said or (room is not None and room[0] < room[1])
-
-
-def _room_to_finish(conn: sqlite3.Connection, grab_id: int) -> tuple[int, int] | None:
-    """The free bytes of the library folder a grab goes to, and the bytes the client needs to
-    finish it there; None when that cannot be told."""
-    row = conn.execute(
-        "SELECT r.path, g.size_bytes FROM engine_grabs g"
-        " LEFT JOIN engine_movies m ON g.kind = 'movie' AND m.id = g.title_id"
-        " LEFT JOIN engine_series t ON g.kind = 'tv' AND t.id = g.title_id"
-        " JOIN engine_root_folders r ON r.id = COALESCE(m.root_folder_id, t.root_folder_id)"
-        " WHERE g.id = ?",
-        (grab_id,),
-    ).fetchone()
-    if row is None:
-        return None
-    needed = (row["size_bytes"] or 0) + ROOM_MARGIN
-
-    def read(_: str) -> tuple[int, int]:
-        room = os.statvfs(row["path"])
-        return room.f_bavail * room.f_frsize, needed
-
-    return _room_reads.read(str(grab_id), read)
 
 
 def _waiting_for_room(conn: sqlite3.Connection, grab_id: int) -> list[sqlite3.Row] | None:
