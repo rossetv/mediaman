@@ -8,7 +8,7 @@ from mediaman.domain.engine import state
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.migrate import id_map
 from mediaman.domain.engine.migrate import rekey as rekey_module
-from mediaman.domain.engine.migrate.rekey import RekeyRefused, problems, rekey
+from mediaman.domain.engine.migrate.rekey import RekeyRefused, problems, rekey, undo_rekey
 
 NOW = "2026-02-01T12:00:00+00:00"
 
@@ -219,3 +219,82 @@ def test_the_grabs_of_an_evicted_season_are_handed_back(conn, ids):
     _unmonitor(conn, 1, "season", sonarr_id=70, season=1)
 
     assert rekey(conn, now=NOW).grabs == [grab]
+
+
+def _rows(conn):
+    copies = conn.execute("SELECT id, arr_id, episode_id FROM language_copies ORDER BY id")
+    swaps = conn.execute(
+        "SELECT rating_key, arr_id, episode_id, episode_ids, old_file_id FROM title_swaps"
+        " ORDER BY rating_key"
+    )
+    return [tuple(r) for r in copies] + [tuple(r) for r in swaps]
+
+
+def _rekeyed(conn):
+    return conn.execute("SELECT 1 FROM engine_meta WHERE key = 'arr_rekeyed_at'").fetchone()
+
+
+def test_undoing_the_rekey_gives_back_the_arr_ids_and_lets_it_run_again(conn, ids, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+    films, *_ = ids
+    _copy(conn, "radarr", films[0])
+    _copy(conn, "radarr", films[1])
+    _copy(conn, "sonarr", 99, episode_id=701)
+    _swap(conn, "rk-1", "sonarr", 70, episode_id=701, episode_ids="701,702", old_file_id=7001)
+    _swap(conn, "rk-2", "sonarr", 70, old_file_id=8001)
+    arr_keyed = _rows(conn)
+    rekey(conn, now=NOW)
+    engine_keyed = _rows(conn)
+
+    done = undo_rekey(conn)
+
+    assert _rows(conn) == arr_keyed
+    assert done.unmatched == [] and _rekeyed(conn) is None
+    rekey(conn, now=NOW)
+    assert _rows(conn) == engine_keyed
+
+
+def test_a_row_the_engine_keyed_itself_is_kept_naming_no_arr_title(conn, ids, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
+    rekey(conn, now=NOW)
+    added = store.add_movie(conn, tmdb_id=13, title="Film 13", now=NOW)
+    _copy(conn, "radarr", added)
+
+    done = undo_rekey(conn)
+
+    assert conn.execute("SELECT arr_id FROM language_copies").fetchone()[0] == -added
+    assert done.unmatched == [f"language_copies 1 arr_id={added}"]
+
+
+@pytest.mark.parametrize(
+    ("mode", "setup"),
+    [
+        ("on", lambda c: None),
+        ("shadow", lambda c: _swap(c, "rk-9", "radarr", 1, step="downloading")),
+        ("shadow", lambda c: _copy(c, "radarr", 1, state="asked")),
+    ],
+    ids=["engine-on", "swap-under-way", "copy-asked"],
+)
+def test_undoing_is_refused_while_the_engine_or_a_swap_still_uses_the_rows(
+    conn, ids, monkeypatch, mode, setup
+):
+    films, *_ = ids
+    _copy(conn, "radarr", films[0])
+    rekey(conn, now=NOW)
+    setup(conn)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
+    before = _rows(conn)
+
+    with pytest.raises(RekeyRefused):
+        undo_rekey(conn)
+
+    assert _rows(conn) == before and _rekeyed(conn) is not None
+
+
+def test_undoing_before_any_rekey_changes_nothing(conn, ids, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+    films, *_ = ids
+    _copy(conn, "radarr", films[0])
+
+    assert undo_rekey(conn).not_rekeyed
+    assert conn.execute("SELECT arr_id FROM language_copies").fetchone()[0] == films[0]

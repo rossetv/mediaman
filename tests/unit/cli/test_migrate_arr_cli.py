@@ -660,3 +660,122 @@ def test_a_dry_run_is_refused_when_the_volume_has_no_room_for_the_copy(
 
     assert "not enough free space" in capsys.readouterr().err
     assert [p.name for p in data_dir.iterdir() if p.name.startswith(".migrate-dry-run-")] == []
+
+
+def _engine_roots(data_dir) -> list[str]:
+    conn = sqlite3.connect(str(data_dir / "mediaman.db"))
+    try:
+        return sorted(r[0] for r in conn.execute("SELECT path FROM engine_root_folders"))
+    finally:
+        conn.close()
+
+
+def _audit_actions(data_dir) -> list[str]:
+    conn = sqlite3.connect(str(data_dir / "mediaman.db"))
+    try:
+        return [r[0] for r in conn.execute("SELECT action FROM audit_log")]
+    finally:
+        conn.close()
+
+
+def _adopted_library(data_dir, monkeypatch, tmp_path) -> dict:
+    """The invented library adopted, its folders then also mounted under media/."""
+    for name in ("tv", "movies", "media/tv", "media/movies"):
+        (tmp_path / name).mkdir(parents=True)
+    data = _arr_library(tmp_path)
+    _real_run(monkeypatch, data_dir, data, "--apply")
+    migrate_arr.migrate_arr_cli()
+    return data
+
+
+def test_a_refresh_with_a_root_map_renames_the_roots_and_brings_in_what_sonarr_added(
+    data_dir, monkeypatch, tmp_path, capsys
+):
+    data = _adopted_library(data_dir, monkeypatch, tmp_path)
+    data["sonarr_episodes"][11].append(
+        {"id": 102, "seasonNumber": 1, "episodeNumber": 2, "monitored": True}
+    )
+    media = tmp_path / "media"
+    _real_run(
+        monkeypatch, data_dir, data, "--refresh", "--apply",
+        "--root-map", f"{tmp_path / 'tv'}={media / 'tv'}",
+        "--root-map", f"{tmp_path / 'movies'}={media / 'movies'}",
+    )  # fmt: skip
+
+    migrate_arr.migrate_arr_cli()
+
+    assert _engine_roots(data_dir) == [str(media / "movies"), str(media / "tv")]
+    assert _counts(data_dir, "engine_series", "engine_episodes", "engine_movies") == {
+        "engine_series": 1,
+        "engine_episodes": 2,
+        "engine_movies": 1,
+    }
+    assert f"Root folder {tmp_path / 'tv'} is now {media / 'tv'}." in capsys.readouterr().out
+
+
+def test_a_refresh_is_refused_once_the_engine_was_switched_on(
+    data_dir, monkeypatch, tmp_path, capsys
+):
+    data = _adopted_library(data_dir, monkeypatch, tmp_path)
+    conn = sqlite3.connect(str(data_dir / "mediaman.db"))
+    conn.execute("INSERT INTO engine_meta (key, value) VALUES ('switched_on_at', 'x')")
+    conn.commit()
+    conn.close()
+    data["sonarr_episodes"][11].append({"id": 102, "seasonNumber": 1, "episodeNumber": 2})
+    media = tmp_path / "media"
+    _real_run(monkeypatch, data_dir, data, "--refresh", "--apply",
+              "--root-map", f"{tmp_path / 'tv'}={media / 'tv'}")  # fmt: skip
+
+    with pytest.raises(SystemExit):
+        migrate_arr.migrate_arr_cli()
+
+    assert _counts(data_dir, "engine_episodes") == {"engine_episodes": 1}
+    assert str(media / "tv") not in _engine_roots(data_dir)
+    assert "switched on" in capsys.readouterr().err
+
+
+def test_a_root_map_alone_renames_the_adopted_roots_only_with_apply(
+    data_dir, monkeypatch, tmp_path, capsys
+):
+    _adopted_library(data_dir, monkeypatch, tmp_path)
+    before = _engine_roots(data_dir)
+    pair = f"{tmp_path / 'tv'}={tmp_path / 'media' / 'tv'}"
+    _env(monkeypatch, data_dir, "--root-map", pair)
+    migrate_arr.migrate_arr_cli()
+    assert _engine_roots(data_dir) == before
+
+    _env(monkeypatch, data_dir, "--root-map", pair, "--apply")
+    migrate_arr.migrate_arr_cli()
+
+    assert _engine_roots(data_dir) == [str(tmp_path / "media" / "tv"), str(tmp_path / "movies")]
+    assert "sec:migrate.roots_mapped" in _audit_actions(data_dir)
+
+
+def test_undo_rekey_turns_the_rows_back_to_arr_ids(data_dir, monkeypatch, capsys):
+    conn = init_db(str(data_dir / "mediaman.db"))
+    film = store.add_movie(conn, tmdb_id=60001, title="Example Film", now="2026-01-01T00:00:00Z")
+    conn.execute(
+        "INSERT INTO arr_id_map (service, arr_kind, arr_id, engine_id) VALUES ('radarr', 'movie', 21, ?)",
+        (film,),
+    )
+    conn.execute(
+        "INSERT INTO admin_users (username, password_hash, created_at) VALUES ('admin', 'x', 'x')"
+    )
+    conn.execute(
+        "INSERT INTO language_copies (username, rating_key, scope, language, service, arr_id,"
+        " release_languages, quality, asked_at, state)"
+        " VALUES ('admin', 'rk', 'movie', 'fr', 'radarr', ?, '[]', 'WEBDL-1080p', 'x', 'ready')",
+        (film,),
+    )
+    conn.execute("INSERT INTO engine_meta (key, value) VALUES ('arr_rekeyed_at', 'x')")
+    conn.commit()
+    conn.close()
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+    _env(monkeypatch, data_dir, "--undo-rekey", "--apply")
+
+    migrate_arr.migrate_arr_cli()
+
+    conn = sqlite3.connect(str(data_dir / "mediaman.db"))
+    assert conn.execute("SELECT arr_id FROM language_copies").fetchone()[0] == 21
+    conn.close()
+    assert "sec:migrate.rekey_undone" in _audit_actions(data_dir)

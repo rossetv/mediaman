@@ -48,9 +48,10 @@ from mediaman.domain.engine.migrate.arr_read import (
 from mediaman.domain.engine.migrate.config import adopt_blocklist, adopt_config
 from mediaman.domain.engine.migrate.numbering_check import compare_numbering
 from mediaman.domain.engine.migrate.report import MigrationReport
+from mediaman.domain.engine.migrate.reroot import RootMap, apply_root_map
 from mediaman.platform.db import init_db, open_thread_connection, write_transaction
 from mediaman.platform.db.connection import SchemaTooOldError, check_schema_version
-from mediaman.platform.db.engine_schema import EngineSchemaChangedError
+from mediaman.platform.db.engine_schema import SWITCHED_ON_KEY, EngineSchemaChangedError
 from mediaman.shared.audit import security_event_or_raise
 from mediaman.shared.settings_reader import get_string_setting
 from mediaman.shared.time import now_iso
@@ -112,6 +113,17 @@ class MissingRootsError(MigrationError):
             f"These root folders are not folders mediaman can see: {', '.join(self.paths)}."
             " Mount them in mediaman's container at the same paths, then run it again."
             f" {_NOTHING_CHANGED}"
+        )
+
+
+class RefreshRefused(MigrationError):
+    """Titles already adopted are refreshed only before the engine is first switched on:
+    from then on the engine's library is its own, and the apps' copy of it is out of date."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The engine has been switched on, so its library is no longer refreshed from"
+            f" Sonarr and Radarr. {_NOTHING_CHANGED}"
         )
 
 
@@ -299,6 +311,8 @@ def run_adopters(
     pause: Callable[[float], None] = no_pause,
     progress: Progress = _no_progress,
     roots_fix: str = "--apply refuses to start until it is.",
+    root_map: RootMap | None = None,
+    refresh: bool = False,
 ) -> dict[str, dict[Any, int]]:
     """Run each adopter in order on ``conn``, committing as it goes: the configuration in
     one transaction, then the titles in batches, each with its blocklist entries, then the
@@ -310,15 +324,26 @@ def run_adopters(
     *roots_fix* ends the note on a root folder titles use that is not on disk; empty, no root
     folder gets a note, for a caller that lists the root folders itself.
 
+    *root_map* renames the apps' folders, and the engine's root folders already adopted, in
+    the configuration's transaction (``reroot``). With *refresh*, the titles already adopted
+    are made what the apps hold now, each whole, rather than skipped.
+
     Raises:
         MissingRootsError: *refuse_missing_roots* is set and a root folder titles would go
             in is missing; nothing was written.
+        RootMapRefused: *root_map* cannot be used; nothing was written.
+        RefreshRefused: *refresh* is set and the engine has been switched on; nothing was
+            written.
         ArrReadError: an app could not be read for a title's episodes or files.
     """
     now = now_iso()
     total = len(data.get("sonarr_series") or []) + len(data.get("radarr_movies") or [])
     try:
         conn.execute("BEGIN IMMEDIATE")
+        if refresh and engine_switched_on(conn):
+            raise RefreshRefused()
+        for old, new in apply_root_map(conn, root_map or [], data):
+            report.note(f"Root folder {old} is now {new}.")
         profiles = adopt_config(conn, data, report, now)
         missing = missing_root_folders(conn, data)
         used = [path for path, count in missing.items() if count]
@@ -364,7 +389,10 @@ def run_adopters(
             profiles=profiles,
             checkpoint=checkpoint,
             idle=idle,
+            refresh=refresh,
         )
+        if refresh:
+            _note_titles_gone(conn, data, report)
         blocklists.write_pending()
         conn.commit()
         progress(ADDING_TITLES, total, total)
@@ -388,6 +416,44 @@ def run_adopters(
                 f" look {them} up, so {were} skipped."
             )
     return profiles
+
+
+def engine_switched_on(conn: sqlite3.Connection) -> bool:
+    """Whether the engine has ever run switched on, downloading and importing for itself."""
+    return (
+        conn.execute("SELECT 1 FROM engine_meta WHERE key = ?", (SWITCHED_ON_KEY,)).fetchone()
+        is not None
+    )
+
+
+def _note_titles_gone(
+    conn: sqlite3.Connection, data: Mapping[str, Any], report: MigrationReport
+) -> None:
+    """Note the titles adopted earlier that an app read no longer lists: they are left as
+    they are, for a person to look at. An app with no titles read is taken as not read."""
+    for app, kind, key, table in (
+        ("sonarr", "series", "sonarr_series", "engine_series"),
+        ("radarr", "movie", "radarr_movies", "engine_movies"),
+    ):
+        listed = {t.get("id") for t in data.get(key) or []}
+        if not listed:
+            continue
+        gone = sum(
+            1
+            for (arr_id,) in conn.execute(
+                f"SELECT m.arr_id FROM arr_id_map m JOIN {table} t ON t.id = m.engine_id"
+                " WHERE m.service = ? AND m.arr_kind = ?",
+                (app, kind),
+            )
+            if arr_id not in listed
+        )
+        if gone:
+            name = "Sonarr" if app == "sonarr" else "Radarr"
+            titles = kind if gone == 1 else ("series" if kind == "series" else "movies")
+            report.note(
+                f"{gone} {titles} adopted earlier {'is' if gone == 1 else 'are'} no longer in"
+                f" {name}; left as {'it is' if gone == 1 else 'they are'}."
+            )
 
 
 def tmdb_client(conn: sqlite3.Connection, secret_key: str) -> TmdbMetadataClient | None:

@@ -623,3 +623,135 @@ def test_each_root_folder_not_on_disk_is_named_with_how_many_titles_go_in_it(con
         str(tmp_path / "empty"): 0,
         str(tmp_path / "movies"): 2,
     }
+
+
+def _episode_rows(conn):
+    series = _only_series(conn)
+    return {
+        (e["season_number"], e["episode_number"]): e
+        for e in store.list_episodes(conn, series["id"])
+    }
+
+
+def _sonarr_since():
+    """What Sonarr holds some weeks after the move: S01E01 upgraded to a file of its own,
+    S01E02 on another new file, a new S01E03 with its file, and the special wanted."""
+    episodes = _episodes()
+    episodes[0]["episodeFileId"] = 502
+    episodes[1]["episodeFileId"] = 503
+    episodes[2]["monitored"] = True
+    episodes.append(
+        {"id": 104, "seasonNumber": 1, "episodeNumber": 3, "title": "Return",
+         "monitored": True, "episodeFileId": 504}
+    )  # fmt: skip
+    files = [
+        _episode_file(id=502, relativePath="Season 01/Harbour Lights - S01E01.mkv"),
+        _episode_file(id=503, relativePath="Season 01/Harbour Lights - S01E02.mkv"),
+        _episode_file(id=504, relativePath="Season 01/Harbour Lights - S01E03.mkv"),
+    ]
+    return episodes, files
+
+
+def test_a_refresh_brings_in_new_episodes_and_files_and_drops_the_files_sonarr_replaced(
+    conn, roots
+):
+    _adopt(conn, _data(), FakeReport(), NOW)
+    before = _episode_rows(conn)
+    old_file = before[1, 1]["file_id"]
+    episodes, files = _sonarr_since()
+
+    report = FakeReport()
+    _adopt(conn, _data(episodes=episodes, files=files), report, NOW, refresh=True)
+
+    after = _episode_rows(conn)
+    assert len(after) == 4
+    assert {k: after[k]["id"] for k in before} == {k: v["id"] for k, v in before.items()}
+    assert store.get_episode_file(conn, old_file) is None
+    assert id_map.engine_id(conn, "sonarr", "episodefile", 501) is None
+    paths = {k: store.get_episode_file(conn, after[k]["file_id"])["relative_path"]
+             for k in ((1, 1), (1, 2), (1, 3))}  # fmt: skip
+    assert paths == {
+        (1, 1): "Season 01/Harbour Lights - S01E01.mkv",
+        (1, 2): "Season 01/Harbour Lights - S01E02.mkv",
+        (1, 3): "Season 01/Harbour Lights - S01E03.mkv",
+    }
+    assert after[0, 1]["monitored"] == 1
+    assert id_map.engine_id(conn, "sonarr", "episode", 104) == after[1, 3]["id"]
+    assert report.counts[("series refreshed", "adopted")] == 1
+    assert report.counts[("episodefile dropped", "adopted")] == 1
+
+
+def test_a_second_refresh_of_an_unchanged_title_changes_nothing(conn, roots):
+    episodes, files = _sonarr_since()
+    data = _data(episodes=episodes, files=files)
+    _adopt(conn, data, FakeReport(), NOW)
+    rows = conn.execute("SELECT * FROM engine_episodes ORDER BY id").fetchall()
+    file_rows = conn.execute("SELECT * FROM engine_episode_files ORDER BY id").fetchall()
+
+    report = FakeReport()
+    _adopt(conn, data, report, NOW, refresh=True)
+
+    assert [tuple(r) for r in conn.execute("SELECT * FROM engine_episodes ORDER BY id")] == [
+        tuple(r) for r in rows
+    ]
+    assert [tuple(r) for r in conn.execute("SELECT * FROM engine_episode_files ORDER BY id")] == [
+        tuple(r) for r in file_rows
+    ]
+    assert ("episode", "adopted") not in report.counts
+
+
+def test_an_episode_sonarr_no_longer_lists_is_no_longer_wanted(conn, roots):
+    _adopt(conn, _data(), FakeReport(), NOW)
+
+    _adopt(conn, _data(episodes=_episodes()[:1]), FakeReport(), NOW, refresh=True)
+
+    after = _episode_rows(conn)
+    assert (after[1, 2]["monitored"], after[1, 2]["file_id"]) == (0, None)
+    assert after[1, 1]["file_id"] is not None
+
+
+def test_a_refresh_sonarr_cannot_back_leaves_the_series_as_it_was(conn, roots):
+    _adopt(conn, _data(), FakeReport(), NOW)
+    before = [tuple(r) for r in conn.execute("SELECT * FROM engine_episodes ORDER BY id")]
+    episodes, _ = _sonarr_since()
+
+    report = FakeReport()
+    _adopt(conn, _data(episodes=episodes, files=[]), report, NOW, refresh=True)
+
+    assert [tuple(r) for r in conn.execute("SELECT * FROM engine_episodes ORDER BY id")] == before
+    assert any(line.startswith("series refreshed: Harbour Lights") for line in report.lines)
+
+
+def test_a_refresh_follows_a_movie_upgraded_unwanted_or_emptied_in_radarr(conn, roots):
+    _adopt(conn, _data(series=[], movies=[_movie()], movie_files=[_movie_file()]), FakeReport(),
+           NOW)  # fmt: skip
+    movie = conn.execute("SELECT * FROM engine_movies").fetchone()
+    upgraded = _movie_file(id=602, relativePath="Quiet Orchard (2018) Remux.mkv")
+
+    _adopt(conn, _data(series=[], movies=[_movie(monitored=False)], movie_files=[upgraded]),
+           FakeReport(), NOW, refresh=True)  # fmt: skip
+    now = conn.execute("SELECT * FROM engine_movies").fetchone()
+    files = conn.execute("SELECT id, relative_path FROM engine_movie_files").fetchall()
+
+    assert now["monitored"] == 0
+    assert [tuple(f) for f in files] == [(now["file_id"], "Quiet Orchard (2018) Remux.mkv")]
+    assert now["file_id"] != movie["file_id"]
+
+    _adopt(conn, _data(series=[], movies=[_movie()], movie_files=[]), FakeReport(), NOW,
+           refresh=True)  # fmt: skip
+    assert conn.execute("SELECT file_id FROM engine_movies").fetchone()[0] is None
+    assert conn.execute("SELECT COUNT(*) FROM engine_movie_files").fetchone()[0] == 0
+
+
+def test_episodes_sonarr_renumbered_keep_their_engine_rows(conn, roots):
+    _adopt(conn, _data(), FakeReport(), NOW)
+    first = id_map.engine_id(conn, "sonarr", "episode", 101)
+    episodes = _episodes()
+    episodes[0]["episodeNumber"], episodes[1]["episodeNumber"] = 2, 1
+
+    _adopt(conn, _data(episodes=episodes), FakeReport(), NOW, refresh=True)
+
+    after = _episode_rows(conn)
+    assert len(after) == 3
+    assert after[1, 2]["id"] == first == id_map.engine_id(conn, "sonarr", "episode", 101)
+    assert after[1, 2]["title"] == "Arrival"

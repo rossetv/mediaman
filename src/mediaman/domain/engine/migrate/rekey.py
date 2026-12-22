@@ -14,6 +14,12 @@ It runs once, when the engine is switched on, after the migration has filled
 refuses while a swap or a language copy is under way, since those are followed through the
 arr. A run after one that finished changes nothing. A row whose id the map lacks is kept,
 its id negated so that it never names an engine row, and listed in what comes back.
+
+``undo_rekey`` turns the rows back to arr ids through the same map, for a rollback to the
+arrs, and clears the mark so that the next start switched on carries them over again. A
+negated id was an arr id the map lacked and becomes that id again; an engine id the map
+lacks (a title the engine added itself) is negated and listed. The titles evicted for
+booked deletions stay evicted: the arrs have their own record of those.
 """
 
 from __future__ import annotations
@@ -22,6 +28,7 @@ import logging
 import sqlite3
 from dataclasses import dataclass, field
 
+from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.engine.library import wanted
 from mediaman.domain.engine.migrate import id_map
 from mediaman.domain.engine.state import own_transaction
@@ -62,6 +69,14 @@ class Rekeyed:
 
 def problems(conn: sqlite3.Connection) -> list[str]:
     """Why the rows cannot be carried over now, in plain words; empty when they can."""
+    found = _under_way(conn)
+    if conn.execute("SELECT 1 FROM arr_id_map LIMIT 1").fetchone() is None and _has_rows(conn):
+        found.append("the move from Sonarr and Radarr has not run, so there is nothing to key by")
+    return found
+
+
+def _under_way(conn: sqlite3.Connection) -> list[str]:
+    """The swaps and copies still on their way, which a change of keys would lose."""
     found = []
     marks = ", ".join("?" for _ in _SWAP_UNDER_WAY)
     swaps = conn.execute(
@@ -77,8 +92,6 @@ def problems(conn: sqlite3.Connection) -> list[str]:
     asked = conn.execute("SELECT COUNT(*) FROM language_copies WHERE state = 'asked'").fetchone()[0]
     if asked:
         found.append(f"{asked} copies in another language are still on their way")
-    if conn.execute("SELECT 1 FROM arr_id_map LIMIT 1").fetchone() is None and _has_rows(conn):
-        found.append("the move from Sonarr and Radarr has not run, so there is nothing to key by")
     return found
 
 
@@ -110,6 +123,113 @@ def rekey(conn: sqlite3.Connection, *, now: str) -> Rekeyed:
     for line in done.unmatched:
         logger.warning("no engine row for %s; the row is kept and names nothing", line)
     return done
+
+
+@dataclass
+class Unkeyed:
+    """What ``undo_rekey`` did: *not_rekeyed* when the rows were never carried over, so
+    nothing was changed; else each table's row count, and each engine id the map lacked."""
+
+    not_rekeyed: bool = False
+    rows: dict[str, int] = field(default_factory=dict)
+    unmatched: list[str] = field(default_factory=list)
+
+
+def undo_rekey(conn: sqlite3.Connection) -> Unkeyed:
+    """Turn the rows ``rekey`` carried over back to arr ids, and clear its mark; see the
+    module note. Commits on its own: call with no transaction open.
+
+    Raises:
+        RekeyRefused, changing nothing: the engine is switched on, which would read the
+            rows by engine ids meanwhile and carry them over again at its next start, or a
+            swap or copy is on its way.
+    """
+    done = Unkeyed()
+    if engine_mode() == "on":
+        raise RekeyRefused(
+            ["the engine is switched on; set MEDIAMAN_ENGINE to shadow or off and restart first"]
+        )
+    with own_transaction(conn):
+        if not _finished(conn):
+            done.not_rekeyed = True
+            return done
+        found = _under_way(conn)
+        if found:
+            raise RekeyRefused(found)
+        done.rows["language_copies"] = _unkey_language_copies(conn, done.unmatched)
+        done.rows["title_swaps"] = _unkey_title_swaps(conn, done.unmatched)
+        conn.execute("DELETE FROM engine_meta WHERE key = ?", (REKEYED_KEY,))
+    return done
+
+
+def _arr_id(
+    conn: sqlite3.Connection,
+    service: str,
+    arr_kind: str,
+    engine: int | None,
+    where: str,
+    unmatched: list[str] | None,
+) -> int | None:
+    """The arr id of an engine id, as the map gives it: one only, else negated and noted
+    (in *unmatched*, unless it is None)."""
+    if engine is None:
+        return None
+    if engine < 0:
+        return -engine
+    rows = conn.execute(
+        "SELECT arr_id FROM arr_id_map WHERE service = ? AND arr_kind = ? AND engine_id = ?",
+        (service, arr_kind, engine),
+    ).fetchall()
+    if len(rows) == 1:
+        return int(rows[0][0])
+    if unmatched is not None:
+        unmatched.append(f"{where}={engine}")
+    return -engine
+
+
+def _unkey_language_copies(conn: sqlite3.Connection, unmatched: list[str]) -> int:
+    rows = conn.execute(
+        "SELECT id, service, arr_id, episode_id FROM language_copies ORDER BY id"
+    ).fetchall()
+    for row in rows:
+        service, where = row["service"], f"language_copies {row['id']}"
+        arr_id = _arr_id(
+            conn, service, _TITLE_KIND[service], row["arr_id"], f"{where} arr_id", unmatched
+        )
+        episode = _arr_id(conn, "sonarr", "episode", row["episode_id"], f"{where} episode_id",
+                          unmatched)  # fmt: skip
+        conn.execute(
+            "UPDATE language_copies SET arr_id = ?, episode_id = ? WHERE id = ?",
+            (arr_id, episode, row["id"]),
+        )
+    return len(rows)
+
+
+def _unkey_title_swaps(conn: sqlite3.Connection, unmatched: list[str]) -> int:
+    rows = conn.execute(
+        "SELECT rating_key, service, arr_id, episode_id, episode_ids, old_file_id"
+        " FROM title_swaps ORDER BY rating_key"
+    ).fetchall()
+    for row in rows:
+        service, where = row["service"], f"title_swaps {row['rating_key']}"
+        arr_id = _arr_id(
+            conn, service, _TITLE_KIND[service], row["arr_id"], f"{where} arr_id", unmatched
+        )
+        episode = _arr_id(conn, "sonarr", "episode", row["episode_id"], f"{where} episode_id",
+                          unmatched)  # fmt: skip
+        episodes = [
+            _arr_id(conn, "sonarr", "episode", int(i), f"{where} episode_ids", unmatched)
+            for i in str(row["episode_ids"] or "").split(",")
+            if i.strip()
+        ]
+        # As when carried over, a replaced file long gone is not a miss.
+        old_file = _arr_id(conn, service, _FILE_KIND[service], row["old_file_id"], where, None)
+        conn.execute(
+            "UPDATE title_swaps SET arr_id = ?, episode_id = ?, episode_ids = ?, old_file_id = ?"
+            " WHERE rating_key = ?",
+            (arr_id, episode, ",".join(str(i) for i in episodes), old_file, row["rating_key"]),
+        )
+    return len(rows)
 
 
 def _finished(conn: sqlite3.Connection) -> bool:
