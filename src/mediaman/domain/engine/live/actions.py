@@ -643,6 +643,7 @@ def rekey_at_switch_on(
     now: datetime,
     client: DownloadClient | None,
     mapper: PathMapper,
+    secret_key: str,
 ) -> None:
     """Carry the rows mediaman keyed by Sonarr and Radarr ids over to the engine's ids
     (``migrate.rekey``; a run after one that finished changes nothing), and cancel the
@@ -673,6 +674,10 @@ def rekey_at_switch_on(
             done.evicted,
             len(done.unmatched),
         )
+    if done.put_back:
+        from mediaman.domain.media_actions import swap as swaps
+
+        swaps.scan_folders(conn, secret_key, done.put_back)
     if done.grabs:
         _stop_grabs(
             conn, done.grabs, now.isoformat(), "the title was evicted", client=client, mapper=mapper

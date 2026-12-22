@@ -21,6 +21,7 @@ from mediaman.domain.eviction.disks import library_disks
 from mediaman.domain.eviction.line import line_for
 from mediaman.domain.eviction.playing import playing_now
 from mediaman.domain.library.catalog import DownloadView, EngineView, held_details
+from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.format import format_bytes
 from mediaman.shared.settings_reader import plex_is_configured
 from mediaman.shared.time import now_iso, now_utc, parse_iso_utc
@@ -336,6 +337,9 @@ def _opens(title: lib.LibraryTitle) -> bool:
     return title_ref(kind, (title.ref or "").partition("-")[2]) is not None
 
 
+_NOT_MOVED_IN = "Nothing is evicted until your library is brought in from Sonarr and Radarr."
+
+
 def seen_of(films: set[str], shows: dict[str, lib.ShowSeen]) -> set[str]:
     """The refs of the titles seen, from the films and shows a caller has already read."""
     return {f"movie-{key}" for key in films} | {
@@ -348,8 +352,11 @@ def _line(conn: sqlite3.Connection) -> tuple[dict[str, str], dict[str, int]]:
     latest-touched such season, as the line places it), and what evicting it would free.
 
     The order is the evictor's, estimated without asking Plex what plays or the engine
-    what downloads: the evictor asks them before it evicts anything.
+    what downloads: the evictor asks them before it evicts anything. Empty while Sonarr or
+    Radarr still holds the library, as nothing is evicted then.
     """
+    if library_still_in_arr(conn):
+        return {}, {}
     cfg = read_eviction_config(conn)
     now = now_utc()
     playing = playing_now(conn, lambda: ())
@@ -583,6 +590,8 @@ def bar(
     fact = None
     if type_ == "evicted" or library.admin:
         fact = _fact(library, cast(list[lib.LibraryTitle], shown), type_, sort or "")
+        if sort == "next" and type_ not in _FACTS and library_still_in_arr(conn):
+            fact = _NOT_MOVED_IN
     return {
         "type": type_,
         "counts": counts,

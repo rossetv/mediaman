@@ -13,13 +13,13 @@ It runs once, when the engine is switched on, once an app still set up has had i
 brought in (``shared.arr_move``). While one is set up it refuses over a swap that holds
 something in the arr: a download sent, or the old file held by a safety link. Only a version
 of mediaman that still works through the arrs can finish those. With no app set up nothing
-ever will, so such a swap is put back to be tried again. A swap waiting or to be tried again and a title still to be marked to
+ever will, so such a swap is put back to be tried again, and an old file it holds apart is put
+back where its name is empty and mediaman did not delete the title. A swap waiting or to be tried again and a title still to be marked to
 refuse Dolby Vision are carried over like the rest. So is a language copy asked for: no row
 records its download in the arr, which the arr finishes on its own, and the copy settles
 from what Plex then holds. A run after one that finished changes nothing.
 A row whose id the map lacks is kept, its id negated so that it never names an engine row,
-listed in what comes back, and ended where it still waited for something: no file is touched,
-and one held by a safety link stays held.
+listed in what comes back, and ended where it still waited for something.
 
 ``undo_rekey`` turns the rows back to arr ids through the same map, for a rollback to the
 arrs, clears the mark so that the next start switched on carries them over again, and lets
@@ -93,6 +93,8 @@ class Rekeyed:
     unmatched: list[str] = field(default_factory=list)
     old_files_gone: int = 0
     grabs: list[int] = field(default_factory=list)
+    #: The library section and folder of each old file put back, for Plex to scan.
+    put_back: list[tuple[str | None, str]] = field(default_factory=list)
 
 
 def problems(conn: sqlite3.Connection) -> list[str]:
@@ -115,6 +117,11 @@ def problems(conn: sqlite3.Connection) -> list[str]:
             " nothing to key by"
         )
     return found
+
+
+def blocked(conn: sqlite3.Connection) -> bool:
+    """Whether the rows are not carried over yet and cannot be now."""
+    return not _finished(conn) and bool(problems(conn))
 
 
 _HOLDING = (
@@ -184,6 +191,11 @@ def rekey(conn: sqlite3.Connection, *, now: str) -> Rekeyed:
     booked = _booked(conn, done)
     _evict(conn, booked, now, done)
     done.grabs = _grabs(conn, booked)
+    if not arr_is_configured(conn):
+        # Imported here: the swaps import this module.
+        from mediaman.domain.media_actions import swap as swaps
+
+        done.put_back = swaps.give_back_held(conn)
     with own_transaction(conn):
         if _finished(conn):
             done.already_done = True

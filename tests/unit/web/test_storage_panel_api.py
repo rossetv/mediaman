@@ -25,8 +25,10 @@ from mediaman.domain.eviction.line import GB, eviction_day
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.shared.time import now_utc
+from mediaman.web.repository import watch_library
 from mediaman.web.routes.dashboard import _data, _lists, _one_read
 from mediaman.web.routes.dashboard import router as dashboard_router
+from mediaman.web.routes.watch import all_titles
 from tests.helpers.factories import (
     insert_admin_user,
     insert_audit_log,
@@ -1215,3 +1217,32 @@ def test_while_the_library_is_not_moved_in_nothing_is_reclaimable_or_next_to_go(
     assert [d["held_by"] for d in stats["storage"]["disks"]] == ["not_moved_in"] * 2
     assert [n["kind"] for n in stats["notices"]] == ["not_moved_in"]
     assert lines["disks"] == []
+
+
+def test_an_old_file_held_apart_that_could_not_be_put_back_is_named_to_the_admin(conn, world, get):
+    link = world.root / "held.mkv"
+    link.write_bytes(b"only copy")
+    conn.execute(
+        "INSERT INTO title_swaps (rating_key, username, name, media_id, service, arr_id, step,"
+        " old_path, safety_link, pressed_at, updated_at) VALUES ('1', 'u', 'A Film', '1',"
+        " 'radarr', -7, 'not_in_arr', ?, ?, '2026-01-01', '2026-01-01')",
+        (str(world.root / "gone" / "Film.mkv"), str(link)),
+    )
+    conn.commit()
+
+    held = [n for n in get("/api/dashboard/stats")["notices"] if n["kind"] == "held_file"]
+
+    assert [n["files"] for n in held] == [[{"title": "A Film", "path": str(link)}]]
+
+
+def test_all_titles_offers_nothing_to_reclaim_and_no_order_while_not_moved_in(conn, world):
+    _film(conn, world, "old-film", 10)
+    insert_settings(conn, radarr_url="http://radarr", radarr_api_key="k")
+    movies = watch_library.library_movies(conn, ["1"])
+
+    library = all_titles.load(conn, "admin", ["1"], movies, [], admin=True)
+    said = all_titles.bar(conn, library, "", now_utc(), "next")
+
+    assert library.reclaimable == {}
+    assert all(t.untouched_at is None for t in library.titles) and library.titles
+    assert "brought in" in said["fact"]

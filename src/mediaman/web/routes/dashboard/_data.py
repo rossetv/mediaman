@@ -29,6 +29,7 @@ from mediaman.domain.eviction.line import GB, KINDS, Candidate, DiskFigures, Sto
 from mediaman.domain.eviction.playing import playing_now
 from mediaman.domain.library.activity import SAMPLER
 from mediaman.domain.library.activity.sources import PlexSession
+from mediaman.domain.media_actions.swap import held_apart
 from mediaman.platform.storage import get_aggregate_disk_usage
 from mediaman.platform.storage.disk_reads import media_root_reads
 from mediaman.shared.arr_move import library_still_in_arr
@@ -73,6 +74,7 @@ _NOTICE_TABS = {
     "off": _BOTH_TABS,
     "downloads_off": _BOTH_TABS,
     "not_moved_in": _BOTH_TABS,
+    "held_file": _BOTH_TABS,
 }
 
 
@@ -442,6 +444,8 @@ def _notices(
                 out.append(_notice_dict("cannot_tell", title=n.for_title, detail=n.detail))
         if cfg.mode == "off":
             out.append(_notice_dict("off"))
+    if held := held_apart(conn):
+        out.append(_notice_dict("held_file", files=[{"title": t, "path": p} for t, p in held]))
     if read_meta(conn, "upgrade_notice") == "pending":
         out.append(_notice_dict("upgrade", called_off=fetch_deletions_called_off(conn)))
     return out

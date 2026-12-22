@@ -1340,6 +1340,12 @@
       case 'cannot_tell':
         return { look: 'warn', icon: 'i-triangle-exclamation', head: 'mediaman can’t tell if ' + (title || 'a download') + ' fits.',
           rest: n.detail ? ' ' + n.detail : '' };
+      case 'held_file':
+        var files = n.files || [];
+        return { look: 'warn', icon: 'i-triangle-exclamation',
+          head: 'mediaman holds the only copy of ' + (files.length === 1 ? nbTitle(files[0].title) : files.length + ' titles') + '.',
+          rest: ' It couldn’t put ' + (files.length === 1 ? 'it' : 'them') + ' back in the library. Move ' + (files.length === 1 ? 'it' : 'each') + ' back by hand from '
+            + files.map(function (f) { return (files.length === 1 ? '' : f.title + ': ') + f.path; }).join('; ') + '.' };
       case 'downloads_off':
         return { look: 'warn', icon: 'i-triangle-exclamation', head: 'Downloads are switched off on this server.',
           rest: ' Nothing is evicted to make room and nothing new is downloaded until they are switched on again.' };

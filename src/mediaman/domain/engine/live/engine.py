@@ -299,8 +299,14 @@ class LiveEngine:
     # --- Downloads ----------------------------------------------------------------
 
     def carry_over(self) -> None:
+        if self._parts.mode != "on":
+            return
         actions.rekey_at_switch_on(
-            self._conn(), now=self._clock(), client=self._client(), mapper=self._parts.mapper
+            self._conn(),
+            now=self._clock(),
+            client=self._client(),
+            mapper=self._parts.mapper,
+            secret_key=self._secret_key,
         )
 
     def cancel(self, ref: str) -> None:

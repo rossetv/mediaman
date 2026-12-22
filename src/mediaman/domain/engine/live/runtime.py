@@ -202,6 +202,7 @@ class Runtime:
                 now=self._clock(),
                 client=None if setup is None else setup.client,
                 mapper=PathMapper([]) if setup is None else setup.mapper,
+                secret_key=self._secret_key,
             )
         self._check_stop()
 
