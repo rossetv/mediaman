@@ -26,6 +26,7 @@ from mediaman.domain.engine.api import (
     AlreadyImporting,
     BlockedRelease,
     CalendarEntry,
+    DiskUse,
     Engine,
     EngineUnavailable,
     EpisodeRef,
@@ -54,6 +55,7 @@ from mediaman.domain.engine.api import (
     UnknownDownload,
     UnknownTitle,
 )
+from mediaman.domain.engine.importing.run import not_placed_reason
 from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.engine.state import FAILURE_CAP
 
@@ -142,6 +144,8 @@ class FakeEngine:
         #: Row ids as ``ids_of`` gives them, made the first time each is asked for.
         self._row_ids: dict[tuple[str, object], int] = {}
         self._grabs: dict[str, _Grab] = {}
+        #: Failed downloads kept for a video nobody could place.
+        self._kept: dict[str, _Grab] = {}
         self._events: list[Event] = []
         self._next_seq = itertools.count(1)
         self._pending: list[TitleKey] = []
@@ -267,6 +271,15 @@ class FakeEngine:
         for release in picks:
             self._start(release, replace_existing=False)
 
+    def fail_unplaced(self, ref: str) -> None:
+        """The download finished and holds a video nobody can place: it failed, and is kept."""
+        grab = self._grabs[ref]
+        self.fail(ref, "nothing to import")
+        reason = not_placed_reason(grab.release.size_bytes)
+        self._kept[ref] = replace(
+            grab, status=QueueStatus.NEEDS_ATTENTION, remaining=0, speed=0, attention=reason
+        )
+
     def block(self, key: TitleKey, release_name: str, reason: str = "") -> int:
         """A release refused for the title, as if a download of it had failed; its id."""
         return self._add_block(key, release_name, -1, release_name, "", reason)
@@ -359,26 +372,7 @@ class FakeEngine:
         return None
 
     def queue(self) -> tuple[QueueItem, ...]:
-        items = [
-            QueueItem(
-                ref=grab.ref,
-                key=grab.release.key,
-                title=self._titles[grab.release.key].title.name,
-                status=grab.status,
-                episodes=grab.release.episodes,
-                episode_titles=self._episode_titles(grab.release.key, grab.release.episodes),
-                release_name=grab.release.name,
-                quality=grab.release.quality,
-                size_bytes=grab.release.size_bytes,
-                remaining_bytes=grab.remaining,
-                bytes_per_second=grab.speed,
-                added_at=grab.added_at,
-                replaces_existing=grab.replace_existing
-                and any(s in self._titles[grab.release.key].files for s in grab.slots),
-                attention=grab.attention,
-            )
-            for grab in self._grabs.values()
-        ]
+        items = self._items(self._grabs)
         for key, tracked in self._titles.items():
             by_unit: dict[Unit, list[EpisodeRef]] = {}
             for slot in self._uncovered(key):
@@ -402,6 +396,35 @@ class FakeEngine:
                     )
                 )
         return tuple(items)
+
+    def kept_downloads(self) -> tuple[QueueItem, ...]:
+        return tuple(self._items(self._kept))
+
+    def remove_kept(self, ref: str) -> None:
+        if self._kept.pop(ref, None) is None:
+            raise UnknownDownload(f"no download {ref}")
+
+    def _items(self, grabs: Mapping[str, _Grab]) -> list[QueueItem]:
+        return [
+            QueueItem(
+                ref=grab.ref,
+                key=grab.release.key,
+                title=self._titles[grab.release.key].title.name,
+                status=grab.status,
+                episodes=grab.release.episodes,
+                episode_titles=self._episode_titles(grab.release.key, grab.release.episodes),
+                release_name=grab.release.name,
+                quality=grab.release.quality,
+                size_bytes=grab.release.size_bytes,
+                remaining_bytes=grab.remaining,
+                bytes_per_second=grab.speed,
+                added_at=grab.added_at,
+                replaces_existing=grab.replace_existing
+                and any(s in self._titles[grab.release.key].files for s in grab.slots),
+                attention=grab.attention,
+            )
+            for grab in grabs.values()
+        ]
 
     def events(
         self,
@@ -450,6 +473,21 @@ class FakeEngine:
             )
             by_root.setdefault(tracked.root, []).append(landing)
         return {root: tuple(landings) for root, landings in by_root.items()}
+
+    def temp_disk(self) -> tuple[str, int] | None:
+        return None
+
+    def still_to_write(self) -> Mapping[str, tuple[DiskUse, ...] | None]:
+        return {
+            grab.ref: (
+                DiskUse(
+                    self._titles[grab.release.key].title.folder,
+                    grab.release.size_bytes,
+                    at_once=grab.release.size_bytes,
+                ),
+            )
+            for grab in self._grabs.values()
+        }
 
     def search_now(self, key: TitleKey, seasons: frozenset[int] | None = None) -> bool:
         self._tracked(key)
@@ -896,6 +934,9 @@ class FakeEngine:
         tracked = self._titles[key]
         for unit in units:
             tracked.searches.pop(unit, None)
+        for ref, grab in list(self._kept.items()):
+            if grab.release.key == key and any(_unit(s) in units for s in grab.slots):
+                del self._kept[ref]
         for ref, grab in list(self._grabs.items()):
             if grab.release.key != key or grab.status is QueueStatus.IMPORTING:
                 continue

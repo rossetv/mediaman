@@ -41,7 +41,7 @@ def test_each_title_here_says_how_it_came_and_what_is_on_its_way_is_one_line() -
     assert out["line"] == "4 arrived this week · 1 earlier you haven’t started"
     # Arriving, downloading, looking and coming: six titles, said once, that open Downloading.
     assert (out["way"], out["wayTo"], out["wayOpens"]) == (
-        "6 on their way, see Downloading",
+        "6 on their way, see Downloads",
         "/?dl=1",
         True,
     )
@@ -117,13 +117,13 @@ def test_a_page_nobody_looks_at_does_not_ask() -> None:
 def test_what_is_on_its_way_stays_while_a_service_does_not_answer() -> None:
     out = _run("unanswered")
     # The one ready is gone from the answer; the one downloading stays on the way line.
-    assert out == {"keys": ["movie-1"], "way": "1 on its way, see Downloading"}
+    assert out == {"keys": ["movie-1"], "way": "1 on its way, see Downloads"}
 
 
 def test_a_card_that_did_not_change_is_left_alone_with_the_focus_in_it() -> None:
     out = _run("unchanged")
     assert (out["same"], out["focused"]) == (True, True)
-    assert (out["keys"], out["way"]) == (["movie-1", "movie-2"], "1 on its way, see Downloading")
+    assert (out["keys"], out["way"]) == (["movie-1", "movie-2"], "1 on its way, see Downloads")
     # Told of a change again and again, it asks once, and not at once.
     assert (out["gets"], out["lit"]) == ([1, 2], 0)
 

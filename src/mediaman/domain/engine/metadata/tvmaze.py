@@ -25,7 +25,7 @@ import requests
 
 from mediaman.domain.engine.metadata.types import EpisodeInfo, SeasonInfo
 from mediaman.platform.http import SafeHTTPClient, SafeHTTPError, SSRFRefused
-from mediaman.platform.http.client import SafeHTTPRateLimited
+from mediaman.platform.http.client import SafeHTTPRateLimited, no_answer
 
 _HOST = "api.tvmaze.com"
 _BASE = f"https://{_HOST}"
@@ -170,6 +170,8 @@ class TvmazeClient:
                 "TVmaze's request limit is reached", exc.retry_after
             ) from None
         except SafeHTTPError as exc:
+            if no_answer(exc):
+                raise TvmazeError("TVmaze did not answer") from None
             if exc.status_code == 0:
                 raise TvmazeResponseError(
                     "TVmaze's address or a redirect was refused by the outbound guard"

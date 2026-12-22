@@ -11,7 +11,7 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import EpisodeRef, Landing, QueueStatus, Release, TitleKey
+from mediaman.domain.engine.api import DiskUse, EpisodeRef, Landing, QueueStatus, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.eviction import copies, incoming, run
 from mediaman.domain.eviction.config import EvictionConfig
@@ -41,9 +41,6 @@ def _seam(monkeypatch):
     monkeypatch.setattr(current, "_published", [None])
     monkeypatch.setattr(copies, "_last_search", None)
     monkeypatch.setattr(run, "_last_in_full", None)
-    incoming.forget_room_made()
-    yield
-    incoming.forget_room_made()
 
 
 @pytest.fixture
@@ -126,23 +123,16 @@ def test_an_engine_download_counts_against_the_disk_its_title_folder_is_on(root)
     landing = Landing("ref-1", FILM, "Glass Harbour", f"{root}/movies/Glass Harbour (2020)", 5)
     lost = Landing("ref-2", OTHER, "Paper Lanterns", "/nowhere/Paper Lanterns (2021)", 7)
 
-    report = incoming.foresee_engine({str(root): (landing,), "/nowhere": (lost,)}, [disk])
+    report = incoming.foresee_engine(
+        {str(root): (landing,), "/nowhere": (lost,)},
+        [disk],
+        {"ref-1": (DiskUse(str(root), 5),), "ref-2": (DiskUse("/nowhere", 7),)},
+    )
 
     assert [(x.title, x.bytes) for x in report.by_disk[str(root)].landings] == [
         ("Glass Harbour", 5)
     ]
     assert [c.title for c in report.cannot_tell] == ["Paper Lanterns"]
-
-
-def test_a_download_room_was_made_for_is_not_asked_for_again(root):
-    disk = _disk(root)
-    landing = Landing("ref-1", FILM, "Glass Harbour", f"{root}/movies/Glass Harbour (2020)", 5)
-    first = incoming.foresee_engine({str(root): (landing,)}, [disk])
-    incoming.room_made_for(str(root), disk.free_bytes, first.by_disk[str(root)].landings)
-
-    again = incoming.foresee_engine({str(root): (landing,)}, [disk])
-
-    assert str(root) not in again.by_disk
 
 
 # --- The line ----------------------------------------------------------------------------------
@@ -390,7 +380,6 @@ def test_room_is_made_again_once_for_a_download_whose_import_found_none(
     fake.offer(release)
     ref = fake.grab(release)
     # Room was made for it, then something else took the space: its import finds none.
-    incoming.room_made_for(str(root), 25 * GB, [incoming.Landing("Paper Lanterns", 10 * GB, ref)])
     fake.hold(ref, "no_room: 9 bytes needed, 1 free")
 
     assert _pass(conn)
@@ -418,15 +407,21 @@ def test_an_unfinished_eviction_holds_back_asking_again_on_its_own_disk_alone(
         file_path=f"{stuck}/stuck.mkv",
     )  # fmt: skip
     schedule_eviction(conn, "stuck", "for:Something", NOW.isoformat())
+    # It has removed a file of the title, whose space may not be back yet.
+    conn.execute(
+        "UPDATE scheduled_actions SET removed_files = ?",
+        (json.dumps({"paths": [f"{stuck}/other.mkv"], "bytes": 5}),),
+    )
     conn.commit()
     fake.add_title(OTHER)
     release = _release(OTHER, guid="held")
     fake.offer(release)
     ref = fake.grab(release)
-    incoming.room_made_for(str(root), 25 * GB, [incoming.Landing("Paper Lanterns", 10 * GB, ref)])
     fake.hold(ref, "no_room: 9 bytes needed, 1 free")
 
     assert _pass(conn)
 
-    rows = conn.execute("SELECT media_item_id FROM audit_log WHERE action = 'evicted'")
+    rows = conn.execute(
+        "SELECT media_item_id FROM audit_log WHERE action = 'evicted' AND media_item_id = 'older'"
+    )
     assert [r[0] for r in rows] == evicted

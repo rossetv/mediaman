@@ -198,7 +198,8 @@ def _revision(name: str) -> Revision:
     is_repack = bool(_REPACK.search(normalized))
     if is_repack:
         version = found + 1 if found else 2
-    return Revision(real=len(_REAL.findall(name)), version=version, is_repack=is_repack)
+    # Said once or more: it is stored as a flag, and a file never scores below its own release.
+    return Revision(real=int(bool(_REAL.search(name))), version=version, is_repack=is_repack)
 
 
 def _resolution(name: str) -> int:

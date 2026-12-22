@@ -11,6 +11,7 @@ import pytest
 
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
+    DailyLimitUsed,
     EngineError,
     EpisodeRef,
     Evicted,
@@ -204,6 +205,18 @@ def test_copies_offered_have_the_language_and_would_be_taken_best_first(alice, s
     assert [c["languages"] for c in found] == [["en", "ja"], ["en"]]
     assert [c["loses"] for c in found] == [["de"], ["ja", "de"]]
     assert searched == [(SHOW, 1, 7)]
+
+
+def test_a_search_the_daily_limits_stopped_says_so(alice, engine, monkeypatch):
+    def used_up(*of):
+        raise DailyLimitUsed
+
+    monkeypatch.setattr(engine, "search_releases", used_up)
+
+    resp = _search(alice)
+
+    assert resp.status_code == 502, resp.text
+    assert "daily limit" in resp.json()["message"]
 
 
 def test_a_whole_season_is_searched_by_its_number(alice, searched):

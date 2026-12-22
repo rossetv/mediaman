@@ -17,6 +17,7 @@ from plexapi.exceptions import NotFound
 from mediaman.domain.downloads.queue import build_downloads_response
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
+    DailyLimitUsed,
     EngineError,
     EpisodeRef,
     EventKind,
@@ -244,6 +245,20 @@ def test_a_failed_download_is_tried_again_with_the_old_file_left_alone(monkeypat
     assert (after.step, after.download_id) == ("retry", None)
     assert "failed" in after.reason
     assert file_of(fake, FILM) == old
+
+
+def test_a_search_the_daily_limits_stopped_says_so_and_is_tried_again(monkeypatch, conn, plex):
+    fake = film_engine()
+    pressed_film(monkeypatch, conn, plex, fake)
+
+    def used_up(*_a, **_k):
+        raise DailyLimitUsed
+
+    monkeypatch.setattr(fake, "search_releases", used_up)
+    after = run(conn)
+
+    assert after.step == "retry" and "daily limit" in after.reason
+    assert "mediaman tries again every day" in after.reason
 
 
 def test_a_copy_whose_download_was_stopped_is_not_grabbed_again(monkeypatch, conn, plex):

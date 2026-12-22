@@ -2,7 +2,8 @@
 
 A disk needs its keep-free amount free, plus room for the downloads about to land on it.
 While it has less, titles leave it in line order, one at a time, each through the guarded
-removal the deletion pass uses, and the disk is read again after each: free space must
+removal the deletion pass uses. The disk and what its downloads have still to write are read
+again before each, in that order, and the disk after each: free space must
 rise, else eviction stops on that disk until an admin has it checked again. A download costs
 no title until enough of the line is known to come back to cover it whole; one that the line,
 or what is left of today's limit, cannot cover waits, and the admin is told in
@@ -22,14 +23,14 @@ import sqlite3
 import sys
 import threading
 import time
-from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from functools import cached_property
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import NO_ROOM, EngineUnavailable, QueueItem
+from mediaman.domain.engine.api import EngineUnavailable, OldFile, QueueItem
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.eviction.config import EvictionConfig, read_eviction_config
 from mediaman.domain.eviction.copies import check_ahead, check_now, stale_misses
@@ -43,12 +44,10 @@ from mediaman.domain.eviction.disks import (
 )
 from mediaman.domain.eviction.incoming import (
     CannotTell,
-    DiskIncoming,
+    Incoming,
     IncomingReport,
     Landing,
-    ask_again,
     foresee_engine,
-    room_made_for,
 )
 from mediaman.domain.eviction.line import (
     GB,
@@ -76,11 +75,18 @@ from mediaman.domain.library.scanner.repository.scheduled_actions import (
     schedule_eviction,
     tracked_paths,
 )
+from mediaman.domain.library.scanner.repository.settings import (
+    read_delete_allowed_roots_setting,
+)
+from mediaman.platform.storage.deletion import paths_deletable
 from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.audit import log_audit
 from mediaman.shared.settings_reader import get_setting
-from mediaman.shared.time import now_iso, now_utc
+from mediaman.shared.time import now_iso, now_utc, parse_iso_utc
+
+if TYPE_CHECKING:
+    from mediaman.domain.engine.api import Engine
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +98,17 @@ _DISK_AUDIT_ID = "_disk:"
 _RISE_READS = 3
 _RISE_WAIT_SECONDS = 2.5
 _DAYS_KEPT = timedelta(days=30)
+#: A shortage for downloads this small evicts nothing: free space falls a little more than the
+#: bytes written, by the disk's own records and a copy's last block.
+_SLACK = 256 << 20
+#: How long the space of files an eviction removed may take to be seen as free.
+_SETTLES = timedelta(minutes=10)
+#: How far ahead of the clock a removal may be noted; one later still was before it was set back.
+_CLOCK_SLIP = timedelta(minutes=1)
+#: The ``eviction_meta`` key of when files last went from a disk whose space is not back yet.
+_REMOVED_KEY = "removed:"
+#: Stands for the disk of a title that is on none known: every disk waits for its space.
+_ANY_DISK = "*"
 _LIBRARY_TYPES = frozenset({"movie", "show"})
 #: The disks that did not answer in the last pass: a drive waking from sleep can miss one deadline.
 _unanswered: set[str] = set()
@@ -117,19 +134,38 @@ class _Plan:
     landings: list[Landing] = field(default_factory=list)
     waiting: list[Landing] = field(default_factory=list)
     held: list[Landing] = field(default_factory=list)
-    reserved: int = 0
+    #: The bytes of downloads there now that go by themselves.
+    leaving: int = 0
+    #: The files downloads written whole are to replace.
+    replaces: tuple[OldFile, ...] = ()
 
-    @property
-    def need(self) -> int:
-        """Keep-free and the downloads covered, with what earlier covered downloads have yet to
-        write when there is one; with none the disk is asked for its keep-free alone."""
-        if not self.landings:
-            return self.keep_free
-        return self.keep_free + self.reserved + sum(landing.bytes for landing in self.landings)
+    def short(self, free: int) -> int:
+        """The bytes the disk lacks for its keep-free amount and the downloads covered, 0 when
+        it has them."""
+        return self._short(free, self.landings)
 
     def short_for(self, landing: Landing, free: int) -> int:
         """The bytes *landing* would still lack on top of what is covered."""
-        return self.need + landing.bytes - free + (0 if self.landings else self.reserved)
+        return self._short(free, [*self.landings, landing])
+
+    def _short(self, free: int, landings: Sequence[Landing]) -> int:
+        """Two things must hold: once all is done the keep-free amount is free, and until then
+        each download has the room to be written at all, beside the files it replaces."""
+        old = [*self.replaces, *(file for landing in landings for file in landing.replaces)]
+        # By path, so that none counts twice.
+        gives = sum({file.path: file.bytes for file in old}.values())
+        alone = self.keep_free - free - self.leaving - gives
+        staying = alone + sum(landing.bytes for landing in landings if not landing.passing)
+        most = max((landing.at_once for landing in landings), default=0) - free
+        return max(alone, staying if staying > _SLACK else 0, most, 0)
+
+    def look_again(self, incoming: Incoming) -> None:
+        """Take up what the downloads still do to the disk now."""
+        now = {(landing.download_id, landing.passing): landing for landing in incoming.landings}
+        self.leaving, self.replaces = incoming.leaving, incoming.replaces
+        for held in (self.landings, self.waiting, self.held):
+            known = [(landing.download_id, landing.passing) for landing in held]
+            held[:] = [now[key] for key in known if key in now]
 
     @property
     def named(self) -> Landing | None:
@@ -153,7 +189,7 @@ def _plan(
     disk: LibraryDisk,
     free: int,
     cfg: EvictionConfig,
-    incoming: DiskIncoming | None,
+    incoming: Incoming,
     reclaimable: int,
     left: int | None,
 ) -> _Plan:
@@ -162,9 +198,11 @@ def _plan(
     A download either is covered whole or costs no title.
     """
     plan = _Plan(
-        disk.disk_key, cfg.keep_free_gb * GB, reserved=incoming.reserved if incoming else 0
+        disk.disk_key, cfg.keep_free_gb * GB, leaving=incoming.leaving, replaces=incoming.replaces
     )
-    for landing in incoming.landings if incoming else ():
+    for landing in incoming.landings:
+        if landing.passing and landing.at_once <= free:
+            continue
         short = plan.short_for(landing, free)
         if short > reclaimable:
             plan.waiting.append(landing)
@@ -225,6 +263,7 @@ def check_again(
     ).fetchone()
     if row is None:
         return None
+    _note_removal(conn, disk_key, None)
     now = _free_now(disk_key)
     rise = now - row[0] if now is not None and row[0] is not None and now > row[0] else None
     with conn:
@@ -305,6 +344,25 @@ def _set_notice(
             ),
         )
     conn.commit()
+
+
+def _note_removal(conn: sqlite3.Connection, disk_key: str, at: str | None) -> None:
+    """Note that files went from the disk *at* that time; None forgets it. Commits."""
+    if at is None:
+        conn.execute("DELETE FROM eviction_meta WHERE key = ?", (_REMOVED_KEY + disk_key,))
+    else:
+        conn.execute(
+            "INSERT OR REPLACE INTO eviction_meta (key, value) VALUES (?, ?)",
+            (_REMOVED_KEY + disk_key, at),
+        )
+    conn.commit()
+
+
+def _last_removal(conn: sqlite3.Connection, disk_key: str) -> str | None:
+    row = conn.execute(
+        "SELECT value FROM eviction_meta WHERE key = ?", (_REMOVED_KEY + disk_key,)
+    ).fetchone()
+    return None if row is None else row[0]
 
 
 def _clear_notice(conn: sqlite3.Connection, disk_key: str) -> None:
@@ -405,12 +463,69 @@ class _Guards(NamedTuple):
 @dataclass
 class _Pass:
     conn: sqlite3.Connection
+    engine: Engine
+    disks: Sequence[LibraryDisk]
     cfg: EvictionConfig
     now: datetime
     read_sessions: Callable[[], Sequence[PlexSession]]
     read_libraries: Callable[[], Mapping[str, str]]
     sleep: Callable[[float], None]
     clock: Callable[[], float] = time.monotonic
+    started: float = field(init=False)
+    #: What each file of the library has against its going, once the disks' lines are known.
+    against: Callable[[str], str] | None = None
+    #: Why each file a download replaces is not counted on to go, by its path.
+    uncounted: dict[str, str] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        self.started = self.clock()
+
+    def time(self) -> datetime:
+        """The time now, ``now`` being when the pass began."""
+        return self.now + timedelta(seconds=self.clock() - self.started)
+
+    def settling(self, disk_key: str) -> bool:
+        """Whether files went from the disk so lately that their space may not be back yet."""
+        noted = (_last_removal(self.conn, key) for key in (disk_key, _ANY_DISK))
+        times = (parse_iso_utc(at) for at in noted)
+        return any(at and -_CLOCK_SLIP <= self.time() - at < _SETTLES for at in times)
+
+    def remove(self, disk_key: str, action_id: int) -> DeletionResult | None:
+        """Run the deletion pass on one action, noting when files went from the disk: before it
+        too, for a crash part-way."""
+        conn = self.conn
+        earlier = _last_removal(conn, disk_key)
+        _note_removal(conn, disk_key, self.time().isoformat())
+        result = self.execute({action_id})
+        went = result is not None and (result["deleted"] or result["reclaimed_bytes"])
+        _note_removal(conn, disk_key, self.time().isoformat() if went else earlier)
+        return result
+
+    def look(self, disk: LibraryDisk) -> tuple[int, Incoming] | None:
+        """What is free on *disk* now, and what the downloads still do to it; None when it
+        cannot be read. What goes by itself, or is replaced, is read before the free space too,
+        and the most of it taken, so that none that went in between counts as neither."""
+        before = self._incoming(disk)
+        free = _free_now(disk.disk_key)
+        if free is None:
+            return None
+        now = self._incoming(disk)
+        return free, replace(
+            now,
+            leaving=max(before.leaving, now.leaving),
+            replaces=(*before.replaces, *now.replaces),
+        )
+
+    def _incoming(self, disk: LibraryDisk) -> Incoming:
+        engine = self.engine
+        report = foresee_engine(engine.landing_by_disk(), self.disks, engine.still_to_write())
+        return report.by_disk.get(disk.disk_key, Incoming()).counting(self._goes)
+
+    def _goes(self, old: OldFile) -> bool:
+        doubt = old.doubt or (self.against(old.path) if self.against else "")
+        if doubt:
+            self.uncounted[old.path] = doubt
+        return not doubt
 
     @cached_property
     def guards(self) -> _Guards | None:
@@ -456,9 +571,7 @@ class _Pass:
         held = set(guards.unread_libraries)
         return all(lib in held for lib in disk.library_ids)
 
-    def finish_left_over(
-        self, disks: Sequence[LibraryDisk], report: IncomingReport, playing: PlayingNow
-    ) -> None:
+    def finish_left_over(self, playing: PlayingNow) -> None:
         """Drop the evictions a crash left lined up but never begun, and finish those that
         removed part of their title, counting what they free against today's limit.
 
@@ -473,7 +586,7 @@ class _Pass:
         conn.commit()
         for action_id in fetch_eviction_ids(conn):
             row = conn.execute(
-                "SELECT mi.file_path, sa.media_item_id, mi.show_rating_key "
+                "SELECT mi.file_path, sa.media_item_id, mi.show_rating_key, sa.scheduled_at "
                 "FROM scheduled_actions sa "
                 "LEFT JOIN media_items mi ON mi.id = sa.media_item_id "
                 "WHERE sa.id = ? AND sa.removed_files IS NOT NULL",
@@ -481,17 +594,21 @@ class _Pass:
             ).fetchone()
             if row is None:
                 continue
-            disk = disk_of_path(row[0] or "", list(disks))
+            disk = disk_of_path(row[0] or "", list(self.disks))
             deletion = fetch_deletion(conn, action_id)
             plays = _plays(playing, row[1], row[2]) is not False
             if deletion is not None and _untouched(deletion):
-                if plays or not self._needs_room(disk, report):
+                if plays or not self._needs_room(disk):
                     drop_eviction(conn, action_id)
                     conn.commit()
                     continue
             elif plays:
                 continue
-            result = self.execute({action_id})
+            key = disk.disk_key if disk else _ANY_DISK
+            if deletion is not None and not _untouched(deletion) and not _last_removal(conn, key):
+                # Files went, though nothing is left to remove: their space may not be back yet.
+                _note_removal(conn, key, row[3])
+            result = self.remove(key, action_id)
             if result is None:
                 return
             freed = result["reclaimed_bytes"]
@@ -499,33 +616,33 @@ class _Pass:
                 _count_evicted(conn, disk.disk_key, freed, self.now)
                 conn.commit()
 
-    def _needs_room(self, disk: LibraryDisk | None, report: IncomingReport) -> bool:
+    def _needs_room(self, disk: LibraryDisk | None) -> bool:
         """Whether *disk* can be told to have less free than it needs, were every download
-        about to land on it covered."""
-        if disk is None or not disk.trusted:
+        about to land on it covered; not while the space of files just gone may be to come."""
+        if disk is None or not disk.trusted or self.settling(disk.disk_key):
             return False
         notice = _notice(self.conn, disk.disk_key)
         if notice is not None and notice[0] == "stopped":
             return False
-        free = _free_now(disk.disk_key)
-        if free is None:
+        look = self.look(disk)
+        if look is None:
             return False
-        plan = _plan(disk, free, self.cfg, report.by_disk.get(disk.disk_key), sys.maxsize, None)
-        return free < plan.need
+        free, incoming = look
+        return _plan(disk, free, self.cfg, incoming, sys.maxsize, None).short(free) > 0
 
     def plays(self, candidate: Candidate) -> bool | None:
         """Whether something plays the title now; None when that cannot be told."""
         playing: PlayingNow = playing_now(self.conn, self.read_sessions)
         return _plays(playing, candidate.media_item_id, candidate.show_rating_key)
 
-    def evict(self, candidate: Candidate, detail: str) -> int | None:
+    def evict(self, disk_key: str, candidate: Candidate, detail: str) -> int | None:
         """Remove the title through the deletion pass; bytes freed, or None if it stayed."""
         conn = self.conn
         if self.guards is None:
             return None
         action_id = schedule_eviction(conn, candidate.media_item_id, detail, now_iso())
         conn.commit()
-        result = self.execute({action_id})
+        result = self.remove(disk_key, action_id)
         drop_unstarted_eviction(conn, action_id)
         conn.commit()
         if result is None or (not result["deleted"] and not result["reclaimed_bytes"]):
@@ -639,36 +756,53 @@ def _make_room(
     run: _Pass,
     disk: LibraryDisk,
     line: list[Candidate],
-    incoming: DiskIncoming | None,
     missed_before: Collection[str],
 ) -> bool:
     """Evict from *disk* until it has what it needs, and tell the admin what holds it back;
     return whether its free space could not be read.
 
     Before each eviction made with a download in the need, the rest of the line must be known to
-    cover it, asking for copies as it goes; the last download it cannot cover is let go.
+    cover it, asking for copies as it goes; the last download it cannot cover is let go. While
+    the disk settles, the space of files just removed there may not be back yet: nothing more goes.
     """
     conn, cfg, key = run.conn, run.cfg, disk.disk_key
     before = _notice(conn, key)
     if before is not None and before[0] == "stopped":
         return False
-    free = _free_now(key)
-    if free is None:
+    look = run.look(disk)
+    if look is None:
         _unread(conn, key, before, missed_before)
         return True
+    free, incoming = look
     evictable = [c for c in line if c.evictable]
     room = _Room(run, evictable)
     keep_free = cfg.keep_free_gb * GB
     left = left_today(conn, key, cfg, run.now)
     plan = _plan(disk, free, cfg, incoming, sum(c.size_bytes for c in evictable), left)
-    short_at_start = plan.need - free
+    short_at_start = plan.short(free)
+    if short_at_start and run.settling(key):
+        _set_notice(
+            conn,
+            key,
+            "making_room",
+            plan.detail,
+            need=short_at_start,
+            for_title=plan.for_title,
+            for_key=plan.for_key,
+            reclaimable=room.reclaimable(),
+            held=_held_json(plan, free, plan.named),
+        )
+        return False
+    if short_at_start:
+        for path, why in run.uncounted.items():
+            logger.info("eviction: %s is not counted on to go for a new copy: %s", path, why)
     by_limit = False
     # The size of a title no day's limit lets go by itself, when the line stops at one.
     over_limit = 0
     for place, candidate in enumerate(evictable):
-        while plan.landings and not room.covers(place, plan.need - free):
+        while plan.landings and not room.covers(place, plan.short(free)):
             plan.waiting.append(plan.landings.pop())
-        if free >= plan.need:
+        if not plan.short(free):
             break
         if not room.open(candidate) or room.found.get(candidate.media_item_id) is False:
             continue
@@ -686,7 +820,7 @@ def _make_room(
             key,
             "making_room",
             plan.detail,
-            need=plan.need - free,
+            need=plan.short(free),
             for_title=plan.for_title,
             for_key=plan.for_key,
             reclaimable=room.reclaimable(),
@@ -724,13 +858,19 @@ def _make_room(
             if plays:
                 room.stay(candidate)
                 continue
-        start = _free_now(key)
-        if start is None:
+        # The checks above can take minutes, in which downloads are written, end or are cancelled.
+        look = run.look(disk)
+        if look is None:
             _unread(conn, key, before, missed_before)
             return True
+        start, incoming = look
+        plan.look_again(incoming)
+        if not plan.short(start):
+            free = start
+            break
         since = run.clock()
         last_audit = conn.execute("SELECT COALESCE(MAX(id), 0) FROM audit_log").fetchone()[0]
-        freed = run.evict(candidate, plan.detail)
+        freed = run.evict(key, candidate, plan.detail)
         if freed is None:
             room.stay(candidate)
             continue
@@ -778,12 +918,17 @@ def _make_room(
                 evicted_title=evicted,
             )
             return False
-        free = after
+        _note_removal(conn, key, None)
+        look = run.look(disk)
+        if look is None:
+            _unread(conn, key, before, missed_before)
+            return True
+        free, incoming = look
+        plan.look_again(incoming)
     reclaimable = room.reclaimable()
-    if free < plan.need:
+    if need := plan.short(free):
         kind = "limit" if by_limit else "waiting"
         action = "eviction_limit" if by_limit else "eviction_waiting"
-        need = plan.need - free
         _set_notice(
             conn,
             key,
@@ -841,8 +986,6 @@ def _make_room(
         )
     else:
         _clear_notice(conn, key)
-    if free >= plan.need:
-        room_made_for(key, free, plan.landings)
     return False
 
 
@@ -927,6 +1070,26 @@ def _prune(conn: sqlite3.Connection, now: datetime) -> None:
         forget_finished_evictions(conn)
 
 
+def _against(conn: sqlite3.Connection, lines: Iterable[list[Candidate]]) -> Callable[[str], str]:
+    """What tells why a library file may not go when a download replaces it, "" where it may."""
+    status: dict[str, set[str]] = {}
+    for candidate in (c for line in lines for c in line):
+        for path in candidate.paths:
+            status.setdefault(os.path.normpath(path), set()).add(candidate.status)
+    roots = read_delete_allowed_roots_setting(conn, quiet=True)
+
+    def against(path: str) -> str:
+        if path not in status:
+            return "Plex does not list it"
+        if held := status[path] & {"kept", "playing"}:
+            return f"it is {min(held)}"
+        if not paths_deletable([path], roots)[path]:
+            return "it is outside the folders mediaman may delete from"
+        return ""
+
+    return against
+
+
 def _nothing_to_do(
     conn: sqlite3.Connection,
     cfg: EvictionConfig,
@@ -934,28 +1097,26 @@ def _nothing_to_do(
     report: IncomingReport,
 ) -> bool:
     """Whether a pass has nothing to do: every disk can be trusted and has its keep-free space
-    and more, no download is about to land or cannot be told, no eviction or notice is left over.
+    and room for what lands on it, with no file counted on to be replaced, no download cannot be told, no eviction or notice is left over.
     Plex's sessions and the titles' line are then not worth reading, which is what makes a pass
     costly."""
     return (
-        all(d.trusted and d.free_bytes >= cfg.keep_free_gb * GB for d in disks)
-        and not report.by_disk
+        all(
+            d.trusted
+            and not _plan(
+                d,
+                d.free_bytes,
+                cfg,
+                report.by_disk.get(d.disk_key, Incoming()).counting(lambda old: False),
+                sys.maxsize,
+                None,
+            ).short(d.free_bytes)
+            for d in disks
+        )
         and not report.cannot_tell
         and not fetch_eviction_ids(conn)
         and conn.execute("SELECT 1 FROM eviction_notices LIMIT 1").fetchone() is None
     )
-
-
-def _evicting_on(conn: sqlite3.Connection, disks: Sequence[LibraryDisk]) -> set[str]:
-    """The disks with an eviction unfinished; all of *disks* when one cannot be placed."""
-    found: set[str] = set()
-    for action_id in fetch_eviction_ids(conn):
-        row = fetch_deletion(conn, action_id)
-        disk = disk_of_path(row.file_path or "", list(disks)) if row else None
-        if disk is None:
-            return {d.disk_key for d in disks}
-        found.add(disk.disk_key)
-    return found
 
 
 def _one_pass(
@@ -977,10 +1138,8 @@ def _one_pass(
     try:
         engine = current.engine()
         queue: Sequence[QueueItem] = engine.queue()
-        held = (q.ref for q in queue if q.attention == NO_ROOM)
-        # Not on a disk with an unfinished eviction: what it frees is not there to be read yet.
-        ask_again(held, but_on=_evicting_on(conn, disks))
-        report = foresee_engine(engine.landing_by_disk(), disks)
+        # After the disks' free space, which library_disks has read.
+        report = foresee_engine(engine.landing_by_disk(), disks, engine.still_to_write())
     except EngineUnavailable as exc:
         logger.info("eviction: evicting nothing: %s", exc)
         return
@@ -999,6 +1158,8 @@ def _one_pass(
         return
     run = _Pass(
         conn,
+        engine,
+        disks,
         cfg,
         now,
         read_sessions,
@@ -1006,7 +1167,7 @@ def _one_pass(
         sleep,
         clock,
     )
-    run.finish_left_over(disks, report, playing)
+    run.finish_left_over(playing)
 
     def lines() -> dict[str, list[Candidate]]:
         return {
@@ -1024,13 +1185,14 @@ def _one_pass(
     if check_ahead(conn, ahead, now=now):
         by_disk = lines()
 
+    run.against = _against(conn, by_disk.values())
     _note_cannot_tell(conn, report.cannot_tell)
     missed = set()
     for disk in disks:
         if disk.trusted:
             told = _untrusted_keys(conn, disk)
-            incoming = report.by_disk.get(disk.disk_key)
-            if _make_room(run, disk, by_disk[disk.disk_key], incoming, _unanswered):
+            key = disk.disk_key
+            if _make_room(run, disk, by_disk[key], _unanswered):
                 missed.add(disk.disk_key)
             else:
                 _trusted_again(conn, told)

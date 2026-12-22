@@ -15,7 +15,7 @@
         <p class="setup-card-count">Sonarr or Radarr is still set up and not everything they hold has been brought into mediaman, so deleting and eviction are off: they would download it all again. Bring each one in or, if you no longer use them, remove their saved addresses and keys. Then stop both, or they download the files again.</p>
         {% else %}
         <h3 id="arr-card-title" data-arr-held>Another copy can’t be asked for</h3>
-        <p class="setup-card-count">A swap started through Sonarr or Radarr never finished. Let the previous version of mediaman finish it or, if you no longer use them, remove their saved addresses and keys: the swap is then tried again by mediaman, and an old file it holds is put back.</p>
+        <p class="setup-card-count">A swap started through Sonarr or Radarr never finished. Let the previous version of mediaman finish it or, if you no longer use them, remove their saved addresses and keys: mediaman then tries the swap again, or ends it where it can’t match the title in its library, and puts back an old file it holds unless a newer copy is there.</p>
         {% endif %}
       </div>
       <p class="setup-card-acts">

@@ -109,15 +109,15 @@ def test_a_cutoff_override_moves_a_movie_on_or_off_the_cutoff_unmet_list(conn):
 def test_a_new_episode_is_searched_at_its_steps_after_airing_then_with_backoff():
     aired = NOW
     seen, last, searches = [], None, 0
-    for _ in range(7):
+    for _ in range(15):
         due = next_search_at(aired, last_aired=aired, last_searched_at=last, searches=searches)
-        seen.append(round((due - aired) / MINUTE))
+        seen.append((due - aired) / timedelta(hours=1))
         last, searches = due, searches + 1
-    assert seen == [15, 30, 60, 120, 240, 240 + 32, 240 + 32 + 64]
+    assert seen == [0.25, 0.5, 1, 2, 4, 6, 9, 12, 18, 24, 27, 30, 36, 60, 84]
 
 
-@pytest.mark.parametrize(("searches", "wait"), [(1, 2), (2, 4), (3, 8), (20, 24 * 60)])
-def test_the_backoff_doubles_from_two_minutes_up_to_a_day(searches, wait):
+@pytest.mark.parametrize(("searches", "wait"), [(1, 15), (2, 30), (3, 60), (20, 24 * 60)])
+def test_the_backoff_doubles_from_a_quarter_hour_up_to_a_day(searches, wait):
     last = NOW - timedelta(days=30)
     assert next_search_at(NOW, last_searched_at=last, searches=searches) == last + wait * MINUTE
 
@@ -162,12 +162,14 @@ def test_due_searches_wait_for_the_first_step_after_airing_and_skip_queued_units
     assert DueSearch(just_aired, "new_episode") in planner.due_searches(conn, NOW + 5 * MINUTE)
 
 
-def test_the_cutoff_sweep_takes_twelve_an_hour_oldest_first_and_none_searched_today(conn, tmp_path):
+def test_the_cutoff_sweep_takes_one_an_hour_oldest_first_and_none_searched_this_week(
+    conn, tmp_path
+):
     profile = _profile(conn, "movie", "Bluray-1080p")
-    movies = [_movie(conn, n, quality="HDTV-720p", profile_id=profile) for n in range(13)]
+    movies = [_movie(conn, n, quality="HDTV-720p", profile_id=profile) for n in range(3)]
     _on_a_readable_disk(conn, tmp_path)
-    for movie, ago in ((movies[0], timedelta(minutes=30)), (movies[1], timedelta(days=2)),
-                       (movies[2], timedelta(days=3))):  # fmt: skip
+    for movie, ago in ((movies[0], timedelta(days=2)), (movies[1], timedelta(days=8)),
+                       (movies[2], timedelta(days=9))):  # fmt: skip
         job = search_state.enqueue(conn, Unit("movie", movie), "cutoff", _iso(NOW - ago))
         conn.execute(
             "UPDATE engine_search_jobs SET started_at = created_at, finished_at = created_at"
@@ -176,13 +178,15 @@ def test_the_cutoff_sweep_takes_twelve_an_hour_oldest_first_and_none_searched_to
         )
         conn.commit()
 
-    picked = [d.unit.title_id for d in planner.due_searches(conn, NOW)]
+    assert planner.due_searches(conn, NOW) == [DueSearch(Unit("movie", movies[2]), "cutoff")]
+    search_state.enqueue(conn, Unit("movie", movies[2]), "cutoff", _iso(NOW))
+    assert planner.due_searches(conn, NOW + 59 * MINUTE) == []
+    assert planner.due_searches(conn, NOW + 61 * MINUTE) == [
+        DueSearch(Unit("movie", movies[1]), "cutoff")
+    ]
 
-    assert picked == [*movies[3:], movies[2]]
-    assert {d.reason for d in planner.due_searches(conn, NOW)} == {"cutoff"}
 
-
-def test_a_cutoff_unmet_unit_is_swept_again_only_a_day_after_its_last_search(conn, tmp_path):
+def test_a_cutoff_unmet_unit_is_swept_again_only_a_week_after_its_last_search(conn, tmp_path):
     profile = _profile(conn, "movie", "Bluray-1080p")
     unit = Unit("movie", _movie(conn, 1, quality="HDTV-720p", profile_id=profile))
     _on_a_readable_disk(conn, tmp_path)
@@ -193,11 +197,11 @@ def test_a_cutoff_unmet_unit_is_swept_again_only_a_day_after_its_last_search(con
         (job,),
     )
     conn.commit()
-    assert planner.due_searches(conn, NOW) == []
-    assert planner.due_searches(conn, NOW + timedelta(hours=23)) == [DueSearch(unit, "cutoff")]
+    assert planner.due_searches(conn, NOW + timedelta(days=6)) == []
+    assert planner.due_searches(conn, NOW + timedelta(days=7)) == [DueSearch(unit, "cutoff")]
 
 
-def test_an_episode_with_only_an_air_date_counts_as_airing_when_that_day_ends(conn):
+def test_an_episode_with_only_an_air_date_is_searched_from_the_start_of_that_day(conn):
     sid = store.add_series(conn, tmdb_id=810, title="Example Dated Show", now=_iso(NOW))
     store.refresh_episodes(
         conn,
@@ -206,10 +210,10 @@ def test_an_episode_with_only_an_air_date_counts_as_airing_when_that_day_ends(co
           "air_date_utc": NOW.date().isoformat()}],
         _iso(NOW),
     )  # fmt: skip
-    unit, day_end = Unit("tv", sid, 1), datetime(2026, 3, 2, tzinfo=UTC)
-    assert planner.wanted_lists(conn, NOW).missing == ()
-    assert planner.wanted_lists(conn, day_end).missing[0].last_aired == day_end
-    assert planner.due_searches(conn, day_end + 15 * MINUTE) == [DueSearch(unit, "new_episode")]
+    unit, start = Unit("tv", sid, 1), datetime(2026, 3, 1, tzinfo=UTC)
+    assert planner.wanted_lists(conn, start - MINUTE).missing == ()
+    assert planner.wanted_lists(conn, start).missing[0].last_aired == start
+    assert planner.due_searches(conn, start + 15 * MINUTE) == [DueSearch(unit, "new_episode")]
 
 
 def test_a_tick_deletes_old_finished_searches_and_keeps_the_rest(conn):
@@ -232,3 +236,29 @@ def test_a_tick_deletes_old_finished_searches_and_keeps_the_rest(conn):
     kept = {r[0] for r in conn.execute("SELECT id FROM engine_search_jobs")}
     assert kept == {old_waiting, recent_done}
     assert old_done not in kept
+
+
+def test_a_film_not_yet_out_is_searched_weekly_until_its_release(conn):
+    far, near, new = _movie(conn, 1), _movie(conn, 2), _movie(conn, 3)
+    for movie, days in ((far, 30), (near, 2), (new, 30)):
+        conn.execute(
+            "UPDATE engine_movies SET release_date = ? WHERE id = ?",
+            (_iso(NOW + timedelta(days=days)), movie),
+        )
+        conn.commit()
+    for movie in (far, near):
+        job = search_state.enqueue(conn, Unit("movie", movie), "backlog", _iso(NOW - 60 * MINUTE))
+        conn.execute(
+            "UPDATE engine_search_jobs SET started_at = created_at, finished_at = created_at"
+            " WHERE id = ?",
+            (job,),
+        )
+        conn.commit()
+
+    def due(days):
+        return [d.unit.title_id for d in planner.due_searches(conn, NOW + timedelta(days=days))]
+
+    assert due(0) == [new]
+    assert due(1) == [new]
+    assert due(2) == [near, new]
+    assert due(7) == [far, near, new]

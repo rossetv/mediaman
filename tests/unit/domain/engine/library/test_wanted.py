@@ -600,11 +600,18 @@ def test_asking_again_wants_an_episode_with_no_source_number_recorded(conn, seri
     assert len(wanted.wanted_episodes(conn, _never)) == 3
 
 
-def test_asking_for_a_season_the_source_lacks_altogether_wants_its_aired_episodes(conn, series):
+@pytest.mark.parametrize("want_again", ["redownload", "want"])
+def test_asking_for_a_season_the_source_lacks_altogether_wants_all_of_it(conn, series, want_again):
     store.add_season(conn, series, 3, False, now=NOW)
-    aired = store.add_episode(conn, series, 3, 1, air_date_utc="2020-01-01", monitored=0)
-    store.add_episode(conn, series, 3, 2, air_date_utc="2099-01-01", monitored=0)
+    dates = ["2020-01-01", "2999-01-01", None]
+    episodes = [
+        store.add_episode(conn, series, 3, n, air_date_utc=date, monitored=0)
+        for n, date in enumerate(dates, 1)
+    ]
     store.refresh_episodes(conn, series, [_ep(10, 1, 1), _ep(11, 1, 2), _ep(20, 2, 1)], LATER)
-    wanted.want(conn, "series", series, [3])
+    if want_again == "redownload":
+        wanted.redownload(conn, "series", series, 3, now=LATER)
+    else:
+        wanted.want(conn, "series", series, [3])
     rows = wanted.wanted_episodes(conn, _never)
-    assert [r["id"] for r in rows if r["season_number"] == 3] == [aired]
+    assert [r["id"] for r in rows if r["season_number"] == 3] == episodes
