@@ -53,21 +53,28 @@ def season_held(season: SeasonState) -> bool:
 
 def ready_note(found: TitleState, season_number: int | None) -> str | None:
     """Whether the title, or its season *season_number*, is ready for whoever asked for it: None
-    when not; else how many episodes are, "" where none were stopped. What the ready mail and the
-    emailed link's status page go by."""
+    when not; else how many episodes are, "" where there is no count to give. What the ready mail
+    and the emailed link's status page go by."""
     seasons = [s for s in found.seasons if season_number is None or s.number == season_number]
+    if season_number is not None and seasons and not (seasons[0].wanted or seasons[0].evicted):
+        # Switched off, as giving up on it does: what is here is all that is coming.
+        season = seasons[0]
+        return _how_many(season.with_file, season.aired) if season.with_file else None
     stopped = sum(s.stopped for s in seasons)
-    if not stopped:
-        if season_number is None:
-            there = found.status is TitleStatus.IN_LIBRARY
-        else:
-            there = bool(seasons) and season_held(seasons[0])
-        return "" if there else None
-    # A season switched off is no part of what was asked for.
+    # Of a whole show, a season switched off is not counted: it may never have been asked for.
     aired = sum(s.aired for s in seasons if s.wanted)
-    here = aired - stopped
-    if here <= 0 or any(s.missing for s in seasons):
-        return None
+    if 0 < stopped < aired and not any(s.missing for s in seasons):
+        return _how_many(aired - stopped, aired)
+    if season_number is None:
+        there = found.status is TitleStatus.IN_LIBRARY
+    else:
+        there = bool(seasons) and season_held(seasons[0])
+    return "" if there else None
+
+
+def _how_many(here: int, aired: int) -> str:
+    if here >= aired:
+        return ""
     return f"{here} of {aired} episodes {'is' if here == 1 else 'are'} ready"
 
 

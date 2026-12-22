@@ -49,11 +49,18 @@ def _row(season_number: int | None) -> ClaimedNotificationRow:
 
 
 def _stopped(
-    conn, monkeypatch, *, filed: int, airing: bool, out: int = 2, stop: tuple[int, ...] = ()
+    conn,
+    monkeypatch,
+    *,
+    filed: int,
+    airing: bool,
+    out: int = 2,
+    stop: tuple[int, ...] = (),
+    season_2: int = 0,
 ) -> LiveEngine:
     """Season 1 with *out* episodes out, the first *filed* of them on disk, and one still to
     air when *airing*; *stop* (else all without a file) were stopped, as Stop on a download
-    held for room does."""
+    held for room does. *season_2* episodes of a second season are out too."""
     show = store.add_series(
         conn, tmdb_id=SHOW.tmdb_id, tvdb_id=7000, title="Example Show", now=NOW.isoformat()
     )
@@ -65,6 +72,15 @@ def _stopped(
         [
             {"tmdb_episode_id": n, "season_number": 1, "episode_number": n, "air_date_utc": at}
             for n, at in enumerate(dates, start=1)
+        ]
+        + [
+            {
+                "tmdb_episode_id": 100 + n,
+                "season_number": 2,
+                "episode_number": n,
+                "air_date_utc": aired,
+            }
+            for n in range(1, season_2 + 1)
         ],
         NOW.isoformat(),
     )
@@ -190,3 +206,32 @@ def test_the_mail_and_the_page_say_how_many_episodes_of_a_partly_stopped_one_are
     assert "1 of 3 episodes is ready" in sent["html"]
     page = engine_status(conn, engine, SHOW, season)
     assert (page["state"], page["ready_note"]) == ("ready", "1 of 3 episodes is ready")
+
+
+@pytest.mark.parametrize(
+    ("filed", "out", "airing", "told", "page_says"),
+    [
+        (1, 3, False, "1 of 3 episodes is ready", "ready"),
+        (1, 1, True, "", "ready"),
+        (0, 3, False, False, "stopped"),
+    ],
+)
+def test_a_season_given_up_from_downloads_is_ready_by_what_arrived(
+    conn, monkeypatch, filed, out, airing, told, page_says
+):
+    engine = _stopped(conn, monkeypatch, filed=filed, airing=airing, out=out)
+    engine.set_wanted(SHOW, False, frozenset({1}))
+
+    assert notifications._engine_ready(_row(1), engine, NOW, conn) == told
+    assert engine_status(conn, engine, SHOW, 1)["state"] == page_says
+
+
+def test_a_show_with_nothing_left_to_come_is_ready_though_what_arrived_is_of_a_season_given_up(
+    conn, monkeypatch
+):
+    engine = _stopped(conn, monkeypatch, filed=1, airing=False, out=1, season_2=1)
+    engine.set_wanted(SHOW, False, frozenset({1}))
+    engine.set_episodes_wanted(SHOW, frozenset({EpisodeRef(2, 1)}), False)
+
+    assert notifications._engine_ready(_row(None), engine, NOW, conn) == ""
+    assert engine_status(conn, engine, SHOW, None)["state"] == "ready"
