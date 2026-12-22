@@ -4,8 +4,9 @@ A download waits for room, or has room made for it, where the evictor's notice s
 making that room, or will once a new day's limit allows it, or, with no notice of it, where it
 is held for want of room and eviction is on and makes room on its title's disk. It is then told
 as importing: it carries on by itself. One held for want of room that none is coming for needs
-attention, and is imported by itself once there is room. Either way a person may have another
-copy fetched, a smaller one, or stop it.
+attention, and is imported by itself once there is room. What an admin pressed to have removed for
+it (``eviction.orders``) is such room on its way, whether eviction is on or off. Either way a
+person may have another copy fetched, a smaller one, or stop it.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from mediaman.domain.eviction.config import EvictionConfig, read_eviction_config
 from mediaman.domain.eviction.disks import LibraryDisk, disk_name, known_disks, library_disks
 from mediaman.domain.eviction.incoming import _by_path, notice_key, room_is_made_on
 from mediaman.domain.eviction.line import GB, limit_stopped
+from mediaman.domain.eviction.orders import Order, read_orders
 from mediaman.domain.eviction.removed import WAITS_FOR
 from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.format import format_bytes
@@ -145,6 +147,35 @@ class Space:
         return notices
 
     @cached_property
+    def _orders(self) -> dict[str, list[Order]]:
+        """What was pressed to be removed, by the title it makes room for."""
+        found: dict[str, list[Order]] = {}
+        for order in read_orders(self._conn):
+            found.setdefault(order.key, []).append(order)
+        return found
+
+    def _ordered(self, key: TitleKey | None) -> list[Order]:
+        return self._orders.get(notice_key(key), []) if key else []
+
+    @cached_property
+    def _pressed(self) -> dict[str, _Notice]:
+        """By title, the notice of the room being made for it as somebody pressed for that."""
+        found = {}
+        for key, ordered in self._orders.items():
+            if going := [order for order in ordered if order.is_open]:
+                first, need = going[0], sum(order.need for order in going)
+                since = min(order.at for order in going).isoformat()
+                found[key] = _Notice(
+                    first.disk, MAKING_ROOM, need, first.title, key, f"for:{first.title}", since
+                )
+        return found
+
+    def _made(self, key: TitleKey | None) -> bool:
+        """Whether the room pressed for is there, and the title goes on by itself."""
+        ordered = self._ordered(key)
+        return bool(ordered) and all(order.goes_on(now_utc()) for order in ordered)
+
+    @cached_property
     def _disks(self) -> list[LibraryDisk]:
         return known_disks(self._conn) if self._stored else library_disks(self._conn)
 
@@ -206,7 +237,10 @@ class Space:
     def room(self, key: TitleKey, title: str, ref: str) -> dict[str, object]:
         """What the download or search *ref* of the title *key* needs of which disk, as far as
         the evictor's notice tells: the disk's name, the bytes it needs and, while room is made
-        for it, those still to go; each None when not known."""
+        for it, those still to go; each None when not known. With what a person pressed to have
+        removed for it: how much of that room is made, or why it was not all made."""
+        if (ordered := self._ordered(key)) and (told := self._told(ordered)):
+            return told
         notice = self._notice_for(key, title)
         disk = notice.disk if notice else None
         if disk is None and (folder := self._folders.get(ref)):
@@ -222,8 +256,37 @@ class Space:
             "said": None,
         }
 
+    def _told(self, ordered: Sequence[Order]) -> dict[str, object] | None:
+        """What *ordered*, all of one title, says of its room; None once that is past."""
+        going = [order for order in ordered if order.is_open]
+        short = next((order for order in ordered if order.said), None)
+        if going or all(order.goes_on(now_utc()) for order in ordered):
+            start, togo = sum(o.start for o in ordered), sum(o.need for o in going)
+            of = (going or list(ordered))[0]
+            return {
+                "disk": disk_name(of.disk, self._disks),
+                "need": start,
+                "togo": togo if going else None,
+                "share": round(100 * max(start - togo, 0) / start) if start else 100,
+                "said": None,
+            }
+        if short is None:
+            return None
+        return {
+            "disk": disk_name(short.disk, self._disks),
+            "need": short.need,
+            "togo": None,
+            "share": None,
+            "said": short.said,
+            "gone": list(short.gone),
+            "freed": short.freed,
+            "kept_back": [{"title": title, "why": why} for title, why in short.kept_back],
+        }
+
     def waits(self, key: TitleKey, title: str, ref: str) -> bool:
         """Whether the download *ref*, held for want of room, waits for room that is on its way."""
+        if notice_key(key) in self._pressed or self._made(key):
+            return True
         notice = self._notice_for(key, title)
         return self._makes_room_for(ref) if notice is None else self._coming(notice)
 
@@ -235,12 +298,20 @@ class Space:
         held = item["state"] == "needs_attention" and item["attention"] == NO_ROOM
         if not held and item["state"] not in _ON_ITS_WAY:
             return
-        notice = self._notice_for(key, item["title"])
+        # What is not held goes on already, whatever is removed for it.
+        pressed = self._pressed.get(notice_key(key)) if held and key else None
+        notice = pressed or self._notice_for(key, item["title"])
         if held:
             item["held_for_room"] = True
+        if held and notice is not None and notice.kind != MAKING_ROOM and self._made(key):
+            notice = None
         if notice is not None and self._coming(notice):
             kind = MAKING_ROOM if notice.kind == MAKING_ROOM else WAITING
-        elif notice is None and held and any(self._makes_room_for(ref) for ref in refs):
+        elif (
+            notice is None
+            and held
+            and (self._made(key) or any(self._makes_room_for(ref) for ref in refs))
+        ):
             kind = WAITING
         else:
             if held:
@@ -256,21 +327,25 @@ class Space:
         item["stopped"] = ""
 
     def disk_lines(self) -> list[DiskLine]:
-        """What eviction is at on each disk, for Activity."""
+        """What eviction is at on each disk, and what room is made as an admin pressed for it,
+        for Activity."""
+        said = [self._disk_line(notice) for notice in self._pressed.values()]
         if not self._room_is_made:
-            return []
+            return said
         rows = self._conn.execute(
             "SELECT disk_key, kind, need_bytes, for_title, for_key, next_bytes, held, detail"
             " FROM eviction_notices ORDER BY disk_key"
         ).fetchall()
         disks = {d.disk_key: d for d in self._disks}
-        said: list[DiskLine] = []
         noticed = set()
         for disk_key, kind, need, title, key, next_bytes, held, detail in rows:
             if detail in WAITS_FOR:
                 noticed.add(disk_key)
                 why = "It goes on by itself then"
                 said.append(DiskLine(key, WAITS_FOR[detail].rstrip("."), why, False))
+                continue
+            if key in self._pressed:
+                noticed.add(disk_key)
                 continue
             if kind == "cannot_tell":
                 said += self._cannot_tell(held)
@@ -295,7 +370,8 @@ class Space:
         key, title = notice.key, notice.title
         if notice.kind == MAKING_ROOM:
             line = f"Making room for {title}" if title else "Making room on a disk"
-            return DiskLine(key, line, "Evicting titles to free space", False)
+            why = "Removing titles as an admin asked" if key in self._pressed else ""
+            return DiskLine(key, line, why or "Evicting titles to free space", False)
         if notice.kind == WAITING:
             line = f"{title} is waiting for space" if title else "A disk is short of space"
             why = "Undo a keep under Kept, or delete a title in your library"

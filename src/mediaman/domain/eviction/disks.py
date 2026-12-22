@@ -14,6 +14,7 @@ from dataclasses import dataclass, replace
 from typing import NamedTuple
 
 from mediaman.domain.library.scanner.repository.settings import read_delete_allowed_roots_setting
+from mediaman.platform.storage.deletion import Stamp, file_stamp
 from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.platform.storage.disk_usage import is_same_disk
 from mediaman.platform.storage.mounts import disk_key
@@ -48,6 +49,7 @@ _reads: DiskReads[_Reading | str] = DiskReads(16)
 _links: dict[str, tuple[object, bool]] = {}
 _link_reads: DiskReads[bool] = DiskReads(4)
 _now_reads: DiskReads[int] = DiskReads(16, keeps=False)
+_stamp_reads: DiskReads[list[Stamp | None]] = DiskReads(16, keeps=False)
 _root_reads: DiskReads[bool] = DiskReads(16, keeps=False)
 
 
@@ -109,6 +111,17 @@ def frees_now(disk_key: str, paths: Sequence[str]) -> int | None:
         return freed
 
     return _now_reads.read(disk_key, read)
+
+
+def stamps_now(disk_key: str, paths: Sequence[str]) -> list[Stamp | None] | None:
+    """What tells each file at *paths* from any other and from itself once it is changed, moved or
+    linked, read afresh within a deadline; None for a folder, whose files come and go, and for
+    all when they are not read in time."""
+
+    def read(_: str) -> list[Stamp | None]:
+        return [None if os.path.isdir(path) else file_stamp(path) for path in paths]
+
+    return _stamp_reads.read(disk_key, read)
 
 
 def answering_roots(conn: sqlite3.Connection) -> list[str]:

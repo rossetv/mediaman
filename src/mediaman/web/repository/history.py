@@ -41,7 +41,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "keeps": (*_FILTER_MAP["kept"], *_FILTER_MAP["unkept"]),
     # The titles evicted, and what an eviction brings with it: a disk that stopped, a title that
     # waits, the upgrade's line.
-    "evictions": ("evicted", "evicted_trial", "eviction_", "deletions_called_off"),
+    "evictions": ("evicted", "evicted_trial", "eviction_", "room_asked", "deletions_called_off"),
     "deletions": (
         "scheduled",
         *_FILTER_MAP["scheduled"],

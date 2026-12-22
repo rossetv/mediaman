@@ -411,6 +411,24 @@ def test_an_admin_having_a_disk_checked_again_is_an_eviction_event_of_that_disk(
     assert not {"Title", "Details"} & set(fields)
 
 
+def test_an_admin_having_room_made_names_the_admin_the_disk_and_what_it_was_for(client, conn):
+    insert_audit_log(
+        conn,
+        media_item_id="_disk:/media/tv",
+        action="room_asked",
+        detail="for:Brightwater",
+        actor="admin",
+    )
+
+    [item] = _items(client, "action=evictions")
+
+    assert (item["line_title"], item["who"]["name"]) == ("/media/tv", "admin")
+    assert item["summary"] == "To make room for Brightwater"
+    fields = _fields(item)
+    assert (fields["Disk"], fields["Room for"]) == ("/media/tv", "Brightwater")
+    assert not {"Title", "Details"} & set(fields)
+
+
 def test_a_disk_mediaman_can_read_again_says_eviction_goes_on_there(client, conn):
     insert_audit_log(
         conn, media_item_id="_disk:/media/tv", action="eviction_resumed", detail="trusted"

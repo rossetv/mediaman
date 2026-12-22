@@ -324,6 +324,8 @@ def _eviction_summary(
             "no_rise": f"Free space did not rise after {(evicted_title or 'a title').replace(' · ', _DOT)} was evicted; something else may have used it",
             "untrusted": "The disk could not be trusted, so nothing more is evicted from it",
         }.get(detail, "")
+    if action == "room_asked":
+        return why
     waits = "waits until tomorrow, or until an admin allows more"
     for_title = detail.startswith("for:")
     room = f"{keep_free_gb} GB" if keep_free_gb else "space"
@@ -352,6 +354,7 @@ _EVENT_WORDS = {
     "eviction_waiting": "Waiting for space",
     "eviction_limit": "Today’s limit reached",
     "eviction_allowed": "Daily limit raised",
+    "room_asked": "Titles to be removed",
     "eviction_resumed": "Disk to be checked again",
     "deletions_called_off": "Schedule called off",
 }
@@ -380,7 +383,7 @@ def _eviction_fields(
     fields: list[dict[str, object]] = []
     if disk := _disk_of(media_item_id):
         fields.append(_field("disk", "Disk", disk))
-    if action in EVICTED_ACTIONS or action in ("eviction_waiting", "eviction_limit"):
+    if action in EVICTED_ACTIONS or action in ("eviction_waiting", "eviction_limit", "room_asked"):
         _, value = _room_for(detail, keep_free_gb)
         if facts and facts.disk and detail.startswith("for:"):
             value += f", {facts.need} on {facts.disk}" if facts.need else f" on {facts.disk}"
