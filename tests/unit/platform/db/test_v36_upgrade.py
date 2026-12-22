@@ -146,7 +146,6 @@ _ROWS = {
         },
     ],
     "login_failures": [{"username": "owner", "failure_count": 2, "first_failure_at": _T}],
-    "arr_search_throttle": [{"key": "radarr:55", "last_triggered_at": _T, "search_count": 3}],
     "keep_tokens_used": [{"token_hash": "kt1", "used_at": _T}],
     "used_download_tokens": [{"token_hash": "dt1", "expires_at": _F, "used_at": _T}],
     "scan_runs": [{"started_at": _T, "finished_at": _T, "status": "done", "owner_id": "x"}],
@@ -182,6 +181,11 @@ def _v36_database(path: Path) -> dict[str, list[tuple]]:
     conn.executemany(
         "INSERT INTO subscribers (email, active, created_at) VALUES (?, ?, ?)",
         [(email, active, _T) for email, active in _GUESTS],
+    )
+    conn.execute(
+        "INSERT INTO arr_search_throttle (key, last_triggered_at, search_count)"
+        " VALUES ('radarr:55', ?, 3)",
+        (_T,),
     )
     conn.commit()
     stored = {
@@ -267,3 +271,11 @@ def test_an_upgrade_drops_the_guest_list_and_turns_off_the_weekly_email_it_kept_
     weekly = dict(conn.execute("SELECT username, notify_weekly FROM admin_users").fetchall())
     assert "subscribers" not in tables
     assert weekly == {"owner": 0, "second": None}
+
+
+def test_an_upgrade_drops_the_old_search_bookkeeping_and_keeps_the_id_map(upgraded):
+    conn, _ = upgraded
+
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    assert "arr_search_throttle" not in tables
+    assert "arr_id_map" in tables

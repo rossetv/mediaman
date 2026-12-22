@@ -128,7 +128,6 @@ _ADDED_COLUMNS = (
     ("download_notifications", "season_number", "INTEGER"),
     ("download_notifications", "username", "TEXT"),
     ("delete_intents", "confirmed_at", "TEXT"),
-    ("arr_searching_since", "last_seen", "TEXT"),
     ("plex_links", "libraries", "TEXT"),
     ("plex_links", "last_tried_at", "TEXT"),
     ("plex_plays", "library_id", "TEXT"),
@@ -163,16 +162,6 @@ _ADDED_COLUMNS = (
     ("admin_sessions", "remembered", "INTEGER NOT NULL DEFAULT 0"),
     ("admin_sessions", "lax_cookie", "INTEGER NOT NULL DEFAULT 0"),
     ("audit_log", "actor_id", "INTEGER"),
-    ("arr_import_retries", "tried_at", "TEXT"),
-    ("arr_import_retries", "tried_episodes", "TEXT"),
-    ("arr_import_retries", "first_stuck_at", "TEXT"),
-    ("arr_import_retries", "fixed_at", "TEXT"),
-    ("arr_import_retries", "fixed_tries", "INTEGER"),
-    ("arr_import_retries", "fix_plan", "TEXT"),
-    ("arr_import_retries", "last_reason", "TEXT"),
-    ("arr_import_retries", "reason_tries", "INTEGER NOT NULL DEFAULT 0"),
-    ("arr_import_retries", "stopped_at", "TEXT"),
-    ("arr_import_retries", "next_try_at", "TEXT"),
     ("admin_users", "ai_auto_ask", "INTEGER NOT NULL DEFAULT 1"),
     ("admin_users", "audio_lang", "TEXT"),
     ("admin_users", "subtitle_lang", "TEXT"),
@@ -261,18 +250,8 @@ def _fill_marked_at(conn: sqlite3.Connection) -> None:
     )
 
 
-def _fill_tried_at(conn: sqlite3.Connection) -> None:
-    """Give each download retry stored without the time its last try began the time held of its
-    try running, else now, so a later import still gives its tries back."""
-    conn.execute(
-        "UPDATE arr_import_retries SET tried_at = COALESCE(retried_at, ?)"
-        " WHERE tried_at IS NULL AND tries > 0",
-        (now_utc().isoformat(),),
-    )
-
-
 def _fill_session_ids(conn: sqlite3.Connection) -> None:
-    """Give each session stored without a public id one, at every start, as above."""
+    """Give each session stored without a public id one, at every start."""
     conn.execute(
         "UPDATE admin_sessions SET public_id = lower(hex(randomblob(16))) WHERE public_id IS NULL"
     )
@@ -297,6 +276,22 @@ def _drop_guest_list(conn: sqlite3.Connection) -> None:
     guests = conn.execute("SELECT COUNT(*) FROM subscribers").fetchone()[0]
     conn.execute("DROP TABLE subscribers")
     logger.info("db.guest_list_dropped guests=%d weekly_turned_off=%d", guests, turned_off)
+
+
+#: Tables that only held the bookkeeping of the Sonarr and Radarr clients.
+_ARR_TABLES = (
+    "arr_search_throttle",
+    "arr_searching_since",
+    "arr_import_retries",
+    "arr_care",
+    "arr_partial_stopped",
+)
+
+
+def _drop_arr_tables(conn: sqlite3.Connection) -> None:
+    """At every start: an older version that runs again makes them anew."""
+    for table in _ARR_TABLES:
+        conn.execute(f"DROP TABLE IF EXISTS {table}")
 
 
 def _fill_last_active(conn: sqlite3.Connection) -> None:
@@ -382,11 +377,11 @@ def init_db(db_path: str) -> sqlite3.Connection:
         conn.executescript(_ADDED_INDEXES)
         _fill_first_listed(conn)
         _fill_marked_at(conn)
-        _fill_tried_at(conn)
         _fill_session_ids(conn)
         _fill_last_active(conn)
         _take_over_plays(conn)
         _drop_guest_list(conn)
+        _drop_arr_tables(conn)
         _finish_setup_once(conn)
         conn.commit()
     except Exception:
