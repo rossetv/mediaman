@@ -20,6 +20,7 @@ from mediaman.domain.engine.api import (
     IndexerFailure,
 )
 from mediaman.domain.engine.clients.path_mapping import shared_folder
+from mediaman.domain.engine.news_server import PROBLEM as NEWS_SERVER_PROBLEM
 
 Level = Literal["setup", "stop", "warn", "wait"]
 State = Literal["ready", "setup", "stop", "care", "trial"]
@@ -53,6 +54,7 @@ _CODES: dict[str, tuple[str, str]] = {
     "nzbget_password_unreadable": ("get", "nzbget"),
     "nzbget_no_history": ("get", "nzbget"),
     "nzbget_paused": ("get", "nzbget"),
+    "nzbget_news_server": ("get", "nzbget"),
     "nzbget_renames": ("get", "nzbget"),
     "nzbget_second": ("get", "nzbget"),
     "indexer_key": ("find", "indexer"),
@@ -174,6 +176,8 @@ class NzbgetFacts:
     history_days: int | None = None
     #: NZBGet names what it unpacks after the download, where its own name is scrambled.
     renames: bool = False
+    #: It gets nothing from its news server.
+    news_server_down: bool = False
 
 
 @dataclass(frozen=True)
@@ -414,6 +418,8 @@ def _nzbget(client: NzbgetFacts) -> list[Problem]:
         )
     elif client.paused:
         found.append(stop("nzbget_paused", CLIENT_PAUSED))
+    if client.news_server_down:
+        found.append(stop("nzbget_news_server", NEWS_SERVER_PROBLEM))
     return found
 
 

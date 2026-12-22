@@ -7,7 +7,8 @@
  *   holds(item)               whether an admin has to act on it, wherever the list has it
  *   why(item)                 what holds it up, where an admin has to act, else ""
  *   facts(item, outage, setup)  the sentences of its opened row, "" where there is nothing to add
- *   episodes(item)            {list: [{n, state, name, play}], note}, or null for fewer than two
+ *   episodes(item)            {list: [{n, state, name, play}], note}, or null for fewer than two, or
+ *                             where of several seasons one comes whole
  *   pill(item, outage, how)   {state, text, pct, live, play}: one button from Get it to Play;
  *                             with how.percent, "34% · 12 min left"
  *   outage(code, admin, asOf) {title, line, retry, link} of the note over the list
@@ -34,6 +35,7 @@
   var TOLD = {
     none_found: 'No good copy is out there yet. mediaman keeps looking by itself.',
     none_taken: 'The copies out there don’t fit its rules.',
+    unnamed_packs: 'Only packs whose videos’ names don’t say their episodes were found.',
     no_space: NO_ROOM,
     daily_limit: 'The indexers are at their daily limit. It goes on after midnight UTC.',
     unavailable: 'No indexer answered.',
@@ -41,7 +43,14 @@
     not_fetched: 'A copy was found but couldn’t be fetched. It tries again by itself.',
     failed: 'The last copy failed. mediaman keeps looking by itself.',
     none_better: 'The copy you have is the best there is right now.',
-    another: 'Looking for another copy.'
+    another: 'Looking for another copy.',
+    news_server: 'NZBGet gets nothing from its news server. This goes on by itself once the server answers.'
+  };
+  // Where a viewer is told other words than an admin.
+  var VIEWERS = {
+    none_taken: 'No good copy is out there yet.',
+    unnamed_packs: 'No good copy is out there yet.',
+    news_server: 'An admin has to look at the downloads first. This one then goes on by itself.'
   };
 
   function known(n) { return typeof n === 'number' && isFinite(n); }
@@ -120,8 +129,11 @@
     return 'for ' + (names.length > 2 ? names[0] + ' and ' + (names.length - 1) + ' others' : names.join(' and '));
   }
 
+  // Of several seasons no one is named, and `ready`, `of` and `episodes` are of the first to land alone.
+  function several(item) { return item.kind === 'show' && !known(item.season); }
+
   function some(item) {
-    return item.of > 1 && item.ready > 0 && item.ready < item.of ? item.ready + ' of ' + item.of + ' ready' : '';
+    return !several(item) && item.of > 1 && item.ready > 0 && item.ready < item.of ? item.ready + ' of ' + item.of + ' ready' : '';
   }
 
   // Only an admin's rows stand under Needs you; a viewer's stuck one is among those on the way.
@@ -194,6 +206,7 @@
         if (looking) {
           return said('Looking', item.told === 'another' || copy ? 'Finding another copy' : line(kind, who), { live: true });
         }
+        if (item.told === 'news_server') return said('On hold', line(copy || kind, who));
         if (state === 'given_up') return said('Couldn’t find it', line(kind, 'still looks once a week', who));
         return said('Not found yet', line(kind, item.since ? 'since ' + since(item.since) : '', who));
       case 'coming': {
@@ -282,7 +295,7 @@
           return [!item.told && item.group === 'way' ? 'Looking for a copy. Most are found within a few minutes.' : 'Looking for a copy.'];
         }
         return [
-          item.told === 'none_taken' && !admin ? 'No good copy is out there yet.' : TOLD[item.told] || TOLD.none_found,
+          (!admin && VIEWERS[item.told]) || TOLD[item.told] || TOLD.none_found,
           item.next_look ? nextLook(item.next_look) : ''
         ];
       case 'given_up':
@@ -315,13 +328,13 @@
     if (all.length < 2) return null;
     var moving = all.filter(function (e) { return e.state === 'moving'; });
     var ready = all.filter(function (e) { return e.state === 'ready'; });
-    if (moving.length === all.length) return { list: [], note: 'All ' + all.length + ' episodes come together.' };
+    if (moving.length === all.length) return several(item) ? null : { list: [], note: 'All ' + all.length + ' episodes come together.' };
     var note = '';
     if (moving.length && item.state === 'downloading' && known(item.minutes)) {
       var first = moving[0];
-      note = moving.length > 1 ? 'The next one in ' + duration(item.minutes) + '.'
+      note = moving.length > 1 || several(item) ? 'The next one in ' + duration(item.minutes) + '.'
         : 'Episode ' + first.n + (first.name ? ', ' + first.name + ',' : '') + ' in ' + duration(item.minutes) + '.';
-    } else if (!moving.length && ready.length && ready.length < all.length) {
+    } else if (!several(item) && !moving.length && ready.length && ready.length < all.length) {
       note = ready.length + ' ready.';
     }
     return {
@@ -368,6 +381,9 @@
       return out('The download program is paused.', '', false, { href: '/settings#setg-downloading', text: 'Settings' });
     }
     if (code === 'client') return out('Nothing is moving', 'The download program isn’t answering.', true);
+    if (code === 'news_server') {
+      return out('Nothing is moving', 'NZBGet gets nothing from its news server.', false, { href: '/settings#setg-downloading', text: 'Settings' });
+    }
     return out('Nothing is moving', 'mediaman’s downloader isn’t answering.', true);
   };
 })();

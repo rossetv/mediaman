@@ -1329,17 +1329,23 @@
         return { look: 'warn', icon: 'i-triangle-exclamation', head: title + ' is waiting for space.',
           rest: ' It needs ' + nb(size(n.need_bytes)) + ' on ' + d + '. The ' + nb(size(w.free_bytes)) + ' free there is ' +
             (w.free_bytes > w.keep_free_bytes ? 'barely more than' : 'no more than') + ' the ' + nb(size(w.keep_free_bytes)) +
-            ' the disk keeps free, and nothing there ' + (w.reclaimable_bytes ? 'can be evicted for it now.' : 'is reclaimable.'),
-          more: keptOn(d), link: ['See what is kept', '/?all=library&type=kept'] };
+            // A disk held for today counts nothing as reclaimable, whatever is on it.
+            ' the disk keeps free, and nothing there ' + (w.reclaimable_bytes || w.held_by === 'limit' ? 'can be evicted for it now.' : 'is reclaimable.'),
+          more: keptOn(n.disk), link: ['See what is kept', '/?all=library&type=kept'] };
       case 'limit':
+        var day = nb(n.allow_gb + ' GB');
+        var needs = title ? ' ' + title + ' needs ' + nb(size(n.need_bytes)) + ' there' : '';
         return { look: 'warn', icon: 'i-triangle-exclamation', head: 'Eviction on ' + d + ' is held by today’s limit.',
-          rest: n.next_bytes ? (title ? ' ' + title + ' needs ' + nb(size(n.need_bytes)) + ' there.' : '') +
-            ' The next title to go is ' + nb(size(n.next_bytes)) + ', more than the ' + nb(n.allow_gb + ' GB') +
+          rest: n.next_bytes ? (needs ? needs + '.' : '') +
+            ' The next title to go is ' + nb(size(n.next_bytes)) + ', more than the ' + day +
             ' a day mediaman may evict from one disk, so it stays.'
-            : title ? ' ' + title + ' needs ' + nb(size(n.need_bytes)) + ' there, more than the ' + nb(n.allow_gb + ' GB') +
-            ' a day mediaman may evict from one disk, so nothing was evicted.'
-            : ' mediaman has evicted the ' + nb(n.allow_gb + ' GB') + ' it may from one disk today.',
-          more: 'It waits until you allow more:', act: ['allow', 'Allow ' + n.allow_gb + ' GB more today'] };
+            : !needs ? ' mediaman has evicted all it may from one disk today.'
+            : !n.goes_on ? needs + ', more than the ' + day + ' a day mediaman may evict from one disk, so nothing was evicted.'
+            : !n.left_bytes ? needs + ', and nothing is left of today’s limit.'
+            : n.need_bytes > n.left_bytes ? needs + ', more than the ' + nb(size(n.left_bytes)) + ' left of today’s limit.'
+            : needs + '. Only ' + nb(size(n.left_bytes)) + ' of today’s limit is left, less than the next title to go there.',
+          more: n.goes_on ? 'It goes on by itself tomorrow, or allow more now:' : 'It waits until you allow more:',
+          act: ['allow', 'Allow ' + n.allow_gb + ' GB more today'] };
       case 'untrusted':
         return { look: 'warn', icon: 'i-triangle-exclamation', head: 'Eviction has stopped on ' + d + '.',
           rest: ' mediaman can’t trust the disk' + (n.reason ? ': ' + n.reason : '') + '.',
@@ -1886,6 +1892,24 @@
     if (b) b.focus({ preventScroll: true });
   }
 
+  /* The title beside a row that goes, not one that goes too (*gone*): where its focus passes on to. */
+  function keyBeside(slot, gone) {
+    function find(way) {
+      var x = slot[way];
+      while (x && (x.__going || !x.__key || gone.indexOf(x) >= 0)) x = x[way];
+      return x && x.__key;
+    }
+    return find('nextElementSibling') || find('previousElementSibling');
+  }
+
+  /* The focus to the row of the title *key*, or to the list's heading where there is none. */
+  function focusTitle(key) {
+    var slot = toArray(Z.stage.querySelectorAll('.space-layer:not(.is-off) .space-heavy__slot'))
+      .filter(function (x) { return key && x.__key === key && !x.__going; })[0];
+    if (slot) slot.querySelector('.space-heavy__row').focus({ preventScroll: true });
+    else focusBack();
+  }
+
   function backLine(l, words) {
     var h = el('div', 'space-back-line');
     var b = button('space-back', '', function () { openKind(null); });
@@ -2004,6 +2028,8 @@
     list.classList.remove('is-in', 'is-waiting');
     list.removeAttribute('aria-busy');
     var gone = slots.filter(function (x) { return want.indexOf(x.__key) < 0; });
+    var left = gone.filter(function (x) { return x.contains(document.activeElement); })[0];
+    var beside = left && keyBeside(left, gone);
     gone.forEach(function (x) { slotLeaves(x); });
     var max = (got.items[0] || {}).size_bytes || 0;
     var prev = null;
@@ -2013,7 +2039,9 @@
       var json = JSON.stringify(item);
       if (x && x.__json !== json && !x.classList.contains('is-deleting')) {
         var fresh = heavySlot(k, item, max, i);
+        var held = x.contains(document.activeElement);
         list.replaceChild(fresh, x);
+        if (held) fresh.querySelector('.space-heavy__row').focus({ preventScroll: true });
         x = fresh;
       } else if (x) {
         x.style.setProperty('--i', i);
@@ -2027,6 +2055,7 @@
       }
       prev = x;
     });
+    if (left) focusTitle(beside);
     var none = l.querySelector('.space-heavy__none');
     if (!got.items.length && !none) {
       none = el('p', 'space-heavy__none', noneWords(k));
@@ -2063,16 +2092,18 @@
   }
 
   /* One request deletes the title: the first of its seasons by the address, the rest in the body, so
-     a show counts once against the day's limits. A few deletes in a day ask for the password again,
+     a show counts once against the day's limits; *whole* says the show is meant, not its seasons, so
+     none that comes later is fetched. A few deletes in a day ask for the password again,
      and a title that plays now is deleted only after a second yes. */
-  function postDelete(ids) {
+  function postDelete(ids, whole) {
     var url = '/api/media/' + encodeURIComponent(ids[0]) + '/delete';
     var more = ids.slice(1).map(String);
     function send(playing) {
       var body = {};
       if (more.length) body.seasons = more;
+      if (whole) body.whole_show = true;
       if (playing) body.even_if_playing = true;
-      var go = function () { return MM.api.post(url, more.length || playing ? body : undefined); };
+      var go = function () { return MM.api.post(url, more.length || whole || playing ? body : undefined); };
       return MM.reauth ? MM.reauth.run(go, DELETE_PASSWORD) : go();
     }
     return send(false).catch(function (err) {
@@ -2104,36 +2135,47 @@
       slot.classList.add('is-deleting');
       slot.setAttribute('aria-busy', 'true');
       var list = slot.parentNode;
-      var to = slot.nextElementSibling || slot.previousElementSibling;
       var ids = item.media_ids.slice();
       ids.forEach(function (id) { adminSays('busy', id); });
-      postDelete(ids).then(function () {
+      function leave() {
         ids.forEach(function (id) { adminSays('done', id); });
         forget(k, keyOf(item));
         var lost = slot.contains(document.activeElement) || document.activeElement === document.body;
+        var beside = keyBeside(slot, []);
         if (slot.isConnected && !slot.__going) slotLeaves(slot);
-        // The focus goes on to the next title, or back to the kind when none is left.
-        var a = to && to.isConnected && !to.__going ? to.querySelector('.space-heavy__row') : null;
-        if (lost && isOpen) (a || { focus: focusBack }).focus({ preventScroll: true });
+        if (lost && isOpen) focusTitle(beside);
         var layer = list && list.isConnected ? list.closest('.space-layer') : null;
         if (layer && drill === k) patchHeavy(layer, k);
-        core.toast('Deleted ' + item.title + '.', { variant: 'success' });
+      }
+      postDelete(ids, item.seasons > 0).then(function (data) {
+        leave();
+        core.sayDeleted(item.title, data);
       }, function (err) {
+        // Of several seasons maybe only one is gone, so there the server’s list says what is left.
+        if (err && err.error === 'already_deleted' && ids.length === 1) {
+          leave();
+          core.sayNotDeleted(item.title, err);
+          return;
+        }
         // The seasons the server deleted before it stopped are not to be asked again.
         var gone = (err && err.data && err.data.deleted) || [];
         ids.forEach(function (id) { adminSays(gone.indexOf(String(id)) >= 0 ? 'done' : 'failed', id); });
         slot.classList.remove('is-deleting');
         slot.removeAttribute('aria-busy');
         if (gone.length) forget(k, keyOf(item));
-        if (backedOut(err)) {
-          if (del && del.isConnected) del.focus({ preventScroll: true });
-          return;
-        }
+        // Should the row go with the refresh, the focus passes on from it.
+        if (del && del.isConnected && (backedOut(err) || document.activeElement === document.body)) del.focus({ preventScroll: true });
+        if (slot.isConnected && document.activeElement === document.body) slot.querySelector('.space-heavy__row').focus({ preventScroll: true });
+        if (backedOut(err)) return;
         var why = MM.api.messageOf(err, 'Try again.');
         var part = ids.filter(function (id) { return gone.indexOf(String(id)) >= 0; }).length;
-        core.toast(part === ids.length ? item.title + ' was deleted, but the server then reported a problem. ' + why
-          : part ? 'Only part of ' + item.title + ' was deleted: ' + part + ' of ' + plural(ids.length, 'season') + '. ' + why
-          : 'Couldn’t delete ' + item.title + '. ' + why, { variant: 'error' });
+        if (part) {
+          core.toast(part === ids.length ? item.title + ' was deleted, but the server then reported a problem. ' + why
+            : 'Only part of ' + item.title + ' was deleted: ' + part + ' of ' + plural(ids.length, 'season') + '. ' + why,
+            { variant: 'error', duration: 8000 });
+        } else if (err && err.error === 'already_deleted') {
+          core.toast('Part or all of ' + item.title + ' was already deleted. Nothing was deleted now.', { duration: 8000 });
+        } else core.sayNotDeleted(item.title, err);
         refreshQuietly();
       });
     });

@@ -76,7 +76,7 @@ def test_asking_again_from_recommended_after_cancelling_lists_it_and_owes_the_ma
 
     reply = _make_rec_app(conn).post(f"/api/recommended/{suggestion}/download")
 
-    assert reply.status_code == 409
+    assert reply.status_code == 200
     listed = conn.execute("SELECT media_type, tmdb_id FROM user_download_requests").fetchall()
     assert [tuple(r) for r in listed] == [("movie", 27205)]
     owed = conn.execute("SELECT username, tmdb_id, notified FROM download_notifications")
@@ -88,7 +88,7 @@ def test_pressing_download_on_a_title_already_on_its_way_makes_it_the_asker_s_to
 ):
     engine.add_title(TitleKey("movie", 7))
     reply = authed_client.post("/api/search/download", json=_valid_body(tmdb_id=7))
-    assert reply.status_code == 409
+    assert reply.status_code == 200
     assert _asked(app) == [("admin", "movie", 7)]
 
 

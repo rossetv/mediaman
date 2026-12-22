@@ -126,6 +126,29 @@ def test_check_the_disk_again_posts_the_disk_and_says_what_came_of_it():
     assert out["after"] == ["/media/tv is fine again. Eviction carries on there."]
 
 
+def test_a_limit_hold_says_whether_it_goes_on_by_itself_or_waits_for_the_admin():
+    out = json.loads(json.dumps(_run("limitWords")).replace("\\u00a0", " "))
+    assert "It goes on by itself tomorrow" in out["on"] and "waits until" not in out["on"]
+    assert "more than a day" not in out["on"] and "more than the 250 GB" not in out["on"]
+    assert "It waits until you allow more" in out["held"] and "by itself" not in out["held"]
+    assert "Allow 250 GB more today" in out["on"] and "Allow 250 GB more today" in out["held"]
+    # What is left today is told, not the whole day's allowance.
+    assert "needs 60 GB there, more than the 12 GB left" in out["on"]
+    assert "nothing is left of today’s limit" in out["spent"]
+    assert "Only 12 GB of today’s limit is left" in out["short"] and "needs 5 GB" in out["short"]
+    assert "more than the 250 GB a day" in out["held"]
+
+
+def test_a_wait_on_a_disk_held_for_today_does_not_say_nothing_there_is_reclaimable():
+    out = _run("waitingWhileHeld").replace("\u00a0", " ")
+    assert "is waiting for space" in out and "is reclaimable" not in out
+
+
+def test_a_wait_says_what_is_kept_on_a_disk_that_has_a_name():
+    out = _run("waitingWhileHeld")
+    assert "on TV & Anime" in out and "2 shows there are kept." in out
+
+
 def test_allow_posts_the_disk_and_its_answer_stays_once_the_limit_has_gone():
     out = _run("allow")
     assert "Allow 250 GB more today" in out["before"][0]
@@ -365,17 +388,66 @@ def test_a_refused_delete_still_says_so_and_puts_the_row_back():
     assert out["dimmed"] == 0
 
 
+def test_a_title_already_deleted_leaves_the_list_and_is_no_error():
+    out = _run("deleteAlreadyDeleted")
+    assert out["toasts"] == ["Sundial was already deleted."]
+    assert out["rows"] == ["Windward"]
+
+
+def test_a_title_being_deleted_is_said_to_be_and_its_row_is_left():
+    out = _run("deleteBeingDeleted")
+    assert out["toasts"] == ["Sundial is being deleted."]
+    assert (out["rows"], out["dimmed"]) == (["Sundial", "Windward"], 0)
+
+
+def test_a_delete_that_left_a_late_file_says_the_server_s_words_alone():
+    (said,) = _run("deleteLeftAFileThatCame")["toasts"]
+    assert said.endswith("1 file that came meanwhile stays: late.mkv")
+
+
+def test_a_delete_cut_short_says_what_went_and_stays_and_keeps_the_row():
+    out = _run("deleteCutShort")
+    (said,) = out["toasts"]
+    assert said.startswith("Sundial: 1 of 2 files were deleted")
+    assert (out["rows"], out["dimmed"]) == (["Sundial", "Windward"], 0)
+
+
+def test_a_refused_delete_says_the_server_s_reason():
+    assert _run("deleteOfASharedFolder")["toasts"] == [
+        "Sundial: Its folder is shared with another title; nothing was deleted"
+    ]
+
+
+def test_a_show_with_a_season_already_deleted_is_not_taken_off_while_the_server_lists_it():
+    out = _run("deleteShowSomeAlreadyDeleted")
+    (said,) = out["toasts"]
+    assert "already deleted" in said and not said.startswith("Couldn’t delete")
+    assert (out["rows"], out["dimmed"]) == (["Dockside"], 0)
+
+
+def test_a_show_already_deleted_leaves_once_the_server_no_longer_lists_it():
+    out = _run("deleteShowAllAlreadyDeleted")
+    assert (out["rows"], out["focus"]) == ([], "space-back")
+
+
+def test_the_focus_of_a_row_the_refresh_takes_away_goes_to_the_next_one():
+    out = _run("deleteShowGoneWithAnotherLeft")
+    assert (out["rows"], out["focus"]) == (["Windward"], "Windward")
+
+
 def test_a_whole_show_is_deleted_in_one_request_naming_its_other_seasons():
     out = _run("deleteShowInOneRequest")
-    assert out["posts"] == [["POST", "/api/media/11/delete", {"seasons": ["12", "13"]}]]
+    assert out["posts"] == [
+        ["POST", "/api/media/11/delete", {"seasons": ["12", "13"], "whole_show": True}]
+    ]
     assert out["toasts"] == ["Deleted Dockside."]
 
 
 def test_a_show_that_is_playing_is_sent_again_whole_once_it_is_confirmed():
     out = _run("deleteShowPlaying")
     assert [c[2] for c in out["posts"]] == [
-        {"seasons": ["12", "13"]},
-        {"seasons": ["12", "13"], "even_if_playing": True},
+        {"seasons": ["12", "13"], "whole_show": True},
+        {"seasons": ["12", "13"], "whole_show": True, "even_if_playing": True},
     ]
     assert out["toasts"] == ["Deleted Dockside."]
 

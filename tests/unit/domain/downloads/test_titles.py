@@ -10,7 +10,7 @@ import pytest
 
 from mediaman.domain.downloads import titles
 from mediaman.domain.downloads.strip import STUCK_AFTER_SEARCHES
-from mediaman.domain.engine import current
+from mediaman.domain.engine import current, news_server
 from mediaman.domain.engine.api import (
     NO_ROOM,
     EpisodeRef,
@@ -563,6 +563,16 @@ def test_a_download_program_that_turns_the_login_away_is_an_outage_of_the_list(
     monkeypatch.setattr(fake, "health", lambda: Health((refused.text,), (refused,)))
 
     assert titles.answer(conn, KEY, "alex", admin=True)["outage"] == "client"
+
+
+def test_a_news_server_that_gives_nothing_is_named_as_why_the_list_stands_still(
+    conn, people, fake, monkeypatch
+):
+    _download(fake)
+    away = Problem("nzbget_news_server", "stop", "get", "nzbget", news_server.PROBLEM)
+    monkeypatch.setattr(fake, "health", lambda: Health((away.text,), (away,)))
+
+    assert titles.answer(conn, KEY, "alex", admin=True)["outage"] == "news_server"
 
 
 def test_one_build_serves_every_read_until_something_is_done(conn, people, fake, monkeypatch):

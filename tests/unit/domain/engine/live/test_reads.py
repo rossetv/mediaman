@@ -16,6 +16,7 @@ from mediaman.domain.engine.api import (
 )
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live import reads
+from mediaman.domain.library import catalog
 
 STAMP = "2026-03-01T12:00:00+00:00"
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
@@ -106,6 +107,16 @@ def test_title_for_prefers_the_folder_that_holds_the_path_over_the_id(conn, tv_r
     assert reads.title_for(conn, "tv", path="/media/tv/Example Showtime/a.mkv") is None
     assert reads.title_for(conn, "tv", tvdb_id=99).key == SHOW  # type: ignore[union-attr]
     assert reads.title_for(conn, "movie", tmdb_id=11) is None
+
+
+def test_title_for_tells_two_titles_in_one_folder_apart_by_their_ids(conn, tv_root, show):
+    other = store.add_series(conn, tmdb_id=12, title="Example Show", now=STAMP, tvdb_id=98)
+    store.set_title_path(conn, "series", other, tv_root, "Example Show")
+    path = "/media/tv/Example Show/Season 1/a.mkv"
+
+    assert reads.title_for(conn, "tv", tmdb_id=12, path=path).key == TitleKey("tv", 12)  # type: ignore[union-attr]
+    assert reads.title_for(conn, "tv", tvdb_id=98, path=path).key == TitleKey("tv", 12)  # type: ignore[union-attr]
+    assert reads.title_for(conn, "tv", tvdb_id=99, path=path).key == SHOW  # type: ignore[union-attr]
 
 
 def test_title_for_reads_overrides(conn, tv_root):
@@ -259,3 +270,18 @@ def test_an_episode_the_source_lacks_leaves_a_season_it_lists_in_part_finished(c
     assert (one.with_file, one.missing) == (1, 0)
     # A season the source lists none of is still told as missing what it is.
     assert two.missing == 1
+
+
+def test_an_aired_episode_held_for_review_with_no_file_is_not_missing(conn, show):
+    conn.execute("UPDATE engine_episodes SET numbering_review = 1 WHERE episode_number = 2")
+    conn.commit()
+    got = reads.states(conn, [SHOW], NOW)[SHOW]
+    assert (got.status, got.seasons[0].missing) == (TitleStatus.IN_LIBRARY, 0)
+
+
+def test_a_show_with_an_episode_held_for_review_is_ready_with_a_word_of_what_is_missing(conn, show):
+    conn.execute("UPDATE engine_episodes SET numbering_review = 1 WHERE episode_number = 2")
+    conn.commit()
+    got = reads.states(conn, [SHOW], NOW)[SHOW]
+    said = "1 episode is still missing and waits for a check"
+    assert (catalog.ready_note(got, None), catalog.ready_note(got, 1)) == (said, said)

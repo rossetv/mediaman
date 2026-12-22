@@ -53,6 +53,7 @@ _CLIENT_DOWN = frozenset(
         "nzbget_password_unreadable",
         "nzbget_no_history",
         "nzbget_paused",
+        "nzbget_news_server",
     }
 )
 

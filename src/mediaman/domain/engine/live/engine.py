@@ -13,6 +13,7 @@ between the watcher's last two reads.
 
 from __future__ import annotations
 
+import functools
 import logging
 import sqlite3
 import threading
@@ -26,6 +27,7 @@ from mediaman.domain.engine import api
 from mediaman.domain.engine.api import (
     EVENTS_KEPT,
     NO_ROOM,
+    UNNAMED_PACKS,
     EngineUnavailable,
     EpisodeRef,
     QueueItem,
@@ -69,6 +71,10 @@ PAUSE_KEPT_S = 5.0
 #: How long the client's folders are kept, and how long it is not asked again after no answer.
 FOLDERS_KEPT_S = 300.0
 NO_FOLDERS_KEPT_S = 60.0
+#: The outcomes of a search that looked and took nothing. One that could not look is made
+#: again at the next press, as is one whose download is gone: cancelled, say.
+_LOOKED = ("none_found", "grab_failed", search_state.UNNAMED_PACKS)
+
 _ACTIVE = tuple(sorted(GRAB_STATES - {"imported", "failed", "cancelled"}))
 _TITLES = {"movie": "engine_movies", "tv": "engine_series"}
 #: A grab's state as the queue shows it, before the client's word on it.
@@ -123,7 +129,12 @@ class LiveEngine:
     # --- Titles ---------------------------------------------------------------
 
     def add_title(
-        self, key: TitleKey, seasons: frozenset[int] | None = None, *, anime: bool = False
+        self,
+        key: TitleKey,
+        seasons: frozenset[int] | None = None,
+        *,
+        anime: bool = False,
+        follow: bool = False,
     ) -> api.Added:
         self._parts.reread_tmdb()
         return actions.add_title(
@@ -132,11 +143,20 @@ class LiveEngine:
             key,
             seasons,
             anime=anime,
+            follow=follow,
             now=self._clock(),
             sources=self._sources,
             refresh_title=refresh_title,
-            press=self._parts.runner.press,
+            press=functools.partial(self._press_if_needed, self._conn()),
         )
+
+    def _press_if_needed(self, conn: sqlite3.Connection, unit: Unit) -> None:
+        """Search for what a person asked for again, unless nothing of it is missing and out,
+        a download brings it, or a search already stands for them."""
+        now = self._clock()
+        title = Unit(unit.kind, unit.title_id)
+        if unit in _missing(conn, now, title) and not _search_stands(conn, unit, now):
+            self._parts.runner.press(unit)
 
     def set_wanted(
         self,
@@ -282,7 +302,14 @@ class LiveEngine:
         )
         # A second client saved is nothing wrong, only something Settings can tidy.
         said = [p.text for p in found.problems if p.code != "nzbget_second"]
-        lines = (*said, *held_problems(conn), *namesakes.problems(conn))
+        searching = self._parts.mode == "on" and _found_unnamed_packs(conn)
+        packs = [
+            f"{i.title}, season {i.episodes[0].season}: {i.attention[0].lower()}"
+            f"{i.attention[1:]}. mediaman goes on looking for others."
+            for i in (self._searching(conn) if searching else ())
+            if i.attention == UNNAMED_PACKS and i.episodes
+        ]
+        lines = (*said, *held_problems(conn), *namesakes.problems(conn), *packs)
         return api.Health(lines, tuple(found.problems))
 
     def _paused(self, client: DownloadClient) -> bool:
@@ -335,13 +362,17 @@ class LiveEngine:
     def can_redownload(self, key: TitleKey, season: int | None = None) -> bool:
         return self._parts.runner.can_redownload(key, season)
 
-    def grab(self, release: api.Release, *, replace_existing: bool = False) -> str:
+    def grab(
+        self, release: api.Release, *, replace_existing: bool = False, picked: bool = False
+    ) -> str:
         _require_on(self._parts.mode)
         grabber = self._parts.grabber
         if grabber is None:
             raise EngineUnavailable("no download client is set up")
         verdict, ctx = self._parts.runner.verdict_for(release, replace_existing=replace_existing)
-        return grabber.grab(verdict, ctx, origin="press", replace_existing=replace_existing)
+        return grabber.grab(
+            verdict, ctx, origin="press", replace_existing=replace_existing, picked=picked
+        )
 
     # --- Downloads ----------------------------------------------------------------
 
@@ -456,12 +487,15 @@ class LiveEngine:
     def files_of(self, key: TitleKey, season: int | None = None) -> tuple[api.MediaFile, ...]:
         return reads.files_of(self._conn(), key, season)
 
-    def forget_files(self, key: TitleKey, season: int | None = None) -> tuple[api.MediaFile, ...]:
+    def forget_files(
+        self, key: TitleKey, season: int | None = None, gone: Collection[str] | None = None
+    ) -> tuple[api.MediaFile, ...]:
         return actions.forget_files(
             self._conn(),
             self._parts.mode,
             key,
             season,
+            gone,
             now=self._clock(),
             client=self._client(),
             mapper=self._parts.mapper,
@@ -617,7 +651,11 @@ class LiveEngine:
                     searching_since=progress.searching_since,
                     searches=progress.searches,
                     last_searched_at=progress.last_searched_at,
-                    attention=NO_ROOM if progress.no_space else "",
+                    attention=NO_ROOM
+                    if progress.no_space
+                    else UNNAMED_PACKS
+                    if progress.unnamed_packs
+                    else "",
                     looking=progress.looking,
                     outcome="another"
                     if unit in another
@@ -659,6 +697,33 @@ def _turned_down(conn: sqlite3.Connection, units: Sequence[Unit]) -> set[Unit]:
             if turned and unit in wanted:
                 found.add(unit)
     return found
+
+
+def _found_unnamed_packs(conn: sqlite3.Connection) -> bool:
+    """Whether any search ended so, before each season is looked at for it."""
+    row = conn.execute(
+        "SELECT 1 FROM engine_search_jobs WHERE outcome = ? LIMIT 1",
+        (search_state.UNNAMED_PACKS,),
+    ).fetchone()
+    return row is not None
+
+
+def _search_stands(conn: sqlite3.Connection, unit: Unit, now: datetime) -> bool:
+    """Whether a person's search of the unit waits or runs, or has just looked."""
+    row = conn.execute(
+        "SELECT 1 FROM engine_search_jobs WHERE kind = ? AND title_id = ?"
+        " AND (season_number IS ? OR season_number IS NULL)"
+        " AND reason = 'press' AND (finished_at IS NULL"
+        " OR (finished_at > ? AND outcome IN (?, ?, ?)))",
+        (
+            unit.kind,
+            unit.title_id,
+            unit.season,
+            (now - planner.BACKOFF_FIRST).isoformat(),
+            *_LOOKED,
+        ),
+    ).fetchone()
+    return row is not None
 
 
 def _missing(

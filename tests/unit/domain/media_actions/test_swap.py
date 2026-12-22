@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 from plexapi.exceptions import NotFound
 
+from mediaman.domain.auth.password_hash import create_user, delete_user
 from mediaman.domain.downloads.queue import build_downloads_response
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
@@ -25,10 +26,16 @@ from mediaman.domain.engine.api import (
     Release,
     TitleKey,
 )
+from mediaman.domain.engine.decide.types import Verdict
 from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.engine.indexers.newznab import NewznabIndexerError
+from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.migrate.rekey import REKEYED_KEY
 from mediaman.domain.media_actions import jobs, swap
 from mediaman.shared.audit import log_audit
+from mediaman.web.history_text import shown_detail
+from mediaman.web.repository.asked import requests_of
+from tests.unit.domain.engine.grab.test_grabber import World
 
 NOW = datetime(2026, 3, 2, 12, 0, tzinfo=UTC)
 FILM = TitleKey("movie", 603)
@@ -330,6 +337,31 @@ def test_a_release_the_engine_refuses_is_passed_over_for_the_next(monkeypatch, c
     pressed_film(monkeypatch, conn, plex, fake, dolby_vision=False)
 
     assert run(conn, follow=False).release == "Film.2020.2160p.WEB-B"
+
+
+def test_the_walk_asks_an_indexer_for_a_few_gone_copies_and_is_taken_up_again(
+    monkeypatch, conn, plex
+):
+    fake = plain_film_engine()
+    for letter in "ABCDEFG":
+        fake.offer(release(FILM, f"Film.2020.2160p.WEB-{letter}"))
+    # The engine's own way of taking a release, against an indexer whose links are all gone.
+    world = World(conn)
+    source = world.sources[world.indexer_ids[0]]
+    source.answers = [NewznabIndexerError("gone", 404)] * 7
+    ctx = world.movie_ctx()
+    runner = SimpleNamespace(
+        verdict_for=lambda found, **_: (Verdict(world.release(ctx, name=found.name)), ctx)
+    )
+    live = LiveEngine(SimpleNamespace(mode="on", grabber=world.grabber(), runner=runner))
+    monkeypatch.setattr(fake, "grab", live.grab)
+    pressed_film(monkeypatch, conn, plex, fake, dolby_vision=False)
+
+    stopped = run(conn, follow=False)
+
+    assert len(source.links) == 5
+    assert stopped.step == "retry" and "tries again" in stopped.reason
+    assert "couldn’t be fetched" in stopped.reason
 
 
 def test_a_row_that_names_another_engine_title_is_closed_and_nothing_is_grabbed(
@@ -1020,3 +1052,25 @@ def test_a_spare_link_to_a_file_no_longer_at_its_library_path_is_left(conn, old,
 
     assert os.listdir(safe) == ["spare"]
     assert "left for a person" in caplog.text
+
+
+@pytest.mark.parametrize("deleted_here", [True, False], ids=["now", "long-ago"])
+def test_a_new_account_of_a_deleted_name_takes_over_no_swap(monkeypatch, conn, plex, deleted_here):
+    create_user(conn, "boss", "pw", enforce_policy=False)
+    if deleted_here:
+        create_user(conn, "alice", "pw", enforce_policy=False)
+    fake = film_engine()
+    pressed_film(monkeypatch, conn, plex, fake)
+    if deleted_here:
+        gone = conn.execute("SELECT id FROM admin_users WHERE username = 'alice'").fetchone()[0]
+        assert delete_user(conn, gone, current_username="boss")
+    create_user(conn, "alice", "pw", enforce_policy=False)
+
+    monkeypatch.setattr(swap, "_sleep", finish(fake))
+    done = run(conn)
+
+    assert done.step == "done"
+    assert requests_of(conn, "alice") == []
+    assert conn.execute("SELECT COUNT(*) FROM user_download_requests").fetchone()[0] == 0
+    [line] = conn.execute("SELECT detail FROM audit_log WHERE action = 'downloaded'").fetchone()
+    assert shown_detail("downloaded", line) == "Asked for a copy of 'Film' without Dolby Vision"

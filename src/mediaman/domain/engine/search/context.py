@@ -12,7 +12,9 @@ from mediaman.domain.engine.decide.planner import aired_at, may_air_at
 from mediaman.domain.engine.decide.profiles import base_and_merged, file_standing
 from mediaman.domain.engine.decide.types import Candidate, Episode, TitleContext, Unit
 from mediaman.domain.engine.library import namesakes
+from mediaman.domain.engine.library.store import NOT_PLACED
 from mediaman.domain.engine.metadata.refresh import awaits_xem
+from mediaman.domain.engine.release.parse_movie import normalise_title
 from mediaman.domain.engine.release.series_type import SeriesType
 from mediaman.domain.engine.release.upgrade import Standing
 
@@ -132,6 +134,30 @@ def _title(conn: sqlite3.Connection, table: str, unit: Unit) -> sqlite3.Row:
     return row
 
 
+def release_years(stored: str | None) -> frozenset[int]:
+    """The years a film's row keeps of its release dates."""
+    return frozenset(int(year) for year in (stored or "").split(",") if year)
+
+
+def _namesake_years(
+    conn: sqlite3.Connection, movie: sqlite3.Row, ctx: TitleContext
+) -> frozenset[int] | None:
+    """The years of the other films known by a name of *movie*, of those near enough to be
+    meant by a release a year off; None when the film, or one of them, has no year."""
+    if not movie["year"]:
+        return None
+    ours = {normalise_title(n) for n in (*ctx.names, *ctx.aliases)} - {""}
+    near = "m.id != :id AND (m.year IS NULL OR m.year BETWEEN :year - 2 AND :year + 2)"
+    rows = conn.execute(
+        f"SELECT m.year, m.title AS name FROM engine_movies m WHERE {near}"  # nosec B608
+        " UNION ALL SELECT m.year, a.alias FROM engine_movies m JOIN engine_title_aliases a"
+        f" ON a.kind = 'movie' AND a.title_id = m.id WHERE {near}",
+        {"id": movie["id"], "year": movie["year"]},
+    )
+    years = {r["year"] for r in rows if normalise_title(r["name"]) in ours}
+    return None if None in years else frozenset(years)
+
+
 def _movie(conn: sqlite3.Connection, unit: Unit) -> TitleContext:
     movie = _title(conn, "engine_movies", unit)
     base = _base(conn, unit, movie)
@@ -152,6 +178,12 @@ def _movie(conn: sqlite3.Connection, unit: Unit) -> TitleContext:
     ).fetchone()
     return replace(
         base,
+        # A release a year off can be another film of the name that the library does not
+        # hold: no file is worth replacing on that.
+        release_years=release_years(movie["release_years"])
+        if movie["file_id"] is None
+        else frozenset(),
+        namesake_years=_namesake_years(conn, movie, base),
         wanted=frozenset({slot}) if movie["monitored"] and not evicted else frozenset(),
         evicted=frozenset({slot}) if evicted else frozenset(),
         standings=standings,
@@ -197,6 +229,10 @@ def _series(conn: sqlite3.Connection, unit: Unit, now: datetime) -> TitleContext
         (r["season_number"], r["episode_number"]) for r in rows if r["gone_from_source_at"] is None
     }
     for row in rows:
+        if row["review_reason"] == NOT_PLACED:
+            # Only shown to a person: were it known here, a pack of its season would be
+            # refused for holding it.
+            continue
         season = seasons.get(row["season_number"])
         evicted_season = season is not None and season["evicted_at"] is not None
         asked = bool(

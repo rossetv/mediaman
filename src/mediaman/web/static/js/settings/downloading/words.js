@@ -271,6 +271,13 @@
       return alone('NZBGet is paused', 'It is paused, so everything mediaman sends waits there.',
         { acts: [['resume', 'Resume', 'primary']] });
     },
+    nzbget_news_server: function () {
+      return alone('NZBGet gets nothing from its news server',
+        'The account may have ended, or the server refuses its login. mediaman goes on by itself once a download gets through.', {
+          todo: 'Check it in NZBGet under Settings, News-Servers.',
+          acts: [['visit', 'Open NZBGet', 'primary']]
+        });
+    },
     nzbget_renames: function (p, data) {
       var can = !!(data.nzbget && data.nzbget.can_stop_renaming);
       return alone('NZBGet can lose episodes from a season pack',
@@ -528,7 +535,8 @@
     var words = {
       nzbget_never: 'Has never answered', nzbget_address: 'mediaman can’t reach this address',
       nzbget_login: 'Refuses the login', nzbget_paused: 'Paused',
-      nzbget_password_unreadable: 'Needs its password again', nzbget_no_history: 'Keeps no history'
+      nzbget_password_unreadable: 'Needs its password again', nzbget_no_history: 'Keeps no history',
+      nzbget_news_server: 'Gets nothing from its news server'
     }[state];
     return ['bad', words || saidBy(data, state, 'nzbget')];
   }

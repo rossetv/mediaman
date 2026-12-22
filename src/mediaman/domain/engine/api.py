@@ -54,6 +54,9 @@ DAILY_LIMIT = "{name} has used up its daily limit of {what}. " + GOES_ON
 #: What a download's ``attention`` says while it is held for want of room on its library disk;
 #: the engine imports it once there is room.
 NO_ROOM = "The library disk is full"
+#: What the ``attention`` of a season still searched for says when all that was found of it are packs
+#: left out for their videos' names.
+UNNAMED_PACKS = "Only packs whose videos’ names don’t say their episodes were found"
 #: The reason of a ``CANCELLED`` event of a download stopped as its title, or what it was for of
 #: it, is no longer wanted.
 UNWANTED = "no longer wanted"
@@ -94,6 +97,10 @@ class DailyLimitUsed(EngineUnavailable):
         super().__init__("Every indexer has used up its daily limit. Try again after midnight UTC.")
 
 
+class TooManyGone(EngineUnavailable):
+    """A release was not asked for: so many of the title's were just gone from its indexers."""
+
+
 class ReleaseGone(EngineError):
     """The release is not, or no longer, offered by any indexer: search again."""
 
@@ -107,6 +114,11 @@ class GrabRefused(EngineError):
     """The grab is not taken: the release is rejected for this title (with
     ``replace_existing``, for more than the file already there), or a download already covers
     it. The message says which."""
+
+
+class NamesNoEpisode(GrabRefused):
+    """The release is a pack whose videos' names say nothing of their episodes, so it is not
+    downloaded again, or at all. The message says so in words for a person."""
 
 
 class UnknownDownload(EngineError, LookupError):
@@ -207,6 +219,9 @@ class SeasonState:
     #: Wanted, and not given up: False where episodes were stopped and no other is to be had,
     #: now or later. What is told of a season being on its way goes by this.
     active: bool
+    #: Of a wanted season: aired, wanted episodes without a file that wait for a person's check
+    #: of their numbers. Nothing searches for them, so they keep nothing from being ready.
+    held: int = 0
 
 
 @dataclass(frozen=True)
@@ -261,7 +276,8 @@ class QueueItem:
     #: The new file will take the place of one the title has.
     replaces_existing: bool = False
     #: What is wrong, in plain words, when it needs attention; while searching, ``NO_ROOM`` when
-    #: the last search found a release the disk has no room for.
+    #: the last search found a release the disk has no room for, ``UNNAMED_PACKS`` when what was
+    #: found is left out for that.
     attention: str = ""
     #: While searching: since when, how many searches found nothing, and the last one.
     searching_since: datetime | None = None
@@ -509,13 +525,21 @@ class Engine(Protocol):
     not have. ``seasons=None`` means the whole title."""
 
     def add_title(
-        self, key: TitleKey, seasons: frozenset[int] | None = None, *, anime: bool = False
+        self,
+        key: TitleKey,
+        seasons: frozenset[int] | None = None,
+        *,
+        anime: bool = False,
+        follow: bool = False,
     ) -> Added:
         """Track a title a person asked for, want it, and start searching for it at once.
 
         For a show, ``None`` wants every season but Specials, and each season the metadata
         source adds later. Idempotent: adding a tracked title wants the seasons asked for,
         except evicted ones, and gives the same title; the outcome says which case it was.
+        *follow*, with *seasons*: a person asked for the whole show and these are the seasons
+        they may have, so those the source adds later are wanted too, after a whole-show
+        eviction as well.
         """
         ...
 
@@ -556,8 +580,9 @@ class Engine(Protocol):
         tvdb_id: int | None = None,
         path: str | None = None,
     ) -> Title | None:
-        """The tracked title a library item is: the one whose folder holds *path* first, else
-        the one with the id. None when none is."""
+        """The tracked title a library item is: one whose folder holds *path* first (of two
+        titles in one folder, the one with an id given), else the one with the id. None when
+        none is."""
         ...
 
     def queue(self) -> tuple[QueueItem, ...]:
@@ -620,7 +645,9 @@ class Engine(Protocol):
         each with its rejections. Grabs nothing. Raises ``EngineUnavailable``."""
         ...
 
-    def grab(self, release: Release, *, replace_existing: bool = False) -> str:
+    def grab(
+        self, release: Release, *, replace_existing: bool = False, picked: bool = False
+    ) -> str:
         """Fetch *release* and return the download's ref.
 
         Pass ``replace_existing=True`` when the title or season already has files, an upgrade
@@ -631,6 +658,9 @@ class Engine(Protocol):
         of the one there (see the rules above), and a release whose rejections are all
         ``EXISTING_FILE`` is taken. Raises ``ReleaseGone``, ``Evicted``, ``GrabRefused`` and
         ``EngineUnavailable``.
+
+        *picked* says a person chose this very release by hand: it is asked for even when so
+        many of the title's releases were just gone that no other would be.
         """
         ...
 
@@ -667,14 +697,16 @@ class Engine(Protocol):
         """The title's files, or one season's, by path."""
         ...
 
-    def forget_files(self, key: TitleKey, season: int | None = None) -> tuple[MediaFile, ...]:
+    def forget_files(
+        self, key: TitleKey, season: int | None = None, gone: Collection[str] | None = None
+    ) -> tuple[MediaFile, ...]:
         """Evict: record the movie, or the seasons, as evicted and not wanted, cancel their
-        downloads not yet importing, and forget their files. Returns the files it forgot. Call it
-        after removing them from disk: a crash between the two leaves the title held with no
-        files, and a later call forgets it, whereas files left behind a forgotten title are
-        lost track of. Only a file imported since the caller read the title is then still on
-        disk, for the caller to delete. A file still in use elsewhere (by an episode of another
-        season, or an import replacing it) is kept and not returned."""
+        downloads not yet importing, and forget their files, or only those at the paths *gone*
+        when given: any other, such as one imported meanwhile, stays on record. Returns the
+        files it forgot. Call it after removing them from disk: a crash between the two leaves
+        the title held with no files, and a later call forgets it, whereas files left behind a
+        forgotten title are lost track of. A file still in use elsewhere (by an episode of
+        another season, or an import replacing it) is kept and not returned."""
         ...
 
     def imported_at(self) -> Mapping[str, datetime]:

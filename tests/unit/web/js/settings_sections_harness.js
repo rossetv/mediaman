@@ -157,10 +157,12 @@ const scenarios = {
       ['div', { id: 'ov-storage-key' }], ['div', { id: 'ov-storage-note' }],
       ['select', { id: 'scan_day' }], ['input', { id: 'scan_time' }], ['select', { id: 'scan_timezone' }],
       ['div', { id: 'plex-library-pills' }], ['div', { id: 'disk-threshold-rows' }],
+      ...['base_url', 'mailgun_domain', 'mailgun_api_key', 'mailgun_from_address'].map((id) => ['input', { id }]),
       ['script', { id: 'setg-bootstrap' }, JSON.stringify({
         scan_day: 'mon,thu', scan_time: '09:00', scan_timezone: 'Asia/Kolkata', disk_thresholds: {}, selected_libraries: ['1'],
       })],
-    ], ['disk_thresholds', 'overview', 'general']);
+    ], ['disk_thresholds', 'overview', 'general', 'integrations']);
+    ['base_url', 'mailgun_domain', 'mailgun_api_key', 'mailgun_from_address'].forEach((id) => { p.id(id).value = 'x'; });
     // Saturday 12 December 2026, 10:00 in London
     const NOW = Date.UTC(2026, 11, 12, 10, 0, 0);
     p.ctx.Date = class extends Date {
@@ -203,6 +205,11 @@ const scenarios = {
     out.unscheduled = await save({ scan_day: '', scan_time: '10:00', scan_timezone: 'Europe/London' });
     set('tue', '10:00', 'Europe/London');
     out.rescheduled = await save({ scan_day: 'tue', scan_time: '10:00', scan_timezone: 'Europe/London' });
+    for (const [name, id] of [['noAddress', 'base_url'], ['noKey', 'mailgun_api_key']]) {
+      p.id(id).value = '';
+      out[name] = await save({ scan_day: 'tue', scan_time: '10:00', scan_timezone: 'Europe/London' });
+      p.id(id).value = 'x';
+    }
     return out;
   },
 

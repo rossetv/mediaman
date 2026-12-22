@@ -1235,15 +1235,49 @@
     });
   }
 
+  /* A link watch/detail.js opens the title from, over the panel. */
+  function titleLink(cls, t) {
+    var a = el('a', cls);
+    watch.address.name(t.ref, t.title);
+    a.setAttribute('href', watch.address.path('/#title=' + t.ref));
+    a.setAttribute('data-title-ref', t.ref);
+    a.setAttribute('data-title', t.title);
+    a.append(el('span', '', t.title));
+    return a;
+  }
+
   function work(o) {
     var li = el('li', 'act-work' + (o.cls ? ' ' + o.cls : ''));
     var ic = el('span', 'act-work__ic');
     ic.append(icon(o.icon));
     var text = el('span', 'act-work__text');
-    add(text, el('b', '', o.name));
+    var name = el('b', '', o.href ? '' : o.name);
+    if (o.href) {
+      var to = el('a', 'act-work__open', o.name);
+      to.setAttribute('href', o.href);
+      name.append(to);
+    }
+    if (o.opens) name.append(titleLink('act-work__open', o.opens));
+    text.append(name);
     if (o.sub) text.append(el('small', '', o.sub));
     var state = el('span', 'act-work__state' + (o.stateCls ? ' ' + o.stateCls : ''), o.state || '');
+    if (o.opens || o.href) state.append(icon('i-chevron-right'));
     add(li, ic, text, state);
+    if (o.titles) {
+      var titles = el('ul', 'act-work__titles');
+      o.titles.forEach(function (t) {
+        var a = titleLink('act-work__title', t);
+        a.append(icon('i-chevron-right'));
+        titles.append(add(el('li'), a));
+      });
+      li.append(titles);
+    }
+    if (o.all) {
+      var all = el('a', 'act-work__all', o.all[0]);
+      all.setAttribute('href', o.all[1]);
+      all.append(icon('i-chevron-right'));
+      li.append(all);
+    }
     if (o.bar !== undefined) {
       var line = el('span', 'act-line');
       line.setAttribute('aria-hidden', 'true');
@@ -1268,17 +1302,24 @@
     if (d.sources.nzbget === 'down') {
       list.push({ key: 'nzbdown', icon: 'i-triangle-exclamation', cls: 'act-work--warn', name: 'Downloads', sub: 'Can’t see them while NZBGet isn’t answering.', needs: true });
     }
-    // What the download engine says: what waits on an admin, or that it is off or starting.
+    // What the download engine and eviction say: what waits on an admin, or what goes on by itself.
     (wk.care || []).forEach(function (c) {
+      var key = 'care:' + c.line + (c.why || '');
       list.push(c.needs_you
-        ? { key: 'care:' + c.line, icon: 'i-triangle-exclamation', cls: 'act-work--warn', name: c.line, sub: 'Needs you', needs: true }
-        : { key: 'care:' + c.line, icon: 'i-rotate-right', name: c.line });
+        // One with a page that puts it right opens it.
+        ? { key: key, icon: 'i-triangle-exclamation', cls: 'act-work--warn' + (c.to ? ' act-work--open' : ''), name: c.line, sub: 'Needs you' + (c.why ? '\u00a0·\u00a0' + c.why : ''), needs: true, href: c.to, all: c.more }
+        : { key: key, icon: 'i-rotate-right', name: c.line, sub: c.why, all: c.more });
     });
-    var searching = Object.keys(wk.searching || {});
-    var found = searching.reduce(function (s, k) { return s + wk.searching[k]; }, 0);
+    var found = Object.keys(wk.searching || {}).reduce(function (s, k) { return s + wk.searching[k]; }, 0);
     if (found) {
-      list.push({ key: 'search', icon: 'i-magnifying-glass', name: 'Searching for ' + plural(found, 'title'),
-        sub: searching.map(function (k) { return k.charAt(0).toUpperCase() + k.slice(1) + ' ' + wk.searching[k]; }).join('\u00a0·\u00a0'), state: 'Searching', stateCls: 'is-busy' });
+      // The first few by name; the count is of all of them.
+      var titles = wk.searching_titles || [];
+      var only = found === 1 ? titles[0] : null;
+      list.push({ key: 'search', icon: 'i-magnifying-glass', cls: only ? 'act-work--open' : '',
+        name: only ? 'Searching for ' : 'Searching for ' + plural(found, 'title'),
+        opens: only, titles: !only && titles.length ? titles : null,
+        // Downloads lists every search.
+        all: titles.length && found > titles.length ? ['and ' + (found - titles.length) + ' more', '/downloads'] : null });
     }
     if (wk.scanning) list.push({ key: 'scan', icon: 'i-rotate-right', name: 'Scanning the library', sub: 'Reading what is on the disks', state: 'Scanning', stateCls: 'is-busy' });
     if (!list.length) list.push({ key: 'calm', icon: 'i-circle-check', cls: 'act-work--calm', name: 'Nothing to do right now', sub: 'Downloads and searches show here as they start' });
@@ -1290,16 +1331,26 @@
       list = list.filter(function (o) { return o.needs; });
       if (!list.length) list.push({ key: 'calm-needs', icon: 'i-circle-check', cls: 'act-work--calm', name: 'Nothing needs you', sub: 'What mediaman can’t sort out by itself shows here' });
     }
+    // Two seasons of a show can say the same: each row still needs a key of its own.
+    var taken = {};
+    list.forEach(function (o) { while (taken[o.key]) o.key += '+'; taken[o.key] = true; });
     var sig = JSON.stringify(list);
     if (N.works._sig === sig) return;
     N.works._sig = sig;
     var had = {};
-    toArray(N.works.children).forEach(function (li) { had[li._key] = true; });
-    N.works.replaceChildren.apply(N.works, list.map(function (o) {
+    toArray(N.works.children).forEach(function (li) { had[li._key] = li; });
+    var rows = list.map(function (o) {
+      var old = had[o.key];
+      var said = JSON.stringify(o);
+      if (old && old._said === said) return old;
       var li = work(o);
-      if (!had[o.key] && N.works._drawn && !reduce()) li.classList.add('is-new');
+      li._said = said;
+      if (!old && N.works._drawn && !reduce()) li.classList.add('is-new');
       return li;
-    }));
+    });
+    // An unchanged row stays where it is: taken out and put back, it loses the focus and a press on it.
+    toArray(N.works.children).forEach(function (li) { if (rows.indexOf(li) < 0) li.remove(); });
+    rows.forEach(function (li, i) { if (N.works.children[i] !== li) N.works.insertBefore(li, N.works.children[i] || null); });
     N.works._drawn = true;
   }
 
@@ -1384,7 +1435,7 @@
     if (!foot) return;
     var sayNode = foot.querySelector('.act-foot__say');
     foot.classList.toggle('is-stale', failed);
-    setText(sayNode, signedOff ? 'Signed out\u00a0·\u00a0sign in again to see it live' : failed ? 'Can’t reach mediaman\u00a0·\u00a0trying again' : 'Updated live\u00a0·\u00a0every 2 s');
+    setText(sayNode, signedOff ? 'Signed out\u00a0·\u00a0sign in again' : failed ? 'Can’t reach mediaman\u00a0·\u00a0retrying' : 'Updated live\u00a0·\u00a0every 2 s');
   }
 
   /* A paint that throws leaves the graphs saying so, once in the console, and the asking going on. */

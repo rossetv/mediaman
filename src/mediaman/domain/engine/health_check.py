@@ -23,7 +23,7 @@ from typing import Any, NamedTuple, cast
 import requests
 from cryptography.exceptions import InvalidTag
 
-from mediaman.domain.engine import config_store, problems, read_cache
+from mediaman.domain.engine import config_store, news_server, problems, read_cache
 from mediaman.domain.engine.clients import checks, nzbget
 from mediaman.domain.engine.clients.base import (
     ClientCategory,
@@ -294,6 +294,7 @@ def find(
             post_paused=asked.post_paused,
             history_days=asked.history_days,
             renames=asked.renames,
+            news_server_down=bool(news_server.problems(conn)),
         ),
         second_client=second is not None,
         libraries=tuple(library.fact for library in libraries),

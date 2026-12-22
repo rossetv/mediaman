@@ -7,18 +7,21 @@ what it needs from the app (the secret key, the caller's address) comes in as an
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import sqlite3
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth.password_hash import get_user_email, get_user_role
 from mediaman.domain.downloads import requested
+from mediaman.domain.downloads._notification_claims import STILL_LIVE, live_since
 from mediaman.domain.downloads.notifications import record_download_notification as _record_dn
 from mediaman.domain.downloads.titles import forget_built
 from mediaman.domain.engine import current
@@ -28,6 +31,7 @@ from mediaman.domain.engine.api import (
     Engine,
     EngineError,
     EngineUnavailable,
+    Title,
     TitleKey,
     TitleStatus,
     UnknownTitle,
@@ -39,14 +43,16 @@ from mediaman.domain.media_actions.seasons import (
     SeasonPicks,
     add_to_engine_show,
     no_season,
+    want_whole_show,
 )
 from mediaman.domain.setup.progress import setup_note
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.shared.audit import log_audit
-from mediaman.shared.time import now_utc
+from mediaman.shared.time import now_iso, now_utc
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.library_api import record_redownload
+from mediaman.web.repository.season_requests import film_removed_by_hand
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +91,8 @@ Outcome = Literal["added", "already_there", "already_requested", "refused"]
 class AddResult:
     """What became of a request for a title.
 
-    *outcome* says it plainly: ``added`` (asked for), ``already_there`` (the service holds it),
+    *outcome* says it plainly: ``added`` (asked for), ``already_there`` (the service holds it,
+    or has it on its way, which the asker is then noted for too),
     ``already_requested`` (the same ask was just sent) or ``refused``, with a *reason* word.
     *ok* is whether anything is here or on its way; *status* and *extra* are what the web
     answers with.
@@ -222,18 +229,253 @@ def _via_note(via: str) -> str:
     return "" if via == "web" else f" via {via}"
 
 
+def held_note(engine: Engine, key: TitleKey, season_number: int | None = None) -> str:
+    """What is said of the title's episodes that wait for a check, "" where none does."""
+    state = engine.states([key]).get(key)
+    seasons = state.seasons if state else ()
+    return watch_catalog.waiting_note(
+        sum(s.held for s in seasons if season_number in (None, s.number))
+    )
+
+
 def _already_there(
-    conn: sqlite3.Connection, title: str, mark: Callable[[], None] | None
+    conn: sqlite3.Connection, title: str, mark: Callable[[], None] | None, waiting: str = ""
 ) -> AddResult:
     """The answer for a title the service already holds; *mark* notes it, as sent, to the
-    caller's own list."""
+    caller's own list, and *waiting* says what of it is missing all the same."""
     if mark is not None:
         try:
             with conn:
                 mark()
         except sqlite3.Error:
             logger.exception("'%s' could not be marked downloaded", title)
-    return _no("already_there", "already_there", f"'{title}' has already been added", 409)
+    said = f"'{title}' is here, but {waiting}." if waiting else f"'{title}' has already been added"
+    return _no("already_there", "already_there", said, 409)
+
+
+def on_its_way(engine: Engine, key: TitleKey) -> bool:
+    """Whether the title is tracked and something of it is still to come."""
+    state = engine.states([key]).get(key)
+    return state is not None and state.status not in (
+        TitleStatus.IN_LIBRARY,
+        TitleStatus.NOT_WANTED,
+    )
+
+
+def removed_film_refusal(
+    conn: sqlite3.Connection, engine: Engine, title: str, tmdb_id: int, role: str | None
+) -> str | None:
+    """Why this person's press may not fetch the film: an admin deleted it, and the press would
+    bring it back. None when it may."""
+    key = TitleKey("movie", tmdb_id)
+    state = engine.states([key]).get(key)
+    if role == "admin" or (state is not None and state.status is not TitleStatus.NOT_WANTED):
+        return None
+    if not film_removed_by_hand(conn, tmdb_id):
+        return None
+    return f"'{title}' was deleted by an admin, so only an admin can bring it back."
+
+
+#: The titles being read for their first ask, by kind and TMDB id, once for each such ask.
+_reading: list[tuple[str, int]] = []
+
+
+def being_read(kind: str, tmdb_id: int) -> bool:
+    return (kind, tmdb_id) in _reading
+
+
+def mark_unread_ask(
+    conn: sqlite3.Connection,
+    kind: Literal["movie", "tv"],
+    tmdb_id: int,
+    email: str | None,
+    username: str | None,
+    asked: str | None,
+) -> None:
+    """Mark the person's unsent note of the title as of an ask the engine may not have taken,
+    *asked* holding its seasons as JSON; None takes the mark off. Does not commit."""
+    conn.execute(
+        "UPDATE download_notifications SET unread_ask = ? WHERE media_type = ? AND tmdb_id = ?"
+        " AND notified = 0 AND (username = ? OR (username IS NULL AND email = ?))",
+        (asked, kind, tmdb_id, username, email or ""),
+    )
+
+
+def keep_if_read_fails(
+    conn: sqlite3.Connection,
+    kind: Literal["movie", "tv"],
+    tmdb_id: int,
+    email: str | None,
+    username: str | None,
+    seasons: Collection[int] | None,
+) -> None:
+    """For an ask made while another's was having the title read: should that read fail, the
+    title is dropped, so this one is carried out from its note."""
+    try:
+        with conn:
+            mark_unread_ask(conn, kind, tmdb_id, email, username, _as_asked(seasons))
+    except sqlite3.Error:
+        logger.exception("The ask of %s %s could not be kept", kind, tmdb_id)
+
+
+def _as_asked(seasons: Collection[int] | None) -> str:
+    return json.dumps(None if seasons is None else sorted(seasons))
+
+
+@contextmanager
+def noted_while_read(
+    conn: sqlite3.Connection,
+    engine: Engine,
+    kind: Literal["movie", "tv"],
+    tmdb_id: int,
+    title: str,
+    email: str | None,
+    username: str | None,
+    seasons: Collection[int] | None,
+) -> Iterator[None]:
+    """Keep the ask of a title not yet tracked on record while the engine reads it, which a
+    restart can cut short: ``finish_unread_asks`` carries it out then. Taken back once the read
+    is over, for the caller to note what became of the ask."""
+    if engine.title_for(kind, tmdb_id=tmdb_id) is not None:
+        yield
+        return
+    asked_at = now_utc()
+    note = None
+    reading = False
+    try:
+        with conn:
+            note = _record_dn(
+                conn,
+                email=email or "",
+                title=title,
+                media_type=kind,
+                tmdb_id=tmdb_id,
+                service="radarr" if kind == "movie" else "sonarr",
+                # One season asked is mailed for by itself, and a press for it adds no second.
+                season_number=next(iter(seasons)) if seasons and len(seasons) == 1 else None,
+                username=username,
+            )
+            mark_unread_ask(conn, kind, tmdb_id, email, username, _as_asked(seasons))
+            # Before the commit: whoever sees the note sees that it is being read.
+            _reading.append((kind, tmdb_id))
+            reading = True
+        if username:
+            asked_for = None if seasons is None else frozenset(seasons)
+            requested.record(conn, username, kind, tmdb_id, asked_at, asked_for=asked_for)
+    except sqlite3.Error:
+        logger.exception("The ask for '%s' could not be noted ahead", title)
+    try:
+        yield
+    finally:
+        try:
+            with conn:
+                conn.execute("DELETE FROM download_notifications WHERE id = ?", (note,))
+                mark_unread_ask(conn, kind, tmdb_id, email, username, None)
+                requested.withdraw(conn, kind, tmdb_id, asked_at)
+        except sqlite3.Error:
+            logger.exception("The note made ahead for '%s' could not be taken back", title)
+        finally:
+            if reading:
+                _reading.remove((kind, tmdb_id))
+
+
+def finish_unread_asks(
+    conn: sqlite3.Connection, engine: Engine, secret_key: str, only: TitleKey | None = None
+) -> None:
+    """Carry out, as asked, each ask a read did not see to its end: one a restart cut short, or
+    one made while another's read then failed. One that cannot be yet is left for the next
+    round, until it expires: then it is closed as given up, so that its person is told. With
+    *only*, those of that title."""
+    with conn:
+        conn.execute(
+            "UPDATE download_notifications SET notified = 1, gave_up_at = ?,"
+            " gave_up_seasons = NULLIF(unread_ask, 'null'), unread_ask = NULL"
+            f" WHERE unread_ask IS NOT NULL AND notified = 0 AND NOT {STILL_LIVE}",  # nosec B608
+            (now_iso(), live_since()),
+        )
+    sql = (
+        "SELECT id, media_type, tmdb_id, title, username, unread_ask FROM download_notifications"
+        " WHERE unread_ask IS NOT NULL AND notified = 0"
+    )
+    params: tuple[object, ...] = ()
+    if only is not None:
+        sql += " AND media_type = ? AND tmdb_id = ?"
+        params = (only.kind, only.tmdb_id)
+    for row in conn.execute(sql, params).fetchall():
+        if being_read(row["media_type"], row["tmdb_id"]):
+            continue
+        try:
+            _carry_out(conn, engine, secret_key, row)
+        # A ValueError is a season the engine has not read yet.
+        except (EngineError, ValueError, sqlite3.Error):
+            logger.warning("'%s', asked for, could not be taken yet", row["title"], exc_info=True)
+
+
+def _carry_out(conn: sqlite3.Connection, engine: Engine, secret_key: str, row: sqlite3.Row) -> None:
+    kind, tmdb_id, title, username = (
+        row["media_type"],
+        row["tmdb_id"],
+        row["title"],
+        row["username"],
+    )
+    seasons = json.loads(row["unread_ask"])
+    role = get_user_role(conn, username or "")
+    if kind == "movie" and removed_film_refusal(conn, engine, title, tmdb_id, role):
+        with conn:
+            conn.execute("DELETE FROM download_notifications WHERE id = ?", (row["id"],))
+        return
+    key = TitleKey(kind, tmdb_id)
+    wanted = None if seasons is None else frozenset(seasons)
+    if kind == "movie":
+        added = engine.add_title(key)
+    else:
+        added = add_show_to_engine(conn, secret_key, engine, key, wanted)
+    with conn:
+        conn.execute(
+            "UPDATE download_notifications SET unread_ask = NULL WHERE id = ?", (row["id"],)
+        )
+        if username and added.outcome is not AddOutcome.ALREADY_TRACKED:
+            detail = _added_detail(title, kind, username, "web", tmdb_id)
+            log_audit(conn, title, "downloaded", detail, actor=username)
+    if username and added.outcome is not AddOutcome.ALREADY_TRACKED:
+        requested.record(
+            conn, username, kind, tmdb_id, now_utc(),
+            started=True, seasons=wanted, asked_for=wanted,
+        )  # fmt: skip
+
+
+def _join_ask(
+    conn: sqlite3.Connection,
+    title: str,
+    kind: Literal["movie", "tv"],
+    tmdb_id: int,
+    tvdb_id: int | None,
+    notify_email: str | None,
+    actor: str,
+    mark: Callable[[], None] | None,
+    kept_out: str = "",
+) -> AddResult:
+    """The answer for a title somebody else's ask has on its way: this person is mailed too."""
+    try:
+        with conn:
+            if mark is not None:
+                mark()
+            _record_dn(
+                conn,
+                email=notify_email or "",
+                title=title,
+                media_type=kind,
+                tmdb_id=tmdb_id,
+                tvdb_id=tvdb_id,
+                service="radarr" if kind == "movie" else "sonarr",
+                username=actor,
+            )
+    except sqlite3.Error:
+        logger.exception("Who else asked for '%s' could not be recorded", title)
+    message = f"'{title}' is already on its way"
+    if kept_out:
+        message = with_note(message, kept_out)
+    return AddResult("already_there", message, ok=True, extra={"joined": True})
 
 
 def _from_seasons(
@@ -355,8 +597,10 @@ def _ask_engine(
 ) -> AddResult:
     try:
         engine = current.engine()
+        # A press after a restart comes after what it cut short, so that it is asked for once.
+        finish_unread_asks(conn, engine, secret_key, TitleKey(kind, tmdb_id))
         if kind == "movie":
-            return _engine_movie(conn, engine, title, tmdb_id, notify_email, actor, via, mark)
+            return _engine_movie(conn, engine, title, tmdb_id, notify_email, actor, role, via, mark)
         return _engine_show(
             conn, engine, secret_key, title, tmdb_id, picks, notify_email, actor, via, mark
         )
@@ -373,13 +617,21 @@ def _engine_movie(
     tmdb_id: int,
     notify_email: str | None,
     actor: str,
+    role: str,
     via: str,
     mark: Callable[[], None] | None,
 ) -> AddResult:
     key = TitleKey("movie", tmdb_id)
-    outcome = engine.add_title(key).outcome
+    if refused := removed_film_refusal(conn, engine, title, tmdb_id, role):
+        return _no("refused", "removed", refused, 403)
+    with noted_while_read(conn, engine, "movie", tmdb_id, title, notify_email, actor, None):
+        added = engine.add_title(key)
+    outcome = added.outcome
     if outcome is AddOutcome.ALREADY_TRACKED:
-        return _already_there(conn, title, mark)
+        if not on_its_way(engine, key):
+            return _already_there(conn, title, mark)
+        tvdb_id = added.title.tvdb_id
+        return _join_ask(conn, title, "movie", tmdb_id, tvdb_id, notify_email, actor, mark)
     if outcome is AddOutcome.EVICTED:
         # Pressing Download on a film left unwanted wants it again.
         engine.set_wanted(key, True)
@@ -400,9 +652,12 @@ def _engine_show(
     mark: Callable[[], None] | None,
 ) -> AddResult:
     key = TitleKey("tv", tmdb_id)
+    seasons = picks.to_add()
     tracked = engine.title_for("tv", tmdb_id=tmdb_id)
+    if tracked is not None and seasons is None:
+        return _engine_whole_show(conn, engine, tracked, title, notify_email, actor, via, mark)
     if tracked is not None and not picks.search_seasons:
-        return _already_there(conn, title, mark)
+        return _already_there(conn, title, mark, held_note(engine, tracked.key))
     if tracked is not None:
         answer = add_to_engine_show(
             conn,
@@ -414,19 +669,61 @@ def _engine_show(
             email=notify_email,
         )
         return _from_seasons(answer, mark, conn, title)
-    seasons = picks.to_add()
     if seasons is not None and not seasons:
         return _from_seasons(no_season(), None, conn, title)
     wanted = None if seasons is None else frozenset(seasons)
     try:
-        added = add_show_to_engine(conn, secret_key, engine, key, wanted)
+        with noted_while_read(conn, engine, "tv", tmdb_id, title, notify_email, actor, wanted):
+            added = add_show_to_engine(conn, secret_key, engine, key, wanted)
     except ValueError:
         return _no("refused", "seasons", "Some of those seasons can’t be asked for yet.", 400)
-    if added.outcome is AddOutcome.ALREADY_TRACKED:
-        return _already_there(conn, title, mark)
     tvdb_id = added.title.tvdb_id
+    if added.outcome is AddOutcome.ALREADY_TRACKED:
+        # Another ask added it meanwhile, and may still be reading it.
+        return _join_ask(conn, title, "tv", tmdb_id, tvdb_id, notify_email, actor, mark)
     _record_engine_add(conn, title, "tv", tmdb_id, tvdb_id, notify_email, actor, via, mark)
     return replace(_added(title), started=True, started_seasons=wanted)
+
+
+def _engine_whole_show(
+    conn: sqlite3.Connection,
+    engine: Engine,
+    tracked: Title,
+    title: str,
+    notify_email: str | None,
+    actor: str,
+    via: str,
+    mark: Callable[[], None] | None,
+) -> AddResult:
+    key, tvdb_id = tracked.key, tracked.tvdb_id
+    asked = want_whole_show(conn, engine, tracked, actor=actor)
+    if asked.added:
+        _record_engine_add(
+            conn,
+            title,
+            "tv",
+            key.tmdb_id,
+            tvdb_id,
+            notify_email,
+            actor,
+            via,
+            mark,
+            # The name under which a season's deletion is seen to be asked for again.
+            audit_id=f"tvdb:{tvdb_id}" if asked.restored and tvdb_id else None,
+        )
+        result = replace(
+            _added(title), started=asked.started != frozenset(), started_seasons=asked.started
+        )
+        if asked.kept_out:
+            return replace(result, message=with_note(result.message, asked.kept_out))
+        return result
+    if on_its_way(engine, key):
+        return _join_ask(
+            conn, title, "tv", key.tmdb_id, tvdb_id, notify_email, actor, mark, asked.kept_out
+        )
+    if asked.kept_out:
+        return _no("refused", "seasons", asked.kept_out, asked.status)
+    return _already_there(conn, title, mark, held_note(engine, key))
 
 
 def _added_detail(title: str, kind: str, actor: str, via: str, tmdb_id: int) -> str:
@@ -446,6 +743,8 @@ def _record_engine_add(
     actor: str,
     via: str,
     mark: Callable[[], None] | None,
+    *,
+    audit_id: str | None = None,
 ) -> None:
     """Note what the engine took."""
     try:
@@ -464,7 +763,7 @@ def _record_engine_add(
             )
             log_audit(
                 conn,
-                title,
+                audit_id or title,
                 "downloaded",
                 _added_detail(title, kind, actor, via, tmdb_id),
                 actor=actor,
@@ -563,6 +862,7 @@ def add_title(
     try:
         role = get_user_role(conn, user) or "viewer"
         notify_email = get_user_email(conn, user)
+        reading = being_read(kind, tmdb_id)
         result = _ask_engine(
             conn,
             secret_key,
@@ -577,6 +877,8 @@ def add_title(
             mark=mark,
         )
         result = _told_setup(conn, role, result, kind, tmdb_id)
+        if result.ok and (reading or being_read(kind, tmdb_id)):
+            keep_if_read_fails(conn, kind, tmdb_id, notify_email, user, picks.to_add())
     except BaseException:
         if limited:
             _release_download(user, tmdb_id, kind, token)
@@ -762,7 +1064,7 @@ def _engine_redownload_season(
             next((s for s in state.seasons if s.number == season_number), None) if state else None
         )
         if season is not None and watch_catalog.season_held(season):
-            text = already_there(season_number, title)
+            text = already_there(season_number, title, watch_catalog.waiting_note(season.held))
             return Result(False, text, 409, text)
         started = season is None or season.evicted or not season.wanted
         engine.set_wanted(key, True, seasons)

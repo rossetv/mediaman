@@ -161,6 +161,15 @@ def test_the_episodes_say_what_is_next_only_as_far_as_it_is_known() -> None:
     assert made["one"] is None
 
 
+def test_of_several_seasons_nothing_is_said_that_is_true_of_one_alone() -> None:
+    assert _run("made")["seasons"] == {
+        "together": None,
+        "next": "The next one in 9 min.",
+        "some": "",
+        "sub": "2 seasons · 38% · for mia",
+    }
+
+
 def test_the_pill_goes_from_get_it_to_play() -> None:
     pills = {key: told["pill"] for key, told in _run("admin").items()}
     assert _run("made")["nothing"]["text"] == "Get it"
@@ -192,10 +201,12 @@ def test_an_outage_is_named_and_offers_try_again_only_where_that_can_help() -> N
         "starting": False,
         "engine": True,
         "client": True,
+        "news_server": False,
         "paused": False,
         "unreached": True,
     }
     assert made["outage"]["unreached"]["line"] == "As it was 2 min ago."
+    assert "news server" in made["outage"]["news_server"]["line"]
     assert made["outage"]["paused"]["link"]["href"] == "/settings#setg-downloading"
     assert made["viewerOutage"]["retry"] is False
     assert made["viewerOutage"]["link"] is None

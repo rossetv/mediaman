@@ -109,6 +109,18 @@ def test_a_press_answers_at_once_is_sent_once_and_says_why_it_failed() -> None:
     assert out["next"] == [2000]
 
 
+def test_a_pressed_row_stays_in_view_with_the_keyboard_where_its_new_group_is_cut_short() -> None:
+    out = _run("followed")
+    resumed = out["resumed"]
+    assert (resumed["row"], resumed["focus"], resumed["seen"]) == (True, True, ["tv-602"])
+    # Six and the pressed one stand there, and the button counts the rest.
+    assert f"Show {out['way'] - 6} more" in resumed["heads"]
+    # Shown fewer by hand, it goes with the others.
+    assert out["fewer"] is False
+    copy = out["copy"]
+    assert (copy["row"], copy["focus"], copy["seen"]) == (True, True, ["movie-508:better"])
+
+
 def test_a_read_that_started_before_a_press_was_answered_does_not_undo_it() -> None:
     out = _run("stale")
     assert out["answered"]["sub"].endswith("next in 7 min")
@@ -135,6 +147,8 @@ def test_what_waits_is_sent_with_its_message_and_a_refused_one_comes_back_with_t
         "/api/downloads/movie-512/stop",
         "/api/downloads/tv-601/stop",
     ]
+    # The home page's cards and the chip are read again as what was pressed is done.
+    assert out["now"] == [0, 1]
     assert out["cleared"] == "/api/downloads/movie-507%3Atried/clear"
     assert out["clearedSaid"] == "Cleared"
 

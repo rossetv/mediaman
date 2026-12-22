@@ -9,7 +9,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
-from mediaman.domain.engine import config_store, health_check, problems, read_cache
+from mediaman.domain.engine import config_store, health_check, news_server, problems, read_cache
 from mediaman.domain.engine.clients.base import (
     ClientCategory,
     DownloadAddressError,
@@ -81,6 +81,19 @@ def test_missing_folders_say_whether_plex_is_there_to_choose_them_from(conn, sec
     insert_settings(conn, plex_url="http://plex.example", plex_token="t", encrypted=0)
 
     assert _problem(conn, secret_key, "no_folders").what is None
+
+
+def test_a_news_server_that_gives_nothing_stops_downloads_until_it_does_again(
+    conn, secret_key, nzbget
+):
+    _nzbget(conn, secret_key)
+    news_server.stalled(conn, now=NOW)
+
+    problem = _problem(conn, secret_key, "nzbget_news_server")
+
+    assert (problem.level, problem.text) == ("stop", news_server.PROBLEM)
+    news_server.got_through(conn, now=NOW)
+    assert "nzbget_news_server" not in _codes(conn, secret_key)
 
 
 def test_something_saved_but_switched_off_is_not_said_to_be_missing(conn, secret_key, monkeypatch):

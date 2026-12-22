@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from mediaman.domain.engine import state
+from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
 from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
 from mediaman.domain.engine.decide import planner, search_state
@@ -25,6 +25,7 @@ from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.search.context import load_context
 from mediaman.domain.engine.search.rss import RssLoop
 from mediaman.domain.engine.search.runner import SearchRunner
+from tests.helpers.factories import insert_media_item
 
 NOW = datetime(2026, 7, 10, 12, 0, tzinfo=UTC)
 ISO = NOW.isoformat()
@@ -420,6 +421,61 @@ def test_a_pack_that_names_nothing_is_told_by_the_length_of_its_files(world):
     assert done.result is Result.FAILED
 
 
+SCRAMBLED = ("a8f3k2.mkv", "b7d1m4.mkv", "c5e2n6.mkv", "d1p9q3.mkv")
+
+
+def _is_held_for_its_names(world, done, grab):
+    assert (grab["state"], grab["last_error"]) == ("held", failures.UNNAMED)
+    assert done.folder is Folder.KEPT and all((world.job / name).exists() for name in SCRAMBLED)
+    assert world.conn.execute("SELECT COUNT(*) FROM engine_wanted_attempts").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize(("ours", "theirs", "wanted"), [(45, 22, 2), (60, 20, 3)])
+def test_the_length_of_a_video_that_may_be_any_of_several_episodes_says_nothing(
+    world, ours, theirs, wanted
+):
+    world.add_newer()
+    world.lengths(ours, theirs)
+    done, grab = world.download(SILENT_PACK, *SCRAMBLED, episodes=world.eps[:wanted], minutes=ours)
+    _is_held_for_its_names(world, done, grab)
+
+
+def test_the_length_of_the_one_episode_wanted_says_nothing_of_a_seasons_unnamed_videos(world):
+    world.add_newer()
+    world.lengths(45, 45)
+    world.conn.execute(
+        "UPDATE engine_episodes SET runtime_minutes = 90 WHERE id = ?", (world.eps[0],)
+    )
+    world.conn.commit()
+    done, grab = world.download(SILENT_PACK, *SCRAMBLED, minutes=45)
+    _is_held_for_its_names(world, done, grab)
+
+
+@pytest.mark.parametrize(("ours", "theirs"), [(24, 24), (45, 55)])
+def test_a_shows_own_episodes_beside_those_wanted_are_kept(world, ours, theirs):
+    world.add_newer()
+    world.lengths(ours, theirs)
+    files = [f"Harbour.Lights.S01E0{n}.mkv" for n in (1, 2, 3, 4)]
+    done, _ = world.download(SILENT_PACK, *files, episodes=world.eps[:2], minutes=ours)
+    assert done.result is Result.IMPORTED and done.folder is Folder.KEPT
+    assert [(world.job / name).exists() for name in files] == [False, False, True, True]
+
+
+def test_an_episode_not_wanted_that_runs_as_the_shows_does_vouches_for_no_other(world):
+    world.add_newer()
+    files = {f"Harbour.Lights.S01E0{n}.mkv": length for n, length in ((1, 56), (2, 56), (3, 23))}
+    done, grab = world.download(SILENT_PACK, *files, episodes=world.eps[:2], minutes=files)
+    assert (done.folder, grab["state"]) == (Folder.KEPT, "held")
+    assert all((world.job / name).exists() for name in files)
+
+
+def test_the_others_episodes_beside_those_wanted_go_with_the_folder(world):
+    world.add_newer()
+    files = [f"Harbour.Lights.S01E0{n}.mkv" for n in (1, 2, 3, 4)]
+    done, _ = world.download(SILENT_PACK, *files, episodes=[world.eps[0]], minutes=56)
+    assert (done.result, done.folder) == (Result.FAILED, Folder.MAY_GO)
+
+
 def test_a_video_of_twice_the_length_waits_for_a_person_and_nothing_is_blocked_or_deleted(world):
     world.add_newer()
     done, grab = world.download("Harbour.Lights.S01E01.1080p.WEB-GRP", "a.mkv", minutes=46)
@@ -643,6 +699,27 @@ def test_a_file_a_person_keeps_while_the_right_one_downloads_stays(world):
     assert store.get_episode(world.conn, world.eps[0])["file_id"] == file
 
 
+@pytest.mark.parametrize("theirs", [True, False], ids=["the other show", "this show"])
+def test_a_wrong_file_plex_lists_for_another_title_is_not_deleted_for_the_right_one(world, theirs):
+    world.add_newer()
+    world.file(world.new, [world.new_eps[0]], None)
+    file = world.file(world.old, [world.eps[0]], YEAR_AFTER)
+    world.look()
+    assert world.state_of(file) == namesakes.REPLACE
+    old = world.folder(world.old) / "old.mkv"
+    insert_media_item(world.conn, id="s1", media_type="tv_season", file_path=str(old))
+    world.conn.execute(
+        "UPDATE media_items SET tmdb_id = (SELECT tmdb_id FROM engine_series WHERE id = ?)",
+        (world.new if theirs else world.old,),
+    )
+    world.conn.commit()
+
+    done, _ = world.download(RIGHT, "b.mkv", minutes=23)
+
+    assert done.result is Result.IMPORTED
+    assert old.exists() is theirs
+
+
 @pytest.mark.parametrize("gone", ["from disk", "from the show"])
 def test_the_last_copy_the_other_show_has_is_kept(world, gone):
     world.add_newer()
@@ -758,6 +835,7 @@ def third_season(world):
         (14, 23, True),  # one cut short
         (18, 23, False),  # it may be whole, the source counting adverts in
         (None, 24, True),
+        (None, 60, False),  # its length could not be read, so the one listed speaks
     ],
 )
 def test_a_good_file_gives_way_only_to_one_that_runs_like_it(
@@ -769,6 +847,23 @@ def test_a_good_file_gives_way_only_to_one_that_runs_like_it(
     )
     assert done.result is (Result.IMPORTED if goes else Result.FAILED)
     assert kept.exists() is not goes
+
+
+@pytest.mark.parametrize(
+    ("theirs", "goes"),
+    [
+        (100, True),  # listed with its adverts
+        (60, True),  # the other show's fits no better
+        (45, False),
+    ],
+)
+def test_a_copy_without_the_adverts_listed_replaces_a_file_that_cannot_be_read(world, theirs, goes):
+    world.add_newer()
+    world.lengths(60, theirs)
+    world.file(world.old, [world.eps[0]], RIGHT, quality="WEBDL-1080p")
+    release = RIGHT.replace("1080p", "2160p")
+    done, _ = world.download(release, "a.mkv", minutes=42, there=None, origin="upgrade")
+    assert done.result is (Result.IMPORTED if goes else Result.FAILED)
 
 
 def test_a_copy_refused_for_its_length_is_kept_told_of_and_not_fetched_again(world, third_season):

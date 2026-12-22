@@ -487,6 +487,20 @@ def test_a_check_searches_an_indexer_for_the_kind_its_categories_are(
     assert net.searched == [kind]
 
 
+@pytest.mark.parametrize("noted", [True, False])
+def test_a_check_reaches_an_inside_address_only_for_an_indexer_noted_as_inside(
+    api, working, conn, secret_key, net, noted
+):
+    indexer = working["indexer"]
+    config_store.update_indexer(conn, secret_key, indexer, base_url="http://10.0.0.5:9117")
+    conn.execute("UPDATE engine_indexers SET inside_address = ?", (noted,))
+    conn.commit()
+
+    _check(api, what="indexer", id=indexer)
+
+    assert ("10.0.0.5:9117" in net.asked) is noted
+
+
 def test_a_passed_check_ends_the_rest_and_keeps_the_days_counts(api, working, conn):
     status = IndexerStatusService(DbStatusStore(lambda: conn))
     status.record_query(working["indexer"])

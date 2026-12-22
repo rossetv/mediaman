@@ -744,6 +744,7 @@ def _to_ask(
             name=opened["name"],
             id=opened["id"],
             api_path=opened["api_path"],
+            inside_address=opened["inside_address"],
         )
         slot = IndexerSlot(id=opened["id"], name=opened["name"], client=NewznabClient(config))
         out.append((slot, opened["categories"]))

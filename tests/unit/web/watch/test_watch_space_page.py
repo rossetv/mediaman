@@ -159,9 +159,11 @@ def test_a_listed_title_s_tap_area_is_its_whole_text_on_a_phone():
 
 
 def test_on_the_narrowest_phone_the_bar_narrows_before_the_words_do_and_never_to_nothing():
-    (rest,) = re.findall(
-        r"@media \(max-width: 339\.98px\) \{((?:[^{}]*\{[^{}]*\})*)\s*\}",
-        re.sub(r"/\*.*?\*/", "", _CSS.read_text(encoding="utf-8"), flags=re.S),
+    rest = "".join(
+        re.findall(
+            r"@media \(max-width: 339\.98px\) \{((?:[^{}]*\{[^{}]*\})*)\s*\}",
+            re.sub(r"/\*.*?\*/", "", _CSS.read_text(encoding="utf-8"), flags=re.S),
+        )
     )
     bar = _rules(".space-meter .space-meter__bar")
     least = int(re.search(r"min-width: (\d+)px", bar)[1])

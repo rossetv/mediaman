@@ -351,9 +351,26 @@ class TestHistory:
         assert jobs[-1].client_id == str(count - 1)
         assert jobs[0].status is JobStatus.COMPLETED
 
-    @pytest.mark.parametrize("status", ["HEALTH", "DUPE", "SCAN", "COPY", "BAD"])
+    @pytest.mark.parametrize("status", ["HEALTH", "SCAN", "BAD"])
     def test_delete_reasons_fail_the_job(self, client, rpc, status):
         assert one_history(client, rpc, DeleteStatus=status).status is JobStatus.FAILED
+
+    @pytest.mark.parametrize("status", ["DUPE", "COPY", "GOOD"])
+    def test_a_job_nzbget_skips_as_a_duplicate_is_our_fault_not_the_releases(
+        self, client, rpc, status
+    ):
+        job = one_history(client, rpc, DeleteStatus=status)
+        assert job.status is JobStatus.WARNING
+        assert job.our_fault and job.duplicate
+
+    def test_the_articles_a_job_got_and_failed_are_counted_in_the_queue_and_the_history(
+        self, client, rpc
+    ):
+        counts = {"SuccessArticles": 3, "FailedArticles": 40}
+        assert one_history(client, rpc, **counts).articles_failed == 40
+        rpc.results |= {"status": {}, "listgroups": [{"NZBID": 1, **counts}]}
+        (job,) = client.queue()
+        assert (job.articles_got, job.articles_failed) == (3, 40)
 
     def test_other_delete_status_is_a_warning_and_blank_is_fine(self, client, rpc):
         assert one_history(client, rpc, DeleteStatus="WHATEVER").status is JobStatus.WARNING
@@ -369,6 +386,87 @@ class TestHistory:
             ("1", JobStatus.DELETED),
             ("2", JobStatus.FAILED),
         ]
+
+
+class TestNewsServerFails:
+    SINCE = 1_000_000.0
+
+    def ask(self, client, rpc, kind, text, *, time=1_000_060, status=None):
+        rpc.results["status"] = status or {"DownloadPaused": False, "QuotaReached": False}
+        rpc.results["log"] = [
+            {"ID": 1, "Kind": "INFO", "Time": 1_000_050, "Text": "Collection added to queue"},
+            {"ID": 2, "Kind": kind, "Time": time, "Text": text},
+        ]
+        return client.news_server_fails(self.SINCE)
+
+    @pytest.mark.parametrize(
+        ("kind", "text"),
+        [
+            ("ERROR", "Authorization for News (news.example) failed: 481 account ended"),
+            ("ERROR", "Connection to News (news.example) failed: 502 no access"),
+            (
+                "ERROR",
+                "Could not connect to news.example: server requested authorization but"
+                " username/password are not set in settings",
+            ),
+            ("WARNING", "Blocking News (news.example) for 10 sec"),
+        ],
+    )
+    def test_a_server_that_refuses_since_then_fails(self, client, rpc, kind, text):
+        assert self.ask(client, rpc, kind, text)
+        assert not self.ask(client, rpc, kind, text, time=999_999)
+
+    @pytest.mark.parametrize(
+        ("answer", "fails"), [("502 account ended", True), ("430 no such article", False)]
+    )
+    def test_what_a_server_answers_for_an_article_tells_a_refusal_from_a_missing_one(
+        self, client, rpc, answer, fails
+    ):
+        text = f"Article a.rar @ News (news.example) failed, could not fetch article: {answer}"
+        assert self.ask(client, rpc, "DETAIL", text) is fails
+
+    def test_another_error_is_not_the_news_servers(self, client, rpc):
+        assert not self.ask(client, rpc, "ERROR", "Could not create file /dl/x: No space left")
+
+    @pytest.mark.parametrize("why", ["DownloadPaused", "QuotaReached"])
+    def test_a_client_that_may_not_download_is_not_kept_from_it_by_its_server(
+        self, client, rpc, why
+    ):
+        text = "Authorization for News (news.example) failed: 481 account ended"
+        assert not self.ask(client, rpc, "ERROR", text, status={why: True})
+
+
+class TestRenamedAlike:
+    def told(self, client, rpc, *lines):
+        rpc.results["loadlog"] = [{"Kind": "INFO", "Text": line} for line in lines]
+        return client.renamed_alike(
+            DownloadJob("5", None, "n", JobStatus.COMPLETED, "", 1, 0, True)
+        )
+
+    @pytest.mark.parametrize(
+        "said",
+        # As 25.4 and 26.3 write it, and as later ones do.
+        ["/dl/x/{0} renamed to /dl/x/{1}", "Renamed {0} to {1}"],
+    )
+    def test_videos_given_one_name_are_counted(self, client, rpc, said):
+        lines = [said.format(f"a{n}f9.mkv", "Road to X.S01.mkv") for n in range(10)]
+        srt = [said.format(f"a{n}f9.srt", "Road to X.S01.srt") for n in range(12)]
+        assert self.told(client, rpc, "Unpacking x", *lines, *srt, lines[0]) == 10
+        assert rpc.params("loadlog")[0] == 5
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "/dl/x/a1f9.mkv renamed to /dl/x/Film.mkv",
+            "Renaming a1f9.mkv to Film.mkv",
+            "Filename Film.mkv is not excessively obfuscated, no renaming needed.",
+        ],
+    )
+    def test_one_video_named_after_its_nzb_lost_nothing(self, client, rpc, line):
+        assert self.told(client, rpc, "Unpacking Film", line) == 0
+
+    def test_a_log_with_no_word_of_names_tells_nothing(self, client, rpc):
+        assert self.told(client, rpc, "Unpacking Film", "Unpack for Film successful") is None
 
 
 class TestRemove:

@@ -70,6 +70,7 @@ CASES = [
     (_nzbget(history_days=0), "nzbget_no_history", "stop", None),
     (_nzbget(paused=True), "nzbget_paused", "stop", None),
     (_nzbget(paused=True, post_paused=True), "nzbget_paused", "stop", "post"),
+    (_nzbget(news_server_down=True), "nzbget_news_server", "stop", None),
     (_nzbget(renames=True), "nzbget_renames", "warn", None),
     (replace(FINE, second_client=True), "nzbget_second", "wait", None),
     (_indexer(failure="key"), "indexer_key", "stop", None),
