@@ -742,7 +742,15 @@ def _asked(
         logger.warning("watch.languages: the title's TMDB id could not be read", exc_info=True)
         row = None
     if row and row["tmdb_id"]:
-        requested.record_ask(conn, username, "movie" if movie else "tv", row["tmdb_id"], now_utc())
+        requested.record_ask(
+            conn,
+            username,
+            "movie" if movie else "tv",
+            row["tmdb_id"],
+            now_utc(),
+            # A copy of a file asks for no season of a show.
+            asked_for=frozenset(),
+        )
     with conn:
         log_audit(
             conn,

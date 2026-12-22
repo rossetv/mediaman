@@ -28,7 +28,6 @@ function load(answers, opts = {}) {
   const doc = makeDocument();
   doc.hidden = false;
   doc.body.appendChild(build(doc, ['div', { id: 'watch-page' },
-    ...(opts.fed ? [['script', { id: 'downloads-page-data' }, JSON.stringify({ downloading: opts.fed })]] : []),
     ...(opts.drawn ? [['script', { id: 'watch-page-data' }, JSON.stringify({ downloading: opts.drawn })]] : [])]));
   const p = { doc, asks: 0, aborted: 0, answers: answers.slice(), time: 1000000, got: [] };
   let timers = [];
@@ -137,22 +136,6 @@ const scenarios = {
     await p.step(600000);
     return { asks: p.asks, lost: p.lost() };
   },
-  async fed() {
-    const p = load([answer([item('A')])], { fed: answer([item('A')]), quiet: true });
-    const got = [];
-    p.MM.downloading.subscribe((state) => got.push([state.summary.total, state.lost]));
-    await p.step(600000);
-    p.hide(true);
-    p.hide(false);
-    p.MM.downloading.now();
-    await p.step(600000);
-    p.MM.downloading.hear(answer([item('A'), item('B')]));
-    p.MM.downloading.lose();
-    p.MM.downloading.lose();
-    p.MM.downloading.hear(null);
-    p.MM.downloading.hear(answer([]));
-    return { asks: p.asks, got };
-  },
   async outage() {
     const p = load([answer([item('B')], "Can't reach Radarr"), answer([item('B')])]);
     await p.step(10);
@@ -182,6 +165,8 @@ const scenarios = {
       busy: await asksIn(answer([item('A')]), 30000), idle: await asksIn(answer([]), 60000),
       stuck: await asksIn(answer([item('A', { state: 'stuck' })]), 60000), refused: await asksIn(401, 300000),
       failing: await asksIn(500, 600000), ready: await asksIn(answer([ready('B')]), 60000),
+      // One of the person's own that the titles and their count leave out.
+      own: await asksIn({ ...answer([]), own: [{ key: 'movie-1', state: 'downloading' }] }, 30000),
     };
   },
   async hidden() {

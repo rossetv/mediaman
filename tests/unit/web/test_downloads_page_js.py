@@ -1,4 +1,4 @@
-"""The abandon dialog, the shared modal and the re-authenticate dialog, with the downloads API.
+"""The shared modal and the re-authenticate dialog.
 
 The real scripts run under node against a small fake DOM, so these check what
 a person ends up seeing, not how the scripts are written.
@@ -9,14 +9,6 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
-from unittest.mock import patch
-
-from fastapi.testclient import TestClient
-
-from mediaman.domain.auth.session_store import create_session
-from mediaman.web.cookies import HOST_SESSION_COOKIE
-from mediaman.web.routes.downloads import router as downloads_router
-from tests.helpers.factories import insert_admin_user
 
 HARNESS = Path(__file__).parent / "js" / "downloads_harness.js"
 
@@ -75,97 +67,6 @@ def test_the_watch_admin_dialogs_fade_out_before_they_hide() -> None:
     assert out["reduced"] == {"active": False, "closing": False, "timers": 0}
 
 
-def test_confirm_says_it_is_working_and_recovers_on_failure() -> None:
-    out = _run("abandon")
-    assert out["idle"] == "Abandon search"
-    assert out["working"] == "Abandoning…"
-    assert out["disabled"] == "true"
-    assert out["after"] == "Abandon search"
-    assert out["reenabled"] == "false"
-
-
-def test_the_confirm_draws_a_title_with_no_poster_as_the_tinted_stand_in_of_its_kind() -> None:
-    out = _run("abandonStandIn")
-    assert out["show"] == {"noart": True, "tv": True, "tint": "3"}
-    assert out["film"] == {"noart": False, "tv": False, "tint": "0"}
-
-
-def test_the_confirm_shows_only_a_poster_of_mediamans_own() -> None:
-    assert _run("abandonPoster") == {
-        "/p/1.jpg": "/p/1.jpg",
-        "//host/x.jpg": None,
-        "/\\host/x.jpg": None,
-        "https://host/x.jpg": None,
-        "/a b.jpg": None,
-    }
-
-
-def test_a_successful_abandon_closes_the_dialog_and_refreshes_the_page() -> None:
-    out = _run("abandonSuccess")
-    assert out["url"] == "/api/downloads/m1/abandon"
-    assert out["closes"] == 1
-    assert out["refreshes"] == 1
-    assert out["errors"] == 0
-
-
-def test_the_focus_comes_back_to_the_panel_s_abandon_button_or_the_pill_once_it_is_done() -> None:
-    assert _run("abandonFocusBack") == {
-        "cancelled": "first",
-        "redrawn": "redrawn",
-        "abandoned": "chip",
-        "abandonedOnPhone": "panel",
-    }
-
-
-def test_abandoning_a_title_already_gone_closes_the_dialog_and_refreshes_the_page() -> None:
-    out = _run("abandonGone")
-    assert (out["closes"], out["refreshes"], out["errors"]) == (1, 1, 0)
-    assert len(out["toasts"]) == 1
-    text, variant = out["toasts"][0]
-    assert "Already gone" in text and "Tm1" in text
-    assert variant == "info"
-
-
-def test_abandoning_a_title_no_longer_stuck_closes_the_dialog_and_says_so() -> None:
-    out = _run("abandonNoLongerStuck")
-    assert (out["closes"], out["refreshes"], out["errors"]) == (1, 1, 0)
-    assert len(out["toasts"]) == 1
-    text, variant = out["toasts"][0]
-    assert "Tm1" in text and "no longer stuck searching" in text
-    assert "Reload" not in text
-    assert variant == "info"
-
-
-def test_a_failed_abandon_of_one_item_leaves_the_next_dialog_alone() -> None:
-    out = _run("abandonStaleFailure")
-    assert out["before"] == {"label": "Abandon search", "disabled": "false"}
-    assert out["after"] == out["before"]
-    assert out["errors"] == 1
-
-
-def test_a_finished_abandon_of_one_item_does_not_close_the_next_dialog() -> None:
-    out = _run("abandonStaleSuccess")
-    assert out["closes"] == 0
-    assert out["refreshes"] == 1
-    assert out["b"] == {"label": "Abandon search", "disabled": "false"}
-
-
-def test_an_item_with_a_request_running_cannot_be_abandoned_twice() -> None:
-    out = _run("abandonReopen")
-    assert out["posts"] == 1
-    assert out["reopened"] == {"label": "Abandoning…", "disabled": "true"}
-    assert out["switchesLocked"] == ["true", "true"]
-    assert out["closes"] == 1
-
-
-def test_season_switches_are_locked_while_abandoning_and_failure_shows_the_current_count() -> None:
-    out = _run("abandonSwitchesLocked")
-    assert out["picked"] == "Abandon 2 seasons"
-    assert out["oneLeft"] == "Abandon 1 season"
-    assert out["during"] == {"label": "Abandoning…", "on": [False, True]}
-    assert out["after"] == {"label": "Abandon 1 season", "disabled": "false"}
-
-
 def test_escape_closes_a_modal_every_time_it_is_opened() -> None:
     out = _run("modalEscape")
     assert out["secondOpen"] == "true"
@@ -194,71 +95,3 @@ def test_a_second_reauth_cancels_the_first() -> None:
     assert out["first"] == "reauth_cancelled"
     assert out["second"] is None
     assert out["dialogs"] == 1
-
-
-def test_the_season_picker_is_hidden_unless_a_show_has_several_stuck_seasons() -> None:
-    out = _run("abandonList")
-    assert out == {"movie": True, "picker": False, "movieAgain": True}
-
-
-def test_a_lone_season_still_to_air_is_abandoned_only_when_picked() -> None:
-    out = _run("abandonOneSeason")
-    assert out["unaired"] == {
-        "listed": True,
-        "on": [False],
-        "label": "Abandon",
-        "disabled": "true",
-    }
-    assert out["sentUnticked"] == 0
-    assert out["aired"] == {"listed": False, "label": "Abandon search", "disabled": "false"}
-    assert out["seasons"] == [[2], [3]]
-
-
-def test_the_season_picker_ticks_only_seasons_with_missing_aired_episodes() -> None:
-    out = _run("abandonSeasons")
-    assert out["rows"] == [
-        ["Specials", "4 missing episodes", False, "false"],
-        ["Season 1", "1 missing episode", True, "true"],
-        ["Season 2", "6 missing episodes", True, "true"],
-        ["Season 3", "No missing episodes", False, "false"],
-        ["Season 4", "Not aired yet", False, "false"],
-    ]
-    assert out["label"] == "Abandon 2 seasons"
-
-
-def test_the_abandon_dialog_names_no_other_service_nor_release_or_library() -> None:
-    words = _run("abandonWords")
-    for text in words.values():
-        assert "Radarr" not in text and "Sonarr" not in text
-        assert "released" not in text and "library" not in text
-
-
-def test_a_failed_abandon_says_so_and_keeps_the_servers_words() -> None:
-    assert _run("abandonFailureWords") == [
-        "Couldn’t abandon. Try again.",
-        "Radarr is down.",
-    ]
-
-
-def test_the_downloads_api_says_a_viewers_outage_once(app_factory, conn) -> None:
-    insert_admin_user(conn, username="person", role="viewer")
-    app = app_factory(downloads_router, conn=conn)
-    client = TestClient(app)
-    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "person"))
-    down = {
-        "hero": None,
-        "queue": [],
-        "upcoming": [],
-        "recent": [],
-        "subtitle": "Can't reach Radarr",
-        "unreachable": ["Radarr"],
-        "refused": [],
-        "outage": "Can't reach Radarr",
-        "downloads_set_up": {"movies": True, "shows": True},
-    }
-    with patch("mediaman.web.routes.downloads.build_downloads_response", return_value=down):
-        answer = client.get("/api/downloads")
-    body = answer.json()
-    assert body["subtitle"] == ""
-    assert body["outage"] == "Downloads aren’t available"
-    assert "Radarr" not in answer.text

@@ -188,6 +188,37 @@ def test_an_episode_is_swapped_by_its_own_episode(alice, engine):
     assert file_of(engine, SHOW, EpisodeRef(1, 8)) == other
 
 
+def test_a_press_takes_a_copy_that_was_stopped_before(alice, engine):
+    stopped = next(r for r in engine.search_releases(FILM) if "HDR10" in r.name)
+    engine.retry(engine.grab(stopped, replace_existing=True), fetch_next=False)
+    engine.set_wanted(FILM, False)
+
+    _press(alice)
+
+    assert _state(alice)[0] == "done"
+    assert "HDR10" in file_of(engine, FILM)
+
+
+@pytest.mark.parametrize("engine", [show_engine], indirect=True)
+def test_a_press_wants_the_stopped_episodes_of_its_file_again_and_no_others(alice, engine):
+    held = {EpisodeRef(1, 7), EpisodeRef(1, 8)}
+    engine.set_wanted(SHOW, False)
+
+    _press(alice, "201")
+
+    assert _state(alice, "201")[0] == "done"
+    assert {e.episode for e in engine.episodes(SHOW) if e.wanted} <= held
+    assert engine.episodes(SHOW)[6].wanted
+
+
+def test_a_press_does_not_bring_back_a_film_deleted_to_free_space(alice, engine):
+    engine.forget_files(FILM)
+
+    _press(alice)
+
+    assert engine.states([FILM])[FILM].evicted and coming(engine) == []
+
+
 def test_a_swap_left_under_way_by_a_restart_is_carried_on_when_its_state_is_asked(
     alice, started, monkeypatch
 ):

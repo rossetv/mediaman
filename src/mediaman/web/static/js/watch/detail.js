@@ -4211,7 +4211,7 @@
         k.sizeDone = r.size_done || '';
         k.sizeTotal = r.size_total || '';
         k.eta = r.eta || '';
-      } else if (r.state === 'queued' || r.state === 'paused' || r.state === 'searching') {
+      } else if (['queued', 'paused', 'searching', 'stuck', 'given_up', 'coming'].indexOf(r.state) >= 0) {
         k.state = 'queued';
         k.pct = null;
       } else if (r.state === 'needs_attention') {

@@ -88,9 +88,10 @@ def _epoch(at: datetime | None) -> float:
     return at.timestamp() if at else 0.0
 
 
-def _with_id(item: DownloadItem, key: TitleKey) -> DownloadItem:
-    # The TMDB id is read by tmdb_id_of; for_viewer takes it off.
+def _with_id(item: DownloadItem, key: TitleKey, *queued: QueueItem) -> DownloadItem:
+    # The TMDB id is read by tmdb_id_of; "q", what the card is made of, by the list of titles.
     cast(dict[str, object], item)["tmdb_id"] = key.tmdb_id
+    cast(dict[str, object], item)["q"] = queued
     return item
 
 
@@ -140,7 +141,7 @@ def _download_card(q: QueueItem) -> DownloadItem:
     )
     if state == "needs_attention":
         item["stopped"] = TRY_ANOTHER
-    return _with_id(item, q.key)
+    return _with_id(item, q.key, q)
 
 
 def _search_hint(searches: int, last: float, since: float, now: float) -> str:
@@ -185,7 +186,7 @@ def _searching_card(key: TitleKey, searches: Sequence[QueueItem], now: float) ->
         ],
         kind=_media_type(key),
     )
-    return _with_id(item, key)
+    return _with_id(item, key, *searches)
 
 
 def _not_out(key: TitleKey, state: TitleState | None) -> bool:
@@ -259,6 +260,7 @@ def _upcoming_card(entry: CalendarEntry) -> DownloadItem:
         release_label=f"{word} {day}",
         kind=_media_type(entry.key),
     )
+    cast(dict[str, object], item)["entry"] = entry
     return _with_id(item, entry.key)
 
 
