@@ -396,6 +396,16 @@ def test_cleanup_says_nothing_is_evicted_only_while_downloads_are_switched_off(
     assert "tog on" in switch and "aria-disabled" not in switch
 
 
+def test_cleanup_says_nothing_is_evicted_until_the_library_is_brought_in() -> None:
+    env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
+    page = env.get_template("settings/_sec_cleanup.html")
+
+    waiting = page.render(settings={}, engine_on=True, move_in_path="/setup/source?single=1")
+
+    assert "until your library is brought in" in waiting
+    assert "until your library is brought in" not in page.render(settings={}, engine_on=True)
+
+
 def _extras(**context: object) -> str:
     env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
     html = env.get_template("settings/_sec_overview.html").render(**context)
