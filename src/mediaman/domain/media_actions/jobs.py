@@ -14,7 +14,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Callable
-from datetime import date
+from datetime import date, timedelta
 from typing import cast
 
 import requests
@@ -31,6 +31,7 @@ from mediaman.domain.downloads.abandon import (
     abandon_seasons,
     abandon_series,
 )
+from mediaman.domain.downloads.format import build_item
 from mediaman.domain.downloads.nzbget import NzbgetError
 from mediaman.domain.downloads.queue import (
     VIEWER_OUTAGE,
@@ -39,18 +40,22 @@ from mediaman.domain.downloads.queue import (
 )
 from mediaman.domain.downloads.queue.from_engine import is_engine_id, key_of, ref_of
 from mediaman.domain.downloads.queue.items import DownloadsResponse
+from mediaman.domain.engine import state
 from mediaman.domain.engine.api import (
     AlreadyImporting,
     Engine,
     EngineError,
     EngineUnavailable,
+    TitleKey,
     UnknownDownload,
     UnknownTitle,
 )
 from mediaman.domain.engine.decide import search_state
+from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library import catalog
 from mediaman.platform.http import SafeHTTPError
 from mediaman.shared.audit import log_audit
+from mediaman.shared.time import now_utc
 from mediaman.web.routes.download import drop_arr_cache
 from mediaman.web.routes.downloads_strip import current, kind_of, known_year, tmdb_id_of
 
@@ -116,6 +121,56 @@ _NO_COPY = {
 }
 
 
+#: How long the row of a replacement asked for again goes on saying how that ended.
+_SAID_FOR = timedelta(hours=24)
+
+
+def _other_copy(conn: sqlite3.Connection, key: TitleKey) -> str:
+    """What a row says of a try for another copy of the title: ``looking``, words for one that
+    brought none, or "" for nothing to say."""
+    found = search_state.other_copy(conn, key.kind, key.tmdb_id)
+    return found if found == "looking" else _NO_COPY.get(found or "", "")
+
+
+def other_copy_rows(
+    conn: sqlite3.Connection, items: list[dict[str, object]]
+) -> list[dict[str, object]]:
+    """A row for each title whose replacement a person asked another copy of, while *items*
+    has none for it: with no file missing, the queue lists nothing of it."""
+    if engine_mode() != "on":
+        return []
+    listed = {key_of(i) for i in items if is_engine_id(str(i.get("id") or ""))}
+    rows = []
+    since = (now_utc() - _SAID_FOR).isoformat()
+    for found in state.replacements_asked_again(conn, since):
+        key = TitleKey(found["kind"], found["tmdb_id"])
+        said = "" if key in listed else _other_copy(conn, key)
+        if not said:
+            continue
+        media = "movie" if key.kind == "movie" else "series"
+        row = build_item(
+            dl_id=f"engine:replace-{key.kind}-{key.tmdb_id}",
+            title=found["title"],
+            media_type=media,
+            poster_url="",
+            state="searching",
+            progress=0,
+            eta="",
+            size_done="",
+            size_total="",
+            kind=media,
+        )
+        rows.append(
+            {
+                **row,
+                "tmdb_id": key.tmdb_id,
+                "other_copy": said,
+                "other_copy_hint": "The file you have is kept",
+            }
+        )
+    return rows
+
+
 def mark_other_copy(conn: sqlite3.Connection, items: list[dict[str, object]]) -> None:
     """Say on each title the engine is searching for how a try for another copy of it stands:
     ``other_copy`` is ``looking``, or in words that none was had."""
@@ -123,8 +178,7 @@ def mark_other_copy(conn: sqlite3.Connection, items: list[dict[str, object]]) ->
         if not is_engine_id(str(item.get("id") or "")) or item.get("state") != "searching":
             continue
         key = key_of(item)
-        found = None if key is None else search_state.other_copy(conn, key.kind, key.tmdb_id)
-        said = found if found == "looking" else _NO_COPY.get(found or "")
+        said = "" if key is None else _other_copy(conn, key)
         if said:
             item["other_copy"] = said
 

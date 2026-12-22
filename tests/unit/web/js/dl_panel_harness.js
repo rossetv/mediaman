@@ -263,7 +263,8 @@ const scenarios = {
     const stuck = item('engine:t1', 'needs_attention', { asked_by: [], stopped: 'Waits for you' });
     const looked = item('engine:search-movie-2', 'searching', { asked_by: [], other_copy: 'looking' });
     const none = item('engine:search-movie-3', 'searching', { asked_by: [], other_copy: 'No other copy found yet' });
-    const answers = { '/api/downloads': { hero: null, queue: [stuck, looked, none], upcoming: [], outage: '' }, '/api/downloads/coming-up': { items: [] } };
+    const kept = item('engine:replace-movie-4', 'searching', { asked_by: [], other_copy: 'No other copy found yet', other_copy_hint: 'The file you have is kept' });
+    const answers = { '/api/downloads': { hero: null, queue: [stuck, looked, none, kept], upcoming: [], outage: '' }, '/api/downloads/coming-up': { items: [] } };
     const p = page({ answers });
     let refuse;
     p.win.MM.api.post = (url, body) => { p.posted.push([url, body]); return new Promise((_, r) => { refuse = r; }); };

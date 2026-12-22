@@ -233,9 +233,7 @@ def retry(
     stamp = now.isoformat()
     # Read before the grab ends: the twins come from the searches kept for the title.
     entries = failures._blocklist_entries(conn, row)
-    left = _stop_grabs(
-        conn, [row["id"]], stamp, "tried another release", client=client, mapper=mapper
-    )
+    left = _stop_grabs(conn, [row["id"]], stamp, state.TRIED_ANOTHER, client=client, mapper=mapper)
     if left:
         raise AlreadyImporting(f"{ref} is being imported")
     for entry in entries:
@@ -254,7 +252,7 @@ def retry(
             indexer_id=entry.get("indexer_id"),  # type: ignore[arg-type]
             published_at=entry.get("published_at"),  # type: ignore[arg-type]
             size_bytes=entry.get("size_bytes"),  # type: ignore[arg-type]
-            reason="tried another release",
+            reason=state.TRIED_ANOTHER,
         )
     replacing: frozenset[int] = frozenset()
     if row["origin"] == "upgrade":

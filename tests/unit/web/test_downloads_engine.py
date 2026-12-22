@@ -12,6 +12,7 @@ from mediaman.domain.acquisition.state import build_radarr_cache, build_sonarr_c
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.downloads import coming_up, requested, strip
 from mediaman.domain.downloads.queue import _reset_previous_queue
+from mediaman.domain.engine import state
 from mediaman.domain.engine.api import QueueStatus, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.library import store
@@ -189,6 +190,36 @@ def test_on_a_title_searched_for_says_how_its_try_for_another_copy_stands(
 
     cards = [*([body["hero"]] if body["hero"] else []), *body["queue"]]
     assert [c.get("other_copy") for c in cards] == [said]
+
+
+@pytest.mark.parametrize(
+    ("finished", "outcome", "said"),
+    [(None, None, "looking"), (NOW.isoformat(), "none_taken", "No other copy found yet")],
+    ids=["still-searching", "none-found"],
+)
+def test_on_a_replacement_asked_for_again_has_a_row_though_nothing_is_missing(
+    fake, admin, conn, monkeypatch, finished, outcome, said
+):
+    monkeypatch.setattr("mediaman.domain.media_actions.jobs.now_utc", lambda: NOW)
+    movie = store.add_movie(conn, tmdb_id=FILM.tmdb_id, title="Ember Coast", now=NOW.isoformat())
+    grab = state.begin_grab(
+        conn, tracking_id="t1", kind="movie", title_id=movie, release_title="Release.601",
+        origin="upgrade", now=NOW.isoformat(), movie_id=movie,
+    )  # fmt: skip
+    state.set_grab_state(conn, grab, "cancelled", NOW.isoformat(), error=state.TRIED_ANOTHER)
+    conn.execute(
+        "INSERT INTO engine_search_jobs (kind, title_id, reason, priority, created_at,"
+        " finished_at, outcome) VALUES ('movie', ?, 'retry', 1, ?, ?, ?)",
+        (movie, NOW.isoformat(), finished, outcome),
+    )
+    conn.commit()
+
+    body = admin.get("/api/downloads").json()
+
+    cards = [*([body["hero"]] if body["hero"] else []), *body["queue"]]
+    assert [(c["title"], c["other_copy"], c["other_copy_hint"]) for c in cards] == [
+        ("Ember Coast", said, "The file you have is kept")
+    ]
 
 
 class _InlinePool:

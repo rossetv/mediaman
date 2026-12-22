@@ -140,7 +140,7 @@
     if (state === 'finding_copy') return ['waiting', LABEL.finding_copy, '', '', true];
     if (state === 'searching' || state === 'stuck') {
       if (item.other_copy === 'looking') return ['waiting', LOOKING, '', '', true];
-      if (item.other_copy) return ['waiting', item.other_copy, 'mediaman keeps looking'];
+      if (item.other_copy) return ['waiting', item.other_copy, item.other_copy_hint || 'mediaman keeps looking'];
       var hint = String(item.search_hint || item.line || '').split(' · ')[0];
       return ['waiting', LABEL.searching + (hint ? ' · ' + hint.charAt(0).toLowerCase() + hint.slice(1) : ''), '', '', true];
     }

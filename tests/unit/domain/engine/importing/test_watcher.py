@@ -594,14 +594,21 @@ def test_a_grab_held_for_an_unread_runtime_is_not_tried_again_unless_its_job_is_
     assert imports.calls == [] and _state(conn, gid) == "held"
 
 
-@pytest.mark.parametrize("message", ["move FAILURE", "script FAILURE", "deleted GOOD"])
-def test_any_warning_holds_the_grab_where_the_admin_sees_it(conn, client, make, message):
+@pytest.mark.parametrize(
+    ("message", "told"),
+    [
+        ("move FAILURE", "NZBGet couldn’t move the finished download"),
+        ("script FAILURE", "NZBGet’s post-processing script failed"),
+        ("deleted GOOD", "NZBGet skipped it: it already has a good copy"),
+    ],
+)
+def test_any_warning_holds_the_grab_where_the_admin_sees_it(conn, client, make, message, told):
     gid = _grab(conn)
     _at(conn, gid, "downloading")
     client.finished = [_job(status=JobStatus.WARNING, in_history=True, message=message)]
     make().poll()
     assert _state(conn, gid) == "held"
-    assert failures.held_problems(conn) == (f"Example.Movie is held: {message}",)
+    assert failures.held_problems(conn) == (f"Example.Movie is held: {told}",)
     assert conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0] == 0
 
 

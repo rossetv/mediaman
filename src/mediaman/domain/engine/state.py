@@ -26,6 +26,8 @@ from mediaman.shared.time import parse_iso_utc
 
 GRAB_ORIGINS = frozenset({"press", "rss", "upgrade", "backlog", "retry"})
 SEARCH_REASONS = frozenset({"press", "new_episode", "cutoff", "backlog", "retry"})
+#: Why a grab a person had another copy looked for was cancelled, and its release blocklisted.
+TRIED_ANOTHER = "tried another release"
 IMPORT_STEPS = ("planned", "transferring", "verified", "recorded", "old_removed", "done")
 IMPORT_FAILED = "failed"
 # 'sending' is a scan claimed by the sender; a new request then plans a fresh scan.
@@ -395,6 +397,22 @@ def cancel_grab(conn: sqlite3.Connection, grab_id: int, now: str, *, error: str)
             conn.execute("UPDATE engine_grab_items SET active = 0 WHERE grab_id = ?", (grab_id,))
             _grab_event(conn, "cancelled", grab_id, now)
     return bool(moved)
+
+
+def replacements_asked_again(conn: sqlite3.Connection, since: str) -> list[sqlite3.Row]:
+    """The titles (kind, tmdb_id, title) whose replacement of a file a person had another copy
+    looked for, at or after *since*, with no grab of theirs since that got to the client."""
+    return conn.execute(
+        "SELECT g.kind, t.tmdb_id, t.title FROM engine_grabs g JOIN ("
+        " SELECT 'movie' AS kind, id, tmdb_id, title FROM engine_movies UNION ALL"
+        " SELECT 'tv', id, tmdb_id, title FROM engine_series"
+        ") t ON t.kind = g.kind AND t.id = g.title_id"
+        " WHERE g.state = 'cancelled' AND g.origin = 'upgrade' AND g.last_error = ?"
+        " AND g.state_since >= ? AND NOT EXISTS (SELECT 1 FROM engine_grabs n"
+        " WHERE n.kind = g.kind AND n.title_id = g.title_id AND n.id > g.id"
+        " AND n.state != 'failed')",
+        (TRIED_ANOTHER, since),
+    ).fetchall()
 
 
 def grab_units(conn: sqlite3.Connection, grab_id: int) -> list[tuple[str, int, int]]:

@@ -235,7 +235,8 @@ def _page_payload(
     active = [*([data["hero"]] if data["hero"] else []), *data["queue"]]
     jobs.mark_retry_pending(active, complete=not data["outage"])
     jobs.mark_other_copy(conn, active)
-    every = [*active, *data["upcoming"], *data["recent"]]
+    replacing = jobs.other_copy_rows(conn, active)
+    every = [*active, *replacing, *data["upcoming"], *data["recent"]]
     _hold_engine_posters(conn, secret_key, every)
     # The row's own view, as it was last read: the page's poll asks Radarr and Sonarr no more.
     held = catalog.held_arr_view()
@@ -260,7 +261,7 @@ def _page_payload(
     page: DownloadsResponse = {
         **data,
         "hero": shown(data["hero"]) if data["hero"] else None,
-        "queue": [shown(item) for item in data["queue"]],
+        "queue": [shown(item) for item in [*data["queue"], *replacing]],
         "upcoming": [shown(item) for item in data["upcoming"]],
         "recent": [shown(item) for item in data["recent"]],
     }

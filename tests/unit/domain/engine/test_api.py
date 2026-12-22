@@ -1131,13 +1131,12 @@ def test_a_retried_replacement_blocklists_its_release_and_fetches_the_next_in_it
     ref = engine.grab(_film("first"), replace_existing=True)
 
     new = engine.retry(ref)
+    # The live engine answers at once and fetches the next one in a search it queues.
+    driver.run_searches()
 
     [item] = engine.queue()
-    assert (item.ref, item.release_name, item.replaces_existing) == (
-        new,
-        _film("second").name,
-        True,
-    )
+    assert (item.release_name, item.replaces_existing) == (_film("second").name, True)
+    assert item.ref != ref and new in (None, item.ref)
     first = next(r for r in engine.search_releases(FILM) if r.guid == "first")
     assert RejectionKind.BLOCKLISTED in {r.kind for r in first.rejections}
     assert [e.kind for e in engine.events() if e.ref == ref][-1] is EventKind.CANCELLED

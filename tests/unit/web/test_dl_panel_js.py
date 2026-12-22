@@ -82,6 +82,7 @@ def test_a_row_says_it_is_looking_for_another_copy_until_it_hears_and_says_how_t
     assert out["waiting"] == [
         ["Looking for another copy", None],
         ["No other copy found yet", "mediaman keeps looking"],
+        ["No other copy found yet", "The file you have is kept"],
     ]
 
 
