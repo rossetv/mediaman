@@ -166,7 +166,7 @@ def add_to_engine_show(
 ) -> SeasonAnswer:
     """Add the seasons *numbers* to a show the engine tracks, and answer for each of them.
 
-    Only adds: a season held, or wanted already, is left as it is and not searched again, so the
+    Only adds: a season held is left as it is, and one wanted already is not searched again, so the
     same request can be sent twice. A season evicted is wanted again, and so are the
     episodes of a wanted one that somebody stopped. Each season is recorded as
     it is added. Raises ``UnknownTitle`` for a show the engine does not track, and
@@ -194,6 +194,12 @@ def add_to_engine_show(
             # A wanted season's stopped episodes are not the season: the rest was wanted before.
             if result == "asked" and (seasons[number].evicted or not seasons[number].wanted):
                 started.add(number)
+        elif result == "already_asked" and answering:
+            # Maybe only episode by episode: from now on the season is, with what is listed later.
+            try:
+                want_missing(engine, key, frozenset({number}), search=False)
+            except EngineUnavailable:
+                logger.warning("Season %s of %s could not be wanted whole", number, key)
         result = result or "failed"
         if result in ("asked", "already_asked"):
             try:
@@ -222,13 +228,16 @@ def add_to_engine_show(
     return replace(answer, started=frozenset(started))
 
 
-def want_missing(engine: Engine, key: TitleKey, seasons: frozenset[int]) -> None:
-    """Want, for a viewer, what is missing of *seasons*, some of which is here: that is not
-    replaced where an admin switched it off or stopped another copy."""
+def want_missing(
+    engine: Engine, key: TitleKey, seasons: frozenset[int], *, search: bool = True
+) -> None:
+    """Want *seasons* as a viewer may: what is missing of them, searched for at once unless
+    *search* is False, and what is listed later. What is here is not replaced where an admin
+    switched it off or stopped another copy."""
     missing = frozenset(
         e.episode for number in seasons for e in engine.episodes(key, number) if not e.has_file
     )
-    engine.set_episodes_wanted(key, missing, True, copies=False, for_season=True)
+    engine.set_episodes_wanted(key, missing, True, search=search, copies=False, for_season=True)
 
 
 def _stopped_episodes(engine: Engine, key: TitleKey, season: SeasonState) -> frozenset[EpisodeRef]:
