@@ -700,6 +700,8 @@ def _drop_series_evicted_whole(conn: sqlite3.Connection) -> None:
 def _undo_version_6(conn: sqlite3.Connection) -> None:
     conn.execute("DROP TABLE engine_events")
     conn.execute("DROP INDEX idx_engine_episodes_air_date")
+    # Added at a start after the version steps, so no database of version 5 ever had it.
+    conn.execute("ALTER TABLE engine_movies DROP COLUMN release_years")
     conn.execute("ALTER TABLE engine_movies DROP COLUMN release_date")
     _drop_series_evicted_whole(conn)
 
