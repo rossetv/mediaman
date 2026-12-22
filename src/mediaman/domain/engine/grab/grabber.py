@@ -228,6 +228,8 @@ class Grabber:
         if not all(
             replace_existing and r.kind is RejectionKind.EXISTING_FILE for r in verdict.rejections
         ):
+            if _found_gone(conn, unit, candidate):
+                raise ReleaseGone(f"{candidate.name}: {GONE}")
             raise GrabRefused("; ".join(r.text for r in verdict.rejections))
 
         if blocked_everywhere(candidate, self._indexers, self._status):
@@ -290,7 +292,8 @@ class Grabber:
         except Exception as exc:
             # A link may sit in an error this module did not raise, so only ours are kept.
             error = str(exc) if isinstance(exc, EngineError) else type(exc).__name__
-            self._fail(conn, grab_id, error, our_fault=not isinstance(exc, ReleaseGone))
+            gone_everywhere = isinstance(exc, ReleaseGone)
+            self._fail(conn, grab_id, error, our_fault=not gone_everywhere, counted=False)
             raise
         finally:
             for copy in gone:
@@ -376,7 +379,8 @@ class Grabber:
             job_id = self._send(w, client)
         except DownloadRefusedError:
             try:
-                self._fail(conn, w.grab_id, "the download client refused it", our_fault=False)
+                why = "the download client refused it"
+                self._fail(conn, w.grab_id, why, our_fault=False, counted=False)
             except Exception:
                 logger.exception("%s was refused and its grab not failed; it waits", w.name)
                 self._hold(w, in_client=False)
@@ -482,14 +486,24 @@ class Grabber:
             self._waiting.pop(w.grab_id, None)
             self._in_client.discard(w.grab_id)
 
-    def _fail(self, conn: sqlite3.Connection, grab_id: int, error: str, *, our_fault: bool) -> None:
+    def _fail(
+        self,
+        conn: sqlite3.Connection,
+        grab_id: int,
+        error: str,
+        *,
+        our_fault: bool,
+        counted: bool = True,
+    ) -> None:
+        """Fail a grab the client never took. Unless *counted*, the title's searches do not
+        count from it."""
         # Only while sending: the watcher may already follow the grab in the client.
         failed = state.fail_sending_grab(
             conn, grab_id, self._now(), error=error, our_fault=our_fault
         )
-        if failed and not our_fault:
-            # Its release never reached the client, so it is no grab of the title: holding no
-            # item, it does not start the count of searches and the wait between them again.
+        if failed and not counted:
+            # Holding no item, it is no grab of the title: the count of searches and the wait
+            # between them go on, so what cannot be had is not asked for every few minutes.
             with state.own_transaction(conn):
                 conn.execute("DELETE FROM engine_grab_items WHERE grab_id = ?", (grab_id,))
 
@@ -547,6 +561,15 @@ def _kind(ctx: TitleContext) -> str:
     if ctx.unit.kind == "movie":
         return "movie"
     return "anime" if ctx.series_type == "anime" else "tv"
+
+
+def _found_gone(conn: sqlite3.Connection, unit: Unit, candidate: Candidate) -> bool:
+    """Whether the blocklist holds the release because its indexer no longer had it."""
+    row = conn.execute(
+        "SELECT 1 FROM engine_blocklist WHERE kind = ? AND guid = ? AND reason = ?",
+        (unit.kind, candidate.guid, GONE),
+    ).fetchone()
+    return row is not None
 
 
 def _evicted(conn: sqlite3.Connection, unit: Unit, slots: tuple[int, ...]) -> bool:

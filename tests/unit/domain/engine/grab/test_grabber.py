@@ -881,8 +881,18 @@ def test_only_the_copy_its_indexer_says_is_gone_is_blocklisted(world, failure, r
     assert _blocked(world, ctx, release) and not _blocked(world, ctx, twin)
 
 
-@pytest.mark.parametrize("lost", ["gone from the indexer", "refused by the client"])
-def test_a_release_that_never_reached_the_client_does_not_start_the_searches_afresh(world, lost):
+@pytest.mark.parametrize(
+    ("from_indexer", "from_client", "raised"),
+    [
+        (NewznabIndexerError("gone", 404), "77", ReleaseGone),
+        (NewznabIndexerError("HTTP 502", 502), "77", EngineUnavailable),
+        (NewznabIndexerError("no answer", 0), "77", EngineUnavailable),
+        (NZB, DownloadRefusedError("no"), GrabRefused),
+    ],
+)
+def test_a_release_that_never_reached_the_client_does_not_start_the_searches_afresh(
+    world, from_indexer, from_client, raised
+):
     ctx = world.tv()
     earlier = (NOW - timedelta(hours=1)).isoformat()
     search_state.enqueue(world.conn, ctx.unit, "backlog", earlier)
@@ -890,12 +900,24 @@ def test_a_release_that_never_reached_the_client_does_not_start_the_searches_afr
         "UPDATE engine_search_jobs SET started_at = ?, finished_at = ?", (earlier,) * 2
     )
     world.conn.commit()
-    if lost == "gone from the indexer":
-        world.sources[world.indexer_ids[0]].answers = [NewznabIndexerError("gone", 404)]
-    else:
-        world.client.answers = [DownloadRefusedError("no")]
-    with pytest.raises((ReleaseGone, GrabRefused)):
+    world.sources[world.indexer_ids[0]].answers = [from_indexer]
+    world.client.answers = [from_client]
+    with pytest.raises(raised):
         world.grabber().grab(Verdict(world.release(ctx)), ctx, origin="backlog")
     assert world.grab_row_state() == "failed"
     assert search_state.search_progress(world.conn, ctx.unit).searches == 1
     assert not world.conn.execute("SELECT 1 FROM engine_wanted_attempts").fetchone()
+
+
+def test_picking_a_release_found_gone_says_it_is_gone_and_asks_no_indexer(world):
+    ctx = world.tv()
+    release = world.release(ctx)
+    alpha = world.indexer_ids[0]
+    world.sources[alpha].answers = [NewznabIndexerError("gone", 404)]
+    g = world.grabber()
+    with pytest.raises(ReleaseGone):
+        g.grab(Verdict(release), ctx, origin="press")
+    listed = Refusal(RejectionKind.BLOCKLISTED, "blocklisted", Reason.BLOCKLISTED)
+    with pytest.raises(ReleaseGone, match="the release is gone"):
+        g.grab(Verdict(release, (listed,)), ctx, origin="press")
+    assert len(world.sources[alpha].links) == 1
