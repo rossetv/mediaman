@@ -226,8 +226,10 @@ def _paused(sources: RefreshSources, at: datetime) -> bool:
 def _due(
     conn: sqlite3.Connection, at: datetime, limit: int, sources: RefreshSources
 ) -> list[tuple[str, int]]:
-    """The first *limit* due titles, never-refreshed first, then the longest ago."""
+    """The first *limit* due titles, never-refreshed first, then the longest ago; a slot left
+    over goes to a film that is due only for its release years."""
     found: list[tuple[str, str, int]] = []
+    yearless: list[tuple[str, str, int]] = []
     recent = _recent_episodes(conn, at)
     awaited = _keys(conn, _XEM_AWAITED)
     for row in conn.execute("SELECT id, last_refreshed_at, status FROM engine_series"):
@@ -238,7 +240,7 @@ def _due(
         ):
             found.append((row["last_refreshed_at"] or "", "series", row["id"]))
     dated = _keys(conn, _HOME_DATE_KNOWN)
-    for row in conn.execute("SELECT id, last_refreshed_at, release_date FROM engine_movies"):
+    for row in conn.execute("SELECT * FROM engine_movies"):
         if _skip(sources, ("movie", row["id"]), row["last_refreshed_at"], at):
             continue
         # The stored date is the home release where one is known, so the schedule reads it as
@@ -254,8 +256,16 @@ def _due(
             and _awaits_home_date(row["last_refreshed_at"], row["release_date"], at)
         ):
             found.append((row["last_refreshed_at"] or "", "movie", row["id"]))
-    found.sort()
-    return [(kind, title_id) for _, kind, title_id in found[:limit]]
+        elif (
+            # Wanted and missing: a release a year off is refused until its years are kept.
+            row["release_years"] is None
+            and row["monitored"]
+            and row["evicted_at"] is None
+            and row["file_id"] is None
+        ):
+            yearless.append((row["last_refreshed_at"] or "", "movie", row["id"]))
+    due = [*sorted(found), *sorted(yearless)]
+    return [(kind, title_id) for _, kind, title_id in due[:limit]]
 
 
 def awaits_xem(conn: sqlite3.Connection, series_id: int) -> bool:

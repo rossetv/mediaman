@@ -639,7 +639,8 @@ def test_a_movie_refresh_with_no_date_keeps_the_stored_one(conn):
 def test_a_stored_old_release_date_lets_a_movie_rest_after_a_restart(conn):
     _movie(conn)
     conn.execute(
-        "UPDATE engine_movies SET release_date = '2020-06-01', last_refreshed_at = ?",
+        "UPDATE engine_movies SET release_date = '2020-06-01', release_years = '2020',"
+        " last_refreshed_at = ?",
         ((NOW - timedelta(days=20)).isoformat(),),
     )
     conn.commit()
@@ -763,3 +764,31 @@ def test_nothing_is_put_up_for_an_episode_that_is_not_a_followed_shows_new_one(
     series, _, sources = _frozen_listing(conn, other, monitor_new=follows)
     refresh_title(conn, "series", series, NOW, sources)
     assert _review(conn, series) == []
+
+
+def _rested_movies(conn, *monitored):
+    """Films refreshed two days ago and long since out, which the schedule leaves alone."""
+    for n, wanted in enumerate(monitored):
+        _movie(conn, 500 + n, monitored=wanted)
+    conn.execute(
+        "UPDATE engine_movies SET release_date = '2020-01-01', last_refreshed_at = ?",
+        ((NOW - timedelta(days=2)).isoformat(),),
+    )
+    conn.commit()
+
+
+def test_a_wanted_film_with_no_release_years_is_asked_for_them_once(conn):
+    _rested_movies(conn, 1, 0)
+    tmdb = FakeTmdb(conn)
+    tmdb.movies[500] = MovieInfo(500, "Film 500")  # TMDB has no such date for it
+    sources = _sources(conn, tmdb=tmdb)
+    assert run_due_refreshes(conn, NOW, 10, sources) == 1
+    assert run_due_refreshes(conn, NOW + timedelta(days=2), 10, sources) == 0
+
+
+def test_films_awaiting_release_years_take_only_the_slots_left_over(conn):
+    _rested_movies(conn, 1)
+    series = _series(conn)
+    refresh_title(conn, "series", series, NOW - timedelta(days=1), _sources(conn))
+    assert run_due_refreshes(conn, NOW, 1, _sources(conn)) == 1
+    assert store.get_series(conn, series)["last_refreshed_at"] == NOW.isoformat()
