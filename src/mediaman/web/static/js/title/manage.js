@@ -261,7 +261,7 @@
 
   function summary() {
     var e = engine();
-    return [e && profileName(e) !== NOT_SET && profileName(e), isHere() && (isKept() ? facts().keep.label : 'Not kept'), e && e.refused && many(e.refused, 'refused copy', 'refused copies')]
+    return [e && profileName(e) !== NOT_SET && profileName(e), isHere() && facts().keep.label, e && e.refused && many(e.refused, 'refused copy', 'refused copies')]
       .filter(Boolean).join(' · ');
   }
 

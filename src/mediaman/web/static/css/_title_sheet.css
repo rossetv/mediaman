@@ -8,6 +8,8 @@
 /* Near solid, as a toast: it lies over a list of the same kind of rows, and where a browser draws no
    blur they would read through the names of what is to be deleted. */
 @media (min-width: 700px) { .tl-over > .tl-sheet.tl-sheet { background: rgb(var(--g-tint) / max(.94, var(--g-a))); } }
+/* A phone on its side blurs nothing there. */
+@media (max-height: 500px) and (pointer: coarse) { .tl-over > .tl-sheet.tl-sheet { background: var(--g-opaque); } }
 .tl-over.is-leaving { pointer-events: none; }
 .tl-over.is-leaving > .tl-sheet.tl-sheet { animation: tl-shrink var(--dur-fast) var(--ease-exit) forwards; }
 @keyframes tl-grow { from { opacity: 0; transform: scale(.94); } }

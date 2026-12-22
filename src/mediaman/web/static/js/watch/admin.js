@@ -1149,11 +1149,16 @@
     return listNames((all[0] === 0 ? ['Specials'] : []).concat(names)) || '';
   }
 
-  /* "2.6 GB", "1.2 TB"; *about*: "26 GB", where it is only about so much. */
+  /* "350 MB", "2.6 GB", "124 GB", as the server writes a size; *about*: "26 GB", where it is only about so much. */
   function sizeOf(bytes, about) {
-    var n = bytes / 1073741824;
-    if (n >= 1000) return (n / 1024).toFixed(1) + ' TB';
-    return (about && n >= 1 ? Math.round(n) : n.toFixed(1)) + ' GB';
+    var units = ['MB', 'GB', 'TB'];
+    var n = bytes / 1048576;
+    while (n >= 1023.5 && units.length > 1) {
+      n /= 1024;
+      units.shift();
+    }
+    var whole = n >= 100 || units[0] === 'MB' || (about && units[0] === 'GB');
+    return (whole ? Math.round(n) : n.toFixed(1).replace('.0', '')) + ' ' + units[0];
   }
 
   /* What a delete is asked about with: *bytes* is what the library last saw, so it is said as about so much. */

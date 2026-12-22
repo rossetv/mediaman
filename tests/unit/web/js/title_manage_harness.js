@@ -153,6 +153,11 @@ const scenarios = {
     await p.answer(true);
     return { kept: kept.hasAttribute('disabled'), all, go, question, focus, before, sent: p.writes(), toasts: p.toasts(), open: !!p.sheet(), refreshed: p.page.refreshed };
   },
+  async sizes() {
+    const size = show().win.MMWatch.admin.sizeOf;
+    const MB = 1048576;
+    return [350 * MB, 1023.9 * MB, 2.63 * 1024 * MB, 26 * 1024 * MB, 124.4 * 1024 * MB, 1300 * 1024 * MB].map((n) => [size(n), size(n, true)]);
+  },
   async everyOneNamed() {
     const p = show();
     const out = [];

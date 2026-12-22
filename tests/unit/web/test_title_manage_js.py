@@ -53,10 +53,21 @@ def test_every_season_to_go_is_named_however_many() -> None:
     assert out["sent"] == []
 
 
+def test_a_size_is_written_as_the_server_writes_it_and_rounded_in_a_question() -> None:
+    assert _run("sizes") == [
+        ["350 MB", "350 MB"],
+        ["1 GB", "1 GB"],
+        ["2.6 GB", "3 GB"],
+        ["26 GB", "26 GB"],
+        ["124 GB", "124 GB"],
+        ["1.3 TB", "1.3 TB"],
+    ]
+
+
 def test_the_question_opens_on_cancel_and_cancel_sends_nothing() -> None:
     assert _run("deleteSome")["focus"] == "Cancel"
     out = _run("cancel")
-    assert out == {"sent": [], "open": True, "focus": "go", "go": "Delete 2 seasons · 40.0 GB"}
+    assert out == {"sent": [], "open": True, "focus": "go", "go": "Delete 2 seasons · 40 GB"}
 
 
 def test_a_double_press_asks_once_and_sends_once_and_an_early_yes_does_nothing() -> None:
