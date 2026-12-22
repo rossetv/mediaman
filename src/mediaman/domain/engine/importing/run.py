@@ -804,8 +804,8 @@ class Importer:
     def _library_length(
         self, conn: sqlite3.Connection, grab: GrabMatch, ids: tuple[int, ...]
     ) -> float | None:
-        """How long the library's files of the episodes *ids*, or of the film, run together; None
-        when it has none, they cannot be read, or they hold other episodes too."""
+        """How long the library's files of the episodes *ids*, or of the film, run together; 0
+        when that cannot be read, None when it has none, or they hold other episodes too."""
         files = _old_files(conn, grab, ids)
         if grab.kind == "tv" and any(
             row is not None and row["other_show_state"] not in (None, namesakes.KEPT)
@@ -828,7 +828,7 @@ class Importer:
             except NotAVideo:
                 length = None
             if not length:
-                return None
+                return 0.0
             total += length
         places = [(e.season, e.number) for e in grab.episodes if e.id in ids]
         if grab.show is not None and any(
@@ -1054,8 +1054,9 @@ class Importer:
         None where it does not, or nothing tells. What is known of the other shows of the name may
         lack this very episode, so only the file there shows the new one to be another's. A
         recording with adverts, or cut short, gives way to one that runs as the source lists; one a
-        little shorter than listed does not, as many a source counts the adverts in. A person who
-        asked for the copy has said it is the one."""
+        little shorter than listed does not, as many a source counts the adverts in. Where the
+        length of the file there cannot be read, the one listed stands for it. A person who asked
+        for the copy has said it is the one."""
         fetched = state.get_grab(conn, grab.grab_id)
         if not seconds or grab.show is None or (fetched is not None and fetched["asked"]):
             return None
@@ -1065,6 +1066,13 @@ class Importer:
         listed = (
             grab.show.runs([(e.season, e.number) for e in grab.episodes if e.id in ids]) or 0
         ) * 60
+        if not there:
+            if not listed or _near(seconds, listed):
+                return None
+            return (
+                f"it runs {round(seconds / 60)} minutes, the source lists {round(listed / 60)},"
+                " and the length of the file there cannot be read"
+            )
         if _near(seconds, listed) and not WHOLE * listed <= there <= (1 + _NEAR) * listed:
             return None
         return f"it runs {round(seconds / 60)} minutes, and the file there {round(there / 60)}"

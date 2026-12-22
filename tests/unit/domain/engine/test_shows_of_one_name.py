@@ -759,6 +759,7 @@ def third_season(world):
         (14, 23, True),  # one cut short
         (18, 23, False),  # it may be whole, the source counting adverts in
         (None, 24, True),
+        (None, 60, False),  # its length could not be read, so the one listed speaks
     ],
 )
 def test_a_good_file_gives_way_only_to_one_that_runs_like_it(
