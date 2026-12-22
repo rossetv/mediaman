@@ -300,7 +300,7 @@ def test_a_damaged_upload_is_cleaned_up_and_the_next_release_is_tried(download, 
     assert client.added == [items[0].title, items[1].title]
     assert len({j.tracking_id for j in client.removed}) == 2
     found = run.status()["steps"][test_run.FIND]["text"]
-    assert "The first upload was damaged, trying another" in found and items[1].title in found
+    assert "The first upload was damaged, trying another: Example Show, S1 E" in found
 
 
 def test_after_three_damaged_uploads_the_run_says_another_title_may_work(download, work):
@@ -704,3 +704,74 @@ def test_a_test_started_while_the_start_still_clears_waits_before_it_sends(
         clearing.join(5)
     running.join(5)
     assert client.added == [SMALL]
+
+
+def test_a_finished_run_says_what_it_found_how_long_it_took_and_tells_its_end(download, work):
+    now = [100.0]
+    ended = []
+    run = TestRun(
+        _setup(_Nzbget(download), work),
+        clock=lambda: now[0],
+        sleep=lambda s: now.__setitem__(0, now[0] + s),
+        on_end=lambda done: ended.append(done.status()),
+    )
+    now[0] += 160
+    run.run()
+
+    status = run.status()
+    assert status["found"] == {
+        "title": "Example Show",
+        "season": 1,
+        "episode": 1,
+        "size_bytes": 50 * MB,
+        "indexer": "Example indexer",
+    }
+    assert (status["code"], status["tries"], status["seconds"], status["done"]) == (
+        None,
+        1,
+        160,
+        None,
+    )
+    assert ended == [status]
+
+
+def test_a_download_under_way_says_how_far_it_is(download, work):
+    seen = []
+    client = _Nzbget(download, finish=False)
+    now = [0.0]
+
+    def sleep(seconds):
+        seen.append(run.status()["done"])
+        now[0] += seconds
+
+    run = TestRun(_setup(client, work), clock=lambda: now[0], sleep=sleep, timeout_s=5)
+    run.run()
+
+    assert seen[0] == 0.0 and run.status()["code"] == "too_long"
+
+
+@pytest.mark.parametrize(
+    ("bad", "code"),
+    [
+        ({n: {**HEALTH, "SuccessArticles": 0} for n in range(3)}, "news_server"),
+        (dict.fromkeys(range(3), HEALTH), "bad_uploads"),
+        ({0: {"UnpackStatus": "SPACE"}}, "disk_full"),
+        ({0: {"MoveStatus": "FAILURE"}}, "not_moved"),
+    ],
+)
+def test_why_a_run_did_not_work_is_told_by_its_code(download, work, bad, code):
+    items = _releases(1, 2, 3)
+    client = _Nzbget(download, bad={items[n].title: fields for n, fields in bad.items()})
+    run = TestRun(_setup(client, work, items=items))
+    run.run()
+
+    assert run.status()["code"] == code, _texts(run)
+
+
+def test_nothing_small_and_files_left_behind_have_codes_of_their_own(download, work, tmp_path):
+    empty = TestRun(_setup(_Nzbget(download), work, items=[_item(SMALL, SIZE_CAP * 2)]))
+    empty.run()
+    left = TestRun(_setup(_Nzbget(download), work, roots=[str(tmp_path / "nzbget")]))
+    left.run()
+
+    assert (empty.status()["code"], left.status()["code"]) == ("nothing_small", "left_behind")

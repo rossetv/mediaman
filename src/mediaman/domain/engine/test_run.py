@@ -126,6 +126,31 @@ class Step:
     text: str = ""
 
 
+#: Why a run that ended did not work, for the page to put in its own words.
+Code = Literal[
+    "no_indexer_answered",
+    "nothing_small",
+    "not_handed_over",
+    "nzbget_unreachable",
+    "nzbget_refused",
+    "news_server",
+    "bad_uploads",
+    "disk_full",
+    "not_moved",
+    "not_seen",
+    "not_writable",
+    "too_long",
+    "left_behind",
+    "other",
+]
+
+_TRANSFER_CODES: dict[Failure, Code] = {
+    Failure.NO_ROOM: "disk_full",
+    Failure.PERMISSION_DENIED: "not_writable",
+    Failure.SOURCE_VANISHED: "not_seen",
+}
+
+
 class _Stop(Exception):
     """A step met a problem its text already says; the run goes on to clean up."""
 
@@ -140,9 +165,11 @@ class _TryNext(Exception):
         advice: str = "Another title may work.",
         *,
         nothing_came: bool = False,
+        code: Code = "bad_uploads",
     ) -> None:
         super().__init__(why)
         self.step, self.why, self.advice, self.nothing_came = step, why, advice, nothing_came
+        self.code = code
 
 
 def _why_failed(job: DownloadJob) -> _TryNext:
@@ -165,22 +192,27 @@ def _why_failed(job: DownloadJob) -> _TryNext:
     return _TryNext(DOWNLOAD, "could not be finished")
 
 
-def _all_failed(failed: Sequence[_TryNext]) -> str:
+def _all_failed(failed: Sequence[_TryNext]) -> tuple[Code, str]:
     """What to say when the last release there is to try has failed too."""
     last = failed[-1]
     damaged = all(f.why == _DAMAGED for f in failed)
     # One upload gone is a dead upload; only different ones all gone point at the account.
     if len(failed) > 1 and damaged and all(f.nothing_came for f in failed):
-        return (
+        return "news_server", (
             "Not one article of any upload tried could be downloaded, so your news server account "
             "may be at fault. In NZBGet, look at Messages, and check the server's address, login "
             "and subscription under Settings, News-Servers."
         )
     if len(failed) == 1:
-        return f"The upload {last.why}, and no other small release was found. {last.advice}"
-    if damaged:
-        return f"All {len(failed)} uploads tried were damaged. {last.advice}"
-    return f"None of the {len(failed)} uploads tried worked; the last one {last.why}. {last.advice}"
+        said = f"The upload {last.why}, and no other small release was found. {last.advice}"
+    elif damaged:
+        said = f"All {len(failed)} uploads tried were damaged. {last.advice}"
+    else:
+        said = (
+            f"None of the {len(failed)} uploads tried worked; the last one {last.why}. "
+            f"{last.advice}"
+        )
+    return last.code, said
 
 
 def _real(path: str) -> str:
@@ -249,8 +281,23 @@ def _mb(size: int) -> str:
     return f"{max(size, 0) / (1024 * 1024):.0f} MB"
 
 
-def _named(hit: SearchHit) -> str:
-    return f"{hit.item.title} ({_mb(hit.item.size or 0)})"
+def _found(hit: SearchHit, asked: str, kind: Kind) -> dict[str, object]:
+    """The title and episode a release is of, as its name says."""
+    parsed = parse_release(hit.item.title, kind)
+    season = episode = None
+    if parsed.series is not None:
+        season = next(iter(parsed.series.seasons), None)
+        episode = next(iter(parsed.series.episodes), None)
+    return {"title": parsed.title or asked, "season": season, "episode": episode}
+
+
+def _named(found: dict[str, object], size: int) -> str:
+    episode = ""
+    if found["season"] is not None:
+        episode = f", S{found['season']}"
+        if found["episode"] is not None:
+            episode += f" E{found['episode']}"
+    return f"{found['title']}{episode} ({_mb(size)})"
 
 
 class TestRun:
@@ -265,6 +312,7 @@ class TestRun:
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
         timeout_s: float = RUN_TIMEOUT_S,
+        on_end: Callable[[TestRun], None] | None = None,
     ) -> None:
         self.run_id = uuid.uuid4().hex
         self.setup = setup
@@ -284,6 +332,15 @@ class TestRun:
         self._removed: dict[str, str] = {}
         self._problems: dict[str, None] = {}
         self._notes: dict[str, None] = {}
+        self._on_end = on_end
+        self._started = clock()
+        self._ended: float | None = None
+        self._code: Code | None = None
+        self._tries = 0
+        #: The share of the download that is in, while it comes.
+        self._done: float | None = None
+        #: What was found: its title, season, episode, size_bytes and indexer.
+        self._hit: dict[str, object] | None = None
 
     # --- what the page reads ---
 
@@ -295,6 +352,11 @@ class TestRun:
                 "kind": self.setup.kind,
                 "running": not self.finished,
                 "steps": [{"name": s.name, "state": s.state, "text": s.text} for s in self.steps],
+                "code": self._code if self.finished else None,
+                "done": self._done,
+                "tries": self._tries,
+                "seconds": round((self._ended or self._clock()) - self._started),
+                "found": self._hit,
             }
 
     def _set(self, step: int, state: StepState, text: str = "") -> None:
@@ -302,9 +364,20 @@ class TestRun:
             self.steps[step].state = state
             self.steps[step].text = text
 
-    def _fail(self, step: int, text: str) -> _Stop:
+    def _fail(self, step: int, text: str, code: Code = "other") -> _Stop:
         self._set(step, "problem", text)
+        with self._lock:
+            self._code = self._code or code
         return _Stop()
+
+    def _take(self, hit: SearchHit) -> str:
+        """Note *hit* as what was found, and name it."""
+        found = _found(hit, self.setup.title, self.setup.kind)
+        size = hit.item.size or 0
+        indexer = next((i.name for i in self.setup.indexers if i.id == hit.indexer_id), None)
+        with self._lock:
+            self._hit = {**found, "size_bytes": size, "indexer": indexer}
+        return _named(found, size)
 
     # --- the run ---
 
@@ -316,6 +389,7 @@ class TestRun:
         except Exception:
             logger.exception("the engine test run failed")
             with self._lock:
+                self._code = self._code or "other"
                 for s in self.steps[:CLEAN]:
                     if s.state == "running":
                         s.state, s.text = (
@@ -329,14 +403,25 @@ class TestRun:
                 logger.exception("the engine test run could not clean up")
                 self._set(CLEAN, "problem", "Cleaning up went wrong. The log has the details.")
             with self._lock:
+                if self._code is None and self.steps[CLEAN].state == "problem":
+                    self._code = "left_behind"
+                self._done = None
+                self._ended = self._clock()
                 self.finished = True
+            if self._on_end is not None:
+                try:
+                    self._on_end(self)
+                except Exception:
+                    logger.exception("the end of the engine test run could not be kept")
 
     def _try(self, hits: list[SearchHit]) -> None:
         failed: list[_TryNext] = []
         for n, hit in enumerate(hits):
+            with self._lock:
+                self._tries, self._done = n + 1, None
             if failed:
                 which = "first" if n == 1 else "second"
-                text = f"The {which} upload {failed[-1].why}, trying another: {_named(hit)}"
+                text = f"The {which} upload {failed[-1].why}, trying another: {self._take(hit)}"
                 self._set(FIND, "ok", text)
                 self._set(DOWNLOAD, "pending")
             try:
@@ -345,12 +430,14 @@ class TestRun:
             except _TryNext as fault:
                 failed.append(fault)
                 if len(failed) == len(hits):
-                    raise self._fail(fault.step, _all_failed(failed)) from None
+                    code, said = _all_failed(failed)
+                    raise self._fail(fault.step, said, code) from None
                 if self._clock() >= self._ends:
                     raise self._fail(
                         fault.step,
                         f"The upload {fault.why}, and there was no time to try another within "
                         f"{self._timeout_min} minutes.",
+                        fault.code,
                     ) from None
                 if self._sent:
                     self._clean_nzbget()
@@ -375,11 +462,19 @@ class TestRun:
         with _sweeping:
             self._sweep_leftovers()
         if not s.indexers:
-            raise self._fail(FIND, "No indexer is set up for searching. Add one under Indexers.")
+            raise self._fail(
+                FIND,
+                "No indexer is set up for searching. Add one in Settings, Downloading.",
+                "no_indexer_answered",
+            )
         kind = SearchKind.MOVIE if s.kind == "movie" else SearchKind.TV
         result = self._search(SearchRequest(kind, query=s.title))
         if not any(o.status == "ok" for o in result.outcomes):
-            raise self._fail(FIND, "No indexer answered the search. Test them under Indexers.")
+            raise self._fail(
+                FIND,
+                "No indexer answered the search. Check them in Settings, Downloading.",
+                "no_indexer_answered",
+            )
         hits = result.hits
         picks = pick_releases(hits, s.title, s.kind)
         if not picks and s.kind == "tv":
@@ -396,8 +491,9 @@ class TestRun:
                 FIND,
                 f"No release of “{s.title}” under {_mb(SIZE_CAP)} was found. "
                 "Try a title with small releases, such as a short TV episode.",
+                "nothing_small",
             )
-        self._set(FIND, "ok", _named(picks[0]))
+        self._set(FIND, "ok", self._take(picks[0]))
         return picks
 
     def _send(self, hit: SearchHit) -> None:
@@ -408,7 +504,10 @@ class TestRun:
         except (NewznabError, SafeHTTPError, OSError):
             logger.warning("the engine test could not fetch the NZB", exc_info=True)
             raise _TryNext(
-                SEND, f"was not handed over by {slot.name}", "Test the indexer under Indexers."
+                SEND,
+                f"was not handed over by {slot.name}",
+                "Check the indexer in Settings, Downloading.",
+                code="not_handed_over",
             ) from None
         # A name of its own for each try, so a job that could not be removed is not taken for it.
         self._sends += 1
@@ -419,11 +518,15 @@ class TestRun:
             # It may have been added: the download step looks for it either way.
             logger.warning("NZBGet did not confirm the test download", exc_info=True)
         except DownloadRefusedError:
-            raise _TryNext(SEND, "was refused by NZBGet", "NZBGet's Messages say why.") from None
+            raise _TryNext(
+                SEND, "was refused by NZBGet", "NZBGet's Messages say why.", code="nzbget_refused"
+            ) from None
         except DownloadClientError:
             logger.warning("the engine test could not reach NZBGet", exc_info=True)
             raise self._fail(
-                SEND, "NZBGet could not be reached. Test it under Download clients."
+                SEND,
+                "NZBGet could not be reached. Check it in Settings, Downloading.",
+                "nzbget_unreachable",
             ) from None
         self._sent = True
         self._set(SEND, "ok", f"Sent to NZBGet in the {CATEGORY} category.")
@@ -450,10 +553,14 @@ class TestRun:
                     raise self._fail(DOWNLOAD, "The download is bigger than the release said.")
                 if job.in_history:
                     return self._finished(job)
+                with self._lock:
+                    self._done = job.progress
                 self._set(DOWNLOAD, "running", f"Downloading, {job.progress:.0%} done.")
             if self._clock() >= self._ends:
                 raise self._fail(
-                    DOWNLOAD, f"The download did not finish within {self._timeout_min} minutes."
+                    DOWNLOAD,
+                    f"The download did not finish within {self._timeout_min} minutes.",
+                    "too_long",
                 )
             self._sleep(POLL_S)
 
@@ -466,6 +573,7 @@ class TestRun:
                 DOWNLOAD,
                 "NZBGet ran out of disk space. Free some where it downloads, then run the test "
                 "again.",
+                "disk_full",
             )
         if job.status is JobStatus.FAILED:
             raise _why_failed(job)
@@ -474,13 +582,18 @@ class TestRun:
                 DOWNLOAD,
                 "NZBGet could not move the download into its folder. Check that disk and the "
                 "folder's permissions.",
+                "not_moved",
             )
         if not job.output_path:
-            raise self._fail(DOWNLOAD, "NZBGet did not say where it put the download.")
+            raise self._fail(DOWNLOAD, "NZBGet did not say where it put the download.", "not_seen")
         try:
             local = self.setup.mapper.map(job.output_path)
         except ValueError:
-            raise self._fail(DOWNLOAD, "NZBGet's download folder could not be read.") from None
+            raise self._fail(
+                DOWNLOAD, "NZBGet's download folder could not be read.", "not_seen"
+            ) from None
+        with self._lock:
+            self._done = 1.0
         self._set(DOWNLOAD, "ok", f"Downloaded {_mb(job.total_bytes)}.")
         return local
 
@@ -491,11 +604,13 @@ class TestRun:
         except FileNotFoundError:
             raise self._fail(
                 IMPORT,
-                "mediaman cannot see the download. Check the path mappings under Media management.",
+                "mediaman cannot see the download. Check the folder names in Settings, under "
+                "Quality & Files.",
+                "not_seen",
             ) from None
         except (OSError, JobTooLarge, UnsafeJobPath):
             logger.warning("the engine test could not read the download", exc_info=True)
-            raise self._fail(IMPORT, "The download could not be read.") from None
+            raise self._fail(IMPORT, "The download could not be read.", "not_seen") from None
         grab = GrabMatch(0, "movie", 0, "", "test", movie_id=0)
         chosen = select_files(files, grab).chosen
         if not chosen:
@@ -504,7 +619,7 @@ class TestRun:
             self._folder = tempfile.mkdtemp(prefix=FOLDER_PREFIX, dir=self.setup.work_dir)
         except OSError:
             logger.warning("the engine test folder could not be made", exc_info=True)
-            raise self._fail(IMPORT, "The test folder could not be made.") from None
+            raise self._fail(IMPORT, "The test folder could not be made.", "not_writable") from None
         if _overlaps(self._folder, self.setup.roots):
             raise self._fail(
                 IMPORT, "The test folder would be in a library folder, so nothing was imported."
@@ -516,7 +631,9 @@ class TestRun:
         if isinstance(outcome, Failed):
             logger.warning("the engine test import failed: %s", outcome.failure)
             raise self._fail(
-                IMPORT, _TRANSFER_WORDS.get(outcome.failure, "The video could not be imported.")
+                IMPORT,
+                _TRANSFER_WORDS.get(outcome.failure, "The video could not be imported."),
+                _TRANSFER_CODES.get(outcome.failure, "other"),
             )
         self._set(IMPORT, "ok", f"Imported a {_mb(video.size)} video.")
 
@@ -679,9 +796,10 @@ def get(run_id: str) -> TestRun | None:
         return _runs.get(run_id)
 
 
-def start(setup: Setup) -> tuple[TestRun, bool]:
+def start(setup: Setup, on_end: Callable[[TestRun], None] | None = None) -> tuple[TestRun, bool]:
     """Start a run on *setup* in a thread of its own unless one is going: ``(run, True)``
-    when started, else ``(the run going, False)``."""
+    when started, else ``(the run going, False)``. *on_end* is called on that thread once the
+    run is over."""
     with _registry:
         going = next((r for r in _runs.values() if not r.finished), None)
         if going is not None:
@@ -689,7 +807,7 @@ def start(setup: Setup) -> tuple[TestRun, bool]:
         finished = [k for k, r in _runs.items() if r.finished]
         for old in finished[: max(0, len(finished) - _KEPT + 1)]:
             del _runs[old]
-        run = TestRun(setup)
+        run = TestRun(setup, on_end=on_end)
         _runs[run.run_id] = run
     threading.Thread(target=run.run, name="engine-test-run", daemon=True).start()
     return run, True
