@@ -620,11 +620,13 @@ def _named(name: str, kind: Kind) -> set[tuple[str, int]] | set[tuple[int, int]]
     return {(s, e) for s in series.seasons for e in series.episodes} if series else None
 
 
-def _newer_copy(path: str, kind: Kind) -> str | None:
-    """A video beside the empty name *path* that is the same film, or holds an episode of it:
-    another copy that came in its place under another name."""
+def _newer_copy(path: str, kind: Kind, since: str) -> str | None:
+    """A video beside the empty name *path* that is the same film, or holds every episode of it,
+    and was imported after *since*: another copy that came in its place under another name. None
+    where that cannot be told, as of a file the engine does not track."""
     old = _named(os.path.basename(path), kind)
-    if not old:
+    began = parse_iso_utc(since)
+    if not old or not began:
         return None
     try:
         with os.scandir(os.path.dirname(path)) as entries:
@@ -637,12 +639,21 @@ def _newer_copy(path: str, kind: Kind) -> str | None:
             ]
     except OSError:
         return None
-    return next((e.path for e in videos if old & (_named(e.name, kind) or set())), None)
+    copies = [e.path for e in videos if old <= (_named(e.name, kind) or set())]
+    if not copies:
+        return None
+    try:
+        imported = current.engine().imported_at()
+    except (EngineError, sqlite3.Error):
+        return None
+    return next((c for c in copies if (at := imported.get(c)) is not None and at > began), None)
 
 
-def _put_back(conn: sqlite3.Connection, link: str | None, path: str | None, kind: Kind) -> bool:
+def _put_back(
+    conn: sqlite3.Connection, link: str | None, path: str | None, kind: Kind, since: str
+) -> bool:
     """Put the old file back from its safety link, inside the folders mediaman may delete from
-    and never beside a newer copy of it; whether it is there now."""
+    and never beside a copy of it that is newer than *since*; whether it is there now."""
     if not path:
         return False
     if os.path.exists(path):
@@ -650,7 +661,7 @@ def _put_back(conn: sqlite3.Connection, link: str | None, path: str | None, kind
         return True
     if not link or not os.path.exists(link):
         return False
-    if newer := _newer_copy(path, kind):
+    if newer := _newer_copy(path, kind, since):
         logger.warning("swap: %s is not put back from %s: %s is there", path, link, newer)
         return False
     roots = _delete_roots(conn)
@@ -677,7 +688,7 @@ def _hand_back(conn: sqlite3.Connection, swap: Swap) -> dict[str, Any]:
     if swap.safety_link:
         if _deleted(conn, swap):
             _let_go(swap.safety_link)
-        elif not _put_back(conn, swap.safety_link, swap.old_path, _kind(swap)):
+        elif not _put_back(conn, swap.safety_link, swap.old_path, _kind(swap), swap.pressed_at):
             return {}
         return {"safety_link": None, "sent": None}
     return {"sent": "lost" if swap.sent == "lost" else None}
@@ -1288,7 +1299,7 @@ def held_apart(conn: sqlite3.Connection) -> list[tuple[str, str, HeldWhy]]:
         if not swap.safety_link or not _there(swap.safety_link) or _there(swap.old_path):
             continue
         why: HeldWhy = "failed" if tried_all or swap.step not in _NOT_OVER else "waiting"
-        if swap.old_path and _newer_copy(swap.old_path, _kind(swap)):
+        if swap.old_path and _newer_copy(swap.old_path, _kind(swap), swap.pressed_at):
             why = "newer"
         held.append((swap.name, swap.safety_link, why))
     return held
@@ -1388,7 +1399,7 @@ def _settle_spare_of_gone(
     if owner.step == "done" or _deleted(conn, owner):
         if path_within_delete_roots(link, roots):
             _let_go(link)
-    elif _put_back(conn, link, original, _kind(owner)):
+    elif _put_back(conn, link, original, _kind(owner), owner.pressed_at):
         logger.warning("swap: %s was put back from %s, which no swap held", original, link)
         return owner.section_id, os.path.dirname(original)
     return None

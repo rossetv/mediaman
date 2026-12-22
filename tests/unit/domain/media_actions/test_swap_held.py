@@ -15,6 +15,7 @@ from mediaman.shared.audit import log_audit
 
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 PRESSED = "2026-02-01T12:00:00+00:00"
+BEFORE = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 @pytest.fixture
@@ -55,11 +56,13 @@ def _row(conn):
     return tuple(conn.execute("SELECT step, safety_link FROM title_swaps").fetchone())
 
 
-def _run(conn, monkeypatch, *, plex_has_it: bool):
+def _run(conn, monkeypatch, *, plex_has_it: bool, imported: dict | None = None):
     """Carry the swap on against an engine that has no file of the film."""
     conn.execute("INSERT INTO engine_meta (key, value) VALUES (?, 'x')", (rekey.REKEYED_KEY,))
     conn.commit()
-    engine = SimpleNamespace(files_of=lambda *a: [], cancel=lambda ref: None)
+    engine = SimpleNamespace(
+        files_of=lambda *a: [], cancel=lambda ref: None, imported_at=lambda: imported or {}
+    )
     monkeypatch.setattr(current, "_published", [engine])
     key = SimpleNamespace(kind="movie")
     ids = SimpleNamespace(title=5, files={}, episodes={})
@@ -188,12 +191,15 @@ def test_a_swap_another_one_finished_never_lets_go_of_the_only_copy_of_its_file(
 ):
     original, link = film
     original = original.with_name("Ember Coast (2019) 1080p.mkv")
+    imported = {}
     if newer:
-        original.with_name("Ember Coast (2019) 2160p.mkv").write_bytes(b"new copy")
+        beside = original.with_name("Ember Coast (2019) 2160p.mkv")
+        beside.write_bytes(b"new copy")
+        imported[str(beside)] = NOW
     _holding(conn, (original, link))
     _replaced_by_another_swap(conn)
 
-    _run(conn, monkeypatch, plex_has_it=True)
+    _run(conn, monkeypatch, plex_has_it=True, imported=imported)
 
     kept = link if newer else original
     assert kept.read_bytes() == b"only copy"
@@ -204,22 +210,35 @@ def test_a_swap_another_one_finished_never_lets_go_of_the_only_copy_of_its_file(
     assert (step, held) == ("done", str(link) if newer else None)
 
 
+FILM, FILM_4K = "Ember Coast (2019).mkv", "Ember Coast (2019) WEBDL-2160p.mkv"
+
+
 @pytest.mark.parametrize(
-    ("service", "old", "beside", "put_back"),
+    ("service", "old", "beside", "imported", "put_back"),
     [
-        ("radarr", "Ember Coast (2019).mkv", "Ember Coast (2019) WEBDL-2160p.mkv", False),
-        ("radarr", "Ember Coast (2019).mkv", "Ember Coast (2019)-trailer.mkv", True),
-        ("radarr", "Ember Coast (2019).mkv", "Harbour Lights (2019).mkv", True),
-        ("sonarr", "Show - S01E02 - Pilot.mkv", "Show - S01E02 2160p.mkv", False),
-        ("sonarr", "Show - S01E02 - Pilot.mkv", "Show - S01E03 - Next.mkv", True),
+        ("radarr", FILM, FILM_4K, NOW, False),
+        # One kept beside it since before the press, or not known to have come after, is no
+        # newer copy.
+        ("radarr", FILM, FILM_4K, BEFORE, True),
+        ("radarr", FILM, FILM_4K, None, True),
+        ("radarr", FILM, "Ember Coast (2019)-trailer.mkv", NOW, True),
+        ("radarr", FILM, "Harbour Lights (2019).mkv", NOW, True),
+        ("sonarr", "Show - S01E02 - Pilot.mkv", "Show - S01E02 2160p.mkv", NOW, False),
+        ("sonarr", "Show - S01E02 - Pilot.mkv", "Show - S01E01E02.mkv", NOW, False),
+        ("sonarr", "Show - S01E02 - Pilot.mkv", "Show - S01E03 - Next.mkv", NOW, True),
+        # The only copy of its first episode.
+        ("sonarr", "Show - S01E01E02.mkv", "Show - S01E02 2160p.mkv", NOW, True),
     ],
 )
-def test_an_old_file_is_not_put_back_beside_a_newer_copy_of_its_title(
-    conn, film, scanned, service, old, beside, put_back
+def test_an_old_file_is_not_put_back_beside_a_newer_copy_of_all_it_holds(
+    conn, film, scanned, monkeypatch, service, old, beside, imported, put_back
 ):
     original, link = film
     original = original.with_name(old)
-    original.with_name(beside).write_bytes(b"new copy")
+    new = original.with_name(beside)
+    new.write_bytes(b"new copy")
+    found = {} if imported is None else {str(new): imported}
+    monkeypatch.setattr(current, "_published", [SimpleNamespace(imported_at=lambda: found)])
     _holding(conn, (original, link), step="retry")
     conn.execute("UPDATE title_swaps SET service = ?", (service,))
     conn.execute("INSERT INTO engine_meta (key, value) VALUES (?, 'x')", (rekey.REKEYED_KEY,))
