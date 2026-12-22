@@ -514,11 +514,14 @@ class Videos:
         """Whether *file* runs as long as the whole of what it is taken to hold; None when nothing
         says how long that runs, or the file's length cannot be read.
 
-        One that runs nearly the runtime is, whatever its name says. One that only runs most of it
-        is unless something shows it to be a part (_may_be_whole): an episode without its adverts,
-        or a disc of a longer cut. The stored runtime may be wrong, so a shorter one that runs as
-        long as the same thing does elsewhere is held to that alone."""
+        One far shorter than what the library has of it never is, as the stored runtime may be
+        wrong. One that runs nearly the longer of the two is, whatever its name says. One that only
+        runs most of that is unless something shows it to be a part (_may_be_whole): an episode
+        without its adverts, or a disc of a longer cut. So is a shorter one that runs as long as
+        the same thing does elsewhere."""
         expected, length = self._expected(file), self.length(file)
+        if length and length < WHOLE * self._in_library(file):
+            return False
         if not expected or not length:
             return None
         if length >= SURE * expected:
@@ -533,12 +536,19 @@ class Videos:
         )
 
     def _expected(self, file: VideoFile) -> float | None:
-        """How long the whole of what *file* is taken to hold runs, in seconds: by the stored
-        runtime, or else by the library's file of it."""
-        if minutes := self._minutes(file):
-            return minutes * 60.0
+        """How long the whole of what *file* is taken to hold runs, in seconds: the longer of the
+        stored runtime and the library's file of it, since either may be too short."""
         ids = self.episodes(file)
-        return self._elsewhere.library(ids) if ids or self._kind == "movie" else None
+        had = self._elsewhere.library(ids) if ids or self._kind == "movie" else None
+        return max((self._minutes(file) or 0) * 60.0, had or 0.0) or None
+
+    def _in_library(self, file: VideoFile) -> float:
+        """How long the library's files of what *file* is taken to hold run, in seconds: of each
+        episode it has a file of alone, where it has not them all. 0 for none that can be read."""
+        ids, library = self.episodes(file), self._elsewhere.library
+        if self._kind == "movie":
+            return library(ids) or 0.0
+        return library(ids) or sum(library((episode,)) or 0.0 for episode in ids)
 
     def _may_be_whole(self, file: VideoFile) -> bool:
         """Whether nothing in the download shows a file whose length can be read to be a part: a
@@ -570,7 +580,8 @@ class Videos:
         """How *file* falls short of the whole, for a person; empty when nothing says it does."""
         if self.whole(file) is not False:
             return ""
-        length, expected = self.length(file) or 0, self._expected(file) or 0
+        length = self.length(file) or 0
+        expected = max(self._expected(file) or 0, self._in_library(file))
         part = ", so it may be only a part" if length >= WHOLE * expected else ""
         return f"it runs {round(length / 60)} of {round(expected / 60)} minutes{part}"
 
