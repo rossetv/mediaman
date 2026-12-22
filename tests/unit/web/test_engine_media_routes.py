@@ -344,6 +344,7 @@ def test_root_folder_writes_are_rate_limited(api, tmp_path):
         ("delete", "/api/engine/profiles/1", None),
         ("put", "/api/engine/libraries/lib1", {"kind": "tv"}),
         ("post", "/api/engine/numbering-review/1/accept", None),
+        ("post", "/api/engine/other-shows/1", {"replace": True}),
     ],
 )
 def test_profile_library_and_numbering_writes_are_rate_limited(api, method, path, body):
@@ -453,3 +454,46 @@ def test_a_null_for_a_field_that_needs_a_value_leaves_it_as_it_is(api):
     resp = api.put(f"/api/engine/profiles/{created['id']}", json={"name": None, "kind": None})
     assert resp.status_code == 200
     assert resp.json()["profile"]["name"] == "HD"
+
+
+# --- files of another show ---
+
+
+@pytest.fixture
+def others(conn):
+    """The files of a show's first three episodes, all another show's of the same name."""
+    series = store.add_series(conn, tmdb_id=1, title="Harbour Lights (2005)", now=NOW)
+    found = []
+    for n, how in enumerate(("replace", "lacks", "length"), 1):
+        episode = store.add_episode(conn, series, 1, n, title=f"Part {n}")
+        file = store.add_episode_file(conn, [episode], f"{n}.mkv", NOW)
+        conn.execute(
+            "UPDATE engine_episode_files SET other_show = 'Harbour Lights (2024)',"
+            " other_show_state = ? WHERE id = ?",
+            (how, file),
+        )
+        found.append(file)
+    conn.commit()
+    return found
+
+
+def test_an_admin_sees_which_files_are_another_shows_and_what_is_done(api, others):
+    rows = api.get("/api/engine/numbering-review").json()["others"]
+    assert [r["file_id"] for r in rows] == others
+    assert rows[0]["reason"] == (
+        "This is Harbour Lights (2024), not Harbour Lights. Looking for the right one."
+    )
+    assert [r["asks"] for r in rows] == [False, True, True]
+
+
+def test_an_admin_settles_what_is_done_with_a_file_in_doubt(api, conn, others):
+    _, lacks, length = others
+    assert api.post(f"/api/engine/other-shows/{lacks}", json={"replace": True}).status_code == 200
+    assert api.post(f"/api/engine/other-shows/{length}", json={"replace": False}).status_code == 200
+    assert [store.get_episode_file(conn, f)["other_show_state"] for f in (lacks, length)] == [
+        "asked",
+        "kept",
+    ]
+    rows = api.get("/api/engine/numbering-review").json()["others"]
+    assert [(r["file_id"], r["asks"]) for r in rows] == [(others[0], False), (lacks, False)]
+    assert api.post(f"/api/engine/other-shows/{length}", json={"replace": True}).status_code == 404

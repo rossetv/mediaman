@@ -1,6 +1,7 @@
 /**
  * settings/engine_media.js — the Media management section: the engine's root folders, the
- * download client's path mappings, the fixed file names, and the numbering conflicts.
+ * download client's path mappings, the fixed file names, the numbering conflicts, and the files
+ * that are another show's of the same name.
  *
  * Each form saves on its own through /api/engine; every field sits in an .inline-form or a
  * .tv-list, which the save bar leaves alone. The module starts itself as its script loads and
@@ -194,7 +195,7 @@
   /* ── root folders ── */
 
   // opened: how many episodes each unfolded show has drawn, by series id.
-  var state = { roots: [], mappings: [], clients: [], episodes: [], opened: {}, shows: SHOW_PART, notes: {} };
+  var state = { roots: [], mappings: [], clients: [], episodes: [], others: [], othersShown: EPISODE_PART, opened: {}, shows: SHOW_PART, notes: {} };
   var wraps = {};
 
   function rootForm(done) {
@@ -619,6 +620,77 @@
     if (held) wraps.review.focus({ preventScroll: true });
   }
 
+  /* ── files of another show ── */
+
+  function otherRow(ep) {
+    var li = el('li', 'engm-ep');
+    var here = sxe(ep.season_number, ep.episode_number);
+    var name = (ep.series_title || 'this series') + ' ' + here;
+    var status = el('p', 'tv-err');
+    status.setAttribute('role', 'alert');
+    function act(text, kind, label, replace, done) {
+      var b = button(text, kind, function () {
+        if (isBusy(b)) return;
+        setBusy(b, 'Saving…');
+        status.textContent = '';
+        MM.api.post('/api/engine/other-shows/' + ep.file_id, { replace: replace }).catch(function (err) {
+          // Dealt with already is what was asked for.
+          if (err.error !== 'not_found') throw err;
+        }).then(function () {
+          window.UIFeedback.success(name + done);
+          state.others = state.others.filter(function (x) { return replace || x.file_id !== ep.file_id; });
+          state.others.forEach(function (x) {
+            if (x.file_id !== ep.file_id) return;
+            x.asks = false;
+            x.reason = 'The right one replaces it once it is in.';
+          });
+          drawOthers();
+        }, function (err) {
+          setBusy(b, '');
+          status.textContent = MM.api.messageOf(err, 'Couldn’t save it. Try again.');
+        });
+      });
+      b.setAttribute('aria-label', label);
+      return b;
+    }
+    var acts = [act('Keep', 'ghost', 'Keep the file of ' + name, false, ' is kept.')];
+    if (ep.asks) {
+      acts.push(act('Replace', 'secondary', 'Replace the file of ' + name + ' once the right one is in', true,
+        ' will be replaced once the right one is in.'));
+    }
+    li.appendChild(el('div', 'engm-ep-line', [
+      el('div', 'engm-ep-txt', [
+        el('span', 'engm-ep-what', name + (ep.title ? ' · ' + ep.title : '')),
+        el('span', 'engm-reason', ep.reason),
+      ]),
+      el('div', 'engm-review-acts', acts),
+    ]));
+    li.appendChild(status);
+    return li;
+  }
+
+  // With no such file there is nothing to say: the card is not shown.
+  function drawOthers() {
+    var card = document.getElementById('engm-others-card');
+    if (card) card.hidden = !state.others.length;
+    if (!wraps.others) return;
+    var held = wraps.others.contains(document.activeElement) && document.activeElement !== wraps.others;
+    var ul = el('ul', 'engm-eps');
+    state.others.slice(0, state.othersShown).forEach(function (ep) { ul.appendChild(otherRow(ep)); });
+    var parts = state.others.length ? [ul] : [];
+    var rest = state.others.length - state.othersShown;
+    if (rest > 0) {
+      var more = button('Show ' + Math.min(rest, EPISODE_PART) + ' more', 'ghost', function () {
+        state.othersShown += EPISODE_PART;
+        drawOthers();
+      });
+      more.className += ' engm-more';
+      parts.push(more);
+    }
+    wraps.others.replaceChildren.apply(wraps.others, parts);
+    if (held && state.others.length) wraps.others.focus({ preventScroll: true });
+  }
+
   /* ── loading ── */
 
   function busy(wrap, fold) {
@@ -659,8 +731,10 @@
     if (busy(wraps.review)) return Promise.resolve();
     return MM.api.get('/api/engine/numbering-review').then(function (got) {
       state.episodes = got.episodes;
+      state.others = got.others || [];
       state.notes = {};
       drawReview();
+      drawOthers();
     }, function () {
       var card = document.getElementById('engm-review-card');
       if (card) card.hidden = false;
@@ -674,6 +748,7 @@
       mappings: document.getElementById('engm-mapping-list'),
       naming: document.getElementById('engm-naming'),
       review: document.getElementById('engm-review-list'),
+      others: document.getElementById('engm-others-list'),
     };
     if (!wraps.roots || !wraps.mappings || !wraps.naming || !wraps.review) return;
     adder('engm-add-root', 'engm-root-fold', 'engm-root-new', rootForm);

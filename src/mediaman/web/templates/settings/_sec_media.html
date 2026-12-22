@@ -44,4 +44,12 @@
   {% endcall %}
   </div>
 
+  <div id="engm-others-card" hidden>
+  {% call c.setg_card(title="Files of another show",
+                      sub="Two shows share a name, and these files are the other one’s. Each stays until the right one is in.",
+                      pad=True) %}
+    <div id="engm-others-list" tabindex="-1"></div>
+  {% endcall %}
+  </div>
+
 {% endcall %}

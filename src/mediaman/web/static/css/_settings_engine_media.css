@@ -75,7 +75,9 @@
 .setg-pg .engm-name .setg-row-sub { overflow-wrap: anywhere; }
 
 /* Numbering conflicts: a folded row per show, and one line per episode under it. */
-.setg-pg #engm-review-card { margin-top: 14px; }
+.setg-pg #engm-review-card, .setg-pg #engm-others-card { margin-top: 14px; }
+.setg-pg #engm-others-list .engm-eps { margin: 0; padding: 0; }
+.setg-pg #engm-others-list .engm-ep:first-child { padding-top: 0; border-top: 0; }
 .setg-pg .engm-show-hd { display: flex; }
 .setg-pg .engm-show-btn {
   flex: 1 1 200px; display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 36px;
