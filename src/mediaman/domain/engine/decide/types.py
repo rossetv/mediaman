@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 
 from mediaman.domain.engine.api import Kind, Rejection
+from mediaman.domain.engine.decide.whose import Show, Whose
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.release.parsed import ParsedRelease
 from mediaman.domain.engine.release.profile import QualityProfile
@@ -71,12 +72,16 @@ class TitleContext:
     episodes: tuple[Episode, ...] = ()
     #: Episodes XEM has yet to number for releases: none is taken for one by season and episode.
     awaiting_xem: frozenset[int] = frozenset()
+    #: The show with what tells its episodes from another's; None for a movie.
+    show: Show | None = None
+    #: The other shows known by its name.
+    namesakes: tuple[Show, ...] = ()
     #: Slots wanted in the library, with a file or not.
     wanted: frozenset[int] = frozenset()
     #: Slots evicted: never wanted again until a person asks.
     evicted: frozenset[int] = frozenset()
-    #: The file each slot has, scored with ``merged.language_score``; a slot with no file is
-    #: absent.
+    #: The file each slot has, scored with ``merged.language_score``; a slot with no file, or
+    #: with one that is another show's, is absent.
     standings: Mapping[int, Standing] = field(default_factory=dict)
     #: Slots an active grab already covers.
     active: frozenset[int] = frozenset()
@@ -94,6 +99,8 @@ class Candidate:
     episode_ids: tuple[int, ...] = ()
     #: When the indexer says it was posted, ISO 8601 in UTC; None when it does not say.
     published_at: str | None = None
+    #: Whether it is the title's, or another show's of the same name.
+    whose: Whose = field(default_factory=Whose)
     #: The same post on other indexers, best first, to fetch when this one fails.
     fallbacks: tuple[Candidate, ...] = field(default=(), repr=False)
 

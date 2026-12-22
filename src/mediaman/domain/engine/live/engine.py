@@ -37,6 +37,7 @@ from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.importing.run import KEPT_SQL
 from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library.namesakes import NOT_THERE_SQL
 from mediaman.domain.engine.library.wanted import (
     _EPISODES_FROM,
     _EPISODES_WHERE,
@@ -585,7 +586,8 @@ def _missing(
 ) -> dict[Unit, list[tuple[EpisodeRef, str]]]:
     """Each movie, or season of a show, with something missing, as ``planner.wanted_lists``
     lists it, with its missing episodes and their titles; of *title* alone when given. Only
-    what has no file is read, so the cost follows what is missing, not the library."""
+    what has no file, or another show's, is read, so the cost follows what is missing, not the
+    library."""
     found: dict[Unit, list[tuple[EpisodeRef, str]]] = {}
     one = () if title is None else (title.title_id,)
     if title is None or title.kind == "movie":
@@ -605,7 +607,8 @@ def _missing(
             + _EPISODES_FROM
             + _EPISODES_WHERE
             + ("" if title is None else " AND e.series_id = ?")
-            + " AND e.file_id IS NULL AND NOT EXISTS (SELECT 1 FROM engine_grab_items i"
+            + f" AND (e.file_id IS NULL OR e.file_id IN ({NOT_THERE_SQL}))"
+            " AND NOT EXISTS (SELECT 1 FROM engine_grab_items i"
             " WHERE i.active = 1 AND i.episode_id = e.id)",
             one,
         ):

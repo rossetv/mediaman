@@ -246,7 +246,11 @@ def saw_it_go(path: str, stamp: Stamp, others: Collection[str] = ()) -> bool:
         with os.scandir(folder) as entries:
             for entry in entries:
                 empty = False
-                if entry.inode() != inode or os.path.join(folder, entry.name) in others:
+                at = os.path.join(folder, entry.name)
+                if at == path:
+                    # What is there now may be the file itself, changed since.
+                    return False
+                if entry.inode() != inode or at in others:
                     continue
                 if not isinstance(state, list):
                     return False

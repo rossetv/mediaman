@@ -12,7 +12,7 @@ from mediaman.domain.engine import adopt_plex, config_store
 from mediaman.domain.engine.adopt_plex import adopt_from_plex
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide.profiles import below_cutoff
-from mediaman.domain.engine.library import store, wanted
+from mediaman.domain.engine.library import namesakes, store, wanted
 from mediaman.domain.engine.metadata.tmdb import (
     FindResult,
     TmdbError,
@@ -721,3 +721,17 @@ def test_an_adopted_episode_file_dates_from_when_plex_had_its_season(conn, libs)
 
     dates = {r[0] for r in conn.execute("SELECT added_at FROM engine_episode_files")}
     assert dates == {ARRIVED.isoformat()}
+
+
+def test_an_adopted_file_that_is_another_shows_of_the_same_name_is_found(conn, libs, tmp_path):
+    libs(kind="tv", root=str(tmp_path))
+    path = tmp_path / "Example Show" / "Example.Show.S01E01.2024.2160p.NF.WEB-DL.H.265-GRP.mkv"
+    path.parent.mkdir()
+    path.write_bytes(b"video")
+    plex = FakePlex(seasons=[_season(1, [(1, str(path))])])
+    assert adopt_from_plex(conn, plex, FakeTmdb(series=_info()), now=NOW).adopted
+
+    store.add_series(conn, tmdb_id=8, title="Example Show (2024)", now=NOW, year=2024)
+    namesakes.look_over(conn, read=lambda _path: 2700.0)
+    [found] = namesakes.files_of_others(conn)
+    assert (found["other_show"], found["episode_number"]) == ("Example Show (2024)", 1)

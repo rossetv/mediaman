@@ -11,6 +11,7 @@ import errno
 import re
 
 from mediaman.domain.engine.api import NO_ROOM
+from mediaman.domain.engine.state import MAYBE_OTHER_SHOW, OTHER_SHOW
 
 _BROKEN = "The file is broken or not a video"
 _NO_ROOT = "No library folder is set for this title"
@@ -105,6 +106,10 @@ def plain_reason(reason: str) -> str:
             return words
     if found := _OS_ERROR.match(reason):
         return _OS_WORDS.get(int(found[1]), "The disk reported an error")
+    if reason.startswith(OTHER_SHOW):
+        return f"This is {reason.removeprefix(OTHER_SHOW)}"
+    if reason.startswith(MAYBE_OTHER_SHOW):
+        return f"This may be another show: {reason.removeprefix(MAYBE_OTHER_SHOW)}"
     if reason.startswith("the root folder ") and reason.endswith(" is not mounted"):
         folder = reason.removeprefix("the root folder ").removesuffix(" is not mounted")
         return f"The library folder {folder} isn’t connected"

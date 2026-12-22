@@ -207,6 +207,24 @@ def _engine_files(
     return found, shared, contradicts
 
 
+def listed_for_another(
+    conn: sqlite3.Connection, path: str, *, movie: bool, tmdb_id: int, tvdb_id: int | None
+) -> bool:
+    """Whether the library lists the file at *path* for a title that is not the one of these ids;
+    an item with no ids tells nothing."""
+    own = [
+        row["id"]
+        for row in conn.execute("SELECT id, media_type, tmdb_id, tvdb_id FROM media_items")
+        if (row["tmdb_id"] is None and row["tvdb_id"] is None)
+        or (
+            (row["media_type"] == "movie") == movie
+            and (row["tmdb_id"] == tmdb_id or (tvdb_id is not None and row["tvdb_id"] == tvdb_id))
+        )
+    ]
+    file = _file(path)
+    return any(_file(other) == file for other in fetch_others_paths(conn, [path], own))
+
+
 def _planned(media_id: str, path: str) -> PlannedFile | None:
     try:
         stamp = file_stamp(path)

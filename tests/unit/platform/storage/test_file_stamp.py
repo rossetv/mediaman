@@ -58,6 +58,14 @@ def test_a_file_under_another_name_in_its_folder_did_not_go(tmp_path):
     assert not saw_it_go(path, stamp)
 
 
+def test_a_file_changed_where_it_is_did_not_go(tmp_path):
+    path = _file(tmp_path / "e1.mkv")
+    stamp = file_stamp(path)
+    _file(tmp_path / "e1.mkv", 9)
+
+    assert not saw_it_go(path, stamp, [path])
+
+
 def test_a_stamp_of_an_earlier_version_still_tells_the_file(tmp_path):
     path = _file(tmp_path / "e1.mkv")
     now, found = file_stamp(path), os.lstat(path)

@@ -47,6 +47,8 @@ class ParsedSeries:
     is_special: bool = False
     release_group: str | None = None
     unparsed: bool = False
+    #: What follows the season and episode numbers in the name.
+    after: str = ""
 
 
 class _Pattern(NamedTuple):
@@ -489,6 +491,9 @@ _REPEATED_SEASON = re.compile(r"(?<![a-z\d])s?(\d{1,4})(?=[ex]\d)", _I)
 _NUMBER = re.compile(r"([^\d]*)(\d+)(\.\d+)?")
 _RANGE = re.compile(r"[-~]|to|thr", _I)
 
+#: The groups of the patterns that hold a season's or an episode's number.
+_NUMBERS = frozenset({"season", "seasons", "eps", "rep", "abs"})
+
 _NORMALIZE = re.compile(r"((?:\b|_)(?<!^)([aà](?!$)|an|the|and|or|of)(?!$)(?:\b|_))|\W|_", _I)
 _PERCENT = re.compile(r"(?<=\d)%")
 
@@ -633,6 +638,17 @@ def _special_words(rest: str) -> bool:
     return found is not None and not BESIDE.search(rest, 0, found.start())
 
 
+def _after(name: str, simple: str, m: re.Match[str]) -> str:
+    """What follows the numbers *m* found in *simple*, read in *name*, which still has its
+    resolution."""
+    end = max((m.end(g) for g in m.groupdict() if g in _NUMBERS), default=-1)
+    if end < 0:
+        return ""
+    numbers = simple[m.end("title") : end].lstrip(" -_.[(")
+    at = name.find(numbers, m.end("title"))
+    return simple[end:] if at < 0 else name[at + len(numbers) :]
+
+
 def _unparsed() -> ParsedSeries:
     return ParsedSeries(unparsed=True)
 
@@ -721,5 +737,6 @@ def parse_series(name: str, series_type: str = "standard") -> ParsedSeries:
             is_multi_season=full and len(set(seasons)) > 1,
             is_special=special,
             release_group=group,
+            after=_after(name, simple, m),
         )
     return _unparsed()

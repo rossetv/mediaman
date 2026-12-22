@@ -213,3 +213,14 @@ def test_changing_a_path_mapping_asks_for_the_password_in_its_own_words() -> Non
 def test_a_library_not_set_up_yet_shows_its_kinds_default_profile(bodies) -> None:
     # Not set up; set up with none; a change of kind from a default; a change of kind from none.
     assert bodies["chosen"] == ["2", "", "3", ""]
+
+
+def test_a_file_of_another_show_can_be_kept_and_one_in_doubt_replaced() -> None:
+    got = _run("otherShows")
+    assert got["before"] == [["Keep"], ["Keep", "Replace"]]
+    assert got["after"] == [["Keep"], ["Keep"]]
+    assert got["left"] == 1
+    assert got["posted"] == [
+        ["POST", "/api/engine/other-shows/2", {"replace": True}],
+        ["POST", "/api/engine/other-shows/1", {"replace": False}],
+    ]
