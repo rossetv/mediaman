@@ -1673,7 +1673,7 @@ _FOLDERS = {
     _ANIME_DISK: (4000, 640, "yes"),
     _DOWNLOADS: (500, 200, "yes"),
 }
-_WORDS = (
+_WORDS = (  # noqa: SIM905 - a list of thirty words reads better as text
     "HDCAM hardsub CAMRip TELESYNC workprint screener korsub dubbed upscaled colourised 3D"
     " half-sbs cropped watermarked sample recut subbed dual lossy vhs betamax laserdisc preair"
     " internal readnfo nuked retail bootleg fanedit openmatte micdubbed lineaudio hc aiupscale"
