@@ -52,7 +52,6 @@ from mediaman.domain.engine.release.language import UNKNOWN as UNKNOWN_LANGUAGE
 from mediaman.domain.engine.release.language import parse_languages
 from mediaman.domain.engine.release.quality_parse import parse_quality
 from mediaman.platform.db import write_transaction
-from mediaman.shared.arr_move import _moved_in
 from mediaman.shared.time import parse_iso_utc
 
 logger = logging.getLogger(__name__)
@@ -126,14 +125,11 @@ def adopt_titles(
     files = data.get("sonarr_episodefiles") or {}
     series_list = data.get("sonarr_series") or []
     listed = {s.get("id") for s in series_list}
-    unfinished = not _moved_in(conn, "sonarr")
     for group in _groups(series_list):
         # Read from the arr with the caller's write released, so a slow app cannot hold it.
         with idle():
             lacking = (
-                set()
-                if refresh
-                else _lacking_files(conn, "sonarr", "series", group, listed, now, unfinished)
+                set() if refresh else _lacking_files(conn, "sonarr", "series", group, listed, now)
             )
             loaded = {
                 s["id"]: (episodes.get(s["id"]) or [], files.get(s["id"]) or [])
@@ -175,13 +171,10 @@ def adopt_titles(
         movie_files = {f["movieId"]: f for f in movie_files if _positive(f.get("movieId"))}
     movies = data.get("radarr_movies") or []
     listed = {m.get("id") for m in movies}
-    unfinished = not _moved_in(conn, "radarr")
     for group in _groups(movies):
         with idle():
             lacking = (
-                set()
-                if refresh
-                else _lacking_files(conn, "radarr", "movie", group, listed, now, unfinished)
+                set() if refresh else _lacking_files(conn, "radarr", "movie", group, listed, now)
             )
             found = {
                 m["id"]: movie_files.get(m["id"]) or m.get("movieFile")
@@ -219,7 +212,7 @@ def adopt_titles(
                 partial(_refresh_movie, conn, movie, movie_file, missing, now) if refresh else None,
                 _Fill(
                     partial(_fill_movie, conn, movie, movie_file, missing, now),
-                    partial(_stop_movie, conn, missing, now),
+                    partial(_stop_movie, conn, movie_file, missing, now),
                     waiting,
                 )
                 if read and not refresh
@@ -477,12 +470,10 @@ def _lacking_files(
     group: list[Any],
     listed: set[Any],
     now: str,
-    unfinished: bool,
 ) -> set[int]:
     """The arr ids of *group*'s titles the engine already has but may lack files of: one met for
     the first time with any file missing, and one adopted before that still wants something,
-    which the arr may have fetched since. While the move of the app is *unfinished* every one
-    with a file missing is, as a disk that was out may be back."""
+    which the arr may have fetched since, or had files left out, which may be back."""
     lacking: set[int] = set()
     for record in group:
         arr_id = _positive(record.get("id"))
@@ -500,7 +491,9 @@ def _lacking_files(
         else:
             gaps = episodes_lacking_files(conn, known, idle=False)
             lacks = bool(gaps) and (
-                first or unfinished or bool(gaps & _wanted_episodes(conn, known, now))
+                first
+                or bool(gaps & _wanted_episodes(conn, known, now))
+                or bool(gaps & _left_out(conn, known).keys())
             )
         if lacks:
             lacking.add(arr_id)
@@ -518,10 +511,60 @@ def _wanted_episodes(conn: sqlite3.Connection, series_id: int, now: str) -> set[
     return {row[0] for row in rows}
 
 
+# Of each series, by its id, the episodes whose files were left out as not usable, each with
+# whether the move stopped wanting it for that: ``{episode id: was wanted}`` as JSON.
+_LEFT_OUT_KEY = "move_left_out:"
+
+
+def _left_out(conn: sqlite3.Connection, series_id: int) -> dict[int, bool]:
+    row = conn.execute(
+        "SELECT value FROM engine_meta WHERE key = ?", (f"{_LEFT_OUT_KEY}{series_id}",)
+    ).fetchone()
+    return {} if row is None else {int(e): was for e, was in json.loads(row[0]).items()}
+
+
+def _keep_left_out(conn: sqlite3.Connection, series_id: int, episodes: dict[int, bool]) -> None:
+    key = f"{_LEFT_OUT_KEY}{series_id}"
+    if episodes:
+        conn.execute(
+            "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)",
+            (key, json.dumps(episodes)),
+        )
+    else:
+        conn.execute("DELETE FROM engine_meta WHERE key = ?", (key,))
+
+
+def want_left_out(conn: sqlite3.Connection) -> None:
+    """Want again the episodes the move stopped wanting because their files were not there, as
+    it has ended without them: finished, or given up. A later run still looks for the files.
+    Joins the caller's transaction."""
+    for (key,) in conn.execute(
+        "SELECT key FROM engine_meta WHERE substr(key, 1, ?) = ?",
+        (len(_LEFT_OUT_KEY), _LEFT_OUT_KEY),
+    ).fetchall():
+        series_id = int(key.removeprefix(_LEFT_OUT_KEY))
+        lacking = {
+            row[0]
+            for row in conn.execute(
+                "SELECT id FROM engine_episodes WHERE series_id = ? AND file_id IS NULL",
+                (series_id,),
+            )
+        }
+        noted = {e: was for e, was in _left_out(conn, series_id).items() if e in lacking}
+        store.set_episodes_monitored(conn, [e for e, was in noted.items() if was], True)
+        _keep_left_out(conn, series_id, dict.fromkeys(noted, False))
+
+
 def _stop_movie(
-    conn: sqlite3.Connection, missing: str | None, now: str, *, engine_id: int
+    conn: sqlite3.Connection,
+    movie_file: Mapping[str, Any] | None,
+    missing: str | None,
+    now: str,
+    *,
+    engine_id: int,
 ) -> Stopped:
-    return stop_downloads(conn, now, movie_id=engine_id) if missing == "" else {}
+    sure = missing == "" and movie_file is not None and _positive(movie_file.get("size"))
+    return stop_downloads(conn, now, movie_id=engine_id) if sure else {}
 
 
 def _stop_episodes(
@@ -534,8 +577,9 @@ def _stop_episodes(
     *,
     engine_id: int,
 ) -> Stopped:
-    fits = _episodes_to_fill(conn, engine_id, series, episodes, files, looked)
-    return stop_downloads(conn, now, episode_ids=[e for _, held, _ in fits for e in held])
+    fits, _ = _episodes_to_fill(conn, engine_id, series, episodes, files, looked)
+    sure = [e for f, held, _ in fits if _positive(f.get("size")) for e in held]
+    return stop_downloads(conn, now, episode_ids=sure)
 
 
 def _fill_movie(
@@ -549,15 +593,19 @@ def _fill_movie(
     engine_id: int,
 ) -> None:
     """Give a movie the engine has with no file the one Radarr has, in Radarr's folder. It is
-    improved from then on only where Radarr would."""
+    improved from then on only where Radarr would. A download under way goes on where Radarr
+    gives the file no size, as nothing then shows it is whole."""
     if movie_file is None or not movie_lacks_file(conn, engine_id, idle=False):
         return
     if missing != "":
         raise _Unresolved(f"its file {missing or 'was not looked for on disk'}")
-    if not movie_lacks_file(conn, engine_id) or being_imported(conn, "movie", engine_id):
+    downloading = not movie_lacks_file(conn, engine_id)
+    if (downloading and _positive(movie_file.get("size"))) or being_imported(
+        conn, "movie", engine_id
+    ):
         return
     _relocate(conn, "movie", movie, engine_id)
-    if not movie.get("monitored"):
+    if not movie.get("monitored") and not downloading:
         conn.execute("UPDATE engine_movies SET monitored = 0 WHERE id = ?", (engine_id,))
     engine_file = store.add_movie_file(
         conn,
@@ -580,26 +628,29 @@ def _episodes_to_fill(
     looked: _Looked,
     *,
     idle: bool = False,
-) -> list[tuple[dict[str, Any], list[int], list[int]]]:
+) -> tuple[list[tuple[dict[str, Any], list[int], list[int]]], dict[int, str]]:
     """Each file Sonarr has on disk for episodes the engine has with no file, with those, and
-    which of them Sonarr does not want.
+    which of them Sonarr does not want; and each such episode whose file cannot be used, with
+    why.
 
     An episode is told by the id map, else by its number where the air dates agree, as the
     engine may number the series otherwise. A series with files keeps its folder, so only what
-    is in that one fits. *idle* leaves out episodes with a download under way."""
+    is in that one fits. *idle* leaves out episodes with a download under way, but for a file
+    Sonarr gives no size of, for which none is stopped."""
     try:
         root_id, folder = _location(conn, "series", series)
     except _Unresolved:
-        return []
+        return [], {}
     row = conn.execute("SELECT * FROM engine_series WHERE id = ?", (engine_id,)).fetchone()
     rows = store.list_episodes(conn, engine_id)
     if any(e["file_id"] is not None for e in rows) and (
         (row["root_folder_id"], row["path"]) != (root_id, store.clean_relative_path(folder))
     ):
-        return []
+        return [], {}
     numbered = {(e["season_number"], e["episode_number"]): e["id"] for e in rows}
     dated = {e["id"]: d for e in rows if (d := air_day(e["air_date_utc"])) is not None}
-    lacking = episodes_lacking_files(conn, engine_id, idle=idle)
+    lacking = episodes_lacking_files(conn, engine_id, idle=False)
+    downloading = lacking - episodes_lacking_files(conn, engine_id) if idle else set()
     by_file: dict[int, list[int]] = {}
     unwanted: set[int] = set()
     for ep in episodes:
@@ -617,11 +668,19 @@ def _episodes_to_fill(
             by_file.setdefault(file_id, []).append(known)
             if not ep.get("monitored"):
                 unwanted.add(known)
-    return [
-        (f, held, [e for e in held if e in unwanted])
-        for f in files
-        if looked.get(id(f)) == "" and (held := by_file.get(f.get("id") or 0))
-    ]
+    fits: list[tuple[dict[str, Any], list[int], list[int]]] = []
+    lost: dict[int, str] = {}
+    for f in files:
+        held = by_file.get(f.get("id") or 0, [])
+        if why := looked.get(id(f)):
+            lost |= dict.fromkeys(held, why)
+        elif why == "":
+            if _positive(f.get("size")):
+                held = [e for e in held if e not in downloading]
+            if held:
+                not_wanted = [e for e in held if e in unwanted and e not in downloading]
+                fits.append((f, held, not_wanted))
+    return fits, lost
 
 
 def _fill_series(
@@ -636,8 +695,14 @@ def _fill_series(
     engine_id: int,
 ) -> None:
     """Give the episodes of a series the engine has with no file the ones Sonarr has. They are
-    improved from then on only where Sonarr would."""
-    fits = _episodes_to_fill(conn, engine_id, series, episodes, files, looked, idle=True)
+    improved from then on only where Sonarr would. One the move stopped wanting, as its file was
+    not there before, is wanted again as it was."""
+    fits, lost = _episodes_to_fill(conn, engine_id, series, episodes, files, looked, idle=True)
+    noted = _left_out(conn, engine_id)
+    if lost:
+        noted = {**dict.fromkeys(lost, False), **noted}
+        _keep_left_out(conn, engine_id, noted)
+        report.unresolved("files left out", _left_out_line(series, list(lost.values())))
     if not fits or being_imported(conn, "tv", engine_id):
         return
     _relocate(conn, "series", series, engine_id)
@@ -652,7 +717,16 @@ def _fill_series(
         )
         id_map.record(conn, "sonarr", "episodefile", f["id"], engine_file)
         store.set_episodes_monitored(conn, unwanted, False)
+        again = [e for e in held if noted.pop(e, False) and e not in unwanted]
+        store.set_episodes_monitored(conn, again, True)
         report.adopted("episodefile")
+    _keep_left_out(conn, engine_id, noted)
+
+
+def _left_out_line(series: Mapping[str, Any], reasons: list[str]) -> str:
+    n = len(reasons)
+    were = "1 file was" if n == 1 else f"{n} files were"
+    return f"{_name(series)}: {were} left out (the first {reasons[0]})"
 
 
 def _link_to_library(conn: sqlite3.Connection, kind: str, engine_id: int) -> bool:
@@ -777,6 +851,7 @@ def _adopt_series(
 
     listed: set[int] = set()
     left_out: list[str] = []
+    not_wanted: dict[int, bool] = {}
     recorded = False
     for f in files:
         file_id = _positive(f.get("id"))
@@ -790,9 +865,9 @@ def _adopt_series(
             )
             continue
         if missing_file := looked.get(id(f)):
-            # Not wanted either: fetched again, it might be a second copy of one that is here.
+            # Not wanted till the move ends: it might fetch a second copy of one that is here.
             left_out.append(missing_file)
-            store.set_episodes_monitored(conn, held, False)
+            not_wanted.update(dict.fromkeys(held, False))
             continue
         recorded = True
         fields = _file_fields(report, f, "tv")
@@ -809,15 +884,14 @@ def _adopt_series(
         # Adopted without it, its episodes would be wanted and fetched again.
         raise _Unresolved(f"Sonarr did not list the episode files {missing} its episodes name")
     if left_out:
-        n = len(left_out)
         if not recorded:
             raise _Unresolved(f"none of its files is as Sonarr lists it; the first {left_out[0]}")
-        files_were = "1 file was" if n == 1 else f"{n} files were"
-        report.unresolved(
-            "files left out",
-            f"{_name(series)}: {files_were} left out and will not be fetched again"
-            f" (the first {left_out[0]})",
-        )
+        for e in store.list_episodes(conn, series_id):
+            if e["id"] in not_wanted:
+                not_wanted[e["id"]] = bool(e["monitored"])
+        store.set_episodes_monitored(conn, not_wanted, False)
+        _keep_left_out(conn, series_id, not_wanted)
+        report.unresolved("files left out", _left_out_line(series, left_out))
 
 
 def _seasons(series: Mapping[str, Any], episodes: list[dict[str, Any]]) -> dict[int, bool]:
@@ -913,6 +987,7 @@ def _refresh_series(
             )
         kept.add(engine_file)
     _drop_files(conn, "sonarr", "series_id", engine_id, kept, report)
+    _keep_left_out(conn, engine_id, {})
     report.adopted("series refreshed")
 
 

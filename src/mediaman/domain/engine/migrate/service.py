@@ -39,6 +39,7 @@ from mediaman.domain.engine.migrate.adopt_titles import (
     adopt_titles,
     find_tmdb_ids,
     missing_root_folders,
+    want_left_out,
 )
 from mediaman.domain.engine.migrate.arr_read import (
     ArrReader,
@@ -62,7 +63,13 @@ from mediaman.domain.engine.migrate.reroot import (
 from mediaman.platform.db import init_db, open_thread_connection, write_transaction
 from mediaman.platform.db.connection import SchemaTooOldError, check_schema_version
 from mediaman.platform.db.engine_schema import SWITCHED_ON_KEY, EngineSchemaChangedError
-from mediaman.shared.arr_move import MOVE_APPLIED, MOVE_STARTED, has_titles_from
+from mediaman.shared.arr_move import (
+    MOVE_APPLIED,
+    MOVE_STARTED,
+    _moved_in,
+    has_titles_from,
+    note_missing_files,
+)
 from mediaman.shared.audit import security_event_or_raise
 from mediaman.shared.settings_reader import get_string_setting
 from mediaman.shared.time import now_iso
@@ -448,7 +455,10 @@ def run_adopters(
     except BaseException:
         conn.rollback()
         raise
-    if lines := _missing_files(conn, disk):
+    lines = _missing_files(conn, disk)
+    if refuse_missing_roots:
+        _end_move(conn, data, disk, finished=not lines)
+    if lines:
         if refuse_missing_roots:
             raise FilesMissing(lines)
         for line in lines:
@@ -466,6 +476,26 @@ def run_adopters(
                 f" look {them} up, so {were} skipped."
             )
     return profiles
+
+
+def _end_move(
+    conn: sqlite3.Connection, data: Mapping[str, Any], disk: FilesOnDisk, *, finished: bool
+) -> None:
+    """Remember which apps' files were not there, for another run to look for them, and where the
+    move *finished* without them want again what it had stopped wanting for that."""
+    kinds = dict(conn.execute("SELECT path, kind FROM engine_root_folders").fetchall())
+    missing = {
+        app: sum(n for path, n in disk.lost.items() if (kinds.get(path) == "movie") == movies)
+        for app, key, movies in (
+            ("sonarr", "sonarr_series", False),
+            ("radarr", "radarr_movies", True),
+        )
+        if data.get(key)
+    }
+    with write_transaction(conn):
+        note_missing_files(conn, missing)
+        if finished and "sonarr" in missing:
+            want_left_out(conn)
 
 
 def _files_there(conn: sqlite3.Connection, root: sqlite3.Row, disk: FilesOnDisk) -> int:
@@ -887,9 +917,9 @@ def _silent(exc: on_disk.DiskSilent) -> str:
 
 
 def note_move_start(conn: sqlite3.Connection, actor: str, apps: Sequence[str]) -> None:
-    """Write that an import of *apps* starts, for those none of whose titles is here yet: one
-    a restart cuts off then counts as no move (``shared.arr_move``)."""
-    first = [app for app in apps if not has_titles_from(conn, app)]
+    """Write that an import of *apps* starts, for those not moved in yet: one a restart cuts
+    off then counts as no move (``shared.arr_move``)."""
+    first = [app for app in apps if not _moved_in(conn, app)]
     if not first:
         return
     with write_transaction(conn):

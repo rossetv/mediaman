@@ -1219,3 +1219,25 @@ def test_a_file_whose_name_cannot_be_kept_stops_no_download_and_the_rest_of_its_
     assert conn.execute("SELECT COUNT(*) FROM engine_episode_files").fetchone()[0] == 1
     assert [line.split(":")[0] for line in report.lines] == ["files left out", "movie files"]
     assert all("backslash" in line for line in report.lines)
+
+
+def test_a_download_goes_on_beside_a_file_radarr_gives_no_size_of(conn, on_disk, tmp_path):
+    film = _asked_film(conn, on_disk["movie"][0])
+    grab = state.begin_grab(
+        conn, tracking_id="t1", kind="movie", title_id=film, release_title="R", origin="press",
+        now=NOW, movie_id=film,
+    )  # fmt: skip
+    data = _their_movie(tmp_path)
+    data["radarr_moviefiles"][0]["size"] = 0
+    data["radarr_movies"][0]["monitored"] = False
+
+    @contextmanager
+    def idle():
+        conn.commit()
+        yield
+
+    adopt_titles(conn, data, FakeReport(), NOW, disk=_disk(tmp_path), idle=idle)
+
+    row = store.get_movie(conn, film)
+    assert (row["file_id"] is not None, row["monitored"]) == (True, 1)
+    assert state.get_grab(conn, grab)["state"] == "sending"

@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from mediaman.domain.media_actions.deletion import DeleteRefused, delete_preview
-from mediaman.shared.arr_move import library_still_in_arr
+from mediaman.shared.arr_move import ARR_SETTING_KEYS, library_still_in_arr
 from mediaman.shared.audit import security_event
 from tests.helpers.factories import insert_settings
 
@@ -49,9 +49,24 @@ def _cut_off(conn):
     _line(conn, event="migrate.arr_started", apps=["sonarr", "radarr"])
 
 
+def _gave_up(conn):
+    security_event(conn, event="settings.write", detail={"removed": list(ARR_SETTING_KEYS)})
+
+
 @pytest.mark.parametrize(
     ("steps", "waiting"),
     [
+        # An import begun with the addresses typed, not saved: until it finishes or is given up.
+        ([_cut_off], True),
+        ([_cut_off, lambda c: _rows(c, "sonarr", "radarr"), lambda c: _line(c, failed=True)], True),
+        ([_cut_off, lambda c: _line(c, apps=["sonarr"])], True),
+        ([_cut_off, lambda c: _line(c, apps=["sonarr", "radarr"])], False),
+        ([_cut_off, _gave_up], False),
+        ([_gave_up, _cut_off], True),
+        (
+            [_cut_off, lambda c: security_event(c, event="settings.write", detail={"keys": []})],
+            True,
+        ),
         # Nothing saved, and saved with nothing brought in.
         ([], False),
         ([_saved], True),

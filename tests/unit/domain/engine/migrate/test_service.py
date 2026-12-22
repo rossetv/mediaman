@@ -23,7 +23,8 @@ from mediaman.domain.engine.migrate.service import ArrTarget
 from mediaman.domain.setup import adopt_run
 from mediaman.platform.db import get_db, init_db, open_thread_connection
 from mediaman.platform.http.client import _core as http_core
-from mediaman.shared.arr_move import library_still_in_arr
+from mediaman.shared.arr_move import ARR_SETTING_KEYS, library_still_in_arr, moves_with_more
+from mediaman.shared.audit import security_event
 from tests.helpers.factories import insert_settings
 
 SECRET_KEY = "6a1f9c3e8b2d7f405e9c1a6b3d8f2e7c0b5a9d4e1f6c3b8a2d7e0f5c9b4a1e63"
@@ -859,3 +860,118 @@ def test_a_root_folder_on_a_disk_that_says_nothing_is_not_called_missing(tmp_pat
 
     assert not isinstance(ended.value, service.MissingRootsError)
     assert "Mount" not in str(ended.value)
+
+
+def test_a_move_with_typed_keys_that_did_not_finish_keeps_the_guard_and_can_go_on(
+    tmp_path, monkeypatch
+):
+    _, movies = _roots(tmp_path, "movies")
+    _apps(monkeypatch, radarr=FakeRadarr(movies, 4, with_files=4))
+    db = _database(tmp_path)
+    _only_there(monkeypatch, "Example Film 1")
+
+    with pytest.raises(service.MigrationError):
+        _apply(db, None, RADARR)
+
+    assert _still_guarded(db) and _more_from(db) == ["radarr"]
+
+
+def test_a_move_given_up_and_tried_again_keeps_the_guard_again(tmp_path, monkeypatch):
+    _, movies = _roots(tmp_path, "movies")
+    _apps(monkeypatch, radarr=FakeRadarr(movies, 4, with_files=4))
+    db = _database(tmp_path)
+    _only_there(monkeypatch, "Example Film 1")
+    guarded = []
+
+    for gives_up in (True, False):
+        with pytest.raises(service.MigrationError):
+            _apply(db, None, RADARR)
+        if gives_up:
+            with contextlib.closing(open_thread_connection(db)) as conn:
+                removed = {"removed": list(ARR_SETTING_KEYS)}
+                security_event(conn, event="settings.write", detail=removed)
+        guarded.append(_still_guarded(db))
+
+    assert guarded == [False, True]
+
+
+def _more_from(db: str) -> list[str]:
+    with contextlib.closing(open_thread_connection(db)) as conn:
+        return moves_with_more(conn)
+
+
+def _episodes_of(db: str) -> list[tuple]:
+    return _query(
+        db,
+        "SELECT episode_number, file_id IS NOT NULL, monitored FROM engine_episodes"
+        " WHERE series_id = 1 ORDER BY 1",
+    )
+
+
+def _out(monkeypatch, *ends: str) -> None:
+    monkeypatch.setattr(
+        on_disk,
+        "_size",
+        lambda path: None if path.endswith(ends) else os.path.getsize(path),
+    )
+
+
+def test_a_finished_move_that_left_files_out_brings_them_when_run_again(tmp_path, monkeypatch):
+    tv, _ = _roots(tmp_path, "tv")
+    sonarr = FakeSonarr(tv, 10)
+    aired = sonarr.episodes
+    # Sonarr wants nothing: only the file left out makes the show worth another look.
+    sonarr.episodes = lambda i: [{**e, "monitored": False} for e in aired(i)]
+    _apps(monkeypatch, sonarr)
+    db = _database(tmp_path)
+    _out(monkeypatch, "Example Show 1/Season 01/E02.mkv")
+
+    _apply(db, SONARR)
+    after = _episodes_of(db), _more_from(db)
+    _out(monkeypatch, "none")
+    _apply(db, SONARR)
+
+    assert after == ([(1, 1, 0), (2, 0, 0), (3, 0, 0)], ["sonarr"])
+    assert _episodes_of(db) == [(1, 1, 0), (2, 1, 0), (3, 0, 0)]
+    assert _more_from(db) == []
+
+
+def test_what_the_move_stopped_wanting_for_a_disk_is_wanted_again_and_nothing_else(
+    tmp_path, monkeypatch
+):
+    tv, _ = _roots(tmp_path, "tv")
+    _apps(monkeypatch, FakeSonarr(tv, 2))
+    db = _database(tmp_path)
+    _out(monkeypatch, "E02.mkv")
+    with pytest.raises(service.MigrationError):
+        _apply(db, SONARR)
+    unfinished = _episodes_of(db)
+    with contextlib.closing(open_thread_connection(db)) as conn:
+        # The person wants the first no more.
+        conn.execute("UPDATE engine_episodes SET monitored = 0 WHERE episode_number = 1")
+        conn.commit()
+    _out(monkeypatch, "none")
+
+    _apply(db, SONARR)
+
+    assert unfinished == [(1, 1, 1), (2, 0, 0), (3, 0, 1)]
+    assert _episodes_of(db) == [(1, 1, 0), (2, 1, 1), (3, 0, 1)]
+
+
+def test_an_episode_a_finished_move_did_not_find_is_wanted_as_it_was_and_once_only(
+    tmp_path, monkeypatch
+):
+    tv, _ = _roots(tmp_path, "tv")
+    _apps(monkeypatch, FakeSonarr(tv, 10))
+    db = _database(tmp_path)
+    _out(monkeypatch, "Example Show 1/Season 01/E02.mkv")
+
+    _apply(db, SONARR)
+    after = _episodes_of(db)
+    with contextlib.closing(open_thread_connection(db)) as conn:
+        conn.execute("UPDATE engine_episodes SET monitored = 0 WHERE episode_number = 2")
+        conn.commit()
+    _apply(db, SONARR)
+
+    assert after == [(1, 1, 1), (2, 0, 1), (3, 0, 1)]
+    assert _episodes_of(db)[1] == (2, 0, 0)
