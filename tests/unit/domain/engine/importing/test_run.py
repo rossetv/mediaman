@@ -1649,6 +1649,23 @@ def test_half_a_film_never_replaces_the_whole_one_and_a_person_is_told_why(
     assert ("runs 50 of 100 minutes" if runtime else "only a part") in grab["last_error"]
 
 
+def test_a_copy_far_shorter_than_the_library_file_is_refused_saying_which_is_longer(
+    conn, library_film
+):
+    movie, old, job = library_film
+    release = "Example.Film.2020.1080p.WEB-DL-GRP"
+    read = _download(job, {f"{release}.mkv": (90, 82)})
+    gid = _grab(conn, movie=movie, release=release)
+
+    def longer(path):
+        return 130 * 60.0 if path == old else read(path)
+
+    _importer(conn, read=longer, minutes=90).import_job(_job(), str(job))
+
+    error = state.get_grab(conn, gid)["last_error"]
+    assert "82 minutes, less than the file in the library (130 minutes)" in error
+
+
 @pytest.mark.parametrize(("proper", "runtime"), [(50, 100), (11, 100), (1, None)])
 def test_a_proper_that_is_not_the_whole_film_does_not_win_over_one_that_is(
     conn, library_film, proper, runtime
