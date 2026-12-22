@@ -286,28 +286,8 @@ def _reset_disk_reads():
 
 
 @pytest.fixture(autouse=True)
-def _reset_held_libraries():
-    """A library one test's poll held must not answer the next test's at the same address."""
-    from mediaman.domain.acquisition import _library_hold
-
-    _library_hold.forget()
-    yield
-    _library_hold.forget()
-
-
-@pytest.fixture(autouse=True)
-def _reset_download_progress():
-    """How far one test's downloads had come must not make the next test's look stalled."""
-    from mediaman.domain.acquisition import import_retry
-
-    import_retry.forget_progress()
-    yield
-    import_retry.forget_progress()
-
-
-@pytest.fixture(autouse=True)
 def _rebuild_the_queue_each_poll(monkeypatch):
-    """A test changes what Radarr says between two polls; the queue is not held over them."""
+    """A test changes what the engine says between two polls; the queue is not held over them."""
     monkeypatch.setattr("mediaman.web.routes.downloads._BUILT_HOLD_S", 0.0)
 
 
