@@ -638,7 +638,7 @@ class SearchRunner:
         with self._asked_lock:
             self._asked.add(unit)
         slots = [e.id for e in ctx.episodes] if unit.kind == "tv" else [unit.title_id]
-        picked = replace(ctx, wanted=frozenset(slots))
+        picked = replace(ctx, wanted=frozenset(slots), awaiting_xem=frozenset())
         candidate = build_candidate(hit.item, picked, indexer_priority=hit.priority)
         empty = tuple(i for i in candidate.episode_ids if i not in ctx.standings)
         if unit.kind == "tv" and not replace_existing and empty:
@@ -726,7 +726,13 @@ class SearchRunner:
         return (
             conn,
             now,
-            replace(ctx, wanted=frozenset(slots), evicted=frozenset(), active=frozenset()),
+            replace(
+                ctx,
+                wanted=frozenset(slots),
+                evicted=frozenset(),
+                active=frozenset(),
+                awaiting_xem=frozenset(),
+            ),
         )
 
     def _answered(self, requests: list[SearchRequest]) -> _Found:

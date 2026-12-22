@@ -698,6 +698,25 @@ def test_releases_are_listed_takeable_first_without_other_titles_and_with_their_
     ]
 
 
+def test_a_release_picked_by_hand_is_taken_for_an_anime_that_still_waits_for_xem(world):
+    world.conn.execute(
+        "UPDATE engine_series SET series_type = 'anime' WHERE id = ?", (world.series,)
+    )
+    world.conn.execute(
+        "INSERT INTO engine_meta (key, value) VALUES (?, '1')", (f"xem_awaited:{world.series}",)
+    )
+    world.conn.commit()
+    aired = (NOW - timedelta(days=3)).isoformat()
+    episode = store.add_episode(world.conn, world.series, 2, 1, air_date_utc=aired)
+    indexer = _Indexer("Example.Show.S02E01.720p.HDTV.x264-GRP")
+    runner = world.runner(world.slots(indexer), _Grabber(), **FAST)
+
+    [listed] = runner.search_releases(TitleKey("tv", 901), 2)
+    assert listed.rejections == ()
+    verdict, _ = runner.verdict_for(listed)
+    assert (verdict.rejections, verdict.candidate.episode_ids) == ((), (episode,))
+
+
 def test_looking_raises_unavailable_while_the_engine_is_off(world, monkeypatch):
     runner = world.runner(world.slots(_Indexer(PACK)), _Grabber(), **FAST)
     monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
