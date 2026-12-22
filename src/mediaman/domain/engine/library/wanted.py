@@ -408,7 +408,15 @@ def redownload(
         _redownload_season(conn, title_id, season, now)
 
 
+# Before a season of a show that is not wanted is: what else of it was once switched on stays out.
+_ONLY_WHAT_IS_ASKED = (
+    "UPDATE engine_seasons SET monitored = 0 WHERE series_id = ?"
+    " AND series_id IN (SELECT id FROM engine_series WHERE monitored = 0)"
+)
+
+
 def _redownload_season(conn: sqlite3.Connection, series_id: int, season: int, now: str) -> None:
+    conn.execute(_ONLY_WHAT_IS_ASKED, (series_id,))
     cur = conn.execute(
         "UPDATE engine_seasons SET evicted_at = NULL, evicted_by_audit_id = NULL, monitored = 1"
         " WHERE series_id = ? AND season_number = ?",
@@ -513,8 +521,9 @@ def want(
     follow: bool = False,
 ) -> None:
     """Want a movie, or these seasons of a series, except what is evicted: only ``redownload``
-    clears an eviction. With *follow*, the seasons the source adds later are wanted too,
-    unless the whole show was evicted. LookupError for a title or season it does not have."""
+    clears an eviction. Of a series not wanted before, no other season is. With *follow*, the
+    seasons the source adds later are wanted too, unless the whole show was evicted. LookupError
+    for a title or season it does not have."""
     _table(kind)
     with own_transaction(conn):
         if kind == "movie":
@@ -535,6 +544,7 @@ def want(
             raise LookupError(f"no series {title_id}")
         if missing := set(seasons) - set(_seasons_of(conn, title_id)):
             raise LookupError(f"no season {sorted(missing)} of series {title_id}")
+        conn.execute(_ONLY_WHAT_IS_ASKED, (title_id,))
         for season in seasons:
             conn.execute(
                 _EPISODE_FILES + "series_id = ? AND season_number = ?)", (0, title_id, season)
@@ -634,10 +644,7 @@ def set_episodes_wanted(
         if any(s in seasons and seasons[s]["evicted_at"] is not None for s in touched):
             raise SeasonEvicted(f"a season of series {series_id} asked for is evicted")
         show_wanted = bool(show["monitored"])
-        if not show_wanted:
-            conn.execute(
-                "UPDATE engine_seasons SET monitored = 0 WHERE series_id = ?", (series_id,)
-            )
+        conn.execute(_ONLY_WHAT_IS_ASKED, (series_id,))
         for season in touched:
             row = seasons.get(season)
             if not (show_wanted and row is not None and row["monitored"]):

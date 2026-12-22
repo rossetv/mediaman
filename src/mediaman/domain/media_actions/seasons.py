@@ -23,7 +23,6 @@ from mediaman.domain.engine.api import (
     UnknownTitle,
 )
 from mediaman.domain.library import catalog as watch_catalog
-from mediaman.shared.time import now_utc
 from mediaman.web.repository.season_requests import (
     ShowIds,
     library_seasons,
@@ -121,10 +120,7 @@ def want_whole_show(
         or not ((why == "removed" and is_admin) or watch_catalog.season_held(seasons[number]))
     }
     asked = {n: s for n, s in seasons.items() if n not in out}
-    # Those that lack nothing that could be asked for.
-    settled = frozenset(
-        n for n, s in asked.items() if watch_catalog.season_held(s) or (s.wanted and not s.stopped)
-    )
+    settled = frozenset(n for n, s in asked.items() if lacks_nothing(engine, key, s))
     # A show with no season read yet is wanted whole, as its seasons are read.
     added = not seasons or settled != asked.keys()
     evicted = frozenset(n for n, s in asked.items() if s.evicted) - settled
@@ -144,7 +140,7 @@ def want_whole_show(
             partly = frozenset(n for n in whole if seasons[n].with_file)
         taken = engine.add_title(key, whole - partly, follow=True)
         if partly:
-            _want_missing(engine, key, partly)
+            want_missing(engine, key, partly)
         if taken.began_following:
             started = requested.whole_but(n for n in seasons if n not in started)
     if evicted:
@@ -171,7 +167,7 @@ def add_to_engine_show(
     """Add the seasons *numbers* to a show the engine tracks, and answer for each of them.
 
     Only adds: a season held, or wanted already, is left as it is and not searched again, so the
-    same request can be sent twice. A season evicted is wanted again, and so are the aired
+    same request can be sent twice. A season evicted is wanted again, and so are the
     episodes of a wanted one that somebody stopped. Each season is recorded as
     it is added. Raises ``UnknownTitle`` for a show the engine does not track, and
     ``EngineUnavailable`` when it cannot be asked at all."""
@@ -226,7 +222,7 @@ def add_to_engine_show(
     return replace(answer, started=frozenset(started))
 
 
-def _want_missing(engine: Engine, key: TitleKey, seasons: frozenset[int]) -> None:
+def want_missing(engine: Engine, key: TitleKey, seasons: frozenset[int]) -> None:
     """Want, for a viewer, what is missing of *seasons*, some of which is here: that stays as
     it is, switched off or its other copies stopped by an admin."""
     missing = frozenset(
@@ -236,15 +232,19 @@ def _want_missing(engine: Engine, key: TitleKey, seasons: frozenset[int]) -> Non
 
 
 def _stopped_episodes(engine: Engine, key: TitleKey, season: SeasonState) -> frozenset[EpisodeRef]:
-    """The aired episodes of a wanted season with no file that were stopped."""
-    if not season.stopped:
+    """The episodes of a wanted season with no file that are not wanted, aired or still to."""
+    if not season.wanted:
         return frozenset()
-    today = now_utc().date()
     return frozenset(
-        e.episode
-        for e in engine.episodes(key, season.number)
-        if not (e.wanted or e.has_file) and e.air_date is not None and e.air_date <= today
+        e.episode for e in engine.episodes(key, season.number) if not (e.wanted or e.has_file)
     )
+
+
+def lacks_nothing(engine: Engine, key: TitleKey, season: SeasonState) -> bool:
+    """Whether asking for the season brings nothing: every episode of it is here or wanted."""
+    if season.wanted:
+        return not _stopped_episodes(engine, key, season)
+    return watch_catalog.season_held(season)
 
 
 def _judge_engine_season(
@@ -261,7 +261,7 @@ def _judge_engine_season(
         return "not_listed"
     if number in seasons_being_deleted(conn, show):
         return "leaving"
-    if watch_catalog.season_held(season):
+    if watch_catalog.season_held(season) and not stopped:
         return "held"
     refused, evicted = season_standing(conn, show, {number})
     refusal = refused.get(number)
@@ -296,7 +296,7 @@ def _want_season(
         elif stopped:
             engine.set_episodes_wanted(key, stopped, True, copies=is_admin)
         elif season.with_file and not is_admin:
-            _want_missing(engine, key, seasons)
+            want_missing(engine, key, seasons)
         else:
             engine.add_title(key, seasons)
     except EngineUnavailable:

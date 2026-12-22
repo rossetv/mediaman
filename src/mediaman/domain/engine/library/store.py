@@ -1120,9 +1120,9 @@ def refresh_episodes(
             "UPDATE engine_episodes SET review_reason = ? WHERE series_id = ? AND review_reason = ?",
             (_WAS_HELD, series_id, _HELD),
         )
-        # Of a show whose later seasons nobody wants, a season wanted to its last episode still is
-        # as it grows.
-        unwanted = {r["season_number"] for r in rows if not r["monitored"]}
+        # Of a show whose later seasons nobody wants, a season of which all that is not here is
+        # wanted still is as it grows.
+        unwanted = {r["season_number"] for r in rows if not (r["monitored"] or r["file_id"])}
         wanted_whole = {
             s["season_number"] for s in get_seasons(conn, series_id) if s["monitored"]
         } & ({r["season_number"] for r in rows} - unwanted)

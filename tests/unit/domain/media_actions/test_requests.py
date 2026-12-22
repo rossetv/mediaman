@@ -380,6 +380,7 @@ def test_what_is_being_deleted_is_not_said_to_be_here(conn, users, fake, kind):
             result = _show(conn, SeasonPicks(search_seasons=[1]), user=user)
         assert (result.outcome, result.status) == ("refused", 409)
         assert "about to be deleted" in result.message
+    assert _asked_count(conn) == 0
 
 
 @pytest.mark.parametrize("evicted", [False, True])
