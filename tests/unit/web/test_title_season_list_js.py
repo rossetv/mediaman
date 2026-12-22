@@ -35,6 +35,10 @@ def test_sixty_seasons_fold_and_a_run_opens_to_a_tile_for_each():
     assert out["split"][3:7] == ["Season 24", "Season 25", "Season 26", "Season 27"]
 
 
+def test_a_deleted_season_is_not_folded_in_with_those_never_here():
+    assert _run("foldRemoved") == ["Seasons 29 to 39", "Season 40", "Seasons 41 to 59"]
+
+
 def test_a_new_state_changes_its_own_row_and_leaves_the_focus():
     out = _run("redraw")
     assert out == {

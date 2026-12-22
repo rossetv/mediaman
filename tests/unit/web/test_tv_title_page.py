@@ -236,6 +236,12 @@ def test_a_film_watched_to_its_end_elsewhere_keeps_no_place() -> None:
     assert out["errors"] == []
 
 
+def test_a_deleted_season_says_so_to_an_admin_and_offers_to_bring_it_back() -> None:
+    said = _run("removed")
+    assert "Deleted by an admin." in said
+    assert "Press OK to get it back." in said
+
+
 def test_an_episode_is_played_from_where_the_server_says_it_was_left() -> None:
     assert _run("keptEpisode") == {"plays": [900, 900], "errors": []}
 

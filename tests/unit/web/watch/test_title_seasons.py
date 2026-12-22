@@ -175,15 +175,15 @@ def test_a_season_the_last_scan_listed_is_held_though_the_engine_has_nothing_of_
     assert _fill(people, _page(2), _view(_sonarr_season(2)))[2][0] == status
 
 
-@pytest.mark.parametrize(
-    ("username", "askable", "refusal"), [("amy", False, "removed"), ("boss", True, None)]
-)
-def test_a_season_mediaman_deleted_is_offered_to_an_admin_alone(people, username, askable, refusal):
+@pytest.mark.parametrize(("username", "askable"), [("amy", False), ("boss", True)])
+def test_a_season_mediaman_deleted_is_told_so_and_offered_to_an_admin_alone(
+    people, username, askable
+):
     _delete(people, 2)
 
     found = _fill(people, _page(2, 3), _view(_sonarr_season(2), _sonarr_season(3)), username)
 
-    assert found[2] == ("not_asked", False, askable, refusal)
+    assert found[2] == ("not_asked", False, askable, "removed")
     assert found[3] == ("not_asked", False, True, None)
 
 

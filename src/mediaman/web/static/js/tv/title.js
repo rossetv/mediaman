@@ -1015,7 +1015,7 @@
     if (n.status === 'not_out' && n.asked) said += ' ' + ONCE_OUT;
     var at = TV.focus.current();
     if (at && at === tileOf(s, season.number) && byNumber(seasonsAsked(s), season.number)) {
-      said += ' Press OK to ' + (n.evicted ? 'get it back' : n.status === 'not_out' ? 'get it when it’s out' : 'get it') + '.';
+      said += ' Press OK to ' + (n.evicted || n.refusal === 'removed' ? 'get it back' : n.status === 'not_out' ? 'get it when it’s out' : 'get it') + '.';
     }
     return said;
   }

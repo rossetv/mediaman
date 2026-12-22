@@ -178,6 +178,14 @@ const scenarios = {
     return { before, tilesShut, tiles, under, asked, focused, split: rows() };
   },
 
+  /* A season an admin deleted, among those that were never here. */
+  async foldRemoved() {
+    const t = setUp('ttl_many');
+    t.season(40).refusal = 'removed';
+    t.draw();
+    return t.host.querySelector('.sl--all').children.map((li) => li.querySelector('b').textContent).slice(4, 7);
+  },
+
   /* A new `now` changes one season's words: nothing else is made anew, and the focus stays. */
   async redraw() {
     const t = setUp('ttl_mixed');

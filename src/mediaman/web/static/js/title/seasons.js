@@ -269,7 +269,7 @@
     }
     if (n.status === 'held') return n.refusal || n.checks ? null : 'here';
     if (n.status !== 'not_asked' || !n.askable) return null;
-    return n.evicted ? 'evicted|' + n.evicted.said : 'none';
+    return n.evicted ? 'evicted|' + n.evicted.said : n.refusal || 'none';
   }
 
   function runs(list) {

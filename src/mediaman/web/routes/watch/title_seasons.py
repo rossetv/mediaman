@@ -80,11 +80,12 @@ def season_standings(
         refusal = None
         wanted = status in ("partly_held", "not_asked", "not_out") and not asked
         if wanted and tracked is not None:
-            refusal = _refusal(tracked, refused, number, is_admin=is_admin)
+            refusal = _refusal(tracked, refused, number)
         said[number] = {
             "status": status,
             "asked": asked,
-            "askable": wanted and refusal is None,
+            # An admin may bring back what one deleted, and is told that it was.
+            "askable": wanted and (refusal is None or (refusal == "removed" and is_admin)),
             "refusal": refusal,
         }
     return said
@@ -118,13 +119,9 @@ def _tmdb_status(season: Mapping[str, Any], air_date: str | None) -> str:
     return "not_asked"
 
 
-def _refusal(
-    show: ShowSeasons, refused: Mapping[int, str], number: int, *, is_admin: bool
-) -> str | None:
-    """Why a season of a tracked show is not for this person to ask for, if it is not."""
+def _refusal(show: ShowSeasons, refused: Mapping[int, str], number: int) -> str | None:
+    """Why a season of a tracked show is not for everyone to ask for, if it is not."""
     if number not in show.states:
         return "not_listed"
     refusal = refused.get(number)
-    if refusal == "leaving" or (refusal == "removed" and not is_admin):
-        return refusal
-    return None
+    return refusal if refusal in ("leaving", "removed") else None

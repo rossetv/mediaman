@@ -209,6 +209,16 @@ const SCENARIOS = {
     out.errors = t.errors;
     return out;
   },
+  // A season an admin deleted, as an admin sees it with the focus on its tile.
+  async removed() {
+    const f = fixture('ttl_mixed');
+    f.d.admin = true;
+    Object.assign(f.now.seasons.find((n) => n.number === 1), { status: 'not_asked', asked: false, askable: true, refusal: 'removed', evicted: null, part: null });
+    const t = await titled(f);
+    t.win.TV.focus.to(t.all('.tvt-tile').filter((n) => n.querySelector('b').textContent === 'Season 1')[0]);
+    await t.step(600);
+    return t.all('.tvt-none').filter((n) => !n.hasAttribute('hidden')).map((n) => n.textContent)[0] || '';
+  },
   // OK on the tile of a season that is not here.
   async tileOk() {
     const t = await titled(fixture('ttl_mixed'));
