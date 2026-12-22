@@ -51,9 +51,6 @@ def saved_apps(conn: sqlite3.Connection) -> list[str]:
     return [app for app in _TITLES if {f"{app}_url", f"{app}_api_key"} <= keys]
 
 
-_saved_apps = saved_apps
-
-
 def arr_is_configured(conn: sqlite3.Connection) -> bool:
     """Whether Radarr or Sonarr is set up."""
     return bool(saved_apps(conn))
