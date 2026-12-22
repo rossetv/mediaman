@@ -1,7 +1,7 @@
-"""Settings' Cleanup strip and Libraries' paths in a real browser, Chromium and WebKit: the strip's
+"""Settings' Cleanup strip and path fields in a real browser, Chromium and WebKit: the strip's
 bar is the storage panel's, round at both ends and every part drawn the bar's height, however thin
-a part is; and every path field on Libraries is drawn in one style. Extreme figures come from the
-stand-in's own answers, changed on their way to the page."""
+a part is; and every path field, on Libraries and in Media management, is drawn in one style.
+Extreme figures come from the stand-in's own answers, changed on their way to the page."""
 
 from __future__ import annotations
 
@@ -124,7 +124,7 @@ _FIELD = """sel => { const s = getComputedStyle(document.querySelector(sel));
 
 
 @pytest.mark.parametrize("viewport", ["390", "1280"])
-def test_libraries_every_path_field_is_drawn_in_one_style(
+def test_every_path_field_is_drawn_in_one_style(
     browser: Any, watch_state: WatchApp, viewport: str
 ) -> None:
     page = _open(browser, watch_state, viewport, "/?you=settings/libraries")
@@ -132,6 +132,11 @@ def test_libraries_every_path_field_is_drawn_in_one_style(
         page.wait_for_selector("#disk-threshold-rows input[data-field='path']")
         library = page.evaluate(_FIELD, "#disk-threshold-rows input[data-field='path']")
         assert "monospace" in library[0]
-        assert page.evaluate(_FIELD, "#import_fix_folder") == library
+        page.goto(f"{watch_state.url}/?you=settings/media")
+        capture.settle(page)
+        page.click("#engm-add-root")
+        page.wait_for_selector("#engm-root-new input")
+        capture.settle(page)
+        assert page.evaluate(_FIELD, "#engm-root-new input") == library
     finally:
         capture.close(page)
