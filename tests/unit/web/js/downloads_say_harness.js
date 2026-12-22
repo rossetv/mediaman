@@ -23,7 +23,7 @@ const D = ctx.window.MM.downloads;
 
 const find = (who, key) => answers[who].items.find((i) => i.key === key);
 const all = (who, outage, setup) => Object.fromEntries(answers[who].items.map((i) => [i.key, {
-  say: D.say(i, outage, setup), facts: D.facts(i, outage), why: D.why(i), episodes: D.episodes(i), pill: D.pill(i, outage),
+  say: D.say(i, outage, setup), facts: D.facts(i, outage, setup), why: D.why(i), episodes: D.episodes(i), pill: D.pill(i, outage),
 }]));
 
 const scenarios = {

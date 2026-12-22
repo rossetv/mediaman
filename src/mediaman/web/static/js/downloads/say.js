@@ -5,7 +5,7 @@
  *                             its name, how far it is (or null), whether something is at work
  *                             with no end known, and whether *when* is only a remark
  *   why(item)                 what holds it up, where an admin has to act, else ""
- *   facts(item, outage)       the sentences of its opened row, "" where there is nothing to add
+ *   facts(item, outage, setup)  the sentences of its opened row, "" where there is nothing to add
  *   episodes(item)            {list: [{n, state, name, play}], note}, or null for fewer than two
  *   pill(item, outage, how)   {state, text, pct, live, play}: one button from Get it to Play;
  *                             with how.percent, "34% · 12 min left"
@@ -284,8 +284,10 @@
     }
   }
 
-  D.facts = function (item, outage) {
-    var out = factsOf(item, outage);
+  D.facts = function (item, outage, setup) {
+    // While setup is not done nothing is searched for, and say() tells why.
+    var idle = setup && (item.state === 'searching' || item.state === 'stuck' || item.state === 'given_up');
+    var out = idle ? [] : factsOf(item, outage);
     var who = askers(item);
     if (item.play && who) out.push('Asked for by ' + who.slice(4) + '.');
     return out.filter(Boolean).join(' ');

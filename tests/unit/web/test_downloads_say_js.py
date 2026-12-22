@@ -172,6 +172,8 @@ def test_rows_only_searched_for_say_so_while_setup_is_not_done() -> None:
     for key in ("movie-503", "movie-505", "tv-605"):
         assert told[key]["say"]["when"] == "Not looking yet", key
         assert told[key]["say"]["sub"] == "Add an indexer in Settings and it starts looking."
+        # Nothing under it may claim a search is under way.
+        assert "Looking" not in told[key]["facts"] and "looking" not in told[key]["facts"], key
     assert told["movie-512"]["say"]["when"] == "12 min"
 
 
