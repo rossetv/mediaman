@@ -580,7 +580,7 @@ class Engine(Protocol):
         ...
 
     def grab(
-        self, release: Release, *, replace_existing: bool = False, sure_only: bool = False
+        self, release: Release, *, replace_existing: bool = False, picked: bool = False
     ) -> str:
         """Fetch *release* and return the download's ref.
 
@@ -593,9 +593,9 @@ class Engine(Protocol):
         ``EXISTING_FILE`` is taken. Raises ``ReleaseGone``, ``Evicted``, ``GrabRefused`` and
         ``EngineUnavailable``.
 
-        *sure_only* says no person asks for it now: it takes the place of a file only where its
-        name and length show it to be this title's and not another's of the name, as an upgrade
-        nobody asked for does. One in doubt is refused, or left for a person once it is down.
+        *picked* says a person chose this very release by hand, and so that it is the title's. Any
+        other takes the place of a file only where its name and length show it to be this title's
+        and not another's of the name: one in doubt is refused, or left for a person once down.
         """
         ...
 

@@ -163,8 +163,11 @@ def not_placed_reason(video_bytes: int, detail: str = "") -> str:
 
 def why_kept(flagged: Sequence[Left]) -> tuple[int, str]:
     """The bytes of the files of *flagged* that keep a download's folder, and what is said of
-    the largest of them there is something to say of."""
-    kept = sorted((f for f in flagged if f.reason not in GOES), key=lambda f: -f.file.size)
+    the largest of them there is something to say of, one that may be another title's before any."""
+    kept = sorted(
+        (f for f in flagged if f.reason not in GOES),
+        key=lambda f: (f.reason is not Reason.WHOSE, -f.file.size),
+    )
     return sum(f.file.size for f in kept), next((f.detail for f in kept if f.detail), "")
 
 
@@ -922,7 +925,7 @@ class Importer:
                 raise _Hold(UNREAD_RUNTIME)
             first = {f.reason: f.detail for f in reversed(flagged)}
             if Reason.SPARED in first:
-                raise _Stop(f"the file there stays: {first[Reason.SPARED]}")
+                raise _Stop(first[Reason.SPARED])
             if Reason.TWICE in first:
                 raise _Hold(first[Reason.TWICE])
             if Reason.OTHER_SHOW in first:
@@ -980,9 +983,16 @@ class Importer:
         why = self._strange(conn, grab, ids, chosen.seconds)
         if why or not grab.namesakes:
             return Left(chosen.file, Reason.WHOSE, why) if why else None
+        fetched = state.get_grab(conn, grab.grab_id)
+        upgrades = fetched is not None and fetched["origin"] == "upgrade"
         for file_id in _old_files(conn, grab, ids):
             if why := _spared(conn, grab, file_id, ids):
-                return Left(chosen.file, Reason.SPARED, why)
+                row = _file_row(conn, grab.kind, file_id)
+                marked = row is not None and _other_show_state(row) is not None
+                # One fetched for want of a file, and overtaken by a better one, is no copy of it
+                # that may go: nothing has weighed the one against the other.
+                reason = Reason.SPARED if marked or upgrades else Reason.WHOSE
+                return Left(chosen.file, reason, f"the file there stays: {why}")
         if chosen.file.path in selection.unproved:
             why = _nothing_tells(conn, grab, ids)
         why = why or self._runs_unlike(conn, grab, ids, chosen.seconds)
@@ -1031,7 +1041,7 @@ class Importer:
         lack this very episode, so only the file there shows the new one to be another's. A
         recording with adverts, or cut short, gives way to one that runs as the source lists; one a
         little shorter than listed does not, as many a source counts the adverts in. A person who
-        asked for the copy has said it is the one."""
+        picked the copy has said it is the one."""
         fetched = state.get_grab(conn, grab.grab_id)
         if not seconds or grab.show is None or _a_person_says(fetched):
             return None
@@ -1218,6 +1228,8 @@ class Importer:
             if cancelled:
                 raise _Stop("the grab was cancelled")
             for file_id in _old_files(conn, grab, episode_ids):
+                if grab.namesakes and not _weighed(conn, grab, file_id):
+                    raise _Hold("another file of it came in meanwhile", fail=True)
                 if why := _spared(conn, grab, file_id, episode_ids):
                     raise _Stop(f"the file there stays: {why}")
             self._record(conn, grab, title, step, episode_ids)
@@ -1747,14 +1759,10 @@ def _same_file(src: str, target: str) -> bool:
 
 
 def _grab_for(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
-    """The grab of *job* (``find_grab``), a person's only where they say it is the title's; a film's
-    with the other films its release may be of by its name, if any, and the film itself."""
+    """The grab of *job* (``find_grab``); a film's with the other films its release may be of by its
+    name, if any, and the film itself."""
     grab = find_grab(conn, job)
-    if grab is None:
-        return None
-    if grab.asked and not _a_person_says(state.get_grab(conn, grab.grab_id)):
-        grab = dataclasses.replace(grab, asked=False)
-    if grab.movie_id is None:
+    if grab is None or grab.movie_id is None:
         return grab
     found = namesakes.films(conn, grab.movie_id)
     if len(found) < 2:
@@ -1769,7 +1777,7 @@ def _grab_for(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
 
 def _nothing_tells(conn: sqlite3.Connection, grab: GrabMatch, ids: tuple[int, ...]) -> str | None:
     """Why a video neither its names nor its length show to be the title's is not to take the place
-    of the file there; None where there is no good one, or a person asked for the copy."""
+    of the file there; None where there is no good one, or a person picked the copy."""
     fetched = state.get_grab(conn, grab.grab_id)
     if _a_person_says(fetched):
         return None
@@ -1785,8 +1793,9 @@ def _nothing_tells(conn: sqlite3.Connection, grab: GrabMatch, ids: tuple[int, ..
 
 
 def _a_person_says(fetched: sqlite3.Row | None) -> bool:
-    """Whether a person who asked for the download has said by that that it is the title's."""
-    return fetched is not None and bool(fetched["asked"]) and not fetched["sure_only"]
+    """Whether a person picked this very release, and so has said that it is the title's. One the
+    engine chose for them, as after a download that failed, they have not."""
+    return fetched is not None and bool(fetched["picked"])
 
 
 def _other_show_state(row: sqlite3.Row) -> str | None:
@@ -1897,18 +1906,23 @@ def _spared(
     if row["imported_from_grab_id"] == grab.grab_id:
         return None  # what this import brought, recorded just before it was cut short
     places = {(e.season, e.number) for e in grab.episodes if e.id in episode_ids}
-    upgrades, asked = fetched["origin"] == "upgrade", bool(fetched["asked"])
-    if grab.kind == "movie":
-        why = None if upgrades else "it was fetched for want of a file, and the film has one"
-    else:
-        says = _a_person_says(fetched)
-        why = namesakes.spared(conn, row, places, path, upgrades=upgrades, asked=says)
-    if why is None and _other_show_state(row) is None and not asked:
+    if _other_show_state(row) is not None:
+        upgrades, says = fetched["origin"] == "upgrade", _a_person_says(fetched)
+        return namesakes.spared(conn, row, places, path, upgrades=upgrades, asked=says)
+    if not fetched["asked"]:
         kind: Kind = "movie" if grab.kind == "movie" else "tv"
         there = rank(kind, file_quality(row)) or 0
         if (rank(kind, file_quality(_file_fields(conn, grab, 0))) or 0) < there:
             return "it is better than what was fetched"
-    return why
+    return None
+
+
+def _weighed(conn: sqlite3.Connection, grab: GrabMatch, file_id: int) -> bool:
+    """Whether the import of *grab* was planned with the file there, or brought it itself."""
+    row = _file_row(conn, grab.kind, file_id)
+    return (row is not None and row["imported_from_grab_id"] == grab.grab_id) or any(
+        s["old_file_id"] == file_id for s in _steps(conn, grab.grab_id)
+    )
 
 
 def _near(seconds: float, whole: float) -> bool:

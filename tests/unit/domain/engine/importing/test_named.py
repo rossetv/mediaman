@@ -66,7 +66,7 @@ def _show(
     titles=TITLES,
     kind="standard",
     minutes=23,
-    asked=0,
+    picked=0,
     year=None,
     aired=None,
 ):
@@ -82,7 +82,7 @@ def _show(
     }
     state.begin_grab(
         conn, tracking_id="t", kind="tv", title_id=show, release_title=release,
-        episode_ids=[ids[n] for n in wanted], origin="press", now=NOW, asked=asked,
+        episode_ids=[ids[n] for n in wanted], origin="press", now=NOW, asked=picked, picked=picked,
     )  # fmt: skip
     return ids
 
@@ -371,8 +371,8 @@ def test_a_longer_cut_of_a_film_replaces_it_but_not_one_of_twice_its_length(conn
     assert bool(_pick(conn, {"a8f3k2.mkv": (5000, minutes)}, had=100)[0]) is taken
 
 
-def test_a_copy_a_person_asked_for_may_run_long_but_not_be_another_title(conn):
-    _show(conn, "Pier.S01E01-GRP", asked=1)
+def test_a_copy_a_person_picked_may_run_long_but_not_be_another_title(conn):
+    _show(conn, "Pier.S01E01-GRP", picked=1)
     assert _pick(conn, {"a8f3k2.mkv": (900, 58)}, had=22)[0]
     assert _pick(conn, {"Other.Show.S01E01.mkv": (900, 23)}, had=22)[0] == {}
 

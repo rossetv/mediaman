@@ -73,11 +73,11 @@ class _Indexer:
 class _Grabber:
     def __init__(self) -> None:
         self.names: list[str] = []
-        self.sure_only: list[bool] = []
+        self.picked: list[bool] = []
 
-    def grab(self, verdict, _ctx, *, sure_only=False, **_kw):
+    def grab(self, verdict, _ctx, *, picked=False, **_kw):
         self.names.append(verdict.candidate.name)
-        self.sure_only.append(sure_only)
+        self.picked.append(picked)
         return "ref"
 
 
@@ -175,7 +175,7 @@ class World:
 
     def download(
         self, release, *files, episodes=None, minutes=60, title=None, there=60, tracking="trk",
-        origin="backlog", asked=False, sure_only=False, **parts,
+        origin="backlog", asked=False, picked=False, **parts,
     ):  # fmt: skip
         """The import of a finished download of *release*, whose *files* run *minutes*, or each as
         long as a dict of them says; what the library has runs *there*."""
@@ -187,8 +187,8 @@ class World:
             self.conn, tracking_id=tracking, kind=self.unit.kind,
             title_id=title or self.unit.title_id, release_title=release, origin=origin, now=ISO,
             guid=f"guid-{release}", episode_ids=() if film else episodes or [self.eps[0]],
-            movie_id=self.unit.title_id if film else None, asked=int(asked),
-            **({"sure_only": 1} if sure_only else {}),
+            movie_id=self.unit.title_id if film else None, asked=int(asked or picked),
+            **({"picked": 1} if picked else {}),
         )  # fmt: skip
         state.set_grab_state(self.conn, grab, "completed", ISO)
         self.next: list[Unit] = []
@@ -412,6 +412,7 @@ def test_a_file_named_by_the_shows_own_title_is_not_taken_for_that_of_a_show_wit
         "Harbour.Nights.S01E01.1080p.WEB-DL.H.264-GRP",
         "Harbour.Lights.2.S01E01.1080p.WEB-DL.H.264-GRP",
         "Harbour.Lights.1987.S01E01.1080p.WEB-DL.H.264-GRP",
+        "Harbour.Lights.Nights.S01E01.1080p.WEB-DL.H.264-GRP",
     ],
 )
 def test_the_shows_id_does_not_make_another_shows_release_its_own(world, name):
@@ -425,6 +426,8 @@ def test_the_shows_id_does_not_make_another_shows_release_its_own(world, name):
     [
         ("Hafenlichter.S01E01.GERMAN.DL.1080p.WEB-DL.H.264-GRP", False),
         ("Harbour.Lights.US.S01E01.1080p.WEB-DL.H.264-GRP", True),
+        ("Harbor.Lights.S01E01.1080p.WEB-DL.H.264-GRP", False),
+        ("Lights.S01E01.1080p.WEB-DL.H.264-GRP", False),
     ],
 )
 def test_an_id_stands_in_for_a_name_nobody_knows_but_puts_no_file_at_risk(world, name, replaces):
@@ -533,6 +536,14 @@ def test_a_name_the_length_does_not_bear_out_is_left_for_a_person(world, minutes
     assert (world.job / "a.mkv").exists()
 
 
+def test_a_copy_overtaken_by_a_better_file_is_left_for_a_person_and_not_deleted(world):
+    world.add_newer()
+    world.file(world.old, [world.eps[0]], None)
+    done, grab = world.download("Harbour.Lights.S01E01.720p.WEB-GRP", "a.mkv", minutes=23, there=23)
+    assert done.folder is Folder.KEPT and is_not_placed(grab["state"], grab["last_error"])
+    assert (world.job / "a.mkv").exists() and (world.folder(world.old) / "old.mkv").exists()
+
+
 # --- Files the library has already --------------------------------------------
 
 
@@ -583,7 +594,7 @@ def test_a_file_whose_name_does_not_give_it_away_is_found_by_its_length(world, r
 def test_the_right_copy_a_person_picks_replaces_a_wrong_file_nobody_has_found_yet(world):
     world.add_newer()
     world.file(world.old, [world.eps[0]], SILENT)
-    done, _ = world.download(RIGHT, "a.mkv", minutes=23, origin="upgrade", asked=True)
+    done, _ = world.download(RIGHT, "a.mkv", minutes=23, origin="upgrade", picked=True)
     assert done.result is Result.IMPORTED
 
 
@@ -875,10 +886,10 @@ def test_a_copy_refused_for_its_length_is_kept_told_of_and_not_fetched_again(wor
     assert blocked == [True, False]
 
 
-def test_a_copy_a_person_asked_for_may_run_as_it_likes(world, third_season):
+def test_a_copy_a_person_picked_may_run_as_it_likes(world, third_season):
     done, _ = world.download(
         UNLISTED, "a.mkv", episodes=[third_season], minutes=60, there=24, origin="upgrade",
-        asked=True,
+        picked=True,
     )  # fmt: skip
     assert done.result is Result.IMPORTED
 

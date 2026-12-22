@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from mediaman.domain.engine import state
 from mediaman.domain.engine.api import EngineError, GrabRefused, RejectionKind, TitleKey
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.decide.whose import Show
@@ -152,7 +153,6 @@ def test_a_person_may_pick_a_release_that_tells_nothing(world):
     "name",
     [
         "Lantern.2.2021.1080p.WEB-DL.H.264-GRP",
-        "Lantern.II.2019.1080p.WEB-DL.H.264-GRP",
         "Lantern.1982.1080p.WEB-DL.H.264-GRP",
         "Other.Film.2007.1080p.WEB-DL.H.264-GRP",
         "Lantern.Trilogy.2019.1080p.WEB-DL.H.264-GRP",
@@ -181,6 +181,32 @@ def test_an_id_stands_in_for_a_name_that_contradicts_nothing(world, name):
     assert world.search(name) == [name] == world.feed(name)
 
 
+@pytest.mark.parametrize(
+    ("title", "year", "name"),
+    [
+        ("The Quiet Harbor", 2015, "The.Quiet.Harbour.2015"),
+        ("The Quiet Harbour", 2015, "The.Quiet.Harbor.2015"),
+        ("Gray Colour", 2015, "Grey.Color.2015"),
+        ("Theatre of Lanterns", 2015, "Theater.of.Lanterns.2015"),
+        ("Lanterns Eleven", 2001, "Lanterns.11.2001"),
+        ("Lantern: The Long Night", 2012, "Lantern.3.The.Long.Night.2012"),
+        ("Lantern Street", 2012, "Lantern.Street.2.2012"),
+        ("Someone's Lantern Street", 2012, "Lantern.Street.2012"),
+    ],
+)
+def test_the_films_own_id_and_year_let_it_be_named_otherwise(world, title, year, name):
+    """It is fetched where there is no file, offered to a person, and replaces none unasked."""
+    world.film = world.add(title, 804, year, 100)
+    world.unit, world.tags["tmdbid"] = Unit("movie", world.film), 804
+    name += ".2160p.WEB-DL.H.265-GRP"
+    assert world.search(name) == [name] == world.feed(name)
+    world.hold()
+    key = TitleKey("movie", 804)
+    assert [r.name for r in world.runner(name)[0].search_releases(key)] == [name]
+    if "11" not in name:  # which is the very name, its number in figures
+        assert world.search(name, reason="cutoff") == []
+
+
 @pytest.mark.parametrize("part", ["S01E05", "S01", "1x05", "Season.1"])
 def test_an_episode_of_a_show_is_not_taken_for_the_film_of_its_name(world, part):
     name = f"Lantern.2019.{part}.1080p.WEB-DL.H.264-GRP"
@@ -203,11 +229,11 @@ def test_a_film_that_has_a_season_in_its_name_is_found(world):
 
 
 @pytest.mark.parametrize("how", ["in the library", "outside it", "by an alias"])
-@pytest.mark.parametrize("asked", [False, True])
-def test_a_download_that_runs_as_the_other_film_takes_no_files_place(world, how, asked):
+@pytest.mark.parametrize("picked", [False, True])
+def test_a_download_that_runs_as_the_other_film_takes_no_files_place(world, how, picked):
     _known(world, how, 92)
     world.hold()
-    done, grab = world.upgrade(SILENT, 92, asked=asked)
+    done, grab = world.upgrade(SILENT, 92, picked=picked)
     assert (done.result, done.folder) == (Result.FAILED, Folder.MAY_GO)
     assert world.held.exists()
     assert "(2019, 92 minutes), not Lantern (2019, 100 minutes)" in grab["last_error"]
@@ -243,25 +269,27 @@ def test_a_download_that_runs_as_the_film_takes_its_files_place(world):
 def test_a_person_gets_the_other_cut_they_picked(world):
     world.other()
     world.hold()
-    assert world.upgrade(SILENT, 130, asked=True)[0].result is Result.IMPORTED
+    assert world.upgrade(SILENT, 130, picked=True)[0].result is Result.IMPORTED
 
 
 @pytest.mark.parametrize(("minutes", "goes"), [(100, True), (96, False), (130, False)])
-def test_a_copy_nobody_asks_for_now_replaces_only_where_it_is_surely_the_film(world, minutes, goes):
+def test_a_copy_the_engine_chose_for_a_person_replaces_only_where_it_is_surely_the_film(
+    world, minutes, goes
+):
     world.other()
     world.hold()
-    done, _ = world.upgrade(SILENT, minutes, asked=True, sure_only=True)
+    done, _ = world.upgrade(SILENT, minutes, asked=True)
     assert done.result is (Result.IMPORTED if goes else Result.FAILED)
     assert world.held.exists() is not goes
 
 
-def test_a_copy_nobody_asks_for_now_that_runs_twice_as_long_takes_no_files_place(world):
+def test_a_copy_the_engine_chose_that_runs_twice_as_long_takes_no_files_place(world):
     world.hold()
-    done, _ = world.upgrade(SILENT, 210, asked=True, sure_only=True)
+    done, _ = world.upgrade(SILENT, 210, asked=True)
     assert done.result is Result.FAILED and world.held.exists()
 
 
-def test_a_copy_nobody_asks_for_now_is_not_fetched_where_its_length_would_not_tell(world):
+def test_a_copy_nobody_picked_is_not_fetched_where_its_length_would_not_tell(world):
     world.other(97)
     world.hold()
     runner, _ = world.runner(SILENT)
@@ -273,21 +301,43 @@ def test_a_copy_nobody_asks_for_now_is_not_fetched_where_its_length_would_not_te
         return grabber.grab(verdict, ctx, origin="press", replace_existing=True, **how)
 
     with pytest.raises(GrabRefused, match="may be another title's"):
-        grab(sure_only=True)
-    # A person's goes on, here to an indexer that is not there.
-    with pytest.raises(EngineError) as refused:
         grab()
+    # A person's pick goes on, here to an indexer that is not there.
+    with pytest.raises(EngineError) as refused:
+        grab(picked=True)
     assert "another title" not in str(refused.value)
 
 
-def test_the_next_copy_after_one_nobody_asked_for_now_has_to_be_surely_the_films_too(world):
+@pytest.mark.parametrize(("other", "taken"), [(92, True), (97, False)])
+def test_the_next_copy_after_a_persons_pick_failed_is_the_engines_choice(world, other, taken):
+    world.other(other)
+    world.hold()
+    better = "Lantern.2019.2160p.WEB-DL.DV.H.265-OTHER"
+    runner, grabber = world.runner(better)
+    runner.search_releases(KEY)
+    failed = state.begin_grab(
+        world.conn, tracking_id="pick", kind="movie", title_id=world.film, movie_id=world.film,
+        release_title=SILENT, guid=f"guid-{SILENT}", origin="upgrade", now=ISO, asked=1,
+    )  # fmt: skip
+    state.set_grab_state(world.conn, failed, "failed", ISO)
+    runner.retry_next(world.unit, frozenset({world.film}))
+    assert (grabber.names, grabber.picked) == (([better], [False]) if taken else ([], []))
+
+
+def test_a_better_copy_of_a_film_that_got_a_file_meanwhile_is_not_deleted(world):
+    """The download was for want of a file, and nothing tells the two films apart."""
+    world.other(100)
+    world.hold()
+    done, grab = world.download(SILENT, "a.mkv", minutes=100, there=100, origin="press")
+    assert done.folder is Folder.KEPT and is_not_placed(grab["state"], grab["last_error"])
+    assert (world.job / "a.mkv").exists() and world.held.exists()
+
+
+def test_a_better_copy_that_is_surely_the_films_is_imported_over_a_file_that_came_meanwhile(world):
     world.other()
     world.hold()
-    runner, grabber = world.runner("Lantern.2019.2160p.WEB-DL.DV.H.265-OTHER")
-    runner.search_releases(KEY)
-    world.upgrade(SILENT, 96, asked=True, sure_only=True)
-    runner.retry_next(world.unit, frozenset({world.film}))
-    assert grabber.sure_only == [True]
+    done, _ = world.download(SILENT, "a.mkv", minutes=100, there=100, origin="press")
+    assert done.result is Result.IMPORTED and not world.held.exists()
 
 
 @pytest.mark.parametrize(("minutes", "result"), [(92, Result.FAILED), (130, Result.IMPORTED)])
@@ -300,7 +350,7 @@ def test_a_film_with_no_file_gets_a_download_no_length_speaks_against(world, min
 @pytest.mark.parametrize(("minutes", "goes"), [(100, True), (80, False)])
 def test_a_picked_release_by_a_name_nobody_knows_has_to_run_as_the_film_does(world, minutes, goes):
     world.hold()
-    done, grab = world.upgrade("Laterne.2019.GERMAN.2160p.WEB-DL.H.265-GRP", minutes, asked=True)
+    done, grab = world.upgrade("Laterne.2019.GERMAN.2160p.WEB-DL.H.265-GRP", minutes, picked=True)
     assert done.result is (Result.IMPORTED if goes else Result.FAILED)
     assert world.held.exists() is not goes
     if not goes:

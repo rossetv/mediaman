@@ -126,6 +126,7 @@ def test_each_film_added_is_told_to_the_page_as_a_single_download_is() -> None:
         "title": "Film 2",
         "kind": "movie",
         "year": 2002,
+        "tmdb_ref": "tmdb-movie-2",
     }
 
 

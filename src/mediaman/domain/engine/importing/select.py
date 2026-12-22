@@ -187,8 +187,8 @@ class GrabMatch:
     season: tuple[Episode, ...] = ()
     #: The episodes, or the movie, that have a file which is to stay unless this one is right.
     filled: frozenset[int] = frozenset()
-    #: A person asked for it.
-    asked: bool = False
+    #: A person picked this very release, and so said that it is the title's.
+    picked: bool = False
 
 
 @dataclass(frozen=True)
@@ -268,7 +268,7 @@ class Selection:
 def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
     """The grab *job* was added for, by its tracking id; None for a job mediaman did not add."""
     row = conn.execute(
-        "SELECT id, kind, title_id, release_title, state, asked FROM engine_grabs"
+        "SELECT id, kind, title_id, release_title, state, picked FROM engine_grabs"
         " WHERE tracking_id = ?",
         (job.tracking_id,),
     ).fetchone()
@@ -303,7 +303,7 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
             minutes=store.runtime_minutes(conn, "movie", row["title_id"]),
             years=frozenset([movie["year"]] if movie and movie["year"] else []),
             filled=frozenset([movie["id"]] if movie and movie["file_id"] else []),
-            asked=bool(row["asked"]),
+            picked=bool(row["picked"]),
         )
     episodes = conn.execute(
         "SELECT e.id, e.season_number, e.episode_number, e.absolute_number, e.scene_season,"
@@ -362,7 +362,7 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
         # A show whose first year is not known may have begun in any.
         years=frozenset(began | aired if began else ()),
         filled=frozenset(e["id"] for e in episodes if e["filled"]),
-        asked=bool(row["asked"]),
+        picked=bool(row["picked"]),
     )
 
 
@@ -673,9 +673,9 @@ class Videos:
         return show_named(parsed.title, parsed.year, known, years, group)
 
     def _at_risk(self, file: VideoFile) -> bool:
-        """Whether a good file would go for *file*, which no person asked for."""
+        """Whether a good file would go for *file*, which no person picked."""
         ids = self.episodes(file) or (self._grab.movie_id,)
-        return not self._grab.asked and not self._grab.filled.isdisjoint(ids)
+        return not self._grab.picked and not self._grab.filled.isdisjoint(ids)
 
     def _in_its_language(self, file: VideoFile, said: Said) -> bool:
         """Whether the title *said* may be this one's in a language it is not known in: the release
@@ -720,7 +720,7 @@ class Videos:
     def far_longer(self, file: VideoFile) -> Left | None:
         """*file* as left out, when it runs about twice as long as what it would replace. With no
         file there to lose it is taken, as the runtime may as well be what is wrong, and so is one
-        a person asked for. Where another title has the name, the import weighs the lengths."""
+        a person picked. Where another title has the name, the import weighs the lengths."""
         listed, expected, length = self._minutes(file), self._expected(file), self.length(file)
         if self._grab.namesakes or not (self._at_risk(file) and listed and expected and length):
             return None

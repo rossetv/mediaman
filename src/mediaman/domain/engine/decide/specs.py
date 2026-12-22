@@ -151,7 +151,8 @@ def _names_another(candidate: Candidate, ctx: TitleContext) -> bool:
     if _name_known(candidate, ctx):
         return False
     foreign = any(code not in ("en", "unknown") for code in candidate.languages)
-    dated = year >= _EARLIEST_YEAR and year == ctx.year
+    # A show is posted under the year of the season, which was seen to fit above.
+    dated = year >= _EARLIEST_YEAR and (series is not None or year == ctx.year)
     return all(names_another(t, known, dated=dated, foreign=foreign) for t in titles)
 
 

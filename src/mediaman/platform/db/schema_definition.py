@@ -157,9 +157,7 @@ CREATE TABLE IF NOT EXISTS title_swaps (
     safety_link TEXT,
     command_id INTEGER,
     pressed_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    -- 1 once the press has been looked at: every later look is the daily one's.
-    looked_at INTEGER NOT NULL DEFAULT 0
+    updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_title_swaps_target ON title_swaps(service, arr_id);
 CREATE INDEX IF NOT EXISTS idx_title_swaps_step ON title_swaps(step);

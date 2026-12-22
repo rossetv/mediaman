@@ -559,6 +559,15 @@ def test_a_copy_the_engine_does_not_take_is_not_kept(alice, engine, monkeypatch,
         assert _ask(alice).status_code == 200
 
 
+def test_the_copy_a_person_takes_from_the_list_is_their_own_pick(alice, engine, monkeypatch):
+    how: list[dict] = []
+    grab = engine.grab
+    monkeypatch.setattr(engine, "grab", lambda found, **kw: how.append(kw) or grab(found, **kw))
+    _search(alice)
+    assert _ask(alice).status_code == 200
+    assert how == [{"replace_existing": True, "picked": True}]
+
+
 def test_the_engine_is_read_once_however_many_copies_are_followed(alice, engine, conn, monkeypatch):
     ids = engine.ids_of(SHOW)
     for language in ("en", "fr", "es"):

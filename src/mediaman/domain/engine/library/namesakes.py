@@ -505,10 +505,10 @@ def spared(
     upgrades: bool,
     asked: bool,
 ) -> str | None:
-    """Why the file of *row*, at *places*, is not to go for the copy that would replace it; None
-    when it may. Asked again just before anything is done, as what was so when the copy was fetched
-    may be so no more. *upgrades* says the copy was fetched as a better one than that file, not for
-    want of one, and *asked* that a person asked for it."""
+    """Why the marked file of *row*, at *places*, is not to go for the copy that would replace it;
+    None when it may. Asked again just before anything is done, as what was so when the copy was
+    fetched may be so no more. *upgrades* says the copy was fetched as a better one than that file,
+    not for want of one, and *asked* that a person asked for it."""
     state = row["other_show_state"]
     if state == ASKED:
         return None
@@ -518,8 +518,6 @@ def spared(
         if other is not None and has_its_own(conn, other, places, path):
             return None
         return "it is the only copy the other show has"
-    if state is None:
-        return None if upgrades else "it was fetched for want of a file, and the episode has one"
     if upgrades and asked:
         return None
     return "a person keeps it" if state == KEPT else "whose it is is a person's to say"

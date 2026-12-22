@@ -318,7 +318,7 @@ class LiveEngine:
         return self._parts.runner.can_redownload(key, season)
 
     def grab(
-        self, release: api.Release, *, replace_existing: bool = False, sure_only: bool = False
+        self, release: api.Release, *, replace_existing: bool = False, picked: bool = False
     ) -> str:
         _require_on(self._parts.mode)
         grabber = self._parts.grabber
@@ -326,7 +326,7 @@ class LiveEngine:
             raise EngineUnavailable("no download client is set up")
         verdict, ctx = self._parts.runner.verdict_for(release, replace_existing=replace_existing)
         return grabber.grab(
-            verdict, ctx, origin="press", replace_existing=replace_existing, sure_only=sure_only
+            verdict, ctx, origin="press", replace_existing=replace_existing, picked=picked
         )
 
     # --- Downloads ----------------------------------------------------------------

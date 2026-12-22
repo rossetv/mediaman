@@ -60,7 +60,7 @@ from mediaman.domain.engine.daemon_pool import DaemonPool
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.decide.rank import best_set, rank
-from mediaman.domain.engine.decide.specs import evaluate
+from mediaman.domain.engine.decide.specs import evaluate, in_doubt
 from mediaman.domain.engine.decide.types import (
     Candidate,
     Episode,
@@ -377,10 +377,6 @@ class SearchRunner:
         When *asked*, a pick is the person's only if it brings something missing or something of
         *chosen*, what they want another copy of: not the upgrades found beside those."""
         origin = _ORIGINS.get(reason, "backlog")
-        unit = ctx.unit
-        sure_only = reason == "retry" and state.replaces_if_sure(
-            self._connect(), unit.kind, unit.title_id, unit.season
-        )
         ends = self._clock() + timedelta(seconds=GRAB_BUDGET_S) if reason == "press" else None
         grabbed = 0
         unavailable = False
@@ -427,7 +423,6 @@ class SearchRunner:
                         requested_by=requested_by,
                         asked=theirs,
                         only_way=only_way and missing,
-                        sure_only=sure_only,
                     )
                 except HeldBack as exc:
                     logger.info("%s was not taken: %s", pick.name, exc)
@@ -584,10 +579,13 @@ class SearchRunner:
         """Whether the engine grabs the verdict's release: by the normal rules, where the
         files of *replacing* count as absent unless the release is a step down from them:
         a lower quality, or the same with a lower revision or language score. A file whose
-        quality cannot be ranked stays."""
+        quality cannot be ranked stays, and so does any a release in doubt would replace: a person
+        who wants another copy has not said that this one is the title's."""
         if verdict.accepted:
             return True
         candidate = verdict.candidate
+        if in_doubt(candidate, ctx):
+            return False
         # Only a file the release would take the place of can change the verdict, and only
         # what the files refuse, so the blocklist is not asked again.
         if not replacing & set(_slots(candidate, ctx)) or any(

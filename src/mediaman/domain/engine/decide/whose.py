@@ -281,8 +281,22 @@ _PACKS = frozenset(
 _NUMBERS = {
     word: str(number)
     for words in (
-        ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"),
-        ("", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"),
+        [
+            "one",
+            "two",
+            "three",
+            "four",
+            "five",
+            "six",
+            "seven",
+            "eight",
+            "nine",
+            "ten",
+            "eleven",
+            "twelve",
+            "thirteen",
+        ],
+        ["", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"],
     )
     for number, word in enumerate(words, 1)
     if word
@@ -295,6 +309,27 @@ def _name_words(name: str) -> frozenset[str]:
     return words - _COUNTRIES or words
 
 
+#: What is written in two ways on the two sides of the ocean, in longer words.
+_SPELLINGS = tuple(
+    (re.compile(one), other)
+    for one, other in (
+        ("our", "or"), ("grey", "gray"), ("(?<=[bt])re(?=s?$)", "er"), ("ise", "ize"), ("yse", "yze"),
+        ("ogue", "og"), ("ence$", "ense"), ("ll", "l"), ("ae", "e"),
+    )
+)  # fmt: skip
+
+
+def _spelled(words: Iterable[str]) -> frozenset[str]:
+    """*words* with those spelled in two ways as one."""
+
+    def one(word: str) -> str:
+        for pattern, other in _SPELLINGS if len(word) > 3 else ():
+            word = pattern.sub(other, word)
+        return word
+
+    return frozenset(map(one, words))
+
+
 def same_words(titles: Iterable[str], names: Iterable[str]) -> bool:
     """Whether one of *titles* is one of *names* but for a country or an article."""
     return not {_name_words(t) for t in titles}.isdisjoint(map(_name_words, names))
@@ -302,15 +337,26 @@ def same_words(titles: Iterable[str], names: Iterable[str]) -> bool:
 
 def names_another(title: str, names: Iterable[str], *, dated: bool, foreign: bool) -> bool:
     """Whether *title*, which a release tagged with a title's id goes by, is another's than the one
-    known by *names*: a sequel, a pack, or a title that only has a word in common with it. One that
-    has nothing in common may be its name in another language. *dated* says the release has the
-    title's year, and *foreign* that it is in another language."""
-    theirs, ours = _name_words(title), [_name_words(n) for n in names]
+    known by *names*: a sequel, a pack, or a title that only has a word in common with it. Not one
+    spelled otherwise, or cut short, nor one that has nothing in common, which may be its name in
+    another language; and with the title's year, which *dated* says the release has, not one with
+    more words or a number after the name. *foreign* says that it is in another language."""
+    theirs, ours = _spelled(_name_words(title)), [_spelled(_name_words(n)) for n in names]
     known = frozenset().union(*ours)
-    if any(w.isdigit() or w in _PACKS for w in theirs - known):
+    if theirs & _PACKS - known:
         return True
+
+    def numbers(words: frozenset[str]) -> set[str]:
+        return {w for w in words if w.isdigit()}
+
+    if theirs - known <= numbers(theirs) and dated:
+        return False
+    if numbers(theirs) not in map(numbers, ours) and not dated:
+        return True
+    if any(theirs <= o for o in ours):
+        return False
     # All of the name with more words after it is mostly the same title, posted in full.
-    longer = any(o and (o <= theirs or theirs <= o) for o in ours)
+    longer = any(o and o <= theirs for o in ours)
     kin = longer or any(len(w) > 2 and w not in _SMALL for w in theirs & known)
     return kin and not (dated and (longer or foreign))
 
