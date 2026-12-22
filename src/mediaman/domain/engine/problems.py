@@ -8,7 +8,7 @@ own for the ``code`` shows.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, time, timedelta
 from typing import Literal
 
@@ -96,7 +96,7 @@ _NEEDS_SOMEONE = frozenset(
     }
 )
 _RANK = {"stop": 0, "setup": 1, "warn": 2, "wait": 3}
-#: While something is still to be set up: NZBGet first, then folders, then the indexer.
+#: Among what is still to be set up: NZBGet first, then folders, then the indexer.
 _SETUP_STEPS = {"engine": -1, "nzbget": 0, "library": 1, "folder": 1}
 _EXPIRY_WARNS_DAYS = 30
 _KIND_WORDS = {"movie": "films", "tv": "TV", "anime": "anime"}
@@ -254,6 +254,7 @@ def state(facts: Facts, problems: Iterable[Problem]) -> State:
 
 
 def _ordered(problems: list[Problem]) -> list[Problem]:
+    """The worst level first; the order of setting up sorts within a level."""
     setting_up = any(p.level == "setup" for p in problems)
 
     def place(problem: Problem) -> tuple[bool, int, int, bool]:
@@ -261,7 +262,7 @@ def _ordered(problems: list[Problem]) -> list[Problem]:
         if setting_up:
             step = 2 if problem.code == "no_indexer" else _SETUP_STEPS.get(problem.about, 3)
         expiry = problem.code in ("indexer_expiring", "indexer_expired")
-        return (problem.level == "wait", step, _RANK[problem.level], expiry)
+        return (problem.level == "wait", _RANK[problem.level], step, expiry)
 
     return sorted(problems, key=place)
 
@@ -298,7 +299,11 @@ def _nzbget(client: NzbgetFacts) -> list[Problem]:
             code, "stop", text, what=what, worked=client.worked, since=client.answered_at
         )
 
-    match client.answer:
+    answer = client.answer
+    # A name that has worked and is not found now is something stopped, not a slip in it.
+    if answer == "name" and client.worked:
+        answer = "silent"
+    match answer:
         case "password_unreadable":
             return [
                 stop(
@@ -362,7 +367,14 @@ def _trouble(indexer: IndexerFacts) -> str | None:
 
 
 def _indexers(indexers: Iterable[IndexerFacts], now: datetime) -> list[Problem]:
-    in_use = [(i, _trouble(i)) for i in indexers if i.in_use]
+    asked = [
+        replace(i, failure="silent", why="its site is not answering")
+        if i.failure == "name" and i.worked
+        else i
+        for i in indexers
+        if i.in_use
+    ]
+    in_use = [(i, _trouble(i)) for i in asked]
     # A trouble stops downloading only when no other indexer works.
     none_works = all(trouble for _, trouble in in_use)
     midnight = datetime.combine(now.astimezone(UTC).date() + timedelta(days=1), time(), UTC)

@@ -62,7 +62,7 @@ CASES = [
     ),
     (_nzbget("silent"), "nzbget_down", "stop", None),
     (_nzbget("silent", worked=False), "nzbget_never", "stop", None),
-    (_nzbget("name"), "nzbget_address", "stop", "name"),
+    (_nzbget("name", worked=False), "nzbget_address", "stop", "name"),
     (_nzbget("refused"), "nzbget_address", "stop", "refused"),
     (_nzbget("login"), "nzbget_login", "stop", "wrong"),
     (_nzbget("add_only"), "nzbget_login", "stop", "add_only"),
@@ -73,7 +73,7 @@ CASES = [
     (replace(FINE, second_client=True), "nzbget_second", "wait", None),
     (_indexer(failure="key"), "indexer_key", "stop", None),
     (_indexer(key_unreadable=True), "indexer_key_unreadable", "stop", None),
-    (_indexer(failure="name"), "indexer_address", "stop", "name"),
+    (_indexer(failure="name", worked=False), "indexer_address", "stop", "name"),
     (_indexer(failure="refused"), "indexer_address", "stop", "refused"),
     (_indexer(failure="path"), "indexer_address", "stop", "path"),
     (_indexer(failure="silent", worked=False), "indexer_never", "stop", None),
@@ -237,3 +237,26 @@ def test_kinds_with_the_same_trouble_are_one_problem():
     )
     [problem] = judge(facts)
     assert problem.kinds == ("movie", "tv")
+
+
+def test_a_name_no_longer_found_is_not_blamed_on_an_address_that_has_worked():
+    assert [(p.code, p.what) for p in judge(_nzbget("name"))] == [("nzbget_down", None)]
+    [problem] = judge(_indexer(failure="name", why="its address can’t be found"))
+    assert (problem.code, problem.what) == ("indexer_down", None)
+    assert "address" not in problem.text
+
+
+def test_the_worst_level_leads_and_decides_while_something_is_still_to_be_set_up():
+    facts = replace(
+        FINE,
+        gaps=("tmdb",),
+        indexers=(replace(INDEXER, failure="key"),),
+        may_not_delete=(("movie", "/media/films"),),
+    )
+    found = judge(facts)
+    assert [(p.code, p.level) for p in found] == [
+        ("indexer_key", "stop"),
+        ("no_tmdb", "setup"),
+        ("may_not_delete", "warn"),
+    ]
+    assert state(facts, found) == "stop"
