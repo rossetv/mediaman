@@ -20,7 +20,6 @@ import os
 import sqlite3
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -39,7 +38,7 @@ from mediaman.domain.library.scanner.repository._protection import (
 )
 from mediaman.platform.db import is_scan_running
 from mediaman.shared.audit import log_audit
-from mediaman.shared.deleted_media import DeletedMedia, record_deleted_media, redownload_tokens
+from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.shared.library_selected import LIBRARY_SELECTED
 
 logger = logging.getLogger(__name__)
@@ -100,7 +99,6 @@ __all__ = [
     "schedule_eviction",
     "take_pruned_keeps",
     "tracked_paths",
-    "was_requested_since",
 ]
 
 
@@ -847,94 +845,6 @@ def fetch_pending_unmonitors(conn: sqlite3.Connection) -> list[DeletionRow]:
     # rationale: the interpolated expressions are fixed strings
     rows = conn.execute(f"SELECT {_MARK_COLUMNS} {_MARKS} ORDER BY p.audit_id").fetchall()  # nosec B608
     return [_row_to_deletion_row(row) for row in rows]
-
-
-def was_requested_since(conn: sqlite3.Connection, row: DeletionRow) -> bool:
-    """Return True if the title was downloaded again after *row*'s deletion was booked, or may have been.
-
-    *row* is as fetch_pending_unmonitors returns it. A download is audited
-    under its TMDB/TVDB id, or under its bare title, which another movie or
-    show may share: only the service its audit names, or the notification
-    recorded with it, tells them apart.
-    """
-    tokens = redownload_tokens(
-        DeletedMedia(
-            row.id,
-            row.media_type or "",
-            row.tmdb_id,
-            row.tvdb_id,
-            row.season_number,
-            row.title or "",
-        )
-    )
-    keys = [row.title, *tokens]
-    # rationale: only "?" placeholders are interpolated; every value is bound
-    requests = conn.execute(  # nosec B608
-        "SELECT media_item_id, detail, created_at FROM audit_log "
-        "WHERE id > ? AND action IN ('downloaded', 're_downloaded') "
-        f"AND media_item_id IN ({','.join('?' * len(keys))}) ORDER BY created_at, id",
-        (row.id, *keys),
-    ).fetchall()
-    if any(request["media_item_id"] in tokens for request in requests):
-        return True
-    notifications = conn.execute(
-        "SELECT service, email, tmdb_id, tvdb_id, season_number, created_at "
-        "FROM download_notifications "
-        "WHERE title = ? AND created_at >= (SELECT created_at FROM audit_log WHERE id = ?) "
-        "ORDER BY created_at, id",
-        (row.title, row.id),
-    ).fetchall()
-    if any(_may_ask_for(found, row) for found in notifications):
-        return True
-    other = "Sonarr" if row.media_type == "movie" else "Radarr"
-    for request in requests:
-        own = next((found for found in notifications if _recorded_with(request, found)), None)
-        if own is not None:
-            notifications.remove(own)
-        elif _added_to(request) != other:
-            return True
-    return False
-
-
-# Both are written in one transaction, which may wait for the write lock in between.
-_RECORDED_WITHIN = timedelta(seconds=30)
-
-
-def _added_to(request: sqlite3.Row) -> str | None:
-    """Return the service an audited download says it was added to, or None when it names none."""
-    for service in ("Radarr", "Sonarr"):
-        if (request["detail"] or "").startswith(f"Added '{request['media_item_id']}' to {service}"):
-            return service
-    return None
-
-
-def _recorded_with(request: sqlite3.Row, notification: sqlite3.Row) -> bool:
-    """Return True if *notification* is the one the audited download *request* recorded."""
-    service = _added_to(request)
-    if service is None:
-        same = (request["detail"] or "").endswith(f" by {notification['email']}")
-    else:
-        same = service.lower() == notification["service"]
-    gap = datetime.fromisoformat(request["created_at"]) - datetime.fromisoformat(
-        notification["created_at"]
-    )
-    return same and abs(gap) <= _RECORDED_WITHIN
-
-
-def _may_ask_for(notification: sqlite3.Row, row: DeletionRow) -> bool:
-    """Return False when the notification names another item than *row*'s: a service, id or season."""
-    if row.media_type == "movie":
-        service, column, own_id = "radarr", "tmdb_id", row.tmdb_id
-        season = None
-    else:
-        service, column, own_id = "sonarr", "tvdb_id", row.tvdb_id
-        season = notification["season_number"]
-    asked_id = notification[column]
-    return (
-        notification["service"] == service
-        and (asked_id is None or own_id is None or asked_id == own_id)
-        and (season is None or row.season_number is None or season == row.season_number)
-    )
 
 
 def book_removed_files(
