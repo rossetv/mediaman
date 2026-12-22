@@ -17,9 +17,8 @@
     if (item.state === 'ready') return item.line || 'Ready to watch';
     if (shared.importing(item.state, item.percent)) return item.line || 'Importing';
     // One mediaman stopped replacing says so alone: the reason is in the grid's menu.
-    if (item.state === 'needs_attention' && !item.fixing && item.line) return item.line;
-    if (item.state === 'needs_attention') return (item.fixing || item.line || label.needs_attention) + (item.attention ? ' · ' + item.attention : '');
-    if (item.state === 'finding_copy') return label.finding_copy;
+    if (item.state === 'needs_attention' && item.line) return item.line;
+    if (item.state === 'needs_attention') return label.needs_attention + (item.attention ? ' · ' + item.attention : '');
     // One paused in NZBGet says so on its line.
     if (item.state === 'queued') return item.line || label.queued;
     if (item.state === 'stuck') return label.stuck + (item.line ? ' · ' + item.line : '');

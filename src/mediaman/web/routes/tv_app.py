@@ -261,7 +261,6 @@ _COMING = (
     "needs_attention",
     "searching",
     "stuck",
-    "finding_copy",
     "wanted",
 )
 

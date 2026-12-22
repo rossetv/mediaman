@@ -120,8 +120,8 @@
     if (state === 'ready') return ['ready', item.line || 'Ready to watch', ''];
     if (state === 'needs_attention' && searchingSoon(item)) return ['attention', 'Searching again soon', admin ? item.attention || '' : '', '', true];
     if (state === 'needs_attention') {
-      if (admin) return ['attention', item.attention || LABEL.needs_attention, item.fixing || item.attention_hint || item.stopped || ''];
-      return ['attention', item.fixing || ADMIN_FIX, ''];
+      if (admin) return ['attention', item.attention || LABEL.needs_attention, item.attention_hint || item.stopped || ''];
+      return ['attention', ADMIN_FIX, ''];
     }
     var space = spaceOf(item);
     if (space) return ['importing', space[0], admin ? item.attention_hint || '' : space[1], '', true];
@@ -132,7 +132,6 @@
     }
     if (state === 'queued') return ['waiting', ['Waiting its turn', sizeOf(item) && String(item.size_total)].filter(Boolean).join(' · '), ''];
     if (state === 'paused') return ['waiting', item.state_label || 'Paused', ''];
-    if (state === 'finding_copy') return ['waiting', LABEL.finding_copy, '', '', true];
     if (state === 'searching' || state === 'stuck') {
       var hint = String(item.search_hint || item.line || '').split(' · ')[0];
       return ['waiting', LABEL.searching + (hint ? ' · ' + hint.charAt(0).toLowerCase() + hint.slice(1) : ''), '', '', true];
@@ -362,7 +361,7 @@
         return {
           key: i.key, title: i.title, state: i.state, progress: i.percent, minutes_left: i.minutes_left,
           poster_url: i.poster_url, small_poster_url: i.small_poster_url, title_ref: i.ref, mine: i.mine, line: i.line,
-          kind: i.kind, space: i.space, fixing: i.fixing, attention: i.attention, attention_hint: i.attention_hint, href: i.href, playable: i.playable
+          kind: i.kind, space: i.space, attention: i.attention, attention_hint: i.attention_hint, href: i.href, playable: i.playable
         };
       })
     };

@@ -40,7 +40,6 @@ State = Literal[
     "downloading",
     "almost_ready",
     "needs_attention",
-    "finding_copy",
     "queued",
     "searching",
     "stuck",
@@ -53,7 +52,6 @@ _RANK: dict[State, int] = {
     "downloading": 0,
     "almost_ready": 0,
     "needs_attention": 1,
-    "finding_copy": 1,
     "queued": 1,
     "searching": 2,
     "stuck": 2,
@@ -92,10 +90,6 @@ class StripItem:
     attention_hint: str = ""
     #: Of one that waits for room on its disk, or has room made for it: which; else "".
     space: str = ""
-    #: Of one that needs attention: whether mediaman will look for another copy unasked.
-    retrying: bool = False
-    #: Of one that needs attention: what mediaman is doing about it, in a few words.
-    fixing: str = ""
     #: Of one that is done: when, in epoch seconds, and how many bytes its file holds; None
     #: when not known.
     finished_at: float | None = None
@@ -158,8 +152,6 @@ def _state_of(item: Mapping[str, object]) -> State:
         return "almost_ready"
     if state == "needs_attention":
         return "needs_attention"
-    if state == "finding_copy":
-        return "finding_copy"
     # One paused waits as one queued does, and its line says why.
     if state in ("queued", "paused"):
         return "queued"
@@ -201,8 +193,6 @@ def _current(item: Mapping[str, object]) -> StripItem:
         tmdb_id=tmdb_id,
         attention=_text(item.get("attention")),
         attention_hint=_text(item.get("attention_hint")),
-        retrying=item.get("retrying") is True and state == "needs_attention",
-        fixing=_text(item.get("fixing")) if state == "needs_attention" else "",
         seasons=_seasons_of(item),
         bytes_total=_bytes_of(item.get("size_total")) if state == "downloading" else None,
     )
@@ -334,8 +324,6 @@ def _shown(item: StripItem, *, admin: bool) -> dict[str, Any]:
         "attention": item.attention if told else "",
         "attention_hint": item.attention_hint if told else "",
         "space": item.space,
-        "retrying": item.retrying,
-        "fixing": item.fixing,
         "finished_at": item.finished_at,
         "size_bytes": item.size_bytes,
         "seasons": list(item.seasons),

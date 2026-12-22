@@ -180,7 +180,6 @@
     lose: function () { lose(); },
     label: {
       needs_attention: 'Needs attention',
-      finding_copy: 'Finding another copy',
       searching: 'Looking for a copy',
       stuck: 'Looking for a copy',
       queued: 'Queued'
