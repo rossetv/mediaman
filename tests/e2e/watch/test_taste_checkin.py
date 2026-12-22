@@ -1009,6 +1009,10 @@ def test_the_page_behind_does_not_scroll_under_it_and_is_where_it_was_once_close
         # The focus lands on something in view, which the page is not scrolled to reach.
         assert _on_screen(page, ":focus")
         assert page.evaluate("() => window.scrollY") == 0
+        # And the page is the person's to scroll again.
+        assert page.evaluate("() => getComputedStyle(document.documentElement).overflowY") != (
+            "hidden"
+        )
     finally:
         capture.close(page)
 

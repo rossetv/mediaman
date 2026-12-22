@@ -812,6 +812,7 @@
     wire(dlg);
     document.body.appendChild(dlg);
     dlg.showModal();
+    document.documentElement.classList.add('has-ck');
     if (MM.inertPage) MM.inertPage.hold(dlg);
     show(deck === 'portrait' && !data.updating ? startAt(opts.at) : 0);
     var mine = dlg;
@@ -952,6 +953,8 @@
     setTimeout(function () {
       if (n.open) n.close();
       n.remove();
+      // Not where another has opened while this one faded.
+      if (!dlg) document.documentElement.classList.remove('has-ck');
       if (MM.inertPage) MM.inertPage.release(n);
       // Answers can put the picks being made, or where they stand, in the invitation's place.
       var rec = '[data-discover-row="recommended"]';

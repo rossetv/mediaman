@@ -12,7 +12,7 @@
 }
 .ck[open] { display: grid; place-items: center; }
 /* The page behind stands still: WebKit would scroll it on Space and Page Down. */
-html:has(.ck[open]) { overflow: hidden; }
+html.has-ck { overflow: hidden; }
 .ck::backdrop { background: transparent; }
 .ck.is-open { opacity: 1; }
 .ck__veil { position: absolute; inset: 0; background: var(--g-dim); -webkit-backdrop-filter: var(--g-dim-blur); backdrop-filter: var(--g-dim-blur); }
