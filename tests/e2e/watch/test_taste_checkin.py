@@ -989,17 +989,17 @@ def test_one_opened_by_hand_and_closed_does_not_come_by_itself_afterwards(
         capture.close(page)
 
 
-def _on_screen(page: Any, selector: str) -> bool:
+def _on_screen(page: Any, selector: str, *, beside: str = "body") -> bool:
     """Whether *selector* comes to lie wholly in the viewport, and uncovered at its middle, within
-    3 s: a smooth scroll takes as long as the machine needs, and a toast lasts 4 s, so one left
-    under it fails all the same."""
+    3 s, as a smooth scroll takes as long as the machine needs. *beside* must still be there when
+    it does: a toast that covered it and has since gone proves nothing."""
     try:
         page.wait_for_function(
-            """(s) => { const el = document.querySelector(s), r = el.getBoundingClientRect();
+            """([s, beside]) => { const el = document.querySelector(s), r = el.getBoundingClientRect();
             const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-            return r.top >= -1 && r.bottom <= innerHeight + 1 && r.left >= -1
-              && r.right <= innerWidth + 1 && !!at && el.contains(at); }""",
-            arg=selector,
+            return !!document.querySelector(beside) && r.top >= -1 && r.bottom <= innerHeight + 1
+              && r.left >= -1 && r.right <= innerWidth + 1 && !!at && el.contains(at); }""",
+            arg=[selector, beside],
             timeout=3000,
         )
     except PlaywrightTimeoutError:
@@ -1048,7 +1048,7 @@ def test_not_now_on_the_check_in_that_opened_by_itself_leaves_the_invitation_wai
         expect(page.locator(".rec-ci")).to_be_visible()
         # The keyboard is left where it waits, not at the top of the page.
         expect(page.locator(".rec-ci__start")).to_be_focused()
-        assert _on_screen(page, ".rec-ci__start")
+        assert _on_screen(page, ".rec-ci__start", beside=".ui-toast:not(.is-leaving)")
         assert _invite(watch_state) == (_invite(watch_state)[0], None)
         assert _invite(watch_state)[0] is not None
 
