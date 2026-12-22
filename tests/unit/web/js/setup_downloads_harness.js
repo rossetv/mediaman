@@ -14,9 +14,9 @@ const LIBRARIES = [{ kind: 'tv', category: 'mm-tv', dest_dir: '/media/telly/.med
 const downloading = (problems, more) => ({ problems, nzbget: nzbget(), indexers: [], libraries: LIBRARIES, ...more });
 
 async function open(name, data, answers = {}, stubs = {}) {
-  const state = { admin: true, mode: 'on', plex: { state: 'none' }, tmdb: false, first: FIRST };
+  const state = { admin: true, mode: 'on', plex: { state: 'none' }, tmdb: false, library: { state: 'ask', open: true }, progress: { missing: [] }, first: FIRST };
   const world = { data };
-  const page = load(['setup/ui.js', 'setup/nzbget.js', 'setup/indexer.js', 'setup/title.js'], {
+  const page = load(['setup/state.js', 'setup/ui.js', 'setup/nzbget.js', 'setup/indexer.js', 'setup/title.js'], {
     'GET /api/setup/state': () => state,
     'GET /api/engine/downloading': () => world.data,
     'GET /api/setup/import': { job: null },
@@ -181,9 +181,41 @@ async function removal() {
   return { kept, deleted: t.sent('DELETE'), left: t.all('.fs-line').length, toasts: t.toasts };
 }
 
+// What the part's row says while its check is out, and once it has ended badly.
+async function checking() {
+  let end;
+  const later = () => new Promise((resolve, reject) => { end = { resolve, reject }; });
+  const said = (t, name) => {
+    const p = t.MM.setup.partsOf(t.state, t.ctx.downloading, null, { busy: t.ctx.busy })[name];
+    return [p.state, p.line];
+  };
+
+  const n = await open('nzbget', downloading([NEWS]), { 'POST /api/engine/downloading/check': later });
+  await n.press('[data-go="checking"]');
+  const nzb = [said(n, 'nzbget')];
+  end.reject({ error: 'network_error' });
+  await n.settle();
+  await n.run();
+  nzb.push(said(n, 'nzbget'));
+
+  const i = await open('indexer', downloading([]), {}, { indexer: later });
+  i.field('address').value = 'https://indexer.example';
+  i.field('key').value = 'wrong';
+  await i.submit();
+  const search = [said(i, 'indexer')];
+  end.resolve({ data: downloading([]), id: null, field: 'key', text: 'It refuses your key.', checked: true });
+  await i.settle();
+  search.push(said(i, 'indexer'));
+  await i.submit();
+  end.reject({ error: 'network_error' });
+  await i.settle();
+  search.push(said(i, 'indexer'));
+  return { nzb, search };
+}
+
 (async () => {
   const out = {};
-  for (const run of [fourChecks, setItUp, refusedLogin, saveThatFails, otherNames, pasted, refusedKey, removal]) {
+  for (const run of [fourChecks, setItUp, refusedLogin, saveThatFails, otherNames, pasted, refusedKey, removal, checking]) {
     out[run.name] = await run();
   }
   process.stdout.write(JSON.stringify(out));

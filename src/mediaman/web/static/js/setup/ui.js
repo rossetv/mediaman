@@ -31,6 +31,8 @@
  *                   emit(); the heading follows it
  *     reload()      → a Promise: reads all of it again, then watchers hear of it
  *     emit()        tells the watchers that ctx changed
+ *     checking(name, work) → work; the part's row says it is being checked until the Promise
+ *                   ends, however it ends. busy holds what is
  *     done(name, note), finish(to)   what the page does when a part is connected, or is left for
  *                   the address `to` (the app by default)
  *
@@ -251,7 +253,7 @@
   setup.context = function (place) {
     var watchers = [], asked = 0, timer = 0;
     var ctx = {
-      place: place, state: null, downloading: null, job: null, libraries: null, tmdb: null, first: null,
+      place: place, state: null, downloading: null, job: null, libraries: null, tmdb: null, first: null, busy: {},
       done: function () {},
       finish: function () {},
       on: function (fn) {
@@ -259,6 +261,16 @@
         return function () { var i = watchers.indexOf(fn); if (i > -1) watchers.splice(i, 1); };
       },
       emit: function () { watchers.slice().forEach(function (fn) { fn(ctx); }); },
+      checking: function (name, work) {
+        function count(by) {
+          ctx.busy[name] = (ctx.busy[name] || 0) + by;
+          ctx.emit();
+        }
+        function ended() { count(-1); }
+        count(1);
+        work.then(ended, ended);
+        return work;
+      },
       reload: function () {
         var turn = ++asked;
         return MM.api.get('/api/setup/state').then(function (state) {

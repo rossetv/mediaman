@@ -109,7 +109,7 @@
     if (!data.nzbget && !typed.password) { ui.refuse(form, 'password', 'Enter the password.'); return; }
     var held = form.contains(document.activeElement), live = body.live(), undo = ui.busy(btn, 'Connecting…');
     say(form, '');
-    MM.settings.downloadingConnect.nzbget(typed, data).then(function (result) {
+    ctx.checking('nzbget', MM.settings.downloadingConnect.nzbget(typed, data).then(function (result) {
       if (result.id !== null) {
         secret.value = '';
         ctx.downloading = result.data;
@@ -127,7 +127,7 @@
       if (!live()) return;
       undo();
       if (!err || err.error !== 'reauth_cancelled') say(form, MM.api.messageOf(err, NO_ANSWER));
-    });
+    }));
   }
 
   /* One line at a time, as each is told; all at once where motion is not wanted. */
@@ -137,7 +137,11 @@
         CHECKS.map(function (c, i) { return line(i ? 'wait' : 'now', c[1]); }).join('') + '</ul>',
       wire: function (form) {
         var ctx = body.ctx, live = body.live(), rows = form.querySelectorAll('li');
-        var work = d.work || MM.api.post(API + '/check', { what: 'nzbget' });
+        /* A check answers with the whole read, so nothing is asked a second time, and the row has it
+           as soon as it stops saying it is checking. */
+        var work = d.work || ctx.checking('nzbget', MM.api.post(API + '/check', { what: 'nzbget' }).then(function (answer) {
+          if (answer && answer.problems) ctx.downloading = answer;
+        }));
 
         function set(i, state) {
           rows[i].className = 'is-' + state;
@@ -176,9 +180,7 @@
           body.after(STEP_MS, function () { body.done('NZBGet is connected'); });
         }
 
-        /* A check answers with the whole read, so nothing is asked a second time. */
-        work.then(function (answer) {
-          if (answer && answer.problems) ctx.downloading = answer;
+        work.then(function () {
           if (live()) told(d.note || '');
         }, function (err) {
           if (live()) told(MM.api.messageOf(err, NO_ANSWER));

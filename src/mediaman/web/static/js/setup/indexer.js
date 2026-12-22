@@ -108,7 +108,7 @@
     if (!row && !typed.key && !/[?&]apikey=/i.test(typed.address)) { ui.refuse(el, 'key', 'Enter your API key.'); return; }
     var held = el.contains(document.activeElement), live = body.live(), undo = ui.busy(btn, 'Trying a search…');
     say(el, '');
-    MM.settings.downloadingConnect.indexer(typed, data).then(function (result) {
+    ctx.checking('indexer', MM.settings.downloadingConnect.indexer(typed, data).then(function (result) {
       var saved = result.id !== null;
       if (saved) {
         secret.value = '';
@@ -136,7 +136,7 @@
       if (!live()) return;
       undo();
       if (!err || err.error !== 'reauth_cancelled') say(el, MM.api.messageOf(err, NO_ANSWER));
-    });
+    }));
   }
 
   function done(body, d) {

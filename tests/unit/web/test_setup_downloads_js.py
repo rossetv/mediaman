@@ -102,3 +102,10 @@ def test_an_indexer_is_removed_only_on_a_yes():
     assert out["kept"] == 0
     assert out["deleted"] == [["/api/engine/indexers/3"]]
     assert (out["left"], out["toasts"]) == (1, ["Example removed"])
+
+
+def test_a_part_s_row_says_it_is_being_checked_until_the_check_ends_however_it_ends():
+    out = _out()["checking"]
+    assert out["nzb"] == [["now", "Checking NZBGet"], ["bad", "NZBGet has no news server yet"]]
+    idle = ["", "An indexer finds the files"]
+    assert out["search"] == [["now", "Trying a search"], idle, idle]

@@ -6,7 +6,7 @@
  *     → {plex, tmdb, library, nzbget, indexer: {title, line, state, ok}, missing: [name]}
  *     state: GET /api/setup/state (an admin's); downloading: GET /api/engine/downloading or null;
  *     job: GET /api/setup/import or null; more: {libraries, tmdb}, the answers of GET
- *     /api/setup/libraries and of the stored TMDB check, once they are in.
+ *     /api/setup/libraries and of the stored TMDB check, once they are in, and busy: ctx.busy.
  *     A part's state is '', 'now', 'bad' or 'ok'; ok says it counts as connected. missing holds what
  *     still stands between this install and a first download, in the order it is needed.
  *     nzbget and indexer are null with downloading switched off.
@@ -133,6 +133,9 @@
     return part('Somewhere to search', waits ? waits.text : names, 'ok', true);
   }
 
+  /* What the row says while its part is being checked. */
+  var CHECKING = { nzbget: 'Checking NZBGet', indexer: 'Trying a search' };
+
   setup.partsOf = function (s, downloading, job, more) {
     more = more || {};
     var off = s.mode === 'off';
@@ -143,6 +146,10 @@
       nzbget: off ? null : nzbget(s, downloading),
       indexer: off ? null : indexer(s, downloading),
     };
+    Object.keys(CHECKING).forEach(function (name) {
+      var was = parts[name];
+      if (was && more.busy && more.busy[name]) parts[name] = part(was.title, CHECKING[name], 'now', was.ok);
+    });
     parts.missing = ['plex', 'tmdb', 'nzbget', 'indexer'].filter(function (name) {
       /* On trial nothing is downloaded, so no downloader is wanted. */
       if (name === 'nzbget' && s.mode === 'shadow') return false;

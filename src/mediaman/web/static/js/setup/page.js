@@ -117,7 +117,7 @@
     var state = ctx.state;
     if (!state.admin) { window.location.assign('/login?next=%2Fsetup'); return; }
     if (state.finished) { window.location.replace('/'); return; }
-    parts = setup.partsOf(state, ctx.downloading, ctx.job, { libraries: ctx.libraries, tmdb: ctx.tmdb });
+    parts = setup.partsOf(state, ctx.downloading, ctx.job, { libraries: ctx.libraries, tmdb: ctx.tmdb, busy: ctx.busy });
     Object.keys(rows).forEach(function (name) {
       var p = parts[name];
       if (p) rows[name].set({ title: p.title, line: p.line, state: p.state, bad: p.state === 'bad' });
