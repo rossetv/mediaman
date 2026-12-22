@@ -33,6 +33,8 @@ def _held(browser: Any, app: WatchApp, width: int, url: str) -> tuple[Any, list[
     page.route(url, lambda route: held.append(route))
     with page.expect_request(url):
         page.goto(f"{app.url}/", wait_until="domcontentloaded")
+    # A line's height is its face's: nothing is measured before the faces are in.
+    page.evaluate("document.fonts.ready.then(() => true)")
     return page, held
 
 

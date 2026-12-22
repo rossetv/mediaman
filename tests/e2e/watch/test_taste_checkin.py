@@ -1010,9 +1010,8 @@ def test_the_page_behind_does_not_scroll_under_it_and_is_where_it_was_once_close
         assert _on_screen(page, ":focus")
         assert page.evaluate("() => window.scrollY") == 0
         # And the page is the person's to scroll again.
-        assert page.evaluate("() => getComputedStyle(document.documentElement).overflowY") != (
-            "hidden"
-        )
+        page.mouse.wheel(0, 300)
+        page.wait_for_function("() => window.scrollY > 0", timeout=5000)
     finally:
         capture.close(page)
 
@@ -1052,6 +1051,68 @@ def test_escape_on_the_check_in_that_opened_by_itself_leaves_the_page_and_focus_
         assert page.evaluate("() => window.scrollY") == 0
     finally:
         capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_closing_gives_the_focus_back_to_a_button_partly_on_screen_without_scrolling(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    _unknown_without_picks(watch_state)
+    page = context(browser, watch_state, "1440").new_page()
+    _knowing(page)
+    try:
+        _watch(page, watch_state)
+        start = page.locator(".rec-ci__start")
+        expect(start).to_be_visible(timeout=8000)
+        # Scrolled so that the button's last 6 px lie past the bottom edge.
+        page.evaluate(
+            "() => scrollBy({ behavior: 'instant', top: document.querySelector('.rec-ci__start')"
+            ".getBoundingClientRect().bottom - innerHeight - 6 })"
+        )
+        at = page.evaluate("() => window.scrollY")
+        box = start.bounding_box()
+        assert box is not None
+        page.mouse.click(box["x"] + box["width"] / 2, box["y"] + 5)
+        dialog = page.locator(_DIALOG)
+        expect(dialog).to_have_attribute("open", "", timeout=8000)
+        page.keyboard.press("Escape")
+        expect(dialog).to_have_count(0)
+
+        expect(start).to_be_focused()
+        assert page.evaluate("() => window.scrollY") == at
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_where_the_scrollbar_takes_room_that_room_is_kept_while_it_is_open(
+    playwright: Any, watch_state: WatchApp
+) -> None:
+    _unknown_without_picks(watch_state)
+    # A scrollbar that takes room, as on Windows: not hidden, and styled, so no overlay is drawn.
+    browser = playwright.chromium.launch(ignore_default_args=["--hide-scrollbars"])
+    try:
+        page = context(browser, watch_state, "1440").new_page()
+        _knowing(page)
+        page.add_init_script(
+            "addEventListener('DOMContentLoaded', () => { const s = new CSSStyleSheet();"
+            " s.replaceSync('::-webkit-scrollbar { width: 15px }');"
+            " document.adoptedStyleSheets = [...document.adoptedStyleSheets, s]; })"
+        )
+        _watch(page, watch_state)
+        assert page.evaluate("() => innerWidth - document.documentElement.clientWidth") == 15
+        # Read, not measured: beside a styled scrollbar Chromium does not always draw the gutter.
+        gutter = "() => getComputedStyle(document.documentElement).scrollbarGutter"
+
+        page.locator(".rec-ci__start").click()
+        dialog = page.locator(_DIALOG)
+        expect(dialog).to_have_attribute("open", "", timeout=8000)
+        assert page.evaluate(gutter) == "stable"
+        page.keyboard.press("Escape")
+        expect(dialog).to_have_count(0)
+        assert page.evaluate(gutter) == "auto"
+    finally:
+        browser.close()
 
 
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)

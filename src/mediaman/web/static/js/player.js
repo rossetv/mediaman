@@ -3931,10 +3931,10 @@
     } else if (e.key === 'k' || e.key === 'K') {
       e.preventDefault();
       if (!e.repeat) playKey();
-    } else if (e.key === 'c' || e.key === 'C') {
+    } else if ((e.key === 'c' || e.key === 'C') && !e.repeat) {
       if (chooser && chooser.isOpen()) {
         e.preventDefault();
-        if (!e.repeat) chooser.close(true);
+        chooser.close(true);
         return;
       }
       var tracksBtn = chooser && [els.tracks, els.tracksTop].map(function (wrap) {

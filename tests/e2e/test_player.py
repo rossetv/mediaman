@@ -184,6 +184,14 @@ def test_c_opens_audio_and_subtitles_and_pressed_again_closes_it(browser, mediam
 
         # The keyboard goes back to the button the chooser hangs from.
         assert page.evaluate("() => document.activeElement.hasAttribute('data-av-btn')")
+
+        # Held down on an open one, its repeats do not open again what it has just shut.
+        page.keyboard.press("c")
+        page.wait_for_selector(".player-av:not(.is-leaving)")
+        page.keyboard.down("c")
+        page.keyboard.down("c")
+        page.keyboard.up("c")
+        page.wait_for_selector(".player-av", state="detached", timeout=5000)
     finally:
         context.close()
 
