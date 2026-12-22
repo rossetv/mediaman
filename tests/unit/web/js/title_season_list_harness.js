@@ -400,6 +400,7 @@ const scenarios = {
   /* What an admin can do to a season, and what Look now comes to. */
   async tools() {
     const t = setUp('ttl_mixed', { admin: true, facts: FACTS });
+    t.season(3).part = null;
     await t.open(3, answer([held(1)], [miss(2)]));
     const buttons = () => t.row(3).querySelector('.st__acts').children.map((b) => b.textContent);
     const offered = buttons();

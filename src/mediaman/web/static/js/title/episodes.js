@@ -444,6 +444,8 @@
     function undo() {
       if (fetching[key] === press) delete fetching[key];
       kit().redraw();
+      // The toast takes its Undo with it: the focus goes back to the switch, not to the title's top.
+      if (mine === loaded) kit().focus(s.number, episode === null ? '.st__f .tog' : '[data-episode="' + episode + '"] .tog');
     }
     function done(answer) {
       if (mine !== loaded || answer === null) return;
@@ -451,8 +453,6 @@
       at(s.number).sig = null;
       page().refresh();
       kit().redraw();
-      // The toast takes its Undo with it: the focus goes back to the switch, not to the title's top.
-      if (mine === loaded) kit().focus(s.number, episode === null ? '.st__f .tog' : '[data-episode="' + episode + '"] .tog');
     }
     function refused(err) {
       if (mine !== loaded) return;
