@@ -12,6 +12,7 @@ from __future__ import annotations
 import functools
 import json
 import logging
+import posixpath
 import re
 import sqlite3
 from collections.abc import Callable, Collection
@@ -40,6 +41,7 @@ from mediaman.domain.engine.importing.run import folder_owners, is_not_placed
 from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.live import reads
 from mediaman.domain.engine.metadata.tmdb import TmdbError, TmdbNotFoundError
+from mediaman.platform.db import write_transaction
 
 if TYPE_CHECKING:
     from mediaman.domain.engine.clients.base import DownloadClient
@@ -500,6 +502,47 @@ def _folder_name(key: TitleKey, name: str, year: int | None) -> str:
     return f"{base} ({year})" if key.kind == "movie" and year else base
 
 
+def _free_folder(
+    conn: sqlite3.Connection,
+    key: TitleKey,
+    root_folder_id: int,
+    name: str,
+    year: int | None,
+    tvdb_id: int | None,
+) -> str:
+    """The new title's folder below its root: its name, with its year and then its TMDB id where
+    another title, tracked or only in the library, has that folder already."""
+    root = conn.execute(
+        "SELECT path FROM engine_root_folders WHERE id = ?", (root_folder_id,)
+    ).fetchone()["path"]
+    taken = [
+        posixpath.join(r["root"], r["rel"])
+        for table in _TABLE.values()
+        for r in conn.execute(
+            f"SELECT r.path AS root, t.path AS rel FROM {table} t"
+            " JOIN engine_root_folders r ON r.id = t.root_folder_id WHERE t.path IS NOT NULL"
+        )
+    ]
+    taken += [
+        r["file_path"]
+        for r in conn.execute("SELECT file_path, tmdb_id, tvdb_id, media_type FROM media_items")
+        if r["file_path"]
+        and not (
+            (r["media_type"] == "movie") == (key.kind == "movie")
+            and (r["tmdb_id"] == key.tmdb_id or (tvdb_id is not None and r["tvdb_id"] == tvdb_id))
+        )
+    ]
+    # A disk may not tell letter cases apart.
+    held = [posixpath.normpath(path).casefold() + "/" for path in taken]
+    plain = _folder_name(key, name, year)
+    choices = [plain, f"{plain} ({year})"] if key.kind == "tv" and year else [plain]
+    for choice in choices:
+        folder = posixpath.normpath(posixpath.join(root, choice)).casefold() + "/"
+        if not any(path.startswith(folder) for path in held):
+            return choice
+    return f"{plain} {{tmdb-{key.tmdb_id}}}"
+
+
 def _create(
     conn: sqlite3.Connection,
     key: TitleKey,
@@ -538,28 +581,34 @@ def _create(
     where = {
         "plex_library_id": library["plex_library_id"],
         "root_folder_id": library["root_folder_id"],
-        "path": _folder_name(key, info.title, info.year),
         "year": info.year,
         "imdb_id": info.imdb_id,
         "original_language": info.original_language,
     }
+    tvdb_id = None if key.kind == "movie" else info.tvdb_id  # type: ignore[union-attr]
     try:
-        if key.kind == "movie":
-            title_id = store.add_movie(
-                conn, tmdb_id=key.tmdb_id, title=info.title, now=stamp, **where
+        # One transaction, so two titles of one name added at once cannot take one folder.
+        with write_transaction(conn):
+            where["path"] = _free_folder(
+                conn, key, library["root_folder_id"], info.title, info.year, tvdb_id
             )
-        else:
-            title_id = store.add_series(
-                conn,
-                tmdb_id=key.tmdb_id,
-                title=info.title,
-                now=stamp,
-                series_type="anime" if anime else "standard",
-                # Nothing is wanted until the episodes are read and the seasons asked for chosen.
-                monitor_new="none",
-                tvdb_id=info.tvdb_id,  # type: ignore[union-attr]
-                **where,
-            )
+            if key.kind == "movie":
+                title_id = store.add_movie(
+                    conn, tmdb_id=key.tmdb_id, title=info.title, now=stamp, **where
+                )
+            else:
+                title_id = store.add_series(
+                    conn,
+                    tmdb_id=key.tmdb_id,
+                    title=info.title,
+                    now=stamp,
+                    series_type="anime" if anime else "standard",
+                    # Nothing is wanted until the episodes are read and the seasons asked for
+                    # chosen.
+                    monitor_new="none",
+                    tvdb_id=tvdb_id,
+                    **where,
+                )
     except sqlite3.IntegrityError:
         row = _find(conn, key)
         if row is None:
@@ -588,25 +637,35 @@ def forget_files(
     mode: EngineMode,
     key: TitleKey,
     season: int | None = None,
+    gone: Collection[str] | None = None,
     *,
     now: datetime,
     client: DownloadClient | None,
     mapper: PathMapper,
 ) -> tuple[MediaFile, ...]:
     """Evict the movie, or the season (the whole show when *season* is None): record it,
-    cancel its downloads not yet importing and forget its files, which come back for the caller
-    to delete. A file still in use, by an episode left wanted or by an import, is kept and not
-    returned."""
+    cancel its downloads not yet importing and forget its files, which come back, or only those
+    at the paths *gone*. A file still in use, by an episode left wanted or by an import, is kept
+    and not returned."""
     _require_on(mode)
     row = _tracked(conn, key)
     files = reads.files_by_id(conn, key, season)
+    unlink: list[int] | None = None
+    if gone is not None:
+        files = {i: f for i, f in files.items() if f.path in gone}
+        # The season's own link to a file that another season holds goes too: that one keeps it.
+        elsewhere = {} if season is None else reads.files_by_id(conn, key)
+        unlink = [
+            *files,
+            *(i for i, f in elsewhere.items() if any(e.season != season for e in f.episodes)),
+        ]
     stamp = now.isoformat()
     if key.kind == "movie":
-        grabs = wanted.mark_evicted(conn, "movie", row["id"], None, stamp)
+        grabs = wanted.mark_evicted(conn, "movie", row["id"], None, stamp, files=unlink)
     elif season is None:
-        grabs = wanted.evict_series(conn, row["id"], stamp)
+        grabs = wanted.evict_series(conn, row["id"], stamp, files=unlink)
     else:
-        grabs = wanted.mark_evicted(conn, "series", row["id"], season, stamp)
+        grabs = wanted.mark_evicted(conn, "series", row["id"], season, stamp, files=unlink)
     forgotten = []
     for file_id, file in files.items():
         try:

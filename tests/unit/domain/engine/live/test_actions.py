@@ -25,6 +25,7 @@ from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live import actions, reads
 from mediaman.domain.engine.metadata.tmdb import TmdbError, TmdbNotFoundError
 from mediaman.domain.engine.metadata.types import MovieInfo, SeriesInfo
+from tests.helpers.factories import insert_media_item
 
 STAMP = "2026-03-01T12:00:00+00:00"
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
@@ -243,6 +244,38 @@ def test_a_new_show_wants_every_season_but_specials_and_the_ones_added_later(
     sid = conn.execute("SELECT id FROM engine_series").fetchone()[0]
     assert store.get_series(conn, sid)["monitor_new"] == "all"
     assert sorted(u.season for u in press) == [1, 2]
+
+
+def test_a_new_show_never_gets_the_folder_of_another_of_its_name(conn, libraries, press):
+    tmdb = Tmdb()
+    tmdb.series_by_id = {
+        n: SeriesInfo(tmdb_id=n, title=title, tvdb_id=n + 90, year=2021)
+        for n, title in ((11, "Salt Road"), (12, "salt road"), (13, "Salt Road"), (14, "Reed"))
+    }
+    # A show Plex lists that the engine does not track.
+    insert_media_item(conn, id="reed", media_type="tv_season", file_path="/media/tv/Reed/Season 1")
+
+    folders = [
+        _add(conn, TitleKey("tv", n), press=press, tmdb=tmdb).title.folder
+        for n in tmdb.series_by_id
+    ]
+
+    assert folders == [
+        "/media/tv/Salt Road",
+        "/media/tv/salt road (2021)",
+        "/media/tv/Salt Road {tmdb-13}",
+        "/media/tv/Reed (2021)",
+    ]
+
+
+def test_a_new_show_that_plex_has_already_takes_the_folder_it_is_in(conn, libraries, press):
+    insert_media_item(
+        conn, id="s1", media_type="tv_season", file_path="/media/tv/Harbour Lights/S1"
+    )
+    conn.execute("UPDATE media_items SET tvdb_id = 99")
+    conn.commit()
+
+    assert _add(conn, SHOW, press=press).title.folder == "/media/tv/Harbour Lights"
 
 
 def test_a_new_show_added_for_some_seasons_wants_those_alone_and_none_added_later(
@@ -465,6 +498,21 @@ def test_forgetting_a_season_leaves_out_a_file_another_season_still_holds(conn, 
 
     assert [f.path.rsplit("/", 1)[1] for f in got] == ["s1e1.mkv"]
     assert [f.path.rsplit("/", 1)[1] for f in reads.files_of(conn, SHOW, 2)] == ["s1e2-s2e1.mkv"]
+
+
+def test_forgetting_only_the_files_that_went_keeps_one_that_came_since_on_record(conn, show, press):
+    eps = {
+        (e["season_number"], e["episode_number"]): e["id"] for e in store.list_episodes(conn, show)
+    }
+    store.add_episode_file(conn, eps[(1, 1)], "s1e1.mkv", STAMP)
+    store.add_episode_file(conn, eps[(1, 2)], "came.mkv", STAMP)
+    gone = {f.path for f in reads.files_of(conn, SHOW) if f.path.endswith("s1e1.mkv")}
+
+    got = actions.forget_files(conn, "on", SHOW, 1, gone, now=NOW, client=None, mapper=MAPPER)
+
+    assert {f.path for f in got} == gone
+    assert [f.path.rsplit("/", 1)[-1] for f in reads.files_of(conn, SHOW, 1)] == ["came.mkv"]
+    assert _seasons(conn, SHOW)[1] == (False, True)
 
 
 def test_forgetting_a_whole_show_evicts_every_season_and_the_ones_added_later(conn, show, press):
