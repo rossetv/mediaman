@@ -66,7 +66,12 @@
 
   function nameOf(x) { return x.title || 'Episode ' + x.episode_number; }
 
+  /* Another episode has its number, and the guide offers no other to go by. */
+  function held(x) { return !!x.taken_by && !offered(x); }
+
+  /* Why the number is in doubt, as markup. */
   function whyOf(x) {
+    if (held(x)) return '“' + F.esc(x.taken_by) + '” has the same number.';
     var reason = x.reason || '';
     for (var i = 0; i < WHY.length; i++) {
       if (WHY[i][0].test(reason)) return WHY[i][1];
@@ -246,7 +251,9 @@
   function aboutShow(show, bulk) {
     var eps = show.eps;
     var why = whyOf(eps[0]);
-    if (eps.some(function (x) { return whyOf(x) !== why; })) why = 'The numbers are in doubt for different reasons.';
+    if (eps.some(function (x) { return whyOf(x) !== why; })) {
+      why = eps.every(held) ? 'Other episodes have the same numbers.' : 'The numbers are in doubt for different reasons.';
+    }
     var by = eps.every(offered) && eps.every(function (x) {
       return x.source_season === x.season_number && x.source_episode - x.episode_number === eps[0].source_episode - eps[0].episode_number;
     }) ? eps[0].source_episode - eps[0].episode_number : 0;

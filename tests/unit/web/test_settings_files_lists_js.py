@@ -82,7 +82,8 @@ def test_a_reason_is_said_in_words_and_an_unknown_one_is_never_shown_raw() -> No
     got = _run("doubtsReasons")
     assert got["raw"] == []
     assert got["words"][2] == "mediaman isn’t sure of the number."
-    assert len(set(got["words"])) == 3
+    assert got["words"][3] == "“Slack <Tide>” has the same number."
+    assert len(set(got["words"])) == 4
 
 
 def test_a_long_list_builds_a_show_s_rows_a_page_at_a_time_and_only_once_opened() -> None:

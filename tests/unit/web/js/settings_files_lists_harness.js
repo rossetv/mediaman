@@ -269,7 +269,8 @@ const scenarios = {
       'the source listed an episode at this number that the stored numbering could not place',
       'a_reason_from_a_newer_server',
     ];
-    const p = await doubts(raw.map((reason, i) => episode(i + 1, 'Show ' + i, 1, 1, { reason })));
+    const p = await doubts(raw.map((reason, i) => episode(i + 1, 'Show ' + i, 1, 1, { reason }))
+      .concat([episode(4, 'Tidewater', 1, 4, { taken_by: 'Slack <Tide>' })]));
     const words = p.text('.stxl-show__t small');
     return { words, raw: raw.filter((r) => p.top().textContent.includes(r)) };
   },

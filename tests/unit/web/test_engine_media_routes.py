@@ -243,6 +243,7 @@ def flagged(conn):
         (first,),
     )
     conn.execute("UPDATE engine_episodes SET numbering_review = 1 WHERE id = ?", (second,))
+    store.add_episode(conn, series, 1, 2, title="Slack Tide")
     conn.commit()
     return first, second
 
@@ -255,3 +256,4 @@ def test_the_review_lists_flagged_episodes_with_their_series_and_reason(api, fla
     assert (rows[0]["season_number"], rows[0]["episode_number"]) == (1, 1)
     assert rows[0]["reason"] == "The source lists it as S02E01"
     assert rows[1]["reason"]
+    assert [r["taken_by"] for r in rows] == [None, "Slack Tide"]
