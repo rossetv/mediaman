@@ -67,6 +67,7 @@ function page(answer, card) {
   row.hidden = true;
   return {
     gets, stood,
+    card: (p, data) => ctx.MM.settings.downloadingWords.problem(p, data).lead[0],
     open: async (view) => { doc.dispatchEvent({ type: 'mm:you-shown', detail: { group: 'settings', view } }); await settle(); },
     entry: () => {
       const sub = doc.querySelector('.stx-link__sub');
@@ -86,6 +87,24 @@ const scenarios = {
       const p = page(() => data);
       await p.open('settings');
       out[name] = { entry: p.entry(), line: p.line(), tiles: p.stood };
+    }
+    return out;
+  },
+
+  // Where nothing can be downloaded, whatever the words: [the card's colour, whether the entry is
+  // drawn as stopped, the line's mark, the Indexers tile's colour].
+  async nothingDownloads() {
+    const dead = (code, level, kinds) => problem(code, level, 'folder', { at: 'file', kinds });
+    const cases = {
+      mixed: read('stop', [dead('folder_missing', 'stop', ['movie']), dead('folder_slow', 'warn', ['tv'])]),
+      slow: read('stop', [dead('folder_slow', 'stop', ['movie', 'tv'])]),
+      used_up: VERDICTS.used_up,
+    };
+    const out = {};
+    for (const [name, data] of Object.entries(cases)) {
+      const p = page(() => data);
+      await p.open('settings');
+      out[name] = [p.card(data.problems[0], data), p.entry()[1], p.line()[2], p.stood.indexers[1]];
     }
     return out;
   },

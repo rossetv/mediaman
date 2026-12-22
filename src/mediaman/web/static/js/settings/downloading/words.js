@@ -432,16 +432,17 @@
     }));
   }
 
-  /* The line above a lead's title. */
+  /* The line above a lead's title. Red means nothing can be downloaded, whatever the words; amber
+     that something still works. */
   function lead(p, data) {
     if (p.code === 'folder_checking') return ['care', 'Still checking'];
-    // A disk may yet answer, so it is not said that nothing can download.
-    if (p.level === 'stop' && mayAnswer(p, data)) return ['care', 'Needs a look'];
     if (p.level === 'setup') return ['go', 'Not ready yet'];
     if (p.level === 'warn') return ['care', 'Downloading works, but'];
     if (p.level !== 'stop') return ['care', 'Needs a look'];
+    // A disk may yet answer, so it is not said that nothing can download.
+    if (mayAnswer(p, data)) return ['bad', 'Needs a look'];
     if (p.code === 'indexer_used_up' || p.code === 'indexer_limited') {
-      return ['care', p.until ? 'Nothing new until ' + clock(p.until) : 'Nothing new for now'];
+      return ['bad', p.until ? 'Nothing new until ' + clock(p.until) : 'Nothing new for now'];
     }
     return ['bad', p.at === 'find' ? 'Nothing new can be found' : 'Nothing can download'];
   }
@@ -458,8 +459,7 @@
     var words = make(p, data, opts || {});
     return Object.assign({
       text: '', todo: '', brief: '', short: '', nav: words.title, form: null, acts: [], to: placeOf(p),
-      tone: p.level === 'stop' ? (mayAnswer(p, data) ? 'care' : 'bad')
-        : p.code === 'folder_slow' || p.level === 'warn' ? 'care' : 'off',
+      tone: p.level === 'stop' ? 'bad' : p.code === 'folder_slow' || p.level === 'warn' ? 'care' : 'off',
       lead: lead(p, data)
     }, words);
   }
@@ -496,9 +496,10 @@
     }
     if (state === 'indexer_fault') return [p.level === 'stop' ? 'bad' : 'care', 'Isn’t working'];
     if (soon(row.expires_in)) return ['care', ranOut(row.expires_in)];
-    if (state === 'indexer_limited') return ['care', 'At its limit' + (until ? ' until ' + clock(until) : '')];
+    var stopped = p.level === 'stop' ? 'bad' : 'care';
+    if (state === 'indexer_limited') return [stopped, 'At its limit' + (until ? ' until ' + clock(until) : '')];
     if (state === 'indexer_used_up') {
-      return ['care', 'Used up for today' + (until ? ', goes on ' + at(until, data.now) : '')];
+      return [stopped, 'Used up for today' + (until ? ', goes on ' + at(until, data.now) : '')];
     }
     if (state === 'new' || (state === 'ok' && !row.searched_at)) return ['ok', 'Not searched yet'];
     if (state === 'ok' || state === 'indexer_expiring' || state === 'indexer_expired') {

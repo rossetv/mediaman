@@ -14,8 +14,8 @@
 
   var D = MM.settings.downloading;
   var W = MM.settings.downloadingWords;
-  // May end by itself, at midnight, when a site's limit does or when a disk answers: not shown
-  // as a failure.
+  // May end by itself, at midnight, when a site's limit does or when a disk answers: said in
+  // words of its own.
   var SOFT = ['indexer_used_up', 'indexer_limited', 'folder_slow'];
   var EXPIRY = ['indexer_expiring', 'indexer_expired'];
   // What the setup card has a row for is not said a second time above it.
@@ -47,7 +47,7 @@
     var p = all[0];
     var sub = link.querySelector('.stx-link__sub');
     sub.textContent = data.state === 'trial' ? 'Rehearsing' : p ? entryWords(p, data) : 'Indexers and NZBGet';
-    sub.classList.toggle('is-bad', !!p && p.level === 'stop' && !soft(p));
+    sub.classList.toggle('is-bad', !!p && p.level === 'stop');
     var badge = link.querySelector('.stx-badge');
     if (badge) badge.remove();
     if (!p || p.level === 'setup') return;
@@ -68,7 +68,7 @@
     var how = p.level === 'setup' ? 'Downloading isn’t ready yet'
       : p.level === 'warn' && p.code !== 'folder_checking' ? 'Downloading works' : words.lead[1];
     var more = all.length > 1 ? ' · ' + (all.length - 1) + ' more to look at' : '';
-    row.querySelector('.ov-alert__i').className = 'yo-row__ico ov-alert__i is-' + (soft(p) ? 'warn' : p.level);
+    row.querySelector('.ov-alert__i').className = 'yo-row__ico ov-alert__i is-' + p.level;
     row.querySelector('[data-title]').textContent = words.title;
     row.querySelector('[data-sub]').textContent = how + more;
   }

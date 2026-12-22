@@ -29,7 +29,7 @@ def test_the_entry_in_the_list_says_the_verdict_and_counts_what_needs_someone() 
         "stopped": ["NZBGet isn’t answering", True, "2 to look at"],
         "running_out": ["An indexer runs out soon", False, "1 to look at"],
         "refused": ["No indexer works", True, "1 to look at"],
-        "used_up": ["Used up for today", False, "1 to look at"],
+        "used_up": ["Used up for today", True, "1 to look at"],
         "setting_up": ["Not ready yet", False, None],
         "rehearsing": ["Rehearsing", False, None],
     }
@@ -47,7 +47,7 @@ def test_overview_has_a_line_for_the_first_thing_that_needs_someone_and_how_bad_
         ],
         "running_out": ["Indexer 1 runs out in 12 days", "Downloading works", "is-warn"],
         "refused": ["Indexer 1 refuses your key", "Nothing new can be found", "is-stop"],
-        "used_up": ["Indexer 1 is used up for today", "Nothing new for now", "is-warn"],
+        "used_up": ["Indexer 1 is used up for today", "Nothing new for now", "is-stop"],
         "setting_up": ["Start with NZBGet", "Downloading isn’t ready yet", "is-setup"],
         "rehearsing": None,
     }
@@ -84,3 +84,12 @@ def test_with_no_answer_the_tiles_are_left_out_of_the_count_and_the_entry_as_it_
     assert got["before"]["nzbget"] == ["NZBGet", "untested", ""]
     assert got["after"] == {"nzbget": None, "indexers": None}
     assert (got["entry"], got["line"]) == (["Indexers and NZBGet", False, None], None)
+
+
+def test_where_nothing_can_be_downloaded_every_place_is_red() -> None:
+    said = _run("nothingDownloads")
+
+    # [card, entry drawn as stopped, Overview's line, Indexers tile]
+    assert said["mixed"][:3] == ["bad", True, "is-stop"]
+    assert said["slow"][:3] == ["bad", True, "is-stop"]
+    assert said["used_up"] == ["bad", True, "is-stop", "err"]
