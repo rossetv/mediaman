@@ -10,7 +10,8 @@
  * its subtitles, here or a press away, and any other found by its name.
  * MM.languages.line(tracks) says in one line what a title has.
  *
- *   GET  /api/watch/languages/<key>                the languages, the household's, copies asked for
+ *   GET  /api/watch/languages/<key>                the languages, the household's, copies asked for;
+ *                                                  ?scope=season: what each episode of its season has
  *   GET  /api/watch/languages/<key>/subtitles      ?language: what Plex finds
  *   POST /api/watch/languages/<key>/subtitles      {language, index}: added, its track's id
  *   GET  /api/watch/languages/<key>/audio          ?language&scope: the copies found
@@ -129,8 +130,10 @@
 
     function ask() {
       if (asking) return asking;
-      asking = MM.api.get(base).then(function (data) {
+      // A season's episodes are read once, not as a copy is followed.
+      asking = MM.api.get(base + (st().wholeSeason && !(info && info.episodes) ? '?scope=season' : '')).then(function (data) {
         asking = null;
+        if (!data.episodes && info) { data.episodes = info.episodes; data.unread = info.unread; }
         take(data);
         return info;
       }, function (err) {
@@ -151,9 +154,12 @@
       tick();
       keepFollowing();
       /* One gone from the list with its language now in the file has come in. */
-      var came = were.filter(function (c) { return !again(c) && !copyOf(c.id) && here('audio', c.language); });
+      var came = were.filter(function (c) { return !again(c) && !copyOf(c.id) && inFile(c.language); });
       came.forEach(function (c) { landed[c.language] = true; });
-      if (came.length) ctx.changed();
+      if (came.length) {
+        ctx.changed();
+        if (info.episodes) { info.episodes = null; ask().catch(function () {}); }
+      }
       if (paint) paint();
     }
 
@@ -783,7 +789,8 @@
       return p;
     }
 
-    function copyCard(ver, want, i, have, still) {
+    function copyCard(ver, want, i, found, still) {
+      var have = found.have || {};
       var c = button('lp-ver');
       if (still) { c.disabled = true; c.classList.add('is-still'); c.setAttribute('role', 'presentation'); }
       else {
@@ -800,10 +807,10 @@
       c.appendChild(span('lp-ver-meta', meta));
       var line = span('lp-ver-line');
       line.appendChild(document.createTextNode(ver.season_pack ? 'Replaces the season’s episodes once it’s ready' : 'Replaces the copy you have once it’s ready'));
-      var gone = (ver.loses || []).map(shortName);
-      if (gone.length) {
+      var gone = loss(ver, found, ' audio goes');
+      if (gone) {
         line.appendChild(document.createTextNode(' · '));
-        line.appendChild(span('lp-lose', andList(gone) + ' audio goes'));
+        line.appendChild(span('lp-lose', gone));
       } else if ((have.languages || []).length) {
         line.appendChild(document.createTextNode(' · keeps ' + andList(have.languages.map(shortName))));
       }
@@ -912,7 +919,7 @@
         list.setAttribute('aria-label', 'Copies with ' + shortName(code) + ' audio');
         list.addEventListener('scroll', function () { MM.tracks.fadeEnds(list); });
         copies.forEach(function (ver, i) {
-          var c = copyCard(ver, code, i, found.have || {});
+          var c = copyCard(ver, code, i, found);
           c.addEventListener('click', function (e) { e.stopPropagation(); ctx.push(confirmView(code, scope, ver, i, found)); });
           list.appendChild(c);
         });
@@ -1001,13 +1008,13 @@
       v.appendChild(head('Get ' + shortName(code) + ' audio?', 'Back to the copies'));
       /* What it says scrolls, and the answer stays at the foot of the glass however short it is. */
       var body = scroller(v);
-      body.appendChild(copyCard(ver, code, 0, found.have || {}, true));
+      body.appendChild(copyCard(ver, code, 0, found, true));
       var ul = el('ul', 'lp-facts');
       function li(ic, text, cls) { var x = el('li', cls || ''); x.appendChild(icon(ic)); x.appendChild(span('', text)); ul.appendChild(x); }
       li('i-download', 'Downloads ' + (sizeText(ver.size_bytes) || 'it') + (ver.indexer ? ' from ' + ver.indexer : '') + '. That takes minutes to hours.');
       li('i-play', 'What you have keeps playing until the new copy is in. Then it takes its place, for everyone here.');
-      var gone = (ver.loses || []).map(shortName);
-      if (gone.length) li('i-triangle-exclamation', andList(gone) + ' audio goes with the old copy. mediaman keeps one copy of each ' + thing() + '.', 'lp-warn');
+      var gone = loss(ver, found, ' audio goes');
+      if (gone) li('i-triangle-exclamation', gone + ' with the old copy. mediaman keeps one copy of each ' + thing() + '.', 'lp-warn');
       body.appendChild(ul);
       var note = el('p', 'lp-confirm-note');
       note.setAttribute('role', 'alert');
@@ -1096,10 +1103,43 @@
     var paint = null;    // draws the page's list of languages again
     var led = {};        // by view: the press that led deeper from it, which has the focus on the way out
 
+    /* The keys of the season's episodes that have *code*, by what was read of them. */
+    function having(kind, code) {
+      var list = kind === 'subs' ? 'subtitles' : 'audio';
+      return ((info && info.episodes) || []).filter(function (e) { return e[list].indexOf(code) >= 0; }).map(function (e) { return e.key; });
+    }
+
+    function inFile(code) { return ((info && info.have && info.have.languages) || []).indexOf(code) >= 0; }
+
+    /* Of a season, whether every episode has it. */
     function here(kind, code) {
-      // One episode's subtitles say nothing of the rest of its season.
-      if (kind === 'subs') return (!st().wholeSeason && !!onTitle('subs', code)) || (subsAsked[code] || {}).state === 'added';
-      return !!onTitle('audio', code) || ((info && info.have && info.have.languages) || []).indexOf(code) >= 0;
+      if (kind === 'subs' && (subsAsked[code] || {}).state === 'added') return true;
+      if (st().wholeSeason) return having(kind, code).length === st().wholeSeason.keys.length;
+      return !!onTitle(kind, code) || (kind === 'audio' && inFile(code));
+    }
+
+    /* What only some episodes of a season have, "Audio on 3 of 8 episodes"; else nothing. */
+    function partly(code) {
+      if (!st().wholeSeason) return '';
+      var all = st().wholeSeason.keys.length;
+      var said = [['audio', 'Audio'], ['subs', 'Subtitles']].map(function (p) {
+        var n = having(p[0], code).length;
+        return n && n < all ? p[1] + ' on ' + n : '';
+      }).filter(Boolean);
+      return said.length ? said.join(', ').replace(', S', ', s') + ' of ' + all + ' episodes' : '';
+    }
+
+    /* What the copy *ver* takes away, *how* it is said: of a season, in how many of its episodes. */
+    function loss(ver, found, how) {
+      var gone = ver.loses || [];
+      var whole = gone.filter(function (c) { return !found.files || ver.loses_in[c] === found.files; });
+      var said = whole.length ? [some(whole.map(shortName)) + how] : [];
+      gone.forEach(function (c) {
+        if (whole.indexOf(c) < 0) said.push(shortName(c) + how + ' in ' + ver.loses_in[c] + ' of ' + found.files + ' episodes');
+      });
+      if (found.unread) said.push('what ' + found.unread + (found.unread === 1 ? ' more episode has' : ' more episodes have') + ' could not be read');
+      var text = said.join(', ');
+      return text && text.charAt(0).toUpperCase() + text.slice(1);
     }
     function copyFor(code) { return copies().filter(function (c) { return c.language === code; })[0] || null; }
 
@@ -1129,7 +1169,7 @@
       if (s && s.state === 'none') return 'No subtitles found right now';
       var c = copyFor(code);
       var name = shortName(code);
-      if (!c) return landed[code] ? 'The copy with ' + name + ' audio is in' : '';
+      if (!c) return landed[code] ? 'The copy with ' + name + ' audio is in' : partly(code);
       if (c.status === 'downloading') {
         return showsPct(c) ? 'Copy with ' + name + ' audio: ' + c.progress + '%' + leftText(c).replace(' · ', ', ') : 'Copy with ' + name + ' audio is on its way';
       }
@@ -1274,7 +1314,10 @@
         paintRows(group, codes, other, 'page', said);
         var theirs = (st().audio_tracks || []).filter(function (t) { return !t.commentary; })
           .concat((st().subtitle_tracks || []).filter(function (t) { return !t.forced; }))
-          .map(function (t) { return t.language; })
+          .map(function (t) { return t.language; });
+        // Of a season, what any of its episodes has.
+        if (st().wholeSeason) theirs = [].concat.apply([], (info.episodes || []).map(function (e) { return e.audio.concat(e.subtitles); }));
+        theirs = theirs
           .filter(function (c, i, list) { return c && list.indexOf(c) === i && codes.indexOf(c) < 0; })
           .map(shortName);
         rest.textContent = theirs.length ? some(theirs) + (theirs.length > 1 ? ' are' : ' is') + ' here too' : '';
@@ -1369,12 +1412,12 @@
     function getSeasonSubs(code) {
       var keys = st().wholeSeason.keys;
       var has = (subsAsked[code] || {}).has || {};
+      having('subs', code).forEach(function (k) { has[k] = true; });
       var asked = subsAsked[code] = { state: 'find', found: [], at: 0, of: keys.length, has: has };
       function count() { return keys.filter(function (k) { return has[k]; }).length; }
       function one(k) {
         var of = '/api/watch/languages/' + encodeURIComponent(k) + '/subtitles';
         return MM.api.get(of + '?language=' + encodeURIComponent(code)).then(function (data) {
-          if (data.has) return true;
           return (data.found || []).length ? MM.api.post(of, { language: code, index: 0 }).then(function () { return true; }) : false;
         }).then(function (is) { if (is) has[k] = true; });
       }
@@ -1534,14 +1577,14 @@
         body.appendChild(looking);
         said.textContent = looking.textContent;
         MM.api.get(base + '/audio?language=' + encodeURIComponent(code) + '&scope=' + scope).then(function (data) {
-          if (alive && mine === round) ctx.settle(function () { results(data.found || []); });
+          if (alive && mine === round) ctx.settle(function () { results(data.found || [], data); });
         }, function (err) {
           if (!alive || mine !== round) return;
           ctx.settle(function () { body.textContent = ''; body.appendChild(searchFailed(err, search)); });
         });
       }
 
-      function results(found) {
+      function results(found, data) {
         body.textContent = '';
         if (!found.length) { nothing(); return; }
         var at = 0;
@@ -1575,9 +1618,9 @@
           facts.textContent = 'Audio in ' + spokenLanguages(ver) + '.' + (ago ? ' Added ' + ago + '.' : '') +
             (ver.season_pack ? ' It holds all of ' + seasonName() + '.' : '');
           takes.textContent = 'It takes the place of ' + (scope === 'season' ? 'the season’s episodes' : 'the one here') + ', for everyone, once it’s in. ';
-          var gone = (ver.loses || []).map(shortName);
-          lost.textContent = gone.length ? some(gone) + ' audio will be lost.' : '';
-          lost.hidden = !gone.length;
+          var gone = loss(ver, data, ' audio will be lost');
+          lost.textContent = gone && gone + '.';
+          lost.hidden = !gone;
           yes.textContent = yesWords();
         }
 

@@ -191,18 +191,24 @@ const scenarios = {
      from which the next press goes on. */
   async pageSeason() {
     const season = { name: 'Season 3', keys: ['41', '42', '43', '44'] };
+    const ep = (key, audio, subtitles) => ({ key, audio, subtitles });
+    const info = { ...HOUSE, household_audio: ['en', 'pl'], household_subtitles: ['fr'], season: 3, unread: 0,
+      episodes: [ep('41', ['en', 'fr'], ['pl']), ep('42', ['en'], []), ep('43', ['en', 'fr'], []), ep('44', ['en', 'de'], [])] };
+    const pack = { ...COPIES[0], season_pack: true, loses: ['en', 'fr'], loses_in: { en: 4, fr: 2 } };
     let full = false;
     const some = { found: [{ file: 'a.srt', provider: 'Example Subs' }] };
     const p = titlePage({
-      season, info: { ...HOUSE, season: 3 }, asked: { '/subtitles': { subtitle: '99' } },
+      season, info, asked: { '/subtitles': { subtitle: '99' } },
       found: {
-        '/41/subtitles?': { found: [], has: true }, '/42/subtitles?': some, '/43/subtitles?': () => (full ? some : { found: [] }),
-        '/44/subtitles?': () => (full ? some : Object.assign(new Error('many'), { status: 429 })), '/audio?': { found: COPIES },
+        '/42/subtitles?': some, '/43/subtitles?': () => (full ? some : { found: [] }),
+        '/44/subtitles?': () => (full ? some : Object.assign(new Error('many'), { status: 429 })), '/audio?': { found: [pack], files: 4, unread: 1 },
       },
     });
     await p.open();
     const note = p.text('.lp-note');
-    const english = p.button('en', 'subs').getAttribute('data-is');
+    const rows = p.rows();
+    const partly = p.said('fr');
+    const rest = p.text('.lp-other .lp-row-say');
     press(p.button('pl', 'subs'));
     await settle();
     const stopped = { said: p.said('pl'), is: p.button('pl', 'subs').getAttribute('data-is'), posted: p.posted.slice(), changes: p.changes() };
@@ -212,7 +218,8 @@ const scenarios = {
     const over = { said: p.said('pl'), is: p.button('pl', 'subs').getAttribute('data-is'), posted: p.posted.slice(stopped.posted.length) };
     press(p.button('pl', 'audio'));
     await settle();
-    return { note, english, stopped, over, audio: p.searched.filter((u) => u.includes('/audio?')), choice: p.host.querySelectorAll('[data-scope]').length };
+    return { note, rows, partly, rest, stopped, over, asked: p.searched[0], loses: p.text('.lp-note b'),
+      audio: p.searched.filter((u) => u.includes('/audio?')), choice: p.host.querySelectorAll('[data-scope]').length };
   },
 
   /* None found: nothing is added, and the press is there to try again. */

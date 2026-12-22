@@ -378,6 +378,11 @@ def _episode(node: Element, container: Element) -> PlexEpisode:
     )
 
 
+#: How many episodes are asked for at once, and the most of one season.
+SEASON_BATCH = 40
+SEASON_MOST = 120
+
+
 class PlexWatch:
     """Read-only Plex reader. Raises PlexNotConfigured when *url* or *token* is empty.
 
@@ -615,6 +620,18 @@ class PlexWatch:
             if node.get("ratingKey") and _RATING_KEY_RE.fullmatch(part_id):
                 out[node.get("ratingKey", "")] = part_id
         return out
+
+    def season_nodes(self, season_key: str) -> tuple[list[Element], int]:
+        """The metadata node of each episode of the season, with its tracks, and how many it has.
+        They are read ``SEASON_BATCH`` to a request, and no more than ``SEASON_MOST`` of them."""
+        _, listed = self._children(season_key)
+        keys = [k for n in listed if _RATING_KEY_RE.fullmatch(k := n.get("ratingKey", ""))]
+        nodes: list[Element] = []
+        for at in range(0, min(len(keys), SEASON_MOST), SEASON_BATCH):
+            batch = keys[at : min(at + SEASON_BATCH, SEASON_MOST)]
+            container = self._xml(f"/library/metadata/{','.join(batch)}")
+            nodes += [n for n in container if n.get("type") == "episode"]
+        return nodes, len(keys)
 
     def search_subtitles(self, rating_key: str, language: str) -> list[SubtitleFound]:
         """The subtitles in *language* (ISO 639-1) Plex finds for the item, best first."""

@@ -7,6 +7,7 @@ import dataclasses
 import pytest
 import requests
 
+from mediaman.domain.library.metadata import plex_watch
 from mediaman.domain.library.metadata.plex_watch import (
     PlexItem,
     PlexItemNotFound,
@@ -625,3 +626,23 @@ def test_chapters_keep_their_picture_path_server_side_and_tell_clients_only_that
     sent = [dataclasses.asdict(c) for c in item.chapters]
     assert [c["has_thumb"] for c in sent] == [True, False, False]
     assert "chapterImages" not in str(sent)
+
+
+def test_the_episodes_of_a_season_are_read_many_to_a_request_and_no_more_than_the_most(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(plex_watch, "SEASON_BATCH", 2)
+    monkeypatch.setattr(plex_watch, "SEASON_MOST", 3)
+    listed = "".join(_episode_xml(str(20 + n), n) for n in range(1, 6))
+    watch, http = _watch(
+        {
+            "/library/metadata/11/children": _container(listed),
+            "/library/metadata/21,22": _container(_episode_xml("21", 1) + _episode_xml("22", 2)),
+            "/library/metadata/23": _container(_episode_xml("23", 3)),
+        }
+    )
+
+    nodes, total = watch.season_nodes("11")
+
+    assert ([n.get("ratingKey") for n in nodes], total) == (["21", "22", "23"], 5)
+    assert len(http.calls) == 3

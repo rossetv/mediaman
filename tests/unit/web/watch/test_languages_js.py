@@ -85,8 +85,11 @@ def test_another_copy_picked_from_the_others_says_its_own_loss_and_is_the_one_as
 def test_a_season_s_languages_are_got_for_every_episode_of_it() -> None:
     out = _run("pageSeason")
     assert "every episode of Season 3" in out["note"][0]
-    # That one episode has them says nothing of the others.
-    assert out["english"] == "get"
+    assert out["asked"].endswith("?scope=season")
+    # Here is what every episode has; what only some have is said with how many.
+    assert out["rows"][:3] == [["en", "here", "get"], ["fr", "get", "get"], ["pl", "get", "get"]]
+    assert out["partly"] == "Audio on 2 of 4 episodes"
+    assert out["rest"] == ["German is here too"]
     # The one that has them is passed over; a refusal is said with how far it got.
     assert out["stopped"]["posted"] == ["/api/watch/languages/42/subtitles"]
     assert out["stopped"]["said"].startswith("Subtitles are on 2 of 4 episodes. ")
@@ -97,6 +100,11 @@ def test_a_season_s_languages_are_got_for_every_episode_of_it() -> None:
         "is": "here",
         "posted": ["/api/watch/languages/43/subtitles", "/api/watch/languages/44/subtitles"],
     }
+    # What the copy takes away, though the episode that plays next has none of it.
+    assert out["loses"] == [
+        "English audio will be lost, French audio will be lost in 2 of 4 episodes, "
+        "what 1 more episode has could not be read."
+    ]
     [audio] = out["audio"]
     assert audio.endswith("scope=season") and out["choice"] == 0
 
