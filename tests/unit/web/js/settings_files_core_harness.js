@@ -96,6 +96,8 @@ async function page(answers = {}) {
     pagehide: async () => { (ctx.listeners.pagehide || []).forEach((fn) => fn({})); await settle(); },
     paneHidden: async () => { (doc.listeners['mm:you-hidden'] || []).forEach((fn) => fn({ detail: { group: 'settings' } })); await settle(); },
     tick: async () => { timers.splice(0).forEach((fn) => fn()); await settle(); },
+    // The tab put behind another, or brought back.
+    tab: async (state) => { doc.visibilityState = state; (doc.listeners.visibilitychange || []).forEach((fn) => fn({})); await settle(); },
   };
 }
 
@@ -196,6 +198,21 @@ const scenarios = {
     await p.go(2);
     out.leaving = { sent: deletes(), dismissed: p.toasts[2].node.classList.contains('is-leaving') };
     return out;
+  },
+
+  async tabHidden() {
+    const p = await page({ [DELETE]: { ok: true } });
+    const sent = () => p.sent.filter((c) => c.method === 'DELETE').map((c) => c.keepalive);
+    p.F.later('Deleted', { method: 'DELETE', url: '/api/engine/profiles/7?let_go=1' }, () => {});
+    await p.tab('visible');
+    const shown = sent();
+    await p.tab('hidden');
+    const hidden = sent();
+    const gone = p.toasts[0].node.classList.contains('is-leaving');
+    await p.tab('hidden');
+    await p.pagehide();
+    await p.go(0);
+    return { shown, hidden, gone, after: sent() };
   },
 
   async twoAtOnce() {

@@ -6,7 +6,9 @@ const path = require('path');
 const vm = require('vm');
 const { Node, makeDocument, build, click, fire, settle } = require('./fake_dom.js');
 
-const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js/settings/files');
+const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
+const SCRIPTS = ['core/later.js', 'settings/views.js', 'settings/files/core.js',
+  'settings/files/doubts.js', 'settings/files/turned.js', 'settings/files/paths.js'];
 const SETTLE = '/api/engine/numbering-review/settle';
 
 /* The fake DOM builds no markup from text, and the views are drawn that way. */
@@ -87,7 +89,7 @@ async function page(view, data, answers) {
     setTimeout: (f, ms) => { if (!ms) setImmediate(f); }, clearTimeout() {},
     matchMedia: (query) => ({ matches: query.includes('reduced-motion') }),
     requestAnimationFrame: (f) => f(),
-    addEventListener: (type, fn) => { onWindow[type] = fn; },
+    addEventListener: (type, fn) => { (onWindow[type] = onWindow[type] || []).push(fn); },
     MutationObserver: class {
       constructor(fn) { this.fn = fn; }
       observe(node) { node.observer = this.fn; }
@@ -122,7 +124,7 @@ async function page(view, data, answers) {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
-  ['../views.js', 'core.js', 'doubts.js', 'turned.js', 'paths.js'].filter((file) => fs.existsSync(path.join(JS, file))).forEach((file) => {
+  SCRIPTS.forEach((file) => {
     vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx, { filename: file });
   });
   const F = ctx.MM.settings.files;
@@ -142,7 +144,7 @@ async function page(view, data, answers) {
     count: (selector) => top().querySelectorAll(selector).length,
     undo: async () => { toasts[toasts.length - 1].action.onClick(); await settle(); },
     toastGoes: async () => { ctx.UIFeedback.dismiss(toasts[toasts.length - 1].node); await settle(); },
-    leavePage: async () => { onWindow.pagehide(); await settle(); },
+    leavePage: async () => { onWindow.pagehide.forEach((f) => f()); await settle(); },
     nav: () => doc.querySelector('.stx-link__sub').textContent,
   };
   await seen.go(view);
