@@ -20,6 +20,7 @@ refused until one exists. The two profiles mediaman added itself do not count.
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 import sqlite3
 
@@ -49,10 +50,16 @@ ENGINE_CONFIG_TABLES = frozenset(
     }
 )
 _VERSION_KEY = "schema_version"
+# Set once the categories saved on download clients are the ones downloads go to.
+_CATEGORIES_KEY = "client_categories_in_use"
 # Written by engine.restart.mark_switched_on the first time the engine runs switched on.
 SWITCHED_ON_KEY = "switched_on_at"
 # By kind. Names neither Sonarr nor Radarr ships: their import reuses a profile of the same name.
 DEFAULT_PROFILE_NAMES = {"movie": "1080p films", "tv": "1080p TV"}
+# The NZBGet category each kind of library's downloads go to when the client names none.
+DEFAULT_CATEGORIES = {"movie": "mm-movies", "tv": "mm-tv", "anime": "mm-anime"}
+
+logger = logging.getLogger(__name__)
 
 
 class EngineSchemaChangedError(RuntimeError):
@@ -743,6 +750,27 @@ def check_engine_schema(conn: sqlite3.Connection) -> None:
         )
 
 
+def _name_categories_in_use(conn: sqlite3.Connection) -> None:
+    """Once: every download used to go to the default category, whatever a client had saved,
+    so a saved name that was never used becomes the one that was."""
+    if _meta(conn, _CATEGORIES_KEY) is not None:
+        return
+    with conn:
+        for kind, name in DEFAULT_CATEGORIES.items():
+            # rationale: the column's name is made from a literal key, never from input.
+            column = f"category_{kind}"
+            unused = f"FROM engine_download_clients WHERE {column} NOT IN ('', ?)"  # nosec B608
+            for row in conn.execute(f"SELECT {column} {unused}", (name,)).fetchall():
+                logger.warning("the saved category %r was never used; it is now %r", row[0], name)
+            conn.execute(
+                f"UPDATE engine_download_clients SET {column} = ? WHERE {column} NOT IN ('', ?)",  # nosec B608
+                (name, name),
+            )
+        conn.execute(
+            "INSERT OR IGNORE INTO engine_meta (key, value) VALUES (?, '1')", (_CATEGORIES_KEY,)
+        )
+
+
 def apply_engine_schema(conn: sqlite3.Connection) -> None:
     """Create the engine tables at ENGINE_SCHEMA_VERSION, rebuilding them if allowed.
 
@@ -769,6 +797,7 @@ def apply_engine_schema(conn: sqlite3.Connection) -> None:
                 " ON CONFLICT (key) DO UPDATE SET value = excluded.value",
                 (_VERSION_KEY, str(ENGINE_SCHEMA_VERSION)),
             )
+    _name_categories_in_use(conn)
 
 
 def _add_default_profiles(conn: sqlite3.Connection) -> None:

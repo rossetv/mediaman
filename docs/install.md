@@ -237,7 +237,7 @@ In NZBGet:
 
 - **Login.** The control or restricted login, not the add-only one.
 - **KeepHistory** above 0, and unpacking on.
-- **Categories.** `mm-movies`, `mm-tv` and, for anime, `mm-anime`, each with its `DestDir` inside that library's folder, at `.mediaman-incoming/<category>`: for example `/media/films/.mediaman-incoming/mm-movies`.
+- **Categories.** `mm-movies`, `mm-tv` and, for anime, `mm-anime`, or your own names given on the download client, each with its `DestDir` inside that library's folder, at `.mediaman-incoming/<category>`: for example `/media/films/.mediaman-incoming/mm-movies`.
 
 NZBGet and mediaman see the library folders under the same paths, and user 1000 can write in them and in what NZBGet puts there. Downloads are then renamed into place, not copied. If NZBGet must see them elsewhere, add a path mapping under Settings, Media management.
 

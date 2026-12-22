@@ -167,6 +167,15 @@ def test_the_first_client_turned_on_is_built_with_its_path_mapping(conn):
     assert setup.mapper.map("/downloads/x") == "/mnt/dl/x"
 
 
+def test_each_kind_goes_to_the_category_saved_on_the_client_or_else_the_default(conn):
+    _client(conn, category_movie="films", category_tv="")
+    assert build_download_setup(conn, KEY).categories == {
+        "movie": "films",
+        "tv": "mm-tv",
+        "anime": "mm-anime",
+    }
+
+
 def test_no_client_turned_on_builds_nothing(conn):
     _client(conn, enabled=False)
     assert build_download_setup(conn, KEY) is None

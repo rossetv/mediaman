@@ -564,6 +564,30 @@ def test_a_job_gone_from_the_client_with_its_folder_on_disk_is_imported_from_the
     assert not folder.exists() and client.removed == []
 
 
+@pytest.mark.parametrize("category", ["films", "mm-movies"], ids=["named now", "sent before"])
+def test_a_folder_is_found_and_cleaned_up_whether_or_not_it_was_sent_to_the_named_category(
+    conn, lib, client, imports, make, category
+):
+    folder = lib[0] / ".mediaman-incoming" / category / "Example.Movie"
+    folder.mkdir(parents=True)
+    (folder / "Example.Movie.mkv").write_bytes(b"video")
+    client.queued = [_job(tracking="someone-elses")]
+    client.categories = lambda: [
+        ClientCategory(name, f"/downloads/.mediaman-incoming/{name}")
+        for name in ("films", "mm-movies")
+    ]
+    gid = _grab(conn)
+    _at(conn, gid, "downloading")
+    w = make(categories={"movie": "films", "tv": "mm-tv", "anime": "mm-anime"})
+    w.poll()
+    w.clock[0] += watcher.VANISHED_SECONDS
+    w.poll()
+    assert [(j.category, p) for j, p in imports.calls] == [(category, str(folder))]
+    _imported(imports)
+    w.poll()
+    assert not folder.exists()
+
+
 def test_a_folder_found_on_disk_is_imported_again_after_an_import_that_raised(
     conn, lib, client, imports, make
 ):

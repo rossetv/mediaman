@@ -48,13 +48,11 @@ from mediaman.domain.engine.grab.nzb_fetch import HostPacer, blocked_everywhere,
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.platform.db import get_db
+from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
 from mediaman.shared.time import now_utc
 
 logger = logging.getLogger(__name__)
 
-MOVIE_CATEGORY = "mm-movies"
-TV_CATEGORY = "mm-tv"
-ANIME_CATEGORY = "mm-anime"
 
 #: The download client's priority for a grab a person pressed for.
 PRESS_PRIORITY = 100
@@ -104,13 +102,16 @@ class Grabber:
         client_id: int | None = None,
         on_sent: Callable[[], None] | None = None,
         client_provider: Callable[[], DownloadClient] | None = None,
+        categories: Mapping[str, str] = DEFAULT_CATEGORIES,
     ) -> None:
         """*client_id* is the download client's row in ``engine_download_clients``, written
         on each grab so the grab can be looked for in that client later. *on_sent* is called
         after the client took a grab (to wake the watcher); its failure is logged and goes no
         further. With *client_provider*, each call to the client asks it for the client, so a
-        reload can swap the client; *client* is used without one."""
+        reload can swap the client; *client* is used without one. *categories* names the
+        client's category for each kind of library."""
         self._client = client
+        self._categories = categories
         self._client_provider = client_provider
         self._on_sent = on_sent
         self._client_id = client_id
@@ -255,7 +256,7 @@ class Grabber:
             grab_id,
             tracking_id,
             served.name,
-            _category(ctx),
+            self._categories[_kind(ctx)],
             priority,
             self._clock(),
             fetched.nzb,
@@ -442,10 +443,11 @@ def _priority(origin: str, *, replace_existing: bool) -> int:
     return LOW_PRIORITY
 
 
-def _category(ctx: TitleContext) -> str:
+def _kind(ctx: TitleContext) -> str:
+    """The kind of library the title is, as download clients name their categories."""
     if ctx.unit.kind == "movie":
-        return MOVIE_CATEGORY
-    return ANIME_CATEGORY if ctx.series_type == "anime" else TV_CATEGORY
+        return "movie"
+    return "anime" if ctx.series_type == "anime" else "tv"
 
 
 def _evicted(conn: sqlite3.Connection, unit: Unit, slots: tuple[int, ...]) -> bool:

@@ -250,6 +250,15 @@ def test_movies_and_anime_go_to_their_own_categories(world):
     assert [a[2] for a in world.client.adds] == ["mm-movies", "mm-anime"]
 
 
+def test_a_grab_goes_to_the_category_the_client_names_for_its_kind_of_library(world):
+    movie, show = world.movie_ctx(), world.tv()
+    g = world.grabber(categories={"movie": "films", "tv": "shows", "anime": "cartoons"})
+    film = world.release(movie, name="Example.Film.2014.1080p.BluRay-GRP")
+    g.grab(Verdict(film), movie, origin="press")
+    g.grab(Verdict(world.release(show)), show, origin="press")
+    assert [a[2] for a in world.client.adds] == ["films", "shows"]
+
+
 def test_an_evicted_season_is_refused_before_anything_goes_out(world):
     ctx = world.tv(evicted=frozenset({world.episodes[0]}))
     with pytest.raises(Evicted):

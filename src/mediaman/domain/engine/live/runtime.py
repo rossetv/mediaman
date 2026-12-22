@@ -220,6 +220,7 @@ class Runtime:
                 workers.hand_over,
                 tidy=importer.sweep_leftovers,
                 next_release=self._retry_soon,
+                categories=setup.categories,
             )
             grabber = Grabber(
                 client,
@@ -228,6 +229,7 @@ class Runtime:
                 connect=self._connect,
                 clock=self._clock,
                 client_id=setup.client_id,
+                categories=setup.categories,
                 on_sent=watcher.wake,
             )
             resumed = workers.resume_all()

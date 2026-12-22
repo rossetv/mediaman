@@ -11,7 +11,7 @@ import contextlib
 import logging
 import sqlite3
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import date, datetime
 from typing import Any, NamedTuple
 
@@ -24,6 +24,7 @@ from mediaman.domain.engine.indexers.status import IndexerStatus
 from mediaman.domain.engine.library.store import list_root_folders
 from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
 from mediaman.platform.db import get_db
+from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
 from mediaman.shared.settings_reader import get_setting
 
 logger = logging.getLogger(__name__)
@@ -131,6 +132,8 @@ class DownloadSetup(NamedTuple):
     #: The client's row in ``engine_download_clients``.
     client_id: int
     mapper: PathMapper
+    #: The client's category for each kind of library.
+    categories: Mapping[str, str]
 
 
 def build_download_setup(conn: sqlite3.Connection, secret_key: str) -> DownloadSetup | None:
@@ -151,6 +154,9 @@ def build_download_setup(conn: sqlite3.Connection, secret_key: str) -> DownloadS
                 (m["remote_prefix"], m["local_prefix"])
                 for m in config_store.list_path_mappings(conn, row["id"])
             ),
+            categories={
+                kind: row[f"category_{kind}"] or name for kind, name in DEFAULT_CATEGORIES.items()
+            },
         )
     return None
 

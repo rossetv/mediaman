@@ -59,7 +59,6 @@ from mediaman.domain.engine.clients.base import (
     JobStatus,
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
-from mediaman.domain.engine.grab.grabber import ANIME_CATEGORY, MOVIE_CATEGORY, TV_CATEGORY
 from mediaman.domain.engine.importing import cleanup
 from mediaman.domain.engine.importing.run import (
     NO_VIDEO,
@@ -72,6 +71,7 @@ from mediaman.domain.engine.importing.run import (
 from mediaman.domain.engine.importing.select import Left, Reason
 from mediaman.domain.engine.importing.transfer import ROOM_MARGIN, Failure
 from mediaman.domain.engine.library import store
+from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
 from mediaman.shared.time import parse_iso_utc
 
 logger = logging.getLogger(__name__)
@@ -125,16 +125,18 @@ class Watcher:
         tidy: Callable[[], object] | None = None,
         next_release: failures.NextRelease | None = None,
         clock: Callable[[], float] = time.time,
+        categories: Mapping[str, str] = DEFAULT_CATEGORIES,
     ) -> None:
         """*connect* gives the calling thread's connection; *client_for* the download client,
         or None when none is set up; *mapper* turns a path as the client sees it into one
         here; *hand_over* queues an import and returns its future; *tidy* sweeps what a
         crash left; *next_release* grabs the next release after a failed download (a retry
-        search is queued without it). A grab sent before this watcher was made was sent by
-        an earlier process."""
+        search is queued without it); *categories* names the client's category for each kind
+        of library. A grab sent before this watcher was made was sent by an earlier process."""
         self._connect = connect
         self._client_for = client_for
         self._mapper = mapper
+        self._categories = categories
         self._hand_over = hand_over
         self._tidy = tidy
         self._next_tidy: float | None = None
@@ -519,7 +521,9 @@ class Watcher:
         client = self._client_for()
         if client is None:
             return None
-        wanted = (MOVIE_CATEGORY,) if grab["kind"] == "movie" else (TV_CATEGORY, ANIME_CATEGORY)
+        kinds = ("movie",) if grab["kind"] == "movie" else ("tv", "anime")
+        # The default names too: a download may have been sent before a client named others.
+        wanted = {names[k] for names in (self._categories, DEFAULT_CATEGORIES) for k in kinds}
         for category in client.categories():
             if category.name not in wanted or not category.dest_dir.strip():
                 continue

@@ -125,6 +125,32 @@ def test_init_db_twice_keeps_engine_rows(db_path):
         second.close()
 
 
+def test_categories_saved_before_downloads_went_to_them_become_the_ones_used(db_path):
+    conn = init_db(str(db_path))
+    # As a database from before: its downloads went to the default names whatever was saved.
+    conn.execute("DELETE FROM engine_meta WHERE key = 'client_categories_in_use'")
+    conn.execute(
+        "INSERT INTO engine_download_clients (kind, name, url, category_movie, category_tv)"
+        " VALUES ('nzbget', 'Box', 'http://nzb.example', 'films', '')"
+    )
+    conn.commit()
+    conn.close()
+    saved = "SELECT category_movie, category_tv, category_anime FROM engine_download_clients"
+
+    conn = init_db(str(db_path))
+    assert tuple(conn.execute(saved).fetchone()) == ("mm-movies", "", None)
+    conn.execute("UPDATE engine_download_clients SET category_movie = 'films'")
+    conn.commit()
+    conn.close()
+
+    # Only once: a name saved from then on is the one used, and stays.
+    conn = init_db(str(db_path))
+    try:
+        assert conn.execute(saved).fetchone()[0] == "films"
+    finally:
+        conn.close()
+
+
 def test_second_active_grab_item_for_an_episode_is_refused(conn):
     ep = _episode(conn, _series(conn))
     g1, g2 = _grab(conn, "t1"), _grab(conn, "t2")

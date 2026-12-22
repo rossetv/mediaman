@@ -386,7 +386,9 @@ def test_a_category_with_no_library_folder_or_no_category_at_all_is_a_problem(
     assert any("library folder" in r["text"] and "movies" in r["text"] for r in body["results"])
     bare = _new_client(client).json()["client"]["id"]
     body = client.post(f"/api/engine/clients/{bare}/test").json()
-    assert any(r["level"] == "problem" and "No category" in r["text"] for r in body["results"])
+    assert any(
+        r["level"] == "problem" and "No library folder" in r["text"] for r in body["results"]
+    )
 
 
 def test_the_clients_path_mappings_are_given_to_the_check(client, conn, tmp_path, monkeypatch):
@@ -405,6 +407,17 @@ def test_the_clients_path_mappings_are_given_to_the_check(client, conn, tmp_path
     assert seen["mappings"] == [("/downloads", "/data/dl")]
     assert list(seen["categories"]) == ["ani"]
     assert [r.rsplit("/", 1)[-1] for r in seen["categories"]["ani"]] == ["lib-anime"]
+
+
+def test_the_client_test_checks_the_default_category_of_a_kind_that_names_none(
+    client, conn, tmp_path, monkeypatch
+):
+    _root(conn, tmp_path, "movie")
+
+    seen, _ = _seen_categories(client, conn, monkeypatch, tmp_path)
+
+    # Nothing for TV or anime, which have no folder here.
+    assert list(seen) == ["mm-movies"]
 
 
 def _seen_categories(client, conn, monkeypatch, tmp_path, **categories):
