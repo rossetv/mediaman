@@ -43,7 +43,6 @@
 
   function wireToggleSwitches() {
     function toggle(node) {
-      if (node.getAttribute('aria-disabled') === 'true') return;
       var on = !node.classList.contains('on');
       node.classList.toggle('on', on);
       node.setAttribute('aria-checked', on ? 'true' : 'false');

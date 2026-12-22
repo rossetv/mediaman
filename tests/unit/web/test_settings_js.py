@@ -1445,8 +1445,6 @@ def test_the_cleanup_settings_are_sent_as_changed_and_the_limit_follows_its_swit
         "sent": {"daily_limit_on": "false"},
     }
     assert out["switchedOn"] == {"disabled": False, "value": "true"}
-    # a switch that has nothing to ask is not turned by a press
-    assert out["shut"] == {"on": False, "value": "false"}
 
 
 def test_each_library_card_says_which_libraries_share_its_disk() -> None:

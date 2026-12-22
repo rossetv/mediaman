@@ -2289,7 +2289,6 @@ const scenarios = {
     const limit = h.add('input', { id: 'daily_limit_gb', value: '250', type: 'number' }, page);
     const hidden = (id, value) => h.add('input', { id, value, type: 'hidden' }, page);
     const limitOn = hidden('daily_limit_on', 'true');
-    const recoverable = hidden('evict_only_recoverable', 'false');
     const tog = (target, on, more) => {
       const node = h.add('span', { className: on ? 'tog on' : 'tog' }, page);
       node.setAttribute('data-toggle', ''); node.setAttribute('data-target', target);
@@ -2298,7 +2297,6 @@ const scenarios = {
     };
     const modeTog = tog('eviction_mode', true, { 'data-on-value': 'on', 'data-off-value': 'off' });
     const limitTog = tog('daily_limit_on', true, { 'data-enables': 'daily_limit_gb' });
-    const shut = tog('evict_only_recoverable', false, { 'aria-disabled': 'true' });
     const sent = [];
     h.ctx.MM.api = { poll: (fn) => fn, put: (u, b) => { sent.push(JSON.parse(JSON.stringify(b))); return Promise.resolve({ status: 'saved' }); }, messageOf: () => 'x' };
     h.ctx.MM.reauth = { run: (f) => f() };
@@ -2316,8 +2314,6 @@ const scenarios = {
     out.switchedOff = { disabled: limit.disabled, value: limitOn.value, sent: await press() };
     limitTog.fire('click');
     out.switchedOn = { disabled: limit.disabled, value: limitOn.value };
-    shut.fire('click');
-    out.shut = { on: shut.classList.contains('on'), value: recoverable.value };
     return out;
   },
 

@@ -1483,9 +1483,6 @@ _ENGINE_SETTINGS_SECTIONS = frozenset({"indexers", "clients", "profiles", "media
 _SETTINGS_CARDS = frozenset(
     {
         "plex",
-        "sonarr",
-        "radarr",
-        "nzbget",
         "docker",
         "email",
         "ai",
