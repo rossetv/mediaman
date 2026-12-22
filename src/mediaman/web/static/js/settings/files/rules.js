@@ -624,40 +624,91 @@
 
   /* ── Named rules ── */
 
+  /* What deleting saved rules does to the files on them, in words, as a save's change is said: each
+     library using them gets Full HD rules of its own, and their titles follow their library's. */
+  function cost(profile) {
+    var pid = String(profile.id);
+    var fullHd = Object.assign(fieldsOf(FULL_HD), { id: 'full-hd' });
+    var result = F.effect.work({
+      stock: F.data.stock, qualities: F.data.qualities, saved: F.saved,
+      draft: {
+        gone: pid,
+        profiles: F.saved.profiles.concat(fullHd),
+        libraries: F.saved.libraries.map(function (l) {
+          return String(l.profile_id) === pid ? Object.assign({}, l, { profile_id: fullHd.id }) : l;
+        })
+      },
+      pick: function (was) { return !!was && String(was.id) === pid; }
+    });
+    var short = F.effect.short(result, rootOf, null);
+    if (short) short.name = 'the disk for ' + F.libraryName(short.library);
+    return F.effect.say(result, profile.kind === 'movie' ? 'film' : 'episode', short).replace(/<[^>]+>/g, '');
+  }
+
+  /* Takes out of the draft what was changed about rules that are to be deleted, so that no save
+     sends it; the function returned puts it back. */
+  function setAside(pid) {
+    var stored = savedIn(F.saved.profiles, 'id', pid);
+    var profile = F.profile(pid);
+    var edits = {};
+    FIELDS.concat('name').forEach(function (key) {
+      if (JSON.stringify(profile[key]) !== JSON.stringify(stored[key])) edits[key] = profile[key];
+    });
+    Object.assign(profile, JSON.parse(JSON.stringify(stored)));
+    var moved = F.draft.libraries.filter(function (l) {
+      var was = saved(l.plex_library_id);
+      return String(l.profile_id) === String(pid) && !(was && String(was.profile_id) === String(pid));
+    }).map(function (l) {
+      var was = saved(l.plex_library_id);
+      var kind = F.libs.rulesKind(l.kind);
+      l.profile_id = was ? was.profile_id
+        : F.addProfile(Object.assign(starting(kind), { kind: kind, for_library: String(l.plex_library_id) }));
+      return { id: String(l.plex_library_id), to: l.profile_id };
+    });
+    return function () {
+      if (F.profile(pid)) Object.assign(F.profile(pid), edits);
+      moved.forEach(function (m) {
+        var entry = F.library(m.id);
+        if (entry && entry.profile_id === m.to) entry.profile_id = pid;
+      });
+    };
+  }
+
   function removeRules(profile) {
     var pid = profile.id;
     var name = label(profile);
-    var libraries = users(pid).map(F.libraryName);
+    var libraries = F.saved.libraries.filter(function (l) { return String(l.profile_id) === String(pid); })
+      .map(function (l) { return F.libraryName(l.plex_library_id); });
     var titles = profile.titles.length;
-    var body = (libraries.length ? F.join(libraries) + (libraries.length > 1 ? ' get' : ' gets') + ' Full HD rules. ' : '') +
-      (titles ? F.plural(titles, 'title') + (titles > 1 ? ' follow their library. ' : ' follows its library. ') : '') +
-      (libraries.length || titles ? 'A copy goes only when a better one is in place.' : 'Nothing uses them.');
+    var body = libraries.length || titles
+      ? (libraries.length ? F.join(libraries) + (libraries.length > 1 ? ' get' : ' gets') + ' Full HD rules. ' : '') +
+        (titles ? F.plural(titles, 'title') + (titles > 1 ? ' follow their library. ' : ' follows its library. ') : '') + cost(profile)
+      : 'Nothing uses them.';
     window.UIFeedback.confirm({
       title: 'Delete “' + (name.length > 60 ? name.slice(0, 57) + '…' : name) + '”?',
       body: body, confirmLabel: 'Delete', confirmVariant: 'danger'
     }).then(function (yes) {
       if (!yes) return;
       deleted[pid] = true;
-      // What was changed about them and not saved goes with them.
-      var was = savedIn(F.saved.profiles, 'id', pid);
-      if (was) Object.assign(F.profile(pid), JSON.parse(JSON.stringify(was)));
-      F.draft.libraries.forEach(function (l) {
-        var stored = saved(l.plex_library_id);
-        if (stored && String(l.profile_id) === String(pid)) l.profile_id = stored.profile_id;
-      });
+      var back = setAside(pid);
       F.changed();
       F.up();
-      F.later('Rules deleted', { method: 'DELETE', url: '/api/engine/profiles/' + pid + '?let_go=1' }, function () {
+      function keep() {
         delete deleted[pid];
+        back();
+        F.changed();
         F.home.paint();
-      }).then(function (answer) {
-        if (answer) F.reload().then(function () { delete deleted[pid]; });
+      }
+      function gone() { F.reload().then(function () { delete deleted[pid]; }); }
+      F.later('Rules deleted', { method: 'DELETE', url: '/api/engine/profiles/' + pid + '?let_go=1' }, keep).then(function (answer) {
+        if (answer) gone();
       }, function (err) {
-        delete deleted[pid];
+        // Deleted by someone else meanwhile.
+        if (err && err.status === 404) { gone(); return; }
+        keep();
         var held = err && err.data && err.data.titles;
         window.UIFeedback.error(MM.api.messageOf(err, 'The rules couldn’t be deleted.') +
           (held ? ' ' + held.slice(0, 3).join(', ') + (held.length > 3 ? '…' : '') : ''));
-        F.home.paint();
       });
     });
   }
@@ -790,6 +841,7 @@
     edit: edit,
     use: use,
     useOwn: useOwn,
+    remove: removeRules,
     shownGb: shownGb,
     typedMb: typedMb,
     languagePatch: languagePatch

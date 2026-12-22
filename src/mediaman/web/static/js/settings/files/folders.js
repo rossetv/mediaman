@@ -119,9 +119,12 @@
       delete forgotten[rootId];
       redraw();
     }
+    function gone() { F.reload().then(function () { delete forgotten[rootId]; }); }
     F.later(root.path + ' forgotten. Its files are still there.', { method: 'DELETE', url: '/api/engine/roots/' + rootId }, back).then(function (answer) {
-      if (answer) F.reload().then(function () { delete forgotten[rootId]; });
+      if (answer) gone();
     }, function (err) {
+      // Forgotten by someone else meanwhile.
+      if (err && err.status === 404) { gone(); return; }
       back();
       window.UIFeedback.error(MM.api.messageOf(err, 'The folder couldn’t be forgotten.'));
     });
@@ -254,6 +257,6 @@
     return lost ? { message: 'Choose a folder for ' + F.libraryName(lost.plex_library_id) + ' first.', at: { library: String(lost.plex_library_id) } } : null;
   });
 
-  F.folders = { typed: typed };
+  F.folders = { typed: typed, forget: forget };
   F.folderBlock = folderBlock;
 })();

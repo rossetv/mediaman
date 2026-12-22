@@ -128,6 +128,23 @@ def test_a_library_that_leaves_shared_rules_takes_its_change_along_and_not_to_th
     assert got["ownPage"] == {"left": "WEBDL-2160p", "has": "WEBDL-2160p"}
 
 
+def test_deleting_rules_in_use_says_what_it_may_cost_and_undo_keeps_what_was_not_saved() -> None:
+    got = _run("deleteInUse")
+
+    assert "Up to 15 more episodes" in got["body"] and "TB more" not in got["body"]
+    assert "GB more" in got["body"] and "1 title follows its library" in got["body"]
+    assert "<" not in got["body"]
+    assert got["meanwhile"] == ["WEBDL-720p", 7]
+    assert got["undone"] == ["WEBDL-2160p", 9]
+
+
+def test_deleting_what_is_already_gone_is_no_error_and_reads_again() -> None:
+    got = _run("alreadyGone")
+
+    assert got["rulesGone"] == [0, 1] and got["folderGone"] == [0, 1]
+    assert got["folderHeld"] == [1, 0]
+
+
 def test_a_typed_folder_may_not_nest_in_another_or_hold_both_films_and_shows() -> None:
     got = _run("typedFolder")
 

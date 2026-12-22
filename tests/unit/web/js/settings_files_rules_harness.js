@@ -38,8 +38,9 @@ const entry = (id, profile_id, more) => ({ plex_library_id: id, kind: 'tv', prof
 const stock = (quality, episodes, gib, more) => ({ kind: 'tv', library: '1', own: null, quality,
   files: episodes, wanted: episodes, bytes: episodes * gib * GIB, minutes: episodes * 45, ...more });
 
+let ctx;
 function load() {
-  const ctx = { document: makeDocument(), console, matchMedia: () => ({ matches: false }), setTimeout: () => 0, addEventListener() {} };
+  ctx = { document: makeDocument(), console, matchMedia: () => ({ matches: false }), setTimeout: () => 0, addEventListener() {} };
   ctx.window = ctx;
   ctx.MM = { settings: {} };
   vm.createContext(ctx);
@@ -78,7 +79,67 @@ function unset() {
 
 const blocked = () => F.checks.map((check) => check()).filter(Boolean)[0] || null;
 
+// Deleting and forgetting, with the confirm answered yes and what waits for its toast held.
+function asked() {
+  const seen = { body: '', errors: [], reads: 0 };
+  F.up = () => {};
+  F.reload = () => { seen.reads += 1; return Promise.resolve(); };
+  ctx.UIFeedback = {
+    confirm: (how) => { seen.body = how.body; return Promise.resolve(true); },
+    error: (message) => { seen.errors.push(message); },
+  };
+  F.later = (message, what, undo) => new Promise((resolve, reject) => {
+    seen.undo = () => { undo(); resolve(null); };
+    seen.refuse = (status) => reject({ status, data: {} });
+  });
+  ctx.MM.api = { messageOf: (e, words) => words };
+  return seen;
+}
+const settled = () => new Promise((r) => setImmediate(r));
+
+// Small rules of library 2 and of one title in library 1, both libraries' files good under them.
+function inUse() {
+  unset();
+  const small = rules(9, { ...HD720, name: 'Small', titles: [{ kind: 'tv', id: 4, name: 'Comet' }] });
+  F.data.profiles = [rules(7), small];
+  F.data.stock = [stock('WEBDL-720p', 10, 1, { library: '2' }), stock('WEBDL-720p', 5, 1, { own: 9 })];
+  F.saved = JSON.parse(JSON.stringify({ profiles: F.data.profiles, libraries: [entry('1', 7), entry('2', 9)] }));
+  F.draft = JSON.parse(JSON.stringify(F.saved));
+}
+
 const scenarios = {
+  async deleteInUse() {
+    inUse();
+    const seen = asked();
+    // Unsaved: the rules changed, and library 1 moved onto them.
+    F.profile(9).max_quality = 'WEBDL-2160p';
+    F.library('1').profile_id = 9;
+    const now = () => [F.profile(9).max_quality, F.library('1').profile_id];
+    F.rules.remove(F.profile(9));
+    await settled();
+    const meanwhile = now();
+    seen.undo();
+    await settled();
+    return { body: seen.body, meanwhile, undone: now() };
+  },
+  async alreadyGone() {
+    const run = async (start, status) => {
+      inUse();
+      const seen = asked();
+      start();
+      await settled();
+      seen.refuse(status);
+      await settled();
+      return [seen.errors.length, seen.reads];
+    };
+    F.data = null;
+    const forget = () => { F.data.roots = [{ id: 3, path: '/media/old' }]; F.folders.forget(3, () => {}); };
+    return {
+      rulesGone: await run(() => F.rules.remove(F.profile(9)), 404),
+      folderGone: await run(forget, 404),
+      folderHeld: await run(forget, 409),
+    };
+  },
   // 2,600 episodes of about 2.1 GiB, good enough at 720p, then the goal is raised.
   raisedGoal: () => {
     const rows = [stock('WEBDL-720p', 2600, 2.1)];
@@ -206,4 +267,4 @@ const scenarios = {
   },
 };
 
-process.stdout.write(JSON.stringify(scenarios[process.argv[2]]()));
+Promise.resolve(scenarios[process.argv[2]]()).then((out) => process.stdout.write(JSON.stringify(out)));

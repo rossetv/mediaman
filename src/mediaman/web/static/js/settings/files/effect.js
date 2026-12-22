@@ -58,9 +58,10 @@
     return list.filter(function (item) { return String(item[key]) === String(id); })[0] || null;
   }
 
-  /* The rules a stock row's titles follow under *state*: their own, else their library's. */
+  /* The rules a stock row's titles follow under *state*: their own, else their library's.
+     ``state.gone`` names rules that no title has any more. */
   function rulesOf(state, row) {
-    var id = row.own;
+    var id = String(row.own) === state.gone ? null : row.own;
     if (id === null || id === undefined) {
       var library = find(state.libraries, 'plex_library_id', row.library);
       id = library && library.profile_id;
