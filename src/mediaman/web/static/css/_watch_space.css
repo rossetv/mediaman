@@ -89,10 +89,6 @@
 }
 .wbar.is-tight .space-meter > .space-meter__free { display: none; }
 .wbar.is-tight .space-meter { min-width: 44px; }
-@media (max-width: 339.98px) {
-  .space-meter { gap: 6px; padding: 0 6px; }
-  .space-meter .space-meter__bar { width: 28px; }
-}
 
 /* ── The panel ── */
 
@@ -195,6 +191,15 @@ html.has-space.has-you .watch-keep-menu { z-index: calc(var(--z-modal) + 3); }
 .space-tab__count.is-pop { animation: space-pop .36s var(--ease-out); }
 @keyframes space-pop { 40% { transform: scale(1.35); color: var(--t1); } }
 .space-tab__count:empty { display: none; }
+/* A narrow phone: the four tabs stop short of the close button. */
+@media (max-width: 379.98px) { .space__tabs .space-tab { padding: 0 7px; } }
+/* The narrowest: the header's meter and the tabs both give. */
+@media (max-width: 339.98px) {
+  .space-meter { gap: 6px; padding: 0 6px; }
+  .space-meter .space-meter__bar { width: 28px; }
+  .space__tabs { gap: 0; }
+  .space__tabs .space-tab { padding: 0 4px; font-size: 13px; }
+}
 .space__close {
   flex: none;
   display: grid;

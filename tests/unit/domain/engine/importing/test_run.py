@@ -7,12 +7,12 @@ import json
 import os
 import shutil
 import sqlite3
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from mediaman.domain.engine import state
+from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.clients.base import (
     ClientCategory,
     DownloadJob,
@@ -23,8 +23,10 @@ from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.failures import UNREAD_RUNTIME
 from mediaman.domain.engine.importing import run, select, watcher
 from mediaman.domain.engine.importing.run import (
+    KEPT_SQL,
     NO_VIDEO,
     NOT_A_VIDEO,
+    NOT_PLACED,
     ROOT_MARKER,
     Importer,
     Result,
@@ -36,6 +38,7 @@ from mediaman.domain.engine.importing.run import (
 from mediaman.domain.engine.importing.sample import NotAVideo
 from mediaman.domain.engine.importing.transfer import Failed, Failure, transfer
 from mediaman.domain.engine.library import presence, store, wanted
+from mediaman.domain.engine.live import actions
 from mediaman.platform.storage import TrackedFilesResult, delete_tracked_files
 
 NOW = "2026-01-01T12:00:00+00:00"
@@ -181,6 +184,95 @@ def test_a_new_file_of_the_same_name_replaces_the_old_one_without_deleting_it_fi
     assert (folder / Path(new["relative_path"]).name).read_bytes() == b"better video"
     assert [p.name for p in folder.iterdir()] == [Path(new["relative_path"]).name]
     assert store.get_episode_file(conn, old["id"]) is None
+
+
+_PACK = "Example.Show.S01.1080p.WEB-DL-GRP"
+
+
+def _scrambled(conn, lib, show, *names, wanted=2, alike=0, origin="press"):
+    """Import a pack of *names* with *wanted* of its episodes to bring; the result, the grab as
+    it is after, and what was asked for next."""
+    _, job = lib
+    _, eps = show
+    for name in names:
+        _video(job / name, name.encode() * 40)
+    gid = state.begin_grab(
+        conn, tracking_id="trk-1", kind="tv", title_id=show[0], release_title=_PACK, guid="pack",
+        origin=origin, now=NOW, episode_ids=eps[:wanted],
+    )  # fmt: skip
+    state.set_grab_state(conn, gid, "completed", NOW)
+    asked = []
+    importer = _importer(conn, next_release=asked.append, renamed_alike=lambda _job: alike)
+    return importer.import_job(_job(), str(job)), state.get_grab(conn, gid), asked
+
+
+@pytest.mark.parametrize(
+    ("names", "alike", "wanted", "reason"),
+    [
+        (["a8f3k2.mkv", "b7d1m4.mkv", "c5e2n6.mkv"], 0, 2, failures.UNNAMED),
+        (["a8f3k2.mkv", "b7d1m4.mkv", "c5e2n6.mkv"], 0, 1, failures.UNNAMED),
+        ([f"{_PACK}.mkv"], 10, 2, "NZBGet kept 1 of the 10 videos: it gave them all one name"),
+        ([f"{_PACK}.mkv"], 10, 1, "NZBGet kept 1 of the 10 videos: it gave them all one name"),
+        ([f"{_PACK}.mkv"], 0, 2, failures.UNNAMED_ONE),
+        ([f"{_PACK}.mkv"], None, 1, failures.UNNAMED_ONE),
+    ],
+    ids=[
+        "scrambled",
+        "scrambled, one wanted",
+        "one name",
+        "one name, one wanted",
+        "one video",
+        "one named after the pack with nothing to say why",
+    ],
+)
+def test_a_pack_nobody_can_tell_apart_is_held_blamed_for_nothing_and_not_taken_again(
+    conn, lib, show, names, alike, wanted, reason
+):
+    result, grab, asked = _scrambled(conn, lib, show, *names, alike=alike, wanted=wanted)
+
+    assert (grab["state"], grab["last_error"]) == ("held", reason)
+    assert not result.folder_removable and (lib[1] / names[0]).exists()
+    assert conn.execute("SELECT COUNT(*) FROM engine_wanted_attempts").fetchone()[0] == 0
+    assert [tuple(r) for r in conn.execute("SELECT guid, reason FROM engine_blocklist")] == [
+        ("pack", reason)
+    ]
+    # Its episodes are free, and looked for again.
+    assert len(asked) == 1 and set(_items_active(conn, grab["id"])) == {0}
+
+
+@pytest.mark.parametrize(
+    ("release", "alike", "name"),
+    [(_PACK, 0, _PACK), (_PACK, None, "a8f3k2"), (RELEASE, 2, RELEASE), (RELEASE, None, RELEASE)],
+    ids=["named after a season of one", "never renamed", "renamed with its sample", "an episode"],
+)
+def test_one_video_that_names_no_episode_is_the_one_episode_wanted(
+    conn, lib, show, release, alike, name
+):
+    _, job = lib
+    _video(job / f"{name}.mkv")
+    gid = _grab(conn, [show[1][0]], release=release)
+    _importer(conn, renamed_alike=lambda _job: alike).import_job(_job(), str(job))
+    assert state.get_grab(conn, gid)["state"] == "imported"
+
+
+def _items_active(conn, gid):
+    return [r[0] for r in conn.execute(
+        "SELECT active FROM engine_grab_items WHERE grab_id = ?", (gid,))]  # fmt: skip
+
+
+def test_a_pack_held_for_its_names_is_among_the_kept_downloads_and_can_be_removed(conn, lib, show):
+    _, grab, _ = _scrambled(conn, lib, show, "a8f3k2.mkv", "b7d1m4.mkv")
+    kept = conn.execute(f"SELECT g.id FROM engine_grabs g WHERE {KEPT_SQL}").fetchall()
+    assert [r[0] for r in kept] == [grab["id"]]
+    actions.remove_kept(conn, "on", "trk-1", now=datetime(2026, 1, 2, tzinfo=UTC), client=None,
+                        mapper=PathMapper([]))  # fmt: skip
+    assert state.get_grab(conn, grab["id"])["state"] == "cancelled"
+
+
+def test_a_pack_whose_videos_name_other_episodes_is_still_blamed(conn, lib, show):
+    _, grab, _ = _scrambled(conn, lib, show, "Example.Show.S01E08.mkv", "extra7.mkv")
+    assert grab["last_error"].startswith(NOT_PLACED)
+    assert conn.execute("SELECT failures FROM engine_wanted_attempts").fetchone()[0] == 1
 
 
 def test_a_failed_transfer_puts_the_old_file_of_the_same_name_back(conn, lib, show):

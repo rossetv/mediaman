@@ -8,7 +8,7 @@ import threading
 import time
 from concurrent.futures import Future
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -39,6 +39,9 @@ from mediaman.domain.eviction.disks import LibraryDisk
 from mediaman.domain.media_actions import jobs
 from mediaman.platform.db import get_db
 from tests.helpers.factories import insert_media_item
+
+from ..grab.test_nzb_names import HASHES
+from ..grab.test_nzb_names import _nzb as scrambled_nzb
 
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 ISO = NOW.isoformat()
@@ -430,7 +433,26 @@ def test_at_most_two_pressed_searches_run_at_once(world, monkeypatch):
     assert (len(done), most[0]) == (5, 2)
 
 
-def test_a_press_starts_no_grab_once_its_grab_budget_is_spent(world):
+def test_a_press_while_an_automatic_search_runs_makes_what_it_takes_the_persons(world, monkeypatch):
+    # The press's own search is left waiting: what the running one takes is what is looked at.
+    monkeypatch.setattr(runner_module, "JOB_WORKERS", 0)
+
+    def press() -> None:
+        if len(grabber.calls) == 1:
+            runner.press(Unit("tv", world.series, 1))
+
+    grabber = _Grabber(each=press)
+    runner = world.runner(world.slots(_Indexer(E01, E02)), grabber, **FAST)
+
+    world.queue("backlog")
+    assert runner.run_next() == "grabbed"
+
+    assert grabber.asked == [False, True]
+
+
+def test_a_press_starts_no_grab_once_its_grab_budget_is_spent(world, monkeypatch):
+    # No worker starts the rest of the press beside what is claimed here.
+    monkeypatch.setattr(runner_module, "JOB_WORKERS", 0)
     now = [NOW]
 
     def spend() -> None:
@@ -448,7 +470,7 @@ def test_a_press_starts_no_grab_once_its_grab_budget_is_spent(world):
     assert [c.name for c, _, _ in grabber.calls] == [E01]
 
 
-def test_a_press_out_of_time_with_nothing_grabbed_queues_a_retry_for_the_rest(world):
+def test_a_press_out_of_time_searches_for_the_rest_at_once_as_the_persons(world):
     now = [NOW]
 
     def spend() -> None:
@@ -463,13 +485,12 @@ def test_a_press_out_of_time_with_nothing_grabbed_queues_a_retry_for_the_rest(wo
 
     world.queue("press")
     assert runner.run_next() == "out_of_time"
-    assert [c.name for c, _, _ in grabber.calls] == [E01]
-    job = search_state.claim_next(world.conn, now[0].isoformat())
-    assert job["reason"] == "retry"
-    # The retry is still the person's: what it grabs is not held to the amount for upgrades.
-    now[0] = NOW
-    grabber.gone.clear()
-    runner._execute(world.conn, job, now[0])
+    rest = world.conn.execute("SELECT MAX(id) FROM engine_search_jobs").fetchone()[0]
+    assert world.job(rest)["reason"] == "retry"
+    # Nobody claims it: it runs by itself.
+    assert world.finished(rest)
+    assert E02 in [c.name for c, _, _ in grabber.calls]
+    # Still the person's: what it grabs is not held to the amount for upgrades.
     assert grabber.asked[-1] is True
 
 
@@ -1269,9 +1290,13 @@ def test_a_copy_check_leaves_the_last_fifth_of_the_daily_queries_for_presses(wor
     assert runner.search_releases(TitleKey("tv", 901), 1)
 
 
-@pytest.mark.parametrize(("origin", "asked"), [("press", True), ("backlog", False)])
+@pytest.mark.parametrize(
+    ("origin", "stored", "asked"),
+    # another copy a person asked for is stored as an upgrade
+    [("press", 0, True), ("upgrade", 1, True), ("backlog", 0, False)],
+)
 def test_a_copy_check_may_use_the_whole_limit_while_a_person_waits_for_a_download(
-    world, origin, asked
+    world, origin, stored, asked
 ):
     indexer = _Indexer(PACK)
     slots = world.slots(indexer, daily_query_limit=10)
@@ -1279,7 +1304,7 @@ def test_a_copy_check_may_use_the_whole_limit_while_a_person_waits_for_a_downloa
         world.status.record_query(indexer.id)
     state.begin_grab(
         world.conn, tracking_id="track-1", kind="tv", title_id=world.series,
-        release_title=E01, origin=origin, now=ISO, episode_ids=world.episodes[:1],
+        release_title=E01, origin=origin, now=ISO, episode_ids=world.episodes[:1], asked=stored,
     )  # fmt: skip
     runner = world.runner(slots, _Grabber(), **FAST)
 
@@ -1453,7 +1478,7 @@ def test_another_copy_stops_after_three_are_kept_as_parts_until_a_person_asks_ag
         pass
 
     assert len(client.adds) == 3
-    [row] = jobs.other_copy_rows(world.conn, [])
+    [row] = jobs.other_copy_rows(world.conn, [], admin=True)
     assert row["finished"] and row["other_copy"] == "No better copy was found"
 
     # A release a person picks starts it again.
@@ -1558,7 +1583,9 @@ def test_fetching_again_a_failed_pack_a_person_asked_for_upgrades_nothing_on_fil
     assert list(_sent(client)) == [E02]
 
 
-def test_the_rest_of_a_press_cut_short_takes_no_old_failed_swap_for_asked(world):
+def test_the_rest_of_a_press_cut_short_takes_no_old_failed_swap_for_asked(world, monkeypatch):
+    # No worker starts the rest of the press beside what is claimed here.
+    monkeypatch.setattr(runner_module, "JOB_WORKERS", 0)
     store.add_episode_file(world.conn, world.episodes[0], "e01.mkv", ISO, quality_name="HDTV-720p")
     swap = state.begin_grab(
         world.conn, tracking_id="swap", kind="tv", title_id=world.series, release_title=E01,
@@ -1575,6 +1602,7 @@ def test_the_rest_of_a_press_cut_short_takes_no_old_failed_swap_for_asked(world)
     runner = SearchRunner(slots, world.status, grabber, clock=lambda: now[0], **FAST)
     runner.start()
     world.runners.append(runner)
+
     world.queue("press")
     runner.run_next()
     pressed = len(grabber.calls)
@@ -1633,5 +1661,230 @@ def test_a_try_for_another_copy_whose_librarys_disk_went_says_so_and_not_that_nz
     world.queue("retry")
 
     assert runner.run_next() == "library_away"
-    said = jobs._other_copy(world.conn, TitleKey("tv", 901))
+    said, _ = jobs._other_copy(world.conn, TitleKey("tv", 901), admin=True)
     assert "disk" in said and "NZBGet" not in said
+
+
+@pytest.mark.parametrize(
+    ("posted", "asked"),
+    [
+        (2014, ["Example Film 2014"]),
+        (2015, ["Example Film 2014", "Example Film"]),
+    ],
+    ids=["under its own year", "a year off"],
+)
+def test_a_film_is_asked_for_without_its_year_only_when_the_year_found_nothing(
+    world, posted, asked
+):
+    name = f"Example.Film.{posted}.1080p.BluRay.x264-GRP"
+
+    class _YearWords(_Indexer):
+        def search(self, kind, *, query=None, **kwargs):
+            self.asked.append(query)
+            found = query.rsplit(" ", 1)[-1] == str(posted) or query == "Example Film"
+            return [_item(name, self.id)] if found else []
+
+    profile = world.conn.execute(
+        "INSERT INTO engine_quality_profiles (name, kind, min_quality, cutoff_quality,"
+        " max_quality) VALUES ('Example Film HD', 'movie', 'HDTV-720p', 'Bluray-1080p',"
+        " 'Bluray-1080p')"
+    ).lastrowid
+    movie = store.add_movie(
+        world.conn,
+        tmdb_id=902,
+        title="Example Film",
+        now=ISO,
+        year=2014,
+        profile_id=profile,
+    )
+    world.conn.execute("UPDATE engine_movies SET release_years = '2014,2015'")
+    world.conn.commit()
+    indexer, grabber = _YearWords(), _Grabber()
+    runner = world.runner(world.slots(indexer), grabber, **FAST)
+
+    runner.run_job(search_state.enqueue(world.conn, Unit("movie", movie), "backlog", ISO))
+
+    assert indexer.asked == asked
+    assert [c.name for c, *_ in grabber.calls] == [name]
+
+
+class _Words(_Indexer):
+    """Answers a text query with the releases listed for its words; has no NZB for those in
+    *dead*, and fails a query in *down*."""
+
+    def __init__(self, listing: dict[str, tuple[str, ...]], *, dead=(), down=()) -> None:
+        super().__init__()
+        self.listing, self.dead, self.down = listing, dead, down
+
+    def search(self, kind, *, query=None, **_):
+        self.asked.append(query)
+        if query in self.down:
+            raise NewznabIndexerError("the indexer is down")
+        found = [_item(name, self.id) for name in self.listing.get(query, ())]
+        return [replace(i, link=f"{i.link}&name={i.title}") for i in found]
+
+    def fetch_nzb(self, url: str) -> bytes:
+        if url.rsplit("name=", 1)[1] in self.dead:
+            raise NewznabIndexerError("gone", 404)
+        return NZB
+
+
+def _film(world, tmdb_id: int, title: str, released: str | None = None) -> Unit:
+    profile = world.conn.execute(
+        "INSERT INTO engine_quality_profiles (name, kind, min_quality, cutoff_quality,"
+        " max_quality) VALUES (?, 'movie', 'HDTV-720p', 'Bluray-1080p', 'Bluray-1080p')",
+        (f"Profile of {title}",),
+    ).lastrowid
+    movie = store.add_movie(
+        world.conn, tmdb_id=tmdb_id, title=title, now=ISO, year=2014, profile_id=profile
+    )
+    world.conn.execute("UPDATE engine_movies SET release_years = ? WHERE id = ?", (released, movie))
+    world.conn.commit()
+    return Unit("movie", movie)
+
+
+def test_a_films_dead_releases_leave_the_next_to_that_press_and_the_indexer_to_others(world):
+    dead = tuple(f"Example.Film.2014.1080p.BluRay.x264-{group}" for group in ("AAA", "BBB", "CCC"))
+    alive, others = "Example.Film.2014.1080p.WEB-DL.x264-DDD", "Other.Film.2014.1080p.WEB-DL-GRP"
+    indexer = _Words({"Example Film 2014": (*dead, alive), "Other Film 2014": (others,)}, dead=dead)
+    slots = world.slots(indexer)
+    client = _Client()
+    pacer = HostPacer(clock=lambda: 0.0, sleep=lambda _s: None)
+    grabber = Grabber(
+        client, {s.id: s for s in slots}, world.status, pacer=pacer, clock=lambda: NOW
+    )
+    runner = world.runner(slots, grabber, **FAST)
+    film, other = _film(world, 902, "Example Film"), _film(world, 903, "Other Film")
+
+    for unit in (film, other):
+        runner.run_job(search_state.enqueue(world.conn, unit, "press", ISO))
+
+    assert [name for name, *_ in client.adds] == [alive, others]
+
+
+def test_the_release_list_finds_a_film_posted_a_year_off_as_a_search_does(world):
+    name = "Example.Film.2015.1080p.BluRay.x264-GRP"
+    runner = world.runner(world.slots(_Words({"Example Film": (name,)})), _Grabber(), **FAST)
+    _film(world, 902, "Example Film", released="2014,2015")
+
+    listed = runner.search_releases(TitleKey("movie", 902))
+
+    assert [r.name for r in listed] == [name]
+
+
+def test_a_film_whose_second_ask_fails_is_not_said_to_have_nothing(world):
+    indexer = _Words({}, down=("Example Film",))
+    runner = world.runner(world.slots(indexer), _Grabber(), **FAST)
+    film = _film(world, 902, "Example Film", released="2014,2015")
+
+    job = search_state.enqueue(world.conn, film, "backlog", ISO)
+
+    assert runner.run_job(job) == "unavailable"
+
+
+BATCH = "[GRP] Example Show (01-02) [Batch][WEB-DL 1080p]"
+CAM = "Example.Show.S01E01.HDCAM.x264-GRP"
+
+
+def _offering_scrambled(world, *offers):
+    """A search of *offers*, whose every NZB lists videos under scrambled names."""
+
+    class _Scrambled(_Indexer):
+        def fetch_nzb(self, url: str) -> bytes:
+            return scrambled_nzb(*(f"{name}.mkv" for name in HASHES))
+
+    world.conn.execute("UPDATE engine_series SET series_type = 'anime'")
+    world.conn.execute("UPDATE engine_episodes SET absolute_number = episode_number")
+    world.conn.commit()
+    slots = world.slots(_Scrambled(*offers))
+    pacer = HostPacer(clock=lambda: 0.0, sleep=lambda _s: None)
+    grabber = Grabber(
+        _Client(), {s.id: s for s in slots}, world.status, pacer=pacer, clock=lambda: NOW
+    )
+    runner = world.runner(slots, grabber, **FAST)
+
+    def search() -> str:
+        world.queue()
+        return runner.run_next()
+
+    return search
+
+
+@pytest.mark.parametrize(
+    ("offers", "ends"),
+    [
+        ([PACK], search_state.UNNAMED_PACKS),
+        ([BATCH], search_state.UNNAMED_PACKS),  # names no season
+        ([PACK, CAM], "none_taken"),
+        ([PACK, "Another.Show.S01E01.1080p.WEB-DL.x264-GRP"], search_state.UNNAMED_PACKS),
+    ],
+    ids=["pack", "batch", "another release too", "another show's too"],
+)
+def test_a_search_says_when_all_it_found_are_packs_whose_videos_say_no_episode(world, offers, ends):
+    search = _offering_scrambled(world, *offers)
+    # The second search finds them on the blocklist.
+    assert (search(), search()) == ("grab_failed" if ends == "none_taken" else ends, ends)
+
+
+def test_a_search_leaves_a_pack_held_for_its_videos_names_to_be_told_of_by_itself(world):
+    search = _offering_scrambled(world, PACK)
+    assert search() == search_state.UNNAMED_PACKS
+    world.conn.execute("UPDATE engine_grabs SET state = 'held'")
+    world.conn.commit()
+    assert search() == "none_taken"
+
+
+@pytest.mark.parametrize("held", [False, True], ids=["not sent", "held for the first"])
+def test_the_second_show_of_a_name_is_told_too_that_only_such_packs_were_found(world, held):
+    search = _offering_scrambled(world, PACK)
+    assert search() == search_state.UNNAMED_PACKS
+    if held:
+        world.conn.execute("UPDATE engine_grabs SET state = 'held'")
+    world.series = store.add_series(
+        world.conn, tmdb_id=902, title="Example Show", now=ISO, tvdb_id=4343,
+        profile_id=world.conn.execute("SELECT profile_id FROM engine_series").fetchone()[0],
+    )  # fmt: skip
+    aired = (NOW - timedelta(days=3)).isoformat()
+    store.add_episode(world.conn, world.series, 1, 1, air_date_utc=aired)
+    world.conn.commit()
+    assert search() == search_state.UNNAMED_PACKS
+
+
+def test_a_pack_blocked_as_the_same_post_under_another_guid_is_told_of(world):
+    search = _offering_scrambled(world, PACK)
+    search()
+    world.conn.execute("UPDATE engine_blocklist SET guid = 'another'")
+    world.conn.commit()
+    assert search() == search_state.UNNAMED_PACKS
+
+
+def test_a_pack_not_sent_is_told_of_beside_one_kept_out_as_enough_are_held(world):
+    packs = [PACK.replace("GRP", f"GRP{n}") for n in range(4)]
+    search = _offering_scrambled(world, *packs)
+    search()
+    for name in packs[:2]:
+        world.conn.execute(
+            "UPDATE engine_grabs SET state = 'held' WHERE release_title = ?", (name,)
+        )
+    world.conn.execute(
+        "INSERT INTO engine_grab_items (grab_id, episode_id, active)"
+        " SELECT id, ?, 0 FROM engine_grabs WHERE state = 'held'",
+        (world.episodes[0],),
+    )
+    world.conn.execute("DELETE FROM engine_blocklist WHERE release_title = ?", (packs[3],))
+    world.conn.commit()
+    assert search() == search_state.UNNAMED_PACKS
+
+
+def test_a_post_that_cannot_be_judged_does_not_cost_the_search_the_others(world):
+    class _OneBad(_Indexer):
+        def search(self, *args, **kwargs):
+            bad, good = super().search(*args, **kwargs)
+            unconvertible = datetime.max.replace(tzinfo=timezone(-timedelta(hours=14)))
+            return [replace(bad, pubdate=unconvertible), good]
+
+    runner = world.runner(world.slots(_OneBad(E01, E02)), _Grabber())
+
+    listed = runner.search_releases(TitleKey("tv", 901), 1)
+
+    assert [r.name for r in listed] == [E02]

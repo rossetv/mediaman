@@ -71,6 +71,7 @@ def forget_built() -> None:
 _NO_COPY = {
     "none_found": "No other copy found yet",
     "none_taken": "No other copy found yet",
+    "unnamed_packs": "No other copy found yet",
     "no_space": "A copy was found, but there’s no room on the disk for it",
     "grab_failed": "Another copy couldn’t be fetched yet",
     "unavailable": "No indexer could be searched: not answering, or at its daily limit",
@@ -87,24 +88,36 @@ _SAID_FOR = timedelta(hours=24)
 
 
 #: How a search ends that found nothing to take the place of the file there.
-_NOTHING_BETTER = frozenset({"none_found", "none_taken", "nothing_wanted", "not_wanted"})
+_NOTHING_BETTER = frozenset(
+    {"none_found", "none_taken", "unnamed_packs", "nothing_wanted", "not_wanted"}
+)
 
 
-def _other_copy(conn: sqlite3.Connection, key: TitleKey, *, replacing: bool = False) -> str:
+#: What a viewer reads while NZBGet's news server holds the copy up.
+_HELD_UP = "An admin has to look at the downloads first. This one then goes on by itself"
+
+
+def _other_copy(
+    conn: sqlite3.Connection, key: TitleKey, *, admin: bool, replacing: bool = False
+) -> tuple[str, bool]:
     """What a row says of a try for another copy of the title: ``looking``, words for one that
-    brought none, or "" for nothing to say."""
+    brought none, or "" for nothing to say; and whether the try is over."""
+    from mediaman.domain.engine import news_server
     from mediaman.domain.engine.decide import search_state
 
     found = search_state.other_copy(conn, key.kind, key.tmdb_id) or ""
     if found == "looking":
-        return found
+        return found, False
+    if found == news_server.NOT_SENT and news_server.problems(conn):
+        why = f"{news_server.CAUSE}. This goes on by itself once the server answers"
+        return why if admin else _HELD_UP, False
     if replacing and found in _NOTHING_BETTER:
-        return "No better copy was found"
-    return _NO_COPY.get(found, "")
+        return "No better copy was found", True
+    return _NO_COPY.get(found, ""), True
 
 
 def other_copy_rows(
-    conn: sqlite3.Connection, items: list[dict[str, object]]
+    conn: sqlite3.Connection, items: list[dict[str, object]], *, admin: bool
 ) -> list[dict[str, object]]:
     """A row for each title whose replacement a person asked another copy of, while *items*
     has none for it: with no file missing, the queue lists nothing of it. ``finished`` once
@@ -118,7 +131,9 @@ def other_copy_rows(
     since = (now_utc() - _SAID_FOR).isoformat()
     for found in state.replacements_asked_again(conn, since):
         key = TitleKey(found["kind"], found["tmdb_id"])
-        said = "" if key in listed else _other_copy(conn, key, replacing=True)
+        if key in listed:
+            continue
+        said, over = _other_copy(conn, key, admin=admin, replacing=True)
         if not said:
             continue
         listed.add(key)  # one row a title, however many of its replacements were asked again
@@ -141,7 +156,7 @@ def other_copy_rows(
                 "tmdb_id": key.tmdb_id,
                 "other_copy": said,
                 "other_copy_hint": "The file you have stays",
-                "finished": said != "looking",
+                "finished": over,
             }
         )
     return rows
@@ -157,14 +172,16 @@ def clear_other_copy(conn: sqlite3.Connection, dl_id: str) -> bool:
     return state.clear_replacements_asked_again(conn, found[1], int(found[2]))
 
 
-def mark_other_copy(conn: sqlite3.Connection, items: list[dict[str, object]]) -> None:
+def mark_other_copy(
+    conn: sqlite3.Connection, items: list[dict[str, object]], *, admin: bool
+) -> None:
     """Say on each title the engine is searching for how a try for another copy of it stands:
     ``other_copy`` is ``looking``, or in words that none was had."""
     for item in items:
         if item.get("state") != "searching":
             continue
         key = key_of(item)
-        said = "" if key is None else _other_copy(conn, key)
+        said = "" if key is None else _other_copy(conn, key, admin=admin)[0]
         if said:
             item["other_copy"] = said
 

@@ -942,8 +942,8 @@ def _library_and_profile(
         fields["profile_id"] = profile_id
     elif library_profile is None:
         raise _Unresolved(
-            "no quality profile: its own could not be carried over and no Plex library is set"
-            " to its root folder; it comes across once it has a profile or that library is linked"
+            "no quality rules: its own could not be carried over and no Plex library is set"
+            " to its root folder; it comes across once it has rules or that library is linked"
         )
     return fields
 

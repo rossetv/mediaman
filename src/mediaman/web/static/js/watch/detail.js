@@ -3901,7 +3901,7 @@
         tookSeasons(c, ticked, each, comesBack(d) ? queuedAgain(title, d) : r.message || title + ' is queued.', true, false, comesBack(d));
       } else {
         if (comesBack(d)) core.toastQueuedAgain(title, d.download && d.download.mail);
-        else core.toast(title + ' is queued.', { variant: 'success' });
+        else core.toast(core.takenLine(r, title, d.download.mail), { variant: 'success' });
         (d.seasons || []).forEach(function (s) { if (ticked.indexOf(s.number) >= 0) takenSeason(s); });
       }
       redrawActions(ref);

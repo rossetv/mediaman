@@ -91,6 +91,8 @@ def _delete_refusal(refused: DeleteRefused) -> CallToolResult:
             "and for a show its season ids."
         )
     text = refused.message or "That could not be deleted."
+    if refused.title:
+        text = f"{refused.title}: {text}"
     if refused.deleted:
         text += f" Already deleted before it stopped: {', '.join(refused.deleted)}."
     return refusal(text)

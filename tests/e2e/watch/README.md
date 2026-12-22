@@ -38,6 +38,12 @@ It prints the address and two logins (amy, an admin; bob, a viewer) and serves u
 | `taste_held` | As `taste` with a note amy wrote twenty minutes ago whose update failed: the next waits until an hour after she asked (`held` is `wait`) |
 | `taste_moved` | As `taste` with amy's portrait made an hour ago over one with other shares (coastal drama 52%, gentle comedy 20%, quiet thrillers 28%, now gone; heists are new), and she last looked over the one before, so the check-in is due |
 | `taste_old` | As `taste` with amy's portrait kept before styles had keys, offers or posters: each lane only a name, a share, its anchors' titles and what it loves. The first read looks the posters up behind the page |
+| `files` | Settings, Quality & Files: three libraries set up, seven numbers in doubt in three shows, five copies turned down, a folder for finished downloads |
+| `files_first` | As `files` before anything is set up: what Plex lists, and the folder guessed for each library |
+| `files_wrong` | Films' folder full and not one mediaman may delete from, TV's folder and the finished-downloads folder missing, one library not set up |
+| `files_many` | Seven sets of rules for single titles, 34 refused words and hundreds of numbers in doubt |
+| `files_long` | Very long folders, rules' names, refused words and titles |
+| `files_trial` | As `files`, the engine in shadow: rules can change, nothing is downloaded |
 
 In every other state mail is not set up and nobody has an address.
 

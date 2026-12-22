@@ -87,7 +87,8 @@
     var on = sec || (two ? 'overview' : null);
     // A section pushed off the list keeps its words while it goes.
     var going = !on && step && root.classList.contains('is-in') && !still();
-    root.querySelectorAll('.stx-sec').forEach(function (el) {
+    // Only the list's own sections: a section's views over them are theirs to show (views.js).
+    root.querySelectorAll('.stx-sec[data-sec]').forEach(function (el) {
       var mine = el.getAttribute('data-sec') === on;
       if (going && el.classList.contains('is-on')) {
         setTimeout(function () { if (path.split('/')[1] !== el.getAttribute('data-sec')) el.classList.remove('is-on'); }, STEP_MS);

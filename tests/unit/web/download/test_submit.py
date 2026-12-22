@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
 from fastapi.testclient import TestClient
 
+from mediaman.domain.auth.password_hash import create_user, set_user_email
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import EngineError, TitleKey
+from mediaman.domain.engine.api import EngineError, TitleKey, TitleStatus
 from mediaman.domain.engine.config_store import add_client, add_indexer
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.platform.crypto import generate_download_token, validate_poll_token
+from mediaman.shared.audit import log_audit
+from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.web.routes.download import reset_used_tokens
 from mediaman.web.routes.download.submit import _DOWNLOAD_LIMITER_POST
 from mediaman.web.routes.download.submit import router as submit_router
@@ -95,6 +99,77 @@ def test_a_show_link_asks_for_the_show(app_factory, conn, secret_key, engine):
     resp = _post(app_factory, conn, _make_token(secret_key, "Severance", "tv", 601))
     assert (resp.status_code, resp.json()["service"]) == (200, "sonarr")
     assert SHOW in engine.states([SHOW])
+
+
+def test_a_show_link_gets_the_seasons_nobody_asked_for_yet(app_factory, conn, secret_key, engine):
+    engine.know_show(602, "Salt Road", tvdb_id=9701, seasons={1: [None], 2: [None]})
+    show = TitleKey("tv", 602)
+    engine.add_title(show, frozenset({1}))
+    resp = _post(app_factory, conn, _make_token(secret_key, "Salt Road", "tv", 602))
+    assert resp.status_code == 200
+    assert {s.number for s in engine.states([show])[show].seasons if s.wanted} == {1, 2}
+    rows = conn.execute("SELECT season_number FROM download_notifications").fetchall()
+    assert [r[0] for r in rows] == [None]
+
+
+def test_a_show_link_says_which_seasons_stayed_out(app_factory, conn, secret_key, engine):
+    engine.know_show(602, "Salt Road", tvdb_id=9701, seasons={1: [None], 2: [None], 3: [None]})
+    engine.add_title(TitleKey("tv", 602), frozenset({1}))
+    audit_id = log_audit(conn, "602", "deleted", "Deleted a season", actor="boss")
+    record_deleted_media(
+        conn,
+        audit_id,
+        media_type="tv_season",
+        tmdb_id=602,
+        tvdb_id=9701,
+        season_number=2,
+        title="Salt Road",
+    )
+    conn.commit()
+    data = _post(app_factory, conn, _make_token(secret_key, "Salt Road", "tv", 602)).json()
+    assert data["kept_out"].startswith("Season 2 was deleted by an admin")
+
+
+def test_a_link_for_a_show_here_but_for_a_held_episode_says_so(
+    app_factory, conn, secret_key, engine, monkeypatch
+):
+    engine.add_title(SHOW)
+    state = engine.states([SHOW])[SHOW]
+    here = replace(
+        state,
+        status=TitleStatus.IN_LIBRARY,
+        seasons=tuple(replace(s, with_file=1, missing=0, held=1) for s in state.seasons),
+    )
+    monkeypatch.setattr(engine, "states", lambda keys: {SHOW: here})
+    resp = _post(app_factory, conn, _make_token(secret_key, "Severance", "tv", 601))
+    assert resp.json()["download_state"] == "in_library"
+    assert resp.json()["kept_out"] == "1 episode is still missing and waits for a check."
+
+
+@pytest.mark.parametrize(("role", "status"), [("viewer", 403), ("admin", 200)])
+def test_a_link_brings_back_a_film_an_admin_deleted_for_an_admin_alone(
+    app_factory, conn, secret_key, engine, role, status
+):
+    create_user(conn, "sam", "password1234", role=role, enforce_policy=False)
+    set_user_email(conn, "sam", "viewer@example.com")
+    engine.add_title(FILM)
+    engine.forget_files(FILM)
+    audit_id = log_audit(conn, "10", "deleted", "Deleted 'Dune'", actor="boss")
+    record_deleted_media(
+        conn,
+        audit_id,
+        media_type="movie",
+        tmdb_id=FILM.tmdb_id,
+        tvdb_id=None,
+        season_number=None,
+        title="Dune",
+    )
+    conn.commit()
+    token = _make_token(secret_key)
+    for _ in range(2 if status == 403 else 1):  # a refused link is given back
+        assert _post(app_factory, conn, token).status_code == status
+    wanted = engine.states([FILM])[FILM].status is not TitleStatus.NOT_WANTED
+    assert wanted is (status == 200)
 
 
 @pytest.mark.parametrize("media_type", ["movie", "tv"])

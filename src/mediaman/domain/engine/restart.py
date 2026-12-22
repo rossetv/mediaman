@@ -8,10 +8,9 @@ The download side is settled by the watcher as it reads the client, with the cal
 
 * a grab the old process left in ``sending`` is adopted when the client has its job, by its
   tracking id; when the client keeps lacking it, it is imported from its folder if that is
-  on disk, ``lost_send`` fails it as ours when the client never took it (``UNSENT``) or could
-  not have dropped it (its history reaches back past the send), so that it is searched for
-  again, and otherwise it is held; it is never sent again (its NZB went with the old
-  process);
+  on disk, and ``lost_send`` fails it as ours when nothing of it is there, so that it is
+  searched for again; it is never sent again (its NZB went with the old process). A job of it
+  that shows up after that (``late``) is followed again, or removed once something replaced it;
 * a finished job is imported, and a failed one goes through engine.failures, as at any time;
 * a job the client reports as deleted by hand cancels its grab
   (engine.failures.job_deleted); one it merely lacks is held, as it may have left the
@@ -42,8 +41,6 @@ from mediaman.platform.db.engine_schema import SWITCHED_ON_KEY
 logger = logging.getLogger(__name__)
 
 LOST_SEND = "the engine stopped before the download client took it"
-#: What a grab still in ``sending`` says while the download client has not taken its NZB.
-UNSENT = "the download client has not taken it yet"
 #: How long after its cancel a grab's job is still looked for in the client.
 STRAY_DAYS = 30
 
@@ -73,22 +70,21 @@ def mark_switched_on(conn: sqlite3.Connection, *, now: str) -> None:
         )
 
 
-def note_unsent(conn: sqlite3.Connection, grab_id: int, *, now: str) -> None:
-    """Note on the grab that the client never took its NZB, which lives in memory only: after a
-    restart there is then nothing to look for in the client."""
-    with state.own_transaction(conn):
-        conn.execute(
-            "UPDATE engine_grabs SET last_error = ?, updated_at = ?"
-            " WHERE id = ? AND state = 'sending'",
-            (UNSENT, now, grab_id),
-        )
-
-
 def lost_send(conn: sqlite3.Connection, grab_id: int, *, now: str) -> bool:
     """The old process left the grab in ``sending`` and the client never had it: fail it
     as ours, with nothing blocklisted or counted, so what it was for is searched for again.
     False when it had moved on."""
     return state.fail_sending_grab(conn, grab_id, now, error=LOST_SEND, our_fault=True)
+
+
+def late(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """The grabs failed by ``lost_send``, whose job may still show up, or wait for as long as what
+    replaced it is held."""
+    return conn.execute(
+        "SELECT id, tracking_id, state, state_since FROM engine_grabs"
+        " WHERE state = 'failed' AND last_error = ? ORDER BY id",
+        (LOST_SEND,),
+    ).fetchall()
 
 
 def uncleaned(conn: sqlite3.Connection, history: Mapping[str, DownloadJob]) -> list[DownloadJob]:

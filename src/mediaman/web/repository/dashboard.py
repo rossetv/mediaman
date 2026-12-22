@@ -284,9 +284,10 @@ def fetch_media_type_sizes(conn: sqlite3.Connection) -> dict[str, int]:
 
 
 def sum_reclaimed_bytes(conn: sqlite3.Connection) -> int:
+    # A failed delete holds the bytes of the files that went before it failed.
     row = conn.execute(
         "SELECT SUM(space_reclaimed_bytes) AS total FROM audit_log "
-        "WHERE action IN ('deleted', 'evicted')"
+        "WHERE action IN ('deleted', 'evicted', 'delete_failed')"
     ).fetchone()
     return int(row["total"] or 0)
 
@@ -304,7 +305,7 @@ def fetch_reclaimed_chart(conn: sqlite3.Connection, *, limit: int) -> list[Recla
             date(created_at, '-6 days', 'weekday 1') AS week_start,
             SUM(space_reclaimed_bytes)     AS reclaimed_bytes
         FROM audit_log
-        WHERE action IN ('deleted', 'evicted')
+        WHERE action IN ('deleted', 'evicted', 'delete_failed')
           AND space_reclaimed_bytes IS NOT NULL
         GROUP BY week_start
         ORDER BY week_start DESC

@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from mediaman.domain.engine import failures, restart, state
+from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.api import EngineUnavailable
 from mediaman.domain.engine.clients.base import (
     ClientCategory,
@@ -81,7 +81,6 @@ class _Client:
         self.down = False
         self.history_down = False
         self.dest = "/downloads/.mediaman-incoming/mm-tv"
-        self.keep_days = 7
         self.inter = "/downloads/intermediate"
 
     def queue(self):
@@ -102,8 +101,8 @@ class _Client:
             ClientCategory("mm-movies", "/downloads/.mediaman-incoming/mm-movies"),
         ]
 
-    def keep_history_days(self):
-        return self.keep_days
+    def news_server_fails(self, since):
+        return False
 
     def inter_dir(self):
         return self.inter
@@ -1480,26 +1479,199 @@ def test_a_send_an_earlier_process_left_that_the_client_keeps_lacking_fails_as_o
     assert conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0] == 0
 
 
-def test_a_send_an_earlier_process_left_is_held_when_the_client_lists_nothing_at_all(
+def test_a_send_an_earlier_process_left_is_searched_for_again_when_the_client_lists_nothing(
     conn, client, make
 ):
     gid = _grab(conn, at=EARLIER)
-    w = make()
+    asked = []
+    w = make(next_release=asked.append)
     w.poll()
+    assert asked == []  # the client may only just have started
     w.clock[0] += watcher.VANISHED_SECONDS
     w.poll()
-    assert _state(conn, gid) == "held"
+    row = state.get_grab(conn, gid)
+    assert row["state"] == "failed" and row["our_fault"] == 1
+    assert [(unit.kind, unit.title_id) for unit in asked] == [("movie", row["title_id"])]
+    assert conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0] == 0
 
 
-def test_a_send_older_than_the_clients_history_is_held_not_failed(conn, client, make):
+def test_a_grab_held_since_a_restart_that_the_client_never_took_is_searched_for_again(
+    conn, client, make
+):
     gid = _grab(conn, at=EARLIER)
-    client.queued = [_job(tracking="someone-elses")]
-    client.keep_days = 0
-    w = make()
+    state.set_grab_state(conn, gid, "held", NOW, error=watcher.MISSING, our_fault=True)
+    asked = []
+    w = make(next_release=asked.append)
     w.poll()
     w.clock[0] += watcher.VANISHED_SECONDS
     w.poll()
-    assert _state(conn, gid) == "held"
+    assert _state(conn, gid) == "failed" and len(asked) == 1
+
+
+def _lost_send(conn, client, w):
+    """A send of an earlier process that the client has not listed for long enough."""
+    gid = _grab(conn, at=EARLIER)
+    w.poll()
+    w.clock[0] += watcher.VANISHED_SECONDS
+    w.poll()
+    assert _state(conn, gid) == "failed"
+    return gid
+
+
+def test_a_failed_read_starts_the_wait_for_a_missing_job_again(conn, client, make):
+    gid = _grab(conn, at=EARLIER)
+    w = make()
+    w.poll()
+    client.down = True
+    w.clock[0] += watcher.VANISHED_SECONDS
+    w.poll()
+    client.down = False
+    w.poll()  # the client may only just be back up
+    assert _state(conn, gid) == "sending"
+
+
+def test_the_job_of_a_send_judged_lost_is_followed_again_when_it_shows_up(conn, client, make):
+    w = make()
+    gid = _lost_send(conn, client, w)
+    client.queued = [_job(status=JobStatus.DOWNLOADING)]
+    w.poll()
+    w.poll()
+    assert _state(conn, gid) == "downloading" and client.removed == []
+
+
+def test_the_job_of_a_send_judged_lost_stays_until_what_replaces_it_is_in(conn, client, make):
+    w = make()
+    gid = _lost_send(conn, client, w)
+    movie = state.get_grab(conn, gid)["title_id"]
+    other = state.begin_grab(
+        conn, tracking_id="trk-2", kind="movie", title_id=movie, release_title="Another.Movie",
+        origin="press", now=NOW, movie_id=movie,
+    )  # fmt: skip
+    state.set_grab_state(conn, other, "queued", NOW, client_job_id="8")
+    late = _job(status=JobStatus.DOWNLOADING)
+    client.queued = [late, _job(tracking="trk-2", client_id="8", status=JobStatus.DOWNLOADING)]
+    w.poll()
+    assert client.removed == [] and _state(conn, gid) == "failed"
+
+    for to in ("completed", "importing", "imported"):
+        state.set_grab_state(conn, other, to, NOW)
+    w.poll()
+    assert client.removed == [late] and _state(conn, gid) == "failed"
+
+
+@pytest.mark.parametrize("after", [0, 60 * 86400], ids=["at once", "after two months"])
+@pytest.mark.parametrize("ends", ["failed", "cancelled"])
+def test_the_job_of_a_send_judged_lost_is_followed_again_once_what_replaced_it_failed(
+    conn, client, make, ends, after
+):
+    w = make()
+    gid = _lost_send(conn, client, w)
+    movie = state.get_grab(conn, gid)["title_id"]
+    other = state.begin_grab(
+        conn, tracking_id="trk-2", kind="movie", title_id=movie, release_title="Another.Movie",
+        origin="press", now=NOW, movie_id=movie,
+    )  # fmt: skip
+    client.queued = [_job(status=JobStatus.DOWNLOADING)]
+    w.poll()
+    assert client.removed == []
+    w.clock[0] += after
+    state.set_grab_state(conn, other, ends, NOW)
+    make_read = _grab_of_another_film(conn)
+    w.poll()
+    assert _state(conn, make_read) == "queued"
+    assert client.removed == [] and _state(conn, gid) == "queued"
+
+
+def test_the_job_of_a_send_judged_lost_goes_once_its_title_is_no_longer_wanted(conn, client, make):
+    w = make()
+    gid = _lost_send(conn, client, w)
+    conn.execute("UPDATE engine_movies SET monitored = 0")
+    conn.commit()
+    late = _job(status=JobStatus.DOWNLOADING)
+    client.queued = [late]
+    w.poll()
+    assert client.removed == [late] and _state(conn, gid) == "failed"
+
+
+@pytest.mark.parametrize("first", ["queued", "downloading"])
+def test_a_job_sent_twice_is_followed_though_nzbget_skipped_the_second_as_a_copy(
+    conn, client, imports, make, first
+):
+    gid = _grab(conn)
+    _at(conn, gid, "queued")
+    client.queued = [_job(status=JobStatus(first))]
+    client.finished = [_skipped_job(client_id="9")]
+    asked = []
+    w = make(next_release=asked.append)
+    w.poll()
+    assert _state(conn, gid) == first and asked == []
+
+    client.queued = []
+    client.finished = [_done(), _skipped_job(client_id="9")]
+    w.poll()
+    assert _state(conn, gid) == "completed" and len(imports.calls) == 1 and asked == []
+
+
+def _grab_of_another_film(conn):
+    """A download under way, for which the client is read."""
+    movie = store.add_movie(conn, tmdb_id=2, title="Another Movie", now=NOW)
+    gid = state.begin_grab(
+        conn, tracking_id="trk-9", kind="movie", title_id=movie, release_title="Film.Two",
+        origin="press", now=NOW, movie_id=movie,
+    )  # fmt: skip
+    state.set_grab_state(conn, gid, "queued", NOW, client_job_id="9")
+    return gid
+
+
+def _skipped_job(**kw):
+    return _job(
+        status=JobStatus.WARNING, in_history=True, message="deleted COPY", our_fault=True,
+        duplicate=True, **kw,
+    )  # fmt: skip
+
+
+def test_a_download_skipped_as_a_duplicate_with_no_files_left_gives_way_to_the_next_release(
+    conn, client, make
+):
+    gid = _grab(conn)
+    _at(conn, gid, "queued")
+    client.finished = [_skipped_job()]
+    asked = []
+    make(next_release=asked.append).poll()
+    row = state.get_grab(conn, gid)
+    assert row["state"] == "failed" and row["our_fault"] == 1 and len(asked) == 1
+    assert [r[0] for r in conn.execute("SELECT reason FROM engine_blocklist")] == [failures.SKIPPED]
+    assert conn.execute("SELECT COUNT(*) FROM engine_wanted_attempts").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("apart", [True, False], ids=["finished", "perhaps not finished"])
+def test_a_download_skipped_as_a_duplicate_whose_files_are_there_is_imported_or_held(
+    conn, lib, client, imports, make, apart
+):
+    gid = _grab(conn)
+    _at(conn, gid, "queued")
+    folder = _movie_folder(lib, client)
+    client.inter = "/downloads/intermediate" if apart else ""
+    client.finished = [_skipped_job()]
+    w = make()
+    w.poll()
+    w.poll()  # with the import under way, or the grab held, nothing more happens
+    assert [path for _, path in imports.calls] == ([str(folder)] if apart else [])
+    assert _state(conn, gid) == ("completed" if apart else "held")
+
+
+def test_a_send_an_earlier_process_left_is_not_fetched_again_while_its_folder_is_there(
+    conn, lib, client, make
+):
+    gid = _grab(conn, at=EARLIER)
+    folder = _movie_folder(lib, client)
+    client.queued = []
+    asked = []
+    w = make(next_release=asked.append)
+    w.poll()
+    w.clock[0] += watcher.VANISHED_SECONDS
+    w.poll()
+    assert folder.is_dir() and _state(conn, gid) == "held" and asked == []
 
 
 def test_a_send_still_waiting_in_this_process_is_never_failed_for_a_missing_job(conn, client, make):
@@ -2558,7 +2730,6 @@ def test_try_again_on_a_download_the_client_forgot_is_answered_from_its_disk(
 
 def test_a_send_the_client_never_took_is_searched_again_after_a_restart(conn, client, make):
     gid = _grab(conn, at=EARLIER)
-    restart.note_unsent(conn, gid, now=EARLIER)
     asked = []
     w = make(next_release=asked.append)  # a client back with nothing listed
     w.poll()

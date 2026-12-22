@@ -223,3 +223,107 @@ def test_a_language_tag_followed_by_the_group_after_a_hyphen_is_audio() -> None:
 
 def test_subtitle_words_between_language_runs_in_an_episode_title_keep_the_first_run() -> None:
     assert parse_languages("Made.Up.Show.S01E01.ENG.SUBS.FRE.Wedding.1080p-GRP") == ["en"]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Made.Up.Show.S02E05.The.Irish.1080p.WEB-GRP",
+        "Made.Up.Show.S02E05.The.Georgian.720p.WEB-GRP",
+        "Made.Up.Show.S02E05.The.Persian.HDTV-GRP",
+        "Made.Up.Show.S02E05.The.Brazilian.1080p.WEB-GRP",
+        "Made.Up.Show.S02E05.A.Catalan.1080p.WEB-GRP",
+        "Made.Up.Show.S02E05.The.Irish-GRP",
+        "Made.Up.Show.S02E05.The.French.1080p.WEB-GRP",
+        "Made.Up.Show.S02E05.Tale.Of.The.Irish.1080p.WEB-GRP",
+        "MADE.UP.SHOW.S02E05.THE.IRISH.1080p.WEB-GRP",
+        "made.up.show.s02e05.the.french.1080p.web-grp",
+        "Made.Up.Show.2x05.The.Irish",
+        "Made.Up.Show.2024.05.06.The.Irish",
+        "[Grp] Made Up Show - 05 The Irish [1080p]",
+        "[Grp]_Made_Up_Show_-_05v2_The_Irish_[1080p]",
+        "Made.Up.Show.S02E05.1080p.WEB.H264-Irish",
+        "Fake.Movie.2020.1080p.WEB.H264-Irish",
+        "Fake.Movie.2020.1080p.WEB.H264-Irish[rarbg].mkv",
+    ],
+)
+def test_a_nationality_in_an_episode_title_or_a_group_name_is_not_audio(name: str) -> None:
+    assert parse_languages(name) == [UNKNOWN]
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("Made.Up.Show.S02E05.Irish.Dubbed.1080p.WEB-GRP", ["ga"]),
+        ("Made.Up.Show.S02E05.Persian.Audio.1080p.WEB-GRP", ["fa"]),
+        ("Made.Up.Show.S02E05.DUB.Catalan.1080p.WEB-GRP", ["ca"]),
+        ("Made.Up.Show.S02E05.1080p.WEB.Georgian-GRP", ["ka"]),
+        ("Made.Up.Show.S02E05.720p.BRAZILIAN.WEB-GRP", ["pt"]),
+        ("Made.Up.Show.S02E05.The.French.Dubbed.1080p.WEB-GRP", ["fr"]),
+        ("Fake.Movie.2020.Irish.1080p.WEB-GRP", ["ga"]),
+        ("Irish", ["ga"]),
+    ],
+)
+def test_a_nationality_beside_a_dub_word_or_among_the_tags_is_audio(
+    name: str, expected: list[str]
+) -> None:
+    assert parse_languages(name) == expected
+
+
+@pytest.mark.parametrize(
+    ("tag", "code"),
+    [("SKDUB", "sk"), ("SKDABING", "sk"), ("UADUB", "uk"), ("CZDUBBED", "cs")],
+)
+def test_a_short_code_and_a_dub_word_written_as_one_are_audio(tag: str, code: str) -> None:
+    assert parse_languages(f"Fake.Movie.2020.1080p.{tag}-GRP") == [code]
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("Show.S02E05.Some.Title.CATALAN.1080p.WEB-GRP", ["ca"]),
+        ("Show.S02E05.PERSIAN.1080p", ["fa"]),
+        ("Show.S02E05.CATALAN.HDTV", ["ca"]),
+        ("Show.S02E05.Title.BRAZILIAN.720p", ["pt"]),
+        ("Show.S02E05.Some.Title.Irish.1080p.WEB-GRP", ["ga"]),
+        ("Show.S02E05.Georgian.720p.WEB-GRP", ["ka"]),
+        ("Show.S02E05.What.Is.The.FRENCH.1080p", ["fr"]),
+        ("Show.S02E05.Enter.The.GERMAN.DL.1080p", ["de", UNKNOWN]),
+        ("Show.S02E05.Enter.The.German.DL.1080p", ["de", UNKNOWN]),
+        ("Show.S02E05.Enter.The.French.ML.1080p", ["fr"]),
+        ("Show.S02E05.Find.A.CATALAN.1080p", ["ca"]),
+        ("Show.2x05.What.Is.The.FRENCH.1080p", ["fr"]),
+        ("Show.S02E05.Part.A.German.1080p", ["de"]),
+        ("[Grp] Show - 05 GERMAN Uncensored [1080p]", ["de"]),
+    ],
+)
+def test_a_dub_tag_standing_where_an_episode_title_stands_is_audio(
+    name: str, expected: list[str]
+) -> None:
+    assert parse_languages(name) == expected
+
+
+def test_capitals_say_dub_when_only_the_series_title_shows_the_name_is_mixed_case() -> None:
+    name = "Show.S02E05.A.CATALAN.1080p"
+    assert parse_languages(name, len("Show")) == ["ca"]
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("[Grp] Moon Tide - 05 [German][Judas][1080p]", ["de"]),
+        ("[Grp] Moon Tide - 05 [RUS(ext), JAP+Sub] [720p]", ["ru"]),
+        ("[Grp] Moon Tide - 05 [ITA][Funsub][1080p]", ["it"]),
+        ("[Grp] Moon Tide - 05 (French) [Judas] [1080p]", ["fr"]),
+        ("[Grp] Moon Tide - 05 GERMAN Version [1080p]", ["de"]),
+        ("Moon Tide - 01-12 [German][Batch][1080p]", ["de"]),
+        ("Show 2x05 [Spanish][Newpct][720p]", ["es"]),
+        ("Show.2024.05.06.GERMAN.DOKU.1080p.WEB-GRP", ["de"]),
+        ("Movie.2020.1080p.BluRay.DDP5.1x264.GERMAN.Synced-GRP", ["de"]),
+        ("Movie.2020.1080p.BluRay.DDP5.1x264.The.German.Synced-GRP", ["de"]),
+    ],
+)
+def test_a_dub_tag_followed_by_a_word_after_a_loose_episode_marker_is_audio(
+    name: str, expected: list[str]
+) -> None:
+    assert parse_languages(name) == expected

@@ -35,12 +35,14 @@ router = APIRouter()
 
 
 class _DeleteBody(BaseModel):
-    """Optional: the other seasons of the same show to delete with this one, and a yes to delete
-    a title that is playing now."""
+    """Optional: the other seasons of the same show to delete with this one, a yes to delete
+    a title that is playing now, and that the whole show is meant, so that nothing more of it is
+    wanted after."""
 
     model_config = ConfigDict(extra="forbid")
     seasons: list[str] = Field(default_factory=list, max_length=MAX_SEASONS)
     even_if_playing: bool = False
+    whole_show: bool = False
 
 
 def _refusal_response(refused: DeleteRefused) -> JSONResponse:
@@ -73,7 +75,7 @@ def api_media_delete(
     try:
         result = delete_confirm(
             conn,
-            DeletePlan(ids=tuple(ids), digest=None),
+            DeletePlan(ids=tuple(ids), digest=None, whole_show=body.whole_show),
             user=username,
             # get_current_admin has already refused anyone who is not an admin.
             role="admin",
