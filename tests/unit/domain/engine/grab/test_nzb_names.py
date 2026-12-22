@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import tracemalloc
+
 import pytest
 
 from mediaman.domain.engine import failures, state
@@ -92,6 +94,18 @@ def test_a_list_that_cannot_be_read_or_defines_an_entity_is_not_judged():
     assert not names_no_episode(_nzb(*_videos(HASHES))[:-40])
     bomb = _nzb(*_videos(HASHES)).replace(b'nzb.dtd">', b'nzb.dtd" [<!ENTITY a "b">]>')
     assert not names_no_episode(bomb)
+
+
+@pytest.mark.parametrize("small", ["<a/>", "<a{}/>"], ids=["alike", "each its own"])
+def test_reading_the_list_takes_less_memory_than_the_nzb_itself(small):
+    many = "".join(small.format(n) for n in range(100_000)).encode()
+    nzb = _nzb(*_videos(HASHES)).replace(b"<file", many + b"<file", 1)
+    tracemalloc.start()
+    try:
+        assert names_no_episode(nzb)
+        assert tracemalloc.get_traced_memory()[1] < len(nzb)
+    finally:
+        tracemalloc.stop()
 
 
 @pytest.fixture

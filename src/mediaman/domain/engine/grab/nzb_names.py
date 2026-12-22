@@ -9,19 +9,19 @@ give the videos their own names back, lets the NZB be sent.
 
 from __future__ import annotations
 
-import io
-import logging
+import html
 import os
 import re
 from collections.abc import Iterator
 
-import defusedxml.ElementTree as ET
-from defusedxml import DefusedXmlException
-
 from mediaman.domain.engine.importing.select import _ARCHIVE, _SAMPLE_FILE, VIDEO_EXTENSIONS
 
-logger = logging.getLogger(__name__)
-
+#: A file's opening tag, up to the next one. No XML parser reads the list: one keeps every element
+#: or, if not, every name of one it met, many times the size of an NZB made of such, while an honest
+#: pack's may be as large as any that is fetched.
+_FILE = re.compile(rb"<(?:\w+:)?file(\s[^<]{0,65536})")
+_SUBJECT = re.compile(rb"""\ssubject\s*=\s*(?:"([^"]*)"|'([^']*)')""")
+_END = re.compile(rb"</(?:\w+:)?nzb\s*>\s*\Z")
 _QUOTED = re.compile(r'"([^"]+)"')
 #: A hash or an identifier. Digits alone may be a date and time.
 _HEX = re.compile(
@@ -44,20 +44,19 @@ _CASE_CHANGE = re.compile(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[a-z])")
 def names_no_episode(nzb: bytes) -> bool:
     """Whether the files of *nzb*, a pack's, are two or more bare videos, samples left out, all
     under scrambled names that say nothing of their episodes."""
+    if b"<!ENTITY" in nzb or not _END.search(nzb[-256:]):
+        return False  # cut short, or its names may stand for others
     names: set[str] = set()
-    try:
-        for name in _file_names(nzb):
-            if _ARCHIVE.search(name) or name.lower().endswith(".par2"):
-                return False
-            stem, extension = os.path.splitext(name)
-            if extension.lower() not in VIDEO_EXTENSIONS or _SAMPLE_FILE.search(name):
-                continue
-            if not _is_scrambled(stem):
-                return False
+    for name in _file_names(nzb):
+        if _ARCHIVE.search(name) or name.lower().endswith(".par2"):
+            return False
+        stem, extension = os.path.splitext(name)
+        if extension.lower() not in VIDEO_EXTENSIONS or _SAMPLE_FILE.search(name):
+            continue
+        if not _is_scrambled(stem):
+            return False
+        if len(names) < 2:
             names.add(stem)
-    except (ET.ParseError, DefusedXmlException, ValueError) as exc:
-        logger.info("the file list of an NZB was not read: %s", type(exc).__name__)
-        return False
     return len(names) > 1
 
 
@@ -75,14 +74,8 @@ def _is_scrambled(stem: str) -> bool:
 
 def _file_names(nzb: bytes) -> Iterator[str]:
     """The name each file of *nzb* gives itself, one at a time; one that gives none is left out."""
-    root = None
-    for event, element in ET.iterparse(io.BytesIO(nzb), events=("start", "end")):
-        if root is None:
-            root = element
-        if not element.tag.endswith("file"):
-            continue
-        if event == "start":
-            if found := _QUOTED.search(element.get("subject") or ""):
+    for tag in _FILE.finditer(nzb):
+        if subject := _SUBJECT.search(tag[1]):
+            text = html.unescape((subject[1] or subject[2] or b"").decode(errors="replace"))
+            if found := _QUOTED.search(text):
                 yield found[1].strip()
-        else:
-            root.clear()  # its segments, of which a pack has tens of thousands
