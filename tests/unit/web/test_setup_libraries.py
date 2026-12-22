@@ -16,6 +16,7 @@ from mediaman.domain.auth.reauth import grant_recent_reauth
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.engine import config_store, quality_files
 from mediaman.domain.engine.library import store
+from mediaman.domain.setup import adopt_run
 from mediaman.platform.storage import disk_reads
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes import setup as setup_routes
@@ -188,6 +189,41 @@ def test_libraries_stay_as_they_are_while_titles_are_brought_in(
 
     assert (answer.status_code, answer.json()["error"]) == (409, "busy")
     assert _stored(conn) == (None, {})
+
+
+def test_an_import_that_starts_while_plex_is_asked_keeps_the_libraries_as_they_are(
+    client, conn, scans, folders, monkeypatch
+):
+    job = setup_import._Job(username="bea", kind="plex")
+
+    class Meanwhile(_Plex):
+        def get_libraries(self, *, counts=False):
+            setup_import._jobs["another"] = job
+            return super().get_libraries(counts=counts)
+
+    monkeypatch.setattr(setup_import, "_jobs", {})
+    monkeypatch.setattr(setup_libraries, "build_plex_from_db", lambda *_: Meanwhile(folders))
+
+    answer = _save(client, ("1", "movie", folders["films"]))
+
+    assert (answer.status_code, answer.json()["error"]) == (409, "busy")
+    assert _stored(conn) == (None, {})
+
+
+def test_no_import_starts_while_the_libraries_are_written_and_one_may_after(
+    client, conn, scans, folders, monkeypatch
+):
+    during = []
+    save = adopt_run.save_libraries
+
+    def saving(*args, **kwargs):
+        during.append(setup_import.bringing_in())
+        return save(*args, **kwargs)
+
+    monkeypatch.setattr(adopt_run, "save_libraries", saving)
+
+    assert _save(client, ("1", "movie", folders["films"])).status_code == 200
+    assert during == [True] and not setup_import.bringing_in()
 
 
 def test_saving_asks_for_the_password_again(client, conn, scans, folders):

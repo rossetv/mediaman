@@ -59,6 +59,12 @@ class _Libraries(BaseModel):
     libraries: Annotated[list[_Library], Field(max_length=128)]
 
 
+def _busy() -> Response:
+    return respond_err(
+        "busy", status=409, message="mediaman is bringing titles in. Wait for it to finish."
+    )
+
+
 def _refused(code: str, library: str | None) -> Response:
     extra = {} if library is None else {"at": library}
     return respond_err(code, message=_REFUSALS[code], **extra)
@@ -115,11 +121,7 @@ def save_libraries(
     if not has_recent_reauth(conn, session_token, admin):
         return _reauth_required()
     if setup_import.bringing_in():
-        return respond_err(
-            "busy",
-            status=409,
-            message="mediaman is bringing titles in. Wait for it to finish.",
-        )
+        return _busy()
     read = _read_plex(conn, request.app.state.config.secret_key, counts=False)
     if isinstance(read, Response):
         return read
@@ -135,10 +137,14 @@ def save_libraries(
         {"plex_library": library.id, "kind": library.kind, "folder": library.folder}
         for library in body.libraries
     ]
-    try:
-        adopt_run.save_libraries(conn, choices, actor=admin, ip=get_client_ip(request))
-    except adopt_run.Refused as exc:
-        return _refused(exc.code, exc.library)
+    # Plex may have taken long, so an import may have started since it was looked for.
+    with setup_import.held_off() as free:
+        if not free:
+            return _busy()
+        try:
+            adopt_run.save_libraries(conn, choices, actor=admin, ip=get_client_ip(request))
+        except adopt_run.Refused as exc:
+            return _refused(exc.code, exc.library)
     if engine_mode() == "on":
         from mediaman.domain.engine.importing.run import mark_root
 
