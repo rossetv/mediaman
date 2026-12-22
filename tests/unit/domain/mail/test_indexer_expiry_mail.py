@@ -20,9 +20,12 @@ class _Mailer:
     def __init__(self) -> None:
         self.sent: list[dict[str, str]] = []
         self.down = False
+        self.refuses: set[str] = set()
+        self.during = lambda: None
 
     def send(self, *, to: str, subject: str, html: str, unsubscribe_url: str | None = None) -> None:
-        if self.down:
+        self.during()
+        if self.down or to in self.refuses:
             raise MailTransportError("down")
         self.sent.append({"to": to, "subject": subject, "html": html})
 
@@ -181,6 +184,42 @@ def test_a_mail_that_could_not_be_sent_is_tried_at_the_next_check(conn, mailer):
     mailer.down = False
     assert _check(conn, _before(13)) == 1
     assert _check(conn, _before(12)) == 0
+
+
+def test_one_admins_failed_mail_is_tried_again_without_mailing_the_others_twice(conn, mailer):
+    _indexer(conn)
+    conn.execute("UPDATE admin_users SET email = 'dan@example.test' WHERE username = 'dan'")
+    conn.commit()
+    mailer.refuses = {"dan@example.test"}
+    assert _check(conn, _before(14)) == 1
+    assert _check(conn, _before(13)) == 0
+
+    mailer.refuses = set()
+    assert _check(conn, _before(12)) == 1
+    assert _check(conn, _before(11)) == 0
+    assert [mail["to"] for mail in mailer.sent] == ["amy@example.test", "dan@example.test"]
+
+
+@pytest.mark.parametrize("between", [None, EXPIRES + timedelta(days=365)], ids=["cleared", "other"])
+def test_a_date_typed_again_is_not_mailed_a_notice_that_already_went_out(conn, mailer, between):
+    indexer_id = _indexer(conn)
+    assert _check(conn, _before(14)) == 1
+
+    config_store.set_indexer_expiry(conn, indexer_id, between, _before(14))
+    config_store.set_indexer_expiry(conn, indexer_id, EXPIRES, _before(14))
+
+    assert _check(conn, _before(14)) == 0
+    assert _check(conn, _before(7)) == 1
+
+
+def test_a_date_changed_while_the_mail_goes_out_keeps_its_own_notices(conn, mailer):
+    indexer_id = _indexer(conn)
+    renewed = EXPIRES + timedelta(days=365)
+    mailer.during = lambda: config_store.set_indexer_expiry(conn, indexer_id, renewed, _before(14))
+    assert _check(conn, _before(14)) == 1
+
+    mailer.during = lambda: None
+    assert _check(conn, renewed - timedelta(days=30)) == 1
 
 
 def test_nothing_is_marked_as_mailed_while_no_admin_can_be_reached(conn, mailer):
