@@ -18,7 +18,7 @@ import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 
 import requests
 from urllib3.exceptions import NewConnectionError
@@ -179,7 +179,9 @@ class NzbgetClient:
             if exc.status_code in (401, 403):
                 raise DownloadLoginError(failed) from exc
             if exc.status_code == 0 and exc.body_snippet == "refused by SSRF guard":
-                what = "name" if why_no_answer(exc) == "name not found" else "refused"
+                what: Literal["name", "refused"] = (
+                    "name" if why_no_answer(exc) == "name not found" else "refused"
+                )
                 raise DownloadAddressError(failed, what) from exc
             if _nothing_sent(exc):
                 raise DownloadClientError(failed) from exc
