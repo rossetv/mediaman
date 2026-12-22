@@ -780,6 +780,8 @@ class FakeEngine:
         wanted: bool,
         *,
         search: bool = True,
+        copies: bool = True,
+        for_season: bool = False,
     ) -> None:
         if key.kind == "movie":
             raise ValueError("a movie has no episodes")
@@ -807,6 +809,10 @@ class FakeEngine:
             tracked.wanted.add(season)
             tracked.unwanted |= {e for e in known if e.season == season}
         tracked.unwanted -= episodes
+        if for_season:
+            tracked.unwanted -= {
+                e.episode for n in seasons for e in self.episodes(key, n) if e.has_file
+            }
         self._unblock_stopped(key)
         if search:
             self._ask(key)

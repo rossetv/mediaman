@@ -361,7 +361,8 @@ def test_two_questions_of_one_show_each_say_why_and_are_one_title_to_check(api, 
     assert "Keep also settles it for later episodes" in plain["reason"]
     assert against["reason"] == (
         "2 episodes are Harbour Lights (2024), not Harbour Lights. Harbour Lights (2024) has no"
-        " files of them. Replace them all, or keep them?"
+        " files of them. Replace them all, or keep them? Titles may be removed to make room for"
+        " the new copies."
     )
     assert plain["title_id"] == against["title_id"] == series
 

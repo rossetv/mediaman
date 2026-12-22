@@ -2,8 +2,10 @@
 failed download found the release.
 
 What a person asks for, and what brings a missing episode or movie without replacing a file,
-is never held back. But where copies a person asked for in place of a file keep turning out to be
-only parts of it, no more follow until they ask again.
+is never held back. The right copy of an episode whose file is another show's is, for want of room:
+sent into the space eviction keeps free, it would be taken back before a title goes. But where
+copies a person asked for in place of a file keep turning out to be only parts of it, no more
+follow until they ask again.
 """
 
 from __future__ import annotations
@@ -11,13 +13,14 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections import Counter
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterable
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES, unsure
 from mediaman.domain.engine.decide.types import Candidate, TitleContext, Unit
 from mediaman.domain.engine.library import presence
+from mediaman.domain.engine.library.namesakes import AGAIN, REPLACE
 from mediaman.domain.engine.state import LET_GO_SQL, TRIED_ANOTHER, cancel_grab
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.disks import library_disks
@@ -33,6 +36,8 @@ _WAITING = "upgrades_waiting"
 #: were fetched a dozen times over.
 FAILED_COPIES = 3
 TRY_AGAIN_AFTER = timedelta(days=3)
+#: Why one is held back that would take the space eviction keeps free.
+NO_SPARE_ROOM = "it would leave a disk it goes through too little free space"
 #: Why a better copy was taken back.
 MADE_WAY = "its room was needed for something wanted"
 
@@ -60,12 +65,16 @@ def held_back(
         }
     if seasons & _failing_seasons(conn, unit, now):
         return "too many of its copies have failed lately"
-    if only_way:
-        return None
+    return None if only_way else short_of_room(conn, unit, size)
+
+
+def short_of_room(conn: sqlite3.Connection, unit: Unit, size: int) -> str | None:
+    """Why *size* bytes for *unit* do not go into the room left beyond what is kept free, or None
+    when they do."""
     if not size:
         return "its size is not known"
     if size > (spare_room(conn, unit) or 0):
-        return "it would leave a disk it goes through too little free space"
+        return NO_SPARE_ROOM
     return None
 
 
@@ -91,6 +100,20 @@ def room_for(
         return min(free, spare[0])
 
     return room
+
+
+def with_another_shows_file(conn: sqlite3.Connection, episodes: Iterable[int]) -> frozenset[int]:
+    """Those of *episodes* whose file is another show's, but where a person asked for the right
+    copy in its place: one that was taken and is to be replaced waits for spare room all the
+    same."""
+    held = tuple(episodes)
+    rows = conn.execute(
+        # rationale: only "?" placeholders are interpolated; every value is bound
+        "SELECT e.id FROM engine_episodes e JOIN engine_episode_files f ON f.id = e.file_id"  # nosec B608
+        f" WHERE f.other_show_state IN (?, ?) AND e.id IN ({', '.join('?' * len(held))})",
+        (REPLACE, AGAIN, *held),
+    )
+    return frozenset(row[0] for row in rows)
 
 
 def sweep_passes_over(conn: sqlite3.Connection, now: datetime) -> Callable[[Unit], bool]:

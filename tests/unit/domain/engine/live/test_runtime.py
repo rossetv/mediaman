@@ -1139,6 +1139,10 @@ def test_a_sweep_that_ends_late_leaves_the_copies_begun_since(conn, monkeypatch,
     swept = threading.Event()
 
     def slow(*args):
+        # The watcher tidies on a thread of its own meanwhile: only the start's sweep is held
+        # back and waited for.
+        if threading.current_thread().name != "engine-copy-sweep":
+            return real(*args)
         answers.wait(WAIT)
         gone = real(*args)
         swept.set()

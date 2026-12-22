@@ -387,9 +387,10 @@ def _which(rows: Sequence[sqlite3.Row]) -> str:
 def _whose(line: Line, year: int | None) -> str:
     """What is known of the files of *line*, and what is asked or being done about them."""
     if line.asks:
-        then = (
-            "Replace it, or keep it?" if len(line.rows) == 1 else "Replace them all, or keep them?"
-        )
+        one = len(line.rows) == 1
+        ask = "Replace it, or keep it?" if one else "Replace them all, or keep them?"
+        new = "new copy" if one else "new copies"
+        then = f"{ask} Titles may be removed to make room for the {new}."
     else:
         then = _put_right(line)
     if not (line.film or line.against):

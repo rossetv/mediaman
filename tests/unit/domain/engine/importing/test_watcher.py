@@ -1950,6 +1950,72 @@ def test_a_client_that_answers_and_keeps_a_stopped_download_refuses_until_it_is_
     assert w.taken_out(conn, "trk-1") == "gone" and not w.refused()
 
 
+def _over(conn, how, error=None):
+    gid = _grab(conn)
+    _at(conn, gid, "completed")
+    state.set_grab_state(conn, gid, "importing", NOW)
+    state.set_grab_state(conn, gid, how, NOW, error=error)
+    return gid
+
+
+def _rounds(w, seconds=watcher.HISTORY_SECONDS):
+    w.clock[0] += seconds
+    w.poll()
+
+
+def test_the_files_of_a_failed_download_are_waited_for_until_its_removal_is_made_good(
+    conn, client, make
+):
+    _over(conn, "failed", "unpack FAILURE")
+    client.finished = [_job(status=JobStatus.FAILED, in_history=True)]
+    # The removal that came with the failure never reached the client.
+    client.down = True
+    w = make()
+    w.poll()
+    assert w.taken_out(conn, "trk-1") == "not yet" and not w.past_is_known(conn)
+
+    client.down = False
+    w._recovered = True
+    w.poll()
+    assert w.taken_out(conn, "trk-1") == "not yet"
+    _rounds(w, watcher.REMOVE_AGAIN_SECONDS)
+    assert [j.tracking_id for j in client.removed] == ["trk-1"]
+    client.finished = []
+    _rounds(w)
+    assert w.taken_out(conn, "trk-1") == "gone" and w.past_is_known(conn)
+
+
+def test_a_finished_import_whose_source_was_not_removed_is_looked_through_again(
+    conn, client, make, imports
+):
+    _over(conn, "imported")
+    client.finished = [_done()]
+    w = make()
+    w._recovered = True
+    w.poll()
+    assert w.taken_out(conn, "trk-1") == "not yet"
+    assert [job.tracking_id for job, _ in imports.calls] == []
+    _rounds(w, watcher.REMOVE_AGAIN_SECONDS)
+    assert [job.tracking_id for job, _ in imports.calls] == ["trk-1"]
+
+
+@pytest.mark.parametrize("how", ["kept for a person", "never removed"])
+def test_files_that_stay_after_an_import_are_not_waited_for_without_end(conn, client, make, how):
+    _over(conn, "imported")
+    # One with no folder known is never looked through again.
+    client.finished = [_done() if how == "kept for a person" else _job(in_history=True)]
+    w = make()
+    if how == "kept for a person":
+        watcher._keep_folder(conn, w._local(_done()), {"videos": [["a.mkv", 5]]})
+    w._recovered = True
+    w.poll()
+    if how == "never removed":
+        assert w.taken_out(conn, "trk-1") == "not yet"
+        _rounds(w, watcher.REFUSES_SECONDS)
+    assert w.taken_out(conn, "trk-1") == "refused" and w.past_is_known(conn)
+    assert client.removed == []
+
+
 def _held_for_room(conn, lib, tmdb_id=21, error="no_room: 9 bytes needed, 1 free"):
     root, folder = lib
     gid = _ended_grab(
@@ -3424,11 +3490,17 @@ def _stopped(films):
     return folder
 
 
+@pytest.mark.parametrize("how", ["cancelled", "failed", "imported"])
 @pytest.mark.parametrize("away_as", ["a bare mount point", "a disk that hangs"])
-def test_the_wait_for_a_stopped_downloads_files_outlasts_the_disk_they_are_on(
-    conn, films, hung, away_as
+def test_the_wait_for_a_downloads_files_that_is_over_outlasts_the_disk_they_are_on(
+    conn, films, hung, away_as, how
 ):
     folder = _stopped(films)
+    conn.execute("UPDATE engine_grabs SET state = ? WHERE id = ?", (how, films.gid))
+    conn.commit()
+    films.watcher._recovered = True
+    if how == "failed":
+        films.client.finished = [replace(films.client.finished[0], status=JobStatus.FAILED)]
     presence.note_seen(conn, mark_root)
     if away_as == "a disk that hangs":
         back = hung(films.root)
@@ -3444,10 +3516,13 @@ def test_the_wait_for_a_stopped_downloads_files_outlasts_the_disk_they_are_on(
 
     back()
     ends = time.monotonic() + 5
-    while films.watcher.taken_out(conn, "trk-f") != "gone" and time.monotonic() < ends:
+    while films.watcher.taken_out(conn, "trk-f") == "not yet" and time.monotonic() < ends:
         films.rounds(1)
         time.sleep(0.01)
-    assert films.watcher.taken_out(conn, "trk-f") == "gone" and not folder.exists()
+    # An import's folder is looked through, and stays for a video the library does not have.
+    kept = how == "imported"
+    assert films.watcher.taken_out(conn, "trk-f") == ("refused" if kept else "gone")
+    assert folder.exists() is kept
 
 
 def test_a_dropped_download_the_client_forgot_is_waited_for_until_its_disk_is_back(conn, films):
