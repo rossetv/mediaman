@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -11,6 +12,7 @@ from mediaman.domain.engine.api import DiskUse
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.search import space
+from mediaman.platform.storage import disk_reads
 
 GB = 1024**3
 NOW = "2026-03-01T12:00:00+00:00"
@@ -25,6 +27,7 @@ def _disks(monkeypatch):
         return SimpleNamespace(f_bavail=FREE[path] // 4096, f_frsize=4096)
 
     monkeypatch.setattr(space.os, "statvfs", statvfs)
+    space._room_reads.reset()
 
 
 def _show(conn, tmdb_id, root=None):
@@ -107,3 +110,23 @@ def test_a_download_under_way_takes_only_what_it_has_still_to_write(conn, monkey
     )
 
     assert space.free_bytes_for(conn, Unit("tv", sid)) == 472 * GB
+
+
+def test_a_library_whose_disk_hangs_is_waited_for_no_longer_than_the_deadline(conn, monkeypatch):
+    released = threading.Event()
+    monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.05)
+    monkeypatch.setattr(space, "_free", lambda root: released.wait(10) and 1)
+
+    try:
+        assert space.room_in("/media/tv") is None
+    finally:
+        released.set()
+
+
+def test_the_room_of_a_library_leaves_out_what_is_still_to_be_written_there(conn):
+    tv = store.add_root_folder(conn, "tv", "/media/tv", NOW)
+    sid, eps = _show(conn, 1, tv)
+    _grab(conn, sid, eps, 30 * GB, "pack")
+
+    assert space.room_in("/media/tv") == 470 * GB
+    assert space.room_in("/media/unmounted") is None

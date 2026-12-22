@@ -12,9 +12,11 @@ from mediaman.domain.engine.api import EngineUnavailable
 from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.live import reads, unwritten
+from mediaman.platform.db import get_db
 from mediaman.platform.storage.disk_reads import DiskReads
 
 _TABLES = {"movie": "engine_movies", "tv": "engine_series"}
+_room_reads: DiskReads[int] = DiskReads(2)
 
 
 def free_bytes_for(conn: sqlite3.Connection, unit: Unit) -> int | None:
@@ -30,12 +32,23 @@ def free_bytes_for(conn: sqlite3.Connection, unit: Unit) -> int | None:
     ).fetchone()
     if row is None:
         return None
-    root = str(row["path"])
     try:
-        # Free space first: what is written after it is read is then not counted twice.
-        free = _free(root)
+        return _room(conn, str(row["path"]))
     except OSError:
         return None
+
+
+def room_in(root: str) -> int | None:
+    """The same for the library whose folder *root* is, for a page that waits for it: None
+    when it is not known within two seconds."""
+    # On a thread of its own, which has its own connection.
+    return _room_reads.read(root, lambda folder: _room(get_db(), folder))
+
+
+def _room(conn: sqlite3.Connection, root: str) -> int:
+    """What is free for a library in *root*; OSError when the folder cannot be read."""
+    # Free space first: what is written after it is read is then not counted twice.
+    free = _free(root)
     try:
         temp = current.engine().temp_disk()
     except EngineUnavailable:
