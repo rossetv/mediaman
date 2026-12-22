@@ -11,20 +11,23 @@ loads none of them.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import sqlite3
+import threading
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import Future, wait
 from dataclasses import asdict
 from datetime import datetime
 from functools import partial
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import requests
 from fastapi import APIRouter, Depends, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.responses import Response
 
 from mediaman.domain.auth.middleware import get_current_admin
@@ -66,6 +69,19 @@ _KINDS = ("movie", "tv", "anime")
 _INDEXER_S = 10.0
 _CHECK_S = 25.0
 _CHECK_AT_ONCE = 4
+#: Held while NZBGet's categories are being added.
+_adding = threading.Lock()
+#: The reasons categories were not added under which NZBGet's settings are as they were.
+_NOTHING_WRITTEN = frozenset(
+    {
+        "nzbget_old",
+        "nzbget_login",
+        "nzbget_busy",
+        "nzbget_paused",
+        "nzbget_unloaded",
+        "nzbget_changed",
+    }
+)
 
 
 class _Check(BaseModel):
@@ -79,6 +95,12 @@ class _Check(BaseModel):
         if self.what == "indexer" and self.id is None:
             raise ValueError("an indexer is checked by its id")
         return self
+
+
+class _Categories(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kinds: Annotated[list[Literal["movie", "tv", "anime"]], Field(min_length=1, max_length=3)]
 
 
 class _PutAway(BaseModel):
@@ -151,6 +173,108 @@ def put_away(request: Request, body: _PutAway, admin: str = Depends(get_current_
     if text:
         health_check.keep(conn, f"put_away:{body.code}", health_check.fingerprint(text))
     return respond_ok(_body(request))
+
+
+@router.post("/downloading/resume")
+def resume(request: Request, admin: str = Depends(get_current_admin)) -> Response:
+    """End NZBGet's pause of all downloading and answer as the read does."""
+    from mediaman.domain.engine import health_check
+    from mediaman.domain.engine.clients.base import DownloadClientError, DownloadLoginError
+
+    refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
+    if refused is not None:
+        return refused
+    client, _ = health_check.client_rows(get_db(), request.app.state.config.secret_key)
+    if client is None or not client["enabled"] or client.get("unreadable"):
+        return respond_err("no_nzbget", status=409, message="NZBGet is not connected.")
+    try:
+        _nzbget_client(client).resume_all()
+    except DownloadLoginError:
+        return respond_err("nzbget_login", status=409, message="NZBGet turned this login away.")
+    except (DownloadClientError, SSRFRefused, requests.RequestException, ValueError) as exc:
+        logger.info("could not resume the download client: %s", type(exc).__name__)
+        return respond_err(
+            "nzbget_refused", status=502, message="NZBGet did not resume. Resume it in NZBGet."
+        )
+    engine = getattr(request.app.state, "engine", None)
+    if engine is not None:
+        engine.client_resumed()
+    logger.info("engine.client_resumed id=%d", client["id"])
+    return respond_ok(_body(request))
+
+
+@router.post("/downloading/categories")
+async def add_categories(
+    request: Request, body: _Categories, admin: str = Depends(get_current_admin)
+) -> Response:
+    """Add NZBGet's categories for the libraries of the kinds named, restart NZBGet and answer
+    as the read does. When they were not added, or something is left to do, the error is the
+    code of ``nzbget_setup.CategoriesNotAdded``: 409 when nothing was written, else 502. While
+    one add goes on another is refused with ``nzbget_adding``.
+    """
+    from mediaman.domain.engine import read_cache
+    from mediaman.domain.engine.clients import nzbget_setup
+    from mediaman.domain.engine.daemon_pool import DaemonPool
+
+    refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
+    if refused is not None:
+        return refused
+    if not _adding.acquire(blocking=False):
+        return respond_err(
+            "nzbget_adding", status=409, message="The categories are already being added."
+        )
+    added = None
+    try:
+        wanted = await run_in_threadpool(_to_add, request, body.kinds)
+        if isinstance(wanted, Response):
+            return wanted
+        # A thread of its own: this takes 20 seconds and more, and the few threads that
+        # serve requests are every page's.
+        pool = DaemonPool(1, "nzbget-categories")
+        added = pool.submit(nzbget_setup.add_categories, *wanted)
+        # Freed when the work ends, whether or not anyone still waits for the answer.
+        added.add_done_callback(lambda _done: _adding.release())
+        pool.shutdown(wait=False)
+    finally:
+        if added is None:
+            _adding.release()
+    try:
+        await asyncio.wrap_future(added)
+    except nzbget_setup.CategoriesNotAdded as exc:
+        status = 409 if exc.code in _NOTHING_WRITTEN else 502
+        return respond_err(exc.code, status=status, message=str(exc))
+    finally:
+        read_cache.forget_all()  # NZBGet's settings may be new ones now
+    return respond_ok(await run_in_threadpool(_body, request))
+
+
+def _to_add(
+    request: Request, kinds: Sequence[str]
+) -> tuple[NzbgetClient, dict[str, str]] | Response:
+    """The client in use and the categories its libraries of *kinds* want of it, each with its
+    folder as NZBGet names it; or why nothing can be added."""
+    from mediaman.domain.engine import health_check
+    from mediaman.domain.engine.clients.nzbget_setup import incoming_dest
+
+    conn = get_db()
+    found = health_check.find(
+        conn,
+        request.app.state.config.secret_key,
+        read_delete_allowed_roots_setting(conn, quiet=True),
+        mode=engine_mode(),
+        now=now_utc(),
+    )
+    client = found.client
+    if client is None or not client["enabled"] or client.get("unreadable"):
+        return respond_err("no_nzbget", status=409, message="NZBGet is not connected.")
+    wanted = {
+        library.category: incoming_dest(library.fact.folder, library.category, found.mappings)
+        for library in found.libraries
+        if library.fact.kind in kinds and library.fact.folder is not None
+    }
+    if not wanted:
+        return respond_err("invalid", status=422, message="No library folder is chosen.")
+    return _nzbget_client(client), wanted
 
 
 @router.post("/clients/{client_id}/use")

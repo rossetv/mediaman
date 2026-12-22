@@ -113,6 +113,7 @@ class Asked(NamedTuple):
 
     answer: problems.NzbgetAnswer
     paused: bool = False
+    post_paused: bool = False
     history_days: int | None = None
     categories: tuple[ClientCategory, ...] = ()
     restricted: bool = False
@@ -150,8 +151,9 @@ def ask(client: dict[str, Any] | None, paused: Callable[[], bool] | None = None)
         box = nzbget.NzbgetClient(
             nzbget.NzbgetConfig(client["url"], client["username"] or "", client["password"] or "")
         )
-        is_paused = (
-            paused() if paused else bounded(("downloading_status", *asked), box.downloads_paused)
+        # A running engine knows of the downloading alone.
+        downloading, post = (
+            (paused(), False) if paused else bounded(("downloading_status", *asked), box.pauses)
         )
         key = ("downloading_settings", *asked)
         settings = read_cache.remembered(key, partial(bounded, key, box.settings))
@@ -161,7 +163,9 @@ def ask(client: dict[str, Any] | None, paused: Callable[[], bool] | None = None)
         return _failed(exc.what, exc)
     except (DownloadClientError, SSRFRefused, requests.RequestException, ValueError) as exc:
         return _failed("silent", exc)
-    return Asked("ok", is_paused, settings.history_days, settings.categories, settings.restricted)
+    return Asked(
+        "ok", downloading, post, settings.history_days, settings.categories, settings.restricted
+    )
 
 
 def _failed(answer: problems.NzbgetAnswer, exc: Exception) -> Asked:
@@ -254,6 +258,7 @@ def find(
             worked=worked,
             answered_at=answered_at,
             paused=asked.paused,
+            post_paused=asked.post_paused,
             history_days=asked.history_days,
         ),
         second_client=second is not None,

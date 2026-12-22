@@ -69,6 +69,7 @@ CASES = [
     (_nzbget("password_unreadable"), "nzbget_password_unreadable", "stop", None),
     (_nzbget(history_days=0), "nzbget_no_history", "stop", None),
     (_nzbget(paused=True), "nzbget_paused", "stop", None),
+    (_nzbget(paused=True, post_paused=True), "nzbget_paused", "stop", "post"),
     (replace(FINE, second_client=True), "nzbget_second", "wait", None),
     (_indexer(failure="key"), "indexer_key", "stop", None),
     (_indexer(key_unreadable=True), "indexer_key_unreadable", "stop", None),

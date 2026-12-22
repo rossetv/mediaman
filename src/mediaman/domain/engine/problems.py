@@ -149,6 +149,8 @@ class NzbgetFacts:
     worked: bool
     answered_at: datetime | None = None
     paused: bool = False
+    #: NZBGet holds back what it does after a download, which a resume does not end.
+    post_paused: bool = False
     history_days: int | None = None
 
 
@@ -322,7 +324,16 @@ def _nzbget(client: NzbgetFacts) -> list[Problem]:
                 " queue.",
             )
         )
-    if client.paused:
+    if client.post_paused:
+        found.append(
+            stop(
+                "nzbget_paused",
+                "NZBGet has paused what it does after a download, so nothing is filed. Resume it"
+                " in NZBGet; its settings may hold an error.",
+                "post",
+            )
+        )
+    elif client.paused:
         found.append(stop("nzbget_paused", CLIENT_PAUSED))
     return found
 

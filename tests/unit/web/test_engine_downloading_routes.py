@@ -15,7 +15,7 @@ import requests
 from fastapi.testclient import TestClient
 
 from mediaman.domain.engine import config_store, health_check, read_cache, state
-from mediaman.domain.engine.clients import checks
+from mediaman.domain.engine.clients import checks, nzbget_setup
 from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live.config import DbStatusStore
@@ -84,6 +84,9 @@ class StandIns:
             raise self.broken
         if method == "config" and self.garbled is not None:
             return self._response(content=self.garbled.encode(), text=self.garbled)
+        if method == "resumedownload":
+            self.status["DownloadPaused"] = False
+            return self._response(json_data={"result": True})
         options = [{"Name": name, "Value": value} for name, value in self.config.items()]
         results = {
             "status": self.status,
@@ -125,6 +128,9 @@ class _Running:
 
     def client_read_at(self):
         return None
+
+    def client_resumed(self):
+        self.resumed = True
 
 
 @pytest.fixture
@@ -214,6 +220,8 @@ def _grab(conn, client_id, tracking_id="t1", held=None):
         ("get", "/api/engine/downloading"),
         ("post", "/api/engine/downloading/check"),
         ("post", "/api/engine/downloading/put-away"),
+        ("post", "/api/engine/downloading/resume"),
+        ("post", "/api/engine/downloading/categories"),
         ("post", "/api/engine/clients/1/use"),
     ],
 )
@@ -491,6 +499,86 @@ def test_many_indexers_cost_one_try_of_the_limit(api, working, conn, secret_key)
 )
 def test_a_check_of_what_is_not_there_is_refused(api, working, body, status):
     assert api.post("/api/engine/downloading/check", json=body).status_code == status
+
+
+# --- resuming and adding categories ---
+
+
+def test_resume_ends_the_pause_and_answers_as_the_read_does(api, working, net):
+    net.status["DownloadPaused"] = True
+    assert _codes(_read(api)) == ["nzbget_paused"]
+    body = api.post("/api/engine/downloading/resume").json()
+    assert (body["state"], body["problems"]) == ("ready", [])
+    assert api.app.state.engine.resumed
+
+
+def test_a_resume_nzbget_turns_away_is_said(api, working, net, fake_http, fake_response):
+    fake_http.handler(lambda *_args, **_kwargs: fake_response(status=401))
+    refused = api.post("/api/engine/downloading/resume")
+    assert (refused.status_code, refused.json()["error"]) == (409, "nzbget_login")
+
+
+def test_paused_post_processing_is_told_apart_as_a_resume_cannot_end_it(api, working, net):
+    net.status.update(DownloadPaused=True, PostPaused=True)
+    [problem] = _read(api)["problems"]
+    assert (problem["code"], problem["what"]) == ("nzbget_paused", "post")
+
+
+def _add(api, *kinds):
+    return api.post("/api/engine/downloading/categories", json={"kinds": list(kinds)})
+
+
+def test_the_categories_of_the_kinds_named_are_added_on_a_thread_of_their_own(
+    api, working, folders, monkeypatch
+):
+    seen = []
+
+    def add(client, wanted):
+        seen.append((wanted, threading.current_thread().name))
+        return list(wanted)
+
+    monkeypatch.setattr(nzbget_setup, "add_categories", add)
+    assert _add(api, "tv").status_code == 200
+    assert _add(api, "tv").status_code == 200  # the first left nothing held
+    wanted, thread = seen[0]
+    assert wanted == {"mm-tv": f"{folders}/tv/.mediaman-incoming/mm-tv"}
+    assert thread.startswith("nzbget-categories")
+
+
+@pytest.mark.parametrize(
+    ("code", "status"),
+    [("nzbget_busy", 409), ("nzbget_old", 409), ("nzbget_refused", 502), ("nzbget_restart", 502)],
+)
+def test_why_the_categories_were_not_added_reaches_the_page(
+    api, working, monkeypatch, code, status
+):
+    def add(client, wanted):
+        raise nzbget_setup.CategoriesNotAdded(code, "Said in plain words.")
+
+    monkeypatch.setattr(nzbget_setup, "add_categories", add)
+    for _ in range(2):
+        refused = _add(api, "movie", "tv")
+        assert (refused.status_code, refused.json()["error"]) == (status, code)
+        assert refused.json()["message"] == "Said in plain words."
+
+
+def test_a_second_press_while_categories_are_added_is_told_so(api, working):
+    assert engine_downloading._adding.acquire(blocking=False)
+    try:
+        refused = _add(api, "tv")
+    finally:
+        engine_downloading._adding.release()
+    assert (refused.status_code, refused.json()["error"]) == (409, "nzbget_adding")
+
+
+@pytest.mark.parametrize("kinds", [["anime"], [], ["shows"]])
+def test_categories_are_added_only_for_a_library_that_has_a_folder(
+    api, working, monkeypatch, kinds
+):
+    added = []
+    monkeypatch.setattr(nzbget_setup, "add_categories", lambda *a: added.append(a))
+    assert _add(api, *kinds).status_code == 422
+    assert added == []
 
 
 # --- putting a notice away ---

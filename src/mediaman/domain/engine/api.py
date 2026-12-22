@@ -641,6 +641,10 @@ class Engine(Protocol):
         it failed, None for a pass. *retry_after* is the wait a rate limit asked for."""
         ...
 
+    def client_resumed(self) -> None:
+        """The download client's pause has been ended: read it again at once."""
+        ...
+
     def client_read_at(self) -> datetime | None:
         """When the download client's queue was last read; None before the first read."""
         ...

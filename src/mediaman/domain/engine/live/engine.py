@@ -331,6 +331,11 @@ class LiveEngine:
     ) -> None:
         self._parts.indexer_status.answered(indexer_id, reason, retry_after)
 
+    def client_resumed(self) -> None:
+        self._paused_kept = None
+        if self._parts.watcher is not None:
+            self._parts.watcher.wake()
+
     def client_read_at(self) -> datetime | None:
         watcher = self._parts.watcher
         read = None if watcher is None else watcher.last_read()
