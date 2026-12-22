@@ -16,12 +16,14 @@ import contextlib
 import json
 import logging
 import re
+import sqlite3
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
 from typing import NamedTuple
 
 from mediaman.domain.engine.importing.cleanup import INCOMING
+from mediaman.platform.db import get_db, write_transaction
 from mediaman.platform.http import SafeHTTPError
 
 from .base import (
@@ -41,6 +43,12 @@ Option = tuple[str, str]
 _LOCK = threading.Lock()
 #: The settings before a save, and as sent, while that save may have left the file broken off.
 _unsettled: tuple[list[Option], list[Option]] | None = None
+#: Kept in ``engine_meta`` as long as ``_unsettled`` is, for a mediaman restarted meanwhile: the
+#: time of that save, in seconds since 1970, and nothing of the settings.
+_UNSETTLED_KEY = "nzbget_unsettled"
+#: How long after that save NZBGet must have started to be known to have started since: it gives
+#: its age in whole seconds.
+_SINCE_SECONDS = 10
 #: How long a restarted NZBGet is given to come back with the change.
 _COME_BACK_SECONDS = 30
 #: How long a restarted NZBGet is watched for a pause: it replays its scheduled tasks only once it
@@ -389,10 +397,60 @@ def _save(client: NzbgetClient, options: list[Option]) -> None:
         raise DownloadRefusedError("NZBGet did not run saveconfig")
 
 
+def _note_unsettled(before: list[Option], sent: list[Option]) -> None:
+    global _unsettled
+    try:
+        with write_transaction(conn := get_db()):
+            conn.execute(
+                "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)",
+                (_UNSETTLED_KEY, str(int(time.time()))),
+            )
+    except sqlite3.Error:
+        logger.exception("could not note that NZBGet's settings are being saved")
+        raise _refused(
+            "mediaman could not write to its own database, so nothing was changed. Check that "
+            "its disk is not full."
+        ) from None
+    _unsettled = before, sent
+
+
+def _note_settled() -> None:
+    global _unsettled
+    _unsettled = None
+    # A note left behind only holds up the next press until NZBGet has been restarted.
+    try:
+        with write_transaction(conn := get_db()):
+            conn.execute("DELETE FROM engine_meta WHERE key = ?", (_UNSETTLED_KEY,))
+    except sqlite3.Error:
+        logger.exception("could not note that NZBGet's settings are saved")
+
+
+def _check_not_forgotten(client: NzbgetClient) -> None:
+    """Leave alone what a save of an earlier run of mediaman may have left broken off: nothing
+    is known of it now. Once NZBGet has started since, it runs with whatever is there."""
+    noted = (
+        get_db()
+        .execute("SELECT value FROM engine_meta WHERE key = ?", (_UNSETTLED_KEY,))
+        .fetchone()
+    )
+    if noted is None:
+        return
+    age = client.status().get("UpTimeSec")
+    if not isinstance(age, int) or time.time() - age < int(noted[0]) + _SINCE_SECONDS:
+        raise SetupNotDone(
+            "nzbget_unsure",
+            "mediaman was restarted before it could tell whether NZBGet had saved its settings "
+            "whole. Open NZBGet's Settings and look them over, the news servers first. Once they "
+            "are right, restart NZBGet, then try again. If NZBGet then pauses, its Messages name "
+            "the line to take out of its settings file.",
+        )
+    _note_settled()
+
+
 def _settle(client: NzbgetClient) -> None:
     """Put back what an earlier save may have left broken off, before anything is made of it."""
-    global _unsettled
     if _unsettled is None:
+        _check_not_forgotten(client)
         return
     before, sent = _unsettled
     found = _read_back(client)
@@ -400,8 +458,9 @@ def _settle(client: NzbgetClient) -> None:
         raise _unsure()
     # Equal to *before* it may still end in a piece of a name, which is not listed.
     if found != sent and (_shortened(found, before) or _shortened(found, sent)):
+        _note_unsettled(before, sent)
         _put_back(client, before)
-    _unsettled = None
+    _note_settled()
 
 
 def _write(
@@ -409,7 +468,6 @@ def _write(
 ) -> None:
     """Save *sent* over the file that holds *read*, and read it back; put *before* back if the
     save left the file broken off."""
-    global _unsettled
     # A save from NZBGet's own page, or a download, may have arrived since the file was read.
     _check_idle(client)
     if _load(client) != read:
@@ -418,7 +476,7 @@ def _write(
             "Try again."
         )
     failure: DownloadClientError | None = None
-    _unsettled = before, sent
+    _note_unsettled(before, sent)
     try:
         _save(client, [_COMMENT, *sent])
     except DownloadClientError as exc:
@@ -427,10 +485,10 @@ def _write(
     if after is None:
         raise _unsure()
     if after == sent:  # written, whether or not the answer arrived
-        _unsettled = None
+        _note_settled()
         return
     if after == read and failure and not isinstance(failure, DownloadNoAnswerError):
-        _unsettled = None
+        _note_settled()
         if isinstance(failure, DownloadLoginError):
             raise _login()
         raise _refused(
@@ -438,14 +496,14 @@ def _write(
             "write its settings file."
         )
     if after and after != read and not _shortened(after, sent):
-        _unsettled = None
+        _note_settled()
         raise _changed(
             "NZBGet's settings are not as mediaman saved them, perhaps because someone else "
             "changed them, so they were left as they are. Check them in NZBGet."
         )
     # NZBGet is not restarted: it goes on with the settings it has in memory.
     _put_back(client, before)
-    _unsettled = None
+    _note_settled()
     raise _refused(
         "NZBGet did not save the settings as they were sent, so they were put back as they "
         "were. Check that its disk is not full."
@@ -469,8 +527,8 @@ def _unsure() -> SetupNotDone:
     return SetupNotDone(
         "nzbget_unsure",
         "NZBGet may not have saved its settings properly, perhaps for want of disk space. Try "
-        "again, which puts them back first, or open its Settings and check them before you "
-        "restart it.",
+        "again: mediaman puts them back first. Or open its Settings and look them over, the "
+        "news servers first. Do not restart NZBGet until they are right.",
     )
 
 

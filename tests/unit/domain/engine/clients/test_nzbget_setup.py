@@ -15,6 +15,7 @@ from mediaman.domain.engine.clients.nzbget_setup import (
     incoming_dest,
     stop_renaming,
 )
+from mediaman.platform.db import init_db, set_connection
 
 SECRETS = ("news-stand-in", "control-stand-in", "token-stand-in", "start-stand-in")
 
@@ -126,6 +127,7 @@ class StandInNzbget:
             "ScanPaused": False,
             "PostJobCount": 0,
         }
+        self.started = nzbget_setup.time.monotonic() - 3600
         self.queue: list[dict] = []
         self.read_only = False
         #: What the disk makes of each file written.
@@ -191,7 +193,8 @@ class StandInNzbget:
                 if not self._reads_to_pause:
                     self.status |= dict.fromkeys(self.pauses_on_start, True)
                 self._reads_to_pause -= 1
-            return self._reply(json.dumps(self.status).encode())
+            up = int(nzbget_setup.time.monotonic() - self.started)
+            return self._reply(json.dumps(self.status | {"UpTimeSec": up}).encode())
         if method == "listgroups":
             return self._reply(json.dumps(self.queue).encode())
         if method == "loadconfig":
@@ -204,13 +207,17 @@ class StandInNzbget:
                 raise requests.ReadTimeout("no answer")
             return self._reply(b"true" if saved else b"false")
         assert method == "reload", method
+        self.restart()
+        return self._reply(b"true")
+
+    def restart(self) -> None:
+        self.started = nzbget_setup.time.monotonic()
         self._running = self._start()
         self.status = dict.fromkeys(self.status, 0)
         if self.errors():
             self.status |= dict.fromkeys(("DownloadPaused", "PostPaused", "ScanPaused"), True)
         self._reads_to_pause = self.pause_after_reads
         self._down = 10**6 if self.down_for is None else self.down_for
-        return self._reply(b"true")
 
     def _reply(self, result: bytes):
         return self._response(content=b'{"version": "1.1", "result": ' + result + b"}")
@@ -260,8 +267,26 @@ class _Clock:
     def monotonic(self):
         return self.now
 
+    def time(self):
+        return 1_700_000_000.5 + self.now
+
     def sleep(self, seconds):
         self.now += seconds
+
+
+@pytest.fixture(scope="module")
+def database(tmp_path_factory):
+    connection = init_db(str(tmp_path_factory.mktemp("setup") / "mediaman.db"))
+    yield connection
+    connection.close()
+
+
+@pytest.fixture(autouse=True)
+def meta(database):
+    database.execute("DELETE FROM engine_meta")
+    database.commit()
+    set_connection(database)
+    return database
 
 
 @pytest.fixture(autouse=True)
@@ -519,6 +544,63 @@ def test_a_cut_not_seen_for_nzbgets_silence_is_put_back_before_any_restart(clien
     assert stop_renaming(client) is True
 
     assert set(_trimmed_options(CONFIG, b"\n")) < set(_trimmed_options(nzbget.file, b"\n"))
+
+
+def _press_and_lose_sight(client, nzbget, monkeypatch, damage=lambda data: data) -> None:
+    """A press after whose save NZBGet does not answer, and a restart of mediaman."""
+    _damaged_once(nzbget, damage)
+    nzbget.after("saveconfig", lambda: setattr(nzbget, "_down", 10**6))
+    assert refusal(client).code == "nzbget_unsure"
+    nzbget._down = 0
+    monkeypatch.setattr(nzbget_setup, "_unsettled", None)
+
+
+@pytest.mark.parametrize(
+    "cut",
+    [b"\nCategory2.Na", b"\nControlPassword=control-stand-in\n"],
+    ids=["inside a name", "between two options"],
+)
+def test_after_a_restart_of_mediaman_a_cut_file_is_neither_written_nor_loaded(
+    client, nzbget, monkeypatch, cut
+):
+    _press_and_lose_sight(client, nzbget, monkeypatch, lambda x: x[: x.index(cut) + len(cut)])
+    left = nzbget.file
+
+    for change in (lambda: add_categories(client, WANTED), lambda: stop_renaming(client)):
+        error = refused(change)
+        assert error.code == "nzbget_unsure"
+        assert "restart NZBGet" in str(error) and "puts them back" not in str(error)
+
+    assert nzbget.file == left
+    assert nzbget.methods.count("saveconfig") == 1
+    assert "reload" not in nzbget.methods
+
+
+def test_after_a_restart_of_mediaman_and_one_of_nzbget_a_press_works_again(
+    client, nzbget, clock, monkeypatch
+):
+    _press_and_lose_sight(client, nzbget, monkeypatch)
+    nzbget.file = CONFIG
+    clock.sleep(60)
+    nzbget.restart()
+
+    assert add_categories(client, WANTED) == ["mm-tv"]
+    assert nzbget.file == CONFIG + ADDED
+
+
+def test_nothing_is_saved_when_that_cannot_be_noted_first(client, nzbget, meta):
+    meta.execute("PRAGMA query_only = ON")
+    try:
+        assert refusal(client).code == "nzbget_refused"
+    finally:
+        meta.execute("PRAGMA query_only = OFF")
+    assert "saveconfig" not in nzbget.methods
+
+
+def test_a_change_made_leaves_nothing_to_hold_up_the_next(client, nzbget):
+    add_categories(client, {"mm-tv": "/srv/tv"})
+
+    assert stop_renaming(client) is True
 
 
 def test_settings_someone_mended_after_a_cut_are_left_as_theirs(client, nzbget):
