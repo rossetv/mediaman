@@ -77,6 +77,11 @@ async function page(answers) {
   };
 }
 
+async function openShow(p) {
+  click(p.doc, p.doc.querySelector('#engm-review-list .engm-show-btn'));
+  await settle();
+}
+
 const refused = (error, message) => () => Promise.reject({ error, data: { message } });
 
 // WEBRip and WEBDL of a resolution share a tier, as the server ranks them.
@@ -213,10 +218,11 @@ const scenarios = {
   async acceptSource() {
     const p = await page({ ...BASE, 'GET /api/engine/numbering-review': { episodes: [EPISODE] }, 'POST /api/engine/numbering-review/7/accept': { ok: true } });
     await p.shown('settings/media');
-    await p.press(p.doc.querySelector('#engm-review-list'), 'Accept source numbering');
+    await openShow(p);
+    await p.press(p.doc.querySelector('#engm-review-list'), 'Use S01E03');
     return {
       posted: p.calls.filter((c) => c[0] === 'POST'),
-      left: p.doc.querySelector('#engm-review-list').textContent,
+      left: p.doc.querySelectorAll('#engm-review-list .engm-ep').length,
     };
   },
   async reviewReasons() {
@@ -224,7 +230,33 @@ const scenarios = {
     const silent = { ...EPISODE, episode_id: 8, reason: 'The sources number this episode differently.' };
     const p = await page({ ...BASE, 'GET /api/engine/numbering-review': { episodes: [named, silent] } });
     await p.shown('settings/media');
-    return p.doc.querySelectorAll('#engm-review-list .tv-li').map((li) => li.querySelectorAll('.engm-sum').map((e) => e.textContent));
+    await openShow(p);
+    return p.doc.querySelectorAll('#engm-review-list .engm-reason').map((e) => e.textContent);
+  },
+  async reviewParts() {
+    const episodes = [];
+    for (let i = 1; i <= 25; i++) episodes.push({ ...EPISODE, episode_id: i, episode_number: i });
+    const p = await page({ ...BASE, 'GET /api/engine/numbering-review': { episodes } });
+    await p.shown('settings/media');
+    const list = p.doc.querySelector('#engm-review-list');
+    const folded = list.querySelectorAll('.engm-ep').length;
+    await openShow(p);
+    const first = list.querySelectorAll('.engm-ep').length;
+    await p.press(list, 'Show 5 more');
+    return { shows: list.querySelectorAll('.engm-show').length, folded, first, all: list.querySelectorAll('.engm-ep').length };
+  },
+  async keepAll() {
+    const episodes = [EPISODE, { ...EPISODE, episode_id: 8, episode_number: 4 }];
+    const p = await page({ ...BASE, 'GET /api/engine/numbering-review': { episodes },
+      'POST /api/engine/numbering-review/series/3/keep': { kept: [7], left: 1 } });
+    await p.shown('settings/media');
+    const list = p.doc.querySelector('#engm-review-list');
+    await p.press(list, 'Keep all as they are');
+    return {
+      posted: p.calls.filter((c) => c[0] === 'POST'),
+      rows: list.querySelectorAll('.engm-ep').length,
+      said: list.querySelector('.engm-show > .tv-err').textContent,
+    };
   },
   async mappingWords() {
     const p = await page({ ...BASE, 'GET /api/engine/numbering-review': { episodes: [] },
@@ -241,7 +273,8 @@ const scenarios = {
   async keep() {
     const p = await page({ ...BASE, 'GET /api/engine/numbering-review': { episodes: [EPISODE] }, 'POST /api/engine/numbering-review/7/accept': { ok: true } });
     await p.shown('settings/media');
-    await p.press(p.doc.querySelector('#engm-review-list'), 'Keep S01E02');
+    await openShow(p);
+    await p.press(p.doc.querySelector('#engm-review-list'), 'Keep');
     return { posted: p.calls.filter((c) => c[0] === 'POST') };
   },
   async takenNumber() {
@@ -249,8 +282,9 @@ const scenarios = {
       'POST /api/engine/numbering-review/7/accept': refused('numbering_taken', 'episode 9 already holds S1E3') });
     await p.shown('settings/media');
     const list = p.doc.querySelector('#engm-review-list');
-    await p.press(list, 'Accept source numbering');
-    return { rows: list.querySelectorAll('.tv-li').length, said: list.querySelector('.tv-li > .tv-err').textContent };
+    await openShow(p);
+    await p.press(list, 'Use S01E03');
+    return { rows: list.querySelectorAll('.engm-ep').length, said: list.querySelector('.engm-ep > .tv-err').textContent };
   },
 };
 

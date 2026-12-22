@@ -1,5 +1,5 @@
 """Admin JSON routes for the engine's media settings: quality profiles, library settings,
-root folders, remote path mappings, the numbering review and the fixed file naming.
+root folders, remote path mappings, the numbering conflicts and the fixed file naming.
 
 Every route is absent (404) while the engine gate is off. A change is checked before it is
 stored, and a refusal says in plain words what is in the way.
@@ -463,6 +463,30 @@ def list_numbering_review() -> JSONResponse:
             }
         )
     return respond_ok({"episodes": items})
+
+
+@router.post("/numbering-review/series/{series_id}/keep")
+def keep_numbering(series_id: int, admin: str = Depends(get_current_admin)) -> JSONResponse:
+    """Settle every flagged episode of one show where it is. ``kept`` lists those settled;
+    ``left`` counts those that cannot stay, their number being another episode's."""
+    from mediaman.domain.engine.library import store
+
+    refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
+    if refused is not None:
+        return refused
+    conn = get_db()
+    kept: list[int] = []
+    left = 0
+    for row in store.episodes_for_review(conn, series_id):
+        try:
+            store.accept_source_numbering(conn, row["id"])
+        except LookupError:
+            continue  # gone meanwhile
+        except ValueError:
+            left += 1
+        else:
+            kept.append(row["id"])
+    return respond_ok({"kept": kept, "left": left})
 
 
 @router.post("/numbering-review/{episode_id}/accept")

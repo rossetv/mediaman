@@ -1,5 +1,5 @@
 {# Media management — the engine's root folders, the paths a download client's files are found
-   at here, the fixed file names, and the episodes whose numbering waits for a person.
+   at here, the fixed file names, and the episodes whose numbering is in doubt, when there are any.
    settings/engine_media.js draws the lists and their forms; every field sits in an .inline-form
    or a .tv-list, so the save bar leaves them alone: each form saves on its own. #}
 {% import "_components.html" as c %}
@@ -36,10 +36,12 @@
     <div id="engm-naming"><div class="setg-row"><div class="fld-sub">Loading…</div></div></div>
   {% endcall %}
 
-  {% call c.setg_card(title="Numbering review",
-                      sub="Episodes whose numbers do not match their source. Nothing is grabbed for one until it is settled.",
+  <div id="engm-review-card" hidden>
+  {% call c.setg_card(title="Numbering conflicts",
+                      sub="Episodes whose number is in doubt. Nothing is grabbed for one until it is settled.",
                       pad=True) %}
-    <div id="engm-review-list" tabindex="-1"><div class="fld-sub">Loading…</div></div>
+    <div id="engm-review-list" tabindex="-1"></div>
   {% endcall %}
+  </div>
 
 {% endcall %}
