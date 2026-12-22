@@ -20,11 +20,12 @@ from typing import Any, NamedTuple
 
 from cryptography.exceptions import InvalidTag
 
-from mediaman.domain.engine import config_store
+from mediaman.domain.engine import config_store, news_server
 from mediaman.domain.engine.api import EngineUnavailable
 from mediaman.domain.engine.clients.base import DownloadClientError
 from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetConfig
 from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.grab.grabber import WaitingFull
 from mediaman.domain.engine.indexers.newznab import NewznabClient, NewznabConfig
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatus
@@ -34,6 +35,7 @@ from mediaman.platform.crypto import CryptoInputError
 from mediaman.platform.db import get_db
 from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
 from mediaman.shared.settings_reader import get_setting
+from mediaman.shared.time import now_utc
 
 logger = logging.getLogger(__name__)
 
@@ -199,8 +201,14 @@ class SavedClient:
     """The download client as it is saved now: read at each use, and built again only when its
     row or the path mappings have changed. Safe to call from any thread."""
 
-    def __init__(self, connect: Callable[[], sqlite3.Connection], secret_key: str) -> None:
+    def __init__(
+        self,
+        connect: Callable[[], sqlite3.Connection],
+        secret_key: str,
+        clock: Callable[[], datetime] = now_utc,
+    ) -> None:
         self._connect = connect
+        self._clock = clock
         self._secret_key = secret_key
         self._lock = threading.Lock()
         #: The rows the setup was built from, and the setup.
@@ -232,7 +240,8 @@ class SavedClient:
 
     def send_to(self) -> DownloadSetup:
         """The setup a grab may be sent with; ``EngineUnavailable`` when there is none, or
-        its client keeps no history. A client that cannot be read now is let through."""
+        its client keeps no history, and ``WaitingFull`` while its news server gives nothing. A
+        client that cannot be read now is let through."""
         setup = self.setup()
         if setup is None:
             raise EngineUnavailable("no download client is set up")
@@ -245,6 +254,8 @@ class SavedClient:
                 if days == 0:
                     raise EngineUnavailable(KEEPS_NO_HISTORY)
                 self._checked = setup
+        if not news_server.may_send(self._connect(), self._clock()):
+            raise WaitingFull(news_server.PROBLEM)
         return setup
 
 

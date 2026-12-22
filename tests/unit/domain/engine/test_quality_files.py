@@ -199,7 +199,11 @@ def test_the_turned_down_count_is_what_the_list_shows(conn):
 def test_the_episodes_counted_to_check_are_those_the_review_lists(conn):
     show = store.add_series(conn, tmdb_id=1, title="Harbour Lights", now=NOW)
     ids = [store.add_episode(conn, show, 1, number) for number in (1, 2, 3)]
-    conn.execute("UPDATE engine_episodes SET numbering_review = 1")
+    conn.execute("UPDATE engine_episodes SET numbering_review = 1 WHERE id != ?", (ids[1],))
+    # one that a new episode claims the number of is listed without a flag
+    conn.execute(
+        "UPDATE engine_episodes SET review_reason = ? WHERE id = ?", (store.CLAIMED, ids[1])
+    )
     # not wanted and no file: its number changes nothing, so it is not asked about
     conn.execute("UPDATE engine_episodes SET monitored = 0 WHERE id = ?", (ids[2],))
 

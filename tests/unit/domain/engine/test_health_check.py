@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from mediaman.domain.engine import config_store
+from mediaman.domain.engine import config_store, news_server
 from mediaman.domain.engine.clients.base import DownloadClientError
 from mediaman.domain.engine.clients.nzbget import NzbgetClient
 from mediaman.domain.engine.health_check import engine_problems
@@ -116,6 +116,13 @@ def test_a_grab_held_for_our_fault_is_listed(conn, secret_key):
     )
     (problem,) = engine_problems(conn, secret_key, [])
     assert "Show.S01E01-GRP" in problem and "no room" in problem
+
+
+def test_a_news_server_that_gives_nothing_is_told_until_it_does_again(conn, secret_key):
+    news_server.stalled(conn, now=NOW)
+    assert engine_problems(conn, secret_key, []) == [news_server.PROBLEM]
+    news_server.got_through(conn, now=NOW)
+    assert engine_problems(conn, secret_key, []) == []
 
 
 def test_nzbget_is_asked_once_for_checks_close_together_and_again_after_a_minute(

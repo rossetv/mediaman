@@ -12,8 +12,11 @@ import pytest
 import requests
 
 from mediaman.domain.engine import config_store as cs
+from mediaman.domain.engine import news_server, state
+from mediaman.domain.engine.clients.nzbget import NzbgetClient
+from mediaman.domain.engine.grab.grabber import WaitingFull
 from mediaman.domain.engine.indexers.status import IndexerStatus, IndexerStatusService
-from mediaman.domain.engine.library.store import add_root_folder
+from mediaman.domain.engine.library.store import add_movie, add_root_folder
 from mediaman.domain.engine.live.config import (
     DbStatusStore,
     SavedClient,
@@ -199,6 +202,30 @@ def test_the_saved_client_is_built_again_only_when_what_is_saved_for_it_changes(
 
     cs.update_client(conn, KEY, client_id, password="entered again")
     assert saved.setup() is not None
+
+
+def test_nothing_is_sent_while_the_news_server_gives_nothing_and_the_time_to_try_has_not_come(
+    conn, monkeypatch
+):
+    monkeypatch.setattr(NzbgetClient, "keep_history_days", lambda self: 7)
+    _client(conn)
+    movie = add_movie(conn, tmdb_id=1, title="Example Movie", now=NOW)
+    grab = state.begin_grab(
+        conn, tracking_id="t1", kind="movie", title_id=movie, release_title="Example.Movie",
+        origin="press", now=NOW, movie_id=movie,
+    )  # fmt: skip
+    state.set_grab_state(conn, grab, "queued", NOON.isoformat(), client_job_id="7")
+    state.cancel_grab(conn, grab, NOON.isoformat(), error="dropped")
+    clock = [NOON + timedelta(minutes=1)]
+    saved = SavedClient(lambda: conn, KEY, lambda: clock[0])
+    assert saved.send_to() is saved.setup()
+
+    news_server.stalled(conn, now=NOON.isoformat())
+    with pytest.raises(WaitingFull):  # which a search takes as: try no other pick either
+        saved.send_to()
+
+    clock[0] = NOON + news_server.TRY_EVERY
+    assert saved.send_to() is saved.setup()
 
 
 def test_no_client_turned_on_builds_nothing(conn):

@@ -230,6 +230,25 @@ def test_one_episode_takes_its_main_file_whatever_its_name_and_skips_the_sample(
     )
 
 
+def test_no_video_of_a_scrambled_pack_passes_for_the_one_episode_wanted_of_it():
+    names = ["a8f3k2q9.mkv", "b7d1m4x0.mkv", "c5e2n6y8.mkv"]
+    selection = select_files(
+        [_file(name, 300) for name in names],
+        _tv("Example.Show.S01.1080p-GRP", _eps((1, 4))),
+        read=_reader({}),
+    )
+    assert _summary(selection) == ({}, dict.fromkeys(names, Reason.UNPARSED), {})
+
+
+def test_the_one_video_of_a_season_of_one_episode_needs_no_name():
+    selection = select_files(
+        [_file("a8f3k2q9.mkv", 300), _file("b7d1m4x0.mkv", 20)],
+        _tv("Example.Show.S01.1080p-GRP", _eps((1, 1))),
+        read=_reader({}),
+    )
+    assert list(_summary(selection)[0]) == ["a8f3k2q9.mkv"]
+
+
 def test_the_only_file_is_flagged_when_its_name_says_another_episode():
     selection = select_files(
         [_file("Example.Show.S01E05.mkv")],

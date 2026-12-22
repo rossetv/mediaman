@@ -298,7 +298,12 @@ class FakeEngine:
     # --- Engine ------------------------------------------------------------
 
     def add_title(
-        self, key: TitleKey, seasons: frozenset[int] | None = None, *, anime: bool = False
+        self,
+        key: TitleKey,
+        seasons: frozenset[int] | None = None,
+        *,
+        anime: bool = False,
+        follow: bool = False,
     ) -> Added:
         meta = self._catalog.get(key)
         if meta is None:
@@ -320,7 +325,9 @@ class FakeEngine:
             outcome = AddOutcome.ALREADY_TRACKED
         tracked.wanted |= units - tracked.evicted
         self._clear_unwanted(tracked, units - tracked.evicted)
-        if seasons is None and not tracked.evict_new:
+        if follow:
+            tracked.evict_new = False
+        if (follow or seasons is None) and not tracked.evict_new:
             tracked.follow = True
         self._ask(key)
         return Added(tracked.title, outcome)
@@ -518,7 +525,9 @@ class FakeEngine:
             found.append(replace(release, rejections=self._rejections(release)))
         return tuple(found)
 
-    def grab(self, release: Release, *, replace_existing: bool = False) -> str:
+    def grab(
+        self, release: Release, *, replace_existing: bool = False, picked: bool = False
+    ) -> str:
         self._answering()
         tracked = self._tracked(release.key)
         offered = next(

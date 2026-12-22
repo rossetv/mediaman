@@ -26,6 +26,7 @@ _FIXED_PROFILE_FIELDS = frozenset({"id", "name", "kind"})
 # Wanting a show follows its new seasons, but never narrows 'future' (only seasons yet to air)
 # to 'all': an owner's choice of 'future' stands.
 _FOLLOW_NEW = "monitor_new = CASE WHEN monitor_new = 'none' THEN 'all' ELSE monitor_new END"
+_FOLLOW_AGAIN = f"UPDATE engine_series SET evicted_whole = 0, {_FOLLOW_NEW} WHERE id = ?"
 
 
 class _Profiles:
@@ -393,10 +394,14 @@ def redownload_series(
             else:
                 _redownload_season(conn, series_id, season, now)
         if seasons is None:
-            conn.execute(
-                f"UPDATE engine_series SET evicted_whole = 0, {_FOLLOW_NEW} WHERE id = ?",
-                (series_id,),
-            )
+            conn.execute(_FOLLOW_AGAIN, (series_id,))
+
+
+def follow_later(conn: sqlite3.Connection, series_id: int) -> None:
+    """Want the seasons the source adds later, of a show evicted as a whole too: a person
+    asked for all of it."""
+    with own_transaction(conn):
+        conn.execute(_FOLLOW_AGAIN, (series_id,))
 
 
 def unmonitor(

@@ -21,6 +21,7 @@ from mediaman.domain.downloads.format._types import (
 )
 from mediaman.domain.engine.api import (
     NO_ROOM,
+    UNNAMED_PACKS,
     CalendarEntry,
     Engine,
     EngineError,
@@ -162,6 +163,8 @@ def _searching_card(key: TitleKey, searches: Sequence[QueueItem], now: float) ->
     hint = _search_hint(count, last, since, now)
     if any(q.attention == NO_ROOM for q in searches):
         hint = f"{_NO_ROOM_YET} · {hint}"
+    elif any(q.attention == UNNAMED_PACKS for q in searches):
+        hint = f"{UNNAMED_PACKS} · {hint}"
     item = build_item(
         dl_id=_search_id(key),
         title=searches[0].title,

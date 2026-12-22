@@ -188,7 +188,7 @@ class Runtime:
         self._read_tmdb(conn)
         slots = build_slots(conn, self._secret_key, connect=self._connect)
         status = IndexerStatusService(DbStatusStore(self._connect), clock=self._clock)
-        saved = SavedClient(self._connect, self._secret_key)
+        saved = SavedClient(self._connect, self._secret_key, self._clock)
         setup = saved.setup() if mode == "on" else None
         if setup is not None:
             try:
@@ -227,6 +227,9 @@ class Runtime:
                 self._connect,
                 request_scan=scanner.request,
                 next_release=self._retry_soon,
+                renamed_alike=lambda job: (
+                    None if (client := client_for()) is None else client.renamed_alike(job)
+                ),
             )
             workers = ImportWorkers(importer)
             watcher = Watcher(
@@ -245,6 +248,7 @@ class Runtime:
                 connect=self._connect,
                 clock=self._clock,
                 send_to=saved.send_to,
+                look_in=client_for,
                 on_sent=watcher.wake,
             )
             resumed = workers.resume_all()

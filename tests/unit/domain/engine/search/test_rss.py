@@ -773,6 +773,34 @@ def test_a_limited_feed_reads_no_longer_at_a_time_than_lets_it_keep_up(world, mo
     assert len(feed.asked) - before <= 50 * 30 / 24 + 2
 
 
+def test_a_film_posted_under_another_year_it_was_released_in_is_grabbed(world):
+    world.conn.execute("UPDATE engine_movies SET release_years = '2014,2015'")
+    feed = _Indexer(_item(FILM.replace("2014", "2015"), 0, categories=(2040,)))
+    assert world.loop(world.indexers(feed)).poll() == 1
+
+
+def test_a_post_goes_to_the_film_of_its_own_year_before_one_a_year_off(world):
+    world.conn.execute("UPDATE engine_movies SET release_years = '2014,2015'")
+    newer = store.add_movie(
+        world.conn,
+        tmdb_id=903,
+        title="Example Film",
+        now=ISO,
+        year=2015,
+        profile_id=world.movie_profile,
+    )
+    feed = _Indexer(_item(FILM.replace("2014", "2015"), 0, categories=(2040,)))
+    assert world.loop(world.indexers(feed)).poll() == 1
+    assert [g["title_id"] for g in world.grabs()] == [newer]
+
+
+def test_a_film_posted_a_year_off_with_its_id_in_the_name_is_grabbed(world):
+    feed = _Indexer(
+        _item("Example.Film.2015.{tmdb-902}.1080p.BluRay.x264-GRP", 0, categories=(2040,))
+    )
+    assert world.loop(world.indexers(feed)).poll() == 1
+
+
 def test_a_post_that_cannot_be_judged_does_not_cost_the_poll_the_others(world):
     unconvertible = datetime.max.replace(tzinfo=timezone(-timedelta(hours=14)))
     feed = _Indexer(replace(_item(E01, 0, guid="bad"), pubdate=unconvertible), _item(E01, 0))

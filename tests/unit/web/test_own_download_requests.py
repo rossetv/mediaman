@@ -66,7 +66,7 @@ def test_pressing_download_on_a_title_already_on_its_way_makes_it_the_asker_s_to
 ):
     engine.add_title(TitleKey("movie", 7))
     reply = authed_client.post("/api/search/download", json=_valid_body(tmdb_id=7))
-    assert reply.status_code == 409
+    assert reply.status_code == 200
     assert _asked(app) == [("admin", "movie", 7)]
 
 
