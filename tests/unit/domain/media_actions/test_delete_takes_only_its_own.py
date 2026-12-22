@@ -24,7 +24,12 @@ from mediaman.domain.library.scanner import deletions
 from mediaman.domain.library.scanner.deletions import DeletionExecutor, recover_stuck_deletions
 from mediaman.domain.library.scanner.repository.scheduled_actions import schedule_eviction
 from mediaman.domain.media_actions import deletion
-from mediaman.domain.media_actions.deletion import DeletePlan, DeleteRefused, delete_confirm
+from mediaman.domain.media_actions.deletion import (
+    DeletePlan,
+    DeleteRefused,
+    DeleteResult,
+    delete_confirm,
+)
 from mediaman.platform.storage import deletion as storage
 from mediaman.shared.time import now_iso
 from mediaman.web.repository.dashboard import sum_reclaimed_bytes
@@ -144,13 +149,17 @@ def world(conn, tmp_path, monkeypatch):
         yield made
 
 
+def _confirm(conn, *names: str, **plan) -> DeleteResult:
+    return delete_confirm(
+        conn, DeletePlan(names, None, **plan), user="ann", role="admin", via="web", reauthed=True,
+        even_if_playing=False, secret_key="x",
+    )  # fmt: skip
+
+
 def press(conn, *names: str, **plan) -> str:
     """A person deletes the items; what the answer says."""
     try:
-        return delete_confirm(
-            conn, DeletePlan(names, None, **plan), user="ann", role="admin", via="web", reauthed=True,
-            even_if_playing=False, secret_key="x",
-        ).message  # fmt: skip
+        return _confirm(conn, *names, **plan).message
     except DeleteRefused as refused:
         return f"{refused.error}: {refused.message}"
 
@@ -630,6 +639,34 @@ def test_a_delete_that_fails_half_way_says_what_went_and_lists_what_stayed(world
 
     assert not os.path.exists(files[1]) and world.listed("s1") is None and world.held() == []
     assert sum_reclaimed_bytes(world.conn) == 300
+
+
+def test_a_refusal_among_several_seasons_names_the_season_and_leaves_the_title_to_be_said(world):
+    show = world.show(11, "Salt Road")
+    paths = [world.episode(show, season, 1) for season in (1, 2)]
+    for season, path in enumerate(paths, 1):
+        world.item(f"s{season}", [path], tmdb=11, season=season)
+    world.item("other", [paths[1]], tmdb=77)
+    world.conn.execute("UPDATE media_items SET title = 'Salt Road' WHERE id != 'other'")
+    world.conn.commit()
+
+    with pytest.raises(DeleteRefused) as refused:
+        _confirm(world.conn, "s1", "s2")
+
+    assert refused.value.title == "Salt Road"
+    assert refused.value.message.startswith("Season 2: ")
+    assert "Salt Road" not in refused.value.message
+
+
+def test_a_season_that_failed_after_another_went_is_the_one_said_to_have_failed(world, monkeypatch):
+    _two_seasons(world)
+    _refuse_unlink_of(monkeypatch, world.held(2)[0])
+
+    with pytest.raises(DeleteRefused) as refused:
+        _confirm(world.conn, "s1", "s2")
+
+    assert refused.value.deleted == ["s1"]
+    assert refused.value.message.startswith("Season 2: Nothing was deleted")
 
 
 def test_the_pass_that_fails_half_way_takes_what_went_off_the_engines_record(world, monkeypatch):

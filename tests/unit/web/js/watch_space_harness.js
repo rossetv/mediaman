@@ -733,6 +733,7 @@ async function deleting({ replies, answer, items, reauth = 'ok', kind = 'movie' 
   await p.open();
   await p.click(p.one('.space-cat[data-k="' + kind + '"]'));
   await settled(p);
+  p.one('.space-heavy__del').focus(); // as the dialog gives it back in a browser
   await p.click(p.one('.space-heavy__del'));
   await settled(p);
   await settled(p);
@@ -740,7 +741,13 @@ async function deleting({ replies, answer, items, reauth = 'ok', kind = 'movie' 
   return {
     posts: p.posts().filter((c) => c[1].endsWith('/delete')), prompts, asked: p.asked.map((a) => [a.title, a.body, a.confirmLabel, a.confirmVariant]),
     toasts: p.toasts.map((t) => t.message), rows: rows(), dimmed: p.all('.space-heavy__slot.is-deleting').length,
+    focus: (rowIn(p) || { textContent: p.doc.activeElement.className }).textContent,
   };
+}
+
+/* The title in whose row the focus is, where that row is still in the list. */
+function rowIn(p) {
+  return p.all('.space-layer:not(.is-off) .space-heavy__slot').filter((x) => x.contains(p.doc.activeElement)).map((x) => x.querySelector('.space-heavy__row b'))[0];
 }
 
 scenarios.deleteAsksForThePassword = () => deleting({ replies: [REAUTH] });
@@ -763,6 +770,9 @@ scenarios.deleteShowSomeAlreadyDeleted = () => deleting({ kind: 'tv',
   replies: [refused('already_deleted', 'It is already deleted.')] });
 scenarios.deleteShowAllAlreadyDeleted = () => deleting({ kind: 'tv',
   items: [heavyItem(11, 'Dockside', { kind: 'tv', ref: 'show-40', media_ids: ['11', '12', '13'], seasons: 3 })],
+  replies: [{ ...refused('already_deleted', 'It is already deleted.'), unlisted: true }] });
+const two = () => [heavyItem(11, 'Dockside', { kind: 'tv', ref: 'show-40', media_ids: ['11', '12'], seasons: 2 }), heavyItem(21, 'Windward', { kind: 'tv', ref: 'show-41', media_ids: ['21'], seasons: 1 })];
+scenarios.deleteShowGoneWithAnotherLeft = () => deleting({ kind: 'tv', items: two(),
   replies: [{ ...refused('already_deleted', 'It is already deleted.'), unlisted: true }] });
 scenarios.deleteShowInOneRequest = () => deleting({ kind: 'tv', replies: [],
   items: [heavyItem(11, 'Dockside', { kind: 'tv', ref: 'show-40', media_ids: ['11', '12', '13'], seasons: 3 })] });

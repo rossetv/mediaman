@@ -403,7 +403,13 @@ def test_a_show_with_a_season_already_deleted_is_not_taken_off_while_the_server_
 
 
 def test_a_show_already_deleted_leaves_once_the_server_no_longer_lists_it():
-    assert _run("deleteShowAllAlreadyDeleted")["rows"] == []
+    out = _run("deleteShowAllAlreadyDeleted")
+    assert (out["rows"], out["focus"]) == ([], "space-back")
+
+
+def test_the_focus_of_a_row_the_refresh_takes_away_goes_to_the_next_one():
+    out = _run("deleteShowGoneWithAnotherLeft")
+    assert (out["rows"], out["focus"]) == (["Windward"], "Windward")
 
 
 def test_a_whole_show_is_deleted_in_one_request_naming_its_other_seasons():

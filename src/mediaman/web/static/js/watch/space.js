@@ -1886,6 +1886,24 @@
     if (b) b.focus({ preventScroll: true });
   }
 
+  /* The title beside a row that goes, not one that goes too (*gone*): where its focus passes on to. */
+  function keyBeside(slot, gone) {
+    function find(way) {
+      var x = slot[way];
+      while (x && (x.__going || !x.__key || gone.indexOf(x) >= 0)) x = x[way];
+      return x && x.__key;
+    }
+    return find('nextElementSibling') || find('previousElementSibling');
+  }
+
+  /* The focus to the row of the title *key*, or to the list's heading where there is none. */
+  function focusTitle(key) {
+    var slot = toArray(Z.stage.querySelectorAll('.space-layer:not(.is-off) .space-heavy__slot'))
+      .filter(function (x) { return key && x.__key === key && !x.__going; })[0];
+    if (slot) slot.querySelector('.space-heavy__row').focus({ preventScroll: true });
+    else focusBack();
+  }
+
   function backLine(l, words) {
     var h = el('div', 'space-back-line');
     var b = button('space-back', '', function () { openKind(null); });
@@ -2004,6 +2022,8 @@
     list.classList.remove('is-in', 'is-waiting');
     list.removeAttribute('aria-busy');
     var gone = slots.filter(function (x) { return want.indexOf(x.__key) < 0; });
+    var left = gone.filter(function (x) { return x.contains(document.activeElement); })[0];
+    var beside = left && keyBeside(left, gone);
     gone.forEach(function (x) { slotLeaves(x); });
     var max = (got.items[0] || {}).size_bytes || 0;
     var prev = null;
@@ -2013,7 +2033,9 @@
       var json = JSON.stringify(item);
       if (x && x.__json !== json && !x.classList.contains('is-deleting')) {
         var fresh = heavySlot(k, item, max, i);
+        var held = x.contains(document.activeElement);
         list.replaceChild(fresh, x);
+        if (held) fresh.querySelector('.space-heavy__row').focus({ preventScroll: true });
         x = fresh;
       } else if (x) {
         x.style.setProperty('--i', i);
@@ -2027,6 +2049,7 @@
       }
       prev = x;
     });
+    if (left) focusTitle(beside);
     var none = l.querySelector('.space-heavy__none');
     if (!got.items.length && !none) {
       none = el('p', 'space-heavy__none', noneWords(k));
@@ -2106,17 +2129,15 @@
       slot.classList.add('is-deleting');
       slot.setAttribute('aria-busy', 'true');
       var list = slot.parentNode;
-      var to = slot.nextElementSibling || slot.previousElementSibling;
       var ids = item.media_ids.slice();
       ids.forEach(function (id) { adminSays('busy', id); });
       function leave() {
         ids.forEach(function (id) { adminSays('done', id); });
         forget(k, keyOf(item));
         var lost = slot.contains(document.activeElement) || document.activeElement === document.body;
+        var beside = keyBeside(slot, []);
         if (slot.isConnected && !slot.__going) slotLeaves(slot);
-        // The focus goes on to the next title, or back to the kind when none is left.
-        var a = to && to.isConnected && !to.__going ? to.querySelector('.space-heavy__row') : null;
-        if (lost && isOpen) (a || { focus: focusBack }).focus({ preventScroll: true });
+        if (lost && isOpen) focusTitle(beside);
         var layer = list && list.isConnected ? list.closest('.space-layer') : null;
         if (layer && drill === k) patchHeavy(layer, k);
       }
@@ -2136,10 +2157,10 @@
         slot.classList.remove('is-deleting');
         slot.removeAttribute('aria-busy');
         if (gone.length) forget(k, keyOf(item));
-        if (backedOut(err)) {
-          if (del && del.isConnected) del.focus({ preventScroll: true });
-          return;
-        }
+        // Should the row go with the refresh, the focus passes on from it.
+        if (del && del.isConnected && (backedOut(err) || document.activeElement === document.body)) del.focus({ preventScroll: true });
+        if (slot.isConnected && document.activeElement === document.body) slot.querySelector('.space-heavy__row').focus({ preventScroll: true });
+        if (backedOut(err)) return;
         var why = MM.api.messageOf(err, 'Try again.');
         var part = ids.filter(function (id) { return gone.indexOf(String(id)) >= 0; }).length;
         if (part) {

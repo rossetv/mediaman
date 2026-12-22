@@ -116,7 +116,9 @@ MAX_SEASONS = 200
 
 
 class DeleteRefused(Exception):
-    """A delete was refused or did not finish; *deleted* lists the ids already deleted."""
+    """A delete was refused or did not finish; *deleted* lists the ids already deleted. *title*
+    is the one it is about, where it is about one: *message* leaves it to be named by whoever
+    tells it."""
 
     def __init__(
         self,
@@ -132,6 +134,20 @@ class DeleteRefused(Exception):
         self.error = error
         self.extra = extra or {}
         self.deleted: list[str] = []
+        self.title = ""
+
+
+def _about(
+    refused: DeleteRefused, found: list[tuple[str, MediaDeleteSnapshot]], media_id: str
+) -> DeleteRefused:
+    """*refused* with the title of *media_id*, and with its season said where several go."""
+    snapshot = dict(found)[media_id]
+    refused.title = snapshot.title
+    number = snapshot.season_number
+    if len(found) > 1 and number is not None:
+        season = f"Season {number}" if number else "Specials"
+        refused.message = f"{season}: {refused.message}"
+    return refused
 
 
 def _kept() -> DeleteRefused:
@@ -209,13 +225,15 @@ def _work_out(
     for each, snapshot in found:
         movie = snapshot.media_type == "movie"
         if not movie and snapshot.season_number is None:
-            raise DeleteRefused("mediaman does not know this season’s number; nothing was deleted")
+            why = "mediaman does not know this season’s number; nothing was deleted"
+            raise _about(DeleteRefused(why), found, each)
         tracked = _tracked_paths(snapshot)
         if not tracked:
-            raise DeleteRefused(
+            why = (
                 f"mediaman does not know this {_what(snapshot)}’s files yet; the next library "
                 "scan records them. Nothing was deleted"
             )
+            raise _about(DeleteRefused(why), found, each)
         season = None if movie else snapshot.season_number
         items.append(
             RemovalItem(
@@ -235,22 +253,20 @@ def _work_out(
         ) from exc
     except RemovalRefused as exc:
         why = str(exc)
-        why = f"{why[0].upper()}{why[1:]}"
-        if len(found) > 1:
-            why = f"{dict(found)[exc.media_id].title}: {why}"
-        raise DeleteRefused(f"{why}; nothing was deleted") from exc
+        why = f"{why[0].upper()}{why[1:]}; nothing was deleted"
+        raise _about(DeleteRefused(why), found, exc.media_id) from exc
     for item, (each, snapshot) in zip(items, found, strict=True):
         what = _what(snapshot)
         if not plan.used_elsewhere.isdisjoint(str(Path(path)) for path in item.paths):
-            raise DeleteRefused(
-                f"Another library item uses files of this {what}; nothing was deleted"
-            )
+            why = f"Another library item uses files of this {what}; nothing was deleted"
+            raise _about(DeleteRefused(why), found, each)
         if plan.missing[each] and not plan.of(each):
-            raise DeleteRefused(
+            why = (
                 f"This {what}’s files are not where the last library scan found them, so they "
                 "may have been moved or renamed. Nothing was deleted; press Delete again once a "
                 "scan has found them"
             )
+            raise _about(DeleteRefused(why), found, each)
     return plan
 
 
@@ -1118,6 +1134,7 @@ def _delete_all(
                     "media.delete_refused id=%s reason=%s via=%s", each, refused.message, via
                 )
                 refused.deleted = list(deleted)
+                _about(refused, found, each)
                 raise
             deleted.append(each)
             outcome, came = done.message, came + done.came
