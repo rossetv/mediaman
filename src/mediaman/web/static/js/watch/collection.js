@@ -269,6 +269,10 @@
   }
 
   function cardOf(v, film) {
+    // The film on show says on its card what its page says of it, which may have spoken before the row came.
+    var page = isOf(film, v.ref) && window.MM.title && window.MM.title.page;
+    var says = page && page.says && page.says();
+    if (says) film.download_says = says;
     var card = watch.browse.card(film);
     card.setAttribute('role', 'listitem');
     var link = linkOf(card);

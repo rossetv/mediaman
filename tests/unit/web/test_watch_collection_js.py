@@ -325,3 +325,7 @@ def test_a_film_asked_for_before_is_not_said_to_be_queued() -> None:
         # As the card draws it: nothing of the collection's own.
         "ready": ["queued", None],
     }
+
+
+def test_the_film_on_show_says_on_its_card_what_its_page_says_though_the_row_came_later() -> None:
+    assert _run("spoken") == [None, "Not found yet", "searching"]

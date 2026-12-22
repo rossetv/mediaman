@@ -67,7 +67,7 @@ function load(reply) {
   const run = (f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx);
   ['core/dom.js', 'modal-a11y.js', 'core/modal.js', 'watch/core.js', 'watch/keep.js'].forEach(run);
   ctx.MMWatch.browse = { card: (f) => build(doc, ['article', { class: 'watch-card' },
-    ['a', { class: 'watch-card__link', href: f.href || '#' }, ['span', { class: 'watch-card__poster' }, ['span', { class: 'watch-card__title' }, f.title], ...(f.download_state ? [['span', { class: 'watch-badge--state watch-badge--' + f.download_state }, ['span', {}, f.download_state]]] : [])]],
+    ['a', { class: 'watch-card__link', href: f.href || '#' }, ['span', { class: 'watch-card__poster' }, ['span', { class: 'watch-card__title' }, f.title], ...(f.download_state ? [['span', { class: 'watch-badge--state watch-badge--' + f.download_state }, ['span', {}, (f.download_says || {}).text || f.download_state]]] : [])]],
     ['div', { class: 'card-tools' }, ['button', { class: 'card-tool card-tool--eye', tabindex: '-1' }], ['button', { class: 'card-tool card-tool--thumb' }]]]) };
   ctx.MMWatch.detail = { open: (ref, o) => opened.push([ref, o && o.title]) };
   run('title/words.js');
@@ -607,6 +607,14 @@ const scenarios = {
     p.clock.now += 120000;
     await p.redraw('tmdb-movie-2');
     return { soon, later: p.get() };
+  },
+
+  // The page has said how its film stands before the row comes: the card says the same.
+  async spoken() {
+    const p = load({ name: 'The Saga', films: [film(1), film(2, { why_not: 'requested', download_state: 'searching' }), film(3, { why_not: 'requested', download_state: 'searching' })] });
+    p.ctx.MM.title = Object.assign(p.ctx.MM.title || {}, { page: { now: () => null, says: () => ({ text: 'Not found yet', icon: 'i-magnifying-glass' }) } });
+    await p.into('tmdb-movie-2');
+    return p.cards().map((c) => { const b = c.querySelector('.watch-badge--state'); return b && b.textContent; });
   },
 
   // One of them downloaded from its own page.

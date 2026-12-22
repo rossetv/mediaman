@@ -2218,6 +2218,8 @@
     data: function () { return cur && cur.data; },
     now: function () { return cur && cur.data && cur.data.now; },
     facts: function () { return cur ? cur.facts : undefined; },
+    // What its button says of it on its way, {text, icon}, for its cards.
+    says: function () { return cur && cur.says; },
     changed: function () { drawParts(); },
     // After a change to the title: it is read again, and so is how it stands.
     refresh: function () {
@@ -2287,6 +2289,7 @@
     // Its cards say it as its button does; how far a download is has a number of its own.
     var stand = window.MM.title.words.stand(d, d.now, isAdmin);
     var says = state && (state !== 'downloading' || pct === 100) ? { text: stand.text, icon: stand.icon } : null;
+    c.says = says;
     var told = [state, pct, says && says.text].join(':');
     var first = c.told === undefined;
     if (c.told === told) return;
