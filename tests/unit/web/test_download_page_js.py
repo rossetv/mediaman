@@ -345,6 +345,24 @@ def test_the_episodes_show_which_are_here_and_none_is_a_button() -> None:
     assert "carries on" not in out["oneThere"]["line"]
 
 
+@pytest.mark.parametrize(
+    ("answer", "pill"),
+    [("inLibrary", "Play"), ("This download link has already been used", "Reload this page")],
+)
+def test_what_takes_the_place_of_the_focused_button_takes_the_focus(
+    answers: dict, answer: str, pill: str
+) -> None:
+    assert answers[answer]["focus"] == pill
+
+
+def test_with_some_episodes_ready_it_says_those_can_be_watched_and_promises_no_more() -> None:
+    out = _run("episodes", download_state="queued", media_type="tv", notify_by_email=True)
+
+    assert "send you a mail" in out["coming"]["line"]
+    assert out["oneThere"]["pill"] == "Play"
+    assert out["oneThere"]["line"] == "Some episodes can be watched now. The rest follow."
+
+
 def test_a_ready_title_takes_no_more_answers(late: dict) -> None:
     assert late["ready"]["pill"] == "Play"
     assert "Updates have stopped" not in late["ready"]["words"]

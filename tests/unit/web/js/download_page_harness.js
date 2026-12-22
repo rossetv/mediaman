@@ -16,6 +16,9 @@ Object.defineProperty(Node.prototype, 'hidden', {
 });
 Node.prototype.replaceChildren = function (...cs) { this.textContent = ''; this.append(...cs); };
 Node.prototype.removeChild = function (c) { c.remove(); return c; };
+// A browser gives a link with no address no focus.
+const focus = Node.prototype.focus;
+Node.prototype.focus = function () { if (this.tagName !== 'A' || this.hasAttribute('href')) focus.call(this); };
 
 function page() {
   const doc = makeDocument();

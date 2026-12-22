@@ -79,6 +79,8 @@
     if (node && node.tagName === tag.toUpperCase()) return node;
     var focused = flow.contains(document.activeElement);
     var made = el(tag, 'share-pill');
+    // A link with no address takes no focus; where it leads is set over this.
+    if (tag === 'a') made.setAttribute('href', '');
     if (tag === 'div') {
       made.setAttribute('tabindex', '-1');
       made.appendChild(el('span', 'share-pill__fill'));
@@ -153,14 +155,16 @@
 
   function isThere(title) { return title.state === 'ready' && !title.arriving; }
 
-  function wordsOf(title, note) {
+  /* *part*: the button plays, and not all of the show is here. */
+  function wordsOf(title, note, part) {
     if (isThere(title)) return note ? note + '.' : 'It’s here.';
     if (title.setup && SEARCHED[title.state]) return title.setup;
     var words;
     if (title.state === 'needs_attention') words = D.say(title, null).sub + ' ' + D.facts(title, null);
     else if (title.state === 'paused') words = 'It’s paused for now.';
     else if ((SEARCHED[title.state] && !title.looking) || title.state === 'coming' || title.state === 'almost_ready') words = D.facts(title, null);
-    else words = D.episodes(title) ? '' : CLOSE;
+    else words = part || D.episodes(title) ? '' : CLOSE;
+    if (part) return 'Some episodes can be watched now. ' + (words || 'The rest follow.');
     return [words, _notifyByEmail ? MAIL : ''].filter(Boolean).join(' ');
   }
 
@@ -193,7 +197,8 @@
     glide(function () {
       if (told.state === 'ready') playPill();
       else progressPill(told);
-      sentence(_already && !isThere(title) ? 'This was already on its way.' : '', wordsOf(title, data.ready_note));
+      var part = told.state === 'ready' && !isThere(title);
+      sentence(_already && !isThere(title) ? 'This was already on its way.' : '', wordsOf(title, data.ready_note, part));
       drawEpisodes(title);
     });
     var done = data.progress || 0;
